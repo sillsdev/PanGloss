@@ -182,6 +182,8 @@ pub(crate) enum Mutation {
     BallWrongPhase,
     /// The ball answers with its own language, skipping the forward pass.
     BallSkipsForward,
+    /// Determinising a ball language keeps a subset only when all its states accept.
+    BallDeterminiseLosesFinal,
     /// A cap in the forward pass answers an empty language instead of `Undecided`.
     BallForwardCapIsNo,
 }

@@ -378,3 +378,13 @@ fn a_ball_that_does_not_fit_the_bytes_is_not_built() {
     assert!(ball_build::edit_ball(&units(&w), &alphabet(4), 2, 100).is_none());
     assert!(ball_build::edit_ball(&units(&w), &alphabet(4), 2, 1 << 30).is_some());
 }
+
+#[test]
+fn mutation_determinising_that_loses_a_final_goes_red() {
+    let (bad, _) = ball_mismatches(
+        Some(Mutation::BallDeterminiseLosesFinal),
+        ScreenCaps::default(),
+        40,
+    );
+    assert!(bad > 0);
+}
