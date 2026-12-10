@@ -120,9 +120,9 @@ namespace XampleProjector
 
 			var producedSlots = produced.Select(t => t.Elements("Slot").Select(s =>
 			{
-				if ((string)s.Attribute("optional") != "true")
-					throw new ParityMismatchException($"slot \"{(string)s.Element("Name")}\" is not optional=\"true\"");
-				return SlotKey(((string)s.Attribute("morphologicalRules") ?? "").Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(id => rulesById[id]));
+				// HCLoader copies IMoInflAffixSlot.Optional straight onto the slot (HCLoader.cs:1773), so a required slot stays
+				// optional="false"; the optionality is part of the key and is compared with the fixture's own.
+				return SlotKey(((string)s.Attribute("morphologicalRules") ?? "").Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(id => rulesById[id]), (string)s.Attribute("optional") == "true");
 			}).ToList()).ToList();
 
 			var unmatched = new List<List<string>>(producedSlots);
@@ -130,7 +130,7 @@ namespace XampleProjector
 			var slotCount = 0;
 			foreach (var expectedTemplate in grammar.AffixTemplates)
 			{
-				string KeyOf(SlotModel slot) => SlotKey(slot.RuleIds.Select(id => grammar.MorphologicalRules[id].MorphemeId));
+				string KeyOf(SlotModel slot) => SlotKey(slot.RuleIds.Select(id => grammar.MorphologicalRules[id].MorphemeId), slot.Optional);
 				var expected = expectedTemplate.Slots.Where(sl => !sl.IsPrefix).Select(KeyOf).Concat(expectedTemplate.Slots.Where(sl => sl.IsPrefix).Select(KeyOf)).ToList();
 				var match = unmatched.FirstOrDefault(p => p.SequenceEqual(expected));
 				if (match == null)
@@ -153,8 +153,9 @@ namespace XampleProjector
 			report["templateOrders"] = orderings;
 		}
 
-		/// <summary>A slot's rules as one comparable key: HCLoader gives a slot no rule order, so the glosses are sorted.</summary>
-		private static string SlotKey(IEnumerable<string> glosses) => string.Join("+", glosses.OrderBy(g => g, StringComparer.Ordinal));
+		/// <summary>A slot's rules and optionality as one comparable key: HCLoader gives a slot no rule order, so the glosses are sorted; a required slot ends "!required".</summary>
+		private static string SlotKey(IEnumerable<string> glosses, bool optional) =>
+			string.Join("+", glosses.OrderBy(g => g, StringComparer.Ordinal)) + (optional ? "" : "!required");
 
 		/// <summary>What the lexicon export writes per LexEntry depends on these facts about the authored entry.</summary>
 		internal sealed class LexEntryShape

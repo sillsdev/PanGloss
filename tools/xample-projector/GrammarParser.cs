@@ -22,6 +22,7 @@ namespace XampleProjector
 			internal HashSet<string> FeaturedFeatureClassIds;
 			internal HashSet<string> SegmentClassIds;
 			internal HashSet<string> SegmentIds;
+			internal Dictionary<string, string> SegmentRepresentations;
 			internal Dictionary<string, string> SeenIds;
 		}
 
@@ -159,6 +160,12 @@ namespace XampleProjector
 				}
 			}
 
+			// HCLoader keys natural classes by Abbreviation (HCLoader.cs:101-103), so two classes that author the same one
+			// would silently shadow each other in environments.
+			foreach (var group in segmentClasses.Select(c => (c.Id, c.Name)).Concat(featureClasses.Select(f => (f.Id, f.Name)))
+				.GroupBy(c => FieldWorksEnvironmentSyntax.Abbreviation(c.Name)).Where(g => g.Count() > 1))
+				throw new GrammarAuthorException($"natural classes {string.Join(", ", group.Select(c => "\"" + c.Id + "\""))} share the environment abbreviation \"{group.Key}\" (unsupported: HCLoader resolves an environment's class by Abbreviation)");
+
 			var ctx = new ParseCtx
 			{
 				PartOfSpeechIds = new HashSet<string>(partsOfSpeech.Select(p => p.Id)),
@@ -167,6 +174,7 @@ namespace XampleProjector
 				FeaturedFeatureClassIds = featuredFeatureClassIds,
 				SegmentClassIds = new HashSet<string>(segmentClasses.Select(c => c.Id)),
 				SegmentIds = new HashSet<string>(phonemes.Select(p => p.Id)),
+				SegmentRepresentations = phonemes.ToDictionary(p => p.Id, p => p.Representations.Count > 0 ? p.Representations[0] : ""),
 				SeenIds = seenIds,
 			};
 
@@ -828,6 +836,8 @@ namespace XampleProjector
 			var segId = (string)segmentEl.Attribute("segment");
 			if (!ctx.SegmentIds.Contains(segId))
 				throw new GrammarAuthorException($"{context}: environment references segment \"{segId}\" which was not declared");
+			if (!FieldWorksEnvironmentSyntax.IsSafeInEnvironment(ctx.SegmentRepresentations[segId]))
+				throw new GrammarAuthorException($"{context}: environment segment \"{segId}\" is written \"{ctx.SegmentRepresentations[segId]}\", which an environment string cannot hold (unsupported: '_', '#', '[', ']', '(', ')' and spaces split FieldWorks environment text, HCLoader.cs:2309-2315)");
 			return segId;
 		}
 

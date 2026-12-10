@@ -15,6 +15,28 @@ namespace XampleProjector
 	/// </summary>
 	internal static class FieldWorksEnvironmentSyntax
 	{
+		/// <summary>Characters that split or end a token of an environment string.</summary>
+		private static readonly char[] ReservedInAbbreviation = { '_', '#', '[', ']', '(', ')' };
+
+		/// <summary>
+		/// The Abbreviation a natural class is authored with. HCLoader.SplitEnvironment splits the whole environment text on
+		/// '_' (HCLoader.cs:2309-2315) and TokenizeContext ends tokens at '#', '[' and '(' (HCLoader.cs:2469-2510), so a class
+		/// named "nc_ei" would break "[nc_ei]" in two; each reserved character becomes '-'. Two classes whose abbreviations
+		/// then coincide are refused by GrammarParser (HCLoader keys its lookup by Abbreviation, HCLoader.cs:103).
+		/// </summary>
+		internal static string Abbreviation(string name)
+		{
+			var chars = name.ToCharArray();
+			for (var i = 0; i < chars.Length; i++)
+				if (System.Array.IndexOf(ReservedInAbbreviation, chars[i]) >= 0)
+					chars[i] = '-';
+			return new string(chars);
+		}
+
+		/// <summary>True when a segment representation survives being written into an environment string unchanged.</summary>
+		internal static bool IsSafeInEnvironment(string representation) =>
+			representation.Length > 0 && representation.IndexOfAny(ReservedInAbbreviation) < 0 && representation.IndexOf(' ') < 0;
+
 		internal static string Build(EnvironmentModel env, IReadOnlyDictionary<string, string> naturalClassAbbreviations,
 			IReadOnlyDictionary<string, string> segmentRepresentations)
 		{
