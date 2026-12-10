@@ -93,13 +93,32 @@ fn with_blocks(rng: &mut Rng, mut built: Vec<NfaLayer>, uni: u32, copies: usize)
     built
 }
 
+/// A random stack with repeated blocks under the top layer on every other instance, and its alphabet size.
+pub(super) fn built_stack(rng: &mut Rng, inst: u32) -> (u32, Vec<NfaLayer>) {
+    let (uni, layers) = instance(rng);
+    let built: Vec<NfaLayer> = layers.iter().map(|l| l.build(uni)).collect();
+    let copies = if inst.is_multiple_of(2) {
+        3 + rng.below(6) as usize
+    } else {
+        0
+    };
+    (uni, with_blocks(rng, built, uni, copies))
+}
+
+/// A word of two to four tokens.
+pub(super) fn random_word(rng: &mut Rng, uni: u32) -> Vec<Token> {
+    (0..2 + rng.below(3))
+        .map(|_| rng.below(uni as u64) as u32)
+        .collect()
+}
+
 fn run(instances: u32, mutation: Option<Mutation>, caps: ScreenCaps) -> Tally {
     let mut rng = Rng(0x0949_0949_5eed_0001);
     let mut t = Tally::default();
     for inst in 0..instances {
         let (uni, layers) = instance(&mut rng);
         let built: Vec<NfaLayer> = layers.iter().map(|l| l.build(uni)).collect();
-        let copies = if inst % 2 == 0 {
+        let copies = if inst.is_multiple_of(2) {
             3 + rng.below(6) as usize
         } else {
             0
@@ -706,7 +725,7 @@ fn big_run(mutation: Option<ReduceMutation>) -> BigTally {
             })
             .collect();
         let refs: Vec<&dyn Layer> = built.iter().map(|b| b as &dyn Layer).collect();
-        let caps = if inst % 2 == 0 {
+        let caps = if inst.is_multiple_of(2) {
             ReduceCaps::default()
         } else {
             quotient_caps()

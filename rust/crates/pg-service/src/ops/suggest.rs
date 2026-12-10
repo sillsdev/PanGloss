@@ -240,7 +240,7 @@ pub fn describe() -> Value {
 }
 
 /// The letters edits draw from: the grammar's segment representations and the project's exemplar characters.
-fn alphabet_of(session: &Session) -> Alphabet {
+pub(crate) fn alphabet_of(session: &Session) -> Alphabet {
     let mut entries: Vec<&str> = Vec::new();
     for table in &session.grammar().char_tables {
         for (_, def) in table.iter() {

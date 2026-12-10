@@ -4,6 +4,13 @@
 //! One module owns the outcome rules (ADR 0017): which build refusals, shape faults and caps make a word `undecided`
 //! or `no`, and the codes that say why. Adapters pass words in and write the rows out; none of them decides an outcome.
 
+// the seam has no caller until `suggest` switches to it
+#[allow(dead_code)]
+mod ball;
+#[cfg(test)]
+mod ball_gate;
+#[cfg(test)]
+mod ball_tests;
 mod outcome;
 mod query_file;
 mod query_run;
