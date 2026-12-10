@@ -13,6 +13,8 @@ const BIN: &str = env!("CARGO_BIN_EXE_pangloss");
 /// The #919 budgets in milliseconds: edit 1 p50 and edit 2 p50.
 const BUDGET_E1_MS: f64 = 300.0;
 const BUDGET_E2_MS: f64 = 1000.0;
+/// Suggestions asked for; top-5 recall needs at least 5.
+const MAX_SUGGESTIONS: u64 = 10;
 
 struct Config {
     accepted_words: usize,
@@ -34,7 +36,7 @@ impl Config {
             accepted_words: num("SPELLER_MEASURE_WORDS", 500) as usize,
             min_len: num("SPELLER_MEASURE_MIN_LEN", 4) as usize,
             max_len: num("SPELLER_MEASURE_MAX_LEN", 14) as usize,
-            timeout_ms: num("SPELLER_MEASURE_TIMEOUT_MS", 1000),
+            timeout_ms: num("SPELLER_MEASURE_TIMEOUT_MS", 10_000),
             seed: num("SPELLER_MEASURE_SEED", 1059),
         }
     }
@@ -266,7 +268,9 @@ struct Tier {
     top1: usize,
     top5: usize,
     latencies_ms: Vec<f64>,
-    incomplete: usize,
+    deadline: usize,
+    more_behind: usize,
+    skipped: usize,
     tried: u64,
     screened_out: u64,
     screen_used: usize,
@@ -288,6 +292,8 @@ struct GrammarRow {
     accepted_stem: usize,
     e1: Tier,
     e2: Tier,
+    load_start: String,
+    load_end: String,
 }
 
 fn run_tier(
@@ -322,9 +328,10 @@ fn run_tier(
         let Some(typo) = typo else { continue };
         let started = Instant::now();
         let a = serve
-            .ask(json!({"op":"suggest","word":typo,"maxEdits":edits,"timeoutMs":cfg.timeout_ms}));
+            .ask(json!({"op":"suggest","word":typo,"maxEdits":edits,"timeoutMs":cfg.timeout_ms,"maxSuggestions":MAX_SUGGESTIONS}));
         let ms = started.elapsed().as_secs_f64() * 1000.0;
         let Some(group) = a["results"].get(0) else {
+            tier.skipped += 1;
             continue;
         };
         tier.n += 1;
@@ -337,7 +344,9 @@ fn run_tier(
         tier.edits_applied_min = tier
             .edits_applied_min
             .min(a["maxEditsApplied"].as_u64().unwrap_or(0));
-        tier.incomplete += usize::from(group["complete"] != true);
+        let stopped_on_deadline = group["stopReason"] == "deadline";
+        tier.deadline += usize::from(stopped_on_deadline);
+        tier.more_behind += usize::from(group["complete"] != true && !stopped_on_deadline);
         tier.tried += group["candidatesTried"].as_u64().unwrap_or(0);
         tier.screened_out += group["screenedOut"].as_u64().unwrap_or(0);
         let ranked: Vec<String> = group["suggestions"]
@@ -367,6 +376,7 @@ fn measure(
         Some(p) => (words_file(p), Vec::new()),
         None => project_words(project),
     };
+    let load_start = load_one_minute();
     let mut rng = Rng(cfg.seed);
     let mut serve = Serve::start(project);
     let mut accepted: Vec<(String, bool)> = Vec::new();
@@ -428,7 +438,16 @@ fn measure(
         accepted_stem: accepted.iter().filter(|(_, c)| !*c).count(),
         e1,
         e2,
+        load_start,
+        load_end: load_one_minute(),
     }
+}
+
+fn load_one_minute() -> String {
+    std::fs::read_to_string("/proc/loadavg")
+        .ok()
+        .and_then(|l| l.split_whitespace().next().map(str::to_string))
+        .unwrap_or_else(|| "n/a".to_string())
 }
 
 fn pct(a: usize, b: usize) -> String {
@@ -443,25 +462,22 @@ fn pct(a: usize, b: usize) -> String {
 }
 
 fn render(rows: &[GrammarRow], cfg: &Config) -> String {
-    let load = std::fs::read_to_string("/proc/loadavg").unwrap_or_default();
     let cores = std::thread::available_parallelism().map_or(0, |n| n.get());
     let mut out = format!(
-        "# Speller measurement (#1059)\n\nCounts and timings only; no word forms. Host load average at write time: `{}` on {cores} cores, so absolute ms are inflated by contention. Seed {}, suggest timeout {} ms, `pangloss serve` default settings, uniform typo weights (keyboard weighting is the `SubstitutionPool` hook, #1058).\n\n",
-        load.split_whitespace().take(3).collect::<Vec<_>>().join(" "),
-        cfg.seed,
-        cfg.timeout_ms
+        "# Speller measurement (#1059)\n\nCounts and timings only; no word forms. Grammars are measured one at a time against `pangloss serve` defaults, on a {cores}-core host that was not idle: the `load` column is the 1-minute load average when that grammar started and finished, and absolute ms are inflated by it. Seed {}, request timeout {} ms, at most {MAX_SUGGESTIONS} suggestions, one warm-up request per grammar so the screen is built, uniform typo weights (keyboard weighting is the `SubstitutionPool` hook, #1058).\n\n- `deadline`: the search stopped on the request timeout. `more behind`: it stopped incomplete for another reason, in practice a full suggestion list with more candidates behind it. A search that neither stopped is complete.\n- `screen rejection` is screened-out over candidates reached before the search stopped, including case and diacritic candidates; on a search the deadline cut short it describes the cheap prefix of the candidate order.\n- `budget p50` compares the p50 with the #919 budget (E1 0.3 s, E2 1 s); with the timeout above the budget, a deadline-bound search is distinguishable from a slow one.\n\n",
+        cfg.seed, cfg.timeout_ms
     );
-    out += "| grammar | edits | accepted words (corpus/stem) | typos | top-1 | top-5 | p50 ms | p99 ms | incomplete | screen used | screen unavailable | screen refused | screen rejection | budget p50 |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n";
+    out += "| grammar | edits | accepted words (corpus/stem) | typos | top-1 | top-5 | p50 ms | p99 ms | deadline | more behind | skipped | screen used | screen unavailable | screen refused | screen rejection | budget p50 | load |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n";
     for r in rows {
         for (label, t, budget) in [("1", &r.e1, BUDGET_E1_MS), ("2", &r.e2, BUDGET_E2_MS)] {
             let p50 = percentile(&t.latencies_ms, 0.5);
             out += &format!(
-                "| {} | {} | {} ({}/{}) | {} | {} | {} | {:.0} | {:.0} | {} | {}/{} | {} | {} | {} | {} (<= {:.0}) |\n",
+                "| {} | {} | {} ({}/{}) | {} | {} | {} | {:.0} | {:.0} | {} | {} | {} | {}/{} | {} | {} | {} | {} (<= {:.0}) | {} to {} |\n",
                 r.name, label, r.accepted_corpus + r.accepted_stem, r.accepted_corpus, r.accepted_stem, t.n,
                 pct(t.top1, t.n), pct(t.top5, t.n), p50, percentile(&t.latencies_ms, 0.99),
-                pct(t.incomplete, t.n), t.screen_used, t.n, t.unavailable_at.len(), t.screen_refused,
+                pct(t.deadline, t.n), pct(t.more_behind, t.n), t.skipped, t.screen_used, t.n, t.unavailable_at.len(), t.screen_refused,
                 pct(t.screened_out as usize, t.tried as usize),
-                if p50 <= budget { "pass" } else { "miss" }, budget
+                if p50 <= budget { "pass" } else { "miss" }, budget, r.load_start, r.load_end
             );
         }
     }
@@ -476,11 +492,16 @@ fn out_dir() -> PathBuf {
         })
 }
 
-/// The gate: after the warm-up request the screen backed every request of the grammar and rejected candidates.
+/// The gate: after the warm-up request the screen backed every request of the grammar, no request went unanswered, and the screen rejected candidates at both edit distances.
 fn screen_works(r: &GrammarRow) -> bool {
     [&r.e1, &r.e2].iter().all(|t| {
-        t.n > 0 && t.screen_used == t.n && t.screen_refused == 0 && t.unavailable_at.is_empty()
-    }) && r.e1.screened_out > 0
+        t.n > 0
+            && t.skipped == 0
+            && t.screen_used == t.n
+            && t.screen_refused == 0
+            && t.unavailable_at.is_empty()
+            && t.screened_out > 0
+    })
 }
 
 #[test]
