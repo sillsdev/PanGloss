@@ -7,6 +7,8 @@ mod dependency_graph;
 mod dictionaries;
 #[path = "../handle.rs"]
 mod handle;
+#[path = "../lexicon.rs"]
+mod lexicon;
 #[path = "../schema_drift.rs"]
 mod schema_drift;
 #[cfg(feature = "screen")]

@@ -77,6 +77,15 @@ impl LabelTable {
         label & SET != 0
     }
 
+    /// Whether `tok` is a member of `label`.
+    pub(crate) fn contains(&self, label: u32, tok: u32) -> bool {
+        if label & SET == 0 {
+            return label == tok;
+        }
+        let at = (label & !SET) as usize * self.stride;
+        self.words[at + (tok / 64) as usize] >> (tok % 64) & 1 == 1
+    }
+
     pub(crate) fn members(&self, label: u32) -> Members<'_> {
         if label & SET == 0 {
             Members {

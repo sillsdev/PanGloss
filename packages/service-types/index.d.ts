@@ -396,6 +396,39 @@ export type Request =
     }
   | {
       /**
+       * The whole LexiconDocument (`schemaVersion` 2), inline. Its fields are read by the op, not by the request, so a
+       * document of another schema version is `lexicon_schema_unsupported` and not a `bad_request`.
+       */
+      document?: LexiconDocument | null;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      op: "lexicon";
+      /**
+       * A file holding the same document as UTF-8 JSON: a regular file of at most 16 MiB, read when the request runs. A relative path resolves against the server's working directory.
+       */
+      path?: string | null;
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+    }
+  | {
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
@@ -470,6 +503,33 @@ export type SegmentMode = "isWordForming" | "joinsWords" | "words";
  * How a word's case is treated before the grammar sees it. The engine itself is case-exact.
  */
 export type CasePolicy = "written-then-lower" | "exact";
+export type EntryAuthority =
+  | "supplied"
+  | {
+      suppliedOverride: {
+        note?: string | null;
+        officialEntryId: string;
+      };
+    };
+export type ValidationState =
+  | "active"
+  | {
+      inactive: {
+        diagnostics: string[];
+      };
+    }
+  | {
+      superseded: {
+        officialEntryId: string;
+      };
+    };
+export type CanonicalFeatureValue =
+  | {
+      symbolic: AuthoredRef[];
+    }
+  | {
+      complex: CanonicalFeature[];
+    };
 /**
  * One line the server writes after `ready`, tagged by `type`.
  */
@@ -525,6 +585,9 @@ export type Answer1 =
   | (StemsAnswer & {
       op: "stems";
     })
+  | (LexiconAnswer & {
+      op: "lexicon";
+    })
   | (CancelAnswer & {
       op: "cancel";
     })
@@ -556,13 +619,6 @@ export type StopReason =
  * What a natural class lists.
  */
 export type ClassKind = "segment" | "feature";
-export type CanonicalFeatureValue =
-  | {
-      symbolic: AuthoredRef[];
-    }
-  | {
-      complex: CanonicalFeature[];
-    };
 /**
  * Why a word has no segmentation.
  */
@@ -643,6 +699,10 @@ export type ErrorCode =
   | "unknown_form"
   | "unsupported_schema_version"
   | "lexicon_unavailable"
+  | "lexicon_unreadable"
+  | "lexicon_schema_unsupported"
+  | "lexicon_invalid"
+  | "lexicon_grammar_mismatch"
   | "internal";
 
 /**
@@ -853,6 +913,40 @@ export interface CheckItem {
 export interface CheckRun {
   language: string;
   text: string;
+}
+export interface LexiconDocument {
+  entries: SuppliedEntry[];
+  glossLanguage?: string | null;
+  grammarName: string;
+  schemaVersion: number;
+  signatures: ClassSignature[];
+  sourceGrammarFingerprint: string;
+}
+export interface SuppliedEntry {
+  authority: EntryAuthority;
+  dateCreated: string;
+  dateModified: string;
+  gloss: string;
+  id: string;
+  signatures: string[];
+  state: ValidationState;
+  stem: string;
+}
+export interface ClassSignature {
+  canonicalEncoding: string;
+  entryCount: number;
+  features: CanonicalFeature[];
+  id: string;
+  mpr: AuthoredRef[];
+  pos?: AuthoredRef | null;
+}
+export interface CanonicalFeature {
+  feature: AuthoredRef;
+  value: CanonicalFeatureValue;
+}
+export interface AuthoredRef {
+  id: string;
+  label: string;
 }
 /**
  * One query: a name and the grammar objects whose use it asks about.
@@ -1124,14 +1218,6 @@ export interface StemClass {
    * True when the class's part of speech, or one above it, is GOLD ProperNoun in the project. Absent means unknown or not a proper noun.
    */
   properNoun?: boolean | null;
-}
-export interface CanonicalFeature {
-  feature: AuthoredRef;
-  value: CanonicalFeatureValue;
-}
-export interface AuthoredRef {
-  id: string;
-  label: string;
 }
 /**
  * The answer to `match`.
@@ -1537,6 +1623,40 @@ export interface StemParse {
    * The position of the added stem in `morphemes`; absent when the parser names none.
    */
   rootIndex?: number | null;
+}
+/**
+ * The answer to `lexicon`: the lexicon's own import report, then what a client needs to show the result.
+ */
+export interface LexiconAnswer {
+  changed: boolean;
+  compatibleMigration: boolean;
+  /**
+   * Entries in the document, whatever their state.
+   */
+  entryCount: number;
+  exactMatch: boolean;
+  /**
+   * The entries of `inactiveEntries` with their stem and why, at most 100, in entry-id order.
+   */
+  inactive: InactiveEntry[];
+  inactiveEntries: string[];
+  revision: string;
+  supersededEntries: string[];
+  /**
+   * True when `inactive` lists fewer entries than `inactiveEntries` has.
+   */
+  truncated: boolean;
+}
+/**
+ * An entry the document carries that the grammar cannot use: it stays in the lexicon and adds no root.
+ */
+export interface InactiveEntry {
+  /**
+   * Why, as the loader reports it: `invalidShape` or `missingSignature:<sig id>`.
+   */
+  diagnostics: string[];
+  id: string;
+  stem: string;
 }
 /**
  * The answer to `cancel`.

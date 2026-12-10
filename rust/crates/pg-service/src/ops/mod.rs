@@ -4,6 +4,7 @@ pub mod check;
 pub mod effects;
 pub mod generate;
 pub mod inventory;
+pub mod lexicon;
 pub mod match_;
 pub mod parse;
 #[cfg(feature = "screen")]

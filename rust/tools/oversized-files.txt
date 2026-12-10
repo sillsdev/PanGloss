@@ -8,10 +8,10 @@ rust/crates/pg-conformance-fixtures/src/lib.rs	2226
 rust/crates/pg-facts/src/phonology.rs	1593
 rust/crates/pg-facts/src/stats.rs	2267
 rust/crates/pg-foma/src/emit.rs	4616
-rust/crates/pg-grammar-model/src/model.rs	2039
+rust/crates/pg-grammar-model/src/model.rs	2018
 rust/crates/pg-grammar/src/compile/affixes.rs	1764
-rust/crates/pg-grammar/src/compile/tests.rs	8580
-rust/crates/pg-grammar/src/load.rs	2466
+rust/crates/pg-grammar/src/compile/tests.rs	8532
+rust/crates/pg-grammar/src/load.rs	2383
 rust/crates/pg-parse/src/why_not/engine.rs	1731
 rust/crates/pg-rules/src/word.rs	1541
 rust/crates/pg-service/src/ops/effects.rs	1841

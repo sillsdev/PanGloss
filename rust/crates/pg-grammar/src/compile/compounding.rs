@@ -57,7 +57,7 @@ pub(crate) fn build(
         match rule.head_side() {
             Some(head_side) => {
                 if let Some(id) = build_endo(rule, head_side, max_apps, ctx, acc)? {
-                    apply_before_compounding(snapshot, rule.guid(), &[id], acc)?;
+                    apply_before_compounding(snapshot, rule, &[id], ctx);
                     morphology_mrules.push(id);
                     ctx.represent_via(LineageTarget::MRule(id.0), key);
                 }
@@ -67,7 +67,7 @@ pub(crate) fn build(
                 if ids.is_empty() {
                     // `build_exo` records the issue at the failed requirement.
                 } else {
-                    apply_before_compounding(snapshot, rule.guid(), &ids, acc)?;
+                    apply_before_compounding(snapshot, rule, &ids, ctx);
                     // Both ids are always pushed to the same stratum list, so they survive/die together; the shared key rides on either one's lineage.
                     ctx.represent_via(LineageTarget::MRule(ids[0].0), key.clone());
                     for (&member_id, role) in ids.iter().zip([roles::EXO_RIGHT, roles::EXO_LEFT]) {
@@ -92,50 +92,48 @@ pub(crate) fn build(
     Ok(())
 }
 
-/// Copies the rule's LT-22721 options onto its compiled rule(s), then refuses an option the engine does not honour yet.
-fn apply_before_compounding(
-    snapshot: &Snapshot,
-    rule_guid: &str,
-    ids: &[MRuleId],
-    acc: &mut Acc,
-) -> Result<(), GrammarError> {
+/// Looks up the rule's LT-22721 options. The engine does not honour them yet (PanGloss #905, divergence 143), and hc.dll does not know them, so the rule compiles with both off and one warning per rule names what was dropped.
+fn apply_before_compounding(snapshot: &Snapshot, rule: &CompoundRule, ids: &[MRuleId], ctx: &Ctx) {
     let Some(opts) = snapshot
         .morphology
         .parser_parameters
         .compound_rule_before_compounding
         .iter()
-        .find(|o| o.compound_rule == rule_guid)
+        .find(|o| o.compound_rule == rule.guid())
     else {
-        return Ok(());
+        return;
     };
-    for id in ids {
-        let MorphRuleDef::Compounding(def) = &mut acc.mrules[id.0 as usize] else {
-            continue;
-        };
-        def.inflect_before_compounding = opts.inflect_before_compounding;
-        def.derive_before_compounding = opts.derive_before_compounding;
-        refuse_before_compounding(def)?;
+    let set = before_compounding_names(
+        opts.inflect_before_compounding,
+        opts.derive_before_compounding,
+    );
+    if set.is_empty() || ids.is_empty() {
+        return;
     }
-    Ok(())
+    ctx.note(
+        ImportWarningCode::CompoundBeforeCompoundingNotHonoured,
+        IssueClass::UnrepresentableForHc,
+        SourceRef {
+            kind: FwClass::MoCompoundRule,
+            id: rule.guid().to_string(),
+        },
+        format!(
+            "compound rule '{}' sets {}, which this build does not honour yet, so the rule compiles with the option off (#905, divergence 143)",
+            rule.name(),
+            set.join(" and ")
+        ),
+    );
 }
 
-/// Until the engine honours the options (PanGloss #905, divergence 143), a grammar that sets one is refused by name rather than parsed as if it were off.
-pub(crate) fn refuse_before_compounding(rule: &CompoundingRuleDef) -> Result<(), GrammarError> {
+pub(crate) fn before_compounding_names(inflect: bool, derive: bool) -> Vec<&'static str> {
     let mut set = Vec::new();
-    if rule.inflect_before_compounding {
+    if inflect {
         set.push("inflectBeforeCompounding (FieldWorks LT-22721)");
     }
-    if rule.derive_before_compounding {
+    if derive {
         set.push("deriveBeforeCompounding (proposal, sillsdev/machine#676)");
     }
-    if set.is_empty() {
-        return Ok(());
-    }
-    Err(GrammarError::Semantic(format!(
-        "compound rule '{}' sets {}, which this build does not honour yet (#905, divergence 143)",
-        rule.name.as_deref().unwrap_or(&rule.xml_id),
-        set.join(" and ")
-    )))
+    set
 }
 
 /// A stated form is the non-head's stem choice only; on a head or either exocentric side FieldWorks ignores it (HCLoader.cs:1891-2035), so it is dropped with a warning rather than becoming the word's features (divergence 142, #939).
