@@ -12,6 +12,7 @@ use pg_analyzer::{CheckStatus, LimitReason, WordCheck, WordChecker};
 use pg_lexicon::Revision;
 use pg_parse::{AnalysisProvenance, ParseOptions, StopReasons, WordAnalysis};
 use serde::Serialize;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::{Bounds, CallCtx, Session};
 
@@ -146,6 +147,13 @@ impl Session {
     /// bound the request named is kept only when no limit stopped it, since a larger bound could have finished it.
     pub fn check_word_bounded(&self, word: &str, bounds: &Bounds) -> Arc<WordVerdict> {
         let (revision, morpher, overridden) = self.parse_view();
+        // The cache holds one verdict per NFD wordform; the engine matches in NFD, so the form asked changes nothing.
+        let word: std::borrow::Cow<'_, str> = if unicode_normalization::is_nfd(word) {
+            word.into()
+        } else {
+            word.nfd().collect::<String>().into()
+        };
+        let word: &str = &word;
         let key = VerdictKey {
             grammar_id: self.grammar_id().to_string(),
             config_hash: self.config_hash().to_string(),

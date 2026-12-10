@@ -521,6 +521,8 @@ struct LoadedGrammar {
     grammar: Arc<Grammar>,
     warnings: Vec<pg_snapshot::Warning>,
     stored_analyses: Vec<pg_fwdata::StoredAnalysis>,
+    /// The wordforms a person marked correct or incorrect in a FieldWorks project; empty for any other input.
+    wordform_spellings: Vec<pg_fwdata::WordformSpelling>,
     metadata: Option<rich_trace::TraceMetadata>,
     stats_identity: LoadedStatsIdentity,
     substrate: pg_grammar::compile::issues::SubstrateReport,
@@ -652,6 +654,7 @@ fn load_grammar_unrecorded(
                 grammar: Arc::new(output.grammar),
                 warnings: output.warnings,
                 stored_analyses: Vec::new(),
+                wordform_spellings: Vec::new(),
                 metadata,
                 stats_identity,
                 substrate: output.substrate,
@@ -691,6 +694,7 @@ fn load_grammar_unrecorded(
                 }
             }
             let stored_analyses = report.stored_analyses;
+            let wordform_spellings = report.wordform_spellings;
             if let Some(source_bytes) = source_bytes.as_deref() {
                 let bytes_after_import =
                     fs::read(path).map_err(|e| format!("read {path} after import: {e}"))?;
@@ -771,6 +775,7 @@ fn load_grammar_unrecorded(
                 grammar: Arc::new(output.grammar),
                 warnings: output.warnings,
                 stored_analyses,
+                wordform_spellings,
                 metadata,
                 stats_identity,
                 substrate: output.substrate,
@@ -808,6 +813,7 @@ fn load_grammar_unrecorded(
                 grammar,
                 warnings,
                 stored_analyses: Vec::new(),
+                wordform_spellings: Vec::new(),
                 metadata,
                 stats_identity,
                 substrate: Default::default(),
@@ -825,39 +831,6 @@ pub(crate) fn load_grammar(
     Ok((loaded.grammar, loaded.warnings))
 }
 
-pub(crate) fn load_grammar_with_trace_metadata(
-    path: &str,
-) -> Result<
-    (
-        Arc<Grammar>,
-        Vec<pg_snapshot::Warning>,
-        rich_trace::TraceMetadata,
-    ),
-    String,
-> {
-    let (grammar, warnings, metadata) = load_grammar_for_serve(path)?;
-    Ok((grammar, warnings, metadata))
-}
-
-/// `load_grammar_with_trace_metadata` that also keeps the project's stored analyses, which `serve`'s `health` op compares; empty for a snapshot or grammar XML.
-pub(crate) fn load_grammar_for_serve(
-    path: &str,
-) -> Result<
-    (
-        Arc<Grammar>,
-        Vec<pg_snapshot::Warning>,
-        rich_trace::TraceMetadata,
-    ),
-    String,
-> {
-    let loaded = load_grammar_impl(path, true, StatsIdentityRequest::None)
-        .map_err(|error| error.into_command_error())?;
-    let metadata = loaded
-        .metadata
-        .ok_or_else(|| "rich trace metadata was not captured".to_string())?;
-    grammar_health::echo_substrate_report(&loaded.substrate);
-    Ok((loaded.grammar, loaded.warnings, metadata))
-}
 fn load_diagnostic_grammar(
     path: &str,
 ) -> Result<(LoadedGrammar, diagnostic::SlotBindings), String> {
@@ -1507,6 +1480,7 @@ fn run_batch_impl(
             grammar,
             warnings,
             stored_analyses: Vec::new(),
+            wordform_spellings: Vec::new(),
             metadata: None,
             stats_identity: LoadedStatsIdentity::None,
             substrate: Default::default(),

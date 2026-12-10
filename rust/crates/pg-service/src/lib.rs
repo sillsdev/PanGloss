@@ -29,6 +29,7 @@ pub mod schema;
 #[cfg(feature = "screen")]
 pub mod screen;
 pub mod session;
+mod spelling_overlay;
 pub mod stop;
 pub mod trace_render;
 pub mod verdict;
@@ -43,6 +44,7 @@ pub use session::{
     DictionaryEntry, Direction, Engine, GrammarIdParts, GrammarSource, LoadReport, LoadTiming,
     Ready, Session, Source, WritingSystemEntry, WritingSystems,
 };
+pub use spelling_overlay::{SpellingMark, SpellingOverlay};
 pub use stop::StopReason;
 pub use verdict::{OfficialOutcome, Status, WordVerdict};
 

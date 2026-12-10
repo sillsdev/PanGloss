@@ -13,8 +13,7 @@ use pg_stats::WorkCap;
 
 use crate::{
     cli_args, diagnostic, grammar_health, load_diagnostic_grammar, load_grammar,
-    load_grammar_with_trace_metadata, parse_word_mem_cap, parse_work_cap, retire, validate_details,
-    DEFAULT_WORK_CAP,
+    parse_word_mem_cap, parse_work_cap, retire, validate_details, DEFAULT_WORK_CAP,
 };
 
 /// `parse <grammar> <word> [flags...]`: traces, glosses, and/or realizes exactly one word's analyses. Flag semantics are detailed in the top-level usage banner; `--gloss`/`--natural-gloss` never touch the `word\tsignature` parity line, and a missing default-resolved realize-map sidecar degrades to empty while an explicitly named one failing is a hard error.
@@ -134,7 +133,8 @@ fn run_parse_impl(
             loaded.metadata.expect("diagnostic grammar identity"),
         )
     } else if trace_details {
-        load_grammar_with_trace_metadata(grammar_path)?
+        let load = crate::serve::load_grammar_for_serve(grammar_path)?;
+        (load.grammar, load.warnings, load.metadata)
     } else if let Some(ids) = &without_arg {
         let (grammar, warnings) = retire::load_without(grammar_path, ids, "--without")?;
         (grammar, warnings, rich_trace::TraceMetadata::default())

@@ -640,9 +640,9 @@ export type WordStatus = "ok" | "unsegmentable" | "incomplete";
  */
 export type MayApply = "unknown" | "notOnForm";
 /**
- * The form of the word the grammar accepted.
+ * What decided the word's spelling beyond the source's own verdict: the form of the word the source accepted, or the FieldWorks `SpellingStatus` a person set.
  */
-export type CaseForm = "written" | "lowercase";
+export type CaseForm = ("written" | "lowercase") | "approved" | "rejected";
 /**
  * Which kind of resource answered a check: the language's one spelling source.
  */
@@ -1481,7 +1481,7 @@ export interface CheckAnswer {
  */
 export interface CheckResult {
   /**
-   * For `accepted`: which form of the word the grammar accepted.
+   * For `accepted`: which form of the word the source accepted, or `approved`. For `misspelled`: `rejected` when a person marked the wordform incorrect in FieldWorks, else absent.
    */
   form?: CaseForm | null;
   /**

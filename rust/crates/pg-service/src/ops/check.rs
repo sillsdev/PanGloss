@@ -7,12 +7,14 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::bounds::Bounds;
 use crate::envelope::{ErrorBody, OpRequest};
 use crate::session::{Session, SpellingSource};
 use crate::verdict::{Status, WordVerdict};
 use crate::Source;
+use crate::SpellingMark;
 use crate::StopReason;
 
 const VERSION: u32 = 1;
@@ -34,13 +36,17 @@ pub enum CasePolicy {
     Exact,
 }
 
-/// The form of the word the grammar accepted.
+/// What decided the word's spelling beyond the source's own verdict: the form of the word the source accepted, or the FieldWorks `SpellingStatus` a person set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum CaseForm {
     Written,
     Lowercase,
+    /// A person marked the wordform correct in FieldWorks: accepted whatever the grammar says.
+    Approved,
+    /// A person marked the wordform incorrect in FieldWorks: flagged whatever the grammar says.
+    Rejected,
 }
 
 /// A `check` request.
@@ -178,7 +184,7 @@ pub struct CheckResult {
     /// Which kind of resource decided: the language's one spelling source, a grammar or a dictionary. Absent for `mixed`, `unknown-language` and `skipped`, where nothing was asked.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<Source>,
-    /// For `accepted`: which form of the word the grammar accepted.
+    /// For `accepted`: which form of the word the source accepted, or `approved`. For `misspelled`: `rejected` when a person marked the wordform incorrect in FieldWorks, else absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub form: Option<CaseForm>,
     /// For `incomplete`: why the search could not say (`capped`, `capture_capped`, `timed_out`, `invalid_shape`); absent when a cancel stopped it.
@@ -208,6 +214,7 @@ pub fn describe() -> Value {
         "request": REQUEST_FIELDS,
         "check": CHECK_FIELDS,
         "sources": ["grammar", "dictionary"],
+        "forms": ["written", "lowercase", "approved", "rejected"],
         "statuses": ["accepted", "misspelled", "unknown-language", "mixed", "incomplete", "skipped"],
         "casePolicies": ["written-then-lower", "exact"],
         "errors": ERROR_CODES,
@@ -328,16 +335,53 @@ fn result(status: Status) -> CheckResult {
     }
 }
 
+/// The person's FieldWorks decision on the word, if any, over the source's verdict: the written form's mark first, then the lowercase form's when the policy asks it.
+fn apply_spelling_overlay(
+    session: &Session,
+    word: &str,
+    policy: CasePolicy,
+    judged: Judged,
+) -> Judged {
+    let overlay = session.spelling_overlay();
+    if overlay.is_empty() {
+        return judged;
+    }
+    let lower = word.to_lowercase();
+    let mark = overlay.mark_of(word).or_else(|| {
+        (policy == CasePolicy::WrittenThenLower && lower != word)
+            .then(|| overlay.mark_of(&lower))
+            .flatten()
+    });
+    match mark {
+        Some(SpellingMark::Approved) => Judged {
+            status: Status::Accepted,
+            form: Some(CaseForm::Approved),
+            limits: Vec::new(),
+        },
+        Some(SpellingMark::Rejected) => Judged {
+            status: Status::Misspelled,
+            form: Some(CaseForm::Rejected),
+            limits: Vec::new(),
+        },
+        None => judged,
+    }
+}
+
 /// One dictionary's verdict on a word under the case policy; a dictionary never stops short.
 pub(super) fn judge_dictionary(
     pack: &pg_analyzer::DictionaryPack,
     word: &str,
     policy: CasePolicy,
 ) -> Judged {
+    // Packs are not normalised; a published one is NFC nearly always, so the NFC form is asked first.
+    let ask = |form: &str| {
+        let nfc: String = form.nfc().collect();
+        pack.accepts(&nfc) || (nfc != form && pack.accepts(form))
+    };
     let lower = word.to_lowercase();
-    let form = if pack.accepts(word) {
+    let form = if ask(word) {
         Some(CaseForm::Written)
-    } else if policy == CasePolicy::WrittenThenLower && lower != word && pack.accepts(&lower) {
+    } else if policy == CasePolicy::WrittenThenLower && lower != word && ask(&lower) {
         Some(CaseForm::Lowercase)
     } else {
         None
@@ -391,6 +435,8 @@ fn check_one(
         }
         (None, None) => unreachable!("validated to carry a word or runs"),
     };
+    // The one normalization point: the verdict cache, the dedupe and the overlay all key on NFD.
+    let word: &str = &word.nfd().collect::<String>();
     let order: Vec<Option<&str>> = match run_language {
         Some(tag) => vec![Some(tag)],
         None => language_order(request, check),
@@ -417,7 +463,11 @@ fn check_one(
     for (language, spelling_source) in held {
         let (source, judged) = match spelling_source {
             SpellingSource::Grammar => {
-                (Source::Grammar, judge(verdicts, word, request.case_policy))
+                let judged = judge(verdicts, word, request.case_policy);
+                (
+                    Source::Grammar,
+                    apply_spelling_overlay(session, word, request.case_policy, judged),
+                )
             }
             SpellingSource::Dictionary(pack) => (
                 Source::Dictionary,
@@ -449,7 +499,7 @@ fn check_one(
         status: judged.status,
         language,
         source: Some(source),
-        form: None,
+        form: judged.form,
         limits: judged.limits,
     }
 }

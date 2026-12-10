@@ -162,6 +162,8 @@ pub struct Session {
     segmentation: Segmentation,
     /// The Hunspell packs this session holds, one per language, none for the grammar's language. See [`Session::with_dictionaries`].
     dictionaries: Vec<DictionaryPack>,
+    spelling: crate::SpellingOverlay,
+    /// The `screen` op's cascade and the one `check` parses by, each built in the background on first use and kept.
     /// The cascade the `screen` op and `suggest` read, built in the background on first use and kept.
     #[cfg(feature = "screen")]
     screens: Arc<crate::screen::builds::ScreenBuilds>,
@@ -262,6 +264,7 @@ impl Session {
             config_hash,
             segmentation,
             dictionaries: Vec::new(),
+            spelling: crate::SpellingOverlay::default(),
             #[cfg(feature = "screen")]
             screens,
         }
@@ -364,6 +367,16 @@ impl Session {
         };
         self.config_hash = hash_config(&identity);
         Ok(self)
+    }
+
+    /// Gives the session the spelling decisions a person made in the project. They bind the grammar's language only and are no part of the grammar's or the configuration's identity: they change what `check` answers, never what parses.
+    pub fn with_spelling_overlay(mut self, overlay: crate::SpellingOverlay) -> Self {
+        self.spelling = overlay;
+        self
+    }
+
+    pub(crate) fn spelling_overlay(&self) -> &crate::SpellingOverlay {
+        &self.spelling
     }
 
     /// The Hunspell packs this session holds.

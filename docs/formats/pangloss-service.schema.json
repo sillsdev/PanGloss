@@ -402,12 +402,26 @@
       ]
     },
     "CaseForm": {
-      "description": "The form of the word the grammar accepted.",
-      "enum": [
-        "written",
-        "lowercase"
-      ],
-      "type": "string"
+      "description": "What decided the word's spelling beyond the source's own verdict: the form of the word the source accepted, or the FieldWorks `SpellingStatus` a person set.",
+      "oneOf": [
+        {
+          "enum": [
+            "written",
+            "lowercase"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "approved",
+          "description": "A person marked the wordform correct in FieldWorks: accepted whatever the grammar says.",
+          "type": "string"
+        },
+        {
+          "const": "rejected",
+          "description": "A person marked the wordform incorrect in FieldWorks: flagged whatever the grammar says.",
+          "type": "string"
+        }
+      ]
     },
     "CasePolicy": {
       "description": "How a word's case is treated before the grammar sees it. The engine itself is case-exact.",
@@ -514,7 +528,7 @@
               "type": "null"
             }
           ],
-          "description": "For `accepted`: which form of the word the grammar accepted."
+          "description": "For `accepted`: which form of the word the source accepted, or `approved`. For `misspelled`: `rejected` when a person marked the wordform incorrect in FieldWorks, else absent."
         },
         "language": {
           "description": "The language that decided: the accepting one for `accepted`, else the first of the set this session holds. Absent for `mixed`, `unknown-language` and `skipped`, and for a grammar with no writing systems when the check named none.",
