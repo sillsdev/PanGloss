@@ -7,21 +7,14 @@ using System.Reflection;
 namespace XampleProjector
 {
 	/// <summary>
-	/// The FieldWorks 9.3.10 (net48, x64) file versions this tool was built and verified
-	/// against. A mismatch means the install underneath has drifted from what was verified,
+	/// The FieldWorks (net48, x64) file versions of the selected <see cref="PinSet"/> this tool was
+	/// verified against. A mismatch means the install underneath has drifted from what was verified,
 	/// so startup refuses rather than silently projecting against an unverified FieldWorks build.
 	/// </summary>
 	internal static class FieldWorksPins
 	{
-		internal static readonly IReadOnlyDictionary<string, string> ExpectedFileVersions = new Dictionary<string, string>
-		{
-			["ParserCore.dll"] = "9.3.10.1452",
-			["SIL.LCModel.dll"] = "11.0.0.55173",
-			["SIL.Machine.dll"] = "3.8.2.0",
-			["SIL.Machine.Morphology.HermitCrab.dll"] = "3.8.2.0",
-			["XAmpleManagedWrapper.dll"] = "9.3.10.1452",
-			["xample64.dll"] = "3.12.23.21",
-		};
+		/// <summary>The selected set; chosen once in Main from PANGLOSS_FIELDWORKS_PINS before any check runs.</summary>
+		internal static PinSet Selected { get; set; }
 
 		internal readonly struct PinMismatch
 		{
@@ -39,12 +32,12 @@ namespace XampleProjector
 
 		/// <summary>
 		/// Checks file versions directly from disk (never loads assemblies), so this works
-		/// uniformly for the managed pins and the native xample64.dll pin.
+		/// uniformly for the managed pins and the native XAmple DLL pin.
 		/// </summary>
 		internal static IReadOnlyList<PinMismatch> Verify(string fieldWorksDir)
 		{
 			var mismatches = new List<PinMismatch>();
-			foreach (var pin in ExpectedFileVersions)
+			foreach (var pin in Selected.Files)
 			{
 				var path = Path.Combine(fieldWorksDir, pin.Key);
 				if (!File.Exists(path))
@@ -94,7 +87,7 @@ namespace XampleProjector
 				return;
 			}
 
-			var expectedVersion = ExpectedFileVersions[pinnedFileName];
+			var expectedVersion = Selected.Files[pinnedFileName];
 			var loadedVersion = FileVersionInfo.GetVersionInfo(loadedPath).FileVersion;
 			if (loadedVersion != expectedVersion)
 				mismatches.Add(new PinMismatch(pinnedFileName, expectedVersion, loadedVersion));
@@ -104,19 +97,16 @@ namespace XampleProjector
 		{
 			var mismatches = new List<PinMismatch>();
 			CheckLoadedAssembly(mismatches, fieldWorksDir, "XAmpleManagedWrapper.dll", typeof(XAmpleManagedWrapper.XAmpleWrapper).Assembly);
-			var expected = Path.GetFullPath(Path.Combine(fieldWorksDir, "xample.dll"));
 			var found = false;
 			using (var process = Process.GetCurrentProcess())
 			{
 				foreach (ProcessModule module in process.Modules)
 				{
-					if (!string.Equals(module.ModuleName, "xample.dll", StringComparison.OrdinalIgnoreCase)) continue;
+					if (!string.Equals(module.ModuleName, PinSet.LoadedXampleModuleName, StringComparison.OrdinalIgnoreCase)) continue;
 					found = true;
-					if (!string.Equals(expected, module.FileName, StringComparison.OrdinalIgnoreCase) ||
-						module.FileVersionInfo.FileVersion != ExpectedFileVersions["xample64.dll"])
-						throw new InvalidOperationException("XAMPLE loaded an unpinned native module: " + module.FileName);
-					if (Sha256.OfFile(module.FileName) != Sha256.OfFile(Path.Combine(fieldWorksDir, "xample64.dll")))
-						throw new InvalidOperationException("loaded xample.dll differs from pinned xample64.dll");
+					var problem = Selected.XampleModuleProblem(fieldWorksDir, module.FileName, module.FileVersionInfo.FileVersion);
+					if (problem != null)
+						throw new InvalidOperationException(problem);
 				}
 			}
 			if (!found || mismatches.Count != 0)

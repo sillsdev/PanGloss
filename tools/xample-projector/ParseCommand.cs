@@ -79,10 +79,10 @@ namespace XampleProjector
 					return ExitCodes.ParseEngineFailure;
 				}
 			}
-			var cdTablePath = Path.Combine(fieldWorksDir, "Language Explorer", "Configuration", "Grammar", "cd.tab");
-			if (!File.Exists(cdTablePath))
+			var missingSupportFile = XampleSupportFiles.MissingFileMessage(fieldWorksDir);
+			if (missingSupportFile != null)
 			{
-				Console.Error.WriteLine("Parse engine load failure: missing XAMPLE file: {0}", cdTablePath);
+				Console.Error.WriteLine("Parse engine load failure: {0}", missingSupportFile);
 				return ExitCodes.ParseEngineFailure;
 			}
 
@@ -130,7 +130,7 @@ namespace XampleProjector
 					var loadedAdctlPath = Path.Combine(dynamicFilesDir, database + "adctl.txt");
 					var effectiveCaps = ReadEffectiveCaps(loadedAdctlPath);
 					var maxAnalysesToReturn = maxAnalysesOverride ?? DefaultMaxAnalysesToReturn;
-					var fixedFilesDir = Path.Combine(fieldWorksDir, "Language Explorer", "Configuration", "Grammar");
+					var fixedFilesDir = XampleSupportFiles.FixedFilesDir(fieldWorksDir);
 
 					using (var xample = new LoggedXampleWrapper())
 					{
@@ -152,7 +152,7 @@ namespace XampleProjector
 						foreach (var word in words)
 							wordResults.Add(ParseOneWord(cache, xample, word));
 
-						var xample64Path = Path.Combine(fieldWorksDir, "xample64.dll");
+						var xamplePath = Path.Combine(fieldWorksDir, FieldWorksPins.Selected.XampleDllName);
 						// runtime vs. adctl are different provenances (SetParameter vs. a baked-in file); nest, don't flatten.
 						var parametersJson = new JObject
 						{
@@ -169,10 +169,11 @@ namespace XampleProjector
 							[Fields.Database] = database,
 							[Fields.SourceSha256] = Sha256.OfFile(projectPath),
 							["loadedEnginePinsVerified"] = true,
+							[Fields.PinSet] = FieldWorksPins.Selected.Name,
 							// AmpleReportVersion is never called by the public managed wrapper surface
 							// (XAmpleWrapper/IXAmpleWrapper expose no such method), so the pinned
-							// xample64.dll file version is the only honest answer here.
-							[Fields.EngineVersion] = File.Exists(xample64Path) ? FileVersionInfo.GetVersionInfo(xample64Path).FileVersion : null,
+							// pinned XAmple DLL file version is the only honest answer here.
+							[Fields.EngineVersion] = File.Exists(xamplePath) ? FileVersionInfo.GetVersionInfo(xamplePath).FileVersion : null,
 							[Fields.Parameters] = parametersJson,
 							[Fields.Words] = wordResults,
 							["nativeLog"] = Path.GetFileName(outPath + ".xample.log"),

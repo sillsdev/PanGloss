@@ -73,7 +73,7 @@ namespace XampleProjector
 			CheckRequiredFieldsForMode(document, problems);
 			CheckSchemaVersion(document, problems);
 			CheckSha256Fields(document, problems);
-			CheckAssemblyVersionKeys(document, problems);
+			CheckPinSetRecord(document, problems);
 			CheckNoAbsolutePaths(document, problems);
 			CheckParseParametersShape(document, problems);
 
@@ -176,18 +176,12 @@ namespace XampleProjector
 			}
 		}
 
-		private static void CheckAssemblyVersionKeys(JObject document, List<string> problems)
+		private static void CheckPinSetRecord(JObject document, List<string> problems)
 		{
-			if (!(document[Fields.AssemblyVersions] is JObject assemblyVersions))
-				return;
-
-			var expectedKeys = new HashSet<string>(FieldWorksPins.ExpectedFileVersions.Keys);
-			var actualKeys = new HashSet<string>(assemblyVersions.Properties().Select(p => p.Name));
-
-			foreach (var missing in expectedKeys.Except(actualKeys))
-				problems.Add($"\"{Fields.AssemblyVersions}\" is missing pinned key \"{missing}\"");
-			foreach (var extra in actualKeys.Except(expectedKeys))
-				problems.Add($"\"{Fields.AssemblyVersions}\" has an unpinned key \"{extra}\"");
+			var keys = document[Fields.AssemblyVersions] is JObject assemblyVersions
+				? assemblyVersions.Properties().Select(p => p.Name).ToList()
+				: null;
+			problems.AddRange(PinSet.CaptureProblems((string)document[Fields.PinSet], (string)document[Fields.XampleDll], keys));
 		}
 
 		/// <summary>
