@@ -371,6 +371,7 @@ function Get-TestSourceCrateSpecs {
             'serve_transcripts.rs'
             'skills_never_instruct_bare_cargo.rs'
             'slotted_suffix_left_environment.rs'
+            'speller_measure.rs'
             'stats_manifest_roundtrip.rs'
             'stderr_lines_have_codes.rs'
             'stats_memory.rs'
