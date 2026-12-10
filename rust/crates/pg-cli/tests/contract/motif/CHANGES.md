@@ -18,3 +18,4 @@ One line per regeneration: the reason, then the digest of the fixtures it produc
 - trace compounding failures reach the recorder (changes/unreleased/879-compound-recorder-events.md, #879) (fixtures sha256 2a7baa2a175420f3f0cbc5bcd310c9fe20de188da9ff99ffea5597fd070a4f0b)
 - serve parse gains analyses and morphSpans request fields (changes/unreleased/895-serve-parse-analyses.md) (fixtures sha256 8a08da8d059c82e515f5d39be45d908f0d60ed274903d16263c1265dc81f658a)
 - 1080 stems op: snapshot format 4 (changes/unreleased/1080-stems-op.md) (fixtures sha256 d465d75887ee94a91939faebdc822905381fb8afa16bb04949621b64a3eada5d)
+- inventory answers stemClasses (additive, #1080) (fixtures sha256 f954a315d19c4b84f7357377b324eb87951a041c74a3c0de55a2574eb491e36d)
