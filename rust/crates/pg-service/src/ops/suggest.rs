@@ -178,7 +178,7 @@ pub enum ScreenState {
 /// Most edits a search makes without the screen.
 const MAX_EDITS_WITHOUT_SCREEN: u64 = 1;
 
-/// The screen's state on this build; a first build the request stops is `Unavailable`, unkept.
+/// The screen's state: `Unavailable` when the session's background build is not done by the request's own deadline; the build goes on.
 fn screen_state(session: &Session, bounds: &Bounds, timeout: Duration) -> ScreenState {
     // The screen knows the grammar's own roots only; a supplied root would be screened out of a word it makes valid.
     if session.lexicon_has_roots() {
@@ -830,7 +830,7 @@ mod tests {
         }
 
         #[test]
-        fn a_stopped_no_guess_build_is_not_kept_and_the_next_suggest_builds_again() {
+        fn a_request_stopped_during_the_no_guess_build_leaves_it_running_for_the_next_suggest() {
             let session = guessing(EngineConfig::cli());
             let stopped = Interrupt::from_poll(|| Some(InterruptReason::Deadline));
             assert!(matches!(

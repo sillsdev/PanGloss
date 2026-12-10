@@ -11,6 +11,7 @@ mod ball;
 mod ball_gate;
 #[cfg(test)]
 mod ball_tests;
+pub(crate) mod builds;
 mod outcome;
 mod query_file;
 mod query_run;
@@ -113,8 +114,8 @@ impl ScreenSession {
     }
 
     /// [`Self::build`] under `limits`: its byte ceiling, and the `interrupt` it checks between construction operations,
-    /// stopping with that reason. A stopped build says nothing about the grammar, so there is no session to keep: the
-    /// next request builds again (ADR 0017).
+    /// stopping with that reason. A stopped build says nothing about the grammar, so there is no session to keep
+    /// (ADR 0017).
     pub fn build_within(
         grammar: Arc<Grammar>,
         guess_roots: bool,
