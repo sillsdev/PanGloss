@@ -116,7 +116,7 @@ impl Default for ReduceCaps {
             max_compose_states: 50_000,
             max_compose_arcs: 500_000,
             max_compose_work: 50_000_000,
-            compose_keep_percent: 300,
+            compose_keep_percent: 600,
             compose_max_arcs_per_state: 150,
         }
     }
