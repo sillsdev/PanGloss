@@ -1750,3 +1750,341 @@ fn a_mixed_query_answers_maybe_when_the_non_compound_member_marks_the_word() {
     let q: Vec<&str> = rows.iter().map(|r| row_answer(r, "q")).collect();
     assert_eq!(q, ["maybe", "no", "no"]);
 }
+
+/// The morpheme forms of every reading of one `parse` output line (`word<TAB>gloss|form+form;...`).
+fn reading_forms(parse: &str) -> Vec<Vec<String>> {
+    let Some((_, readings)) = parse.trim_end().split_once('\t') else {
+        return Vec::new();
+    };
+    readings
+        .split(';')
+        .filter_map(|r| r.split_once('|'))
+        .map(|(_, forms)| {
+            forms
+                .split('+')
+                .map(|f| f.trim_start_matches('?').to_string())
+                .collect()
+        })
+        .collect()
+}
+
+/// `true` when some reading of `parse` contains a morpheme with every one of `forms` (all forms in one reading).
+fn uses_forms(parse: &str, forms: &[&str]) -> bool {
+    reading_forms(parse)
+        .iter()
+        .any(|r| forms.iter().all(|f| r.iter().any(|m| m == f)))
+}
+
+fn parse_in(path: &Path, word: &str) -> String {
+    let o = Command::new(BIN)
+        .arg("parse")
+        .arg(path)
+        .arg(word)
+        .arg("--guess=false")
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "parse {word}");
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+/// One mark kind (#1405): a word the marks answer `no` for must have no real HermitCrab reading that uses the marked object.
+struct Soundness {
+    name: &'static str,
+    /// The base project the kind of grammar needs (`environment` is the plain one, `phon-rule` keeps the rule).
+    setup: fn(&mut Value),
+    /// The edit the object's mark must cover; `None` skips the changed-word check.
+    edit: Option<fn(&mut Value)>,
+    objects: Value,
+    words: &'static [&'static str],
+    /// Whether one `parse` line uses the marked object in the Baseline (`false`) or edited (`true`) grammar.
+    uses: fn(&str, bool) -> bool,
+}
+
+/// Screens `snapshot` with the marks and parses every word: `no` must never meet a reading that uses the object. Returns the answers and the parses.
+fn sound_on(case: &Soundness, after: bool, snapshot: &Value) -> (Vec<String>, Vec<String>) {
+    let (rows, summary) = screen_objects(snapshot, case.objects.clone(), case.words);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.snapshot.json");
+    std::fs::write(&path, snapshot.to_string()).unwrap();
+    let parses: Vec<String> = case.words.iter().map(|w| parse_in(&path, w)).collect();
+    let answers: Vec<String> = rows
+        .iter()
+        .map(|r| row_answer(r, "q").to_string())
+        .collect();
+    for (i, w) in case.words.iter().enumerate() {
+        assert!(
+            answers[i] != "no" || !(case.uses)(&parses[i], after),
+            "{} (after={after}): `{w}` answers `no` yet its HC reading uses the marked object: {} / {}",
+            case.name,
+            parses[i].trim_end(),
+            summary["queries"]["q"]
+        );
+    }
+    (answers, parses)
+}
+
+fn soundness(case: &Soundness) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut before = base_snapshot(dir.path(), "environment", case.name);
+    (case.setup)(&mut before);
+    let mut after = before.clone();
+    if let Some(edit) = case.edit {
+        edit(&mut after);
+    }
+    assert_keys_survive_named(case.name, &before);
+    assert_keys_survive_named(case.name, &after);
+    let (ans_b, par_b) = sound_on(case, false, &before);
+    let (ans_a, par_a) = sound_on(case, true, &after);
+    // not vacuous: some word uses the object and is marked
+    let used = (0..case.words.len())
+        .filter(|i| (case.uses)(&par_b[*i], false) || (case.uses)(&par_a[*i], true))
+        .count();
+    assert!(
+        used > 0,
+        "{}: no word's parse uses the object, so the case proves nothing: {par_b:?}",
+        case.name
+    );
+    if case.edit.is_some() {
+        let mut changed = 0;
+        for i in 0..case.words.len() {
+            if par_b[i] != par_a[i] {
+                changed += 1;
+                assert!(
+                    ans_b[i] != "no" || ans_a[i] != "no",
+                    "{}: `{}` parses {:?} before and {:?} after, yet both runs answer `no`",
+                    case.name,
+                    case.words[i],
+                    par_b[i],
+                    par_a[i]
+                );
+            }
+        }
+        assert!(changed > 0, "{}: the edit changes no parse", case.name);
+    }
+}
+
+fn assert_keys_survive_named(name: &str, snapshot: &Value) {
+    let typed: pg_snapshot::Snapshot = serde_json::from_value(snapshot.clone()).unwrap();
+    assert_eq!(
+        &serde_json::to_value(&typed).unwrap(),
+        snapshot,
+        "{name}: the snapshot has a key the snapshot types drop"
+    );
+}
+
+const SUF_T: u32 = 0x300;
+const SUF_M: u32 = 0x310;
+
+/// Stem `ba` and two derivational suffixes `-ka` and `-ma`, both Verb to Verb, with an ad hoc prohibition on `-ka` beside `-ma` (`kind` is `morpheme` or `allomorph`).
+fn adhoc_setup(s: &mut Value, kind: &str) {
+    push_entry(s, entry(0x500, "ba", "stem", &[], false, stem(0x500)));
+    for (n, form) in [(SUF_T, "ka"), (SUF_M, "ma")] {
+        let mut e = entry(n, form, "suffix", &[], false, Value::Null);
+        e["msas"] = json!([{"kind": "derivational", "guid": g(n + 2), "from_part_of_speech": g(0xc),
+                             "to_part_of_speech": g(0xc)}]);
+        push_entry(s, e);
+    }
+    let (primary, other) = if kind == "morpheme" {
+        (g(SUF_T + 2), g(SUF_M + 2))
+    } else {
+        (g(SUF_T + 1), g(SUF_M + 1))
+    };
+    s["morphology"]["adhocProhibitions"] = json!([{
+        "kind": kind, "guid": g(0x800), "disabled": false,
+        "primary": primary, "others": [other], "adjacency": "anywhere",
+    }]);
+}
+
+fn drop_adhoc(s: &mut Value) {
+    s["morphology"]["adhocProhibitions"] = json!([]);
+}
+
+const ADHOC_WORDS: &[&str] = &["ba", "baka", "bama", "bakama", "bamaka", "da"];
+
+#[test]
+fn soundness_ad_hoc_morpheme_prohibition_marks_the_affix_msa() {
+    soundness(&Soundness {
+        name: "adhoc-morpheme",
+        setup: |s| adhoc_setup(s, "morpheme"),
+        edit: Some(drop_adhoc),
+        objects: json!([{"kind": "affix", "id": g(SUF_T + 2)}]),
+        words: ADHOC_WORDS,
+        uses: |p, _| uses_forms(p, &["ka"]),
+    });
+}
+
+#[test]
+fn soundness_ad_hoc_morpheme_prohibition_marks_the_other_side_alone() {
+    soundness(&Soundness {
+        name: "adhoc-morpheme-other",
+        setup: |s| adhoc_setup(s, "morpheme"),
+        edit: Some(drop_adhoc),
+        objects: json!([{"kind": "affix", "id": g(SUF_M + 2)}]),
+        words: ADHOC_WORDS,
+        uses: |p, _| uses_forms(p, &["ma"]),
+    });
+}
+
+#[test]
+fn soundness_ad_hoc_allomorph_prohibition_marks_the_affix_msa() {
+    soundness(&Soundness {
+        name: "adhoc-allomorph",
+        setup: |s| adhoc_setup(s, "allomorph"),
+        edit: Some(drop_adhoc),
+        objects: json!([{"kind": "affix", "id": g(SUF_T + 2)}]),
+        words: ADHOC_WORDS,
+        uses: |p, _| uses_forms(p, &["ka"]),
+    });
+}
+
+#[test]
+fn soundness_stem_name_marks_the_entry_and_the_requiring_affix() {
+    soundness(&Soundness {
+        name: "stem-name",
+        setup: stem_name_setup,
+        edit: Some(drop_singular),
+        objects: json!([{"kind": "root", "id": g(0x500)}, {"kind": "affix", "id": g(0x302)}]),
+        words: &["ba", "baa", "da", "daa"],
+        uses: |p, _| uses_forms(p, &["ba"]) || uses_forms(p, &["a"]),
+    });
+}
+
+/// A suffix `t` that requires exception feature `F` of its stem; the stem `da` holds `F` and the stem `ba` does not.
+fn mpr_holder_setup(s: &mut Value) {
+    mpr_setup(s);
+    push_entry(s, entry(0x500, "ba", "stem", &[], false, stem(0x500)));
+    for m in s["lexicon"]["entries"][0]["msas"].as_array_mut().unwrap() {
+        m["exception_features"] = json!([g(MPR)]);
+    }
+}
+
+#[test]
+fn soundness_exception_feature_marks_its_holders_and_testers() {
+    soundness(&Soundness {
+        name: "mpr",
+        setup: mpr_holder_setup,
+        edit: Some(|s| {
+            for m in s["lexicon"]["entries"][0]["msas"].as_array_mut().unwrap() {
+                m.as_object_mut().unwrap().remove("exception_features");
+            }
+        }),
+        objects: json!([{"kind": "feature", "id": g(MPR)}]),
+        words: &["ba", "bat", "da", "dat"],
+        // only `t` still tests `F` once the stem `da` has lost it
+        uses: |p, after| uses_forms(p, &["t"]) || (!after && uses_forms(p, &["da"])),
+    });
+}
+
+const CLASS_P: u32 = 0x80;
+const CLASS_C: u32 = 0x81;
+const CLASS_D: u32 = 0x82;
+const CLASS_Q: u32 = 0x83;
+
+/// Classes `P` > `C` > `D` and a sibling `Q`; the stem `ba` is of class `D`, the stem `ga` has none, and the suffix `t` requires `P`, so `bat` parses through `D`'s ancestry.
+fn class_chain_setup(s: &mut Value) {
+    let class = |n: u32, children: Value| {
+        let mut c = json!({"guid": g(n), "name": format!("c{n}"), "abbreviation": format!("c{n}")});
+        if children != json!([]) {
+            c["children"] = children;
+        }
+        c
+    };
+    s["morphology"]["partsOfSpeech"][0]["inflectionClasses"] = json!([
+        class(
+            CLASS_P,
+            json!([class(CLASS_C, json!([class(CLASS_D, json!([]))]))])
+        ),
+        class(CLASS_Q, json!([])),
+    ]);
+    let mut stem_ba = entry(0x500, "ba", "stem", &[], false, stem(0x500));
+    stem_ba["msas"][0]["inflection_class"] = json!(g(CLASS_D));
+    push_entry(s, stem_ba);
+    push_entry(s, entry(0x510, "ga", "stem", &[], false, stem(0x510)));
+    let mut e = entry(SUF_T, "t", "suffix", &[], false, Value::Null);
+    e["msas"] = json!([{"kind": "derivational", "guid": g(SUF_T + 2), "from_part_of_speech": g(0xc),
+                         "to_part_of_speech": g(0xc), "from_inflection_class": g(CLASS_P)}]);
+    push_entry(s, e);
+}
+
+/// Moves `C` (and with it `D`) from under `P` to under `Q`.
+fn reparent_c(s: &mut Value) {
+    let classes = s["morphology"]["partsOfSpeech"][0]["inflectionClasses"]
+        .as_array_mut()
+        .unwrap();
+    let c = classes[0]["children"].as_array_mut().unwrap().remove(0);
+    classes[0].as_object_mut().unwrap().remove("children");
+    classes[1]["children"] = json!([c]);
+}
+
+const CLASS_WORDS: &[&str] = &["ba", "bat", "ga", "gat", "bata"];
+
+fn class_uses(p: &str) -> bool {
+    uses_forms(p, &["ba"]) || uses_forms(p, &["t"])
+}
+
+/// The class and every descendant, as the answer to #1405 prescribes.
+#[test]
+fn soundness_inflection_class_marks_the_class_and_its_descendants_across_a_reparent() {
+    soundness(&Soundness {
+        name: "class-reparent",
+        setup: class_chain_setup,
+        edit: Some(reparent_c),
+        objects: json!([{"kind": "feature", "id": g(CLASS_C)}, {"kind": "feature", "id": g(CLASS_D)}]),
+        words: CLASS_WORDS,
+        uses: |p, _| class_uses(p),
+    });
+}
+
+/// An affix names the ancestor `P`, so its holder is the affix; a stem of a descendant carries only its own bit and needs its own mark.
+#[test]
+fn soundness_inflection_class_ancestor_mark_covers_the_affix_that_names_it() {
+    soundness(&Soundness {
+        name: "class-ancestor",
+        setup: class_chain_setup,
+        edit: None,
+        objects: json!([{"kind": "feature", "id": g(CLASS_P)}]),
+        words: CLASS_WORDS,
+        // the stem `ba` holds only `D`'s own bit, so `P` alone marks the affix that names it and not the stem
+        uses: |p, _| uses_forms(p, &["t"]),
+    });
+}
+
+/// Suffix `t` of Verb stems only (from POS Verb); `na` is a stem of another category, so `nat` has no parse until the requirement widens.
+fn required_pos_setup(s: &mut Value) {
+    nonhead_setup(s);
+    let mut e = entry(SUF_T, "t", "suffix", &[], false, Value::Null);
+    e["msas"] = json!([{"kind": "derivational", "guid": g(SUF_T + 2), "from_part_of_speech": g(0xc),
+                         "to_part_of_speech": g(0xc)}]);
+    push_entry(s, e);
+}
+
+#[test]
+fn soundness_required_pos_of_an_affix_marks_the_affix() {
+    soundness(&Soundness {
+        name: "required-pos-affix",
+        setup: required_pos_setup,
+        edit: Some(|s| {
+            let msa = &mut s["lexicon"]["entries"]
+                .as_array_mut()
+                .unwrap()
+                .last_mut()
+                .unwrap()["msas"][0];
+            msa["from_part_of_speech"] = json!(g(OTHER_POS));
+        }),
+        objects: json!([{"kind": "affix", "id": g(SUF_T + 2)}]),
+        words: &["ba", "bat", "na", "nat", "kat"],
+        uses: |p, _| uses_forms(p, &["t"]),
+    });
+}
+
+#[test]
+fn soundness_compound_non_head_pos_marks_the_compound_rule() {
+    soundness(&Soundness {
+        name: "compound-nonhead-pos",
+        setup: nonhead_setup,
+        edit: Some(|s| left_of_rule(s)["partOfSpeech"] = json!(g(OTHER_POS))),
+        objects: json!([{"kind": "compound-rule", "id": g(ENDO_RULE)}]),
+        words: NONHEAD_WORDS,
+        uses: |p, _| reading_forms(p).iter().any(|r| r.len() >= 2),
+    });
+}
