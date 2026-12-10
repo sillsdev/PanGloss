@@ -460,7 +460,7 @@ fn screen_works(r: &GrammarRow) -> bool {
 #[test]
 fn speller_measure_harness_runs_on_the_fixture_grammar() {
     let data = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let grammar = data.join("../pg-service/tests/data/suggest-diacritic.xml");
+    let grammar = data.join("tests/data/speller_measure_fixture.xml");
     let words = data.join("tests/data/speller_measure_fixture_words.txt");
     let cfg = Config {
         accepted_words: 6,
