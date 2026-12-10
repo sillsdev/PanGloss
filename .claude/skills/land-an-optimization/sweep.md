@@ -139,6 +139,39 @@ The inventory leaves three choices open; the v0.35.0 sweep took these, and the P
   WSL callgrind result for it labelled provisional (`SKILL.md`, "Timing truth"), and gate on the other grammars.
 - The PMC lock is machine-wide: one grammar per run, one run at a time. Each takes 1 to 6 minutes at 5 repeats.
 
+## Screen (`pangloss screen`, `screen --query`)
+
+Owner ruling 2026-12-10: screen and cascade (FST creation) cost is judged only by Windows instruction counts, with the tool HC uses. "We are
+not optimizing grammars, we are optimizing the FST creation." Every screen PR is judged Before against After on these figures.
+
+- Command: `instruction-compare.ps1 -Command screen -Before <exe> -After <exe> -Set tam,sme -Root <private root>` (PMC only; `--threads 1`;
+  no callgrind). Without `-Set`: `-Grammars`, `-Words` (`word<TAB>count` lines), optional `-Queries` (one `pangloss.screen-queries` file per grammar).
+- Extra screen arguments go through `-BatchArgsFile` (one per line), identical on both sides. Do not pass `--guess=false` on a binary from #1146 on
+  (the flag is gone); a binary before it needs `--guess=false` or the lane grammars are refused at build (`construct.guess-roots`, every word undecided).
+  The script prints each side's `build.status` and counts: a `refused` build means the figures measure a refusal, so read that line first.
+- The grammar set is `rust/tools/instruction-compare/screen-grammars.json`: `gate` = tam, swh, sme, etu (the rig gate); then sena, aweti, indonesian,
+  amharic, mbugwe, ceb. `-Set gate` or `-Set all` take groups; a missing gate grammar refuses, a missing optional one under `all` is skipped with a note.
+  The names, file names and sha256 of each file are checked in; the data is not.
+- Private data (etu, and the lane grammars): a directory outside every checkout, `<root>\<name>\{grammar.fwdata|grammar.xml, types.tsv, queries.json}`,
+  named by `-Root` or `PANGLOSS_SCREEN_COMPARE_ROOT`. On this machine `H:\repos\_screen-compare`, filled from the screen-scoreboard config
+  (`scoreboard-grammars.json`, private, beside `rust/tools/screen-scoreboard.py`; its `out/<name>/types.tsv` samples). Copy the files, compare their
+  sha256 with the manifest, never commit them. Cebuano: use the copy that builds on main (`H:\pg-calib\g\ceb`), plain (no queries).
+- A set with queries measures `screen --query` for the grammars that have one; `-NoQuery` measures the same grammars plain. Run both.
+- What is reported per grammar, three Welch verdicts (ADR 0015) on the same rounds:
+  - build+load: the one-word runs (screen refuses an empty list): grammar load + cascade build + one word;
+  - per-word: full run minus the same round's one-word run (the existing subtraction; the load-ratio refusal is not applied, build+load dominates by design);
+  - total: the full run. The exit code follows total (0 GO, 10 NO-GO, 11 INCONCLUSIVE, 3 any refusal in the three).
+- `-WordRepeat N` screens the list N times over in each full run. A word's cost does not depend on the words before it, so this lifts the per-word
+  figure above the noise of a build of 700M to 3G instructions; use it whenever the per-word verdict reads INCONCLUSIVE.
+- There is no `--phase-marks` on screen, so no direct split of cascade build from grammar load: build+load is one figure. A direct split needs a switch on
+  the command (a CLI surface; propose it to the lead before adding).
+- Procedure from WSL, one run at a time: `herdr-x run win --cwd <windows worktree> --wait -- 'pwsh -NoProfile -File rust/tools/instruction-compare.ps1 -Command screen ...'`;
+  `-Set` takes a comma list (`-Set tam,sme`), not `@(...)`, through `pwsh -File`. Before = the release exe of the last release (`gh release download vX -p pangloss-win-x64.exe`),
+  After = the PR build (or the next release); same grammar, same words, same arguments.
+- Temporary (until stile gives each placement its own sccache port): WSL and Windows share loopback, and both sccache servers default to port 4226,
+  so a Windows build can hit the WSL server and fail (exit 41, "failed to fill whole buffer"). In every Windows build shell set `SCCACHE_SERVER_PORT=4326`
+  and `SCCACHE_DIR=H:\cargo-build-cache\sccache`, run `sccache --show-stats`, and confirm the cache location is the H:\ path before building. Never stop the WSL server.
+
 ## Expected wall per grammar (one side, 1 thread, loaded box)
 
 | grammar | wall |
