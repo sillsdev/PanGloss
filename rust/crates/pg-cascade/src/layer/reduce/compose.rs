@@ -140,7 +140,10 @@ fn step_caps(caps: ReduceCaps, weighed: usize) -> ReduceCaps {
 /// Smallest state and arc room a step gets, so tiny layers are never starved.
 const MIN_STEP_ROOM: usize = 4096;
 
-/// Layers in a repeated block (a unit of at most `MAX_UNIT` layers repeating back to back).
+/// Most copies of one repeating unit that still compose; a longer block stays apart for the screen's cycle detection.
+const MAX_COMPOSED_COPIES: usize = 3;
+
+/// Layers in a repeated block (a unit of at most `MAX_UNIT` layers repeating back to back more than `MAX_COMPOSED_COPIES` times).
 fn in_repeated_block(tables: &[Option<&TableLayer>]) -> Vec<bool> {
     let n = tables.len();
     let mut ids: Vec<usize> = (0..n).collect();
@@ -162,7 +165,7 @@ fn in_repeated_block(tables: &[Option<&TableLayer>]) -> Vec<bool> {
             while j + unit < n && ids[j] == ids[j + unit] {
                 j += 1;
             }
-            if j - first >= unit {
+            if j - first >= unit && (j - first + unit) / unit > MAX_COMPOSED_COPIES {
                 marked[first..j + unit].iter_mut().for_each(|m| *m = true);
             }
         }

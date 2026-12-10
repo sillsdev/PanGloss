@@ -89,42 +89,79 @@ fn compose_run_tally(
                 big_layer(&mut rng, uni, n)
             })
             .collect();
-        let built = with_top(uni, rest);
-        let refs: Vec<&dyn Layer> = built.iter().map(|b| b as &dyn Layer).collect();
-        let composed = ScreenLayers::build_composed_mutated(&built, caps, mutation);
-        t.runs += composed.composed_runs().len() as u64;
-        t.layers_in += built.len() as u64;
-        t.layers_out += composed.layers().len() as u64;
-        let crefs = composed.refs();
-        let mut a = Screen::new(&refs, ScreenCaps::default());
-        let mut b = Screen::new(&crefs, ScreenCaps::default());
-        for w in all_words(uni, 4) {
-            t.compared += 1;
-            match (a.screen(&w), b.screen(&w)) {
-                (Screened::Yes, Screened::Yes) | (Screened::No, Screened::No) => {}
-                (Screened::Undecided(_), _) | (_, Screened::Undecided(_)) => t.undecided += 1,
-                _ => t.screen_mismatches += 1,
-            }
-            if w.len() <= 2 {
-                let cap = w.len() + 5;
-                let keep = |s: BTreeSet<Vec<Token>>| {
-                    s.into_iter()
-                        .filter(|o| o.len() <= w.len() + 2)
-                        .collect::<BTreeSet<_>>()
-                };
-                let differs = |cap: usize| {
-                    keep(apply_stack(&refs, &w, cap)) != keep(apply_stack(&crefs, &w, cap))
-                };
-                // a difference at the shallow cap may be a long intermediate cut off; a deeper cap decides
-                let bad = differs(cap) && differs(cap + 6);
-                t.relation_mismatches += u64::from(bad);
-                if bad && t.first_mismatch.is_none() {
-                    t.first_mismatch = Some(format!("{built:?} word {w:?}"));
-                }
+        tally_stack(&mut t, uni, with_top(uni, rest), mutation, caps);
+    }
+    t
+}
+
+/// Stacks of tag-writing layers with a repeating unit of one or two layers (two to five copies) in the middle.
+fn tagged_repeat_tally(
+    mutation: Option<ReduceMutation>,
+    caps: ReduceCaps,
+    stacks: u32,
+    copies: std::ops::RangeInclusive<usize>,
+) -> ComposeTally {
+    let mut rng = Rng(0x7a99_ed05_11c3_8e21);
+    let mut t = ComposeTally::default();
+    for _ in 0..stacks {
+        let uni = 2 + rng.below(2) as u32;
+        let layer = |rng: &mut Rng| {
+            let n = 2 + rng.below(4) as u32;
+            let tagged = rng.chance(60);
+            fuzz_layer(rng, uni, n, tagged)
+        };
+        let unit: Vec<NfaLayer> = (0..1 + rng.below(2)).map(|_| layer(&mut rng)).collect();
+        let reps = *copies.start() + rng.below((copies.end() - copies.start() + 1) as u64) as usize;
+        let mut rest: Vec<NfaLayer> = (0..rng.below(2)).map(|_| layer(&mut rng)).collect();
+        for _ in 0..reps {
+            rest.extend(unit.iter().cloned());
+        }
+        rest.extend((0..rng.below(2)).map(|_| layer(&mut rng)));
+        tally_stack(&mut t, uni, with_top(uni, rest), mutation, caps);
+    }
+    t
+}
+
+fn tally_stack(
+    t: &mut ComposeTally,
+    uni: u32,
+    built: Vec<NfaLayer>,
+    mutation: Option<ReduceMutation>,
+    caps: ReduceCaps,
+) {
+    let refs: Vec<&dyn Layer> = built.iter().map(|b| b as &dyn Layer).collect();
+    let composed = ScreenLayers::build_composed_mutated(&built, caps, mutation);
+    t.runs += composed.composed_runs().len() as u64;
+    t.layers_in += built.len() as u64;
+    t.layers_out += composed.layers().len() as u64;
+    let crefs = composed.refs();
+    let mut a = Screen::new(&refs, ScreenCaps::default());
+    let mut b = Screen::new(&crefs, ScreenCaps::default());
+    for w in all_words(uni, 4) {
+        t.compared += 1;
+        match (a.screen(&w), b.screen(&w)) {
+            (Screened::Yes, Screened::Yes) | (Screened::No, Screened::No) => {}
+            (Screened::Undecided(_), _) | (_, Screened::Undecided(_)) => t.undecided += 1,
+            _ => t.screen_mismatches += 1,
+        }
+        if w.len() <= 2 {
+            let cap = w.len() + 5;
+            let keep = |s: BTreeSet<Vec<Token>>| {
+                s.into_iter()
+                    .filter(|o| o.len() <= w.len() + 2)
+                    .collect::<BTreeSet<_>>()
+            };
+            let differs = |cap: usize| {
+                keep(apply_stack(&refs, &w, cap)) != keep(apply_stack(&crefs, &w, cap))
+            };
+            // a difference at the shallow cap may be a long intermediate cut off; a deeper cap decides
+            let bad = differs(cap) && differs(cap + 6);
+            t.relation_mismatches += u64::from(bad);
+            if bad && t.first_mismatch.is_none() {
+                t.first_mismatch = Some(format!("{built:?} word {w:?}"));
             }
         }
     }
-    t
 }
 
 #[test]
@@ -138,6 +175,58 @@ fn composed_runs_equal_the_sequential_layers_on_random_stacks() {
     assert!(
         t.runs > 30 && t.layers_out < t.layers_in,
         "composition never fired: {t:?}"
+    );
+}
+
+#[test]
+fn tag_writing_layers_and_short_repeated_blocks_compose_exactly() {
+    let t = tagged_repeat_tally(None, ReduceCaps::default(), 40, 2..=3);
+    assert_eq!(
+        t.screen_mismatches + t.relation_mismatches + t.undecided,
+        0,
+        "{t:?}"
+    );
+    assert!(
+        t.runs > 20 && t.layers_out < t.layers_in,
+        "composition never fired: {t:?}"
+    );
+}
+
+#[test]
+fn a_long_repeated_block_stays_apart_and_the_answers_hold() {
+    let t = tagged_repeat_tally(None, ReduceCaps::default(), 20, 4..=5);
+    assert_eq!(
+        t.screen_mismatches + t.relation_mismatches + t.undecided,
+        0,
+        "{t:?}"
+    );
+}
+
+#[test]
+fn mutation_composed_finals_on_tagged_repeated_stacks_go_red() {
+    let t = tagged_repeat_tally(
+        Some(ReduceMutation::ComposeFinalsFromFirstOnly),
+        ReduceCaps::default(),
+        30,
+        2..=3,
+    );
+    assert!(
+        t.screen_mismatches + t.relation_mismatches > 0,
+        "not seen: {t:?}"
+    );
+}
+
+#[test]
+fn mutation_epsilon_output_on_tagged_repeated_stacks_goes_red() {
+    let t = tagged_repeat_tally(
+        Some(ReduceMutation::ComposeSkipsEpsilonOutput),
+        ReduceCaps::default(),
+        30,
+        2..=3,
+    );
+    assert!(
+        t.screen_mismatches + t.relation_mismatches > 0,
+        "not seen: {t:?}"
     );
 }
 
@@ -367,7 +456,7 @@ fn swap_to_zero() -> NfaLayer {
 }
 
 #[test]
-fn a_tagged_layer_or_an_edit_layer_never_joins_a_run() {
+fn a_tagged_layer_joins_a_run_and_an_edit_layer_never_does() {
     let (p, q, t) = (drop_zero(), swap_to_zero(), tagged_swap());
     let layers = vec![
         plain_identity(),
@@ -383,22 +472,18 @@ fn a_tagged_layer_or_an_edit_layer_never_joins_a_run() {
     let composed = ScreenLayers::build_per_layer(&layers, ReduceCaps::default());
     assert_eq!(composed.layers().len(), layers.len());
     let composed = compose(&layers, ReduceCaps::default());
-    assert_eq!(composed.composed_runs(), &[(1, 2), (4, 5), (7, 8)]);
-    assert_eq!(composed.layers().len(), 6);
+    assert_eq!(composed.composed_runs(), &[(1, 5), (7, 8)]);
+    assert_eq!(composed.layers().len(), 4);
 }
 
 #[test]
-fn mutation_admitting_a_tagged_layer_into_a_run_goes_red() {
+fn a_pinned_tagged_layer_stays_apart() {
     let (p, q, t) = (drop_zero(), swap_to_zero(), tagged_swap());
     let layers = vec![plain_identity(), p, t, q];
-    let composed = ScreenLayers::build_composed_mutated(
-        &layers,
-        ReduceCaps::default(),
-        Some(ReduceMutation::ComposeAdmitsTaggedLayer),
-    );
-    assert_eq!(composed.layers().len(), 2, "the mutation admitted nothing");
-    let honest = compose(&layers, ReduceCaps::default());
-    assert_eq!(honest.layers().len(), 4);
+    let built =
+        ScreenLayers::build_pinned(&layers, ReduceCaps::default(), &[false, false, true, false]);
+    assert!(built.composed_runs().is_empty());
+    assert_eq!(built.position(3), 3);
 }
 
 #[test]
@@ -410,26 +495,41 @@ fn the_top_layer_never_joins_a_run() {
 }
 
 #[test]
-fn a_repeated_block_stays_apart_and_its_neighbours_still_compose() {
-    // layers 1 and 2 are equal (a block of two), 3 and 4 differ and compose
-    let layers = vec![
-        plain_identity(),
-        drop_zero(),
-        drop_zero(),
-        swap_to_zero(),
-        nfa(
-            2,
-            &[true],
-            &[(0, Some(0), Some(1), 0), (0, Some(1), Some(0), 0)],
-        ),
-    ];
-    let composed = compose(&layers, ReduceCaps::default());
-    assert_eq!(composed.composed_runs(), &[(3, 4)]);
-    assert_eq!(composed.layers().len(), 4);
+fn up_to_three_copies_compose_and_a_longer_block_stays_apart() {
+    let copies = |n: usize| {
+        let mut l = vec![plain_identity()];
+        l.extend((0..n).map(|_| drop_zero()));
+        l.push(swap_to_zero());
+        l
+    };
+    // two and three copies and their neighbour make one run
+    assert_eq!(
+        compose(&copies(2), ReduceCaps::default()).composed_runs(),
+        &[(1, 3)]
+    );
+    assert_eq!(
+        compose(&copies(3), ReduceCaps::default()).composed_runs(),
+        &[(1, 4)]
+    );
+    // four copies repeat too often: the block stays apart and only no neighbour joins it
+    assert!(compose(&copies(4), ReduceCaps::default())
+        .composed_runs()
+        .is_empty());
     // a repeating unit of two layers is a block too
     let (a, b) = (drop_zero(), swap_to_zero());
-    let unit2 = vec![plain_identity(), a.clone(), b.clone(), a, b];
-    assert!(compose(&unit2, ReduceCaps::default())
+    let unit = |n: usize| {
+        let mut l = vec![plain_identity()];
+        for _ in 0..n {
+            l.push(a.clone());
+            l.push(b.clone());
+        }
+        l
+    };
+    assert_eq!(
+        compose(&unit(3), ReduceCaps::default()).composed_runs(),
+        &[(1, 6)]
+    );
+    assert!(compose(&unit(4), ReduceCaps::default())
         .composed_runs()
         .is_empty());
 }

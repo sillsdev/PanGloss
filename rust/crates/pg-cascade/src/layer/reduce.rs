@@ -30,10 +30,12 @@
 //! # Composed runs
 //!
 //! [`ScreenLayers::build`] reduces each distinct layer once (a [`LayerPool`]), then composes each
-//! maximal run of adjacent minimal layers that write no tags and have no edit arcs into one layer,
-//! left to right, reducing after every step. The top layer, which the screen reads as a free input
-//! tape, and the layers of a repeated block (a unit of at most `MAX_UNIT` layers whose tables repeat
-//! back to back, the shape the screen's cycle detection skips) stay apart. The screen reads the
+//! maximal run of adjacent minimal layers that have no edit arcs into one layer,
+//! left to right, reducing after every step. A layer that writes tags joins like any other: the
+//! reduced table has no tags and the screen reads none. A query pins its carrier layers, which stay
+//! apart. The top layer, which the screen reads as a free input tape, and the layers of a repeated
+//! block (a unit of at most `MAX_UNIT` layers whose tables repeat back to back more than three times,
+//! the shape the screen's cycle detection skips) stay apart; a block of two or three copies composes. The screen reads the
 //! relation of the whole stack, so replacing a run by its composition changes no answer, and the
 //! many small phonology layers of a grammar stop costing one pre-image each. Epsilon moves are
 //! sequenced by a one-bit filter (Mohri, Pereira and Riley 2002): between two matched moves every
@@ -161,8 +163,6 @@ pub(crate) enum ReduceMutation {
     ComposeSkipsEpsilonOutput,
     /// After a first-operand move that writes nothing, second-operand moves that read nothing are blocked.
     ComposeBlocksEpsilonInputAfterEpsilonOutput,
-    /// A layer that writes tags may join a composed run.
-    ComposeAdmitsTaggedLayer,
 }
 
 type Mutation = Option<ReduceMutation>;
@@ -286,7 +286,7 @@ pub struct LayerPool<'l> {
     mutation: Mutation,
     reduced: Vec<ReducedLayer<'l>>,
     seen: FxHashMap<u64, Vec<(&'l NfaLayer, usize)>>,
-    /// Per id: whether the layer may join a composed run (minimal, no tags, no edit arcs).
+    /// Per id: whether the layer may join a composed run (minimal, no edit arcs; a tag-writing layer joins because the screen reads no tags).
     eligible: Vec<bool>,
     /// Per id: the table size of the source layers it replaces (its own size for a source layer).
     weight: Vec<usize>,
@@ -319,14 +319,11 @@ impl<'l> LayerPool<'l> {
         }
         let id = self.reduced.len();
         let reduced = layer.reduced_with(self.caps, self.mutation);
-        let admit_tagged = mutated(self.mutation, ReduceMutation::ComposeAdmitsTaggedLayer);
         let table_size = match &reduced {
             ReducedLayer::Minimal(t) => Some(t.size()),
             _ => None,
         };
-        self.eligible.push(
-            table_size.is_some() && !layer.has_edits && (admit_tagged || !layer.writes_tags()),
-        );
+        self.eligible.push(table_size.is_some() && !layer.has_edits);
         self.weight.push(table_size.unwrap_or(0));
         self.reduced.push(reduced);
         slot.push((layer, id));
@@ -354,7 +351,7 @@ pub struct ScreenLayers<'l> {
 }
 
 impl<'l> ScreenLayers<'l> {
-    /// Reduce every distinct layer once, then compose each maximal run of adjacent untagged layers.
+    /// Reduce every distinct layer once, then compose each maximal run of adjacent layers.
     pub fn build(layers: &'l [NfaLayer], caps: ReduceCaps) -> Self {
         Self::build_with(layers, caps, None, Some(&[]))
     }
@@ -495,11 +492,6 @@ fn minimal_state_allowance(raw: usize) -> usize {
 }
 
 impl NfaLayer {
-    /// True when some arc writes a tag.
-    fn writes_tags(&self) -> bool {
-        self.arcs.iter().any(|a| !a.tags.is_empty())
-    }
-
     /// The cheapest equivalent form of this layer for the screen (see the module docs).
     pub fn reduced(&self, caps: ReduceCaps) -> ReducedLayer<'_> {
         self.reduced_with(caps, None)
