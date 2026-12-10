@@ -48,6 +48,11 @@ namespace XampleProjector
 		/// LexicalEntry copy; <c>--enclitic-of</c> pairs the two back into one entry.
 		/// </summary>
 		internal bool IsClitic { get; set; }
+		/// <summary>
+		/// A non-clitic rule that no AffixTemplate slot names. HCLoader emits it from a derivational affix (<c>MoDerivAffMsa</c>, HCLoader.cs:932-933):
+		/// required part of speech = From, output part of speech = To, no slot, listed in the Morphology stratum (<c>AddMorphologicalRule</c>, HCLoader.cs:965-973).
+		/// </summary>
+		internal bool IsDerivational { get; set; }
 		internal IReadOnlyList<SubruleModel> Subrules { get; set; } = System.Array.Empty<SubruleModel>();
 	}
 

@@ -25,6 +25,8 @@
     <Compile Include="..\GrammarAuthorException.cs" />
     <Compile Include="..\IdRegistry.cs" />
     <Compile Include="..\ParityStructure.cs" />
+    <Compile Include="..\DerivationalRuleParity.cs" />
+    <Compile Include="..\AffixBoundary.cs" />
     <Compile Include="..\WordBudget.cs" />
     <Compile Include="..\EngineWordCheck.cs" />
     <Compile Include="..\EncliticPairing.cs" />

@@ -106,7 +106,7 @@ namespace XampleProjector
 					Features = featureMaps.Features,
 				}, result);
 
-				var ruleMsaMap = new Dictionary<string, IMoInflAffMsa>();
+				var ruleMsaMap = new Dictionary<string, IMoMorphSynAnalysis>();
 				var ruleEntryMap = new Dictionary<string, ILexEntry>();
 				var alloFormMap = new Dictionary<string, IMoForm>();
 				CreateAffixRules(cache, grammar, posMap, mprMap, ruleMsaMap, ruleEntryMap, alloFormMap, result, envCtx, msaCopyGroups, envCopyGroups);
@@ -341,7 +341,7 @@ namespace XampleProjector
 		}
 
 		private static void CreateAffixRules(LcmCache cache, GrammarModel grammar, Dictionary<string, IPartOfSpeech> posMap,
-			Dictionary<string, ICmPossibility> mprMap, Dictionary<string, IMoInflAffMsa> ruleMsaMap, Dictionary<string, ILexEntry> ruleEntryMap,
+			Dictionary<string, ICmPossibility> mprMap, Dictionary<string, IMoMorphSynAnalysis> ruleMsaMap, Dictionary<string, ILexEntry> ruleEntryMap,
 			Dictionary<string, IMoForm> alloFormMap, AuthorResult result, EnvCtx envCtx,
 			IReadOnlyList<IReadOnlyList<string>> msaCopyGroups, IReadOnlyList<IReadOnlyList<string>> envCopyGroups)
 		{
@@ -357,7 +357,8 @@ namespace XampleProjector
 			{
 				if (rule.IsClitic)
 					continue; // authored with its paired stem entry by CreateStemEntries
-				var pos = posMap[rule.RequiredPartOfSpeechId];
+				// A derivational rule's From and To parts of speech are both optional (MoDerivAffMsa.FromPartOfSpeechRA/ToPartOfSpeechRA).
+				var (pos, toPos) = DerivationalRules.PartsOfSpeech(rule, posMap);
 				var isPrefix = rule.Subrules[0].IsPrefix;
 				var gloss = rule.Gloss ?? rule.MorphemeId ?? rule.Id;
 
@@ -392,7 +393,11 @@ namespace XampleProjector
 					continue;
 				}
 
-				var msa = new SandboxGenericMSA { MsaType = MsaType.kInfl, MainPOS = pos };
+				// A rule no slot names is a derivational affix: HCLoader emits it from a MoDerivAffMsa (HCLoader.cs:932-933) into the
+				// Morphology stratum's own rule list, required POS = From, output POS = To (HCLoader.cs:975-990), not partial.
+				var msa = rule.IsDerivational
+					? new SandboxGenericMSA { MsaType = MsaType.kDeriv, MainPOS = pos, SecondaryPOS = toPos }
+					: new SandboxGenericMSA { MsaType = MsaType.kInfl, MainPOS = pos };
 				var firstSubrule = rule.Subrules[0];
 				// HCLoader emits an entry's AlternateForms before its LexemeForm (HCLoader.cs:276, 535), so the LAST distinct
 				// subrule is the lexeme form and the earlier ones the alternate forms in order: the produced subrules then
@@ -401,11 +406,16 @@ namespace XampleProjector
 				var primarySubrules = rule.Subrules.Where(sr => !envMembers.ContainsKey(sr.Id)).ToList();
 				var lexemeSubrule = primarySubrules[primarySubrules.Count - 1];
 				var entry = entryFactory.Create(isPrefix ? prefixType : suffixType,
-					TsStringUtils.MakeString(lexemeSubrule.InsertShape, cache.DefaultVernWs), gloss, msa);
+					TsStringUtils.MakeString(AffixBoundary.Form(lexemeSubrule.InsertShape, isPrefix, rule.Id), cache.DefaultVernWs), gloss, msa);
 
-				var inflMsa = (IMoInflAffMsa)entry.MorphoSyntaxAnalysesOC.First();
+				var affixMsa = entry.MorphoSyntaxAnalysesOC.First();
 				foreach (var mprId in firstSubrule.RequiredMprFeatureIds)
-					inflMsa.FromProdRestrictRC.Add(mprMap[mprId]);
+				{
+					if (affixMsa is IMoDerivAffMsa derivMsa)
+						derivMsa.FromProdRestrictRC.Add(mprMap[mprId]);
+					else
+						((IMoInflAffMsa)affixMsa).FromProdRestrictRC.Add(mprMap[mprId]);
+				}
 
 				var lexemeAllo = (IMoAffixAllomorph)entry.LexemeFormOA;
 				foreach (var subrule in rule.Subrules)
@@ -427,7 +437,7 @@ namespace XampleProjector
 					{
 						var allo = affixAllomorphFactory.Create();
 						entry.AlternateFormsOS.Add(allo);
-						allo.Form.SetVernacularDefaultWritingSystem(subrule.InsertShape);
+						allo.Form.SetVernacularDefaultWritingSystem(AffixBoundary.Form(subrule.InsertShape, isPrefix, rule.Id));
 						AttachEnvironments(envCtx, allo.PhoneEnvRC, subrule.RequiredEnvironments);
 						alloFormMap[subrule.Id] = allo;
 						result.Note(subrule.Id, allo.Guid, "MoAffixAllomorph");
@@ -436,7 +446,7 @@ namespace XampleProjector
 
 				result.Note(rule.Id, entry.Guid, "LexEntry");
 				result.Note(lexemeSubrule.Id, lexemeAllo.Guid, "MoAffixAllomorph");
-				ruleMsaMap[rule.Id] = inflMsa;
+				ruleMsaMap[rule.Id] = affixMsa;
 				ruleEntryMap[rule.Id] = entry;
 			}
 		}
@@ -448,7 +458,7 @@ namespace XampleProjector
 		/// which is what an ad hoc prohibition names (m_allomorphs is keyed by entry.LexemeFormOA).
 		/// </summary>
 		private static void CreateCircumfixRule(LcmCache cache, MorphologicalRuleModel rule, IPartOfSpeech pos, string gloss,
-			Dictionary<string, ICmPossibility> mprMap, Dictionary<string, IMoInflAffMsa> ruleMsaMap, Dictionary<string, ILexEntry> ruleEntryMap,
+			Dictionary<string, ICmPossibility> mprMap, Dictionary<string, IMoMorphSynAnalysis> ruleMsaMap, Dictionary<string, ILexEntry> ruleEntryMap,
 			Dictionary<string, IMoForm> alloFormMap, AuthorResult result)
 		{
 			var morphTypeRepo = cache.ServiceLocator.GetInstance<IMoMorphTypeRepository>();
@@ -461,7 +471,7 @@ namespace XampleProjector
 
 			var msa = new SandboxGenericMSA { MsaType = MsaType.kInfl, MainPOS = pos };
 			var entry = cache.ServiceLocator.GetInstance<ILexEntryFactory>().Create(circumfixType,
-				TsStringUtils.MakeString(prefixes[0] + "- -" + suffixes[0], cache.DefaultVernWs), gloss, msa);
+				TsStringUtils.MakeString(AffixBoundary.Form(prefixes[0], true, rule.Id) + "- -" + AffixBoundary.Form(suffixes[0], false, rule.Id), cache.DefaultVernWs), gloss, msa);
 			var inflMsa = (IMoInflAffMsa)entry.MorphoSyntaxAnalysesOC.First();
 			foreach (var mprId in rule.Subrules[0].RequiredMprFeatureIds)
 				inflMsa.FromProdRestrictRC.Add(mprMap[mprId]);
@@ -474,9 +484,9 @@ namespace XampleProjector
 			result.NoteCountOnly("MoAffixAllomorph");
 			result.NoteCountOnly("MoAffixAllomorph");
 			foreach (var shape in prefixes.Skip(1))
-				alloFormMap["half:" + rule.Id + ":" + shape] = AddHalf(alloFactory, entry, shape, prefixType, result);
+				alloFormMap["half:" + rule.Id + ":" + shape] = AddHalf(alloFactory, entry, AffixBoundary.Form(shape, true, rule.Id), prefixType, result);
 			foreach (var shape in suffixes.Skip(1))
-				alloFormMap["half:" + rule.Id + ":" + shape] = AddHalf(alloFactory, entry, shape, suffixType, result);
+				alloFormMap["half:" + rule.Id + ":" + shape] = AddHalf(alloFactory, entry, AffixBoundary.Form(shape, false, rule.Id), suffixType, result);
 
 			var lexemeForm = (IMoForm)entry.LexemeFormOA;
 			result.Note(rule.Subrules[0].Id, lexemeForm.Guid, "MoAffixAllomorph");
@@ -676,6 +686,7 @@ namespace XampleProjector
 				var rules = group.Select(id => grammar.MorphologicalRules.TryGetValue(id, out var r) ? r : null).ToList();
 				if (rules.All(r => r != null))
 				{
+					DerivationalRules.RefuseCopies(rules);
 					// Same subrules position by position (shape, direction, environment count), so the copies share allomorphs by index.
 					if (rules.Any(r => r.Subrules.Count != rules[0].Subrules.Count
 						|| r.Subrules.Where((s, i) => s.InsertShape != rules[0].Subrules[i].InsertShape || s.SuffixShape != rules[0].Subrules[i].SuffixShape
@@ -804,7 +815,7 @@ namespace XampleProjector
 		}
 
 		private static void CreateAffixTemplatesAndSlots(LcmCache cache, GrammarModel grammar, Dictionary<string, IPartOfSpeech> posMap,
-			Dictionary<string, IMoInflAffMsa> ruleMsaMap, AuthorResult result)
+			Dictionary<string, IMoMorphSynAnalysis> ruleMsaMap, AuthorResult result)
 		{
 			var templateFactory = cache.ServiceLocator.GetInstance<IMoInflAffixTemplateFactory>();
 			var slotFactory = cache.ServiceLocator.GetInstance<IMoInflAffixSlotFactory>();
@@ -839,12 +850,12 @@ namespace XampleProjector
 					result.Note(slot.Name, lcmSlot.Guid, "MoInflAffixSlot");
 
 					foreach (var ruleId in ruleIds)
-						ruleMsaMap[ruleId].SlotsRC.Add(lcmSlot);
+						((IMoInflAffMsa)ruleMsaMap[ruleId]).SlotsRC.Add(lcmSlot);
 				}
 			}
 		}
 
-		private static void CreateCoOccurrenceRules(LcmCache cache, GrammarModel grammar, Dictionary<string, IMoInflAffMsa> ruleMsaMap,
+		private static void CreateCoOccurrenceRules(LcmCache cache, GrammarModel grammar, Dictionary<string, IMoMorphSynAnalysis> ruleMsaMap,
 			Dictionary<string, IMoStemMsa> stemEntryMsaMap, Dictionary<string, IMoForm> alloFormMap, AuthorResult result,
 			IReadOnlyList<string> halfProhibs)
 		{

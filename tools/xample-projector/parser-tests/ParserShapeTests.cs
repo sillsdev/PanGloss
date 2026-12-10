@@ -26,6 +26,8 @@ namespace XampleProjector
 			PhonologicalRuleTests.Run();
 			MprGroupAndLoopTests.Run();
 			StrataTests.Run();
+			DerivationalRuleTests.Run();
+			AffixBoundaryTests.Run();
 			PhonologicalRuleBodyTests.Run();
 			PinSetTests.Run();
 			if (_failures > 0)

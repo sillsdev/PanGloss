@@ -1526,6 +1526,45 @@ finally {
 	Remove-Item -Path $emptySlotTempRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+# --- Derivational rule probe (#1100): a rule no template slot names is authored as a MoDerivAffMsa (From n, To v), HCLoader lists it in the
+#     Morphology stratum's own rule list, and verify-parity compares that list; an unlisted one is refused before LibLCM is touched. ---
+$derivGrammar = Join-Path $root 'testdata\derivational-rule-probe.grammar.xml'
+$derivTempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("xample-projector-deriv-" + [System.Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $derivTempRoot -Force | Out-Null
+try {
+	$derivUnlisted = Join-Path $derivTempRoot 'unlisted.grammar.xml'
+	Set-Content -LiteralPath $derivUnlisted -Value ((Get-Content $derivGrammar -Raw) -replace ' morphologicalRules="mrVrb"', '') -Encoding utf8
+	Assert-ProjectorExit -ExePath $exePath -Label 'Unlisted derivational rule refusal probe' -ExpectedExitCode 7 -ExpectedSubstrings 'mrVrb', 'not listed in the Stratum' -Arguments @(
+		'author', '--grammar', $derivUnlisted, '--out-dir', (Join-Path $derivTempRoot 'unlisted-out'), '--name', 'DerivUnlisted') | Out-Null
+	$derivOutDir = Join-Path $derivTempRoot 'author'
+	New-Item -ItemType Directory -Path $derivOutDir -Force | Out-Null
+	& $exePath author --grammar $derivGrammar --out-dir $derivOutDir --name DerivProbe
+	if ($LASTEXITCODE -ne 0) { throw "Derivational rule probe: 'author' failed (exit $LASTEXITCODE)." }
+	$derivFwdata = Join-Path $derivOutDir 'DerivProbe\DerivProbe.fwdata'
+	$derivText = Get-Content $derivFwdata -Raw
+	$derivMsaCount = ([regex]::Matches($derivText, '<rt class="MoDerivAffMsa"')).Count
+	if ($derivMsaCount -ne 1) { throw "Derivational rule probe: expected 1 MoDerivAffMsa in the authored project, got $derivMsaCount." }
+	$derivProjected = Join-Path $derivTempRoot 'projected'
+	New-Item -ItemType Directory -Path $derivProjected -Force | Out-Null
+	& $exePath project --project $derivFwdata --out-dir $derivProjected --database DerivProbe
+	if ($LASTEXITCODE -ne 0) { throw "Derivational rule probe: 'project' failed (exit $LASTEXITCODE)." }
+	$derivHcXml = Join-Path $derivProjected 'DerivProbe.hc.xml'
+	$derivHc = [xml](Get-Content $derivHcXml -Raw)
+	$derivMorphology = $derivHc.SelectSingleNode('//Strata/Stratum[Name="Morphology"]')
+	$derivListed = @(([string]$derivMorphology.GetAttribute('morphologicalRules')).Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries))
+	if ($derivListed.Count -ne 1) { throw "Derivational rule probe: expected the Morphology stratum to list 1 rule, got $($derivListed.Count)." }
+	$derivRule = $derivHc.SelectSingleNode("//MorphologicalRule[@id='$($derivListed[0])']")
+	if ($derivRule.SelectSingleNode('Gloss').InnerText -ne 'VRB' -or [string]::IsNullOrEmpty($derivRule.GetAttribute('requiredPartsOfSpeech')) -or [string]::IsNullOrEmpty($derivRule.GetAttribute('outputPartOfSpeech')) -or $derivRule.GetAttribute('partial') -eq 'true') {
+		throw 'Derivational rule probe: the listed rule is not the non-partial n -> v derivational affix.'
+	}
+	$derivVerify = & $exePath verify-parity --grammar $derivGrammar --hc-xml $derivHcXml --guid-map (Join-Path $derivOutDir 'author-response.json') --expect mo=1 --expect moka=1 --expect mos=1 --expect ka=0 --expect mokaka=0
+	if ($LASTEXITCODE -ne 0) { throw "Derivational rule probe: 'verify-parity' failed (exit $LASTEXITCODE). Output:`n$($derivVerify | Out-String)" }
+	Write-Host 'Derivational rule probe OK: the unslotted rule authors as a MoDerivAffMsa, HCLoader lists it in the Morphology stratum, verify-parity passes, and an unlisted one is refused.'
+}
+finally {
+	Remove-Item -Path $derivTempRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 if (-not (Test-Path $pilotGrammar)) {
 	Write-Host "SKIPPED (author/verify-parity live tests): conformance suite fixture not found at $pilotGrammar"
 	exit 0
