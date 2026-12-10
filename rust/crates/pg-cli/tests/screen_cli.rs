@@ -227,31 +227,17 @@ fn a_usage_error_before_the_output_paths_are_known_is_a_document_on_stdout_under
 }
 
 #[test]
-fn guess_true_refuses_and_guess_false_screens_and_both_are_recorded() {
+fn guess_roots_does_not_change_the_screen() {
     let dir = tempfile::tempdir().unwrap();
     let o = run(dir.path(), GRAMMAR, "kat\ntak\n", &[]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let s = summary(dir.path());
-    assert_eq!(s["guessRoots"]["effective"], false);
-    assert_eq!(s["guessRoots"]["source"], "project");
+    assert_eq!(s["build"]["status"], "built");
     assert_eq!(s["counts"]["yes"], 1);
     assert_eq!(s["counts"]["no"], 1);
-
-    let o = run(dir.path(), GRAMMAR, "kat\ntak\n", &["--guess"]);
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    let s = summary(dir.path());
-    assert_eq!(s["guessRoots"]["effective"], true);
-    assert_eq!(s["guessRoots"]["source"], "flag");
-    assert_eq!(s["build"]["reason"], "construct.guess-roots");
-    assert_eq!(s["counts"]["no"], 0);
-    assert_eq!(s["counts"]["undecided"], 2);
-
-    let o = run(dir.path(), GRAMMAR, "kat\ntak\n", &["--guess=false"]);
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    let s = summary(dir.path());
-    assert_eq!(s["guessRoots"]["effective"], false);
-    assert_eq!(s["guessRoots"]["source"], "flag");
-    assert_eq!(s["counts"]["yes"], 1);
+    assert!(s.get("guessRoots").is_none());
+    // the CLI screen build keeps the cascade's own 4 GiB ceiling, not a per-word memory cap
+    assert_eq!(s["budgets"]["build"]["bytes"], 4_294_967_296u64);
 }
 
 /// A word list the screen cannot finish within a test: `lines` copies of a word the grammar accepts.

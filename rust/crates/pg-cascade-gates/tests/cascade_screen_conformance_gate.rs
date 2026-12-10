@@ -13,9 +13,6 @@ use pg_foma_runtime::cascade_analyzer::CascadeAnalyzer;
 use pg_grammar::model::Grammar;
 use serde_json::{json, Value};
 
-/// Forced undecided without asking the Screen: change this gate if the Screen ever models guessed roots.
-const GUESS_ROOTS_REASON: &str = "construct.guess-roots";
-
 /// The `--morphemes sets` completeness check. It does not exist yet, so the summary says it did not run.
 const SET_CHECK: &str = "not run: --morphemes sets does not exist yet (ADR 0017); until it does a row is judged on its outcome alone";
 
@@ -191,7 +188,6 @@ fn the_screen_loses_no_conformance_reading() {
             let grammar: &'static std::sync::Arc<Grammar> =
                 Box::leak(Box::new(std::sync::Arc::new(loaded)));
             let explicit_guess = settings.guess_roots.is_some();
-            let guessing = settings.guess_roots == Some(true);
             let mut engine = engine(
                 &fixture.label(),
                 grammar,
@@ -214,7 +210,6 @@ fn the_screen_loses_no_conformance_reading() {
                 let expected = !entry.expect_fail && !entry.parses.is_empty();
                 let outcome: Result<Screened, String> = match &mut engine {
                     Engine::Refused(reason) => Err(reason.clone()),
-                    _ if guessing => Err(GUESS_ROOTS_REASON.to_string()),
                     Engine::Screen(analyzer, screen, raw) => match tokens_of(analyzer, &entry.word)
                     {
                         Some(tokens) => {

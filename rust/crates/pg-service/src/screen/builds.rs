@@ -1,4 +1,4 @@
-//! The screens of one session, each built once in the background and shared by every request.
+//! The screen of one session, built once in the background and shared by every request.
 //!
 //! A build runs under the session's limits (its byte ceiling and the session's own interrupt, which fires when the
 //! session closes), never under a request's deadline. A request waits for it up to its own interrupt and answers
@@ -45,38 +45,24 @@ pub(crate) struct Slot {
     pub(crate) cell: OnceLock<ScreenSession>,
     phase: Mutex<Phase>,
     done: Condvar,
-    guess_roots: bool,
     bytes: u64,
 }
 
 impl Slot {
-    fn new(guess_roots: bool, bytes: u64) -> Self {
+    fn new(bytes: u64) -> Self {
         Slot {
             cell: OnceLock::new(),
             phase: Mutex::new(Phase::Idle),
             done: Condvar::new(),
-            guess_roots,
             bytes,
         }
     }
 }
 
-/// Which of the session's two screens.
-#[derive(Clone, Copy)]
-pub(crate) enum Which {
-    /// The `screen` op's, built with the session's `GuessRoots`.
-    Screen,
-    /// The one `check` parses by, built without guessing.
-    Check,
-}
-
-/// The session's screens and the one lock that makes their builds take turns.
+/// The session's screen.
 pub(crate) struct ScreenBuilds {
     grammar: Arc<Grammar>,
     pub(crate) screen: Slot,
-    check: Slot,
-    /// Held for the length of a build, so the two screens never build at once.
-    build: Mutex<()>,
     closed: AtomicBool,
     #[cfg(test)]
     pub(crate) probe: tests::Probe,
@@ -87,17 +73,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl ScreenBuilds {
-    pub(crate) fn new(
-        grammar: Arc<Grammar>,
-        guess_roots: bool,
-        screen_bytes: u64,
-        check_bytes: u64,
-    ) -> Arc<Self> {
+    pub(crate) fn new(grammar: Arc<Grammar>, screen_bytes: u64) -> Arc<Self> {
         Arc::new(ScreenBuilds {
             grammar,
-            screen: Slot::new(guess_roots, screen_bytes),
-            check: Slot::new(false, check_bytes),
-            build: Mutex::new(()),
+            screen: Slot::new(screen_bytes),
             closed: AtomicBool::new(false),
             #[cfg(test)]
             probe: tests::Probe::default(),
@@ -109,21 +88,13 @@ impl ScreenBuilds {
         self.closed.store(true, Ordering::Relaxed);
     }
 
-    fn slot(&self, which: Which) -> &Slot {
-        match which {
-            Which::Screen => &self.screen,
-            Which::Check => &self.check,
-        }
-    }
-
     /// The screen, starting its build if none has started. Waits while it builds, until `interrupt` names a reason:
     /// that is this request's, and the build goes on.
     pub(crate) fn get<'a>(
         self: &'a Arc<Self>,
-        which: Which,
         interrupt: &Interrupt,
     ) -> Result<&'a ScreenSession, ScreenWaitError> {
-        let slot = self.slot(which);
+        let slot = &self.screen;
         if let Some(built) = slot.cell.get() {
             return Ok(built);
         }
@@ -136,7 +107,7 @@ impl ScreenBuilds {
                 Phase::Idle => {
                     *phase = Phase::Building;
                     drop(phase);
-                    if let Err(why) = self.start(which) {
+                    if let Err(why) = self.start() {
                         *lock(&slot.phase) = Phase::Idle;
                         return Err(ScreenWaitError::BuildFailed(why));
                     }
@@ -176,15 +147,13 @@ impl ScreenBuilds {
     }
 
     /// Builds `which` and wakes its waiters; the stop of a build is kept only as a closing session.
-    fn build_slot(self: &Arc<Self>, which: Which) {
-        let slot = self.slot(which);
-        let _turn = lock(&self.build);
+    fn build_slot(self: &Arc<Self>) {
+        let slot = &self.screen;
         #[cfg(test)]
         self.probe.started.fetch_add(1, Ordering::SeqCst);
         let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             ScreenSession::build_within(
                 Arc::clone(&self.grammar),
-                slot.guess_roots,
                 BuildLimits {
                     bytes: slot.bytes,
                     interrupt: self.session_interrupt(),
@@ -216,7 +185,7 @@ impl ScreenBuilds {
 
     /// The build thread gets the CLI worker's stack: an overflow in the deep cascade aborts the process.
     #[cfg(not(target_arch = "wasm32"))]
-    fn start(self: &Arc<Self>, which: Which) -> Result<(), String> {
+    fn start(self: &Arc<Self>) -> Result<(), String> {
         #[cfg(test)]
         if self.probe.refuse_spawn.swap(false, Ordering::SeqCst) {
             return Err("could not start the screen build thread: test refusal".to_string());
@@ -225,15 +194,15 @@ impl ScreenBuilds {
         std::thread::Builder::new()
             .name("pg-screen-build".into())
             .stack_size(crate::WORKER_STACK_BYTES)
-            .spawn(move || builds.build_slot(which))
+            .spawn(move || builds.build_slot())
             .map(drop)
             .map_err(|e| format!("could not start the screen build thread: {e}"))
     }
 
     /// No threads: the first request builds, and waits as long as it takes.
     #[cfg(target_arch = "wasm32")]
-    fn start(self: &Arc<Self>, which: Which) -> Result<(), String> {
-        self.build_slot(which);
+    fn start(self: &Arc<Self>) -> Result<(), String> {
+        self.build_slot();
         Ok(())
     }
 }
