@@ -270,6 +270,8 @@ struct Tier {
     tried: u64,
     screened_out: u64,
     screen_used: usize,
+    screen_refused: usize,
+    unavailable_at: Vec<usize>,
     edits_applied_min: u64,
 }
 
@@ -328,6 +330,10 @@ fn run_tier(
         tier.n += 1;
         tier.latencies_ms.push(ms);
         tier.screen_used += usize::from(a["screen"] == "used");
+        tier.screen_refused += usize::from(a["screen"] == "refused");
+        if a["screen"] == "unavailable" {
+            tier.unavailable_at.push(tier.n - 1);
+        }
         tier.edits_applied_min = tier
             .edits_applied_min
             .min(a["maxEditsApplied"].as_u64().unwrap_or(0));
@@ -397,8 +403,25 @@ fn measure(
         .collect();
     alphabet.sort();
     let originals: Vec<String> = accepted.iter().map(|(w, _)| w.clone()).collect();
+    if std::env::var("SPELLER_MEASURE_WARMUP").map_or(true, |v| v != "0") {
+        let warm =
+            serve.ask(json!({"op":"suggest","word":originals[0],"maxEdits":1,"timeoutMs":10000}));
+        println!("{name}: warm-up screen state {}", warm["screen"]);
+    }
     let e1 = run_tier(&mut serve, &originals, 1, cfg, &mut rng, &alphabet, pool);
     let e2 = run_tier(&mut serve, &originals, 2, cfg, &mut rng, &alphabet, pool);
+    for (label, t) in [("E1", &e1), ("E2", &e2)] {
+        println!(
+            "{name} {label}: screen unavailable {} of {} at request positions {:?}",
+            t.unavailable_at.len(),
+            t.n,
+            t.unavailable_at
+                .iter()
+                .take(5)
+                .chain(t.unavailable_at.iter().rev().take(2))
+                .collect::<Vec<_>>()
+        );
+    }
     GrammarRow {
         name: name.to_string(),
         accepted_corpus: accepted.iter().filter(|(_, c)| *c).count(),
@@ -428,15 +451,15 @@ fn render(rows: &[GrammarRow], cfg: &Config) -> String {
         cfg.seed,
         cfg.timeout_ms
     );
-    out += "| grammar | edits | accepted words (corpus/stem) | typos | top-1 | top-5 | p50 ms | p99 ms | incomplete | screen used | screen rejection | budget p50 |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n";
+    out += "| grammar | edits | accepted words (corpus/stem) | typos | top-1 | top-5 | p50 ms | p99 ms | incomplete | screen used | screen unavailable | screen refused | screen rejection | budget p50 |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n";
     for r in rows {
         for (label, t, budget) in [("1", &r.e1, BUDGET_E1_MS), ("2", &r.e2, BUDGET_E2_MS)] {
             let p50 = percentile(&t.latencies_ms, 0.5);
             out += &format!(
-                "| {} | {} | {} ({}/{}) | {} | {} | {} | {:.0} | {:.0} | {} | {}/{} | {} | {} (<= {:.0}) |\n",
+                "| {} | {} | {} ({}/{}) | {} | {} | {} | {:.0} | {:.0} | {} | {}/{} | {} | {} | {} | {} (<= {:.0}) |\n",
                 r.name, label, r.accepted_corpus + r.accepted_stem, r.accepted_corpus, r.accepted_stem, t.n,
                 pct(t.top1, t.n), pct(t.top5, t.n), p50, percentile(&t.latencies_ms, 0.99),
-                pct(t.incomplete, t.n), t.screen_used, t.n,
+                pct(t.incomplete, t.n), t.screen_used, t.n, t.unavailable_at.len(), t.screen_refused,
                 pct(t.screened_out as usize, t.tried as usize),
                 if p50 <= budget { "pass" } else { "miss" }, budget
             );
@@ -453,9 +476,11 @@ fn out_dir() -> PathBuf {
         })
 }
 
-/// The gate: the screen answered every request of a grammar and rejected something.
+/// The gate: after the warm-up request the screen backed every request of the grammar and rejected candidates.
 fn screen_works(r: &GrammarRow) -> bool {
-    r.e1.n > 0 && r.e1.screen_used == r.e1.n && r.e1.screened_out > 0
+    [&r.e1, &r.e2].iter().all(|t| {
+        t.n > 0 && t.screen_used == t.n && t.screen_refused == 0 && t.unavailable_at.is_empty()
+    }) && r.e1.screened_out > 0
 }
 
 #[test]
