@@ -1,4 +1,5 @@
 # check on a FieldWorks project: any normalization in, one NFD verdict per wordform, and the project's SpellingStatus over the grammar (#1057).
+# The project also gives a stem t e-acute that the grammar parses and a person marks incorrect, one edit from d e-acute.
 # The project marks e-acute d e-acute correct (the grammar rejects it), t a d e-acute incorrect (the grammar parses it) and d e-acute undecided.
 # project: tests/data/check-spelling.fwdata
 < {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","writingSystems":"$any","capabilities":"$any"}
@@ -24,7 +25,7 @@
 > {"id":"5","op":"suggest","word":"e\u0301de\u0301","maxEdits":1}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"5","op":"suggest","word":"\u00e9d\u00e9","screen":"$any","maxEditsApplied":"$any","results":[{"source":"fieldworks","maxEditsApplied":"$any","status":"accepted","suggestions":[],"complete":true,"candidatesTried":0,"verified":0,"screenedOut":0,"language":"fx"}]}
 
-# a rejected word that parses is still searched for corrections (none within one edit here), never reported accepted
-> {"id":"6","op":"suggest","word":"tad\u00e9","maxEdits":2}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"suggest","word":"tad\u00e9","screen":"$any","maxEditsApplied":"$any","results":[{"source":"grammar","maxEditsApplied":"$any","status":"none","suggestions":[],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":0,"language":"fx"}]}
+# a word that parses, is marked incorrect and has a parsing one-edit neighbour gets that neighbour as its correction, never itself
+> {"id":"6","op":"suggest","word":"t\u00e9","maxEdits":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"suggest","word":"t\u00e9","screen":"$any","maxEditsApplied":"$any","results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"d\u00e9","edits":1,"kind":"edit"}],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":0,"language":"fx"}]}
 # end

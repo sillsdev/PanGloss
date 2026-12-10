@@ -61,7 +61,8 @@ mod tests {
                 [
                     ("e\u{301}de\u{301}", Correct),
                     ("qq", Incorrect),
-                    ("tad\u{e9}", Incorrect)
+                    ("tad\u{e9}", Incorrect),
+                    ("t\u{e9}", Incorrect)
                 ],
                 "lean={lean}"
             );

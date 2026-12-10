@@ -332,6 +332,48 @@
 <objsur guid="00000000-0000-0000-0000-000000000102" t="r" />
 </MorphoSyntaxAnalysis>
 </rt>
+<rt class="LexEntry" guid="00000000-0000-0000-0000-000000000300">
+<CitationForm>
+<AUni ws="fx">té</AUni>
+</CitationForm>
+<LexemeForm>
+<objsur guid="00000000-0000-0000-0000-000000000301" t="o" />
+</LexemeForm>
+<MorphoSyntaxAnalyses>
+<objsur guid="00000000-0000-0000-0000-000000000302" t="o" />
+<objsur guid="00000000-0000-0000-0000-000000000303" t="o" />
+</MorphoSyntaxAnalyses>
+<Senses>
+<objsur guid="00000000-0000-0000-0000-000000000320" t="o" />
+</Senses>
+</rt>
+<rt class="MoStemAllomorph" guid="00000000-0000-0000-0000-000000000301" ownerguid="00000000-0000-0000-0000-000000000300">
+<Form>
+<AUni ws="fx">té</AUni>
+</Form>
+<IsAbstract val="False" />
+<MorphType>
+<objsur guid="d7f713e5-e8cf-11d3-9764-00c04f186933" t="r" />
+</MorphType>
+</rt>
+<rt class="MoStemMsa" guid="00000000-0000-0000-0000-000000000302" ownerguid="00000000-0000-0000-0000-000000000300">
+<PartOfSpeech>
+<objsur guid="00000000-0000-0000-0000-00000000000c" t="r" />
+</PartOfSpeech>
+</rt>
+<rt class="MoStemMsa" guid="00000000-0000-0000-0000-000000000303" ownerguid="00000000-0000-0000-0000-000000000300">
+<PartOfSpeech>
+<objsur guid="00000000-0000-0000-0000-00000000000b" t="r" />
+</PartOfSpeech>
+</rt>
+<rt class="LexSense" guid="00000000-0000-0000-0000-000000000320" ownerguid="00000000-0000-0000-0000-000000000300">
+<Gloss>
+<AUni ws="en">go</AUni>
+</Gloss>
+<MorphoSyntaxAnalysis>
+<objsur guid="00000000-0000-0000-0000-000000000302" t="r" />
+</MorphoSyntaxAnalysis>
+</rt>
 <rt class="LexEntry" guid="00000000-0000-0000-0000-000000000200">
 <CitationForm>
 <AUni ws="fx">ta-</AUni>
@@ -409,6 +451,13 @@
 <Checksum val="0" />
 <Form>
 <AUni ws="fx">qq</AUni>
+</Form>
+<SpellingStatus val="1" />
+</rt>
+<rt class="WfiWordform" guid="00000000-0000-0000-0000-000000000805">
+<Checksum val="0" />
+<Form>
+<AUni ws="fx">té</AUni>
 </Form>
 <SpellingStatus val="1" />
 </rt>
