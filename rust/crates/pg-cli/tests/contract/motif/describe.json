@@ -1581,6 +1581,45 @@
                 "version": 1,
                 "work": "one unit per class, per feature value and per stem class listed"
               },
+              "lexicon": {
+                "answer": [
+                  "revision",
+                  "changed",
+                  "exactMatch",
+                  "compatibleMigration",
+                  "inactiveEntries",
+                  "supersededEntries",
+                  "entryCount",
+                  "inactive",
+                  "truncated"
+                ],
+                "documentSchemaVersion": 2,
+                "errors": [
+                  "bad_request",
+                  "lexicon_unavailable",
+                  "lexicon_unreadable",
+                  "lexicon_schema_unsupported",
+                  "lexicon_invalid",
+                  "lexicon_grammar_mismatch",
+                  "internal"
+                ],
+                "inactive": [
+                  "id",
+                  "stem",
+                  "diagnostics"
+                ],
+                "limits": {
+                  "documentBytes": 16777216,
+                  "inactiveListed": 100
+                },
+                "readOnly": false,
+                "request": [
+                  "document",
+                  "path"
+                ],
+                "serveOnly": true,
+                "version": 1
+              },
               "match": {
                 "constructs": {
                   "gated": [

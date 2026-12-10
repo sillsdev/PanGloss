@@ -448,6 +448,15 @@ fn motif_contract_fixtures_match_the_shipped_binary() {
                     step["name"].as_str().unwrap()
                 ));
             }
+            // The subset check lets an added `--describe` key through, so this step must equal its pin.
+            if step.get("stdout").and_then(Value::as_str) == Some("describe")
+                && step["expect"] != observed
+            {
+                problems.push(format!(
+                    "{scenario}/{}: the pinned --describe is stale; regenerate it ({REGENERATE})",
+                    step["name"].as_str().unwrap()
+                ));
+            }
         }
     }
     assert!(

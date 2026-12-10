@@ -9,7 +9,8 @@ A scenario step records the exact argv or serve request lines Motif builds (`mot
 file that builds them), the exit codes Motif accepts, and `expect`: the output shape, with leaves replaced
 by JSON types and a few keys (`schema`, `type`, `op`, `binary`, version numbers) keeping their value. The
 batch TSV is compared as text with the elapsed column masked. A new key in the output is allowed;
-removing, renaming, retyping or re-valuing a recorded one fails the test.
+removing, renaming, retyping or re-valuing a recorded one fails the test. The `--describe` step is the exception: it
+must equal its pin exactly, so any change to `--describe` (an added key too) is regenerated into the pin.
 
 The grammar is the synthetic `kat` fixture of `docs/divergences/evidence/071`, where C# HermitCrab
 accepts `kad` with one analysis and none of `kat`, `kak`. No parse expectation here is new.
