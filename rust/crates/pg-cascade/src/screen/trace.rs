@@ -12,7 +12,7 @@
 use rustc_hash::FxHashMap;
 
 use super::{key, Screen, ScreenReason, Stop};
-use crate::layer::{Token, TokenNfa};
+use crate::layer::{LabelTable, Token, TokenNfa};
 
 /// The iterations of one block of identical layers.
 struct TraceBlock {
@@ -37,6 +37,8 @@ pub struct UTrace {
     reached: usize,
     stopped: Option<Stop>,
     empty: TokenNfa,
+    /// The set labels of the word's automata; each query starts from a copy.
+    pub(super) labels: LabelTable,
 }
 
 impl UTrace {
@@ -49,6 +51,7 @@ impl UTrace {
             reached: 1,
             stopped: Some(ScreenReason::StepCap),
             empty: TokenNfa::empty(),
+            labels: LabelTable::default(),
         }
     }
 
@@ -95,6 +98,7 @@ impl Screen {
             reached: self.ids.len() - 1,
             stopped: None,
             empty: TokenNfa::empty(),
+            labels: LabelTable::default(),
         };
         if let Some(r) = self.refusal {
             tr.stopped = Some(r);
@@ -106,6 +110,14 @@ impl Screen {
             tr.reached = tr.top + 1;
             return tr;
         }
+        #[cfg(test)]
+        let fault = match self.mutation {
+            Some(super::Mutation::Reduce(m)) => Some(m),
+            _ => None,
+        };
+        #[cfg(not(test))]
+        let fault = None;
+        self.scratch.labels.begin_word(self.universe as u32, fault);
         let mut u = tr.word.clone();
         let mut kept = 0u64;
         let mut k = tr.top;
@@ -143,6 +155,7 @@ impl Screen {
             k = from;
         }
         self.stats.steps += steps;
+        tr.labels.clone_from(&self.scratch.labels);
         tr
     }
 
