@@ -85,6 +85,9 @@ mod serve_protocol;
 mod serve_ready_diagnostics;
 #[path = "../serve_transcripts.rs"]
 mod serve_transcripts;
+#[cfg(feature = "foma-tools")]
+#[path = "../speller_measure.rs"]
+mod speller_measure;
 #[cfg(target_os = "linux")]
 #[path = "../stats_memory.rs"]
 mod stats_memory;
