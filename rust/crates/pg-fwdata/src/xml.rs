@@ -718,7 +718,6 @@ const PRUNED_FIELDS: &[(&str, &str)] = &[
     ("LexEntry", "ImportResidue"),
     ("LexEntryRef", "HideMinorEntry"),
     ("WfiWordform", "Checksum"),
-    ("WfiWordform", "SpellingStatus"),
 ];
 
 pub(crate) fn pruned_field(class: &str, field: &str) -> bool {
@@ -743,7 +742,7 @@ pub(crate) fn pruned_field(class: &str, field: &str) -> bool {
                 | "ImportResidue"
         ),
         "LexEntryRef" => matches!(field, "HideMinorEntry"),
-        "WfiWordform" => matches!(field, "Checksum" | "SpellingStatus"),
+        "WfiWordform" => matches!(field, "Checksum"),
         _ => false,
     }
 }

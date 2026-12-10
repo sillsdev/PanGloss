@@ -95,12 +95,15 @@ pub(crate) fn import_fwbackup(
     };
     let stored_analyses =
         extract::stored_analyses(&graph, &snapshot.project.vernacular_writing_systems);
+    let wordform_spellings =
+        extract::wordform_spellings(&graph, &snapshot.project.vernacular_writing_systems);
     apply_ldml(&mut snapshot, &ldml);
     Ok((
         snapshot,
         ImportReport {
             warnings,
             stored_analyses,
+            wordform_spellings,
         },
     ))
 }
@@ -113,6 +116,8 @@ pub(crate) fn import_fwbackup_measured(
     let (mut snapshot, warnings, recorder) = extract::extract_recording(&graph, &stem)?;
     let stored_analyses =
         extract::stored_analyses(&graph, &snapshot.project.vernacular_writing_systems);
+    let wordform_spellings =
+        extract::wordform_spellings(&graph, &snapshot.project.vernacular_writing_systems);
     apply_ldml(&mut snapshot, &ldml);
     if let Err(violation) = recorder.check_invariants() {
         panic!("import_fwbackup_measured: selection recorder invariant violated: {violation}");
@@ -123,6 +128,7 @@ pub(crate) fn import_fwbackup_measured(
         ImportReport {
             warnings,
             stored_analyses,
+            wordform_spellings,
         },
         InventoryDelta::from_stage(inventory, issues),
     ))

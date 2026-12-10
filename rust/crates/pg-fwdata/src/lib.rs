@@ -66,6 +66,22 @@ pub struct ImportReport {
     pub warnings: Vec<Warning>,
     /// Analyses retained in FieldWorks wordforms; grammar compilation does not consume them.
     pub stored_analyses: Vec<StoredAnalysis>,
+    /// The wordforms a person marked correct or incorrect; see [`WordformSpelling`].
+    pub wordform_spellings: Vec<WordformSpelling>,
+}
+
+/// What a person decided about a wordform's spelling in FieldWorks; a wordform left undecided is not listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpellingStatus {
+    Correct,
+    Incorrect,
+}
+
+/// One FieldWorks wordform with a decided `SpellingStatus`, by its form in the default vernacular writing system.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WordformSpelling {
+    pub form: String,
+    pub status: SpellingStatus,
 }
 
 /// One FieldWorks `WfiAnalysis` attached to a wordform.
@@ -119,6 +135,8 @@ fn import_file_with(path: &Path, lean: bool) -> Result<(Snapshot, ImportReport),
     };
     let stored_analyses =
         extract::stored_analyses(&graph, &snapshot.project.vernacular_writing_systems);
+    let wordform_spellings =
+        extract::wordform_spellings(&graph, &snapshot.project.vernacular_writing_systems);
     let (ldml, ldml_warning) = read_sibling_writing_system_store(path);
     fwbackup::apply_ldml(&mut snapshot, &ldml);
     warnings.extend(ldml_warning);
@@ -127,6 +145,7 @@ fn import_file_with(path: &Path, lean: bool) -> Result<(Snapshot, ImportReport),
         ImportReport {
             warnings,
             stored_analyses,
+            wordform_spellings,
         },
     ))
 }
@@ -150,6 +169,8 @@ pub fn import_file_measured(
         extract::extract_recording(&graph, &filename_stem)?;
     let stored_analyses =
         extract::stored_analyses(&graph, &snapshot.project.vernacular_writing_systems);
+    let wordform_spellings =
+        extract::wordform_spellings(&graph, &snapshot.project.vernacular_writing_systems);
     let (ldml, ldml_warning) = read_sibling_writing_system_store(path);
     fwbackup::apply_ldml(&mut snapshot, &ldml);
     warnings.extend(ldml_warning);
@@ -162,6 +183,7 @@ pub fn import_file_measured(
         ImportReport {
             warnings,
             stored_analyses,
+            wordform_spellings,
         },
         InventoryDelta::from_stage(inventory, issues),
     ))
