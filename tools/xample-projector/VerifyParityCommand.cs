@@ -216,6 +216,18 @@ namespace XampleProjector
 			report["engineAnalysisCounts"] = counts;
 		}
 
+		/// <summary>The authored feature struct holds exactly the fixture's (feature, symbol) pairs, mapped through guidMap.</summary>
+		private static void CheckFeatureValues(string label, IFsFeatStruc authored, IReadOnlyList<FeatureValueModel> expected, Dictionary<string, Guid> guidMap)
+		{
+			var expectedPairs = expected.Select(v => (guidMap[v.FeatureId], guidMap[v.SymbolId])).OrderBy(p => p.Item1).ToList();
+			var actualPairs = (authored == null ? Enumerable.Empty<IFsFeatureSpecification>() : authored.FeatureSpecsOC)
+				.Select(spec => spec as IFsClosedValue)
+				.Select(cv => (cv?.FeatureRA?.Guid ?? Guid.Empty, cv?.ValueRA?.Guid ?? Guid.Empty))
+				.OrderBy(p => p.Item1).ToList();
+			if (!actualPairs.SequenceEqual(expectedPairs))
+				throw new ParityMismatchException($"{label}: authored feature values [{string.Join(",", actualPairs)}] do not match the fixture's (feature, symbol) guids [{string.Join(",", expectedPairs)}]");
+		}
+
 		/// <summary>
 		/// The only check here that opens the authored LCM project rather than reading grammar.xml
 		/// or the projected HC-XML/XAMPLE files: binds --guid-map to the live object graph so a
@@ -239,12 +251,26 @@ namespace XampleProjector
 			// (a) every guidMap guid resolves to an object of the expected LCM class.
 			foreach (var pos in grammar.PartsOfSpeech)
 				Resolve(pos.Id, "PartOfSpeech");
+			foreach (var feature in grammar.PhonologicalFeatures)
+			{
+				Resolve(feature.Id, "FsClosedFeature");
+				foreach (var symbol in feature.Symbols)
+					Resolve(symbol.Id, "FsSymFeatVal");
+			}
 			foreach (var phoneme in grammar.Phonemes)
-				Resolve(phoneme.Id, "PhPhoneme");
+			{
+				var lcmPhoneme = (IPhPhoneme)Resolve(phoneme.Id, "PhPhoneme");
+				CheckFeatureValues($"SegmentDefinition \"{phoneme.Id}\"", lcmPhoneme.FeaturesOA, phoneme.FeatureValues, guidMap);
+			}
 			foreach (var marker in grammar.BoundaryMarkers)
 				Resolve(marker.Id, "PhBdryMarker");
 			foreach (var nc in grammar.NaturalClasses)
 				Resolve(nc.Id, "PhNCSegments");
+			foreach (var nc in grammar.FeatureNaturalClasses)
+			{
+				var lcmClass = (IPhNCFeatures)Resolve(nc.Id, "PhNCFeatures");
+				CheckFeatureValues($"FeatureNaturalClass \"{nc.Id}\"", lcmClass.FeaturesOA, nc.FeatureValues, guidMap);
+			}
 			foreach (var feature in grammar.MprFeatures)
 				Resolve(feature.Id, "CmPossibility");
 			foreach (var rule in grammar.MorphologicalRules.Values)
@@ -273,20 +299,20 @@ namespace XampleProjector
 			for (var i = 0; i < grammar.AllomorphCoOccurrenceRules.Count; i++)
 				Resolve($"allomorphCoOccurrence[{i}]", "MoAlloAdhocProhib");
 
-			// (b) the template's PrefixSlotsRS/SuffixSlotsRS guid sequence equals the fixture's
-			// slot declaration order, per direction, mapped through guidMap.
+			// (b) the template's SuffixSlotsRS guid sequence equals the fixture's suffix slots in declaration order, and its
+			// PrefixSlotsRS the fixture's prefix slots in reverse declaration order (HCLoader.cs:298 reverses it), mapped through guidMap.
 			foreach (var template in grammar.AffixTemplates)
 			{
 				var lcmTemplate = (IMoInflAffixTemplate)Resolve(template.Name, "MoInflAffixTemplate");
 				bool SlotIsPrefix(SlotModel slot) => slot.IsPrefix;
 
-				var expectedPrefixOrder = template.Slots.Where(SlotIsPrefix).Select(s => guidMap[s.Name]).ToList();
+				var expectedPrefixOrder = template.Slots.Where(SlotIsPrefix).Select(s => guidMap[s.Name]).Reverse().ToList();
 				var actualPrefixOrder = lcmTemplate.PrefixSlotsRS.Select(s => s.Guid).ToList();
 				if (!actualPrefixOrder.SequenceEqual(expectedPrefixOrder))
 				{
 					throw new ParityMismatchException(
 						$"AffixTemplate \"{template.Name}\": PrefixSlotsRS guid order [{string.Join(",", actualPrefixOrder)}] " +
-						$"does not match the fixture's declared slot order mapped through guidMap [{string.Join(",", expectedPrefixOrder)}]");
+						$"does not match the fixture's prefix slots in reverse declaration order mapped through guidMap [{string.Join(",", expectedPrefixOrder)}]");
 				}
 
 				var expectedSuffixOrder = template.Slots.Where(s => !SlotIsPrefix(s)).Select(s => guidMap[s.Name]).ToList();

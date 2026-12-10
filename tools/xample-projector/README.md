@@ -134,7 +134,7 @@ command is meant to run against any grammar `author` can accept, not only the pi
 - the produced `AffixTemplate`'s slot order, traced back to the fixture's own `MorphemeId`s via each
   produced rule's `Gloss` (the only trace an authored rule carries forward -- HCLoader never lets a
   fixture force its own literal `MorphemeId` onto the HC engine's `Morpheme.Id`, see `author`'s own
-  Gloss-from-MorphemeId fallback below), equals the fixture's declaration order or its exact reverse
+  Gloss-from-MorphemeId fallback below), equals the fixture's suffix slots in declaration order followed by its prefix slots in declaration order
   -- **see "Slot ordering" below for which, and why**; `adctl.txt`/`gram.txt` are asserted non-empty;
 - loading the HC XML with `SIL.Machine.Morphology.HermitCrab.XmlLanguageLoader.Load` and parsing with
   `new Morpher(new TraceManager(), language)` (the exact construction `conformance/PROTOCOL.md`
@@ -329,8 +329,19 @@ Supported:
   referenced ONLY as the "any stem" pattern (a single `OptionalSegmentSequence min="1" max="-1"` over
   it inside a `MorphologicalInput`) is NOT authored -- `HCLoader` represents an unconstrained affix
   input with its own built-in "any segment" pattern regardless of what LCM natural classes exist, so
-  authoring one would be inert. Any other use of a `FeatureNaturalClass`, or one that declares
-  features, is refused.
+  authoring one would be inert. Any other use of a featureless `FeatureNaturalClass` is refused;
+  one that declares features is authored (see the next bullet), but still refused as an environment or stem pattern.
+- `PhonologicalFeatureSystem/SymbolicFeature` -> `IFsClosedFeature` in `LangProject.PhFeatureSystemOA`, each
+  `Symbol` -> an `IFsSymFeatVal` in its `ValuesOC`. `HCLoader.LoadFeatureSystem` (`HCLoader.cs:2699-2716`) reads
+  exactly that, naming feature and symbol by `Abbreviation`; the fixture has one text for each, so it is authored
+  as both Name and Abbreviation. `SegmentDefinition/FeatureValue` -> `IPhPhoneme.FeaturesOA`, one `IFsClosedValue`
+  per value (the shape `HCLoader.LoadFeatureStruct` reads, `HCLoader.cs:2549-2572`); a segment with no value keeps
+  `FeaturesOA` null (`HCLoader.cs:2724`). A `FeatureNaturalClass` with `FeatureValue`s -> `IPhNCFeatures` named by its
+  Abbreviation (`HCLoader.cs:2870-2874`); using one in an environment or stem pattern is still refused. Refused,
+  naming the construct: a feature or symbol that does not resolve, a symbol of another feature, `symbolValues`
+  missing or naming more than one symbol, a nested `FeatureValue` (a complex value), `defaultSymbol`, `isActive="no"`,
+  any child of the system other than `SymbolicFeature`, and one feature given twice on a segment or class.
+  `verify-parity` checks the authored feature, symbol and feature-class guids and each segment's and class's values.
 - Exactly one `Stratum`, or that one plus a second named `Clitics` (see the enclitic bullet below; any other
   second stratum -> refused). `morphologicalRuleOrder`/`morphologicalRules` are recorded
   in `unmapped`, never authored -- FieldWorks orders rules via slots/templates, not a stratum list.
@@ -401,7 +412,7 @@ Supported:
   `verify-parity` trace a produced rule back to its fixture origin (see above), since HCLoader never
   lets a fixture force its own `MorphemeId` onto the HC engine's internal id.
 
-Refused, always, naming the construct: `PhonologicalFeatureSystem`, `HeadFeatures`, `FootFeatures`,
+Refused, always, naming the construct: `HeadFeatures`, `FootFeatures`,
 `StemNames`, `Families`, `PhonologicalRuleDefinitions`, `SyntacticRules`, `RealizationalRule`,
 `CompoundingRule`, `ExcludedEnvironments`, `partial="true"`, and any attribute referencing one of
 those unsupported systems (`requiredStemName`, `requiredSubcategorizedRules`,
@@ -455,23 +466,17 @@ use) before computing `projectSha256`, since `Dispose()` alone was measured leav
 
 ## Slot ordering
 
-`author` adds slots to `IMoInflAffixTemplate.PrefixSlotsRS`/`.SuffixSlotsRS` in the fixture's own
-declaration order (its own convention: innermost-to-outermost for a prefixing template -- confirmed
-against `edge-cases/deep-optional-affix-nesting`'s own comment and oracle-verified `words.yaml`).
-`HCLoader.LoadLanguage` then builds the loaded `AffixTemplate.Slots` list as
-`template.SuffixSlotsRS.Concat(template.PrefixSlotsRS.Reverse())` (`HCLoader.cs:297`) -- confirmed
-independently against `HCLoaderTests.cs`'s own `AffixTemplate` test (:729-768): there,
-`PrefixSlotsRS` is built as `[prefixSlot1 (added 1st), prefixSlot2 (added 2nd)]`, yet the loaded
-`Language.Strata[0].AffixTemplates[0].Slots` comes back as `[suffixSlot, prefixSlot2, prefixSlot1]`
--- suffix slots first (their own `SuffixSlotsRS` order), then prefix slots in the EXACT REVERSE of
-their `PrefixSlotsRS` insertion order.
-
-So `author`ing the pilot fixture's 12 declared prefix slots `slot1..slot12` (mrP1..mrP12) in
-declaration order reproduces, via that reversal, the outward highest-slot-first order
-`words.yaml`'s own oracle-confirmed analyses already expect (e.g. `xxxxxxk`'s
-`P10+P5+P4+P3+P2+P1+K` rule chain lists the fired slots in descending P-number) with NO reversal on
-`author`'s own side -- `verify-parity`'s `templateOrders[].slotOrder`/`slotOrderingRule` fields report this directly
-from a live run rather than assuming it.
+The fixture lists a template's slots in HC order, innermost first within each direction: HC synthesises in list
+order and the analysis rule starts at the LAST slot (`AnalysisAffixTemplatesRule.cs:31`). `HCLoader.LoadLanguage`
+builds the loaded `AffixTemplate.Slots` as `template.SuffixSlotsRS.Concat(template.PrefixSlotsRS.Reverse())`
+(`HCLoader.cs:298`; `HCLoaderTests.cs:729-768` shows `PrefixSlotsRS` `[prefixSlot1, prefixSlot2]` loading as
+`[suffixSlot, prefixSlot2, prefixSlot1]`). So `author` adds suffix slots to `SuffixSlotsRS` in declaration order and
+prefix slots to `PrefixSlotsRS` in REVERSE declaration order (outermost first, as the FieldWorks chart lists them); the
+loader's reversal then restores the fixture's inner-to-outer order. Adding prefix slots in declaration order, as an earlier
+version did, loads them outermost-first, so a word such as `bemupata` (CLS `mu-` inside PLU `be-`) found no analysis.
+`verify-parity` expects the produced list to be the fixture's suffix slots then its prefix slots, each in declaration order
+(the two directions are independent, so a fixture that interleaves them is not required to load interleaved), and reports it
+in `templateOrders[].slotOrder`/`slotOrderingRule`.
 
 ## Exit codes
 
