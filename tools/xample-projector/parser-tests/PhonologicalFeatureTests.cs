@@ -97,6 +97,12 @@ namespace XampleProjector
 
 			ParserShapeTests.RefuseNaming("phon: feature class value names no feature",
 				Base(System, "", "<FeatureNaturalClass id=\"ncBad\"><Name>Bad</Name><FeatureValue feature=\"fNope\" symbolValues=\"fVoiP\"/></FeatureNaturalClass>"), "ncBad", "fNope");
+			// #1100: the census host's match-anything class declares a cell feature. FieldWorks stores no stem-pattern class
+			// (HCLoader builds its own featureless Any, HCLoader.cs:213), so the refusal stays and says why.
+			var featuredAny = Base(System, "", "").Replace("<FeatureNaturalClass id=\"ncAny\"><Name>Any</Name></FeatureNaturalClass>",
+				"<FeatureNaturalClass id=\"ncAny\"><Name>Any</Name><FeatureValue feature=\"fVoi\" symbolValues=\"fVoiP\"/></FeatureNaturalClass>");
+			ParserShapeTests.Check("phon: featured Any probe really carries a feature", featuredAny.Contains("id=\"ncAny\"><Name>Any</Name><FeatureValue"));
+			ParserShapeTests.RefuseNaming("phon: featured class as the any-stem pattern", featuredAny, "mrPlu", "ncAny", "declares features", "Why:", "HCLoader.cs:213", "Fix: declare the match-anything class with no FeatureValue");
 			ParserShapeTests.RefuseNaming("phon: valued segment but no feature system",
 				Base("", "<FeatureValue feature=\"fVoi\" symbolValues=\"fVoiP\"/>", ""), "cK", "does not name a SymbolicFeature");
 

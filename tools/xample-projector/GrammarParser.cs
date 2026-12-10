@@ -855,7 +855,9 @@ namespace XampleProjector
 			if (ctx.FeaturedFeatureClassIds.Contains(ncId))
 			{
 				throw new GrammarAuthorException(
-					$"{label}: stem pattern references FeatureNaturalClass \"{ncId}\" which declares features (unsupported -- only a featureless FeatureNaturalClass used as the stem pattern is supported)");
+					$"{label}: stem pattern references FeatureNaturalClass \"{ncId}\" which declares features (unsupported). " +
+					"Why: FieldWorks stores no stem-pattern class; HCLoader builds its own featureless \"Any\" (HCLoader.cs:213, :2348-2360), and Machine's synthesis matches by subsumption (Input.cs:58), so a class with features would reject stem segments the authored project accepts. " +
+					"Fix: declare the match-anything class with no FeatureValue.");
 			}
 			if (!ctx.FeaturelessFeatureClassIds.Contains(ncId))
 				throw new GrammarAuthorException($"{label}: stem pattern references \"{ncId}\" which is not a featureless FeatureNaturalClass (unsupported)");

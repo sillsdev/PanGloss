@@ -1055,7 +1055,7 @@ finally {
 
 # --- refusal-before-project-exists probes: GrammarParser.Parse runs before AuthorSession.Run ever
 #     creates a .fwdata, so these need FieldWorks (for the pin check in Program.Main) but NEITHER
-#     the conformance suite NOR Sena 3 -- both grammars are tiny inline fixtures. ---
+#     the conformance suite NOR Sena 3 -- the grammars are tiny inline strings or small testdata/ probes. ---
 $parserRefusalTempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("xample-projector-parser-refusal-" + [System.Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $parserRefusalTempRoot -Force | Out-Null
 try {
@@ -1109,6 +1109,19 @@ try {
 		exit 1
 	}
 	Write-Host "Unknown co-occurrence id refusal probe OK: exit 7, output names 'doesNotExist', no .fwdata on disk."
+
+	# A featured FeatureNaturalClass as the any-stem pattern (the fpc census host's ncAny; #1100): FieldWorks has no
+	# stem-pattern class (HCLoader's stem pattern is its own featureless Any), so author refuses and says why.
+	$featuredAnyGrammarPath = Join-Path $root 'testdata\featured-any-stem-probe.grammar.xml'
+	$featuredAnyOutDir = Join-Path $parserRefusalTempRoot 'featured-any-out'
+	Assert-ProjectorExit -ExePath $exePath -Label 'Featured any-stem class refusal probe' -ExpectedExitCode 7 -ExpectedSubstrings @('ncAny', 'declares features', 'Why:', 'HCLoader.cs:213', 'Fix: declare the match-anything class with no FeatureValue') -Arguments @(
+		'author', '--grammar', $featuredAnyGrammarPath, '--out-dir', $featuredAnyOutDir, '--name', 'FeaturedAny'
+	) | Out-Null
+	if (Test-Path (Join-Path $featuredAnyOutDir 'FeaturedAny\FeaturedAny.fwdata')) {
+		Write-Error "Featured any-stem class refusal probe: exit was 7 but a .fwdata was left on disk."
+		exit 1
+	}
+	Write-Host "Featured any-stem class refusal probe OK: exit 7, output names ncAny and why, no .fwdata on disk."
 
 	# ids are document-global per the DTD (XML ID type), but DtdProcessing.Ignore means nothing
 	# enforced that -- a PartOfSpeech and a LexicalEntry sharing one id used to silently collide in

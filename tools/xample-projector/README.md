@@ -339,6 +339,14 @@ Supported:
   input with its own built-in "any segment" pattern regardless of what LCM natural classes exist, so
   authoring one would be inert. Any other use of a featureless `FeatureNaturalClass` is refused;
   one that declares features is authored (see the next bullet), but still refused as an environment or stem pattern.
+  The stem-pattern refusal cannot be lifted: LCM has no field for a stem-pattern class. `HCLoader` builds every
+  affix's stem pattern from its own featureless "Any" class (`HCLoader.cs:213`, `AnyPlus`/`AnyStar` `:2348-2360`,
+  `LoadFormAffixProcessAllomorph` `:1600-1655`), and an `[Any]`-with-features class matches differently in Machine:
+  synthesis matches a pattern by subsumption (`SynthesisAffixProcessRule.cs:28-34` sets no `MatchingMethod`, so the
+  default `Subsumption` applies, `Input.cs:58`), so the class rejects any stem segment or `+` boundary that lacks
+  the feature, which an authored project would accept. The fpc census host writes its match-anything `ncAny` with a
+  `cell` feature (fpc `edge-cases/two-merges-cascade-env`); that grammar is refused with the reason in the message.
+  It would be faithful only if the class were featureless, as `HCLoader`'s own is. `testdata/featured-any-stem-probe.grammar.xml` is the refusal probe in `build.ps1 -Mode test`.
 - `PhonologicalFeatureSystem/SymbolicFeature` -> `IFsClosedFeature` in `LangProject.PhFeatureSystemOA`, each
   `Symbol` -> an `IFsSymFeatVal` in its `ValuesOC`. `HCLoader.LoadFeatureSystem` (`HCLoader.cs:2699-2716`) reads
   exactly that, naming feature and symbol by `Abbreviation`; the fixture has one text for each, so it is authored

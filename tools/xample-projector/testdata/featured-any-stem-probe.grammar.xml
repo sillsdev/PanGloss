@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput>
+  <Language>
+    <Name>FeaturedAnyStemProbe</Name>
+    <!--
+      Refusal probe for XampleProjector's own build.ps1 -Mode test, not a conformance fixture. It is the
+      shape the fpc census host writes for the match-anything class: ncAny declares a cell feature, as every
+      class does there, and the suffix's any-stem pattern uses it (fpc edge-cases/two-merges-cascade-env).
+      author must refuse it (exit 7) and say why: FieldWorks cannot store a stem-pattern class, so the
+      authored project would match every stem where this grammar matches only cell-tm segments.
+    -->
+    <PartsOfSpeech>
+      <PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech>
+    </PartsOfSpeech>
+    <PhonologicalFeatureSystem>
+      <SymbolicFeature id="cell"><Name>cell</Name><Symbols><Symbol id="cellTm">cell tm</Symbol><Symbol id="cellOther">cell other</Symbol></Symbols></SymbolicFeature>
+    </PhonologicalFeatureSystem>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cM"><Representations><Representation>m</Representation></Representations><FeatureValue feature="cell" symbolValues="cellTm" /></SegmentDefinition>
+        <SegmentDefinition id="cO"><Representations><Representation>o</Representation></Representations><FeatureValue feature="cell" symbolValues="cellTm" /></SegmentDefinition>
+        <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations><FeatureValue feature="cell" symbolValues="cellOther" /></SegmentDefinition>
+      </SegmentDefinitions>
+      <BoundaryDefinitions>
+        <BoundaryDefinition id="bPlus"><Representations><Representation>+</Representation></Representations></BoundaryDefinition>
+      </BoundaryDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <FeatureNaturalClass id="ncAny"><Name>Any</Name><FeatureValue feature="cell" symbolValues="cellTm" /></FeatureNaturalClass>
+    </NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered">
+        <Name>Main</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mrSfx" requiredPartsOfSpeech="posN" outputPartOfSpeech="posN">
+            <Name>sfx</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subSfx">
+                <MorphologicalInput><PhoneticSequence id="stemSfx"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="stemSfx" /><InsertSegments><PhoneticShape>+a</PhoneticShape></InsertSegments></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>SFX</MorphemeId>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="eMo" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="aMo"><PhoneticShape>mo</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>MO</MorphemeId>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>
