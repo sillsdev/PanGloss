@@ -85,6 +85,8 @@ pub struct LexiconAnswer {
     /// `revision`, `changed`, `exactMatch`, `compatibleMigration`, `inactiveEntries` and `supersededEntries`, exactly as `hc_lexicon_import_json` reports them.
     #[serde(flatten)]
     pub report: ReconciliationReport,
+    /// The `sourceGrammarFingerprint` a LexiconDocument for this session's grammar carries; a document saved with it loads back with `exactMatch` true.
+    pub grammar_fingerprint: String,
     /// Entries in the document, whatever their state.
     pub entry_count: usize,
     /// The entries of `inactiveEntries` with their stem and why, at most 100, in entry-id order.
@@ -102,7 +104,7 @@ pub fn describe() -> Value {
         "serveOnly": true,
         "request": REQUEST_FIELDS,
         "documentSchemaVersion": LEXICON_SCHEMA_VERSION,
-        "answer": ["revision", "changed", "exactMatch", "compatibleMigration", "inactiveEntries", "supersededEntries", "entryCount", "inactive", "truncated"],
+        "answer": ["revision", "changed", "exactMatch", "compatibleMigration", "inactiveEntries", "supersededEntries", "grammarFingerprint", "entryCount", "inactive", "truncated"],
         "inactive": ["id", "stem", "diagnostics"],
         "errors": ERROR_CODES,
         "limits": {"documentBytes": MAX_DOCUMENT_BYTES, "inactiveListed": MAX_INACTIVE_LISTED},
@@ -231,6 +233,7 @@ fn replace(
         .collect();
     Ok(LexiconAnswer {
         report,
+        grammar_fingerprint: lexicon.source_fingerprint().to_string(),
         entry_count: snapshot.entries().len(),
         truncated: inactive.len() > MAX_INACTIVE_LISTED,
         inactive: inactive.into_iter().take(MAX_INACTIVE_LISTED).collect(),

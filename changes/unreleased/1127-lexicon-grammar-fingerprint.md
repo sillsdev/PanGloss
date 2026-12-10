@@ -1,0 +1,1 @@
+- The `lexicon` answer carries `grammarFingerprint`, the exact `sourceGrammarFingerprint` a LexiconDocument for the session's grammar should store, so a host's saved roots file loads back with `exactMatch` true; `ready` is unchanged (#1127)

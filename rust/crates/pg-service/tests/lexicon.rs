@@ -374,3 +374,22 @@ fn a_changed_fingerprint_is_reconciled_by_the_op_exactly_as_by_import_json() {
     assert_eq!(migrated["compatibleMigration"], true, "{migrated}");
     assert_eq!(migrated["inactiveEntries"], json!([]));
 }
+
+#[test]
+fn a_document_written_with_the_answered_fingerprint_loads_back_exact() {
+    let session = session();
+    let first = replace(&session, &document_with(&["lumi"]));
+    let fingerprint = first["grammarFingerprint"].as_str().expect("answered");
+    assert!(fingerprint.starts_with("sha256_"), "{first}");
+    let hex = &fingerprint["sha256_".len()..];
+    assert_eq!(fingerprint.len(), 7 + 64, "{first}");
+    assert!(hex.bytes().all(|b| b.is_ascii_hexdigit()), "{first}");
+
+    let mut document = document_with(&["lumi"]);
+    document.source_grammar_fingerprint = fingerprint.into();
+    let again = replace(&session, &document);
+    assert_eq!(again["type"], "result", "{again}");
+    assert_eq!(again["exactMatch"], true, "{again}");
+    assert_eq!(again["compatibleMigration"], false, "{again}");
+    assert_eq!(again["grammarFingerprint"], first["grammarFingerprint"]);
+}
