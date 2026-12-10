@@ -174,12 +174,18 @@ fn a_build_that_panics_is_a_kept_internal_failure_and_is_not_retried() {
     for _ in 0..3 {
         match session.screen(&Interrupt::never()) {
             Err(ScreenWaitError::BuildFailed(why)) => {
-                assert!(why.contains("test build panic") && why.contains("not retried"), "{why}")
+                assert!(
+                    why.contains("test build panic") && why.contains("not retried"),
+                    "{why}"
+                )
             }
             other => panic!("expected a failed build, got {:?}", other.map(|_| ())),
         }
     }
-    assert_eq!(session.screen_builds().probe.started.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        session.screen_builds().probe.started.load(Ordering::SeqCst),
+        1
+    );
 }
 
 #[test]
@@ -194,5 +200,9 @@ fn a_thread_that_cannot_start_answers_internal_and_the_next_request_tries_again(
         session.screen(&Interrupt::never()),
         Err(ScreenWaitError::BuildFailed(_))
     ));
-    assert!(session.screen(&Interrupt::never()).unwrap().refusal().is_none());
+    assert!(session
+        .screen(&Interrupt::never())
+        .unwrap()
+        .refusal()
+        .is_none());
 }

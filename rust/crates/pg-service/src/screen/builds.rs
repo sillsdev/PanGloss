@@ -214,8 +214,7 @@ impl ScreenBuilds {
         slot.done.notify_all();
     }
 
-    /// The build thread gets the stack the CLI's worker gets: the cascade recurses deeply on heavy grammars, and an
-    /// overflow aborts the whole process.
+    /// The build thread gets the CLI worker's stack: an overflow in the deep cascade aborts the process.
     #[cfg(not(target_arch = "wasm32"))]
     fn start(self: &Arc<Self>, which: Which) -> Result<(), String> {
         #[cfg(test)]

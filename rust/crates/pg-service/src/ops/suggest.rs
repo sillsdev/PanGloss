@@ -843,7 +843,9 @@ mod tests {
             let stopped = Interrupt::from_poll(|| Some(InterruptReason::Deadline));
             assert!(matches!(
                 session.check_screen(&stopped),
-                Err(crate::screen::ScreenWaitError::Interrupted(InterruptReason::Deadline))
+                Err(crate::screen::ScreenWaitError::Interrupted(
+                    InterruptReason::Deadline
+                ))
             ));
             let answer = ask(&session, json!({"word": "kt", "maxEdits": 2}));
             assert_eq!(answer["screen"], "used", "{answer}");
