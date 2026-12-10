@@ -40,7 +40,9 @@ namespace XampleProjector
 			// those have a DTD id attribute either.
 			var seenIds = new Dictionary<string, string>();
 
-			RefuseIfPresent(language, "HeadFeatures");
+			// An empty <HeadFeatures /> is what HCLoader writes for a project with no syntactic features; only a real feature system is unsupported.
+			if (language.Element("HeadFeatures")?.HasElements == true)
+				RefuseIfPresent(language, "HeadFeatures");
 			RefuseIfPresent(language, "FootFeatures");
 			RefuseIfPresent(language, "StemNames");
 			RefuseIfPresent(language, "Families");

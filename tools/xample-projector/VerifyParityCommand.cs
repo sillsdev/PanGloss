@@ -39,12 +39,13 @@ namespace XampleProjector
 			foreach (var raw in ArgParser.GetOptions(args, "--expect"))
 			{
 				var eq = raw.IndexOf('=');
-				if (eq <= 0 || eq == raw.Length - 1 || !int.TryParse(raw.Substring(eq + 1), out var count))
+				var count = 0;
+				if (eq <= 0 || eq == raw.Length - 1 || !(raw.Substring(eq + 1) == SkippedCount || int.TryParse(raw.Substring(eq + 1), out count)))
 				{
-					Console.Error.WriteLine("verify-parity: --expect \"{0}\" is not shaped WORD=COUNT.", raw);
+					Console.Error.WriteLine("verify-parity: --expect \"{0}\" is not shaped WORD=COUNT or WORD=skip.", raw);
 					return ExitCodes.Usage;
 				}
-				expectations.Add((raw.Substring(0, eq), count));
+				expectations.Add((raw.Substring(0, eq), raw.Substring(eq + 1) == SkippedCount ? SkippedExpected : count));
 			}
 			if (expectations.Count == 0)
 			{
@@ -199,6 +200,9 @@ namespace XampleProjector
 				yield return form;
 		}
 
+		private const string SkippedCount = "skip";
+		private const int SkippedExpected = -1;
+
 		private static void CheckHcEngine(string hcXmlPath, IReadOnlyList<(string Word, int Count)> expectations, JObject report)
 		{
 			var language = XmlLanguageLoader.Load(hcXmlPath);
@@ -208,7 +212,30 @@ namespace XampleProjector
 			var counts = new JObject();
 			foreach (var (word, expectedCount) in expectations)
 			{
-				var actual = morpher.ParseWord(word).Count();
+				// A word with a character outside the character table is not a zero-parse word: Machine refuses to build its shape,
+				// and the suite records that as SKIPPED. `WORD=skip` expects exactly that refusal, and any other count expects none.
+				// Only the segmenting step ParseWord starts with (Morpher.ParseWord) may throw InvalidShapeException; a throw from anywhere else fails the run.
+				var skipped = false;
+				try
+				{
+					language.SurfaceStratum.CharacterDefinitionTable.Segment(word);
+				}
+				catch (InvalidShapeException)
+				{
+					skipped = true;
+				}
+				var actual = skipped ? 0 : morpher.ParseWord(word).Count();
+				// Each parse leaves its search graph garbage; collect it before the next word so peak memory is one word's, not the list's.
+				GC.Collect();
+				if (skipped != (expectedCount == SkippedExpected))
+					throw new ParityMismatchException(skipped
+						? $"expected {expectedCount} analyses for \"{word}\", but the word has a character outside the character table (skipped)"
+						: $"expected \"{word}\" to be skipped (a character outside the character table), but it parsed to {actual} analyses");
+				if (skipped)
+				{
+					counts[word] = SkippedCount;
+					continue;
+				}
 				if (actual != expectedCount)
 					throw new ParityMismatchException($"expected {expectedCount} analyses for \"{word}\", found {actual}");
 				counts[word] = actual;
