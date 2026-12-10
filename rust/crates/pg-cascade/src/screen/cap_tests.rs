@@ -39,6 +39,7 @@ fn refinement_stops_at_the_step_cap() {
     let word = TokenNfa::word(&[0; 300]);
     let mut scratch = Scratch::default();
     let mut run = |max_steps| {
+        scratch.labels.begin_word(2, None);
         let mut steps = 0;
         preimage(
             &identity_table(),
@@ -102,6 +103,7 @@ fn the_raw_preimage_charges_its_dense_index() {
     let word = TokenNfa::word(&[0; 1000]);
     let mut scratch = Scratch::default();
     let mut run = |max_bytes| {
+        scratch.labels.begin_word(2, None);
         let mut steps = 0;
         preimage(
             &table,
@@ -128,17 +130,10 @@ fn the_raw_preimage_charges_its_rows() {
     let held = word.bytes();
     let mut steps = 0;
     let room = caps(tables + held + 20_000, u64::MAX);
+    let mut scratch = Scratch::default();
+    scratch.labels.begin_word(2, None);
     assert_eq!(
-        preimage(
-            &table,
-            &word,
-            room,
-            tables,
-            &mut steps,
-            None,
-            &mut Scratch::default()
-        )
-        .err(),
+        preimage(&table, &word, room, tables, &mut steps, None, &mut scratch).err(),
         Some(ScreenReason::ByteCap)
     );
 }
@@ -171,6 +166,7 @@ fn the_dense_and_the_hash_index_give_the_same_pre_image() {
             dense_limit: limit,
             ..Scratch::default()
         };
+        scratch.labels.begin_word(2, None);
         let mut steps = 0;
         let out = preimage(
             &table,
@@ -200,6 +196,7 @@ fn a_reused_scratch_gives_the_answer_of_a_fresh_one_and_still_trips_the_byte_cap
     let table = Table::read(&layers[1], u64::MAX).unwrap();
     let mut shared = Scratch::default();
     let go = |scratch: &mut Scratch, word: &[u32], max_bytes: u64| {
+        scratch.labels.begin_word(2, None);
         let mut steps = 0;
         let out = preimage(
             &table,
@@ -221,4 +218,33 @@ fn a_reused_scratch_gives_the_answer_of_a_fresh_one_and_still_trips_the_byte_cap
         assert!(reused.0 == fresh.0 && reused.1 == fresh.1);
     }
     assert!(go(&mut shared, &[0; 500], 20_000).0.is_none());
+}
+
+/// Over 130 tokens, a one-state layer that reads token `i` and writes `f(i)`.
+fn wide_layer(f: impl Fn(u32) -> u32) -> crate::NfaLayer {
+    let arcs: Vec<_> = (0..130).map(|i| (0, Some(i), Some(f(i)), 0)).collect();
+    nfa(130, &[true], &arcs)
+}
+
+#[test]
+fn a_cap_inside_a_block_on_set_labels_is_undecided_and_never_a_wrong_no() {
+    // the middle layer maps every token to 0, so its pre-image of a word of zeros is a chain of 130-token set arcs
+    let layers = [wide_layer(|i| i), wide_layer(|_| 0), wide_layer(|i| i)];
+    let words: Vec<Vec<u32>> = vec![vec![0; 40], vec![0, 0], vec![5, 0], vec![0; 3]];
+    let mut open = Screen::new(&refs(&layers), ScreenCaps::default());
+    let tables = open.stats().table_bytes;
+    let truth: Vec<Screened> = words.iter().map(|w| open.screen(w)).collect();
+    assert_eq!(truth[0], Screened::Yes);
+    assert_eq!(truth[2], Screened::No);
+    let mut hit = 0;
+    for room in [100, 1_000, 10_000, 100_000] {
+        let mut capped = Screen::new(&refs(&layers), caps(tables + room, u64::MAX));
+        for (w, want) in words.iter().zip(&truth) {
+            match capped.screen(w) {
+                Screened::Undecided(ScreenReason::ByteCap) => hit += 1,
+                got => assert_eq!(got, *want, "a byte cap changed the answer of {w:?}"),
+            }
+        }
+    }
+    assert!(hit > 0, "no byte cap was reached");
 }

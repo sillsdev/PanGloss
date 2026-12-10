@@ -72,6 +72,8 @@ namespace XampleProjector
 			// Each --enclitic-of value is "entryId=ruleId": the stem LexicalEntry and the clitic rule (a rule of the Clitics
 			// stratum) that HCLoader emits together for ONE FieldWorks entry whose morph type is enclitic (a clitic rule
 			// plus a stem entry copy). They are authored as that one entry; a prohibition on either id binds its MSA.
+			// author derives the pairs from the grammar (EncliticPairing.DeriveEncliticPairs); this option is the override for
+			// a rule that shares its shape with another rule or entry.
 			var encliticOf = new System.Collections.Generic.Dictionary<string, string>();
 			foreach (var v in ArgParser.GetOptions(args, "--enclitic-of"))
 			{
@@ -96,6 +98,7 @@ namespace XampleProjector
 				grammar = GrammarParser.Parse(LoadGrammarDocument(grammarPath));
 				GrammarAuthor.ValidateMsaCopyGroups(grammar, msaCopyGroups);
 				GrammarAuthor.ValidateVariants(grammar, variantOf);
+				encliticOf = EncliticPairing.DeriveEncliticPairs(grammar, encliticOf);
 				GrammarAuthor.ValidateEnclitics(grammar, encliticOf, msaCopyGroups, variantOf);
 				GrammarAuthor.ValidateEnvCopyGroups(grammar, envCopyGroups);
 				GrammarAuthor.ValidateCircumfixes(grammar);

@@ -626,7 +626,7 @@ fn layer_pair_strings(
     out
 }
 
-fn big_layer(rng: &mut Rng, uni: u32, n: u32) -> NfaLayer {
+pub(super) fn big_layer(rng: &mut Rng, uni: u32, n: u32) -> NfaLayer {
     use crate::layer::{Input, NfaBuilder, Output};
     use crate::TokenSet;
     let mut meter = crate::BuildMeter::default_limits();
@@ -663,7 +663,7 @@ fn big_layer(rng: &mut Rng, uni: u32, n: u32) -> NfaLayer {
     b.finish()
 }
 
-fn all_words(uni: u32, max: usize) -> Vec<Vec<Token>> {
+pub(super) fn all_words(uni: u32, max: usize) -> Vec<Vec<Token>> {
     let mut out: Vec<Vec<Token>> = vec![Vec::new()];
     let mut frontier = out.clone();
     for _ in 0..max {
@@ -884,200 +884,142 @@ fn equal_layers_are_reduced_once_and_read_once() {
     assert_eq!(shared.stats().table_bytes, plain.stats().table_bytes);
 }
 
-// ---------------------------------------------------------------- the token NFA reduction
+/// The one chain against one whole screen per carrier, on random stacks with one to twenty carriers (#1023).
+mod chain {
+    use super::*;
+    use crate::screen::chain::CarrierLayers;
 
-use crate::layer::{ReduceScratch, ReduceStop, TokenNfa};
-use std::collections::BTreeSet;
-
-/// A token NFA with epsilon arcs as owned rows: the input of a reduction test.
-struct RawNfa {
-    finals: Vec<bool>,
-    eps: Vec<Vec<u32>>,
-    arcs: Vec<Vec<(u32, u32)>>,
-}
-
-impl RawNfa {
-    fn reduced(
-        &self,
-        scratch: &mut ReduceScratch,
-        work: &mut u64,
-        caps: (u64, u64),
-        mutation: Option<ReduceMutation>,
-    ) -> Result<TokenNfa, ReduceStop> {
-        scratch.load(&self.finals, &self.eps, &self.arcs);
-        scratch.reduce(work, caps, mutation)
+    #[derive(Default, Debug)]
+    struct Tally {
+        compared: u64,
+        maybe: u64,
+        no: u64,
+        mismatches: u64,
+        undecided: u64,
+        shared_blocks: u64,
+        sites: u64,
+        max_carriers: usize,
     }
 
-    /// The rows of an epsilon-free automaton.
-    fn of(m: &TokenNfa) -> RawNfa {
-        RawNfa {
-            finals: m.finals.clone(),
-            eps: vec![Vec::new(); m.states()],
-            arcs: (0..m.states() as u32).map(|s| m.row(s).to_vec()).collect(),
-        }
-    }
-}
-
-fn random_token_nfa(rng: &mut Rng) -> RawNfa {
-    let n = 1 + rng.below(6) as usize;
-    let mut m = RawNfa {
-        finals: (0..n).map(|_| rng.chance(35)).collect(),
-        eps: vec![Vec::new(); n],
-        arcs: vec![Vec::new(); n],
-    };
-    for k in 0..n {
-        for _ in 0..rng.below(3) {
-            m.eps[k].push(rng.below(n as u64) as u32);
-        }
-        for _ in 0..rng.below(4) {
-            m.arcs[k].push((rng.below(3) as u32, rng.below(n as u64) as u32));
-        }
-    }
-    m
-}
-
-/// Every string of at most `max` tokens the NFA accepts.
-fn token_language(m: &RawNfa, max: usize) -> BTreeSet<Vec<u32>> {
-    let close = |set: &mut BTreeSet<u32>| {
-        let mut stack: Vec<u32> = set.iter().copied().collect();
-        while let Some(k) = stack.pop() {
-            for &e in &m.eps[k as usize] {
-                if set.insert(e) {
-                    stack.push(e);
-                }
+    /// What the per-carrier screens say: `Maybe` if any carrier's stack accepts, `Undecided` if none does and one is undecided.
+    fn per_carrier(
+        built: &[NfaLayer],
+        carriers: &[(usize, NfaLayer, Option<NfaLayer>)],
+        word: &[Token],
+        caps: ScreenCaps,
+    ) -> Screened {
+        let mut undecided = None;
+        for (li, marked, sites) in carriers {
+            let mut stack = built.to_vec();
+            stack[*li] = marked.clone();
+            if let Some(s) = sites {
+                stack.insert(*li, s.clone());
+            }
+            let refs: Vec<&dyn Layer> = stack.iter().map(|b| b as &dyn Layer).collect();
+            match Screen::new(&refs, caps).screen(word) {
+                Screened::Yes => return Screened::Yes,
+                Screened::No => {}
+                Screened::Undecided(r) => undecided = Some(r),
             }
         }
-    };
-    let mut out = BTreeSet::new();
-    if m.finals.is_empty() {
-        return out;
+        undecided.map_or(Screened::No, Screened::Undecided)
     }
-    let mut frontier: Vec<(Vec<u32>, BTreeSet<u32>)> = vec![(Vec::new(), BTreeSet::from([0]))];
-    for _ in 0..=max {
-        let mut next = Vec::new();
-        for (w, mut set) in frontier {
-            close(&mut set);
-            if set.iter().any(|&k| m.finals[k as usize]) {
-                out.insert(w.clone());
-            }
-            for t in 0..3u32 {
-                let to: BTreeSet<u32> = set
-                    .iter()
-                    .flat_map(|&k| {
-                        m.arcs[k as usize]
-                            .iter()
-                            .filter(move |a| a.0 == t)
-                            .map(|a| a.1)
-                    })
-                    .collect();
-                if !to.is_empty() {
-                    let mut w2 = w.clone();
-                    w2.push(t);
-                    next.push((w2, to));
+
+    fn run(instances: u32, mutation: Option<Mutation>, caps: ScreenCaps) -> Tally {
+        let mut rng = Rng(0x1023_1023_5eed_0002);
+        let mut t = Tally::default();
+        for inst in 0..instances {
+            let (uni, layers) = instance(&mut rng);
+            let built: Vec<NfaLayer> = layers.iter().map(|l| l.build(uni)).collect();
+            let copies = if inst % 2 == 0 {
+                3 + rng.below(8) as usize
+            } else {
+                0
+            };
+            let built = with_blocks(&mut rng, built, uni, copies);
+            // a small pool, so copies in a block often share one marked table
+            let pool: Vec<NfaLayer> = (0..3).map(|_| relabel_layer(&mut rng, uni)).collect();
+            let sites_pool: Vec<NfaLayer> = (0..2).map(|_| relabel_layer(&mut rng, uni)).collect();
+            let mut carriers: Vec<(usize, NfaLayer, Option<NfaLayer>)> = Vec::new();
+            let every = 1 + rng.below(3);
+            for li in 0..built.len() {
+                if rng.below(every + 1) == 0 && carriers.len() < 20 {
+                    let sites = rng
+                        .chance(25)
+                        .then(|| sites_pool[rng.below(2) as usize].clone());
+                    t.sites += u64::from(sites.is_some());
+                    carriers.push((li, pool[rng.below(3) as usize].clone(), sites));
                 }
             }
+            if carriers.is_empty() {
+                carriers.push((built.len() / 2, pool[0].clone(), None));
+            }
+            t.max_carriers = t.max_carriers.max(carriers.len());
+            let refs: Vec<&dyn Layer> = built.iter().map(|b| b as &dyn Layer).collect();
+            let cl: Vec<CarrierLayers<'_>> = carriers
+                .iter()
+                .map(|(li, m, s)| CarrierLayers {
+                    layer: *li,
+                    marked: m,
+                    sites: s.as_ref().map(|s| s as &dyn Layer),
+                })
+                .collect();
+            let mut chain = Screen::with_carriers(&refs, &cl, caps);
+            chain.mutation = mutation;
+            for w in words(&mut rng, uni) {
+                t.compared += 1;
+                let want = per_carrier(&built, &carriers, &w, caps);
+                match (chain.query(&w), want) {
+                    (Screened::Yes, Screened::Yes) => t.maybe += 1,
+                    (Screened::No, Screened::No) => t.no += 1,
+                    (Screened::No, Screened::Undecided(_)) => t.mismatches += 1,
+                    (Screened::Undecided(_), _) | (_, Screened::Undecided(_)) => t.undecided += 1,
+                    _ => t.mismatches += 1,
+                }
+            }
+            t.shared_blocks += chain.stats().cycle_skips;
         }
-        frontier = next;
+        t
     }
-    out
-}
 
-fn reduction_mismatches(mutation: Option<ReduceMutation>) -> (u64, u64) {
-    let mut rng = Rng(0x0949_7e57_0001);
-    let (mut bad, mut smaller) = (0, 0);
-    // one scratch for every automaton: nothing of an earlier reduction may reach the next
-    let mut scratch = ReduceScratch::default();
-    for _ in 0..400 {
-        let m = random_token_nfa(&mut rng);
-        let r = m
-            .reduced(&mut scratch, &mut 0, (u64::MAX, u64::MAX), mutation)
-            .unwrap();
-        let fresh = m
-            .reduced(
-                &mut ReduceScratch::default(),
-                &mut 0,
-                (u64::MAX, u64::MAX),
-                mutation,
-            )
-            .unwrap();
-        assert!(r == fresh, "a reused scratch changed the result");
-        bad += u64::from(token_language(&m, 5) != token_language(&RawNfa::of(&r), 5));
-        smaller += u64::from(r.states() < m.finals.len());
+    #[test]
+    fn the_one_chain_equals_one_screen_per_carrier_on_random_stacks() {
+        let t = run(300, None, ScreenCaps::default());
+        assert_eq!(t.mismatches, 0, "{t:?}");
+        assert_eq!(t.undecided, 0, "{t:?}");
+        assert!(t.maybe > 500 && t.no > 500, "answers are not mixed: {t:?}");
+        assert!(t.max_carriers >= 10 && t.sites > 20, "{t:?}");
+        assert!(
+            t.shared_blocks > 50,
+            "no block of carriers ever repeated: {t:?}"
+        );
     }
-    (bad, smaller)
-}
 
-#[test]
-fn the_token_nfa_reduction_keeps_the_language() {
-    let (bad, smaller) = reduction_mismatches(None);
-    assert_eq!(bad, 0);
-    assert!(
-        smaller > 50,
-        "the reduction never shrank an automaton: {smaller}"
-    );
-}
+    #[test]
+    fn a_chain_that_forgets_the_marked_term_goes_red() {
+        let t = run(100, Some(Mutation::ChainDropsMarked), ScreenCaps::default());
+        assert!(t.mismatches > 0, "{t:?}");
+    }
 
-#[test]
-fn mutation_epsilon_removal_losing_a_final_changes_the_language() {
-    assert!(reduction_mismatches(Some(ReduceMutation::NfaEpsRemovalLosesFinal)).0 > 0);
-}
+    #[test]
+    fn a_cycle_skip_one_copy_early_goes_red_on_the_pair() {
+        let t = run(300, Some(Mutation::CycleWrongPhase), ScreenCaps::default());
+        assert!(t.mismatches > 0, "{t:?}");
+    }
 
-#[test]
-fn mutation_a_quotient_ignoring_finals_changes_the_language() {
-    assert!(reduction_mismatches(Some(ReduceMutation::NfaQuotientIgnoresFinals)).0 > 0);
-}
-
-#[test]
-fn reduced_automata_that_accept_alike_are_numbered_alike() {
-    let swapped = RawNfa {
-        finals: vec![false, true, true],
-        eps: vec![Vec::new(); 3],
-        arcs: vec![vec![(1, 2), (0, 1)], Vec::new(), Vec::new()],
-    };
-    let plain = RawNfa {
-        finals: vec![false, true],
-        eps: vec![Vec::new(); 2],
-        arcs: vec![vec![(0, 1), (1, 1)], Vec::new()],
-    };
-    let whole = (u64::MAX, u64::MAX);
-    let mut scratch = ReduceScratch::default();
-    let a = swapped.reduced(&mut scratch, &mut 0, whole, None);
-    assert!(a == plain.reduced(&mut scratch, &mut 0, whole, None));
-}
-
-#[test]
-fn a_tiny_cap_stops_inside_epsilon_removal() {
-    let n = 40usize;
-    let chain = RawNfa {
-        finals: vec![true; n],
-        eps: (0..n)
-            .map(|k| {
-                if k + 1 < n {
-                    vec![k as u32 + 1]
-                } else {
-                    Vec::new()
-                }
-            })
-            .collect(),
-        arcs: (0..n).map(|k| vec![(0, k as u32)]).collect(),
-    };
-    let whole = (u64::MAX, u64::MAX);
-    let mut scratch = ReduceScratch::default();
-    assert!(chain.reduced(&mut scratch, &mut 0, whole, None).is_ok());
-    let mut work = 0;
-    assert_eq!(
-        chain
-            .reduced(&mut scratch, &mut work, (10, u64::MAX), None)
-            .err(),
-        Some(ReduceStop::Steps)
-    );
-    assert!(work < 100, "ran on past the cap: {work}");
-    assert_eq!(
-        chain
-            .reduced(&mut scratch, &mut 0, (u64::MAX, 100), None)
-            .err(),
-        Some(ReduceStop::Bytes)
-    );
-    // a cap that stopped a reduction leaves nothing that spoils the next one
-    assert!(chain.reduced(&mut scratch, &mut 0, whole, None).is_ok());
+    #[test]
+    fn a_cap_on_either_automaton_is_undecided_never_no() {
+        let t = run(
+            60,
+            Some(Mutation::CapAnswersNo),
+            tiny_caps(usize::MAX, u64::MAX, 3),
+        );
+        assert!(
+            t.mismatches > 0,
+            "the planted cap-as-no must disagree: {t:?}"
+        );
+        let t = run(60, None, tiny_caps(usize::MAX, u64::MAX, 3));
+        assert_eq!(t.mismatches, 0, "{t:?}");
+        assert!(t.undecided > 0, "{t:?}");
+    }
 }

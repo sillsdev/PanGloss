@@ -23,6 +23,13 @@
 //! collision only adds strings. The screen therefore answers `Yes` for every accepted word, and a `No`
 //! is the empty language, which no addition can make.
 //!
+//! # Set labels
+//!
+//! An arc of the per-word automaton carries a token or an interned set of tokens (`LabelTable`, one per word), and a state keeps one arc per target
+//! state, labelled with the union. A set arc stands for exactly the arcs of its members, so the automaton accepts the same strings as its
+//! expansion; the product loop expands members as before, and the reduction merges arcs to one block by label union. A plain arc costs 1 step,
+//! a set operation `1 + ceil(words / 8)`.
+//!
 //! # Identical layers
 //!
 //! The copies of an unordered stratum are adjacent layers with equal tables, or a short unit of
@@ -33,8 +40,8 @@
 //! end, and are charged with the tables against `max_bytes`; passing it ends the word `Undecided`. Nothing carries
 //! across words.
 //!
-//! Tests: `tests` compares the screen with the product probe on random stacks with repeated blocks;
-//! each mutation there must turn that comparison red.
+//! Tests: `tests` compares the screen with the product probe on random stacks with repeated blocks; `nfa_tests` compares set-labelled
+//! automata with their expansion; each mutation must turn its comparison red.
 
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -42,11 +49,14 @@ use std::sync::Arc;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use super::layer::{
-    Layer, LayerScratch, ReduceMutation, ReduceScratch, ReduceStop, Token, TokenNfa,
+    LabelTable, Layer, LayerScratch, ReduceMutation, ReduceScratch, ReduceStop, Token, TokenNfa,
 };
 
 #[cfg(test)]
 mod cap_tests;
+pub mod chain;
+#[cfg(test)]
+mod nfa_tests;
 #[cfg(test)]
 mod tests;
 
@@ -158,6 +168,8 @@ pub(crate) enum Mutation {
     CapAnswersNo,
     /// A reduction pass of [`TokenNfa::reduced`] goes wrong.
     Reduce(ReduceMutation),
+    /// A query chain forgets the marked term at each carrier.
+    ChainDropsMarked,
 }
 
 /// One layer as explicit arcs grouped by output, read once through [`Layer`].
@@ -249,6 +261,10 @@ type Stop = ScreenReason;
 /// pre-images (each one resets the cells it set), and every other buffer is cleared before it is filled.
 pub(crate) struct Scratch {
     reduce: ReduceScratch,
+    /// The set labels of the word being screened; cleared by `Screen::run` before each word.
+    labels: LabelTable,
+    /// The `(node, token)` arcs of one node, grouped by node into set arcs.
+    toks: Vec<(u32, u32)>,
     /// `dense[q * na + s]` is the node of `(q, s)`, or `u32::MAX`.
     dense: Vec<u32>,
     /// Most cells of the dense index; a pre-image over more cells uses the hash map.
@@ -262,6 +278,8 @@ impl Default for Scratch {
     fn default() -> Self {
         Scratch {
             reduce: ReduceScratch::default(),
+            labels: LabelTable::default(),
+            toks: Vec::new(),
             dense: Vec::new(),
             dense_limit: DENSE_LIMIT,
             nodes: Vec::new(),
@@ -323,6 +341,8 @@ fn product(
     let held = held + a.bytes();
     let Scratch {
         reduce,
+        labels,
+        toks,
         dense,
         nodes,
         ids,
@@ -350,7 +370,7 @@ fn product(
         if nodes.len() > caps.max_states {
             return Err(ScreenReason::StateCap);
         }
-        if fixed + nodes.len() as u64 * node_bytes + entry_bytes > caps.max_bytes {
+        if fixed + labels.bytes() + nodes.len() as u64 * node_bytes + entry_bytes > caps.max_bytes {
             return Err(ScreenReason::ByteCap);
         }
         let (q, s) = nodes[i];
@@ -360,17 +380,23 @@ fn product(
             r.push((inp, (to, s)));
         }
         let row = &t.by_out[q as usize];
-        for &(o, s2) in a.row(s) {
-            let lo = row.partition_point(|&(k, _, _)| k < o);
-            for &(k, inp, to) in &row[lo..] {
-                if k != o {
-                    break;
+        for &(label, s2) in a.row(s) {
+            if labels.is_set(label) {
+                *steps += labels.op_cost();
+            }
+            for o in labels.members(label) {
+                let lo = row.partition_point(|&(k, _, _)| k < o);
+                for &(k, inp, to) in &row[lo..] {
+                    if k != o {
+                        break;
+                    }
+                    r.push((inp, (to, s2)));
                 }
-                r.push((inp, (to, s2)));
             }
         }
         *steps += r.len() as u64 + 1;
         let (eps_from, arcs_from) = (reduce.eps.len(), reduce.arcs.len());
+        toks.clear();
         for &(inp, nn) in r.iter() {
             let n = nodes.len() as u32;
             let id = if use_dense {
@@ -389,17 +415,40 @@ fn product(
             if inp == EPS {
                 reduce.eps.push(id);
             } else {
-                reduce.arcs.push((inp, id));
+                toks.push((id, inp));
             }
+        }
+        // one arc per target node, labelled with the union of the tokens that reach it
+        toks.sort_unstable();
+        toks.dedup();
+        let mut k = 0;
+        while k < toks.len() {
+            let id = toks[k].0;
+            let mut e = k + 1;
+            while e < toks.len() && toks[e].0 == id {
+                e += 1;
+            }
+            let label = if e == k + 1 {
+                toks[k].1
+            } else {
+                labels.acc_clear();
+                for &(_, tok) in &toks[k..e] {
+                    labels.acc_add(tok);
+                }
+                *steps += (e - k) as u64 * labels.op_cost();
+                labels.acc_finish()
+            };
+            reduce.arcs.push((label, id));
+            k = e;
         }
         let fin = t.finals[q as usize] && a.finals[s as usize];
         entry_bytes += reduce.close_node(fin, eps_from, arcs_from);
     }
-    if fixed + nodes.len() as u64 * node_bytes + entry_bytes > caps.max_bytes {
+    if fixed + labels.bytes() + nodes.len() as u64 * node_bytes + entry_bytes > caps.max_bytes {
         return Err(ScreenReason::ByteCap);
     }
     reduce
-        .reduce(steps, (caps.max_steps, caps.max_bytes), fault)
+        .reduce(steps, (caps.max_steps, caps.max_bytes), fault, labels)
         .map_err(|stop| match stop {
             ReduceStop::Steps => ScreenReason::StepCap,
             ReduceStop::Bytes => ScreenReason::ByteCap,
@@ -416,6 +465,7 @@ fn key(a: &TokenNfa) -> u64 {
 fn top_writes_into(
     t: &Table,
     a: &TokenNfa,
+    labels: &LabelTable,
     caps: ScreenCaps,
     held: u64,
     steps: &mut u64,
@@ -423,7 +473,7 @@ fn top_writes_into(
     if a.is_empty() {
         return Ok(false);
     }
-    let held = held + a.bytes();
+    let held = held + a.bytes() + labels.bytes();
     let mut seen: FxHashSet<(u32, u32)> = FxHashSet::default();
     let mut stack = vec![(t.start, 0u32)];
     seen.insert((t.start, 0));
@@ -442,13 +492,18 @@ fn top_writes_into(
             next.push((to, s));
         }
         let row = &t.by_out[q as usize];
-        for &(o, s2) in a.row(s) {
-            let lo = row.partition_point(|&(k, _, _)| k < o);
-            for &(k, _, to) in &row[lo..] {
-                if k != o {
-                    break;
+        for &(label, s2) in a.row(s) {
+            if labels.is_set(label) {
+                *steps += labels.op_cost();
+            }
+            for o in labels.members(label) {
+                let lo = row.partition_point(|&(k, _, _)| k < o);
+                for &(k, _, to) in &row[lo..] {
+                    if k != o {
+                        break;
+                    }
+                    next.push((to, s2));
                 }
-                next.push((to, s2));
             }
         }
         *steps += next.len() as u64 + 1;
@@ -477,6 +532,8 @@ pub struct Screen {
     plan: Arc<Vec<Block>>,
     /// The scratch every pre-image of this screen reuses; each thread's fork has its own.
     scratch: Scratch,
+    /// Per layer, the carrier tables of a query screen (empty for a plain one); see [`chain`].
+    marks: Arc<Vec<Option<chain::Mark>>>,
     universe: usize,
     refusal: Option<ScreenReason>,
     caps: ScreenCaps,
@@ -489,14 +546,20 @@ pub struct Screen {
 
 impl Screen {
     pub fn new(layers: &[&dyn Layer], caps: ScreenCaps) -> Self {
+        Self::new_over(layers, layers, caps)
+    }
+
+    /// A screen whose layer list is `layers`, reading the tables of `all` (`layers` first, then extra layers).
+    fn new_over(layers: &[&dyn Layer], all: &[&dyn Layer], caps: ScreenCaps) -> Self {
         let universe = layers.first().map_or(0, |x| x.universe() as usize);
         let mut me = Screen {
             tables: Arc::new(Vec::new()),
             ids: Arc::new(Vec::new()),
             plan: Arc::new(Vec::new()),
             scratch: Scratch::default(),
+            marks: Arc::new(Vec::new()),
             universe,
-            refusal: Self::admit(layers, universe),
+            refusal: Self::admit(all, universe),
             caps,
             ceiling: caps.max_bytes,
             stats: ScreenStats::default(),
@@ -504,7 +567,7 @@ impl Screen {
             mutation: None,
         };
         if me.refusal.is_none() {
-            me.refusal = me.read(layers).err();
+            me.refusal = me.read(all).err();
         }
         me.plan = Arc::new(me.block_plan());
         me
@@ -567,6 +630,7 @@ impl Screen {
             ids: Arc::clone(&self.ids),
             plan: Arc::clone(&self.plan),
             scratch: Scratch::default(),
+            marks: Arc::clone(&self.marks),
             universe: self.universe,
             refusal: self.refusal,
             caps: self.caps,
@@ -644,6 +708,14 @@ impl Screen {
 
     fn run(&mut self, word: &[Token], steps: &mut u64) -> Result<bool, Stop> {
         let mut a = TokenNfa::word(word);
+        #[cfg(test)]
+        let fault = match self.mutation {
+            Some(Mutation::Reduce(m)) => Some(m),
+            _ => None,
+        };
+        #[cfg(not(test))]
+        let fault = None;
+        self.scratch.labels.begin_word(self.universe as u32, fault);
         let plan = Arc::clone(&self.plan);
         for b in plan.iter() {
             a = self.block(&b.unit, a, b.reps, steps)?;
@@ -652,7 +724,14 @@ impl Screen {
             }
         }
         let held = self.stats.table_bytes;
-        top_writes_into(&self.tables[self.ids[0]], &a, self.caps, held, steps)
+        top_writes_into(
+            &self.tables[self.ids[0]],
+            &a,
+            &self.scratch.labels,
+            self.caps,
+            held,
+            steps,
+        )
     }
 
     /// The blocks, from the top layer down, that `run` applies to every word.

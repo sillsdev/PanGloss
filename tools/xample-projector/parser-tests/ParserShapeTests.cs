@@ -21,6 +21,8 @@ namespace XampleProjector
 			Shape1EmptyOutputPartOfSpeech();
 			Shape2FoldedStemSideContext();
 			Shape3SecondStratumNamedCliticsSuffix();
+			VerifyParityAndEncliticTests.Run();
+			PhonologicalFeatureTests.Run();
 			if (_failures > 0)
 			{
 				Console.Error.WriteLine($"{_failures} check(s) FAILED");
@@ -113,14 +115,14 @@ namespace XampleProjector
 
 		// ---- invented grammar builders ----
 
-		private static string AnyStem(string id) => Pattern(id, "<OptionalSegmentSequence min=\"1\" max=\"-1\"><SimpleContext naturalClass=\"ncAny\"/></OptionalSegmentSequence>");
+		internal static string AnyStem(string id) => Pattern(id, "<OptionalSegmentSequence min=\"1\" max=\"-1\"><SimpleContext naturalClass=\"ncAny\"/></OptionalSegmentSequence>");
 		private static string AnyStar() => "<OptionalSegmentSequence min=\"0\" max=\"-1\"><SimpleContext naturalClass=\"ncAny\"/></OptionalSegmentSequence>";
 		private static string Ctx(string naturalClass) => $"<SimpleContext naturalClass=\"{naturalClass}\"/>";
 		private static string Seg(string segment) => $"<Segment segment=\"{segment}\"/>";
 		private static string Opt01(string inner) => $"<OptionalSegmentSequence min=\"0\" max=\"1\">{inner}</OptionalSegmentSequence>";
 		private static string Pattern(string id, string children) => $"<PhoneticSequence id=\"{id}\">{children}</PhoneticSequence>";
 
-		private static string SlotRule(string id, string requiredPos, string outputAttribute, string shape, string stemSequence, bool prefix = false, string requiredEnvironments = "")
+		internal static string SlotRule(string id, string requiredPos, string outputAttribute, string shape, string stemSequence, bool prefix = false, string requiredEnvironments = "")
 		{
 			var stemId = Regex.Match(stemSequence, "id=\"([^\"]+)\"").Groups[1].Value;
 			var output = prefix
@@ -138,7 +140,7 @@ namespace XampleProjector
 			+ "</MorphologicalRuleDefinitions><LexicalEntries><LexicalEntry id=\"eKu\" partOfSpeech=\"posN\"><Allomorphs><Allomorph id=\"aKu\"><PhoneticShape>ku</PhoneticShape></Allomorph></Allomorphs><MorphemeId>KU</MorphemeId></LexicalEntry></LexicalEntries></Stratum>";
 
 		/// <summary>One stratum with one stem, the rule's slot, and optionally a second stratum.</summary>
-		private static string Grammar(string rules, string clitics = "", string mainName = "Main")
+		internal static string Grammar(string rules, string clitics = "", string mainName = "Main")
 		{
 			var slotRules = Regex.Matches(rules, "<MorphologicalRule id=\"([^\"]+)\"").Cast<Match>().Select(m => m.Groups[1].Value).ToList();
 			return "<?xml version=\"1.0\" encoding=\"utf-8\"?><HermitCrabInput><Language><Name>ShapeProbe</Name>"
@@ -157,7 +159,7 @@ namespace XampleProjector
 
 		// ---- check plumbing ----
 
-		private static GrammarModel Accept(string label, string xml)
+		internal static GrammarModel Accept(string label, string xml)
 		{
 			try
 			{
@@ -172,7 +174,7 @@ namespace XampleProjector
 			}
 		}
 
-		private static string Refuse(string label, string xml)
+		internal static string Refuse(string label, string xml)
 		{
 			try
 			{
@@ -187,7 +189,7 @@ namespace XampleProjector
 			return "";
 		}
 
-		private static void RefuseNaming(string label, string xml, params string[] fragments)
+		internal static void RefuseNaming(string label, string xml, params string[] fragments)
 		{
 			var message = Refuse(label, xml);
 			foreach (var fragment in fragments)
@@ -205,7 +207,7 @@ namespace XampleProjector
 			return subrule.RequiredEnvironments[0];
 		}
 
-		private static void Check(string label, bool condition)
+		internal static void Check(string label, bool condition)
 		{
 			if (condition)
 				Console.WriteLine($"ok   {label}");
@@ -213,7 +215,7 @@ namespace XampleProjector
 				Fail(label);
 		}
 
-		private static void Fail(string message)
+		internal static void Fail(string message)
 		{
 			_failures++;
 			Console.Error.WriteLine($"FAIL {message}");

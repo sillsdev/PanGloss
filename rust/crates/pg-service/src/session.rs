@@ -165,7 +165,10 @@ pub struct Session {
     /// Built on the first `screen` request, then kept for the life of the session.
     #[cfg(feature = "screen")]
     screen: OnceLock<crate::screen::ScreenSession>,
-    /// Held while a request builds the screen, so two requests do not build it twice.
+    /// Built on the first `suggest`, only when the session guesses roots: the screen of the parse `check` does, which never guesses. Only a built or refused screen is kept.
+    #[cfg(feature = "screen")]
+    check_screen: OnceLock<crate::screen::ScreenSession>,
+    /// Held while a request builds either screen, so two requests do not build one twice.
     #[cfg(feature = "screen")]
     screen_build: Mutex<()>,
     /// The `GuessRoots` setting the answers are relative to: the configured override, else the grammar's own.
@@ -265,6 +268,8 @@ impl Session {
             dictionaries: Vec::new(),
             #[cfg(feature = "screen")]
             screen: OnceLock::new(),
+            #[cfg(feature = "screen")]
+            check_screen: OnceLock::new(),
             #[cfg(feature = "screen")]
             screen_build: Mutex::new(()),
             #[cfg(feature = "screen")]
@@ -568,7 +573,44 @@ impl Session {
         &self,
         interrupt: &pg_cascade::Interrupt,
     ) -> Result<&crate::screen::ScreenSession, pg_cascade::InterruptReason> {
-        if let Some(built) = self.screen.get() {
+        self.build_once(
+            &self.screen,
+            self.guess_roots,
+            crate::screen::BuildLimits::default().bytes,
+            interrupt,
+        )
+    }
+
+    /// The cascade of the parse `check` runs, which never guesses a root, so a word `check` accepts is never a `no` of it.
+    /// Without `GuessRoots` it is the one cascade of the session, the `screen` op's. With it, this one is built without
+    /// guessing, on first use, limited to the word memory cap (`word_mem_cap`, default 100 MiB). That cap is a per-word
+    /// parse cap, reused here as the build's byte limit: measured builds are 2 to 12 MiB. A refused or over-limit build
+    /// is a refusal (edit 1), never a `no`. A build stopped by `interrupt` is not kept; the next call builds again.
+    #[cfg(feature = "screen")]
+    pub(crate) fn check_screen(
+        &self,
+        interrupt: &pg_cascade::Interrupt,
+    ) -> Result<&crate::screen::ScreenSession, pg_cascade::InterruptReason> {
+        if !self.guess_roots {
+            return self.screen(interrupt);
+        }
+        let bytes = self.config.word_mem_cap.map_or_else(
+            || crate::screen::BuildLimits::default().bytes,
+            |cap| cap as u64,
+        );
+        self.build_once(&self.check_screen, false, bytes, interrupt)
+    }
+
+    /// Fills `cell` once; a build `interrupt` stops is not kept, so the next call builds again.
+    #[cfg(feature = "screen")]
+    fn build_once<'a>(
+        &'a self,
+        cell: &'a OnceLock<crate::screen::ScreenSession>,
+        guess_roots: bool,
+        bytes: u64,
+        interrupt: &pg_cascade::Interrupt,
+    ) -> Result<&'a crate::screen::ScreenSession, pg_cascade::InterruptReason> {
+        if let Some(built) = cell.get() {
             return Ok(built);
         }
         let _building = loop {
@@ -576,7 +618,7 @@ impl Session {
                 Ok(guard) => break guard,
                 Err(std::sync::TryLockError::Poisoned(poisoned)) => break poisoned.into_inner(),
                 Err(std::sync::TryLockError::WouldBlock) => {
-                    if let Some(built) = self.screen.get() {
+                    if let Some(built) = cell.get() {
                         return Ok(built);
                     }
                     if let Some(reason) = interrupt.why() {
@@ -586,18 +628,18 @@ impl Session {
                 }
             }
         };
-        if let Some(built) = self.screen.get() {
+        if let Some(built) = cell.get() {
             return Ok(built);
         }
         let built = crate::screen::ScreenSession::build_within(
             Arc::clone(&self.grammar),
-            self.guess_roots,
+            guess_roots,
             crate::screen::BuildLimits {
+                bytes,
                 interrupt: interrupt.clone(),
-                ..Default::default()
             },
         )?;
-        Ok(self.screen.get_or_init(|| built))
+        Ok(cell.get_or_init(|| built))
     }
 
     pub(crate) fn guess(&self) -> bool {

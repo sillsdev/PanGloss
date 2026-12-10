@@ -87,9 +87,11 @@ namespace XampleProjector
 				cache.ServiceLocator.WritingSystems.VernacularWritingSystems.Add(cache.ServiceLocator.WritingSystems.DefaultVernacularWritingSystem);
 
 				var posMap = CreatePartsOfSpeech(cache, grammar, result);
-				var segMap = CreatePhonemes(cache, grammar, result);
+				var featureMaps = CreatePhonologicalFeatures(cache, grammar, result);
+				var segMap = CreatePhonemes(cache, grammar, featureMaps, result);
 				CreateBoundaryMarkers(cache, grammar, result);
 				var natClassMap = CreateNaturalClasses(cache, grammar, segMap, result);
+				CreateFeatureNaturalClasses(cache, grammar, featureMaps, result);
 				var mprMap = CreateMprFeatures(cache, grammar, result);
 
 				var ruleMsaMap = new Dictionary<string, IMoInflAffMsa>();
@@ -129,7 +131,68 @@ namespace XampleProjector
 			return map;
 		}
 
-		private static Dictionary<string, IPhPhoneme> CreatePhonemes(LcmCache cache, GrammarModel grammar, AuthorResult result)
+		/// <summary>The authored phonological feature system, keyed by fixture id.</summary>
+		private sealed class FeatureMaps
+		{
+			internal readonly Dictionary<string, IFsClosedFeature> Features = new Dictionary<string, IFsClosedFeature>();
+			internal readonly Dictionary<string, IFsSymFeatVal> Symbols = new Dictionary<string, IFsSymFeatVal>();
+		}
+
+		/// <summary>
+		/// SymbolicFeature -> IFsClosedFeature in LangProject.PhFeatureSystemOA, Symbol -> IFsSymFeatVal in its ValuesOC.
+		/// HCLoader.LoadFeatureSystem (HCLoader.cs:2699-2716) names a feature and a symbol by Abbreviation, and the
+		/// fixture carries one text for each, so Name and Abbreviation both get it (as with natural classes).
+		/// </summary>
+		private static FeatureMaps CreatePhonologicalFeatures(LcmCache cache, GrammarModel grammar, AuthorResult result)
+		{
+			var maps = new FeatureMaps();
+			var featureFactory = cache.ServiceLocator.GetInstance<IFsClosedFeatureFactory>();
+			var symbolFactory = cache.ServiceLocator.GetInstance<IFsSymFeatValFactory>();
+			// FieldWorks creates the system when it is missing (MasterPhonFeatDlgListener.cs:114-120); do the same.
+			if (grammar.PhonologicalFeatures.Count > 0 && cache.LanguageProject.PhFeatureSystemOA == null)
+				cache.LanguageProject.PhFeatureSystemOA = cache.ServiceLocator.GetInstance<IFsFeatureSystemFactory>().Create();
+			foreach (var feature in grammar.PhonologicalFeatures)
+			{
+				var lcmFeature = featureFactory.Create();
+				cache.LanguageProject.PhFeatureSystemOA.FeaturesOC.Add(lcmFeature);
+				lcmFeature.Name.SetAnalysisDefaultWritingSystem(feature.Name);
+				lcmFeature.Abbreviation.SetAnalysisDefaultWritingSystem(feature.Name);
+				maps.Features[feature.Id] = lcmFeature;
+				result.Note(feature.Id, lcmFeature.Guid, "FsClosedFeature");
+				foreach (var symbol in feature.Symbols)
+				{
+					var lcmSymbol = symbolFactory.Create();
+					lcmFeature.ValuesOC.Add(lcmSymbol);
+					lcmSymbol.Name.SetAnalysisDefaultWritingSystem(symbol.Text);
+					lcmSymbol.Abbreviation.SetAnalysisDefaultWritingSystem(symbol.Text);
+					maps.Symbols[symbol.Id] = lcmSymbol;
+					result.Note(symbol.Id, lcmSymbol.Guid, "FsSymFeatVal");
+				}
+			}
+			return maps;
+		}
+
+		/// <summary>The IFsFeatStruc HCLoader.LoadFeatureStruct reads (HCLoader.cs:2549-2572): one IFsClosedValue per value.</summary>
+		/// <summary>
+		/// <paramref name="attach"/> assigns the new structure to its owning property (IPhPhoneme/IPhNCFeatures.FeaturesOA) BEFORE any
+		/// value is added: an unowned IFsFeatStruc has no cache-backed FeatureSpecsOC (NullReferenceException), and FieldWorks does the same
+		/// (PhonologicalFeatureEditor.cs:403, RuleFormulaControl.cs:638-641, HCLoaderTests.cs:269-270).
+		/// </summary>
+		private static void CreateFeatureStruct(LcmCache cache, IReadOnlyList<FeatureValueModel> values, FeatureMaps maps, Action<IFsFeatStruc> attach)
+		{
+			var featStruc = cache.ServiceLocator.GetInstance<IFsFeatStrucFactory>().Create();
+			attach(featStruc);
+			var valueFactory = cache.ServiceLocator.GetInstance<IFsClosedValueFactory>();
+			foreach (var value in values)
+			{
+				var closedValue = valueFactory.Create();
+				featStruc.FeatureSpecsOC.Add(closedValue);
+				closedValue.FeatureRA = maps.Features[value.FeatureId];
+				closedValue.ValueRA = maps.Symbols[value.SymbolId];
+			}
+		}
+
+		private static Dictionary<string, IPhPhoneme> CreatePhonemes(LcmCache cache, GrammarModel grammar, FeatureMaps featureMaps, AuthorResult result)
 		{
 			var phonemeSet = cache.ServiceLocator.GetInstance<IPhPhonemeSetFactory>().Create();
 			cache.LanguageProject.PhonologicalDataOA.PhonemeSetsOS.Add(phonemeSet);
@@ -150,6 +213,9 @@ namespace XampleProjector
 					lcmPhoneme.CodesOS.Add(code);
 					code.Representation.SetVernacularDefaultWritingSystem(extra);
 				}
+				// A segment with no FeatureValue keeps FeaturesOA null: HCLoader loads it with no feature struct (HCLoader.cs:2724).
+				if (phoneme.FeatureValues.Count > 0)
+					CreateFeatureStruct(cache, phoneme.FeatureValues, featureMaps, fs => lcmPhoneme.FeaturesOA = fs);
 				map[phoneme.Id] = lcmPhoneme;
 				result.Note(phoneme.Id, lcmPhoneme.Guid, "PhPhoneme");
 			}
@@ -204,6 +270,25 @@ namespace XampleProjector
 				result.Note(nc.Id, lcmClass.Guid, "PhNCSegments");
 			}
 			return map;
+		}
+
+		/// <summary>
+		/// A FeatureNaturalClass with FeatureValues -> IPhNCFeatures, which HCLoader.TryLoadNaturalClass loads as a
+		/// NaturalClass over the loaded feature struct, named by Abbreviation (HCLoader.cs:2870-2874). A featureless
+		/// FeatureNaturalClass is not authored (see GrammarParser: HCLoader builds its own "Any" class, HCLoader.cs:213).
+		/// </summary>
+		private static void CreateFeatureNaturalClasses(LcmCache cache, GrammarModel grammar, FeatureMaps featureMaps, AuthorResult result)
+		{
+			var factory = cache.ServiceLocator.GetInstance<IPhNCFeaturesFactory>();
+			foreach (var nc in grammar.FeatureNaturalClasses)
+			{
+				var lcmClass = factory.Create();
+				cache.LanguageProject.PhonologicalDataOA.NaturalClassesOS.Add(lcmClass);
+				lcmClass.Name.SetAnalysisDefaultWritingSystem(nc.Name);
+				lcmClass.Abbreviation.SetAnalysisDefaultWritingSystem(nc.Name);
+				CreateFeatureStruct(cache, nc.FeatureValues, featureMaps, fs => lcmClass.FeaturesOA = fs);
+				result.Note(nc.Id, lcmClass.Guid, "PhNCFeatures");
+			}
 		}
 
 		private static Dictionary<string, ICmPossibility> CreateMprFeatures(LcmCache cache, GrammarModel grammar, AuthorResult result)
@@ -276,18 +361,21 @@ namespace XampleProjector
 
 				var msa = new SandboxGenericMSA { MsaType = MsaType.kInfl, MainPOS = pos };
 				var firstSubrule = rule.Subrules[0];
+				// HCLoader emits an entry's AlternateForms before its LexemeForm (HCLoader.cs:276, 535), so the LAST distinct
+				// subrule is the lexeme form and the earlier ones the alternate forms in order: the produced subrules then
+				// come out in the fixture's order (the same arrangement as stem entries below). An --env-copies member is one
+				// more environment of its primary allomorph and makes no allomorph of its own.
+				var primarySubrules = rule.Subrules.Where(sr => !envMembers.ContainsKey(sr.Id)).ToList();
+				var lexemeSubrule = primarySubrules[primarySubrules.Count - 1];
 				var entry = entryFactory.Create(isPrefix ? prefixType : suffixType,
-					TsStringUtils.MakeString(firstSubrule.InsertShape, cache.DefaultVernWs), gloss, msa);
+					TsStringUtils.MakeString(lexemeSubrule.InsertShape, cache.DefaultVernWs), gloss, msa);
 
 				var inflMsa = (IMoInflAffMsa)entry.MorphoSyntaxAnalysesOC.First();
 				foreach (var mprId in firstSubrule.RequiredMprFeatureIds)
 					inflMsa.FromProdRestrictRC.Add(mprMap[mprId]);
 
-				var firstAllo = (IMoAffixAllomorph)entry.LexemeFormOA;
-				AttachEnvironments(envCtx, firstAllo.PhoneEnvRC, firstSubrule.RequiredEnvironments);
-				alloFormMap[firstSubrule.Id] = firstAllo;
-
-				foreach (var subrule in rule.Subrules.Skip(1))
+				var lexemeAllo = (IMoAffixAllomorph)entry.LexemeFormOA;
+				foreach (var subrule in rule.Subrules)
 				{
 					if (envMembers.TryGetValue(subrule.Id, out var primarySubruleId))
 					{
@@ -296,18 +384,25 @@ namespace XampleProjector
 						AttachEnvironments(envCtx, primaryAllo.PhoneEnvRC, subrule.RequiredEnvironments);
 						alloFormMap[subrule.Id] = primaryAllo;
 						result.NoteAlias(subrule.Id, primaryAllo.Guid);
-						continue;
 					}
-					var allo = affixAllomorphFactory.Create();
-					entry.AlternateFormsOS.Add(allo);
-					allo.Form.SetVernacularDefaultWritingSystem(subrule.InsertShape);
-					AttachEnvironments(envCtx, allo.PhoneEnvRC, subrule.RequiredEnvironments);
-					alloFormMap[subrule.Id] = allo;
-					result.Note(subrule.Id, allo.Guid, "MoAffixAllomorph");
+					else if (subrule == lexemeSubrule)
+					{
+						AttachEnvironments(envCtx, lexemeAllo.PhoneEnvRC, subrule.RequiredEnvironments);
+						alloFormMap[subrule.Id] = lexemeAllo;
+					}
+					else
+					{
+						var allo = affixAllomorphFactory.Create();
+						entry.AlternateFormsOS.Add(allo);
+						allo.Form.SetVernacularDefaultWritingSystem(subrule.InsertShape);
+						AttachEnvironments(envCtx, allo.PhoneEnvRC, subrule.RequiredEnvironments);
+						alloFormMap[subrule.Id] = allo;
+						result.Note(subrule.Id, allo.Guid, "MoAffixAllomorph");
+					}
 				}
 
 				result.Note(rule.Id, entry.Guid, "LexEntry");
-				result.Note(firstSubrule.Id, firstAllo.Guid, "MoAffixAllomorph");
+				result.Note(lexemeSubrule.Id, lexemeAllo.Guid, "MoAffixAllomorph");
 				ruleMsaMap[rule.Id] = inflMsa;
 				ruleEntryMap[rule.Id] = entry;
 			}
@@ -689,15 +784,12 @@ namespace XampleProjector
 				lcmTemplate.Name.SetAnalysisDefaultWritingSystem(template.Name);
 				result.Note(template.Name, lcmTemplate.Guid, "MoInflAffixTemplate");
 
-				// Slots are added to PrefixSlotsRS/SuffixSlotsRS in the FIXTURE's own declaration
-				// order (innermost-first, per the fixture's own convention). HCLoader.LoadAffixTemplate
-				// reverses PrefixSlotsRS and lists suffix slots before (reversed) prefix slots --
-				// confirmed against HCLoaderTests.cs's own AffixTemplate test (:729-768): PrefixSlotsRS
-				// built as [prefixSlot1 (added 1st), prefixSlot2 (added 2nd)] but the resulting
-				// Language.Strata[0].AffixTemplates[0].Slots comes back as
-				// [suffixSlot, prefixSlot2, prefixSlot1] -- so adding in declaration order here
-				// reproduces the fixture's own outward (highest-slot-first) rule-chain order without
-				// any manual reversal on this side.
+				// The fixture lists slots in HC order, innermost first within each direction (HC applies a template's slots in list
+				// order when synthesising and peels from the LAST slot when analysing: AnalysisAffixTemplatesRule.cs:31,
+				// AnalysisAffixTemplateRule.cs:47). HCLoader builds that list as
+				// template.SuffixSlotsRS.Concat(template.PrefixSlotsRS.Reverse()) (HCLoader.cs:298), so suffix slots go into
+				// SuffixSlotsRS in declaration order and prefix slots into PrefixSlotsRS in REVERSE declaration order (outermost
+				// first, as the FieldWorks template chart lists them); the reversal then gives back the fixture's inner-to-outer order.
 				foreach (var slot in template.Slots)
 				{
 					var ruleIds = slot.RuleIds;
@@ -708,7 +800,7 @@ namespace XampleProjector
 					lcmSlot.Name.SetAnalysisDefaultWritingSystem(slot.Name);
 					lcmSlot.Optional = slot.Optional;
 					if (isPrefix)
-						lcmTemplate.PrefixSlotsRS.Add(lcmSlot);
+						lcmTemplate.PrefixSlotsRS.Insert(0, lcmSlot);
 					else
 						lcmTemplate.SuffixSlotsRS.Add(lcmSlot);
 					result.Note(slot.Name, lcmSlot.Guid, "MoInflAffixSlot");
@@ -813,12 +905,20 @@ namespace XampleProjector
 
 			foreach (var pos in grammar.PartsOfSpeech)
 				Require("PartOfSpeech", pos.Id);
+			foreach (var feature in grammar.PhonologicalFeatures)
+			{
+				Require("SymbolicFeature", feature.Id);
+				foreach (var symbol in feature.Symbols)
+					Require("Symbol", symbol.Id);
+			}
 			foreach (var phoneme in grammar.Phonemes)
 				Require("SegmentDefinition", phoneme.Id);
 			foreach (var marker in grammar.BoundaryMarkers)
 				Require("BoundaryDefinition", marker.Id);
 			foreach (var nc in grammar.NaturalClasses)
 				Require("SegmentNaturalClass", nc.Id);
+			foreach (var nc in grammar.FeatureNaturalClasses)
+				Require("FeatureNaturalClass", nc.Id);
 			foreach (var feature in grammar.MprFeatures)
 				Require("MorphologicalPhonologicalRuleFeature", feature.Id);
 			foreach (var rule in grammar.MorphologicalRules.Values)

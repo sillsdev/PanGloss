@@ -101,10 +101,42 @@ namespace XampleProjector
 		internal string Name { get; set; }
 	}
 
+	/// <summary>One symbol of a phonological SymbolicFeature (LCM: an IFsSymFeatVal under an IFsClosedFeature).</summary>
+	internal sealed class PhonologicalSymbolModel
+	{
+		internal string Id { get; set; }
+		internal string Text { get; set; }
+	}
+
+	/// <summary>A phonological SymbolicFeature (LCM: an IFsClosedFeature in LangProject.PhFeatureSystemOA).</summary>
+	internal sealed class PhonologicalFeatureModel
+	{
+		internal string Id { get; set; }
+		internal string Name { get; set; }
+		internal IReadOnlyList<PhonologicalSymbolModel> Symbols { get; set; } = System.Array.Empty<PhonologicalSymbolModel>();
+	}
+
+	/// <summary>One feature specification of a phoneme or feature natural class: exactly one symbol of one feature (LCM: an IFsClosedValue).</summary>
+	internal sealed class FeatureValueModel
+	{
+		internal string FeatureId { get; set; }
+		internal string SymbolId { get; set; }
+	}
+
 	internal sealed class PhonemeModel
 	{
 		internal string Id { get; set; }
 		internal IReadOnlyList<string> Representations { get; set; } = System.Array.Empty<string>();
+		/// <summary>Empty when the segment carries no FeatureValue (HCLoader then loads it with no feature struct, HCLoader.cs:2724).</summary>
+		internal IReadOnlyList<FeatureValueModel> FeatureValues { get; set; } = System.Array.Empty<FeatureValueModel>();
+	}
+
+	/// <summary>A FeatureNaturalClass that declares at least one FeatureValue (LCM: an IPhNCFeatures).</summary>
+	internal sealed class FeatureNaturalClassModel
+	{
+		internal string Id { get; set; }
+		internal string Name { get; set; }
+		internal IReadOnlyList<FeatureValueModel> FeatureValues { get; set; } = System.Array.Empty<FeatureValueModel>();
 	}
 
 	internal sealed class BoundaryMarkerModel
@@ -135,9 +167,11 @@ namespace XampleProjector
 	{
 		internal string LanguageName { get; set; }
 		internal IReadOnlyList<PartOfSpeechModel> PartsOfSpeech { get; set; } = System.Array.Empty<PartOfSpeechModel>();
+		internal IReadOnlyList<PhonologicalFeatureModel> PhonologicalFeatures { get; set; } = System.Array.Empty<PhonologicalFeatureModel>();
 		internal IReadOnlyList<PhonemeModel> Phonemes { get; set; } = System.Array.Empty<PhonemeModel>();
 		internal IReadOnlyList<BoundaryMarkerModel> BoundaryMarkers { get; set; } = System.Array.Empty<BoundaryMarkerModel>();
 		internal IReadOnlyList<SegmentNaturalClassModel> NaturalClasses { get; set; } = System.Array.Empty<SegmentNaturalClassModel>();
+		internal IReadOnlyList<FeatureNaturalClassModel> FeatureNaturalClasses { get; set; } = System.Array.Empty<FeatureNaturalClassModel>();
 		internal IReadOnlyList<MprFeatureModel> MprFeatures { get; set; } = System.Array.Empty<MprFeatureModel>();
 		internal IReadOnlyDictionary<string, MorphologicalRuleModel> MorphologicalRules { get; set; }
 		internal IReadOnlyList<AffixTemplateModel> AffixTemplates { get; set; } = System.Array.Empty<AffixTemplateModel>();

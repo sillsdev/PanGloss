@@ -180,7 +180,7 @@ fn screen_state(session: &Session, bounds: &Bounds, timeout: Duration) -> Screen
     }
     #[cfg(feature = "screen")]
     {
-        match session.screen(&bounds.interrupt_within(timeout)) {
+        match session.check_screen(&bounds.interrupt_within(timeout)) {
             Ok(screen) if screen.refusal().is_some() => ScreenState::Refused,
             Ok(_) => ScreenState::Used,
             Err(_) => ScreenState::Unavailable,
@@ -313,7 +313,8 @@ impl Search<'_> {
             })
             .collect();
         let mut rejected = vec![false; chunk.len()];
-        let Ok(screen) = self.session.screen(&pg_cascade::Interrupt::never()) else {
+        // `screen_state` built it, so this only reads the kept one.
+        let Ok(screen) = self.session.check_screen(&pg_cascade::Interrupt::never()) else {
             return rejected;
         };
         let ran = screen.run(
@@ -587,5 +588,168 @@ mod tests {
         super::super::tests_support::assert_request_fields::<super::SuggestRequest>(
             &super::REQUEST_FIELDS,
         );
+    }
+
+    #[cfg(feature = "screen")]
+    mod screen {
+        use pg_cascade::{Interrupt, InterruptReason};
+        use pg_parse::EngineConfig;
+        use serde_json::{json, Value};
+
+        use super::super::ScreenState;
+        use crate::screen::{Verdict, Word};
+        use crate::{CallCtx, CancelToken, Request, Session};
+
+        /// One root, `kat`, over the letters a, t and k; the grammar itself does not guess.
+        const GRAMMAR: &str = include_str!("../../tests/data/screen-guess-roots-grammar.xml");
+
+        fn guessing(config: EngineConfig) -> Session {
+            Session::open_hc_xml(GRAMMAR, config.with_guess(Some(true))).unwrap()
+        }
+
+        fn ask(session: &Session, fields: Value) -> Value {
+            let mut line = fields;
+            line["id"] = json!("s");
+            line["op"] = json!("suggest");
+            let response = crate::handle(
+                session,
+                Request::from_value(line).unwrap(),
+                &CallCtx {
+                    cancel: &CancelToken::new(),
+                },
+            );
+            serde_json::to_value(response).unwrap()
+        }
+
+        #[test]
+        fn on_a_guessing_session_the_check_screen_never_says_no_to_a_word_check_accepts() {
+            let session = guessing(EngineConfig::cli());
+            assert!(
+                session
+                    .screen(&Interrupt::never())
+                    .unwrap()
+                    .refusal()
+                    .is_some(),
+                "the screen op stays refused when the session guesses"
+            );
+            let screen = session.check_screen(&Interrupt::never()).unwrap();
+            assert!(screen.refusal().is_none(), "the no-guess screen is built");
+            let mut forms: Vec<String> = Vec::new();
+            let letters = ["a", "t", "k"];
+            forms.push(String::new());
+            let mut frontier = vec![String::new()];
+            for _ in 0..4 {
+                let mut next = Vec::new();
+                for base in &frontier {
+                    for l in letters {
+                        next.push(format!("{base}{l}"));
+                    }
+                }
+                forms.extend(next.iter().cloned());
+                frontier = next;
+            }
+            forms.retain(|f| !f.is_empty());
+            let batch: Vec<Word> = forms
+                .iter()
+                .enumerate()
+                .map(|(index, w)| Word {
+                    index,
+                    wordform: w.clone(),
+                    count: 1,
+                })
+                .collect();
+            let mut no = vec![false; forms.len()];
+            screen
+                .run(
+                    &batch,
+                    &[],
+                    1,
+                    None,
+                    |_| false,
+                    |row| {
+                        if row.outcome == Verdict::No {
+                            no[row.index] = true;
+                        }
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            let mut accepted = 0;
+            for (i, form) in forms.iter().enumerate() {
+                let verdict = session.check_word(
+                    form,
+                    &CallCtx {
+                        cancel: &CancelToken::new(),
+                    },
+                );
+                if verdict.status == crate::Status::Accepted {
+                    accepted += 1;
+                    assert!(!no[i], "the screen said no to {form}, which check accepts");
+                }
+            }
+            assert_eq!(accepted, 1, "only kat is a word");
+            assert!(no.iter().any(|n| *n), "the screen says no to some words");
+
+            // suggest asks that screen, so it is used and edit 2 stays open
+            let answer = ask(&session, json!({"word": "kt", "maxEdits": 2}));
+            assert_eq!(answer["screen"], "used", "{answer}");
+            assert_eq!(answer["maxEditsApplied"], 2, "{answer}");
+            assert_eq!(answer["results"][0]["suggestions"][0]["word"], "kat");
+        }
+
+        #[test]
+        fn a_supplied_root_stands_the_screen_down_on_a_guessing_session_too() {
+            let session = guessing(EngineConfig::cli());
+            assert_eq!(ask(&session, json!({"word": "tak"}))["screen"], "used");
+            let lexicon = session.lexicon().unwrap();
+            let signature = lexicon.catalog().signatures()[0].id.clone();
+            lexicon
+                .add(pg_lexicon::AddRequest {
+                    stem: "tak".into(),
+                    gloss: String::new(),
+                    signatures: vec![signature],
+                    expected_revision: None,
+                })
+                .unwrap();
+            let answer = ask(&session, json!({"word": "tk", "maxEdits": 2}));
+            assert_eq!(answer["screen"], "unavailable", "{answer}");
+            assert_eq!(answer["maxEditsApplied"], 1, "{answer}");
+            assert_eq!(
+                answer["results"][0]["suggestions"][0]["word"], "tak",
+                "{answer}"
+            );
+        }
+
+        #[test]
+        fn a_stopped_no_guess_build_is_not_kept_and_the_next_suggest_builds_again() {
+            let session = guessing(EngineConfig::cli());
+            let stopped = Interrupt::from_poll(|| Some(InterruptReason::Deadline));
+            assert!(matches!(
+                session.check_screen(&stopped),
+                Err(InterruptReason::Deadline)
+            ));
+            let answer = ask(&session, json!({"word": "kt", "maxEdits": 2}));
+            assert_eq!(answer["screen"], "used", "{answer}");
+            assert_eq!(answer["maxEditsApplied"], 2, "{answer}");
+            assert!(session
+                .check_screen(&Interrupt::never())
+                .unwrap()
+                .refusal()
+                .is_none());
+        }
+
+        #[test]
+        fn a_build_over_the_memory_cap_is_a_refusal_and_edit_one_never_a_no() {
+            let session = guessing(EngineConfig::cli().with_word_mem_cap(Some(1)));
+            let refusal = session
+                .check_screen(&Interrupt::never())
+                .unwrap()
+                .refusal()
+                .expect("a 1-byte build is refused");
+            assert_eq!(refusal.code, "budget.construction");
+            let answer = ask(&session, json!({"word": "kt", "maxEdits": 2}));
+            assert_eq!(answer["screen"], json!(ScreenState::Refused), "{answer}");
+            assert_eq!(answer["maxEditsApplied"], 1, "{answer}");
+        }
     }
 }

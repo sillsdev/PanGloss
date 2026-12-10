@@ -1,6 +1,6 @@
-//! The screen's token automaton (epsilon-free, flat rows) and the scratch that reduces a raw pre-image with epsilon arcs into one: `live_states` and `refine` passes over reused buffers.
+//! The screen's token automaton (epsilon-free, flat rows, one set-labelled arc per target state) and the scratch that reduces a raw pre-image with epsilon arcs into one: `live_states` and `refine` passes over reused buffers.
 
-use super::{mutated, refine, Mutation, ReduceMutation, RefineBufs};
+use super::{mutated, refine, LabelTable, Mutation, ReduceMutation, RefineBufs};
 
 /// Which cap stopped a reduction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,6 +18,7 @@ pub(crate) struct TokenNfa {
     pub(crate) finals: Vec<bool>,
     /// `off[s]..off[s + 1]` is the row of `arcs` that belongs to state `s`; empty for the empty language.
     pub(crate) off: Vec<u32>,
+    /// `(label, to)`, one arc per target in a row, sorted by `(to, label)`; a label is a token or a set of the word's `LabelTable`.
     pub(crate) arcs: Vec<(u32, u32)>,
 }
 
@@ -54,7 +55,7 @@ impl TokenNfa {
         self.finals.len()
     }
 
-    /// The arcs `(token, to)` of state `s`.
+    /// The arcs `(label, to)` of state `s`.
     pub(crate) fn row(&self, s: u32) -> &[(u32, u32)] {
         &self.arcs[self.off[s as usize] as usize..self.off[s as usize + 1] as usize]
     }
@@ -122,10 +123,9 @@ impl ReduceScratch {
         self.arcs.clear();
     }
 
-    /// Closes the node just pushed: sorts its rows from `eps_from`, `arcs_from` and returns their accounted bytes.
+    /// Closes the node just pushed, sorting its epsilon row from `eps_from`; its arcs from `arcs_from` are one per target already.
     pub(crate) fn close_node(&mut self, fin: bool, eps_from: usize, arcs_from: usize) -> u64 {
         sort_dedup_tail(&mut self.eps, eps_from);
-        sort_dedup_tail(&mut self.arcs, arcs_from);
         self.finals.push(fin);
         self.eps_off.push(self.eps.len() as u32);
         self.arc_off.push(self.arcs.len() as u32);
@@ -134,11 +134,19 @@ impl ReduceScratch {
 
     /// The raw part from owned rows, for tests.
     #[cfg(test)]
-    pub(crate) fn load(&mut self, finals: &[bool], eps: &[Vec<u32>], arcs: &[Vec<(u32, u32)>]) {
+    pub(crate) fn load(
+        &mut self,
+        finals: &[bool],
+        eps: &[Vec<u32>],
+        arcs: &[Vec<(u32, u32)>],
+        labels: &mut LabelTable,
+    ) {
         self.begin();
         for k in 0..finals.len() {
             self.eps.extend(&eps[k]);
+            let from = self.arcs.len();
             self.arcs.extend(&arcs[k]);
+            labels.merge_arcs(&mut self.arcs, from, &mut 0);
             self.finals.push(finals[k]);
             self.eps_off.push(self.eps.len() as u32);
             self.arc_off.push(self.arcs.len() as u32);
@@ -151,6 +159,7 @@ impl ReduceScratch {
         work: &mut u64,
         caps: (u64, u64),
         mutation: Mutation,
+        labels: &mut LabelTable,
     ) -> Result<TokenNfa, ReduceStop> {
         let (max_steps, max_bytes) = caps;
         let n = self.finals.len();
@@ -278,7 +287,10 @@ impl ReduceScratch {
                     }
                 }
             }
-            sort_dedup_tail(rows, from);
+            labels.merge_arcs(rows, from, work);
+            if labels.bytes() > max_bytes {
+                return Err(ReduceStop::Bytes);
+            }
             *work += (rows.len() - from) as u64 + 1;
             row_finals.push(fin);
             row_off.push(rows.len() as u32);
@@ -301,13 +313,19 @@ impl ReduceScratch {
                         .map(|&(x, t)| (u64::from(x), t)),
                 )
             },
+            Some((&mut *labels, max_bytes)),
             split,
             all_live,
             usize::MAX,
-            work,
-            max_steps,
+            (work, max_steps),
         )
-        .ok_or(ReduceStop::Steps)?;
+        .ok_or_else(|| {
+            if labels.bytes() > max_bytes {
+                ReduceStop::Bytes
+            } else {
+                ReduceStop::Steps
+            }
+        })?;
         let block = &refine_bufs.block;
         // group the states by block, then merge each block's rows
         member_start.clear();
@@ -341,7 +359,10 @@ impl ReduceScratch {
                     merged.push((x, block[t as usize]));
                 }
             }
-            sort_dedup_tail(merged, from);
+            labels.merge_arcs(merged, from, work);
+            if labels.bytes() > max_bytes {
+                return Err(ReduceStop::Bytes);
+            }
             merged_off.push(merged.len() as u32);
         }
         // number the blocks by a walk from the start, so equal automata built the same way compare equal
@@ -376,7 +397,7 @@ impl ReduceScratch {
                     .iter()
                     .map(|&(x, t)| (x, number[t as usize])),
             );
-            out.arcs[from..].sort_unstable();
+            out.arcs[from..].sort_unstable_by_key(|&(x, t)| (t, x));
             out.off.push(out.arcs.len() as u32);
         }
         Ok(out)

@@ -7,7 +7,7 @@ use pg_grammar::model::Grammar;
 use pg_parse::{Morpher, ParseOptions};
 
 use super::query_run::{run_queries, Cell, Reasons, CELLS_BUDGET};
-use super::{ScreenSession, Verdict, Word};
+use super::{BuildLimits, ScreenSession, Verdict, Word};
 
 const ROOTS_GRAMMAR: &str = include_str!("../../tests/data/screen-guess-roots-grammar.xml");
 const PATTERN_GRAMMAR: &str = include_str!("../../tests/data/screen-guess-pattern-grammar.xml");
@@ -426,29 +426,34 @@ fn a_screen_refused_after_a_good_build_is_refused_in_the_summary() {
 }
 
 #[test]
-fn a_query_stopped_by_the_carrier_limit_is_refused_in_the_summary() {
+fn a_build_over_its_byte_limit_is_refused_never_a_no_and_the_default_builds() {
+    assert_eq!(BuildLimits::default().bytes, 4096 << 20);
+    let g = Arc::new(grammar(ROOTS_GRAMMAR));
+    let over = ScreenSession::build_within(
+        Arc::clone(&g),
+        false,
+        BuildLimits {
+            bytes: 1,
+            ..BuildLimits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        over.refusal().expect("a 1-byte build").code,
+        "budget.construction"
+    );
+    let fits = ScreenSession::build_within(g, false, BuildLimits::default()).unwrap();
+    assert!(fits.refusal().is_none());
+}
+
+#[test]
+fn a_query_has_no_carrier_limit_and_is_followed() {
     let g = Arc::new(grammar(ROOTS_GRAMMAR));
     let followed = ScreenSession::build(Arc::clone(&g), false);
     let (queries, refused, whole_corpus, _) = queried(&followed);
     assert_eq!(queries["q"]["status"], "followed");
     assert_eq!((refused, whole_corpus), (0, false));
     assert!(queries["q"]["carrierLayers"].as_u64().unwrap() > 0);
-
-    let query_caps = QueryCaps {
-        max_carriers: 0,
-        ..QueryCaps::default()
-    };
-    let session = ScreenSession::build_capped(g, false, ScreenCaps::default(), query_caps);
-    assert!(session.refusal().is_none(), "the screen itself is built");
-    let (queries, refused, whole_corpus, _) = queried(&session);
-    assert_eq!(queries["q"]["status"], "refused");
-    assert_eq!(queries["q"]["code"], "budget.query-carriers");
-    assert_eq!(
-        queries["q"]["undecidedByReason"]["budget.query-carriers"],
-        2
-    );
-    assert_eq!(refused, 1);
-    assert!(whole_corpus);
 }
 
 #[test]

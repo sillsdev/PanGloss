@@ -1,4 +1,4 @@
-# `pangloss screen`, rows version 2, summary version 1
+# `pangloss screen`, rows version 2, summary version 2
 
 `pangloss screen <grammar> <wordforms.tsv> --summary-out <path> [--out <path>] [--morphemes none] [--deadline-ms N] [--query <queries.json>]`
 answers, for each wordform, whether the grammar's FST (the cascade, edit distance 0, no HermitCrab
@@ -35,7 +35,7 @@ construct the cascade has no layer for (for example `construct.phonology-rules`)
 for a spent budget (for example `budget.construction`). The screen engine's own reasons pass through
 unchanged (`ScreenReason::code` in `pg-cascade`, for example `construct.unknown-character` for a character outside the cascade alphabet and `budget.screen-states` for the cap on the states of one pre-image automaton). A grammar whose `GuessRoots` setting is on is reported like a refused build (`build.status` `refused`, `build.reason` `construct.guess-roots`) and answers `undecided` with `construct.guess-roots` for every wordform, counted in `undecidedByReason`, never `no`: HermitCrab then parses roots the lexicon lacks, which the cascade cannot model. The refusal's `detail` names the fix: pass `--guess=false`. `--guess=false` (the flag `batch` has) overrides the project's setting and screens such a grammar: a `no` is then relative to guessing off, which is what the summary's `guessRoots` records (`effective`, and `source` `flag` or `project`); `--guess` or no flag with a guessing project keeps the refusal.
 
-## Summary: `pangloss.screen` version 1 (JSON)
+## Summary: `pangloss.screen` version 2 (JSON)
 
 Written to `--summary-out`, which is required. Every diagnostic lives here or in the rows; nothing
 goes to stderr.
@@ -98,7 +98,7 @@ wordform may use an object of the query. The answer is one-sided like the screen
 - `maybe`: nothing beyond "not excluded"; HermitCrab confirms.
 - `undecided`: the engine could not prove either; never counted as `no`.
 
-Each followed query is answered for every wordform on its own marked screens; a word the screen rejects is `no` unless that query's own budget ran out (`undecided`). Absent `--query`, rows and summary are
+Each followed query is answered for every wordform by one marked chain: the screen carries the plain pre-image and a marked one up the layers together, so a query costs about one screen however many layers carry it. A word the screen rejects is `no` unless that query's own budget ran out (`undecided`); a cap on either automaton is `undecided`, never `no`. Absent `--query`, rows and summary are
 byte-identical to a run without the flag.
 
 The file is `{"schema": "pangloss.screen-queries", "schemaVersion": 1, "queries": [...]}`. Each query is
@@ -224,7 +224,7 @@ Per query the summary gives `status`:
   carries nothing for a refused query, so the rows do not grow with the queries the run could not answer, and `affected`
   still counts the refused query as `undecided`. The run still exits 0. The codes are `mark.unknown-id`, `mark.unknown-kind`,
   `mark.kind-mismatch`, `mark.unexpected-id`, `mark.unfollowable.<name>`, `mark.reference-unresolved`, `budget.query-answers`,
-  and, when the query's marked layers could not be built or more than 16 layers carry it, `budget.query-build` and `budget.query-carriers`
+  and, when the query's marked layers could not be built, `budget.query-build`
   (a word a built part of the query answers `maybe` stays `maybe`; no row is `no`).
 
 A refused build or screen (`build.status` `refused`) makes every query `refused` with the build's `reason` as its `code`, whatever the query names. Rows stay one per input line (`outcome` `undecided`, `reason` the build's) and carry no `queryReasons`: the summary's `build.status` and `queriesRefused` say it once.
@@ -235,7 +235,7 @@ Rows gain, when `--query` is given:
 
 - `uses`: the names that are `maybe`, in file order; absent when none. A followed query in neither `uses` nor `queryReasons` answered `no`.
 - `affected`: `maybe` if any query is `maybe`, else `undecided` if any is, else `no`; a row the screen answers `no` is `no`.
-- `queryReasons`: for each `undecided` query that was not refused, in a run whose build was not refused, its reason code (the screen's own codes, `budget.query-build`, `budget.query-carriers`, `construct.phonology-rule-not-modelled`, `construct.phonology-deletion-with-partial-rules`).
+- `queryReasons`: for each `undecided` query that was not refused, in a run whose build was not refused, its reason code (the screen's own codes, `budget.query-build`, `construct.phonology-rule-not-modelled`, `construct.phonology-deletion-with-partial-rules`).
 
 Rows version 2 (#1035) drops the `queries` map (query name to `maybe`, `no` or `undecided` for every query, on every row) of version 1: `uses` lists the `maybe` names and `queryReasons` the `undecided` ones, so the map repeated what they say and cost one entry per query per word.
 
@@ -299,8 +299,7 @@ The summary gains `queries`, an object keyed by query name (names are unique): e
 `expands` (`roots`, `rules`, `phonRules`, `layers`: what the query marked), `members` (one `{kind, id, status, code?, matched}` per
 object, `matched` counting the entries and rules the id resolved to), `counts` and `tokenCounts`, `undecidedByReason`,
 `carrierLayers` (layers holding the query's arcs), `buildSeconds`, `runSeconds` and the marked screen's `screen`
-table counters. One query holds at most 16 carrier screens (more is `undecided`, `budget.query-carriers`) whose per-wordform byte caps share one 1 GiB
-budget; a screen over its share answers `undecided` with `budget.screen-bytes`. A query's `screen` counters are `preimages`, `cycleSkips` and `tableBytes`. The summary also gains `queriesRefused`
+table counters. There is no limit on carrier layers (version 2 retired `budget.query-carriers`: a query whose rule sits on 41 copies of a stratum is answered). A query's tables, the plain ones and one marked table per distinct carrier table, share one 1 GiB budget; a word over it answers `undecided` with `budget.screen-bytes`. A query's `screen` counters describe its one chain over every word it screened: `preimages` (plain, marked and sites pre-images together), `cycleSkips` (blocks of identical layers cut short, repeats found on the pair of automata) and `tableBytes` (the plain and marked tables, each distinct table once). Version 1 summed them over one screen per carrier. The summary also gains `queriesRefused`
 (count of queries with status `refused`) and `wholeCorpus` (true when any query is refused or the build is refused).
 
 File-level faults stay `bad_request`, raised before anything is written: bad JSON, wrong schema or version, an unknown field, a

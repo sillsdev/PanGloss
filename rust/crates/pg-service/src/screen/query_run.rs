@@ -40,7 +40,7 @@ pub(super) enum Cells {
 pub(super) struct QueryRun {
     pub(super) name: String,
     pub(super) resolved: ResolvedQuery,
-    /// The refusal code of the whole query: the resolver's, [`CELLS_BUDGET`], the code the session is refused with, or the reason its marked screens were refused (`budget.query-carriers`, `budget.query-build`).
+    /// The refusal code of the whole query: the resolver's, [`CELLS_BUDGET`], the code the session is refused with, or the reason its marked screens were refused (`budget.query-build`).
     pub(super) refusal: Option<String>,
     pub(super) cells: Cells,
     pub(super) build_seconds: f64,

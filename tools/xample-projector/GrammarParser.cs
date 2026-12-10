@@ -39,7 +39,6 @@ namespace XampleProjector
 			// those have a DTD id attribute either.
 			var seenIds = new Dictionary<string, string>();
 
-			RefuseIfPresent(language, "PhonologicalFeatureSystem");
 			RefuseIfPresent(language, "HeadFeatures");
 			RefuseIfPresent(language, "FootFeatures");
 			RefuseIfPresent(language, "StemNames");
@@ -48,6 +47,8 @@ namespace XampleProjector
 			RefuseIfPresent(language, "SyntacticRules");
 
 			var languageName = (string)language.Element("Name");
+
+			var phonologicalFeatures = ParsePhonologicalFeatureSystem(language, seenIds);
 
 			var partsOfSpeech = ParsePartsOfSpeech(language, seenIds);
 			var mprFeatures = ParseMprFeatures(language, seenIds);
@@ -94,12 +95,13 @@ namespace XampleProjector
 			RegisterId(seenIds, charTableId, "CharacterDefinitionTable");
 			RefuseIfInactive(charTable, $"CharacterDefinitionTable \"{charTableId}\"");
 
-			var phonemes = ParsePhonemes(charTable, seenIds);
+			var phonemes = ParsePhonemes(charTable, seenIds, phonologicalFeatures);
 			var boundaryMarkers = ParseBoundaryMarkers(charTable, seenIds);
 
 			var featurelessFeatureClassIds = new HashSet<string>();
 			var featuredFeatureClassIds = new HashSet<string>();
 			var segmentClasses = new List<SegmentNaturalClassModel>();
+			var featureClasses = new List<FeatureNaturalClassModel>();
 			var naturalClassesElem = language.Element("NaturalClasses");
 			if (naturalClassesElem != null)
 			{
@@ -111,7 +113,15 @@ namespace XampleProjector
 						RegisterId(seenIds, id, "FeatureNaturalClass");
 						RefuseIfInactive(el, $"FeatureNaturalClass \"{id}\"");
 						if (el.Elements("FeatureValue").Any())
+						{
 							featuredFeatureClassIds.Add(id);
+							featureClasses.Add(new FeatureNaturalClassModel
+							{
+								Id = id,
+								Name = (string)el.Element("Name"),
+								FeatureValues = ParseFeatureValues(el, $"FeatureNaturalClass \"{id}\"", phonologicalFeatures),
+							});
+						}
 						else
 							featurelessFeatureClassIds.Add(id);
 					}
@@ -304,8 +314,10 @@ namespace XampleProjector
 				LanguageName = languageName,
 				PartsOfSpeech = partsOfSpeech,
 				Phonemes = phonemes,
+				PhonologicalFeatures = phonologicalFeatures,
 				BoundaryMarkers = boundaryMarkers,
 				NaturalClasses = segmentClasses,
+				FeatureNaturalClasses = featureClasses,
 				MprFeatures = mprFeatures,
 				MorphologicalRules = rules,
 				AffixTemplates = templates,
@@ -354,7 +366,89 @@ namespace XampleProjector
 			return result;
 		}
 
-		private static List<PhonemeModel> ParsePhonemes(XElement charTable, Dictionary<string, string> seenIds)
+		/// <summary>
+		/// PhonologicalFeatureSystem/SymbolicFeature -> IFsClosedFeature (+ one IFsSymFeatVal per Symbol) in
+		/// LangProject.PhFeatureSystemOA. HCLoader.LoadFeatureSystem (HCLoader.cs:2699-2716, called for the phonological
+		/// system at HCLoader.cs:211) reads exactly a closed feature's ValuesOC and the feature's and each value's
+		/// Abbreviation, so a SymbolicFeature's Name and each Symbol's text are authored as both Name and Abbreviation.
+		/// A defaultSymbol, isActive="no", or any child other than SymbolicFeature (the DTD allows no other) has no LCM
+		/// counterpart and is refused rather than guessed.
+		/// </summary>
+		private static List<PhonologicalFeatureModel> ParsePhonologicalFeatureSystem(XElement language, Dictionary<string, string> seenIds)
+		{
+			var systems = language.Elements("PhonologicalFeatureSystem").ToList();
+			var result = new List<PhonologicalFeatureModel>();
+			if (systems.Count == 0)
+				return result;
+			if (systems.Count > 1)
+				throw new GrammarAuthorException($"PhonologicalFeatureSystem: expected at most 1, found {systems.Count} (unsupported -- LangProject has one PhFeatureSystemOA)");
+			var system = systems[0];
+			RefuseIfInactive(system, "PhonologicalFeatureSystem");
+			foreach (var el in system.Elements())
+			{
+				if (el.Name != "SymbolicFeature")
+					throw new GrammarAuthorException($"PhonologicalFeatureSystem contains unsupported element <{el.Name}> (only SymbolicFeature maps to an IFsClosedFeature; HCLoader.cs:2699-2716)");
+				var id = (string)el.Attribute("id");
+				RegisterId(seenIds, id, "SymbolicFeature");
+				RefuseIfInactive(el, $"SymbolicFeature \"{id}\"");
+				if ((string)el.Attribute("defaultSymbol") != null)
+					throw new GrammarAuthorException($"SymbolicFeature \"{id}\": defaultSymbol is unsupported (an IFsClosedFeature has no default value and HCLoader.LoadFeatureSystem ignores one; HCLoader.cs:2699-2716)");
+				var name = ((string)el.Element("Name"))?.Trim();
+				if (string.IsNullOrEmpty(name))
+					throw new GrammarAuthorException($"SymbolicFeature \"{id}\": empty Name (HCLoader names the feature by its Abbreviation, HCLoader.cs:2706-2707)");
+				var symbols = new List<PhonologicalSymbolModel>();
+				foreach (var sym in el.Element("Symbols")?.Elements("Symbol") ?? Enumerable.Empty<XElement>())
+				{
+					var symId = (string)sym.Attribute("id");
+					RegisterId(seenIds, symId, "Symbol");
+					var text = ((string)sym)?.Trim();
+					if (string.IsNullOrEmpty(text))
+						throw new GrammarAuthorException($"Symbol \"{symId}\" of SymbolicFeature \"{id}\": empty text (HCLoader names the symbol by its Abbreviation, HCLoader.cs:2705)");
+					symbols.Add(new PhonologicalSymbolModel { Id = symId, Text = text });
+				}
+				if (symbols.Count == 0)
+					throw new GrammarAuthorException($"SymbolicFeature \"{id}\": no Symbol elements");
+				result.Add(new PhonologicalFeatureModel { Id = id, Name = name, Symbols = symbols });
+			}
+			return result;
+		}
+
+		/// <summary>
+		/// FeatureValue children of a SegmentDefinition or FeatureNaturalClass -> IFsClosedValue entries of an IFsFeatStruc
+		/// (the shape HCLoader.LoadFeatureStruct reads, HCLoader.cs:2549-2572: one FeatureRA and one ValueRA per spec).
+		/// Refused, never guessed: a feature or symbol that does not resolve, a missing or multi-symbol symbolValues
+		/// (an IFsClosedValue holds one symbol; HCLoader skips a spec with no value, HCLoader.cs:2556), a symbol of another
+		/// feature, a nested FeatureValue (an IFsComplexValue, and the phonological system has no ComplexFeature), isActive="no",
+		/// and two values for the same feature.
+		/// </summary>
+		private static List<FeatureValueModel> ParseFeatureValues(XElement parent, string label, List<PhonologicalFeatureModel> features)
+		{
+			var values = new List<FeatureValueModel>();
+			foreach (var fv in parent.Elements("FeatureValue"))
+			{
+				var featureId = (string)fv.Attribute("feature");
+				var valueLabel = $"{label}: FeatureValue feature=\"{featureId}\"";
+				RefuseIfInactive(fv, valueLabel);
+				if (fv.Elements().Any())
+					throw new GrammarAuthorException($"{valueLabel}: a nested FeatureValue is unsupported (it would be an IFsComplexValue; the phonological feature system has only SymbolicFeatures)");
+				var feature = features.FirstOrDefault(f => f.Id == featureId);
+				if (feature == null)
+					throw new GrammarAuthorException($"{valueLabel}: does not name a SymbolicFeature of the PhonologicalFeatureSystem");
+				var symbolIds = SplitIds((string)fv.Attribute("symbolValues"));
+				if (symbolIds.Count == 0)
+					throw new GrammarAuthorException($"{valueLabel}: no symbolValues (an IFsClosedValue needs one symbol; HCLoader.cs:2556 would drop it silently)");
+				if (symbolIds.Count > 1)
+					throw new GrammarAuthorException($"{valueLabel}: symbolValues names {symbolIds.Count} symbols [{string.Join(" ", symbolIds)}] (unsupported -- an IFsClosedValue holds exactly one symbol)");
+				if (feature.Symbols.All(s => s.Id != symbolIds[0]))
+					throw new GrammarAuthorException($"{valueLabel}: symbol \"{symbolIds[0]}\" is not a Symbol of that feature");
+				if (values.Any(v => v.FeatureId == featureId))
+					throw new GrammarAuthorException($"{valueLabel}: given twice (unsupported -- an IFsFeatStruc holds one value per feature)");
+				values.Add(new FeatureValueModel { FeatureId = featureId, SymbolId = symbolIds[0] });
+			}
+			return values;
+		}
+
+		private static List<PhonemeModel> ParsePhonemes(XElement charTable, Dictionary<string, string> seenIds, List<PhonologicalFeatureModel> features)
 		{
 			var result = new List<PhonemeModel>();
 			var segDefs = charTable.Element("SegmentDefinitions");
@@ -365,11 +459,10 @@ namespace XampleProjector
 				var id = (string)el.Attribute("id");
 				RegisterId(seenIds, id, "SegmentDefinition");
 				RefuseIfInactive(el, $"SegmentDefinition \"{id}\"");
-				RefuseIfPresent(el, "FeatureValue", $"SegmentDefinition \"{id}\"");
 				var reps = el.Element("Representations").Elements("Representation").Select(r => (string)r).ToList();
 				if (reps.Count == 0)
 					throw new GrammarAuthorException($"SegmentDefinition \"{id}\": no Representation elements");
-				result.Add(new PhonemeModel { Id = id, Representations = reps });
+				result.Add(new PhonemeModel { Id = id, Representations = reps, FeatureValues = ParseFeatureValues(el, $"SegmentDefinition \"{id}\"", features) });
 			}
 			return result;
 		}
@@ -595,7 +688,7 @@ namespace XampleProjector
 		/// over a featureless class, HCLoader's AnyPlus), else the environment the folded stem-side context stands for.
 		/// HCLoader.LoadFormAffixProcessAllomorph (HCLoader.cs:1600-1655) builds a suffix's stem pattern as
 		/// [any-star] + left context (the any-star is absent when the context starts with "#") and a prefix's as
-		/// right context + [any-star] (absent when it ends with "#"); the null-boundary anchors it adds are not written.
+		/// right context + [any-star] (absent when it ends with "#"); HCLoader also adds PrefixNull/SuffixNull (HCLoader.cs:2332-2347), and XmlLanguageWriter.WritePatternNodes writes any Quantifier as an OptionalSegmentSequence, so raw writer output carries extra OptionalSegmentSequence[min=0,max=-1] nodes of BoundaryMarkers around the pattern. The conformance suite's normalised grammars omit them (a 0..n null/boundary run changes nothing); this parser reads the normalised form and refuses raw writer output with the unsupported-element message.
 		/// The suffix's right context and the prefix's left context stay environments.
 		/// </summary>
 		private static EnvironmentModel ParseStemPattern(XElement sequence, bool isPrefix, bool isCircumfix, string label, ParseCtx ctx)

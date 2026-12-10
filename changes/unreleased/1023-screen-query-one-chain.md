@@ -1,0 +1,3 @@
+- `pangloss screen --query` answers a query with one chain over the layers instead of one whole screen per layer that carries it (#1023)
+  - Answers are unchanged for every query that was answered before. The 16-carrier limit is gone: the reason code `budget.query-carriers` is no longer produced, and a query that was refused with it (for example a rule on every copy of a repeated stratum) now answers.
+  - `pangloss.screen` is version 2. Each query's `screen` counters (`preimages`, `cycleSkips`, `tableBytes`) now describe the one chain, not a sum over carrier screens, and `tableBytes` counts each distinct table once. Motif and Vern: accept version 2 and drop `budget.query-carriers` from reason lists.

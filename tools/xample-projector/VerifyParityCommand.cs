@@ -88,11 +88,14 @@ namespace XampleProjector
 			var report = new JObject();
 			try
 			{
-				CheckMorphologicalRules(hcDoc, grammar, report);
-				CheckLexicalEntries(hcDoc, grammar, report);
+				var structure = new Dictionary<string, object>();
+				ParityStructure.CheckMorphologicalRules(hcDoc, grammar, structure);
+				ParityStructure.CheckLexicalEntries(hcDoc, grammar, structure);
 				CheckCharacterTable(hcDoc, grammar, report);
-				CheckSlotOrder(hcDoc, grammar, report);
-				CheckXampleFiles(hcXmlPath, grammar, report);
+				ParityStructure.CheckSlotOrder(hcDoc, grammar, structure);
+				foreach (var kv in structure)
+					report[kv.Key] = JToken.FromObject(kv.Value);
+				CheckXampleFiles(hcXmlPath, report);
 				CheckHcEngine(hcXmlPath, expectations, report);
 
 				// The structural checks above read only grammar.xml and the HC-XML/XAMPLE files
@@ -101,6 +104,7 @@ namespace XampleProjector
 				var lcmExit = FieldWorksSession.Run(fieldWorksDir, projectPath, (cache, logger) =>
 				{
 					CheckAuthoredProject(cache, grammar, guidMap, report);
+					CheckXampleLexRecords(cache, report);
 					return ExitCodes.Ok;
 				});
 				if (lcmExit != ExitCodes.Ok)
@@ -118,90 +122,11 @@ namespace XampleProjector
 			return ExitCodes.Ok;
 		}
 
-		private sealed class ParityMismatchException : Exception
-		{
-			internal ParityMismatchException(string message) : base(message)
-			{
-			}
-		}
-
 		private static XDocument LoadXml(string path)
 		{
 			var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore };
 			using (var reader = XmlReader.Create(path, settings))
 				return XDocument.Load(reader);
-		}
-
-		private static XElement Stratum(XDocument hcDoc) => hcDoc.Root.Element("Language").Element("Strata").Element("Stratum");
-
-		/// <summary>
-		/// Expected InsertSegments is derived from each traced-back fixture subrule's own
-		/// InsertShape, not hardcoded: HCLoader represents an affix's underlying shape with a
-		/// literal "+" marking where it attaches (HCLoader.cs:2712) -- a PREFIX's shape round-trips
-		/// with the marker trailing (fixture "x" -> "x+", confirmed empirically via a live
-		/// author+project run). No suffix fixture has been round-tripped yet (see README's coverage
-		/// table), so a leading marker ("+x") is this command's best-understood but UNCONFIRMED
-		/// mirror of that same convention for a suffix: when a suffix subrule is checked,
-		/// <c>report["insertConventionConfirmed"]</c> is set false and a console line names the
-		/// gap, rather than a match reporting success indistinguishable from the confirmed prefix case.
-		/// </summary>
-		private static void CheckMorphologicalRules(XDocument hcDoc, GrammarModel grammar, JObject report)
-		{
-			var rules = Stratum(hcDoc).Element("MorphologicalRuleDefinitions")?.Elements("MorphologicalRule").ToList()
-				?? new List<XElement>();
-			var expectedCount = grammar.MorphologicalRules.Count;
-			if (rules.Count != expectedCount)
-				throw new ParityMismatchException($"expected {expectedCount} MorphologicalRule elements, found {rules.Count}");
-
-			var insertConventionConfirmed = true;
-			foreach (var rule in rules)
-			{
-				var ruleIdAttr = (string)rule.Attribute("id");
-				var gloss = (string)rule.Element("Gloss");
-				var fixtureRule = gloss != null ? grammar.MorphologicalRules.Values.FirstOrDefault(r => r.MorphemeId == gloss) : null;
-				if (fixtureRule == null)
-					throw new ParityMismatchException($"MorphologicalRule id=\"{ruleIdAttr}\": Gloss \"{gloss}\" does not trace back to a fixture MorphemeId");
-
-				var producedSubrules = rule.Element("MorphologicalSubrules").Elements("MorphologicalSubrule").ToList();
-				if (producedSubrules.Count != fixtureRule.Subrules.Count)
-				{
-					throw new ParityMismatchException(
-						$"MorphologicalRule id=\"{ruleIdAttr}\" (fixture \"{fixtureRule.Id}\"): expected {fixtureRule.Subrules.Count} subrule(s), found {producedSubrules.Count}");
-				}
-				for (var i = 0; i < producedSubrules.Count; i++)
-				{
-					var fixtureSubrule = fixtureRule.Subrules[i];
-					if (!fixtureSubrule.IsPrefix && insertConventionConfirmed)
-					{
-						insertConventionConfirmed = false;
-						Console.WriteLine("verify-parity: suffix InsertSegments convention (\"+\" + shape) is UNCONFIRMED -- no suffix fixture has been round-tripped against a live author+project run yet (see README).");
-					}
-					var expectedInsert = fixtureSubrule.IsPrefix ? fixtureSubrule.InsertShape + "+" : "+" + fixtureSubrule.InsertShape;
-					var insertShape = (string)producedSubrules[i].Element("MorphologicalOutput").Element("InsertSegments")?.Element("PhoneticShape");
-					if (insertShape != expectedInsert)
-					{
-						throw new ParityMismatchException(
-							$"MorphologicalRule id=\"{ruleIdAttr}\" subrule {i}: expected InsertSegments \"{expectedInsert}\" (fixture shape \"{fixtureSubrule.InsertShape}\" plus the morph-boundary marker), found \"{insertShape}\"");
-					}
-				}
-			}
-			report["morphologicalRuleCount"] = rules.Count;
-			report["insertConventionConfirmed"] = insertConventionConfirmed;
-		}
-
-		private static void CheckLexicalEntries(XDocument hcDoc, GrammarModel grammar, JObject report)
-		{
-			var entries = Stratum(hcDoc).Element("LexicalEntries")?.Elements("LexicalEntry").ToList() ?? new List<XElement>();
-			if (entries.Count != grammar.LexicalEntries.Count)
-				throw new ParityMismatchException($"expected {grammar.LexicalEntries.Count} LexicalEntry elements, found {entries.Count}");
-			foreach (var expected in grammar.LexicalEntries)
-			{
-				var expectedShape = expected.Allomorphs[expected.Allomorphs.Count - 1].Shape;
-				var found = entries.Any(e => (string)e.Element("Allomorphs").Elements("Allomorph").First().Element("PhoneticShape") == expectedShape);
-				if (!found)
-					throw new ParityMismatchException($"no produced LexicalEntry has the expected shape \"{expectedShape}\"");
-			}
-			report["lexicalEntryCount"] = entries.Count;
 		}
 
 		private static void CheckCharacterTable(XDocument hcDoc, GrammarModel grammar, JObject report)
@@ -219,68 +144,8 @@ namespace XampleProjector
 			report["segmentCount"] = reps.Count;
 		}
 
-		/// <summary>
-		/// Confirms the slot order HCLoader.LoadAffixTemplate produces from PrefixSlotsRS: adding
-		/// slots to PrefixSlotsRS in the fixture's own declaration order (innermost-first: P1..P12)
-		/// comes back REVERSED in the produced AffixTemplate.Slots list -- proved directly by
-		/// FieldWorks\Src\LexText\ParserCore\ParserCoreTests\HCLoaderTests.cs's own `AffixTemplate`
-		/// test (:729-768): PrefixSlotsRS is built there as [prefixSlot1 (added 1st), prefixSlot2
-		/// (added 2nd)], yet the loaded Language.Strata[0].AffixTemplates[0].Slots comes back as
-		/// [suffixSlot, prefixSlot2, prefixSlot1] -- prefix slots present in the EXACT REVERSE of
-		/// their PrefixSlotsRS insertion order. Each produced rule's Gloss is the traceable
-		/// identifier here because HCLoader never lets a fixture force a literal HC MorphemeId (see
-		/// docs research on liblcm authoring) -- `author` sets Gloss = the fixture's own MorphemeId
-		/// whenever grammar.xml gives no separate Gloss, which is exactly this pilot's shape.
-		/// </summary>
-		private static void CheckSlotOrder(XDocument hcDoc, GrammarModel grammar, JObject report)
-		{
-			var template = Stratum(hcDoc).Element("AffixTemplates")?.Element("AffixTemplate");
-			var expectedTemplate = grammar.AffixTemplates.Single();
-			if (template == null)
-				throw new ParityMismatchException("no AffixTemplate found in produced HC XML");
 
-			var slots = template.Elements("Slot").ToList();
-			if (slots.Count != expectedTemplate.Slots.Count)
-				throw new ParityMismatchException($"expected {expectedTemplate.Slots.Count} slots, found {slots.Count}");
-			foreach (var slot in slots)
-			{
-				if ((string)slot.Attribute("optional") != "true")
-					throw new ParityMismatchException($"slot \"{(string)slot.Element("Name")}\" is not optional=\"true\"");
-			}
-
-			var rulesById = Stratum(hcDoc).Element("MorphologicalRuleDefinitions").Elements("MorphologicalRule")
-				.ToDictionary(r => (string)r.Attribute("id"), r => (string)r.Element("Gloss"));
-			var producedOrder = slots.Select(s =>
-			{
-				var ruleIds = ((string)s.Attribute("morphologicalRules")).Split(' ');
-				if (ruleIds.Length != 1)
-					throw new ParityMismatchException($"slot \"{(string)s.Element("Name")}\" references {ruleIds.Length} rules, expected 1 for this pilot fixture");
-				return rulesById[ruleIds[0]];
-			}).ToList();
-
-			var declaredOrder = expectedTemplate.Slots
-				.Select(s => grammar.MorphologicalRules[s.RuleIds.Single()].MorphemeId)
-				.ToList();
-			var reversedOrder = declaredOrder.AsEnumerable().Reverse().ToList();
-
-			string orderingRule;
-			if (producedOrder.SequenceEqual(declaredOrder))
-				orderingRule = "declaration order (unreversed)";
-			else if (producedOrder.SequenceEqual(reversedOrder))
-				orderingRule = "exact reverse of declaration order (HCLoader reverses PrefixSlotsRS -- HCLoaderTests.cs:729-768)";
-			else
-			{
-				throw new ParityMismatchException(
-					$"slot order [{string.Join(",", producedOrder)}] matches neither declaration order [{string.Join(",", declaredOrder)}] " +
-					$"nor its reverse [{string.Join(",", reversedOrder)}]");
-			}
-
-			report["slotCount"] = slots.Count;
-			report["slotOrder"] = new JArray(producedOrder);
-			report["slotOrderingRule"] = orderingRule;
-		}
-
-		private static void CheckXampleFiles(string hcXmlPath, GrammarModel grammar, JObject report)
+		private static void CheckXampleFiles(string hcXmlPath, JObject report)
 		{
 			var dir = Path.GetDirectoryName(Path.GetFullPath(hcXmlPath));
 			var fileName = Path.GetFileName(hcXmlPath);
@@ -292,13 +157,8 @@ namespace XampleProjector
 			if (!File.Exists(lexPath))
 				throw new ParityMismatchException($"expected XAMPLE lexicon file not found: {lexPath}");
 			var lexText = File.ReadAllText(lexPath);
-			var entryCount = Regex.Matches(lexText, @"^\\lx ", RegexOptions.Multiline).Count;
-			// XAMPLE's lex.txt carries one \lx record per authored morph -- every affix rule's
-			// subrule (each an MoAffixAllomorph) plus every lexical entry's allomorph.
-			var expectedCount = grammar.MorphologicalRules.Values.Sum(r => r.Subrules.Count)
-				+ grammar.LexicalEntries.Sum(e => e.Allomorphs.Count);
-			if (entryCount != expectedCount)
-				throw new ParityMismatchException($"expected {expectedCount} XAMPLE lex.txt entries (\\lx records), found {entryCount}");
+			// The \lx count is compared against the authored LexEntries in CheckXampleLexRecords (it needs the LCM project).
+			report["xampleLexRecordCount"] = Regex.Matches(lexText, @"^\\lx ", RegexOptions.Multiline).Count;
 
 			foreach (var suffix in new[] { "adctl.txt", "gram.txt" })
 			{
@@ -306,7 +166,37 @@ namespace XampleProjector
 				if (!File.Exists(path) || new FileInfo(path).Length == 0)
 					throw new ParityMismatchException($"expected non-empty XAMPLE file: {path}");
 			}
-			report["xampleLexEntryCount"] = entryCount;
+		}
+
+		private static void CheckXampleLexRecords(LcmCache cache, JObject report)
+		{
+			bool Has(ILexEntry entry, Guid morphType) => EntryForms(entry).Any(f => f.MorphTypeRA != null && f.MorphTypeRA.Guid == morphType);
+			var shapes = cache.ServiceLocator.GetInstance<ILexEntryRepository>().AllInstances().Select(entry => new ParityStructure.LexEntryShape
+			{
+				MsaCount = entry.MorphoSyntaxAnalysesOC.Count,
+				IsCircumfix = entry.LexemeFormOA != null && entry.LexemeFormOA.MorphTypeRA != null && entry.LexemeFormOA.MorphTypeRA.Guid == MoMorphTypeTags.kguidMorphCircumfix,
+				HasPrefixForm = Has(entry, MoMorphTypeTags.kguidMorphPrefix),
+				HasSuffixForm = Has(entry, MoMorphTypeTags.kguidMorphSuffix),
+				HasInfixForm = Has(entry, MoMorphTypeTags.kguidMorphInfix),
+				IsEnclitic = Has(entry, MoMorphTypeTags.kguidMorphEnclitic),
+				TypedReferenceComponentMsaCounts = entry.EntryRefsOS
+					.Where(r => r.VariantEntryTypesRS.Count + r.ComplexEntryTypesRS.Count > 0)
+					.SelectMany(r => r.ComponentLexemesRS.OfType<ILexEntry>())
+					.Select(component => component.MorphoSyntaxAnalysesOC.Count)
+					.ToList(),
+			}).ToList();
+			var expected = ParityStructure.ExpectedXampleLexRecords(shapes);
+			var found = (int)report["xampleLexRecordCount"];
+			if (found != expected)
+				throw new ParityMismatchException($"expected {expected} XAMPLE lex.txt entries (\\lx records, one per LexEntry and MSA plus circumfix suffix and enclitic root records), found {found}");
+		}
+
+		private static IEnumerable<IMoForm> EntryForms(ILexEntry entry)
+		{
+			if (entry.LexemeFormOA != null)
+				yield return entry.LexemeFormOA;
+			foreach (var form in entry.AlternateFormsOS)
+				yield return form;
 		}
 
 		private static void CheckHcEngine(string hcXmlPath, IReadOnlyList<(string Word, int Count)> expectations, JObject report)
@@ -324,6 +214,18 @@ namespace XampleProjector
 				counts[word] = actual;
 			}
 			report["engineAnalysisCounts"] = counts;
+		}
+
+		/// <summary>The authored feature struct holds exactly the fixture's (feature, symbol) pairs, mapped through guidMap.</summary>
+		private static void CheckFeatureValues(string label, IFsFeatStruc authored, IReadOnlyList<FeatureValueModel> expected, Dictionary<string, Guid> guidMap)
+		{
+			var expectedPairs = expected.Select(v => (guidMap[v.FeatureId], guidMap[v.SymbolId])).OrderBy(p => p.Item1).ToList();
+			var actualPairs = (authored == null ? Enumerable.Empty<IFsFeatureSpecification>() : authored.FeatureSpecsOC)
+				.Select(spec => spec as IFsClosedValue)
+				.Select(cv => (cv?.FeatureRA?.Guid ?? Guid.Empty, cv?.ValueRA?.Guid ?? Guid.Empty))
+				.OrderBy(p => p.Item1).ToList();
+			if (!actualPairs.SequenceEqual(expectedPairs))
+				throw new ParityMismatchException($"{label}: authored feature values [{string.Join(",", actualPairs)}] do not match the fixture's (feature, symbol) guids [{string.Join(",", expectedPairs)}]");
 		}
 
 		/// <summary>
@@ -349,19 +251,36 @@ namespace XampleProjector
 			// (a) every guidMap guid resolves to an object of the expected LCM class.
 			foreach (var pos in grammar.PartsOfSpeech)
 				Resolve(pos.Id, "PartOfSpeech");
+			foreach (var feature in grammar.PhonologicalFeatures)
+			{
+				Resolve(feature.Id, "FsClosedFeature");
+				foreach (var symbol in feature.Symbols)
+					Resolve(symbol.Id, "FsSymFeatVal");
+			}
 			foreach (var phoneme in grammar.Phonemes)
-				Resolve(phoneme.Id, "PhPhoneme");
+			{
+				var lcmPhoneme = (IPhPhoneme)Resolve(phoneme.Id, "PhPhoneme");
+				CheckFeatureValues($"SegmentDefinition \"{phoneme.Id}\"", lcmPhoneme.FeaturesOA, phoneme.FeatureValues, guidMap);
+			}
 			foreach (var marker in grammar.BoundaryMarkers)
 				Resolve(marker.Id, "PhBdryMarker");
 			foreach (var nc in grammar.NaturalClasses)
 				Resolve(nc.Id, "PhNCSegments");
+			foreach (var nc in grammar.FeatureNaturalClasses)
+			{
+				var lcmClass = (IPhNCFeatures)Resolve(nc.Id, "PhNCFeatures");
+				CheckFeatureValues($"FeatureNaturalClass \"{nc.Id}\"", lcmClass.FeaturesOA, nc.FeatureValues, guidMap);
+			}
 			foreach (var feature in grammar.MprFeatures)
 				Resolve(feature.Id, "CmPossibility");
 			foreach (var rule in grammar.MorphologicalRules.Values)
 			{
 				Resolve(rule.Id, "LexEntry");
+				// An enclitic is one FieldWorks entry of the enclitic morph type: HCLoader loads its form both as a clitic
+				// rule and as a stem copy (HCLoader.cs:301, 305), and the entry's form is a stem-class allomorph, so the
+				// clitic subrule id aliases that MoStemAllomorph (GrammarAuthor.CreateStemEntries); other subrules are affixes.
 				foreach (var subrule in rule.Subrules)
-					Resolve(subrule.Id, "MoAffixAllomorph");
+					Resolve(subrule.Id, rule.IsClitic ? "MoStemAllomorph" : "MoAffixAllomorph");
 			}
 			foreach (var template in grammar.AffixTemplates)
 			{
@@ -380,20 +299,20 @@ namespace XampleProjector
 			for (var i = 0; i < grammar.AllomorphCoOccurrenceRules.Count; i++)
 				Resolve($"allomorphCoOccurrence[{i}]", "MoAlloAdhocProhib");
 
-			// (b) the template's PrefixSlotsRS/SuffixSlotsRS guid sequence equals the fixture's
-			// slot declaration order, per direction, mapped through guidMap.
+			// (b) the template's SuffixSlotsRS guid sequence equals the fixture's suffix slots in declaration order, and its
+			// PrefixSlotsRS the fixture's prefix slots in reverse declaration order (HCLoader.cs:298 reverses it), mapped through guidMap.
 			foreach (var template in grammar.AffixTemplates)
 			{
 				var lcmTemplate = (IMoInflAffixTemplate)Resolve(template.Name, "MoInflAffixTemplate");
 				bool SlotIsPrefix(SlotModel slot) => slot.IsPrefix;
 
-				var expectedPrefixOrder = template.Slots.Where(SlotIsPrefix).Select(s => guidMap[s.Name]).ToList();
+				var expectedPrefixOrder = template.Slots.Where(SlotIsPrefix).Select(s => guidMap[s.Name]).Reverse().ToList();
 				var actualPrefixOrder = lcmTemplate.PrefixSlotsRS.Select(s => s.Guid).ToList();
 				if (!actualPrefixOrder.SequenceEqual(expectedPrefixOrder))
 				{
 					throw new ParityMismatchException(
 						$"AffixTemplate \"{template.Name}\": PrefixSlotsRS guid order [{string.Join(",", actualPrefixOrder)}] " +
-						$"does not match the fixture's declared slot order mapped through guidMap [{string.Join(",", expectedPrefixOrder)}]");
+						$"does not match the fixture's prefix slots in reverse declaration order mapped through guidMap [{string.Join(",", expectedPrefixOrder)}]");
 				}
 
 				var expectedSuffixOrder = template.Slots.Where(s => !SlotIsPrefix(s)).Select(s => guidMap[s.Name]).ToList();
