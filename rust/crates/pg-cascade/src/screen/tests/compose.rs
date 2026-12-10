@@ -511,7 +511,7 @@ fn up_to_three_copies_compose_and_a_longer_block_stays_apart() {
         compose(&copies(3), ReduceCaps::default()).composed_runs(),
         &[(1, 4)]
     );
-    // four copies repeat too often: the block stays apart and only no neighbour joins it
+    // four copies repeat too often: the block stays apart and no neighbour joins it
     assert!(compose(&copies(4), ReduceCaps::default())
         .composed_runs()
         .is_empty());
@@ -810,11 +810,47 @@ fn a_composed_run_shared_by_two_orders_is_one_pool_layer() {
         pool.intern(&a),
         pool.intern(&b),
     ];
-    let first = pool.compose_order(&[ids[0], ids[2], ids[3]], &[]);
-    let second = pool.compose_order(&[ids[1], ids[2], ids[3]], &[]);
+    let first = pool
+        .compose_order(&[ids[0], ids[2], ids[3]], &[], &crate::Interrupt::never())
+        .unwrap();
+    let second = pool
+        .compose_order(&[ids[1], ids[2], ids[3]], &[], &crate::Interrupt::never())
+        .unwrap();
     assert_eq!(first.1, &[(1, 2)]);
     assert_eq!(first.0.len(), 2);
     // The run is one pool id in both orders, and the source layers stay shared.
     assert_eq!(first.0[1], second.0[1]);
     assert_eq!(pool.distinct(), 4);
+}
+
+#[test]
+fn a_stopped_interrupt_stops_composition_before_the_first_join() {
+    let layers = with_top(2, vec![drop_zero(), swap_to_zero(), drop_zero()]);
+    let stop = crate::Interrupt::from_poll(|| Some(crate::InterruptReason::Cancelled));
+    let mut pool = crate::layer::LayerPool::new(ReduceCaps::default());
+    let order: Vec<usize> = layers.iter().map(|l| pool.intern(l)).collect();
+    assert_eq!(
+        pool.compose_order(&order, &[], &stop).unwrap_err(),
+        crate::InterruptReason::Cancelled
+    );
+    assert!(pool
+        .compose_order(&order, &[], &crate::Interrupt::never())
+        .is_ok());
+}
+
+#[test]
+fn a_deadline_that_fires_after_the_layers_are_reduced_stops_the_build_in_composition() {
+    let layers = with_top(2, vec![drop_zero(), swap_to_zero(), drop_zero()]);
+    // the build asks once per layer and once after them; the next ask is composition's
+    let asks = std::sync::atomic::AtomicUsize::new(0);
+    let asks = std::sync::Arc::new(asks);
+    let seen = std::sync::Arc::clone(&asks);
+    let n = layers.len();
+    let stop = crate::Interrupt::from_poll(move || {
+        let k = seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        (k > n).then_some(crate::InterruptReason::Deadline)
+    });
+    let err = ScreenLayers::build_until(&layers, ReduceCaps::default(), &stop).unwrap_err();
+    assert_eq!(err, crate::InterruptReason::Deadline);
+    assert!(asks.load(std::sync::atomic::Ordering::SeqCst) > n + 1);
 }

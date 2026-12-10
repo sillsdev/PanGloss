@@ -7,6 +7,7 @@ use super::{
     NOSYM,
 };
 use crate::screen::MAX_UNIT;
+use crate::{Interrupt, InterruptReason};
 
 /// Filter state: the last move was matched (or none yet).
 const MATCHED: u8 = 0;
@@ -140,6 +141,9 @@ fn step_caps(caps: ReduceCaps, weighed: usize) -> ReduceCaps {
 /// Smallest state and arc room a step gets, so tiny layers are never starved.
 const MIN_STEP_ROOM: usize = 4096;
 
+/// The order with its runs composed, and the (first, last) positions of the composed runs.
+pub(crate) type ComposedOrder = (Vec<usize>, Vec<(usize, usize)>);
+
 /// Most copies of one repeating unit that still compose; a longer block stays apart for the screen's cycle detection.
 const MAX_COMPOSED_COPIES: usize = 3;
 
@@ -174,15 +178,16 @@ fn in_repeated_block(tables: &[Option<&TableLayer>]) -> Vec<bool> {
 }
 
 impl<'l> LayerPool<'l> {
-    /// `order` with each eligible run composed, and the composed runs' positions; a pinned position never joins a run.
+    /// `order` with each eligible run composed, and the composed runs' positions; a pinned position never joins a run. `interrupt` is asked before every join, so a cancel or deadline waits for one composition step at most.
     pub(crate) fn compose_order(
         &mut self,
         order: &[usize],
         pinned: &[bool],
-    ) -> (Vec<usize>, Vec<(usize, usize)>) {
+        interrupt: &Interrupt,
+    ) -> Result<ComposedOrder, InterruptReason> {
         let n = order.len();
         if self.caps.max_compose_states == 0 {
-            return (order.to_vec(), Vec::new());
+            return Ok((order.to_vec(), Vec::new()));
         }
         let tables: Vec<Option<&TableLayer>> = order
             .iter()
@@ -207,6 +212,9 @@ impl<'l> LayerPool<'l> {
             let mut acc = order[i];
             let mut end = i;
             while eligible[i] && end + 1 < n && eligible[end + 1] {
+                if let Some(reason) = interrupt.why() {
+                    return Err(reason);
+                }
                 match self.join(acc, order[end + 1]) {
                     Some(id) => {
                         acc = id;
@@ -221,7 +229,7 @@ impl<'l> LayerPool<'l> {
             out.push(acc);
             i = end + 1;
         }
-        (out, composed)
+        Ok((out, composed))
     }
 
     /// The pool id of `a` composed with `b`, or `None` when refused; each pair is composed once.

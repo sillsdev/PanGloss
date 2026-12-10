@@ -384,7 +384,7 @@ impl<'l> ScreenLayers<'l> {
         if let Some(reason) = interrupt.why() {
             return Err(reason);
         }
-        let (order, composed) = pool.compose_order(&order, &[]);
+        let (order, composed) = pool.compose_order(&order, &[], interrupt)?;
         Ok(ScreenLayers {
             pool,
             order,
@@ -425,7 +425,9 @@ impl<'l> ScreenLayers<'l> {
                 composed: Vec::new(),
             };
         };
-        let (order, composed) = pool.compose_order(&order, pinned);
+        let (order, composed) = pool
+            .compose_order(&order, pinned, &Interrupt::never())
+            .expect("a build that never stops composes to the end");
         ScreenLayers {
             pool,
             order,
