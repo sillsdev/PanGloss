@@ -234,6 +234,8 @@ namespace XampleProjector
 			var words = new[] { "kita", "motu", "pase" };
 			var message = WordBudget.NotVerifiedMessage(BudgetVerdict.TimedOut, words, 1, 30, null);
 			ParserShapeTests.Check("budget message names the word and the budget", message.Contains("\"motu\" not verified") && message.Contains("exceeded 30 s"));
+			var oom = WordBudget.NotVerifiedMessage(BudgetVerdict.OverMemory, words, 1, 30, null);
+			ParserShapeTests.Check("out-of-memory with no cap set says so, not an empty cap", oom.Contains("ran out of memory") && !oom.Contains("exceeded  MB"));
 			ParserShapeTests.Check("budget message lists the word and those after it, not those before",
 				message.Contains("words not verified: motu, pase") && !message.Contains("kita"));
 			ParserShapeTests.Check("limit expected and hit: no failure (its own outcome)",
