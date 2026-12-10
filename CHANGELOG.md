@@ -5,6 +5,16 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.27
+
+Released 2026-12-10.
+
+- `pangloss screen --query` computes each word's plain pre-image chain once for all the queries of a run instead of once per query (#1078)
+  - Answers are unchanged. Each query's `screen` counters (`preimages`, `cycleSkips`) now count its marked chain only, and its `runSeconds` is its share of the set it ran in.
+- `serve` answers a `lexicon` op that replaces the session's added stems with one LexiconDocument (schema 2, inline or from a `path`), so the next `check` and `stems` see them with no restart and no stale verdict; it refuses a schema 1 document, a malformed one, another grammar's and an unreadable file with typed `lexicon_*` codes, and answers the new revision, the entry count and the inactive entries (#1085)
+  - Breaking: `LexiconDocument`, its entries, classes and authority now refuse an unknown key at any depth, so `hc_lexicon_import_json` and the browser `importSuppliedLexicon` answer `invalid_import_json` for a document that carries one; exporters must write exactly the schema 2 keys
+- `--describe` no longer panics on `screen --deadline-ms`; a test now covers every flag under the release features (#1098)
+
 ## 0.39.26
 
 Released 2026-12-10.
