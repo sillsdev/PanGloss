@@ -125,9 +125,18 @@ pub(super) fn star_deletion(rule: &RewriteRuleDef, sr: &RewriteSubruleDef, prune
     prune && sr.rhs.nodes.is_empty() && rule.lhs.nodes.len() == 1
 }
 
-/// C# `ReapplyType.Deletion`: one pass, then up to `reapplications` more while the previous pass matched.
-pub(super) fn reapply_deletion(reapplications: u32, mut pass: impl FnMut() -> bool) -> bool {
+/// C# `ReapplyType.Deletion`: one pass, then up to `reapplications` more while the previous pass matched. A star deletion whose restored copies can be part of its own environment (`StarBound::feeds_itself`) repeats until a pass adds nothing: a place holds at most `StarBound::copies` stars, so the stars only grow and the loop ends.
+pub(super) fn reapply_deletion(
+    reapplications: u32,
+    to_fixpoint: bool,
+    mut pass: impl FnMut() -> bool,
+) -> bool {
     let mut applied = false;
+    let reapplications = if to_fixpoint {
+        u32::MAX
+    } else {
+        reapplications
+    };
     for _ in 0..=reapplications {
         if !pass() {
             break;

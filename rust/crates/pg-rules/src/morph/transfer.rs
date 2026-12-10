@@ -82,7 +82,7 @@ pub(crate) fn segs_of(
         match shape.kind(i) {
             NodeKind::Segment => {
                 let lanes = with_id(i, row(i));
-                // A star is matched at most once here, like any optional node (machine#670): affix, realizational and compounding analysis never share one star between the stem and the affix.
+                // A star is matched once here, like any optional node (machine#670): a place holds one star per consumer (`deletion_star::StarBound`), so an affix, a modified part and the stem each take their own.
                 segs.push(if shape.flags(i).is_optional() {
                     Segment::optional(lanes)
                 } else {
@@ -120,11 +120,23 @@ pub(super) struct OutNode<'a> {
     /// Width-`W` lane row: borrowed from the source shape when it already has that width, so a copied node costs no allocation.
     pub(super) lanes: std::borrow::Cow<'a, [u64]>,
     pub(super) optional: bool,
+    /// A Kleene star (`NodeFlags::ITERATIVE`): the deleted copies at a place, which a later match may consume any number of times.
+    pub(super) iterative: bool,
     pub(super) origin: Origin,
     /// Char-def-set identity, consulted only when `char_def == NO_CHAR_DEF`; a real `char_def` leaves this `Unrestricted` and unread.
     pub(super) cd_set: CdSet,
     pub(super) generated_full: Vec<u32>,
     pub(super) unresolved_variables: Vec<u32>,
+}
+
+/// The flags a frozen optional node carries: a star keeps `ITERATIVE`.
+fn star_flags(n: &OutNode<'_>) -> pg_shape::NodeFlags {
+    let star = if n.iterative {
+        pg_shape::NodeFlags::ITERATIVE
+    } else {
+        0
+    };
+    pg_shape::NodeFlags(pg_shape::NodeFlags::OPTIONAL | star)
 }
 
 /// Freezes interior `OutNode`s into a bracketed `Shape`; optional segments use a delete-then-reinsert workaround since `ShapeBuilder` has no set-flags-in-place.
@@ -151,7 +163,7 @@ pub(super) fn freeze_out(g: &Grammar, nodes: &[OutNode<'_>]) -> Shape {
     let optional_positions: Vec<usize> = nodes
         .iter()
         .enumerate()
-        .filter(|(_, n)| n.optional && n.kind == NodeKind::Segment)
+        .filter(|(_, n)| (n.optional || n.iterative) && n.kind == NodeKind::Segment)
         .map(|(i, _)| i + 1) // +1 for the left anchor
         .collect();
     if !optional_positions.is_empty() {
@@ -161,20 +173,9 @@ pub(super) fn freeze_out(g: &Grammar, nodes: &[OutNode<'_>]) -> Shape {
             fit_into(g, &n.lanes, &mut lanes);
             m.delete(idx);
             if n.char_def == NO_CHAR_DEF {
-                m.insert_with_set(
-                    idx,
-                    pg_shape::NodeFlags(pg_shape::NodeFlags::OPTIONAL),
-                    &lanes,
-                    n.cd_set.clone(),
-                );
+                m.insert_with_set(idx, star_flags(n), &lanes, n.cd_set.clone());
             } else {
-                m.insert(
-                    idx,
-                    NodeKind::Segment,
-                    n.char_def,
-                    pg_shape::NodeFlags(pg_shape::NodeFlags::OPTIONAL),
-                    &lanes,
-                );
+                m.insert(idx, NodeKind::Segment, n.char_def, star_flags(n), &lanes);
             }
             m.set_generated_full(idx, &n.generated_full);
             m.set_unresolved_variables(idx, &n.unresolved_variables);
@@ -618,6 +619,7 @@ pub(super) fn copy_part(
             char_def,
             lanes,
             optional: src.shape.flags(p).is_optional(),
+            iterative: src.shape.flags(p).is_iterative(),
             origin,
             cd_set,
             unresolved_variables: src
@@ -650,6 +652,7 @@ pub(super) fn insert_segments(
             char_def,
             lanes: cd_lanes(g, table, char_def).into(),
             optional: false,
+            iterative: false,
             origin,
             cd_set: CdSet::Unrestricted,
             unresolved_variables: Vec::new(),
@@ -747,6 +750,7 @@ pub(super) fn generate_shape<'a, N: AsRef<str>>(
                         char_def: shape.char_def(p),
                         lanes: fit_cow(g, shape.node_lanes(p)),
                         optional: shape.flags(p).is_optional(),
+                        iterative: shape.flags(p).is_iterative(),
                         origin: Origin::Head(p - 1),
                         cd_set: cd_set_of(shape, p),
                         unresolved_variables: shape.unresolved_variable_features(p).collect(),
@@ -798,6 +802,7 @@ pub(super) fn generate_shape<'a, N: AsRef<str>>(
                         char_def,
                         lanes,
                         optional: shape.flags(p).is_optional(),
+                        iterative: shape.flags(p).is_iterative(),
                         origin: Origin::Head(p - 1),
                         cd_set: cd_set_of(shape, p),
                         unresolved_variables: shape
@@ -848,6 +853,7 @@ fn untruncate(g: &Grammar, table: TableId, out: &mut Vec<OutNode<'_>>, part: &Pa
                     char_def: NO_CHAR_DEF,
                     lanes: ctx_lanes(g, table, sc).into(),
                     optional,
+                    iterative: false,
                     origin: Origin::Affix,
                     cd_set: ctx_cd_set(g, table, sc),
                     unresolved_variables: Vec::new(),
@@ -863,6 +869,7 @@ fn untruncate(g: &Grammar, table: TableId, out: &mut Vec<OutNode<'_>>, part: &Pa
                             char_def: cd.0,
                             lanes: cd_lanes(g, table, cd.0).into(),
                             optional,
+                            iterative: false,
                             origin: Origin::Affix,
                             cd_set: CdSet::Unrestricted,
                             unresolved_variables: Vec::new(),

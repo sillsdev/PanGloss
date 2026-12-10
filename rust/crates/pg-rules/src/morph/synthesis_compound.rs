@@ -468,6 +468,7 @@ fn synth_compound_subrule(
                 char_def: NO_CHAR_DEF,
                 lanes: ctx_lanes(g, table, ctx).into(),
                 optional: false,
+                iterative: false,
                 origin: Origin::Insert,
                 cd_set: ctx_cd_set(g, table, ctx),
                 unresolved_variables: Vec::new(),

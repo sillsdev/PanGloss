@@ -196,6 +196,8 @@ pub struct RuleCache {
     mpr_dead_pairs: crate::pair_gate::MprDeadPairs,
     /// Whether analysis consults `mpr_dead_pairs`; pure speed, on by default.
     mpr_pair_gate: bool,
+    /// What the grammar's one-segment deletions and morphological rules need of a deletion star; `None` when the grammar deletes no single segment.
+    star_facts: Option<rewrite::deletion_star::StarFacts>,
 }
 
 impl RuleCache {
@@ -203,6 +205,7 @@ impl RuleCache {
     /// the Rust analog of C#'s `Morpher`/`XmlLanguageLoader` compile pass. See the module doc for
     /// the full per-site rationale.
     pub fn build(g: &Grammar) -> RuleCache {
+        let star_facts = rewrite::deletion_star::StarFacts::of(g);
         let prules = g
             .prules
             .iter()
@@ -213,7 +216,7 @@ impl RuleCache {
                 let table = owning_table_for_prule(g, pid).unwrap_or(TableId(0));
                 match rule {
                     PhonRuleDef::Rewrite(r) => PruleCacheEntry::Rewrite(
-                        rewrite::prule_cache::build_prule_cache(g, table, r),
+                        rewrite::prule_cache::build_prule_cache(g, table, r, star_facts.as_ref()),
                     ),
                     PhonRuleDef::Metathesis(r) => PruleCacheEntry::Metathesis(Box::new(
                         metathesis::build_meta_cache(g, table, r),
@@ -252,6 +255,7 @@ impl RuleCache {
             edge_index_enabled: true,
             mpr_dead_pairs: crate::pair_gate::MprDeadPairs::build(g),
             mpr_pair_gate: true,
+            star_facts,
         };
         let templates = (0..g.templates.len())
             .map(|t| RequiredSlotMaterial::build(g, TemplateId(t as u32), Some(&cache)))
@@ -295,6 +299,10 @@ impl RuleCache {
     }
 
     /// Turns the adjacent-rule MPR pair gate on or off; it never changes an analysis.
+    pub(crate) fn star_facts(&self) -> Option<&rewrite::deletion_star::StarFacts> {
+        self.star_facts.as_ref()
+    }
+
     pub fn with_mpr_pair_gate(mut self, on: bool) -> Self {
         self.mpr_pair_gate = on;
         self

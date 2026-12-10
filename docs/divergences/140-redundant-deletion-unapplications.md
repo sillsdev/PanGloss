@@ -28,13 +28,17 @@ The readings lost are the quirk's: root `taai` for `ti`, `kaniia` for `kana` (R6
 
 ## Rust site
 
-`pg-rules/src/rewrite.rs`: `redundant_deletion_gap`, called from `ana_narrow_deletion`; `AnalyzerConfig::remove_redundant_deletion_unapplications` (default on); `pg-parse` `EngineConfig::redundant_deletions`; CLI `batch`, `parse`, `serve`.
+`pg-rules/src/rewrite/analysis_narrowing.rs`: `redundant_deletion_gap`, called from `ana_narrow_deletion`; `AnalyzerConfig::remove_redundant_deletion_unapplications` (default on); `pg-parse` `EngineConfig::redundant_deletions`; CLI `batch`, `parse`, `serve`.
 
 ## Boundary nodes
 
 C# takes the neighbours as raw shape nodes, and a boundary node in a word shape is optional (`CharacterDefinitionTable`: `Optional = Type == Boundary`). For the analysis, which runs right to left, the left neighbour of the gap is the raw previous node. PanGloss's insertion lands just before the next segment, past any boundary, so a boundary between the last segment and the gap is exactly that raw neighbour. PanGloss matches environments over segments only and cannot give a boundary neighbour the C# test, so `redundant_deletion_gap` takes a `boundary_before_gap` flag from the interval between the site node and the next segment (`boundary_between(node, next)`) and skips the left test there. That can only keep a gap C# might drop: PanGloss prunes less, never more, next to a boundary.
 
 The second-gap check (`!fails_mandatory(segs, gap, true)`) is the C# `!RedundantMatch(Left, rightNode, ...)` on the matched right node itself, which is a segment or the right anchor in both, so it needs no boundary case. The right test needs none either. Pinned by `pg-rules/tests/rewrite_gate.rs`: `pruning_drops_the_gap_after_an_optional_neighbour_that_breaks_the_left_environment` (no boundary: 1 re-inserted `a`) and `pruning_keeps_the_gap_when_a_boundary_sits_between_the_optional_segment_and_the_gap` (boundary: 2; with the exemption removed it gives 1 and fails). Not replayed on `hc.dll` built at a7ee83fd: no probe grammar there has a boundary beside an optional re-inserted segment, and the replay was not built. An optional boundary (a deletion whose target is a boundary) is treated as a boundary.
+
+## Why the pruning stays exact under the any-number star
+
+[141](141-deletion-star.md) gives a place `copies` star nodes (one per consumer: stems, affix-inserted segments, modified parts). The pruning skips a gap only when the gap on the other side of an optional neighbour builds the same candidate; that retained gap receives the same `copies` stars, and the neighbour between them is optional, so every shape the skipped gap could build (any number of copies up to `copies`) the retained gap builds as well. A reading lost to the pruning would need a shape only the skipped gap makes, and there is none. The four fpc deletion-cell grammars at DelReapps 0 to 3 and the pruning tests in `pg-parse/tests/deletion_unapplication_pruning.rs` pin it, with the flag on and off.
 
 ## Evidence
 

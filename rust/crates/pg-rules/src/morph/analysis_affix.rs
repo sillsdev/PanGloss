@@ -267,10 +267,20 @@ pub(super) fn build_analysis_lhs(
                 let name = part_name(pr);
                 let part = strip_boundaries(g, table, lookup[name.as_str()]);
                 let mut children = bridge.compile_pattern(&part)?.input.nodes;
-                let pins: Vec<(usize, u64)> = ctx_pins(g, table, ctx)
+                let mut pins: Vec<(usize, u64)> = ctx_pins(g, table, ctx)
                     .into_iter()
                     .map(|(f, b)| (f, to_fst_lane(g, f, b)))
                     .collect();
+                // The matched nodes are the modification's output: they carry the context's identity, not the input class's.
+                if let Some(w) = id_width {
+                    let bits = match &g.natural_classes[ctx.nat_class.0 as usize].kind {
+                        NaturalClassKind::Segments(segs) => {
+                            segs.iter().fold(0u64, |acc, cd| acc | (1u64 << cd.0))
+                        }
+                        _ => u64::MAX,
+                    };
+                    pins.push((w, bits));
+                }
                 apply_ctx_to_nodes(&mut children, &pins);
                 let count = *lhs.captured.get(&name).unwrap_or(&0);
                 lhs.nodes.push(CompileNode::Group {
