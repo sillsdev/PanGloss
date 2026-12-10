@@ -255,7 +255,8 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
         }
         Err(reason) => {
             build_stop = Some(pg_service::StopReason::from(reason));
-            (None, None)
+            let stopped = ScreenRun::stopped_in_build(&specs, &input.entries, reason);
+            (None, Some(stopped))
         }
     };
     rows.flush()
@@ -269,7 +270,7 @@ fn screen_inner(args: &[String], error_path: &mut Option<String>) -> Result<(), 
             .then(|| interrupt.why().map(pg_service::StopReason::from))
             .flatten()
     });
-    let run = run.unwrap_or_else(ScreenRun::empty);
+    let run = run.expect("a run, or the stopped build's");
     let (build_bytes, build_steps) = screen_session.map_or_else(
         || pg_cascade::BuildMeter::default_limits().limits(),
         |screen| screen.build_limits(),

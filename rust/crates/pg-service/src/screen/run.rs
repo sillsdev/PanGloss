@@ -5,13 +5,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::PoisonError;
 
 use pg_cascade::screen::{Screen, ScreenStats};
-use pg_cascade::Interrupt;
-use pg_foma::cascade_intersect::query::{resolve, QuerySpec, ResolvedQuery};
+use pg_cascade::{Interrupt, InterruptReason};
+use pg_foma::cascade_intersect::query::{resolve, QuerySpec};
 use serde::ser::{Serialize, SerializeMap, Serializer};
 use serde::Serialize as SerializeDerive;
 
 use super::outcome::Verdict;
-use super::query_run::{affected, run_queries, Cell, QueryRun, Reasons, MAX_CELL_BYTES};
+use super::query_run::{
+    affected, run_queries, stopped_runs, Cell, QueryRun, Reasons, MAX_CELL_BYTES,
+};
 use super::query_summary::summary_json;
 use super::{Answerer, ScreenSession};
 
@@ -116,14 +118,17 @@ pub struct ScreenRun {
 }
 
 impl ScreenRun {
-    /// The run of a request that stopped before it screened a word.
-    pub fn empty() -> Self {
+    /// The run of a request that stopped while the cascade built: no word was screened, and each of `specs` is refused with the stop and undecided for every row.
+    pub fn stopped_in_build(specs: &[QuerySpec], words: &[Word], reason: InterruptReason) -> Self {
+        let mut interned = Reasons::default();
+        let runs = stopped_runs(specs, reason, &mut interned);
+        let counts: Vec<u64> = words.iter().map(|w| w.count).collect();
         ScreenRun {
             tally: Tally::default(),
             distinct: 0,
             stats: None,
-            queries: None,
-            queries_refused: 0,
+            queries: (!runs.is_empty()).then(|| summary_json(&runs, &interned, &counts)),
+            queries_refused: runs.len(),
             whole_corpus: true,
             stopped: true,
         }
@@ -168,15 +173,11 @@ impl ScreenSession {
             .analyzer
             .as_ref()
             .map_or(&[][..], |a| a.phonology.as_slice());
-        let resolved: Vec<ResolvedQuery> = specs
-            .iter()
-            .map(|spec| resolve(&self.grammar, phonology, spec))
-            .collect();
         let mut interned = Reasons::default();
         let (query_runs, queries_stopped) = run_queries(
             self,
             specs,
-            resolved,
+            |spec| resolve(&self.grammar, phonology, spec),
             words,
             &mut interned,
             MAX_CELL_BYTES,

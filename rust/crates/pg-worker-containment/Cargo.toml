@@ -8,7 +8,7 @@ description = "Owned process-tree containment for PanGloss compile workers"
 
 [dependencies]
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]

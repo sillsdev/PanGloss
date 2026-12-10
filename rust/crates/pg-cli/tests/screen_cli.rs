@@ -292,22 +292,16 @@ fn a_deadline_that_expires_before_the_build_ends_stops_it_with_no_rows() {
     assert!(rows(dir.path()).is_empty());
 }
 
-#[test]
-fn a_deadline_in_the_word_loop_keeps_the_rows_written_and_counts_the_words_done() {
-    let dir = tempfile::tempdir().unwrap();
-    let lines = 4_000_000;
-    let out = run(
-        dir.path(),
-        GRAMMAR,
-        &long_list(lines),
-        &["--deadline-ms", "3000", "--threads", "1"],
-    );
-    assert_eq!(out.status.code(), Some(0), "{out:?}");
-    let summary = assert_stopped_shape(dir.path(), "deadline", lines);
-    if summary["build"]["status"] == "built" {
-        assert!(rows(dir.path()).iter().all(|r| r["outcome"] == "yes"));
-    }
-    assert!(summary["wordforms"]["done"].as_u64().unwrap() < lines as u64);
+#[cfg(target_os = "linux")]
+fn thread_count(pid: u32) -> usize {
+    std::fs::read_to_string(format!("/proc/{pid}/status"))
+        .ok()
+        .and_then(|text| {
+            text.lines()
+                .find_map(|l| l.strip_prefix("Threads:"))
+                .and_then(|n| n.trim().parse().ok())
+        })
+        .unwrap_or(0)
 }
 
 #[cfg(target_os = "linux")]
@@ -342,12 +336,19 @@ fn sigterm_mid_run(threads: &str, signal: &str) {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
     } else {
-        // the threads answer before any row is written, so the signal lands while they work
-        std::thread::sleep(std::time::Duration::from_millis(1500));
-        assert!(
-            child.try_wait().unwrap().is_none(),
-            "screen ended before the signal"
-        );
+        // the workers exist only while the words are answered: the main thread and every worker
+        let wanted: usize = threads.parse::<usize>().unwrap() + 1;
+        while thread_count(child.id()) < wanted {
+            assert!(
+                started.elapsed().as_secs() < 120,
+                "the workers never started"
+            );
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "screen ended before the signal"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
     let sent = Command::new("kill")
         .args([signal, &child.id().to_string()])
@@ -367,8 +368,7 @@ fn sigterm_mid_run(threads: &str, signal: &str) {
     };
     assert_eq!(status.code(), Some(0));
     let summary = assert_stopped_shape(dir.path(), "cancelled", lines);
-    // on several threads the signal can land during a slow build, which is a stop too
-    assert!(threads != "1" || summary["build"]["status"] == "built");
+    assert_eq!(summary["build"]["status"], "built");
     assert!(summary["wordforms"]["done"].as_u64().unwrap() < lines as u64);
 }
 
@@ -407,7 +407,7 @@ fn a_complete_run_has_no_stop_reason_and_done_equals_rows() {
 }
 
 #[test]
-fn a_stop_with_queries_leaves_both_files_and_never_says_no() {
+fn a_stop_in_the_build_refuses_every_query_as_stopped_and_never_says_no() {
     let dir = tempfile::tempdir().unwrap();
     let queries = serde_json::json!({
         "schema": "pangloss.screen-queries", "schemaVersion": 1,
@@ -415,31 +415,25 @@ fn a_stop_with_queries_leaves_both_files_and_never_says_no() {
     });
     std::fs::write(dir.path().join("q.json"), queries.to_string()).unwrap();
     let query_path = dir.path().join("q.json");
-    let lines = 300_000;
     let out = run(
         dir.path(),
         GRAMMAR,
-        &long_list(lines),
+        "kat\t1\ntak\t1\n",
         &[
             "--deadline-ms",
-            "1500",
-            "--threads",
             "1",
             "--query",
             query_path.to_str().unwrap(),
         ],
     );
     assert_eq!(out.status.code(), Some(0), "{out:?}");
-    let summary = assert_stopped_shape(dir.path(), "deadline", lines);
-    // wherever the stop landed, no unscreened word has a row and the stopped query never says no
-    assert!(summary["wordforms"]["done"].as_u64().unwrap() < lines as u64);
-    if let Some(q) = summary["queries"]["q"].as_object() {
-        if q.get("code")
-            .is_some_and(|c| c.as_str().unwrap().starts_with("stopped."))
-        {
-            assert_eq!(q["counts"]["no"], 0);
-            assert_eq!(summary["wordforms"]["done"], 0);
-            assert_eq!(summary["wholeCorpus"], true);
-        }
-    }
+    let summary = assert_stopped_shape(dir.path(), "deadline", 2);
+    assert_eq!(summary["build"]["status"], "stopped");
+    let q = &summary["queries"]["q"];
+    assert_eq!(q["status"], "refused", "{summary}");
+    assert_eq!(q["code"], "stopped.deadline");
+    assert_eq!(q["counts"]["no"], 0);
+    assert_eq!(q["counts"]["undecided"], 2);
+    assert_eq!(summary["queriesRefused"], 1);
+    assert_eq!(summary["wholeCorpus"], true);
 }

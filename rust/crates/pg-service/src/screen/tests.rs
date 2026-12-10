@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use pg_cascade::screen::ScreenCaps;
 use pg_cascade::QueryCaps;
-use pg_foma::cascade_intersect::query::{resolve, QueryObject, QuerySpec, ResolvedQuery};
+use pg_foma::cascade_intersect::query::{resolve, QueryObject, QuerySpec};
 use pg_grammar::model::Grammar;
 use pg_parse::{Morpher, ParseOptions};
 
@@ -176,17 +176,13 @@ fn answers_past_the_budget_are_undecided_with_a_code_never_no() {
     };
     let specs = vec![spec("a"), spec("b")];
     let phonology = &session.analyzer.as_ref().unwrap().phonology;
-    let resolved: Vec<ResolvedQuery> = specs
-        .iter()
-        .map(|s| resolve(&session.grammar, phonology, s))
-        .collect();
     let mut reasons = Reasons::default();
     // room for exactly one query's answers
     let one_query = 2 * std::mem::size_of::<(Cell, Option<u32>)>() as u64;
     let runs = run_queries(
         &session,
         &specs,
-        resolved,
+        |s| resolve(&session.grammar, phonology, s),
         &words(&["kat", "tak"]),
         &mut reasons,
         one_query,
@@ -682,4 +678,62 @@ fn an_interrupt_in_the_query_phase_refuses_the_queries_it_did_not_answer_and_nev
         stopped_runs > 0 && finished_runs > 0,
         "{stopped_runs} stopped, {finished_runs} finished"
     );
+}
+
+#[test]
+fn a_stop_after_the_first_words_of_a_long_query_phase_still_refuses_the_query() {
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)), false);
+    let specs = vec![QuerySpec {
+        name: "a".to_string(),
+        objects: vec![QueryObject {
+            kind: "root".to_string(),
+            id: Some("le1".to_string()),
+            may_be_absent: false,
+        }],
+    }];
+    let list = many_words(1000);
+    // the asks a run that is never stopped makes
+    let counted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let probe = {
+        let counted = Arc::clone(&counted);
+        pg_cascade::Interrupt::from_poll(move || {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            None
+        })
+    };
+    session
+        .run_until(&list, &specs, 1, None, &probe, |_| false, |_| Ok(()))
+        .unwrap();
+    let total = counted.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        total > 4,
+        "the query phase polls inside its word loop: {total} asks"
+    );
+    let mut refused_mid_loop = 0;
+    for asks in 0..total {
+        let interrupt = after_asks(asks);
+        let mut rows = 0;
+        let run = session
+            .run_until(
+                &list,
+                &specs,
+                1,
+                None,
+                &interrupt,
+                |_| false,
+                |_| {
+                    rows += 1;
+                    Ok(())
+                },
+            )
+            .unwrap();
+        let q = &run.queries.as_ref().unwrap()["a"];
+        assert_eq!(rows, 0, "asks={asks}: no word is answered after a stop");
+        assert!(run.stopped, "asks={asks}");
+        assert_eq!(q["code"], "stopped.cancelled", "asks={asks}: {q}");
+        assert_eq!(q["counts"]["no"], 0);
+        assert_eq!(q["counts"]["maybe"], 0);
+        refused_mid_loop += 1;
+    }
+    assert_eq!(refused_mid_loop, total);
 }

@@ -120,7 +120,7 @@ pub(super) fn affected(cells: impl Iterator<Item = Cell>, screen_no: bool) -> &'
 pub(super) fn run_queries(
     session: &ScreenSession,
     specs: &[QuerySpec],
-    resolved: Vec<ResolvedQuery>,
+    resolve: impl Fn(&QuerySpec) -> ResolvedQuery,
     words: &[Word],
     reasons: &mut Reasons,
     max_cell_bytes: u64,
@@ -144,8 +144,7 @@ pub(super) fn run_queries(
     let mut stopped: Option<InterruptReason> = None;
     let runs = specs
         .iter()
-        .zip(resolved)
-        .map(|(spec, query)| {
+        .map(|spec| {
             let uniform = |query: ResolvedQuery,
                            refusal: Option<&str>,
                            cell: Cell,
@@ -166,8 +165,15 @@ pub(super) fn run_queries(
             stopped = stopped.or_else(|| interrupt.why());
             if let Some(reason) = stopped {
                 let code = stop_code(reason);
-                return uniform(query, Some(&code), Cell::Undecided, Some(&code), reasons);
+                return uniform(
+                    unresolved(),
+                    Some(&code),
+                    Cell::Undecided,
+                    Some(&code),
+                    reasons,
+                );
             }
+            let query = resolve(spec);
             if let Some(code) = query.code {
                 return uniform(query, Some(code), Cell::Undecided, Some(code), reasons);
             }
@@ -380,4 +386,43 @@ const WORDS_PER_POLL: usize = 256;
 /// The refusal code of a query a stop ended before it answered: `stopped.deadline` or `stopped.cancelled`.
 fn stop_code(reason: InterruptReason) -> String {
     format!("stopped.{}", crate::StopReason::from(reason).code())
+}
+
+/// What a query that was not resolved reports: refused, with no members.
+fn unresolved() -> ResolvedQuery {
+    ResolvedQuery {
+        mark: MarkSpec::default(),
+        status: MemberStatus::Refused,
+        code: None,
+        members: Vec::new(),
+        expands: Default::default(),
+        undecided: None,
+        env_gate: None,
+        env_gate_wide: None,
+        head: None,
+    }
+}
+
+/// The queries of a run that stopped before any was answered: each refused with the stop, undecided for every row.
+pub(super) fn stopped_runs(
+    specs: &[QuerySpec],
+    reason: InterruptReason,
+    reasons: &mut Reasons,
+) -> Vec<QueryRun> {
+    let code = stop_code(reason);
+    specs
+        .iter()
+        .map(|spec| QueryRun {
+            name: spec.name.clone(),
+            resolved: unresolved(),
+            refusal: Some(code.clone()),
+            cells: Cells::All(Cell::Undecided, Some(reasons.id(&code))),
+            build_seconds: 0.0,
+            run_seconds: 0.0,
+            carriers: 0,
+            stats: None,
+            env_gate: None,
+            head: None,
+        })
+        .collect()
 }
