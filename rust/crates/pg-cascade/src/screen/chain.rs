@@ -348,7 +348,12 @@ impl Screen {
         let u_at = |t: usize| -> Result<Option<&TokenNfa>, Stop> {
             if reads {
                 trace
-                    .fed_to(source.get(first - t * unit_len).copied().unwrap_or(first - t * unit_len))
+                    .fed_to(
+                        source
+                            .get(first - t * unit_len)
+                            .copied()
+                            .unwrap_or(first - t * unit_len),
+                    )
                     .map(Some)
             } else {
                 Ok(None)
