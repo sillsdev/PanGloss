@@ -25,6 +25,8 @@ namespace XampleProjector
 			PhonologicalFeatureTests.Run();
 			PhonologicalRuleTests.Run();
 			MprGroupAndLoopTests.Run();
+			StrataTests.Run();
+			PhonologicalRuleBodyTests.Run();
 			if (_failures > 0)
 			{
 				Console.Error.WriteLine($"{_failures} check(s) FAILED");
@@ -110,7 +112,7 @@ namespace XampleProjector
 			}
 
 			var message = Refuse("shape3 second stratum not Clitics", Grammar(rules: SlotRule("mrPlu", "posN", "", "plu", AnyStem("s3")), clitics: CliticStratum("Phonology")));
-			Check("shape3 refusal names both strata and the reason", message.Contains("\"Main\"") && message.Contains("\"Phonology\"") && message.Contains("cannot be projected faithfully"));
+			Check("shape3 refusal names both strata and the reason", message.Contains("\"Main\"") && message.Contains("\"Phonology\"") && message.Contains("HC/Strata string"));
 			Refuse("shape3 both strata named Clitics", Grammar(mainName: "Clitics_aa", rules: SlotRule("mrPlu", "posN", "", "plu", AnyStem("s3")), clitics: CliticStratum("Clitics_bb")));
 			Refuse("shape3 Clitics stratum first", Grammar(mainName: "Clitics", rules: SlotRule("mrPlu", "posN", "", "plu", AnyStem("s3")), clitics: CliticStratum("Main2")));
 		}
