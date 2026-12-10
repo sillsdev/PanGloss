@@ -19,6 +19,8 @@ namespace XampleProjector
 			ParityReadsEveryStratum();
 			ParityComparesShapesNormalized();
 			EmptyHeadFeaturesAccepted();
+			WordBudgetFailsLoudly();
+			EngineWordCheckWiring();
 			EncliticPairsAreDerived();
 			XampleCountFollowsTheLexiconExport();
 		}
@@ -200,6 +202,121 @@ namespace XampleProjector
 			ParserShapeTests.RefuseNaming("a real head feature system is still refused",
 				xml.Replace("<Strata>", "<HeadFeatures><SymbolicFeature id=\"hf\"><Name>agr</Name><Symbols><Symbol id=\"hs\">sg</Symbol></Symbols></SymbolicFeature></HeadFeatures><Strata>"),
 				"HeadFeatures");
+		}
+
+		/// <summary>The budget a word may spend before verify-parity reports it not verified (#1100); slow and heavy work is invented.</summary>
+		private static void WordBudgetFailsLoudly()
+		{
+			var verdict = WordBudget.Run(() => 7, null, null, out var unlimited);
+			ParserShapeTests.Check("budget off: runs inline and returns the result", verdict == BudgetVerdict.Done && unlimited == 7);
+			verdict = WordBudget.Run(() => 8, 5, 1000, out var inBudget, () => 10);
+			ParserShapeTests.Check("budget on, work within it: Done with the result", verdict == BudgetVerdict.Done && inBudget == 8);
+
+			var release = new System.Threading.ManualResetEventSlim(false);
+			verdict = WordBudget.Run(() => { release.Wait(); return 1; }, 1, null, out _, null, 20);
+			ParserShapeTests.Check("budget: work still running after the time budget is TimedOut", verdict == BudgetVerdict.TimedOut);
+			var growth = 0L;
+			verdict = WordBudget.Run(() => { release.Wait(); return 1; }, null, 100, out _, () => growth += 101, 20);
+			ParserShapeTests.Check("budget: working set over the cap is OverMemory", verdict == BudgetVerdict.OverMemory);
+			release.Set();
+
+			var threw = false;
+			try
+			{
+				WordBudget.Run<int>(() => throw new InvalidOperationException("boom"), 5, null, out _);
+			}
+			catch (InvalidOperationException)
+			{
+				threw = true;
+			}
+			ParserShapeTests.Check("budget: an exception in the work is rethrown, not swallowed", threw);
+
+			var words = new[] { "kita", "motu", "pase" };
+			var message = WordBudget.NotVerifiedMessage(BudgetVerdict.TimedOut, words, 1, 30, null);
+			ParserShapeTests.Check("budget message names the word and the budget", message.Contains("\"motu\" not verified") && message.Contains("exceeded 30 s"));
+			ParserShapeTests.Check("budget message lists the word and those after it, not those before",
+				message.Contains("words not verified: motu, pase") && !message.Contains("kita"));
+			ParserShapeTests.Check("limit expected and hit: no failure (its own outcome)",
+				WordBudget.LimitFailure(true, BudgetVerdict.TimedOut, 0, words, 1, 30, null) == null
+				&& WordBudget.LimitFailure(true, BudgetVerdict.OverMemory, 0, words, 1, null, 512) == null);
+			var finished = WordBudget.LimitFailure(true, BudgetVerdict.Done, 3, words, 1, 30, null);
+			ParserShapeTests.Check("limit expected but the word finished: FAIL naming the count",
+				finished != null && finished.Contains("expected resource-limit for \"motu\", got 3 analyses"));
+			ParserShapeTests.Check("limit not expected but hit: FAIL as not verified",
+				WordBudget.LimitFailure(false, BudgetVerdict.TimedOut, 0, words, 1, 30, null).Contains("not verified"));
+			ParserShapeTests.Check("no limit expected and none hit: no failure",
+				WordBudget.LimitFailure(false, BudgetVerdict.Done, 2, words, 1, 30, null) == null);
+			ParserShapeTests.Check("budget message for memory names the cap",
+				WordBudget.NotVerifiedMessage(BudgetVerdict.OverMemory, words, 0, null, 512).Contains("exceeded 512 MB"));
+		}
+
+		/// <summary>The decisions around each word of the HC-engine check, with stand-ins for Machine; words are invented.</summary>
+		private static void EngineWordCheckWiring()
+		{
+			var release = new System.Threading.ManualResetEventSlim(false);
+			var order = new List<string>();
+			int Parse(string word)
+			{
+				lock (order)
+					order.Add(word);
+				if (word == "slowa")
+				{
+					release.Wait();
+					return 9;
+				}
+				return word.Length == 4 ? 1 : 0;
+			}
+			bool Outside(string word) => word == "xqz";
+			var given = new List<(string, int)> { ("slowa", -2), ("kita", 1), ("xqz", -1), ("motu", 1), ("pasepa", 0) };
+			var outcome = EngineWordCheck.Run(given, Outside, Parse, 1, null, () => 0, 20);
+			release.Set();
+			ParserShapeTests.Check("engine words: summary counts verified, skipped and resource-limit",
+				outcome.Summary == "3 verified, 1 skipped, 1 resource-limit");
+			ParserShapeTests.Check("engine words: the resource-limit word runs last",
+				order.Count == 4 && order[3] == "slowa" && order.IndexOf("kita") < 3);
+			ParserShapeTests.Check("engine words: each word keeps its own outcome",
+				string.Join(",", outcome.Words.Select(w => w.Key + "=" + w.Value)) == "kita=1,xqz=skip,motu=1,pasepa=0,slowa=resource-limit");
+
+			string Failure(List<(string, int)> words, Func<string, int> parse = null, int? timeout = null)
+			{
+				try
+				{
+					EngineWordCheck.Run(words, Outside, parse ?? (w => 1), timeout, null, () => 0, 20);
+				}
+				catch (ParityMismatchException ex)
+				{
+					return ex.Message;
+				}
+				return null;
+			}
+			var skippedLimit = Failure(new List<(string, int)> { ("xqz", -2) }, null, 1);
+			ParserShapeTests.Check("engine words: a skipped word expected as resource-limit fails",
+				skippedLimit != null && skippedLimit.Contains("expected resource-limit for \"xqz\"") && skippedLimit.Contains("skipped"));
+			var finished = Failure(new List<(string, int)> { ("kita", -2) }, null, 1);
+			ParserShapeTests.Check("engine words: a word expected as resource-limit that finishes fails",
+				finished != null && finished.Contains("got 1 analyses"));
+			var wrongSkip = Failure(new List<(string, int)> { ("kita", -1) });
+			ParserShapeTests.Check("engine words: a word that parses but was expected skipped fails", wrongSkip != null && wrongSkip.Contains("to be skipped"));
+
+			var slow = new System.Threading.ManualResetEventSlim(false);
+			var notVerified = Failure(new List<(string, int)> { ("kita", 1), ("motu", 1) }, w => { if (w == "motu") slow.Wait(); return 1; }, 1);
+			slow.Set();
+			ParserShapeTests.Check("engine words: an unexpected limit hit fails naming the word and those after it",
+				notVerified != null && notVerified.Contains("\"motu\" not verified") && !notVerified.Contains("kita"));
+
+			var heap = 0L;
+			var growing = new System.Threading.ManualResetEventSlim(false);
+			var overMemory = WordBudget.Run(() => { growing.Wait(); return 1; }, null, 100, out _, () => heap += 60, 20);
+			growing.Set();
+			ParserShapeTests.Check("budget: memory is growth over the word's own baseline, not the absolute level",
+				overMemory == BudgetVerdict.OverMemory);
+			var steady = WordBudget.Run(() => 5, null, 100, out var five, () => 5000, 20);
+			ParserShapeTests.Check("budget: a high absolute heap with no growth is not over memory", steady == BudgetVerdict.Done && five == 5);
+			var oom = WordBudget.Run<int>(() => throw new OutOfMemoryException(), 5, null, out _);
+			ParserShapeTests.Check("budget: OutOfMemoryException in the work is the over-memory verdict", oom == BudgetVerdict.OverMemory);
+			var stuck = WordBudget.NotVerifiedMessage(BudgetVerdict.WorkerStuck, new[] { "kita", "motu" }, 1, 30, null);
+			ParserShapeTests.Check("budget: a worker that will not stop is reported, and always fails",
+				stuck.Contains("did not stop") && WordBudget.LimitFailure(true, BudgetVerdict.WorkerStuck, 0, new[] { "kita", "motu" }, 1, 30, null) != null);
 		}
 
 		private static void ParityReadsEveryStratum()

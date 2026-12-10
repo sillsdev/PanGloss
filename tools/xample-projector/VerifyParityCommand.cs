@@ -40,12 +40,20 @@ namespace XampleProjector
 			{
 				var eq = raw.IndexOf('=');
 				var count = 0;
-				if (eq <= 0 || eq == raw.Length - 1 || !(raw.Substring(eq + 1) == SkippedCount || int.TryParse(raw.Substring(eq + 1), out count)))
+				if (eq <= 0 || eq == raw.Length - 1 || !(raw.Substring(eq + 1) == EngineWordCheck.SkippedCount || raw.Substring(eq + 1) == EngineWordCheck.ResourceLimitCount || int.TryParse(raw.Substring(eq + 1), out count)))
 				{
-					Console.Error.WriteLine("verify-parity: --expect \"{0}\" is not shaped WORD=COUNT or WORD=skip.", raw);
+					Console.Error.WriteLine("verify-parity: --expect \"{0}\" is not shaped WORD=COUNT, WORD=skip or WORD=resource-limit.", raw);
 					return ExitCodes.Usage;
 				}
-				expectations.Add((raw.Substring(0, eq), raw.Substring(eq + 1) == SkippedCount ? SkippedExpected : count));
+				expectations.Add((raw.Substring(0, eq),
+					raw.Substring(eq + 1) == EngineWordCheck.SkippedCount ? EngineWordCheck.SkippedExpected : raw.Substring(eq + 1) == EngineWordCheck.ResourceLimitCount ? EngineWordCheck.ResourceLimitExpected : count));
+			}
+			if (!TryGetPositiveInt(args, "--word-timeout-seconds", out var wordTimeoutSeconds) || !TryGetPositiveInt(args, "--max-memory-mb", out var maxMemoryMb))
+				return ExitCodes.Usage;
+			if (expectations.Any(e => e.Count == EngineWordCheck.ResourceLimitExpected) && wordTimeoutSeconds == null && maxMemoryMb == null)
+			{
+				Console.Error.WriteLine("verify-parity: --expect WORD=resource-limit needs --word-timeout-seconds or --max-memory-mb (without a limit the word could never hit one).");
+				return ExitCodes.Usage;
 			}
 			if (expectations.Count == 0)
 			{
@@ -97,7 +105,7 @@ namespace XampleProjector
 				foreach (var kv in structure)
 					report[kv.Key] = JToken.FromObject(kv.Value);
 				CheckXampleFiles(hcXmlPath, report);
-				CheckHcEngine(hcXmlPath, expectations, report);
+				CheckHcEngine(hcXmlPath, expectations, wordTimeoutSeconds, maxMemoryMb, report);
 
 				// The structural checks above read only grammar.xml and the HC-XML/XAMPLE files
 				// `project` wrote; the guid map is only meaningful against the live authored
@@ -200,47 +208,51 @@ namespace XampleProjector
 				yield return form;
 		}
 
-		private const string SkippedCount = "skip";
-		private const int SkippedExpected = -1;
+		/// <summary>An absent option is "no limit"; a present one must be a positive whole number.</summary>
+		private static bool TryGetPositiveInt(string[] args, string name, out int? value)
+		{
+			value = null;
+			if (!ArgParser.TryGetOption(args, name, out var text))
+				return true;
+			if (int.TryParse(text, out var parsed) && parsed > 0)
+			{
+				value = parsed;
+				return true;
+			}
+			Console.Error.WriteLine("verify-parity: {0} \"{1}\" is not a positive whole number.", name, text);
+			return false;
+		}
 
-		private static void CheckHcEngine(string hcXmlPath, IReadOnlyList<(string Word, int Count)> expectations, JObject report)
+		private static void CheckHcEngine(string hcXmlPath, IReadOnlyList<(string Word, int Count)> expectations, int? wordTimeoutSeconds, int? maxMemoryMb, JObject report)
 		{
 			var language = XmlLanguageLoader.Load(hcXmlPath);
 			// Never assign any Morpher property beyond the constructor -- every expected.tsv in
 			// conformance was generated the same way (conformance/PROTOCOL.md section 8).
 			var morpher = new Morpher(new TraceManager(), language);
-			var counts = new JObject();
-			foreach (var (word, expectedCount) in expectations)
+			// Only the segmenting step ParseWord starts with (Morpher.ParseWord) may throw InvalidShapeException; a throw from anywhere else fails the run.
+			bool OutsideTable(string word)
 			{
-				// A word with a character outside the character table is not a zero-parse word: Machine refuses to build its shape,
-				// and the suite records that as SKIPPED. `WORD=skip` expects exactly that refusal, and any other count expects none.
-				// Only the segmenting step ParseWord starts with (Morpher.ParseWord) may throw InvalidShapeException; a throw from anywhere else fails the run.
-				var skipped = false;
 				try
 				{
 					language.SurfaceStratum.CharacterDefinitionTable.Segment(word);
+					return false;
 				}
 				catch (InvalidShapeException)
 				{
-					skipped = true;
+					return true;
 				}
-				var actual = skipped ? 0 : morpher.ParseWord(word).Count();
-				// Each parse leaves its search graph garbage; collect it before the next word so peak memory is one word's, not the list's.
-				GC.Collect();
-				if (skipped != (expectedCount == SkippedExpected))
-					throw new ParityMismatchException(skipped
-						? $"expected {expectedCount} analyses for \"{word}\", but the word has a character outside the character table (skipped)"
-						: $"expected \"{word}\" to be skipped (a character outside the character table), but it parsed to {actual} analyses");
-				if (skipped)
-				{
-					counts[word] = SkippedCount;
-					continue;
-				}
-				if (actual != expectedCount)
-					throw new ParityMismatchException($"expected {expectedCount} analyses for \"{word}\", found {actual}");
-				counts[word] = actual;
+			}
+			var outcome = EngineWordCheck.Run(expectations, OutsideTable, word => morpher.ParseWord(word).Count(), wordTimeoutSeconds, maxMemoryMb);
+			var counts = new JObject();
+			foreach (var word in outcome.Words)
+			{
+				if (int.TryParse(word.Value, out var count))
+					counts[word.Key] = count;
+				else
+					counts[word.Key] = word.Value;
 			}
 			report["engineAnalysisCounts"] = counts;
+			report["engineSummary"] = outcome.Summary;
 		}
 
 		/// <summary>The authored feature struct holds exactly the fixture's (feature, symbol) pairs, mapped through guidMap.</summary>
