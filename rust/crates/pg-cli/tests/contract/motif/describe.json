@@ -1814,6 +1814,10 @@
                   "timeoutMs"
                 ],
                 "screenPrefilter": false,
+                "sources": [
+                  "grammar",
+                  "dictionary"
+                ],
                 "statuses": [
                   "suggestions",
                   "none",
