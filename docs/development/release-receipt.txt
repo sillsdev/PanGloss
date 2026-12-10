@@ -1,2 +1,2 @@
-version: 0.39.27
+version: 0.39.28
 corpus-check: ran: 3 lane(s), no undeclared difference
