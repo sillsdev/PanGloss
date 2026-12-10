@@ -5,6 +5,23 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.26
+
+Released 2026-12-10.
+
+- `pangloss screen --query` answers a query with one chain over the layers instead of one whole screen per layer that carries it (#1023)
+  - Answers are unchanged for every query that was answered before. The 16-carrier limit is gone: the reason code `budget.query-carriers` is no longer produced, and a query that was refused with it (for example a rule on every copy of a repeated stratum) now answers.
+  - `pangloss.screen` is version 2. Each query's `screen` counters (`preimages`, `cycleSkips`, `tableBytes`) now describe the one chain, not a sum over carrier screens, and `tableBytes` counts each distinct table once. Motif and Vern: accept version 2 and drop `budget.query-carriers` from reason lists.
+- `screen` composes runs of adjacent untagged phonology layers once at build, so each word runs fewer pre-images: steps fall 1.6x on tam, 7.1x on sme, 2.1x on swh, with the same rows (#1024)
+  - A composition is kept only when its table is at most 300% of the layers it replaces and no input or result has more than 150 arcs per state; a cap or a rule leaves the layers separate and never changes an answer. Amharic is untouched.
+- The `inventory` serve op, the C ABI and the browser binding answer `stemClasses`: every class an added stem can be stored in, with the same fields and `sig_` ids as the `class` of a `stems` choice, and `properNoun` from the project's POS catalog (absent means unknown or not a proper noun); the field is absent for a grammar that cannot hold added stems (#1080)
+- `serve`, the C ABI and the browser binding answer a `stems` op: up to 3 stem and class choices for an unknown word from the root-guessing path (classes as roots-file `ClassSignature`s), and a one-stem preview of whether the word parses with a typed stem; it changes no session state and caches nothing (#1080)
+  - A project's part-of-speech catalog id (`CatalogSourceId`) is now part of the grammar's content, so the grammar hash moves once, and so does every id built on it (`grammarId`) for a project whose parts of speech carry one; there is no migration, and a host that pins ids must re-pin.
+  - The roots file (`LexiconDocument`) is schema 2: `ClassSignature` writes `canonicalEncoding` and `entryCount` like every other camelCase object. A schema 1 file is refused; there is no reader and no migration, so a host re-exports it. The snapshot format is 4 for `catalogSourceId` on a part of speech; a format 3 snapshot is refused, re-run `pangloss import`.
+- `pangloss screen --deadline-ms <n>` bounds the build plus the run, and SIGTERM and SIGINT stop it the same way. A stop during the build writes no rows and `build.status` `stopped`; a stop during the word loop keeps the rows written as final, and the summary carries `stopReason` (`deadline` or `cancelled`) and `wordforms.done`. Every `--threads` worker observes it, the rows file and the summary are always written, the exit is 0, and a stopped word is never a `no` (#1095)
+- `pangloss screen --query` observes the same stop: a query it had not finished is refused with `stopped.deadline` or `stopped.cancelled`, undecided for every row and never `no`, and no word is screened (#1095)
+- `suggest` answers a language whose spelling source is a Hunspell pack: the pack's candidates within `maxEdits` (and the manifest's `max_edit_distance`), word-break splits ranked last, each group naming its `source` and its own `maxEditsApplied`; `screen` is absent when no group is a grammar's (#914, #912)
+
 ## 0.39.25
 
 Released 2026-12-09.

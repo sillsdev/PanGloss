@@ -1,1 +1,0 @@
-- `suggest` answers a language whose spelling source is a Hunspell pack: the pack's candidates within `maxEdits` (and the manifest's `max_edit_distance`), word-break splits ranked last, each group naming its `source` and its own `maxEditsApplied`; `screen` is absent when no group is a grammar's (#914, #912)
