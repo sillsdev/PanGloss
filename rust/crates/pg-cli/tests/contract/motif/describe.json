@@ -1200,6 +1200,10 @@
                   "bad_request",
                   "internal"
                 ],
+                "forms": [
+                  "written",
+                  "lowercase"
+                ],
                 "limits": {
                   "checks": 65536
                 },
@@ -1211,7 +1215,8 @@
                 ],
                 "sources": [
                   "grammar",
-                  "dictionary"
+                  "dictionary",
+                  "fieldworks"
                 ],
                 "statuses": [
                   "accepted",
@@ -1861,7 +1866,8 @@
                 "screenPrefilter": false,
                 "sources": [
                   "grammar",
-                  "dictionary"
+                  "dictionary",
+                  "fieldworks"
                 ],
                 "statuses": [
                   "suggestions",
