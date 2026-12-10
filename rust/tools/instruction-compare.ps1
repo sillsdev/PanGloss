@@ -22,6 +22,14 @@
   nonzero, callgrind collected nothing inside the parse function, the subtracted load dwarfs the parse, or any word's status or signature differs between the binaries (reported as a count; no verdict).
   Word text is never printed or kept: batch output goes to a temp directory that is deleted on exit.
 
+  -Command screen measures `pangloss screen` (or `screen --query` when -Queries / the set names a queries file) the same way:
+  PMC on Windows only, `--threads 1`, the same Welch verdict, and the subtraction path always (screen has no phase marks).
+  The "empty" run of each round is a one-word list (screen refuses an empty file; the word is the list's first), so it costs
+  the grammar load plus the cascade build plus one word. Each grammar then gets three verdicts: build+load (the one-word
+  runs), per-word (full run minus the same round's one-word run) and total (full run). The exit code follows the total
+  verdict; a refusal in any of the three is exit 3. -Set picks grammars from rust/tools/instruction-compare/screen-grammars.json
+  under -Root (or PANGLOSS_SCREEN_COMPARE_ROOT); see .claude/skills/land-an-optimization/sweep.md, "Screen".
+
   Verdict, from Welch's t interval (95%, two-sided) on the per-round parse counts of the two sides and a minimum
   effect of MinPercent (default 0.5%), always printed with the interval:
     GO                  the interval lies below zero and the change is at least MinPercent smaller.
@@ -43,14 +51,20 @@
 param(
     [Parameter(Mandatory)][string]$Before,
     [Parameter(Mandatory)][string]$After,
-    [Parameter(Mandatory)][string[]]$Grammars,
-    [Parameter(Mandatory)][string[]]$Words,
+    [string[]]$Grammars = @(),
+    [string[]]$Words = @(),
+    [ValidateSet('batch', 'screen')][string]$Command = 'batch',
+    # screen only: one pangloss.screen-queries file per grammar ('' for none), or none at all.
+    [string[]]$Queries = @(),
+    # screen only: grammar names from screen-grammars.json (or `gate` for tam, swh, sme, etu; `all`), read under -Root.
+    [string[]]$Set = @(),
+    [string]$Root = '',
     # Rounds per side; 0 picks the backend default: 5 on pmc, whose runs vary, 2 on callgrind, whose pinned runs do not.
     [int]$Repeats = 0,
     [int]$Cpu = 4,
     [double]$MinPercent = 0.5,
     [string[]]$BatchArgs = @(),
-    # One batch argument per line, appended to -BatchArgs; use it where a shell rewrites a `--flag value` array (herdr-x run win).
+    # One argument per line, appended to -BatchArgs (the extra arguments of the chosen -Command); use it where a shell rewrites a `--flag value` array (herdr-x run win).
     [string]$BatchArgsFile = '',
     [ValidateSet('auto', 'pmc', 'callgrind')][string]$Backend = 'auto',
     [string]$PmcTaskPath = '\PanGloss\',
@@ -61,8 +75,14 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\_instruction-compare.ps1"
 
 
-function Start-BatchRun([string]$Exe, [string]$Grammar, [string]$WordList, [string]$OutTsv, [string]$ErrFile, [string]$OutFile, [string]$Tool, [string[]]$ToolArgs) {
-    $batch = @('batch', $Grammar, $WordList, '--out', $OutTsv, '--threads', '1') + $BatchArgs
+function Start-BatchRun([string]$Exe, [string]$Grammar, [string]$WordList, [string]$OutTsv, [string]$ErrFile, [string]$OutFile, [string]$Tool, [string[]]$ToolArgs, [string]$Query = '') {
+    if ($Command -eq 'screen') {
+        $batch = @('screen', $Grammar, $WordList, '--out', $OutTsv, '--summary-out', "$OutTsv.summary.json", '--threads', '1')
+        if ($Query) { $batch += @('--query', $Query) }
+        $batch += $BatchArgs
+    } else {
+        $batch = @('batch', $Grammar, $WordList, '--out', $OutTsv, '--threads', '1') + $BatchArgs
+    }
     $file = $Exe
     $argList = $batch
     if ($Tool) { $file = $Tool; $argList = $ToolArgs + @($Exe) + $batch }
@@ -93,12 +113,27 @@ try {
         if (-not (Test-Path -LiteralPath $BatchArgsFile -PathType Leaf)) { throw "-BatchArgsFile not found: $BatchArgsFile" }
         $BatchArgs = @($BatchArgs) + @([IO.File]::ReadAllLines($BatchArgsFile) | Where-Object { $_ -ne '' })
     }
+    $screen = $Command -eq 'screen'
+    if (-not $screen -and ($Queries.Count -gt 0 -or $Set.Count -gt 0 -or $Root)) { throw '-Queries, -Set and -Root are for -Command screen' }
+    if ($screen -and $Set.Count -gt 0) {
+        if ($Grammars.Count -gt 0 -or $Words.Count -gt 0 -or $Queries.Count -gt 0) { throw '-Set names its own grammars, words and queries; do not also pass -Grammars, -Words or -Queries' }
+        if (-not $Root) { $Root = $env:PANGLOSS_SCREEN_COMPARE_ROOT }
+        if (-not $Root) { throw '-Set needs -Root or PANGLOSS_SCREEN_COMPARE_ROOT: the private directory holding <name>\grammar.*, types.tsv and queries.json' }
+        $resolved = Resolve-ScreenSet -Manifest ([IO.File]::ReadAllText((Join-Path $PSScriptRoot "instruction-compare/screen-grammars.json")) | ConvertFrom-Json) -Root $Root -Names $Set
+        foreach ($note in $resolved.Notes) { Write-Host "instruction-compare: $note" }
+        $Grammars = $resolved.Grammars; $Words = $resolved.Words; $Queries = $resolved.Queries
+    }
+    if (-not $Grammars -or -not $Words) { throw '-Grammars and -Words are required (or -Set with -Command screen)' }
+    if ($screen -and $Queries.Count -gt 0 -and $Queries.Count -ne $Grammars.Count) { throw "-Queries has $($Queries.Count) path(s) for $($Grammars.Count) grammar(s); give one per grammar ('' for none)" }
+    foreach ($q in @($Queries | Where-Object { $_ })) { if (-not (Test-Path -LiteralPath $q -PathType Leaf)) { throw "queries file not found: $q" } }
+    if ($screen -and $Backend -eq 'callgrind') { throw '-Command screen is measured on Windows PMC only (owner ruling 2026-12-10); there is no callgrind toggle for it' }
     if ($Repeats -ne 0 -and $Repeats -lt 2) { throw '-Repeats must be at least 2: the verdict needs a variance from each side' }
     if ($Words.Count -ne 1 -and $Words.Count -ne $Grammars.Count) { throw "-Words has $($Words.Count) path(s) for $($Grammars.Count) grammar(s); give one per grammar, or one for all" }
     foreach ($p in $Grammars + $Words) { if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "input not found: $p" } }
     $Before = (Resolve-Path -LiteralPath $Before).Path; $After = (Resolve-Path -LiteralPath $After).Path
     $Grammars = @($Grammars | ForEach-Object { (Resolve-Path -LiteralPath $_).Path })
     $Words = @($Words | ForEach-Object { (Resolve-Path -LiteralPath $_).Path })
+    $Queries = @($Queries | ForEach-Object { if ($_) { (Resolve-Path -LiteralPath $_).Path } else { '' } })
 
     if ($Backend -eq 'auto') { $Backend = if ($IsWindows) { 'pmc' } else { 'callgrind' } }
     if ($Repeats -eq 0) { $Repeats = if ($Backend -eq 'pmc') { 5 } else { 2 } }
@@ -116,10 +151,18 @@ try {
         $python = (Get-Command python -ErrorAction SilentlyContinue).Source
         if (-not $python) { throw 'python is not on PATH; it reads the trace' }
         # Per-word flushes add file-system kernel work to the parsing thread, in bursts of 3M to 21M instructions on some runs (#260); both sides buffer or neither does.
-        $noFlush = (Test-DescribesBatchFlag (Get-Describe $Before) '--no-flush') -and (Test-DescribesBatchFlag (Get-Describe $After) '--no-flush')
-        if ($noFlush -and $BatchArgs -notcontains '--no-flush') { $BatchArgs = @($BatchArgs) + '--no-flush' }
-        $direct = (Test-DescribesBatchFlag (Get-Describe $Before) '--phase-marks') -and (Test-DescribesBatchFlag (Get-Describe $After) '--phase-marks')
-        if ($direct -and $BatchArgs -notcontains '--phase-marks') { $BatchArgs = @($BatchArgs) + '--phase-marks' }
+        $noFlush = $false
+        if ($screen) {
+            # screen has neither --no-flush nor --phase-marks: the subtraction path always applies.
+            foreach ($exe in $Before, $After) {
+                if (-not (Test-DescribesCommand (Get-Describe $exe) 'screen')) { throw "binary does not list a screen command in --describe: $exe" }
+            }
+        } else {
+            $noFlush = (Test-DescribesBatchFlag (Get-Describe $Before) '--no-flush') -and (Test-DescribesBatchFlag (Get-Describe $After) '--no-flush')
+            if ($noFlush -and $BatchArgs -notcontains '--no-flush') { $BatchArgs = @($BatchArgs) + '--no-flush' }
+            $direct = (Test-DescribesBatchFlag (Get-Describe $Before) '--phase-marks') -and (Test-DescribesBatchFlag (Get-Describe $After) '--phase-marks')
+            if ($direct -and $BatchArgs -notcontains '--phase-marks') { $BatchArgs = @($BatchArgs) + '--phase-marks' }
+        }
     } else {
         if (-not (Get-Command valgrind -ErrorAction SilentlyContinue)) { throw 'valgrind is not on PATH; the callgrind backend needs it' }
         if (-not (Get-Command rustc -ErrorAction SilentlyContinue)) { throw 'rustc is not on PATH; it builds the hash-key pinning shim' }
@@ -129,6 +172,17 @@ try {
     New-Item -ItemType Directory -Force $work | Out-Null
     $emptyList = Join-Path $work 'empty.txt'
     [IO.File]::WriteAllText($emptyList, '')
+    $emptyLists = @{}
+    if ($screen) {
+        # screen refuses an empty file, so a round's startup run screens the list's first word alone.
+        for ($g = 0; $g -lt $Grammars.Count; $g++) {
+            $wl = if ($Words.Count -eq 1) { $Words[0] } else { $Words[$g] }
+            $first = @([IO.File]::ReadLines($wl) | Where-Object { $_.Trim() -ne '' } | Select-Object -First 1)
+            if ($first.Count -eq 0) { throw "word list has no word: $wl" }
+            $emptyLists[$g] = Join-Path $work "one-word-g$g.tsv"
+            [IO.File]::WriteAllText($emptyLists[$g], $first[0] + "`n")
+        }
+    }
     $plan = New-MeasurementPlan -Repeats $Repeats -NoStartup:$direct
     $exeOf = @{ before = $Before; after = $After }
 
@@ -138,9 +192,9 @@ try {
             $tag = Get-RunTag -Grammar $g -Round $step.Round -Side $step.Side -Kind $step.Kind
             $jobs += [PSCustomObject]@{
                 Grammar = $g; Round = $step.Round; Side = $step.Side; Kind = $step.Kind; Tag = $tag
-                Exe = $exeOf[$step.Side]; Words = $(if ($step.Kind -eq 'empty') { $emptyList } else { $list })
+                Exe = $exeOf[$step.Side]; Words = $(if ($step.Kind -eq 'empty') { if ($screen) { $emptyLists[$g] } else { $emptyList } } else { $list })
                 Tsv = Join-Path $work "$tag.tsv"; Err = Join-Path $work "$tag.err"; Out = Join-Path $work "$tag.out"
-                Pid = 0; Proc = $null; Instructions = 0.0; InputWords = $(if ($step.Kind -eq 'empty') { 0 } else { @([IO.File]::ReadLines($list)).Count })
+                Pid = 0; Proc = $null; Instructions = 0.0; InputWords = $(if ($step.Kind -eq 'empty') { if ($screen) { 1 } else { 0 } } elseif ($screen) { @([IO.File]::ReadLines($list) | Where-Object { $_.Trim() -ne '' }).Count } else { @([IO.File]::ReadLines($list)).Count })
             }
         }
     }
@@ -160,7 +214,7 @@ try {
         $mask = [IntPtr]([int64]1 -shl $Cpu)
         $launch = {
             param($Job)
-            $proc = Start-BatchRun $Job.Exe $Grammars[$Job.Grammar] $Job.Words $Job.Tsv $Job.Err $Job.Out '' @()
+            $proc = Start-BatchRun $Job.Exe $Grammars[$Job.Grammar] $Job.Words $Job.Tsv $Job.Err $Job.Out '' @() $(if ($screen -and $Queries.Count -gt 0) { $Queries[$Job.Grammar] } else { '' })
             try { $proc.ProcessorAffinity = $mask } catch { if (-not $proc.HasExited) { throw "could not pin pid $($proc.Id) to CPU ${Cpu}: $($_.Exception.Message)" } }
             if (-not $proc.HasExited -and $proc.ProcessorAffinity -ne $mask) { throw "pinning pid $($proc.Id) to CPU $Cpu did not take effect" }
             $proc
@@ -187,7 +241,7 @@ try {
         $report = $json | ConvertFrom-Json
         Assert-TraceIntact -Report $report -Pids @($jobs | ForEach-Object Pid) -RequirePhase:$direct
         foreach ($job in $jobs) { $job.Instructions = [double]$(if ($direct) { $report.parse_instructions."$($job.Pid)" } else { $report.instructions."$($job.Pid)" }) }
-        $backendNote = "PMC trace on CPU $Cpu, $($report.switches) context switches, 0 events lost, $($report.earlier_processes) earlier process(es) with a measured pid left out; $(if ($noFlush) { 'rows buffered (--no-flush)' } else { 'rows flushed per word: a binary lacks --no-flush, so file-system work can add outliers' }); $(if ($direct) { 'parse phase counted between the --phase-marks threads' } else { 'a binary lacks --phase-marks, so the parse is the full run minus an empty-list run' }); hash keys are drawn afresh every run, so the spread averages over hash layouts"
+        $backendNote = "PMC trace on CPU $Cpu, $($report.switches) context switches, 0 events lost, $($report.earlier_processes) earlier process(es) with a measured pid left out; $(if ($screen) { 'screen has no --no-flush or --phase-marks: counts are whole-process, per-word is full run minus the one-word run' } else { if ($noFlush) { 'rows buffered (--no-flush)' } else { 'rows flushed per word: a binary lacks --no-flush, so file-system work can add outliers' } }); $(if ($direct) { 'parse phase counted between the --phase-marks threads' } elseif (-not $screen) { 'a binary lacks --phase-marks, so the parse is the full run minus an empty-list run' }  else { 'subtraction path' }); hash keys are drawn afresh every run, so the spread averages over hash layouts"
     } else {
         $shim = Join-Path $work 'libfixedrandom.so'
         & rustc -O --crate-type cdylib -C panic=abort "$PSScriptRoot/instruction-compare/fixed_random.rs" -o $shim 2>&1 | Out-Null
@@ -214,7 +268,8 @@ try {
     Write-Host "instruction-compare: before=$([IO.Path]::GetFileName($Before)) after=$([IO.Path]::GetFileName($After)) repeats=$Repeats backend=$Backend"
     Write-Host "  $backendNote"
     Write-Host "  verdict: Welch's t, 95% interval, minimum effect $MinPercent%; the instrument check (-Before X -After X) is a separate run"
-    if ($direct) { Write-Host '  parse phase counted directly; the grammar load is not in the figures' }
+    if ($screen) { Write-Host "  screen: $(if (@($Queries | Where-Object { $_ }).Count -gt 0) { 'with --query' } else { 'plain' }), --threads 1; each round also ran a one-word list per side (grammar load + cascade build); per-word = full run minus it" }
+    elseif ($direct) { Write-Host '  parse phase counted directly; the grammar load is not in the figures' }
     else { Write-Host "  startup subtracted: each round also ran an empty word list per side; it is removed from that round's full run; a load above $MaxLoadRatio times the parse is refused" }
     $verdicts = @()
     for ($g = 0; $g -lt $Grammars.Count; $g++) {
@@ -233,35 +288,65 @@ try {
                 }
             }
         }
-        $sigBefore = Read-BatchSignatures $side.before.Full[0].Tsv
-        $sigAfter = Read-BatchSignatures $side.after.Full[0].Tsv
+        $sigOf = { param($p) if ($screen) { Read-ScreenSignatures $p } else { Read-BatchSignatures $p } }
+        $sigBefore = & $sigOf $side.before.Full[0].Tsv
+        $sigAfter = & $sigOf $side.after.Full[0].Tsv
         $cmp = Compare-BatchSignatures -Before $sigBefore -After $sigAfter
         $repeatDiffs = 0
         foreach ($s in 'before', 'after') {
             $ref = if ($s -eq 'before') { $sigBefore } else { $sigAfter }
-            foreach ($r in $side[$s].Full | Select-Object -Skip 1) { $repeatDiffs += (Compare-BatchSignatures -Before $ref -After (Read-BatchSignatures $r.Tsv)).Differ }
+            foreach ($r in $side[$s].Full | Select-Object -Skip 1) { $repeatDiffs += (Compare-BatchSignatures -Before $ref -After (& $sigOf $r.Tsv)).Differ }
         }
         $differing = $cmp.Differ + $repeatDiffs
         $skipped = { param($sig) @($sig.Values | Where-Object { $_ -like "SKIPPED`t*" }).Count }
         $problem = Get-ComparabilityProblem -Words $cmp.Words -SkippedBefore (& $skipped $sigBefore) -SkippedAfter (& $skipped $sigAfter) -RowsBefore $sigBefore.Count -RowsAfter $sigAfter.Count -InputWords $side.before.Full[0].InputWords
-        if (-not $problem -and -not $direct) {
+        if (-not $problem -and -not $direct -and -not $screen) {
             foreach ($s in 'before', 'after') {
                 $problem = Get-LoadRatioProblem -Startup $side[$s].Startup -Parse (($side[$s].Net | Measure-Object -Average).Average) -MaxRatio $MaxLoadRatio
                 if ($problem) { $problem = "$s side: $problem"; break }
             }
         }
         $v = Get-InstructionVerdict -BeforeNet $side.before.Net -AfterNet $side.after.Net -DifferingWords $differing -MinPercent $MinPercent -Problem $problem
-        $verdicts += $v.Verdict
+        if (-not $screen) { $verdicts += $v.Verdict }
         Write-Host ''
         Write-Host "grammar #$($g + 1) ($([IO.Path]::GetFileName($Grammars[$g]))), $($cmp.Words) words, status/signature differences: $($cmp.Differ) between sides, $repeatDiffs between repeats"
-        if (-not $direct) { Write-Host "  startup mean (max-min)      before $(Format-Count $side.before.Startup) ($(Format-Count $side.before.StartupSpread))  after $(Format-Count $side.after.Startup) ($(Format-Count $side.after.StartupSpread))" }
-        Write-Host "  instructions before         $(($side.before.Net | ForEach-Object { Format-Count $_ }) -join ' | ')   mean $(Format-Count ($side.before.Net | Measure-Object -Average).Average)"
-        Write-Host "  instructions after          $(($side.after.Net | ForEach-Object { Format-Count $_ }) -join ' | ')   mean $(Format-Count ($side.after.Net | Measure-Object -Average).Average)"
-        if ($v.Refused) {
-            Write-Host "  VERDICT REFUSED: $($v.Reason)"
+        if ($screen) {
+            $show = {
+                param([string]$Label, [double[]]$B, [double[]]$A, $Verdict)
+                Write-Host "  $Label"
+                Write-Host "    instructions before         $(($B | ForEach-Object { Format-Count $_ }) -join ' | ')   mean $(Format-Count ($B | Measure-Object -Average).Average)"
+                Write-Host "    instructions after          $(($A | ForEach-Object { Format-Count $_ }) -join ' | ')   mean $(Format-Count ($A | Measure-Object -Average).Average)"
+                if ($Verdict.Refused) { Write-Host "    VERDICT REFUSED: $($Verdict.Reason)" }
+                else {
+                    Write-Host ("    change {0:+0.00;-0.00;0.00}%   95% CI [{1:+0.00;-0.00;0.00}%, {2:+0.00;-0.00;0.00}%]   df {3:0.0}   minimum effect {4:0.00}%" -f $Verdict.DeltaPercent, $Verdict.LowPercent, $Verdict.HighPercent, $Verdict.Df, $MinPercent)
+                    Write-Host "    VERDICT $($Verdict.Verdict)"
+                }
+            }
+            foreach ($s in 'before', 'after') {
+                $sum = Read-ScreenSummary "$($side[$s].Full[0].Tsv).summary.json"
+                Write-Host "  $s screen: cascade build $($sum.Build), yes $($sum.Yes) no $($sum.No) undecided $($sum.Undecided)$(if ($Queries.Count -gt 0 -and $Queries[$g]) { ', queries ' + $sum.Queries } else { '' })"
+            }
+            $startB = [double[]]@($mine | Where-Object { $_.Side -eq 'before' -and $_.Kind -eq 'empty' } | Sort-Object Round | ForEach-Object Instructions)
+            $startA = [double[]]@($mine | Where-Object { $_.Side -eq 'after' -and $_.Kind -eq 'empty' } | Sort-Object Round | ForEach-Object Instructions)
+            $totB = [double[]]@($side.before.Full | ForEach-Object Instructions)
+            $totA = [double[]]@($side.after.Full | ForEach-Object Instructions)
+            $vStart = Get-InstructionVerdict -BeforeNet $startB -AfterNet $startA -DifferingWords $differing -MinPercent $MinPercent -Problem $problem
+            $vTotal = Get-InstructionVerdict -BeforeNet $totB -AfterNet $totA -DifferingWords $differing -MinPercent $MinPercent -Problem $problem
+            & $show 'build+load (grammar load + cascade build + one word)' $startB $startA $vStart
+            & $show 'per-word (full run minus the same round''s one-word run)' $side.before.Net $side.after.Net $v
+            & $show 'total (full run)' $totB $totA $vTotal
+            $screenVerdict = if (@($vStart, $v, $vTotal | Where-Object Refused).Count -gt 0) { 'REFUSED' } else { $vTotal.Verdict }
+            $verdicts += $screenVerdict
         } else {
-            Write-Host ("  change {0:+0.00;-0.00;0.00}%   95% CI [{1:+0.00;-0.00;0.00}%, {2:+0.00;-0.00;0.00}%]   df {3:0.0}   minimum effect {4:0.00}%" -f $v.DeltaPercent, $v.LowPercent, $v.HighPercent, $v.Df, $MinPercent)
-            Write-Host "  VERDICT $($v.Verdict)"
+            if (-not $direct) { Write-Host "  startup mean (max-min)      before $(Format-Count $side.before.Startup) ($(Format-Count $side.before.StartupSpread))  after $(Format-Count $side.after.Startup) ($(Format-Count $side.after.StartupSpread))" }
+            Write-Host "  instructions before         $(($side.before.Net | ForEach-Object { Format-Count $_ }) -join ' | ')   mean $(Format-Count ($side.before.Net | Measure-Object -Average).Average)"
+            Write-Host "  instructions after          $(($side.after.Net | ForEach-Object { Format-Count $_ }) -join ' | ')   mean $(Format-Count ($side.after.Net | Measure-Object -Average).Average)"
+            if ($v.Refused) {
+                Write-Host "  VERDICT REFUSED: $($v.Reason)"
+            } else {
+                Write-Host ("  change {0:+0.00;-0.00;0.00}%   95% CI [{1:+0.00;-0.00;0.00}%, {2:+0.00;-0.00;0.00}%]   df {3:0.0}   minimum effect {4:0.00}%" -f $v.DeltaPercent, $v.LowPercent, $v.HighPercent, $v.Df, $MinPercent)
+                Write-Host "  VERDICT $($v.Verdict)"
+            }
         }
     }
     $code = Get-VerdictExitCode -Verdicts $verdicts

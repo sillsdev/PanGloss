@@ -1,0 +1,22 @@
+{
+ "$comment": [
+  "The grammars `instruction-compare.ps1 -Command screen -Set <names>` can measure (.claude/skills/land-an-optimization/sweep.md, \"Screen\").",
+  "Names, file names and hashes only -- no grammar or corpus content. Each entry lives at <root>/<name>/{grammar,words,queries}; the root is -Root or PANGLOSS_SCREEN_COMPARE_ROOT, a private directory outside every checkout.",
+  "`gate` marks the rig gate (tam, swh, sme, etu): `-Set gate` refuses if one is missing. The others are skipped with a note under `-Set all` when not under the root, and refuse when named.",
+  "Words are `word<TAB>count` lines, the types the screen scoreboard (rust/tools/screen-scoreboard.py, its private scoreboard-grammars.json) samples: 2000 types for the lane grammars, the whole list for the small vern grammars. `queries` is a pangloss.screen-queries file for that grammar; an entry without one is measured plain.",
+  "`grammar_sha256`, `words_sha256` and `word_count` pin the files the figures were taken on; they are not checked by the script (compare with Get-FileHash when a figure looks odd). Changing a grammar or word list means updating them in the same PR."
+ ],
+ "schema_version": 1,
+ "entries": [
+  {"name": "tam", "role": "lane", "gate": true, "grammar": "grammar.fwdata", "words": "types.tsv", "queries": "queries.json", "grammar_sha256": "0cc7abfecc7b4f9bce540fe2040368531ad6c2faf55889c625a1950bcfa07cae", "words_sha256": "475af45efdb3014f6b9b3118f3454c06e646b23daec2af3c8b9fb4aab1ff8f31", "word_count": 2000},
+  {"name": "swh", "role": "lane", "gate": true, "grammar": "grammar.fwdata", "words": "types.tsv", "queries": "queries.json", "grammar_sha256": "e42138de6d5b2368b4e41178d89550aeadc9c1830103a1f9a2f6cf6c65d0cd1a", "words_sha256": "7616deb9d6225bbfa975d5dfce4ef32b9503da9d6a3f836888ae646932e32776", "word_count": 2000},
+  {"name": "sme", "role": "lane", "gate": true, "grammar": "grammar.fwdata", "words": "types.tsv", "queries": "queries.json", "grammar_sha256": "76c946958323f4139fa3f1e573d1d148cb3a90362e442a9b91d1e9e870b84da2", "words_sha256": "602f38b55ef032d492aaa9366a0e9c67044847fdbab913a97c473c06b5d0b71a", "word_count": 2000},
+  {"name": "etu", "role": "lane", "gate": true, "grammar": "grammar.fwdata", "words": "types.tsv", "queries": "queries.json", "grammar_sha256": "e88d945974d9af93d1fe13e7b6d7ec866a580ea4e25ff69aa235d74742d237c8", "words_sha256": "15190e4aacda06cfea9d39c5bd553b21caaa55bc9bbec803dc7d4f379744c646", "word_count": 2219},
+  {"name": "sena", "role": "vern", "gate": false, "grammar": "grammar.xml", "words": "types.tsv", "grammar_sha256": "ad37df39a49f5b419d77e0b6b606da3cff9943e2baca8292e1adcb8fb07e53cf", "words_sha256": "291ffceb19aa54b0f4871b8b736ff4e39eefccc8dd2da9d03bbe39693c3cb1f1", "word_count": 2000},
+  {"name": "aweti", "role": "vern", "gate": false, "grammar": "grammar.xml", "words": "types.tsv", "grammar_sha256": "1a383327232ce4b33c911743058e62b23e7360752c3556e8c0dc091f067a98f5", "words_sha256": "40925a80a79ac1cf3edce1cce758cbf6b59102f92ea8440620c7e90a01935a19", "word_count": 206},
+  {"name": "indonesian", "role": "vern", "gate": false, "grammar": "grammar.xml", "words": "types.tsv", "grammar_sha256": "99efecbe952a08f80fd3cc3e6587356ff95063e5d2d982fb3294f01fa5ccad9e", "words_sha256": "ec739301d5cf8638e9752256322793d959e2c5e0724702b7b8953f2525d82526", "word_count": 70},
+  {"name": "amharic", "role": "vern", "gate": false, "grammar": "grammar.xml", "words": "types.tsv", "grammar_sha256": "d8602ee22b6b24ea5188619e626ff75176f29ecafdf16476fa265324a7891d83", "words_sha256": "ba9883c7913649a3c07ad628bc704ffcfe9d889aa62fcbe0a780c069d2889925", "word_count": 673},
+  {"name": "mbugwe", "role": "vern", "gate": false, "grammar": "grammar.xml", "words": "types.tsv", "grammar_sha256": "6d6a52fb0e089df514007f8e1a278eff2e383748e516d276ff30ab152b63c535", "words_sha256": "0d27264b996218fd954589ce7455f45207b016bccab4e985a1b8f377e50068f4", "word_count": 1645},
+  {"name": "ceb", "role": "lane", "gate": false, "grammar": "grammar.fwdata", "words": "types.tsv", "queries": "queries.json", "grammar_sha256": "481c87396c937f2510f32c6c725f7434903a3d64fe098ea4b2d9ed2b8e86bd49", "words_sha256": "e52d7c0eef064af774291644cab89fa9ebbe34f1dae6dc2aa8e7f6c09fbc45f3", "word_count": 2000}
+ ]
+}

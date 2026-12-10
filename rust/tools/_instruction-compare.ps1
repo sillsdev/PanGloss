@@ -272,3 +272,74 @@ function Test-DescribesBatchFlag {
     $batch = @($doc.commands | Where-Object { $_.name -eq 'batch' }) | Select-Object -First 1
     return [bool]($batch -and @($batch.flags | Where-Object { $_.name -eq $Flag }).Count -gt 0)
 }
+
+function Test-DescribesCommand {
+    # $DescribeJson: stdout of `pangloss --describe`; true when it lists a command called $Name.
+    param([AllowNull()][string]$DescribeJson, [Parameter(Mandatory)][string]$Name)
+    if (-not $DescribeJson) { return $false }
+    try { $doc = $DescribeJson | ConvertFrom-Json } catch { return $false }
+    return @($doc.commands | Where-Object { $_.name -eq $Name }).Count -gt 0
+}
+
+function Read-ScreenSignatures {
+    # index -> the row without its wordform: outcome, reason and any query answers, as compact JSON; the wordform is never kept.
+    param([Parameter(Mandatory)][string]$Path)
+    $rows = @{}
+    foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
+        if ($line.Trim() -eq '') { continue }
+        $row = $line | ConvertFrom-Json
+        if ($row.type -ne 'screen-row') { throw "a screen row has type '$($row.type)', not 'screen-row'; screen output is not in the expected format" }
+        $idx = [int]$row.index
+        $row.PSObject.Properties.Remove('wordform')
+        $row.PSObject.Properties.Remove('index')
+        $rows[$idx] = ($row | ConvertTo-Json -Compress -Depth 8)
+    }
+    return $rows
+}
+
+function Read-ScreenSummary {
+    # The few summary fields a screen comparison reports: cascade build status, row counts, and each query's status.
+    param([Parameter(Mandatory)][string]$Path)
+    $doc = [System.IO.File]::ReadAllText($Path) | ConvertFrom-Json
+    $build = "$($doc.build.status)"
+    if ($doc.build.reason) { $build += " ($($doc.build.reason))" }
+    $queries = ''
+    if ($doc.queries) { $queries = (($doc.queries.PSObject.Properties | ForEach-Object { "$($_.Name)=$($_.Value.status)" }) -join ',') }
+    return [PSCustomObject]@{ Build = $build; Yes = $doc.counts.yes; No = $doc.counts.no; Undecided = $doc.counts.undecided; Queries = $queries }
+}
+
+function Resolve-ScreenSet {
+    # Grammar names (or `gate`, `all`) -> the grammar, word-list and queries paths under $Root, from screen-grammars.json.
+    # A named grammar that is missing refuses; a gate grammar missing under `gate` or `all` refuses; any other missing one under `all` is skipped with a note.
+    param([Parameter(Mandatory)]$Manifest, [Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string[]]$Names)
+    $entries = @($Manifest.entries)
+    $wanted = @()
+    foreach ($n in $Names) {
+        if ($n -eq 'gate') { $wanted += @($entries | Where-Object { $_.gate } | ForEach-Object { [PSCustomObject]@{ Entry = $_; Implicit = $false } }) }
+        elseif ($n -eq 'all') { $wanted += @($entries | ForEach-Object { [PSCustomObject]@{ Entry = $_; Implicit = -not $_.gate } }) }
+        else {
+            $hit = @($entries | Where-Object { $_.name -eq $n })
+            if ($hit.Count -ne 1) { throw "unknown screen grammar '$n'; the set lists: $(($entries | ForEach-Object name) -join ', '), or gate, all" }
+            $wanted += [PSCustomObject]@{ Entry = $hit[0]; Implicit = $false }
+        }
+    }
+    $out = [PSCustomObject]@{ Grammars = @(); Words = @(); Queries = @(); Notes = @() }
+    $seen = @{}
+    foreach ($w in $wanted) {
+        $e = $w.Entry
+        if ($seen.ContainsKey($e.name)) { continue }
+        $seen[$e.name] = $true
+        $dir = Join-Path $Root $e.name
+        $g = Join-Path $dir $e.grammar
+        $t = Join-Path $dir $e.words
+        $q = if ($e.queries) { Join-Path $dir $e.queries } else { '' }
+        $missing = @(@($g, $t) + $(if ($q) { @($q) } else { @() }) | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) })
+        if ($missing.Count -gt 0) {
+            if ($w.Implicit) { $out.Notes += "SKIPPED $($e.name): not under the root ($($missing -join ', '))"; continue }
+            throw "screen grammar '$($e.name)' is not complete under the root: missing $($missing -join ', ')"
+        }
+        $out.Grammars += $g; $out.Words += $t; $out.Queries += $q
+    }
+    if ($out.Grammars.Count -eq 0) { throw 'the set resolved to no grammar' }
+    return $out
+}

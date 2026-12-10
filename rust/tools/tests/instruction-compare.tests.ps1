@@ -409,4 +409,71 @@ Test-Case 'describe probe: only a batch command that lists the flag counts' {
     Assert-True (-not (Test-DescribesBatchFlag 'pangloss 0.16 usage text' '--no-flush')) 'unparsable output'
 }
 
+Test-Case 'describe probe: a command is found by name' {
+    $d = '{"commands":[{"name":"batch","flags":[]},{"name":"screen","flags":[]}]}'
+    Assert-True (Test-DescribesCommand $d 'screen') 'screen listed'
+    Assert-True (-not (Test-DescribesCommand '{"commands":[{"name":"batch","flags":[]}]}' 'screen')) 'screen absent'
+    Assert-True (-not (Test-DescribesCommand $null 'screen')) 'no describe output'
+}
+
+Test-Case 'screen signatures drop the wordform and index, keep outcome, reason and query answers, and compare by row index' {
+    $dir = New-TestTempDir
+    try {
+        $a = Write-Batch $dir 'a.jsonl' @('{"type":"screen-row","index":0,"wordform":"secret","outcome":"yes"}', '', '{"type":"screen-row","index":2,"wordform":"other","outcome":"no","reason":"shape.invalid"}')
+        $b = Write-Batch $dir 'b.jsonl' @('{"type":"screen-row","index":0,"wordform":"changed","outcome":"yes"}', '{"type":"screen-row","index":2,"wordform":"x","outcome":"undecided","reason":"budget.screen-states"}')
+        $sa = Read-ScreenSignatures $a
+        Assert-Equal 2 $sa.Count
+        Assert-True ($sa[0] -notmatch 'secret') 'the word text must not be kept'
+        $r = Compare-BatchSignatures -Before $sa -After (Read-ScreenSignatures $b)
+        Assert-Equal 2 $r.Words
+        Assert-Equal 1 $r.Differ
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
+}
+
+Test-Case 'screen summary reports the build status, counts and query statuses' {
+    $dir = New-TestTempDir
+    try {
+        $p = Write-Batch $dir 's.json' @('{"build":{"status":"refused","reason":"budget.construction"},"counts":{"yes":1,"no":2,"undecided":3},"queries":{"q1":{"status":"answered"}}}')
+        $m = Read-ScreenSummary $p
+        Assert-Equal 'refused (budget.construction)' $m.Build
+        Assert-Equal 3 $m.Undecided
+        Assert-Equal 'q1=answered' $m.Queries
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
+}
+
+Test-Case 'a screen set resolves under the root, refuses a missing named or gate grammar and skips a missing optional one under all' {
+    $dir = New-TestTempDir
+    try {
+        foreach ($n in 'tam', 'sme') {
+            New-Item -ItemType Directory (Join-Path $dir $n) | Out-Null
+            foreach ($f in 'g.xml', 'w.tsv', 'q.json') { [IO.File]::WriteAllText((Join-Path $dir "$n\$f"), 'x') }
+        }
+        $m = '{"entries":[{"name":"tam","gate":true,"grammar":"g.xml","words":"w.tsv","queries":"q.json"},{"name":"sme","gate":false,"grammar":"g.xml","words":"w.tsv"},{"name":"ceb","gate":false,"grammar":"g.xml","words":"w.tsv"}]}' | ConvertFrom-Json
+        $one = Resolve-ScreenSet -Manifest $m -Root $dir -Names 'tam'
+        Assert-Equal 1 @($one.Grammars).Count
+        Assert-True ($one.Queries[0] -like '*q.json') 'tam has queries'
+        $all = Resolve-ScreenSet -Manifest $m -Root $dir -Names 'all'
+        Assert-Equal 2 @($all.Grammars).Count
+        Assert-Equal '' $all.Queries[1]
+        Assert-True ($all.Notes[0] -match 'SKIPPED ceb') 'the optional grammar is skipped with a note'
+        $threw = $false
+        try { Resolve-ScreenSet -Manifest $m -Root $dir -Names 'ceb' | Out-Null } catch { $threw = $true; Assert-True ($_.Exception.Message -match 'ceb') }
+        Assert-True $threw 'a named grammar that is missing must refuse'
+        Remove-Item (Join-Path $dir 'tam') -Recurse -Force
+        $threw = $false
+        try { Resolve-ScreenSet -Manifest $m -Root $dir -Names 'gate' | Out-Null } catch { $threw = $true }
+        Assert-True $threw 'a missing gate grammar must refuse'
+        $threw = $false
+        try { Resolve-ScreenSet -Manifest $m -Root $dir -Names 'nope' | Out-Null } catch { $threw = $true }
+        Assert-True $threw 'an unknown name must refuse'
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
+}
+
+Test-Case 'the checked-in screen set names the rig gate and parses' {
+    $m = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "../instruction-compare/screen-grammars.json")) | ConvertFrom-Json
+    $gate = @($m.entries | Where-Object gate | ForEach-Object name) | Sort-Object
+    Assert-Equal 'etu,sme,swh,tam' ($gate -join ',')
+    foreach ($e in $m.entries) { Assert-True ($e.grammar -and $e.words -and $e.grammar_sha256 -and $e.words_sha256) "entry $($e.name) is incomplete" }
+}
+
 Write-TestSummary
