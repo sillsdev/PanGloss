@@ -59,6 +59,10 @@ param(
     # screen only: grammar names from screen-grammars.json (or `gate` for tam, swh, sme, etu; `all`), read under -Root.
     [string[]]$Set = @(),
     [string]$Root = '',
+    # screen only: measure the grammars plain even where the set names a queries file.
+    [switch]$NoQuery,
+    # screen only: screen the word list this many times over in each full run. A word's cost does not depend on the words before it, so this scales the per-word figure above the run-to-run noise of a 700M-instruction build.
+    [int]$WordRepeat = 1,
     # Rounds per side; 0 picks the backend default: 5 on pmc, whose runs vary, 2 on callgrind, whose pinned runs do not.
     [int]$Repeats = 0,
     [int]$Cpu = 4,
@@ -123,11 +127,12 @@ try {
         if (-not $Root) { throw '-Set needs -Root or PANGLOSS_SCREEN_COMPARE_ROOT: the private directory holding <name>\grammar.*, types.tsv and queries.json' }
         $resolved = Resolve-ScreenSet -Manifest ([IO.File]::ReadAllText((Join-Path $PSScriptRoot "instruction-compare/screen-grammars.json")) | ConvertFrom-Json) -Root $Root -Names $Set
         foreach ($note in $resolved.Notes) { Write-Host "instruction-compare: $note" }
-        $Grammars = $resolved.Grammars; $Words = $resolved.Words; $Queries = $resolved.Queries
+        $Grammars = $resolved.Grammars; $Words = $resolved.Words; $Queries = if ($NoQuery) { @() } else { $resolved.Queries }
     }
     if (-not $Grammars -or -not $Words) { throw '-Grammars and -Words are required (or -Set with -Command screen)' }
     if ($screen -and $Queries.Count -gt 0 -and $Queries.Count -ne $Grammars.Count) { throw "-Queries has $($Queries.Count) path(s) for $($Grammars.Count) grammar(s); give one per grammar ('' for none)" }
     foreach ($q in @($Queries | Where-Object { $_ })) { if (-not (Test-Path -LiteralPath $q -PathType Leaf)) { throw "queries file not found: $q" } }
+    if ($WordRepeat -lt 1 -or ($WordRepeat -gt 1 -and -not $screen)) { throw '-WordRepeat is a positive count and is for -Command screen' }
     if ($screen -and $Backend -eq 'callgrind') { throw '-Command screen is measured on Windows PMC only (owner ruling 2026-12-10); there is no callgrind toggle for it' }
     if ($Repeats -ne 0 -and $Repeats -lt 2) { throw '-Repeats must be at least 2: the verdict needs a variance from each side' }
     if ($Words.Count -ne 1 -and $Words.Count -ne $Grammars.Count) { throw "-Words has $($Words.Count) path(s) for $($Grammars.Count) grammar(s); give one per grammar, or one for all" }
@@ -177,10 +182,17 @@ try {
     $emptyLists = @{}
     if ($screen) {
         # screen refuses an empty file, so a round's startup run screens the list's first word alone.
+        if ($Words.Count -eq 1) { $Words = @($Words[0]) * $Grammars.Count }
         for ($g = 0; $g -lt $Grammars.Count; $g++) {
-            $wl = if ($Words.Count -eq 1) { $Words[0] } else { $Words[$g] }
+            $wl = $Words[$g]
             $first = @([IO.File]::ReadLines($wl) | Where-Object { $_.Trim() -ne '' } | Select-Object -First 1)
             if ($first.Count -eq 0) { throw "word list has no word: $wl" }
+            if ($WordRepeat -gt 1) {
+                $lines = @([IO.File]::ReadLines($wl) | Where-Object { $_.Trim() -ne '' })
+                $wl = Join-Path $work "words-g$g.tsv"
+                [IO.File]::WriteAllLines($wl, [string[]]@(1..$WordRepeat | ForEach-Object { $lines }))
+                $Words[$g] = $wl
+            }
             $emptyLists[$g] = Join-Path $work "one-word-g$g.tsv"
             [IO.File]::WriteAllText($emptyLists[$g], $first[0] + "`n")
         }
