@@ -102,6 +102,7 @@ namespace XampleProjector
 				ParityStructure.CheckMorphologicalRules(hcDoc, grammar, structure);
 				ParityStructure.CheckLexicalEntries(hcDoc, grammar, structure);
 				ParityStructure.CheckStrata(hcDoc, grammar, structure);
+				DerivationalRuleParity.Check(hcDoc, grammar, structure);
 				ParityStructure.CheckPhonologicalRules(hcDoc, grammar, structure);
 				ParityStructure.CheckPhonologicalRuleBodies(fixtureDoc, hcDoc, structure);
 				CheckCharacterTable(hcDoc, grammar, report);
@@ -409,6 +410,24 @@ namespace XampleProjector
 						}
 					}
 				}
+			}
+
+			// (c2) each rule in no slot is a MoDerivAffMsa (not a slotless MoInflAffMsa, which HCLoader loads as partial) whose From and To
+			// parts of speech are the fixture's required and output ones.
+			foreach (var rule in grammar.MorphologicalRules.Values.Where(r => r.IsDerivational))
+			{
+				var entry = (ILexEntry)Resolve(rule.Id, "LexEntry");
+				if (!(entry.MorphoSyntaxAnalysesOC.First() is IMoDerivAffMsa derivMsa))
+					throw new ParityMismatchException($"MorphologicalRule \"{rule.Id}\": the authored MSA is a {entry.MorphoSyntaxAnalysesOC.First().ClassName}, expected a MoDerivAffMsa");
+				Guid? Expected(string posId) => posId == null ? (Guid?)null : guidMap[posId];
+				if (derivMsa.FromPartOfSpeechRA?.Guid != Expected(rule.RequiredPartOfSpeechId))
+					throw new ParityMismatchException($"MorphologicalRule \"{rule.Id}\": MoDerivAffMsa.FromPartOfSpeechRA is {derivMsa.FromPartOfSpeechRA?.Guid.ToString() ?? "(none)"}, expected {Expected(rule.RequiredPartOfSpeechId)?.ToString() ?? "(none)"}");
+				if (derivMsa.ToPartOfSpeechRA?.Guid != Expected(rule.OutputPartOfSpeechId))
+					throw new ParityMismatchException($"MorphologicalRule \"{rule.Id}\": MoDerivAffMsa.ToPartOfSpeechRA is {derivMsa.ToPartOfSpeechRA?.Guid.ToString() ?? "(none)"}, expected {Expected(rule.OutputPartOfSpeechId)?.ToString() ?? "(none)"}");
+				var expectedMpr = rule.Subrules[0].RequiredMprFeatureIds.Select(id => guidMap[id]).OrderBy(g => g).ToList();
+				var actualMpr = derivMsa.FromProdRestrictRC.Select(p => p.Guid).OrderBy(g => g).ToList();
+				if (!actualMpr.SequenceEqual(expectedMpr))
+					throw new ParityMismatchException($"MorphologicalRule \"{rule.Id}\": MoDerivAffMsa.FromProdRestrictRC is [{string.Join(",", actualMpr)}], expected the required MPR features [{string.Join(",", expectedMpr)}]");
 			}
 
 			// (d) each entry's LexemeFormOA + AlternateFormsOS guids match the fixture's allomorph

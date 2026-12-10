@@ -120,14 +120,14 @@ element-for-element compatible with the input DTD), and asserts. **Every structu
 below is derived from the re-parsed grammar.xml itself, never hardcoded to one fixture** -- this
 command is meant to run against any grammar `author` can accept, not only the pilot fixture:
 - rule/lex-entry/segment/slot counts and shapes match the fixture: each traced-back fixture
-  subrule's own `InsertShape` (see the Gloss trace below) plus the automatic morph-boundary
-  character every FieldWorks affix representation adds -- a PREFIX's shape round-trips with the
-  marker trailing (fixture `"x"` -> `"x+"`, confirmed empirically via a live author+project run).
-  No suffix fixture has been round-tripped yet (see the coverage table below), so a leading marker
-  (`"+x"`) is this command's best-understood but UNCONFIRMED mirror of that same convention for a
-  suffix -- a match against a suffix subrule is never silently reported as a confirmed pass: when
-  ANY suffix subrule is checked, the response's `insertConventionConfirmed` is `false` (`true`
-  when every checked subrule is a prefix) and a console line names the gap; the expected
+  subrule's `InsertSegments` text is compared exactly with the form author wrote plus the one
+  morph boundary HCLoader adds at the attaching edge (prefix `f` -> `f+`, suffix `f` -> `+f`;
+  `HCLoader.cs:1649`, `:1623`, circumfix halves `:1358-1360`, infix `+f+` `:1597`; the same code
+  serves slot, derivational and enclitic rules). `author` therefore strips the fixture's own
+  boundary (a suffix's leading `+`, a prefix's trailing `+`) before writing the allomorph form, and
+  refuses a shape with any other `+`; a fixture boundary left in the form projected as `++a` and
+  blocked boundary-sensitive phonological rules (tek-396). A doubled boundary fails parity even when
+  counts match; the expected
   character-table representations are the fixture's own declared phoneme representations; the
   expected XAMPLE `lex.txt` `\lx ` record count is one per authored morph (every affix subrule
   plus every lexical entry allomorph);
@@ -411,17 +411,30 @@ Supported:
   set shared by the whole affix, so subrules gated by genuinely different features (disjunctive
   allomorphy keyed by different MPR values) cannot be represented and are refused. `MPRFeatures` on a
   subrule's `MorphologicalOutput` is always refused: every rule this slice authors is, by
-  construction, a slot/inflectional affix, and FieldWorks has no field for an inflectional affix to
-  SET an MPR feature (only `MoDerivAffMsa`'s `ToProdRestrictRC` can, and derivational rules are out of
-  scope here). A `MorphologicalPhonologicalRuleFeatureGroup` is accepted only when it matches what HCLoader builds from the authored
+  construction, either a slot/inflectional affix, for which FieldWorks has no field to
+  SET an MPR feature, or an unslotted derivational one (`MoDerivAffMsa`'s `ToProdRestrictRC` could, but it is not authored yet). A `MorphologicalPhonologicalRuleFeatureGroup` is accepted only when it matches what HCLoader builds from the authored
   production restrictions (an All group, `HCLoader.cs:192-199`): `matchType="all"` (an absent `matchType` loads as Any,
   `XmlLanguageLoader.cs:105`), `outputType` absent or `overwrite`, at least one feature, each feature in one group. An Any group (HCLoader builds one
   only from inflection classes, `HCLoader.cs:181-190`) and an Append group are refused; the split of features into All groups is not carried, because an All group matches like no group (`MprFeatureSet.cs:50, :76`)
-  and the overwrite output is reachable only through allomorph `OutMprFeatures` and compounding rules, which this tool refuses (accepting overwrite depends on those refusals staying). A `MorphologicalRule` not referenced by any slot is refused (derivational back-out is
-  a later expansion). On a slot rule an empty or absent `outputPartOfSpeech` means no part-of-speech change
+  and the overwrite output is reachable only through allomorph `OutMprFeatures` and compounding rules, which this tool refuses (accepting overwrite depends on those refusals staying). On a slot rule an empty or absent `outputPartOfSpeech` means no part-of-speech change
   (`HCLoader.LoadInflAffixProcessRule`, `HCLoader.cs:1025-1048`, sets only the required part of speech, and
   `XmlLanguageWriter.cs:654` then writes no output attribute); an `outputPartOfSpeech` that differs from
   `requiredPartsOfSpeech` is refused.
+- A non-clitic `MorphologicalRule` that no slot names, and that the (first) `Stratum`'s `morphologicalRules` lists, is a
+  derivational affix: one `LexEntry` with a `MoDerivAffMsa` (`FromPartOfSpeechRA` = `requiredPartsOfSpeech`, `ToPartOfSpeechRA` =
+  `outputPartOfSpeech`, either may be absent; `FromProdRestrictRC` = `requiredMPRFeatures`). `HCLoader.LoadMorphologicalRule`
+  (`HCLoader.cs:932-933`) builds it with `LoadDerivAffixProcessRule` (`:975-1023`: required POS = From with its sub-parts of speech,
+  output POS = To only, not partial) and `AddMorphologicalRule` (`:965-973`) adds it to the Morphology stratum's rule list; a slot rule
+  is added to no stratum (`:938-939`) and is partial only when it has no slot (`:1031`, refused). Stratum placement is therefore
+  always Morphology and order is the lexicon's entry order in an unordered stratum (`HCLoader.cs:240`), so the stratum's list order is
+  not authored. Refused with a message naming the rule: an unslotted rule the stratum does not list (FieldWorks applies every derivational
+  affix, so a rule the stratum never lists cannot be authored); an unslotted circumfix; an unslotted rule in an `--msa-copies` group; an unslotted rule in a Stratum whose `morphologicalRuleOrder` is not `unordered` (HCLoader.cs:240; a slot-only stratum of another order is still only noted as unmapped);
+  `partial="true"`; and, as for every rule, MPR features set by the output (only a derivational `ToProdRestrictRC` could carry them,
+  and that is not authored yet), head or foot features and subcategorization. `verify-parity` reads the Morphology stratum's
+  `morphologicalRules` list: its count equals the fixture's unslotted rules, no slotted rule is listed, each listed rule traces to
+  a fixture rule by Gloss with the same `requiredPartsOfSpeech` and `outputPartOfSpeech` (compared by part-of-speech name) and
+  is not partial, and the authored `MoDerivAffMsa` carries the fixture's From and To guids and the required MPR features as `FromProdRestrictRC`. The list order is compared and reported
+  (`unslottedRuleOrderMatchesFixture`) but does not fail, because the stratum is unordered. Probe: `testdata/derivational-rule-probe.grammar.xml`.
 - A subrule's stem pattern is either the any-stem pattern or the stem-side context of its allomorph environment folded
   into it, as `HCLoader.LoadFormAffixProcessAllomorph` builds it (`HCLoader.cs:1600-1655`), in the conformance suite's normalised form that omits the `PrefixNull`/`SuffixNull` boundary runs (`HCLoader.cs:2332-2347`) the XML writer would emit as `OptionalSegmentSequence` nodes of `BoundaryMarker`s (raw writer output with those is refused): a prefix's right context
   followed by `OptionalSegmentSequence[min=0,max=-1]` over a featureless class, a suffix's mirror image (left context
@@ -484,7 +497,12 @@ the rows marked pilot below; the rest are exercised only by the smaller probes n
 | `MorphemeCoOccurrenceRule type="exclude"` | implemented, no live fixture yet |
 | Enclitic (`Clitics`-stratum rule + `--enclitic-of` stem entry copy) and a `MorphemeCoOccurrenceRule` over it | `testdata/enclitic-probe.grammar.xml` (`build.ps1 -Mode test`'s own probe: authored counts, one object per clitic rule and stem copy, and the live HC engine gives `k=1 kx=0 ky=1`), plus the two enclitic ad hoc prohibition fixtures under `conformance-staging/edge-cases` |
 | `AllomorphCoOccurrenceRule type="exclude"` | `testdata/allomorph-cooccurrence-probe.grammar.xml` (`build.ps1 -Mode test`'s own probe, not a conformance-suite fixture; `verify-parity --expect k=1 --expect xk=0` additionally proves the exclusion binds in the live HC engine, not just that an `IMoAlloAdhocProhib` object exists -- these two counts follow from the probe's own designed semantics (one optional prefix slot, excluded "anywhere" from the sole lexical entry), not an oracle, since this fixture is not a conformance-suite fixture) |
+| Unslotted derivational rule (`MoDerivAffMsa`, Morphology stratum rule list) | `testdata/derivational-rule-probe.grammar.xml` (`build.ps1 -Mode test`'s own probe, not a conformance-suite fixture; the counts follow from its designed semantics, not an oracle; it also pins the unlisted-rule refusal) and the Linux `parser-tests` for the list comparison |
 | `verify-parity --guid-map` binding (class, slot order, `SlotsRC`, allomorph order) | pilot fixture (positive case) + two deliberately-corrupted copies of its own `author-response.json` (negative cases, exit 8) |
+
+**Census of the unslotted-rule wall (parse stage, Linux, fpc 502b990, 173 grammars; `GrammarParser.Parse` only, so a grammar that parses can still stop at `author` or `verify-parity`).**
+Before: 13 grammars stopped first at "not referenced by any AffixTemplate slot" and 48 parsed. After: 0 stop there and 60 parse; 12 of the 13 now parse (`two-merges-cascade-env` among them) and 1 moves to the next wall, an environment naming a featured natural class
+(`root-required-environment-after-epenthesis-before-suffix`). No grammar that parsed before is refused now.
 
 None of the "no live fixture yet" rows are refused -- `GrammarParser`/`GrammarAuthor` accept them --
 they simply have no live `author`+`verify-parity` round trip pinning them the way the pilot fixture

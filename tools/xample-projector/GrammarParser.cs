@@ -87,7 +87,7 @@ namespace XampleProjector
 				unmapped.Add($"Stratum@morphologicalRuleOrder=\"{morphRuleOrder}\" (ignored; FieldWorks has no equivalent)");
 			var stratumRuleList = (string)stratum.Attribute("morphologicalRules");
 			if (stratumRuleList != null)
-				unmapped.Add($"Stratum@morphologicalRules=\"{stratumRuleList}\" (ignored; FieldWorks orders rules via slots/templates, not a stratum-level list)");
+				unmapped.Add($"Stratum@morphologicalRules=\"{stratumRuleList}\" (only the unslotted rules it lists are read, as derivational affixes; its order is not carried, FieldWorks' Morphology stratum is unordered)");
 			if ((string)stratum.Attribute("cyclicity") == "cyclic")
 				throw new GrammarAuthorException("Stratum@cyclicity=\"cyclic\" is unsupported");
 
@@ -286,16 +286,23 @@ namespace XampleProjector
 				}
 			}
 
-			foreach (var ruleId in rules.Keys)
+			// HCLoader puts a rule that no slot names into the Morphology stratum's own rule list: a derivational affix
+			// (MoDerivAffMsa, HCLoader.cs:932-933, 965-973) or a slotless inflectional one (partial, refused above).
+			var stratumListed = SplitIds((string)stratum.Attribute("morphologicalRules"));
+			foreach (var rule in rules.Values.Where(r => !r.IsClitic && !referencedRuleIds.Contains(r.Id)))
 			{
-				if (!referencedRuleIds.Contains(ruleId) && !rules[ruleId].IsClitic)
-				{
-					throw new GrammarAuthorException(
-						$"MorphologicalRule \"{ruleId}\" is not referenced by any AffixTemplate slot (unsupported in this slice -- derivational back-out is a later expansion)");
-				}
+				if (rule.Subrules[0].IsCircumfix)
+					throw new GrammarAuthorException($"MorphologicalRule \"{rule.Id}\" is not referenced by any AffixTemplate slot and is a circumfix (unsupported -- only a prefix or suffix rule is authored as a derivational affix)");
+				if (!stratumListed.Contains(rule.Id))
+					throw new GrammarAuthorException($"MorphologicalRule \"{rule.Id}\" is not referenced by any AffixTemplate slot and is not listed in the Stratum's morphologicalRules (unsupported -- FieldWorks applies every derivational affix, so a rule the stratum never lists cannot be authored)");
+				// HCLoader makes the Morphology stratum unordered (HCLoader.cs:240); an unslotted rule in a stratum of another order would author but apply differently.
+				var order = (string)stratum.Attribute("morphologicalRuleOrder");
+				if (order != null && order != "unordered")
+					throw new GrammarAuthorException($"MorphologicalRule \"{rule.Id}\" is in no template slot, and Stratum \"{(string)stratum.Element("Name")}\" has morphologicalRuleOrder=\"{order}\" (unsupported -- FieldWorks' Morphology stratum is always unordered, HCLoader.cs:240, so the rule order cannot be authored)");
+				rule.IsDerivational = true;
 			}
 
-			foreach (var rule in rules.Values)
+			foreach (var rule in rules.Values.Where(r => !r.IsDerivational))
 			{
 				if (rule.OutputPartOfSpeechId != null && rule.RequiredPartOfSpeechId != rule.OutputPartOfSpeechId)
 				{
@@ -662,6 +669,8 @@ namespace XampleProjector
 				var only = subrules.Count == 1 ? subrules[0] : null;
 				if (only == null || only.IsPrefix || only.IsCircumfix)
 					throw new GrammarAuthorException($"MorphologicalRule \"{id}\": a Clitics-stratum rule is supported only as one suffix subrule (an enclitic); a proclitic, a circumfix or several subrules is unsupported");
+				if (only.InsertShape != null && only.InsertShape.Contains("+"))
+					throw new GrammarAuthorException($"MorphologicalRule \"{id}\": a clitic rule's inserted shape \"{only.InsertShape}\" has a morph boundary (unsupported -- HCLoader adds its own, HCLoader.cs:1623, and the paired stem entry must carry the bare form)");
 				if (only.RequiredEnvironments.Count != 0 || only.RequiredMprFeatureIds.Count != 0)
 					throw new GrammarAuthorException($"MorphologicalRule \"{id}\": a clitic subrule with RequiredEnvironments or requiredMPRFeatures is unsupported");
 			}
@@ -749,6 +758,10 @@ namespace XampleProjector
 					$"{label}: unsupported MorphologicalOutput shape <{outChildren[0].Name}>+<{outChildren[1].Name}> (only InsertSegments+CopyFromInput or CopyFromInput+InsertSegments are supported)");
 			}
 			var insertShape = (string)insertEl.Element("PhoneticShape");
+			// Refused here, before LibLCM is touched, when the shape is not one affix form plus the boundary HCLoader adds.
+			AffixBoundary.Form(insertShape, isPrefix, label);
+			if (circumfixSuffixShape != null)
+				AffixBoundary.Form(circumfixSuffixShape, false, label);
 
 			var environments = new List<EnvironmentModel>();
 			var reqEnvEl = subEl.Element("RequiredEnvironments");

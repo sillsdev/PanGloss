@@ -29,15 +29,10 @@ namespace XampleProjector
 			Strata(hcDoc).SelectMany(s => s.Element("LexicalEntries")?.Elements("LexicalEntry") ?? Enumerable.Empty<XElement>()).ToList();
 
 		/// <summary>
-		/// Expected InsertSegments is derived from each traced-back fixture subrule's own
-		/// InsertShape, not hardcoded: HCLoader represents an affix's underlying shape with a
-		/// literal "+" marking where it attaches (HCLoader.cs:2712) -- a PREFIX's shape round-trips
-		/// with the marker trailing (fixture "x" -> "x+", confirmed empirically via a live
-		/// author+project run). No suffix fixture has been round-tripped yet (see README's coverage
-		/// table), so a leading marker ("+x") is this command's best-understood but UNCONFIRMED
-		/// mirror of that same convention for a suffix: when a suffix subrule is checked,
-		/// <c>report["insertConventionConfirmed"]</c> is set false and a console line names the
-		/// gap, rather than a match reporting success indistinguishable from the confirmed prefix case.
+		/// Expected InsertSegments is derived from each traced-back fixture subrule's own InsertShape, not hardcoded: HCLoader writes the shape as the
+		/// affix form plus one literal "+" at the attaching edge (prefix "f+", suffix "+f"; HCLoader.cs:1649, 1623, 1358-1360), so author strips the
+		/// fixture's own boundary (AffixBoundary) and the projection must carry exactly that text. The text is compared exactly, so a doubled boundary
+		/// ("++a" for "+a") fails even when every count matches.
 		/// </summary>
 		internal static void CheckMorphologicalRules(XDocument hcDoc, GrammarModel grammar, IDictionary<string, object> report)
 		{
@@ -46,7 +41,6 @@ namespace XampleProjector
 			if (rules.Count != expectedCount)
 				throw new ParityMismatchException($"expected {expectedCount} MorphologicalRule elements, found {rules.Count}");
 
-			var insertConventionConfirmed = true;
 			var claimed = new HashSet<string>();
 			foreach (var rule in rules)
 			{
@@ -73,14 +67,8 @@ namespace XampleProjector
 				if (matched == null)
 					throw new ParityMismatchException(firstFailure);
 				claimed.Add(matched.Id);
-				if (matched.Subrules.Any(sr => !sr.IsPrefix) && insertConventionConfirmed)
-				{
-					insertConventionConfirmed = false;
-					Console.WriteLine("verify-parity: suffix InsertSegments convention (\"+\" + shape) is UNCONFIRMED -- no suffix fixture has been round-tripped against a live author+project run yet (see README).");
-				}
 			}
 			report["morphologicalRuleCount"] = rules.Count;
-			report["insertConventionConfirmed"] = insertConventionConfirmed;
 		}
 
 		/// <summary>The Gloss author wrote for a rule: the fixture's own Gloss, else its MorphemeId, else its id (GrammarAuthor.cs).</summary>
@@ -94,10 +82,10 @@ namespace XampleProjector
 			for (var i = 0; i < producedSubrules.Count; i++)
 			{
 				var fixtureSubrule = fixtureRule.Subrules[i];
-				var expectedInsert = fixtureSubrule.IsPrefix ? fixtureSubrule.InsertShape + "+" : "+" + fixtureSubrule.InsertShape;
+				var expectedInsert = AffixBoundary.Projected(fixtureSubrule.InsertShape, fixtureSubrule.IsPrefix, fixtureRule.Id);
 				var insertShape = (string)producedSubrules[i].Element("MorphologicalOutput").Element("InsertSegments")?.Element("PhoneticShape");
 				if (Nfc(insertShape) != Nfc(expectedInsert))
-					return $"MorphologicalRule id=\"{ruleIdAttr}\" (fixture \"{fixtureRule.Id}\") subrule {i}: expected InsertSegments \"{expectedInsert}\" (fixture shape \"{fixtureSubrule.InsertShape}\" plus the morph-boundary marker), found \"{insertShape}\"";
+					return $"MorphologicalRule id=\"{ruleIdAttr}\" (fixture \"{fixtureRule.Id}\") subrule {i}: expected InsertSegments \"{expectedInsert}\" (fixture shape \"{fixtureSubrule.InsertShape}\" with the one morph boundary HCLoader adds at the attaching edge, HCLoader.cs:1623/1649), found \"{insertShape}\"";
 			}
 			return null;
 		}
