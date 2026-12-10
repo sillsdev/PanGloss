@@ -56,6 +56,7 @@ HC_GRAMMAR_JSON_FN(hc_lexicon_remove_json);
 HC_GRAMMAR_JSON_FN(hc_lexicon_clear_json);
 HC_GRAMMAR_JSON_FN(hc_lexicon_set_gloss_language_json);
 HC_GRAMMAR_JSON_FN(hc_lexicon_set_authority_json);
+/* import_json refuses a document with an unknown key at any depth and leaves the lexicon unchanged. */
 HC_GRAMMAR_JSON_FN(hc_lexicon_import_json);
 HC_GRAMMAR_JSON_FN(hc_lexicon_export_json);
 HC_GRAMMAR_JSON_FN(hc_classification_matrix_json);

@@ -110,6 +110,9 @@ pub fn handle(session: &Session, request: Request, ctx: &CallCtx<'_>) -> Respons
                 ops::suggest::run(session, &suggest, bounds).map(AnswerBody::Suggest)
             }
             Op::Stems(stems) => ops::stems::run(session, &stems, bounds).map(AnswerBody::Stems),
+            Op::Lexicon(lexicon) => {
+                ops::lexicon::run(session, &lexicon, bounds).map(AnswerBody::Lexicon)
+            }
             #[cfg(feature = "screen")]
             Op::Screen(screen) => {
                 ops::screen::run(session, &screen, bounds).map(AnswerBody::Screen)

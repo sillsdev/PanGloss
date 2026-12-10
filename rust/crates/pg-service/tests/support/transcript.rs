@@ -8,7 +8,7 @@ pub trait Adapter {
     fn ready(&mut self) -> String;
     /// Sends one request line and returns the next line the adapter wrote.
     fn send(&mut self, line: &str) -> String;
-    /// Whether the adapter can change the supplied lexicon; a transcript tagged `# requires: lexicon` is skipped when it cannot.
+    /// Whether the adapter can change the supplied lexicon; a transcript tagged `# requires: lexicon-calls` is skipped when it cannot.
     fn has_lexicon(&self) -> bool {
         false
     }
@@ -59,7 +59,7 @@ pub fn run_transcript(adapter: &mut dyn Adapter, name: &str, text: &str) -> Resu
         let line = raw.trim();
         if let Some(tag) = line.strip_prefix("# requires:") {
             let tag = tag.trim();
-            skipping = if tag == "lexicon" {
+            skipping = if tag == "lexicon-calls" {
                 !adapter.has_lexicon()
             } else {
                 !capabilities.contains(&tag)

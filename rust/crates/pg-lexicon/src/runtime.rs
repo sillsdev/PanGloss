@@ -37,8 +37,9 @@ pub struct PreviewCandidate<'a> {
     pub signatures: &'a [SignatureId],
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct LexiconDocument {
     pub schema_version: u32,
     pub grammar_name: String,
@@ -48,6 +49,7 @@ pub struct LexiconDocument {
     pub entries: Vec<SuppliedEntry>,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReconciliationReport {

@@ -5,7 +5,7 @@
 > {"id":"1","op":"parse","word":"pani"}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"pani\t-\n"}
 
-# requires: lexicon
+# requires: lexicon-calls
 @lexicon.add {"stem":"pani","gloss":"","signatures":["$signature"],"expectedRevision":null}
 < "$any"
 
