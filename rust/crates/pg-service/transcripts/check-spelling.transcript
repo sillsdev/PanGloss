@@ -27,7 +27,7 @@
 
 # a word that parses, is marked incorrect and has a parsing one-edit neighbour gets that neighbour as its correction, never itself
 > {"id":"6","op":"suggest","word":"t\u00e9","maxEdits":1}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"suggest","word":"t\u00e9","screen":"$any","maxEditsApplied":"$any","results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"d\u00e9","edits":1,"kind":"edit"}],"complete":true,"candidatesTried":21,"verified":20,"screenedOut":0,"language":"fx"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"suggest","word":"t\u00e9","screen":"$any","maxEditsApplied":"$any","results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"d\u00e9","edits":1,"kind":"edit"}],"complete":true,"candidatesTried":21,"verified":"$any","screenedOut":"$any","language":"fx"}]}
 # t e-acute parses in the grammar, yet its incorrect mark makes it misspelled, source fieldworks
 > {"id":"7","op":"check","checks":[{"word":"t\u00e9"}]}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"7","op":"check","results":[{"status":"misspelled","language":"fx","source":"fieldworks","form":"written"}],"wordforms":1}
@@ -38,5 +38,5 @@
 
 # a case candidate (T e-acute) whose lowercase is marked incorrect is never offered
 > {"id":"9","op":"suggest","word":"Tt","maxEdits":1}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"9","op":"suggest","word":"Tt","screen":"$any","maxEditsApplied":"$any","results":[{"source":"grammar","maxEditsApplied":1,"status":"none","suggestions":[],"complete":true,"candidatesTried":18,"verified":17,"screenedOut":0,"language":"fx"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"9","op":"suggest","word":"Tt","screen":"$any","maxEditsApplied":"$any","results":[{"source":"grammar","maxEditsApplied":1,"status":"none","suggestions":[],"complete":true,"candidatesTried":18,"verified":"$any","screenedOut":"$any","language":"fx"}]}
 # end

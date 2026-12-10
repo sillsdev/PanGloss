@@ -575,6 +575,44 @@
             {
               "flags": [
                 {
+                  "name": "--out",
+                  "takes_value": true
+                },
+                {
+                  "name": "--summary-out",
+                  "takes_value": true
+                },
+                {
+                  "name": "--morphemes",
+                  "takes_value": true
+                },
+                {
+                  "name": "--threads",
+                  "takes_value": true
+                },
+                {
+                  "name": "--deadline-ms",
+                  "takes_value": true
+                },
+                {
+                  "name": "--query",
+                  "takes_value": true
+                },
+                {
+                  "name": "--json",
+                  "takes_value": false
+                }
+              ],
+              "hidden": false,
+              "name": "screen",
+              "positionals": [
+                "grammar",
+                "wordforms.tsv"
+              ]
+            },
+            {
+              "flags": [
+                {
                   "name": "--json",
                   "takes_value": false
                 },
@@ -1729,6 +1767,52 @@
                 "ruleCosts": "true or a positive integer N (true is 8): the response gains a top-level ruleCosts object listing the N objects that reserved the most work steps for this word, with the unattributed remainder; it works on a word the parser stops on. It runs the parse with a stats collector, which does not change workSteps; with traceDetails false and no ruleTrace the parse stays untraced",
                 "ruleTrace": "with traceDetails false, the JSON rule-trace tree is appended to result only when ruleTrace is true; it is neither built nor sent otherwise. traceDetails true ignores ruleTrace"
               },
+              "screen": {
+                "errors": [
+                  "bad_request",
+                  "too_many_words",
+                  "internal"
+                ],
+                "limits": {
+                  "words": 100000
+                },
+                "outcomes": [
+                  "yes",
+                  "no",
+                  "undecided"
+                ],
+                "queriesDocument": {
+                  "schema": "pangloss.screen-queries",
+                  "schemaVersion": 1
+                },
+                "queryAnswers": [
+                  "maybe",
+                  "no",
+                  "undecided"
+                ],
+                "readOnly": true,
+                "request": [
+                  "words",
+                  "queries"
+                ],
+                "rowFields": [
+                  "type",
+                  "index",
+                  "wordform",
+                  "outcome",
+                  "reason",
+                  "uses",
+                  "affected",
+                  "queryReasons"
+                ],
+                "session": "the cascade is built once per session, in the background, from the first screen request; a request cancelled or out of time while it builds answers build.status stopped and the build goes on for the next request",
+                "stopReasons": [
+                  "work_limit",
+                  "deadline",
+                  "cancelled"
+                ],
+                "version": 2
+              },
               "segment": {
                 "errors": [
                   "bad_request",
@@ -1863,7 +1947,7 @@
                   "maxEdits",
                   "timeoutMs"
                 ],
-                "screenPrefilter": false,
+                "screenPrefilter": true,
                 "sources": [
                   "grammar",
                   "dictionary",

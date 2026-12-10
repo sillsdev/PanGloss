@@ -77,6 +77,11 @@ priority = 100
 # keeps testing is the lazy cascade, `pangloss screen` and what they share: `replace`, `lower`, `Meter`
 # (`meter`), `pin_confirm`, `compose_budget`, `construction`, and the `cascade_*` gates.
 # A NEW pg-cli test that is compiled only with foma-tools must match the pattern below, or it runs in neither job.
+# A pg-cli test whose RESULT depends on the feature set (it replays the screen transcripts, or pins the shipped binary's
+# `--describe`) must also run here, because the default job builds without foma-tools: `serve_transcripts` (the
+# transcript replay needs the `screen` op) and `motif_contract` (the shipped binary is a foma-tools build; the test is
+# compiled only with that feature). The guard (fst-job-coverage-guard.sh) cannot see this: it matches tests by name, and
+# a name that runs in the default job looks covered.
 # This nextest (0.9.100) ignores `inherits`, so the settings of `ci` are repeated here.
 [profile.ci-fst]
 retries = 0
@@ -85,7 +90,7 @@ fail-fast = false
 failure-output = "immediate-final"
 final-status-level = "skip"
 default-filter = """
-not package(pg-cli) | (package(pg-cli) & (test(/^(screen_affected_mutation|screen_cli|screen_query_cli|screen_queries_schema|screen_cmd|screen_query)::|^serve_transcripts::a_foma_tools_serve_lists_the_screen_op/) | test(speller_measure_harness_runs_on_the_fixture_grammar)))
+not package(pg-cli) | (package(pg-cli) & (test(/^(screen_affected_mutation|screen_cli|screen_query_cli|screen_queries_schema|screen_cmd|screen_query)::|^serve_transcripts::|^motif_contract::motif_contract_fixtures_match_the_shipped_binary$/) | test(speller_measure_harness_runs_on_the_fixture_grammar)))
 """
 
 [profile.ci-fst.junit]

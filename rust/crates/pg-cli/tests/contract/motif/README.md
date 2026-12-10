@@ -28,7 +28,8 @@ A failure here means Motif would break. Either undo the change or make it a deli
 1. Add a `changes/unreleased/<n>-<slug>.md` fragment that says what Motif sees, and a line in the
    contract-release tracking issue. A break ships only in a contract release with Motif's pin move.
 2. Regenerate: `MOTIF_CONTRACT_REGENERATE="<reason, naming the fragment>"` set, then
-   `pwsh -NoProfile -File rust/tools/pg.ps1 -Mode test -Package pg-cli -TestTarget motif_contract`.
+   `pwsh -NoProfile -File rust/tools/pg.ps1 -Mode test -Package pg-cli -TestTarget motif_contract --features pg-cli/foma-tools`
+   (the comparison runs only in a `foma-tools` build, the feature set of the shipped binary: `--describe` reports `screenPrefilter` from what was compiled in, and the pin is the release value).
    It refuses to run when `CI` is set. It rewrites every `expect` and appends the reason and the fixtures' digest to `CHANGES.md`.
 3. Review the fixture diff as the contract diff. Editing a fixture by hand fails
    `fixtures_were_changed_only_through_the_regenerate_command`; adding a step means writing its argv,
