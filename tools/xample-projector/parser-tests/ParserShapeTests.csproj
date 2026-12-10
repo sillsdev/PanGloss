@@ -23,6 +23,7 @@
     <Compile Include="..\IdRegistry.cs" />
     <Compile Include="..\ParityStructure.cs" />
     <Compile Include="..\EncliticPairing.cs" />
+    <Compile Include="..\FieldWorksEnvironmentSyntax.cs" />
   </ItemGroup>
 
 

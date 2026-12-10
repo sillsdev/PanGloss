@@ -72,7 +72,7 @@ namespace XampleProjector
 			var envCtx = new EnvCtx
 			{
 				Cache = cache,
-				NaturalClassAbbreviations = grammar.NaturalClasses.ToDictionary(c => c.Id, c => c.Name),
+				NaturalClassAbbreviations = grammar.NaturalClasses.ToDictionary(c => c.Id, c => FieldWorksEnvironmentSyntax.Abbreviation(c.Name)),
 				SegmentRepresentations = grammar.Phonemes.ToDictionary(p => p.Id, p => p.Representations[0]),
 			};
 			NonUndoableUnitOfWorkHelper.Do(cache.ActionHandlerAccessor, () =>
@@ -261,9 +261,9 @@ namespace XampleProjector
 				cache.LanguageProject.PhonologicalDataOA.NaturalClassesOS.Add(lcmClass);
 				lcmClass.Name.SetAnalysisDefaultWritingSystem(nc.Name);
 				// Fixtures carry no separate abbreviation -- environments resolve a class by
-				// Abbreviation (HCLoader), so the authored Abbreviation must be this same text,
-				// the only identifying text the fixture actually supplies.
-				lcmClass.Abbreviation.SetAnalysisDefaultWritingSystem(nc.Name);
+				// Abbreviation (HCLoader), so the authored Abbreviation is this same text, the only identifying text the
+				// fixture supplies, with the characters an environment string cannot hold replaced (Abbreviation).
+				lcmClass.Abbreviation.SetAnalysisDefaultWritingSystem(FieldWorksEnvironmentSyntax.Abbreviation(nc.Name));
 				foreach (var segId in nc.SegmentIds)
 					lcmClass.SegmentsRC.Add(segMap[segId]);
 				map[nc.Id] = lcmClass;
@@ -285,7 +285,7 @@ namespace XampleProjector
 				var lcmClass = factory.Create();
 				cache.LanguageProject.PhonologicalDataOA.NaturalClassesOS.Add(lcmClass);
 				lcmClass.Name.SetAnalysisDefaultWritingSystem(nc.Name);
-				lcmClass.Abbreviation.SetAnalysisDefaultWritingSystem(nc.Name);
+				lcmClass.Abbreviation.SetAnalysisDefaultWritingSystem(FieldWorksEnvironmentSyntax.Abbreviation(nc.Name));
 				CreateFeatureStruct(cache, nc.FeatureValues, featureMaps, fs => lcmClass.FeaturesOA = fs);
 				result.Note(nc.Id, lcmClass.Guid, "PhNCFeatures");
 			}
