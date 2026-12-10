@@ -6,8 +6,11 @@ use std::sync::Arc;
 use rustc_hash::FxHashMap;
 
 use super::ball::Ball;
-use super::{ReduceStop, Screen, ScreenReason, Table, EPS};
-use crate::layer::TokenNfa;
+use super::{ReduceStop, Scratch, Screen, ScreenReason, Table, EPS};
+use crate::layer::{LabelTable, TokenNfa};
+
+/// A ball spends this many times the per-word step cap: it stands for thousands of words.
+const BALL_STEP_FACTOR: u64 = 8;
 
 /// Nodes the forward product visits between two polls of the stop test.
 const POLL_NODES: usize = 256;
@@ -49,10 +52,13 @@ impl Screen {
             return BallOutcome::Undecided(ScreenReason::TokenOutsideAlphabet);
         }
         let mut steps = 0u64;
-        let out = self.ball_run(&ball.nfa, &mut steps, stop);
+        let word_steps = self.caps.max_steps;
+        self.caps.max_steps = word_steps.saturating_mul(BALL_STEP_FACTOR);
+        let out = self.ball_run(ball, &mut steps, stop);
+        self.caps.max_steps = word_steps;
         self.stats.steps += steps;
         match out {
-            Ok(nfa) => BallOutcome::Survivors(Ball { nfa }),
+            Ok(survivors) => BallOutcome::Survivors(survivors),
             Err(Halt::Reason(r)) => {
                 self.stats.undecided += 1;
                 BallOutcome::Undecided(r)
@@ -63,17 +69,26 @@ impl Screen {
 
     fn ball_run(
         &mut self,
-        ball: &TokenNfa,
+        ball: &Ball,
         steps: &mut u64,
         stop: &mut dyn FnMut(u64) -> bool,
-    ) -> Result<TokenNfa, Halt> {
+    ) -> Result<Ball, Halt> {
+        let empty = || Ball {
+            finals: Vec::new(),
+            arcs: Vec::new(),
+        };
+        if ball.finals.is_empty() {
+            return Ok(empty());
+        }
+        self.scratch.labels.begin_word(self.universe as u32, None);
+        let ball = self.load_ball(ball, steps)?;
         if ball.is_empty() {
-            return Ok(TokenNfa::empty());
+            return Ok(empty());
         }
         let layers = self.ids.len();
         // `kept[j]` is the language the layers below tape `j` may write and the ball still reaches.
         let mut kept: Vec<Option<Rc<TokenNfa>>> = vec![None; layers + 1];
-        let top = Rc::new(ball.clone());
+        let top = Rc::new(ball);
         kept[layers] = Some(Rc::clone(&top));
         let mut a = top;
         let mut k = layers - 1;
@@ -82,10 +97,10 @@ impl Screen {
             a = self.ball_block(&b.unit, a, b.reps, k, &mut kept, steps, stop)?;
             k -= b.unit.len() * b.reps;
             if a.is_empty() {
-                return Ok(TokenNfa::empty());
+                return Ok(empty());
             }
         }
-        let mut f = universal(self.universe as u32);
+        let mut f = universal(&mut self.scratch.labels, self.universe as u32);
         for j in 0..layers {
             if stop(*steps) {
                 return Err(Halt::Stopped);
@@ -95,10 +110,57 @@ impl Screen {
                 .expect("every tape above layer 0 has a backward language");
             f = self.image(self.ids[j], &f, above, steps, stop)?;
             if f.is_empty() {
-                return Ok(f);
+                return Ok(empty());
             }
         }
-        Ok(f)
+        Ok(self.dump(&f))
+    }
+
+    /// The ball as a reduced automaton over this word's labels: one arc per target, labelled with the union of its tokens.
+    fn load_ball(&mut self, ball: &Ball, steps: &mut u64) -> Result<TokenNfa, Halt> {
+        let caps = self.caps;
+        let Scratch { reduce, labels, .. } = &mut self.scratch;
+        reduce.begin();
+        for (s, row) in ball.arcs.iter().enumerate() {
+            let (eps_from, arcs_from) = (reduce.eps.len(), reduce.arcs.len());
+            let mut row = row.clone();
+            row.sort_unstable_by_key(|&(tok, to)| (to, tok));
+            let mut k = 0;
+            while k < row.len() {
+                let to = row[k].1;
+                let mut e = k + 1;
+                while e < row.len() && row[e].1 == to {
+                    e += 1;
+                }
+                labels.acc_clear();
+                for &(tok, _) in &row[k..e] {
+                    labels.acc_add(tok);
+                }
+                reduce.arcs.push((labels.acc_finish(), to));
+                k = e;
+            }
+            reduce.close_node(ball.finals[s], eps_from, arcs_from);
+        }
+        reduce
+            .reduce(steps, (caps.max_steps, caps.max_bytes), None, labels)
+            .map_err(|stop| Halt::Reason(reason_of(stop)))
+    }
+
+    /// `f` as plain token arcs, so it outlives this word's labels.
+    fn dump(&self, f: &TokenNfa) -> Ball {
+        let labels = &self.scratch.labels;
+        let arcs = (0..f.states() as u32)
+            .map(|s| {
+                f.row(s)
+                    .iter()
+                    .flat_map(|&(label, to)| labels.members(label).map(move |tok| (tok, to)))
+                    .collect()
+            })
+            .collect();
+        Ball {
+            finals: f.finals.clone(),
+            arcs,
+        }
     }
 
     /// One block of the backward pass; the language after each layer goes to `kept`. `k` is the top layer index.
@@ -176,8 +238,8 @@ impl Screen {
     ) -> Result<TokenNfa, Halt> {
         let t: &Table = &self.tables[table];
         let caps = self.caps;
+        let Scratch { reduce, labels, .. } = &mut self.scratch;
         let held = self.stats.table_bytes + f.bytes() + b.bytes();
-        let reduce = &mut self.scratch.reduce;
         let mut ids: FxHashMap<(u32, u32, u32), u32> = FxHashMap::default();
         let mut nodes: Vec<(u32, u32, u32)> = vec![(t.start, 0, 0)];
         ids.insert((t.start, 0, 0), 0);
@@ -193,7 +255,7 @@ impl Screen {
             if nodes.len() > caps.max_states {
                 return Err(ScreenReason::StateCap.into());
             }
-            if held + nodes.len() as u64 * 80 + entry_bytes > caps.max_bytes {
+            if held + labels.bytes() + nodes.len() as u64 * 80 + entry_bytes > caps.max_bytes {
                 return Err(ScreenReason::ByteCap.into());
             }
             if i.is_multiple_of(POLL_NODES) && stop(*steps) {
@@ -211,9 +273,10 @@ impl Screen {
                 })
             };
             let frow = f.row(fs);
+            let lab: &LabelTable = labels;
             let reads = |inp: u32| {
-                let lo = frow.partition_point(|&(x, _)| x < inp);
-                frow[lo..].iter().take_while(move |&&(x, _)| x == inp)
+                frow.iter()
+                    .filter(move |&&(label, _)| lab.contains(label, inp))
             };
             for &(inp, to) in &t.eps_out[q as usize] {
                 if inp == EPS {
@@ -225,44 +288,76 @@ impl Screen {
                 }
             }
             let row = &t.by_out[q as usize];
-            for &(o, b2) in b.row(bq) {
-                let lo = row.partition_point(|&(k, _, _)| k < o);
-                for &(k, inp, to) in &row[lo..] {
-                    if k != o {
-                        break;
-                    }
-                    if inp == EPS {
-                        av.push((o, intern((to, fs, b2), &mut nodes)));
-                    } else {
-                        for &(_, f2) in reads(inp) {
-                            av.push((o, intern((to, f2, b2), &mut nodes)));
+            for &(blabel, b2) in b.row(bq) {
+                if labels.is_set(blabel) {
+                    *steps += labels.op_cost();
+                }
+                for o in labels.members(blabel) {
+                    let lo = row.partition_point(|&(k, _, _)| k < o);
+                    for &(k, inp, to) in &row[lo..] {
+                        if k != o {
+                            break;
+                        }
+                        if inp == EPS {
+                            av.push((o, intern((to, fs, b2), &mut nodes)));
+                        } else {
+                            for &(_, f2) in reads(inp) {
+                                av.push((o, intern((to, f2, b2), &mut nodes)));
+                            }
                         }
                     }
                 }
             }
-            *steps += (ev.len() + av.len()) as u64 + 1;
+            *steps += (ev.len() + av.len() + frow.len()) as u64 + 1;
             let (eps_from, arcs_from) = (reduce.eps.len(), reduce.arcs.len());
             reduce.eps.extend(ev.iter().copied());
-            reduce.arcs.extend(av.iter().copied());
+            av.sort_unstable_by_key(|&(o, id)| (id, o));
+            av.dedup();
+            let mut k = 0;
+            while k < av.len() {
+                let id = av[k].1;
+                let mut e = k + 1;
+                while e < av.len() && av[e].1 == id {
+                    e += 1;
+                }
+                let label = if e == k + 1 {
+                    av[k].0
+                } else {
+                    labels.acc_clear();
+                    for &(o, _) in &av[k..e] {
+                        labels.acc_add(o);
+                    }
+                    *steps += (e - k) as u64 * labels.op_cost();
+                    labels.acc_finish()
+                };
+                reduce.arcs.push((label, id));
+                k = e;
+            }
             let fin = t.finals[q as usize] && f.finals[fs as usize] && b.finals[bq as usize];
             entry_bytes += reduce.close_node(fin, eps_from, arcs_from);
         }
         reduce
-            .reduce(steps, (caps.max_steps, caps.max_bytes), None)
-            .map_err(|stop| {
-                Halt::Reason(match stop {
-                    ReduceStop::Steps => ScreenReason::StepCap,
-                    ReduceStop::Bytes => ScreenReason::ByteCap,
-                })
-            })
+            .reduce(steps, (caps.max_steps, caps.max_bytes), None, labels)
+            .map_err(|stop| Halt::Reason(reason_of(stop)))
+    }
+}
+
+fn reason_of(stop: ReduceStop) -> ScreenReason {
+    match stop {
+        ReduceStop::Steps => ScreenReason::StepCap,
+        ReduceStop::Bytes => ScreenReason::ByteCap,
     }
 }
 
 /// Every string over the alphabet.
-fn universal(universe: u32) -> TokenNfa {
+fn universal(labels: &mut LabelTable, universe: u32) -> TokenNfa {
+    labels.acc_clear();
+    for t in 0..universe {
+        labels.acc_add(t);
+    }
     TokenNfa {
         finals: vec![true],
-        off: vec![0, universe],
-        arcs: (0..universe).map(|t| (t, 0)).collect(),
+        off: vec![0, 1],
+        arcs: vec![(labels.acc_finish(), 0)],
     }
 }

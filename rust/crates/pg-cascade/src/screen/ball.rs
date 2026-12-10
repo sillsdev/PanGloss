@@ -2,78 +2,80 @@
 
 use rustc_hash::FxHashMap;
 
-use crate::layer::{ReduceScratch, Token, TokenNfa};
+use crate::layer::Token;
 
-/// A finite language on the surface tape: a candidate ball, or the survivors of one.
+/// A finite language on the surface tape in plain token arcs: a candidate ball, or the survivors of one.
 pub struct Ball {
-    pub(super) nfa: TokenNfa,
+    pub(super) finals: Vec<bool>,
+    /// Per state, `(token, to)`.
+    pub(super) arcs: Vec<Vec<(Token, u32)>>,
 }
 
 impl Ball {
     pub fn states(&self) -> usize {
-        self.nfa.states()
+        self.finals.len()
     }
 
     /// The largest token on any arc, if there is one.
     pub(super) fn max_token(&self) -> Option<Token> {
-        self.nfa.arcs.iter().map(|&(t, _)| t).max()
+        self.arcs.iter().flatten().map(|&(t, _)| t).max()
     }
 
     /// Every string in token order, or `None` past `limit` strings or `max_len` tokens.
     pub fn strings(&self, limit: usize, max_len: usize) -> Option<Vec<Vec<Token>>> {
         let mut out = Vec::new();
-        if self.nfa.is_empty() {
+        if self.finals.is_empty() {
             return Some(out);
         }
         let mut cur = Vec::new();
-        let ok = walk(&self.nfa, &[0], &mut cur, &mut out, limit, max_len);
+        let ok = self.walk(&[0], &mut cur, &mut out, limit, max_len);
         ok.then_some(out)
     }
-}
 
-fn walk(
-    n: &TokenNfa,
-    set: &[u32],
-    cur: &mut Vec<Token>,
-    out: &mut Vec<Vec<Token>>,
-    limit: usize,
-    max_len: usize,
-) -> bool {
-    if set.iter().any(|&s| n.finals[s as usize]) {
-        if out.len() >= limit {
-            return false;
+    fn walk(
+        &self,
+        set: &[u32],
+        cur: &mut Vec<Token>,
+        out: &mut Vec<Vec<Token>>,
+        limit: usize,
+        max_len: usize,
+    ) -> bool {
+        if set.iter().any(|&s| self.finals[s as usize]) {
+            if out.len() >= limit {
+                return false;
+            }
+            out.push(cur.clone());
         }
-        out.push(cur.clone());
-    }
-    if cur.len() >= max_len {
-        return set.iter().all(|&s| n.row(s).is_empty());
-    }
-    let mut syms: Vec<u32> = set
-        .iter()
-        .flat_map(|&s| n.row(s).iter().map(|&(x, _)| x))
-        .collect();
-    syms.sort_unstable();
-    syms.dedup();
-    for x in syms {
-        let mut next: Vec<u32> = set
+        if cur.len() >= max_len {
+            return set.iter().all(|&s| self.arcs[s as usize].is_empty());
+        }
+        let mut syms: Vec<u32> = set
             .iter()
-            .flat_map(|&s| {
-                n.row(s)
-                    .iter()
-                    .filter(move |&&(y, _)| y == x)
-                    .map(|&(_, t)| t)
-            })
+            .flat_map(|&s| self.arcs[s as usize].iter().map(|&(x, _)| x))
             .collect();
-        next.sort_unstable();
-        next.dedup();
-        cur.push(x);
-        let ok = walk(n, &next, cur, out, limit, max_len);
-        cur.pop();
-        if !ok {
-            return false;
+        syms.sort_unstable();
+        syms.dedup();
+        for x in syms {
+            let mut next: Vec<u32> = set
+                .iter()
+                .flat_map(|&s| {
+                    self.arcs[s as usize]
+                        .iter()
+                        .filter(move |&&(y, _)| y == x)
+                        .map(|&(_, t)| t)
+                })
+                .collect();
+            next.sort_unstable();
+            next.dedup();
+            cur.push(x);
+            let ok = self.walk(&next, cur, out, limit, max_len);
+            cur.pop();
+            if !ok {
+                return false;
+            }
         }
+        true
     }
-    true
 }
 
 /// Edit ball construction over units (a unit is a base letter and its marks, as a token string).
@@ -189,17 +191,6 @@ pub mod build {
                 }
             }
         }
-        let mut sc = ReduceScratch::default();
-        sc.begin();
-        for s in 0..arcs.len() {
-            let from = sc.arcs.len();
-            sc.arcs.extend(arcs[s].iter().copied());
-            sc.close_node(finals[s], sc.eps.len(), from);
-        }
-        let mut work = 0u64;
-        let nfa = sc
-            .reduce(&mut work, (u64::MAX, u64::MAX), None)
-            .unwrap_or_else(|_| TokenNfa::empty());
-        Ball { nfa }
+        Ball { finals, arcs }
     }
 }
