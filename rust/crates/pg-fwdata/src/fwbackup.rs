@@ -88,15 +88,16 @@ pub(crate) fn import_fwbackup(
     lean: bool,
 ) -> Result<(Snapshot, ImportReport), ImportError> {
     let (graph, stem, ldml) = read_backup(path)?;
-    let (mut snapshot, warnings) = if lean {
+    let (mut snapshot, mut warnings) = if lean {
         extract::extract_lean(&graph, &stem)?
     } else {
         extract::extract(&graph, &stem)?
     };
     let stored_analyses =
         extract::stored_analyses(&graph, &snapshot.project.vernacular_writing_systems);
-    let wordform_spellings =
+    let (wordform_spellings, spelling_warnings) =
         extract::wordform_spellings(&graph, &snapshot.project.vernacular_writing_systems);
+    warnings.extend(spelling_warnings);
     apply_ldml(&mut snapshot, &ldml);
     Ok((
         snapshot,
@@ -113,11 +114,12 @@ pub(crate) fn import_fwbackup_measured(
     path: &Path,
 ) -> Result<(Snapshot, ImportReport, InventoryDelta), ImportError> {
     let (graph, stem, ldml) = read_backup(path)?;
-    let (mut snapshot, warnings, recorder) = extract::extract_recording(&graph, &stem)?;
+    let (mut snapshot, mut warnings, recorder) = extract::extract_recording(&graph, &stem)?;
     let stored_analyses =
         extract::stored_analyses(&graph, &snapshot.project.vernacular_writing_systems);
-    let wordform_spellings =
+    let (wordform_spellings, spelling_warnings) =
         extract::wordform_spellings(&graph, &snapshot.project.vernacular_writing_systems);
+    warnings.extend(spelling_warnings);
     apply_ldml(&mut snapshot, &ldml);
     if let Err(violation) = recorder.check_invariants() {
         panic!("import_fwbackup_measured: selection recorder invariant violated: {violation}");

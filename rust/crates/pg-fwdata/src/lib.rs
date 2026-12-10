@@ -135,8 +135,9 @@ fn import_file_with(path: &Path, lean: bool) -> Result<(Snapshot, ImportReport),
     };
     let stored_analyses =
         extract::stored_analyses(&graph, &snapshot.project.vernacular_writing_systems);
-    let wordform_spellings =
+    let (wordform_spellings, spelling_warnings) =
         extract::wordform_spellings(&graph, &snapshot.project.vernacular_writing_systems);
+    warnings.extend(spelling_warnings);
     let (ldml, ldml_warning) = read_sibling_writing_system_store(path);
     fwbackup::apply_ldml(&mut snapshot, &ldml);
     warnings.extend(ldml_warning);
@@ -169,8 +170,9 @@ pub fn import_file_measured(
         extract::extract_recording(&graph, &filename_stem)?;
     let stored_analyses =
         extract::stored_analyses(&graph, &snapshot.project.vernacular_writing_systems);
-    let wordform_spellings =
+    let (wordform_spellings, spelling_warnings) =
         extract::wordform_spellings(&graph, &snapshot.project.vernacular_writing_systems);
+    warnings.extend(spelling_warnings);
     let (ldml, ldml_warning) = read_sibling_writing_system_store(path);
     fwbackup::apply_ldml(&mut snapshot, &ldml);
     warnings.extend(ldml_warning);
