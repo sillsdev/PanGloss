@@ -1,1 +1,0 @@
-- The `inventory` serve op, the C ABI and the browser binding answer `stemClasses`: every class an added stem can be stored in, with the same fields and `sig_` ids as the `class` of a `stems` choice, and `properNoun` from the project's POS catalog (absent means unknown or not a proper noun); the field is absent for a grammar that cannot hold added stems (#1080)
