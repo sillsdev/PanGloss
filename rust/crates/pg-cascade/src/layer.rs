@@ -130,6 +130,16 @@ impl TokenSet {
         (0..self.universe).filter(move |&t| self.contains(t))
     }
 
+    /// The bitset words, token `t` at bit `t % 64` of word `t / 64`.
+    pub(crate) fn words(&self) -> &[u64] {
+        &self.words
+    }
+
+    /// How many tokens the set holds.
+    pub(crate) fn count(&self) -> u64 {
+        self.words.iter().map(|w| u64::from(w.count_ones())).sum()
+    }
+
     pub fn covers_all(&self) -> bool {
         (0..self.universe).all(|t| self.contains(t))
     }

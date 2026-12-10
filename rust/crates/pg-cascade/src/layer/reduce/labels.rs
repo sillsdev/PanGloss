@@ -110,6 +110,18 @@ impl LabelTable {
         self.acc.fill(0);
     }
 
+    /// Adds the tokens of a bitset of `stride` words to the union.
+    pub(crate) fn acc_add_words(&mut self, words: &[u64]) {
+        for (a, w) in self.acc.iter_mut().zip(words) {
+            *a |= w;
+        }
+    }
+
+    /// Whether the planted `m` is on.
+    pub(super) fn faulted(&self, m: ReduceMutation) -> bool {
+        mutated(self.fault, m)
+    }
+
     /// Adds the members of `label` to the union.
     pub(crate) fn acc_add(&mut self, label: u32) {
         if label & SET == 0 {

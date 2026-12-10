@@ -65,6 +65,8 @@ pub mod chain;
 #[cfg(test)]
 mod nfa_tests;
 #[cfg(test)]
+mod set_arc_tests;
+#[cfg(test)]
 mod tests;
 pub mod trace;
 

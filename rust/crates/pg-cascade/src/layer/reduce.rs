@@ -62,11 +62,13 @@ use rustc_hash::FxHashMap;
 mod compose;
 mod labels;
 mod nfa;
+mod pieces;
 
 pub(crate) use labels::LabelTable;
 pub(crate) use nfa::{ReduceScratch, ReduceStop, TokenNfa};
+pub(crate) use pieces::{SetArc, SetOut, NO_INPUT};
 
-use super::{Arc, Input, Layer, LayerScratch, NfaLayer, StateId, Tag, Token};
+use super::{Arc, Input, Layer, LayerScratch, NfaLayer, Output, StateId, Tag, Token, NO_IMAGE};
 use crate::{Interrupt, InterruptReason};
 
 /// "No token": an epsilon input or an epsilon output in a pair arc.
@@ -89,6 +91,8 @@ pub struct ReduceCaps {
     pub max_states: usize,
     /// Pair arcs, counted for the expanded source and for the subset automaton.
     pub max_arcs: usize,
+    /// A layer whose class arcs expand to more pairs than this skips the subset construction and is quotiented at set level, so its classes are never expanded.
+    pub max_pair_expansion: u64,
     /// Signature entries the bisimulation quotient may build, summed over its rounds.
     pub max_work: u64,
     /// Subset construction work: members stored in subsets plus member arcs scanned, summed.
@@ -111,6 +115,7 @@ impl Default for ReduceCaps {
         ReduceCaps {
             max_states: 1_000_000,
             max_arcs: 20_000_000,
+            max_pair_expansion: 4_000_000,
             max_work: 400_000_000,
             max_subset_work: 100_000_000,
             max_compose_states: 50_000,
@@ -151,6 +156,10 @@ pub(crate) enum ReduceMutation {
     NfaEpsRemovalLosesFinal,
     /// The quotient of a token NFA starts from one block, so final and non-final states merge.
     NfaQuotientIgnoresFinals,
+    /// Arcs of one set-level row merge whatever their targets.
+    SetPiecesMergeIgnoresTarget,
+    /// An image function's members are grouped by output and one group loses a member.
+    SetImageGroupDropsMember,
     /// A union of set labels drops one of its tokens.
     SetUnionDropsToken,
     /// Two different set labels intern to one id when they have as many members.
@@ -503,9 +512,11 @@ impl NfaLayer {
         if self.has_edits {
             return ReducedLayer::Raw(self);
         }
-        if let Some(t) = self.minimal(caps, mutation) {
-            if t.state_count() <= minimal_state_allowance(self.state_count()) {
-                return ReducedLayer::Minimal(t);
+        if self.pair_expansion() <= caps.max_pair_expansion {
+            if let Some(t) = self.minimal(caps, mutation) {
+                if t.state_count() <= minimal_state_allowance(self.state_count()) {
+                    return ReducedLayer::Minimal(t);
+                }
             }
         }
         if let Some(q) = self.quotient(caps, mutation) {
@@ -517,7 +528,7 @@ impl NfaLayer {
     }
 
     /// Sorted, deduplicated pair arcs of state `i`; `None` on an unmapped image (it would read as epsilon).
-    fn pair_arcs(&self, i: usize) -> Option<Vec<Pair>> {
+    pub(crate) fn pair_arcs(&self, i: usize) -> Option<Vec<Pair>> {
         let st = &self.states[i];
         let mut v = Vec::new();
         let out = |a: &super::TableArc, t: u32| match self.output_for(a, t) {
@@ -545,6 +556,122 @@ impl NfaLayer {
         Some(v)
     }
 
+    /// The label of class `c`: a token when it has one member, else an interned set.
+    fn class_label(&self, c: u32, labels: &mut LabelTable) -> u32 {
+        labels.acc_clear();
+        labels.acc_add_words(self.sets[c as usize].words());
+        labels.acc_finish()
+    }
+
+    /// Pairs the expansion of this layer holds before dedup: one per input token of every arc.
+    pub(crate) fn pair_expansion(&self) -> u64 {
+        self.arcs
+            .iter()
+            .map(|a| match a.input {
+                Input::Class(c) => self.sets[c as usize].count(),
+                _ => 1,
+            })
+            .sum()
+    }
+
+    /// Pushes the set-level arcs of state `i` onto `out`, unmerged, each standing for exactly the pairs [`Self::pair_arcs`] lists for it. `false` on an unmapped image (it would read as epsilon), as `pair_arcs` says `None`.
+    pub(crate) fn set_arcs(
+        &self,
+        i: usize,
+        labels: &mut LabelTable,
+        out: &mut Vec<SetArc>,
+    ) -> bool {
+        let st = &self.states[i];
+        for &ai in &st.eps {
+            let a = &self.arcs[ai as usize];
+            let o = match a.output {
+                Output::Eps => SetOut::Eps,
+                Output::Tok(x) => SetOut::Any(x),
+                Output::Same | Output::Image(_) => continue,
+            };
+            out.push(SetArc {
+                input: NO_INPUT,
+                out: o,
+                to: a.to,
+            });
+        }
+        for &(t, ai) in &st.toks {
+            let a = &self.arcs[ai as usize];
+            let o = match a.output {
+                Output::Eps => SetOut::Eps,
+                Output::Tok(x) => SetOut::Any(x),
+                Output::Same => SetOut::Any(t),
+                Output::Image(k) => match self.images[k as usize][t as usize] {
+                    NO_IMAGE => return false,
+                    x => SetOut::Any(x),
+                },
+            };
+            out.push(SetArc {
+                input: t,
+                out: o,
+                to: a.to,
+            });
+        }
+        for &ai in &st.classes {
+            let a = &self.arcs[ai as usize];
+            let Input::Class(c) = a.input else { continue };
+            let input = self.class_label(c, labels);
+            match a.output {
+                Output::Eps => out.push(SetArc {
+                    input,
+                    out: SetOut::Eps,
+                    to: a.to,
+                }),
+                Output::Tok(x) => out.push(SetArc {
+                    input,
+                    out: SetOut::Any(x),
+                    to: a.to,
+                }),
+                Output::Same => out.push(SetArc {
+                    input,
+                    out: SetOut::Same,
+                    to: a.to,
+                }),
+                Output::Image(k) => {
+                    let image = &self.images[k as usize];
+                    let mut by: Vec<(u32, u32)> = Vec::new();
+                    for t in self.sets[c as usize].iter() {
+                        if image[t as usize] == NO_IMAGE {
+                            return false;
+                        }
+                        by.push((image[t as usize], t));
+                    }
+                    by.sort_unstable();
+                    let mut r = 0;
+                    while r < by.len() {
+                        let mut e = r + 1;
+                        while e < by.len() && by[e].0 == by[r].0 {
+                            e += 1;
+                        }
+                        let mut group = &by[r..e];
+                        if labels.faulted(ReduceMutation::SetImageGroupDropsMember)
+                            && group.len() > 1
+                        {
+                            group = &group[1..];
+                        }
+                        labels.acc_clear();
+                        for &(_, t) in group {
+                            labels.acc_add(t);
+                        }
+                        let input = labels.acc_finish();
+                        out.push(SetArc {
+                            input,
+                            out: SetOut::Any(by[r].0),
+                            to: a.to,
+                        });
+                        r = e;
+                    }
+                }
+            }
+        }
+        true
+    }
+
     /// Determinise over the pair alphabet, trim, minimise. `None` past a cap.
     fn minimal(&self, caps: ReduceCaps, mutation: Mutation) -> Option<TableLayer> {
         #[cfg(test)]
@@ -561,14 +688,20 @@ impl NfaLayer {
         minimise_pairs(self.universe, self.start, src, &finals, caps, mutation)
     }
 
-    /// The coarsest strong bisimulation, tags and weights ignored. `None` past `caps.max_work`.
+    /// The coarsest strong bisimulation of the set-level arcs, tags and weights ignored: states merge only when their arcs, merged per target block, are equal as written, so merged states are bisimilar over the pairs. `None` past `caps.max_work`.
     fn quotient(&self, caps: ReduceCaps, mutation: Mutation) -> Option<QuotientLayer<'_>> {
         let n = self.states.len();
         let mut work = 0u64;
         let mut room = caps.max_arcs;
-        let mut src: Vec<Vec<Pair>> = Vec::with_capacity(n);
+        let mut labels = LabelTable::default();
+        labels.begin_word(self.universe, mutation);
+        let mut src: Vec<Vec<SetArc>> = Vec::with_capacity(n);
         for i in 0..n {
-            let v = self.pair_arcs(i)?;
+            let mut v = Vec::new();
+            if !self.set_arcs(i, &mut labels, &mut v) {
+                return None;
+            }
+            labels.merge_set_arcs(&mut v, 0, &mut work);
             room = room.checked_sub(v.len())?;
             src.push(v);
         }
@@ -579,7 +712,7 @@ impl NfaLayer {
             .collect::<std::collections::BTreeSet<_>>()
             .len();
         loop {
-            let mut sigs: Vec<(u32, Vec<Pair>)> = Vec::with_capacity(n);
+            let mut sigs: Vec<(u32, Vec<SetArc>)> = Vec::with_capacity(n);
             for i in 0..n {
                 let mut v = src[i].clone();
                 work += v.len() as u64 + 1;
@@ -588,15 +721,17 @@ impl NfaLayer {
                 }
                 for p in &mut v {
                     if mutated(mutation, ReduceMutation::QuotientIgnoresOutput) {
-                        p.1 = NOSYM;
+                        p.out = SetOut::Eps;
                     }
-                    p.2 = block[p.2 as usize];
+                    p.to = block[p.to as usize];
                 }
-                v.sort_unstable();
-                v.dedup();
+                labels.merge_set_arcs(&mut v, 0, &mut work);
+                if work > caps.max_work {
+                    return None;
+                }
                 sigs.push((block[i], v));
             }
-            let mut ids: HashMap<&(u32, Vec<Pair>), u32> = HashMap::new();
+            let mut ids: HashMap<&(u32, Vec<SetArc>), u32> = HashMap::new();
             let mut next = Vec::with_capacity(n);
             for sig in &sigs {
                 let fresh = ids.len() as u32;
