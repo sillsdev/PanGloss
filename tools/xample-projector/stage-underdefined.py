@@ -110,11 +110,15 @@ def stage(source, destination):
         raise ValueError('refusing to overwrite staged evidence; select a fresh --out-dir')
     destination.mkdir(parents=True)
     first = source / measurement.CASES[0][0] / 'off/response.json'
-    pins = read(first)['assemblyVersions']
+    capture = read(first)
+    pins = capture['assemblyVersions']
     fwdir = Path(measurement.ENV.get('PANGLOSS_FIELDWORKS_DIR', 'C:/Program Files/SIL/FieldWorks 9'))
-    # The native runtime pin verifies the loaded xample.dll equals xample64.dll.
+    # The capture names its pin set's XAmple DLL; the loaded xample.dll must equal it.
+    if 'xampleDll' not in capture or 'pinSet' not in capture:
+        raise ValueError(f'{first} predates pinSet/xampleDll (written by an older projector build); regenerate the measurements with the current build, which records both')
+    xample_dll = capture['xampleDll']
     binaries = {name: {'fileVersion': version, 'sha256': digest(fwdir / name)} for name, version in pins.items()}
-    binaries['xample.dll'] = {'fileVersion': pins['xample64.dll'], 'sha256': digest(fwdir / 'xample.dll')}
+    binaries['xample.dll'] = {'fileVersion': pins[xample_dll], 'sha256': digest(fwdir / 'xample.dll')}
     measurement.write_json(destination / 'engine-provenance.json', {
         'schemaVersion': 1, 'recordedUtc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
         'binaries': binaries, 'projectorExeSha256': digest(measurement.EXE),

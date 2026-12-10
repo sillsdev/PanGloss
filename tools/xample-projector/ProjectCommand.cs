@@ -88,6 +88,8 @@ namespace XampleProjector
 				[Fields.SchemaVersion] = SchemaVersion.Current,
 				[Fields.Mode] = "project",
 				[Fields.FieldWorksVersion] = InspectCommand.FieldWorksVersion(fieldWorksDir),
+				[Fields.PinSet] = FieldWorksPins.Selected.Name,
+				[Fields.XampleDll] = FieldWorksPins.Selected.XampleDllName,
 				[Fields.AssemblyVersions] = AssemblyVersionsJson(fieldWorksDir),
 				// Relative to --out-dir (same base generated[].path uses), so a captured
 				// response.json never leaks the machine-specific absolute path it was produced
@@ -104,7 +106,7 @@ namespace XampleProjector
 		private static JObject AssemblyVersionsJson(string fieldWorksDir)
 		{
 			var obj = new JObject();
-			foreach (var pin in FieldWorksPins.ExpectedFileVersions)
+			foreach (var pin in FieldWorksPins.Selected.Files)
 			{
 				var path = Path.Combine(fieldWorksDir, pin.Key);
 				obj[pin.Key] = File.Exists(path)

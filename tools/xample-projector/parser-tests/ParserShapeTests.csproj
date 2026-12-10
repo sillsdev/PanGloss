@@ -29,6 +29,9 @@
     <Compile Include="..\EngineWordCheck.cs" />
     <Compile Include="..\EncliticPairing.cs" />
     <Compile Include="..\FieldWorksEnvironmentSyntax.cs" />
+    <Compile Include="..\PinSet.cs" />
+    <Compile Include="..\XampleSupportFiles.cs" />
+    <Compile Include="..\Sha256.cs" />
   </ItemGroup>
 
 

@@ -20,6 +20,8 @@ namespace XampleProjector
 		internal const string Mode = "mode";
 		internal const string FieldWorksVersion = "fieldWorksVersion";
 		internal const string AssemblyVersions = "assemblyVersions";
+		internal const string PinSet = "pinSet";
+		internal const string XampleDll = "xampleDll";
 		internal const string SourcePath = "sourcePath";
 		internal const string SourceSha256 = "sourceSha256";
 		internal const string ProjectName = "projectName";

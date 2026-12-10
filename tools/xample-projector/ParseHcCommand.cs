@@ -63,8 +63,8 @@ namespace XampleProjector
 				}
 				JsonWriter.WriteFile(output, new JObject
 				{
-					["schemaVersion"] = 1, ["mode"] = "parse-hc",
-					["engineVersion"] = FieldWorksPins.ExpectedFileVersions["SIL.Machine.Morphology.HermitCrab.dll"],
+					["schemaVersion"] = 1, ["mode"] = "parse-hc", [Fields.PinSet] = FieldWorksPins.Selected.Name,
+					["engineVersion"] = FieldWorksPins.Selected.Files["SIL.Machine.Morphology.HermitCrab.dll"],
 					["sourceSha256"] = Sha256.OfFile(project), ["hcXmlSha256"] = Sha256.OfFile(xml),
 					["diagnostics"] = new JArray(logger.Diagnostics.Select(d => new JObject { ["kind"] = d.Kind, ["message"] = d.Message })),
 					["characterDefinitions"] = new JArray(language.Strata[0].CharacterDefinitionTable.Select(c =>

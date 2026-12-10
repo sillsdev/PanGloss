@@ -1322,7 +1322,9 @@ try {
 	$mprFeatures = '<MorphologicalPhonologicalRuleFeatures><MorphologicalPhonologicalRuleFeature id="mprA">a</MorphologicalPhonologicalRuleFeature></MorphologicalPhonologicalRuleFeatures>'
 	$encliticRefusals = @(
 		# The pairing itself.
-		@{ Name = 'clitic rule without an --enclitic-of partner'; Edits = @(); Args = @('--enclitic-of', 'eY=mrY'); Expect = @('mrX', 'enclitic-of') },
+		# author derives a pair by shape (EncliticPairing.DeriveEncliticPairs, AuthorCommand.cs:101), so mrX is refused only when no
+		# Clitics entry carries its shape x: eX's allomorph is changed to k, leaving mrX with no copy to derive and no --enclitic-of.
+		@{ Name = 'clitic rule without an --enclitic-of partner'; Edits = @(, @('<Allomorph id="aX"><PhoneticShape>x</PhoneticShape></Allomorph>', '<Allomorph id="aX"><PhoneticShape>k</PhoneticShape></Allomorph>')); Args = @('--enclitic-of', 'eY=mrY'); Expect = @('mrX', 'enclitic-of') },
 		@{ Name = 'two partners for one clitic rule'; Edits = @(); Args = @('--enclitic-of', 'eX=mrX', '--enclitic-of', 'eK=mrX', '--enclitic-of', 'eY=mrY'); Expect = @('mrX', 'exactly one') },
 		@{ Name = 'partner that is not a LexicalEntry'; Edits = @(); Args = @('--enclitic-of', 'eNope=mrX', '--enclitic-of', 'eY=mrY'); Expect = @('eNope', 'LexicalEntry') },
 		@{ Name = 'partner declared in the first stratum'; Edits = @(); Args = @('--enclitic-of', 'eK=mrX', '--enclitic-of', 'eY=mrY'); Expect = @('eK', 'first Stratum', 'Clitics') },

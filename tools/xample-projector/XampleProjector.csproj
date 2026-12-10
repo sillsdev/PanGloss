@@ -21,6 +21,26 @@
     <FieldWorksDir Condition="'$(FieldWorksDir)'==''">C:\Program Files\SIL\FieldWorks 9</FieldWorksDir>
   </PropertyGroup>
 
+  <!--
+    A FieldWorksDir property (a machine-level environment variable of that name is read as one)
+    wins over PANGLOSS_FIELDWORKS_DIR above, so the build could compile against a different
+    FieldWorks than the one the tool will probe at runtime. Refuse that rather than build against
+    the wrong one.
+  -->
+  <Target Name="RefuseDivergentFieldWorksDir" BeforeTargets="BeforeResolveReferences;CoreCompile">
+    <PropertyGroup>
+      <!-- The directory the tool probes at runtime: PANGLOSS_FIELDWORKS_DIR, else Program.DefaultFieldWorksDir. -->
+      <_PgFwRuntime Condition="'$(PANGLOSS_FIELDWORKS_DIR)'!=''">$([MSBuild]::NormalizeDirectory('$(PANGLOSS_FIELDWORKS_DIR)'))</_PgFwRuntime>
+      <_PgFwRuntime Condition="'$(PANGLOSS_FIELDWORKS_DIR)'==''">$([MSBuild]::NormalizeDirectory('C:\Program Files\SIL\FieldWorks 9'))</_PgFwRuntime>
+      <_PgFwBuild>$([MSBuild]::NormalizeDirectory('$(FieldWorksDir)'))</_PgFwBuild>
+      <_PgFwSame>$([System.String]::Equals('$(_PgFwRuntime)', '$(_PgFwBuild)', System.StringComparison.OrdinalIgnoreCase))</_PgFwSame>
+    </PropertyGroup>
+    <Error Condition="'$(PANGLOSS_FIELDWORKS_DIR)'=='' and '$(_PgFwSame)'!='True'"
+           Text="FieldWorksDir ($(FieldWorksDir)) is set but PANGLOSS_FIELDWORKS_DIR is not, so the build would compile against FieldWorksDir while the tool probes the default directory at runtime. Set PANGLOSS_FIELDWORKS_DIR to the same directory." />
+    <Error Condition="'$(PANGLOSS_FIELDWORKS_DIR)'!='' and '$(_PgFwSame)'!='True'"
+           Text="FieldWorksDir ($(FieldWorksDir)) differs from PANGLOSS_FIELDWORKS_DIR ($(PANGLOSS_FIELDWORKS_DIR)); the build would compile against one and the tool run against the other. Set both to the same directory, or clear the FieldWorksDir environment variable (the machine-level one included)." />
+  </Target>
+
   <ItemGroup>
     <!-- SIL.FieldWorks.Common.FwUtils: FwRegistryHelper, FwUtils.InitializeIcu -->
     <Reference Include="FwUtils">
