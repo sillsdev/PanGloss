@@ -3439,7 +3439,7 @@
       "description": "The answer to `suggest`.",
       "properties": {
         "maxEditsApplied": {
-          "description": "The most edits the search made: `maxEdits` (default 2), at most 1 without the screen.",
+          "description": "The most edits any group's search made (each group's own is `results[].maxEditsApplied`).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -3452,12 +3452,15 @@
           "type": "array"
         },
         "screen": {
-          "allOf": [
+          "anyOf": [
             {
               "$ref": "#/definitions/ScreenState"
+            },
+            {
+              "type": "null"
             }
           ],
-          "description": "`used`, or `unavailable` (a build without the screen) or `refused` (the grammar's layers); the last two cap edits at 1."
+          "description": "`used`, or `unavailable` (a build without the screen) or `refused` (the grammar's layers); the last two cap edits at 1. Describes the grammar screen only: absent when no language of the answer is a grammar's, and a client must not read absence as \"slow\"."
         },
         "word": {
           "description": "The word in NFC.",
@@ -3466,7 +3469,6 @@
       },
       "required": [
         "word",
-        "screen",
         "maxEditsApplied",
         "results"
       ],
@@ -3499,11 +3501,25 @@
           },
           "type": "array"
         },
+        "maxEditsApplied": {
+          "description": "The most edits this group's search made: for a grammar `maxEdits` (at most 1 without the screen), for a dictionary `maxEdits` capped by the pack manifest's `max_edit_distance`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "screenedOut": {
           "description": "Candidates the screen proved unparsable; 0 on a build without it.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "source": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Source"
+            }
+          ],
+          "description": "The language's one spelling source. A `dictionary` group is the pack's own suggestions (Spellbook's order, word breaks last) and its `screenedOut` and `verified` are 0."
         },
         "status": {
           "$ref": "#/definitions/SuggestStatus"
@@ -3520,7 +3536,7 @@
           "description": "Why the search stopped early: `deadline`, `cancelled` or `max_suggestions`."
         },
         "suggestions": {
-          "description": "Cheapest first: case, diacritic, edit; then fewest edits; then generation order.",
+          "description": "A grammar's: cheapest first (case, diacritic, edit; then fewest edits; then generation order). A dictionary's: the pack's order with candidates containing whitespace after every single-word candidate.",
           "items": {
             "$ref": "#/definitions/Suggestion"
           },
@@ -3534,7 +3550,9 @@
         }
       },
       "required": [
+        "source",
         "status",
+        "maxEditsApplied",
         "suggestions",
         "complete",
         "limits",
