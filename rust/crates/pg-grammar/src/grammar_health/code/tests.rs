@@ -178,6 +178,7 @@ fn every_catalog_kind_delivers_advice_or_has_a_documented_correction_limit() {
         ("fwdata.dangling-reference", "The owning class and field vary; no universal editable field is established."),
         ("fwdata.unexpected-class", "The owning class and field vary; valid data can expose an importer limitation."),
         ("fwdata.missing-required-field", "The owning class and required field vary by producer."),
+        ("fwdata.conflicting-spelling-marks", "Spelling Status is a wordform list column, not a verified grammar editor destination."),
         ("fwdata.unrecognized-enum-value", "The enum and owner vary; no universal grammar correction is established."),
         ("invalid-source.duplicate-guid", "Internal object identities are not editable grammar fields."),
         ("invalid-source.missing-guid", "Internal object identities are not editable grammar fields."),

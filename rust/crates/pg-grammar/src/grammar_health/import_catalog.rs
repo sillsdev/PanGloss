@@ -218,7 +218,7 @@ fn catalog_entry(code: &ImportWarningCode) -> Option<ImportCodeEntry> {
             DiagnosticLevel::Warning,
             "Wordform marked both correct and incorrect",
             "Two wordforms that differ only in case or normalization carry opposite spelling marks; the check treats the form as incorrect.",
-            "In the FieldWorks wordform list, mark the form either correct or incorrect, then retry the import.",
+            "In Words > Analyses, find the wordforms that differ only in case or normalization and set their Spelling Status to the same value (or undecided), then retry the import.",
             &[],
             Some(PARSER_HELP),
         ),
