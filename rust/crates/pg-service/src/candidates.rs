@@ -46,7 +46,7 @@ pub(crate) fn units(nfd: &str) -> Vec<&str> {
     out
 }
 
-fn lower_nfd(s: &str) -> String {
+pub(crate) fn lower_nfd(s: &str) -> String {
     s.to_lowercase().nfd().collect()
 }
 
@@ -67,6 +67,12 @@ pub(crate) struct Alphabet {
 }
 
 impl Alphabet {
+    /// The units in their fixed order.
+    #[allow(dead_code)] // only the ball seam reads it, and `suggest` has not switched to it yet
+    pub(crate) fn unit_list(&self) -> &[String] {
+        &self.units
+    }
+
     /// Builds the alphabet from text elements, lowercased and split into units.
     pub(crate) fn new<'a>(entries: impl IntoIterator<Item = &'a str>) -> Self {
         let mut seen = HashSet::new();
