@@ -179,23 +179,30 @@ pub enum ScreenState {
 const MAX_EDITS_WITHOUT_SCREEN: u64 = 1;
 
 /// The screen's state: `Unavailable` when the session's background build is not done by the request's own deadline; the build goes on.
-fn screen_state(session: &Session, bounds: &Bounds, timeout: Duration) -> ScreenState {
+fn screen_state(
+    session: &Session,
+    bounds: &Bounds,
+    timeout: Duration,
+) -> Result<ScreenState, ErrorBody> {
     // The screen knows the grammar's own roots only; a supplied root would be screened out of a word it makes valid.
     if session.lexicon_has_roots() {
-        return ScreenState::Unavailable;
+        return Ok(ScreenState::Unavailable);
     }
     #[cfg(feature = "screen")]
     {
         match session.check_screen(&bounds.interrupt_within(timeout)) {
-            Ok(screen) if screen.refusal().is_some() => ScreenState::Refused,
-            Ok(_) => ScreenState::Used,
-            Err(_) => ScreenState::Unavailable,
+            Ok(screen) if screen.refusal().is_some() => Ok(ScreenState::Refused),
+            Ok(_) => Ok(ScreenState::Used),
+            Err(crate::screen::ScreenWaitError::Interrupted(_)) => Ok(ScreenState::Unavailable),
+            Err(crate::screen::ScreenWaitError::BuildFailed(why)) => {
+                Err(ErrorBody::new(ErrorCode::Internal, why))
+            }
         }
     }
     #[cfg(not(feature = "screen"))]
     {
         let _ = (session, bounds, timeout);
-        ScreenState::Unavailable
+        Ok(ScreenState::Unavailable)
     }
 }
 
@@ -628,7 +635,8 @@ pub(crate) fn run(
         || held
             .iter()
             .any(|(_, source)| matches!(source, SpellingSource::Grammar)))
-    .then(|| screen_state(session, bounds, timeout));
+    .then(|| screen_state(session, bounds, timeout))
+    .transpose()?;
     let grammar_edits = request.max_edits.unwrap_or(MAX_EDITS);
     let grammar_edits = if screen == Some(ScreenState::Used) {
         grammar_edits
@@ -835,7 +843,7 @@ mod tests {
             let stopped = Interrupt::from_poll(|| Some(InterruptReason::Deadline));
             assert!(matches!(
                 session.check_screen(&stopped),
-                Err(InterruptReason::Deadline)
+                Err(crate::screen::ScreenWaitError::Interrupted(InterruptReason::Deadline))
             ));
             let answer = ask(&session, json!({"word": "kt", "maxEdits": 2}));
             assert_eq!(answer["screen"], "used", "{answer}");

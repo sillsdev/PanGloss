@@ -236,7 +236,7 @@ fn screen_inner(
     let build_started = Instant::now();
     // a stop asked for during the load, the word-list read or the query file is acted on here, before any build work
     let built = match interrupt.why() {
-        Some(reason) => Err(reason),
+        Some(reason) => Err(pg_service::screen::ScreenWaitError::Interrupted(reason)),
         None => session.screen(&interrupt),
     };
     let build_seconds = build_started.elapsed().as_secs_f64();
@@ -265,7 +265,10 @@ fn screen_inner(
             )?;
             (Some(screen), Some(run))
         }
-        Err(reason) => {
+        Err(pg_service::screen::ScreenWaitError::BuildFailed(why)) => {
+            return Err(cli_error::typed("internal", why));
+        }
+        Err(pg_service::screen::ScreenWaitError::Interrupted(reason)) => {
             build_stop = Some(pg_service::StopReason::from(reason));
             let stopped = ScreenRun::stopped_in_build(&specs, &input.entries, reason);
             (None, Some(stopped))

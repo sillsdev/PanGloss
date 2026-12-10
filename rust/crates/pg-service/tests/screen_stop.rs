@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use pg_cascade::{Interrupt, InterruptReason};
 use pg_parse::EngineConfig;
+use pg_service::screen::ScreenWaitError;
 use pg_service::{CallCtx, CancelToken, GrammarSource, LoadReport, Request, Session};
 use serde_json::{json, Value};
 
@@ -66,7 +67,7 @@ fn a_request_stopped_while_waiting_leaves_the_build_to_finish() {
             let session = session(xml);
             let polls = Arc::new(AtomicUsize::new(0));
             let stopped = session.screen(&after(0, reason, &polls));
-            assert_eq!(stopped.err(), Some(reason));
+            assert_eq!(stopped.err(), Some(ScreenWaitError::Interrupted(reason)));
             session
                 .screen(&Interrupt::never())
                 .expect("the build the stopped request left running finishes");

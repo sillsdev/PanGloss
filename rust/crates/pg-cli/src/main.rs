@@ -435,7 +435,7 @@ fn main() -> ExitCode {
     }
     // The analysis cascade recurses to the depth of a word's unapplication chain, which on heavy corpus words exceeds the default 8 MiB main-thread stack, so the whole batch runs on a worker thread with a generous stack.
     std::thread::Builder::new()
-        .stack_size(1 << 30) // 1 GiB
+        .stack_size(pg_service::WORKER_STACK_BYTES)
         .spawn(run)
         .expect("spawn worker")
         .join()
@@ -1017,7 +1017,7 @@ fn parse_batch_in_order<T: Send>(
     if words.is_empty() {
         return Vec::new();
     }
-    let mut pool_builder = rayon::ThreadPoolBuilder::new().stack_size(1 << 30);
+    let mut pool_builder = rayon::ThreadPoolBuilder::new().stack_size(pg_service::WORKER_STACK_BYTES);
     if max_threads > 0 {
         pool_builder = pool_builder.num_threads(max_threads);
     }
@@ -1054,7 +1054,7 @@ fn parse_batch_with_stats(
     if words.is_empty() {
         return Ok(Vec::new());
     }
-    let mut pool_builder = rayon::ThreadPoolBuilder::new().stack_size(1 << 30);
+    let mut pool_builder = rayon::ThreadPoolBuilder::new().stack_size(pg_service::WORKER_STACK_BYTES);
     if max_threads > 0 {
         pool_builder = pool_builder.num_threads(max_threads);
     }
@@ -1804,7 +1804,7 @@ fn run_batch_impl(
         // Parse on a fresh thread: the batch worker's glibc arena holds the fragmented grammar-load heap, which made `--threads 1` burn ~2x the CPU of `--threads 2` on a large grammar (#620). A new thread gets an empty arena, as rayon workers do. Same 1 GiB stack as the batch worker; a panic is re-raised below.
         let serial = std::thread::scope(|scope| -> std::thread::Result<Result<(), String>> {
             std::thread::Builder::new()
-                .stack_size(1 << 30)
+                .stack_size(pg_service::WORKER_STACK_BYTES)
                 .spawn_scoped(scope, || -> Result<(), String> {
         // Legacy sequential path: STARTED sentinel + per-line flush, crash-resumable.
         if phase_marks && !word_phase_marks {

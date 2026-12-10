@@ -573,7 +573,7 @@ impl Session {
     pub fn screen(
         &self,
         interrupt: &pg_cascade::Interrupt,
-    ) -> Result<&crate::screen::ScreenSession, pg_cascade::InterruptReason> {
+    ) -> Result<&crate::screen::ScreenSession, crate::screen::ScreenWaitError> {
         self.screens
             .get(crate::screen::builds::Which::Screen, interrupt)
     }
@@ -587,7 +587,7 @@ impl Session {
     pub(crate) fn check_screen(
         &self,
         interrupt: &pg_cascade::Interrupt,
-    ) -> Result<&crate::screen::ScreenSession, pg_cascade::InterruptReason> {
+    ) -> Result<&crate::screen::ScreenSession, crate::screen::ScreenWaitError> {
         if !self.guess_roots {
             return self.screen(interrupt);
         }

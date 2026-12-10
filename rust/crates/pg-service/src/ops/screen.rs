@@ -232,7 +232,12 @@ pub(crate) fn run(
         .collect();
     let screen = match session.screen(&bounds.interrupt()) {
         Ok(screen) => screen,
-        Err(reason) => return Ok(ScreenAnswer::stopped(StopReason::from(reason))),
+        Err(crate::screen::ScreenWaitError::Interrupted(reason)) => {
+            return Ok(ScreenAnswer::stopped(StopReason::from(reason)))
+        }
+        Err(crate::screen::ScreenWaitError::BuildFailed(why)) => {
+            return Err(ErrorBody::new(ErrorCode::Internal, why))
+        }
     };
     let mut rows = Vec::with_capacity(words.len());
     let mut stop_reason = None;

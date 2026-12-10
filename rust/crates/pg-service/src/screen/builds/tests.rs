@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use pg_cascade::{Interrupt, InterruptReason};
 use pg_parse::EngineConfig;
 
+use crate::screen::ScreenWaitError;
 use crate::Session;
 
 const GRAMMAR: &str = include_str!("../../../tests/data/screen-guess-roots-grammar.xml");
@@ -15,11 +16,14 @@ pub(crate) struct Probe {
     pub(crate) started: AtomicUsize,
     pub(crate) finished: AtomicUsize,
     held: AtomicBool,
+    pub(crate) panic_build: AtomicBool,
+    pub(crate) refuse_spawn: AtomicBool,
 }
 
 impl Probe {
     /// Blocks the build at its polls while a test holds it, until the session closes.
     pub(crate) fn hold(&self, closed: &AtomicBool) {
+        assert!(!self.panic_build.load(Ordering::SeqCst), "test build panic");
         while self.held.load(Ordering::SeqCst) && !closed.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -88,7 +92,10 @@ fn a_request_that_times_out_during_the_build_is_unavailable_and_a_later_one_gets
         .held
         .store(true, Ordering::SeqCst);
     let timed_out = session.screen(&within(Duration::from_millis(30)));
-    assert_eq!(timed_out.err(), Some(InterruptReason::Deadline));
+    assert_eq!(
+        timed_out.err(),
+        Some(ScreenWaitError::Interrupted(InterruptReason::Deadline))
+    );
     assert_eq!(
         session
             .screen_builds()
@@ -154,4 +161,38 @@ fn a_refused_build_stays_refused_and_is_never_retried() {
         capped.screen_builds().probe.started.load(Ordering::SeqCst),
         1
     );
+}
+
+#[test]
+fn a_build_that_panics_is_a_kept_internal_failure_and_is_not_retried() {
+    let session = session(false, EngineConfig::cli());
+    session
+        .screen_builds()
+        .probe
+        .panic_build
+        .store(true, Ordering::SeqCst);
+    for _ in 0..3 {
+        match session.screen(&Interrupt::never()) {
+            Err(ScreenWaitError::BuildFailed(why)) => {
+                assert!(why.contains("test build panic") && why.contains("not retried"), "{why}")
+            }
+            other => panic!("expected a failed build, got {:?}", other.map(|_| ())),
+        }
+    }
+    assert_eq!(session.screen_builds().probe.started.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_thread_that_cannot_start_answers_internal_and_the_next_request_tries_again() {
+    let session = session(false, EngineConfig::cli());
+    session
+        .screen_builds()
+        .probe
+        .refuse_spawn
+        .store(true, Ordering::SeqCst);
+    assert!(matches!(
+        session.screen(&Interrupt::never()),
+        Err(ScreenWaitError::BuildFailed(_))
+    ));
+    assert!(session.screen(&Interrupt::never()).unwrap().refusal().is_none());
 }

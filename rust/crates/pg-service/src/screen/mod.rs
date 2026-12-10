@@ -31,6 +31,7 @@ use pg_foma::cascade_intersect::{build_cascade, BuildError};
 use pg_grammar::model::Grammar;
 use serde_json::{json, Value};
 
+pub use builds::ScreenWaitError;
 pub use outcome::Verdict;
 pub use query_file::{parse_queries_text, parse_queries_value, QUERIES_SCHEMA, QUERIES_VERSION};
 pub use run::{ScreenRow, ScreenRun, Tally, Word};
