@@ -163,6 +163,11 @@ fn read_document(request: &LexiconRequest) -> Result<Value, ErrorBody> {
             format!("cannot read lexicon file {path}: {why}"),
         )
     };
+    // Stat first: opening a FIFO blocks until a writer appears.
+    let stat = std::fs::metadata(path).map_err(|e| unreadable(e.to_string()))?;
+    if !stat.is_file() {
+        return Err(unreadable("it is not a regular file".to_string()));
+    }
     let file = std::fs::File::open(path).map_err(|e| unreadable(e.to_string()))?;
     let regular = file
         .metadata()

@@ -252,16 +252,26 @@ fn a_check_during_a_replace_sees_the_old_lexicon_or_the_new_one_never_a_mix() {
             })
             .collect();
         barrier.wait();
+        let mut seen = Vec::new();
         for round in 0..200 {
             let document = if round % 2 == 0 { &with } else { &without };
             let answer = replace(&session, document);
             assert_eq!(answer["type"], "result", "{answer}");
+            if round == 0 || round == 199 {
+                let verdict = session.check_word(
+                    "lumi",
+                    &CallCtx {
+                        cancel: &CancelToken::new(),
+                    },
+                );
+                seen.push((format!("{:?}", verdict.revision), verdict.status));
+            }
         }
         stop.store(true, Ordering::Relaxed);
-        checkers
-            .into_iter()
-            .flat_map(|checker| checker.join().unwrap())
-            .collect()
+        for checker in checkers {
+            seen.extend(checker.join().unwrap());
+        }
+        seen
     });
     // One revision is one lexicon: it has one answer for the word, whichever thread asked and whenever.
     let mut by_revision: BTreeMap<String, Status> = BTreeMap::new();
@@ -272,7 +282,35 @@ fn a_check_during_a_replace_sees_the_old_lexicon_or_the_new_one_never_a_mix() {
             status
         );
     }
-    assert!(!observed.is_empty(), "no checker ran");
+    assert!(
+        by_revision.values().any(|s| matches!(s, Status::Accepted))
+            && by_revision
+                .values()
+                .any(|s| matches!(s, Status::Misspelled)),
+        "both lexicons must have been observed: {by_revision:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fifo_path_is_refused_without_blocking_on_a_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let fifo = dir.path().join("lexicon.fifo");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let path = fifo.clone();
+    std::thread::spawn(move || {
+        let session = session();
+        let _ = tx.send(ask(&session, "lexicon", json!({"path": path})));
+    });
+    let answer = rx
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the request hung on the FIFO");
+    assert_eq!(answer["code"], "lexicon_unreadable", "{answer}");
 }
 
 #[test]
