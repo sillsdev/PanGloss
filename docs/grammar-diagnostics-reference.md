@@ -38,7 +38,7 @@ Pin a page to a release tag: `https://github.com/sillsdev/PanGloss/blob/<tag>/do
 | [grammar.rule.rule-feature-unresolved](diagnostics/grammar.rule.rule-feature-unresolved.md) | Unresolved phonological rule feature |  | In Grammar > Phonological Rules, inspect Required Properties and Excluded Properties on the named rule. Reselect an intended existing property if the reference is stale; if FieldWorks shows a valid selection, report the loading failure. |
 | [migration.inferred-segment-with-feature-rule](diagnostics/migration.inferred-segment-with-feature-rule.md) | Unlisted character matches a feature class |  | If the character is a language phoneme, define its In Orthography as and Phonological Features in Grammar > Phonemes. Otherwise correct the unintended allomorph spelling in Lexicon > Lexicon Edit. |
 
-## Warnings (63)
+## Warnings (64)
 
 | Code | Title | Label | What to do |
 |---|---|---|---|
@@ -80,6 +80,7 @@ Pin a page to a release tag: `https://github.com/sillsdev/PanGloss/blob/<tag>/do
 | [grammar.stem-name.empty-regions](diagnostics/grammar.stem-name.empty-regions.md) | Stem allomorph label has no feature sets |  | In Grammar > Category Edit, inspect Stem Allomorph Labels > Feature Sets and supply an intended Feature Set if the label should constrain an allomorph. Otherwise remove an unintended label assignment in Lexicon > Lexicon Edit. |
 | [grammar.compound-rule.build-failed](diagnostics/grammar.compound-rule.build-failed.md) | Compound rule could not be loaded |  | In Grammar > Compound Rules, check the rule's constituent categories; report it if those categories are valid. |
 | [grammar.compound-rule.side-features-ignored](diagnostics/grammar.compound-rule.side-features-ignored.md) | Compound member inflection features ignored |  | In Grammar > Compound Rules, the stated features have no effect on this side; remove them if they were not intended. |
+| [grammar.compound-rule.before-compounding-not-honoured](diagnostics/grammar.compound-rule.before-compounding-not-honoured.md) | Compound before-compounding option not honoured yet |  | No action is needed for the rest of the grammar. Words that need the option's non-head forms will not be analysed until PanGloss #905 lands. |
 | [grammar.msa.build-failed](diagnostics/grammar.msa.build-failed.md) | Grammatical analysis could not be loaded |  | In Lexicon > Lexicon Edit, inspect the named sense's Grammatical Info. and Grammatical Info. Details. Check Category and the feature values named in the finding. Correct an unintended value; if the analysis is valid, report the loading failure to PanGloss. |
 | [grammar.variant.component-unresolved](diagnostics/grammar.variant.component-unresolved.md) | Unresolved variant component |  | In Lexicon > Lexicon Edit, inspect Variant of and select the intended entry or sense. If FieldWorks displays it correctly, report the reference. |
 | [grammar.allomorph.unsegmentable](diagnostics/grammar.allomorph.unsegmentable.md) | Allomorph could not be segmented |  | In Lexicon > Lexicon Edit, check Lexeme Form or Allomorphs > Form and its Environments as named in the finding. Correct unintended spelling. If the spelling is intended, check Grammar > Phonemes > In Orthography as for every phoneme used in it; report a valid form or environment that still cannot be loaded. |

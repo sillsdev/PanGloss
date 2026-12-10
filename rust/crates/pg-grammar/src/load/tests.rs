@@ -1517,7 +1517,7 @@ fn before_compounding_options_default_to_off() {
 }
 
 #[test]
-fn an_option_the_engine_does_not_honour_is_refused_by_name() {
+fn an_option_the_engine_does_not_honour_loads_off_with_a_warning() {
     for (attrs, own, other) in [
         (
             r#"inflectBeforeCompounding="true""#,
@@ -1530,7 +1530,14 @@ fn an_option_the_engine_does_not_honour_is_refused_by_name() {
             "inflectBeforeCompounding",
         ),
     ] {
-        let text = load(&compound_xml(attrs)).expect_err("refused").to_string();
+        let grammar = load(&compound_xml(attrs)).expect("still loads");
+        let warnings = char_def_skip_warnings(&grammar);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        let text = warnings[0].message.clone();
+        assert_eq!(
+            warnings[0].code,
+            "grammar.compound-rule.before-compounding-not-honoured"
+        );
         assert!(text.contains("NN"), "names the rule: {text}");
         assert!(text.contains(own), "names the option set: {text}");
         assert!(!text.contains(other), "does not name the other: {text}");
@@ -1538,6 +1545,14 @@ fn an_option_the_engine_does_not_honour_is_refused_by_name() {
             text.contains("#905") && text.contains("divergence 143"),
             "points at the issue and the divergence: {text}"
         );
+        let off = load(&compound_xml("")).expect("loads");
+        assert!(char_def_skip_warnings(&off).is_empty());
+        assert_eq!(grammar.mrules.len(), off.mrules.len());
+        for m in &grammar.mrules {
+            if let MorphRuleDef::Compounding(def) = m {
+                assert!(!def.inflect_before_compounding && !def.derive_before_compounding);
+            }
+        }
     }
 }
 

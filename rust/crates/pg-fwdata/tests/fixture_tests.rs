@@ -2358,3 +2358,60 @@ fn reads_the_catalog_source_id_of_a_part_of_speech_and_none_when_absent() {
     assert_eq!(id_of("Noun").as_deref(), Some("ProperNoun"));
     assert_eq!(id_of("Verb"), None);
 }
+
+/// Motif writes the before-compounding options beside `maxApps`; an import reads them and the compiler loads the grammar and warns that the option is not honoured yet (#905).
+#[test]
+fn imported_inflect_before_compounding_loads_with_the_named_warning() {
+    use pg_snapshot::{CompoundConstituentRequirement, CompoundOutcome, CompoundRule};
+    let rule_guid = "00000000-0000-0000-0000-0000000000c1";
+    let dir = tempfile::tempdir().unwrap();
+    // The stock fixture refuses to compile over a dangling environment reference; drop it so only the option decides.
+    let dangling = "<objsur guid=\"00000000-0000-0000-0000-0000000000ff\" t=\"r\" />";
+    let mut source = fixture_source();
+    assert!(source.contains(dangling));
+    source = source.replacen(dangling, "", 1);
+    let old = "&lt;/HC&gt;";
+    assert!(source.contains(old));
+    let new = format!(
+        "{old}&lt;CompoundRules&gt;&lt;CompoundRule guid=&quot;{rule_guid}&quot; inflectBeforeCompounding=&quot;true&quot; deriveBeforeCompounding=&quot;false&quot;/&gt;&lt;/CompoundRules&gt;"
+    );
+    source = source.replacen(old, &new, 1);
+    let path = dir.path().join("variant.fwdata");
+    std::fs::write(&path, source).unwrap();
+
+    let (mut snapshot, _) = pg_fwdata::import_file(&path).unwrap();
+    let options = &snapshot
+        .morphology
+        .parser_parameters
+        .compound_rule_before_compounding;
+    assert_eq!(options.len(), 1);
+    assert_eq!(options[0].compound_rule, rule_guid);
+    assert!(options[0].inflect_before_compounding && !options[0].derive_before_compounding);
+
+    snapshot
+        .morphology
+        .compound_rules
+        .push(CompoundRule::Endocentric {
+            guid: rule_guid.to_string(),
+            name: "Invented".to_string(),
+            disabled: false,
+            head_last: false,
+            left: CompoundConstituentRequirement::default(),
+            right: CompoundConstituentRequirement::default(),
+            overriding: CompoundOutcome::default(),
+        });
+    let (_grammar, warnings) = compile_grammar(&snapshot).expect("still loads");
+    let named: Vec<_> = warnings
+        .iter()
+        .filter(|w| w.code == "grammar.compound-rule.before-compounding-not-honoured")
+        .collect();
+    assert_eq!(named.len(), 1, "{warnings:?}");
+    let text = named[0].message.clone();
+    assert!(
+        text.contains("Invented")
+            && text.contains("inflectBeforeCompounding")
+            && text.contains("#905"),
+        "{text}"
+    );
+    assert!(!text.contains("deriveBeforeCompounding"), "{text}");
+}

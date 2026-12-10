@@ -542,3 +542,69 @@ fn affix_rules_do_not_touch_compound_rule_counts() {
     assert_eq!(p.affix_rule_max_applications.len(), 1);
     assert_eq!(p.compound_rule_max_applications[0].max_applications, 70000);
 }
+
+fn before_compounding(attrs: &str) -> (Vec<(bool, bool)>, usize) {
+    let xml = format!(
+        "<ParserParameters><CompoundRules><CompoundRule guid=\"{G2}\" maxApps=\"2\"{attrs}/></CompoundRules></ParserParameters>"
+    );
+    let (p, issues, _) = parse_with_issues(Some(&xml)).unwrap();
+    assert!(p
+        .compound_rule_before_compounding
+        .iter()
+        .all(|e| e.compound_rule == G2));
+    assert_eq!(p.compound_rule_max_applications.len(), 1);
+    (
+        p.compound_rule_before_compounding
+            .iter()
+            .map(|e| (e.inflect_before_compounding, e.derive_before_compounding))
+            .collect(),
+        issues.len(),
+    )
+}
+
+#[test]
+fn before_compounding_absent_means_off_and_stores_nothing() {
+    assert_eq!(before_compounding(""), (vec![], 0));
+    assert_eq!(
+        before_compounding(" inflectBeforeCompounding=\"false\""),
+        (vec![], 0)
+    );
+}
+
+#[test]
+fn before_compounding_true_and_false_are_read_per_option() {
+    assert_eq!(
+        before_compounding(" inflectBeforeCompounding=\"true\""),
+        (vec![(true, false)], 0)
+    );
+    assert_eq!(
+        before_compounding(" inflectBeforeCompounding=\"false\" deriveBeforeCompounding=\"true\""),
+        (vec![(false, true)], 0)
+    );
+    assert_eq!(
+        before_compounding(" inflectBeforeCompounding=\"true\" deriveBeforeCompounding=\"true\""),
+        (vec![(true, true)], 0)
+    );
+}
+
+#[test]
+fn before_compounding_bad_values_warn_structurally_and_count_as_false() {
+    for bad in ["True", "1", "yes", ""] {
+        let xml = format!(
+            "<ParserParameters><CompoundRules><CompoundRule guid=\"{G2}\" inflectBeforeCompounding=\"{bad}\" deriveBeforeCompounding=\"true\"/></CompoundRules></ParserParameters>"
+        );
+        let (p, issues, _) = parse_with_issues(Some(&xml)).unwrap();
+        assert_eq!(issues.len(), 1, "{bad:?}");
+        assert_eq!(issues[0].code, codes::INVALID_PARSER_PARAMETER.wire());
+        assert!(
+            issues[0].message.contains("inflectBeforeCompounding"),
+            "{}",
+            issues[0].message
+        );
+        let e = &p.compound_rule_before_compounding[0];
+        assert!(
+            !e.inflect_before_compounding && e.derive_before_compounding,
+            "{bad:?}"
+        );
+    }
+}

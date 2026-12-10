@@ -398,6 +398,14 @@ fn catalog_entry(code: &ImportWarningCode) -> Option<ImportCodeEntry> {
             &[("compoundRuleAdvancedEdit", "")],
             Some(PARSER_HELP),
         ),
+        CompoundBeforeCompoundingNotHonoured => entry(
+            DiagnosticLevel::Warning,
+            "Compound before-compounding option not honoured yet",
+            "A compound rule sets Inflect before compounding or Derive before compounding. This build does not honour either option yet, so the rule compiles and parses as if both were off.",
+            "No action is needed for the rest of the grammar. Words that need the option's non-head forms will not be analysed until PanGloss #905 lands.",
+            &[("compoundRuleAdvancedEdit", "")],
+            Some(PARSER_HELP),
+        ),
         MsaBuildFailed => entry(
             DiagnosticLevel::Warning,
             "Grammatical analysis could not be loaded",

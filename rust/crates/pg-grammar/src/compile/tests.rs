@@ -36,6 +36,7 @@ use super::pipeline::compile_project_recording;
 use super::test_support::{assert_grammars_equal, compile_grammar, compile_output};
 use super::{CompiledAllomorphOrder, CompiledMapping};
 
+mod before_compounding_warning_tests;
 mod dropped_class_tests;
 mod unsegmentable_allomorph_tests;
 
@@ -8383,55 +8384,6 @@ fn before_compounding_entry(
 }
 
 #[test]
-fn a_snapshot_that_sets_a_before_compounding_option_is_refused_for_either_rule_shape() {
-    for (inflect, derive, own, other) in [
-        (
-            true,
-            false,
-            "inflectBeforeCompounding",
-            "deriveBeforeCompounding",
-        ),
-        (
-            false,
-            true,
-            "deriveBeforeCompounding",
-            "inflectBeforeCompounding",
-        ),
-    ] {
-        for endo in [true, false] {
-            let (mut snapshot, f) = fixture();
-            snapshot.morphology.compound_rules.push(if endo {
-                endocentric_rule("cr-opt", "Opt")
-            } else {
-                CompoundRule::Exocentric {
-                    guid: "cr-opt".to_string(),
-                    name: "Opt".to_string(),
-                    disabled: false,
-                    left: CompoundConstituentRequirement::default(),
-                    right: CompoundConstituentRequirement::default(),
-                    to: CompoundOutcome {
-                        part_of_speech: Some(f.noun_pos),
-                        ..CompoundOutcome::default()
-                    },
-                }
-            });
-            snapshot
-                .morphology
-                .parser_parameters
-                .compound_rule_before_compounding
-                .push(before_compounding_entry("cr-opt", inflect, derive));
-            let text = compile_output(&snapshot).expect_err("refused").to_string();
-            assert!(text.contains("Opt") && text.contains(own), "{text}");
-            assert!(!text.contains(other), "{text}");
-            assert!(
-                text.contains("#905") && text.contains("divergence 143"),
-                "{text}"
-            );
-        }
-    }
-}
-
-#[test]
 fn both_before_compounding_options_off_leave_every_output_unchanged() {
     let build = |entry: Option<pg_snapshot::CompoundRuleBeforeCompounding>| {
         let (mut snapshot, _f) = fixture();
@@ -8468,7 +8420,7 @@ fn both_before_compounding_options_off_leave_every_output_unchanged() {
 }
 
 #[test]
-fn a_snapshot_that_sets_an_option_is_not_exported_as_hc_xml() {
+fn a_snapshot_that_sets_an_option_exports_without_it_as_hc_xml() {
     let (mut snapshot, _f) = fixture();
     snapshot
         .morphology
@@ -8480,9 +8432,9 @@ fn a_snapshot_that_sets_an_option_is_not_exported_as_hc_xml() {
         .compound_rule_before_compounding
         .push(before_compounding_entry("cr-exp", true, false));
     let text = super::export_hc_xml(&snapshot)
-        .expect_err("refused")
+        .expect_err("compound rules are refused for their own reason")
         .to_string();
-    assert!(text.contains("compoundRuleBeforeCompounding"), "{text}");
+    assert!(!text.contains("compoundRuleBeforeCompounding"), "{text}");
 }
 
 // --- variant of a main entry whose stem allomorphs are all abstract (#926) --------------------

@@ -255,6 +255,8 @@ struct Ro<'a> {
     current_rule: std::cell::RefCell<(String, &'static str)>,
     /// Environments and allomorphs dropped for naming a skipped definition or dropped class.
     dropped_parts: std::cell::RefCell<Vec<crate::model::SkippedAllomorphPart>>,
+    /// Compound before-compounding options dropped because the engine does not honour them yet.
+    dropped_compound_options: std::cell::RefCell<Vec<crate::model::SkippedCompoundOption>>,
 }
 
 /// Everything the loader appends to as it walks the strata.
@@ -369,107 +371,8 @@ fn parse_is_clitic_rule(rule: &Node) -> Result<Option<bool>, GrammarError> {
 
 // Entry point.
 
-/// The subject for an HC XML object: its id is a GUID only when it parses as one, else it is the name.
-fn xml_subject(class: pg_snapshot::FwClass, xml_id: &str) -> pg_snapshot::FwObjectRef {
-    let subject = pg_snapshot::FwObjectRef::new(class);
-    match pg_snapshot::canonical_guid(xml_id) {
-        Some(guid) => subject.guid(guid),
-        None => subject.name(xml_id),
-    }
-}
-
-/// One warning per character definition an HC XML load skipped for a duplicate representation, with the codes the FieldWorks path uses.
-pub fn char_def_skip_warnings(grammar: &Grammar) -> Vec<pg_snapshot::Warning> {
-    use crate::chardef::CharDefKind;
-    use pg_snapshot::ImportWarningCode;
-    let mut warnings: Vec<pg_snapshot::Warning> = grammar
-        .char_tables
-        .iter()
-        .flat_map(|table| table.skipped_duplicates())
-        .map(|skip| {
-            let (code, what) = match skip.kind {
-                CharDefKind::Segment => (ImportWarningCode::PhonemeNfdCollision, "phoneme"),
-                CharDefKind::Boundary => {
-                    (ImportWarningCode::BoundaryNfdCollision, "boundary marker")
-                }
-            };
-            pg_snapshot::Warning::new(
-                code,
-                format!(
-                    "{what} {:?}: representation {:?} is already claimed by {:?}; skipped",
-                    skip.xml_id, skip.representation, skip.claimed_by
-                ),
-            )
-        })
-        .collect();
-    warnings.extend(grammar.skipped_class_members.iter().map(|m| {
-        pg_snapshot::Warning::new(
-            ImportWarningCode::NatclassSegmentsMemberUnresolved,
-            format!(
-                "natural class {:?}: member {:?} was skipped for a duplicate representation; the whole class is dropped",
-                m.class_xml_id, m.definition_xml_id
-            ),
-        )
-    }));
-    let mut per_rule: HashMap<&str, usize> = HashMap::new();
-    warnings.extend(grammar.skipped_pattern_nodes.iter().map(|n| {
-        let ordinal = per_rule.entry(n.rule_xml_id.as_str()).or_insert(0);
-        *ordinal += 1;
-        let class = if n.rule_kind == "metathesis" {
-            pg_snapshot::FwClass::PhMetathesisRule
-        } else {
-            pg_snapshot::FwClass::PhRegularRule
-        };
-        pg_snapshot::Warning::new(
-            ImportWarningCode::RuleNodeDropped,
-            format!(
-                "phonological rule {:?}, dropped node {}: the pattern node naming {:?} is left out because it names no loaded definition (never defined, skipped for a duplicate representation, or a dropped class)",
-                n.rule_xml_id, ordinal, n.referenced_xml_id
-            ),
-        )
-        .with_subject(
-            xml_subject(class, &n.rule_xml_id).field(format!("dropped node {ordinal}")),
-        )
-    }));
-    warnings.extend(grammar.skipped_allomorph_parts.iter().map(|part| {
-        let (code, what) = if part.kind == "environment" {
-            (ImportWarningCode::EnvironmentInvalid, "environment")
-        } else {
-            (ImportWarningCode::AllomorphProcessBuildFailed, "allomorph")
-        };
-        pg_snapshot::Warning::new(
-            code,
-            format!(
-                "{what} {:?} is dropped: it names {:?}, which names no loaded definition (never defined, skipped for a duplicate representation, or a dropped class)",
-                part.xml_id, part.referenced_xml_id
-            ),
-        )
-        .with_subject(xml_subject(
-            if part.kind == "environment" {
-                pg_snapshot::FwClass::PhEnvironment
-            } else {
-                pg_snapshot::FwClass::MoForm
-            },
-            &part.xml_id,
-        ))
-    }));
-    warnings.extend(
-        grammar
-            .skipped_prules
-            .iter()
-            .filter(|rule| rule.reason.contains("duplicate representation"))
-            .map(|rule| {
-                pg_snapshot::Warning::new(
-                    ImportWarningCode::RuleBuildFailed,
-                    format!(
-                        "phonological rule {:?} was dropped: {}",
-                        rule.guid, rule.reason
-                    ),
-                )
-            }),
-    );
-    warnings
-}
+mod skip_warnings;
+pub use skip_warnings::char_def_skip_warnings;
 
 /// Load a full HermitCrab XML grammar into the frozen `Grammar` runtime tables.
 ///
@@ -672,6 +575,7 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
         dropped_nodes: std::cell::RefCell::new(Vec::new()),
         current_rule: std::cell::RefCell::new((String::new(), "rewrite")),
         dropped_parts: std::cell::RefCell::new(Vec::new()),
+        dropped_compound_options: std::cell::RefCell::new(Vec::new()),
     };
 
     // --- phonological rules -------------------------------------------------------------------
@@ -837,6 +741,7 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
 
     // All borrows of `phon` (via `ro`) have ended; the grammar takes ownership of its phonology so ids stay resolvable downstream.
     let ro_dropped_parts = ro.dropped_parts.take();
+    let ro_dropped_compound_options = ro.dropped_compound_options.take();
     let (phon_features, char_tables) = phon.into_parts();
 
     let mut grammar = Grammar {
@@ -859,6 +764,7 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
         skipped_class_members,
         skipped_pattern_nodes: ro_dropped_nodes,
         skipped_allomorph_parts: ro_dropped_parts,
+        skipped_compound_options: ro_dropped_compound_options,
         rejected_kinds: Default::default(),
         unplaced_environments: Default::default(),
         class_names_collide: false,
@@ -2171,8 +2077,20 @@ fn try_load_compounding_rule(
         None => 1,
     };
 
-    let inflect_before_compounding = parse_strict_bool(comp, "inflectBeforeCompounding")?;
-    let derive_before_compounding = parse_strict_bool(comp, "deriveBeforeCompounding")?;
+    // The engine does not honour either option yet (#905, divergence 143) and hc.dll does not know them: load the rule with both off and record one warning per rule.
+    let inflect_set = parse_strict_bool(comp, "inflectBeforeCompounding")?;
+    let derive_set = parse_strict_bool(comp, "deriveBeforeCompounding")?;
+    let dropped = crate::compile::compounding::before_compounding_names(inflect_set, derive_set);
+    if !dropped.is_empty() {
+        ro.dropped_compound_options
+            .borrow_mut()
+            .push(crate::model::SkippedCompoundOption {
+                rule_xml_id: comp.attr("id").unwrap_or("").to_string(),
+                rule_name: comp.text_of("Name").map(str::to_string),
+                options: dropped,
+            });
+    }
+    let (inflect_before_compounding, derive_before_compounding) = (false, false);
 
     let mut subrules = Vec::new();
     for sub in comp
@@ -2207,7 +2125,6 @@ fn try_load_compounding_rule(
         obligatory_features,
         subrules,
     };
-    crate::compile::compounding::refuse_before_compounding(&def)?;
     acc.mrules.push(MorphRuleDef::Compounding(def));
     Ok(Some(mrule_id))
 }
