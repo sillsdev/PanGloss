@@ -682,3 +682,47 @@ fn passes_are_counted_per_stratum() {
         .collect();
     assert_eq!(passes, vec![2, 1], "{:?}", acct.template_chains);
 }
+
+#[test]
+fn interior_rules_before_two_passes_need_a_pass_layer_each() {
+    // Infix twice, then a non-final pass, then a final pass: four events, so four pass zones.
+    let a = Template {
+        is_final: false,
+        slots: vec![slot(true, &[0])],
+    };
+    let b = Template {
+        is_final: true,
+        slots: vec![slot(true, &[1])],
+    };
+    let mut infix = list_rule("", "");
+    infix.infix = "m";
+    infix.max_apps = 2;
+    let x = xml(&[stratum(
+        "unordered",
+        vec![slot_rule("", "k"), slot_rule("", "s"), infix],
+        vec![a, b],
+    )]);
+    let mut words = vec![String::from("t")];
+    let mut frontier = words.clone();
+    for _ in 0..5 {
+        let mut next = Vec::new();
+        for w in &frontier {
+            for c in ["a", "k", "s", "m"] {
+                next.push(format!("{w}{c}"));
+            }
+        }
+        words.extend(next.iter().cloned());
+        frontier = next;
+    }
+    let (rows, acct) = screen_rows(&x, 6, &words);
+    assert_eq!(chained(&acct), Some(2), "{:?}", acct.template_chains);
+    assert!(assert_superset(&rows) > 0);
+    assert!(
+        rows.iter().any(|r| r.word == "tammks" && r.hc > 0),
+        "HC accepts {:?}",
+        rows.iter()
+            .filter(|r| r.hc > 0)
+            .map(|r| r.word.as_str())
+            .collect::<Vec<_>>()
+    );
+}
