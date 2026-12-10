@@ -1,0 +1,1 @@
+- `screen` also composes tag-writing layers and repeated blocks of up to three copies, and keeps a composition up to 600% of the layers it replaces: instructions per word fall 1.9x on tam and 1.8x on sme with the same rows (#1024)
