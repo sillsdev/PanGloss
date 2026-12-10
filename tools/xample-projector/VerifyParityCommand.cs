@@ -100,6 +100,7 @@ namespace XampleProjector
 				var structure = new Dictionary<string, object>();
 				ParityStructure.CheckMorphologicalRules(hcDoc, grammar, structure);
 				ParityStructure.CheckLexicalEntries(hcDoc, grammar, structure);
+				ParityStructure.CheckPhonologicalRules(hcDoc, grammar, structure);
 				CheckCharacterTable(hcDoc, grammar, report);
 				ParityStructure.CheckSlotOrder(hcDoc, grammar, structure);
 				foreach (var kv in structure)
@@ -312,6 +313,13 @@ namespace XampleProjector
 			}
 			foreach (var feature in grammar.MprFeatures)
 				Resolve(feature.Id, "CmPossibility");
+			foreach (var rule in grammar.PhonologicalRules)
+				Resolve(rule.Id, rule.IsMetathesis ? "PhMetathesisRule" : "PhRegularRule");
+			// HCLoader applies rules in PhonRulesOS order (HCLoader.cs:315), which author writes in the stratum's listed order.
+			var expectedRuleOrder = grammar.PhonologicalRules.Select(r => guidMap[r.Id]).ToList();
+			var actualRuleOrder = cache.LanguageProject.PhonologicalDataOA.PhonRulesOS.Select(r => r.Guid).ToList();
+			if (!actualRuleOrder.SequenceEqual(expectedRuleOrder))
+				throw new ParityMismatchException($"PhonRulesOS guid order [{string.Join(",", actualRuleOrder)}] does not match the fixture's phonological rules in listed order [{string.Join(",", expectedRuleOrder)}]");
 			foreach (var rule in grammar.MorphologicalRules.Values)
 			{
 				Resolve(rule.Id, "LexEntry");

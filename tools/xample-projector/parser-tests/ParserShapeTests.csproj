@@ -19,6 +19,8 @@
   <ItemGroup>
     <Compile Include="..\GrammarParser.cs" />
     <Compile Include="..\GrammarModel.cs" />
+    <Compile Include="..\PhonologicalRuleModel.cs" />
+    <Compile Include="..\PhonologicalRuleParser.cs" />
     <Compile Include="..\GrammarAuthorException.cs" />
     <Compile Include="..\IdRegistry.cs" />
     <Compile Include="..\ParityStructure.cs" />

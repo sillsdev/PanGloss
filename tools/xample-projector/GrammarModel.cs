@@ -173,6 +173,8 @@ namespace XampleProjector
 		internal IReadOnlyList<SegmentNaturalClassModel> NaturalClasses { get; set; } = System.Array.Empty<SegmentNaturalClassModel>();
 		internal IReadOnlyList<FeatureNaturalClassModel> FeatureNaturalClasses { get; set; } = System.Array.Empty<FeatureNaturalClassModel>();
 		internal IReadOnlyList<MprFeatureModel> MprFeatures { get; set; } = System.Array.Empty<MprFeatureModel>();
+		/// <summary>In the order the stratum lists them, which is the order HCLoader applies them (PhonRulesOS order).</summary>
+		internal IReadOnlyList<PhonologicalRuleModel> PhonologicalRules { get; set; } = System.Array.Empty<PhonologicalRuleModel>();
 		internal IReadOnlyDictionary<string, MorphologicalRuleModel> MorphologicalRules { get; set; }
 		internal IReadOnlyList<AffixTemplateModel> AffixTemplates { get; set; } = System.Array.Empty<AffixTemplateModel>();
 		internal IReadOnlyList<LexicalEntryModel> LexicalEntries { get; set; } = System.Array.Empty<LexicalEntryModel>();

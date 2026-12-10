@@ -83,6 +83,40 @@ namespace XampleProjector
 		}
 
 		/// <summary>
+		/// The phonological rules HCLoader produced are the fixture's, in the fixture's order (the stratum's phonologicalRules order, which author
+		/// writes as PhonRulesOS order, HCLoader.cs:315), each as the same kind with the same name, application order and subrule count. Rule
+		/// names are the only text a rule carries into HC XML (the writer numbers ids itself, XmlLanguageWriter.cs:440, 517), so a name is the key.
+		/// </summary>
+		internal static void CheckPhonologicalRules(XDocument hcDoc, GrammarModel grammar, IDictionary<string, object> report)
+		{
+			var produced = hcDoc.Root.Element("Language").Element("PhonologicalRuleDefinitions")?.Elements().ToList() ?? new List<XElement>();
+			if (produced.Count != grammar.PhonologicalRules.Count)
+				throw new ParityMismatchException($"expected {grammar.PhonologicalRules.Count} phonological rule(s), found {produced.Count}");
+			var listed = new HashSet<string>(Strata(hcDoc).SelectMany(st => ((string)st.Attribute("phonologicalRules") ?? "").Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)));
+			for (var i = 0; i < produced.Count; i++)
+			{
+				var expected = grammar.PhonologicalRules[i];
+				var actual = produced[i];
+				var expectedKind = expected.IsMetathesis ? "MetathesisRule" : "PhonologicalRule";
+				if (actual.Name.LocalName != expectedKind || Nfc((string)actual.Element("Name")) != Nfc(expected.Name))
+					throw new ParityMismatchException($"phonological rule {i}: expected {expectedKind} \"{expected.Name}\" (fixture \"{expected.Id}\"), found {actual.Name.LocalName} \"{(string)actual.Element("Name")}\"");
+				// The writer omits leftToRightIterative, the default (XmlLanguageWriter.cs:457).
+				var order = (string)actual.Attribute("multipleApplicationOrder") ?? "leftToRightIterative";
+				if (order != expected.MultipleApplicationOrder)
+					throw new ParityMismatchException($"{expectedKind} \"{expected.Name}\" (fixture \"{expected.Id}\"): expected multipleApplicationOrder \"{expected.MultipleApplicationOrder}\", found \"{order}\"");
+				if (!expected.IsMetathesis)
+				{
+					var subrules = actual.Element("PhonologicalSubrules")?.Elements("PhonologicalSubrule").Count() ?? 0;
+					if (subrules != expected.Subrules.Count)
+						throw new ParityMismatchException($"PhonologicalRule \"{expected.Name}\" (fixture \"{expected.Id}\"): expected {expected.Subrules.Count} subrule(s), found {subrules}");
+				}
+				if (!listed.Contains((string)actual.Attribute("id")))
+					throw new ParityMismatchException($"{expectedKind} \"{expected.Name}\" (fixture \"{expected.Id}\") is not listed by any stratum, so HC never applies it");
+			}
+			report["phonologicalRuleCount"] = produced.Count;
+		}
+
+		/// <summary>
 		/// LCM decomposes text when it reads a project and composes it when it writes one, so the shape HCLoader reads back from a reopened project can
 		/// differ from the fixture's in normalization form alone; shapes are compared as the same string, not the same code points.
 		/// </summary>
