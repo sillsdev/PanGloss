@@ -118,7 +118,7 @@ impl TableLayer {
         self.arc_count() > self.state_count().saturating_mul(per_state)
     }
 
-    fn same_table(&self, other: &TableLayer) -> bool {
+    pub(super) fn same_table(&self, other: &TableLayer) -> bool {
         self.start == other.start && self.finals == other.finals && self.arcs == other.arcs
     }
 }
