@@ -177,6 +177,12 @@ pub(crate) enum Mutation {
     Reduce(ReduceMutation),
     /// A query chain forgets the marked term at each carrier.
     ChainDropsMarked,
+    /// A ball block's cycle skip lands one copy early.
+    BallWrongPhase,
+    /// The ball answers with its own language, skipping the forward pass.
+    BallSkipsForward,
+    /// A cap in the forward pass answers an empty language instead of `Undecided`.
+    BallForwardCapIsNo,
 }
 
 /// One layer as explicit arcs grouped by output, read once through [`Layer`].
@@ -669,6 +675,11 @@ impl Screen {
 
     pub fn stats(&self) -> ScreenStats {
         self.stats
+    }
+
+    /// The bytes a run may hold, after `begin_run` lowered them to the request's bound.
+    pub fn byte_budget(&self) -> u64 {
+        self.caps.max_bytes
     }
 
     /// Starts a run: zeroes every counter but `table_bytes` so the next words are counted alone, and holds each word's automata to `max_bytes` (never above the construction cap).

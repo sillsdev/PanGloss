@@ -27,7 +27,7 @@ pub(crate) enum Survivors {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct BallSurvivors {
-    /// NFD survivors in tape-token order; never the empty string or a shape the character table cannot segment.
+    /// NFD survivors in tape-token order, the word itself and its case and diacritic variants included; never the empty string or a shape the character table cannot segment.
     pub words: Vec<String>,
     /// Alphabet units with no tape symbol; candidates using one are not in `words` and stay on the caller's own path.
     pub outside_alphabet: Vec<String>,
@@ -70,7 +70,6 @@ impl ScreenSession {
                 None => outside_alphabet.push(unit.clone()),
             }
         }
-        let ball = ball_build::edit_ball(&word_tokens, &letters, edits);
         let interrupt = bounds.interrupt_within(timeout);
         let mut stop = |_: u64| interrupt.why().is_some();
         let outcome = {
@@ -78,6 +77,11 @@ impl ScreenSession {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             guard.begin_run(bounds.mem_bytes().map(|b| b as u64));
+            let Some(ball) =
+                ball_build::edit_ball(&word_tokens, &letters, edits, guard.byte_budget())
+            else {
+                return Survivors::Undecided(ScreenReason::ByteCap.code().to_string());
+            };
             guard.screen_ball(&ball, &mut stop)
         };
         let survivors = match outcome {

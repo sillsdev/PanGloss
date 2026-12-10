@@ -6,6 +6,8 @@ use std::sync::Arc;
 use rustc_hash::FxHashMap;
 
 use super::ball::Ball;
+#[cfg(test)]
+use super::Mutation;
 use super::{ReduceStop, Scratch, Screen, ScreenReason, Table, EPS};
 use crate::layer::{LabelTable, TokenNfa};
 
@@ -89,16 +91,31 @@ impl Screen {
         // `kept[j]` is the language the layers below tape `j` may write and the ball still reaches.
         let mut kept: Vec<Option<Rc<TokenNfa>>> = vec![None; layers + 1];
         let top = Rc::new(ball);
+        let mut kept_bytes = top.bytes();
         kept[layers] = Some(Rc::clone(&top));
         let mut a = top;
         let mut k = layers - 1;
         let plan = Arc::clone(&self.plan);
         for b in plan.iter() {
-            a = self.ball_block(&b.unit, a, b.reps, k, &mut kept, steps, stop)?;
+            a = self.ball_block(
+                &b.unit,
+                a,
+                b.reps,
+                k,
+                &mut kept,
+                &mut kept_bytes,
+                steps,
+                stop,
+            )?;
             k -= b.unit.len() * b.reps;
             if a.is_empty() {
                 return Ok(empty());
             }
+        }
+        #[cfg(test)]
+        if self.mutation == Some(Mutation::BallSkipsForward) {
+            let top = kept[layers].as_ref().expect("the ball is the top language");
+            return Ok(self.dump(top));
         }
         let mut f = universal(&mut self.scratch.labels, self.universe as u32);
         for j in 0..layers {
@@ -108,7 +125,7 @@ impl Screen {
             let above = kept[j + 1]
                 .as_ref()
                 .expect("every tape above layer 0 has a backward language");
-            f = self.image(self.ids[j], &f, above, steps, stop)?;
+            f = self.image(self.ids[j], &f, above, kept_bytes, steps, stop)?;
             if f.is_empty() {
                 return Ok(empty());
             }
@@ -172,6 +189,7 @@ impl Screen {
         reps: usize,
         k: usize,
         kept: &mut [Option<Rc<TokenNfa>>],
+        kept_bytes: &mut u64,
         steps: &mut u64,
         stop: &mut dyn FnMut(u64) -> bool,
     ) -> Result<Rc<TokenNfa>, Halt> {
@@ -181,7 +199,7 @@ impl Screen {
         let mut recs: Vec<Vec<Rc<TokenNfa>>> = Vec::new();
         let mut index: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
         index.entry(super::key(&a)).or_default().push(0);
-        let mut bytes = self.stats.table_bytes + a.bytes();
+        let mut bytes = self.stats.table_bytes + *kept_bytes;
         loop {
             let t = seen.len();
             let mut cur = Rc::clone(&seen[t - 1]);
@@ -192,6 +210,10 @@ impl Screen {
                 }
                 let next = Rc::new(self.step(id, &cur, steps)?);
                 kept[layer_at(t - 1, m)] = Some(Rc::clone(&next));
+                *kept_bytes += next.bytes();
+                if self.stats.table_bytes + *kept_bytes > self.caps.max_bytes {
+                    return Err(ScreenReason::ByteCap.into());
+                }
                 inter.push(Rc::clone(&next));
                 cur = next;
                 if cur.is_empty() {
@@ -210,13 +232,18 @@ impl Screen {
                 // the block repeats with period `p` from copy `i`: later copies reuse the recorded languages
                 let p = t - i;
                 self.stats.cycle_skips += 1;
+                #[cfg(test)]
+                let lag = usize::from(self.mutation == Some(Mutation::BallWrongPhase));
+                #[cfg(not(test))]
+                let lag = 0;
+                let phase = |rep: usize| (rep - 1 - i + p - lag) % p;
                 for rep in t + 1..=reps {
-                    let src = i + 1 + ((rep - 1 - i) % p);
+                    let src = i + 1 + phase(rep);
                     for m in 0..u {
                         kept[layer_at(rep - 1, m)] = Some(Rc::clone(&recs[src - 1][m]));
                     }
                 }
-                return Ok(recs[i + 1 + ((reps - 1 - i) % p) - 1][u - 1].clone());
+                return Ok(recs[i + phase(reps)][u - 1].clone());
             }
             bytes += cur.bytes();
             if bytes > self.caps.max_bytes {
@@ -233,13 +260,25 @@ impl Screen {
         table: usize,
         f: &TokenNfa,
         b: &TokenNfa,
+        kept_bytes: u64,
         steps: &mut u64,
         stop: &mut dyn FnMut(u64) -> bool,
     ) -> Result<TokenNfa, Halt> {
         let t: &Table = &self.tables[table];
         let caps = self.caps;
         let Scratch { reduce, labels, .. } = &mut self.scratch;
-        let held = self.stats.table_bytes + f.bytes() + b.bytes();
+        let held = self.stats.table_bytes + kept_bytes + f.bytes();
+        #[cfg(test)]
+        let forward_cap_is_no = self.mutation == Some(Mutation::BallForwardCapIsNo);
+        #[cfg(not(test))]
+        let forward_cap_is_no = false;
+        let cap = |r: ScreenReason| -> Result<TokenNfa, Halt> {
+            if forward_cap_is_no {
+                Ok(TokenNfa::empty())
+            } else {
+                Err(r.into())
+            }
+        };
         let mut ids: FxHashMap<(u32, u32, u32), u32> = FxHashMap::default();
         let mut nodes: Vec<(u32, u32, u32)> = vec![(t.start, 0, 0)];
         ids.insert((t.start, 0, 0), 0);
@@ -250,13 +289,13 @@ impl Screen {
         let mut av: Vec<(u32, u32)> = Vec::new();
         while i < nodes.len() {
             if *steps > caps.max_steps {
-                return Err(ScreenReason::StepCap.into());
+                return cap(ScreenReason::StepCap);
             }
             if nodes.len() > caps.max_states {
-                return Err(ScreenReason::StateCap.into());
+                return cap(ScreenReason::StateCap);
             }
             if held + labels.bytes() + nodes.len() as u64 * 80 + entry_bytes > caps.max_bytes {
-                return Err(ScreenReason::ByteCap.into());
+                return cap(ScreenReason::ByteCap);
             }
             if i.is_multiple_of(POLL_NODES) && stop(*steps) {
                 return Err(Halt::Stopped);

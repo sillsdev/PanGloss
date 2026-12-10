@@ -20,6 +20,13 @@ fn grammar() -> Grammar {
     pg_grammar::load(ROOTS_GRAMMAR).expect("the fixture grammar loads")
 }
 
+/// The fixture with two more segments: `a` with an acute accent, and `ŋ`.
+fn grammar_with_marks() -> Grammar {
+    let extra = "<SegmentDefinition id=\"segAcute\"><Representations><Representation>a\u{301}</Representation></Representations>\n          <FeatureValue feature=\"seg6\" symbolValues=\"idA\" /></SegmentDefinition>\n        <SegmentDefinition id=\"segEng\"><Representations><Representation>\u{14b}</Representation></Representations>\n          <FeatureValue feature=\"seg6\" symbolValues=\"idK\" /></SegmentDefinition>\n      </SegmentDefinitions>";
+    let xml = ROOTS_GRAMMAR.replacen("</SegmentDefinitions>", extra, 1);
+    pg_grammar::load(&xml).expect("the grammar with marks loads")
+}
+
 fn alphabet_of(g: &Grammar) -> Alphabet {
     let mut entries: Vec<&str> = Vec::new();
     for table in &g.char_tables {
@@ -135,5 +142,74 @@ fn a_cancel_stops_the_run() {
     assert_eq!(
         session.survivors("kat", 2, &alphabet, &bounds, Duration::from_secs(60)),
         Survivors::Stopped
+    );
+}
+
+fn assert_ball_equals_one_by_one(
+    session: &ScreenSession,
+    alphabet: &Alphabet,
+    words: &[&str],
+) -> usize {
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+    let mut nonempty = 0;
+    for word in words {
+        for k in 1..=2u8 {
+            let found = session.survivors(word, k, alphabet, &bounds, Duration::from_secs(120));
+            let Survivors::Words(found) = found else {
+                panic!("an uncapped ball is decided: {word} k={k} {found:?}");
+            };
+            let want = kept_one_by_one(session, &generated(word, k, alphabet));
+            let got: BTreeSet<String> = found.words.into_iter().collect();
+            assert_eq!(got, want, "{word:?} k={k}");
+            nonempty += usize::from(!want.is_empty());
+        }
+    }
+    nonempty
+}
+
+#[test]
+fn survivors_equal_one_by_one_with_accents_and_nfd_sequences() {
+    let g = grammar_with_marks();
+    let alphabet = alphabet_of(&g);
+    assert!(alphabet.unit_list().iter().any(|u| u == "a\u{301}"));
+    let session = ScreenSession::build(Arc::new(g), false);
+    // typed in NFC and NFD, with the accent on a base the grammar has and one it lacks
+    let words = [
+        "k\u{e1}t",
+        "ka\u{301}t",
+        "t\u{e1}k\u{e1}",
+        "ka\u{14b}",
+        "\u{14b}ak",
+        "AK",
+    ];
+    let nonempty = assert_ball_equals_one_by_one(&session, &alphabet, &words);
+    assert!(nonempty > 3, "the fixture accepted nothing in any ball");
+}
+
+#[test]
+fn units_outside_the_grammar_are_reported_and_a_word_with_one_is_undecided() {
+    let alphabet = alphabet_of(&grammar());
+    let session = ScreenSession::build(Arc::new(grammar()), false);
+    let mut entries: Vec<String> = alphabet.unit_list().to_vec();
+    entries.extend(["\u{14b}".to_string(), "e\u{301}".to_string()]);
+    let alphabet = Alphabet::new(entries.iter().map(String::as_str));
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+    let wait = Duration::from_secs(120);
+    let Survivors::Words(found) = session.survivors("kat", 2, &alphabet, &bounds, wait) else {
+        panic!("a word inside the grammar is decided");
+    };
+    assert_eq!(
+        found.outside_alphabet,
+        vec!["e\u{301}".to_string(), "\u{14b}".to_string()]
+    );
+    assert!(found
+        .words
+        .iter()
+        .all(|w| w.chars().all(|c| "atk".contains(c))));
+    assert_eq!(
+        session.survivors("ka\u{14b}", 1, &alphabet, &bounds, wait),
+        Survivors::Undecided("construct.unknown-character".to_string())
     );
 }

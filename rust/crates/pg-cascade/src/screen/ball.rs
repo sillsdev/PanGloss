@@ -88,8 +88,48 @@ pub mod build {
         finals: Vec<bool>,
     }
 
-    /// The words within `k` edits of `word`.
-    pub fn edit_ball(word: &[Vec<Token>], alphabet: &[Vec<Token>], k: u8) -> Ball {
+    /// A test breaks one kind of edit so the comparison with the edit closure can go red.
+    #[cfg(test)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum BallMutation {
+        DropsInsert,
+        DropsDelete,
+        DropsSubstitute,
+        DropsSwap,
+        OneEditTooFew,
+        OneEditTooMany,
+    }
+
+    #[cfg(test)]
+    thread_local! {
+        pub(crate) static MUTATION: std::cell::Cell<Option<BallMutation>> = const { std::cell::Cell::new(None) };
+    }
+
+    #[cfg(test)]
+    fn mutated(m: BallMutation) -> bool {
+        MUTATION.with(|c| c.get()) == Some(m)
+    }
+
+    /// Bytes the next edit round may build: its raw arcs before they are sorted and merged.
+    fn round_bytes(n: &UnitNfa, alpha: usize) -> u64 {
+        let arcs: u64 = n.arcs.iter().map(|r| r.len() as u64).sum();
+        let swaps: u64 = n
+            .arcs
+            .iter()
+            .flatten()
+            .map(|&(_, t)| n.arcs[t as usize].len() as u64)
+            .sum();
+        let raw = 2 * arcs + n.arcs.len() as u64 * alpha as u64 + arcs * alpha as u64 + swaps;
+        raw.saturating_mul(8)
+    }
+
+    /// The words within `k` edits of `word`, or `None` when a round would build more than `max_bytes`.
+    pub fn edit_ball(
+        word: &[Vec<Token>],
+        alphabet: &[Vec<Token>],
+        k: u8,
+        max_bytes: u64,
+    ) -> Option<Ball> {
         let mut table: Vec<Vec<Token>> = Vec::new();
         let mut index: FxHashMap<Vec<Token>, u32> = FxHashMap::default();
         let mut id_of = |u: &Vec<Token>, table: &mut Vec<Vec<Token>>| -> u32 {
@@ -110,10 +150,23 @@ pub mod build {
         }
         nfa.arcs.push(Vec::new());
         nfa.finals.push(true);
+        #[cfg(test)]
+        let k = if mutated(BallMutation::OneEditTooFew) {
+            k.saturating_sub(1)
+        } else if mutated(BallMutation::OneEditTooMany) {
+            k + 1
+        } else {
+            k
+        };
         for _ in 0..k {
+            if round_bytes(&nfa, alpha.len()) > max_bytes {
+                return None;
+            }
             nfa = edit1(&nfa, &alpha, &table);
         }
-        expand(&nfa, &table)
+        let ball = expand(&nfa, &table);
+        let arcs: u64 = ball.arcs.iter().map(|r| r.len() as u64).sum();
+        (arcs * 8 + ball.finals.len() as u64 * 32 <= max_bytes).then_some(ball)
     }
 
     fn edit1(n: &UnitNfa, alpha: &[u32], table: &[Vec<Token>]) -> UnitNfa {
@@ -130,18 +183,32 @@ pub mod build {
                     arcs[id(s, c) as usize].push((u, id(t as usize, c)));
                 }
             }
-            for &v in alpha {
+            #[cfg(test)]
+            let inserts = !mutated(BallMutation::DropsInsert);
+            #[cfg(not(test))]
+            let inserts = true;
+            for &v in alpha.iter().filter(|_| inserts) {
                 arcs[id(s, 0) as usize].push((v, id(s, 1)));
             }
             for &(u, t) in &n.arcs[s] {
-                eps1[id(s, 0) as usize].push(id(t as usize, 1));
+                #[cfg(test)]
+                let (deletes, substitutes, swaps) = (
+                    !mutated(BallMutation::DropsDelete),
+                    !mutated(BallMutation::DropsSubstitute),
+                    !mutated(BallMutation::DropsSwap),
+                );
+                #[cfg(not(test))]
+                let (deletes, substitutes, swaps) = (true, true, true);
+                if deletes {
+                    eps1[id(s, 0) as usize].push(id(t as usize, 1));
+                }
                 for &v in alpha {
-                    if base(v) != base(u) {
+                    if substitutes && base(v) != base(u) {
                         arcs[id(s, 0) as usize].push((v, id(t as usize, 1)));
                     }
                 }
                 for &(u2, t2) in &n.arcs[t as usize] {
-                    if table[u as usize] != table[u2 as usize] {
+                    if swaps && table[u as usize] != table[u2 as usize] {
                         let key = (u, t2);
                         let m = *mid.entry(key).or_insert_with(|| {
                             arcs.push(vec![(u, id(t2 as usize, 1))]);
