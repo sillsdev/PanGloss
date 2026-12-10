@@ -56,6 +56,18 @@ fn refused_grammar() -> String {
     )
 }
 
+/// The test grammar with enough lexical entries that loading it takes far longer than a millisecond, so a 1 ms deadline has passed before the build starts.
+fn slow_load_grammar() -> String {
+    let entries: String = (0..40_000)
+        .map(|i| {
+            format!(
+                r#"<LexicalEntry id="x{i}" partOfSpeech="n"><Allomorphs><Allomorph id="x{i}-1"><PhoneticShape>kat</PhoneticShape></Allomorph></Allomorphs><Gloss>x{i}</Gloss></LexicalEntry>"#
+            )
+        })
+        .collect();
+    GRAMMAR.replace("</LexicalEntries>", &format!("{entries}</LexicalEntries>"))
+}
+
 fn run(dir: &Path, grammar: &str, words: &str, extra: &[&str]) -> Output {
     std::fs::write(dir.join("grammar.xml"), grammar).unwrap();
     std::fs::write(dir.join("words.tsv"), words).unwrap();
@@ -280,7 +292,7 @@ fn a_deadline_that_expires_before_the_build_ends_stops_it_with_no_rows() {
     let dir = tempfile::tempdir().unwrap();
     let out = run(
         dir.path(),
-        GRAMMAR,
+        &slow_load_grammar(),
         "kat\t1\nmbwa\t1\n",
         &["--deadline-ms", "1"],
     );
@@ -417,7 +429,7 @@ fn a_stop_in_the_build_refuses_every_query_as_stopped_and_never_says_no() {
     let query_path = dir.path().join("q.json");
     let out = run(
         dir.path(),
-        GRAMMAR,
+        &slow_load_grammar(),
         "kat\t1\ntak\t1\n",
         &[
             "--deadline-ms",
