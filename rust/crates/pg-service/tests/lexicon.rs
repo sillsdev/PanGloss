@@ -117,10 +117,10 @@ fn a_document_from_a_path_is_the_same_as_one_inline() {
 #[test]
 fn stems_after_a_replace_sees_the_new_root() {
     let session = session();
-    let before = ask(&session, "stems", json!({"word": "lumi"}));
+    let before = ask(&session, "stems", json!({"words": ["lumi"]}))["results"][0].clone();
     assert_ne!(before["status"], "accepted", "{before}");
     replace(&session, &document_with(&["lumi"]));
-    let after = ask(&session, "stems", json!({"word": "lumi"}));
+    let after = ask(&session, "stems", json!({"words": ["lumi"]}))["results"][0].clone();
     assert_eq!(after["status"], "accepted", "{after}");
 }
 

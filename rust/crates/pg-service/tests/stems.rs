@@ -665,7 +665,7 @@ fn every_stems_choice_class_is_in_the_inventory_stem_classes() {
         let inventory = ask(&session, "inventory", json!({}));
         let listed = stem_classes(&inventory);
         assert!(!listed.is_empty(), "{inventory}");
-        let proposal = ask(&session, "stems", json!({"word": "dad"}));
+        let proposal = one(&session, "dad");
         assert!(!choices(&proposal).is_empty(), "{proposal}");
         for choice in choices(&proposal) {
             assert!(
