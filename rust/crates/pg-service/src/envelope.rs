@@ -472,6 +472,8 @@ pub enum ErrorCode {
     UnknownForm,
     /// `generate`: the nested `request` document's own `schemaVersion` is not 1.
     UnsupportedSchemaVersion,
+    /// `stems`: the grammar cannot hold a lexicon of added stems, so it has no classes to add them in.
+    LexiconUnavailable,
     /// The op failed; the server keeps running.
     Internal,
 }

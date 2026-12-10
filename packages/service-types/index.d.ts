@@ -642,6 +642,7 @@ export type ErrorCode =
   | "unsupported_form_selection"
   | "unknown_form"
   | "unsupported_schema_version"
+  | "lexicon_unavailable"
   | "internal";
 
 /**
@@ -1446,13 +1447,13 @@ export interface Suggestion {
   word: string;
 }
 /**
- * The answer to `stems`: mode 1 carries `status` and `choices`, mode 2 carries `parses` and `parse`.
+ * The answer to `stems`: `status` and `choices`, up to three of them for a proposal and at most one for a preview.
  */
 export interface StemsAnswer {
   /**
-   * Mode 1 only: at most 3, best first: fewest morphemes, then the guessing pattern's own class, then the class most entries have.
+   * A proposal: at most 3, best first: fewest morphemes, then the guessing pattern's own class, then the class most entries have. A preview: the one stem and class when the word parses with them, else empty.
    */
-  choices?: StemChoice[] | null;
+  choices: StemChoice[];
   /**
    * True when the search finished.
    */
@@ -1465,18 +1466,7 @@ export interface StemsAnswer {
    * What cut a parse short or the search list: `capped`, `capture_capped`, `timed_out`, `invalid_shape`, `classes_capped`, `stems_capped`.
    */
   limits: string[];
-  /**
-   * Mode 2 only, when `parses`: the first reading that uses the stem.
-   */
-  parse?: StemParse | null;
-  /**
-   * Mode 2 only: whether the word parses with the stem added in the class.
-   */
-  parses?: boolean | null;
-  /**
-   * Mode 1 only.
-   */
-  status?: StemsStatus | null;
+  status: StemsStatus;
   /**
    * Why the search stopped early: `deadline`, `cancelled`, `work_limit`, `memory_limit` or `max_choices`.
    */
@@ -1493,20 +1483,27 @@ export interface StemChoice {
   /**
    * The class, as the roots file (`LexiconDocument.signatures`) holds it, so the entry can be written as it is.
    */
-  class: ClassSignature;
+  class: StemClass;
   parse: StemParse;
   /**
    * The stem, in NFC.
    */
   stem: string;
 }
-export interface ClassSignature {
+/**
+ * A class as the roots file holds it, plus what the grammar knows about its part of speech.
+ */
+export interface StemClass {
   canonical_encoding: string;
   entry_count: number;
   features: CanonicalFeature[];
   id: string;
   mpr: AuthoredRef[];
   pos?: AuthoredRef | null;
+  /**
+   * True when the class's part of speech, or one above it, is GOLD ProperNoun in the project. Absent means unknown or not a proper noun.
+   */
+  properNoun?: boolean | null;
 }
 export interface CanonicalFeature {
   feature: AuthoredRef;

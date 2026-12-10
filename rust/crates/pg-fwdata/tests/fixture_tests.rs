@@ -2338,3 +2338,23 @@ fn an_unknown_ref_type_raises_a_warning_and_reads_variant() {
         "{issues:?}"
     );
 }
+
+#[test]
+fn reads_the_catalog_source_id_of_a_part_of_speech_and_none_when_absent() {
+    let dir = tempfile::tempdir().unwrap();
+    let noun_name = crlf("<AUni ws=\"en\">Noun</AUni>\n</Name>");
+    let id = crlf("\n<CatalogSourceId>\n<Uni>ProperNoun</Uni>\n</CatalogSourceId>");
+    let path = fixture_variant(dir.path(), &noun_name, &format!("{noun_name}{id}"));
+    let (snap, _) = pg_fwdata::import_file(&path).unwrap();
+    let id_of = |name: &str| {
+        snap.morphology
+            .parts_of_speech
+            .iter()
+            .find(|p| p.name == name)
+            .unwrap_or_else(|| panic!("{name} POS must be present"))
+            .catalog_source_id
+            .clone()
+    };
+    assert_eq!(id_of("Noun").as_deref(), Some("ProperNoun"));
+    assert_eq!(id_of("Verb"), None);
+}

@@ -119,6 +119,7 @@ fn sample_snapshot() -> Snapshot {
             inflectable_features: vec![number_feature_guid.clone()],
             stem_names: vec![],
             affix_slots: vec![],
+            catalog_source_id: None,
             affix_templates: vec![],
         }],
         compound_rules: vec![],

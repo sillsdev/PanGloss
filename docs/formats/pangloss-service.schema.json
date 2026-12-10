@@ -594,51 +594,6 @@
       ],
       "type": "string"
     },
-    "ClassSignature": {
-      "properties": {
-        "canonical_encoding": {
-          "type": "string"
-        },
-        "entry_count": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "features": {
-          "items": {
-            "$ref": "#/definitions/CanonicalFeature"
-          },
-          "type": "array"
-        },
-        "id": {
-          "type": "string"
-        },
-        "mpr": {
-          "items": {
-            "$ref": "#/definitions/AuthoredRef"
-          },
-          "type": "array"
-        },
-        "pos": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/AuthoredRef"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "id",
-        "features",
-        "mpr",
-        "canonical_encoding",
-        "entry_count"
-      ],
-      "type": "object"
-    },
     "DictionaryEntry": {
       "description": "One Hunspell pack a session holds, as its manifest names it.",
       "properties": {
@@ -1078,6 +1033,11 @@
         {
           "const": "unsupported_schema_version",
           "description": "`generate`: the nested `request` document's own `schemaVersion` is not 1.",
+          "type": "string"
+        },
+        {
+          "const": "lexicon_unavailable",
+          "description": "`stems`: the grammar cannot hold a lexicon of added stems, so it has no classes to add them in.",
           "type": "string"
         },
         {
@@ -3567,7 +3527,7 @@
         "class": {
           "allOf": [
             {
-              "$ref": "#/definitions/ClassSignature"
+              "$ref": "#/definitions/StemClass"
             }
           ],
           "description": "The class, as the roots file (`LexiconDocument.signatures`) holds it, so the entry can be written as it is."
@@ -3584,6 +3544,59 @@
         "stem",
         "class",
         "parse"
+      ],
+      "type": "object"
+    },
+    "StemClass": {
+      "description": "A class as the roots file holds it, plus what the grammar knows about its part of speech.",
+      "properties": {
+        "canonical_encoding": {
+          "type": "string"
+        },
+        "entry_count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "features": {
+          "items": {
+            "$ref": "#/definitions/CanonicalFeature"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "mpr": {
+          "items": {
+            "$ref": "#/definitions/AuthoredRef"
+          },
+          "type": "array"
+        },
+        "pos": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuthoredRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "properNoun": {
+          "description": "True when the class's part of speech, or one above it, is GOLD ProperNoun in the project. Absent means unknown or not a proper noun.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "features",
+        "mpr",
+        "canonical_encoding",
+        "entry_count"
       ],
       "type": "object"
     },
@@ -3613,17 +3626,14 @@
       "type": "object"
     },
     "StemsAnswer": {
-      "description": "The answer to `stems`: mode 1 carries `status` and `choices`, mode 2 carries `parses` and `parse`.",
+      "description": "The answer to `stems`: `status` and `choices`, up to three of them for a proposal and at most one for a preview.",
       "properties": {
         "choices": {
-          "description": "Mode 1 only: at most 3, best first: fewest morphemes, then the guessing pattern's own class, then the class most entries have.",
+          "description": "A proposal: at most 3, best first: fewest morphemes, then the guessing pattern's own class, then the class most entries have. A preview: the one stem and class when the word parses with them, else empty.",
           "items": {
             "$ref": "#/definitions/StemChoice"
           },
-          "type": [
-            "array",
-            "null"
-          ]
+          "type": "array"
         },
         "complete": {
           "description": "True when the search finished.",
@@ -3644,34 +3654,8 @@
           },
           "type": "array"
         },
-        "parse": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/StemParse"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Mode 2 only, when `parses`: the first reading that uses the stem."
-        },
-        "parses": {
-          "description": "Mode 2 only: whether the word parses with the stem added in the class.",
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
         "status": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/StemsStatus"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Mode 1 only."
+          "$ref": "#/definitions/StemsStatus"
         },
         "stopReason": {
           "anyOf": [
@@ -3692,6 +3676,8 @@
       "required": [
         "word",
         "form",
+        "status",
+        "choices",
         "complete",
         "limits"
       ],

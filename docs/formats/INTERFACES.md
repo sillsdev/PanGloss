@@ -77,7 +77,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `screen` (`words`, `queries`; unreleased; answered by `pg-service` on a build with the `screen` feature: `pangloss` with foma-tools, optional in the C ABI and the browser grammar; `pangloss screen` is an adapter over it) | unreleased | `screen` | V (subprocess today), M | experimental |
 | `check` (statuses, `languages`, `casePolicy`, `source`; unreleased; answered by `pg-service`; one spelling source per language, a grammar or a `--dictionary` pack) | unreleased | none | V | experimental |
 | `suggest` (`word`, `languages`, `maxSuggestions`, `maxEdits`, `timeoutMs`; unreleased; answered by `pg-service`) | unreleased | none | V | experimental |
-| `stems` (`word`, `stem`, `class`, `timeoutMs`; unreleased; answered by `pg-service`) | unreleased | none | V (added stems, #1080) | experimental |
+| `stems` (`word`, `stem`, `class`, `timeoutMs`; choice class fields incl. `properNoun`; unreleased; answered by `pg-service`) | unreleased | none | V (added stems, #1080) | experimental |
 | `shutdown` | 0.3.1 | n/a | none; keep | stable |
 
 The `ready` line also carries optional `dictionaries` (unreleased, #914; the Hunspell packs a session holds, with licences) and the `dictionaries` capability, present only when a pack is loaded; no schemaVersion bump. It also carries optional `writingSystems` (next release, #898; vernacular and analysis writing systems with direction and default font; no schemaVersion bump), caller L (vern), stable.

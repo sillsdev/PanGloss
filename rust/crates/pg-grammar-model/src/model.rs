@@ -129,12 +129,10 @@ mod mpr_set_tests;
 /// indices in declaration order; tree feature structs (`pg_featstruct::FeatureStruct`)
 /// reference features by `pg_featstruct::FeatId` into this system.
 ///
-/// Head and foot share ONE feature namespace (`XmlLanguageLoader.cs:244-256`: both
-/// `LoadSyntacticFeatureSystem(headFeatsElem, SyntacticFeatureType.Head)` and the foot
-/// counterpart add their declared features to the SAME `_language.SyntacticFeatureSystem`) — a
-/// `<FeatureValue feature="x">` inside `AssignedFootFeatures` may reference a feature declared
-/// under `<HeadFeatures>` and vice versa; this is not a loader bug, it is confirmed C# behavior
-/// (verified directly against `XmlLanguageLoader.cs`, not assumed).
+/// Head and foot share ONE feature namespace (`XmlLanguageLoader.cs:244-256`: both load into the SAME
+/// `_language.SyntacticFeatureSystem`), so a `<FeatureValue feature="x">` inside `AssignedFootFeatures`
+/// may reference a feature declared under `<HeadFeatures>` and vice versa; confirmed C# behavior, not a
+/// loader bug.
 #[derive(Debug)]
 pub struct SynFeatureSystem {
     /// Feature defs indexed by `FeatId.0`.
@@ -148,6 +146,8 @@ pub struct SynFeatureSystem {
     /// The foot complex feature (present iff the grammar has `<FootFeatures>`), C#'s
     /// `AddFootFeature()`/`_footFeature`. Mirrors `Self::head` exactly.
     pub foot: Option<pg_featstruct::FeatId>,
+    /// Ids of the POS symbols that are GOLD ProperNoun or under one; empty without catalog ids.
+    pub proper_noun_pos: Vec<String>,
 }
 
 #[derive(Debug)]

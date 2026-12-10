@@ -86,6 +86,7 @@ fn build_with(
             name: "Pl".to_string(),
             optional: false,
         }],
+        catalog_source_id: None,
         affix_templates: vec![AffixTemplate {
             guid: "tmpl".to_string(),
             name: "T".to_string(),

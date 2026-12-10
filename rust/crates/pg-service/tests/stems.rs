@@ -89,21 +89,31 @@ fn the_preview_says_whether_the_word_parses_with_one_stem_in_one_class() {
         "stems",
         json!({"word": "dad", "stem": "da", "class": class}),
     );
-    assert_eq!(yes["parses"], true, "{yes}");
-    assert_eq!(yes["parse"]["morphemes"].as_array().unwrap().len(), 2);
+    assert_eq!(yes["status"], "choices", "{yes}");
+    assert_eq!(choices(&yes).len(), 1, "{yes}");
+    assert_eq!(choices(&yes)[0]["stem"], "da");
+    assert_eq!(choices(&yes)[0]["class"]["id"], class);
+    assert_eq!(
+        choices(&yes)[0]["parse"]["morphemes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(yes.get("parses").is_none() && yes.get("parse").is_none());
     let no = ask(
         &session,
         "stems",
         json!({"word": "dad", "stem": "gg", "class": class}),
     );
-    assert_eq!(no["parses"], false, "{no}");
-    assert!(no.get("parse").is_none());
+    assert_eq!(no["status"], "none", "{no}");
+    assert!(choices(&no).is_empty(), "{no}");
     let outside = ask(
         &session,
         "stems",
         json!({"word": "dad", "stem": "xyz", "class": class}),
     );
-    assert_eq!(outside["parses"], false, "{outside}");
+    assert_eq!(outside["status"], "none", "{outside}");
     assert_eq!(outside["limits"], json!(["invalid_shape"]));
 }
 
@@ -160,5 +170,72 @@ fn a_cancelled_request_is_an_incomplete_answer_not_an_error() {
     assert_eq!(
         fresh["status"], "choices",
         "a stopped answer is not remembered: {fresh}"
+    );
+}
+
+/// An entry with two parts of speech cannot be given one class signature, so the grammar cannot hold a lexicon.
+#[test]
+fn a_grammar_that_cannot_hold_a_lexicon_is_a_typed_refusal() {
+    let xml = GUESSING.replacen(
+        r#"<LexicalEntry id="eGa" partOfSpeech="posN">"#,
+        r#"<LexicalEntry id="eGa" partOfSpeech="posN posV">"#,
+        1,
+    );
+    assert_ne!(xml, GUESSING, "the fixture edit must apply");
+    let session = session(&xml);
+    for fields in [
+        json!({"word": "dad"}),
+        json!({"word": "dad", "stem": "da", "class": format!("sig_{}", "0".repeat(64))}),
+    ] {
+        let answer = ask(&session, "stems", fields);
+        assert_eq!(answer["type"], "error", "{answer}");
+        assert_eq!(answer["code"], "lexicon_unavailable", "{answer}");
+    }
+}
+
+fn flagged_session(ids: &[&str]) -> Session {
+    let mut grammar = pg_grammar::load(GUESSING).expect("fixture grammar loads");
+    grammar.syn_features.proper_noun_pos = ids.iter().map(|id| id.to_string()).collect();
+    Session::open(
+        std::sync::Arc::new(grammar),
+        GrammarSource {
+            semantic_hash: "ab".repeat(32),
+            writing_system_digest: None,
+        },
+        EngineConfig::cli().with_work_cap(5_000_000),
+        LoadReport::default(),
+    )
+}
+
+/// The class of a choice says `properNoun` only for a POS the grammar flags; the XML grammar carries no flag at all.
+#[test]
+fn a_choice_class_is_a_proper_noun_only_where_the_grammar_flags_its_part_of_speech() {
+    let plain = ask(&session(GUESSING), "stems", json!({"word": "dad"}));
+    for choice in choices(&plain) {
+        assert!(choice["class"].get("properNoun").is_none(), "{plain}");
+    }
+    let flagged = ask(&flagged_session(&["posN"]), "stems", json!({"word": "dad"}));
+    let list = choices(&flagged);
+    assert!(!list.is_empty(), "{flagged}");
+    for choice in list {
+        assert_eq!(choice["class"]["properNoun"], true, "{flagged}");
+        // The flag rides beside the class fields, not instead of them.
+        assert!(choice["class"]["id"].is_string(), "{flagged}");
+    }
+    let other = ask(&flagged_session(&["posV"]), "stems", json!({"word": "dad"}));
+    for choice in choices(&other) {
+        assert!(choice["class"].get("properNoun").is_none(), "{other}");
+    }
+    // A preview carries it too.
+    let class = choices(&flagged)[0]["class"]["id"].clone();
+    let preview = ask(
+        &flagged_session(&["posN"]),
+        "stems",
+        json!({"word": "dad", "stem": "da", "class": class}),
+    );
+    assert_eq!(
+        choices(&preview)[0]["class"]["properNoun"],
+        true,
+        "{preview}"
     );
 }

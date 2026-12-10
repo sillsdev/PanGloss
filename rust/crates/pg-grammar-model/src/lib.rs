@@ -19,3 +19,4 @@ pub enum ModelError {
 }
 
 mod mpr;
+mod syn_pos;

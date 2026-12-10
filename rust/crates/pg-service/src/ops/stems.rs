@@ -20,7 +20,7 @@ use crate::StopReason;
 
 const VERSION: u32 = 1;
 const REQUEST_FIELDS: [&str; 4] = ["word", "stem", "class", "timeoutMs"];
-const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
+const ERROR_CODES: [&str; 3] = ["bad_request", "lexicon_unavailable", "internal"];
 /// Most choices an answer carries.
 pub const MAX_CHOICES: usize = 3;
 /// Most distinct guessed stems tried per request.
@@ -120,11 +120,36 @@ pub struct StemChoice {
     /// The stem, in NFC.
     pub stem: String,
     /// The class, as the roots file (`LexiconDocument.signatures`) holds it, so the entry can be written as it is.
-    pub class: ClassSignature,
+    pub class: StemClass,
     pub parse: StemParse,
 }
 
-/// The answer to `stems`: mode 1 carries `status` and `choices`, mode 2 carries `parses` and `parse`.
+/// A class as the roots file holds it, plus what the grammar knows about its part of speech.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct StemClass {
+    #[serde(flatten)]
+    pub signature: ClassSignature,
+    /// True when the class's part of speech, or one above it, is GOLD ProperNoun in the project. Absent means unknown or not a proper noun.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proper_noun: Option<bool>,
+}
+
+impl StemClass {
+    fn new(grammar: &pg_grammar::model::Grammar, signature: ClassSignature) -> Self {
+        let proper = signature
+            .pos
+            .as_ref()
+            .is_some_and(|pos| grammar.syn_features.is_proper_noun_pos(&pos.id));
+        Self {
+            signature,
+            proper_noun: proper.then_some(true),
+        }
+    }
+}
+
+/// The answer to `stems`: `status` and `choices`, up to three of them for a proposal and at most one for a preview.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -133,18 +158,9 @@ pub struct StemsAnswer {
     pub word: String,
     /// The form of the word that was searched: as written, or its lowercase when the written form is outside the orthography.
     pub form: CaseForm,
-    /// Mode 1 only.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub status: Option<StemsStatus>,
-    /// Mode 1 only: at most 3, best first: fewest morphemes, then the guessing pattern's own class, then the class most entries have.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub choices: Option<Vec<StemChoice>>,
-    /// Mode 2 only: whether the word parses with the stem added in the class.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub parses: Option<bool>,
-    /// Mode 2 only, when `parses`: the first reading that uses the stem.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub parse: Option<StemParse>,
+    pub status: StemsStatus,
+    /// A proposal: at most 3, best first: fewest morphemes, then the guessing pattern's own class, then the class most entries have. A preview: the one stem and class when the word parses with them, else empty.
+    pub choices: Vec<StemChoice>,
     /// True when the search finished.
     pub complete: bool,
     /// Why the search stopped early: `deadline`, `cancelled`, `work_limit`, `memory_limit` or `max_choices`.
@@ -156,13 +172,14 @@ pub struct StemsAnswer {
 }
 
 const CHOICE_FIELDS: [&str; 3] = ["stem", "class", "parse"];
-const CLASS_FIELDS: [&str; 6] = [
+const CLASS_FIELDS: [&str; 7] = [
     "id",
     "pos",
     "features",
     "mpr",
     "canonicalEncoding",
     "entryCount",
+    "properNoun",
 ];
 const PARSE_FIELDS: [&str; 2] = ["morphemes", "rootIndex"];
 
@@ -347,10 +364,8 @@ fn propose(
     let answer = |run: &Run<'_>, status, choices, more: bool| StemsAnswer {
         word: word.nfc().collect(),
         form,
-        status: Some(status),
-        choices: Some(choices),
-        parses: None,
-        parse: None,
+        status,
+        choices,
         complete: run.stop.is_none() && !more,
         stop_reason: run.stop.or(more.then_some(StopReason::MaxChoices)),
         limits: run.limits.clone(),
@@ -407,7 +422,7 @@ fn propose(
                 ranked.push(Ranked {
                     choice: StemChoice {
                         stem: guessed.stem.nfc().collect(),
-                        class: (*class).clone(),
+                        class: StemClass::new(grammar, (*class).clone()),
                         parse,
                     },
                     class_rank: rank,
@@ -422,8 +437,20 @@ fn propose(
             .len()
             .cmp(&b.choice.parse.morphemes.len())
             .then(a.class_rank.cmp(&b.class_rank))
-            .then(b.choice.class.entry_count.cmp(&a.choice.class.entry_count))
-            .then(a.choice.class.id.cmp(&b.choice.class.id))
+            .then(
+                b.choice
+                    .class
+                    .signature
+                    .entry_count
+                    .cmp(&a.choice.class.signature.entry_count),
+            )
+            .then(
+                a.choice
+                    .class
+                    .signature
+                    .id
+                    .cmp(&b.choice.class.signature.id),
+            )
     });
     let more = ranked.len() > MAX_CHOICES;
     ranked.truncate(MAX_CHOICES);
@@ -438,7 +465,7 @@ fn propose(
 
 fn lexicon_error(error: pg_lexicon::StructuredError) -> ErrorBody {
     ErrorBody::new(
-        ErrorCode::Internal,
+        ErrorCode::LexiconUnavailable,
         format!(
             "this grammar cannot hold added stems ({}: {})",
             error.code, error.message
@@ -456,7 +483,7 @@ fn preview(
 ) -> Result<StemsAnswer, ErrorBody> {
     let lexicon = session.lexicon().map_err(lexicon_error)?;
     let id = SignatureId::parse(class).expect("validated with the request");
-    if lexicon.catalog().resolved(&id).is_none() {
+    let Some(resolved) = lexicon.catalog().resolved(&id) else {
         return Err(ErrorBody::new(
             ErrorCode::BadRequest,
             format!(
@@ -464,15 +491,24 @@ fn preview(
             ),
         )
         .with_field("class", class));
-    }
+    };
     let stem: String = stem.nfd().collect();
     let answer = |run: &Run<'_>, parse: Option<StemParse>| StemsAnswer {
         word: word.nfc().collect(),
         form,
-        status: None,
-        choices: None,
-        parses: Some(parse.is_some()),
-        parse,
+        status: if parse.is_some() {
+            StemsStatus::Choices
+        } else {
+            StemsStatus::None
+        },
+        choices: parse
+            .into_iter()
+            .map(|parse| StemChoice {
+                stem: stem.nfc().collect(),
+                class: StemClass::new(session.grammar(), resolved.signature.clone()),
+                parse,
+            })
+            .collect(),
         complete: run.stop.is_none(),
         stop_reason: run.stop,
         limits: run.limits.clone(),

@@ -52,6 +52,8 @@ mod natclass;
 pub mod options;
 mod pending_refusal;
 mod pipeline;
+#[cfg(test)]
+mod proper_noun_tests;
 mod reachability;
 mod reduplication;
 pub(crate) mod roles;
