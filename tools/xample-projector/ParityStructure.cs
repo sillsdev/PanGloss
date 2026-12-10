@@ -47,39 +47,59 @@ namespace XampleProjector
 				throw new ParityMismatchException($"expected {expectedCount} MorphologicalRule elements, found {rules.Count}");
 
 			var insertConventionConfirmed = true;
+			var claimed = new HashSet<string>();
 			foreach (var rule in rules)
 			{
 				var ruleIdAttr = (string)rule.Attribute("id");
 				var gloss = (string)rule.Element("Gloss");
-				var fixtureRule = gloss != null ? grammar.MorphologicalRules.Values.FirstOrDefault(r => r.MorphemeId == gloss) : null;
-				if (fixtureRule == null)
-					throw new ParityMismatchException($"MorphologicalRule id=\"{ruleIdAttr}\": Gloss \"{gloss}\" does not trace back to a fixture MorphemeId");
-
-				var producedSubrules = rule.Element("MorphologicalSubrules").Elements("MorphologicalSubrule").ToList();
-				if (producedSubrules.Count != fixtureRule.Subrules.Count)
+				// author writes Gloss ?? MorphemeId ?? id (GrammarAuthor.cs), so that is the key; rules may share one gloss, and HCLoader gives no
+				// other identity back, so a produced rule claims the first unclaimed fixture rule with that gloss whose subrules it matches.
+				var candidates = gloss == null ? new List<MorphologicalRuleModel>()
+					: grammar.MorphologicalRules.Values.Where(r => EffectiveGloss(r) == gloss && !claimed.Contains(r.Id)).ToList();
+				if (candidates.Count == 0)
+					throw new ParityMismatchException($"MorphologicalRule id=\"{ruleIdAttr}\": Gloss \"{gloss}\" does not trace back to an unclaimed fixture rule (author writes Gloss, else MorphemeId, else the rule id)");
+				string firstFailure = null;
+				MorphologicalRuleModel matched = null;
+				foreach (var candidate in candidates)
 				{
-					throw new ParityMismatchException(
-						$"MorphologicalRule id=\"{ruleIdAttr}\" (fixture \"{fixtureRule.Id}\"): expected {fixtureRule.Subrules.Count} subrule(s), found {producedSubrules.Count}");
+					var failure = SubruleMismatch(rule, ruleIdAttr, candidate);
+					if (failure == null)
+					{
+						matched = candidate;
+						break;
+					}
+					firstFailure = firstFailure ?? failure;
 				}
-				for (var i = 0; i < producedSubrules.Count; i++)
+				if (matched == null)
+					throw new ParityMismatchException(firstFailure);
+				claimed.Add(matched.Id);
+				if (matched.Subrules.Any(sr => !sr.IsPrefix) && insertConventionConfirmed)
 				{
-					var fixtureSubrule = fixtureRule.Subrules[i];
-					if (!fixtureSubrule.IsPrefix && insertConventionConfirmed)
-					{
-						insertConventionConfirmed = false;
-						Console.WriteLine("verify-parity: suffix InsertSegments convention (\"+\" + shape) is UNCONFIRMED -- no suffix fixture has been round-tripped against a live author+project run yet (see README).");
-					}
-					var expectedInsert = fixtureSubrule.IsPrefix ? fixtureSubrule.InsertShape + "+" : "+" + fixtureSubrule.InsertShape;
-					var insertShape = (string)producedSubrules[i].Element("MorphologicalOutput").Element("InsertSegments")?.Element("PhoneticShape");
-					if (Nfc(insertShape) != Nfc(expectedInsert))
-					{
-						throw new ParityMismatchException(
-							$"MorphologicalRule id=\"{ruleIdAttr}\" subrule {i}: expected InsertSegments \"{expectedInsert}\" (fixture shape \"{fixtureSubrule.InsertShape}\" plus the morph-boundary marker), found \"{insertShape}\"");
-					}
+					insertConventionConfirmed = false;
+					Console.WriteLine("verify-parity: suffix InsertSegments convention (\"+\" + shape) is UNCONFIRMED -- no suffix fixture has been round-tripped against a live author+project run yet (see README).");
 				}
 			}
 			report["morphologicalRuleCount"] = rules.Count;
 			report["insertConventionConfirmed"] = insertConventionConfirmed;
+		}
+
+		/// <summary>The Gloss author wrote for a rule: the fixture's own Gloss, else its MorphemeId, else its id (GrammarAuthor.cs).</summary>
+		internal static string EffectiveGloss(MorphologicalRuleModel rule) => rule.Gloss ?? rule.MorphemeId ?? rule.Id;
+
+		private static string SubruleMismatch(XElement rule, string ruleIdAttr, MorphologicalRuleModel fixtureRule)
+		{
+			var producedSubrules = rule.Element("MorphologicalSubrules").Elements("MorphologicalSubrule").ToList();
+			if (producedSubrules.Count != fixtureRule.Subrules.Count)
+				return $"MorphologicalRule id=\"{ruleIdAttr}\" (fixture \"{fixtureRule.Id}\"): expected {fixtureRule.Subrules.Count} subrule(s), found {producedSubrules.Count}";
+			for (var i = 0; i < producedSubrules.Count; i++)
+			{
+				var fixtureSubrule = fixtureRule.Subrules[i];
+				var expectedInsert = fixtureSubrule.IsPrefix ? fixtureSubrule.InsertShape + "+" : "+" + fixtureSubrule.InsertShape;
+				var insertShape = (string)producedSubrules[i].Element("MorphologicalOutput").Element("InsertSegments")?.Element("PhoneticShape");
+				if (Nfc(insertShape) != Nfc(expectedInsert))
+					return $"MorphologicalRule id=\"{ruleIdAttr}\" (fixture \"{fixtureRule.Id}\") subrule {i}: expected InsertSegments \"{expectedInsert}\" (fixture shape \"{fixtureSubrule.InsertShape}\" plus the morph-boundary marker), found \"{insertShape}\"";
+			}
+			return null;
 		}
 
 		/// <summary>
@@ -170,7 +190,7 @@ namespace XampleProjector
 			var slotCount = 0;
 			foreach (var expectedTemplate in grammar.AffixTemplates)
 			{
-				string KeyOf(SlotModel slot) => SlotKey(slot.RuleIds.Select(id => grammar.MorphologicalRules[id].MorphemeId), slot.Optional);
+				string KeyOf(SlotModel slot) => SlotKey(slot.RuleIds.Select(id => EffectiveGloss(grammar.MorphologicalRules[id])), slot.Optional);
 				var expected = expectedTemplate.Slots.Where(sl => !sl.IsPrefix).Select(KeyOf).Concat(expectedTemplate.Slots.Where(sl => sl.IsPrefix).Select(KeyOf)).ToList();
 				var match = unmatched.FirstOrDefault(p => p.SequenceEqual(expected));
 				if (match == null)

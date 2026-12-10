@@ -40,13 +40,13 @@ namespace XampleProjector
 			{
 				var eq = raw.IndexOf('=');
 				var count = 0;
-				if (eq <= 0 || eq == raw.Length - 1 || !(raw.Substring(eq + 1) == EngineWordCheck.SkippedCount || raw.Substring(eq + 1) == EngineWordCheck.ResourceLimitCount || int.TryParse(raw.Substring(eq + 1), out count)))
+				if (eq <= 0 || eq == raw.Length - 1 || !(raw.Substring(eq + 1) == EngineWordCheck.SkippedCount || raw.Substring(eq + 1) == EngineWordCheck.ResourceLimitCount || raw.Substring(eq + 1) == EngineWordCheck.InfiniteLoopCount || (int.TryParse(raw.Substring(eq + 1), out count) && count >= 0)))
 				{
-					Console.Error.WriteLine("verify-parity: --expect \"{0}\" is not shaped WORD=COUNT, WORD=skip or WORD=resource-limit.", raw);
+					Console.Error.WriteLine("verify-parity: --expect \"{0}\" is not shaped WORD=COUNT (not negative), WORD=skip, WORD=resource-limit or WORD=infinite-loop.", raw);
 					return ExitCodes.Usage;
 				}
 				expectations.Add((raw.Substring(0, eq),
-					raw.Substring(eq + 1) == EngineWordCheck.SkippedCount ? EngineWordCheck.SkippedExpected : raw.Substring(eq + 1) == EngineWordCheck.ResourceLimitCount ? EngineWordCheck.ResourceLimitExpected : count));
+					raw.Substring(eq + 1) == EngineWordCheck.SkippedCount ? EngineWordCheck.SkippedExpected : raw.Substring(eq + 1) == EngineWordCheck.ResourceLimitCount ? EngineWordCheck.ResourceLimitExpected : raw.Substring(eq + 1) == EngineWordCheck.InfiniteLoopCount ? EngineWordCheck.InfiniteLoopMarker : count));
 			}
 			if (!TryGetPositiveInt(args, "--word-timeout-seconds", out var wordTimeoutSeconds) || !TryGetPositiveInt(args, "--max-memory-mb", out var maxMemoryMb))
 				return ExitCodes.Usage;
@@ -243,7 +243,20 @@ namespace XampleProjector
 					return true;
 				}
 			}
-			var outcome = EngineWordCheck.Run(expectations, OutsideTable, word => morpher.ParseWord(word).Count(), wordTimeoutSeconds, maxMemoryMb);
+			// Machine throws InfiniteLoopException when an epenthesis rule feeds itself (EpenthesisSynthesisRewriteSubruleSpec.cs:33); ParseWord's
+			// parallel search may wrap it in an AggregateException. Left uncaught on the worker it ends the process, so it is a per-word outcome.
+			int ParseOrLoop(string word)
+			{
+				try
+				{
+					return morpher.ParseWord(word).Count();
+				}
+				catch (Exception ex) when (IsInfiniteLoop(ex))
+				{
+					return EngineWordCheck.InfiniteLoopMarker;
+				}
+			}
+			var outcome = EngineWordCheck.Run(expectations, OutsideTable, ParseOrLoop, wordTimeoutSeconds, maxMemoryMb);
 			var counts = new JObject();
 			foreach (var word in outcome.Words)
 			{
@@ -255,6 +268,8 @@ namespace XampleProjector
 			report["engineAnalysisCounts"] = counts;
 			report["engineSummary"] = outcome.Summary;
 		}
+
+		private static bool IsInfiniteLoop(Exception ex) => EngineWordCheck.IsOnly(ex, inner => inner is InfiniteLoopException);
 
 		/// <summary>The authored feature struct holds exactly the fixture's (feature, symbol) pairs, mapped through guidMap.</summary>
 		private static void CheckFeatureValues(string label, IFsFeatStruc authored, IReadOnlyList<FeatureValueModel> expected, Dictionary<string, Guid> guidMap)

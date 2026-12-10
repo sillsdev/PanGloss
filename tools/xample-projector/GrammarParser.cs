@@ -376,7 +376,6 @@ namespace XampleProjector
 			var container = language.Element("MorphologicalPhonologicalRuleFeatures");
 			if (container == null)
 				return result;
-			RefuseIfPresent(container, "MorphologicalPhonologicalRuleFeatureGroup", "MorphologicalPhonologicalRuleFeatures");
 			foreach (var el in container.Elements("MorphologicalPhonologicalRuleFeature"))
 			{
 				var id = (string)el.Attribute("id");
@@ -384,7 +383,43 @@ namespace XampleProjector
 				RefuseIfInactive(el, $"MorphologicalPhonologicalRuleFeature \"{id}\"");
 				result.Add(new MprFeatureModel { Id = id, Text = (string)el });
 			}
+			CheckMprFeatureGroups(container, new HashSet<string>(result.Select(f => f.Id)));
 			return result;
+		}
+
+		/// <summary>
+		/// HCLoader builds three MPR feature groups from LCM and no others (HCLoader.cs:181-205): an Any group of inflection classes, an All group
+		/// of production restrictions, and an All group of inflection types. author writes every MPR feature as a production restriction, so
+		/// the loaded project holds one All group of all of them. A fixture group is representable only when it behaves the same: matchType "all"
+		/// (an absent matchType loads as Any, XmlLanguageLoader.cs:105) with the default overwrite output (an Append group has no LCM form),
+		/// each feature in at most one group. An All group matches like no group at all (MprFeatureSet.cs:50, :76), and overwrite
+		/// matters only when a rule outputs MPR features, which is refused (MorphologicalOutput MPRFeatures), so the split into groups is invisible.
+		/// </summary>
+		private static void CheckMprFeatureGroups(XElement container, HashSet<string> featureIds)
+		{
+			var grouped = new Dictionary<string, string>();
+			foreach (var group in container.Elements("MorphologicalPhonologicalRuleFeatureGroup"))
+			{
+				var name = (string)group.Element("Name");
+				var label = $"MorphologicalPhonologicalRuleFeatureGroup \"{name}\"";
+				var matchType = (string)group.Attribute("matchType");
+				if (matchType != "all")
+					throw new GrammarAuthorException($"{label}: matchType \"{matchType ?? "(absent, which loads as any, XmlLanguageLoader.cs:105)"}\" is unsupported -- HCLoader builds an Any group only from inflection classes (HCLoader.cs:181-190), and author writes MPR features as production restrictions, which load into an All group (HCLoader.cs:192-199)");
+				var outputType = (string)group.Attribute("outputType");
+				if (outputType != null && outputType != "overwrite")
+					throw new GrammarAuthorException($"{label}: outputType \"{outputType}\" is unsupported -- HCLoader groups load with the default overwrite output (HCLoader.cs:192)");
+				var members = SplitIds((string)group.Attribute("features"));
+				if (members.Count == 0)
+					throw new GrammarAuthorException($"{label}: names no features (HCLoader adds a group only when it has features, HCLoader.cs:198)");
+				foreach (var member in members)
+				{
+					if (!featureIds.Contains(member))
+						throw new GrammarAuthorException($"{label}: features references unknown MorphologicalPhonologicalRuleFeature \"{member}\"");
+					if (grouped.TryGetValue(member, out var other))
+						throw new GrammarAuthorException($"{label}: feature \"{member}\" is already in group \"{other}\" (an LCM project has one group per feature)");
+					grouped[member] = name;
+				}
+			}
 		}
 
 		/// <summary>

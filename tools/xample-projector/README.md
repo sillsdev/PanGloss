@@ -134,7 +134,7 @@ command is meant to run against any grammar `author` can accept, not only the pi
 - the produced `AffixTemplate`'s slot order, traced back to the fixture's own `MorphemeId`s via each
   produced rule's `Gloss` (the only trace an authored rule carries forward -- HCLoader never lets a
   fixture force its own literal `MorphemeId` onto the HC engine's `Morpheme.Id`, see `author`'s own
-  Gloss-from-MorphemeId fallback below), equals the fixture's suffix slots in declaration order followed by its prefix slots in declaration order
+  Gloss-from-MorphemeId fallback below; rules that share one `Gloss` each claim one fixture rule with that gloss whose subrules match, in any order; the slot-order keys are glosses, so they cannot tell same-gloss rules apart), equals the fixture's suffix slots in declaration order followed by its prefix slots in declaration order
   -- **see "Slot ordering" below for which, and why**; `adctl.txt`/`gram.txt` are asserted non-empty;
 - loading the HC XML with `SIL.Machine.Morphology.HermitCrab.XmlLanguageLoader.Load` and parsing with
   `new Morpher(new TraceManager(), language)` (the exact construction `conformance/PROTOCOL.md`
@@ -144,7 +144,7 @@ command is meant to run against any grammar `author` can accept, not only the pi
   thread: a word that spends it FAILS (exit 8) as "word X not verified", naming every word not reached, and never counts as a
   pass. `--expect WORD=resource-limit` (needs one of the two) states that FieldWorks' shipped Machine cannot finish the word
   within the budget: it must hit the limit, is reported as its own outcome in `engineSummary` ("N verified, M skipped, K
-  resource-limit"), and a word that finishes instead fails ("expected resource-limit ..., got N analyses"). Such words run last. The memory cap is managed-heap growth over a baseline taken after a full collection when the word starts (so earlier
+  resource-limit"), and a word that finishes instead fails ("expected resource-limit ..., got N analyses"). Such words run last. `--expect WORD=infinite-loop` states that Machine throws `InfiniteLoopException` for the word (an epenthesis rule that feeds itself, `EpenthesisSynthesisRewriteSubruleSpec.cs:33`; fpc `expect_crash`): `verify-parity` catches it per word, reports it as its own outcome (`engineSummary` gains ", K infinite-loop"), and fails (exit 8) on one that was not expected, or on an expected one that finishes. The memory cap is managed-heap growth over a baseline taken after a full collection when the word starts (so earlier
   words are not charged to it), sampled every 50 ms, so it is approximate; it counts managed-heap growth only, so a search that grows native
   memory is stopped by `--word-timeout-seconds` alone; an `OutOfMemoryException` counts as over memory. If an aborted search
   does not stop within 5 s the run ends at once as not verified, because the engine it shares is no longer safe to use.
@@ -387,7 +387,11 @@ Supported:
   subrule's `MorphologicalOutput` is always refused: every rule this slice authors is, by
   construction, a slot/inflectional affix, and FieldWorks has no field for an inflectional affix to
   SET an MPR feature (only `MoDerivAffMsa`'s `ToProdRestrictRC` can, and derivational rules are out of
-  scope here). A `MorphologicalRule` not referenced by any slot is refused (derivational back-out is
+  scope here). A `MorphologicalPhonologicalRuleFeatureGroup` is accepted only when it matches what HCLoader builds from the authored
+  production restrictions (an All group, `HCLoader.cs:192-199`): `matchType="all"` (an absent `matchType` loads as Any,
+  `XmlLanguageLoader.cs:105`), `outputType` absent or `overwrite`, at least one feature, each feature in one group. An Any group (HCLoader builds one
+  only from inflection classes, `HCLoader.cs:181-190`) and an Append group are refused; the split of features into All groups is not carried, because an All group matches like no group (`MprFeatureSet.cs:50, :76`)
+  and the overwrite output is reachable only through allomorph `OutMprFeatures` and compounding rules, which this tool refuses (accepting overwrite depends on those refusals staying). A `MorphologicalRule` not referenced by any slot is refused (derivational back-out is
   a later expansion). On a slot rule an empty or absent `outputPartOfSpeech` means no part-of-speech change
   (`HCLoader.LoadInflAffixProcessRule`, `HCLoader.cs:1025-1048`, sets only the required part of speech, and
   `XmlLanguageWriter.cs:654` then writes no output attribute); an `outputPartOfSpeech` that differs from
@@ -503,7 +507,7 @@ in `templateOrders[].slotOrder`/`slotOrderingRule`.
 | Code | Meaning |
 |---|---|
 | 0 | ok |
-| 2 | usage (also `verify-parity` given zero `--expect WORD=COUNT` flags, or one not shaped `WORD=COUNT`, `WORD=skip` or `WORD=resource-limit`, or a non-positive budget) |
+| 2 | usage (also `verify-parity` given zero `--expect WORD=COUNT` flags, or one not shaped `WORD=COUNT`, `WORD=skip`, `WORD=resource-limit` or `WORD=infinite-loop`, or a non-positive budget) |
 | 3 | pin mismatch (an assembly/native DLL under the FieldWorks install does not match the pinned file version) |
 | 4 | project open failure (missing file, locked by another application, needs FLEx migration, or the target `author` path already exists) |
 | 5 | projection failure (HCLoader, XmlLanguageWriter, or an XAMPLE transform failed) |

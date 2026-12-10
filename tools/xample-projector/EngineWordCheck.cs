@@ -18,9 +18,16 @@ namespace XampleProjector
 		internal const int SkippedExpected = -1;
 		internal const string ResourceLimitCount = "resource-limit";
 		internal const int ResourceLimitExpected = -2;
+		internal const string InfiniteLoopCount = "infinite-loop";
+		/// <summary>Both the expectation of `WORD=infinite-loop` and the count `parse` returns for a word whose search threw Machine's InfiniteLoopException.</summary>
+		internal const int InfiniteLoopMarker = -3;
+
+		/// <summary>True when the exception, or every leaf of an AggregateException, satisfies the predicate: a loop bundled with a real fault is not a loop.</summary>
+		internal static bool IsOnly(Exception ex, Func<Exception, bool> predicate) =>
+			ex is AggregateException aggregate ? aggregate.Flatten().InnerExceptions.All(predicate) : predicate(ex);
 
 		/// <param name="outsideTable">True when the word has a character outside the character table (Machine refuses to segment it).</param>
-		/// <param name="parse">Counts the word's analyses; runs under the budget.</param>
+		/// <param name="parse">Counts the word's analyses, or returns <see cref="InfiniteLoopMarker"/> when the search threw InfiniteLoopException; runs under the budget.</param>
 		internal static EngineWordOutcome Run(IReadOnlyList<(string Word, int Count)> given, Func<string, bool> outsideTable, Func<string, int> parse,
 			int? wordTimeoutSeconds, int? maxMemoryMb, Func<long> heapMb = null, int pollMilliseconds = 50)
 		{
@@ -31,6 +38,7 @@ namespace XampleProjector
 			var verified = 0;
 			var skippedWords = 0;
 			var limitWords = 0;
+			var loopWords = 0;
 			for (var index = 0; index < expectations.Count; index++)
 			{
 				var (word, expectedCount) = expectations[index];
@@ -54,8 +62,20 @@ namespace XampleProjector
 						continue;
 					}
 				}
-				if (skipped && expectedCount == ResourceLimitExpected)
-					throw new ParityMismatchException($"expected resource-limit for \"{word}\", but the word has a character outside the character table (skipped)");
+				if (skipped && (expectedCount == ResourceLimitExpected || expectedCount == InfiniteLoopMarker))
+					throw new ParityMismatchException($"expected {(expectedCount == InfiniteLoopMarker ? InfiniteLoopCount : ResourceLimitCount)} for \"{word}\", but the word has a character outside the character table (skipped)");
+				// FieldWorks' Machine loops forever on some words (Epenthesis rewrite subrule cap): that is its own outcome, never a pass
+				// and never a crash, and only the word's own expectation can accept it.
+				if (!skipped && actual == InfiniteLoopMarker)
+				{
+					if (expectedCount != InfiniteLoopMarker)
+						throw new ParityMismatchException($"word \"{word}\": Machine threw InfiniteLoopException (a rewrite rule is stuck in an infinite loop), expected {(expectedCount == SkippedExpected ? "skip" : expectedCount.ToString())}");
+					outcome.Words.Add(new KeyValuePair<string, string>(word, InfiniteLoopCount));
+					loopWords++;
+					continue;
+				}
+				if (!skipped && expectedCount == InfiniteLoopMarker)
+					throw new ParityMismatchException($"expected infinite-loop for \"{word}\", got {actual} analyses");
 				if (skipped != (expectedCount == SkippedExpected))
 					throw new ParityMismatchException(skipped
 						? $"expected {expectedCount} analyses for \"{word}\", but the word has a character outside the character table (skipped)"
@@ -71,7 +91,7 @@ namespace XampleProjector
 				outcome.Words.Add(new KeyValuePair<string, string>(word, actual.ToString()));
 				verified++;
 			}
-			outcome.Summary = $"{verified} verified, {skippedWords} skipped, {limitWords} resource-limit";
+			outcome.Summary = $"{verified} verified, {skippedWords} skipped, {limitWords} resource-limit" + (loopWords > 0 ? $", {loopWords} infinite-loop" : "");
 			return outcome;
 		}
 	}
