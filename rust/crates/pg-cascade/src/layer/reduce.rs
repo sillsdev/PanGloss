@@ -882,7 +882,6 @@ fn minimise_pairs(
         arcs.push(out);
         i += 1;
     }
-    let n = sets.len();
     let finals: Vec<bool> = sets
         .iter()
         .map(|s| {
@@ -897,6 +896,23 @@ fn minimise_pairs(
         // the empty relation: one non-final state with no arc
         return Some(TableLayer::new(universe, 0, vec![false], vec![Vec::new()]));
     }
+    let (block, nblocks) = if mutated(mutation, ReduceMutation::StopRefinementEarly) {
+        partition_moore(&arcs, &finals, &live, 1)?
+    } else {
+        partition_hopcroft(&arcs, &finals, &live)
+    };
+    Some(quotient_table(
+        universe, &arcs, &finals, &live, &block, nblocks,
+    ))
+}
+
+/// Moore refinement of the live states in at most `max_rounds` rounds; the reference the tests hold [`partition_hopcroft`] to.
+fn partition_moore(
+    arcs: &[Vec<Pair>],
+    finals: &[bool],
+    live: &[bool],
+    max_rounds: usize,
+) -> Option<(Vec<u32>, usize)> {
     let mut bufs = RefineBufs::default();
     let nblocks = refine(
         &mut bufs,
@@ -908,35 +924,177 @@ fn minimise_pairs(
             )
         },
         None,
-        &finals,
-        &live,
-        if mutated(mutation, ReduceMutation::StopRefinementEarly) {
-            1
-        } else {
-            usize::MAX
-        },
+        finals,
+        live,
+        max_rounds,
         (&mut 0, u64::MAX),
     )?;
-    let block = bufs.block;
-    let mut m_arcs: Vec<Vec<Pair>> = vec![Vec::new(); nblocks];
-    let mut m_fin = vec![false; nblocks];
-    let mut done = vec![false; nblocks];
-    for q in 0..n {
-        if !live[q] || done[block[q] as usize] {
-            continue;
+    Some((bufs.block, nblocks))
+}
+
+/// The partition [`partition_moore`] reaches, by Hopcroft's worklist refinement in `O(arcs log states)` (`u32::MAX` marks a dead state).
+fn partition_hopcroft(arcs: &[Vec<Pair>], finals: &[bool], live: &[bool]) -> (Vec<u32>, usize) {
+    let n = arcs.len();
+    // live arcs by target: (symbol, source)
+    let mut off = vec![0u32; n + 1];
+    for (q, row) in arcs.iter().enumerate() {
+        if live[q] {
+            for &(_, _, t) in row {
+                if live[t as usize] {
+                    off[t as usize + 1] += 1;
+                }
+            }
         }
-        done[block[q] as usize] = true;
-        m_fin[block[q] as usize] = finals[q];
+    }
+    for q in 0..n {
+        off[q + 1] += off[q];
+    }
+    let mut cursor = off.clone();
+    let mut preds = vec![(0u64, 0u32); off[n] as usize];
+    for (q, row) in arcs.iter().enumerate() {
+        if live[q] {
+            for &(a, b, t) in row {
+                if live[t as usize] {
+                    let c = &mut cursor[t as usize];
+                    preds[*c as usize] = ((u64::from(a) << 32) | u64::from(b), q as u32);
+                    *c += 1;
+                }
+            }
+        }
+    }
+    // a block is a segment of `elems`; the dead sink is implicit and never a splitter
+    let mut elems: Vec<u32> = (0..n as u32)
+        .filter(|&q| live[q as usize] && !finals[q as usize])
+        .collect();
+    let non_final = elems.len() as u32;
+    elems.extend((0..n as u32).filter(|&q| live[q as usize] && finals[q as usize]));
+    let m = elems.len() as u32;
+    let mut loc = vec![0u32; n];
+    let mut block = vec![u32::MAX; n];
+    for (i, &q) in elems.iter().enumerate() {
+        loc[q as usize] = i as u32;
+    }
+    let mut bstart: Vec<u32> = Vec::new();
+    let mut bend: Vec<u32> = Vec::new();
+    for (lo, hi) in [(0, non_final), (non_final, m)] {
+        if lo < hi {
+            let id = bstart.len() as u32;
+            bstart.push(lo);
+            bend.push(hi);
+            for &q in &elems[lo as usize..hi as usize] {
+                block[q as usize] = id;
+            }
+        }
+    }
+    let mut pending = vec![true; bstart.len()];
+    let mut work: Vec<u32> = (0..bstart.len() as u32).collect();
+    let mut marked: Vec<u32> = vec![0; bstart.len()];
+    let mut touched: Vec<u32> = Vec::new();
+    let mut members: Vec<u32> = Vec::new();
+    let mut hits: Vec<(u64, u32)> = Vec::new();
+    while let Some(s) = work.pop() {
+        pending[s as usize] = false;
+        members.clear();
+        members.extend_from_slice(&elems[bstart[s as usize] as usize..bend[s as usize] as usize]);
+        hits.clear();
+        for &t in &members {
+            hits.extend_from_slice(&preds[off[t as usize] as usize..off[t as usize + 1] as usize]);
+        }
+        hits.sort_unstable();
+        hits.dedup();
+        let mut i = 0;
+        while i < hits.len() {
+            let mut j = i;
+            while j < hits.len() && hits[j].0 == hits[i].0 {
+                j += 1;
+            }
+            // the states with an arc on this symbol into the splitter go to the end of their block
+            for &(_, p) in &hits[i..j] {
+                let b = block[p as usize] as usize;
+                if marked[b] == 0 {
+                    touched.push(b as u32);
+                }
+                let to = bend[b] - 1 - marked[b];
+                let from = loc[p as usize];
+                let moved = elems[to as usize];
+                elems.swap(from as usize, to as usize);
+                loc[p as usize] = to;
+                loc[moved as usize] = from;
+                marked[b] += 1;
+            }
+            for b in touched.drain(..) {
+                let b = b as usize;
+                let cnt = std::mem::take(&mut marked[b]);
+                let size = bend[b] - bstart[b];
+                if cnt == size {
+                    continue;
+                }
+                let nb = bstart.len();
+                bstart.push(bend[b] - cnt);
+                bend.push(bend[b]);
+                bend[b] -= cnt;
+                pending.push(false);
+                marked.push(0);
+                for &q in &elems[bstart[nb] as usize..bend[nb] as usize] {
+                    block[q as usize] = nb as u32;
+                }
+                if pending[b] || cnt <= size - cnt {
+                    pending[nb] = true;
+                    work.push(nb as u32);
+                } else {
+                    pending[b] = true;
+                    work.push(b as u32);
+                }
+            }
+            i = j;
+        }
+    }
+    (block, bstart.len())
+}
+
+/// The quotient by `block`, numbered breadth-first from the start over sorted arcs, so equal languages give equal tables.
+fn quotient_table(
+    universe: u32,
+    arcs: &[Vec<Pair>],
+    finals: &[bool],
+    live: &[bool],
+    block: &[u32],
+    nblocks: usize,
+) -> TableLayer {
+    let mut rep = vec![u32::MAX; nblocks];
+    for q in (0..arcs.len()).rev() {
+        if live[q] {
+            rep[block[q] as usize] = q as u32;
+        }
+    }
+    let mut id = vec![u32::MAX; nblocks];
+    let mut order = vec![block[0]];
+    id[block[0] as usize] = 0;
+    let mut i = 0;
+    while i < order.len() {
+        for &(_, _, t) in &arcs[rep[order[i] as usize] as usize] {
+            if live[t as usize] && id[block[t as usize] as usize] == u32::MAX {
+                id[block[t as usize] as usize] = order.len() as u32;
+                order.push(block[t as usize]);
+            }
+        }
+        i += 1;
+    }
+    let mut m_fin = Vec::with_capacity(order.len());
+    let mut m_arcs: Vec<Vec<Pair>> = Vec::with_capacity(order.len());
+    for &b in &order {
+        let q = rep[b as usize] as usize;
+        m_fin.push(finals[q]);
         let mut v: Vec<Pair> = arcs[q]
             .iter()
             .filter(|&&(_, _, t)| live[t as usize])
-            .map(|&(a, b, t)| (a, b, block[t as usize]))
+            .map(|&(a, b, t)| (a, b, id[block[t as usize] as usize]))
             .collect();
         v.sort_unstable();
         v.dedup();
-        m_arcs[block[q] as usize] = v;
+        m_arcs.push(v);
     }
-    Some(TableLayer::new(universe, block[0], m_fin, m_arcs))
+    TableLayer::new(universe, 0, m_fin, m_arcs)
 }
 
 fn emit<'a>(f: &mut dyn FnMut(Arc<'a>), to: StateId, output: u32) {
@@ -1117,5 +1275,76 @@ impl Layer for ReducedLayer<'_> {
             ReducedLayer::Quotient(q) => q.arcs_free(sc, s, f),
             ReducedLayer::Raw(n) => n.arcs_free(sc, s, f),
         }
+    }
+}
+
+#[cfg(test)]
+mod partition_tests {
+    use super::*;
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+    }
+
+    /// A random deterministic pair automaton: arcs sorted by `(input, output)`, at most one per symbol.
+    fn random_dfa(rng: &mut Rng) -> (Vec<Vec<Pair>>, Vec<bool>) {
+        let n = 1 + rng.below(40) as usize;
+        let symbols = 1 + rng.below(4) as u32;
+        let density = 1 + rng.below(100);
+        // a small target pool makes equivalent states likely
+        let pool = 1 + rng.below(n as u64) as usize;
+        let arcs = (0..n)
+            .map(|_| {
+                (0..symbols)
+                    .filter_map(|x| {
+                        (rng.below(100) < density)
+                            .then(|| (x / 2, x % 2, rng.below(pool as u64) as u32))
+                    })
+                    .collect()
+            })
+            .collect();
+        let finals = (0..n).map(|_| rng.below(4) == 0).collect();
+        (arcs, finals)
+    }
+
+    #[test]
+    fn hopcroft_and_moore_make_the_same_table_on_random_automata() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let mut checked = 0;
+        for _ in 0..20_000 {
+            let (arcs, finals) = random_dfa(&mut rng);
+            let live = live_states(&arcs, &finals);
+            if !live[0] {
+                continue;
+            }
+            let (mb, mn) = partition_moore(&arcs, &finals, &live, usize::MAX).unwrap();
+            let (hb, hn) = partition_hopcroft(&arcs, &finals, &live);
+            assert_eq!(mn, hn, "block counts differ on {arcs:?} {finals:?}");
+            let m = quotient_table(0, &arcs, &finals, &live, &mb, mn);
+            let h = quotient_table(0, &arcs, &finals, &live, &hb, hn);
+            assert!(m.same_table(&h), "tables differ on {arcs:?} {finals:?}");
+            checked += 1;
+        }
+        assert!(checked > 5_000, "only {checked} automata had a live start");
+    }
+
+    #[test]
+    fn hopcroft_merges_equal_futures_in_a_cycle() {
+        // 0 -a-> 1 -a-> 2 -a-> 0, all final: one block
+        let arcs = vec![vec![(0, 0, 1)], vec![(0, 0, 2)], vec![(0, 0, 0)]];
+        let finals = vec![true; 3];
+        let live = live_states(&arcs, &finals);
+        let (block, n) = partition_hopcroft(&arcs, &finals, &live);
+        assert_eq!(n, 1);
+        assert_eq!(block, vec![0, 0, 0]);
     }
 }
