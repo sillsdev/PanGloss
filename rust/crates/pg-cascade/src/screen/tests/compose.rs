@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::layer::{Input, NfaBuilder, Output, Tag};
+use std::collections::BTreeSet;
 
 /// Every output of `l` on `word`, outputs of at most `cap` tokens, read through the `Layer` trait.
 fn apply_layer(l: &dyn Layer, word: &[Token], cap: usize) -> BTreeSet<Vec<Token>> {

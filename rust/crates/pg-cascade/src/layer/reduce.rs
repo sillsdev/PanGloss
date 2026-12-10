@@ -57,8 +57,8 @@ use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
 
-mod labels;
 mod compose;
+mod labels;
 mod nfa;
 
 pub(crate) use labels::LabelTable;
@@ -387,7 +387,7 @@ impl<'l> ScreenLayers<'l> {
         if let Some(reason) = interrupt.why() {
             return Err(reason);
         }
-        let (order, composed) = pool.compose_order(&order);
+        let (order, composed) = pool.compose_order(&order, &[]);
         Ok(ScreenLayers {
             pool,
             order,
