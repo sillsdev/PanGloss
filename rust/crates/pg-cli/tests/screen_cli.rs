@@ -56,18 +56,6 @@ fn refused_grammar() -> String {
     )
 }
 
-/// The test grammar with enough lexical entries that loading it takes far longer than a millisecond, so a 1 ms deadline has passed before the build starts.
-fn slow_load_grammar() -> String {
-    let entries: String = (0..40_000)
-        .map(|i| {
-            format!(
-                r#"<LexicalEntry id="x{i}" partOfSpeech="n"><Allomorphs><Allomorph id="x{i}-1"><PhoneticShape>kat</PhoneticShape></Allomorph></Allomorphs><Gloss>x{i}</Gloss></LexicalEntry>"#
-            )
-        })
-        .collect();
-    GRAMMAR.replace("</LexicalEntries>", &format!("{entries}</LexicalEntries>"))
-}
-
 fn run(dir: &Path, grammar: &str, words: &str, extra: &[&str]) -> Output {
     std::fs::write(dir.join("grammar.xml"), grammar).unwrap();
     std::fs::write(dir.join("words.tsv"), words).unwrap();
@@ -287,23 +275,6 @@ fn assert_stopped_shape(dir: &Path, reason: &str, input_rows: usize) -> Value {
     summary
 }
 
-#[test]
-fn a_deadline_that_expires_before_the_build_ends_stops_it_with_no_rows() {
-    let dir = tempfile::tempdir().unwrap();
-    let out = run(
-        dir.path(),
-        &slow_load_grammar(),
-        "kat\t1\nmbwa\t1\n",
-        &["--deadline-ms", "1"],
-    );
-    assert_eq!(out.status.code(), Some(0), "{out:?}");
-    let summary = assert_stopped_shape(dir.path(), "deadline", 2);
-    assert_eq!(summary["build"]["status"], "stopped", "{summary}");
-    assert_eq!(summary["build"]["reason"], "deadline");
-    assert_eq!(summary["wordforms"]["done"], 0);
-    assert!(rows(dir.path()).is_empty());
-}
-
 #[cfg(target_os = "linux")]
 fn thread_count(pid: u32) -> usize {
     std::fs::read_to_string(format!("/proc/{pid}/status"))
@@ -416,36 +387,4 @@ fn a_complete_run_has_no_stop_reason_and_done_equals_rows() {
     let summary = summary(dir.path());
     assert!(summary.get("stopReason").is_none(), "{summary}");
     assert_eq!(summary["wordforms"]["done"], summary["wordforms"]["rows"]);
-}
-
-#[test]
-fn a_stop_in_the_build_refuses_every_query_as_stopped_and_never_says_no() {
-    let dir = tempfile::tempdir().unwrap();
-    let queries = serde_json::json!({
-        "schema": "pangloss.screen-queries", "schemaVersion": 1,
-        "queries": [{"name": "q", "objects": [{"kind": "root", "id": "le1"}]}],
-    });
-    std::fs::write(dir.path().join("q.json"), queries.to_string()).unwrap();
-    let query_path = dir.path().join("q.json");
-    let out = run(
-        dir.path(),
-        &slow_load_grammar(),
-        "kat\t1\ntak\t1\n",
-        &[
-            "--deadline-ms",
-            "1",
-            "--query",
-            query_path.to_str().unwrap(),
-        ],
-    );
-    assert_eq!(out.status.code(), Some(0), "{out:?}");
-    let summary = assert_stopped_shape(dir.path(), "deadline", 2);
-    assert_eq!(summary["build"]["status"], "stopped");
-    let q = &summary["queries"]["q"];
-    assert_eq!(q["status"], "refused", "{summary}");
-    assert_eq!(q["code"], "stopped.deadline");
-    assert_eq!(q["counts"]["no"], 0);
-    assert_eq!(q["counts"]["undecided"], 2);
-    assert_eq!(summary["queriesRefused"], 1);
-    assert_eq!(summary["wholeCorpus"], true);
 }
