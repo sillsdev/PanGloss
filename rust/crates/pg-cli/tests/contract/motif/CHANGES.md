@@ -17,3 +17,4 @@ One line per regeneration: the reason, then the digest of the fixtures it produc
 - quarantine the old FST backend (rebased past #870): describe loses --prefilter and grammar-health --fst, --engine accepts only hc (changes/unreleased/869-quarantine-old-fst.md, #869) (fixtures sha256 9e9a8ac55989663bd1fd4cb06693d12ab31415397b4a346262a3034239aaa984)
 - trace compounding failures reach the recorder (changes/unreleased/879-compound-recorder-events.md, #879) (fixtures sha256 2a7baa2a175420f3f0cbc5bcd310c9fe20de188da9ff99ffea5597fd070a4f0b)
 - serve parse gains analyses and morphSpans request fields (changes/unreleased/895-serve-parse-analyses.md) (fixtures sha256 8a08da8d059c82e515f5d39be45d908f0d60ed274903d16263c1265dc81f658a)
+- 1080 stems op: snapshot format 4 and no-catalog-source-ids subject (changes/unreleased/1080-stems-op.md) (fixtures sha256 763e90c9804b7802a7b7c290a2231439e0b303d8892afea4ed3a37bf9271c4ec)

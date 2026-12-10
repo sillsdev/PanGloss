@@ -134,6 +134,14 @@ fn catalog_entry(code: &ImportWarningCode) -> Option<ImportCodeEntry> {
             &[("phonemeEdit", "")],
             Some(MODELLING_HELP),
         ),
+        FwdataNoCatalogSourceIds => entry(
+            DiagnosticLevel::Info,
+            "No part of speech has a catalog id",
+            "No part of speech in the project carries a FieldWorks catalog id, so none can be recognized as a proper noun.",
+            "If the project has a proper-noun category, add it from the FieldWorks category catalog so it carries its id; otherwise no change is needed.",
+            &[],
+            Some(MODELLING_HELP),
+        ),
         FwdataEmptyRepresentation => entry(
             DiagnosticLevel::Warning,
             "Item has no usable representation",

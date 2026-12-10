@@ -52,6 +52,36 @@ fn the_grammar_flags_gold_proper_noun_parts_of_speech_and_their_descendants() {
 fn a_grammar_without_catalog_ids_flags_no_part_of_speech() {
     let (snapshot, f) = fixture();
     let (grammar, _warnings, _inventory, _issues) = compile_recording_ok(&snapshot);
-    assert!(grammar.syn_features.proper_noun_pos.is_empty());
+    assert!(!grammar.syn_features.has_proper_noun_pos());
     assert!(!grammar.syn_features.is_proper_noun_pos(&f.noun_pos));
+}
+
+/// A flag two levels down still counts: the walk follows the whole tree, not one level.
+#[test]
+fn a_proper_noun_two_levels_down_is_flagged() {
+    let (mut snapshot, _f) = fixture();
+    snapshot.morphology.parts_of_speech.push(pos_with_catalog(
+        "pos-top",
+        Some("Noun"),
+        vec![pos_with_catalog(
+            "pos-proper-mid",
+            Some("ProperNoun"),
+            vec![pos_with_catalog("pos-proper-leaf", None, Vec::new())],
+        )],
+    ));
+    let (grammar, _warnings, _inventory, _issues) = compile_recording_ok(&snapshot);
+    let syn = &grammar.syn_features;
+    assert!(!syn.is_proper_noun_pos("pos-top"));
+    assert!(syn.is_proper_noun_pos("pos-proper-mid"));
+    assert!(syn.is_proper_noun_pos("pos-proper-leaf"), "a grandchild");
+}
+
+/// The catalog id is grammar content, so setting one moves the grammar hash (and so `grammarId`) once.
+#[test]
+fn a_catalog_source_id_moves_the_grammar_hash() {
+    let (mut snapshot, _f) = fixture();
+    let before = snapshot.grammar_hash();
+    assert_eq!(before, snapshot.grammar_hash(), "the hash is stable");
+    snapshot.morphology.parts_of_speech[0].catalog_source_id = Some("ProperNoun".to_string());
+    assert_ne!(before, snapshot.grammar_hash());
 }

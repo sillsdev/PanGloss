@@ -285,7 +285,7 @@ fn grammar_hash_changes_when_lexicon_changes() {
 fn grammar_hash_changes_when_version_changes() {
     let snap_a = sample_snapshot();
     let mut snap_b = sample_snapshot();
-    snap_b.schema_version = 4;
+    snap_b.schema_version = 5;
     assert_ne!(snap_a.grammar_hash(), snap_b.grammar_hash());
 }
 
@@ -384,7 +384,7 @@ fn a_version_1_snapshot_with_an_entry_ref_reports_the_version_not_a_missing_fiel
         SnapshotError::UnsupportedVersion { found: 1 }
     ));
     let message = err.to_string();
-    assert!(message.contains("format 1") && message.contains("reads format 3"));
+    assert!(message.contains("format 1") && message.contains("reads format 4"));
     assert!(message.contains("pangloss import"));
 }
 

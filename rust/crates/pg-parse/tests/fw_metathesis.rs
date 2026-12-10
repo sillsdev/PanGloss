@@ -27,10 +27,14 @@ fn imported_metathesis_rule_matches_hc_dll_on_the_same_project() {
     let path = dir.path().join("project.fwdata");
     std::fs::write(&path, PROJECT).unwrap();
     let (snapshot, report) = pg_fwdata::import_file(&path).unwrap();
+    let warnings: Vec<_> = report
+        .warnings
+        .iter()
+        .filter(|w| w.code != "fwdata.no-catalog-source-ids")
+        .collect();
     assert!(
-        report.warnings.is_empty(),
-        "a well-formed metathesis rule imports without warnings: {:?}",
-        report.warnings
+        warnings.is_empty(),
+        "a well-formed metathesis rule imports without warnings: {warnings:?}"
     );
     let (grammar, warnings) = compile_grammar(&snapshot).unwrap();
     let grammar = std::sync::Arc::new(grammar);

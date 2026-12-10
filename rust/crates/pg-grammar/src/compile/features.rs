@@ -236,16 +236,9 @@ pub(crate) fn build_syn_features(
         recorder,
     )?;
 
-    Ok((
-        SynFeatureSystem {
-            features,
-            pos: FeatId(0),
-            head: Some(head),
-            foot: None,
-            proper_noun_pos,
-        },
-        pos_table,
-    ))
+    let mut system = SynFeatureSystem::new(features, FeatId(0), Some(head), None);
+    system.set_proper_noun_pos(proper_noun_pos);
+    Ok((system, pos_table))
 }
 
 fn load_feature_system_into(

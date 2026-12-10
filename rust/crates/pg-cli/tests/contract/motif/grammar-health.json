@@ -56,7 +56,7 @@
                 {
                   "field": "null|string",
                   "fieldworks": {
-                    "guid": "string",
+                    "guid": "null|string",
                     "reason": "string",
                     "status": "string",
                     "tool": "string",
@@ -149,7 +149,7 @@
                 {
                   "field": "null|string",
                   "fieldworks": {
-                    "guid": "string",
+                    "guid": "null|string",
                     "reason": "string",
                     "status": "string",
                     "tool": "string",
@@ -235,7 +235,7 @@
                 {
                   "field": "null|string",
                   "fieldworks": {
-                    "guid": "string",
+                    "guid": "null|string",
                     "reason": "string",
                     "status": "string",
                     "tool": "string",
@@ -673,7 +673,7 @@
               ]
             },
             "schema": "pangloss.snapshot",
-            "schemaVersion": 3
+            "schemaVersion": 4
           }
         }
       },

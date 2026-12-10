@@ -93,7 +93,7 @@ use thiserror::Error;
 /// The `"schema"` id every valid snapshot document carries.
 pub const SCHEMA: &str = "pangloss.snapshot";
 /// The envelope version this build of `pg-snapshot` reads and writes.
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 4;
 
 /// Errors from `Snapshot::from_json`.
 #[derive(Debug, Error)]
