@@ -556,6 +556,13 @@ export type StopReason =
  * What a natural class lists.
  */
 export type ClassKind = "segment" | "feature";
+export type CanonicalFeatureValue =
+  | {
+      symbolic: AuthoredRef[];
+    }
+  | {
+      complex: CanonicalFeature[];
+    };
 /**
  * Why a word has no segmentation.
  */
@@ -593,13 +600,6 @@ export type SuggestionKind = "case" | "diacritic" | "edit";
  * Whether the candidate screen backed the search.
  */
 export type ScreenState = "used" | "unavailable" | "refused";
-export type CanonicalFeatureValue =
-  | {
-      symbolic: AuthoredRef[];
-    }
-  | {
-      complex: CanonicalFeature[];
-    };
 /**
  * What a proposal came to.
  */
@@ -1082,6 +1082,10 @@ export interface InventoryAnswer {
   classes: ClassEntry[];
   complete: boolean;
   features: FeatureEntry[];
+  /**
+   * The classes an added stem can be stored in, the `class` of a `stems` choice, by the same ids. Absent when the grammar cannot hold added stems (`stems` answers `lexicon_unavailable` for it).
+   */
+  stemClasses?: StemClass[] | null;
   stopReason?: StopReason | null;
 }
 /**
@@ -1105,6 +1109,29 @@ export interface FeatureEntry {
   id: string;
   name: string;
   values: string[];
+}
+/**
+ * A class as the roots file holds it, plus what the grammar knows about its part of speech.
+ */
+export interface StemClass {
+  canonicalEncoding: string;
+  entryCount: number;
+  features: CanonicalFeature[];
+  id: string;
+  mpr: AuthoredRef[];
+  pos?: AuthoredRef | null;
+  /**
+   * True when the class's part of speech, or one above it, is GOLD ProperNoun in the project. Absent means unknown or not a proper noun.
+   */
+  properNoun?: boolean | null;
+}
+export interface CanonicalFeature {
+  feature: AuthoredRef;
+  value: CanonicalFeatureValue;
+}
+export interface AuthoredRef {
+  id: string;
+  label: string;
 }
 /**
  * The answer to `match`.
@@ -1497,29 +1524,6 @@ export interface StemChoice {
    * The stem, in NFC.
    */
   stem: string;
-}
-/**
- * A class as the roots file holds it, plus what the grammar knows about its part of speech.
- */
-export interface StemClass {
-  canonicalEncoding: string;
-  entryCount: number;
-  features: CanonicalFeature[];
-  id: string;
-  mpr: AuthoredRef[];
-  pos?: AuthoredRef | null;
-  /**
-   * True when the class's part of speech, or one above it, is GOLD ProperNoun in the project. Absent means unknown or not a proper noun.
-   */
-  properNoun?: boolean | null;
-}
-export interface CanonicalFeature {
-  feature: AuthoredRef;
-  value: CanonicalFeatureValue;
-}
-export interface AuthoredRef {
-  id: string;
-  label: string;
 }
 /**
  * The parse a stem yields, in surface order.

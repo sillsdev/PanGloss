@@ -1,0 +1,2 @@
+- `screen` composes runs of adjacent untagged phonology layers once at build, so each word runs fewer pre-images: steps fall 1.6x on tam, 7.1x on sme, 2.1x on swh, with the same rows (#1024)
+  - A composition is kept only when its table is at most 300% of the layers it replaces and no input or result has more than 150 arcs per state; a cap or a rule leaves the layers separate and never changes an answer. Amharic is untouched.

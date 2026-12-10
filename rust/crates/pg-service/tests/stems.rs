@@ -492,3 +492,111 @@ fn a_noun_pattern_does_not_offer_the_proper_noun_class_yet() {
         assert!(choice["class"].get("properNoun").is_none(), "{answer}");
     }
 }
+
+fn stem_classes(answer: &Value) -> &Vec<Value> {
+    answer["stemClasses"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no stemClasses: {answer}"))
+}
+
+/// Every class a `stems` proposal or preview names is listed by `inventory`, with the same fields, because both read one catalog.
+#[test]
+fn every_stems_choice_class_is_in_the_inventory_stem_classes() {
+    for session in [session(GUESSING), flagged_session(&["posN"])] {
+        let inventory = ask(&session, "inventory", json!({}));
+        let listed = stem_classes(&inventory);
+        assert!(!listed.is_empty(), "{inventory}");
+        let proposal = ask(&session, "stems", json!({"word": "dad"}));
+        assert!(!choices(&proposal).is_empty(), "{proposal}");
+        for choice in choices(&proposal) {
+            assert!(
+                listed.contains(&choice["class"]),
+                "choice class {} is not in {inventory}",
+                choice["class"]
+            );
+        }
+        let preview = ask(
+            &session,
+            "stems",
+            json!({"word": "dad", "stem": "da", "class": choices(&proposal)[0]["class"]["id"]}),
+        );
+        assert!(listed.contains(&choices(&preview)[0]["class"]), "{preview}");
+    }
+}
+
+/// `properNoun` follows the catalog flag only; absent means unknown or not a proper noun.
+#[test]
+fn inventory_stem_classes_flag_proper_nouns_only_from_the_catalog() {
+    let plain = ask(&session(GUESSING), "inventory", json!({}));
+    for class in stem_classes(&plain) {
+        assert!(class.get("properNoun").is_none(), "{plain}");
+    }
+    let flagged = ask(&flagged_session(&["posN"]), "inventory", json!({}));
+    assert!(stem_classes(&flagged)
+        .iter()
+        .any(|class| class["pos"]["id"] == "posN" && class["properNoun"] == true));
+    for class in stem_classes(&flagged) {
+        if class["pos"]["id"] != "posN" {
+            assert!(class.get("properNoun").is_none(), "{flagged}");
+        }
+    }
+}
+
+/// A grammar that cannot hold added stems omits the field rather than listing nothing, and the rest of the answer stands.
+#[test]
+fn inventory_omits_stem_classes_for_a_grammar_without_a_lexicon() {
+    let xml = GUESSING.replacen(
+        r#"<LexicalEntry id="eGa" partOfSpeech="posN">"#,
+        r#"<LexicalEntry id="eGa" partOfSpeech="posN posV">"#,
+        1,
+    );
+    let answer = ask(&session(&xml), "inventory", json!({}));
+    assert_eq!(answer["type"], "result", "{answer}");
+    assert!(answer.get("stemClasses").is_none(), "{answer}");
+    assert_eq!(answer["complete"], true, "{answer}");
+}
+
+/// `--describe` names every field of an `inventory` answer and of a stem class.
+#[test]
+fn inventory_describe_lists_the_answer_and_stem_class_keys() {
+    let describe = pg_service::ops::inventory::describe();
+    let sorted = |path: &str| {
+        let mut list: Vec<String> = describe[path]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        list.sort();
+        list
+    };
+    let inventory = ask(&flagged_session(&["posN"]), "inventory", json!({}));
+    let mut answer_keys = keys(&inventory);
+    answer_keys.retain(|k| !["id", "op", "type", "configHash", "grammarId"].contains(&k.as_str()));
+    assert_eq!(answer_keys, sorted("answer"), "{inventory}");
+    let proper = stem_classes(&inventory)
+        .iter()
+        .find(|class| class.get("properNoun").is_some())
+        .expect("a flagged class");
+    assert_eq!(keys(proper), sorted("stemClassFields"));
+}
+
+/// A work bound that ends inside the stem classes says so instead of listing a short set as complete.
+#[test]
+fn a_work_bound_inside_the_stem_classes_is_an_incomplete_answer() {
+    let session = session(&grown(5, 0));
+    let full = ask(&session, "inventory", json!({}));
+    let total = stem_classes(&full).len();
+    assert!(total > 1, "{full}");
+    let spent = full["classes"].as_array().unwrap().len()
+        + full["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| 1 + f["values"].as_array().unwrap().len())
+            .sum::<usize>();
+    let cut = ask(&session, "inventory", json!({"maxWork": spent + 1}));
+    assert_eq!(cut["complete"], false, "{cut}");
+    assert_eq!(cut["stopReason"], "work_limit", "{cut}");
+    assert_eq!(stem_classes(&cut).len(), 1, "{cut}");
+}

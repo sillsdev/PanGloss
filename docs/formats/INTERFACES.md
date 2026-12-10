@@ -70,7 +70,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 |---|---|---|---|---|
 | `parse` (`traceDetails`, `ruleTrace`, `ruleCosts`, `analyses` and `morphSpans` unreleased; answered by `pg-service`) | 0.3.1 | `parse` | M | stable |
 | `generate` (answered by `pg-service`) | 0.29.0 | `generate --request(s)` | M | stable; `--out`, `target`/`cell`, `--trace-all` experimental |
-| `inventory` (answered by `pg-service`) | 0.3.0 | none | M | stable |
+| `inventory` (answered by `pg-service`; `stemClasses` unreleased, #1080) | 0.3.0 | none | M | stable |
 | `match` (`boundaryMarkers` 0.35.3; answered by `pg-service`) | 0.29.0 | none | M | stable |
 | `effects` (`outputMatchPattern` 0.35.0; answered by `pg-service`) | 0.29.0 | none | M | stable |
 | `segment` (`isWordForming`, `joinsWords`, `words`; unreleased; answered by `pg-service`) | unreleased | none | V | experimental |

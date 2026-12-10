@@ -261,7 +261,14 @@ fn query_screen(
     let carriers = marked.len();
     let mut screen_caps = caps.screen;
     screen_caps.max_bytes = screen_caps.max_bytes.min(caps.total_table_bytes);
-    let plain = ScreenLayers::build_per_layer(layers, caps.reduce);
+    let mut pinned = vec![false; layers.len()];
+    for (li, _, _) in marked
+        .iter()
+        .filter(|_| fault != MarkFault::UnpinnedCarriers)
+    {
+        pinned[*li] = true;
+    }
+    let plain = ScreenLayers::build_pinned(layers, caps.reduce, &pinned);
     let own: Vec<NfaLayer> = marked
         .iter()
         .flat_map(|(_, m, sites)| std::iter::once(m.clone()).chain(sites.clone()))
@@ -271,7 +278,10 @@ fn query_screen(
     let carrier_layers: Vec<CarrierLayers<'_>> = marked
         .iter()
         .map(|(li, _, sites)| CarrierLayers {
-            layer: *li,
+            layer: match fault {
+                MarkFault::SourceCarrierIndex => *li,
+                _ => plain.position(*li),
+            },
             marked: rest.next().expect("one reduced layer per marked layer"),
             sites: sites
                 .as_ref()

@@ -1,5 +1,7 @@
 //! The backward screen against the product probe on random layer stacks with repeated blocks, with mutations.
 
+mod compose;
+
 use super::*;
 use crate::product::{Outcome, Product, ProductScratch, Request};
 use crate::tests::{gen_instance, Lazy, RLayer, Rng};
@@ -446,6 +448,7 @@ fn raw_caps() -> ReduceCaps {
         max_arcs: 0,
         max_work: 0,
         max_subset_work: 0,
+        ..ReduceCaps::default()
     }
 }
 

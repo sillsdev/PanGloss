@@ -11,7 +11,7 @@
 > {"id":"l2","op":"parse","word":"vem","wordTimeoutMs":0}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"l2","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"vem\tVEM|vem\n"}
 > {"id":"l3","op":"inventory","wordTimeoutMs":0}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"l3","op":"inventory","classes":"$any","features":"$any","complete":true,"stopReason":null}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"l3","op":"inventory","classes":"$any","features":"$any","stemClasses":"$any","complete":true,"stopReason":null}
 
 # an op's own ceiling still holds: generate refuses a work bound above its cap
 > {"id":"l5","op":"generate","request":{"schemaVersion":1},"maxWork":999999999999}
@@ -43,7 +43,7 @@
 
 # the request shapes Motif sends keep working: its bounds are the same two fields, on inventory, match and generate rows
 > {"id":"m1","op":"inventory","maxWork":5000000,"wordTimeoutMs":30000}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"m1","op":"inventory","classes":"$any","features":"$any","complete":true,"stopReason":null}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"m1","op":"inventory","classes":"$any","features":"$any","stemClasses":"$any","complete":true,"stopReason":null}
 > {"id":"m2","op":"match","pattern":"[Any]","words":["vem"],"maxWork":5000000,"wordTimeoutMs":30000}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"m2","op":"match","complete":"$any","stopReason":"$any","words":"$any","wordsTotal":"$any","maxMatchesPerWord":"$any","status":"$any"}
 > {"id":"m3","op":"inventory","maxWork":"1","wordTimeoutMs":30000}

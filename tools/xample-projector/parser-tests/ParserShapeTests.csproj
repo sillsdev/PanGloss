@@ -22,6 +22,8 @@
     <Compile Include="..\GrammarAuthorException.cs" />
     <Compile Include="..\IdRegistry.cs" />
     <Compile Include="..\ParityStructure.cs" />
+    <Compile Include="..\WordBudget.cs" />
+    <Compile Include="..\EngineWordCheck.cs" />
     <Compile Include="..\EncliticPairing.cs" />
     <Compile Include="..\FieldWorksEnvironmentSyntax.cs" />
   </ItemGroup>

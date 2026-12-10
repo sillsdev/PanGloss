@@ -28,4 +28,7 @@
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"c1","op":"cancel","target":"8","state":"pending"}
 > {"id":"8","op":"stems","word":"dad"}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"8","op":"stems","word":"dad","form":"written","status":"none","choices":[],"complete":false,"stopReason":"cancelled"}
+# inventory lists the classes a stem can be stored in, the same ones a stems choice names; a hand-written grammar flags no proper noun
+> {"id":"9","op":"inventory"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"9","op":"inventory","complete":true,"stopReason":null,"classes":"$any","features":"$any","stemClasses":[{"id":"$str","pos":"$any","features":"$any","mpr":"$any","canonicalEncoding":"$str","entryCount":"$any"},{"id":"$str","pos":"$any","features":"$any","mpr":"$any","canonicalEncoding":"$str","entryCount":"$any"}]}
 # end

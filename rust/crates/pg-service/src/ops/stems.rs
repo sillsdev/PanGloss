@@ -139,7 +139,7 @@ pub struct StemClass {
 }
 
 impl StemClass {
-    fn new(grammar: &pg_grammar::model::Grammar, signature: ClassSignature) -> Self {
+    pub(crate) fn new(grammar: &pg_grammar::model::Grammar, signature: ClassSignature) -> Self {
         let proper = signature
             .pos
             .as_ref()

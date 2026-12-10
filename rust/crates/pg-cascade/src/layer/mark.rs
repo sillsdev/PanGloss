@@ -43,6 +43,10 @@ pub enum MarkFault {
     EmptySites,
     /// A phonological layer's sites layer loses one arc into a final state, so some sites are missed.
     OneSiteLess,
+    /// A carrier is handed to the screen at its source index, not its index in the composed stack.
+    SourceCarrierIndex,
+    /// Carrier layers may join a composed run.
+    UnpinnedCarriers,
 }
 
 /// One arc cut into the part that is marked and the part that is not.
