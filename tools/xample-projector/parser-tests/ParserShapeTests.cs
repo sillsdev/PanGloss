@@ -22,6 +22,7 @@ namespace XampleProjector
 			Shape2FoldedStemSideContext();
 			Shape3SecondStratumNamedCliticsSuffix();
 			VerifyParityAndEncliticTests.Run();
+			PhonologicalFeatureTests.Run();
 			if (_failures > 0)
 			{
 				Console.Error.WriteLine($"{_failures} check(s) FAILED");

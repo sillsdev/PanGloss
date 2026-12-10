@@ -89,26 +89,25 @@ namespace XampleProjector
 				throw new ParityMismatchException($"expected {grammar.LexicalEntries.Count} LexicalEntry elements, found {entries.Count}");
 			foreach (var expected in grammar.LexicalEntries)
 			{
-				var expectedShape = expected.Allomorphs[expected.Allomorphs.Count - 1].Shape;
-				var found = entries.Any(e => (string)e.Element("Allomorphs").Elements("Allomorph").First().Element("PhoneticShape") == expectedShape);
+				// author makes the fixture's LAST allomorph the lexeme form and the earlier ones alternate forms, and HCLoader emits
+				// AlternateForms before the LexemeForm (HCLoader.cs:276), so the produced allomorphs come out in the fixture's order.
+				var expectedShapes = expected.Allomorphs.Select(a => a.Shape).ToList();
+				var found = entries.Any(e => e.Element("Allomorphs").Elements("Allomorph").Select(a => (string)a.Element("PhoneticShape")).SequenceEqual(expectedShapes));
 				if (!found)
-					throw new ParityMismatchException($"no produced LexicalEntry has the expected shape \"{expectedShape}\"");
+					throw new ParityMismatchException($"no produced LexicalEntry has the expected allomorph shapes [{string.Join(",", expectedShapes.Select(x => "\"" + x + "\""))}] in order");
 			}
 			report["lexicalEntryCount"] = entries.Count;
 		}
 
 		/// <summary>
-		/// Confirms the slot order HCLoader.LoadAffixTemplate produces from PrefixSlotsRS: adding
-		/// slots to PrefixSlotsRS in the fixture's own declaration order (innermost-first: P1..P12)
-		/// comes back REVERSED in the produced AffixTemplate.Slots list -- proved directly by
-		/// FieldWorks\Src\LexText\ParserCore\ParserCoreTests\HCLoaderTests.cs's own `AffixTemplate`
-		/// test (:729-768): PrefixSlotsRS is built there as [prefixSlot1 (added 1st), prefixSlot2
-		/// (added 2nd)], yet the loaded Language.Strata[0].AffixTemplates[0].Slots comes back as
-		/// [suffixSlot, prefixSlot2, prefixSlot1] -- prefix slots present in the EXACT REVERSE of
-		/// their PrefixSlotsRS insertion order. Each produced rule's Gloss is the traceable
-		/// identifier here because HCLoader never lets a fixture force a literal HC MorphemeId (see
-		/// docs research on liblcm authoring) -- `author` sets Gloss = the fixture's own MorphemeId
-		/// whenever grammar.xml gives no separate Gloss, which is exactly this pilot's shape.
+		/// Confirms the slot order HCLoader produces: <c>template.SuffixSlotsRS.Concat(template.PrefixSlotsRS.Reverse())</c>
+		/// (HCLoader.cs:298), with PrefixSlotsRS authored in reverse declaration order (GrammarAuthor.CreateAffixTemplatesAndSlots). The
+		/// produced Slots list is therefore the fixture's suffix slots in declaration order, then its prefix slots in declaration
+		/// order (innermost first within each direction, the order HC applies when synthesising and peels from the end when
+		/// analysing, AnalysisAffixTemplatesRule.cs:31). A fixture may interleave the two directions; only the order within a
+		/// direction is meaningful, so the expectation is built per direction. Each produced rule's Gloss is the traceable
+		/// identifier here because HCLoader never lets a fixture force a literal HC MorphemeId (see docs research on liblcm
+		/// authoring) -- `author` sets Gloss = the fixture's own MorphemeId whenever grammar.xml gives no separate Gloss.
 		/// </summary>
 		internal static void CheckSlotOrder(XDocument hcDoc, GrammarModel grammar, IDictionary<string, object> report)
 		{
@@ -131,13 +130,13 @@ namespace XampleProjector
 			var slotCount = 0;
 			foreach (var expectedTemplate in grammar.AffixTemplates)
 			{
-				var declared = expectedTemplate.Slots.Select(s => SlotKey(s.RuleIds.Select(id => grammar.MorphologicalRules[id].MorphemeId))).ToList();
-				var reversed = declared.AsEnumerable().Reverse().ToList();
-				var match = unmatched.FirstOrDefault(p => p.SequenceEqual(declared) || p.SequenceEqual(reversed));
+				string KeyOf(SlotModel slot) => SlotKey(slot.RuleIds.Select(id => grammar.MorphologicalRules[id].MorphemeId));
+				var expected = expectedTemplate.Slots.Where(sl => !sl.IsPrefix).Select(KeyOf).Concat(expectedTemplate.Slots.Where(sl => sl.IsPrefix).Select(KeyOf)).ToList();
+				var match = unmatched.FirstOrDefault(p => p.SequenceEqual(expected));
 				if (match == null)
 				{
 					throw new ParityMismatchException(
-						$"AffixTemplate \"{expectedTemplate.Name}\": no produced template has slot order [{string.Join(",", declared)}] or its reverse [{string.Join(",", reversed)}]; " +
+						$"AffixTemplate \"{expectedTemplate.Name}\": no produced template has slot order [{string.Join(",", expected)}] (suffix slots in declaration order, then prefix slots in declaration order; HCLoader.cs:298); " +
 						$"produced: {string.Join(" | ", unmatched.Select(p => "[" + string.Join(",", p) + "]"))}");
 				}
 				unmatched.Remove(match);
@@ -146,9 +145,7 @@ namespace XampleProjector
 				{
 					["template"] = expectedTemplate.Name,
 					["slotOrder"] = match.ToList(),
-					["slotOrderingRule"] = match.SequenceEqual(declared)
-						? "declaration order (unreversed)"
-						: "exact reverse of declaration order (HCLoader reverses PrefixSlotsRS -- HCLoaderTests.cs:729-768)",
+					["slotOrderingRule"] = "suffix slots in declaration order, then prefix slots in declaration order (PrefixSlotsRS authored reversed, HCLoader.cs:298)",
 				});
 			}
 

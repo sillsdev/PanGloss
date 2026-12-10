@@ -12,6 +12,8 @@ namespace XampleProjector
 		internal static void Run()
 		{
 			ParityReadsEveryTemplate();
+			ParityMixedTemplateOrder();
+			ParityEntryWithTwoAllomorphs();
 			ParityReadsEveryStratum();
 			EncliticPairsAreDerived();
 			XampleCountFollowsTheLexiconExport();
@@ -80,6 +82,55 @@ namespace XampleProjector
 				(string)((List<Dictionary<string, object>>)report["templateOrders"])[0]["template"] == "tN" && ((List<string>)((List<Dictionary<string, object>>)report["templateOrders"])[0]["slotOrder"])[0] == "MRPRE");
 			var message = Mismatch(ParityStructure.CheckSlotOrder, Hc(tNRuleId: "r2", tVRuleId: "r2"), grammar);
 			ParserShapeTests.Check("parity templates with the wrong rules are refused naming the template", message != null && message.Contains("\"tN\""));
+		}
+
+		/// <summary>
+		/// A template with two prefix slots and one suffix slot, declared prefix-1, suffix, prefix-2 (innermost first per direction).
+		/// HCLoader lists suffix slots, then the prefix slots in declaration order once PrefixSlotsRS is authored reversed (HCLoader.cs:298);
+		/// the old expectation (declaration order or its exact reverse) matched neither.
+		/// </summary>
+		private static void ParityMixedTemplateOrder()
+		{
+			var rules = ParserShapeTests.SlotRule("mrP1", "posN", "", "mo", ParserShapeTests.AnyStem("sA"), prefix: true)
+				+ ParserShapeTests.SlotRule("mrS1", "posN", "", "ki", ParserShapeTests.AnyStem("sB"))
+				+ ParserShapeTests.SlotRule("mrP2", "posN", "", "ba", ParserShapeTests.AnyStem("sC"), prefix: true);
+			var xml = Regex.Replace(ParserShapeTests.Grammar(rules), "<AffixTemplates>.*?</AffixTemplates>",
+				"<AffixTemplates><AffixTemplate requiredPartsOfSpeech=\"posN\"><Name>tMix</Name>"
+				+ "<Slot optional=\"true\" morphologicalRules=\"mrP1\"><Name>slotP1</Name></Slot>"
+				+ "<Slot optional=\"true\" morphologicalRules=\"mrS1\"><Name>slotS1</Name></Slot>"
+				+ "<Slot optional=\"true\" morphologicalRules=\"mrP2\"><Name>slotP2</Name></Slot></AffixTemplate></AffixTemplates>");
+			var grammar = ParserShapeTests.Accept("parity mixed template grammar parses", xml);
+			XDocument Produced(params string[] ruleIds)
+			{
+				var template = new XElement("AffixTemplate", ruleIds.Select(id => new XElement("Slot", new XAttribute("optional", "true"), new XAttribute("morphologicalRules", id), new XElement("Name", "s"))));
+				return new XDocument(new XElement("HermitCrabInput", new XElement("Language", new XElement("Strata", new XElement("Stratum",
+					new XElement("MorphologicalRuleDefinitions", HcRule("r1", "MRP1", "mo+"), HcRule("r2", "MRS1", "+ki"), HcRule("r3", "MRP2", "ba+")),
+					new XElement("AffixTemplates", template))))));
+			}
+			var report = new Dictionary<string, object>();
+			ParityStructure.CheckSlotOrder(Produced("r2", "r1", "r3"), grammar, report);
+			ParserShapeTests.Check("parity mixed template: suffix slots, then prefix slots in declaration order", report.ContainsKey("templateOrders"));
+			ParserShapeTests.Check("parity mixed template: prefix slots in reverse order are refused",
+				Mismatch(ParityStructure.CheckSlotOrder, Produced("r2", "r3", "r1"), grammar) != null);
+			ParserShapeTests.Check("parity mixed template: declaration order with prefixes first is refused",
+				Mismatch(ParityStructure.CheckSlotOrder, Produced("r1", "r2", "r3"), grammar) != null);
+		}
+
+		/// <summary>An entry with two allomorphs: the produced entry lists them in the fixture's order (alternate forms, then the lexeme form).</summary>
+		private static void ParityEntryWithTwoAllomorphs()
+		{
+			var xml = ParserShapeTests.Grammar(ParserShapeTests.SlotRule("mrPlu", "posN", "", "plu", ParserShapeTests.AnyStem("s1")))
+				.Replace("<Allomorph id=\"aMoki\"><PhoneticShape>moki</PhoneticShape></Allomorph>",
+					"<Allomorph id=\"aMoki\"><PhoneticShape>moki</PhoneticShape></Allomorph><Allomorph id=\"aKuta\"><PhoneticShape>kuta</PhoneticShape></Allomorph>");
+			var grammar = ParserShapeTests.Accept("parity two-allomorph entry grammar parses", xml);
+			XDocument Produced(params string[] shapes) =>
+				new XDocument(new XElement("HermitCrabInput", new XElement("Language", new XElement("Strata", new XElement("Stratum",
+					new XElement("LexicalEntries", new XElement("LexicalEntry", new XElement("Allomorphs",
+						shapes.Select(sh => new XElement("Allomorph", new XElement("PhoneticShape", sh)))))))))));
+			ParserShapeTests.Check("parity two allomorphs: fixture order accepted",
+				Mismatch(ParityStructure.CheckLexicalEntries, Produced("moki", "kuta"), grammar) == null);
+			ParserShapeTests.Check("parity two allomorphs: swapped order refused",
+				Mismatch(ParityStructure.CheckLexicalEntries, Produced("kuta", "moki"), grammar) != null);
 		}
 
 		private static void ParityReadsEveryStratum()
