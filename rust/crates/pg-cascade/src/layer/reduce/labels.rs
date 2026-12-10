@@ -9,7 +9,7 @@ use super::{mutated, Mutation, ReduceMutation};
 pub(crate) const SET: u32 = 1 << 31;
 
 /// The interned sets of one word, plus the union being built.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct LabelTable {
     /// Bitset words per set: `ceil(universe / 64)`.
     stride: usize,

@@ -30,8 +30,8 @@ pub use product::{
     Request,
 };
 pub use query::{
-    with_query_screen, with_query_screen_until, MarkSpec, QueryAnswer, QueryCaps, QueryReason,
-    QueryScreen,
+    build_marked_query, with_query_screen, with_query_screen_until, MarkSpec, MarkedQuery,
+    QueryAnswer, QueryCaps, QueryReason, QueryScreen, QuerySet,
 };
 pub use stack::{CascadeLayers, PhonologyLayer};
 pub use trim::{GraphArc, TrimmedGraph};

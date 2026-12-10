@@ -448,6 +448,25 @@ impl<'l> ScreenLayers<'l> {
         source - folded
     }
 
+    /// Per built layer, the highest source layer it stands for.
+    pub fn source_layers(&self) -> Vec<usize> {
+        let mut tops = Vec::new();
+        let mut s = 0;
+        while s < self.order.len() + self.composed.iter().map(|&(f, l)| l - f).sum::<usize>() {
+            match self.composed.iter().find(|&&(first, _)| first == s) {
+                Some(&(_, last)) => {
+                    tops.push(last);
+                    s = last + 1;
+                }
+                None => {
+                    tops.push(s);
+                    s += 1;
+                }
+            }
+        }
+        tops
+    }
+
     /// The (first, last) source layer of every composed run, in layer order.
     pub fn composed_runs(&self) -> &[(usize, usize)] {
         &self.composed

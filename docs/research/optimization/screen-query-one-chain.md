@@ -4,7 +4,7 @@ Ledger entry (format: `.claude/skills/optimization-research/references/ledger-fo
 
 Tags: VERIFIED (code read), MEASURED (real runs), PROPOSED (not built).
 
-- **Status:** built (#1023, owner-approved 2026-12-08). One chain carries U and M; no carrier limit. Single-carrier queries are not faster: U is still stepped once per query. Sharing U across queries needs a word-outer loop in `query_run.rs` (follow-up).
+- **Status:** built (#1023, owner-approved 2026-12-08). One chain carries U and M; no carrier limit. Single-carrier queries are not faster: U is still stepped once per query. Sharing U across queries is [screen-query-shared-chain](screen-query-shared-chain.md) (#1078).
 - **Blowup it targets:** `screen --query` answers one query with one whole screen per carrier layer (a layer that holds a marked arc). VERIFIED in `rust/crates/pg-cascade/src/query.rs`: each carrier gets a full copy of the layer stack with one layer replaced by its marked copy (`layers.to_vec()`), every layer of every copy is reduced again, every table is read again, and each word runs the whole pre-image chain once per carrier (`QueryScreen::answer`). More than 16 carriers refuses the query (`MAX_CARRIERS`). So the cost is queries x carriers x a plain screen, and an unordered stratum with interior rules, whose zone and interior layers are cloned once per allowed application, puts every one of its rules on more than 16 layers.
 - **Measured (MEASURED, release build of the backward screen, one thread, loaded box, wall time because the query path reports no step count):**
 

@@ -18,6 +18,7 @@ use super::layer::{
     LayerMark, MarkFault, NfaBuilder, NfaLayer, ReduceCaps, ScreenLayers, Tag, TagKind, Token,
 };
 use super::screen::chain::CarrierLayers;
+use super::screen::trace::UTrace;
 use super::screen::{Screen, ScreenCaps, ScreenReason, ScreenStats, Screened};
 
 /// What a query counts as a use of its members.
@@ -100,27 +101,43 @@ impl Default for QueryCaps {
     }
 }
 
-/// The running chain of one query: one screen that carries a plain and a marked automaton (see [`Screen::query`]).
-pub struct QueryScreen {
+/// The marked layers of one query: one screen that carries the marked automaton up the stack (see [`Screen::query`]).
+pub struct MarkedQuery {
     screen: Option<Screen>,
     refused: Option<QueryReason>,
     carriers: usize,
 }
 
-impl QueryScreen {
-    /// Does some derivation of the word use a member? `Undecided` when either automaton hit a cap.
-    pub fn answer(&mut self, word: &[Token]) -> QueryAnswer {
+impl MarkedQuery {
+    /// Does some derivation of the word use a member? `Undecided` when a cap was hit.
+    /// `trace` is the word's plain chain, built to [`QueryScreen::trace_depth`].
+    pub(super) fn answer(&mut self, word: &[Token], trace: &UTrace) -> QueryAnswer {
         if let Some(reason) = self.refused {
             return QueryAnswer::Undecided(reason);
         }
         let Some(screen) = &mut self.screen else {
             return QueryAnswer::No;
         };
-        match screen.query(word) {
+        match screen.query(word, trace) {
             Screened::Yes => QueryAnswer::Maybe,
             Screened::No => QueryAnswer::No,
             Screened::Undecided(r) => QueryAnswer::Undecided(QueryReason::Screen(r)),
         }
+    }
+
+    /// Whether the query needs the word's plain chain: it is neither refused nor without carriers.
+    pub(super) fn needs_trace(&self) -> bool {
+        self.refused.is_none() && self.screen.as_ref().is_some_and(|s| s.refusal().is_none())
+    }
+
+    /// How far down the plain chain the query reads.
+    pub(super) fn trace_depth(&self) -> Option<usize> {
+        self.screen.as_ref().and_then(Screen::trace_depth)
+    }
+
+    /// Accounted bytes of the tables this query holds.
+    pub fn table_bytes(&self) -> u64 {
+        self.stats().table_bytes
     }
 
     /// The chain's counters: `table_bytes` of the plain and marked tables (each distinct table once), and the
@@ -148,7 +165,7 @@ fn empty_layer(universe: u32, meter: &mut BuildMeter) -> Option<NfaLayer> {
     Some(b.finish())
 }
 
-/// Builds the marked screens of `spec` over the source `layers` and runs `f` on them.
+/// Builds the marked screens of `spec` over the source `layers` and runs `f` on them, one word at a time.
 pub fn with_query_screen<R>(
     layers: &[NfaLayer],
     spec: &MarkSpec,
@@ -166,7 +183,8 @@ pub fn with_query_screen_until<R>(
     interrupt: &Interrupt,
     f: impl FnOnce(&mut QueryScreen) -> R,
 ) -> Result<R, InterruptReason> {
-    build_query_screen(layers, spec, caps, MarkFault::None, interrupt, f)
+    let marked = build_marked_query(layers, spec, caps, interrupt)?;
+    Ok(f(&mut QueryScreen::of(layers, caps, marked)))
 }
 
 /// [`with_query_screen`] with a planted defect.
@@ -178,20 +196,29 @@ pub fn with_query_screen_fault<R>(
     fault: MarkFault,
     f: impl FnOnce(&mut QueryScreen) -> R,
 ) -> R {
-    match build_query_screen(layers, spec, caps, fault, &Interrupt::never(), f) {
-        Ok(result) => result,
+    match query_screen(layers, spec, caps, fault, &Interrupt::never()) {
+        Ok(marked) => f(&mut QueryScreen::of(layers, caps, marked)),
         Err(reason) => unreachable!("a build that is never interrupted stopped: {reason:?}"),
     }
 }
 
-fn build_query_screen<R>(
+/// The marked layers of `spec` over the source `layers`, ready to join a [`QuerySet`]; stops with the reason when `interrupt` fires.
+pub fn build_marked_query(
+    layers: &[NfaLayer],
+    spec: &MarkSpec,
+    caps: QueryCaps,
+    interrupt: &Interrupt,
+) -> Result<MarkedQuery, InterruptReason> {
+    query_screen(layers, spec, caps, MarkFault::None, interrupt)
+}
+
+fn query_screen(
     layers: &[NfaLayer],
     spec: &MarkSpec,
     caps: QueryCaps,
     fault: MarkFault,
     interrupt: &Interrupt,
-    f: impl FnOnce(&mut QueryScreen) -> R,
-) -> Result<R, InterruptReason> {
+) -> Result<MarkedQuery, InterruptReason> {
     let tag = |t: Tag| spec.tag_marks(t);
     let mut meter = BuildMeter::default_limits().with_interrupt(interrupt.clone());
     let mut marked: Vec<(usize, NfaLayer, Option<NfaLayer>)> = Vec::new();
@@ -261,15 +288,19 @@ fn build_query_screen<R>(
                 .map(|_| rest.next().expect("one reduced layer per sites layer")),
         })
         .collect();
-    let screen =
-        (carriers > 0).then(|| Screen::with_carriers(&plain.refs(), &carrier_layers, screen_caps));
-    let mut qs = QueryScreen {
+    let screen = (carriers > 0).then(|| {
+        Screen::with_carriers(&plain.refs(), &carrier_layers, screen_caps)
+            .with_source_layers(plain.source_layers())
+    });
+    Ok(MarkedQuery {
         screen,
         refused,
         carriers,
-    };
-    Ok(f(&mut qs))
+    })
 }
 
 #[cfg(test)]
 mod tests;
+
+mod set;
+pub use set::{QueryScreen, QuerySet};

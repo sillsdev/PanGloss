@@ -66,6 +66,7 @@ pub mod chain;
 mod nfa_tests;
 #[cfg(test)]
 mod tests;
+pub mod trace;
 
 const EPS: u32 = u32::MAX;
 
@@ -547,6 +548,8 @@ pub struct Screen {
     scratch: Scratch,
     /// Per layer, the carrier tables of a query screen (empty for a plain one); see [`chain`].
     marks: Arc<Vec<Option<chain::Mark>>>,
+    /// Per layer of a composed stack, the highest source layer it stands for; empty when the layers are the source's.
+    source: Arc<Vec<usize>>,
     universe: usize,
     refusal: Option<ScreenReason>,
     caps: ScreenCaps,
@@ -571,6 +574,7 @@ impl Screen {
             plan: Arc::new(Vec::new()),
             scratch: Scratch::default(),
             marks: Arc::new(Vec::new()),
+            source: Arc::new(Vec::new()),
             universe,
             refusal: Self::admit(all, universe),
             caps,
@@ -644,6 +648,7 @@ impl Screen {
             plan: Arc::clone(&self.plan),
             scratch: Scratch::default(),
             marks: Arc::clone(&self.marks),
+            source: Arc::clone(&self.source),
             universe: self.universe,
             refusal: self.refusal,
             caps: self.caps,

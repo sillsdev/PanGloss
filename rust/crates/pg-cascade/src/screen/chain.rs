@@ -9,6 +9,7 @@
 
 use rustc_hash::FxHashMap;
 
+use super::trace::UTrace;
 use super::{key, top_writes_into, ReduceStop, Screen, ScreenReason, Screened, Stop};
 use crate::layer::{LabelTable, Layer, ReduceMutation, ReduceScratch, Token, TokenNfa};
 
@@ -32,6 +33,7 @@ pub struct CarrierLayers<'l> {
 /// One position of the chain: the plain table and the carrier tables, if any.
 #[derive(Clone, Copy)]
 pub(super) struct Position {
+    layer: usize,
     id: usize,
     mark: Option<Mark>,
 }
@@ -107,8 +109,30 @@ impl Screen {
         self.marks.iter().flatten().count()
     }
 
+    /// Reads the plain chain by source layer: `tops[k]` is the highest source layer built layer `k` stands for.
+    pub fn with_source_layers(mut self, tops: Vec<usize>) -> Screen {
+        self.source = std::sync::Arc::new(tops);
+        self
+    }
+
+    /// The source layer whose input is the input of built layer `k`.
+    fn source_of(&self, k: usize) -> usize {
+        self.source.get(k).copied().unwrap_or(k)
+    }
+
+    /// The lowest layer that carries the query.
+    pub fn first_carrier(&self) -> Option<usize> {
+        self.marks.iter().position(Option::is_some)
+    }
+
+    /// The source layer the plain chain must reach for this query.
+    pub fn trace_depth(&self) -> Option<usize> {
+        self.first_carrier().map(|k| self.source_of(k))
+    }
+
     /// Is a derivation of `word` through a marked arc possible? `Yes` is the query's `maybe`.
-    pub fn query(&mut self, word: &[Token]) -> Screened {
+    /// `trace` is the plain chain of this word, built down to [`Screen::first_carrier`].
+    pub fn query(&mut self, word: &[Token], trace: &UTrace) -> Screened {
         if let Some(r) = self.refusal {
             self.stats.undecided += 1;
             return Screened::Undecided(r);
@@ -118,7 +142,7 @@ impl Screen {
             return Screened::Undecided(ScreenReason::TokenOutsideAlphabet);
         }
         let mut steps = 0u64;
-        let out = self.run_pair(word, &mut steps);
+        let out = self.run_marked(trace, &mut steps);
         self.stats.steps += steps;
         match out {
             Ok(true) => {
@@ -143,6 +167,7 @@ impl Screen {
 
     fn position(&self, k: usize) -> Position {
         Position {
+            layer: k,
             id: self.ids[k],
             mark: self.marks.get(k).copied().flatten(),
         }
@@ -152,31 +177,17 @@ impl Screen {
         self.ids[a] == self.ids[b] && self.marks.get(a) == self.marks.get(b)
     }
 
-    fn run_pair(&mut self, word: &[Token], steps: &mut u64) -> Result<bool, Stop> {
-        let top = match self.marks.iter().position(Option::is_some) {
-            Some(top) => top,
-            None => return Ok(false),
+    /// The marked automaton `M` up the stack, reading the plain one from the word's `trace`.
+    fn run_marked(&mut self, trace: &UTrace, steps: &mut u64) -> Result<bool, Stop> {
+        let Some(top) = self.first_carrier() else {
+            return Ok(false);
         };
-        #[cfg(test)]
-        let fault = match self.mutation {
-            Some(super::Mutation::Reduce(m)) => Some(m),
-            _ => None,
-        };
-        #[cfg(not(test))]
-        let fault = None;
-        self.scratch.labels.begin_word(self.universe as u32, fault);
-        let mut u = TokenNfa::word(word);
+        self.scratch.labels.clone_from(&trace.labels);
         let mut m = TokenNfa::empty();
         let mut k = self.ids.len() - 1;
         while k >= 1 {
-            if top > k {
-                // no carrier is left above: only `m` can still be accepted
-                u = TokenNfa::empty();
-                if m.is_empty() {
-                    return Ok(false);
-                }
-            }
-            if u.is_empty() && m.is_empty() {
+            if top > k && m.is_empty() {
+                // no carrier is left below: only `m` can still be accepted
                 return Ok(false);
             }
             let (unit, reps) = self.pair_repeat_at(k);
@@ -186,7 +197,7 @@ impl Screen {
                 .take(unit)
                 .map(|j| self.position(j))
                 .collect();
-            (u, m) = self.pair_block(&positions, u, m, reps, steps)?;
+            m = self.marked_block(trace, &positions, m, reps, steps)?;
             k = from;
         }
         let held = self.stats.table_bytes;
@@ -203,20 +214,21 @@ impl Screen {
         let Some(mark) = self.marks[0] else {
             return Ok(false);
         };
+        let u = trace.fed_to(self.source_of(0))?;
         if u.is_empty() {
             return Ok(false);
         }
         match mark.sites {
             None => top_writes_into(
                 &self.tables[mark.marked],
-                &u,
+                u,
                 &self.scratch.labels,
                 self.caps,
                 held,
                 steps,
             ),
             Some(sites) => {
-                let through = self.step(mark.marked, &u, steps)?;
+                let through = self.step(mark.marked, u, steps)?;
                 top_writes_into(
                     &self.tables[sites],
                     &through,
@@ -246,19 +258,15 @@ impl Screen {
         best
     }
 
-    /// One layer of the chain: `(pre(u), pre(m) union carrier term of u)`.
-    fn pair_step(
+    /// One layer of the chain: `pre(m)` union the carrier term of the plain automaton `layer` is fed.
+    fn marked_step(
         &mut self,
+        trace: &UTrace,
         at: Position,
-        u: &TokenNfa,
+        layer: usize,
         m: &TokenNfa,
         steps: &mut u64,
-    ) -> Result<(TokenNfa, TokenNfa), Stop> {
-        let next_u = if u.is_empty() {
-            TokenNfa::empty()
-        } else {
-            self.step(at.id, u, steps)?
-        };
+    ) -> Result<TokenNfa, Stop> {
         let mut next_m = if m.is_empty() {
             TokenNfa::empty()
         } else {
@@ -271,14 +279,17 @@ impl Screen {
                 .filter(|_| self.mutation != Some(super::Mutation::ChainDropsMarked)),
             ..at
         };
-        if let Some(mark) = at.mark.filter(|_| !u.is_empty()) {
-            let mut term = self.step(mark.marked, u, steps)?;
-            if let Some(sites) = mark.sites {
-                term = self.step(sites, &term, steps)?;
+        if let Some(mark) = at.mark {
+            let u = trace.fed_to(self.source_of(layer))?;
+            if !u.is_empty() {
+                let mut term = self.step(mark.marked, u, steps)?;
+                if let Some(sites) = mark.sites {
+                    term = self.step(sites, &term, steps)?;
+                }
+                next_m = self.union_of(&next_m, &term, steps)?;
             }
-            next_m = self.union_of(&next_m, &term, steps)?;
         }
-        Ok((next_u, next_m))
+        Ok(next_m)
     }
 
     fn union_of(&mut self, a: &TokenNfa, b: &TokenNfa, steps: &mut u64) -> Result<TokenNfa, Stop> {
@@ -297,53 +308,89 @@ impl Screen {
         Ok(out)
     }
 
-    fn pair_unit(
+    /// The unit's layers (highest first) of iteration `t` of a block whose first iteration is `unit`.
+    fn marked_unit(
         &mut self,
+        trace: &UTrace,
         unit: &[Position],
-        u: &TokenNfa,
+        t: usize,
         m: &TokenNfa,
         steps: &mut u64,
-    ) -> Result<(TokenNfa, TokenNfa), Stop> {
-        let (mut u, mut m) = self.pair_step(unit[0], u, m, steps)?;
+    ) -> Result<TokenNfa, Stop> {
+        let down = t * unit.len();
+        let mut m = self.marked_step(trace, unit[0], unit[0].layer - down, m, steps)?;
         for &at in &unit[1..] {
-            (u, m) = self.pair_step(at, &u, &m, steps)?;
+            m = self.marked_step(trace, at, at.layer - down, &m, steps)?;
         }
-        Ok((u, m))
+        Ok(m)
     }
 
-    /// [`Screen::block`] on the pair: the repeat is the first pair `(u, m)` seen twice.
-    fn pair_block(
+    /// [`Screen::block`] on `m`: the repeat is the first pair `(plain, m)` seen twice, the plain one read from the trace.
+    fn marked_block(
         &mut self,
+        trace: &UTrace,
         unit: &[Position],
-        u: TokenNfa,
         m: TokenNfa,
         len: usize,
         steps: &mut u64,
-    ) -> Result<(TokenNfa, TokenNfa), Stop> {
-        if len == 1 {
-            return self.pair_unit(unit, &u, &m, steps);
+    ) -> Result<TokenNfa, Stop> {
+        if m.is_empty() && unit.iter().all(|p| p.mark.is_none()) {
+            return Ok(m);
         }
-        let pair_key = |u: &TokenNfa, m: &TokenNfa| key(u).rotate_left(1) ^ key(m);
-        let mut bytes = self.stats.table_bytes + u.bytes() + m.bytes();
+        if len == 1 {
+            return self.marked_unit(trace, unit, 0, &m, steps);
+        }
+        let first = unit[0].layer;
+        let unit_len = unit.len();
+        // the plain automaton matters to the repeat only where a layer of the unit reads it, and those layers are carriers
+        let reads = unit.iter().any(|p| p.mark.is_some());
+        let source = std::sync::Arc::clone(&self.source);
+        let u_at = |t: usize| -> Result<Option<&TokenNfa>, Stop> {
+            if reads {
+                trace
+                    .fed_to(
+                        source
+                            .get(first - t * unit_len)
+                            .copied()
+                            .unwrap_or(first - t * unit_len),
+                    )
+                    .map(Some)
+            } else {
+                Ok(None)
+            }
+        };
+        let pair_key = |t: usize, m: &TokenNfa| -> Result<u64, Stop> {
+            Ok(u_at(t)?.map_or(0, key).rotate_left(1) ^ key(m))
+        };
+        let mut bytes = self.stats.table_bytes + m.bytes();
         let mut index: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
-        index.entry(pair_key(&u, &m)).or_default().push(0);
-        let mut seen: Vec<(TokenNfa, TokenNfa)> = vec![(u, m)];
+        index.entry(pair_key(0, &m)?).or_default().push(0);
+        let mut seen: Vec<TokenNfa> = vec![m];
         loop {
             let t = seen.len();
-            let (nu, nm) = {
-                let (u, m) = &seen[t - 1];
-                let (u, m) = (u.clone(), m.clone());
-                self.pair_unit(unit, &u, &m, steps)?
+            let nm = {
+                let m = seen[t - 1].clone();
+                self.marked_unit(trace, unit, t - 1, &m, steps)?
             };
-            if (nu.is_empty() && nm.is_empty()) || t == len {
-                return Ok((nu, nm));
+            if t == len {
+                return Ok(nm);
             }
-            let h = pair_key(&nu, &nm);
-            if let Some(i) = index.get(&h).and_then(|v| {
-                v.iter()
-                    .copied()
-                    .find(|&i| seen[i].0 == nu && seen[i].1 == nm)
-            }) {
+            let h = pair_key(t, &nm)?;
+            let u = u_at(t)?;
+            let hit = match index.get(&h) {
+                Some(v) => {
+                    let mut found = None;
+                    for &i in v {
+                        if seen[i] == nm && u_at(i)? == u {
+                            found = Some(i);
+                            break;
+                        }
+                    }
+                    found
+                }
+                None => None,
+            };
+            if let Some(i) = hit {
                 let p = t - i;
                 #[allow(unused_mut)]
                 let mut phase = (len - i) % p;
@@ -354,12 +401,12 @@ impl Screen {
                 self.stats.cycle_skips += 1;
                 return Ok(seen.swap_remove(i + phase));
             }
-            bytes += nu.bytes() + nm.bytes();
+            bytes += nm.bytes();
             if bytes > self.caps.max_bytes {
                 return Err(ScreenReason::ByteCap);
             }
             index.entry(h).or_default().push(t);
-            seen.push((nu, nm));
+            seen.push(nm);
         }
     }
 }
