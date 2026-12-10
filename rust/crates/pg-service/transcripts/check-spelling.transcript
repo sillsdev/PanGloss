@@ -22,9 +22,9 @@
 
 # suggest honours the marks: an approved word is accepted with no corrections
 > {"id":"5","op":"suggest","word":"e\u0301de\u0301","maxEdits":1}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"5","op":"suggest","word":"$any","screen":"$any","maxEditsApplied":"$any","results":"$any"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"5","op":"suggest","word":"\u00e9d\u00e9","screen":"$any","maxEditsApplied":"$any","results":[{"source":"fieldworks","maxEditsApplied":"$any","status":"accepted","suggestions":[],"complete":true,"candidatesTried":0,"verified":0,"screenedOut":0,"language":"fx"}]}
 
-# a rejected word that parses still gets corrections, and never offers a rejected wordform as one
+# a rejected word that parses is still searched for corrections (none within one edit here), never reported accepted
 > {"id":"6","op":"suggest","word":"tad\u00e9","maxEdits":2}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"suggest","word":"$any","screen":"$any","maxEditsApplied":"$any","results":"$any"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"suggest","word":"tad\u00e9","screen":"$any","maxEditsApplied":"$any","results":[{"source":"grammar","maxEditsApplied":"$any","status":"none","suggestions":[],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":0,"language":"fx"}]}
 # end
