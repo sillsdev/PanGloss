@@ -145,3 +145,100 @@ fn carriers_over_equal_layers_answer_as_each_would_alone() {
     assert_eq!((one.0, one.1), (three.0, three.1));
     assert!(three.2 > 0);
 }
+
+/// A table layer over two tokens from `(input, output)` pairs, untagged.
+fn mapping(name: &str, pairs: &[(u32, u32)]) -> NfaLayer {
+    let mut m = BuildMeter::default_limits();
+    let mut b = NfaBuilder::new(name, 2, &mut m);
+    let s = b.add_state(true).unwrap();
+    b.set_start(s);
+    for &(i, o) in pairs {
+        b.add_arc(s, Input::Tok(i), Output::Tok(o), s, &[], 0, 0)
+            .unwrap();
+    }
+    b.finish()
+}
+
+/// Two composable layers before the carrier and two after it.
+fn composable_around_a_carrier() -> Vec<NfaLayer> {
+    let lex = layers().remove(0);
+    vec![
+        lex,
+        mapping("id", &[(0, 0), (1, 1)]),
+        mapping("keep0", &[(0, 0), (1, 0)]),
+        mapping("carrier", &[(0, 1), (1, 1)]),
+        mapping("swap", &[(0, 1), (1, 0)]),
+        mapping("a_only", &[(0, 1)]),
+    ]
+}
+
+fn answers(ls: &[NfaLayer], changed: &[usize], caps: QueryCaps, fault: MarkFault) -> Vec<String> {
+    let spec = MarkSpec {
+        changed_layers: changed.to_vec(),
+        ..MarkSpec::default()
+    };
+    with_query_screen_fault(ls, &spec, caps, fault, |q| {
+        [[0].as_slice(), &[1], &[0, 0], &[1, 0]]
+            .iter()
+            .map(|w| format!("{:?}", q.answer(w)))
+            .collect()
+    })
+}
+
+fn uncomposed() -> QueryCaps {
+    let mut caps = QueryCaps::default();
+    caps.reduce.max_compose_states = 0;
+    caps
+}
+
+/// The carrier sits between two composed runs, so its index in the built stack is not its source index.
+#[test]
+fn a_carrier_between_composed_runs_is_read_at_its_built_position() {
+    use crate::layer::ScreenLayers;
+    let ls = composable_around_a_carrier();
+    let mut pinned = vec![false; ls.len()];
+    pinned[3] = true;
+    let built = ScreenLayers::build_pinned(&ls, QueryCaps::default().reduce, &pinned);
+    assert_eq!(built.composed_runs(), &[(1, 2), (4, 5)]);
+    assert_eq!(built.position(3), 2, "one layer folded before the carrier");
+    assert!(built
+        .composed_runs()
+        .iter()
+        .all(|&(first, last)| !(first..=last).contains(&3)));
+    for changed in [&[3][..], &[2, 3], &[3, 4]] {
+        let want = answers(&ls, changed, uncomposed(), MarkFault::None);
+        let got = answers(&ls, changed, QueryCaps::default(), MarkFault::None);
+        assert_eq!(got, want, "changed layers {changed:?}");
+    }
+}
+
+#[test]
+fn a_carrier_handed_over_at_its_source_index_is_caught() {
+    let ls = composable_around_a_carrier();
+    let want = answers(&ls, &[3], uncomposed(), MarkFault::None);
+    let planted = std::panic::catch_unwind(|| {
+        answers(
+            &ls,
+            &[3],
+            QueryCaps::default(),
+            MarkFault::SourceCarrierIndex,
+        )
+    });
+    assert!(
+        planted.map_or(true, |got| got != want),
+        "the planted remap was not caught"
+    );
+}
+
+#[test]
+fn a_carrier_left_inside_a_composed_run_is_caught() {
+    let ls = composable_around_a_carrier();
+    let want = answers(&ls, &[3], uncomposed(), MarkFault::None);
+    let planted = std::panic::catch_unwind(|| {
+        answers(&ls, &[3], QueryCaps::default(), MarkFault::UnpinnedCarriers)
+    });
+    assert!(
+        planted.map_or(true, |got| got != want),
+        "the unpinned carrier was not caught"
+    );
+}

@@ -31,10 +31,10 @@ impl CascadeLayers {
         self.layers.iter().map(|l| l as &dyn Layer).collect()
     }
 
-    /// The layers reduced for the yes/no screen, once per grammar (#662): the screen borrows
-    /// [`ScreenLayers::refs`].
+    /// The layers reduced and composed for the yes/no screen, once per grammar (#662, #1024): the
+    /// screen borrows [`ScreenLayers::refs`].
     pub fn screen_layers(&self, caps: ReduceCaps) -> ScreenLayers<'_> {
-        ScreenLayers::build_per_layer(&self.layers, caps)
+        ScreenLayers::build(&self.layers, caps)
     }
 
     /// [`Self::screen_layers`] that stops with the reason when `interrupt` fires between two layers.
