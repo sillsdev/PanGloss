@@ -192,7 +192,7 @@
         {
           "allOf": [
             {
-              "$ref": "#/definitions/StemsAnswer"
+              "$ref": "#/definitions/StemsBody"
             }
           ],
           "properties": {
@@ -2930,7 +2930,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "A `stems` request: `word` alone proposes choices, `word` with `stem` and `class` previews one.",
+          "description": "A `stems` request: `words` proposes choices for each word, `word` with `stem` and `class` previews one.",
           "properties": {
             "class": {
               "default": null,
@@ -2943,6 +2943,16 @@
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
+            },
+            "limit": {
+              "default": null,
+              "description": "Proposals: most choices per word, 1 to 5; absent is 3.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "maxMemMib": {
               "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
@@ -2994,8 +3004,12 @@
               ]
             },
             "word": {
-              "description": "The unknown word in NFC, NFD or a mix; not empty, at most 64 characters, no whitespace.",
-              "type": "string"
+              "default": null,
+              "description": "Preview: the word, with `stem` and `class`.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "wordTimeoutMs": {
               "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
@@ -3005,11 +3019,21 @@
                 "integer",
                 "null"
               ]
+            },
+            "words": {
+              "default": null,
+              "description": "Proposals: the unknown words, each in NFC, NFD or a mix, not empty, at most 64 characters, no whitespace; 1 to 500 of them. A single word is a list of one. Not with `word`, `stem` or `class`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
             }
           },
           "required": [
             "op",
-            "word",
             "id"
           ],
           "type": "object"
@@ -3962,10 +3986,10 @@
       "type": "object"
     },
     "StemsAnswer": {
-      "description": "The answer to `stems`: `status` and `choices`, up to three of them for a proposal and at most one for a preview.",
+      "description": "One word's answer: `status` and `choices`, up to `limit` of them for a proposal and at most one for a preview.",
       "properties": {
         "choices": {
-          "description": "A proposal: at most 3, best first: fewest morphemes, then the guessing pattern's own class, then the class most entries have. A preview: the one stem and class when the word parses with them, else empty.",
+          "description": "A proposal: at most `limit` (default 3), best first: fewest morphemes, then the guessing pattern's own class, then the class most entries have. A preview: the one stem and class when the word parses with them, else empty.",
           "items": {
             "$ref": "#/definitions/StemChoice"
           },
@@ -4018,6 +4042,49 @@
         "limits"
       ],
       "type": "object"
+    },
+    "StemsBatch": {
+      "description": "The answer to proposals: one result per word asked, in input order.",
+      "properties": {
+        "complete": {
+          "description": "False when a deadline or cancel ended the request before every word was answered; a word whose own search stopped on a work or memory bound is still a result, with its own `complete`.",
+          "type": "boolean"
+        },
+        "results": {
+          "description": "The finished words, a prefix of the request's `words` in the same order. When the request stopped early, `results.len()` is where to resume.",
+          "items": {
+            "$ref": "#/definitions/StemsAnswer"
+          },
+          "type": "array"
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StopReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`deadline` or `cancelled` when the request stopped early."
+        }
+      },
+      "required": [
+        "results",
+        "complete"
+      ],
+      "type": "object"
+    },
+    "StemsBody": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/StemsBatch"
+        },
+        {
+          "$ref": "#/definitions/StemsAnswer"
+        }
+      ],
+      "description": "The answer to `stems`: a proposals batch, or the one preview."
     },
     "StemsStatus": {
       "description": "What a proposal came to.",

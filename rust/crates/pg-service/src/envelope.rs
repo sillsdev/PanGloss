@@ -14,7 +14,7 @@ use crate::ops::parse::{ParseAnswer, ParseRequest};
 #[cfg(feature = "screen")]
 use crate::ops::screen::{ScreenAnswer, ScreenRequest};
 use crate::ops::segment::{SegmentAnswer, SegmentRequest};
-use crate::ops::stems::{StemsAnswer, StemsRequest};
+use crate::ops::stems::{StemsBody, StemsRequest};
 use crate::ops::suggest::{SuggestAnswer, SuggestRequest};
 
 /// The contract's `schema` id.
@@ -356,7 +356,7 @@ pub enum AnswerBody {
     Segment(SegmentAnswer),
     Check(CheckAnswer),
     Suggest(SuggestAnswer),
-    Stems(StemsAnswer),
+    Stems(StemsBody),
     Lexicon(LexiconAnswer),
     Cancel(CancelAnswer),
     #[cfg(feature = "screen")]

@@ -35,6 +35,14 @@ fn ask(session: &Session, op: &str, fields: Value) -> Value {
     ask_with(session, op, fields, &CancelToken::new())
 }
 
+/// Proposals for one word: the first result of a one-word batch.
+fn one(session: &Session, word: &str) -> Value {
+    let answer = ask(session, "stems", json!({"words": [word]}));
+    assert_eq!(answer["complete"], true, "{answer}");
+    assert_eq!(answer["results"].as_array().unwrap().len(), 1, "{answer}");
+    answer["results"][0].clone()
+}
+
 fn choices(answer: &Value) -> &Vec<Value> {
     answer["choices"]
         .as_array()
@@ -44,7 +52,7 @@ fn choices(answer: &Value) -> &Vec<Value> {
 #[test]
 fn an_unknown_word_gets_ranked_stem_choices_in_the_grammars_classes() {
     let session = session(GUESSING);
-    let answer = ask(&session, "stems", json!({"word": "dad"}));
+    let answer = one(&session, "dad");
     assert_eq!(answer["status"], "choices", "{answer}");
     assert_eq!(answer["complete"], true, "{answer}");
     let list = choices(&answer);
@@ -66,7 +74,7 @@ fn an_unknown_word_gets_ranked_stem_choices_in_the_grammars_classes() {
 #[test]
 fn a_word_the_grammar_accepts_needs_no_stem() {
     let session = session(GUESSING);
-    let answer = ask(&session, "stems", json!({"word": "ga"}));
+    let answer = one(&session, "ga");
     assert_eq!(answer["status"], "accepted", "{answer}");
     assert_eq!(choices(&answer).len(), 0);
 }
@@ -74,14 +82,14 @@ fn a_word_the_grammar_accepts_needs_no_stem() {
 #[test]
 fn a_grammar_without_a_lexical_pattern_cannot_propose() {
     let session = session(NON_GUESSING);
-    let answer = ask(&session, "stems", json!({"word": "zzzq"}));
+    let answer = one(&session, "zzzq");
     assert_eq!(answer["status"], "unavailable", "{answer}");
 }
 
 #[test]
 fn the_preview_says_whether_the_word_parses_with_one_stem_in_one_class() {
     let session = session(GUESSING);
-    let proposal = ask(&session, "stems", json!({"word": "dad"}));
+    let proposal = one(&session, "dad");
     let first = &choices(&proposal)[0];
     let class = first["class"]["id"].clone();
     let yes = ask(
@@ -131,8 +139,96 @@ fn the_preview_refuses_a_class_the_grammar_lacks_and_a_stem_without_a_class() {
     assert_eq!(alone["code"], "bad_request", "{alone}");
     let other = ask(&session, "stems", json!({"word": "dad", "class": unknown}));
     assert_eq!(other["code"], "bad_request", "{other}");
-    let extra = ask(&session, "stems", json!({"word": "dad", "max": 3}));
+    let extra = ask(&session, "stems", json!({"words": ["dad"], "max": 3}));
     assert_eq!(extra["code"], "bad_request", "{extra}");
+}
+
+#[test]
+fn a_single_word_is_a_list_of_one_and_word_alone_is_not_a_request() {
+    let session = session(GUESSING);
+    let alone = ask(&session, "stems", json!({"word": "dad"}));
+    assert_eq!(alone["code"], "bad_request", "{alone}");
+    assert!(
+        alone["message"].as_str().unwrap().contains("words"),
+        "{alone}"
+    );
+    let mixed = ask(&session, "stems", json!({"words": ["dad"], "word": "dad"}));
+    assert_eq!(mixed["code"], "bad_request", "{mixed}");
+    let neither = ask(&session, "stems", json!({"timeoutMs": 100}));
+    assert_eq!(neither["code"], "bad_request", "{neither}");
+    let empty = ask(&session, "stems", json!({"words": []}));
+    assert_eq!(empty["code"], "bad_request", "{empty}");
+    let blank = ask(&session, "stems", json!({"words": ["dad", ""]}));
+    assert_eq!(blank["code"], "bad_request", "{blank}");
+    assert!(
+        blank["message"].as_str().unwrap().contains("words[1]"),
+        "{blank}"
+    );
+}
+
+/// The cap is the server's, not a request field: 500 are answered, 501 are refused before any parse.
+#[test]
+fn more_than_five_hundred_words_are_refused() {
+    let session = session(GUESSING);
+    let refused = ask(&session, "stems", json!({"words": vec!["dad"; 501]}));
+    assert_eq!(refused["type"], "error", "{refused}");
+    assert_eq!(refused["code"], "bad_request", "{refused}");
+    assert!(
+        refused["message"].as_str().unwrap().contains("500"),
+        "{refused}"
+    );
+    let accepted = ask(&session, "stems", json!({"words": vec!["ga"; 500]}));
+    assert_eq!(
+        accepted["results"].as_array().unwrap().len(),
+        500,
+        "{accepted}"
+    );
+    assert_eq!(accepted["complete"], true, "{accepted}");
+}
+
+#[test]
+fn a_batch_answers_every_word_in_input_order() {
+    let session = session(GUESSING);
+    let answer = ask(&session, "stems", json!({"words": ["ga", "dad", "ga"]}));
+    assert_eq!(answer["complete"], true, "{answer}");
+    assert!(answer.get("stopReason").is_none() && answer.get("done").is_none());
+    let results = answer["results"].as_array().unwrap();
+    let words: Vec<&str> = results
+        .iter()
+        .map(|r| r["word"].as_str().unwrap())
+        .collect();
+    assert_eq!(words, ["ga", "dad", "ga"]);
+    assert_eq!(results[0]["status"], "accepted");
+    assert_eq!(results[1]["status"], "choices");
+    // A word's answer does not depend on its neighbours.
+    assert_eq!(results[1], one(&session, "dad"));
+}
+
+#[test]
+fn limit_sets_the_choices_per_word() {
+    let session = session(&grown(1, 0));
+    let default = ask(&session, "stems", json!({"words": ["dad"]}));
+    assert_eq!(choices(&default["results"][0]).len(), 3, "{default}");
+    let five = ask(&session, "stems", json!({"words": ["dad"], "limit": 5}));
+    assert_eq!(choices(&five["results"][0]).len(), 4, "{five}");
+    assert_eq!(five["results"][0]["complete"], true, "{five}");
+    let one = ask(&session, "stems", json!({"words": ["dad"], "limit": 1}));
+    assert_eq!(choices(&one["results"][0]).len(), 1, "{one}");
+    assert_eq!(one["results"][0]["stopReason"], "max_choices", "{one}");
+    assert_eq!(
+        one["complete"], true,
+        "a word's cap does not stop the batch: {one}"
+    );
+    for bad in [json!(0), json!(6)] {
+        let refused = ask(&session, "stems", json!({"words": ["dad"], "limit": bad}));
+        assert_eq!(refused["code"], "bad_request", "{refused}");
+    }
+    let preview_limit = ask(
+        &session,
+        "stems",
+        json!({"word": "dad", "stem": "da", "class": format!("sig_{}", "0".repeat(64)), "limit": 2}),
+    );
+    assert_eq!(preview_limit["code"], "bad_request", "{preview_limit}");
 }
 
 #[test]
@@ -143,7 +239,7 @@ fn stem_requests_change_neither_the_config_hash_nor_check_verdicts_nor_the_lexic
     let baseline = ask(&fresh, "check", check.clone());
     let session = session(GUESSING);
     let hash = session.config_hash().to_string();
-    let proposal = ask(&session, "stems", json!({"word": "dad"}));
+    let proposal = one(&session, "dad");
     let class = choices(&proposal)[0]["class"]["id"].clone();
     ask(
         &session,
@@ -164,11 +260,15 @@ fn a_cancelled_request_is_an_incomplete_answer_not_an_error() {
     let session = session(GUESSING);
     let cancel = CancelToken::new();
     cancel.cancel();
-    let answer = ask_with(&session, "stems", json!({"word": "dad"}), &cancel);
+    let answer = ask_with(&session, "stems", json!({"words": ["dad", "ga"]}), &cancel);
     assert_eq!(answer["complete"], false, "{answer}");
     assert_eq!(answer["stopReason"], "cancelled", "{answer}");
-    assert_eq!(answer["status"], "none", "{answer}");
-    let fresh = ask(&session, "stems", json!({"word": "dad"}));
+    assert_eq!(
+        answer["results"],
+        json!([]),
+        "nothing finished, so resume at 0: {answer}"
+    );
+    let fresh = one(&session, "dad");
     assert_eq!(
         fresh["status"], "choices",
         "a stopped answer is not remembered: {fresh}"
@@ -186,7 +286,7 @@ fn a_grammar_that_cannot_hold_a_lexicon_is_a_typed_refusal() {
     assert_ne!(xml, GUESSING, "the fixture edit must apply");
     let session = session(&xml);
     for fields in [
-        json!({"word": "dad"}),
+        json!({"words": ["dad"]}),
         json!({"word": "dad", "stem": "da", "class": format!("sig_{}", "0".repeat(64))}),
     ] {
         let answer = ask(&session, "stems", fields);
@@ -219,11 +319,11 @@ fn flagged_session(ids: &[&str]) -> Session {
 /// The class of a choice says `properNoun` only for a POS the grammar flags; the XML grammar carries no flag at all.
 #[test]
 fn a_choice_class_is_a_proper_noun_only_where_the_grammar_flags_its_part_of_speech() {
-    let plain = ask(&session(GUESSING), "stems", json!({"word": "dad"}));
+    let plain = one(&session(GUESSING), "dad");
     for choice in choices(&plain) {
         assert!(choice["class"].get("properNoun").is_none(), "{plain}");
     }
-    let flagged = ask(&flagged_session(&["posN"]), "stems", json!({"word": "dad"}));
+    let flagged = one(&flagged_session(&["posN"]), "dad");
     let list = choices(&flagged);
     assert!(!list.is_empty(), "{flagged}");
     for choice in list {
@@ -231,7 +331,7 @@ fn a_choice_class_is_a_proper_noun_only_where_the_grammar_flags_its_part_of_spee
         // The flag rides beside the class fields, not instead of them.
         assert!(choice["class"]["id"].is_string(), "{flagged}");
     }
-    let other = ask(&flagged_session(&["posV"]), "stems", json!({"word": "dad"}));
+    let other = one(&flagged_session(&["posV"]), "dad");
     for choice in choices(&other) {
         assert!(choice["class"].get("properNoun").is_none(), "{other}");
     }
@@ -271,7 +371,7 @@ fn listed(describe: &Value, path: &str) -> Vec<String> {
 fn the_choice_class_and_parse_keys_equal_what_describe_lists() {
     let describe = pg_service::ops::stems::describe();
     let session = flagged_session(&["posN"]);
-    let proposal = ask(&session, "stems", json!({"word": "dad"}));
+    let proposal = one(&session, "dad");
     let first = &choices(&proposal)[0];
     assert_eq!(keys(first), listed(&describe, "fields"), "{first}");
     assert_eq!(keys(&first["class"]), listed(&describe, "class"), "{first}");
@@ -292,7 +392,7 @@ fn the_choice_class_and_parse_keys_equal_what_describe_lists() {
 #[test]
 fn the_root_of_a_parse_is_the_proposed_stem() {
     let session = session(GUESSING);
-    let proposal = ask(&session, "stems", json!({"word": "dad"}));
+    let proposal = one(&session, "dad");
     let list = choices(&proposal);
     assert!(!list.is_empty(), "{proposal}");
     for choice in list {
@@ -313,7 +413,7 @@ fn the_root_of_a_parse_is_the_proposed_stem() {
 #[test]
 fn the_preview_picks_the_same_reading_a_proposal_does() {
     let session = session(GUESSING);
-    let proposal = ask(&session, "stems", json!({"word": "dad"}));
+    let proposal = one(&session, "dad");
     for choice in choices(&proposal) {
         let preview = ask(
             &session,
@@ -398,7 +498,7 @@ fn limits(answer: &Value) -> Vec<&str> {
 #[test]
 fn more_qualifying_choices_than_three_say_max_choices() {
     let session = session(&grown(1, 0));
-    let answer = ask(&session, "stems", json!({"word": "dad"}));
+    let answer = one(&session, "dad");
     assert_eq!(choices(&answer).len(), 3, "{answer}");
     assert_eq!(answer["complete"], false, "{answer}");
     assert_eq!(answer["stopReason"], "max_choices", "{answer}");
@@ -407,14 +507,14 @@ fn more_qualifying_choices_than_three_say_max_choices() {
 #[test]
 fn more_than_eight_guessed_stems_are_capped_and_said_so() {
     let session = session(&grown(0, 9));
-    let answer = ask(&session, "stems", json!({"word": "dadddddddddd"}));
+    let answer = one(&session, "dadddddddddd");
     assert!(limits(&answer).contains(&"stems_capped"), "{answer}");
 }
 
 #[test]
 fn more_than_sixty_four_classes_for_a_stem_are_capped_and_said_so() {
     let session = session(&grown(70, 0));
-    let answer = ask(&session, "stems", json!({"word": "dad"}));
+    let answer = one(&session, "dad");
     assert!(limits(&answer).contains(&"classes_capped"), "{answer}");
 }
 
@@ -424,10 +524,42 @@ fn the_request_deadline_stops_a_proposal_and_says_so() {
     let answer = ask(
         &session,
         "stems",
-        json!({"word": "dadddddddddd", "timeoutMs": 1}),
+        json!({"words": ["dadddddddddd"], "timeoutMs": 1}),
     );
     assert_eq!(answer["complete"], false, "{answer}");
     assert_eq!(answer["stopReason"], "deadline", "{answer}");
+    assert_eq!(answer["results"], json!([]), "{answer}");
+}
+
+/// A deadline returns the words finished before it, in order and unchanged, and `results.len()` is the resume point.
+#[test]
+fn a_deadline_returns_the_finished_prefix_to_resume_from() {
+    let session = session(&grown(70, 9));
+    let words: Vec<&str> = ["ga", "dadddddddddd", "dad"].repeat(40);
+    let stopped = ask(&session, "stems", json!({"words": words, "timeoutMs": 40}));
+    assert_eq!(stopped["complete"], false, "{stopped}");
+    assert_eq!(stopped["stopReason"], "deadline", "{stopped}");
+    let done = stopped["results"].as_array().unwrap();
+    assert!(
+        done.len() < words.len(),
+        "the clock must cut the batch short: {}",
+        done.len()
+    );
+    for (at, result) in done.iter().enumerate() {
+        assert_eq!(result["word"], words[at], "{at}");
+        assert_eq!(
+            result["complete"], true,
+            "a finished word is whole: {result}"
+        );
+    }
+    // Resuming at results.len() finishes the rest, and a stopped answer was not remembered.
+    let rest = ask(
+        &session,
+        "stems",
+        json!({"words": &words[done.len()..], "timeoutMs": 10000}),
+    );
+    assert_eq!(rest["complete"], true, "{rest}");
+    assert_eq!(rest["results"][0]["word"], words[done.len()], "{rest}");
 }
 
 #[test]
@@ -435,11 +567,16 @@ fn a_work_or_memory_bound_stops_a_proposal_with_its_own_reason() {
     let work = ask(
         &session(GUESSING),
         "stems",
-        json!({"word": "dad", "maxWork": 1}),
+        json!({"words": ["dad"], "maxWork": 1}),
     );
+    assert_eq!(
+        work["complete"], true,
+        "a word's bound is not the request's: {work}"
+    );
+    let work = &work["results"][0];
     assert_eq!(work["complete"], false, "{work}");
     assert_eq!(work["stopReason"], "work_limit", "{work}");
-    assert!(choices(&work).is_empty(), "{work}");
+    assert!(choices(work).is_empty(), "{work}");
     let grammar = std::sync::Arc::new(pg_grammar::load(GUESSING).unwrap());
     let tight = Session::open(
         grammar,
@@ -452,7 +589,7 @@ fn a_work_or_memory_bound_stops_a_proposal_with_its_own_reason() {
             .with_word_mem_cap(Some(1)),
         LoadReport::default(),
     );
-    let memory = ask(&tight, "stems", json!({"word": "dad"}));
+    let memory = one(&tight, "dad");
     assert_eq!(memory["complete"], false, "{memory}");
     assert_eq!(memory["stopReason"], "memory_limit", "{memory}");
 }
@@ -484,7 +621,7 @@ fn a_noun_pattern_does_not_offer_the_proper_noun_class_yet() {
         EngineConfig::cli().with_work_cap(5_000_000),
         LoadReport::default(),
     );
-    let answer = ask(&session, "stems", json!({"word": "dad"}));
+    let answer = one(&session, "dad");
     let list = choices(&answer);
     assert!(!list.is_empty(), "{answer}");
     for choice in list {

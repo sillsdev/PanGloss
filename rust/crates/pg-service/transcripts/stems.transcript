@@ -4,30 +4,38 @@
 
 # requires: stems
 # an unknown word gets stem and class choices, the whole word first since it needs no affix
-> {"id":"1","op":"stems","word":"dad"}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"stems","word":"dad","form":"written","status":"choices","choices":[{"stem":"dad","class":"$any","parse":{"morphemes":"$any","rootIndex":"$any"}},{"stem":"da","class":"$any","parse":{"morphemes":"$any","rootIndex":"$any"}}],"complete":true}
+> {"id":"1","op":"stems","words":["dad"]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"stems","results":[{"word":"dad","form":"written","status":"choices","choices":[{"stem":"dad","class":"$any","parse":{"morphemes":"$any","rootIndex":"$any"}},{"stem":"da","class":"$any","parse":{"morphemes":"$any","rootIndex":"$any"}}],"complete":true}],"complete":true}
 
-# a word the grammar accepts needs no stem
-> {"id":"2","op":"stems","word":"ga"}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"stems","word":"ga","form":"written","status":"accepted","choices":[],"complete":true}
+# a batch answers every word in input order; a word the grammar accepts needs no stem
+> {"id":"2","op":"stems","words":["ga","dad"],"limit":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"stems","results":[{"word":"ga","form":"written","status":"accepted","choices":[],"complete":true},{"word":"dad","form":"written","status":"choices","choices":[{"stem":"dad","class":"$any","parse":{"morphemes":"$any","rootIndex":"$any"}}],"complete":false,"stopReason":"max_choices"}],"complete":true}
+
+# word alone, an empty list and a bad limit are refused (the 501-word cap is a Rust test)
+> {"id":"w1","op":"stems","word":"dad"}
+< {"type":"error","id":"w1","code":"bad_request","message":"$any"}
+> {"id":"w2","op":"stems","words":[]}
+< {"type":"error","id":"w2","code":"bad_request","message":"$any"}
+> {"id":"w3","op":"stems","words":["dad"],"limit":6}
+< {"type":"error","id":"w3","code":"bad_request","message":"$any"}
 
 # the preview refuses a stem without its class, and a class that is not a class of the grammar
 > {"id":"3","op":"stems","word":"dad","stem":"da"}
 < {"type":"error","id":"3","code":"bad_request","message":"$any"}
 > {"id":"4","op":"stems","word":"dad","stem":"da","class":"sig_0000000000000000000000000000000000000000000000000000000000000000"}
 < {"type":"error","id":"4","code":"bad_request","class":"$any","message":"$any"}
-> {"id":"5","op":"stems","word":"","timeoutMs":1}
+> {"id":"5","op":"stems","words":[""],"timeoutMs":1}
 < {"type":"error","id":"5","code":"bad_request","message":"$any"}
-> {"id":"6","op":"stems","word":"dad","timeoutMs":0}
+> {"id":"6","op":"stems","words":["dad"],"timeoutMs":0}
 < {"type":"error","id":"6","code":"bad_request","message":"$any"}
-> {"id":"7","op":"stems","word":"dad","suggestions":true}
+> {"id":"7","op":"stems","words":["dad"],"suggestions":true}
 < {"type":"error","id":"7","code":"bad_request","message":"$any"}
 
-# a cancel that arrives first stops the request as it starts: an incomplete answer, never an error
+# a cancel that arrives first stops the request as it starts: no finished words (resume at 0), never an error
 > {"id":"c1","op":"cancel","target":"8"}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"c1","op":"cancel","target":"8","state":"pending"}
-> {"id":"8","op":"stems","word":"dad"}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"8","op":"stems","word":"dad","form":"written","status":"none","choices":[],"complete":false,"stopReason":"cancelled"}
+> {"id":"8","op":"stems","words":["dad","ga"]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"8","op":"stems","results":[],"complete":false,"stopReason":"cancelled"}
 # inventory lists the classes a stem can be stored in, the same ones a stems choice names; a hand-written grammar flags no proper noun
 > {"id":"9","op":"inventory"}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"9","op":"inventory","complete":true,"stopReason":null,"classes":"$any","features":"$any","stemClasses":[{"id":"$str","pos":"$any","features":"$any","mpr":"$any","canonicalEncoding":"$str","entryCount":"$any"},{"id":"$str","pos":"$any","features":"$any","mpr":"$any","canonicalEncoding":"$str","entryCount":"$any"}]}
