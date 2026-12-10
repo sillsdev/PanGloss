@@ -2995,7 +2995,7 @@
             },
             "timeoutMs": {
               "default": null,
-              "description": "Total wall clock for the whole request in milliseconds, 1 to 10000; absent is 1000.",
+              "description": "Total wall clock for the whole request, every word of a batch included, in milliseconds, 1 to 10000; absent is 1000.",
               "format": "uint64",
               "minimum": 0,
               "type": [

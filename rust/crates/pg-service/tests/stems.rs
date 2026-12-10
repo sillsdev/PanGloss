@@ -177,7 +177,11 @@ fn more_than_five_hundred_words_are_refused() {
         refused["message"].as_str().unwrap().contains("500"),
         "{refused}"
     );
-    let accepted = ask(&session, "stems", json!({"words": vec!["ga"; 500]}));
+    let accepted = ask(
+        &session,
+        "stems",
+        json!({"words": vec!["ga"; 500], "timeoutMs": 10000}),
+    );
     assert_eq!(
         accepted["results"].as_array().unwrap().len(),
         500,
@@ -528,38 +532,56 @@ fn the_request_deadline_stops_a_proposal_and_says_so() {
     );
     assert_eq!(answer["complete"], false, "{answer}");
     assert_eq!(answer["stopReason"], "deadline", "{answer}");
-    assert_eq!(answer["results"], json!([]), "{answer}");
+    assert_eq!(answer["results"][0]["stopReason"], "deadline", "{answer}");
 }
 
-/// A deadline returns the words finished before it, in order and unchanged, and `results.len()` is the resume point.
+/// A deadline always reports word 0, so resuming at `results.len()` makes progress; later words in flight are dropped.
 #[test]
-fn a_deadline_returns_the_finished_prefix_to_resume_from() {
+fn a_deadline_reports_the_first_word_incomplete_and_drops_the_rest() {
     let session = session(&grown(70, 9));
-    let words: Vec<&str> = ["ga", "dadddddddddd", "dad"].repeat(40);
-    let stopped = ask(&session, "stems", json!({"words": words, "timeoutMs": 40}));
+    let words = ["dadddddddddd", "dad", "ga"];
+    let stopped = ask(&session, "stems", json!({"words": words, "timeoutMs": 1}));
     assert_eq!(stopped["complete"], false, "{stopped}");
     assert_eq!(stopped["stopReason"], "deadline", "{stopped}");
     let done = stopped["results"].as_array().unwrap();
-    assert!(
-        done.len() < words.len(),
-        "the clock must cut the batch short: {}",
-        done.len()
-    );
-    for (at, result) in done.iter().enumerate() {
-        assert_eq!(result["word"], words[at], "{at}");
-        assert_eq!(
-            result["complete"], true,
-            "a finished word is whole: {result}"
+    assert_eq!(done.len(), 1, "{stopped}");
+    assert_eq!(done[0]["word"], words[0], "{stopped}");
+    assert_eq!(done[0]["complete"], false, "{stopped}");
+    assert_eq!(done[0]["stopReason"], "deadline", "{stopped}");
+}
+
+/// Resuming at `results.len()` covers the input in order, and a stopped answer was not remembered.
+#[test]
+fn resuming_at_the_prefix_length_covers_the_input_in_order() {
+    let session = session(&grown(70, 9));
+    let words: Vec<&str> = ["dadddddddddd", "ga", "dad"].repeat(3);
+    let mut seen: Vec<String> = Vec::new();
+    let mut calls = 0;
+    while seen.len() < words.len() {
+        // The first call is cut at once; the resumes have the time to finish.
+        let timeout = if calls == 0 { 1 } else { 10000 };
+        let answer = ask(
+            &session,
+            "stems",
+            json!({"words": &words[seen.len()..], "timeoutMs": timeout}),
         );
+        let results = answer["results"].as_array().unwrap();
+        assert!(
+            !results.is_empty(),
+            "a deadline always makes progress: {answer}"
+        );
+        seen.extend(
+            results
+                .iter()
+                .map(|r| r["word"].as_str().unwrap().to_string()),
+        );
+        calls += 1;
+        assert!(calls <= words.len() + 1, "no progress: {answer}");
     }
-    // Resuming at results.len() finishes the rest, and a stopped answer was not remembered.
-    let rest = ask(
-        &session,
-        "stems",
-        json!({"words": &words[done.len()..], "timeoutMs": 10000}),
-    );
-    assert_eq!(rest["complete"], true, "{rest}");
-    assert_eq!(rest["results"][0]["word"], words[done.len()], "{rest}");
+    assert_eq!(seen, words);
+    // The word the first call cut at the deadline is not stuck with that stop when asked again.
+    let again = one(&session, "dadddddddddd");
+    assert_ne!(again["stopReason"], "deadline", "{again}");
 }
 
 #[test]

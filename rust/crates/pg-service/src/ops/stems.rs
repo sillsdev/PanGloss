@@ -54,7 +54,7 @@ pub struct StemsRequest {
     /// The class to preview the stem in: a `class.id` from an earlier answer (`sig_` and 64 hex digits); with `stem`.
     #[serde(default)]
     pub class: Option<String>,
-    /// Total wall clock for the whole request in milliseconds, 1 to 10000; absent is 1000.
+    /// Total wall clock for the whole request, every word of a batch included, in milliseconds, 1 to 10000; absent is 1000.
     #[serde(default)]
     pub timeout_ms: Option<u64>,
 }
@@ -715,18 +715,32 @@ pub(crate) fn run(
     let mut stop = None;
     for text in words {
         let mut run = new_run();
-        if let Some(ended) = run.request_ended() {
-            stop = Some(ended);
-            break;
+        // A deadline never leaves the batch empty: word 0 always answers, so resuming at `results.len()` makes progress.
+        let first = results.is_empty();
+        match run.request_ended() {
+            Some(StopReason::Deadline) if first => {}
+            Some(ended) => {
+                stop = Some(ended);
+                break;
+            }
+            None => {}
         }
         let nfd: String = text.nfd().collect();
         let (word, form) = searched_form(&mut run, &morpher, &nfd);
         let answer = propose(session, lexicon, &mut run, &word, form, limit)?;
         // A word cut short by the request's own deadline or a cancel is not finished: the client resumes at it.
         if matches!(run.stop, Some(StopReason::Deadline | StopReason::Cancelled)) {
-            if let Some(ended) = run.request_ended() {
-                stop = Some(ended);
-                break;
+            match run.request_ended() {
+                Some(StopReason::Deadline) if first => {
+                    results.push(answer);
+                    stop = Some(StopReason::Deadline);
+                    break;
+                }
+                Some(ended) => {
+                    stop = Some(ended);
+                    break;
+                }
+                None => {}
             }
         }
         results.push(answer);

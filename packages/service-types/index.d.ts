@@ -386,7 +386,7 @@ export type Request =
        */
       stem?: string | null;
       /**
-       * Total wall clock for the whole request in milliseconds, 1 to 10000; absent is 1000.
+       * Total wall clock for the whole request, every word of a batch included, in milliseconds, 1 to 10000; absent is 1000.
        */
       timeoutMs?: number | null;
       /**
