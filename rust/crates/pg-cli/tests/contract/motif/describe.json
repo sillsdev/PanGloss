@@ -1764,6 +1764,7 @@
                 "version": 1
               },
               "stems": {
+                "batch": "results",
                 "choice": {
                   "class": [
                     "id",
@@ -1785,6 +1786,7 @@
                   ]
                 },
                 "defaults": {
+                  "limit": 3,
                   "timeoutMs": 1000
                 },
                 "errors": [
@@ -1793,14 +1795,17 @@
                   "internal"
                 ],
                 "limits": {
-                  "choices": 3,
+                  "choices": 5,
                   "classesPerStem": 64,
                   "stemsTried": 8,
                   "timeoutMs": 10000,
-                  "wordChars": 64
+                  "wordChars": 64,
+                  "words": 500
                 },
                 "readOnly": true,
                 "request": [
+                  "words",
+                  "limit",
                   "word",
                   "stem",
                   "class",
