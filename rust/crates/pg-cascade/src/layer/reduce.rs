@@ -54,7 +54,7 @@
 //! under composition without shortening the screen). A cap hit never gives an answer; it only
 //! leaves layers separate. Zero compose states compose nothing ([`ScreenLayers::build_per_layer`] is that reference).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
@@ -843,25 +843,32 @@ fn minimise_pairs(
     }
     let mut work = caps.max_subset_work;
     let start: Rc<[u32]> = Rc::from(vec![nfa_start]);
-    let mut ids: HashMap<Rc<[u32]>, u32> = HashMap::new();
+    let mut ids: FxHashMap<Rc<[u32]>, u32> = FxHashMap::default();
+    let mut moves: Vec<Pair> = Vec::new();
+    let mut ts: Vec<u32> = Vec::new();
     let mut sets: Vec<Rc<[u32]>> = vec![Rc::clone(&start)];
     ids.insert(start, 0);
     work = work.checked_sub(1)?;
     let mut arcs: Vec<Vec<Pair>> = Vec::new();
     let mut i = 0;
     while i < sets.len() {
-        let mut by: BTreeMap<(u32, u32), Vec<u32>> = BTreeMap::new();
+        moves.clear();
         for &q in sets[i].iter() {
             let row = &src[q as usize];
             work = work.checked_sub(row.len() as u64 + 1)?;
-            for &(a, b, t) in row {
-                by.entry((a, b)).or_default().push(t);
-            }
+            moves.extend_from_slice(row);
         }
-        let mut out = Vec::with_capacity(by.len());
-        for ((a, b), mut ts) in by {
-            ts.sort_unstable();
-            ts.dedup();
+        moves.sort_unstable();
+        moves.dedup();
+        let mut out = Vec::new();
+        let mut k = 0;
+        while k < moves.len() {
+            let (a, b, _) = moves[k];
+            ts.clear();
+            while k < moves.len() && (moves[k].0, moves[k].1) == (a, b) {
+                ts.push(moves[k].2);
+                k += 1;
+            }
             let n = match ids.get(ts.as_slice()) {
                 Some(&n) => n,
                 None => {
@@ -870,7 +877,7 @@ fn minimise_pairs(
                     }
                     work = work.checked_sub(ts.len() as u64 + 1)?;
                     let n = sets.len() as u32;
-                    let set: Rc<[u32]> = Rc::from(ts);
+                    let set: Rc<[u32]> = Rc::from(ts.as_slice());
                     sets.push(Rc::clone(&set));
                     ids.insert(set, n);
                     n
