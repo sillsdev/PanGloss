@@ -4,7 +4,7 @@ Ledger entry (format: `.claude/skills/optimization-research/references/ledger-fo
 
 Tags: VERIFIED (code read), MEASURED (real runs), PROPOSED (not built).
 
-- **Status:** measured (the cost and the refusal; the mechanism is PROPOSED, not built).
+- **Status:** built (#1023, owner-approved 2026-12-08). One chain carries U and M; no carrier limit. Single-carrier queries are not faster: U is still stepped once per query. Sharing U across queries needs a word-outer loop in `query_run.rs` (follow-up).
 - **Blowup it targets:** `screen --query` answers one query with one whole screen per carrier layer (a layer that holds a marked arc). VERIFIED in `rust/crates/pg-cascade/src/query.rs`: each carrier gets a full copy of the layer stack with one layer replaced by its marked copy (`layers.to_vec()`), every layer of every copy is reduced again, every table is read again, and each word runs the whole pre-image chain once per carrier (`QueryScreen::answer`). More than 16 carriers refuses the query (`MAX_CARRIERS`). So the cost is queries x carriers x a plain screen, and an unordered stratum with interior rules, whose zone and interior layers are cloned once per allowed application, puts every one of its rules on more than 16 layers.
 - **Measured (MEASURED, release build of the backward screen, one thread, loaded box, wall time because the query path reports no step count):**
 
@@ -24,3 +24,4 @@ Tags: VERIFIED (code read), MEASURED (real runs), PROPOSED (not built).
 - **Next step:** first slice, no behaviour change: reduce and read the unmarked layers once and share them across carriers (see [screen-distinct-layer-build](screen-distinct-layer-build.md)), with rows byte-identical on three lane grammars and the per-query `buildSeconds` reported before and after. Second slice: the pair chain, with the carrier limit removed.
 - **Owner decisions needed:** removing `budget.query-carriers` changes a documented reason code (`docs/formats/screen.md`); the summary should also stop reporting a carrier-refused query as `followed`.
 - **History:** 2026-12-08 measured.
+  2026-12-09 built (#1023): Aweti 440 of 480 cells were refused and now answer; all 480 agree with the per-carrier method at the carrier limit raised to 400 (1040 s, 2.2 GB there; 33 to 65 s now). tam, swh and sme answers byte-identical to before.

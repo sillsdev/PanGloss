@@ -54,6 +54,7 @@ use super::layer::{
 
 #[cfg(test)]
 mod cap_tests;
+pub mod chain;
 #[cfg(test)]
 mod nfa_tests;
 #[cfg(test)]
@@ -167,6 +168,8 @@ pub(crate) enum Mutation {
     CapAnswersNo,
     /// A reduction pass of [`TokenNfa::reduced`] goes wrong.
     Reduce(ReduceMutation),
+    /// A query chain forgets the marked term at each carrier.
+    ChainDropsMarked,
 }
 
 /// One layer as explicit arcs grouped by output, read once through [`Layer`].
@@ -529,6 +532,8 @@ pub struct Screen {
     plan: Arc<Vec<Block>>,
     /// The scratch every pre-image of this screen reuses; each thread's fork has its own.
     scratch: Scratch,
+    /// Per layer, the carrier tables of a query screen (empty for a plain one); see [`chain`].
+    marks: Arc<Vec<Option<chain::Mark>>>,
     universe: usize,
     refusal: Option<ScreenReason>,
     caps: ScreenCaps,
@@ -541,14 +546,20 @@ pub struct Screen {
 
 impl Screen {
     pub fn new(layers: &[&dyn Layer], caps: ScreenCaps) -> Self {
+        Self::new_over(layers, layers, caps)
+    }
+
+    /// A screen whose layer list is `layers`, reading the tables of `all` (`layers` first, then extra layers).
+    fn new_over(layers: &[&dyn Layer], all: &[&dyn Layer], caps: ScreenCaps) -> Self {
         let universe = layers.first().map_or(0, |x| x.universe() as usize);
         let mut me = Screen {
             tables: Arc::new(Vec::new()),
             ids: Arc::new(Vec::new()),
             plan: Arc::new(Vec::new()),
             scratch: Scratch::default(),
+            marks: Arc::new(Vec::new()),
             universe,
-            refusal: Self::admit(layers, universe),
+            refusal: Self::admit(all, universe),
             caps,
             ceiling: caps.max_bytes,
             stats: ScreenStats::default(),
@@ -556,7 +567,7 @@ impl Screen {
             mutation: None,
         };
         if me.refusal.is_none() {
-            me.refusal = me.read(layers).err();
+            me.refusal = me.read(all).err();
         }
         me.plan = Arc::new(me.block_plan());
         me
@@ -619,6 +630,7 @@ impl Screen {
             ids: Arc::clone(&self.ids),
             plan: Arc::clone(&self.plan),
             scratch: Scratch::default(),
+            marks: Arc::clone(&self.marks),
             universe: self.universe,
             refusal: self.refusal,
             caps: self.caps,

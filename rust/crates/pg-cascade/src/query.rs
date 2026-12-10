@@ -1,11 +1,10 @@
 //! "May a derivation of this word use X?" answered by the marked screen (see [`super::layer::mark`]).
 //!
 //! A query names the tags whose arcs count and the layers in which a changed token counts. Each
-//! layer that has such an arc is replaced, in a copy of the screen's layer stack, by its marked
-//! copy; the stack is reduced and run through the ordinary backward [`Screen`]. `Maybe` means some
+//! layer that has such an arc, a carrier, gets a marked copy; one backward chain over the plain layers
+//! carries a plain and a marked automaton up the stack (see [`Screen::query`]). `Maybe` means some
 //! accepting path crosses a marked arc; `No` means none does, so no derivation of the word uses
-//! any member of the query. One screen per carrier layer, so memory grows with the number of
-//! queries held at once: hold one at a time.
+//! any member of the query. There is no carrier limit: the cost is one chain, not one screen per carrier.
 //!
 //! A phonological query marks a word when some accepting path has a site where the rule's layer can
 //! fire, whether the path fired it or skipped it (the layer's skip track, see [`super::layer::mark`]):
@@ -16,8 +15,9 @@ use rustc_hash::FxHashSet;
 
 use super::budget::BuildMeter;
 use super::layer::{
-    Layer, LayerMark, LayerPool, MarkFault, NfaBuilder, NfaLayer, ReduceCaps, Tag, TagKind, Token,
+    LayerMark, MarkFault, NfaBuilder, NfaLayer, ReduceCaps, ScreenLayers, Tag, TagKind, Token,
 };
+use super::screen::chain::CarrierLayers;
 use super::screen::{Screen, ScreenCaps, ScreenReason, ScreenStats, Screened};
 
 /// What a query counts as a use of its members.
@@ -45,8 +45,6 @@ pub enum QueryReason {
     Screen(ScreenReason),
     /// Building the marked layer passed the build budget.
     Build,
-    /// More layers carry the query than [`MAX_CARRIERS`] allows.
-    Carriers,
 }
 
 impl QueryReason {
@@ -54,7 +52,6 @@ impl QueryReason {
         match self {
             QueryReason::Screen(r) => r.code(),
             QueryReason::Build => "budget.query-build",
-            QueryReason::Carriers => "budget.query-carriers",
         }
     }
 }
@@ -81,22 +78,16 @@ impl QueryAnswer {
     }
 }
 
-/// Most layers one query may mark; more answers `undecided` (`budget.query-carriers`).
-pub const MAX_CARRIERS: usize = 16;
-
-/// Accounted table bytes one query may hold across all its carrier screens.
+/// Accounted table bytes one query may hold: the plain tables plus one marked table per distinct carrier table.
 pub const TOTAL_TABLE_BYTES: u64 = 1 << 30;
 
-/// Bounds on building and running one query. Each carrier screen gets the smaller of
-/// `screen.max_bytes` and `total_table_bytes` divided by the carrier count, so a query's tables
-/// stay within `total_table_bytes`; its reduced stacks are at most [`MAX_CARRIERS`] copies of the cascade.
+/// Bounds on building and running one query. The one chain's tables, plain and marked, stay within the
+/// smaller of `screen.max_bytes` and `total_table_bytes`.
 #[derive(Clone, Copy, Debug)]
 pub struct QueryCaps {
     pub reduce: ReduceCaps,
     pub screen: ScreenCaps,
     pub total_table_bytes: u64,
-    /// Most layers one query may mark; more refuses the query with [`QueryReason::Carriers`].
-    pub max_carriers: usize,
 }
 
 impl Default for QueryCaps {
@@ -105,59 +96,47 @@ impl Default for QueryCaps {
             reduce: ReduceCaps::default(),
             screen: ScreenCaps::default(),
             total_table_bytes: TOTAL_TABLE_BYTES,
-            max_carriers: MAX_CARRIERS,
         }
     }
 }
 
-/// The running screens of one query.
+/// The running chain of one query: one screen that carries a plain and a marked automaton (see [`Screen::query`]).
 pub struct QueryScreen {
-    screens: Vec<Screen>,
+    screen: Option<Screen>,
     refused: Option<QueryReason>,
+    carriers: usize,
 }
 
 impl QueryScreen {
-    /// Does some derivation of the word use a member? Any screen answering `Maybe` wins, then any `Undecided`.
+    /// Does some derivation of the word use a member? `Undecided` when either automaton hit a cap.
     pub fn answer(&mut self, word: &[Token]) -> QueryAnswer {
         if let Some(reason) = self.refused {
             return QueryAnswer::Undecided(reason);
         }
-        let mut undecided = None;
-        for screen in &mut self.screens {
-            match screen.screen(word) {
-                Screened::Yes => return QueryAnswer::Maybe,
-                Screened::No => {}
-                Screened::Undecided(r) => undecided = Some(r),
-            }
-        }
-        match undecided {
-            Some(r) => QueryAnswer::Undecided(QueryReason::Screen(r)),
-            None => QueryAnswer::No,
+        let Some(screen) = &mut self.screen else {
+            return QueryAnswer::No;
+        };
+        match screen.query(word) {
+            Screened::Yes => QueryAnswer::Maybe,
+            Screened::No => QueryAnswer::No,
+            Screened::Undecided(r) => QueryAnswer::Undecided(QueryReason::Screen(r)),
         }
     }
 
-    /// The summed table counters of this query's screens.
+    /// The chain's counters: `table_bytes` of the plain and marked tables (each distinct table once), and the
+    /// pre-images (plain, marked and sites), cycle skips and steps of the one chain over every word.
     pub fn stats(&self) -> ScreenStats {
-        let mut sum = ScreenStats::default();
-        for s in &self.screens {
-            let t = s.stats();
-            sum.table_bytes += t.table_bytes;
-            sum.preimages += t.preimages;
-            sum.cycle_skips += t.cycle_skips;
-            sum.peak_states = sum.peak_states.max(t.peak_states);
-            sum.steps += t.steps;
-        }
-        sum
+        self.screen.as_ref().map(Screen::stats).unwrap_or_default()
     }
 
-    /// Why the whole query is refused: its marked layers did not build, or more layers carry it than the cap allows. Every word is then `Undecided` with this reason.
+    /// Why the whole query is refused: its marked layers did not build. Every word is then `Undecided` with this reason.
     pub fn refusal(&self) -> Option<QueryReason> {
         self.refused
     }
 
     /// How many layers carry the query; zero means no derivation can use it.
     pub fn carriers(&self) -> usize {
-        self.screens.len()
+        self.carriers
     }
 }
 
@@ -190,7 +169,7 @@ pub fn with_query_screen_fault<R>(
 ) -> R {
     let tag = |t: Tag| spec.tag_marks(t);
     let mut meter = BuildMeter::default_limits();
-    let mut marked: Vec<(usize, NfaLayer)> = Vec::new();
+    let mut marked: Vec<(usize, NfaLayer, Option<NfaLayer>)> = Vec::new();
     let mut refused = None;
     for (li, layer) in layers.iter().enumerate() {
         let mark = LayerMark {
@@ -198,71 +177,56 @@ pub fn with_query_screen_fault<R>(
             changes: spec.changed_layers.contains(&li),
         };
         match layer.marked_with_fault(&mark, fault, &mut meter) {
-            Ok(Some(m)) => marked.push((li, m)),
+            Ok(Some(m)) => {
+                // A rule built without its environments fires only where its first site is; the marked copy reads only those inputs.
+                let sites = if spec.changed_layers.contains(&li) {
+                    layer.sites().map(|sites| {
+                        let sites = match fault {
+                            MarkFault::EmptySites => empty_layer(sites.universe(), &mut meter),
+                            MarkFault::OneSiteLess => sites.without_a_final_arc(),
+                            _ => Some(sites.clone()),
+                        };
+                        sites.expect("a planted sites fault must build: an unbuildable plant is a harness error")
+                    })
+                } else {
+                    None
+                };
+                marked.push((li, m, sites));
+            }
             Ok(None) => {}
             Err(_) => refused = Some(QueryReason::Build),
         }
     }
-    if marked.len() > caps.max_carriers && refused.is_none() {
-        refused = Some(QueryReason::Carriers);
-    }
     if refused.is_some() {
         marked.clear();
     }
+    let carriers = marked.len();
     let mut screen_caps = caps.screen;
-    if !marked.is_empty() {
-        screen_caps.max_bytes = screen_caps
-            .max_bytes
-            .min(caps.total_table_bytes / marked.len() as u64);
-    }
-    // A rule built without its environments fires only where its first site is; the marked copy reads only those inputs.
-    let sites: Vec<Option<NfaLayer>> = marked
+    screen_caps.max_bytes = screen_caps.max_bytes.min(caps.total_table_bytes);
+    let plain = ScreenLayers::build_per_layer(layers, caps.reduce);
+    let own: Vec<NfaLayer> = marked
         .iter()
-        .map(|(li, _)| {
-            if !spec.changed_layers.contains(li) {
-                return None;
-            }
-            let sites = layers[*li].sites()?;
-            let sites = match fault {
-                MarkFault::EmptySites => empty_layer(sites.universe(), &mut meter),
-                MarkFault::OneSiteLess => sites.without_a_final_arc(),
-                _ => Some(sites.clone()),
-            };
-            Some(sites.expect(
-                "a planted sites fault must build: an unbuildable plant is a harness error",
-            ))
+        .flat_map(|(_, m, sites)| std::iter::once(m.clone()).chain(sites.clone()))
+        .collect();
+    let reduced = ScreenLayers::build_per_layer(&own, caps.reduce);
+    let mut rest = reduced.refs().into_iter();
+    let carrier_layers: Vec<CarrierLayers<'_>> = marked
+        .iter()
+        .map(|(li, _, sites)| CarrierLayers {
+            layer: *li,
+            marked: rest.next().expect("one reduced layer per marked layer"),
+            sites: sites
+                .as_ref()
+                .map(|_| rest.next().expect("one reduced layer per sites layer")),
         })
         .collect();
-    // Each distinct layer is reduced once for the whole query: a carrier's stack shares every unmarked layer.
-    let mut pool = LayerPool::new(caps.reduce);
-    let mut base: Vec<Option<usize>> = vec![None; layers.len()];
-    let orders: Vec<Vec<usize>> = marked
-        .iter()
-        .zip(&sites)
-        .map(|((li, m), site)| {
-            let mut order: Vec<usize> = (0..layers.len())
-                .map(|j| match (j == *li, base[j]) {
-                    (true, _) => pool.intern(m),
-                    (false, Some(id)) => id,
-                    (false, None) => {
-                        let id = pool.intern(&layers[j]);
-                        base[j] = Some(id);
-                        id
-                    }
-                })
-                .collect();
-            if let Some(site) = site {
-                order.insert(*li, pool.intern(site));
-            }
-            order
-        })
-        .collect();
-    let stacks: Vec<Vec<&dyn Layer>> = orders
-        .iter()
-        .map(|o| o.iter().map(|&i| pool.layer(i) as &dyn Layer).collect())
-        .collect();
-    let screens: Vec<Screen> = stacks.iter().map(|s| Screen::new(s, screen_caps)).collect();
-    let mut qs = QueryScreen { screens, refused };
+    let screen =
+        (carriers > 0).then(|| Screen::with_carriers(&plain.refs(), &carrier_layers, screen_caps));
+    let mut qs = QueryScreen {
+        screen,
+        refused,
+        carriers,
+    };
     f(&mut qs)
 }
 
