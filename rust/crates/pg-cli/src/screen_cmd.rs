@@ -21,14 +21,6 @@ const DEFAULT_THREAD_CAP: usize = 8;
 /// Grammar warnings the summary lists before it only counts them.
 const MAX_LISTED_WARNINGS: usize = 20;
 
-/// The summary's `guessRoots`: the effective setting and where it came from. The refusal and every `no` are relative to that setting.
-fn guess_roots_json(flag: Option<bool>, project: bool) -> Value {
-    json!({
-        "effective": flag.unwrap_or(project),
-        "source": if flag.is_some() { "flag" } else { "project" },
-    })
-}
-
 #[derive(Debug)]
 struct Input {
     entries: Vec<Word>,
@@ -219,8 +211,6 @@ fn screen_inner(
     drop(grammar_bytes);
     let loaded = crate::load_grammar_impl(grammar_path, false, crate::StatsIdentityRequest::None)
         .map_err(|error| error.into_command_error())?;
-    let guess_flag = cli.boolean("--guess");
-    let guess_roots = guess_roots_json(guess_flag, loaded.grammar.guess_roots);
     let warnings: Vec<String> = loaded.warnings.iter().map(|w| w.to_string()).collect();
     let session = Session::open(
         Arc::clone(&loaded.grammar),
@@ -228,7 +218,7 @@ fn screen_inner(
             semantic_hash: fingerprint.clone(),
             writing_system_digest: None,
         },
-        pg_parse::EngineConfig::cli().with_guess(guess_flag),
+        pg_parse::EngineConfig::cli(),
         LoadReport::default(),
     );
     let load_seconds = load_started.elapsed().as_secs_f64();
@@ -312,7 +302,6 @@ fn screen_inner(
         "fstBuildId": crate::build_info::embedded_build_info(),
         "grammar": {"fingerprint": format!("sha256:{fingerprint}")},
         "morphemes": morphemes,
-        "guessRoots": guess_roots,
         "budgets": {
             "build": {"bytes": build_bytes, "steps": build_steps},
             "screen": {
@@ -396,22 +385,6 @@ mod tests {
         assert!(parse_input("\n\n", "w.tsv").is_err());
     }
 
-    #[test]
-    fn the_summary_records_the_effective_guess_setting_and_its_source() {
-        assert_eq!(
-            guess_roots_json(None, true),
-            json!({"effective": true, "source": "project"})
-        );
-        assert_eq!(
-            guess_roots_json(Some(false), true),
-            json!({"effective": false, "source": "flag"})
-        );
-        assert_eq!(
-            guess_roots_json(Some(true), false),
-            json!({"effective": true, "source": "flag"})
-        );
-    }
-
     const GRAMMAR: &str =
         include_str!("../../pg-service/tests/data/screen-guess-roots-grammar.xml");
 
@@ -469,9 +442,8 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_already_asked_for_wins_over_a_guess_roots_refusal_and_a_deadline() {
-        let (summary, rows) =
-            stopped_before_the_build(&["--guess=true", "--deadline-ms", "600000"]);
+    fn a_stop_already_asked_for_wins_over_a_deadline() {
+        let (summary, rows) = stopped_before_the_build(&["--deadline-ms", "600000"]);
         assert_eq!(rows, "");
         assert_eq!(summary["build"]["status"], "stopped");
         assert_eq!(summary["stopReason"], "cancelled");

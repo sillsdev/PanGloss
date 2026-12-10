@@ -190,7 +190,7 @@ fn screen_state(
     }
     #[cfg(feature = "screen")]
     {
-        match session.check_screen(&bounds.interrupt_within(timeout)) {
+        match session.screen(&bounds.interrupt_within(timeout)) {
             Ok(screen) if screen.refusal().is_some() => Ok(ScreenState::Refused),
             Ok(_) => Ok(ScreenState::Used),
             Err(crate::screen::ScreenWaitError::Interrupted(_)) => Ok(ScreenState::Unavailable),
@@ -329,7 +329,7 @@ impl Search<'_> {
             .collect();
         let mut rejected = vec![false; chunk.len()];
         // `screen_state` built it, so this only reads the kept one.
-        let Ok(screen) = self.session.check_screen(&pg_cascade::Interrupt::never()) else {
+        let Ok(screen) = self.session.screen(&pg_cascade::Interrupt::never()) else {
             return rejected;
         };
         let ran = screen.run(
@@ -739,18 +739,10 @@ mod tests {
         }
 
         #[test]
-        fn on_a_guessing_session_the_check_screen_never_says_no_to_a_word_check_accepts() {
+        fn on_a_guessing_session_the_screen_never_says_no_to_a_word_check_accepts() {
             let session = guessing(EngineConfig::cli());
-            assert!(
-                session
-                    .screen(&Interrupt::never())
-                    .unwrap()
-                    .refusal()
-                    .is_some(),
-                "the screen op stays refused when the session guesses"
-            );
-            let screen = session.check_screen(&Interrupt::never()).unwrap();
-            assert!(screen.refusal().is_none(), "the no-guess screen is built");
+            let screen = session.screen(&Interrupt::never()).unwrap();
+            assert!(screen.refusal().is_none(), "the screen is built");
             let mut forms: Vec<String> = Vec::new();
             let letters = ["a", "t", "k"];
             forms.push(String::new());
@@ -838,11 +830,11 @@ mod tests {
         }
 
         #[test]
-        fn a_request_stopped_during_the_no_guess_build_leaves_it_running_for_the_next_suggest() {
+        fn a_request_stopped_during_the_build_leaves_it_running_for_the_next_suggest() {
             let session = guessing(EngineConfig::cli());
             let stopped = Interrupt::from_poll(|| Some(InterruptReason::Deadline));
             assert!(matches!(
-                session.check_screen(&stopped),
+                session.screen(&stopped),
                 Err(crate::screen::ScreenWaitError::Interrupted(
                     InterruptReason::Deadline
                 ))
@@ -851,22 +843,24 @@ mod tests {
             assert_eq!(answer["screen"], "used", "{answer}");
             assert_eq!(answer["maxEditsApplied"], 2, "{answer}");
             assert!(session
-                .check_screen(&Interrupt::never())
+                .screen(&Interrupt::never())
                 .unwrap()
                 .refusal()
                 .is_none());
         }
 
         #[test]
-        fn a_build_over_the_memory_cap_is_a_refusal_and_edit_one_never_a_no() {
-            let session = guessing(EngineConfig::cli().with_word_mem_cap(Some(1)));
+        fn a_guessing_session_with_a_pattern_root_has_a_refused_screen_and_edit_one() {
+            let pattern = include_str!("../../tests/data/screen-guess-pattern-grammar.xml");
+            let session =
+                Session::open_hc_xml(pattern, EngineConfig::cli().with_guess(Some(true))).unwrap();
             let refusal = session
-                .check_screen(&Interrupt::never())
+                .screen(&Interrupt::never())
                 .unwrap()
                 .refusal()
-                .expect("a 1-byte build is refused");
-            assert_eq!(refusal.code, "budget.construction");
-            let answer = ask(&session, json!({"word": "kt", "maxEdits": 2}));
+                .expect("a pattern root is refused");
+            assert_eq!(refusal.code, "construct.root-natural-class-node");
+            let answer = ask(&session, json!({"word": "gad", "maxEdits": 2}));
             assert_eq!(answer["screen"], json!(ScreenState::Refused), "{answer}");
             assert_eq!(answer["maxEditsApplied"], 1, "{answer}");
         }

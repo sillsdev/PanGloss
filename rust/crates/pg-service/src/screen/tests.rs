@@ -58,38 +58,27 @@ fn construct_codes_are_slugs() {
     );
 }
 
+/// A grammar without a lexical pattern: guessing roots finds nothing, so a guess-roots project builds and answers as with guessing off.
 #[test]
-fn a_grammar_that_guesses_roots_is_undecided_for_every_wordform_never_no() {
-    let g = Arc::new(grammar(ROOTS_GRAMMAR));
-    assert!(!g.guess_roots, "HC XML cannot guess roots");
-    let session = ScreenSession::build(Arc::clone(&g), true);
-    let refusal = session.refusal().expect("guess roots refuses");
-    assert_eq!(refusal.code, "construct.guess-roots");
-    let build = session.build_json();
-    assert_eq!(build["status"], "refused");
-    assert_eq!(build["reason"], "construct.guess-roots");
-    for (verdict, reason) in answers(&session, &["kat", "zzz", "tak"]) {
-        assert_eq!(
-            (verdict, reason.as_deref()),
-            (Verdict::Undecided, Some("construct.guess-roots"))
-        );
-    }
-}
-
-#[test]
-fn guess_false_lets_a_guess_roots_grammar_build() {
-    let g = Arc::new(grammar(ROOTS_GRAMMAR));
-    assert!(ScreenSession::build(Arc::clone(&g), true)
-        .refusal()
-        .is_some());
-    let session = ScreenSession::build(g, false);
+fn a_guess_roots_grammar_without_patterns_builds_and_answers_as_with_guessing_off() {
+    let mut g = grammar(ROOTS_GRAMMAR);
+    g.guess_roots = true;
+    let g = Arc::new(g);
+    let session = ScreenSession::build(Arc::clone(&g));
     assert!(session.refusal().is_none());
     assert_eq!(session.build_json()["status"], "built");
+    let probe = ["kat", "zzz", "tak", "ka", "katk", "a"];
+    let on = answers(&session, &probe);
+    let mut off_grammar = grammar(ROOTS_GRAMMAR);
+    off_grammar.guess_roots = false;
+    let off = answers(&ScreenSession::build(Arc::new(off_grammar)), &probe);
+    assert_eq!(on, off);
+    assert!(on.iter().any(|(v, _)| *v == Verdict::No));
 }
 
-/// A GuessRoots-on project with a lexical pattern: with guessing on HC parses `gad` through a guessed root and the screen is refused; with guessing off the screen builds, and every `no` is a word HC parses to nothing with guessing off (#734).
+/// A GuessRoots-on project with a lexical pattern: HC parses `gad` through a guessed root and the screen build is refused with the pattern-root construct, so no word is a `no`.
 #[test]
-fn a_no_under_guess_false_is_never_a_word_hc_parses_with_guessing_off() {
+fn a_pattern_root_grammar_is_refused_so_a_guessed_word_is_never_no() {
     let mut g = grammar(PATTERN_GRAMMAR);
     g.guess_roots = true;
     let g = Arc::new(g);
@@ -116,21 +105,19 @@ fn a_no_under_guess_false_is_never_a_word_hc_parses_with_guessing_off() {
         !only_guessed.is_empty(),
         "control: some word parses only through a guessed root"
     );
-    assert!(ScreenSession::build(Arc::clone(&g), true)
-        .refusal()
-        .is_some());
-    // the cascade has no node for a lexical-pattern root, so such a grammar is refused (undecided, never no) even with guessing off
-    let refused = ScreenSession::build(Arc::clone(&g), false);
-    assert_eq!(
-        refused.refusal().expect("a pattern root is refused").code,
-        "construct.root-natural-class-node"
-    );
+    // the cascade has no node for a lexical-pattern root, so the build is refused (undecided, never no)
+    let refused = ScreenSession::build(Arc::clone(&g));
+    let refusal = refused.refusal().expect("a pattern root is refused");
+    assert_eq!(refusal.code, "construct.root-natural-class-node");
+    assert!(answers(&refused, &probe)
+        .iter()
+        .all(|(v, _)| *v == Verdict::Undecided));
 
     // without a pattern guessing finds nothing, so the guess-roots project screens with guessing off and a no is a word HC rejects with guessing on or off
     let mut g = grammar(ROOTS_GRAMMAR);
     g.guess_roots = true;
     let g = Arc::new(g);
-    let session = ScreenSession::build(Arc::clone(&g), false);
+    let session = ScreenSession::build(Arc::clone(&g));
     assert!(session.refusal().is_none());
     let off = pg_parse::EngineConfig::cli()
         .with_work_cap(usize::MAX)
@@ -164,7 +151,7 @@ fn a_no_under_guess_false_is_never_a_word_hc_parses_with_guessing_off() {
 
 #[test]
 fn answers_past_the_budget_are_undecided_with_a_code_never_no() {
-    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)), false);
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)));
     assert!(session.refusal().is_none(), "the grammar builds");
     let spec = |name: &str| QuerySpec {
         name: name.to_string(),
@@ -200,7 +187,7 @@ fn answers_past_the_budget_are_undecided_with_a_code_never_no() {
 
 #[test]
 fn a_session_answers_the_same_list_the_same_way_each_time_and_counts_each_run_alone() {
-    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)), false);
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)));
     let list = ["kat", "tak", "zzz", "ka"];
     let run = |session: &ScreenSession| {
         let mut rows = Vec::new();
@@ -235,7 +222,7 @@ fn a_session_answers_the_same_list_the_same_way_each_time_and_counts_each_run_al
 
 #[test]
 fn threads_give_the_rows_and_counters_of_one_thread_in_the_same_order() {
-    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)), false);
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)));
     let pool = ["kat", "tak", "zzz", "ka", "kat", "kax", "tat"];
     let list: Vec<&str> = (0..300)
         .map(|i| pool[(i * 7 + i / 3) % pool.len()])
@@ -267,7 +254,7 @@ fn threads_give_the_rows_and_counters_of_one_thread_in_the_same_order() {
 
 #[test]
 fn a_run_holds_its_words_to_the_memory_bound_and_the_next_run_is_unbound() {
-    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)), false);
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)));
     let run = |mem_bytes| {
         let mut out = Vec::new();
         session
@@ -302,7 +289,7 @@ fn a_run_holds_its_words_to_the_memory_bound_and_the_next_run_is_unbound() {
 
 #[test]
 fn a_stop_after_some_rows_keeps_them_and_ends_the_run() {
-    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)), false);
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)));
     let emitted = std::cell::Cell::new(0usize);
     let run = session
         .run(
@@ -323,7 +310,7 @@ fn a_stop_after_some_rows_keeps_them_and_ends_the_run() {
 
 #[test]
 fn a_stop_on_several_threads_ends_the_run_at_the_same_word_as_on_one() {
-    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)), false);
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)));
     let pool = ["kat", "tak", "zzz", "ka", "kat", "kax", "tat"];
     let list: Vec<&str> = (0..300)
         .map(|i| pool[(i * 5 + i / 3) % pool.len()])
@@ -406,7 +393,7 @@ fn a_screen_refused_after_a_good_build_is_refused_in_the_summary() {
         ..ScreenCaps::default()
     };
     let g = Arc::new(grammar(ROOTS_GRAMMAR));
-    let session = ScreenSession::build_capped(g, false, caps, QueryCaps::default());
+    let session = ScreenSession::build_capped(g, caps, QueryCaps::default());
     assert!(session.analyzer.is_some(), "the cascade itself built");
     let build = session.build_json();
     assert_eq!(build["status"], "refused");
@@ -431,7 +418,6 @@ fn a_build_over_its_byte_limit_is_refused_never_a_no_and_the_default_builds() {
     let g = Arc::new(grammar(ROOTS_GRAMMAR));
     let over = ScreenSession::build_within(
         Arc::clone(&g),
-        false,
         BuildLimits {
             bytes: 1,
             ..BuildLimits::default()
@@ -442,14 +428,14 @@ fn a_build_over_its_byte_limit_is_refused_never_a_no_and_the_default_builds() {
         over.refusal().expect("a 1-byte build").code,
         "budget.construction"
     );
-    let fits = ScreenSession::build_within(g, false, BuildLimits::default()).unwrap();
+    let fits = ScreenSession::build_within(g, BuildLimits::default()).unwrap();
     assert!(fits.refusal().is_none());
 }
 
 #[test]
 fn a_query_has_no_carrier_limit_and_is_followed() {
     let g = Arc::new(grammar(ROOTS_GRAMMAR));
-    let followed = ScreenSession::build(Arc::clone(&g), false);
+    let followed = ScreenSession::build(Arc::clone(&g));
     let (queries, refused, whole_corpus, _) = queried(&followed);
     assert_eq!(queries["q"]["status"], "followed");
     assert_eq!((refused, whole_corpus), (0, false));
@@ -458,7 +444,7 @@ fn a_query_has_no_carrier_limit_and_is_followed() {
 
 #[test]
 fn a_refused_query_adds_nothing_to_any_row() {
-    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)), false);
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)));
     let spec = |name: &str, id: &str| QuerySpec {
         name: name.to_string(),
         objects: vec![QueryObject {
@@ -499,7 +485,8 @@ fn a_refused_query_adds_nothing_to_any_row() {
 
 #[test]
 fn a_refused_build_gives_rows_with_no_query_reasons() {
-    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)), true);
+    let session = ScreenSession::build(Arc::new(grammar(PATTERN_GRAMMAR)));
+    assert!(session.refusal().is_some());
     let specs = vec![QuerySpec {
         name: "q".to_string(),
         objects: vec![QueryObject {
@@ -570,7 +557,7 @@ fn full_outcomes(session: &ScreenSession, list: &[Word]) -> Vec<(Verdict, Option
 
 #[test]
 fn an_interrupt_in_the_word_loop_leaves_exactly_the_words_before_it() {
-    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)), false);
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)));
     let list = many_words(200);
     let interrupt = after_asks(37);
     let mut rows = Vec::new();
@@ -595,7 +582,7 @@ fn an_interrupt_in_the_word_loop_leaves_exactly_the_words_before_it() {
 
 #[test]
 fn every_worker_thread_observes_the_interrupt_and_the_rows_are_a_prefix_of_the_full_answer() {
-    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)), false);
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)));
     let list = many_words(4000);
     let full = full_outcomes(&session, &list);
     let interrupt = after_asks(300);
@@ -624,7 +611,7 @@ fn every_worker_thread_observes_the_interrupt_and_the_rows_are_a_prefix_of_the_f
 
 #[test]
 fn an_interrupt_in_the_query_phase_refuses_the_queries_it_did_not_answer_and_never_says_no() {
-    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)), false);
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)));
     let spec = |name: &str| QuerySpec {
         name: name.to_string(),
         objects: vec![QueryObject {
@@ -687,7 +674,7 @@ fn an_interrupt_in_the_query_phase_refuses_the_queries_it_did_not_answer_and_nev
 
 #[test]
 fn a_stop_after_the_first_words_of_a_long_query_phase_still_refuses_the_query() {
-    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)), false);
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)));
     let specs = vec![QuerySpec {
         name: "a".to_string(),
         objects: vec![QueryObject {

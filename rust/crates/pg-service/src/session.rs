@@ -162,12 +162,9 @@ pub struct Session {
     segmentation: Segmentation,
     /// The Hunspell packs this session holds, one per language, none for the grammar's language. See [`Session::with_dictionaries`].
     dictionaries: Vec<DictionaryPack>,
-    /// The `screen` op's cascade and the one `check` parses by, each built in the background on first use and kept.
+    /// The cascade the `screen` op and `suggest` read, built in the background on first use and kept.
     #[cfg(feature = "screen")]
     screens: Arc<crate::screen::builds::ScreenBuilds>,
-    /// The `GuessRoots` setting the answers are relative to: the configured override, else the grammar's own.
-    #[cfg(feature = "screen")]
-    guess_roots: bool,
 }
 
 /// The writing systems a `segment` request may name, each with the profile that decides its word-forming characters.
@@ -245,12 +242,7 @@ impl Session {
         #[cfg(feature = "screen")]
         let screens = crate::screen::builds::ScreenBuilds::new(
             Arc::clone(&grammar),
-            guess_roots,
             crate::screen::BuildLimits::default().bytes,
-            config.word_mem_cap.map_or_else(
-                || crate::screen::BuildLimits::default().bytes,
-                |cap| cap as u64,
-            ),
         );
         Self {
             opts: ParseOptions::default().with_guess_root(guess_roots),
@@ -272,8 +264,6 @@ impl Session {
             dictionaries: Vec::new(),
             #[cfg(feature = "screen")]
             screens,
-            #[cfg(feature = "screen")]
-            guess_roots,
         }
     }
 
@@ -563,8 +553,8 @@ impl Session {
         }
     }
 
-    /// The cascade the `screen` op reads, built in the background on the first call with the session's effective
-    /// `GuessRoots` setting.
+    /// The cascade the `screen` op and `suggest` read, built in the background on the first call under the build's own byte
+    /// ceiling. The session's `GuessRoots` setting does not change it.
     ///
     /// The build runs under the session's limits, not this request's: this call waits for it until `interrupt`
     /// fires and then returns that reason, and the build carries on for the next request. A refused build is the
@@ -574,25 +564,7 @@ impl Session {
         &self,
         interrupt: &pg_cascade::Interrupt,
     ) -> Result<&crate::screen::ScreenSession, crate::screen::ScreenWaitError> {
-        self.screens
-            .get(crate::screen::builds::Which::Screen, interrupt)
-    }
-
-    /// The cascade of the parse `check` runs, which never guesses a root, so a word `check` accepts is never a `no` of it.
-    /// Without `GuessRoots` it is the one cascade of the session, the `screen` op's. With it, this one is built without
-    /// guessing, limited to the word memory cap (`word_mem_cap`, default 100 MiB). That cap is a per-word
-    /// parse cap, reused here as the build's byte limit: measured builds are 2 to 12 MiB. A refused or over-limit build
-    /// is a refusal (edit 1), never a `no`. Waits as [`Self::screen`] does.
-    #[cfg(feature = "screen")]
-    pub(crate) fn check_screen(
-        &self,
-        interrupt: &pg_cascade::Interrupt,
-    ) -> Result<&crate::screen::ScreenSession, crate::screen::ScreenWaitError> {
-        if !self.guess_roots {
-            return self.screen(interrupt);
-        }
-        self.screens
-            .get(crate::screen::builds::Which::Check, interrupt)
+        self.screens.get(interrupt)
     }
 
     #[cfg(all(feature = "screen", test))]

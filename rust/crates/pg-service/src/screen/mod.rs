@@ -36,9 +36,6 @@ pub use outcome::Verdict;
 pub use query_file::{parse_queries_text, parse_queries_value, QUERIES_SCHEMA, QUERIES_VERSION};
 pub use run::{ScreenRow, ScreenRun, Tally, Word};
 
-/// The `reason` of every `undecided` when the host guesses roots: HermitCrab then parses words whose root is not in the lexicon, which the cascade cannot model. The same code as the conformance gate.
-const GUESS_ROOTS_REASON: &str = "construct.guess-roots";
-
 /// Why the cascade could not be built: the code every wordform then carries and the text the summary keeps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildRefusal {
@@ -103,15 +100,9 @@ fn refusal_of(error: &BuildError) -> BuildRefusal {
 }
 
 impl ScreenSession {
-    /// Builds the cascade of `grammar` and reads it into a screen. `guess_roots` is the effective setting: with it on
-    /// the build is refused before it starts, since HermitCrab then parses words whose root is not in the lexicon.
-    pub fn build(grammar: Arc<Grammar>, guess_roots: bool) -> Self {
-        Self::build_capped(
-            grammar,
-            guess_roots,
-            ScreenCaps::default(),
-            QueryCaps::default(),
-        )
+    /// Builds the cascade of `grammar` and reads it into a screen.
+    pub fn build(grammar: Arc<Grammar>) -> Self {
+        Self::build_capped(grammar, ScreenCaps::default(), QueryCaps::default())
     }
 
     /// [`Self::build`] under `limits`: its byte ceiling, and the `interrupt` it checks between construction operations,
@@ -119,31 +110,13 @@ impl ScreenSession {
     /// (ADR 0017).
     pub fn build_within(
         grammar: Arc<Grammar>,
-        guess_roots: bool,
         limits: BuildLimits,
     ) -> Result<Self, InterruptReason> {
-        Self::build_inner(
-            grammar,
-            guess_roots,
-            ScreenCaps::default(),
-            QueryCaps::default(),
-            limits,
-        )
+        Self::build_inner(grammar, ScreenCaps::default(), QueryCaps::default(), limits)
     }
 
-    fn build_capped(
-        grammar: Arc<Grammar>,
-        guess_roots: bool,
-        caps: ScreenCaps,
-        query_caps: QueryCaps,
-    ) -> Self {
-        match Self::build_inner(
-            grammar,
-            guess_roots,
-            caps,
-            query_caps,
-            BuildLimits::default(),
-        ) {
+    fn build_capped(grammar: Arc<Grammar>, caps: ScreenCaps, query_caps: QueryCaps) -> Self {
+        match Self::build_inner(grammar, caps, query_caps, BuildLimits::default()) {
             Ok(session) => session,
             Err(reason) => unreachable!("a build that is never interrupted stopped: {reason:?}"),
         }
@@ -151,7 +124,6 @@ impl ScreenSession {
 
     fn build_inner(
         grammar: Arc<Grammar>,
-        guess_roots: bool,
         caps: ScreenCaps,
         query_caps: QueryCaps,
         limits: BuildLimits,
@@ -160,22 +132,13 @@ impl ScreenSession {
         let mut meter = BuildMeter::new(limits.bytes, BuildMeter::default_limits().limits().1)
             .with_interrupt(interrupt.clone());
         let build_limits = meter.limits();
-        let (analyzer, refusal) = if guess_roots {
-            (
-                None,
-                Some(BuildRefusal {
-                    code: GUESS_ROOTS_REASON.to_string(),
-                    detail: "the grammar guesses roots, so HermitCrab parses words whose root is not in the lexicon; the cascade has no lexicon for them; pass --guess=false to screen it with guessing off (a `no` then means no reading without a guessed root)".to_string(),
-                }),
-            )
-        } else {
-            match build_cascade(&grammar, false, &mut meter) {
-                Ok((layers, _)) => (Some(layers), None),
-                Err(error) => match error.interrupted() {
-                    Some(reason) => return Err(reason),
-                    None => (None, Some(refusal_of(&error))),
-                },
-            }
+        // a grammar with a lexical pattern is refused here, so guessing roots adds no reading: see `construct::PATTERN_ROOT`
+        let (analyzer, refusal) = match build_cascade(&grammar, false, &mut meter) {
+            Ok((layers, _)) => (Some(layers), None),
+            Err(error) => match error.interrupted() {
+                Some(reason) => return Err(reason),
+                None => (None, Some(refusal_of(&error))),
+            },
         };
         let mut screen_refusal = None;
         let answerer = match (&analyzer, &refusal) {

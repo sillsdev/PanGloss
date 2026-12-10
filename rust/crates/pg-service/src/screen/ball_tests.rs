@@ -16,6 +16,8 @@ use crate::candidates::{edit1, lower_nfd, units, Alphabet};
 
 const ROOTS_GRAMMAR: &str = include_str!("../../tests/data/screen-guess-roots-grammar.xml");
 
+const PATTERN_GRAMMAR: &str = include_str!("../../tests/data/screen-guess-pattern-grammar.xml");
+
 fn grammar() -> Grammar {
     pg_grammar::load(ROOTS_GRAMMAR).expect("the fixture grammar loads")
 }
@@ -88,7 +90,7 @@ fn kept_one_by_one(session: &ScreenSession, candidates: &BTreeSet<String>) -> BT
 fn the_ball_survivors_are_the_candidates_the_screen_answers_yes_for() {
     let g = grammar();
     let alphabet = alphabet_of(&g);
-    let session = ScreenSession::build(Arc::new(g), false);
+    let session = ScreenSession::build(Arc::new(g));
     let cancel = CancelToken::new();
     let bounds = Bounds::unbounded(&cancel);
     let mut nonempty = 0;
@@ -116,7 +118,7 @@ fn a_cap_is_undecided_for_the_whole_ball_and_a_refusal_carries_its_code() {
         max_steps: 5,
         ..ScreenCaps::default()
     };
-    let capped = ScreenSession::build_capped(Arc::clone(&g), false, caps, QueryCaps::default());
+    let capped = ScreenSession::build_capped(Arc::clone(&g), caps, QueryCaps::default());
     let cancel = CancelToken::new();
     let bounds = Bounds::unbounded(&cancel);
     let wait = Duration::from_secs(60);
@@ -124,10 +126,12 @@ fn a_cap_is_undecided_for_the_whole_ball_and_a_refusal_carries_its_code() {
         Survivors::Undecided(code) => assert!(code.starts_with("budget.screen-"), "{code}"),
         other => panic!("a capped ball must be undecided: {other:?}"),
     }
-    let refused = ScreenSession::build(g, true);
+    // a grammar with a lexical-pattern root is refused by the build, never answered as a ball
+    let pattern = pg_grammar::load(PATTERN_GRAMMAR).expect("the pattern fixture loads");
+    let refused = ScreenSession::build(Arc::new(pattern));
     assert_eq!(
         refused.survivors("kat", 1, &alphabet, &bounds, wait),
-        Survivors::Undecided("construct.guess-roots".to_string())
+        Survivors::Undecided("construct.root-natural-class-node".to_string())
     );
 }
 
@@ -135,7 +139,7 @@ fn a_cap_is_undecided_for_the_whole_ball_and_a_refusal_carries_its_code() {
 fn a_cancel_stops_the_run() {
     let g = grammar();
     let alphabet = alphabet_of(&g);
-    let session = ScreenSession::build(Arc::new(g), false);
+    let session = ScreenSession::build(Arc::new(g));
     let cancel = CancelToken::new();
     cancel.cancel();
     let bounds = Bounds::unbounded(&cancel);
@@ -173,7 +177,7 @@ fn survivors_equal_one_by_one_with_accents_and_nfd_sequences() {
     let g = grammar_with_marks();
     let alphabet = alphabet_of(&g);
     assert!(alphabet.unit_list().iter().any(|u| u == "a\u{301}"));
-    let session = ScreenSession::build(Arc::new(g), false);
+    let session = ScreenSession::build(Arc::new(g));
     // typed in NFC and NFD, with the accent on a base the grammar has and one it lacks
     let words = [
         "k\u{e1}t",
@@ -190,7 +194,7 @@ fn survivors_equal_one_by_one_with_accents_and_nfd_sequences() {
 #[test]
 fn units_outside_the_grammar_are_reported_and_a_word_with_one_is_undecided() {
     let alphabet = alphabet_of(&grammar());
-    let session = ScreenSession::build(Arc::new(grammar()), false);
+    let session = ScreenSession::build(Arc::new(grammar()));
     let mut entries: Vec<String> = alphabet.unit_list().to_vec();
     entries.extend(["\u{14b}".to_string(), "e\u{301}".to_string()]);
     let alphabet = Alphabet::new(entries.iter().map(String::as_str));

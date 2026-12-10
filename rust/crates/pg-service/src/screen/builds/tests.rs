@@ -140,25 +140,18 @@ fn closing_the_session_stops_a_build_in_progress() {
 
 #[test]
 fn a_refused_build_stays_refused_and_is_never_retried() {
-    let session = session(true, EngineConfig::cli());
+    let pattern = include_str!("../../../tests/data/screen-guess-pattern-grammar.xml");
+    let session =
+        Session::open_hc_xml(pattern, EngineConfig::cli().with_guess(Some(true))).unwrap();
     for _ in 0..3 {
         let screen = session.screen(&Interrupt::never()).unwrap();
-        assert!(
-            screen.refusal().is_some(),
-            "guessing roots refuses the cascade"
+        assert_eq!(
+            screen.refusal().unwrap().code,
+            "construct.root-natural-class-node"
         );
     }
     assert_eq!(
         session.screen_builds().probe.started.load(Ordering::SeqCst),
-        1
-    );
-    let capped = self::session(true, EngineConfig::cli().with_word_mem_cap(Some(1)));
-    for _ in 0..3 {
-        let screen = capped.check_screen(&Interrupt::never()).unwrap();
-        assert_eq!(screen.refusal().unwrap().code, "budget.construction");
-    }
-    assert_eq!(
-        capped.screen_builds().probe.started.load(Ordering::SeqCst),
         1
     );
 }
