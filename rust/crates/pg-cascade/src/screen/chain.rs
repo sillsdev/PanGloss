@@ -109,9 +109,25 @@ impl Screen {
         self.marks.iter().flatten().count()
     }
 
-    /// The lowest layer that carries the query: the trace need not reach below it.
+    /// Reads the plain chain by source layer: `tops[k]` is the highest source layer built layer `k` stands for.
+    pub fn with_source_layers(mut self, tops: Vec<usize>) -> Screen {
+        self.source = std::sync::Arc::new(tops);
+        self
+    }
+
+    /// The source layer whose input is the input of built layer `k`.
+    fn source_of(&self, k: usize) -> usize {
+        self.source.get(k).copied().unwrap_or(k)
+    }
+
+    /// The lowest layer that carries the query.
     pub fn first_carrier(&self) -> Option<usize> {
         self.marks.iter().position(Option::is_some)
+    }
+
+    /// The source layer the plain chain must reach for this query.
+    pub fn trace_depth(&self) -> Option<usize> {
+        self.first_carrier().map(|k| self.source_of(k))
     }
 
     /// Is a derivation of `word` through a marked arc possible? `Yes` is the query's `maybe`.
@@ -198,7 +214,7 @@ impl Screen {
         let Some(mark) = self.marks[0] else {
             return Ok(false);
         };
-        let u = trace.fed_to(0)?;
+        let u = trace.fed_to(self.source_of(0))?;
         if u.is_empty() {
             return Ok(false);
         }
@@ -264,7 +280,7 @@ impl Screen {
             ..at
         };
         if let Some(mark) = at.mark {
-            let u = trace.fed_to(layer)?;
+            let u = trace.fed_to(self.source_of(layer))?;
             if !u.is_empty() {
                 let mut term = self.step(mark.marked, u, steps)?;
                 if let Some(sites) = mark.sites {
@@ -328,9 +344,12 @@ impl Screen {
         let unit_len = unit.len();
         // the plain automaton matters to the repeat only where a layer of the unit reads it, and those layers are carriers
         let reads = unit.iter().any(|p| p.mark.is_some());
+        let source = std::sync::Arc::clone(&self.source);
         let u_at = |t: usize| -> Result<Option<&TokenNfa>, Stop> {
             if reads {
-                trace.fed_to(first - t * unit_len).map(Some)
+                trace
+                    .fed_to(source.get(first - t * unit_len).copied().unwrap_or(first - t * unit_len))
+                    .map(Some)
             } else {
                 Ok(None)
             }

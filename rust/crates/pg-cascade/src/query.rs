@@ -132,7 +132,7 @@ impl MarkedQuery {
 
     /// How far down the plain chain the query reads.
     pub(super) fn trace_depth(&self) -> Option<usize> {
-        self.screen.as_ref().and_then(Screen::first_carrier)
+        self.screen.as_ref().and_then(Screen::trace_depth)
     }
 
     /// Accounted bytes of the tables this query holds.
@@ -288,8 +288,10 @@ fn query_screen(
                 .map(|_| rest.next().expect("one reduced layer per sites layer")),
         })
         .collect();
-    let screen =
-        (carriers > 0).then(|| Screen::with_carriers(&plain.refs(), &carrier_layers, screen_caps));
+    let screen = (carriers > 0).then(|| {
+        Screen::with_carriers(&plain.refs(), &carrier_layers, screen_caps)
+            .with_source_layers(plain.source_layers())
+    });
     Ok(MarkedQuery {
         screen,
         refused,
