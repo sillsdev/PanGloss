@@ -5,6 +5,18 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.25
+
+Released 2026-12-09.
+
+- `pangloss screen --query` rows are `pangloss.screen-row` version 2: the per-row `queries` map is gone and a refused query (for example `budget.query-answers`) adds nothing to any row, which took one sme run from 46 GB of rows to a size proportional to the words (#1035)
+  - Read `uses` (the `maybe` queries), `affected` and `queryReasons` (the `undecided` ones that were not refused); a followed query in neither answered `no`. A refused query, or every query of a refused build, is in the summary only. The `screen` serve op is version 2 with the same row change.
+- `pangloss screen` refuses a grammar whose phonology nets would blow up (Mbugwe) in about a second and under 100 MB instead of after 24 s and 1.4 GB: each foma operation is charged against a per-operation cap before it runs, and a net over an arc cap ends the build. The refusal is still `budget.construction` and every word `undecided`; its detail now names the rule that tripped the budget (not the one after it) and the alphabet size, rows against attested (#1049)
+- The `screen` op's first build now stops for a `cancel` or the request's `wordTimeoutMs`: it checks both between its construction operations (foma operations, layer charges and each layer's reduction) and answers `build.status` `stopped` with `reason` and `stopReason` `cancelled` or `deadline`, no rows and nothing kept, so the next request builds again. A stopped build is never `no` (#1072)
+- `serve`, the C ABI and the browser binding answer a `suggest` op: spelling suggestions for one word, made from case, diacritic and edit-1 and edit-2 variants over the project's own letters and each verified by the grammar, with a total `timeoutMs`, a `maxSuggestions` cap and a `complete`/`stopReason` report; a build with `screen` skips candidates the screen proves unparsable (#912)
+- `pangloss serve --dictionary <language>=<prefix>` (repeatable) holds Hunspell packs beside the grammar in one session, one spelling source per language: a second source for a language is refused at start naming it, `ready` lists the packs and their licences, and `check` results carry `source` (`grammar` or `dictionary`) (#914)
+- `pangloss screen` admits a simultaneous phonological rule with a multi-token focus whose sites cannot overlap (a block rule with its environments dropped, still a superset of HermitCrab), where it refused the whole grammar with `construct.overlapping-simultaneous-multi-token-focus`; a focus that can overlap itself still refuses. The `construct.guess-roots` refusal detail now says to pass `--guess=false` (#941).
+
 ## 0.39.24
 
 Released 2026-12-08.

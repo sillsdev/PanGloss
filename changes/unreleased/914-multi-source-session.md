@@ -1,1 +1,0 @@
-- `pangloss serve --dictionary <language>=<prefix>` (repeatable) holds Hunspell packs beside the grammar in one session, one spelling source per language: a second source for a language is refused at start naming it, `ready` lists the packs and their licences, and `check` results carry `source` (`grammar` or `dictionary`) (#914)
