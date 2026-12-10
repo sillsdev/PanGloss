@@ -29,7 +29,10 @@ pub use product::{
     Outcome, PrepassNote, PrepassPlan, PrepassUsed, Product, ProductError, ProductScratch, Report,
     Request,
 };
-pub use query::{with_query_screen, MarkSpec, QueryAnswer, QueryCaps, QueryReason, QueryScreen};
+pub use query::{
+    with_query_screen, with_query_screen_until, MarkSpec, QueryAnswer, QueryCaps, QueryReason,
+    QueryScreen,
+};
 pub use stack::{CascadeLayers, PhonologyLayer};
 pub use trim::{GraphArc, TrimmedGraph};
 

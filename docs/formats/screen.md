@@ -1,6 +1,6 @@
 # `pangloss screen`, rows version 2, summary version 2
 
-`pangloss screen <grammar> <wordforms.tsv> --summary-out <path> [--out <path>] [--morphemes none] [--query <queries.json>]`
+`pangloss screen <grammar> <wordforms.tsv> --summary-out <path> [--out <path>] [--morphemes none] [--deadline-ms N] [--query <queries.json>]`
 answers, for each wordform, whether the grammar's FST (the cascade, edit distance 0, no HermitCrab
 confirm) accepts it. It requires a build with `foma-tools`, which every released binary is.
 The contract is ADR 0017: a `no` is never a wordform HermitCrab parses, and anything the FST cannot
@@ -45,14 +45,33 @@ goes to stderr.
 - `morphemes`: `none`.
 - `guessRoots`: `effective` (bool, the `GuessRoots` setting the answers are relative to) and `source` (`flag` for `--guess[=bool]`, `project` otherwise).
 - `budgets`: `build.{bytes,steps}` and `screen.{maxStates,maxBytes,maxSteps}`, each per wordform: the most states of one pre-image, the bytes of the layer tables plus the automata kept to find a repeated layer block, and the arc visits.
-- `build`: `status` `built`, `refused` or (the serve op only) `stopped`, a build the request's cancel or deadline ended: `reason` is `cancelled` or `deadline`, no row is returned and the next request builds again; a refusal carries `reason` and `detail`; for `budget.construction` the detail is free text (branch on `reason`) naming the phonology rule whose net tripped the budget, what tripped it (the units spent, one operation charged over the per-operation cap, or a net over the arc cap) and the alphabet it was built over (closure rows and how many are attested). The cascade build meters each operation before it runs, so a grammar whose alphabet has blown up is refused in about a second. `refused` covers both a cascade that was not built and a built cascade whose layer tables the screen refused to read (the table bytes pass `budgets.screen.maxBytes`, `reason` `budget.screen-bytes`); in both every word is `undecided` with that `reason`.
+- `build`: `status` `built`, `refused` or `stopped`, a build the cancel or deadline ended (`--deadline-ms` or a signal on the command, the request's `cancel` or `wordTimeoutMs` on serve): `reason` is `cancelled` or `deadline`, no row is returned and the next request builds again; a refusal carries `reason` and `detail`; for `budget.construction` the detail is free text (branch on `reason`) naming the phonology rule whose net tripped the budget, what tripped it (the units spent, one operation charged over the per-operation cap, or a net over the arc cap) and the alphabet it was built over (closure rows and how many are attested). The cascade build meters each operation before it runs, so a grammar whose alphabet has blown up is refused in about a second. `refused` covers both a cascade that was not built and a built cascade whose layer tables the screen refused to read (the table bytes pass `budgets.screen.maxBytes`, `reason` `budget.screen-bytes`); in both every word is `undecided` with that `reason`.
 - `grammarWarnings`: `count`, at most 20 `listed`, `truncated`.
 - `loadSeconds`, `buildSeconds`, `runSeconds`.
-- `wordforms`: `rows`, `distinct`, `blankLinesSkipped`.
+- `wordforms`: `rows`, `distinct`, `blankLinesSkipped`, and `done`, the rows answered (equal to `rows` unless the run stopped).
+- `stopReason`: present only when the run stopped (`deadline` or `cancelled`); see "Stopping".
 - `counts` and `tokenCounts`: `yes`, `no`, `undecided` by row and weighted by `count` (`total` too).
 - `noByReason`, `noTokensByReason`: `shape.invalid` counts.
 - `undecidedByReason`, `undecidedTokensByReason`: per reason code.
 - `screen`: `tableBytes` (the layer tables, read once), `preimages`, `cycleSkips` (layer blocks cut short by a repeated automaton), `peakStates`, `steps`; null when refused.
+
+## Stopping
+
+`--deadline-ms N` is a total wall-clock budget for the build plus the run, counted from the start of the command (grammar load included). SIGTERM and SIGINT (Ctrl-C and Ctrl-Break on Windows; every unix target) stop the command the same way with `stopReason` `cancelled`; one interrupt serves both, the same one the `screen` serve op uses. It is checked between the build's construction operations and before each word on every `--threads` worker.
+
+A present top-level `stopReason` means the run is incomplete. The rows written are final, and every input word without a row is `undecided`, never `no`. `wordforms.done` is in every summary: it equals `wordforms.rows` for a complete run, so `done < rows` is the uniform partial test, and a build stop has `done` 0. The stop reason has one name, `stopReason`, as in the `screen` serve answer; a stopped `build` carries `status` `stopped` and a `reason` equal to it, as on serve.
+
+- Stopped during the build: `build.status` `stopped`, `build.reason` and `stopReason` say why, `wordforms.done` is 0 and no row is written.
+- Stopped during the word loop: the rows already written are final and are a prefix of the input in order; `stopReason` is set and `wordforms.done` and `counts` cover only those rows. The words after them were not screened and have no row: a stop is never a `no`.
+- On every stop the rows file (`--out`) and the summary are both written, the rows file empty when no row was, and the command exits 0 promptly: the verdict is in the summary, as for any honest non-answer ([error.md](error.md)). Grammar load is not interruptible: a stop request that arrives during it is acted on as soon as the build starts, and a second SIGTERM or SIGINT takes the default action and ends the process at once. A stop in the build still reports `queries` (each query refused with `stopped.<reason>` and no member report), and `budgets` are the limits the build ran under. `--query` matching runs before the words and observes the same interrupt (between construction operations, before each layer is reduced and every 256 words answered): a query it had not finished is refused with `code` `stopped.deadline` or `stopped.cancelled`, undecided for every row and never `no`, the queries after it likewise, `wholeCorpus` is true, and no word is screened.
+
+Example summaries (other fields omitted): a stop in the build, in the query build and in the word loop.
+
+```text
+{"build":{"status":"stopped","reason":"deadline"},"stopReason":"deadline","wordforms":{"rows":2000,"distinct":0,"blankLinesSkipped":0,"done":0}}
+{"build":{"status":"built"},"stopReason":"cancelled","wholeCorpus":true,"queries":{"q":{"status":"refused","code":"stopped.cancelled","counts":{"maybe":0,"no":0,"undecided":2000}}},"wordforms":{"rows":2000,"distinct":0,"blankLinesSkipped":0,"done":0}}
+{"build":{"status":"built"},"stopReason":"cancelled","wordforms":{"rows":2000,"distinct":640,"blankLinesSkipped":0,"done":640}}
+```
 
 ## Flags and errors
 

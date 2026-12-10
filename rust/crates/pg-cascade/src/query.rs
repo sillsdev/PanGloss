@@ -13,7 +13,7 @@
 
 use rustc_hash::FxHashSet;
 
-use super::budget::BuildMeter;
+use super::budget::{BuildMeter, Interrupt, InterruptReason};
 use super::layer::{
     LayerMark, MarkFault, NfaBuilder, NfaLayer, ReduceCaps, ScreenLayers, Tag, TagKind, Token,
 };
@@ -158,6 +158,17 @@ pub fn with_query_screen<R>(
     with_query_screen_fault(layers, spec, caps, MarkFault::None, f)
 }
 
+/// [`with_query_screen`] that stops with the reason when `interrupt` fires between two construction operations or before a layer is reduced, so a request's cancel or deadline waits for one reduction at most.
+pub fn with_query_screen_until<R>(
+    layers: &[NfaLayer],
+    spec: &MarkSpec,
+    caps: QueryCaps,
+    interrupt: &Interrupt,
+    f: impl FnOnce(&mut QueryScreen) -> R,
+) -> Result<R, InterruptReason> {
+    build_query_screen(layers, spec, caps, MarkFault::None, interrupt, f)
+}
+
 /// [`with_query_screen`] with a planted defect.
 #[doc(hidden)]
 pub fn with_query_screen_fault<R>(
@@ -167,8 +178,22 @@ pub fn with_query_screen_fault<R>(
     fault: MarkFault,
     f: impl FnOnce(&mut QueryScreen) -> R,
 ) -> R {
+    match build_query_screen(layers, spec, caps, fault, &Interrupt::never(), f) {
+        Ok(result) => result,
+        Err(reason) => unreachable!("a build that is never interrupted stopped: {reason:?}"),
+    }
+}
+
+fn build_query_screen<R>(
+    layers: &[NfaLayer],
+    spec: &MarkSpec,
+    caps: QueryCaps,
+    fault: MarkFault,
+    interrupt: &Interrupt,
+    f: impl FnOnce(&mut QueryScreen) -> R,
+) -> Result<R, InterruptReason> {
     let tag = |t: Tag| spec.tag_marks(t);
-    let mut meter = BuildMeter::default_limits();
+    let mut meter = BuildMeter::default_limits().with_interrupt(interrupt.clone());
     let mut marked: Vec<(usize, NfaLayer, Option<NfaLayer>)> = Vec::new();
     let mut refused = None;
     for (li, layer) in layers.iter().enumerate() {
@@ -194,11 +219,17 @@ pub fn with_query_screen_fault<R>(
                 marked.push((li, m, sites));
             }
             Ok(None) => {}
+            Err(stop) if stop.dim.is_interrupt() => {
+                return Err(interrupt.why().unwrap_or(InterruptReason::Cancelled))
+            }
             Err(_) => refused = Some(QueryReason::Build),
         }
     }
     if refused.is_some() {
         marked.clear();
+    }
+    if let Some(reason) = interrupt.why() {
+        return Err(reason);
     }
     let carriers = marked.len();
     let mut screen_caps = caps.screen;
@@ -227,7 +258,7 @@ pub fn with_query_screen_fault<R>(
         refused,
         carriers,
     };
-    f(&mut qs)
+    Ok(f(&mut qs))
 }
 
 #[cfg(test)]

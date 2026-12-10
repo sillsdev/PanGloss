@@ -3,7 +3,10 @@
 use web_time::Instant;
 
 use pg_cascade::screen::ScreenReason;
-use pg_cascade::{with_query_screen, MarkSpec, NfaLayer, QueryAnswer, QueryReason};
+use pg_cascade::{
+    with_query_screen_until, Interrupt, InterruptReason, MarkSpec, NfaLayer, QueryAnswer,
+    QueryReason,
+};
 use pg_foma::cascade_intersect::head_class;
 use pg_foma::cascade_intersect::query::{MemberStatus, QuerySpec, ResolvedQuery};
 use pg_foma::env_witness::WitnessIndex;
@@ -117,13 +120,14 @@ pub(super) fn affected(cells: impl Iterator<Item = Cell>, screen_no: bool) -> &'
 pub(super) fn run_queries(
     session: &ScreenSession,
     specs: &[QuerySpec],
-    resolved: Vec<ResolvedQuery>,
+    resolve: impl Fn(&QuerySpec) -> ResolvedQuery,
     words: &[Word],
     reasons: &mut Reasons,
     max_cell_bytes: u64,
-) -> Vec<QueryRun> {
+    interrupt: &Interrupt,
+) -> (Vec<QueryRun>, Option<InterruptReason>) {
     if specs.is_empty() {
-        return Vec::new();
+        return (Vec::new(), None);
     }
     let tokenized: Vec<Option<Tokenized>> = words
         .iter()
@@ -137,10 +141,10 @@ pub(super) fn run_queries(
     let mut cell_bytes: u64 = 0;
     let row_bytes =
         (words.len() as u64).saturating_mul(std::mem::size_of::<(Cell, Option<u32>)>() as u64);
-    specs
+    let mut stopped: Option<InterruptReason> = None;
+    let runs = specs
         .iter()
-        .zip(resolved)
-        .map(|(spec, query)| {
+        .map(|spec| {
             let uniform = |query: ResolvedQuery,
                            refusal: Option<&str>,
                            cell: Cell,
@@ -157,6 +161,19 @@ pub(super) fn run_queries(
                 env_gate: None,
                 head: None,
             };
+            // a stopped run answers nothing more: this query and every later one is refused with the stop, never `no`
+            stopped = stopped.or_else(|| interrupt.why());
+            if let Some(reason) = stopped {
+                let code = stop_code(reason);
+                return uniform(
+                    unresolved(),
+                    Some(&code),
+                    Cell::Undecided,
+                    Some(&code),
+                    reasons,
+                );
+            }
+            let query = resolve(spec);
             if let Some(code) = query.code {
                 return uniform(query, Some(code), Cell::Undecided, Some(code), reasons);
             }
@@ -262,14 +279,21 @@ pub(super) fn run_queries(
                 let mut answers: Vec<Option<QueryAnswer>> = vec![None; tokenized.len()];
                 let (mut run_seconds, mut carriers) = (0.0, 0);
                 let mut screen_refusal: Option<QueryReason> = None;
+                let mut halted: Option<InterruptReason> = None;
                 let mut sum = (0u64, 0u64, 0u64);
                 let mut pass_counts = Vec::new();
                 for (layers, mark) in &passes {
-                    let counts = with_query_screen(layers, mark, session.query_caps, |screen| {
+                    let built = with_query_screen_until(layers, mark, session.query_caps, interrupt, |screen| {
                         screen_refusal = screen_refusal.or(screen.refusal());
                         let run_started = Instant::now();
                         let mut counts = [0u64; 3];
                         for (i, t) in tokenized.iter().enumerate() {
+                            if i % WORDS_PER_POLL == 0 {
+                                if let Some(reason) = interrupt.why() {
+                                    halted = Some(reason);
+                                    break;
+                                }
+                            }
                             if let (None, Some(Tokenized::Tokens(tokens))) = (fixed(t, reasons), t)
                             {
                                 if needs[i] {
@@ -294,7 +318,19 @@ pub(super) fn run_queries(
                         sum.2 += stats.table_bytes;
                         counts
                     });
-                    pass_counts.push(counts);
+                    match built {
+                        Ok(counts) if halted.is_none() => pass_counts.push(counts),
+                        Ok(_) => break,
+                        Err(reason) => {
+                            halted = Some(reason);
+                            break;
+                        }
+                    }
+                }
+                if let Some(reason) = halted {
+                    stopped = Some(reason);
+                    let code = stop_code(reason);
+                    return uniform(query, Some(&code), Cell::Undecided, Some(&code), reasons);
                 }
                 let build_seconds = started.elapsed().as_secs_f64() - run_seconds;
                 let cells: Vec<(Cell, Option<u32>)> = tokenized
@@ -339,6 +375,54 @@ pub(super) fn run_queries(
                 env_gate,
                 head: head_json,
             }
+        })
+        .collect();
+    (runs, stopped)
+}
+
+/// Words a query answers between two asks of the interrupt.
+const WORDS_PER_POLL: usize = 256;
+
+/// The refusal code of a query a stop ended before it answered: `stopped.deadline` or `stopped.cancelled`.
+fn stop_code(reason: InterruptReason) -> String {
+    format!("stopped.{}", crate::StopReason::from(reason).code())
+}
+
+/// What a query that was not resolved reports: refused, with no members.
+fn unresolved() -> ResolvedQuery {
+    ResolvedQuery {
+        mark: MarkSpec::default(),
+        status: MemberStatus::Refused,
+        code: None,
+        members: Vec::new(),
+        expands: Default::default(),
+        undecided: None,
+        env_gate: None,
+        env_gate_wide: None,
+        head: None,
+    }
+}
+
+/// The queries of a run that stopped before any was answered: each refused with the stop, undecided for every row.
+pub(super) fn stopped_runs(
+    specs: &[QuerySpec],
+    reason: InterruptReason,
+    reasons: &mut Reasons,
+) -> Vec<QueryRun> {
+    let code = stop_code(reason);
+    specs
+        .iter()
+        .map(|spec| QueryRun {
+            name: spec.name.clone(),
+            resolved: unresolved(),
+            refusal: Some(code.clone()),
+            cells: Cells::All(Cell::Undecided, Some(reasons.id(&code))),
+            build_seconds: 0.0,
+            run_seconds: 0.0,
+            carriers: 0,
+            stats: None,
+            env_gate: None,
+            head: None,
         })
         .collect()
 }

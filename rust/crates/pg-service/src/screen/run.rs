@@ -5,12 +5,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::PoisonError;
 
 use pg_cascade::screen::{Screen, ScreenStats};
-use pg_foma::cascade_intersect::query::{resolve, QuerySpec, ResolvedQuery};
+use pg_cascade::{Interrupt, InterruptReason};
+use pg_foma::cascade_intersect::query::{resolve, QuerySpec};
 use serde::ser::{Serialize, SerializeMap, Serializer};
 use serde::Serialize as SerializeDerive;
 
 use super::outcome::Verdict;
-use super::query_run::{affected, run_queries, Cell, QueryRun, Reasons, MAX_CELL_BYTES};
+use super::query_run::{
+    affected, run_queries, stopped_runs, Cell, QueryRun, Reasons, MAX_CELL_BYTES,
+};
 use super::query_summary::summary_json;
 use super::{Answerer, ScreenSession};
 
@@ -114,6 +117,24 @@ pub struct ScreenRun {
     pub stopped: bool,
 }
 
+impl ScreenRun {
+    /// The run of a request that stopped while the cascade built: no word was screened, and each of `specs` is refused with the stop and undecided for every row.
+    pub fn stopped_in_build(specs: &[QuerySpec], words: &[Word], reason: InterruptReason) -> Self {
+        let mut interned = Reasons::default();
+        let runs = stopped_runs(specs, reason, &mut interned);
+        let counts: Vec<u64> = words.iter().map(|w| w.count).collect();
+        ScreenRun {
+            tally: Tally::default(),
+            distinct: 0,
+            stats: None,
+            queries: (!runs.is_empty()).then(|| summary_json(&runs, &interned, &counts)),
+            queries_refused: runs.len(),
+            whole_corpus: true,
+            stopped: true,
+        }
+    }
+}
+
 impl ScreenSession {
     /// Answers `words` in order, handing each row to `emit`; an `Err` from `emit` stops the run. `stop` is asked before each word with the screen steps this run has used, and a `true` ends the run there. On several threads the steps are those the words before it used, so `stop` ends the run at the same word and the rows are a prefix in input order; the workers' counters still cover every word they answered before the run ended.
     pub fn run(
@@ -122,6 +143,29 @@ impl ScreenSession {
         specs: &[QuerySpec],
         threads: usize,
         mem_bytes: Option<u64>,
+        stop: impl FnMut(u64) -> bool,
+        emit: impl FnMut(ScreenRow) -> Result<(), String>,
+    ) -> Result<ScreenRun, String> {
+        self.run_until(
+            words,
+            specs,
+            threads,
+            mem_bytes,
+            &Interrupt::never(),
+            stop,
+            emit,
+        )
+    }
+
+    /// [`Self::run`] where `interrupt` also ends the run: every worker thread asks it before each word, so a threaded run stops within one word per thread. The rows written are the words answered in input order up to the first word no worker reached, and `stopped` is set.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_until(
+        &self,
+        words: &[Word],
+        specs: &[QuerySpec],
+        threads: usize,
+        mem_bytes: Option<u64>,
+        interrupt: &Interrupt,
         mut stop: impl FnMut(u64) -> bool,
         mut emit: impl FnMut(ScreenRow) -> Result<(), String>,
     ) -> Result<ScreenRun, String> {
@@ -129,12 +173,16 @@ impl ScreenSession {
             .analyzer
             .as_ref()
             .map_or(&[][..], |a| a.phonology.as_slice());
-        let resolved: Vec<ResolvedQuery> = specs
-            .iter()
-            .map(|spec| resolve(&self.grammar, phonology, spec))
-            .collect();
         let mut interned = Reasons::default();
-        let query_runs = run_queries(self, specs, resolved, words, &mut interned, MAX_CELL_BYTES);
+        let (query_runs, queries_stopped) = run_queries(
+            self,
+            specs,
+            |spec| resolve(&self.grammar, phonology, spec),
+            words,
+            &mut interned,
+            MAX_CELL_BYTES,
+            interrupt,
+        );
         let mut screen = match &self.answerer {
             Answerer::Screen(screen) => Some(screen.lock().unwrap_or_else(PoisonError::into_inner)),
             Answerer::Refused(_) => None,
@@ -144,20 +192,23 @@ impl ScreenSession {
         }
         let mut answers = match screen.as_deref_mut() {
             Some(primary) if threads > 1 && words.len() > BLOCK => {
-                self.answer_in_parallel(primary, words, threads)
+                self.answer_in_parallel(primary, words, threads, interrupt)
             }
             primary => Answers::Serial(primary),
         };
         let mut tally = Tally::default();
         let mut distinct = HashSet::new();
-        let mut stopped = false;
+        let mut stopped = queries_stopped.is_some();
         for (row_index, word) in words.iter().enumerate() {
             let steps = answers.steps();
-            if stop(steps) {
+            if stopped || stop(steps) {
                 stopped = true;
                 break;
             }
-            let (verdict, reason) = answers.next(self, word);
+            let Some((verdict, reason)) = answers.next(self, word) else {
+                stopped = true;
+                break;
+            };
             tally.add(verdict, reason.as_deref(), word.count);
             distinct.insert(pg_grammar::nfd::nfd(&word.wordform));
             emit(row_of(
@@ -215,13 +266,14 @@ impl Answers<'_> {
         }
     }
 
-    fn next(&mut self, session: &ScreenSession, word: &Word) -> Answer {
+    /// The answer for `word`; `None` when the workers were interrupted before they reached it.
+    fn next(&mut self, session: &ScreenSession, word: &Word) -> Option<Answer> {
         match self {
-            Answers::Serial(screen) => session.answer(screen.as_deref_mut(), &word.wordform),
+            Answers::Serial(screen) => Some(session.answer(screen.as_deref_mut(), &word.wordform)),
             Answers::Ready(answers, steps) => {
-                let (answer, used) = answers.next().expect("one answer per word");
+                let (answer, used) = answers.next()?;
                 *steps = steps.saturating_add(used);
-                answer
+                Some(answer)
             }
         }
     }
@@ -234,6 +286,7 @@ impl ScreenSession {
         primary: &mut Screen,
         words: &[Word],
         threads: usize,
+        interrupt: &Interrupt,
     ) -> Answers<'a> {
         let blocks = words.len().div_ceil(BLOCK);
         let next = AtomicUsize::new(0);
@@ -252,15 +305,20 @@ impl ScreenSession {
                             }
                             let start = block * BLOCK;
                             let end = (start + BLOCK).min(words.len());
-                            let answers = words[start..end]
-                                .iter()
-                                .map(|w| {
-                                    let before = screen.stats().steps;
-                                    let answer = self.answer(Some(&mut screen), &w.wordform);
-                                    (answer, screen.stats().steps.saturating_sub(before))
-                                })
-                                .collect();
+                            let mut answers = Vec::with_capacity(end - start);
+                            for w in &words[start..end] {
+                                if interrupt.why().is_some() {
+                                    break;
+                                }
+                                let before = screen.stats().steps;
+                                let answer = self.answer(Some(&mut screen), &w.wordform);
+                                answers.push((answer, screen.stats().steps.saturating_sub(before)));
+                            }
+                            let cut_short = answers.len() < end - start;
                             mine.push((block, answers));
+                            if cut_short {
+                                break;
+                            }
                         }
                         (mine, screen.stats())
                     })
@@ -280,7 +338,18 @@ impl ScreenSession {
             primary.absorb(&stats);
         }
         by_block.sort_by_key(|(block, _)| *block);
-        let all: Vec<Timed> = by_block.into_iter().flat_map(|(_, a)| a).collect();
+        // an interrupted run keeps the words before the first one no worker answered, so the rows stay a prefix in input order
+        let mut all: Vec<Timed> = Vec::new();
+        for (expected, (block, answers)) in by_block.into_iter().enumerate() {
+            if block != expected {
+                break;
+            }
+            let whole = answers.len() == BLOCK.min(words.len() - block * BLOCK);
+            all.extend(answers);
+            if !whole {
+                break;
+            }
+        }
         Answers::Ready(all.into_iter(), 0)
     }
 }
