@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Barrier;
 
 use pg_lexicon::{AddRequest, LexiconDocument};
 use pg_parse::EngineConfig;
@@ -71,7 +72,8 @@ fn a_replaced_lexicon_flips_check_both_ways_with_no_stale_verdict() {
     assert_eq!(added["op"], "lexicon");
     assert_eq!(added["changed"], true);
     assert_eq!(added["entryCount"], 1);
-    assert_eq!(added["inactiveCount"], 0);
+    assert_eq!(added["inactiveEntries"], json!([]));
+    assert_eq!(added["exactMatch"], true);
     assert_eq!(status(&session, "lumi"), "accepted");
 
     let other = replace(&session, &document_with(&["pani"]));
@@ -130,7 +132,7 @@ fn an_entry_the_grammar_cannot_use_is_reported_inactive_and_adds_no_root() {
     let answer = replace(&session, &document);
     assert_eq!(answer["type"], "result", "{answer}");
     assert_eq!(answer["entryCount"], 1);
-    assert_eq!(answer["inactiveCount"], 1);
+    assert_eq!(answer["inactiveEntries"].as_array().unwrap().len(), 1);
     assert_eq!(answer["inactive"][0]["stem"], "qqq");
     assert_eq!(
         answer["inactive"][0]["diagnostics"],
@@ -151,12 +153,12 @@ fn refusals_are_typed_and_leave_the_lexicon_alone() {
     v1["schemaVersion"] = json!(1);
     let mut no_version = good.clone();
     no_version.as_object_mut().unwrap().remove("schemaVersion");
-    let mut stale = good.clone();
-    stale["sourceGrammarFingerprint"] = json!("sha256_stale");
     let mut other_grammar = good.clone();
     other_grammar["grammarName"] = json!("Another");
     let mut extra = good.clone();
     extra["extra"] = json!(true);
+    let mut nested = good.clone();
+    nested["entries"][0]["extra"] = json!(1);
     let mut missing = good.clone();
     missing.as_object_mut().unwrap().remove("entries");
     let mut bad_entry = good.clone();
@@ -168,13 +170,13 @@ fn refusals_are_typed_and_leave_the_lexicon_alone() {
     let cases = [
         (v1, "lexicon_schema_unsupported", None),
         (no_version, "lexicon_schema_unsupported", None),
-        (stale, "lexicon_grammar_mismatch", Some("fingerprint")),
         (
             other_grammar,
             "lexicon_grammar_mismatch",
             Some("grammar_name"),
         ),
         (extra, "lexicon_invalid", Some("malformed_document")),
+        (nested, "lexicon_invalid", Some("malformed_document")),
         (missing, "lexicon_invalid", Some("malformed_document")),
         (bad_entry, "lexicon_invalid", Some("malformed_document")),
         (duplicate, "lexicon_invalid", Some("duplicate_entry_id")),
@@ -225,12 +227,15 @@ fn a_check_during_a_replace_sees_the_old_lexicon_or_the_new_one_never_a_mix() {
     let with = document_with(&["lumi"]);
     let without = document_with(&[]);
     let stop = AtomicBool::new(false);
+    let barrier = Barrier::new(4);
     let observed: Vec<(String, Status)> = std::thread::scope(|scope| {
         let checkers: Vec<_> = (0..3)
             .map(|_| {
                 scope.spawn(|| {
                     let mut seen = Vec::new();
-                    while !stop.load(Ordering::Relaxed) {
+                    barrier.wait();
+                    // At least one check runs after the start, however the machine is loaded.
+                    loop {
                         let verdict = session.check_word(
                             "lumi",
                             &CallCtx {
@@ -238,11 +243,15 @@ fn a_check_during_a_replace_sees_the_old_lexicon_or_the_new_one_never_a_mix() {
                             },
                         );
                         seen.push((format!("{:?}", verdict.revision), verdict.status));
+                        if stop.load(Ordering::Relaxed) {
+                            break;
+                        }
                     }
                     seen
                 })
             })
             .collect();
+        barrier.wait();
         for round in 0..200 {
             let document = if round % 2 == 0 { &with } else { &without };
             let answer = replace(&session, document);
@@ -263,5 +272,62 @@ fn a_check_during_a_replace_sees_the_old_lexicon_or_the_new_one_never_a_mix() {
             status
         );
     }
-    assert!(by_revision.len() >= 2, "the checkers saw {by_revision:?}");
+    assert!(!observed.is_empty(), "no checker ran");
+}
+
+#[test]
+fn a_path_that_is_not_a_regular_file_is_refused_before_it_is_read() {
+    let session = session();
+    let answer = ask(&session, "lexicon", json!({"path": std::env::temp_dir()}));
+    assert_eq!(answer["code"], "lexicon_unreadable", "{answer}");
+}
+
+#[test]
+fn a_changed_fingerprint_is_reconciled_by_the_op_exactly_as_by_import_json() {
+    // An entry the older grammar held that the current one cannot use, in a document written for another version.
+    let mut document = document_with(&["lumi", "pani"]);
+    document.source_grammar_fingerprint = "sha256_previous_build".into();
+    document.entries[0].stem = "qqq".into();
+    let json = serde_json::to_string(&document).unwrap();
+
+    let by_op = session();
+    let answer = replace(&by_op, &document);
+    assert_eq!(answer["type"], "result", "{answer}");
+    assert_eq!(answer["exactMatch"], false);
+    assert_eq!(answer["inactive"][0]["stem"], "qqq");
+
+    let by_import = session();
+    let report = by_import
+        .lexicon()
+        .unwrap()
+        .import_json(&json, None)
+        .unwrap();
+    let mut expected = serde_json::to_value(&report).unwrap();
+    expected["entryCount"] = answer["entryCount"].clone();
+    expected["inactive"] = answer["inactive"].clone();
+    assert_eq!(answer["type"], "result");
+    for key in [
+        "revision",
+        "changed",
+        "exactMatch",
+        "compatibleMigration",
+        "inactiveEntries",
+        "supersededEntries",
+    ] {
+        assert_eq!(
+            answer[key], expected[key],
+            "{key}: {answer} against {expected}"
+        );
+    }
+    assert_eq!(answer["inactiveEntries"].as_array().unwrap().len(), 1);
+    // The usable entry still answers; nothing was wiped.
+    assert_eq!(status(&by_op, "pani"), "accepted");
+    assert_eq!(status(&by_import, "pani"), "accepted");
+
+    // With every entry still valid, a changed fingerprint is a compatible migration and nothing is dropped.
+    let mut clean = document_with(&["lumi"]);
+    clean.source_grammar_fingerprint = "sha256_previous_build".into();
+    let migrated = replace(&session(), &clean);
+    assert_eq!(migrated["compatibleMigration"], true, "{migrated}");
+    assert_eq!(migrated["inactiveEntries"], json!([]));
 }

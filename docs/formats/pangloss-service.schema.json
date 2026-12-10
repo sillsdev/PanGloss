@@ -283,6 +283,7 @@
       "type": "object"
     },
     "AuthoredRef": {
+      "additionalProperties": false,
       "properties": {
         "id": {
           "type": "string"
@@ -351,6 +352,7 @@
       ]
     },
     "CanonicalFeature": {
+      "additionalProperties": false,
       "properties": {
         "feature": {
           "$ref": "#/definitions/AuthoredRef"
@@ -612,6 +614,7 @@
       "type": "string"
     },
     "ClassSignature": {
+      "additionalProperties": false,
       "properties": {
         "canonicalEncoding": {
           "type": "string"
@@ -940,6 +943,7 @@
           "additionalProperties": false,
           "properties": {
             "suppliedOverride": {
+              "additionalProperties": false,
               "properties": {
                 "note": {
                   "type": [
@@ -1155,7 +1159,7 @@
         },
         {
           "const": "lexicon_grammar_mismatch",
-          "description": "`lexicon`: the document was written for another grammar (`reason` `grammar_name`) or another version of this one (`reason` `fingerprint`).",
+          "description": "`lexicon`: the document's `grammarName` is not the grammar's (`reason` `grammar_name`), the one thing the lexicon's import refuses on that ground.",
           "type": "string"
         },
         {
@@ -1361,10 +1365,12 @@
       "type": "object"
     },
     "LexiconAnswer": {
-      "description": "The answer to `lexicon`.",
+      "description": "The answer to `lexicon`: the lexicon's own import report, then what a client needs to show the result.",
       "properties": {
         "changed": {
-          "description": "Whether the document replaced anything. False means the session already held exactly this lexicon and every cached verdict stays valid.",
+          "type": "boolean"
+        },
+        "compatibleMigration": {
           "type": "boolean"
         },
         "entryCount": {
@@ -1373,34 +1379,45 @@
           "minimum": 0,
           "type": "integer"
         },
+        "exactMatch": {
+          "type": "boolean"
+        },
         "inactive": {
-          "description": "Entries the grammar cannot use, at most 100, in entry-id order.",
+          "description": "The entries of `inactiveEntries` with their stem and why, at most 100, in entry-id order.",
           "items": {
             "$ref": "#/definitions/InactiveEntry"
           },
           "type": "array"
         },
-        "inactiveCount": {
-          "description": "How many entries are inactive, listed or not.",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
+        "inactiveEntries": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "revision": {
-          "description": "The session lexicon's revision now. It moves when the document differs from the one held; an identical document leaves it.",
           "type": "string"
         },
+        "supersededEntries": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "truncated": {
-          "description": "True when `inactive` lists fewer than `inactiveCount`.",
+          "description": "True when `inactive` lists fewer entries than `inactiveEntries` has.",
           "type": "boolean"
         }
       },
       "required": [
+        "exactMatch",
+        "compatibleMigration",
+        "inactiveEntries",
+        "supersededEntries",
         "revision",
         "changed",
         "entryCount",
         "inactive",
-        "inactiveCount",
         "truncated"
       ],
       "type": "object"
@@ -3036,7 +3053,7 @@
             },
             "path": {
               "default": null,
-              "description": "A file holding the same document as UTF-8 JSON, at most 16 MiB; read when the request runs.",
+              "description": "A file holding the same document as UTF-8 JSON: a regular file of at most 16 MiB, read when the request runs. A relative path resolves against the server's working directory.",
               "type": [
                 "string",
                 "null"
@@ -4311,6 +4328,7 @@
       ]
     },
     "SuppliedEntry": {
+      "additionalProperties": false,
       "properties": {
         "authority": {
           "$ref": "#/definitions/EntryAuthority"
@@ -4460,6 +4478,7 @@
           "additionalProperties": false,
           "properties": {
             "inactive": {
+              "additionalProperties": false,
               "properties": {
                 "diagnostics": {
                   "items": {
@@ -4483,6 +4502,7 @@
           "additionalProperties": false,
           "properties": {
             "superseded": {
+              "additionalProperties": false,
               "properties": {
                 "officialEntryId": {
                   "type": "string"

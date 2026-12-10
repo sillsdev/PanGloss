@@ -3,15 +3,15 @@
 < {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":"$any"}
 
 # requires: lexicon
-# a document of schema 1, one with no schema version, and one for another version of the grammar are each refused with their own code
+# a document of schema 1 and one with no schema version are each refused
 > {"id":"1","op":"lexicon","document":{"schemaVersion":1,"grammarName":"x","sourceGrammarFingerprint":"x","glossLanguage":null,"signatures":[],"entries":[]}}
 < {"type":"error","id":"1","code":"lexicon_schema_unsupported","supported":2,"message":"$any"}
 > {"id":"2","op":"lexicon","document":{"grammarName":"x","sourceGrammarFingerprint":"x","glossLanguage":null,"signatures":[],"entries":[]}}
 < {"type":"error","id":"2","code":"lexicon_schema_unsupported","supported":2,"message":"$any"}
-> {"id":"3","op":"lexicon","document":{"schemaVersion":2,"grammarName":"x","sourceGrammarFingerprint":"stale","glossLanguage":null,"signatures":[],"entries":[]}}
-< {"type":"error","id":"3","code":"lexicon_grammar_mismatch","reason":"fingerprint","expected":"$str","found":"stale","message":"$any"}
+> {"id":"3","op":"lexicon","document":{"schemaVersion":2,"grammarName":"Another","sourceGrammarFingerprint":"x","glossLanguage":null,"signatures":[],"entries":[]}}
+< {"type":"error","id":"3","code":"lexicon_grammar_mismatch","reason":"grammar_name","message":"$any"}
 
-# a document with a field it should not have, or without one it needs, is malformed
+# a document with a field it should not have, at any depth, or without one it needs, is malformed
 > {"id":"4","op":"lexicon","document":{"schemaVersion":2,"grammarName":"x","sourceGrammarFingerprint":"x","glossLanguage":null,"signatures":[],"entries":[],"extra":1}}
 < {"type":"error","id":"4","code":"lexicon_invalid","reason":"malformed_document","message":"$any"}
 > {"id":"5","op":"lexicon","document":{"schemaVersion":2,"grammarName":"x"}}
@@ -25,9 +25,9 @@
 > {"id":"8","op":"lexicon","path":"x.json","document":{}}
 < {"type":"error","id":"8","code":"bad_request","message":"$any"}
 
-# a document for this grammar replaces the lexicon; the same document again changes nothing
-> {"id":"9","op":"lexicon","document":{"schemaVersion":2,"grammarName":"LexiconToy","sourceGrammarFingerprint":"$fingerprint","glossLanguage":null,"signatures":[],"entries":[]}}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"9","op":"lexicon","revision":"rev_0","changed":false,"entryCount":0,"inactive":[],"inactiveCount":0}
+# a document for this grammar replaces the lexicon, whatever its fingerprint says (the lexicon reconciles entry by entry)
+> {"id":"9","op":"lexicon","document":{"schemaVersion":2,"grammarName":"LexiconToy","sourceGrammarFingerprint":"sha256_any","glossLanguage":null,"signatures":[],"entries":[]}}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"9","op":"lexicon","revision":"rev_0","changed":false,"exactMatch":false,"compatibleMigration":true,"inactiveEntries":[],"supersededEntries":[],"entryCount":0,"inactive":[]}
 # end
 
 # requires: lexicon-calls
@@ -36,8 +36,8 @@
 < "$any"
 > {"id":"10","op":"parse","word":"pani"}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"10","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"pani\tpani|pani\n"}
-> {"id":"11","op":"lexicon","document":{"schemaVersion":2,"grammarName":"LexiconToy","sourceGrammarFingerprint":"$fingerprint","glossLanguage":null,"signatures":[],"entries":[]}}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"11","op":"lexicon","revision":"rev_2","changed":true,"entryCount":0,"inactive":[],"inactiveCount":0}
+> {"id":"11","op":"lexicon","document":{"schemaVersion":2,"grammarName":"LexiconToy","sourceGrammarFingerprint":"sha256_any","glossLanguage":null,"signatures":[],"entries":[]}}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"11","op":"lexicon","revision":"rev_2","changed":true,"exactMatch":false,"compatibleMigration":true,"inactiveEntries":[],"supersededEntries":[],"entryCount":0,"inactive":[]}
 > {"id":"12","op":"parse","word":"pani"}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"12","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"pani\t-\n"}
 # end

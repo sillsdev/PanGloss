@@ -4,9 +4,11 @@
 //! every adapter replaces the one overlay of the session and a verdict cached under an older revision is ignored.
 
 use pg_lexicon::{
-    EntryId, LexiconDocument, Revision, StructuredError, SuppliedLexiconRuntime, ValidationState,
-    LEXICON_SCHEMA_VERSION,
+    EntryId, LexiconDocument, ReconciliationReport, StructuredError, SuppliedLexiconRuntime,
+    ValidationState, LEXICON_SCHEMA_VERSION,
 };
+use std::io::Read;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -27,7 +29,7 @@ const ERROR_CODES: [&str; 7] = [
 ];
 /// Largest document file read from `path`, in bytes. An inline document is bounded by the request line.
 pub const MAX_DOCUMENT_BYTES: u64 = 16 * 1024 * 1024;
-/// Most inactive entries an answer lists; `inactiveCount` always has the whole count.
+/// Most inactive entries an answer lists in detail; `inactiveEntries` always has every id.
 pub const MAX_INACTIVE_LISTED: usize = 100;
 
 /// A `lexicon` request: exactly one of `document` and `path`.
@@ -40,7 +42,7 @@ pub struct LexiconRequest {
     #[serde(default)]
     #[cfg_attr(feature = "schema", schemars(with = "Option<LexiconDocument>"))]
     pub document: Option<Value>,
-    /// A file holding the same document as UTF-8 JSON, at most 16 MiB; read when the request runs.
+    /// A file holding the same document as UTF-8 JSON: a regular file of at most 16 MiB, read when the request runs. A relative path resolves against the server's working directory.
     #[serde(default)]
     pub path: Option<String>,
 }
@@ -75,22 +77,19 @@ pub struct InactiveEntry {
     pub diagnostics: Vec<String>,
 }
 
-/// The answer to `lexicon`.
+/// The answer to `lexicon`: the lexicon's own import report, then what a client needs to show the result.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LexiconAnswer {
-    /// The session lexicon's revision now. It moves when the document differs from the one held; an identical document leaves it.
-    pub revision: Revision,
-    /// Whether the document replaced anything. False means the session already held exactly this lexicon and every cached verdict stays valid.
-    pub changed: bool,
+    /// `revision`, `changed`, `exactMatch`, `compatibleMigration`, `inactiveEntries` and `supersededEntries`, exactly as `hc_lexicon_import_json` reports them.
+    #[serde(flatten)]
+    pub report: ReconciliationReport,
     /// Entries in the document, whatever their state.
     pub entry_count: usize,
-    /// Entries the grammar cannot use, at most 100, in entry-id order.
+    /// The entries of `inactiveEntries` with their stem and why, at most 100, in entry-id order.
     pub inactive: Vec<InactiveEntry>,
-    /// How many entries are inactive, listed or not.
-    pub inactive_count: usize,
-    /// True when `inactive` lists fewer than `inactiveCount`.
+    /// True when `inactive` lists fewer entries than `inactiveEntries` has.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
 }
@@ -103,7 +102,7 @@ pub fn describe() -> Value {
         "serveOnly": true,
         "request": REQUEST_FIELDS,
         "documentSchemaVersion": LEXICON_SCHEMA_VERSION,
-        "answer": ["revision", "changed", "entryCount", "inactive", "inactiveCount", "truncated"],
+        "answer": ["revision", "changed", "exactMatch", "compatibleMigration", "inactiveEntries", "supersededEntries", "entryCount", "inactive", "truncated"],
         "inactive": ["id", "stem", "diagnostics"],
         "errors": ERROR_CODES,
         "limits": {"documentBytes": MAX_DOCUMENT_BYTES, "inactiveListed": MAX_INACTIVE_LISTED},
@@ -124,7 +123,7 @@ fn invalid(reason: &str, message: impl Into<String>) -> ErrorBody {
     ErrorBody::new(ErrorCode::LexiconInvalid, message).with_field("reason", reason)
 }
 
-/// The refusal for what the runtime's import refused: the document's own code is `reason`.
+/// The refusal for what the runtime's import refused: its own rule, with its own code as `reason`.
 fn import_error(error: StructuredError, name: &str) -> ErrorBody {
     match error.code.as_str() {
         "unsupported_schema" => unsupported_schema(None),
@@ -164,15 +163,23 @@ fn read_document(request: &LexiconRequest) -> Result<Value, ErrorBody> {
             format!("cannot read lexicon file {path}: {why}"),
         )
     };
-    let length = std::fs::metadata(path)
+    let file = std::fs::File::open(path).map_err(|e| unreadable(e.to_string()))?;
+    let regular = file
+        .metadata()
         .map_err(|e| unreadable(e.to_string()))?
-        .len();
-    if length > MAX_DOCUMENT_BYTES {
-        return Err(unreadable(format!(
-            "it is {length} bytes; at most {MAX_DOCUMENT_BYTES}"
-        )));
+        .is_file();
+    if !regular {
+        return Err(unreadable("it is not a regular file".to_string()));
     }
-    let text = std::fs::read_to_string(path).map_err(|e| unreadable(e.to_string()))?;
+    // The read itself is bounded, so a file that grows after the check cannot be read whole.
+    let mut bytes = Vec::new();
+    file.take(MAX_DOCUMENT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| unreadable(e.to_string()))?;
+    if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
+        return Err(unreadable(format!("it is over {MAX_DOCUMENT_BYTES} bytes")));
+    }
+    let text = String::from_utf8(bytes).map_err(|e| unreadable(e.to_string()))?;
     serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text))
         .map_err(|e| invalid("invalid_json", format!("{path} is not JSON: {e}")))
 }
@@ -195,20 +202,11 @@ fn parse_document(value: Value) -> Result<LexiconDocument, ErrorBody> {
     })
 }
 
-/// Replaces the lexicon of `lexicon` with `document` after the checks that are this op's.
+/// Replaces the lexicon of `lexicon` with `document` through the import call every adapter shares, and so by its rules.
 fn replace(
     lexicon: &SuppliedLexiconRuntime,
     document: LexiconDocument,
 ) -> Result<LexiconAnswer, ErrorBody> {
-    if document.source_grammar_fingerprint != lexicon.source_fingerprint() {
-        return Err(ErrorBody::new(
-            ErrorCode::LexiconGrammarMismatch,
-            "the document was written for another version of the grammar (its sourceGrammarFingerprint differs); export the lexicon again from this project",
-        )
-        .with_field("reason", "fingerprint")
-        .with_field("expected", lexicon.source_fingerprint())
-        .with_field("found", document.source_grammar_fingerprint.as_str()));
-    }
     let name = document.grammar_name.clone();
     let report = lexicon
         .import_document(document)
@@ -227,10 +225,8 @@ fn replace(
         })
         .collect();
     Ok(LexiconAnswer {
-        revision: report.revision,
-        changed: report.changed,
+        report,
         entry_count: snapshot.entries().len(),
-        inactive_count: inactive.len(),
         truncated: inactive.len() > MAX_INACTIVE_LISTED,
         inactive: inactive.into_iter().take(MAX_INACTIVE_LISTED).collect(),
     })

@@ -460,3 +460,33 @@ fn changed_import_publishes_exactly_one_new_revision() {
     assert_ne!(before.revision(), after.revision());
     assert_eq!(&report.revision, after.revision());
 }
+
+#[test]
+fn import_json_refuses_an_unknown_key_at_any_depth_and_leaves_the_lexicon_alone() {
+    let rt = runtime(XML);
+    let good = serde_json::to_value(document(&rt, "b")).unwrap();
+    let mut top = good.clone();
+    top["extra"] = serde_json::json!(1);
+    let mut entry = good.clone();
+    entry["entries"][0]["extra"] = serde_json::json!(1);
+    let mut class = good.clone();
+    class["signatures"][0]["extra"] = serde_json::json!(1);
+    let mut authority = good.clone();
+    authority["entries"][0]["state"] =
+        serde_json::json!({"inactive": {"diagnostics": [], "extra": 1}});
+    for bad in [top, entry, class, authority] {
+        let error = rt.import_json(&bad.to_string(), None).unwrap_err();
+        assert_eq!(error.code, "invalid_import_json", "{bad}");
+    }
+    assert!(rt.snapshot().entries().is_empty());
+    assert!(rt.import_json(&good.to_string(), None).is_ok());
+}
+
+#[test]
+fn a_fingerprint_mismatch_is_a_compatible_migration_for_import() {
+    let rt = runtime(XML);
+    let mut other = document(&rt, "b");
+    other.source_grammar_fingerprint = "sha256_previous_build".into();
+    let report = rt.import_document(other).unwrap();
+    assert!(!report.exact_match && report.compatible_migration && report.changed);
+}

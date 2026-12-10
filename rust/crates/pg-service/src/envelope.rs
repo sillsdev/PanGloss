@@ -486,7 +486,7 @@ pub enum ErrorCode {
     LexiconSchemaUnsupported,
     /// `lexicon`: the document is not JSON, has a field it should not or lacks one, or the lexicon refused it (`reason` names which).
     LexiconInvalid,
-    /// `lexicon`: the document was written for another grammar (`reason` `grammar_name`) or another version of this one (`reason` `fingerprint`).
+    /// `lexicon`: the document's `grammarName` is not the grammar's (`reason` `grammar_name`).
     LexiconGrammarMismatch,
     /// The op failed; the server keeps running.
     Internal,

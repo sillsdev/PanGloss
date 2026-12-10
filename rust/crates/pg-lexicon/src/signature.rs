@@ -55,6 +55,7 @@ impl<'de> Deserialize<'de> for SignatureId {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct AuthoredRef {
     pub id: String,
     pub label: String,
@@ -62,6 +63,7 @@ pub struct AuthoredRef {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct CanonicalFeature {
     pub feature: AuthoredRef,
     pub value: CanonicalFeatureValue,
@@ -69,7 +71,7 @@ pub struct CanonicalFeature {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub enum CanonicalFeatureValue {
     Symbolic(Vec<AuthoredRef>),
     Complex(Vec<CanonicalFeature>),
@@ -77,7 +79,7 @@ pub enum CanonicalFeatureValue {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ClassSignature {
     pub id: SignatureId,
     pub pos: Option<AuthoredRef>,
