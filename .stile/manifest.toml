@@ -14,6 +14,15 @@ ignore_paths = [".github/**", "reports/**", ".codex/**", "*.md"]
 quiet_seconds = 300
 max_stale_seconds = 1200
 
+[worktree]
+# Ignored, regenerable paths that stile worktree remove would otherwise refuse.
+clean = [
+  ".tmp/rustfmt/**",                                   # rustfmt scratch output
+  "packages/service-types/node_modules/**",            # package-manager install tree
+  "tools/xample-projector/parser-tests/bin/**",        # build output
+  "tools/xample-projector/parser-tests/obj/**",        # build output
+]
+
 [[tools]]
 name = "pwsh"
 why = "pg.ps1 and the seed producer run through PowerShell"
