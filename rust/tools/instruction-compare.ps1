@@ -26,8 +26,9 @@
   PMC on Windows only, `--threads 1`, the same Welch verdict, and the subtraction path always (screen has no phase marks).
   The "empty" run of each round is a one-word list (screen refuses an empty file; the word is the list's first), so it costs
   the grammar load plus the cascade build plus one word. Each grammar then gets three verdicts: build+load (the one-word
-  runs), per-word (full run minus the same round's one-word run) and total (full run), then an OVERALL line: the worst of
-  the three (REFUSED, a regression anywhere, INCONCLUSIVE, GO if any component improved, else no change), which sets the exit code.
+  runs), per-word (full run minus the same round's one-word run) and total (full run), printed as information; then an AMORTISED verdict
+  on cost(N) = build+load + N x per-word per round, N = -AmortiseWords (default 1000), and a break-even word count when
+  build and per-word move in opposite directions. OVERALL is REFUSED if any component is refused, else the amortised verdict; it sets the exit code.
   Refused, never measured: a cascade build or query that is not `built` on either side in any run (full or one-word), a pinned file that
   differs from screen-grammars.json, and a per-word share under -MinPerWordShare percent of the full run (raise -WordRepeat). -Set picks grammars from rust/tools/instruction-compare/screen-grammars.json
   under -Root (or PANGLOSS_SCREEN_COMPARE_ROOT); see .claude/skills/land-an-optimization/sweep.md, "Screen".
@@ -67,6 +68,8 @@ param(
     [int]$WordRepeat = 1,
     # screen only: per-word is refused when it is under this percentage of the full run (the build's noise decides it).
     [double]$MinPerWordShare = 10,
+    # screen only: the OVERALL verdict judges cost(N) = build+load + N x per-word at this many words (at least 1000).
+    [int]$AmortiseWords = 1000,
     # Rounds per side; 0 picks the backend default: 5 on pmc, whose runs vary, 2 on callgrind, whose pinned runs do not.
     [int]$Repeats = 0,
     [int]$Cpu = 4,
@@ -371,8 +374,12 @@ try {
             & $show 'build+load (grammar load + cascade build + one word)' $startB $startA $vStart
             & $show 'per-word (full run minus the same round''s one-word run)' $side.before.Net $side.after.Net $v
             & $show 'total (full run)' $totB $totA $vTotal
-            $screenVerdict = Get-ScreenOverallVerdict -Verdicts @($vStart.Verdict, $v.Verdict, $vTotal.Verdict)
-            Write-Host "  OVERALL $screenVerdict (worst of build+load, per-word, total)"
+            $vAmort = Get-AmortisedVerdict -StartBefore $startB -StartAfter $startA -NetBefore $side.before.Net -NetAfter $side.after.Net -Words $AmortiseWords -DifferingWords $differing -MinPercent $MinPercent -Problem $perWordProblem
+            & $show "amortised over $AmortiseWords words (build+load + $AmortiseWords x per-word, per round)" $vAmort.Before $vAmort.After $vAmort
+            $breakEven = Get-BreakEvenWords -StartBefore $startB -StartAfter $startA -NetBefore $side.before.Net -NetAfter $side.after.Net
+            if ($null -ne $breakEven) { Write-Host ("  break-even: build+load and per-word move in opposite directions; the changes cancel at {0:N0} words" -f $breakEven) }
+            $screenVerdict = Get-ScreenOverallVerdict -Verdicts @($vStart.Verdict, $v.Verdict, $vTotal.Verdict) -Amortised $vAmort.Verdict
+            Write-Host "  OVERALL $screenVerdict (the amortised verdict at $AmortiseWords words; REFUSED in any component wins; the three components above are information)"
             $verdicts += $screenVerdict
         } else {
             if (-not $direct) { Write-Host "  startup mean (max-min)      before $(Format-Count $side.before.Startup) ($(Format-Count $side.before.StartupSpread))  after $(Format-Count $side.after.Startup) ($(Format-Count $side.after.StartupSpread))" }
