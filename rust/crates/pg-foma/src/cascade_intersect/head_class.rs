@@ -26,7 +26,7 @@ use pg_grammar::model::{Grammar, MorphRuleDef};
 /// Most feature structures one start may reach before the closure gives up and admits every rule.
 pub const CLOSURE_CAP: usize = 4096;
 
-fn mention(fs: &FeatureStruct, out: &mut BTreeSet<FeatId>) {
+pub(super) fn mention(fs: &FeatureStruct, out: &mut BTreeSet<FeatId>) {
     for (f, v) in fs.entries() {
         out.insert(*f);
         if let FeatureValue::Complex(inner) = v {
@@ -35,7 +35,7 @@ fn mention(fs: &FeatureStruct, out: &mut BTreeSet<FeatId>) {
     }
 }
 
-fn project(fs: &FeatureStruct, keep: &BTreeSet<FeatId>) -> FeatureStruct {
+pub(super) fn project(fs: &FeatureStruct, keep: &BTreeSet<FeatId>) -> FeatureStruct {
     let mut b = FeatureStructBuilder::new();
     for (f, v) in fs.entries() {
         if !keep.contains(f) {

@@ -110,6 +110,9 @@ pub struct ScreenBuild {
     pub reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// How the template stage stands on a built screen: `built`, `none` (no suffix-only template stratum), `off`, or the code that refused it, in which case the plain screen answers alone.
+    #[serde(skip_serializing_if = "Option::is_none", rename = "templateStage")]
+    pub template_stage: Option<Box<str>>,
 }
 
 /// Rows per outcome.
@@ -167,6 +170,7 @@ impl ScreenAnswer {
                 status: "stopped",
                 reason: Some(reason.code().to_string()),
                 detail: None,
+                template_stage: None,
             },
             counts: ScreenCounts {
                 yes: 0,
@@ -262,11 +266,13 @@ pub(crate) fn run(
             status: "built",
             reason: None,
             detail: None,
+            template_stage: Some(screen.template_stage().code().into()),
         },
         Some(refusal) => ScreenBuild {
             status: "refused",
             reason: Some(refusal.code.clone()),
             detail: Some(refusal.detail.clone()),
+            template_stage: None,
         },
     };
     let has_queries = run.queries.is_some();

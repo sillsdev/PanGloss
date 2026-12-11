@@ -180,6 +180,8 @@ pub struct ScreenStats {
     pub yes: u64,
     pub no: u64,
     pub undecided: u64,
+    /// Words the template stage turned from `yes` into `no`.
+    pub template_no: u64,
 }
 
 /// A test turns one of these on to prove the comparison with the product can go red.
@@ -563,6 +565,8 @@ pub struct Screen {
     source: Arc<Vec<usize>>,
     universe: usize,
     refusal: Option<ScreenReason>,
+    /// A narrower screen asked only about the words this one answers `yes`; its `no` wins.
+    template: Option<Box<Screen>>,
     caps: ScreenCaps,
     /// The byte cap the screen was built with; a run may lower `caps.max_bytes` but not raise it.
     ceiling: u64,
@@ -588,6 +592,7 @@ impl Screen {
             source: Arc::new(Vec::new()),
             universe,
             refusal: Self::admit(all, universe),
+            template: None,
             caps,
             ceiling: caps.max_bytes,
             stats: ScreenStats::default(),
@@ -662,6 +667,7 @@ impl Screen {
             source: Arc::clone(&self.source),
             universe: self.universe,
             refusal: self.refusal,
+            template: self.template.as_ref().map(|t| Box::new(t.fork())),
             caps: self.caps,
             ceiling: self.ceiling,
             stats: ScreenStats {
@@ -682,6 +688,7 @@ impl Screen {
         self.stats.yes += other.yes;
         self.stats.no += other.no;
         self.stats.undecided += other.undecided;
+        self.stats.template_no += other.template_no;
     }
 
     /// Why every word is `Undecided`, if the layers are not supported.
@@ -690,7 +697,24 @@ impl Screen {
     }
 
     pub fn stats(&self) -> ScreenStats {
-        self.stats
+        let mut stats = self.stats;
+        if let Some(t) = &self.template {
+            stats.table_bytes += t.stats.table_bytes;
+        }
+        stats
+    }
+
+    /// This screen with `stage` asked after every `yes`: the answer is `no` when `stage` says `no`, and `stage`'s
+    /// `undecided` leaves the `yes` standing. `stage` must be a screen over the same alphabet that read its layers.
+    pub fn attach_template_stage(&mut self, stage: Screen) -> Result<(), ScreenReason> {
+        if let Some(reason) = stage.refusal {
+            return Err(reason);
+        }
+        if stage.universe != self.universe {
+            return Err(ScreenReason::AlphabetMismatch);
+        }
+        self.template = Some(Box::new(stage));
+        Ok(())
     }
 
     /// The bytes a run may hold, after `begin_run` lowered them to the request's bound.
@@ -705,9 +729,32 @@ impl Screen {
             table_bytes: self.stats.table_bytes,
             ..ScreenStats::default()
         };
+        if let Some(t) = self.template.as_mut() {
+            t.begin_run(max_bytes);
+        }
     }
 
     pub fn screen(&mut self, word: &[Token]) -> Screened {
+        let plain = self.screen_plain(word);
+        if plain != Screened::Yes {
+            return plain;
+        }
+        let Some(stage) = self.template.as_mut() else {
+            return plain;
+        };
+        let before = stage.stats.steps;
+        let narrowed = stage.screen(word);
+        self.stats.steps += stage.stats.steps - before;
+        if narrowed == Screened::No {
+            self.stats.yes -= 1;
+            self.stats.no += 1;
+            self.stats.template_no += 1;
+            return Screened::No;
+        }
+        plain
+    }
+
+    fn screen_plain(&mut self, word: &[Token]) -> Screened {
         if let Some(r) = self.refusal {
             self.stats.undecided += 1;
             return Screened::Undecided(r);

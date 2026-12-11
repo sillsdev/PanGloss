@@ -157,6 +157,7 @@ impl ScreenBuilds {
                 BuildLimits {
                     bytes: slot.bytes,
                     interrupt: self.session_interrupt(),
+                    ..BuildLimits::default()
                 },
             )
         }));

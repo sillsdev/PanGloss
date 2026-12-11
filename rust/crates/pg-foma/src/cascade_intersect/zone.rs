@@ -27,6 +27,12 @@ use pg_grammar::model::{
     AffixAllomorphDef, MRuleId, OutputAction, PartRef, PatternNode, SegmentedText,
 };
 
+mod pass;
+
+pub use pass::{build_pass_zone, PassModel, PassSlot, PassTemplate};
+#[cfg(test)]
+pub(crate) use pass::{PassFault, FAULT as PASS_FAULT};
+
 pub const MAX_UNROLL: u32 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

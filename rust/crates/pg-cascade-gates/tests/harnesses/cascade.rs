@@ -21,6 +21,8 @@ mod cascade_screen_agreement;
 mod cascade_screen_conformance_gate;
 #[path = "../cascade_sena_recall.rs"]
 mod cascade_sena_recall;
+#[path = "../cascade_template_stage.rs"]
+mod cascade_template_stage;
 #[path = "../cascade_w11_templates.rs"]
 mod cascade_w11_templates;
 #[path = "../cascade_w5_fuzz.rs"]

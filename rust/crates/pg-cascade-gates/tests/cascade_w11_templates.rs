@@ -9,15 +9,15 @@ use pg_foma::differential::multiset;
 use pg_foma_runtime::cascade_analyzer::{CascadeAnalyzer, CascadeStatus};
 use pg_grammar::model::Grammar;
 
-struct Rule {
-    pre: &'static str,
-    suf: &'static str,
-    max_apps: u32,
-    in_list: bool,
+pub(crate) struct Rule {
+    pub(crate) pre: &'static str,
+    pub(crate) suf: &'static str,
+    pub(crate) max_apps: u32,
+    pub(crate) in_list: bool,
 }
 
 /// A rule that only a template slot reaches.
-fn slot_rule(pre: &'static str, suf: &'static str) -> Rule {
+pub(crate) fn slot_rule(pre: &'static str, suf: &'static str) -> Rule {
     Rule {
         pre,
         suf,
@@ -26,7 +26,7 @@ fn slot_rule(pre: &'static str, suf: &'static str) -> Rule {
     }
 }
 
-fn list_rule(pre: &'static str, suf: &'static str) -> Rule {
+pub(crate) fn list_rule(pre: &'static str, suf: &'static str) -> Rule {
     Rule {
         pre,
         suf,
@@ -35,31 +35,31 @@ fn list_rule(pre: &'static str, suf: &'static str) -> Rule {
     }
 }
 
-struct Slot {
-    optional: bool,
-    rules: Vec<usize>,
+pub(crate) struct Slot {
+    pub(crate) optional: bool,
+    pub(crate) rules: Vec<usize>,
 }
 
-fn slot(optional: bool, rules: &[usize]) -> Slot {
+pub(crate) fn slot(optional: bool, rules: &[usize]) -> Slot {
     Slot {
         optional,
         rules: rules.to_vec(),
     }
 }
 
-struct Template {
-    is_final: bool,
-    slots: Vec<Slot>,
+pub(crate) struct Template {
+    pub(crate) is_final: bool,
+    pub(crate) slots: Vec<Slot>,
 }
 
-struct Stratum {
-    order: &'static str,
-    rules: Vec<Rule>,
-    templates: Vec<Template>,
-    entries: Vec<&'static str>,
+pub(crate) struct Stratum {
+    pub(crate) order: &'static str,
+    pub(crate) rules: Vec<Rule>,
+    pub(crate) templates: Vec<Template>,
+    pub(crate) entries: Vec<&'static str>,
 }
 
-fn stratum(order: &'static str, rules: Vec<Rule>, templates: Vec<Template>) -> Stratum {
+pub(crate) fn stratum(order: &'static str, rules: Vec<Rule>, templates: Vec<Template>) -> Stratum {
     Stratum {
         order,
         rules,
@@ -68,7 +68,7 @@ fn stratum(order: &'static str, rules: Vec<Rule>, templates: Vec<Template>) -> S
     }
 }
 
-fn xml(strata: &[Stratum]) -> String {
+pub(crate) fn xml(strata: &[Stratum]) -> String {
     let segments = ["a", "t", "k", "s", "m"];
     let mut x = String::from(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?><HermitCrabInput><Language><Name>named</Name>\
