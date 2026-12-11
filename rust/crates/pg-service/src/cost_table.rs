@@ -1,0 +1,304 @@
+//! `pangloss.costTable/1`: sparse weighted edit costs for `suggest`. Wire shape and meaning: `docs/formats/cost-table.md`.
+//! The table says how likely each edit is as a typing slip; it holds numbers only and PanGloss reads no keyboard data.
+
+use std::collections::{BTreeMap, HashMap};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use unicode_normalization::UnicodeNormalization;
+
+use crate::candidates::{self, EditOp};
+
+/// The `schema` a table names.
+pub const SCHEMA: &str = "pangloss.costTable";
+/// The `schemaVersion` a table names.
+pub const SCHEMA_VERSION: u32 = 1;
+/// A cost is held as a whole number of these, so sums and ties are exact.
+pub(crate) const UNIT: u64 = 1_000_000;
+/// The largest cost one operation may have.
+pub const MAX_COST: f64 = 100.0;
+/// The most listed costs a table may carry, all four operations together.
+pub const MAX_ENTRIES: usize = 20_000;
+/// The longest `id` or `version`, in characters.
+pub const MAX_LABEL_CHARS: usize = 128;
+/// The compiled tables kept by content hash.
+pub(crate) const KEPT_TABLES: usize = 8;
+
+/// The cost of an operation no entry lists; absent members are 1.0 (`trans` 0.8).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct DefaultCosts {
+    /// Substituting one grapheme for another; absent is 1.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub: Option<f64>,
+    /// A grapheme typed that was not meant; absent is 1.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ins: Option<f64>,
+    /// A grapheme meant and not typed; absent is 1.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub del: Option<f64>,
+    /// Two adjacent graphemes typed in the wrong order; absent is 0.8.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trans: Option<f64>,
+}
+
+/// A `pangloss.costTable/1` document, as it arrives in a request's `costTable`.
+///
+/// Keys are graphemes: one NFC letter with its marks, lowercase. The typist's slip is described from the intended
+/// text: `sub[intended][typed]`, `ins[typed]` (an extra grapheme), `del[intended]` (a missing one) and
+/// `trans[first intended][second intended]` (typed in the other order).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct CostTableWire {
+    /// Always `pangloss.costTable`.
+    pub schema: String,
+    /// Always 1.
+    pub schema_version: u32,
+    /// What the table is called, for logs and the producer's own bookkeeping; at most 128 characters.
+    pub id: String,
+    /// The producer's version of this table; at most 128 characters.
+    pub version: String,
+    /// Where the costs came from: `cldr:<layout>`, `keyman:<id>@<version>` or `user`.
+    pub source: String,
+    /// Costs for edits the lists below do not name.
+    #[serde(default)]
+    pub default_costs: DefaultCosts,
+    /// Substitution costs by intended grapheme, then typed grapheme.
+    #[serde(default)]
+    pub sub: BTreeMap<String, BTreeMap<String, f64>>,
+    /// Extra-grapheme costs by typed grapheme.
+    #[serde(default)]
+    pub ins: BTreeMap<String, f64>,
+    /// Missing-grapheme costs by intended grapheme.
+    #[serde(default)]
+    pub del: BTreeMap<String, f64>,
+    /// Transposition costs by first, then second intended grapheme.
+    #[serde(default)]
+    pub trans: BTreeMap<String, BTreeMap<String, f64>>,
+}
+
+fn cost_error(path: &str, value: f64) -> String {
+    format!("\"{path}\" must be a number from 0 to {MAX_COST}, not {value}")
+}
+
+fn check_cost(path: impl Fn() -> String, value: f64) -> Result<u64, String> {
+    if !value.is_finite() || !(0.0..=MAX_COST).contains(&value) {
+        return Err(cost_error(&path(), value));
+    }
+    Ok((value * UNIT as f64).round() as u64)
+}
+
+/// The key as NFD, when it is one lowercase NFC grapheme.
+fn grapheme(path: &str, key: &str) -> Result<String, String> {
+    let nfd: String = key.nfd().collect();
+    let one = candidates::units(&nfd).len() == 1;
+    let nfc: String = key.nfc().collect();
+    if !one || nfc != key || key.to_lowercase() != key {
+        return Err(format!(
+            "\"{path}\" key {key:?} must be one lowercase grapheme in NFC (a letter and its marks)"
+        ));
+    }
+    Ok(nfd)
+}
+
+fn label(field: &str, value: &str) -> Result<(), String> {
+    if value.is_empty() || value.chars().count() > MAX_LABEL_CHARS {
+        return Err(format!(
+            "\"costTable.{field}\" must be 1 to {MAX_LABEL_CHARS} characters"
+        ));
+    }
+    Ok(())
+}
+
+fn source(value: &str) -> Result<(), String> {
+    let named = |prefix: &str| {
+        value
+            .strip_prefix(prefix)
+            .is_some_and(|rest| !rest.is_empty())
+    };
+    let keyman = value
+        .strip_prefix("keyman:")
+        .and_then(|rest| rest.split_once('@'))
+        .is_some_and(|(id, version)| !id.is_empty() && !version.is_empty());
+    if value == "user" || named("cldr:") || keyman {
+        Ok(())
+    } else {
+        Err(format!(
+            "\"costTable.source\" must be \"cldr:<layout>\", \"keyman:<id>@<version>\" or \"user\", not {value:?}"
+        ))
+    }
+}
+
+/// A validated table, keyed by NFD unit, ready to price edits.
+#[derive(Debug)]
+pub(crate) struct CostTable {
+    default_sub: u64,
+    default_ins: u64,
+    default_del: u64,
+    default_trans: u64,
+    sub: HashMap<(String, String), u64>,
+    ins: HashMap<String, u64>,
+    del: HashMap<String, u64>,
+    trans: HashMap<(String, String), u64>,
+}
+
+impl CostTableWire {
+    /// Checks every field; the error names the first one at fault.
+    pub fn validate(&self) -> Result<(), String> {
+        self.compiled().map(drop)
+    }
+
+    /// The compiled table from the process-wide cache; a table already seen is not compiled again, so validation and the search share one compile.
+    pub(crate) fn compiled(&self) -> Result<std::sync::Arc<CostTable>, String> {
+        static CACHE: std::sync::Mutex<CostTables> = std::sync::Mutex::new(CostTables::new());
+        CACHE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(self)
+    }
+
+    fn compile(&self) -> Result<CostTable, String> {
+        if self.schema != SCHEMA {
+            return Err(format!(
+                "\"costTable.schema\" must be \"{SCHEMA}\", not {:?}",
+                self.schema
+            ));
+        }
+        if self.schema_version != SCHEMA_VERSION {
+            return Err(format!(
+                "\"costTable.schemaVersion\" must be {SCHEMA_VERSION}, not {}",
+                self.schema_version
+            ));
+        }
+        label("id", &self.id)?;
+        label("version", &self.version)?;
+        source(&self.source)?;
+        let listed = self.sub.values().map(BTreeMap::len).sum::<usize>()
+            + self.trans.values().map(BTreeMap::len).sum::<usize>()
+            + self.ins.len()
+            + self.del.len();
+        if listed > MAX_ENTRIES {
+            return Err(format!(
+                "\"costTable\" lists {listed} costs; at most {MAX_ENTRIES}"
+            ));
+        }
+        let default = |name: &str, value: Option<f64>, fallback: f64| {
+            check_cost(
+                || format!("costTable.defaultCosts.{name}"),
+                value.unwrap_or(fallback),
+            )
+        };
+        let defaults = &self.default_costs;
+        let mut table = CostTable {
+            default_sub: default("sub", defaults.sub, 1.0)?,
+            default_ins: default("ins", defaults.ins, 1.0)?,
+            default_del: default("del", defaults.del, 1.0)?,
+            default_trans: default("trans", defaults.trans, 0.8)?,
+            sub: HashMap::new(),
+            ins: HashMap::new(),
+            del: HashMap::new(),
+            trans: HashMap::new(),
+        };
+        for (intended, typed) in &self.sub {
+            let a = grapheme("costTable.sub", intended)?;
+            for (key, value) in typed {
+                let path = || format!("costTable.sub.{intended}.{key}");
+                let b = grapheme(&path(), key)?;
+                table.sub.insert((a.clone(), b), check_cost(path, *value)?);
+            }
+        }
+        for (name, from, into) in [
+            ("ins", &self.ins, &mut table.ins),
+            ("del", &self.del, &mut table.del),
+        ] {
+            for (key, value) in from {
+                let path = || format!("costTable.{name}.{key}");
+                let unit = grapheme(&path(), key)?;
+                into.insert(unit, check_cost(path, *value)?);
+            }
+        }
+        for (first, seconds) in &self.trans {
+            let a = grapheme("costTable.trans", first)?;
+            for (key, value) in seconds {
+                let path = || format!("costTable.trans.{first}.{key}");
+                let b = grapheme(&path(), key)?;
+                table
+                    .trans
+                    .insert((a.clone(), b), check_cost(path, *value)?);
+            }
+        }
+        Ok(table)
+    }
+
+    /// The SHA-256 of the table's canonical JSON: the same content in any key order is one hash.
+    fn content_hash(&self) -> [u8; 32] {
+        let bytes = serde_json::to_vec(self).expect("a cost table serializes");
+        Sha256::digest(bytes).into()
+    }
+}
+
+impl CostTable {
+    /// What one edit costs, in [`UNIT`]s.
+    pub(crate) fn cost(&self, op: EditOp<'_>) -> u64 {
+        let key = |a: &str, b: &str| (a.to_string(), b.to_string());
+        match op {
+            EditOp::Transpose { first, second } => self
+                .trans
+                .get(&key(second, first))
+                .copied()
+                .unwrap_or(self.default_trans),
+            EditOp::Delete { unit } => self.ins.get(unit).copied().unwrap_or(self.default_ins),
+            EditOp::Insert { unit } => self.del.get(unit).copied().unwrap_or(self.default_del),
+            EditOp::Substitute { from, to } => self
+                .sub
+                .get(&key(to, from))
+                .copied()
+                .unwrap_or(self.default_sub),
+        }
+    }
+
+    /// The cost `max_cost` names, in [`UNIT`]s.
+    pub(crate) fn units_of(cost: f64) -> u64 {
+        (cost * UNIT as f64).round() as u64
+    }
+}
+
+/// The compiled tables held, by content hash, oldest dropped first.
+#[derive(Debug, Default)]
+pub(crate) struct CostTables {
+    kept: Vec<([u8; 32], std::sync::Arc<CostTable>)>,
+}
+
+impl CostTables {
+    pub(crate) const fn new() -> Self {
+        CostTables { kept: Vec::new() }
+    }
+
+    /// The compiled table for `wire`, compiled once per distinct content.
+    pub(crate) fn get(
+        &mut self,
+        wire: &CostTableWire,
+    ) -> Result<std::sync::Arc<CostTable>, String> {
+        let hash = wire.content_hash();
+        if let Some((_, table)) = self.kept.iter().find(|(h, _)| *h == hash) {
+            return Ok(table.clone());
+        }
+        let table = std::sync::Arc::new(wire.compile()?);
+        if self.kept.len() >= KEPT_TABLES {
+            self.kept.remove(0);
+        }
+        self.kept.push((hash, table.clone()));
+        Ok(table)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.kept.len()
+    }
+}
+
+#[cfg(test)]
+#[path = "cost_table_tests.rs"]
+mod tests;

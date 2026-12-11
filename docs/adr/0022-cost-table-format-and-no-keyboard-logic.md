@@ -23,8 +23,9 @@ PanGloss holds no keyboard logic. It consumes a cost table, `pangloss.costTable/
 - `version`, `id` and `source` (`cldr:<layout>`, `keyman:<id>@<version>` or `user`);
 - keyboard costs only: diacritic and wrong-script equivalences stay built into PanGloss.
 
-`suggest` takes the table inline and caches it by content hash. It tries candidates cheapest first, ranks by
-total cost within a kind, returns a `cost` per suggestion, and takes an optional `maxCost` while `maxEdits`
+`suggest` takes the table inline and caches it by content hash. It orders candidates by (tier, cost, word), so
+edit-1 always precedes edit-2 and the table orders only inside a tier (owner 2026-12-11), returns a `cost` on every
+suggestion (required, with a table or without), and takes an optional `maxCost` while `maxEdits`
 still counts raw edits. With no table every edit costs 1.0. A table that does not match the schema is a
 `bad_request` naming the field. The schema is published under `docs/formats` with a JSON Schema file.
 vern builds the table; PanGloss never reads a layout or keyboard file.

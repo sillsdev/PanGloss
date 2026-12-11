@@ -16,18 +16,21 @@ use super::check::{judge, judge_dictionary, validate_languages, CasePolicy, Verd
 use super::suggest_dictionary;
 use crate::bounds::Bounds;
 use crate::candidates::{self, Alphabet, Candidate, Kind, Tier2};
+use crate::cost_table::{self, CostTable, CostTableWire};
 use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
 use crate::session::{Session, SpellingSource};
 use crate::verdict::Status;
 use crate::{ScriptChange, Source, SpellingMark, StopReason};
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 5] = [
+const REQUEST_FIELDS: [&str; 7] = [
     "word",
     "languages",
     "maxSuggestions",
     "maxEdits",
     "timeoutMs",
+    "costTable",
+    "maxCost",
 ];
 const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
 /// Longest word, in characters, a request may name; edit candidates grow with its length.
@@ -42,6 +45,8 @@ pub const MAX_EDITS: u64 = 2;
 pub const MAX_TIMEOUT_MS: u64 = 10_000;
 /// Total wall clock when the request names none.
 pub const DEFAULT_TIMEOUT_MS: u64 = 1_000;
+/// The largest `maxCost`: two edits at the table's largest cost.
+pub const MAX_MAX_COST: f64 = 2.0 * cost_table::MAX_COST;
 /// Candidates screened and then verified as one batch.
 const CHUNK: usize = 64;
 
@@ -64,6 +69,12 @@ pub struct SuggestRequest {
     /// Total wall clock for the whole request in milliseconds, 1 to 10000; absent is 1000.
     #[serde(default)]
     pub timeout_ms: Option<u64>,
+    /// A `pangloss.costTable/1` document (`docs/formats/cost-table.md`). With it, a grammar group's edit candidates are tried edit-1 first and then edit-2, cheapest first inside each, so the table never lifts an edit-2 word above an edit-1 word. A dictionary group ignores it. Absent means every edit costs 1.0. Every suggestion carries `cost` either way.
+    #[serde(default)]
+    pub cost_table: Option<Box<CostTableWire>>,
+    /// The most total cost an edit candidate may have, 0 to 200; candidates over it are never made. Needs `costTable`. `maxEdits` still counts raw edits.
+    #[serde(default)]
+    pub max_cost: Option<f64>,
 }
 
 fn out_of_range(field: &str, least: u64, most: u64) -> String {
@@ -91,7 +102,19 @@ impl OpRequest for SuggestRequest {
         };
         in_range("maxSuggestions", self.max_suggestions, 1, MAX_SUGGESTIONS)?;
         in_range("maxEdits", self.max_edits, 0, MAX_EDITS)?;
-        in_range("timeoutMs", self.timeout_ms, 1, MAX_TIMEOUT_MS)
+        in_range("timeoutMs", self.timeout_ms, 1, MAX_TIMEOUT_MS)?;
+        if let Some(table) = &self.cost_table {
+            table.validate()?;
+        }
+        match self.max_cost {
+            Some(_) if self.cost_table.is_none() => {
+                Err("\"maxCost\" needs \"costTable\": without a table every edit costs 1.0, which \"maxEdits\" already bounds".to_string())
+            }
+            Some(cost) if !cost.is_finite() || !(0.0..=MAX_MAX_COST).contains(&cost) => {
+                Err(format!("\"maxCost\" must be a number from 0 to {MAX_MAX_COST}"))
+            }
+            _ => Ok(()),
+        }
     }
 }
 
@@ -122,6 +145,14 @@ pub struct Suggestion {
     /// The wrong-script letters of the word as sent that this suggestion replaces, which cost nothing. Absent when the word has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<ScriptChange>,
+    /// Total cost of the suggestion, always present; lower is better. Case and diacritic variants cost 0. An edit costs the sum of its edits' costs in the request's `costTable`, or 1.0 per edit without one. For a dictionary group `cost` is not a sort key: the pack's order stands.
+    #[serde(rename = "cost", serialize_with = "serialize_cost")]
+    #[cfg_attr(feature = "schema", schemars(with = "f64"))]
+    pub cost_units: u64,
+}
+
+fn serialize_cost<S: serde::Serializer>(cost: &u64, out: S) -> Result<S::Ok, S::Error> {
+    out.serialize_f64(*cost as f64 / cost_table::UNIT as f64)
 }
 
 /// What one language's search came to.
@@ -152,7 +183,7 @@ pub struct SuggestGroup {
     pub status: SuggestStatus,
     /// The most edits this group's search made: for a grammar `maxEdits` (at most 1 without the screen), for a dictionary `maxEdits` capped by the pack manifest's `max_edit_distance`.
     pub max_edits_applied: u64,
-    /// A grammar's: cheapest first (case, diacritic, edit; then fewest edits; then generation order). A dictionary's: the pack's order with candidates containing whitespace after every single-word candidate.
+    /// A grammar's, by tier (case and diacritic, edit-1, edit-2), then `cost`, then word with a `costTable`, or generation order without one (every edit costs the same inside a tier). A dictionary's: the pack's order with candidates containing whitespace after every single-word candidate.
     pub suggestions: Vec<Suggestion>,
     /// True when every candidate the request allowed was tried.
     pub complete: bool,
@@ -245,6 +276,16 @@ pub fn describe() -> Value {
             "wordChars": MAX_WORD_CHARS,
             "diacriticVariants": candidates::DIACRITIC_CAP,
             "maxEditsWithoutScreen": MAX_EDITS_WITHOUT_SCREEN,
+            "maxCost": MAX_MAX_COST,
+            "costTableEntries": cost_table::MAX_ENTRIES,
+            "costCandidates": candidates::MAX_COSTED_CANDIDATES,
+            "costTablesKept": cost_table::KEPT_TABLES,
+        },
+        "costTable": {
+            "schema": cost_table::SCHEMA,
+            "schemaVersion": cost_table::SCHEMA_VERSION,
+            "sources": ["cldr:<layout>", "keyman:<id>@<version>", "user"],
+            "appliesTo": ["grammar"],
         },
         "defaults": {"maxSuggestions": DEFAULT_SUGGESTIONS, "maxEdits": MAX_EDITS, "timeoutMs": DEFAULT_TIMEOUT_MS},
         "screenPrefilter": cfg!(feature = "screen"),
@@ -492,6 +533,7 @@ impl<'a> Search<'a> {
             word: mapped.to_string(),
             kind: Kind::Edit,
             edits: 0,
+            cost: 0,
         };
         let Some(accepted) = self.verify(&candidate) else {
             return false;
@@ -503,6 +545,7 @@ impl<'a> Search<'a> {
                 kind: SuggestionKind::Script,
                 edits: 0,
                 changes: self.swaps.clone(),
+                cost_units: 0,
             });
             if self.found.len() >= self.max {
                 self.more_after_full = true;
@@ -552,6 +595,7 @@ impl<'a> Search<'a> {
                     },
                     edits: candidate.edits,
                     changes: self.swaps.clone(),
+                    cost_units: candidate.cost,
                 });
                 if self.found.len() >= self.max {
                     self.more_after_full =
@@ -563,14 +607,20 @@ impl<'a> Search<'a> {
     }
 }
 
+/// A request's cost table, compiled, and its `maxCost` in [`cost_table::UNIT`]s.
+struct Costing {
+    table: std::sync::Arc<CostTable>,
+    max_cost: Option<u64>,
+}
+
 fn search_language(
     session: &Session,
     sent_request: &SuggestRequest,
     bounds: &Bounds,
     screening: Screening,
-    started: Instant,
-    timeout: Duration,
+    (started, timeout): (Instant, Duration),
     language: Option<String>,
+    costing: Option<&Costing>,
 ) -> SuggestGroup {
     // The search runs on NFD; the word as sent is kept for the positions a wrong-script fix reports.
     let sent = sent_request.word.as_str();
@@ -680,12 +730,43 @@ fn search_language(
     }
     // Edit 1 is the guaranteed tier: its ball gets half the time left, so one that overruns leaves edit 1 to the per-candidate screen with the rest.
     search.ball_screen(&word, &alphabet, 1, search.remaining() / 2);
+    if let Some(costing) = costing {
+        // One list, edit-1 before edit-2 and cheapest first inside each tier, so a deadline or `maxSuggestions` cut loses only the last; generation may use half the time so the rest parses.
+        let (bounds, generation_ends) = (search.bounds, search.started + search.timeout / 2);
+        let pool = candidates::costed(
+            &word,
+            &alphabet,
+            &seen,
+            &costing.table,
+            candidates::CostLimits {
+                max_cost: costing.max_cost,
+                max_edits: max_edits as u8,
+                cap: candidates::MAX_COSTED_CANDIDATES,
+            },
+            &mut || bounds.is_cancelled() || Instant::now() >= generation_ends,
+        );
+        if pool.capped {
+            search.note("cost_candidates_capped".to_string());
+        }
+        if pool.stopped {
+            search.note("cost_generation_stopped".to_string());
+        }
+        let (edit1, edit2): (Vec<Candidate>, Vec<Candidate>) =
+            pool.candidates.into_iter().partition(|c| c.edits == 1);
+        if !search.run_tier(edit1.into_iter(), !edit2.is_empty()) || edit2.is_empty() {
+            return group(search, status);
+        }
+        search.ball_screen(&word, &alphabet, 2, Duration::MAX);
+        search.run_tier(edit2.into_iter(), false);
+        return group(search, status);
+    }
     let edit1 = candidates::tier1(&word, &alphabet, &mut seen);
     let as_edit = |edits: u8| {
         move |word: String| Candidate {
             word,
             kind: Kind::Edit,
             edits,
+            cost: u64::from(edits) * cost_table::UNIT,
         }
     };
     if !search.run_tier(edit1.iter().cloned().map(as_edit(1)), max_edits >= 2) || max_edits == 1 {
@@ -814,6 +895,18 @@ fn run_with(
             .any(|(_, source)| matches!(source, SpellingSource::Grammar)))
     .then(|| screen_state(session, bounds, timeout))
     .transpose()?;
+    let costing = match &request.cost_table {
+        Some(wire) => {
+            let table = wire
+                .compiled()
+                .map_err(|message| ErrorBody::new(ErrorCode::BadRequest, message))?;
+            Some(Costing {
+                table,
+                max_cost: request.max_cost.map(CostTable::units_of),
+            })
+        }
+        None => None,
+    };
     let mut results = Vec::new();
     if held.is_empty() {
         results.push(SuggestGroup {
@@ -840,9 +933,9 @@ fn run_with(
                     state: screen.unwrap_or(ScreenState::Unavailable),
                     ball: use_ball,
                 },
-                started,
-                timeout,
+                (started, timeout),
                 language,
+                costing.as_ref(),
             ),
             SpellingSource::Dictionary(pack) => search_dictionary(
                 pack,
@@ -866,6 +959,10 @@ fn run_with(
         results,
     })
 }
+
+#[cfg(test)]
+#[path = "suggest_cost_order_tests.rs"]
+mod cost_order_tests;
 
 #[cfg(test)]
 mod tests {
@@ -921,6 +1018,7 @@ mod tests {
         use unicode_normalization::UnicodeNormalization;
 
         use crate::candidates::{self, Alphabet, Candidate, Kind, Tier2};
+        use crate::cost_table;
         let alphabet = Alphabet::new(["a", "t", "k", "a\u{301}"]);
         let word: String = "Kat".nfd().collect();
         let (tier0, _) = candidates::tier0(&word, &alphabet);
@@ -932,11 +1030,13 @@ mod tests {
             word,
             kind: Kind::Edit,
             edits: 1,
+            cost: cost_table::UNIT,
         }));
         all.extend(Tier2::new(&edit1, &alphabet, seen).map(|word| Candidate {
             word,
             kind: Kind::Edit,
             edits: 2,
+            cost: 2 * cost_table::UNIT,
         }));
         let distinct: HashSet<&String> = all.iter().map(|c| &c.word).collect();
         assert_eq!(
@@ -1323,6 +1423,7 @@ mod tests {
                 kind: super::super::SuggestionKind::Case,
                 edits: 0,
                 changes: Vec::new(),
+                cost_units: 0,
             });
             search.ball_screen("kt", &alphabet(&session), 2, std::time::Duration::MAX);
             assert!(search.ball.is_none());

@@ -1,0 +1,130 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "DefaultCosts": {
+      "additionalProperties": false,
+      "description": "The cost of an operation no entry lists; absent members are 1.0 (`trans` 0.8).",
+      "properties": {
+        "del": {
+          "description": "A grapheme meant and not typed; absent is 1.0.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "ins": {
+          "description": "A grapheme typed that was not meant; absent is 1.0.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "sub": {
+          "description": "Substituting one grapheme for another; absent is 1.0.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "trans": {
+          "description": "Two adjacent graphemes typed in the wrong order; absent is 0.8.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "description": "A `pangloss.costTable/1` document, as it arrives in a request's `costTable`.\n\nKeys are graphemes: one NFC letter with its marks, lowercase. The typist's slip is described from the intended\ntext: `sub[intended][typed]`, `ins[typed]` (an extra grapheme), `del[intended]` (a missing one) and\n`trans[first intended][second intended]` (typed in the other order).",
+  "properties": {
+    "defaultCosts": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/DefaultCosts"
+        }
+      ],
+      "default": {},
+      "description": "Costs for edits the lists below do not name."
+    },
+    "del": {
+      "additionalProperties": {
+        "format": "double",
+        "type": "number"
+      },
+      "default": {},
+      "description": "Missing-grapheme costs by intended grapheme.",
+      "type": "object"
+    },
+    "id": {
+      "description": "What the table is called, for logs and the producer's own bookkeeping; at most 128 characters.",
+      "type": "string"
+    },
+    "ins": {
+      "additionalProperties": {
+        "format": "double",
+        "type": "number"
+      },
+      "default": {},
+      "description": "Extra-grapheme costs by typed grapheme.",
+      "type": "object"
+    },
+    "schema": {
+      "description": "Always `pangloss.costTable`.",
+      "type": "string"
+    },
+    "schemaVersion": {
+      "description": "Always 1.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "source": {
+      "description": "Where the costs came from: `cldr:<layout>`, `keyman:<id>@<version>` or `user`.",
+      "type": "string"
+    },
+    "sub": {
+      "additionalProperties": {
+        "additionalProperties": {
+          "format": "double",
+          "type": "number"
+        },
+        "type": "object"
+      },
+      "default": {},
+      "description": "Substitution costs by intended grapheme, then typed grapheme.",
+      "type": "object"
+    },
+    "trans": {
+      "additionalProperties": {
+        "additionalProperties": {
+          "format": "double",
+          "type": "number"
+        },
+        "type": "object"
+      },
+      "default": {},
+      "description": "Transposition costs by first, then second intended grapheme.",
+      "type": "object"
+    },
+    "version": {
+      "description": "The producer's version of this table; at most 128 characters.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema",
+    "schemaVersion",
+    "id",
+    "version",
+    "source"
+  ],
+  "title": "pangloss.costTable/1",
+  "type": "object"
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The service contract's generated files, defined once.
 #
-#   gen-service-types.sh           regenerate docs/formats/pangloss-service.schema.json from the Rust types in
+#   gen-service-types.sh           regenerate docs/formats/pangloss-service.schema.json and cost-table.schema.json from the Rust types in
 #                                  pg-service, then packages/service-types/index.d.ts from that schema
 #   gen-service-types.sh --check   fail when index.d.ts is not what the checked-in schema generates
 #
@@ -14,6 +14,7 @@ types=packages/service-types/index.d.ts
 
 if [ "${1:-}" != "--check" ]; then
   (cd rust && cargo run --locked -q -p pg-service --example gen_schema --features pg-service/schema,pg-service/screen) >"$schema"
+  (cd rust && cargo run --locked -q -p pg-service --example gen_schema --features pg-service/schema,pg-service/screen -- cost-table) >docs/formats/cost-table.schema.json
 fi
 
 (cd packages/service-types && npm ci --silent --no-audit --no-fund)

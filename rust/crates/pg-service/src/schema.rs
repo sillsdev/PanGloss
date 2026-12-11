@@ -67,3 +67,16 @@ fn close_request(definitions: &mut serde_json::Map<String, Value>) {
         variant.insert("additionalProperties".into(), json!(false));
     }
 }
+
+/// The JSON Schema of one `pangloss.costTable/1` document, the file `docs/formats/cost-table.schema.json`.
+pub fn cost_table_schema_text() -> String {
+    let generator = SchemaSettings::draft07().into_generator();
+    let mut schema =
+        serde_json::to_value(generator.into_root_schema_for::<crate::cost_table::CostTableWire>())
+            .expect("a schema serializes");
+    let fields = schema.as_object_mut().expect("a schema is an object");
+    fields.insert("title".into(), json!("pangloss.costTable/1"));
+    let mut text = serde_json::to_string_pretty(&schema).expect("a schema serializes");
+    text.push('\n');
+    text
+}

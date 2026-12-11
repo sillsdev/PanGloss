@@ -37,7 +37,8 @@ fn case_candidates_come_first_and_the_word_is_never_its_own_candidate() {
         Candidate {
             word: "kiki".into(),
             kind: Kind::Case,
-            edits: 0
+            edits: 0,
+            cost: 0
         }
     );
 }
@@ -231,5 +232,252 @@ fn the_tiers_come_in_order_case_and_diacritic_then_all_of_edit_one_then_edit_two
             let known = w == word || zero.iter().any(|c| c.word == w) || one.contains(&w);
             assert!(known || two.contains(&w), "tier 2 lacks {w:?}");
         }
+    }
+}
+
+mod costed_pool {
+    use std::collections::HashSet;
+
+    use super::*;
+    use crate::cost_table::{CostTableWire, CostTables};
+
+    fn table(json: serde_json::Value) -> std::sync::Arc<crate::cost_table::CostTable> {
+        let wire: CostTableWire = serde_json::from_value(json).unwrap();
+        CostTables::default().get(&wire).unwrap()
+    }
+
+    fn base() -> serde_json::Value {
+        serde_json::json!({"schema": "pangloss.costTable", "schemaVersion": 1, "id": "t", "version": "1", "source": "user"})
+    }
+
+    fn pool(
+        word: &str,
+        table: &crate::cost_table::CostTable,
+        max_cost: Option<u64>,
+        max_edits: u8,
+    ) -> Vec<Candidate> {
+        let a = alphabet(&["a", "b", "c", "d"]);
+        costed(
+            word,
+            &a,
+            &HashSet::new(),
+            table,
+            CostLimits {
+                max_cost,
+                max_edits,
+                cap: MAX_COSTED_CANDIDATES,
+            },
+            &mut || false,
+        )
+        .candidates
+    }
+
+    #[test]
+    fn the_pool_is_sorted_by_tier_then_cost_then_form_and_costs_are_the_sum_of_the_edits() {
+        let mut json = base();
+        json["sub"] = serde_json::json!({"b": {"a": 0.25}});
+        let t = table(json);
+        let got = pool("ac", &t, None, 2);
+        assert!(got
+            .windows(2)
+            .all(|w| (w[0].tier(), w[0].cost, &w[0].word) <= (w[1].tier(), w[1].cost, &w[1].word)));
+        // "bc": a typed for b, 0.25. "bd": that and c typed for d would cost 1.25; "bc" has a cheaper single path.
+        assert_eq!(
+            (got[0].word.as_str(), got[0].cost, got[0].edits),
+            ("bc", 250_000, 1)
+        );
+        let swapped = got.iter().find(|c| c.word == "ca").unwrap();
+        assert_eq!((swapped.cost, swapped.edits), (800_000, 1));
+        let two = got.iter().find(|c| c.word == "bd").unwrap();
+        assert_eq!((two.cost, two.edits), (1_250_000, 2));
+    }
+
+    #[test]
+    fn a_cheap_edit_2_word_never_outranks_an_expensive_edit_1_word() {
+        let mut json = base();
+        json["del"] = serde_json::json!({"d": 0.1});
+        json["defaultCosts"] =
+            serde_json::json!({"sub": 5.0, "del": 5.0, "ins": 5.0, "trans": 5.0});
+        let t = table(json);
+        let got = pool("ac", &t, None, 2);
+        let at = |w: &str| got.iter().position(|c| c.word == w).unwrap();
+        // "a" drops c (5.0, one edit); "addc" adds two d (0.2, two edits). Pooled by cost, addc came first; by tier it is after every edit-1 word.
+        let (edit_1, edit_2) = (&got[at("a")], &got[at("addc")]);
+        assert_eq!((edit_1.edits, edit_2.edits), (1, 2));
+        assert!(edit_2.cost < edit_1.cost);
+        assert!(at("addc") > at("a"));
+        let last_edit_1 = got.iter().rposition(|c| c.edits == 1).unwrap();
+        let first_edit_2 = got.iter().position(|c| c.edits == 2).unwrap();
+        assert!(last_edit_1 < first_edit_2);
+    }
+
+    #[test]
+    fn max_cost_composes_with_the_tiers() {
+        let mut json = base();
+        json["del"] = serde_json::json!({"d": 0.1});
+        json["defaultCosts"] =
+            serde_json::json!({"sub": 5.0, "del": 5.0, "ins": 5.0, "trans": 5.0});
+        let t = table(json);
+        // A ceiling of 1.0 drops the expensive edit-1 words, keeps the cheap edit-1 and edit-2 ones, edit-1 first.
+        let got = pool("ac", &t, Some(1_000_000), 2);
+        assert!(got.iter().all(|c| c.cost <= 1_000_000));
+        assert!(got.iter().any(|c| c.edits == 1) && got.iter().any(|c| c.edits == 2));
+        assert!(got.windows(2).all(|w| w[0].edits <= w[1].edits));
+        assert!(got.iter().all(|c| c.word != "a"));
+    }
+
+    #[test]
+    fn a_word_two_cheap_edits_reach_keeps_one_edit_and_the_lower_cost() {
+        let mut json = base();
+        json["ins"] = serde_json::json!({"c": 0.1});
+        json["del"] = serde_json::json!({"d": 0.1});
+        json["defaultCosts"] = serde_json::json!({"sub": 5.0});
+        let t = table(json);
+        // "ad" is one substitution from "ac" (5.0), or an extra c dropped and a missing d added (0.2).
+        let ad = pool("ac", &t, None, 2)
+            .into_iter()
+            .find(|c| c.word == "ad")
+            .unwrap();
+        assert_eq!((ad.edits, ad.cost), (1, 200_000));
+    }
+
+    #[test]
+    fn max_cost_drops_candidates_over_it_before_the_edit_2_pool_is_built() {
+        let t = table(base());
+        let all = pool("ab", &t, None, 2);
+        let cut = pool("ab", &t, Some(1_000_000), 2);
+        assert!(cut.iter().all(|c| c.cost <= 1_000_000 && c.edits == 1));
+        assert!(cut.len() < all.len());
+        let swap_only = pool("ab", &t, Some(800_000), 2);
+        assert_eq!(
+            swap_only
+                .iter()
+                .map(|c| c.word.as_str())
+                .collect::<Vec<_>>(),
+            ["ba"]
+        );
+    }
+
+    #[test]
+    fn max_edits_one_makes_no_edit_2_candidates() {
+        let t = table(base());
+        assert!(pool("ab", &t, None, 1).iter().all(|c| c.edits == 1));
+        assert!(pool("ab", &t, None, 2).iter().any(|c| c.edits == 2));
+    }
+
+    #[test]
+    fn a_stop_during_generation_keeps_edit_1_whole_and_the_edit_2_made_so_far() {
+        let t = table(base());
+        let a = alphabet(&["a", "b", "c", "d"]);
+        let limits = |max_edits| CostLimits {
+            max_cost: None,
+            max_edits,
+            cap: MAX_COSTED_CANDIDATES,
+        };
+        let whole = costed("abc", &a, &HashSet::new(), &t, limits(1), &mut || false);
+        let at_once = costed("abc", &a, &HashSet::new(), &t, limits(2), &mut || true);
+        assert!(at_once.stopped && !at_once.capped);
+        assert_eq!(at_once.candidates.len(), whole.candidates.len());
+        let mut calls = 0;
+        let some = costed("abc", &a, &HashSet::new(), &t, limits(2), &mut || {
+            calls += 1;
+            calls > 3
+        });
+        assert!(some.stopped);
+        assert!(some.candidates.iter().any(|c| c.edits == 2));
+        let full = costed("abc", &a, &HashSet::new(), &t, limits(2), &mut || false);
+        assert!(some.candidates.len() < full.candidates.len());
+    }
+
+    #[test]
+    fn a_word_the_case_or_diacritic_tier_made_is_never_in_the_pool_and_no_word_repeats() {
+        let t = table(base());
+        let a = alphabet(&["a", "b", "c", "d"]);
+        let (zero, _) = tier0("Abc", &a);
+        assert!(zero.iter().any(|c| c.word == "abc"));
+        let mut seen: HashSet<String> = zero.iter().map(|c| c.word.clone()).collect();
+        seen.insert("abc".to_string());
+        for max_edits in [1, 2] {
+            let pool = costed(
+                "Abc",
+                &a,
+                &seen,
+                &t,
+                CostLimits {
+                    max_cost: None,
+                    max_edits,
+                    cap: MAX_COSTED_CANDIDATES,
+                },
+                &mut || false,
+            );
+            let words: HashSet<&str> = pool.candidates.iter().map(|c| c.word.as_str()).collect();
+            assert_eq!(words.len(), pool.candidates.len(), "each word once");
+            assert!(
+                words.iter().all(|w| !seen.contains(*w)),
+                "tier 0 keeps its words"
+            );
+        }
+    }
+
+    #[test]
+    fn the_cap_keeps_the_cheapest_edit_2_candidates_and_the_same_ones_every_time() {
+        let mut json = base();
+        json["sub"] = serde_json::json!({"b": {"a": 0.1}, "c": {"b": 0.1}});
+        let t = table(json);
+        let a = alphabet(&["a", "b", "c", "d", "e"]);
+        let run = |cap| {
+            costed(
+                "abc",
+                &a,
+                &HashSet::new(),
+                &t,
+                CostLimits {
+                    max_cost: None,
+                    max_edits: 2,
+                    cap,
+                },
+                &mut || false,
+            )
+        };
+        let full = run(usize::MAX);
+        let two = |p: &CostedPool| -> Vec<(u64, String)> {
+            p.candidates
+                .iter()
+                .filter(|c| c.edits == 2)
+                .map(|c| (c.cost, c.word.clone()))
+                .collect()
+        };
+        let all = two(&full);
+        assert!(all.len() > 10 && !full.capped);
+        let cut = run(10);
+        assert!(cut.capped);
+        assert_eq!(two(&cut), all[..10], "the 10 cheapest by (cost, form)");
+        for _ in 0..5 {
+            assert_eq!(two(&run(10)), two(&cut));
+        }
+        let one = |p: &CostedPool| p.candidates.iter().filter(|c| c.edits == 1).count();
+        assert_eq!(one(&cut), one(&full), "edit-1 is never cut");
+    }
+
+    #[test]
+    fn ins_del_sub_and_trans_read_the_typists_direction() {
+        let mut json = base();
+        json["ins"] = serde_json::json!({"c": 0.11});
+        json["del"] = serde_json::json!({"d": 0.22});
+        json["sub"] = serde_json::json!({"a": {"b": 0.33}});
+        json["trans"] = serde_json::json!({"b": {"a": 0.44}});
+        let t = table(json);
+        let got = pool("ab", &t, None, 1);
+        let cost = |w: &str| got.iter().find(|c| c.word == w).map(|c| c.cost);
+        // Typed "ab" and meant "b": an extra a, which ins prices (a is unlisted: default).
+        assert_eq!(cost("b"), Some(1_000_000));
+        // Meant "abd", dropped d: del[d].
+        assert_eq!(cost("abd"), Some(220_000));
+        // Meant "aa", typed b for a: sub[a][b].
+        assert_eq!(cost("aa"), Some(330_000));
+        // Meant "ba", typed "ab": trans[b][a].
+        assert_eq!(cost("ba"), Some(440_000));
+        // A missing c is del[c] (unlisted here), not ins[c].
+        assert_eq!(cost("abc"), Some(1_000_000));
     }
 }

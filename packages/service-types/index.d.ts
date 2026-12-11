@@ -312,6 +312,10 @@ export type Request =
     }
   | {
       /**
+       * A `pangloss.costTable/1` document (`docs/formats/cost-table.md`). With it, a grammar group's edit candidates are tried edit-1 first and then edit-2, cheapest first inside each, so the table never lifts an edit-2 word above an edit-1 word. A dictionary group ignores it. Absent means every edit costs 1.0. Every suggestion carries `cost` either way.
+       */
+      costTable?: CostTableWire | null;
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
@@ -319,6 +323,10 @@ export type Request =
        * The ordered language set, as in `check`. Absent means the session's own language.
        */
       languages?: string[] | null;
+      /**
+       * The most total cost an edit candidate may have, 0 to 200; candidates over it are never made. Needs `costTable`. `maxEdits` still counts raw edits.
+       */
+      maxCost?: number | null;
       /**
        * Most edits from the word, 0 to 2; absent is 2. 0 is case and diacritic variants only.
        */
@@ -931,6 +939,88 @@ export interface CheckItem {
 export interface CheckRun {
   language: string;
   text: string;
+}
+/**
+ * A `pangloss.costTable/1` document, as it arrives in a request's `costTable`.
+ *
+ * Keys are graphemes: one NFC letter with its marks, lowercase. The typist's slip is described from the intended
+ * text: `sub[intended][typed]`, `ins[typed]` (an extra grapheme), `del[intended]` (a missing one) and
+ * `trans[first intended][second intended]` (typed in the other order).
+ */
+export interface CostTableWire {
+  /**
+   * Costs for edits the lists below do not name.
+   */
+  defaultCosts?: DefaultCosts;
+  /**
+   * Missing-grapheme costs by intended grapheme.
+   */
+  del?: {
+    [k: string]: number;
+  };
+  /**
+   * What the table is called, for logs and the producer's own bookkeeping; at most 128 characters.
+   */
+  id: string;
+  /**
+   * Extra-grapheme costs by typed grapheme.
+   */
+  ins?: {
+    [k: string]: number;
+  };
+  /**
+   * Always `pangloss.costTable`.
+   */
+  schema: string;
+  /**
+   * Always 1.
+   */
+  schemaVersion: number;
+  /**
+   * Where the costs came from: `cldr:<layout>`, `keyman:<id>@<version>` or `user`.
+   */
+  source: string;
+  /**
+   * Substitution costs by intended grapheme, then typed grapheme.
+   */
+  sub?: {
+    [k: string]: {
+      [k: string]: number;
+    };
+  };
+  /**
+   * Transposition costs by first, then second intended grapheme.
+   */
+  trans?: {
+    [k: string]: {
+      [k: string]: number;
+    };
+  };
+  /**
+   * The producer's version of this table; at most 128 characters.
+   */
+  version: string;
+}
+/**
+ * The cost of an operation no entry lists; absent members are 1.0 (`trans` 0.8).
+ */
+export interface DefaultCosts {
+  /**
+   * A grapheme meant and not typed; absent is 1.0.
+   */
+  del?: number | null;
+  /**
+   * A grapheme typed that was not meant; absent is 1.0.
+   */
+  ins?: number | null;
+  /**
+   * Substituting one grapheme for another; absent is 1.0.
+   */
+  sub?: number | null;
+  /**
+   * Two adjacent graphemes typed in the wrong order; absent is 0.8.
+   */
+  trans?: number | null;
 }
 export interface LexiconDocument {
   entries: SuppliedEntry[];
@@ -1620,7 +1710,7 @@ export interface SuggestGroup {
    */
   stopReason?: StopReason | null;
   /**
-   * A grammar's: cheapest first (case, diacritic, edit; then fewest edits; then generation order). A dictionary's: the pack's order with candidates containing whitespace after every single-word candidate.
+   * A grammar's, by tier (case and diacritic, edit-1, edit-2), then `cost`, then word with a `costTable`, or generation order without one (every edit costs the same inside a tier). A dictionary's: the pack's order with candidates containing whitespace after every single-word candidate.
    */
   suggestions: Suggestion[];
   /**
@@ -1636,6 +1726,10 @@ export interface Suggestion {
    * The wrong-script letters of the word as sent that this suggestion replaces, which cost nothing. Absent when the word has none.
    */
   changes?: ScriptChange[];
+  /**
+   * Total cost of the suggestion, always present; lower is better. Case and diacritic variants cost 0. An edit costs the sum of its edits' costs in the request's `costTable`, or 1.0 per edit without one. For a dictionary group `cost` is not a sort key: the pack's order stands.
+   */
+  cost: number;
   /**
    * Damerau-Levenshtein distance over base letters from the word with its wrong-script letters replaced; case, diacritic and script variants are 0.
    */

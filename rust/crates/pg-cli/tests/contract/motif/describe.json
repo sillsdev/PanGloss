@@ -1912,6 +1912,18 @@
                 "version": 1
               },
               "suggest": {
+                "costTable": {
+                  "appliesTo": [
+                    "grammar"
+                  ],
+                  "schema": "pangloss.costTable",
+                  "schemaVersion": 1,
+                  "sources": [
+                    "cldr:<layout>",
+                    "keyman:<id>@<version>",
+                    "user"
+                  ]
+                },
                 "defaults": {
                   "maxEdits": 2,
                   "maxSuggestions": 10,
@@ -1928,7 +1940,11 @@
                   "script"
                 ],
                 "limits": {
+                  "costCandidates": 250000,
+                  "costTableEntries": 20000,
+                  "costTablesKept": 8,
                   "diacriticVariants": 512,
+                  "maxCost": 200.0,
                   "maxEdits": 2,
                   "maxEditsWithoutScreen": 1,
                   "maxSuggestions": 50,
@@ -1941,7 +1957,9 @@
                   "languages",
                   "maxSuggestions",
                   "maxEdits",
-                  "timeoutMs"
+                  "timeoutMs",
+                  "costTable",
+                  "maxCost"
                 ],
                 "screenPrefilter": true,
                 "sources": [

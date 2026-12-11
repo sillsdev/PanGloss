@@ -5,6 +5,7 @@ use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 
 use super::suggest::{Suggestion, SuggestionKind};
+use crate::cost_table::UNIT;
 
 /// What the pack's search came to, before the group is made.
 pub(super) struct Found {
@@ -86,6 +87,10 @@ pub(super) fn search(pack: &DictionaryPack, word: &str, cap: u64, max: usize) ->
             kind,
             edits: edits.min(u8::MAX as usize) as u8,
             changes: Vec::new(),
+            cost_units: match kind {
+                SuggestionKind::Edit => u64::from(edits.min(u8::MAX as usize) as u8) * UNIT,
+                _ => 0,
+            },
         });
     }
     let tried = kept.len() as u64;
