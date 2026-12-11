@@ -14,81 +14,109 @@ fn grammar(objects: usize) -> String {
     )
 }
 
-#[test]
+/// Words `i` in `0..count`, each a distinct `a[ac]{11}a` string.
 #[cfg(target_os = "linux")]
-fn batch_stats_memory_is_bounded_across_the_corpus() {
-    let dir = crate::scratch_support::root()
-        .join(format!("pangloss-stats-memory-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("grammar.xml"), grammar(256)).unwrap();
-    let words = (0..2048)
+fn corpus(count: usize) -> String {
+    (0..count)
         .map(|i| {
             format!(
                 "a{}a\n",
                 format!("{i:011b}").replace('0', "a").replace('1', "c")
             )
         })
-        .collect::<String>();
-    fs::write(dir.join("words.txt"), words).unwrap();
-    for (threads, frozen, compact) in [
+        .collect()
+}
+
+/// Peak RSS in KiB, fact count and run count of one `batch --stats` run over `words.txt` in `dir`.
+#[cfg(target_os = "linux")]
+fn stats_batch_peak(
+    dir: &std::path::Path,
+    words: &str,
+    tag: &str,
+    (threads, frozen, compact): (&str, bool, bool),
+) -> (u64, u64, u64) {
+    let cache = dir.join(format!("cache-{tag}.sqlite"));
+    let rss = dir.join(format!("rss-{tag}.txt"));
+    let mut command = Command::new("/usr/bin/time");
+    command
+        .args(["-f", "%M", "-o"])
+        .arg(&rss)
+        .arg(env!("CARGO_BIN_EXE_pangloss"))
+        .arg("batch")
+        .arg(dir.join("grammar.xml"))
+        .arg(dir.join(words))
+        .arg("--out")
+        .arg(dir.join(format!("out-{tag}.tsv")))
+        .args(["--stats", "--cache"])
+        .arg(&cache)
+        .args([
+            "--threads",
+            threads,
+            "--no-flush",
+            "--work-cap",
+            "unbounded",
+        ]);
+    if frozen {
+        command
+            .arg("--stats-manifest")
+            .arg(dir.join(format!("manifest-{tag}.json")));
+    }
+    if compact {
+        command.arg("--stats-compact");
+    }
+    let output = command.stdin(Stdio::null()).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let conn = rusqlite::Connection::open(&cache).unwrap();
+    let runs: u64 = conn
+        .query_row("SELECT COUNT(*) FROM run", [], |r| r.get(0))
+        .unwrap();
+    let facts: u64 = conn
+        .query_row("SELECT COUNT(*) FROM fact", [], |r| r.get(0))
+        .unwrap();
+    let maxrss_kib = fs::read_to_string(&rss).unwrap().trim().parse().unwrap();
+    (maxrss_kib, facts, runs)
+}
+
+/// Growth in peak RSS from 256 to 2048 words must stay within the writer queue plus slack, so thread-dependent baselines cancel.
+#[test]
+#[cfg(target_os = "linux")]
+fn batch_stats_memory_is_bounded_across_the_corpus() {
+    // QUEUE_RAW_BYTES in pg-stats cache/staged.rs: the most the writer queue may hold in flight.
+    const QUEUE_KIB: u64 = 16 * 1024;
+    // Allocator and SQLite page-cache growth with the corpus, measured at 8-10 MiB for this one.
+    const SLACK_KIB: u64 = 16 * 1024;
+    let dir = crate::scratch_support::root()
+        .join(format!("pangloss-stats-memory-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("grammar.xml"), grammar(256)).unwrap();
+    fs::write(dir.join("small.txt"), corpus(256)).unwrap();
+    fs::write(dir.join("words.txt"), corpus(2048)).unwrap();
+    for config in [
         ("1", false, false),
         ("4", false, false),
         ("4", true, false),
         ("1", true, true),
     ] {
+        let (threads, frozen, compact) = config;
         let tag = format!("{threads}-{frozen}-{compact}");
-        let cache = dir.join(format!("cache-{tag}.sqlite"));
-        let rss = dir.join(format!("rss-{tag}.txt"));
-        let mut command = Command::new("/usr/bin/time");
-        command
-            .args(["-f", "%M", "-o"])
-            .arg(&rss)
-            .arg(env!("CARGO_BIN_EXE_pangloss"))
-            .arg("batch")
-            .arg(dir.join("grammar.xml"))
-            .arg(dir.join("words.txt"))
-            .arg("--out")
-            .arg(dir.join(format!("out-{tag}.tsv")))
-            .args(["--stats", "--cache"])
-            .arg(&cache)
-            .args([
-                "--threads",
-                threads,
-                "--no-flush",
-                "--work-cap",
-                "unbounded",
-            ]);
-        if frozen {
-            command
-                .arg("--stats-manifest")
-                .arg(dir.join(format!("manifest-{tag}.json")));
-        }
-        if compact {
-            command.arg("--stats-compact");
-        }
-        let output = command.stdin(Stdio::null()).output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let conn = rusqlite::Connection::open(&cache).unwrap();
-        let runs: u64 = conn
-            .query_row("SELECT COUNT(*) FROM run", [], |r| r.get(0))
-            .unwrap();
+        let (small_kib, small_facts, _) =
+            stats_batch_peak(&dir, "small.txt", &format!("small-{tag}"), config);
+        let (large_kib, facts, runs) = stats_batch_peak(&dir, "words.txt", &tag, config);
         assert_eq!(runs, if frozen { 1 } else { 5 });
-        let facts: u64 = conn
-            .query_row("SELECT COUNT(*) FROM fact", [], |r| r.get(0))
-            .unwrap();
         assert!(
-            facts >= 2048 * 256,
-            "the synthetic rules must actually emit facts: {facts}"
+            small_facts >= 256 * 256 && facts >= 2048 * 256,
+            "the synthetic rules must actually emit facts: {small_facts} and {facts}"
         );
-        let maxrss_kib: u64 = fs::read_to_string(&rss).unwrap().trim().parse().unwrap();
-        let limit_kib = 96 * 1024;
-        eprintln!("stats peak RSS: {maxrss_kib} KiB (limit {limit_kib} KiB; threads={threads}, frozen={frozen}, compact={compact})");
-        // The 96 MiB limit leaves room for parser and SQLite variance but cannot hold the raw corpus.
-        assert!(maxrss_kib < limit_kib, "--threads {threads}: {facts} facts retained {maxrss_kib} KiB; stats memory must not grow with the corpus");
+        let limit_kib = small_kib + QUEUE_KIB + SLACK_KIB;
+        eprintln!("stats peak RSS: {small_kib} KiB at 256 words, {large_kib} KiB at 2048 words (limit {limit_kib} KiB; threads={threads}, frozen={frozen}, compact={compact})");
+        assert!(
+            large_kib < limit_kib,
+            "--threads {threads}: {facts} facts took {large_kib} KiB against {small_kib} KiB for 8x fewer words; stats memory must not grow with the corpus"
+        );
     }
     fs::remove_dir_all(dir).unwrap();
 }
