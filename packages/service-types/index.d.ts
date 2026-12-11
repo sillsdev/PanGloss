@@ -1486,9 +1486,9 @@ export interface CheckResult {
    */
   fix?: ScriptFix | null;
   /**
-   * For a rejected word (`misspelled`, or `incomplete` with only `invalid_shape`): letters of the word that lie outside the language's inventory, in a script it does not use, and look like no letter of it. Absent when there are none, and always absent for a language with no inventory.
+   * For a rejected word (`misspelled`, or `incomplete` with only `invalid_shape`): letters of the word that lie outside the language's inventory, in a script it does not use, and have no single look-alike in it (they look like none, or like several). Absent when there are none, and always absent for a language with no inventory.
    */
-  foreignLetters: ForeignLetter[];
+  foreignLetters?: ForeignLetter[];
   /**
    * Which form of the word matched: for `accepted`, the form the source accepted; for a FieldWorks decision (`source` `fieldworks`), the form the person's mark was found on.
    */
@@ -1500,7 +1500,7 @@ export interface CheckResult {
   /**
    * For `incomplete`: why the search could not say (`capped`, `capture_capped`, `timed_out`, `invalid_shape`); absent when a cancel stopped it.
    */
-  limits: string[];
+  limits?: string[];
   /**
    * Which kind of resource decided: the language's one spelling source, a grammar or a dictionary, or `fieldworks` when a person's FieldWorks mark decided. Absent for `mixed`, `unknown-language` and `skipped`, where nothing was asked.
    */
@@ -1543,7 +1543,7 @@ export interface ScriptChange {
   toScript: string;
 }
 /**
- * A letter outside the inventory, in a script the inventory does not use, that looks like no inventory letter.
+ * A letter outside the inventory, in a script the inventory does not use, that has no single inventory look-alike (it looks like none, or like several).
  */
 export interface ForeignLetter {
   /**
@@ -1596,7 +1596,7 @@ export interface SuggestGroup {
   /**
    * What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`.
    */
-  limits: string[];
+  limits?: string[];
   /**
    * The most edits this group's search made: for a grammar `maxEdits` (at most 1 without the screen), for a dictionary `maxEdits` capped by the pack manifest's `max_edit_distance`.
    */
@@ -1630,7 +1630,7 @@ export interface Suggestion {
   /**
    * The wrong-script letters of the word as sent that this suggestion replaces, which cost nothing. Absent when the word has none.
    */
-  changes: ScriptChange[];
+  changes?: ScriptChange[];
   /**
    * Damerau-Levenshtein distance over base letters from the word with its wrong-script letters replaced; case, diacritic and script variants are 0.
    */

@@ -517,7 +517,7 @@
           "description": "For `wrong-script`: the word with its look-alike letters replaced, which the language accepts. Absent otherwise."
         },
         "foreignLetters": {
-          "description": "For a rejected word (`misspelled`, or `incomplete` with only `invalid_shape`): letters of the word that lie outside the language's inventory, in a script it does not use, and look like no letter of it. Absent when there are none, and always absent for a language with no inventory.",
+          "description": "For a rejected word (`misspelled`, or `incomplete` with only `invalid_shape`): letters of the word that lie outside the language's inventory, in a script it does not use, and have no single look-alike in it (they look like none, or like several). Absent when there are none, and always absent for a language with no inventory.",
           "items": {
             "$ref": "#/definitions/ForeignLetter"
           },
@@ -564,9 +564,7 @@
         }
       },
       "required": [
-        "status",
-        "limits",
-        "foreignLetters"
+        "status"
       ],
       "type": "object"
     },
@@ -1212,7 +1210,7 @@
       "type": "object"
     },
     "ForeignLetter": {
-      "description": "A letter outside the inventory, in a script the inventory does not use, that looks like no inventory letter.",
+      "description": "A letter outside the inventory, in a script the inventory does not use, that has no single inventory look-alike (it looks like none, or like several).",
       "properties": {
         "at": {
           "description": "The letter's position in the word as sent, counted in code points from 0.",
@@ -4430,7 +4428,6 @@
         "maxEditsApplied",
         "suggestions",
         "complete",
-        "limits",
         "candidatesTried",
         "verified",
         "screenedOut"
@@ -4490,8 +4487,7 @@
       "required": [
         "word",
         "kind",
-        "edits",
-        "changes"
+        "edits"
       ],
       "type": "object"
     },
