@@ -421,12 +421,21 @@ fn fst_unadmitted_grammar_prints_typed_refusal_without_fallback_or_truncation() 
 #[test]
 #[cfg(feature = "old-fst")]
 fn fst_affix_batch_matches_complete_hc_signatures_and_sidecar_availability() {
-    let fixture = pg_conformance_fixtures::require_fixture(
-        "edge-cases",
-        "shared-template-unconstrained-suffix",
-    );
+    // The `sharedsuffix` cell of the suite case `optional-template-composite`.
+    let cell = pg_conformance_fixtures::SuiteCell {
+        case: "optional-template-composite",
+        suffix: "sharedsuffix",
+        letters: &[],
+    };
     let dir = tempfile::tempdir().unwrap();
-    let cases = fixture.load_words_yaml();
+    let grammar_path = dir.path().join("grammar.xml");
+    fs::write(&grammar_path, cell.load_grammar_xml()).unwrap();
+    let mut cases = cell.load_words_yaml();
+    cases.words.retain(|w| {
+        w.note
+            .as_deref()
+            .is_some_and(|n| n.starts_with("[cell sharedsuffix]"))
+    });
     fs::write(
         dir.path().join("words.txt"),
         cases
@@ -443,7 +452,7 @@ fn fst_affix_batch_matches_complete_hc_signatures_and_sidecar_availability() {
         let analyses = dir.path().join(format!("{engine}.jsonl"));
         let output = Command::new(BIN)
             .arg("batch")
-            .arg(fixture.grammar_path())
+            .arg(&grammar_path)
             .arg(dir.path().join("words.txt"))
             .arg("--out")
             .arg(dir.path().join("out.tsv"))

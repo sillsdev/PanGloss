@@ -2,6 +2,7 @@
 
 mod cascade_fuzz;
 
+use pg_conformance_fixtures::{CaseRef, SuiteCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -1079,14 +1080,25 @@ fn conformance_phon_tally(fault: MarkFault, only: Option<&str>) -> ConformanceTa
         (0u64, 0u64, 0u64, 0u64, 0u64);
     let mut misses: Vec<String> = Vec::new();
     let mut through_sites_pairs = 0u64;
-    for fixture in pg_conformance_fixtures::discover() {
+    let cases: Vec<(String, CaseRef)> = if only == Some(EMPTY_PLANT_FIXTURE) {
+        vec![(
+            EMPTY_PLANT_FIXTURE.to_string(),
+            CaseRef::Cell(EMPTY_PLANT_CELL),
+        )]
+    } else {
+        pg_conformance_fixtures::discover()
+            .into_iter()
+            .map(|f| (f.label(), CaseRef::Whole(f)))
+            .collect()
+    };
+    for (label, fixture) in cases {
         if fault != MarkFault::None && !misses.is_empty() {
             break;
         }
-        if only.is_some_and(|o| !fixture.label().contains(o)) {
+        if only.is_some_and(|o| !label.contains(o)) {
             continue;
         }
-        if std::env::var("CASCADE_QUERY_FIXTURE").is_ok_and(|f| !fixture.label().contains(&f)) {
+        if std::env::var("CASCADE_QUERY_FIXTURE").is_ok_and(|f| !label.contains(&f)) {
             continue;
         }
         let listed = fixture.load_words_yaml();
@@ -1160,7 +1172,7 @@ fn conformance_phon_tally(fault: MarkFault, only: Option<&str>) -> ConformanceTa
                                 u64::from(layers.layers[p.layer].sites().is_some());
                             checks += 1;
                             if screen.answer(tokens) == QueryAnswer::No {
-                                misses.push(format!("{} {} {word:?}", fixture.label(), r.xml_id));
+                                misses.push(format!("{} {} {word:?}", label, r.xml_id));
                             }
                         }
                     }
@@ -1207,7 +1219,14 @@ fn a_phonological_query_with_empty_or_narrowed_sites_misses_hc_changed_words() {
 }
 
 /// A fixture whose epenthesis and deletion rules have sites layers, where the empty plant must show.
-const EMPTY_PLANT_FIXTURE: &str = "change-epenthesis-prefix-deletion-chain";
+const EMPTY_PLANT_FIXTURE: &str = "null-prefix-root-initial-deletion-later-suffix";
+
+/// The merged case's `chain` cell (a segment change ahead of the epenthesis and the deletion): the other cells make the whole case a named query refusal.
+const EMPTY_PLANT_CELL: SuiteCell = SuiteCell {
+    case: EMPTY_PLANT_FIXTURE,
+    suffix: "chain",
+    letters: &[],
+};
 
 /// A fixture where dropping one arc into a final state of the sites layer hides a word HC changes.
 const NARROW_PLANT_FIXTURE: &str = "class-deletion-reinsertion-strrep";

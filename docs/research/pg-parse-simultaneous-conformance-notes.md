@@ -20,7 +20,7 @@ application — `"gigugu"` parses (both `u`s' left environments are checked agai
 unrewritten shape), `"gigugi"` does not (the rule is obligatory wherever its environment holds, so
 the un-rewritten form itself never survives).
 
-## `simultaneous-feeding-control-iterative`
+## `simultaneous-feeding`
 
 The identical rule with `multipleApplicationOrder` omitted (Iterative, C#'s default) — the
 mirror-image oracle run. Iterative's cursor re-matches against the shape as mutated so far, so the

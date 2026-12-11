@@ -181,7 +181,7 @@ fn featureless_skipped_optional_nodes_merge_their_spellings() {
     }
 }
 
-/// A rule with a middle context node gives the clean pairing's analyses and no more (`generate-middle-context.tsv`) `td`'s analysis restores an optional `t` where the middle node sits, so the middle node matches that optional node and the skipped `p` nodes widen the match: `asa` gets `R0` and `PRE+R0`, which hc.dll generates but its parser misses (sillsdev/machine#649; fieldworks-parser-conformance `metathesis-middle-context-restored-optional`, PanGloss #763).
+/// A rule with a middle context node gives the clean pairing's analyses and no more (`generate-middle-context.tsv`) `td`'s analysis restores an optional `t` where the middle node sits, so the middle node matches that optional node and the skipped `p` nodes widen the match: `asa` gets `R0` and `PRE+R0`, which hc.dll generates but its parser misses (sillsdev/machine#649; fieldworks-parser-conformance `metathesis-swap-then-gap`, PanGloss #763).
 #[test]
 fn a_middle_context_node_keeps_the_clean_pairing() {
     let xml = include_str!("data/metathesis-match-order/skipped-middle-context.xml");

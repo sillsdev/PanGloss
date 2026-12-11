@@ -10,7 +10,7 @@ copy, bounded metathesis, interdigitation, feature/POS/MPR gates, compounding).
 | cascade / strata | `machine:languages/suffixing-vowel-harmony` (rule CASCADE) | `machine:languages/polysynthetic-stratal-derivation-chain` (cross-STRATUM feed) | `machine:edge-cases/bistratal-overlapping-segment-representation` (per-stratum TABLE) |
 | lexical class | `machine:languages/fusional-realizational-morphology` (allomorph-level stem-name regions) | `machine:languages/suffixing-extension-slot-ordering` (rule-level `requiredStemName`) | -- |
 | allomorph priority | `machine:edge-cases/disjunctive-recheck` (earlier index BLOCKS) | `staging:edge-cases/circumfix-non-first-allomorph-selection` (later index is REACHABLE) | -- |
-| zero morphology | `staging:edge-cases/optional-template-composite` (silent MANDATORY template slot) | `machine:edge-cases/subrule-morphosyntactic-gating` (zero DERIVATION, no template) | -- |
+| zero morphology | `staging:edge-cases/optional-template-composite` (silent MANDATORY template slot) | `machine:edge-cases/category-limited-phonological-rule` (zero DERIVATION, no template) | -- |
 
 **On the source list's slashed mechanism names.** "template order/co-occurrence", "cascade/strata",
 and "feature/POS/MPR gates" each name one mechanism with alternative labels. Group A is written to

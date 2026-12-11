@@ -20,3 +20,5 @@ Synthesis rewrite matchers keep `MatchingMethod.Subsumption` (the `MatcherSettin
 ## Verification
 
 hc.dll (machine `4d9b454d`, `hc-conformance` self-check) on the fixtures' PanGloss expectations: `unspecified-feature-minus-environment` mismatches on `Nata` and `mata`; `unspecified-feature-minus-target` on `aa` and `a`; pinned in `rust/tools/oracle-conformance-known-divergences.json`. Tests: `pg-parse/tests/csharp_port_rewrite.rs` (`unspecified_feature_satisfies_a_minus_environment`, `unspecified_feature_satisfies_a_minus_target`) and `pg-rules/tests/rewrite_gate.rs` (`defaults_allow_matching_the_declared_default_and_absent_default`).
+
+The suite fixture `edge-cases/simultaneous-partial-segment-focus` (fpc ca09a12) is a third witness: its partly specified phoneme `n` authors only some features, so PanGloss answers `kkknk` differently from hc.dll, and the fixture's README names this divergence. The eight differing words are pinned in `rust/tools/oracle-conformance-known-divergences.json` (`pangloss_expectations`); the C# driver cannot read `pangloss_expectations`, so the fixture ID is also in `rust/tools/known-conformance-divergences.txt`.

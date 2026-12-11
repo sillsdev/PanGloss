@@ -1,7 +1,8 @@
 # 141: PanGloss undoes a one-segment deletion as "any number of copies"; hc.dll puts back at most one per place and pass
 
-Kind: behavioural (finds readings hc.dll misses; never loses a correct reading; the metathesis `PRE+R0` and `PRE+R2` readings that a shared star gave are dropped, and they were wrong).
+Kind: behavioural (finds readings hc.dll misses; never loses a correct reading; the metathesis `PRE+R0` and `PRE+R2` readings that a shared star gave are dropped; machine#679's generation-truth ruling keeps them as intended, so dropping them is a gap PanGloss#1102 closes, not a correction).
 Status: temporary: remove when the sillsdev/machine change that gives `Annotation.Iterative` to deletion unapplication lands and the oracle pin moves past it. Then delete this entry; the flag stays. Owner decision 2026-12-05 (no setting; the existing `--remove-redundant-deletion-unapplications=false` returns hc.dll's behaviour). Machine change: sillsdev/machine#670 (stacked on #655). PanGloss follows it exactly, so both engines give the same readings.
+Reference-defect rows: `edge-cases/convergent-deletion-optional-reduplication`, `edge-cases/deletion-cells-affix`, `edge-cases/deletion-cells-cascade`, `edge-cases/deletion-cells-compound-three-roots`, `edge-cases/deletion-cells-infix-compound`, `edge-cases/lexical-lookup-sibling-allomorphs`, `edge-cases/metathesis-context-and-middle-restored-optional` (sillsdev/machine#670, #679). Each row is a temporary divergence from hc.dll; delete a case from this line when its row closes.
 
 For a reader who wants the rule and the examples without the code, see [../deletion-unapplication.md](../deletion-unapplication.md).
 
@@ -19,11 +20,11 @@ Every row below is also a row the grammar generates (forward synthesis of the ro
 
 | Case | Word | hc.dll | PanGloss |
 |---|---|---|---|
-| suite `deletion-reapplications` (DelReapps 1 and 0) | `tuki` | TUKI, TUIIKI, TUIIIKI (DelReapps 1); TUKI (DelReapps 0) | all four roots TUKI, TUIIKI, TUIIIKI, TUIIIIKI at every DelReapps |
+| suite `deletion-cells-affix` (DelReapps 1 and 0) | `tuki` | TUKI, TUIIKI, TUIIIKI (DelReapps 1); TUKI (DelReapps 0) | all four roots TUKI, TUIIKI, TUIIIKI, TUIIIIKI at every DelReapps |
 | suite `lexical-lookup-sibling-allomorphs` | `bu` | no parse | BU (its allomorph `buii` generates `bu`) |
 | local probe, `delT` without `delP` | `ip` | no parse | RIPTT |
 
-These are recorded in `rust/tools/oracle-conformance-known-divergences.json` (`pangloss_expectations`) and `rust/tools/known-conformance-divergences.txt`. The readings hc.dll finds only by accident are kept: kana R6, t R313, RIPTT for `i`, and RKBB and RKBBB (all pinned below). The metathesis readings `PRE+R0` and `PRE+R2` that a star shared between prefix and root would give for `asa` and `+asa` are not given: the prefix and the root would share one star (a wrong reading, removed in both engines by machine#670).
+These are recorded in `rust/tools/oracle-conformance-known-divergences.json` (`pangloss_expectations`) and `rust/tools/known-conformance-divergences.txt`. The readings hc.dll finds only by accident are kept: kana R6, t R313, RIPTT for `i`, and RKBB and RKBBB (all pinned below). The metathesis readings `PRE+R0` and `PRE+R2` that a star shared between prefix and root would give for `asa` and `+asa` are not given today: the prefix and the root would share one star, which machine#670 removes in both engines. The suite's intended answers for `asa` and `+asa` still include them (machine#679 generation truth), so those two rows wait for PanGloss#1102.
 
 ## Not covered
 
@@ -41,9 +42,9 @@ These are recorded in `rust/tools/oracle-conformance-known-divergences.json` (`p
 
 ## Regression coverage
 
-- `pg-parse/tests/deletion_unapplication_pruning.rs`: `ti`/`taai` probes at DelReapps 0, 1 and 2 on and off; the `delT` pair with and without `delP` (`ip`, `i`); suite `deletion-reapplications` (all four `tuki` roots at every DelReapps; hc.dll counts off); suite `lexical-lookup-sibling-allomorphs` (`bu`).
+- `pg-parse/tests/deletion_unapplication_pruning.rs`: `ti`/`taai` probes at DelReapps 0, 1 and 2 on and off; the `delT` pair with and without `delP` (`ip`, `i`); suite `deletion-cells-affix` (all four `tuki` roots at every DelReapps; hc.dll counts off); suite `lexical-lookup-sibling-allomorphs` (`bu`).
 - `pg-conformance-fixtures/src/tests.rs`: `kana` (R6, R7), `t` (R313), `deletion-dead-trigger-stack` (RK, RKB, RKBB, RKBBB), each also replayed against hc.dll's rows with the star off.
-- `pg-parse/tests/metathesis_match_order.rs` `a_context_node_and_a_middle_node_may_both_match_restored_optional_nodes`: `asa` and `+asa` lose `PRE+R0` (the counterpart of C# `DeletionStar_RootAndAffixDoNotShareStar`; red when morphological rules repeat a star); the other `skipped-*` grammars.
+- `pg-parse/tests/metathesis_match_order.rs` `a_context_node_and_a_middle_node_may_both_match_restored_optional_nodes`: `asa` and `+asa` lose `PRE+R0` today (the counterpart of C# `DeletionStar_RootAndAffixDoNotShareStar`; red when morphological rules repeat a star); the loss is the gap tracked by PanGloss#1102, not the intended answer; the other `skipped-*` grammars.
 - `pg-parse/tests/csharp_port_rewrite.rs`: the C# `DeletionRules` ports run with the star off (hc.dll's answers); `deletion_star_reaches_the_repeated_deletion_without_reapplications` is the default.
 - `pg-parse/src/root_trie/tests.rs`: the prefix walk equals `search` on random queries with stars.
-- The conformance gate (`conformance_fixtures_gate`) replays the whole suite; its three rows that differ are the `pangloss_expectations` above.
+- The conformance gate (`conformance_fixtures_gate`) replays the whole suite; the words it still differs on are the `pangloss_expectations` above: the settings runs (`#variant=del-reapps-*`) of the four deletion families have no reference-defect row of their own and are graded on hc.dll's answer, so their words are listed there against PanGloss#1036.

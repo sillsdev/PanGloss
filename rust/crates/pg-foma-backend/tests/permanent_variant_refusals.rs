@@ -1,14 +1,20 @@
 use foma::options::FomaOptions;
-use pg_conformance_fixtures::require_fixture;
+use pg_conformance_fixtures::SuiteCell;
 use pg_foma::replace::{compile_rewrite_rule, rewrite_rule_is_lowerable};
 use pg_grammar::model::{Grammar, PatternNode, PhonRuleDef};
 
 fn grammar() -> Grammar {
-    let grammar = pg_grammar::load(
-        &require_fixture("edge-cases", "right-to-left-bounded-quantifier-rewrite")
-            .load_grammar_xml(),
-    )
-    .unwrap();
+    let mut grammar = SuiteCell {
+        case: "right-to-left-segments-environment",
+        suffix: "bounded-quantifier_bq",
+        letters: &[],
+    }
+    .load_grammar();
+    // The merged case keeps one id-less rule too; the repeat is in the cell's first.
+    grammar.prules.retain(|rule| {
+        matches!(rule, PhonRuleDef::Rewrite(r) if r.xml_id == "prRtlBq_bounded-quantifier_bq")
+    });
+    assert_eq!(grammar.prules.len(), 1);
     let PhonRuleDef::Rewrite(rule) = &grammar.prules[0] else {
         panic!("rewrite fixture")
     };

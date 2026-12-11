@@ -12,26 +12,7 @@ use pg_grammar_model::model::{Grammar, PhonRuleDef};
 use pg_parse::{Morpher, ParseOptions};
 
 /// `(project, kind)` to the cause of a disagreement still open. Empty means the two builders agree everywhere.
-const KNOWN_DISAGREEMENTS: &[(&str, &str, &str)] = &[
-    (
-        "machine:edge-cases/adhoc-prohibition-affix-environment-copies/fieldworks",
-        "compile-cannot-segment:21-words",
-        STALE_WITNESS,
-    ),
-    (
-        "machine:edge-cases/adhoc-prohibition-variant-enclitic-first/fieldworks",
-        "compile-cannot-segment:8-words",
-        STALE_WITNESS,
-    ),
-    (
-        "machine:edge-cases/adhoc-prohibition-variant-msa-copies/fieldworks",
-        "compile-cannot-segment:10-words",
-        STALE_WITNESS,
-    ),
-];
-
-/// The checked-in `project.fwdata` lacks segments its `grammar.xml` has; the suite lists it stale (fpc issue 2, PanGloss #720), so the data is wrong, not either builder.
-const STALE_WITNESS: &str = "stale fieldworks witness (fpc#2, PanGloss#720)";
+const KNOWN_DISAGREEMENTS: &[(&str, &str, &str)] = &[];
 
 /// Where the two builders are compared: an HCLoader `grammar.xml` beside the `fwdata` it came from.
 struct Pair {

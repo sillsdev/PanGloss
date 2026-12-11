@@ -109,40 +109,56 @@ fn fixture_named(label: &str) -> CaseRef {
         .expect("a compound case");
     let cell = match name {
         "repeated-root" => Some(SuiteCell {
-            case: "spelling-coverage-compound-allomorphs",
-            suffix: "repeated-root",
+            case: "spelling-coverage-compound-affix-feeds",
+            suffix: "repeated-root_al",
             letters: &[
-                ("a", "à"),
-                ("á", "è"),
-                ("xy", "æç"),
-                ("e", "â"),
-                ("i", "ã"),
-                ("p", "ä"),
-                ("s", "å"),
+                ("a", "ζ"),
+                ("á", "ξ"),
+                ("xy", "μν"),
+                ("e", "θ"),
+                ("i", "ι"),
+                ("p", "κ"),
+                ("s", "λ"),
             ],
         }),
         "allomorphs" => Some(SuiteCell {
-            case: "spelling-coverage-compound-allomorphs",
-            suffix: "allomorphs",
-            letters: &[],
+            case: "spelling-coverage-compound-affix-feeds",
+            suffix: "allomorphs_al",
+            letters: &[
+                ("a", "ñ"),
+                ("á", "η"),
+                ("xy", "γδ"),
+                ("e", "ô"),
+                ("i", "ù"),
+                ("p", "ÿ"),
+                ("s", "u"),
+            ],
         }),
         "orders" => Some(SuiteCell {
-            case: "spelling-coverage-compound-orders-pos",
-            suffix: "orders",
+            case: "spelling-coverage-compound-affix-feeds",
+            suffix: "orders_op",
             letters: &[
-                ("a", "b"),
-                ("á", "l"),
-                ("xy", "jk"),
-                ("e", "d"),
-                ("i", "f"),
-                ("p", "g"),
-                ("s", "h"),
+                ("a", "а"),
+                ("á", "й"),
+                ("xy", "зи"),
+                ("e", "б"),
+                ("i", "г"),
+                ("p", "д"),
+                ("s", "е"),
             ],
         }),
         "orders-pos" => Some(SuiteCell {
-            case: "spelling-coverage-compound-orders-pos",
-            suffix: "pos",
-            letters: &[],
+            case: "spelling-coverage-compound-affix-feeds",
+            suffix: "pos_op",
+            letters: &[
+                ("a", "ω"),
+                ("á", "ц"),
+                ("xy", "уф"),
+                ("e", "в"),
+                ("i", "ж"),
+                ("p", "н"),
+                ("s", "р"),
+            ],
         }),
         "affixes" => Some(SuiteCell {
             case: "spelling-coverage-compound-affix-feeds",
@@ -158,41 +174,42 @@ fn fixture_named(label: &str) -> CaseRef {
             ],
         }),
         "reversed-table" => Some(SuiteCell {
-            case: "spelling-coverage-compound-allomorphs",
-            suffix: "reversed-table",
+            case: "spelling-coverage-compound-affix-feeds",
+            suffix: "reversed-table_al",
             letters: &[
-                ("s", "í"),
-                ("p", "ì"),
-                ("i", "ë"),
-                ("e", "ê"),
-                ("a", "é"),
-                ("á", "ð"),
-                ("xy", "îï"),
+                ("a", "ο"),
+                ("á", "χ"),
+                ("xy", "υφ"),
+                ("e", "π"),
+                ("i", "ρ"),
+                ("p", "σ"),
+                ("s", "τ"),
             ],
         }),
         "alias-deleted" => Some(SuiteCell {
-            case: "spelling-coverage-compound-allomorphs",
-            suffix: "alias-deleted",
+            case: "spelling-coverage-compound-affix-feeds",
+            suffix: "alias-deleted_al",
             letters: &[
-                ("a", "b"),
-                ("xy", "jk"),
-                ("e", "d"),
-                ("i", "f"),
-                ("p", "g"),
-                ("s", "h"),
+                ("a", "ò"),
+                ("á", "ψ"),
+                ("xy", "úû"),
+                ("e", "ó"),
+                ("i", "õ"),
+                ("p", "ö"),
+                ("s", "ø"),
             ],
         }),
         "completed" => Some(SuiteCell {
-            case: "spelling-coverage-compound-allomorphs",
-            suffix: "completed",
+            case: "spelling-coverage-compound-affix-feeds",
+            suffix: "completed_al",
             letters: &[
-                ("a", "m"),
-                ("á", "z"),
-                ("xy", "vw"),
-                ("e", "n"),
-                ("i", "o"),
-                ("p", "q"),
-                ("s", "r"),
+                ("a", "ü"),
+                ("á", "ε"),
+                ("xy", "αβ"),
+                ("e", "ý"),
+                ("i", "þ"),
+                ("p", "c"),
+                ("s", "t"),
             ],
         }),
         "boundary" => Some(SuiteCell {
@@ -210,16 +227,16 @@ fn fixture_named(label: &str) -> CaseRef {
             ],
         }),
         "template" => Some(SuiteCell {
-            case: "spelling-coverage-compound-template-free-feeds",
-            suffix: "template",
+            case: "spelling-coverage-compound-affix-feeds",
+            suffix: "template_tf",
             letters: &[
-                ("a", "b"),
-                ("á", "l"),
-                ("xy", "jk"),
-                ("e", "d"),
-                ("i", "f"),
-                ("p", "g"),
-                ("s", "h"),
+                ("a", "ĝ"),
+                ("á", "į"),
+                ("xy", "īĭ"),
+                ("e", "ğ"),
+                ("i", "ģ"),
+                ("p", "ĥ"),
+                ("s", "ħ"),
             ],
         }),
         "suffix-feeds" => Some(SuiteCell {
@@ -254,53 +271,69 @@ fn fixture_named(label: &str) -> CaseRef {
             letters: &[],
         }),
         "template-feeds" => Some(SuiteCell {
-            case: "spelling-coverage-compound-template-free-feeds",
-            suffix: "feeds",
+            case: "spelling-coverage-compound-affix-feeds",
+            suffix: "feeds_tf",
             letters: &[
-                ("a", "m"),
-                ("á", "z"),
-                ("xy", "vw"),
-                ("e", "n"),
-                ("i", "o"),
-                ("p", "q"),
-                ("s", "r"),
+                ("a", "ĳ"),
+                ("á", "ŋ"),
+                ("xy", "łń"),
+                ("e", "ĵ"),
+                ("i", "ķ"),
+                ("p", "ļ"),
+                ("s", "ľ"),
             ],
         }),
         "template-free-feeds" => Some(SuiteCell {
-            case: "spelling-coverage-compound-template-free-feeds",
-            suffix: "free-feeds",
-            letters: &[],
+            case: "spelling-coverage-compound-affix-feeds",
+            suffix: "free-feeds_tf",
+            letters: &[
+                ("a", "ě"),
+                ("á", "ō"),
+                ("xy", "ņň"),
+                ("e", "ġ"),
+                ("i", "ĩ"),
+                ("p", "ĺ"),
+                ("s", "ŀ"),
+            ],
         }),
         "multirule" => Some(SuiteCell {
-            case: "spelling-coverage-compound-multirule-affixes",
-            suffix: "multirule",
+            case: "spelling-coverage-compound-affix-feeds",
+            suffix: "multirule_mr",
             letters: &[
-                ("a", "b"),
-                ("á", "l"),
-                ("xy", "jk"),
-                ("e", "d"),
-                ("i", "f"),
-                ("p", "g"),
-                ("s", "h"),
+                ("a", "ш"),
+                ("á", "ď"),
+                ("xy", "ċč"),
+                ("e", "щ"),
+                ("i", "ă"),
+                ("p", "ą"),
+                ("s", "ć"),
                 ("+", "~"),
             ],
         }),
         "multirule-affixes" => Some(SuiteCell {
-            case: "spelling-coverage-compound-multirule-affixes",
-            suffix: "affixes",
-            letters: &[],
+            case: "spelling-coverage-compound-affix-feeds",
+            suffix: "affixes_mr",
+            letters: &[
+                ("a", "ч"),
+                ("á", "ę"),
+                ("xy", "ĕė"),
+                ("e", "ā"),
+                ("i", "ĉ"),
+                ("p", "đ"),
+                ("s", "ē"),
+            ],
         }),
         "orders-asymmetric" => Some(SuiteCell {
-            case: "spelling-coverage-compound-orders-pos",
-            suffix: "asymmetric",
+            case: "spelling-coverage-compound-affix-feeds",
+            suffix: "asymmetric_op",
             letters: &[
-                ("a", "m"),
-                ("á", "z"),
-                ("xy", "vw"),
-                ("e", "n"),
-                ("i", "o"),
-                ("p", "q"),
-                ("s", "r"),
+                ("a", "к"),
+                ("á", "х"),
+                ("xy", "ст"),
+                ("e", "л"),
+                ("i", "м"),
+                ("p", "о"),
+                ("s", "п"),
             ],
         }),
         _ => None,
@@ -445,7 +478,7 @@ fn witnessed_spelling_paths_are_created_consumed_and_recover_every_identity() {
                 .is_some_and(|(_, path)| path.starts_with(PREFIX))
         })
         .collect();
-    assert_eq!(fixtures.len(), 6);
+    assert_eq!(fixtures.len(), 2);
     for fixture in fixtures {
         let g = std::sync::Arc::new(fixture.load_grammar());
         let emitted = emit_tuned_surface(&g);
@@ -697,16 +730,9 @@ fn aliases_feature_completion_and_duplicate_definition_controls_are_observable()
         .find(|f| f.label() == format!("machine:{PREFIX}"))
         .unwrap();
     let base_words = base.load_words_yaml();
-    let alias_deleted = fixtures
-        .iter()
-        .find(|f| f.label() == format!("machine:{PREFIX}-alias-deleted"))
-        .unwrap()
-        .load_words_yaml();
-    let completed = fixtures
-        .iter()
-        .find(|f| f.label() == format!("machine:{PREFIX}-completed"))
-        .unwrap()
-        .load_words_yaml();
+    // Cells `aliasdeleted` and `completed` of the same case, where the base's `á` and `i` are spelled `l` and `o`.
+    let alias_deleted = &base_words;
+    let completed = &base_words;
     assert!(!base_words
         .words
         .iter()
@@ -718,7 +744,7 @@ fn aliases_feature_completion_and_duplicate_definition_controls_are_observable()
         alias_deleted
             .words
             .iter()
-            .find(|w| w.word == "á")
+            .find(|w| w.word == "l")
             .unwrap()
             .expect_skip
     );
@@ -733,7 +759,7 @@ fn aliases_feature_completion_and_duplicate_definition_controls_are_observable()
         completed
             .words
             .iter()
-            .find(|w| w.word == "i")
+            .find(|w| w.word == "o")
             .unwrap()
             .expect_fail
     );

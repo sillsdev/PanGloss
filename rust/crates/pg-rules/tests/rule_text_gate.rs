@@ -496,7 +496,7 @@ fn hand_built_rewrites_print_their_output_and_refuse_what_they_cannot_say() {
     use pg_featstruct::SymbolBits;
     use pg_grammar_model::featsys::FlatIndex;
     use pg_grammar_model::model::{AlphaVar, NatClassId, SimpleContext, VarId};
-    for fixture in
+    'hosts: for fixture in
         pg_conformance_fixtures::discover_scoped(pg_conformance_fixtures::ConformanceScope::All)
     {
         let Ok(mut g) = std::panic::catch_unwind(|| fixture.load_grammar()) else {
@@ -528,6 +528,13 @@ fn hand_built_rewrites_print_their_output_and_refuse_what_they_cannot_say() {
         let (Some(&(f1, p1)), Some(&(f2, p2))) = (signed.first(), signed.get(1)) else {
             continue;
         };
+        // A host that folds several cells can lead with a rule that does not print by itself, so it cannot carry the hand-built cases.
+        if rule_text(&g, &g.prules[slot], 0, surface)
+            .output_match_pattern
+            .is_none()
+        {
+            continue;
+        }
         let mut class = |pairs: Vec<(FlatIndex, SymbolBits)>| {
             g.natural_classes
                 .push(pg_grammar_model::model::NaturalClass {
@@ -594,6 +601,8 @@ fn hand_built_rewrites_print_their_output_and_refuse_what_they_cannot_say() {
                 Ok(format!("/ [+{n2}] _")),
             ),
         ];
+        let expected = cases.len();
+        let mut ran = 0usize;
         for (label, lhs, rhs, left, want) in cases {
             let Some(PhonRuleDef::Rewrite(r)) = g.prules.get_mut(slot) else {
                 unreachable!()
@@ -607,6 +616,15 @@ fn hand_built_rewrites_print_their_output_and_refuse_what_they_cannot_say() {
             let text = rule_text(&g, &g.prules[slot], 0, stratum_table);
             match want {
                 Ok(pattern) => {
+                    // A folded host whose segments leave the two hand-picked features unset cannot say the hand-built output; the next host carries the cases.
+                    if label == "merge"
+                        && text.output_match_pattern.is_none()
+                        && text
+                            .output_unprintable
+                            .contains(&("outputMatchPattern", "output_underspecified_segments"))
+                    {
+                        continue 'hosts;
+                    }
                     // The deletion's environment is the left side only: `_` follows it.
                     let pattern = if label == "deletion" {
                         format!("/ [+{n2}] _")
@@ -631,7 +649,12 @@ fn hand_built_rewrites_print_their_output_and_refuse_what_they_cannot_say() {
                     );
                 }
             }
+            ran += 1;
         }
+        assert_eq!(
+            ran, expected,
+            "the hosting grammar must run every hand-built case"
+        );
         return;
     }
     panic!("no grammar offers two signed features and a rewrite rule");

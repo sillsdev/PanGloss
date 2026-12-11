@@ -218,7 +218,7 @@ the change cannot alter parse outcomes.
   "must avoid `Quantifier`" is now **stale** as a description of what `pattern_slots` does.
 
   **Not yet reproduced — deliberately stated as structural, not measured.** The existing fixture
-  `conformance-staging/edge-cases/right-to-left-bounded-quantifier-rewrite` does not detect it: its
+  `conformance-staging/edge-cases/right-to-left-segments-environment` does not detect it: its
   quantifier wraps a SINGLE `<SimpleContext>` (`grammar.xml:78`), so its children list is trivially
   palindromic and the shallow reverse is accidentally correct. The first task of any fix is to author
   a multi-child-quantifier RTL fixture and confirm the miss before changing `reversed_slots`.

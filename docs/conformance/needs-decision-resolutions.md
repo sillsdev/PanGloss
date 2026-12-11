@@ -119,7 +119,7 @@ is this a candidate for a declared permanent scope boundary the way `MprGroupOve
 propose-and-confirm invariant (the proposer may overapproximate; it may never omit) and is precisely
 why RTL rewrite is `ConfirmOnly` rather than `Admit`. Configuration key
 `metathesis.faithful-reversal-swap`, alongside the existing `metathesis.faithful-swap-construction`.
-Fixture: `right-to-left-metathesis-reversal`, pattern basis already authored in
+Fixture: `right-to-left-segments-environment`, pattern basis already authored in
 `docs/conformance/representative-typology-basis.md` §"Metathesis — right-to-left".
 
 ---

@@ -45,7 +45,7 @@ impl Bucket {
 
 // Both divergence directions remain visible; recall and soundness are hard zero-defect invariants.
 
-// oracle_exact 157, compiles_but_misses 1, refused 120 at suite pin 0883e20 (adds the suite case duplicate-slot-name, exact); before that oracle_exact 156, compiles_but_misses 1, refused 120 at suite pin 3c3f3873 (adds the suite cases class-conditioned-allomorph-does-not-block, stem-name-elsewhere-allomorph and excluded-classes-any-of, all exact); before that oracle_exact 146, compiles_but_misses 1, refused 120 at suite pin cad833e (adds the staged duplicate-environments-free-fluctuate cell, exact; before that adds the suite cases infix-split-root-allomorph-word-boundary-environment and infix-split-root-allomorph-environment-compound, both exact; before that at suite pin 84a083c adds metathesis-middle-context-restored-optional, refused; before that the five staged cases moved to the pin, all still refused; adds metathesis-middle-context-boundary-right-to-left, refused; before that at suite pin da9f2f4 adds the staged metathesis-deletion-restores-segment-between-switches-rtl cell, refused by the tuned backend; adds the two staged #735 simultaneous-overlap cells, both refused by the surface-probe envelope for feature-class outputs; adds same-form-allomorphs-by-class, same-form-allomorphs-by-environment, stem-name-multi-feature-region and compound-output-inflection-class, all exact; before that 238d52b added deletion-elsewhere-pair-root-recovery, exact, and multisymbol-environment-containment, refused for the character-table spelling-closure predicate), where the suite merged many cases into shared grammars and the staged compound-depth-mpr-restricted cell is refused; earlier moves are in git history.
+// oracle_exact 157, compiles_but_misses 1, refused 120 at suite pin 0883e20 (adds the suite case duplicate-slot-name, exact); before that oracle_exact 156, compiles_but_misses 1, refused 120 at suite pin 3c3f3873 (adds the suite cases same-form-allomorphs-by-class, stem-name-restricted-root-allomorph and excluded-classes-any-of, all exact); before that oracle_exact 146, compiles_but_misses 1, refused 120 at suite pin cad833e (adds the staged duplicate-environments-free-fluctuate cell, exact; before that adds the suite cases infix-split-root-allomorph-environment and infix-split-root-allomorph-environment, both exact; before that at suite pin 84a083c adds metathesis-swap-then-gap, refused; before that the five staged cases moved to the pin, all still refused; adds metathesis-middle-context-boundary-right-to-left, refused; before that at suite pin da9f2f4 adds the staged metathesis-deletion-restores-segment-between-switches cell, refused by the tuned backend; adds the two staged #735 simultaneous-overlap cells, both refused by the surface-probe envelope for feature-class outputs; adds same-form-allomorphs-by-class, disjunctive-recheck, stem-name-restricted-root-allomorph and compound-output-inflection-class, all exact; before that 238d52b added deletion-elsewhere-pair-root-recovery, exact, and multisymbol-environment-containment, refused for the character-table spelling-closure predicate), where the suite merged many cases into shared grammars and the staged compound-depth-mpr-restricted cell is refused; earlier moves are in git history.
 const EXPECTED: &[(EmissionStrategy, Bucket)] = &[(
     EmissionStrategy::TunedSurfaceProbed,
     Bucket {
@@ -76,14 +76,14 @@ const AMBIGUOUS_DISAGREEMENT_FIXTURE: &str = "machine:edge-cases/alpha-variable-
 const BOUNDARY_NARROWING_FIXTURE: &str = "machine:edge-cases/boundary-narrowing-probe";
 
 const PARTIAL_CLASS_DISAGREEMENT_FIXTURES: &[&str] =
-    &["machine:edge-cases/partial-class-disagree-bounded-ltr-left"];
+    &["machine:edge-cases/nullable-disagree-bounded-ltr-left"];
 
 // Phonology-altered copies require a typed refusal until the proposal relation preserves them.
 const COPY_AGREEMENT_FEATURELESS_REDUP: &str =
     "machine:edge-cases/copy-agreement-featureless-redup";
 
 const FEATURE_CLASS_BOUNDED_RTL_FIXTURE: &str =
-    "machine:edge-cases/ambiguous-disagree-feature-class-bounded-rtl";
+    "machine:edge-cases/nullable-disagree-bounded-ltr-left";
 
 // Symbolic epenthesis must refuse rather than silently omit C#-accepted analyses.
 const REWRITE_DEFAULT_EPENTHESIS: &str = "staging:edge-cases/rewrite-default-epenthesis";

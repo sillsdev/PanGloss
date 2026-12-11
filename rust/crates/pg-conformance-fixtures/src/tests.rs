@@ -1131,6 +1131,51 @@ fn only_word_rows_of_kind_reference_defect_are_read() {
     assert_eq!(words, ["ats", "asa", "+sp"]);
 }
 
+/// PROTOCOL.md section 12: `variant` names a settings run of the word, `shapes` is a whole-case loader key; the same word may carry a default row and one row per variant.
+#[test]
+fn variant_and_shapes_keys_are_read_and_a_variant_row_is_its_own_row() {
+    let yaml = r#"
+version: 1
+exceptions:
+  - case: edge-cases/loader
+    kind: pending-upstream
+    ref: "jira:LT-1"
+    ref_type: issue
+    affects: loader
+    reason: "x"
+    shapes:
+      - derivational-rule/subrule/RequiredEnvironments
+  - case: edge-cases/cells
+    word: gbb
+    kind: reference-defect
+    ref: "sillsdev/machine#679"
+    ref_type: issue
+    affects: engine
+    reason: "default run"
+    intended: "R0|gbb"
+  - case: edge-cases/cells
+    word: gbb
+    variant: del-reapps-two
+    kind: reference-defect
+    ref: "sillsdev/machine#679"
+    ref_type: issue
+    affects: engine
+    reason: "variant run"
+    intended: "R0|gbb"
+"#;
+    let rows = parse_reference_defect_rows(yaml).unwrap();
+    let keys: Vec<_> = rows.iter().map(ReferenceDefectRow::key).collect();
+    assert_eq!(
+        keys,
+        [
+            "edge-cases/cells gbb",
+            "edge-cases/cells gbb@del-reapps-two"
+        ]
+    );
+    assert_eq!(rows[0].variant, None);
+    assert_eq!(rows[1].variant.as_deref(), Some("del-reapps-two"));
+}
+
 #[test]
 fn an_intended_value_is_no_parse_or_signatures_joined_by_semicolon_space() {
     assert_eq!(intended_multiset("no parse"), Ok(Vec::new()));

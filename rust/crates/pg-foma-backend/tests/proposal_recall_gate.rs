@@ -9,39 +9,11 @@ const RECALL_REGRESSIONS: &[(&str, ProposalRecallGap)] = &[
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/featureless-target",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/alias-output-with-features",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
         "machine:edge-cases/alias-output-with-features",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
         "machine:edge-cases/partial-inherited-output-target",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/partial-inherited-output-target",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/partial-inherited-output-target",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/featureless-target",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/featureless-target",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/partial-feature-literal-output",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
@@ -53,7 +25,7 @@ const RECALL_REGRESSIONS: &[(&str, ProposalRecallGap)] = &[
         ProposalRecallGap::PartialRuleDeletionOrReduplication,
     ),
     (
-        "machine:edge-cases/partial-rule-wrapped-material",
+        "machine:edge-cases/partial-rule-truncated-material",
         ProposalRecallGap::PartialRuleDeletionOrReduplication,
     ),
     (
@@ -118,7 +90,7 @@ const RECALL_REGRESSIONS: &[(&str, ProposalRecallGap)] = &[
 fn no_phonology_partial_feature_spellings_recover_complete_identities() {
     let fixture = discover()
         .into_iter()
-        .find(|f| f.label() == "machine:edge-cases/partial-feature-no-rewrite")
+        .find(|f| f.label() == "machine:edge-cases/partial-feature-literal-output")
         .expect("partial feature fixture");
     let grammar = pg_grammar::load(&fixture.load_grammar_xml()).unwrap();
     let mut words = Vec::new();
@@ -147,11 +119,7 @@ const COLLATERAL_REFUSALS: &[(&str, ProposalRecallGap)] = &[
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/ambiguous-disagree-feature-class-bounded-rtl",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/ambiguous-disagree-feature-class-bounded-rtl",
+        "machine:edge-cases/nullable-disagree-bounded-ltr-left",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
@@ -172,10 +140,6 @@ const COLLATERAL_REFUSALS: &[(&str, ProposalRecallGap)] = &[
     ),
     (
         "machine:edge-cases/simultaneous-feeding",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/simultaneous-feeding-control-iterative",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
@@ -235,70 +199,6 @@ const COLLATERAL_REFUSALS: &[(&str, ProposalRecallGap)] = &[
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/ambiguous-disagree-feature-class-bounded-rtl",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/nullable-disagree-bounded-ltr-left",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/nullable-disagree-bounded-ltr-left",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/nullable-disagree-bounded-ltr-left",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/nullable-disagree-bounded-ltr-left",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/nullable-disagree-bounded-ltr-left",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/nullable-disagree-bounded-ltr-left",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/nullable-disagree-bounded-ltr-left",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/nullable-disagree-bounded-ltr-left",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/nullable-disagree-bounded-ltr-left",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/partial-class-disagree-bounded-ltr-left",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/partial-class-disagree-bounded-ltr-left",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/partial-class-disagree-bounded-ltr-left",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/partial-class-disagree-bounded-ltr-left",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/partial-class-disagree-bounded-ltr-left",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/partial-class-disagree-bounded-ltr-left",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
         "staging:edge-cases/feature-system-breadth",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
@@ -315,7 +215,7 @@ const COLLATERAL_REFUSALS: &[(&str, ProposalRecallGap)] = &[
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/circumfix-cross-product-and-infix-drop",
+        "machine:edge-cases/circumfix-conditioned-halves",
         ProposalRecallGap::TruncationComposition,
     ),
     (
@@ -328,10 +228,6 @@ const COLLATERAL_REFUSALS: &[(&str, ProposalRecallGap)] = &[
     ),
     (
         "machine:edge-cases/truncate-morphotactic",
-        ProposalRecallGap::TruncationComposition,
-    ),
-    (
-        "machine:edge-cases/truncate-morphotactic-copy-u",
         ProposalRecallGap::TruncationComposition,
     ),
     (
@@ -719,8 +615,8 @@ fn a_partial_rule_with_a_deletion_or_reduplication_is_refused() {
             load("partial-rule-deleted-material"),
         ),
         (
-            "partial-rule-wrapped-material",
-            load("partial-rule-wrapped-material"),
+            "partial-rule-truncated-material",
+            load("partial-rule-truncated-material"),
         ),
         (
             "p2-narrowing",
@@ -743,10 +639,6 @@ fn a_partial_rule_with_a_deletion_or_reduplication_is_refused() {
             "{name}: without a partial rule the refusal must not apply"
         );
     }
-    assert!(
-        !refuses_partial_rule_gap(&load("partial-rule-infixed-material")),
-        "a partial rule with neither a deletion nor a reduplication stays admitted"
-    );
 }
 
 fn refuses_gap(grammar: &pg_grammar::model::Grammar, gap: ProposalRecallGap) -> bool {

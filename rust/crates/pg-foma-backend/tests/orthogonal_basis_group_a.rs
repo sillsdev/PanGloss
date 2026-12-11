@@ -3,7 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pg_conformance_fixtures::{assert_matches_oracle, FixtureRef, Root, WordsYaml};
+use pg_conformance_fixtures::{
+    assert_matches_oracle, CaseRef, FixtureRef, Root, SuiteCell, WordsYaml,
+};
 use pg_foma_backend::parity::OccurrenceIdentities;
 use pg_grammar::chardef::CharDefKind;
 use pg_grammar::model::{
@@ -185,11 +187,11 @@ const EX_ZERO_MORPH_ZERO_DERIVATION: &Exercise = &Exercise {
     mechanism: Mechanism::ZeroMorphology,
     root: Root::Machine,
     category: "edge-cases",
-    name: "subrule-morphosyntactic-gating",
+    name: "category-limited-phonological-rule",
     independent_falsifier:
         "this zero morpheme is DISAMBIGUATING, not ambiguity-creating: it changes only the \
          category, and its sole observable trace is that a downstream category-gated rewrite fires. \
-         So `bat` must have exactly one analysis WITH it and `pat` exactly one WITHOUT it -- the \
+         So `fdh` must have exactly one analysis WITH it and `gdh` exactly one WITHOUT it -- the \
          second half is an OVER-generation falsifier (a spuriously insertable zero morpheme) that \
          the other exercise structurally cannot have, because there the zero morpheme genuinely is \
          insertable everywhere.",
@@ -216,6 +218,18 @@ const EXERCISES: &[&Exercise] = &[
 // (category, name) alone is a unique key across both roots, so `exercise.root` is never part of the lookup.
 fn fixture_of(exercise: &Exercise) -> FixtureRef {
     pg_conformance_fixtures::require_fixture(exercise.category, exercise.name)
+}
+
+/// What the exercise loads: the zero-derivation exercise is the `gating` cell of a folded case.
+fn case_of(exercise: &Exercise) -> CaseRef {
+    if exercise.name == "category-limited-phonological-rule" {
+        return CaseRef::Cell(SuiteCell {
+            case: exercise.name,
+            suffix: "gating",
+            letters: &[],
+        });
+    }
+    CaseRef::Whole(fixture_of(exercise))
 }
 
 fn load(xml: &str, label: &str) -> Grammar {
@@ -439,10 +453,10 @@ fn occurrences_for(
 }
 
 fn run_exercise(exercise: &Exercise) -> ExerciseRun {
-    let fixture = fixture_of(exercise);
-    let label = fixture.label();
-    let grammar = load(&fixture.load_grammar_xml(), &label);
-    let words = fixture.load_words_yaml();
+    let label = fixture_of(exercise).label();
+    let case = case_of(exercise);
+    let grammar = load(&case.load_grammar_xml(), &label);
+    let words = case.load_words_yaml();
 
     assert!(
         words.skip_in_generic_replay().is_none(),
@@ -1741,18 +1755,18 @@ fn zero_morphology_exercise_zero_derivation_changes_only_category() {
 
     // -- BOTTOM end.
     run.expect_identities(
-        "pat",
+        "gdh",
         1,
         "the un-derived word: the zero morpheme is NOT applied, so the category-gated rewrite is \
          not licensed",
     );
     run.expect_identities(
-        "bat",
+        "fdh",
         1,
         "the derived word: the zero morpheme IS applied, licensing the category-gated rewrite",
     );
 
-    let underived = run.sole_sequence("pat");
+    let underived = run.sole_sequence("gdh");
     assert_eq!(
         underived.len(),
         1,
@@ -1765,7 +1779,7 @@ fn zero_morphology_exercise_zero_derivation_changes_only_category() {
          over-generation falsifier the silent-template-slot exercise structurally cannot have."
     );
 
-    let derived = run.sole_sequence("bat");
+    let derived = run.sole_sequence("fdh");
     assert_eq!(
         derived.len(),
         2,
@@ -1787,8 +1801,8 @@ fn zero_morphology_exercise_zero_derivation_changes_only_category() {
             .unwrap_or_else(|| panic!("{label}: {word:?} is not pinned in this fixture"))
     };
     assert_eq!(
-        pinned("pat"),
-        pinned("bat"),
+        pinned("gdh"),
+        pinned("fdh"),
         "{label}: the un-derived and derived surfaces must be the SAME length -- that equality is \
          the direct statement that the zero morpheme contributed no segment, since one of the two \
          carries an extra morpheme and neither carries an extra character"
@@ -1855,14 +1869,14 @@ fn group_a_basis_has_two_independent_exercises_per_mechanism() {
 
     // Every named fixture really exists and really loads; silently skipping one would test nothing.
     for exercise in EXERCISES {
-        let fixture = fixture_of(exercise);
-        let label = fixture.label();
-        let grammar = load(&fixture.load_grammar_xml(), &label);
+        let label = fixture_of(exercise).label();
+        let case = case_of(exercise);
+        let grammar = load(&case.load_grammar_xml(), &label);
         assert!(
             !grammar.strata.is_empty(),
             "{label}: a grammar with no stratum cannot exercise anything"
         );
-        let words = fixture.load_words_yaml();
+        let words = case.load_words_yaml();
         assert!(
             !words.words.is_empty(),
             "{label}: a fixture with no pinned words is not an exercise"

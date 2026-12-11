@@ -483,7 +483,11 @@ fn whole_rule(g: &Grammar, label: &str, shard: Option<usize>, tally: &mut Tally)
 
 const SHARDS: usize = 16;
 /// Grammars whose strings dominate the run, so their strings are dealt out across every shard.
-const SPREAD: &[&str] = &["ambiguous-disagree-feature-class-bounded-rtl"];
+const SPREAD: &[&str] = &[
+    "nullable-disagree-bounded-ltr-left",
+    "deletion-cells-affix",
+    "simultaneous-subrule-genuine-overlap",
+];
 
 /// Runs the grammars owned by `shard` plus its share of the spread grammars; a single-grammar env run is unsharded.
 fn whole_rule_shard(shard: usize) {

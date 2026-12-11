@@ -13,7 +13,7 @@ use pg_parse::{Morpher, ParseOptions};
 
 use common::gate_template::{mrule_id_of, recall_reachable};
 
-const FIXTURE: &str = "circumfix-cross-product-and-infix-drop";
+const FIXTURE: &str = "circumfix-conditioned-halves";
 
 /// Loads the fixture's `grammar.xml` directly off disk -- the same grammar the oracle replays, never a drifting inline copy.
 fn load_fixture() -> Grammar {

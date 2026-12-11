@@ -234,7 +234,7 @@ fixtures account for all six new cells, as recorded in the complete
 | TemplatedUnderlyingTokens | 99 / 6 / 25 / 0 | 101 / 6 / 25 / 0 |
 | PlanComposed | 43 / 2 / 82 / 3 | 44 / 2 / 83 / 3 |
 
-`guess-roots-settings` adds an exact cell on each backend. `deletion-reapplications`
+`guess-roots-settings` adds an exact cell on each backend. `deletion-cells-affix`
 adds exact cells on TunedSurfaceProbed and TemplatedUnderlyingTokens and a typed
 refusal on PlanComposed. The scoreboard measures its own default grammar/word
 inputs; this does not establish support for every named settings variant. Those

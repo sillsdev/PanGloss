@@ -99,11 +99,13 @@ mod tests {
 
     #[test]
     fn fst_session_matches_hc_identity_multisets_for_affix_conformance_cases() {
-        let fixture = pg_conformance_fixtures::require_fixture(
-            "edge-cases",
-            "shared-template-unconstrained-suffix",
-        );
-        let grammar = std::sync::Arc::new(fixture.load_grammar());
+        // The `sharedsuffix` cell of the suite case `optional-template-composite`.
+        let cell = pg_conformance_fixtures::SuiteCell {
+            case: "optional-template-composite",
+            suffix: "sharedsuffix",
+            letters: &[],
+        };
+        let grammar = std::sync::Arc::new(cell.load_grammar());
         let morpher = pg_parse::EngineConfig::cli()
             .with_work_cap(usize::MAX)
             .with_capture_cap(None)
@@ -111,7 +113,12 @@ mod tests {
             .with_guess(Some(false))
             .build(grammar.clone());
         let mut session = Session::compile(&grammar).unwrap();
-        let cases = fixture.load_words_yaml();
+        let mut cases = cell.load_words_yaml();
+        cases.words.retain(|w| {
+            w.note
+                .as_deref()
+                .is_some_and(|n| n.starts_with("[cell sharedsuffix]"))
+        });
         assert!(!cases.words.is_empty());
         let mut identities = 0;
         for case in cases.words {

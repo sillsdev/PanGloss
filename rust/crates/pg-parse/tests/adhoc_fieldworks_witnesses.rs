@@ -22,6 +22,52 @@ fn bundled_witness_counts(case: &str, bundled: &[u8]) -> Vec<(String, usize, usi
     witness_counts_of(case, &project)
 }
 
+/// A witness bundled with the former case's letters, checked against one cell of the folded suite case: the cell's words are spelled back into those letters, and `letters` is that cell's former-to-cell map.
+fn bundled_cell_witness_counts(
+    case: &str,
+    cell: &str,
+    letters: &[(&str, &str)],
+    bundled: &[u8],
+) -> Vec<(String, usize, usize)> {
+    let temp = tempfile::tempdir().expect("temporary project directory");
+    let project = temp.path().join("project.fwdata");
+    std::fs::write(&project, bundled).expect("write bundled FieldWorks witness");
+    let (snapshot, _report) = pg_fwdata::import_file(&project).unwrap();
+    let (grammar, _warnings) = compile_grammar(&snapshot).unwrap();
+    let morpher = Morpher::new(std::sync::Arc::new(grammar), usize::MAX);
+    let marker = format!("[cell {cell}]");
+    require_fixture("edge-cases", case)
+        .load_words_yaml()
+        .words
+        .iter()
+        .filter(|entry| {
+            entry
+                .note
+                .as_deref()
+                .is_some_and(|n| n.starts_with(&marker))
+        })
+        .map(|entry| {
+            let former: String = entry
+                .word
+                .chars()
+                .map(|c| {
+                    let c = c.to_string();
+                    letters
+                        .iter()
+                        .find(|(_, to)| *to == c)
+                        .map_or(c, |(from, _)| from.to_string())
+                })
+                .collect();
+            let out = morpher.parse_word_opts(&former, &ParseOptions::default());
+            assert!(
+                !out.invalid_shape && !out.capped && !out.timed_out && !out.guessed,
+                "{case}/{former}: parse did not complete cleanly"
+            );
+            (former, out.structured.len(), entry.parses.len())
+        })
+        .collect()
+}
+
 fn witness_counts_of(case: &str, project: &std::path::Path) -> Vec<(String, usize, usize)> {
     let fixture = require_fixture("edge-cases", case);
     assert!(project.is_file(), "{case}: missing {}", project.display());
@@ -160,17 +206,27 @@ fn project_without_a_vernacular_writing_system_is_refused() {
 
 #[test]
 fn fieldworks_witness_of_complex_form_ref_variant_matches_the_oracle() {
-    assert_bundled_witness_agrees(
+    assert_counts_agree(
         "variant-complex-form-ref-senseless-entry",
-        include_bytes!("data/variant-complex-form-ref-senseless-entry/project.fwdata"),
+        bundled_cell_witness_counts(
+            "variant-complex-form-ref-senseless-entry",
+            "cf",
+            &[],
+            include_bytes!("data/variant-complex-form-ref-senseless-entry/project.fwdata"),
+        ),
     );
 }
 
 #[test]
 fn fieldworks_witness_of_clitic_typed_variant_matches_the_oracle() {
-    assert_bundled_witness_agrees(
+    assert_counts_agree(
         "variant-clitic-typed-form",
-        include_bytes!("data/variant-clitic-typed-form/project.fwdata"),
+        bundled_cell_witness_counts(
+            "variant-complex-form-ref-senseless-entry",
+            "ct",
+            &[("a", "h"), ("e", "j"), ("k", "l"), ("t", "n"), ("u", "p")],
+            include_bytes!("data/variant-clitic-typed-form/project.fwdata"),
+        ),
     );
 }
 

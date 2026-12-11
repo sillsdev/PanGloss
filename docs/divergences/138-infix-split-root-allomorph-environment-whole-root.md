@@ -3,7 +3,9 @@
 Kind: behavioural (C# defect, sillsdev/machine#630, confirmed reference defect).
 Status: temporary: remove when machine#630 lands and the oracle pin moves. Then delete this entry. Upstream: sillsdev/machine#630 (open; the fix in #631 was closed unmerged) and the suite cases named below in sillsdev/fieldworks-parser-conformance (fpc#121 at cad833e4), whose `status.yaml` `reference-defect` rows give the intended answers, derived from the #631 build on d492d100. Owner ruling 2026-12-03: a split root's allomorph environment is evaluated over the whole span, in both directions. Owner decision 2026-12-02: PanGloss gives the answer a fixed Machine will give.
 
-Reference-defect rows: `edge-cases/infix-split-root-allomorph-environment` (`ginabas`), `edge-cases/infix-split-root-allomorph-word-boundary-environment` (`ginabas`, `ginabs`), `edge-cases/infix-split-root-allomorph-environment-compound` (`ginabasgabas`), `edge-cases/discontinuous-morph-environment` (`zuexbu`, `zuixdu`) (sillsdev/machine#630).
+Reference-defect rows: `edge-cases/infix-split-root-allomorph-environment`, `edge-cases/discontinuous-morph-environment` (sillsdev/machine#630).
+
+Words: `ginabas`, `ginabs`, `ginabasgabas` and the circumfix word `ðíóééïòêòëîì` (PanGloss still lacks it: PanGloss#1141) in the first fixture; `zuexbu`, `zuixdu` in the second.
 
 ## Decision
 
@@ -14,9 +16,9 @@ PanGloss tests a root's own required environments and its disjunctive candidates
 | case | word | hc.dll today | PanGloss (intended) |
 |---|---|---|---|
 | `infix-split-root-allomorph-environment` (`gabs / _ V`) | `ginabas` | no parse | `ROOT+INF\|ginabas` |
-| `infix-split-root-allomorph-word-boundary-environment` (`gabs / # _ #`) | `ginabas` | `ROOT+INF\|ginabas` | no parse |
+| `infix-split-root-allomorph-environment` (`gabs / # _ #`) | `ginabas` | `ROOT+INF\|ginabas` | no parse |
 | same | `ginabs` | no parse | `ROOT+INF\|ginabs` |
-| `infix-split-root-allomorph-environment-compound` (`gabs / # _ V`, compound) | `ginabasgabas` | no parse | `ROOT+INF\|ginabasgabas` (control `dinom`: `FREE+INF\|dinom`) |
+| `infix-split-root-allomorph-environment` (`gabs / # _ V`, compound) | `ginabasgabas` | no parse | `ROOT+INF\|ginabasgabas` (control `dinom`: `FREE+INF\|dinom`) |
 | `discontinuous-morph-environment` (required `/ _ u`) | `zuexbu`, `zuixdu` | no parse | `BADONE+BINF+SUFB\|zuexbu`, `BADTWO+BINF+SUFB\|zuixdu` |
 | all the cases' other words, `gabsa`, `gabas`, ... | | parse or no parse | unchanged |
 

@@ -1966,7 +1966,7 @@ try {
 	Assert-HcXmlLacksSegmentDefinition -BaseHcXmlPath (Join-Path $baseProjectedOut 'MPBase.hc.xml') -CloneHcXmlPath (Join-Path $emptyProjectedOut 'MPBase.hc.xml') -Representation 'k' -Label 'empty-phoneme-inventory'
 
 	# --- Negative: a fixture with a SegmentNaturalClass, requireUnreferenced must refuse and delete nothing. ---
-	$negativeCandidates = @('disjunctive-recheck', 'free-fluctuating-allomorph-pair', 'strrep-identity', 'diacritic-segments', 'loader-pattern-shapes')
+	$negativeCandidates = @('disjunctive-recheck', 'strrep-identity', 'diacritic-segments', 'loader-pattern-shapes')
 	$negativeFixtureUsed = $null
 	$negativeFwdata = $null
 	foreach ($candidate in $negativeCandidates) {

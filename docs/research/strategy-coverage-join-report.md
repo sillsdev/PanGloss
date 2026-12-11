@@ -131,18 +131,18 @@ truncated to 2 + a count where long; rerun the example for the full lists.
 | PlanComposed | IterativeRewrite | Represents | unsupported | m:edge-cases/feature-system-breadth; m:languages/metathesis-phase-isolation; +6 more |
 | PlanComposed | SimultaneousRewrite | Represents | unsupported | m:languages/suffixing-vowel-harmony; m:languages/templatic-root-modification; s:edge-cases/simultaneous-subrule-genuine-overlap |
 | PlanComposed | LeftToRightRewrite | Represents | unsupported | m:edge-cases/mpr-gated-exception; s:edge-cases/backend-gated-generic; s:edge-cases/deletion-reduplication-exception-composite |
-| PlanComposed | RightToLeftRewrite | Represents | unsupported | m:edge-cases/right-to-left-anchor-environment; s:edge-cases/right-to-left-bounded-quantifier-rewrite; +2 more |
+| PlanComposed | RightToLeftRewrite | Represents | unsupported | m:edge-cases/right-to-left-anchor-environment; s:edge-cases/right-to-left-segments-environment; +2 more |
 | PlanComposed | Metathesis | Represents | unsupported | m:edge-cases/feature-system-breadth; m:edge-cases/metathesis-comparison-crash; +4 more |
 | PlanComposed | Epenthesis | Represents | unsupported | m:edge-cases/feature-system-breadth; m:languages/metathesis-phase-isolation; +6 more |
-| PlanComposed | SubruleGating | Represents | unsupported | m:edge-cases/subrule-morphosyntactic-gating |
+| PlanComposed | SubruleGating | Represents | unsupported | m:edge-cases/category-limited-phonological-rule |
 | PlanComposed | CircumfixOutputAction | RepresentsWithKnownGap | agreed | m:edge-cases/diacritic-segments |
 | PlanComposed | Reduplication | Represents | unsupported | m:languages/metathesis-phase-isolation; m:languages/suffixing-extension-slot-ordering; +3 more |
 | PlanComposed | CoOccurrenceConstraint | Represents | agreed | m:languages/suffixing-evidential-adjacency-chain |
 | PlanComposed | NaturalClassDefinition | Represents | agreed | m:edge-cases/diacritic-segments; m:edge-cases/strrep-identity |
 | PlanComposed | MultiTable | Represents | agreed | m:edge-cases/bistratal-overlapping-segment-representation |
-| PlanComposed | QuantifierPattern | Represents | unsupported | m:edge-cases/loader-pattern-shapes; s:edge-cases/right-to-left-bounded-quantifier-rewrite; +1 more |
+| PlanComposed | QuantifierPattern | Represents | unsupported | m:edge-cases/loader-pattern-shapes; s:edge-cases/right-to-left-segments-environment; +1 more |
 | PlanComposed | StemName | Represents | agreed | m:edge-cases/stem-name-restricted-root-allomorph |
-| PlanComposed | FreeFluctuation | Represents | agreed | m:edge-cases/disjunctive-recheck; m:edge-cases/free-fluctuating-allomorph-pair; m:languages/suffixing-evidential-adjacency-chain |
+| PlanComposed | FreeFluctuation | Represents | agreed | m:edge-cases/disjunctive-recheck; m:languages/suffixing-evidential-adjacency-chain |
 | PlanComposed | ProcessMorphology | CannotRepresent | agreed | m:edge-cases/process-morphology-in-place-mutation; m:languages/fusional-realizational-morphology; m:languages/templatic-root-modification |
 | TunedSurfaceProbed | Affixation | Represents | agreed | m:edge-cases/diacritic-segments; m:edge-cases/feature-system-breadth; +9 more |
 | TunedSurfaceProbed | RealizationalMorphology | Represents | agreed | m:edge-cases/feature-gating-breadth; m:languages/fusional-realizational-morphology |
@@ -154,20 +154,20 @@ truncated to 2 + a count where long; rerun the example for the full lists.
 | TunedSurfaceProbed | IterativeRewrite | Represents | agreed | m:edge-cases/feature-system-breadth; m:languages/metathesis-phase-isolation; +3 more |
 | TunedSurfaceProbed | SimultaneousRewrite | Represents | agreed | m:languages/suffixing-vowel-harmony; m:languages/templatic-root-modification; s:edge-cases/simultaneous-subrule-genuine-overlap |
 | TunedSurfaceProbed | LeftToRightRewrite | Represents | agreed | m:edge-cases/mpr-gated-exception; s:edge-cases/backend-gated-generic; s:edge-cases/deletion-reduplication-exception-composite |
-| TunedSurfaceProbed | RightToLeftRewrite | Represents | agreed | m:edge-cases/right-to-left-anchor-environment; s:edge-cases/right-to-left-bounded-quantifier-rewrite; +2 more |
+| TunedSurfaceProbed | RightToLeftRewrite | Represents | agreed | m:edge-cases/right-to-left-anchor-environment; s:edge-cases/right-to-left-segments-environment; +2 more |
 | TunedSurfaceProbed | Metathesis | Represents | agreed | m:edge-cases/feature-system-breadth; m:languages/metathesis-phase-isolation; +3 more |
 | TunedSurfaceProbed | Epenthesis | Represents | agreed | m:edge-cases/feature-system-breadth; m:languages/metathesis-phase-isolation; +3 more |
-| TunedSurfaceProbed | SubruleGating | Represents | agreed | m:edge-cases/subrule-morphosyntactic-gating |
+| TunedSurfaceProbed | SubruleGating | Represents | agreed | m:edge-cases/category-limited-phonological-rule |
 | TunedSurfaceProbed | CircumfixOutputAction | Represents | agreed | m:edge-cases/diacritic-segments; m:edge-cases/feature-system-breadth; +8 more |
 | TunedSurfaceProbed | Reduplication | Represents | agreed | m:languages/metathesis-phase-isolation; s:edge-cases/backend-ordered-generic; +2 more |
 | TunedSurfaceProbed | CoOccurrenceConstraint | Represents | agreed | m:languages/suffixing-evidential-adjacency-chain; m:languages/templatic-root-modification |
 | TunedSurfaceProbed | NaturalClassDefinition | Represents | agreed | m:edge-cases/diacritic-segments; m:edge-cases/feature-system-breadth; +3 more |
 | TunedSurfaceProbed | MultiTable | Represents | agreed | m:edge-cases/bistratal-overlapping-segment-representation; s:edge-cases/multi-table-metathesis-shared-representation; +2 more |
-| TunedSurfaceProbed | QuantifierPattern | Represents | agreed | m:edge-cases/loader-pattern-shapes; s:edge-cases/right-to-left-bounded-quantifier-rewrite; +1 more |
+| TunedSurfaceProbed | QuantifierPattern | Represents | agreed | m:edge-cases/loader-pattern-shapes; s:edge-cases/right-to-left-segments-environment; +1 more |
 | TunedSurfaceProbed | StemName | Represents | agreed | m:edge-cases/stem-name-restricted-root-allomorph; m:languages/fusional-realizational-morphology; m:languages/templatic-root-modification |
-| TunedSurfaceProbed | FreeFluctuation | Represents | agreed | m:edge-cases/disjunctive-recheck; m:edge-cases/free-fluctuating-allomorph-pair; m:languages/suffixing-evidential-adjacency-chain |
+| TunedSurfaceProbed | FreeFluctuation | Represents | agreed | m:edge-cases/disjunctive-recheck; m:languages/suffixing-evidential-adjacency-chain |
 | TunedSurfaceProbed | ProcessMorphology | Represents | agreed | m:languages/fusional-realizational-morphology; m:languages/templatic-root-modification |
-| TemplatedUnderlyingTokens | Affixation | Represents | agreed | m:edge-cases/diacritic-segments; s:edge-cases/circumfix-in-template-slot |
+| TemplatedUnderlyingTokens | Affixation | Represents | agreed | m:edge-cases/diacritic-segments; s:edge-cases/circumfix-conditioned-halves |
 | TemplatedUnderlyingTokens | RealizationalMorphology | Represents | agreed | m:edge-cases/feature-gating-breadth |
 | TemplatedUnderlyingTokens | Compounding | Represents | agreed | m:edge-cases/compounding-breadth; s:edge-cases/recursive-endocentric-compounding |
 | TemplatedUnderlyingTokens | OrderedMorphRuleApplication | Represents | unsupported | m:languages/polysynthetic-stratal-derivation-chain; s:edge-cases/backend-strata-generic |
@@ -177,18 +177,18 @@ truncated to 2 + a count where long; rerun the example for the full lists.
 | TemplatedUnderlyingTokens | IterativeRewrite | Represents | unsupported | m:edge-cases/feature-system-breadth; m:languages/metathesis-phase-isolation; +6 more |
 | TemplatedUnderlyingTokens | SimultaneousRewrite | Represents | unsupported | m:languages/suffixing-vowel-harmony; m:languages/templatic-root-modification; s:edge-cases/simultaneous-subrule-genuine-overlap |
 | TemplatedUnderlyingTokens | LeftToRightRewrite | Represents | agreed | m:edge-cases/mpr-gated-exception; s:edge-cases/backend-gated-generic |
-| TemplatedUnderlyingTokens | RightToLeftRewrite | Represents | agreed | m:edge-cases/right-to-left-anchor-environment; s:edge-cases/right-to-left-bounded-quantifier-rewrite; +2 more |
-| TemplatedUnderlyingTokens | Metathesis | Represents | agreed | s:edge-cases/multi-table-metathesis-shared-representation; s:edge-cases/right-to-left-metathesis-reversal |
+| TemplatedUnderlyingTokens | RightToLeftRewrite | Represents | agreed | m:edge-cases/right-to-left-anchor-environment; s:edge-cases/right-to-left-segments-environment; +2 more |
+| TemplatedUnderlyingTokens | Metathesis | Represents | agreed | s:edge-cases/multi-table-metathesis-shared-representation; s:edge-cases/right-to-left-segments-environment |
 | TemplatedUnderlyingTokens | Epenthesis | Represents | unsupported | m:edge-cases/feature-system-breadth; m:languages/metathesis-phase-isolation; +6 more |
-| TemplatedUnderlyingTokens | SubruleGating | Represents | agreed | m:edge-cases/subrule-morphosyntactic-gating |
-| TemplatedUnderlyingTokens | CircumfixOutputAction | RepresentsWithKnownGap | agreed | m:edge-cases/diacritic-segments; s:edge-cases/circumfix-in-template-slot |
+| TemplatedUnderlyingTokens | SubruleGating | Represents | agreed | m:edge-cases/category-limited-phonological-rule |
+| TemplatedUnderlyingTokens | CircumfixOutputAction | RepresentsWithKnownGap | agreed | m:edge-cases/diacritic-segments; s:edge-cases/circumfix-conditioned-halves |
 | TemplatedUnderlyingTokens | Reduplication | Represents | unsupported | m:languages/metathesis-phase-isolation; m:languages/suffixing-extension-slot-ordering; +3 more |
 | TemplatedUnderlyingTokens | CoOccurrenceConstraint | Represents | agreed | m:languages/suffixing-evidential-adjacency-chain |
 | TemplatedUnderlyingTokens | NaturalClassDefinition | Represents | agreed | m:edge-cases/diacritic-segments |
 | TemplatedUnderlyingTokens | MultiTable | Represents | agreed | s:edge-cases/multi-table-metathesis-shared-representation; s:edge-cases/two-table-shared-representation-recall |
-| TemplatedUnderlyingTokens | QuantifierPattern | Represents | agreed | s:edge-cases/right-to-left-bounded-quantifier-rewrite; s:edge-cases/unbounded-iterative-quantifier-expansion |
+| TemplatedUnderlyingTokens | QuantifierPattern | Represents | agreed | s:edge-cases/right-to-left-segments-environment; s:edge-cases/unbounded-iterative-quantifier-expansion |
 | TemplatedUnderlyingTokens | StemName | Represents | agreed | m:edge-cases/stem-name-restricted-root-allomorph |
-| TemplatedUnderlyingTokens | FreeFluctuation | Represents | agreed | m:edge-cases/disjunctive-recheck; m:edge-cases/free-fluctuating-allomorph-pair; m:languages/suffixing-evidential-adjacency-chain |
+| TemplatedUnderlyingTokens | FreeFluctuation | Represents | agreed | m:edge-cases/disjunctive-recheck; m:languages/suffixing-evidential-adjacency-chain |
 | TemplatedUnderlyingTokens | ProcessMorphology | CannotRepresent | agreed | m:edge-cases/process-morphology-in-place-mutation; m:languages/fusional-realizational-morphology; m:languages/templatic-root-modification |
 
 ## What this does NOT assert

@@ -29,7 +29,7 @@ pub const UPSTREAM_VARIANT_TAG_EXTENSIONS: &[(&str, pg_foma::capability::Constru
         pg_foma::capability::ConstructVariant::CompoundingRecursive,
     ),
     (
-        "machine:edge-cases/circumfix-cross-product-and-infix-drop",
+        "machine:edge-cases/circumfix-conditioned-halves",
         pg_foma::capability::ConstructVariant::CircumfixStructural,
     ),
     (

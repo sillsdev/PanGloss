@@ -18,14 +18,8 @@ const NO_ADVICE: &str = "(no advice)";
 type PartialFixtureRow = (&'static str, &'static str, &'static str, &'static str);
 type PartialAdmissionRow = (&'static str, &'static str);
 
-const PARTIAL_CLASS_DISAGREEMENT_FIXTURES: &[&str] = &[
-    "machine:edge-cases/partial-class-disagree-bounded-ltr-left",
-    "machine:edge-cases/partial-class-disagree-bounded-ltr-left",
-    "machine:edge-cases/partial-class-disagree-bounded-ltr-left",
-    "machine:edge-cases/partial-class-disagree-bounded-ltr-left",
-    "machine:edge-cases/partial-class-disagree-bounded-ltr-left",
-    "machine:edge-cases/partial-class-disagree-bounded-ltr-left",
-];
+const PARTIAL_CLASS_DISAGREEMENT_FIXTURES: &[&str] =
+    &["machine:edge-cases/nullable-disagree-bounded-ltr-left"];
 
 fn sweep_shape_keys() -> (
     BTreeSet<ShapeRow>,

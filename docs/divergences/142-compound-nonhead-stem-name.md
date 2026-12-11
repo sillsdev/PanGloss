@@ -5,7 +5,7 @@ Status: temporary: remove when machine#663 lands (a member's stem name answers t
 
 History: the first version of 142 (#888, the non-head's own features for both directions) shipped in v0.39.17 and was reverted in v0.39.18 (#904) because it lost North Sami genitive-stem first members; this entry replaces it and keeps the number.
 
-Reference-defect rows: `edge-cases/compound-nonhead-stem-name` (`dangilii`, `dagilma`, `tavllupemrama`, `tavlupemraii`), `edge-cases/compound-member-stated-plural`, `edge-cases/compound-member-stated-singular`, `edge-cases/compound-member-stated-gen-sg`, `edge-cases/compound-member-stated-gen-only`, `edge-cases/compound-member-stated-plural-head-first` (sillsdev/machine#663, #677; LT-22942). Each row is a temporary divergence from hc.dll; delete a case from this line when its row closes.
+Reference-defect rows: `edge-cases/compound-nonhead-stem-name`, `dangilii`, `dagilma`, `tavllupemrama`, `tavlupemraii`, `edge-cases/compound-member-stated-plural`, `edge-cases/compound-member-stated-plural-head-first` (sillsdev/machine#663, #677; LT-22942). Each row is a temporary divergence from hc.dll; delete a case from this line when its row closes.
 
 The suite has no `reference-defect` rows for this fixture. Until the conformance lead adds them (fpc#138 lists the cases), the cargo gate excuses `dangilii` and `dagilma` through `pangloss_expectations` in `rust/tools/oracle-conformance-known-divergences.json`, and `rust/tools/known-conformance-divergences.txt` keeps the fixture ID.
 
