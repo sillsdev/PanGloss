@@ -13,7 +13,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use crate::word::{estimate_word_bytes_breakdown, WordByteBreakdown};
+use crate::word::bytes::{estimate_word_bytes_breakdown, WordByteBreakdown};
 use crate::Word;
 
 thread_local! {
@@ -45,7 +45,7 @@ pub fn enabled() -> bool {
 }
 
 /// Record one stratum pass's live `words` accumulator. Walks every word's field-level byte
-/// breakdown (`crate::word::estimate_word_bytes_breakdown`, which recurses into `non_heads` and
+/// breakdown (`crate::word::bytes::estimate_word_bytes_breakdown`, which recurses into `non_heads` and
 /// `alternatives`); keeps the snapshot with the largest total seen so far, plus a running
 /// distribution of `alternatives.len()`/`non_heads.len()` and the largest single `Word`.
 pub fn record_live_words(words: &[Word]) {

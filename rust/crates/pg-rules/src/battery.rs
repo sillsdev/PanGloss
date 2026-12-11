@@ -8,7 +8,9 @@ use pg_shape::Shape;
 use rustc_hash::FxBuildHasher;
 
 use crate::trail::Trail;
-use crate::word::{estimate_word_bytes, FinalTemplateState, KeyFields, Word, WordFlags, WordKey};
+use crate::word::bytes::estimate_word_bytes;
+use crate::word::key::{KeyFields, WordKey};
+use crate::word::{FinalTemplateState, Word, WordFlags};
 use crate::word_set::{fold_hash, PositionIndex};
 
 /// One battery output, stored against the battery's input.
@@ -160,7 +162,7 @@ impl BatteryWord {
             BatteryWord::Delta(delta) => {
                 128usize.saturating_add(delta.shape.len().saturating_mul(8))
             }
-            BatteryWord::Whole(word) => crate::word::retained_word_bytes(word),
+            BatteryWord::Whole(word) => crate::word::bytes::retained_word_bytes(word),
         }
     }
     /// The stored form of `w`, an output of the battery run on `input`.

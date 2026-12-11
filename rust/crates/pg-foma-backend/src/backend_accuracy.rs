@@ -41,7 +41,7 @@
 //! The converse direction — that confirmation can never yield an identity the oracle's set lacks —
 //! is what makes "no undergeneration" equivalent to "confirms". It is strongly argued (the
 //! candidate's confirm is a RESTRICTED `parse_word_run`; the oracle is the same engine
-//! unrestricted) but not airtight: `pg_rules::word::WordKey` excludes `syn_fs` while
+//! unrestricted) but not airtight: `pg_rules::word::key::WordKey` excludes `syn_fs` while
 //! `pg_parse::identity::AnalysisIdentity::category` is projected from it, so first-wins dedup order
 //! — which the restriction perturbs — could in principle surface a candidate-only category. That is
 //! inference, never an observation, so it is COUNTED on the ordinary certification path rather than

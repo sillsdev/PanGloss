@@ -103,7 +103,7 @@ pub fn record_live_words(live: u64) {
 }
 
 /// Bytes-denominated companion to [`record_live_words`]: the caller's own running total of
-/// `crate::word::estimate_word_bytes` over every `Word` this stratum call has retained so far
+/// `crate::word::bytes::estimate_word_bytes` over every `Word` this stratum call has retained so far
 /// (pushed as a new canonical or folded into one's `alternatives` — either way the payload is
 /// retained, so both count), independent of the word-count metric above (a plain frontier
 /// depth, not a byte quantity, so it has no byte analog to add in here).

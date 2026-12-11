@@ -7,7 +7,9 @@ use std::rc::Rc;
 use pg_featstruct::FeatureStruct;
 
 use crate::trail::Trail;
-use crate::word::{estimate_word_bytes, KeyFields, Word, WordKey};
+use crate::word::bytes::estimate_word_bytes;
+use crate::word::key::{KeyFields, WordKey};
+use crate::word::Word;
 
 /// `size_of::<Alternative>()` when the byte estimates were calibrated.
 const LEGACY_ALTERNATIVE_BYTES: usize = 32;

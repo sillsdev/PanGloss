@@ -74,7 +74,10 @@ impl<T: 'static, K: Hash + Eq> Acc<T, K> {
     fn add(&mut self, key: K, item: T) {
         if let std::collections::hash_map::Entry::Vacant(e) = self.seen.entry(key) {
             if let Some(word) = (&item as &dyn Any).downcast_ref::<crate::word::Word>() {
-                if !self.memory.charge(crate::word::retained_word_bytes(word)) {
+                if !self
+                    .memory
+                    .charge(crate::word::bytes::retained_word_bytes(word))
+                {
                     self.capped = true;
                     return;
                 }

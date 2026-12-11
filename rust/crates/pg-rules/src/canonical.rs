@@ -6,7 +6,8 @@ use pg_featstruct::FeatureStruct;
 
 use crate::alternative::{Alternative, Alternatives};
 use crate::battery::DeltaWord;
-use crate::word::{KeyFields, Word, WordKey};
+use crate::word::key::{KeyFields, WordKey};
+use crate::word::Word;
 use crate::word_set::{Releasing, WordIndex};
 
 /// One output word, stored against the input of the stratum analysis that made it.
@@ -109,7 +110,10 @@ impl Canonicals {
 
     /// Folds `w` into the word at `at` as an alternative (`Word::fold_alternative`).
     pub(crate) fn fold_alternative(&mut self, at: usize, w: Word) {
-        if !self.memory.charge(crate::word::retained_word_bytes(&w)) {
+        if !self
+            .memory
+            .charge(crate::word::bytes::retained_word_bytes(&w))
+        {
             return;
         }
         let alternative = Alternative::of_fields(w, &self.key_fields(at));
@@ -127,7 +131,10 @@ impl Canonicals {
 
     /// Appends `w`, whose key is `key`, stored against the first base. The caller has checked `key` is absent.
     pub(crate) fn push_new(&mut self, key: &WordKey, w: Word) {
-        if !self.memory.charge(crate::word::retained_word_bytes(&w)) {
+        if !self
+            .memory
+            .charge(crate::word::bytes::retained_word_bytes(&w))
+        {
             return;
         }
         let stored = match DeltaWord::of(&w, &self.bases[0]) {
@@ -241,7 +248,8 @@ impl Canonicals {
                     }
                     // The dropped word is held no more, so its charge goes back.
                     if self.memory.metered() {
-                        let dropped = crate::word::retained_word_bytes(&self.to_word(&stored));
+                        let dropped =
+                            crate::word::bytes::retained_word_bytes(&self.to_word(&stored));
                         self.memory.release(dropped);
                     }
                     if merge_phonological_rules {

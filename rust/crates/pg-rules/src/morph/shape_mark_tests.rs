@@ -1,7 +1,8 @@
 //! Morph order after a rewrite deletes or inserts nodes and a later affix rule rebuilds the shape; the keys passed to `remap_morph_orders` are exactly what `MutShape::anchor_keys` would give.
 
 use super::*;
-use crate::word::{MorphLayout, MorphRecord, MorphStatus, Word};
+use crate::word::morph_layout::MorphLayout;
+use crate::word::{MorphRecord, MorphStatus, Word};
 use pg_grammar_model::model::{AllomorphId, Grammar, MorphRuleDef};
 use pg_grammar_model::model::{OutputAction, StratumId};
 use pg_shape::Shape;

@@ -5,7 +5,7 @@ use crate::stratum::AnalyzerConfig;
 use crate::stratum::FinalTemplateAnalysisPolicy;
 use crate::stratum::WordBudget;
 use crate::trace::TraceHandle;
-use crate::word::WordKey;
+use crate::word::key::WordKey;
 use pg_featstruct::FeatureStruct;
 use pg_grammar_model::model::Grammar;
 use pg_grammar_model::model::StratumId;
