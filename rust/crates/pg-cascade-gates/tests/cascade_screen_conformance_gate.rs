@@ -126,6 +126,7 @@ fn engine(
     refused: &mut BTreeMap<String, u64>,
     kinds: &mut [u64; 3],
     stages: &mut u64,
+    binds: &mut u64,
 ) -> Engine {
     let refusals = check_all(grammar, false);
     for r in &refusals {
@@ -156,8 +157,10 @@ fn engine(
             let reduced_refs: &'static [&'static dyn Layer] =
                 Box::leak(reduced.refs().into_boxed_slice());
             let mut staged_refs = reduced_refs;
-            if template_stage_need(grammar) >= StageNeed::Short {
+            let need = template_stage_need(grammar);
+            if need >= StageNeed::Short {
                 *stages += 1;
+                *binds += u64::from(need == StageNeed::Binds);
                 let (stage_layers, _) = build_cascade_staged(
                     grammar,
                     false,
@@ -204,6 +207,7 @@ fn the_screen_loses_no_conformance_reading() {
     let (mut compared, mut differences) = (0u64, 0u64);
     let mut stage_no = 0u64;
     let mut stage_runs = 0u64;
+    let mut binds_runs = 0u64;
     // Words where only the raw screen is undecided (its product budget), by grammar; any other difference is a failure.
     let mut raw_budget_only: BTreeMap<String, u64> = BTreeMap::new();
 
@@ -230,6 +234,7 @@ fn the_screen_loses_no_conformance_reading() {
                 &mut refused_by_construct,
                 &mut kinds,
                 &mut stage_runs,
+                &mut binds_runs,
             );
             runs += 1;
             any_run = true;
@@ -266,6 +271,11 @@ fn the_screen_loses_no_conformance_reading() {
                                 if answer == Screened::Yes && narrowed == Screened::No {
                                     stage_no += 1;
                                 }
+                                assert!(
+                                    narrowed != Screened::Yes || answer == Screened::Yes,
+                                    "{}: the stage says yes where the plain screen does not",
+                                    fixture.label()
+                                );
                                 Ok(narrowed)
                             }
                             None => Err(UNKNOWN_CHARACTER.to_string()),
@@ -331,6 +341,7 @@ fn the_screen_loses_no_conformance_reading() {
             "raw": kinds[Reduction::Raw as usize],
         },
         "templateStageRuns": stage_runs,
+        "templateStageBindsRuns": binds_runs,
         "templateStageNo": stage_no,
         "rawDifferential": { "compared": compared, "differences": differences, "rawBudgetOnly": raw_budget_only },
         "totals": total.json(),
@@ -350,6 +361,10 @@ fn the_screen_loses_no_conformance_reading() {
         !fixtures.is_empty() && total.words() > 300,
         "the gate saw too little: {}",
         summary["totals"]
+    );
+    assert!(
+        binds_runs > 0,
+        "no conformance grammar builds a binding template stage, so the gate does not exercise it"
     );
     assert!(
         stage_runs > 0,
@@ -406,13 +421,14 @@ fn a_deleting_rule_beside_partial_rules_never_loses_a_reading_on_plain_screen() 
         let grammar: &'static std::sync::Arc<Grammar> =
             Box::leak(Box::new(std::sync::Arc::new(loaded)));
         let named = fixture.label() == "machine:edge-cases/partial-rule-deleted-material";
-        let mut ignored = (BTreeMap::new(), [0u64; 3], 0u64);
+        let mut ignored = (BTreeMap::new(), [0u64; 3], 0u64, 0u64);
         let Engine::Screen(analyzer, _, _, mut screen) = engine(
             &fixture.label(),
             grammar,
             &mut ignored.0,
             &mut ignored.1,
             &mut ignored.2,
+            &mut ignored.3,
         ) else {
             assert!(!named, "the deleted-material fixture must be admitted");
             continue;
