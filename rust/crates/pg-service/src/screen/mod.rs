@@ -78,7 +78,7 @@ pub enum StageStatus {
     None,
     /// Suffix-only templates exist but allow every rule sequence the plain zone does, so no stage is built.
     Vacuous,
-    /// No template has three slots, so the stage would cost more start-up than it saves.
+    /// No template has three or more slots, so the stage would cost more start-up than it saves.
     ShortTemplates,
     Built,
     /// The stage could not be built or read; the plain screen answers alone. The code says why.

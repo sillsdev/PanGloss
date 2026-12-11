@@ -605,3 +605,79 @@ fn skipping_a_short_template_stage_only_gives_up_no_answers_and_never_changes_on
         "the stage rejects what the skipped rule would let through"
     );
 }
+
+/// The stratum of `x`, with its ids renamed so it can sit beside another stratum of the same shape.
+fn renamed_stratum(x: &str) -> String {
+    let from = x.find("<Stratum ").expect("a stratum");
+    let to = x.find("</Stratum>").expect("a stratum end") + "</Stratum>".len();
+    x[from..to]
+        .replace("mr", "mq")
+        .replace("e0", "e1")
+        .replace("<Name>S</Name>", "<Name>T</Name>")
+        .replace(
+            "<PhoneticShape>ta</PhoneticShape>",
+            "<PhoneticShape>at</PhoneticShape>",
+        )
+}
+
+/// A long-template stratum (k s m) and a short one (k s) in one grammar, in either order.
+fn mixed_strata(long_first: bool) -> Grammar {
+    let long = xml(
+        "unordered",
+        &[slot_rule("k"), slot_rule("s"), slot_rule("m")],
+        &[vec![(true, vec![0]), (true, vec![1]), (true, vec![2])]],
+    );
+    let short = xml(
+        "unordered",
+        &[slot_rule("k"), slot_rule("s")],
+        &[vec![(true, vec![0]), (true, vec![1])]],
+    );
+    let (first, second) = if long_first {
+        (long, renamed_stratum(&short))
+    } else {
+        (short, renamed_stratum(&long))
+    };
+    load(&first.replacen("</Strata>", &format!("{second}</Strata>"), 1))
+}
+
+#[test]
+fn a_short_stratum_beside_a_long_one_still_builds_the_stage_and_loses_no_answer() {
+    for long_first in [true, false] {
+        let g = mixed_strata(long_first);
+        assert_eq!(template_stage_need(&g), StageNeed::Binds, "{long_first}");
+        let mut s = screens(&g, false);
+        let mut rejected = 0;
+        for suf in suffixes(3) {
+            let word = format!("ta{suf}");
+            if !s.plain(&word) {
+                assert!(!s.staged(&word), "a plain no stays no: {word}");
+            } else if !s.staged(&word) {
+                rejected += 1;
+            }
+        }
+        assert!(
+            rejected > 0,
+            "the long stratum's stage rejects something ({long_first})"
+        );
+    }
+}
+
+#[test]
+fn a_long_vacuous_stratum_beside_a_short_one_reports_vacuous_not_short() {
+    let long = xml(
+        "unordered",
+        &[pool_rule("", "k"), pool_rule("", "s"), pool_rule("", "m")],
+        &[vec![(true, vec![0]), (true, vec![1]), (true, vec![2])]],
+    );
+    let short = xml(
+        "unordered",
+        &[slot_rule("k"), slot_rule("s")],
+        &[vec![(true, vec![0]), (true, vec![1])]],
+    );
+    let g = load(&long.replacen(
+        "</Strata>",
+        &format!("{}</Strata>", renamed_stratum(&short)),
+        1,
+    ));
+    assert_eq!(template_stage_need(&g), StageNeed::Vacuous);
+}
