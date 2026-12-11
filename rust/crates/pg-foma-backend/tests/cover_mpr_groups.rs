@@ -247,7 +247,8 @@ fn all_type_group_excludes_partial_match_like_confirm() {
 /// A pure model-level check (`mpr_add_output` directly, no grammar or FST): the same two-output multiset reaches an identical final state under `Append` (union is commutative) but a different one under `Overwrite`.
 #[test]
 fn append_output_is_order_invariant_overwrite_output_is_not() {
-    use pg_grammar::model::{mpr_add_output, MprGroup, MprGroupMatchType, MprGroupOutput, MprSet};
+    use pg_grammar::model::mpr_group::mpr_add_output;
+    use pg_grammar::model::{MprGroup, MprGroupMatchType, MprGroupOutput, MprSet};
 
     let mut x = MprSet::EMPTY;
     x.insert(pg_grammar::model::MprId(256));

@@ -111,9 +111,9 @@ pub fn mpr_check(
 ) -> bool {
     if owner.is_none() {
         return if excluded {
-            pg_grammar_model::model::mpr_excluded_ok(&g.mpr_groups, test, have)
+            pg_grammar_model::model::mpr_group::mpr_excluded_ok(&g.mpr_groups, test, have)
         } else {
-            pg_grammar_model::model::mpr_required_ok(&g.mpr_groups, test, have)
+            pg_grammar_model::model::mpr_group::mpr_required_ok(&g.mpr_groups, test, have)
         };
     }
     mpr_check_observed(g, test, have, excluded, owner, |_, _| {})
@@ -128,7 +128,7 @@ pub fn mpr_check_observed(
     owner: Option<(&StatsCollector, ObjectKind, u32)>,
     mut observe: impl FnMut(Option<usize>, &MprSet),
 ) -> bool {
-    pg_grammar_model::model::mpr_match_grouped_observed(
+    pg_grammar_model::model::mpr_group::mpr_match_grouped_observed(
         &g.mpr_groups,
         test,
         have,

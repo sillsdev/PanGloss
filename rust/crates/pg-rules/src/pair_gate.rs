@@ -4,8 +4,9 @@
 //!
 //! Only the failing direction is proved: a pair is dead when some single group fails for every allomorph of `O`. Anything this cannot decide (an ungrouped feature, a group `I` does not always overwrite, a group a realizational rule also writes, a template rule) leaves the pair alive. Surviving candidates are still checked in full, so this only removes candidates synthesis would reject.
 
+use pg_grammar_model::model::mpr_group::mpr_required_ok;
 use pg_grammar_model::model::{
-    mpr_required_ok, AffixProcessRuleDef, Grammar, MRuleId, MorphRuleDef, MprGroupOutput, MprSet,
+    AffixProcessRuleDef, Grammar, MRuleId, MorphRuleDef, MprGroupOutput, MprSet,
 };
 
 /// Dead `(outer, inner)` pairs, by outer rule id; built once from the grammar.

@@ -4,9 +4,10 @@
 
 use std::collections::BTreeMap;
 
+use pg_grammar_model::model::mpr_group::{mpr_excluded_ok, mpr_required_ok};
 use pg_grammar_model::model::{
-    mpr_excluded_ok, mpr_required_ok, AffixAllomorphDef, AllomorphId, Grammar, LexEntryId, MRuleId,
-    MprSet, NaturalClassKind, OutputAction, PatternNode, PhonRuleDef, RootAllomorphDef, StemNameId,
+    AffixAllomorphDef, AllomorphId, Grammar, LexEntryId, MRuleId, MprSet, NaturalClassKind,
+    OutputAction, PatternNode, PhonRuleDef, RootAllomorphDef, StemNameId,
 };
 
 /// What follows the root allomorph.
