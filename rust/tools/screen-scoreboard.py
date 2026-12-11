@@ -17,7 +17,7 @@ word-type sources and optional query files; nothing in this script names a gramm
        "grammar": "/path/tam.fwdata",
        "types": ["/path/a.weights.json", "/path/b.tsv"],  (json object keys, tsv column 1, or txt lines)
        "sample": 2000,                       (omit or 0: all types)
-       "guess_false": true,                  (pass --guess=false to screen, serve, batch)
+       "guess_false": false,                 (default false; true passes --guess=false, only for binaries before #1146)
        "query": "/path/queries.json",        (lane grammars: a pangloss.screen-queries file)
        "timeout_s": 600}                     (optional per-grammar override)
     ]
@@ -127,7 +127,7 @@ def read_summary(path):
 def serve_timing(binary, g, words, timeout_s, workdir, memory_max):
     """One-word screen requests against a resident serve session; client-side wall clock per word."""
     cmd = ["nice", "-n", "10", "ionice", "-c", "3", binary, "serve", "--project", g["grammar"]]
-    if g.get("guess_false"):
+    if g.get("guess_false", False):  # legacy: --guess=false only for binaries before #1146
         cmd.append("--guess=false")
     if memory_max:
         cmd = ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={memory_max}"] + cmd
@@ -216,7 +216,7 @@ def measure(binary, g, defaults, out_dir, args):
         f.writelines(f"{w}\t1\n" for w in words)
     with open(words_txt, "w", encoding="utf-8") as f:
         f.writelines(f"{w}\n" for w in words)
-    guess = ["--guess=false"] if g.get("guess_false") else []
+    guess = ["--guess=false"] if g.get("guess_false", False) else []  # legacy: binaries before #1146 only
     r = {"name": name, "role": g.get("role", "vern"), "n": len(words), "timeout_s": timeout_s}
 
     # 1. plain screen
