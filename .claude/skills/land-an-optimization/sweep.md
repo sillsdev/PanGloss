@@ -174,8 +174,8 @@ not optimizing grammars, we are optimizing the FST creation." Every screen PR is
   Names, file names, sha256 and word counts are checked in; the data is not. `-Set` takes a comma list (`-Set tam,sme`), not `@(...)`.
 - Private data (etu, and the lane grammars): `<root>\<name>\{grammar.fwdata|grammar.xml, types.tsv, queries.json}`, outside every checkout.
   On this machine it is filled from the screen-scoreboard config (`scoreboard-grammars.json`, private, beside `rust/tools/screen-scoreboard.py`;
-  its `out/<name>/types.tsv` samples; etu is the whole `ph1.words` list as `word<TAB>1`). Copy the files, never commit them. Cebuano: the copy that
-  builds on main (`H:\pg-calib\g\ceb`), plain (no queries).
+  its `out/<name>/types.tsv` samples; etu is the whole `ph1.words` list as `word<TAB>1`). Copy the files, never commit them. Cebuano: the rig's current
+  grammar (Apply 2026-11-24), plain (no queries).
 - A set with queries measures `screen --query` for the grammars that have one; `-NoQuery` measures the same grammars plain. Run both.
 - Per grammar, three Welch verdicts (ADR 0015) on the same rounds, and an OVERALL line (the worst: refused, then a regression anywhere, then inconclusive,
   then GO if any component improved, else no change) that sets the exit code:
