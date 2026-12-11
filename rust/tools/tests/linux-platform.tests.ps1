@@ -443,7 +443,7 @@ Committed_AS:   2048 kB
             $space = Get-FreeSpaceGB -Path $fixtureRoot
             Assert-True ($null -eq $space -or $space -is [double] -or $space -is [decimal] -or $space -is [int]) 'Linux free-space seam must return a number or unavailable result'
             $env:RUSTC_WRAPPER = ''
-            [void](Use-Sccache -CommandResolver { 'fake-sccache' } -DirectoryCreator { param([string]$Path) })
+            [void](Use-Sccache -CommandResolver { '/opt/fake/bin/sccache' } -DirectoryCreator { param([string]$Path) })
             Assert-False ($env:SCCACHE_DIR -match '^[A-Za-z]:[\\/]') 'Linux cache root must not default to a Windows drive literal'
             $env:CARGO_TARGET_DIR = $null
             $env:PANGLOSS_TARGET_ROOT = $null
@@ -463,7 +463,7 @@ Committed_AS:   2048 kB
             $fallback = Resolve-TargetDir -RustRoot '/srv/pangloss/rust' -DirectoryCreator { param([string]$Path) [void]$targetCreated.Add($Path) }
             Assert-True ($fallback.StartsWith('/var/tmp/pangloss-explicit-cache/') -and $fallback -notmatch '^[A-Za-z]:[\\/]') 'explicit Linux cargo cache root must provide a non-Windows target fallback'
             Assert-Equal 1 $targetCreated.Count 'target fallback must use the injected creator exactly once'
-            [void](Use-Sccache -CommandResolver { 'fake-sccache' } -DirectoryCreator { param([string]$Path) [void]$created.Add($Path) })
+            [void](Use-Sccache -CommandResolver { '/opt/fake/bin/sccache' } -DirectoryCreator { param([string]$Path) [void]$created.Add($Path) })
             Assert-True ($created.Count -eq 1 -and $created[0].StartsWith('/') -and $created[0] -notmatch '^[A-Za-z]:[\\/]') 'explicit Linux cache root must produce a non-Windows sccache directory'
             Assert-True ($created.Count -eq 0 -or ($created[0].StartsWith('/') -and $created[0] -notmatch '^[A-Za-z]:[\\/]')) 'Linux default sccache root must not be a Windows drive path'
             $env:PANGLOSS_CARGO_CACHE_ROOT = $null
@@ -471,16 +471,16 @@ Committed_AS:   2048 kB
             $oldHome = $env:HOME; $oldXdg = $env:XDG_CACHE_HOME
             try {
                 $env:XDG_CACHE_HOME = $null; $env:HOME = '/home/fixture'
-                [void](Use-Sccache -CommandResolver { 'fake-sccache' } -DirectoryCreator { param([string]$Path) })
+                [void](Use-Sccache -CommandResolver { '/opt/fake/bin/sccache' } -DirectoryCreator { param([string]$Path) })
                 Assert-Equal '/home/fixture/.cache/sccache' $env:SCCACHE_DIR 'with no cache root configured sccache must use one per-user cache shared by every worktree'
                 Assert-True ($env:SCCACHE_CACHE_SIZE -match '^\d+G$') 'the default per-user cache must carry the free-space-proportional size cap'
             } finally { $env:HOME = $oldHome; $env:XDG_CACHE_HOME = $oldXdg }
             $env:SCCACHE_CACHE_SIZE = $null
-            $env:RUSTC_WRAPPER = 'fixture-wrapper'
+            $env:RUSTC_WRAPPER = ''
             $env:SCCACHE_DIR = '/var/tmp/original-sccache'
             $env:SCCACHE_CACHE_SIZE = '17G'
-            Assert-Throws { Use-Sccache -CommandResolver { 'fake-sccache' } -DirectoryCreator { throw 'creator fixture failure' } } 'sccache directory creation failure must fail closed'
-            Assert-Equal 'fixture-wrapper' $env:RUSTC_WRAPPER 'failed sccache setup must restore RUSTC_WRAPPER'
+            Assert-Throws { Use-Sccache -CommandResolver { '/opt/fake/bin/sccache' } -DirectoryCreator { throw 'creator fixture failure' } } 'sccache directory creation failure must fail closed'
+            Assert-True ([string]::IsNullOrEmpty($env:RUSTC_WRAPPER)) 'failed sccache setup must restore RUSTC_WRAPPER'
             Assert-Equal '/var/tmp/original-sccache' $env:SCCACHE_DIR 'failed sccache setup must restore SCCACHE_DIR'
             Assert-Equal '17G' $env:SCCACHE_CACHE_SIZE 'failed sccache setup must restore SCCACHE_CACHE_SIZE'
         } finally {
@@ -492,6 +492,36 @@ Committed_AS:   2048 kB
             $env:RUSTC_WRAPPER = $oldWrapper
             $env:SCCACHE_CACHE_SIZE = $oldCacheSize
         }
+    }
+
+    Test-Case 'RUSTC_WRAPPER is the absolute sccache path the gate probes use, never a bare name' {
+        Assert-LinuxAdapterReady
+        $oldW = $env:RUSTC_WRAPPER; $oldD = $env:SCCACHE_DIR; $oldS = $env:SCCACHE_CACHE_SIZE; $oldExe = $script:SccacheExe
+        try {
+            $env:SCCACHE_DIR = '/var/tmp/pangloss-fixture-cache'; $env:SCCACHE_CACHE_SIZE = '20G'
+            $env:RUSTC_WRAPPER = ''
+            [void](Use-Sccache -CommandResolver { '/opt/fake/bin/sccache' } -DirectoryCreator { param([string]$Path) })
+            Assert-Equal '/opt/fake/bin/sccache' $env:RUSTC_WRAPPER 'the cargo wrapper is the resolved absolute path'
+            Assert-Equal '/opt/fake/bin/sccache' (Get-SccacheExe) 'the gate probes run the same file'
+            $env:RUSTC_WRAPPER = ''
+            [void](Use-Sccache -CommandResolver { [PSCustomObject]@{ Source = '/opt/obj/sccache' } } -DirectoryCreator { param([string]$Path) })
+            Assert-Equal '/opt/obj/sccache' $env:RUSTC_WRAPPER 'a command object resolves to its Source'
+            $env:RUSTC_WRAPPER = ''
+            Assert-True (-not (Use-Sccache -CommandResolver { $null } -DirectoryCreator { param([string]$Path) })) 'a missing sccache returns false'
+            Assert-Throws { Use-Sccache -CommandResolver { 'sccache' } -DirectoryCreator { param([string]$Path) } } 'a relative resolution is refused'
+            $env:RUSTC_WRAPPER = '/home/u/bin/sccache'
+            Assert-Equal '/home/u/bin/sccache' (Resolve-SccacheExecutable -CommandResolver { '/other/sccache' }) 'a caller-set absolute sccache wrapper is respected'
+            foreach ($bad in 'sccache', 'sccache.exe', '/usr/bin/other-wrapper', 'fixture-wrapper') {
+                $env:RUSTC_WRAPPER = $bad
+                $msg = ''
+                try { [void](Use-Sccache -CommandResolver { '/opt/fake/bin/sccache' } -DirectoryCreator { param([string]$Path) }) } catch { $msg = $_.Exception.Message }
+                Assert-True ($msg -match 'not an absolute path to sccache' -and $msg -match 'unset RUSTC_WRAPPER') "caller wrapper '$bad' is refused with a hint"
+                Assert-Equal $bad $env:RUSTC_WRAPPER 'a refused setup leaves the caller wrapper as it was'
+            }
+        } finally { $env:RUSTC_WRAPPER = $oldW; $env:SCCACHE_DIR = $oldD; $env:SCCACHE_CACHE_SIZE = $oldS; $script:SccacheExe = $oldExe }
+        $text = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../_common.ps1')
+        Assert-False ($text -match "RUSTC_WRAPPER = 'sccache'") 'no code may set the wrapper to the bare name'
+        Assert-False ($text -match '& sccache ') 'no probe may run the bare name'
     }
 
     Test-Case 'a missing, 9p-targeted or unhealthy sccache is a blocker with a fix, never a silent fallback' {
@@ -536,19 +566,106 @@ Committed_AS:   2048 kB
         Assert-True ($blocker.Code -eq 13 -and $blocker.Message -match 'misconfigured' -and $blocker.Message -notmatch 'check SCCACHE_DIR permissions') 'pg.ps1 exits 13 with the daemon fix, not the generic hint'
     }
 
+    Test-Case 'sccache honours the caller SCCACHE_SERVER_PORT port validated, Windows-escaped and differently spelled dirs match, a client that cannot run rustc is refused' {
+        $oldPort = $env:SCCACHE_SERVER_PORT
+        try {
+            $env:SCCACHE_SERVER_PORT = $null
+            Assert-Equal 4226 (Get-SccacheServerPort) 'unset means sccache own default, which pg.ps1 never writes'
+            $env:SCCACHE_SERVER_PORT = '4326'
+            Assert-Equal 4326 (Get-SccacheServerPort) 'a caller port is used as given'
+            foreach ($bad in @('abc', '0', '70000')) {
+                $env:SCCACHE_SERVER_PORT = $bad
+                Assert-Throws { Get-SccacheServerPort } "SCCACHE_SERVER_PORT=$bad must fail loudly"
+                Assert-Throws { Use-Sccache -CommandResolver { '/opt/fake/bin/sccache' } -DirectoryCreator { param([string]$Path) } } "Use-Sccache must refuse SCCACHE_SERVER_PORT=$bad"
+            }
+            $env:SCCACHE_SERVER_PORT = '4326'
+            $win = "Compile requests 4`nCache location Local disk: `"H:\\cargo-build-cache\\sccache`"`n"
+            $h = Test-SccacheHealth -ExpectedDir 'H:\cargo-build-cache\sccache' -WindowsPaths -StatsText $win
+            Assert-True ($h.Ok -and $h.Detail -match 'port 4326') 'the Windows debug-escaped cache path equals the expected dir and the summary names the port'
+            $wrong = Test-SccacheHealth -ExpectedDir 'H:\cargo-build-cache\sccache' -WindowsPaths -StatsText "Cache location Local disk: `"/home/johnm/.cache/sccache`"`n"
+            Assert-True ((-not $wrong.Ok) -and $wrong.Detail -match 'SCCACHE_SERVER_PORT=4326') 'a wrong-dir daemon is refused and the fix names the configured port'
+            # Best-effort probe: the counter of the configured server must move.
+            $n = [ref]4
+            $statsMoves = { $t = "Compile requests $($n.Value)`n"; [PSCustomObject]@{ Exit = 0; Text = $t } }.GetNewClosure()
+            $probeMoves = { $n.Value++; [PSCustomObject]@{ Exit = 0; Text = 'rustc 1.0' } }.GetNewClosure()
+            $ok = Test-SccacheCompileRoundTrip -Stats $statsMoves -Probe $probeMoves
+            Assert-True ($ok.Ok -and $ok.Port -eq 4326 -and $ok.Detail -match '4 -> 5') 'a client that moves the configured counter passes'
+            $static = { [PSCustomObject]@{ Exit = 0; Text = "Compile requests 4`n" } }
+            $quiet = { [PSCustomObject]@{ Exit = 0; Text = 'rustc 1.0' } }
+            $other = Test-SccacheCompileRoundTrip -Stats $static -Probe $quiet
+            Assert-True ((-not $other.Ok) -and $other.Detail -match 'port 4326' -and $other.Detail -match 'PANGLOSS_SCCACHE=off' -and $other.Detail -match 'Fix:') 'a probe that does not move the counter is refused with the port and a fix naming both opt-outs'
+            $failing = { [PSCustomObject]@{ Exit = 2; Text = 'sccache: error: failed to execute compile' } }
+            $fail = Test-SccacheCompileRoundTrip -Stats $static -Probe $failing
+            Assert-True ((-not $fail.Ok) -and $fail.Detail -match 'port 4326' -and $fail.Detail -match 'failed to execute compile') 'a failing client is refused with its error and the port'
+            $blocker = Get-SccacheBlocker -TargetDir 'H:\t' -Health $wrong -Platform Windows
+            Assert-True ($blocker.Code -eq 13) 'a daemon on the wrong dir blocks the build on Windows too'
+            Assert-True ($null -eq (Get-SccacheBlocker -TargetDir 'H:\t' -Platform Windows)) 'Windows without a health result is still not blocked'
+            $none = Get-SccachePortBlocker -Listening { param($p) $false }
+            Assert-True ($none.Code -eq 13 -and $none.Message -match '127.0.0.1:4326' -and $none.Message -match 'sccache --start-server' -and $none.Message -match 'PANGLOSS_SCCACHE=off') 'a named port with no server listening is an exit-13 blocker that never lets a client auto-start one'
+            Assert-True ($null -eq (Get-SccachePortBlocker -Listening { param($p) $true })) 'a listening server passes the port check'
+            $env:SCCACHE_SERVER_PORT = $null
+            Assert-True ($null -eq (Get-SccachePortBlocker -Listening { param($p) $false })) 'with the port unset pg.ps1 keeps starting the default daemon'
+            $env:SCCACHE_SERVER_PORT = '4326'
+            $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0); $listener.Start()
+            try {
+                $lp = $listener.LocalEndpoint.Port
+                Assert-True (Test-SccachePortListening -Port $lp) 'the live probe sees a listening socket'
+            } finally { $listener.Stop() }
+            Assert-False (Test-SccachePortListening -Port $lp -TimeoutMs 300) 'the live probe sees a closed port and starts nothing'
+            $pgText = Get-Content -LiteralPath (Join-Path $toolRoot 'pg.ps1') -Raw
+            Assert-True ($pgText -match 'Push-Location \$rustRoot\s*\n\s*try \{ \$sccacheRoundTrip = Test-SccacheCompileRoundTrip -Probe[^\n]*\} finally \{ Pop-Location \}') 'the probe runs from the rust root so the toolchain pin applies'
+            Assert-True ($pgText -match 'Test-SccacheCompileRoundTrip -Probe \{ Invoke-SccacheCargoProbe') 'pg.ps1 probes through a cargo child spawned like every build'
+            Assert-True ($pgText -match 'Get-SccachePortBlocker[\s\S]*Test-SccacheHealth') 'the port check runs before the health probe (which would auto-start a server)'
+            Assert-True ($pgText -match 'try \{ \$usedSccache = Use-Sccache \}\s*\n\s*catch \{ \$sccacheBlocker = [^\n]*ExitCodeCacheUnavailable') 'a malformed port becomes an exit-13 blocker, not an unhandled throw'
+            $env:SCCACHE_SERVER_PORT = 'abc'
+            $caught = $null; try { Use-Sccache -CommandResolver { '/opt/fake/bin/sccache' } -DirectoryCreator { param([string]$Path) } } catch { $caught = $_.Exception.Message }
+            Assert-True ($caught -match 'SCCACHE_SERVER_PORT' -and $caught -match 'Fix:') 'the malformed-port message carries the hint pg.ps1 turns into exit 13'
+            $env:SCCACHE_SERVER_PORT = '4326'
+            foreach ($form in @('H:/cargo-build-cache/sccache', 'h:\Cargo-Build-Cache\SCCACHE\', 'H:\\cargo-build-cache\\sccache')) {
+                Assert-Equal (ConvertTo-SccacheComparablePath 'H:\cargo-build-cache\sccache' -Windows) (ConvertTo-SccacheComparablePath $form -Windows) "Windows spelling '$form' must compare equal"
+            }
+            Assert-Equal (ConvertTo-SccacheComparablePath '\\\\srv\\share\\c' -Windows) (ConvertTo-SccacheComparablePath '\\srv\share\c' -Windows) 'an escaped UNC path keeps its leading double backslash'
+            Assert-True ((ConvertTo-SccacheComparablePath 'H:\other' -Windows) -ne (ConvertTo-SccacheComparablePath 'H:\cargo-build-cache\sccache' -Windows)) 'different dirs stay different'
+            $linuxWrong = Test-SccacheHealth -ExpectedDir 'H:\cargo-build-cache\sccache' -WindowsPaths -StatsText "Cache location Local disk: `\"/home/johnm/.cache/sccache`\"`n"
+            Assert-True ((-not $linuxWrong.Ok) -and $linuxWrong.State -eq 'misconfigured') 'a Linux-path daemon answering a Windows client is misconfigured'
+            Assert-Equal 13 (Get-SccacheBlocker -TargetDir 'H:\t' -Health $linuxWrong -Platform Windows).Code 'and it blocks on Windows'
+            Assert-True ($pgText -match 'Test-SccacheCompileRoundTrip[\s\S]*\$sccacheBlocker = ') 'pg.ps1 turns a failed round trip into a blocker'
+            Assert-False ($pgText -match 'SCCACHE_SERVER_PORT\s*=') 'pg.ps1 never writes SCCACHE_SERVER_PORT'
+        } finally { $env:SCCACHE_SERVER_PORT = $oldPort }
+    }
+
+    Test-Case 'Use-Sccache keeps a caller-set SCCACHE_DIR and SCCACHE_SERVER_PORT, on success and on failure' {
+        Assert-LinuxAdapterReady
+        $o = @{ d = $env:SCCACHE_DIR; p = $env:SCCACHE_SERVER_PORT; r = $env:PANGLOSS_CARGO_CACHE_ROOT; w = $env:RUSTC_WRAPPER }
+        try {
+            $env:SCCACHE_DIR = '/var/tmp/caller-sccache'; $env:SCCACHE_SERVER_PORT = '4326'; $env:PANGLOSS_CARGO_CACHE_ROOT = '/var/tmp/other-root'
+            [void](Use-Sccache -CommandResolver { '/opt/fake/bin/sccache' } -DirectoryCreator { param([string]$Path) })
+            Assert-Equal '/var/tmp/caller-sccache' $env:SCCACHE_DIR 'a caller SCCACHE_DIR beats PANGLOSS_CARGO_CACHE_ROOT and every default'
+            Assert-Equal '4326' $env:SCCACHE_SERVER_PORT 'SCCACHE_SERVER_PORT is never touched'
+            Assert-Throws { Use-Sccache -CommandResolver { '/opt/fake/bin/sccache' } -DirectoryCreator { throw 'fixture failure' } } 'a failing setup throws'
+            Assert-Equal '/var/tmp/caller-sccache' $env:SCCACHE_DIR 'a failed setup leaves the caller SCCACHE_DIR'
+            Assert-Equal '4326' $env:SCCACHE_SERVER_PORT 'a failed setup leaves the port'
+            $env:SCCACHE_DIR = $null
+            Assert-Throws { Use-Sccache -CommandResolver { '/opt/fake/bin/sccache' } -DirectoryCreator { throw 'fixture failure' } } 'a failing setup throws'
+            Assert-True ([string]::IsNullOrEmpty($env:SCCACHE_DIR)) 'a failed setup leaves an unset SCCACHE_DIR unset'
+            $src = Get-Content -LiteralPath (Join-Path $toolRoot '_platform_linux.ps1') -Raw
+            Assert-False ($src -match '(?m)^\s*\$env:SCCACHE_DIR\s*=\s*\$old') 'no unconditional SCCACHE_DIR assignment remains in the Linux adapter'
+        } finally { $env:SCCACHE_DIR = $o.d; $env:SCCACHE_SERVER_PORT = $o.p; $env:PANGLOSS_CARGO_CACHE_ROOT = $o.r; $env:RUSTC_WRAPPER = $o.w }
+    }
+
     Test-Case 'Linux sccache default dir honours XDG_CACHE_HOME, ignores a relative one, and tolerates HOME unset' {
         Assert-LinuxAdapterReady
         $o = @{ h = $env:HOME; x = $env:XDG_CACHE_HOME; d = $env:SCCACHE_DIR; r = $env:PANGLOSS_CARGO_CACHE_ROOT; s = $env:SCCACHE_CACHE_SIZE; w = $env:RUSTC_WRAPPER }
         try {
             $env:SCCACHE_DIR = $null; $env:PANGLOSS_CARGO_CACHE_ROOT = $null; $env:SCCACHE_CACHE_SIZE = '5G'
             $env:HOME = '/home/fixture'; $env:XDG_CACHE_HOME = '/xdg/cache'
-            [void](Use-Sccache -CommandResolver { 'fake' } -DirectoryCreator { param([string]$Path) })
+            [void](Use-Sccache -CommandResolver { '/opt/fake/bin/sccache' } -DirectoryCreator { param([string]$Path) })
             Assert-Equal '/xdg/cache/sccache' $env:SCCACHE_DIR 'an absolute XDG_CACHE_HOME wins'
             $env:SCCACHE_DIR = $null; $env:XDG_CACHE_HOME = 'relative/cache'
-            [void](Use-Sccache -CommandResolver { 'fake' } -DirectoryCreator { param([string]$Path) })
+            [void](Use-Sccache -CommandResolver { '/opt/fake/bin/sccache' } -DirectoryCreator { param([string]$Path) })
             Assert-Equal '/home/fixture/.cache/sccache' $env:SCCACHE_DIR 'a relative XDG_CACHE_HOME falls back to HOME'
             $env:SCCACHE_DIR = $null; $env:XDG_CACHE_HOME = $null; $env:HOME = $null
-            [void](Use-Sccache -CommandResolver { 'fake' } -DirectoryCreator { param([string]$Path) })
+            [void](Use-Sccache -CommandResolver { '/opt/fake/bin/sccache' } -DirectoryCreator { param([string]$Path) })
             Assert-True ([string]::IsNullOrEmpty($env:SCCACHE_DIR)) 'with HOME unset sccache keeps its own default'
         } finally {
             $env:HOME = $o.h; $env:XDG_CACHE_HOME = $o.x; $env:SCCACHE_DIR = $o.d; $env:PANGLOSS_CARGO_CACHE_ROOT = $o.r; $env:SCCACHE_CACHE_SIZE = $o.s; $env:RUSTC_WRAPPER = $o.w

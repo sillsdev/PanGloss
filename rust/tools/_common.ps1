@@ -42,7 +42,7 @@
   flag. Export the file; let the cache be a cache.
 
   Preflight exit codes (10-19), one per distinct failure so a caller can branch without parsing text:
-  10 wrong worktree base, 11 missing corpus file, 12 low disk, 13 sccache unavailable, 14 bad target
+  10 wrong worktree base, 11 missing corpus file, 12 low disk, 13 sccache unavailable (also: wrong cache dir, malformed or unserved SCCACHE_SERVER_PORT), 14 bad target
   ownership, 15 build-slot wait timeout, 16 zero corpus cases executed, 17 low memory, 18 conformance
   suite missing and could not be fetched, 19 the invoked script and the caller's cwd resolve to
   different worktrees. Picked to avoid colliding with cargo's own exit codes (101 on build failure)
@@ -1227,16 +1227,59 @@ function Resolve-TargetDir {
     return $target
 }
 
+function Resolve-SccacheExecutable {
+    <#
+      .DESCRIPTION
+      The ONE sccache binary every gate probe and every cargo child uses, as an absolute path, or $null when sccache is not installed.
+      A bare `sccache` as RUSTC_WRAPPER resolved to a different binary (or not at all) inside the nested hygiene-bootstrap
+      Start-Process on Windows and never reached the configured server, so the wrapper is always this absolute path and
+      the probes run the same file. A caller-set RUSTC_WRAPPER is kept only when it is already an absolute path to sccache;
+      any other value throws with a hint (never a silent fallback). The result is cached in $script:SccacheExe.
+      -CommandResolver replaces Get-Command (tests); it returns a path string or a command object.
+    #>
+    param([scriptblock]$CommandResolver)
+    $wrapper = $env:RUSTC_WRAPPER
+    if (-not [string]::IsNullOrWhiteSpace($wrapper)) {
+        $leaf = [IO.Path]::GetFileName($wrapper.Replace('\', '/'))
+        $rooted = [IO.Path]::IsPathRooted($wrapper) -or $wrapper -match '^[A-Za-z]:[\\/]'
+        if (-not $rooted -or $leaf -notmatch '^sccache(\.exe)?$') {
+            throw "RUSTC_WRAPPER='$wrapper' is not an absolute path to sccache, and a bare or foreign wrapper can resolve to another binary inside nested builds. Fix: unset RUSTC_WRAPPER (pg.ps1 sets it to the absolute sccache path), or set it to the absolute path of sccache; or pass -NoSccache or set PANGLOSS_SCCACHE=off to build uncached on purpose."
+        }
+        $script:SccacheExe = $wrapper
+        return $wrapper
+    }
+    $found = if ($CommandResolver) { & $CommandResolver } else { Get-Command sccache -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 }
+    if (-not $found) { return $null }
+    $path = if ($found -is [string]) { $found } else { [string]$found.Source }
+    if (-not ([IO.Path]::IsPathRooted($path) -or $path -match '^[A-Za-z]:[\\/]')) {
+        throw "sccache resolved to '$path', which is not an absolute path. Fix: put the sccache binary on PATH by its full location (an application, not an alias), or set RUSTC_WRAPPER to its absolute path; or pass -NoSccache or set PANGLOSS_SCCACHE=off to build uncached on purpose."
+    }
+    $script:SccacheExe = $path
+    return $path
+}
+
+function Get-SccacheExe {
+    <# .DESCRIPTION The absolute sccache path resolved once by Resolve-SccacheExecutable; throws when none was (a probe must not fall back to a bare name). #>
+    if ($script:SccacheExe) { return $script:SccacheExe }
+    $p = Resolve-SccacheExecutable
+    if (-not $p) { throw 'sccache was not resolved to an absolute path. Fix: install sccache and put it on PATH, or pass -NoSccache or set PANGLOSS_SCCACHE=off to build uncached on purpose.' }
+    return $p
+}
+
 function Use-Sccache {
     param([scriptblock]$CommandResolver, [scriptblock]$DirectoryCreator)
+    [void](Get-SccacheServerPort)  # a malformed SCCACHE_SERVER_PORT fails here, loudly, before any server is started
     if ($global:PanGlossPlatformAdapter.Platform -eq 'Linux') {
         $args = @{}
         if ($PSBoundParameters.ContainsKey('CommandResolver')) { $args.CommandResolver = $CommandResolver }
         if ($PSBoundParameters.ContainsKey('DirectoryCreator')) { $args.DirectoryCreator = $DirectoryCreator }
         return Use-LinuxSccache @args
     }
-    if (-not (Get-Command sccache -ErrorAction SilentlyContinue)) { return $false }
-    $env:RUSTC_WRAPPER = 'sccache'
+    $resolveArgs = @{}
+    if ($PSBoundParameters.ContainsKey('CommandResolver')) { $resolveArgs.CommandResolver = $CommandResolver }
+    $sccacheExe = Resolve-SccacheExecutable @resolveArgs
+    if (-not $sccacheExe) { return $false }
+    $env:RUSTC_WRAPPER = $sccacheExe
     # Keep the shared server alive during slot waits so clients do not start duplicate daemons.
     if (-not $env:SCCACHE_IDLE_TIMEOUT) { $env:SCCACHE_IDLE_TIMEOUT = '0' }
     # Deliberately on the HDD root: a cache hit is one blob read, so capacity matters more than seek time here.
@@ -2051,19 +2094,20 @@ function Write-TargetOwnership {
 function Get-SccacheBlocker {
     <#
       .DESCRIPTION
-      On Linux sccache is REQUIRED. Returns a blocker {Code; Message} when it cannot serve this build, or $null.
+      On Linux sccache is REQUIRED (not installed and 9p targets are Linux-only blockers); on every platform a daemon that
+      fails its probe, caches in the wrong place or does not serve compiles on SCCACHE_SERVER_PORT blocks the build. Returns a blocker {Code; Message} when it cannot serve this build, or $null.
       The build must fail on it, never fall back to an uncached build silently. Three causes, each with its
       own exit code and a fix: not installed (31), target on a 9p Windows mount where it cannot restore hits
       (32), installed but failing its health probe (13). Opt-outs are explicit and visible: -NoSccache, or
       PANGLOSS_SCCACHE=off for callers that cannot pass a switch; both are handled by the caller.
     #>
     param([string]$TargetDir, $Health = $null, [bool]$Installed = $true, [string]$Platform = $global:PanGlossPlatformAdapter.Platform)
-    if ($Platform -ne 'Linux') { return $null }
+    $onLinux = $Platform -eq 'Linux'
     $optOut = "pass -NoSccache or set PANGLOSS_SCCACHE=off to build uncached on purpose"
-    if (-not $Installed) {
+    if ($onLinux -and -not $Installed) {
         return [PSCustomObject]@{ Code = $script:ExitCodeSccacheMissing; Message = "sccache is required on Linux but is not installed. Fix: install it with the stile machine profile (my-skills#8), or put a release binary from github.com/mozilla/sccache/releases on PATH; or $optOut." }
     }
-    if ($TargetDir -match '^/mnt/[A-Za-z](/|$)') {
+    if ($onLinux -and $TargetDir -match '^/mnt/[A-Za-z](/|$)') {
         return [PSCustomObject]@{ Code = $script:ExitCodeSccacheNineP; Message = "sccache cannot restore hits for target dir '$TargetDir' (a 9p Windows mount). Fix: point CARGO_TARGET_DIR at a path on the Linux filesystem, for example under ~/.cache; or $optOut." }
     }
     if ($Health -and -not $Health.Ok -and $Health.State -eq 'misconfigured') {
@@ -2079,7 +2123,7 @@ function Get-SccacheErrorCounts {
     <# .DESCRIPTION Cumulative read and write error counts from `sccache --show-stats`, or $null when it cannot be read. #>
     param([string]$StatsText)
     if (-not $PSBoundParameters.ContainsKey('StatsText')) {
-        $o = & sccache --show-stats 2>&1
+        $o = & (Get-SccacheExe) --show-stats 2>&1
         if ($LASTEXITCODE -ne 0) { return $null }
         $StatsText = ($o | Out-String)
     }
@@ -2087,6 +2131,144 @@ function Get-SccacheErrorCounts {
         Write = [int64]([regex]::Match($StatsText, '(?m)^Cache write errors\s+(\d+)')).Groups[1].Value
         Read  = [int64]([regex]::Match($StatsText, '(?m)^Cache read errors\s+(\d+)')).Groups[1].Value
     }
+}
+
+function Get-SccacheServerPort {
+    <#
+      .DESCRIPTION
+      The port sccache clients and the server use: the caller's SCCACHE_SERVER_PORT, else sccache's own default 4226
+      (shown only so messages name a port; pg.ps1 never sets or overrides the variable). Throws on a value that is not a
+      port, because sccache would otherwise ignore or misread it and talk to a different server.
+    #>
+    $raw = $env:SCCACHE_SERVER_PORT
+    if ([string]::IsNullOrWhiteSpace($raw)) { return 4226 }
+    $port = 0
+    if (-not [int]::TryParse($raw.Trim(), [ref]$port) -or $port -lt 1 -or $port -gt 65535) {
+        throw "SCCACHE_SERVER_PORT='$raw' is not a port number (1-65535). Fix: set it to a free port, for example 4326 on Windows when WSL's sccache owns 4226."
+    }
+    return $port
+}
+
+function Test-SccachePortListening {
+    <# .DESCRIPTION True when something accepts a TCP connection on 127.0.0.1:Port. Never starts a server (unlike `sccache --show-stats`, which auto-starts one). #>
+    param([int]$Port, [int]$TimeoutMs = 1000)
+    $c = [System.Net.Sockets.TcpClient]::new()
+    try {
+        $t = $c.ConnectAsync('127.0.0.1', $Port)
+        return ($t.Wait($TimeoutMs) -and $c.Connected)
+    } catch { return $false } finally { $c.Dispose() }
+}
+
+function Get-SccachePortBlocker {
+    <#
+      .DESCRIPTION
+      When the caller names a port with SCCACHE_SERVER_PORT, a server must already be listening there before any sccache
+      client runs: a client auto-starts its own server on an unused port, so a typo or a stale value would pass every later
+      check and then fail inside cargo. Returns a blocker {Code; Message} (exit 13, with the command that starts the server)
+      or $null. With the variable unset pg.ps1 keeps starting the default daemon itself. -Listening replaces the live probe (tests).
+    #>
+    param([scriptblock]$Listening = { param($p) Test-SccachePortListening -Port $p })
+    if ([string]::IsNullOrWhiteSpace($env:SCCACHE_SERVER_PORT)) { return $null }
+    $port = Get-SccacheServerPort
+    if (& $Listening $port) { return $null }
+    $dir = if ($env:SCCACHE_DIR) { $env:SCCACHE_DIR } else { '<local cache dir>' }
+    return [PSCustomObject]@{ Code = $script:ExitCodeCacheUnavailable; Message = "no sccache server is listening on 127.0.0.1:$port (SCCACHE_SERVER_PORT is set, and pg.ps1 does not let a client auto-start a server on a port you named). Fix: start one with SCCACHE_SERVER_PORT=$port SCCACHE_DIR=$dir SCCACHE_IDLE_TIMEOUT=0 sccache --start-server, or correct the port; or pass -NoSccache or set PANGLOSS_SCCACHE=off to build uncached on purpose." }
+}
+
+function Get-SccacheCompileRequests {
+    <# .DESCRIPTION "Compile requests" from `sccache --show-stats` text, or $null when absent. #>
+    param([string]$StatsText)
+    $m = [regex]::Match($StatsText, '(?m)^Compile requests\s+(\d+)\s*$')
+    if (-not $m.Success) { return $null }
+    return [int64]$m.Groups[1].Value
+}
+
+function Invoke-SccacheCargoProbe {
+    <#
+      .DESCRIPTION
+      Runs the sccache client THE WAY BUILDS DO: a real `cargo metadata` on a throwaway package, spawned by
+      Invoke-ManagedProcess (the same spawn, environment inheritance, priority and cgroup path as every cargo child of
+      pg.ps1), with RUSTC_WRAPPER=<absolute sccache path> and a fresh target dir so cargo cannot answer from its cached `rustc -vV`.
+      Cargo then spawns `sccache <rustc> -vV` itself, so a wrapper that sees another port, another environment or a
+      server that drops the request fails here (exit 13 with the port) instead of inside the first build step.
+      Returns {Exit; Text} like the direct probe. cargo's own stderr goes to the console, not into Text.
+    #>
+    param([Parameter(Mandatory)][string]$RustRoot, [string]$Priority = 'BelowNormal', $HostCgroupProof = $null)
+    $dir = Join-Path ([IO.Path]::GetTempPath()) "pg-sccache-probe-$([guid]::NewGuid().ToString('N'))"
+    $saved = @{ T = $env:CARGO_TARGET_DIR; W = $env:RUSTC_WRAPPER }
+    try {
+        New-Item -ItemType Directory -Force -Path (Join-Path $dir 'src') | Out-Null
+        Set-Content -LiteralPath (Join-Path $dir 'Cargo.toml') -Value "[package]`nname = `"pg-sccache-probe`"`nversion = `"0.0.0`"`nedition = `"2021`"`n[workspace]`n"
+        Set-Content -LiteralPath (Join-Path $dir 'src/lib.rs') -Value ''
+        $env:CARGO_TARGET_DIR = Join-Path $dir 'target'
+        $env:RUSTC_WRAPPER = Get-SccacheExe
+        $invoke = @{
+            Exe = 'cargo'; CmdArgs = @('metadata', '--manifest-path', (Join-Path $dir 'Cargo.toml'), '--format-version', '1', '--offline')
+            WorkingDirectory = $RustRoot; CaptureStdoutPath = (Join-Path $dir 'metadata.json'); Priority = $Priority
+        }
+        if ($null -ne $HostCgroupProof) { $invoke['HostCgroupProof'] = $HostCgroupProof }
+        $code = Invoke-ManagedProcess @invoke
+        return [PSCustomObject]@{ Exit = $code; Text = "cargo metadata (its stderr is above) exited $code" }
+    } finally {
+        $env:CARGO_TARGET_DIR = $saved.T; $env:RUSTC_WRAPPER = $saved.W
+        Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Test-SccacheCompileRoundTrip {
+    <#
+      .DESCRIPTION
+      Best-effort check that sccache can run the compiler through the server on SCCACHE_SERVER_PORT: runs a probe
+      (pg.ps1 passes Invoke-SccacheCargoProbe, a cargo child built the way every build is; the default is a direct
+      `sccache <rustc path> -vV`), from the rust root so the toolchain pin applies, and requires that
+      server's "Compile requests" counter to move. It catches a client that fails to execute or a rustc that cannot be run
+      through the wrapper, so the build stops with the port and a fix instead of failing inside cargo. With the cargo probe the
+      wrapper runs inside cargo's own child, so a child that loses the port or environment, or dials another server, leaves
+      the counter alone and is caught here. With the direct probe --show-stats and the probe share this process's port, so it
+      could not tell; a Windows client with the port unset reaching WSL's server on 4226 is caught by the "Cache location"
+      check in Test-SccacheHealth, which runs on every platform. Another build's compile between the two reads can make a
+      dead client pass.
+      -Stats and -Probe replace the live calls (tests).
+    #>
+    param(
+        [scriptblock]$Stats = { $o = & (Get-SccacheExe) --show-stats 2>&1; [PSCustomObject]@{ Exit = $LASTEXITCODE; Text = ($o | Out-String) } },
+        [scriptblock]$Probe = { $rc = (Get-Command rustc -ErrorAction SilentlyContinue).Source; $o = & (Get-SccacheExe) $(if ($rc) { $rc } else { 'rustc' }) -vV 2>&1; [PSCustomObject]@{ Exit = $LASTEXITCODE; Text = ($o | Out-String) } }
+    )
+    $port = Get-SccacheServerPort
+    $fix = "Fix: make sure SCCACHE_SERVER_PORT=$port names a server this shell owns (another placement, such as WSL, may hold the port: pick a free one and set it together with SCCACHE_DIR in the build shell), check 'sccache --show-stats' there, then rerun; or pass -NoSccache or set PANGLOSS_SCCACHE=off to build uncached on purpose."
+    $before = & $Stats
+    $run = & $Probe
+    if ($run.Exit -ne 0) {
+        return [PSCustomObject]@{ Ok = $false; Port = $port; Detail = "the sccache compile client failed against port $($port): exit $($run.Exit): $((($run.Text -split '\r?\n') | Where-Object { $_ } | Select-Object -First 3) -join ' | '). $fix" }
+    }
+    $after = & $Stats
+    $b = Get-SccacheCompileRequests -StatsText $before.Text
+    $a = Get-SccacheCompileRequests -StatsText $after.Text
+    if ($null -eq $b -or $null -eq $a -or $a -le $b) {
+        return [PSCustomObject]@{ Ok = $false; Port = $port; Detail = "the sccache compile client ran but the server on port $port did not count it (Compile requests $b -> $a), so the counter we read is not this client's. $fix" }
+    }
+    return [PSCustomObject]@{ Ok = $true; Port = $port; Detail = "compile client reaches the server on port $port (Compile requests $b -> $a)" }
+}
+
+function ConvertTo-SccacheComparablePath {
+    <#
+      .DESCRIPTION
+      One comparable form for the daemon's reported cache dir and SCCACHE_DIR. On Windows the daemon prints the path
+      debug-escaped (H:\\x\\y), so doubled backslashes collapse (a UNC leading \\ is kept), then slashes become
+      backslashes, the path is made absolute with GetFullPath, an existing path is resolved through Resolve-Path (which
+      reads the real drive casing and expands 8.3 names), trailing separators go, and the compare is case-insensitive.
+      A subst or junction alias of a drive is resolved only where the OS reports it through Resolve-Path. On other
+      platforms the path is compared as written, minus trailing separators. -Windows forces the Windows rules (tests).
+    #>
+    param([string]$Path, [switch]$Windows = ($env:OS -eq 'Windows_NT'))
+    if (-not $Path) { return '' }
+    if (-not $Windows) { return $Path.TrimEnd('/') }
+    $unc = $Path.StartsWith('\\\\') -or $Path.StartsWith('//')
+    $p = $Path.Replace('/', '\')
+    $p = [regex]::Replace($p, '(?<=.)\\{2,}', '\')
+    if ($unc) { $p = '\\' + $p.TrimStart('\') }
+    try { if ($env:OS -eq 'Windows_NT') { $p = [IO.Path]::GetFullPath($p); if (Test-Path -LiteralPath $p) { $p = (Resolve-Path -LiteralPath $p).ProviderPath } } } catch { }
+    return $p.TrimEnd('\').ToLowerInvariant()
 }
 
 function Test-SccacheHealth {
@@ -2105,12 +2287,12 @@ function Test-SccacheHealth {
       $env:SCCACHE_DIR) is 'misconfigured' and the Detail carries the command that fixes it. Errors the
       daemon counted before this run are a Warning (Ok stays true); pg.ps1 fails the run if they grow. -StatsText replaces the live probe (tests).
     #>
-    param([string]$ExpectedDir = $env:SCCACHE_DIR, [string]$StatsText)
+    param([string]$ExpectedDir = $env:SCCACHE_DIR, [string]$StatsText, [switch]$WindowsPaths = ($env:OS -eq 'Windows_NT'))
     if (-not $PSBoundParameters.ContainsKey('StatsText')) {
-        if (-not (Get-Command sccache -ErrorAction SilentlyContinue)) {
+        if (-not (Resolve-SccacheExecutable)) {
             return [PSCustomObject]@{ State = 'not-installed'; Ok = $false; Detail = 'sccache not found on PATH' }
         }
-        $stats = & sccache --show-stats 2>&1
+        $stats = & (Get-SccacheExe) --show-stats 2>&1
         if ($LASTEXITCODE -ne 0) {
             return [PSCustomObject]@{
                 State  = 'unhealthy'
@@ -2126,7 +2308,7 @@ function Test-SccacheHealth {
     $hitRate = ([regex]::Match($text, 'Cache hits rate\s+([\d.]+\s*%)')).Groups[1].Value
     $size = ([regex]::Match($text, 'Cache size\s+(.+)')).Groups[1].Value.Trim()
     $maxSize = ([regex]::Match($text, 'Max cache size\s+(.+)')).Groups[1].Value.Trim()
-    $summary = 'responding'
+    $summary = "responding on port $(Get-SccacheServerPort)"
     if ($hitRate) { $summary += ", hit rate $hitRate" }
     if ($size -and $maxSize) { $summary += ", cache $size / $maxSize" }
 
@@ -2134,13 +2316,14 @@ function Test-SccacheHealth {
     $writeErrors = [int64]([regex]::Match($text, '(?m)^Cache write errors\s+(\d+)')).Groups[1].Value
     $readErrors = [int64]([regex]::Match($text, '(?m)^Cache read errors\s+(\d+)')).Groups[1].Value
     $fixDir = if ($ExpectedDir) { $ExpectedDir } else { '<local cache dir>' }
-    $fix = "Fix: sccache --stop-server (interrupts in-flight compiles of other worktrees, so do it when no build runs), then rerun pg.ps1, which starts the daemon with SCCACHE_DIR=$fixDir and SCCACHE_CACHE_SIZE set. Or start it yourself: SCCACHE_DIR=$fixDir SCCACHE_IDLE_TIMEOUT=0 sccache --start-server"
+    $port = Get-SccacheServerPort
+    $fix = "Fix: sccache --stop-server (it stops only the server on port $port; it interrupts in-flight compiles of other worktrees, so do it when no build runs), then rerun pg.ps1, which starts the daemon with SCCACHE_DIR=$fixDir and SCCACHE_CACHE_SIZE set. Or start it yourself: SCCACHE_SERVER_PORT=$port SCCACHE_DIR=$fixDir SCCACHE_IDLE_TIMEOUT=0 sccache --start-server"
     $problems = New-Object System.Collections.Generic.List[string]
     if ($ExpectedDir) {
         $local = [regex]::Match($location, '^Local disk:\s*"(.*)"$')
         if (-not $local.Success) {
             $problems.Add("the running daemon's cache is not a local disk cache (Cache location: '$location')")
-        } elseif ($local.Groups[1].Value.TrimEnd('/', '\') -ne $ExpectedDir.TrimEnd('/', '\')) {
+        } elseif ((ConvertTo-SccacheComparablePath $local.Groups[1].Value -Windows:$WindowsPaths) -ne (ConvertTo-SccacheComparablePath $ExpectedDir -Windows:$WindowsPaths)) {
             $problems.Add("the running daemon caches in '$($local.Groups[1].Value)', not in the expected '$ExpectedDir' (a daemon started earlier with another SCCACHE_DIR keeps it)")
         }
     }

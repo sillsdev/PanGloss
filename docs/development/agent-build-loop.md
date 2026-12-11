@@ -130,6 +130,17 @@ silently:
   caches somewhere other than `SCCACHE_DIR` or not on a local disk. sccache has one server per port and a daemon
   left by an experiment keeps its own `SCCACHE_DIR`, so the check reads `sccache --show-stats` and prints the
   `sccache --stop-server` fix (stop it only when no build runs).
+- exit 13 also covers the port: pg.ps1 uses the caller's `SCCACHE_SERVER_PORT` (it never sets it; a non-port value exits 13
+  with a hint). When the variable is set, a server must already listen on that port (start it with
+  `SCCACHE_SERVER_PORT=<port> SCCACHE_DIR=<dir> sccache --start-server`): pg.ps1 refuses to let a client auto-start one there. The daemon's "Cache location" is compared with `SCCACHE_DIR` on every platform, Windows included (slashes,
+  case, trailing separators and 8.3 names normalised). That comparison is what catches a Windows client with the port
+  unset reaching WSL's server on the default 4226. Before cargo, pg.ps1 also runs a throwaway `cargo metadata` the way every
+  build spawns cargo (same spawn, environment, priority, rust-root cwd; fresh target dir so cargo must call `rustc -vV`
+  through `RUSTC_WRAPPER=sccache`) and requires that server's "Compile requests" counter to move, so a wrapper that
+  sees another port, another environment or a dropped request stops the build at exit 13 with the port. This is best
+  effort: another build's compile between the two counter reads can mask a dead client. On a machine that runs WSL and
+  Windows sccache, give Windows its own port (for example 4326) and `SCCACHE_DIR` in the build shell. Opt-outs are
+  `-NoSccache` and `PANGLOSS_SCCACHE=off`.
 - Cache errors the daemon counted before the run print a warning with the same fix. Errors that grow while a run
   compiles make that run exit 13.
 

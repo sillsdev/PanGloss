@@ -593,11 +593,19 @@ $sccacheOff = $NoSccache -or ($env:PANGLOSS_SCCACHE -eq 'off')
 if ($sccacheOff -and -not $NoSccache) {
     Write-Host '[pg] PANGLOSS_SCCACHE=off: building without sccache on purpose.' -ForegroundColor Yellow
 }
-$sccacheOnPath = [bool](Get-Command sccache -ErrorAction SilentlyContinue)
+$sccacheOnPath = [bool](Get-Command sccache -CommandType Application -ErrorAction SilentlyContinue)
 $sccacheBlocker = if ($sccacheOff) { $null } else { Get-SccacheBlocker -TargetDir $targetDir -Installed $sccacheOnPath }
 if (-not $sccacheBlocker) {
-    $usedSccache = if (-not $sccacheOff) { Use-Sccache } else { $false }
-    $sccacheHealth = if ($usedSccache -and $warmHit) {
+    $usedSccache = $false
+    if (-not $sccacheOff) {
+        try { $usedSccache = Use-Sccache }
+        catch { $sccacheBlocker = [PSCustomObject]@{ Code = $script:ExitCodeCacheUnavailable; Message = "sccache setup failed: $($_.Exception.Message) Or pass -NoSccache or set PANGLOSS_SCCACHE=off to build uncached on purpose." } }
+    }
+    # A port the caller named must already have a server: a client would otherwise auto-start one there and every later check would pass.
+    if ($usedSccache -and -not $warmHit) { $sccacheBlocker = Get-SccachePortBlocker }
+    $sccacheHealth = if ($sccacheBlocker) {
+        [PSCustomObject]@{ State = 'unreachable'; Ok = $false; Detail = 'no server on the configured port' }
+    } elseif ($usedSccache -and $warmHit) {
         [PSCustomObject]@{ State = 'skipped'; Ok = $true; Detail = 'not probed on the warm path (PANGLOSS_WARM=off probes it)' }
     } elseif ($usedSccache) {
         Test-SccacheHealth
@@ -606,7 +614,14 @@ if (-not $sccacheBlocker) {
     } else {
         [PSCustomObject]@{ State = 'not-installed'; Ok = $true; Detail = 'sccache not found on PATH -- this worktree compiles every dependency itself; install sccache once per machine (docs/development/agent-build-loop.md, Sharing build output across worktrees)' }
     }
-    if ($usedSccache) { $sccacheBlocker = Get-SccacheBlocker -TargetDir $targetDir -Health $sccacheHealth }
+    if ($usedSccache -and -not $sccacheBlocker) { $sccacheBlocker = Get-SccacheBlocker -TargetDir $targetDir -Health $sccacheHealth }
+    # By effect, not message: the compile client cargo spawns must move the counter of the server on SCCACHE_SERVER_PORT.
+    if ($usedSccache -and -not $sccacheBlocker -and -not $warmHit) {
+        Push-Location $rustRoot
+        try { $sccacheRoundTrip = Test-SccacheCompileRoundTrip -Probe { Invoke-SccacheCargoProbe -RustRoot $rustRoot -Priority $Priority -HostCgroupProof $linuxHostProof } } finally { Pop-Location }
+        if (-not $sccacheRoundTrip.Ok) { $sccacheBlocker = [PSCustomObject]@{ Code = $script:ExitCodeCacheUnavailable; Message = "sccache cannot serve compiles: $($sccacheRoundTrip.Detail)" } }
+        else { Write-Host "[pg] sccache: $(Get-SccacheExe): $($sccacheRoundTrip.Detail)" -ForegroundColor DarkGray }
+    }
     if ($usedSccache -and -not $sccacheBlocker) {
         $sccacheErrorBaseline = Get-SccacheErrorCounts
         if ($sccacheHealth.Warning) { Write-Host "[pg] WARNING: sccache: $($sccacheHealth.Warning)" -ForegroundColor Yellow }
