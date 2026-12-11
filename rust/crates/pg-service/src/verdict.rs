@@ -34,6 +34,8 @@ pub enum Status {
     Incomplete,
     /// The word was not checked.
     Skipped,
+    /// The grammar rejects the word as sent but accepts it with its look-alike letters from another script replaced.
+    WrongScript,
 }
 
 /// The analyses a grammar and a lexicon revision give one exact wordform.

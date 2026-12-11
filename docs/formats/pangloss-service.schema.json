@@ -505,6 +505,24 @@
     "CheckResult": {
       "description": "One check's answer.",
       "properties": {
+        "fix": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ScriptFix"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For `wrong-script`: the word with its look-alike letters replaced, which the language accepts. Absent otherwise."
+        },
+        "foreignLetters": {
+          "description": "For a rejected word (`misspelled`, or `incomplete` with only `invalid_shape`): letters of the word that lie outside the language's inventory, in a script it does not use, and have no single look-alike in it (they look like none, or like several). Absent when there are none, and always absent for a language with no inventory.",
+          "items": {
+            "$ref": "#/definitions/ForeignLetter"
+          },
+          "type": "array"
+        },
         "form": {
           "anyOf": [
             {
@@ -546,8 +564,7 @@
         }
       },
       "required": [
-        "status",
-        "limits"
+        "status"
       ],
       "type": "object"
     },
@@ -1189,6 +1206,30 @@
         "name",
         "id",
         "values"
+      ],
+      "type": "object"
+    },
+    "ForeignLetter": {
+      "description": "A letter outside the inventory, in a script the inventory does not use, that has no single inventory look-alike (it looks like none, or like several).",
+      "properties": {
+        "at": {
+          "description": "The letter's position in the word as sent, counted in code points from 0.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "letter": {
+          "type": "string"
+        },
+        "script": {
+          "description": "The letter's script, as an ISO 15924 code such as `Grek`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "letter",
+        "script"
       ],
       "type": "object"
     },
@@ -3633,6 +3674,61 @@
       ],
       "type": "string"
     },
+    "ScriptChange": {
+      "description": "One letter of the word as sent that is replaced by the inventory letter it looks like.",
+      "properties": {
+        "at": {
+          "description": "The letter's position in the word as sent, counted in code points from 0.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "description": "The letter as sent.",
+          "type": "string"
+        },
+        "fromScript": {
+          "description": "The script of `from`, as an ISO 15924 code such as `Cyrl`.",
+          "type": "string"
+        },
+        "to": {
+          "description": "The inventory letter that replaces it, in the case of the letter it replaces.",
+          "type": "string"
+        },
+        "toScript": {
+          "description": "The script of `to`, as an ISO 15924 code such as `Latn`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "from",
+        "to",
+        "fromScript",
+        "toScript"
+      ],
+      "type": "object"
+    },
+    "ScriptFix": {
+      "description": "A verified repair: the word with every wrong-script letter replaced.",
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/definitions/ScriptChange"
+          },
+          "type": "array"
+        },
+        "word": {
+          "description": "The repaired word, in NFC.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "word",
+        "changes"
+      ],
+      "type": "object"
+    },
     "Seed": {
       "description": "One choice of allomorphs and the surfaces it generated.",
       "properties": {
@@ -3882,6 +3978,11 @@
         {
           "const": "skipped",
           "description": "The word was not checked.",
+          "type": "string"
+        },
+        {
+          "const": "wrong-script",
+          "description": "The grammar rejects the word as sent but accepts it with its look-alike letters from another script replaced.",
           "type": "string"
         }
       ]
@@ -4327,7 +4428,6 @@
         "maxEditsApplied",
         "suggestions",
         "complete",
-        "limits",
         "candidatesTried",
         "verified",
         "screenedOut"
@@ -4362,8 +4462,15 @@
     "Suggestion": {
       "description": "One suggestion: a word the grammar accepts.",
       "properties": {
+        "changes": {
+          "description": "The wrong-script letters of the word as sent that this suggestion replaces, which cost nothing. Absent when the word has none.",
+          "items": {
+            "$ref": "#/definitions/ScriptChange"
+          },
+          "type": "array"
+        },
         "edits": {
-          "description": "Damerau-Levenshtein distance over base letters; case and diacritic variants are 0.",
+          "description": "Damerau-Levenshtein distance over base letters from the word with its wrong-script letters replaced; case, diacritic and script variants are 0.",
           "format": "uint8",
           "maximum": 255,
           "minimum": 0,
@@ -4387,6 +4494,11 @@
     "SuggestionKind": {
       "description": "What kind of change a suggestion is.",
       "oneOf": [
+        {
+          "const": "script",
+          "description": "The word with its wrong-script letters replaced by the letters they look like.",
+          "type": "string"
+        },
         {
           "const": "case",
           "description": "The word in another case.",

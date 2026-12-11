@@ -148,6 +148,17 @@ A character that belongs inside a word under a writing system's segmentation rul
 Unicode defaults, configured additions, and WordMaker's numeric rule.
 _Avoid_: Letter only, Latin word character
 
+**Inventory**:
+The letters a language is written with: its writing system's exemplar characters together with the
+characters of its grammar's character tables. A language with neither has no inventory.
+_Avoid_: Alphabet (the edit search's own letter list), character set
+
+**Wrong-script**:
+A word that is rejected as written but accepted once each letter outside the language's inventory, in a
+script the inventory does not use, is replaced by the inventory letter it looks like (a Cyrillic а in a Latin
+word). The word is flagged with its repair, never accepted as written.
+_Avoid_: Mixed-script, homoglyph, confusable
+
 **Segmentation profile**:
 The recorded writing-system rules used to find word boundaries, with the identity and hash of the
 source `.ldml` from which they were obtained.

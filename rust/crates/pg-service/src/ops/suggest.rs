@@ -19,7 +19,7 @@ use crate::candidates::{self, Alphabet, Candidate, Kind, Tier2};
 use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
 use crate::session::{Session, SpellingSource};
 use crate::verdict::Status;
-use crate::{Source, SpellingMark, StopReason};
+use crate::{ScriptChange, Source, SpellingMark, StopReason};
 
 const VERSION: u32 = 1;
 const REQUEST_FIELDS: [&str; 5] = [
@@ -100,6 +100,8 @@ impl OpRequest for SuggestRequest {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum SuggestionKind {
+    /// The word with its wrong-script letters replaced by the letters they look like.
+    Script,
     /// The word in another case.
     Case,
     /// The word with other diacritics.
@@ -115,8 +117,11 @@ pub struct Suggestion {
     /// The suggested word, in NFC.
     pub word: String,
     pub kind: SuggestionKind,
-    /// Damerau-Levenshtein distance over base letters; case and diacritic variants are 0.
+    /// Damerau-Levenshtein distance over base letters from the word with its wrong-script letters replaced; case, diacritic and script variants are 0.
     pub edits: u8,
+    /// The wrong-script letters of the word as sent that this suggestion replaces, which cost nothing. Absent when the word has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<ScriptChange>,
 }
 
 /// What one language's search came to.
@@ -155,7 +160,7 @@ pub struct SuggestGroup {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<StopReason>,
     /// What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limits: Vec<String>,
     /// Candidates the search reached, screened out or verified.
     pub candidates_tried: u64,
@@ -230,7 +235,7 @@ pub fn describe() -> Value {
         "request": REQUEST_FIELDS,
         "sources": ["grammar", "dictionary", "fieldworks"],
         "statuses": ["suggestions", "none", "accepted", "unknown-language"],
-        "kinds": ["case", "diacritic", "edit"],
+        "kinds": ["case", "diacritic", "edit", "script"],
         "errors": ERROR_CODES,
         "stopReasons": StopReason::codes(&[StopReason::Deadline, StopReason::Cancelled, StopReason::MaxSuggestions]),
         "limits": {
@@ -248,22 +253,7 @@ pub fn describe() -> Value {
 
 /// The letters edits draw from: the grammar's segment representations and the project's exemplar characters.
 pub(crate) fn alphabet_of(session: &Session) -> Alphabet {
-    let mut entries: Vec<&str> = Vec::new();
-    for table in &session.grammar().char_tables {
-        for (_, def) in table.iter() {
-            if def.kind() == pg_grammar::chardef::CharDefKind::Segment {
-                entries.extend(def.representations_nfd().iter().map(String::as_str));
-            }
-        }
-    }
-    entries.extend(
-        session
-            .trace_metadata()
-            .exemplar_characters
-            .iter()
-            .map(String::as_str),
-    );
-    Alphabet::new(entries)
+    Alphabet::new(crate::script::entries(session))
 }
 
 pub(crate) fn limit_code(reason: pg_analyzer::LimitReason) -> String {
@@ -289,6 +279,8 @@ struct Search<'a> {
     stop: Option<StopReason>,
     /// `max` was reached while candidates remained.
     more_after_full: bool,
+    /// The word's wrong-script swaps, which every suggestion lists.
+    swaps: Vec<ScriptChange>,
 }
 
 impl Search<'_> {
@@ -390,6 +382,32 @@ impl Search<'_> {
         Some(verdict.status == Status::Accepted)
     }
 
+    /// The script tier: the word with its wrong-script letters swapped, first when the grammar accepts it. `false` means the search is over.
+    fn script_tier(&mut self, mapped: &str) -> bool {
+        let candidate = Candidate {
+            word: mapped.to_string(),
+            kind: Kind::Edit,
+            edits: 0,
+        };
+        let Some(accepted) = self.verify(&candidate) else {
+            return false;
+        };
+        self.tried += 1;
+        if accepted {
+            self.found.push(Suggestion {
+                word: mapped.nfc().collect(),
+                kind: SuggestionKind::Script,
+                edits: 0,
+                changes: self.swaps.clone(),
+            });
+            if self.found.len() >= self.max {
+                self.more_after_full = true;
+                return false;
+            }
+        }
+        true
+    }
+
     /// One tier of candidates in order. `false` means the search is over (a stop, or `max` suggestions found).
     fn run_tier<I: Iterator<Item = Candidate>>(&mut self, tier: I, later_tiers: bool) -> bool {
         let mut tier: Peekable<I> = tier.peekable();
@@ -427,6 +445,7 @@ impl Search<'_> {
                         Kind::Edit => SuggestionKind::Edit,
                     },
                     edits: candidate.edits,
+                    changes: self.swaps.clone(),
                 });
                 if self.found.len() >= self.max {
                     self.more_after_full =
@@ -440,15 +459,27 @@ impl Search<'_> {
 
 fn search_language(
     session: &Session,
-    request: &SuggestRequest,
+    sent_request: &SuggestRequest,
     bounds: &Bounds,
     screen: ScreenState,
     started: Instant,
     timeout: Duration,
     language: Option<String>,
 ) -> SuggestGroup {
+    // The search runs on NFD; the word as sent is kept for the positions a wrong-script fix reports.
+    let sent = sent_request.word.as_str();
+    let max_edits = sent_request.max_edits.unwrap_or(MAX_EDITS);
+    let max_edits = if screen == ScreenState::Used {
+        max_edits
+    } else {
+        max_edits.min(MAX_EDITS_WITHOUT_SCREEN)
+    };
+    let request = &SuggestRequest {
+        word: sent.nfd().collect(),
+        max_edits: Some(max_edits),
+        ..sent_request.clone()
+    };
     let max = request.max_suggestions.unwrap_or(DEFAULT_SUGGESTIONS) as usize;
-    let max_edits = request.max_edits.unwrap_or(MAX_EDITS);
     let mut search = Search {
         session,
         bounds,
@@ -463,6 +494,7 @@ fn search_language(
         screened_out: 0,
         stop: None,
         more_after_full: false,
+        swaps: Vec::new(),
     };
     let group = |search: Search<'_>, status: SuggestStatus| {
         let complete = search.stop.is_none() && !search.more_after_full;
@@ -530,18 +562,32 @@ fn search_language(
         return group(search, SuggestStatus::None);
     }
 
+    // Wrong-script letters are swapped first; every later tier searches from the swapped word.
+    let analysis = session.script_inventory().analyse(sent);
+    let swapped = analysis.has_candidate_fix();
+    let word: String = if swapped {
+        analysis.mapped.nfd().collect()
+    } else {
+        request.word.clone()
+    };
+    let status = SuggestStatus::Suggestions;
+    if swapped {
+        search.swaps = analysis.changes;
+        if !search.script_tier(&word) {
+            return group(search, status);
+        }
+    }
     let alphabet = alphabet_of(session);
-    let (tier0, capped) = candidates::tier0(&request.word, &alphabet);
+    let (tier0, capped) = candidates::tier0(&word, &alphabet);
     if capped {
         search.note("diacritic_variants_capped".to_string());
     }
     let mut seen: HashSet<String> = tier0.iter().map(|c| c.word.clone()).collect();
-    seen.insert(request.word.nfd().collect());
-    let status = SuggestStatus::Suggestions;
+    seen.insert(word.nfd().collect());
     if !search.run_tier(tier0.into_iter(), max_edits >= 1) || max_edits == 0 {
         return group(search, status);
     }
-    let edit1 = candidates::tier1(&request.word, &alphabet, &mut seen);
+    let edit1 = candidates::tier1(&word, &alphabet, &mut seen);
     let as_edit = |edits: u8| {
         move |word: String| Candidate {
             word,
@@ -664,17 +710,6 @@ pub(crate) fn run(
             .any(|(_, source)| matches!(source, SpellingSource::Grammar)))
     .then(|| screen_state(session, bounds, timeout))
     .transpose()?;
-    let grammar_edits = request.max_edits.unwrap_or(MAX_EDITS);
-    let grammar_edits = if screen == Some(ScreenState::Used) {
-        grammar_edits
-    } else {
-        grammar_edits.min(MAX_EDITS_WITHOUT_SCREEN)
-    };
-    let grammar_request = SuggestRequest {
-        word: request.word.nfd().collect(),
-        max_edits: Some(grammar_edits),
-        ..request.clone()
-    };
     let mut results = Vec::new();
     if held.is_empty() {
         results.push(SuggestGroup {
@@ -695,7 +730,7 @@ pub(crate) fn run(
         results.push(match source {
             SpellingSource::Grammar => search_language(
                 session,
-                &grammar_request,
+                request,
                 bounds,
                 screen.unwrap_or(ScreenState::Unavailable),
                 started,
@@ -732,6 +767,39 @@ mod tests {
         super::super::tests_support::assert_request_fields::<super::SuggestRequest>(
             &super::REQUEST_FIELDS,
         );
+    }
+
+    #[test]
+    fn a_word_every_route_reaches_is_asked_once() {
+        use pg_parse::EngineConfig;
+        use serde_json::{json, Value};
+
+        use crate::{CallCtx, CancelToken, Request, Session};
+
+        let xml = include_str!("../../tests/data/wrong-script.xml");
+        let session = Session::open_hc_xml(xml, EngineConfig::cli()).unwrap();
+        // Cyrillic a in tay: the script tier asks `tay`, and the case and diacritic tier is built on it.
+        let sent = "t\u{430}y";
+        let line = json!({"id": "s", "op": "suggest", "word": sent, "maxEdits": 0});
+        let response = crate::handle(
+            &session,
+            Request::from_value(line).unwrap(),
+            &CallCtx {
+                cancel: &CancelToken::new(),
+            },
+        );
+        let answer: Value = serde_json::to_value(response).unwrap();
+        let group = &answer["results"][0];
+        let alphabet = super::alphabet_of(&session);
+        let (tier0, _) = super::candidates::tier0("tay", &alphabet);
+        let distinct: std::collections::HashSet<_> = tier0.iter().map(|c| &c.word).collect();
+        assert!(
+            !distinct.contains(&"tay".to_string()),
+            "the swapped word is not its own variant"
+        );
+        // One for the swapped word, one for each distinct variant of it, none twice.
+        assert_eq!(group["candidatesTried"], 1 + distinct.len() as u64);
+        assert_eq!(group["suggestions"].as_array().unwrap().len(), 1);
     }
 
     #[cfg(feature = "screen")]

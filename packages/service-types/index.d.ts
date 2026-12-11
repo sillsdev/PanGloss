@@ -651,7 +651,8 @@ export type Source = "grammar" | "dictionary" | "fieldworks";
  * What a check concludes. The vocabulary is the resident `check` op's (#911): a word verdict produces `accepted`,
  * `misspelled` and `incomplete`; the others describe a span or a text, and are the vocabulary's, not this module's.
  */
-export type Status = "accepted" | "misspelled" | "unknown-language" | "mixed" | "incomplete" | "skipped";
+export type Status =
+  "accepted" | "misspelled" | "unknown-language" | "mixed" | "incomplete" | "skipped" | "wrong-script";
 /**
  * What one language's search came to.
  */
@@ -659,7 +660,7 @@ export type SuggestStatus = "suggestions" | "none" | "accepted" | "unknown-langu
 /**
  * What kind of change a suggestion is.
  */
-export type SuggestionKind = "case" | "diacritic" | "edit";
+export type SuggestionKind = "script" | "case" | "diacritic" | "edit";
 /**
  * Whether the candidate screen backed the search.
  */
@@ -1481,6 +1482,14 @@ export interface CheckAnswer {
  */
 export interface CheckResult {
   /**
+   * For `wrong-script`: the word with its look-alike letters replaced, which the language accepts. Absent otherwise.
+   */
+  fix?: ScriptFix | null;
+  /**
+   * For a rejected word (`misspelled`, or `incomplete` with only `invalid_shape`): letters of the word that lie outside the language's inventory, in a script it does not use, and have no single look-alike in it (they look like none, or like several). Absent when there are none, and always absent for a language with no inventory.
+   */
+  foreignLetters?: ForeignLetter[];
+  /**
    * Which form of the word matched: for `accepted`, the form the source accepted; for a FieldWorks decision (`source` `fieldworks`), the form the person's mark was found on.
    */
   form?: CaseForm | null;
@@ -1491,12 +1500,61 @@ export interface CheckResult {
   /**
    * For `incomplete`: why the search could not say (`capped`, `capture_capped`, `timed_out`, `invalid_shape`); absent when a cancel stopped it.
    */
-  limits: string[];
+  limits?: string[];
   /**
    * Which kind of resource decided: the language's one spelling source, a grammar or a dictionary, or `fieldworks` when a person's FieldWorks mark decided. Absent for `mixed`, `unknown-language` and `skipped`, where nothing was asked.
    */
   source?: Source | null;
   status: Status;
+}
+/**
+ * A verified repair: the word with every wrong-script letter replaced.
+ */
+export interface ScriptFix {
+  changes: ScriptChange[];
+  /**
+   * The repaired word, in NFC.
+   */
+  word: string;
+}
+/**
+ * One letter of the word as sent that is replaced by the inventory letter it looks like.
+ */
+export interface ScriptChange {
+  /**
+   * The letter's position in the word as sent, counted in code points from 0.
+   */
+  at: number;
+  /**
+   * The letter as sent.
+   */
+  from: string;
+  /**
+   * The script of `from`, as an ISO 15924 code such as `Cyrl`.
+   */
+  fromScript: string;
+  /**
+   * The inventory letter that replaces it, in the case of the letter it replaces.
+   */
+  to: string;
+  /**
+   * The script of `to`, as an ISO 15924 code such as `Latn`.
+   */
+  toScript: string;
+}
+/**
+ * A letter outside the inventory, in a script the inventory does not use, that has no single inventory look-alike (it looks like none, or like several).
+ */
+export interface ForeignLetter {
+  /**
+   * The letter's position in the word as sent, counted in code points from 0.
+   */
+  at: number;
+  letter: string;
+  /**
+   * The letter's script, as an ISO 15924 code such as `Grek`.
+   */
+  script: string;
 }
 /**
  * The answer to `suggest`.
@@ -1538,7 +1596,7 @@ export interface SuggestGroup {
   /**
    * What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`.
    */
-  limits: string[];
+  limits?: string[];
   /**
    * The most edits this group's search made: for a grammar `maxEdits` (at most 1 without the screen), for a dictionary `maxEdits` capped by the pack manifest's `max_edit_distance`.
    */
@@ -1570,7 +1628,11 @@ export interface SuggestGroup {
  */
 export interface Suggestion {
   /**
-   * Damerau-Levenshtein distance over base letters; case and diacritic variants are 0.
+   * The wrong-script letters of the word as sent that this suggestion replaces, which cost nothing. Absent when the word has none.
+   */
+  changes?: ScriptChange[];
+  /**
+   * Damerau-Levenshtein distance over base letters from the word with its wrong-script letters replaced; case, diacritic and script variants are 0.
    */
   edits: number;
   kind: SuggestionKind;
