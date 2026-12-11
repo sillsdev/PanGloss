@@ -172,8 +172,7 @@ function Get-WprTempTraces {
 }
 
 function Assert-NoActiveWprSession {
-    # $Listing is the output of `logman query -ets` (readable without elevation). A WPR session is named WPR_initiated_*.
-    # Never cancels: the session may be another lead's live compare. The error names the session, the cancel command and any leftover traces.
+    # Refuses on a live WPR session and never cancels it, because it may be another run's trace.
     param([string[]]$Listing = @(), [string[]]$TempTraces = @())
     $sessions = @($Listing | Where-Object { $_ -match 'WPR_initiated|WPR System Collector|NT Kernel Logger' } | ForEach-Object { $_.Trim() })
     if ($sessions.Count -eq 0) { return }
@@ -183,8 +182,7 @@ function Assert-NoActiveWprSession {
 }
 
 function Invoke-PmcCollection {
-    # Runs $Body between the PMC Start and Stop actions. Stop always runs once Start was attempted: after an exception, and on
-    # Ctrl+C (PowerShell runs finally blocks when the pipeline is stopped), so no WPR session is left recording.
+    # Stop runs after any exception or Ctrl+C once Start was attempted, so no WPR session is left recording.
     param([Parameter(Mandatory)][scriptblock]$Start, [Parameter(Mandatory)][scriptblock]$Stop, [Parameter(Mandatory)][scriptblock]$Body)
     $runError = $null
     try {
