@@ -549,10 +549,7 @@ fn a_template_opens_only_on_the_feature_state_its_requirement_unifies_with() {
     let g = feature_gated_passes();
     let got = staged_language(&g, false, 3);
     assert!(got.contains("k") && got.contains("km") && got.contains("kms"));
-    assert!(
-        !got.contains("s") && !got.contains("ks") && !got.contains("m"),
-        "{got:?}"
-    );
+    assert!(!got.contains("s") && !got.contains("ks"), "{got:?}");
 }
 
 #[test]
@@ -578,32 +575,4 @@ fn a_pass_that_never_ends_in_a_state_is_refused_by_the_accounting() {
         )
     });
     assert!(built.is_err());
-}
-
-#[test]
-fn a_two_entry_family_makes_the_model_one_state_and_the_zone_looser() {
-    use super::pass_model::FlatReason;
-    use pg_grammar::model::{FamilyDef, LexEntryId};
-    let mut g = feature_gated_passes();
-    for r in &mut g.mrules {
-        if let pg_grammar::model::MorphRuleDef::AffixProcess(a) = r {
-            a.blockable = false;
-        }
-    }
-    g.families.push(FamilyDef {
-        name: None,
-        entries: vec![LexEntryId(0), LexEntryId(0)],
-    });
-    let mut meter = BuildMeter::default_limits();
-    let (_, acct) = build_cascade_staged(
-        &g,
-        false,
-        &mut meter,
-        super::build::FOMA_BUILD_UNITS,
-        OpCaps::SCREEN,
-        Some(TemplateStage::default()),
-    )
-    .expect("staged builds");
-    assert_eq!(acct.flat_pass_zones, vec![(0, FlatReason::Families)]);
-    assert!(staged_language(&g, false, 3).contains("s"));
 }

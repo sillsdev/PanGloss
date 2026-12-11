@@ -18,10 +18,10 @@ may start", `R` is "a pass just ended, a pool token must come first".
 - **Feature structures** (`pass_model.rs`). The states are the stem's syntactic feature structures projected onto the
   features some requirement names, closed under the pool rules, the template openings (`required_syn_fs`) and each
   pass's slot steps. A later stratum starts from the closure of the earlier strata's rules. The model has one state
-  when the closure passes `MODEL_STATE_CAP` or a lexical family has two entries (`ChooseInflectionalStem` may swap
-  the stem mid-derivation); both are counted in `Accounting::flat_pass_zones`.
+  when the closure passes `MODEL_STATE_CAP`, counted in `Accounting::flat_pass_zones` (a grammar with families is
+  refused by the cascade build before any zone exists).
 - **Fallback to the pool.** A stratum keeps the plain pool zone when any slot rule is interior, compounding,
-  reduplicating, non-head, or writes a prefix. The stage then builds nothing for that stratum, and
+  reduplicating, non-head, or writes a prefix, or the stratum has an interior pool rule (zone copies would reset the feature state). The stage then builds nothing for that stratum, and
   `template_stage_applies` is false when no stratum qualifies (no second cascade is built).
 - **Vacuous strata are skipped.** Before any automaton is built, the rule-symbol automaton of a stratum's pass zone
   (pool moves, template chains, the feature-structure states) is checked for universality by subset construction
