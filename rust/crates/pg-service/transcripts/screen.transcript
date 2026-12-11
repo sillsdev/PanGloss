@@ -4,5 +4,5 @@
 
 # requires: screen
 > {"id":"1","op":"screen","words":["tada","da","zzzz"]}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"screen","build":{"status":"built","templateStage":"none"},"counts":{"yes":2,"no":1,"undecided":0},"rows":[{"type":"screen-row","index":0,"wordform":"tada","outcome":"yes"},{"type":"screen-row","index":1,"wordform":"da","outcome":"yes"},{"type":"screen-row","index":2,"wordform":"zzzz","outcome":"no","reason":"shape.invalid"}],"screen":"$any"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"screen","build":{"status":"built","templateStage":"none (short templates)"},"counts":{"yes":2,"no":1,"undecided":0},"rows":[{"type":"screen-row","index":0,"wordform":"tada","outcome":"yes"},{"type":"screen-row","index":1,"wordform":"da","outcome":"yes"},{"type":"screen-row","index":2,"wordform":"zzzz","outcome":"no","reason":"shape.invalid"}],"screen":"$any"}
 # end
