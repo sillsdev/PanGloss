@@ -14,14 +14,14 @@ fn grammar(objects: usize) -> String {
     )
 }
 
-/// Words `i` in `0..count`, each a distinct `a[ac]{11}a` string.
+/// `count` distinct words of the form `a[ac]{13}a`.
 #[cfg(target_os = "linux")]
 fn corpus(count: usize) -> String {
     (0..count)
         .map(|i| {
             format!(
                 "a{}a\n",
-                format!("{i:011b}").replace('0', "a").replace('1', "c")
+                format!("{i:013b}").replace('0', "a").replace('1', "c")
             )
         })
         .collect()
@@ -81,20 +81,20 @@ fn stats_batch_peak(
     (maxrss_kib, facts, runs)
 }
 
-/// Growth in peak RSS from 256 to 2048 words must stay within the writer queue plus slack, so thread-dependent baselines cancel.
+/// Growth in peak RSS from 256 to 8192 words must stay within the writer queue plus slack, so thread-dependent baselines cancel.
 #[test]
 #[cfg(target_os = "linux")]
 fn batch_stats_memory_is_bounded_across_the_corpus() {
     // QUEUE_RAW_BYTES in pg-stats cache/staged.rs: the most the writer queue may hold in flight.
     const QUEUE_KIB: u64 = 16 * 1024;
-    // Allocator and SQLite page-cache growth with the corpus, measured at 8-10 MiB for this one.
+    // Allocator and SQLite page-cache growth with the corpus, measured at 10 MiB for this one.
     const SLACK_KIB: u64 = 16 * 1024;
     let dir = crate::scratch_support::root()
         .join(format!("pangloss-stats-memory-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("grammar.xml"), grammar(256)).unwrap();
     fs::write(dir.join("small.txt"), corpus(256)).unwrap();
-    fs::write(dir.join("words.txt"), corpus(2048)).unwrap();
+    fs::write(dir.join("words.txt"), corpus(8192)).unwrap();
     for config in [
         ("1", false, false),
         ("4", false, false),
@@ -106,16 +106,16 @@ fn batch_stats_memory_is_bounded_across_the_corpus() {
         let (small_kib, small_facts, _) =
             stats_batch_peak(&dir, "small.txt", &format!("small-{tag}"), config);
         let (large_kib, facts, runs) = stats_batch_peak(&dir, "words.txt", &tag, config);
-        assert_eq!(runs, if frozen { 1 } else { 5 });
+        assert_eq!(runs, if frozen { 1 } else { 8192 / 512 + 1 });
         assert!(
-            small_facts >= 256 * 256 && facts >= 2048 * 256,
+            small_facts >= 256 * 256 && facts >= 8192 * 256,
             "the synthetic rules must actually emit facts: {small_facts} and {facts}"
         );
         let limit_kib = small_kib + QUEUE_KIB + SLACK_KIB;
-        eprintln!("stats peak RSS: {small_kib} KiB at 256 words, {large_kib} KiB at 2048 words (limit {limit_kib} KiB; threads={threads}, frozen={frozen}, compact={compact})");
+        eprintln!("stats peak RSS: {small_kib} KiB at 256 words, {large_kib} KiB at 8192 words (limit {limit_kib} KiB; threads={threads}, frozen={frozen}, compact={compact})");
         assert!(
             large_kib < limit_kib,
-            "--threads {threads}: {facts} facts took {large_kib} KiB against {small_kib} KiB for 8x fewer words; stats memory must not grow with the corpus"
+            "--threads {threads}: {facts} facts took {large_kib} KiB against {small_kib} KiB for 32x fewer words; stats memory must not grow with the corpus"
         );
     }
     fs::remove_dir_all(dir).unwrap();
@@ -154,7 +154,7 @@ mod concurrent {
             .map(|i| {
                 format!(
                     "a{}a\n",
-                    format!("{i:011b}").replace('0', "a").replace('1', "c")
+                    format!("{i:013b}").replace('0', "a").replace('1', "c")
                 )
             })
             .collect();
