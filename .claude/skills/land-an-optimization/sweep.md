@@ -135,6 +135,7 @@ The inventory leaves three choices open; the v0.35.0 sweep took these, and the P
   (WSL `/mnt/h/...` paths work). Run the control (Before against Before) once per session.
 - Pass batch flags with `-BatchArgsFile <file>` (one argument per line, no quoting), not `-BatchArgs @(...)`: through `herdr-x run win` the array
   was rewritten into `-Cpu 20000` on #631. Plain `-BatchArgs` is fine from a local shell.
+- `-Command batch` word lists are plain, one word per line (screen lists are `word<TAB>count`): batch skips a line holding a TAB without parsing it, and the tool refuses such a list (use `cut -f1`) and any run whose stderr summary reports skipped words or a parsed count other than the list size. When the phase-mark reader does not find exactly two marker threads, the refusal names the candidate threads in the band.
 - Known limit: the phase-mark reader finds the two marker threads by their instruction band (51M to 69M), so a very small parse (indonesian,
   70 words) is refused and that grammar gets no Windows verdict. Report it as `no Windows verdict: parse too small for phase marks`, give the
   WSL callgrind result for it labelled provisional (`SKILL.md`, "Timing truth"), and gate on the other grammars.

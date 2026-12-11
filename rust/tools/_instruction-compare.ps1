@@ -199,6 +199,14 @@ function Invoke-PmcCollection {
     }
 }
 
+function Get-MarkCandidateThreads {
+    # The threads instruction_compare_etl.py counts as phase-mark candidates: other than the busiest, a total in its 51M to 69M band. Index is the position in creation order.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][double[]]$ThreadInstructions, [double]$Min = 51e6, [double]$Max = 69e6)
+    if ($ThreadInstructions.Count -eq 0) { return @() }
+    $busiest = [array]::IndexOf($ThreadInstructions, ($ThreadInstructions | Measure-Object -Maximum).Maximum)
+    return @(0..($ThreadInstructions.Count - 1) | Where-Object { $_ -ne $busiest -and $ThreadInstructions[$_] -ge $Min -and $ThreadInstructions[$_] -le $Max } | ForEach-Object { [PSCustomObject]@{ Index = $_; Instructions = $ThreadInstructions[$_] } })
+}
+
 function Assert-TraceIntact {
     # $Report is the JSON object instruction_compare_etl.py prints; $Pids are the processes whose counts are used.
     param([Parameter(Mandatory)]$Report, [Parameter(Mandatory)][int[]]$Pids, [switch]$RequirePhase)
@@ -213,7 +221,12 @@ function Assert-TraceIntact {
     foreach ($p in $Pids) {
         if ([double]$Report.instructions."$p" -le 0) { throw "no instructions attributed to measured pid $p; the trace missed the process" }
         if ($RequirePhase) {
-            if ([int]$Report.phase."$p" -ne 2) { throw "pid $p did not run both phase marks (reached phase $($Report.phase."$p") of 2; thread totals $(@($Report.thread_instructions."$p") -join ', ')); the parse phase cannot be cut from the load. The reader needs exactly two threads of 51M to 69M instructions besides the busiest; is the binary's batch --phase-marks working?" }
+            if ([int]$Report.phase."$p" -ne 2) {
+                $cands = @(Get-MarkCandidateThreads -ThreadInstructions ([double[]]@($Report.thread_instructions."$p")))
+                $named = if ($cands.Count -eq 2) { 'two candidate threads were found but the phase did not run through them in order' }
+                    else { "$($cands.Count) candidate thread(s) in the marker band: " + $(if ($cands.Count -eq 0) { 'none' } else { (($cands | ForEach-Object { "thread #$($_.Index) ($('{0:N0}' -f $_.Instructions) instructions)" }) -join ', ') }) + '; a parse thread that lands in the band is indistinguishable by size' }
+                throw "pid $p did not run both phase marks (reached phase $($Report.phase."$p") of 2; thread totals $(@($Report.thread_instructions."$p") -join ', ')); the parse phase cannot be cut from the load. The reader needs exactly two threads of 51M to 69M instructions besides the busiest; $named. Is the binary's batch --phase-marks working, and is the word list a plain one-word-per-line list (batch skips a line holding a TAB, so the run parses nothing)?"
+            }
             if ([double]$Report.parse_instructions."$p" -le 0) { throw "no instructions attributed to the parse phase of pid $p" }
         }
     }
@@ -432,17 +445,18 @@ function Get-ScreenDiffNote {
 }
 
 function Get-AmortisedCosts {
-    # Per-round cost of one side at $Words words: that round's build+load (one-word run) plus $Words times that round's per-word (full minus one-word run). Arrays are in round order.
-    param([Parameter(Mandatory)][double[]]$Start, [Parameter(Mandatory)][double[]]$Net, [Parameter(Mandatory)][int]$Words)
+    # Per-round cost of one side at $Words words: that round's build+load (one-word run) plus $Words times that round's per-word. $Net is full minus one-word run, which covers the whole list, so per-word is $Net / $ListWords (the words in the measured list, repeats included). Arrays are in round order.
+    param([Parameter(Mandatory)][double[]]$Start, [Parameter(Mandatory)][double[]]$Net, [Parameter(Mandatory)][int]$Words, [Parameter(Mandatory)][int]$ListWords)
+    if ($ListWords -lt 1) { throw "the measured list has $ListWords word(s); per-word cost needs at least one" }
     if ($Start.Count -ne $Net.Count) { throw "build+load has $($Start.Count) round(s) and per-word $($Net.Count); the amortised cost pairs them by round" }
-    return [double[]]@(0..($Start.Count - 1) | ForEach-Object { $Start[$_] + $Words * $Net[$_] })
+    return [double[]]@(0..($Start.Count - 1) | ForEach-Object { $Start[$_] + $Words * ($Net[$_] / $ListWords) })
 }
 
 function Get-BreakEvenWords {
     # Word count at which build+load and per-word changes cancel: $null unless they move in opposite directions (means of the rounds).
-    param([Parameter(Mandatory)][double[]]$StartBefore, [Parameter(Mandatory)][double[]]$StartAfter, [Parameter(Mandatory)][double[]]$NetBefore, [Parameter(Mandatory)][double[]]$NetAfter)
+    param([Parameter(Mandatory)][double[]]$StartBefore, [Parameter(Mandatory)][double[]]$StartAfter, [Parameter(Mandatory)][double[]]$NetBefore, [Parameter(Mandatory)][double[]]$NetAfter, [Parameter(Mandatory)][int]$ListWords)
     $db = ($StartAfter | Measure-Object -Average).Average - ($StartBefore | Measure-Object -Average).Average
-    $dw = ($NetAfter | Measure-Object -Average).Average - ($NetBefore | Measure-Object -Average).Average
+    $dw = (($NetAfter | Measure-Object -Average).Average - ($NetBefore | Measure-Object -Average).Average) / $ListWords
     if ($db -eq 0 -or $dw -eq 0 -or [Math]::Sign($db) -eq [Math]::Sign($dw)) { return $null }
     return -$db / $dw
 }
@@ -452,10 +466,10 @@ function Get-AmortisedVerdict {
     param(
         [Parameter(Mandatory)][double[]]$StartBefore, [Parameter(Mandatory)][double[]]$StartAfter,
         [Parameter(Mandatory)][double[]]$NetBefore, [Parameter(Mandatory)][double[]]$NetAfter,
-        [int]$Words = 1000, [Parameter(Mandatory)][int]$DifferingWords, [double]$MinPercent = 0.5, [string]$Problem = ''
+        [Parameter(Mandatory)][int]$ListWords, [int]$Words = 1000, [Parameter(Mandatory)][int]$DifferingWords, [double]$MinPercent = 0.5, [string]$Problem = ''
     )
-    $b = Get-AmortisedCosts -Start $StartBefore -Net $NetBefore -Words $Words
-    $a = Get-AmortisedCosts -Start $StartAfter -Net $NetAfter -Words $Words
+    $b = Get-AmortisedCosts -Start $StartBefore -Net $NetBefore -Words $Words -ListWords $ListWords
+    $a = Get-AmortisedCosts -Start $StartAfter -Net $NetAfter -Words $Words -ListWords $ListWords
     $v = Get-InstructionVerdict -BeforeNet $b -AfterNet $a -DifferingWords $DifferingWords -MinPercent $MinPercent -Problem $Problem
     $v | Add-Member -NotePropertyName Before -NotePropertyValue $b -PassThru | Add-Member -NotePropertyName After -NotePropertyValue $a -PassThru
 }
@@ -474,4 +488,36 @@ function Get-PerWordShareProblem {
     $why = 'per-word is only {0:0.0}% of the full run (the one-word run is {1:0.0}%); below {2:0.#}% the build''s noise decides the per-word figure' -f $SharePercent, (100 - $SharePercent), $MinPercent
     if ($Repeated) { return "$why even with -WordRepeat; raise it" }
     return "$why. Rerun with -WordRepeat N (a word's cost does not depend on the words before it) until per-word is at least $MinPercent% of the full run"
+}
+
+function Get-TabbedWordLine {
+    # `pangloss batch` reads one word per line and does not split on TAB; a line holding one is skipped unparsed. Returns "line N" text for the first such line, else $null.
+    param([Parameter(Mandatory)][string]$Path)
+    $n = 0
+    foreach ($line in [IO.File]::ReadLines($Path)) {
+        $n++
+        if ($line.Contains("`t")) { return "line $n" }
+    }
+    return $null
+}
+
+function Read-BatchCompleteLine {
+    # The counts `batch` prints on stderr: "batch complete: N words parsed (M skipped), ...". $null when the line is absent.
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    foreach ($line in [IO.File]::ReadLines($Path)) {
+        if ($line -match 'batch complete: (\d+) words parsed \((\d+) skipped\)') { return [PSCustomObject]@{ Parsed = [int]$Matches[1]; Skipped = [int]$Matches[2] } }
+    }
+    return $null
+}
+
+function Get-BatchRunProblem {
+    # A batch run that skipped any word, or parsed other than the list's size, measured nothing about parsing. $null when every run parsed the whole list.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Runs)
+    foreach ($r in $Runs) {
+        if ($null -eq $r.Counts) { return "$($r.Label): no 'batch complete: N words parsed (M skipped)' line on stderr, so the run cannot be shown to have parsed its list" }
+        if ($r.Counts.Skipped -gt 0) { return "$($r.Label): batch skipped $($r.Counts.Skipped) word(s) (parsed $($r.Counts.Parsed)); a skipped word is read but never parsed, so its cost says nothing about parsing. A line holding a TAB is skipped: use cut -f1 on a word<TAB>count list" }
+        if ($r.Counts.Parsed -ne $r.InputWords) { return "$($r.Label): batch parsed $($r.Counts.Parsed) word(s) but the list has $($r.InputWords)" }
+    }
+    return $null
 }

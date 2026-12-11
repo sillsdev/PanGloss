@@ -27,7 +27,7 @@
   The "empty" run of each round is a one-word list (screen refuses an empty file; the word is the list's first), so it costs
   the grammar load plus the cascade build plus one word. Each grammar then gets three verdicts: build+load (the one-word
   runs), per-word (full run minus the same round's one-word run) and total (full run), printed as information; then an AMORTISED verdict
-  on cost(N) = build+load + N x per-word per round, N = -AmortiseWords (default 1000), and a break-even word count when
+  on cost(N) = build+load + N x per-word per round (per-word = the per-word run / the words in the list, repeats included), N = -AmortiseWords (default 1000), and a break-even word count when
   build and per-word move in opposite directions. OVERALL is REFUSED if any component is refused, else the amortised verdict; it sets the exit code.
   Refused, never measured: a cascade build or query that is not `built` on either side in any run (full or one-word), a pinned file that
   differs from screen-grammars.json, and a per-word share under -MinPerWordShare percent of the full run (raise -WordRepeat). -Set picks grammars from rust/tools/instruction-compare/screen-grammars.json
@@ -144,6 +144,12 @@ try {
     if ($Repeats -ne 0 -and $Repeats -lt 2) { throw '-Repeats must be at least 2: the verdict needs a variance from each side' }
     if ($Words.Count -ne 1 -and $Words.Count -ne $Grammars.Count) { throw "-Words has $($Words.Count) path(s) for $($Grammars.Count) grammar(s); give one per grammar, or one for all" }
     foreach ($p in $Grammars + $Words) { if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "input not found: $p" } }
+    if (-not $screen) {
+        foreach ($p in $Words) {
+            $tabbed = Get-TabbedWordLine $p
+            if ($tabbed) { throw "word list $p has a TAB at $tabbed; batch reads one word per line and skips such a line without parsing it. Use cut -f1 to keep the word column (screen lists are word<TAB>count, batch lists are plain)" }
+        }
+    }
     $Before = (Resolve-Path -LiteralPath $Before).Path; $After = (Resolve-Path -LiteralPath $After).Path
     $Grammars = @($Grammars | ForEach-Object { (Resolve-Path -LiteralPath $_).Path })
     $Words = @($Words | ForEach-Object { (Resolve-Path -LiteralPath $_).Path })
@@ -314,7 +320,14 @@ try {
         }
         $differing = $cmp.Differ + $repeatDiffs
         $skipped = { param($sig) @($sig.Values | Where-Object { $_ -like "SKIPPED`t*" }).Count }
-        $problem = Get-ComparabilityProblem -Words $cmp.Words -SkippedBefore (& $skipped $sigBefore) -SkippedAfter (& $skipped $sigAfter) -RowsBefore $sigBefore.Count -RowsAfter $sigAfter.Count -InputWords $side.before.Full[0].InputWords
+        $runCounts = @()
+        if (-not $screen) {
+            foreach ($s in 'before', 'after') {
+                foreach ($r in $side[$s].Full) { $runCounts += [PSCustomObject]@{ Label = "$s run (round $($r.Round))"; InputWords = $r.InputWords; Counts = Read-BatchCompleteLine $r.Err } }
+            }
+        }
+        $problem = if (-not $screen) { Get-BatchRunProblem -Runs $runCounts } else { $null }
+        if (-not $problem) { $problem = Get-ComparabilityProblem -Words $cmp.Words -SkippedBefore (& $skipped $sigBefore) -SkippedAfter (& $skipped $sigAfter) -RowsBefore $sigBefore.Count -RowsAfter $sigAfter.Count -InputWords $side.before.Full[0].InputWords
         if (-not $problem -and -not $direct -and -not $screen) {
             foreach ($s in 'before', 'after') {
                 $problem = Get-LoadRatioProblem -Startup $side[$s].Startup -Parse (($side[$s].Net | Measure-Object -Average).Average) -MaxRatio $MaxLoadRatio
@@ -368,17 +381,18 @@ try {
             & $show 'build+load (grammar load + cascade build + one word)' $startB $startA $vStart
             & $show 'per-word (full run minus the same round''s one-word run)' $side.before.Net $side.after.Net $v
             & $show 'total (full run)' $totB $totA $vTotal
-            $vAmort = Get-AmortisedVerdict -StartBefore $startB -StartAfter $startA -NetBefore $side.before.Net -NetAfter $side.after.Net -Words $AmortiseWords -DifferingWords $differing -MinPercent $MinPercent -Problem $perWordProblem
+            $vAmort = Get-AmortisedVerdict -StartBefore $startB -StartAfter $startA -NetBefore $side.before.Net -NetAfter $side.after.Net -ListWords $side.before.Full[0].InputWords -Words $AmortiseWords -DifferingWords $differing -MinPercent $MinPercent -Problem $perWordProblem
             & $show "amortised over $AmortiseWords words (build+load + $AmortiseWords x per-word, per round)" $vAmort.Before $vAmort.After $vAmort
-            $breakEven = Get-BreakEvenWords -StartBefore $startB -StartAfter $startA -NetBefore $side.before.Net -NetAfter $side.after.Net
+            $breakEven = Get-BreakEvenWords -StartBefore $startB -StartAfter $startA -NetBefore $side.before.Net -NetAfter $side.after.Net -ListWords $side.before.Full[0].InputWords
             if ($null -ne $breakEven) { Write-Host ("  break-even: build+load and per-word move in opposite directions; the changes cancel at {0:N0} words" -f $breakEven) }
             $screenVerdict = Get-ScreenOverallVerdict -Verdicts @($vStart.Verdict, $v.Verdict, $vTotal.Verdict) -Amortised $vAmort.Verdict
             Write-Host "  OVERALL $screenVerdict (the amortised verdict at $AmortiseWords words; REFUSED in any component wins; the three components above are information)"
             $verdicts += $screenVerdict
         } else {
             if (-not $direct) { Write-Host "  startup mean (max-min)      before $(Format-Count $side.before.Startup) ($(Format-Count $side.before.StartupSpread))  after $(Format-Count $side.after.Startup) ($(Format-Count $side.after.StartupSpread))" }
-            Write-Host "  instructions before         $(($side.before.Net | ForEach-Object { Format-Count $_ }) -join ' | ')   mean $(Format-Count ($side.before.Net | Measure-Object -Average).Average)"
-            Write-Host "  instructions after          $(($side.after.Net | ForEach-Object { Format-Count $_ }) -join ' | ')   mean $(Format-Count ($side.after.Net | Measure-Object -Average).Average)"
+            $counted = { param($s) $c = @($runCounts | Where-Object { $_.Label -like "$s run*" })[0].Counts; if ($c) { "parsed $($c.Parsed), skipped $($c.Skipped)" } else { 'parsed/skipped unknown' } }
+            Write-Host "  instructions before         $(($side.before.Net | ForEach-Object { Format-Count $_ }) -join ' | ')   mean $(Format-Count ($side.before.Net | Measure-Object -Average).Average)   ($(& $counted 'before'))"
+            Write-Host "  instructions after          $(($side.after.Net | ForEach-Object { Format-Count $_ }) -join ' | ')   mean $(Format-Count ($side.after.Net | Measure-Object -Average).Average)   ($(& $counted 'after'))"
             if ($v.Refused) {
                 Write-Host "  VERDICT REFUSED: $($v.Reason)"
             } else {

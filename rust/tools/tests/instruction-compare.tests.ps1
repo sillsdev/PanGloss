@@ -358,6 +358,53 @@ print(json.dumps(t.report()))
     Assert-Equal 0 ([int]$r.phase.'9') 'three marker threads'
 }
 
+Test-Case 'batch: a TAB-bearing word list is found by line number; a plain one is not' {
+    $d = Join-Path ([IO.Path]::GetTempPath()) "ic-tab-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory $d | Out-Null
+    try {
+        $plain = Join-Path $d 'plain.txt'; [IO.File]::WriteAllText($plain, "alpha`nbeta`n")
+        $tabbed = Join-Path $d 'tabbed.txt'; [IO.File]::WriteAllText($tabbed, "alpha`nbeta`t1`ngamma`n")
+        Assert-True ($null -eq (Get-TabbedWordLine $plain))
+        Assert-Equal 'line 2' (Get-TabbedWordLine $tabbed)
+    } finally { Remove-Item -Recurse -Force $d }
+}
+
+Test-Case 'batch: the summary line on stderr is parsed, and skipped rows or a parsed count other than the list size refuse' {
+    $d = Join-Path ([IO.Path]::GetTempPath()) "ic-sum-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory $d | Out-Null
+    try {
+        $err = Join-Path $d 'run.err'
+        [IO.File]::WriteAllText($err, "PARSEELAPSED`tengine=x`telapsed_ms=1.0`nbatch complete: 40 words parsed (0 skipped), 0 hit a search cap, 0 timed out [threads=1]`n")
+        $c = Read-BatchCompleteLine $err
+        Assert-Equal 40 $c.Parsed; Assert-Equal 0 $c.Skipped
+        [IO.File]::WriteAllText($err, "batch complete: 0 words parsed (40 skipped), 0 hit a search cap, 0 timed out [threads=1]`n")
+        $bad = Read-BatchCompleteLine $err
+        Assert-Equal 40 $bad.Skipped
+        Assert-True ($null -eq (Read-BatchCompleteLine (Join-Path $d 'absent.err')))
+        $run = { param($counts, $n) [PSCustomObject]@{ Label = 'before run (round 1)'; InputWords = $n; Counts = $counts } }
+        Assert-True ($null -eq (Get-BatchRunProblem -Runs @(& $run $c 40)))
+        $msg = Get-BatchRunProblem -Runs @(& $run $bad 40)
+        Assert-True ($msg -match 'skipped 40' -and $msg -match 'cut -f1') "skipped: $msg"
+        $msg = Get-BatchRunProblem -Runs @(& $run $c 41)
+        Assert-True ($msg -match 'parsed 40' -and $msg -match 'has 41') "count: $msg"
+        $msg = Get-BatchRunProblem -Runs @(& $run $null 40)
+        Assert-True ($msg -match 'no .batch complete') "absent: $msg"
+    } finally { Remove-Item -Recurse -Force $d }
+}
+
+Test-Case 'phase marks: with three threads in the marker band the refusal names the candidates' {
+    $threads = [double[]]@(31e6, 60e6, 68e6, 60.3e6, 1680e6, 43e3)
+    $c = @(Get-MarkCandidateThreads -ThreadInstructions $threads)
+    Assert-Equal 3 $c.Count
+    Assert-Equal 1 $c[0].Index; Assert-Equal 3 $c[2].Index
+    $ok = [PSCustomObject]@{ rc = 0; events_lost = 0; buffers_lost = 0; callback_errors = 0; switches = 10; counters = 1; gaps_on_target = 0
+        instructions = [PSCustomObject]@{ '9' = 5e9 }; parse_instructions = [PSCustomObject]@{ '9' = 0 }; phase = [PSCustomObject]@{ '9' = 0 }
+        thread_instructions = [PSCustomObject]@{ '9' = $threads } }
+    $msg = ''
+    try { Assert-TraceIntact -Report $ok -Pids @(9) -RequirePhase } catch { $msg = $_.Exception.Message }
+    Assert-True ($msg -match '3 candidate thread' -and $msg -match 'thread #1' -and $msg -match 'thread #3') $msg
+}
+
 Test-Case 'a trace without a completed phase is refused when the parse phase is required' {
     $ok = [PSCustomObject]@{ rc = 0; events_lost = 0; buffers_lost = 0; callback_errors = 0; switches = 10; counters = 1; gaps_on_target = 0
         instructions = [PSCustomObject]@{ '41' = 5e9 }; parse_instructions = [PSCustomObject]@{ '41' = 1e9 }; phase = [PSCustomObject]@{ '41' = 2 } }
@@ -547,39 +594,71 @@ Test-Case 'a refused build on both sides yields REFUSED for every component, so 
 # Per-round values: build+load (one-word runs) and per-word (full minus one-word), five rounds per side.
 $script:b0 = [double[]]@(700e6, 702e6, 698e6, 701e6, 699e6)
 
+Test-Case 'amortised cost divides the whole-list net by the list size: hand-computed synthetic' {
+    # build+load 1000, whole-list net 400 over 4 words: per-word 100, cost(1000) = 1000 + 1000 x 100 = 101000 (a missing division gives 401000).
+    $c = Get-AmortisedCosts -Start ([double[]]@(1000)) -Net ([double[]]@(400)) -Words 1000 -ListWords 4
+    Assert-Equal 101000 $c[0]
+    $c = Get-AmortisedCosts -Start ([double[]]@(1000, 2000)) -Net ([double[]]@(400, 800)) -Words 10 -ListWords 4
+    # round 1: 1000 + 10 x (400 / 4) = 2000; round 2: 2000 + 10 x (800 / 4) = 4000.
+    Assert-Equal 2000 $c[0]; Assert-Equal 4000 $c[1]
+    # build +100 (1000 -> 1100), whole-list per-word -20 per word (400 -> 320 over 4 words): cancel at 100 / 20 = 5 words.
+    Assert-Equal 5 (Get-BreakEvenWords -StartBefore ([double[]]@(1000)) -StartAfter ([double[]]@(1100)) -NetBefore ([double[]]@(400)) -NetAfter ([double[]]@(320)) -ListWords 4)
+    $threw = $false
+    try { Get-AmortisedCosts -Start ([double[]]@(1)) -Net ([double[]]@(1)) -Words 1 -ListWords 0 | Out-Null } catch { $threw = $true }
+    Assert-True $threw 'a zero-word list must be refused, not divided by'
+}
+
+Test-Case 'amortised cost reproduces Table 2 of the #1184 report from its raw full-run and one-word-run numbers' {
+    # grammar, words, per-word base, per-word head, build+load base, build+load head, 1000-word total base, head (report Table 2). Net = per-word x words (the full run minus the one-word run covers the list).
+    $rows = @(
+        @('tam', 2000, 15360289, 11367293, 7515911492, 7501449485, 22876200880, 18868742256),
+        @('swh', 2000, 1049774, 892487, 3050270826, 3027049819, 4100045306, 3919536824),
+        @('sme', 2000, 15307144, 13169305, 21008928211, 20122928652, 36316072129, 33292234044),
+        @('etu', 2219, 567097, 457228, 7553164156, 6913237180, 8120261498, 7370464775),
+        @('amharic', 673, 990461112, 495510379, 4778019609, 4233046696, 995239131327, 499743425916))
+    foreach ($r in $rows) {
+        $w = $r[1]
+        $b = (Get-AmortisedCosts -Start ([double[]]@($r[4])) -Net ([double[]]@($r[2] * $w)) -Words 1000 -ListWords $w)[0]
+        $a = (Get-AmortisedCosts -Start ([double[]]@($r[5])) -Net ([double[]]@($r[3] * $w)) -Words 1000 -ListWords $w)[0]
+        # per-word is rounded to an integer in the report, so allow 1000 instructions (0.5 x 1000 words) plus slack.
+        Assert-True ([Math]::Abs($b - $r[6]) -le 1000) "$($r[0]) base $b vs $($r[6])"
+        Assert-True ([Math]::Abs($a - $r[7]) -le 1000) "$($r[0]) head $a vs $($r[7])"
+    }
+}
+
 Test-Case 'amortised verdict: a #1163-like case (build +0.9%, per-word -57%) is GO although build alone regresses' {
     $sb = $script:b0; $sa = [double[]]@($sb | ForEach-Object { $_ * 1.0086 })
     $nb = [double[]]@(20e3, 20.2e3, 19.8e3, 20.1e3, 19.9e3); $na = [double[]]@($nb | ForEach-Object { $_ * 0.43 })
     Assert-Equal 'NO-GO (regression)' (Get-InstructionVerdict -BeforeNet $sb -AfterNet $sa -DifferingWords 0).Verdict
-    $v = Get-AmortisedVerdict -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na -Words 1000 -DifferingWords 0
+    $v = Get-AmortisedVerdict -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na -ListWords 1 -Words 1000 -DifferingWords 0
     Assert-Equal 'GO' $v.Verdict
     Assert-Equal 'GO' (Get-ScreenOverallVerdict -Verdicts @('NO-GO (regression)', 'GO', 'GO') -Amortised $v.Verdict)
     Assert-Equal 0 (Get-VerdictExitCode -Verdicts @('GO'))
-    $be = Get-BreakEvenWords -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na
+    $be = Get-BreakEvenWords -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na -ListWords 1
     Assert-True ($be -gt 0 -and $be -lt 1000) "break-even $be"
 }
 
 Test-Case 'amortised verdict: a per-word regression that outweighs a build saving at N=1000 is NO-GO, and fewer words can flip it' {
     $sb = $script:b0; $sa = [double[]]@($sb | ForEach-Object { $_ * 0.99 })
     $nb = [double[]]@(20e3, 20.2e3, 19.8e3, 20.1e3, 19.9e3); $na = [double[]]@($nb | ForEach-Object { $_ * 1.6 })
-    $v = Get-AmortisedVerdict -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na -Words 1000 -DifferingWords 0
+    $v = Get-AmortisedVerdict -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na -ListWords 1 -Words 1000 -DifferingWords 0
     Assert-Equal 'NO-GO (regression)' $v.Verdict
     Assert-Equal 'NO-GO (regression)' (Get-ScreenOverallVerdict -Verdicts @('GO', 'NO-GO (regression)', 'NO-GO (regression)') -Amortised $v.Verdict)
     Assert-Equal 10 (Get-VerdictExitCode -Verdicts @($v.Verdict))
-    Assert-Equal 'GO' (Get-AmortisedVerdict -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na -Words 10 -DifferingWords 0).Verdict
-    Assert-True ($null -ne (Get-BreakEvenWords -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na))
+    Assert-Equal 'GO' (Get-AmortisedVerdict -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na -ListWords 1 -Words 10 -DifferingWords 0).Verdict
+    Assert-True ($null -ne (Get-BreakEvenWords -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na -ListWords 1))
 }
 
 Test-Case 'amortised verdict: no break-even when both move the same way; REFUSED wins over the amortised verdict' {
     $sb = $script:b0; $sa = [double[]]@($sb | ForEach-Object { $_ * 0.9 })
     $nb = [double[]]@(20e3, 20.2e3, 19.8e3, 20.1e3, 19.9e3); $na = [double[]]@($nb | ForEach-Object { $_ * 0.5 })
-    Assert-True ($null -eq (Get-BreakEvenWords -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na))
-    $v = Get-AmortisedVerdict -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na -DifferingWords 0
+    Assert-True ($null -eq (Get-BreakEvenWords -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na -ListWords 1))
+    $v = Get-AmortisedVerdict -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na -ListWords 1 -DifferingWords 0
     Assert-Equal 'GO' $v.Verdict
     Assert-Equal 'REFUSED' (Get-ScreenOverallVerdict -Verdicts @('GO', 'REFUSED', 'GO') -Amortised 'GO')
     Assert-Equal 'REFUSED' (Get-ScreenOverallVerdict -Verdicts @('GO', 'GO', 'GO') -Amortised 'REFUSED')
-    Assert-Equal 'REFUSED' (Get-AmortisedVerdict -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na -DifferingWords 2).Verdict
-    Assert-Equal 'REFUSED' (Get-AmortisedVerdict -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na -DifferingWords 0 -Problem 'build refused').Verdict
+    Assert-Equal 'REFUSED' (Get-AmortisedVerdict -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na -ListWords 1 -DifferingWords 2).Verdict
+    Assert-Equal 'REFUSED' (Get-AmortisedVerdict -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na -ListWords 1 -DifferingWords 0 -Problem 'build refused').Verdict
     Assert-Equal 3 (Get-VerdictExitCode -Verdicts @('REFUSED'))
 }
 
