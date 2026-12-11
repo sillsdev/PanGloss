@@ -527,7 +527,7 @@ fn interior_reduplicating_and_compounding_slot_rules_keep_the_pool() {
 
 /// T1 (k) turns the stem to N, `m` is a pool rule on N, T2 (s) needs N.
 fn feature_gated_passes() -> Grammar {
-    load(&xml(
+    let x = xml(
         "unordered",
         &[
             typed(slot_rule("k"), "posV", "posN"),
@@ -535,7 +535,13 @@ fn feature_gated_passes() -> Grammar {
             typed(pool_rule("", "m"), "posN", "posN"),
         ],
         &[vec![(true, vec![0])], vec![(true, vec![1])]],
-    ))
+    )
+    .replacen(
+        "<AffixTemplate final=\"true\"><Name>t1</Name>",
+        "<AffixTemplate final=\"true\" requiredPartsOfSpeech=\"posN\"><Name>t1</Name>",
+        1,
+    );
+    load(&x)
 }
 
 #[test]
@@ -579,6 +585,11 @@ fn a_two_entry_family_makes_the_model_one_state_and_the_zone_looser() {
     use super::pass_model::FlatReason;
     use pg_grammar::model::{FamilyDef, LexEntryId};
     let mut g = feature_gated_passes();
+    for r in &mut g.mrules {
+        if let pg_grammar::model::MorphRuleDef::AffixProcess(a) = r {
+            a.blockable = false;
+        }
+    }
     g.families.push(FamilyDef {
         name: None,
         entries: vec![LexEntryId(0), LexEntryId(0)],
