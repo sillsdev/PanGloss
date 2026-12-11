@@ -13,9 +13,7 @@ use pg_grammar::compile::{
 use pg_grammar::model::Grammar;
 use pg_snapshot::{ConversionIssue, InventoryDelta, LoadDecision, Snapshot, Warning};
 
-#[cfg(feature = "fieldworks")]
-use crate::ImportDetail;
-use crate::{LoadOptions, LoadRefusal, Source, SourceKind};
+use crate::{ImportDetail, LoadOptions, LoadRefusal, Source, SourceKind};
 
 /// A loaded grammar and everything the load learned about it.
 pub struct Loaded {
@@ -110,34 +108,52 @@ fn load_hc_xml(xml: &str, started: Instant) -> Result<Loaded, LoadRefusal> {
     })
 }
 
+/// Read a snapshot-bearing file, a FieldWorks project or a snapshot `.json`, without compiling it: the snapshot and the importer's warnings. For a host that edits the snapshot and then [`compile_snapshot`]s it; [`Snapshot::validate`] runs at that compile, so the dangling-reference warnings describe the edited snapshot. HermitCrab XML has no snapshot and is refused.
+pub fn read_snapshot(
+    path: &Path,
+    import: ImportDetail,
+) -> Result<(Snapshot, Vec<Warning>), LoadRefusal> {
+    let (snapshot, warnings, _) = read_path(path, import)?;
+    Ok((snapshot, warnings))
+}
+
 fn load_path(path: &Path, options: &LoadOptions, started: Instant) -> Result<Loaded, LoadRefusal> {
+    if SourceKind::sniff(path) == SourceKind::HcXml {
+        let xml = fs::read_to_string(path)
+            .map_err(|error| LoadRefusal::Input(format!("read {}: {error}", path.display())))?;
+        return load_hc_xml(&xml, started);
+    }
+    let (snapshot, import_warnings, extras) = read_path(path, options.import)?;
+    compile_owned(snapshot, import_warnings, extras, options, started)
+}
+
+fn read_path(
+    path: &Path,
+    import: ImportDetail,
+) -> Result<(Snapshot, Vec<Warning>, Extras), LoadRefusal> {
     let shown = path.display();
     match SourceKind::sniff(path) {
-        SourceKind::HcXml => {
-            let xml = fs::read_to_string(path)
-                .map_err(|error| LoadRefusal::Input(format!("read {shown}: {error}")))?;
-            load_hc_xml(&xml, started)
-        }
+        SourceKind::HcXml => Err(LoadRefusal::Input(format!(
+            "read {shown}: HermitCrab XML has no snapshot"
+        ))),
         SourceKind::SnapshotJson => {
             let json = fs::read_to_string(path)
                 .map_err(|error| LoadRefusal::Input(format!("read {shown}: {error}")))?;
             // Release the JSON text before the typed snapshot is compiled.
             let snapshot = Snapshot::from_json(&json)
                 .map_err(|error| LoadRefusal::Input(format!("parse snapshot {shown}: {error}")))?;
-            drop(json);
-            compile_owned(snapshot, Vec::new(), Extras::default(), options, started)
+            Ok((snapshot, Vec::new(), Extras::default()))
         }
-        SourceKind::FwData | SourceKind::FwBackup => load_fieldworks(path, options, started),
+        SourceKind::FwData | SourceKind::FwBackup => read_fieldworks(path, import),
     }
 }
 
 #[cfg(feature = "fieldworks")]
-fn load_fieldworks(
+fn read_fieldworks(
     path: &Path,
-    options: &LoadOptions,
-    started: Instant,
-) -> Result<Loaded, LoadRefusal> {
-    let imported = match options.import {
+    import: ImportDetail,
+) -> Result<(Snapshot, Vec<Warning>, Extras), LoadRefusal> {
+    let imported = match import {
         ImportDetail::Full => pg_fwdata::import_file(path),
         ImportDetail::Lean => pg_fwdata::import_file_lean(path),
     };
@@ -147,15 +163,14 @@ fn load_fieldworks(
         stored_analyses: report.stored_analyses,
         wordform_spellings: report.wordform_spellings,
     };
-    compile_owned(snapshot, report.warnings, extras, options, started)
+    Ok((snapshot, report.warnings, extras))
 }
 
 #[cfg(not(feature = "fieldworks"))]
-fn load_fieldworks(
+fn read_fieldworks(
     path: &Path,
-    _options: &LoadOptions,
-    _started: Instant,
-) -> Result<Loaded, LoadRefusal> {
+    _import: ImportDetail,
+) -> Result<(Snapshot, Vec<Warning>, Extras), LoadRefusal> {
     Err(LoadRefusal::Input(format!(
         "import {}: this build of pg-load has no FieldWorks importer (cargo feature `fieldworks` is off)",
         path.display()
@@ -347,5 +362,31 @@ mod tests {
             load(Source::SnapshotJson("{"), &LoadOptions::default()),
             Err(LoadRefusal::SnapshotJson(_))
         ));
+    }
+
+    #[test]
+    fn read_snapshot_returns_the_snapshot_unvalidated_and_compile_snapshot_then_validates_it() {
+        let dir = std::env::temp_dir().join(format!("pg-load-read-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("dangling.JSON");
+        std::fs::write(&path, with_dangling_class().to_json()).unwrap();
+        let (snapshot, import_warnings) = read_snapshot(&path, ImportDetail::Lean).expect("reads");
+        assert!(import_warnings.is_empty());
+        let validate = snapshot.validate();
+        assert!(!validate.is_empty(), "the fixture must dangle");
+        let loaded = compile_snapshot(&snapshot, import_warnings, &LoadOptions::default())
+            .expect("compiles");
+        assert_eq!(&loaded.diagnostics[..validate.len()], validate.as_slice());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn read_snapshot_refuses_hermitcrab_xml() {
+        let Err(LoadRefusal::Input(message)) =
+            read_snapshot(Path::new("grammar.xml"), ImportDetail::Lean)
+        else {
+            panic!("expected an input refusal");
+        };
+        assert!(message.contains("no snapshot"), "{message}");
     }
 }

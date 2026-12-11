@@ -2,9 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
+use std::path::Path;
 use std::sync::Arc;
 
-use pg_grammar::compile::CompileOptions;
 use pg_grammar::model::Grammar;
 use pg_parse::{project_parse_analysis_with_morphemes, ParseMorph};
 use serde::Serialize;
@@ -268,64 +268,55 @@ fn rest_of_grammar_changed(
     baseline_text != retired_text
 }
 
-/// The grammar's snapshot and import warnings, read from a `.fwdata`, `.fwbackup` or snapshot `.json`; `flag` names the option in the refusal for any other grammar.
-fn load_snapshot(
-    path: &str,
-    flag: &str,
-) -> Result<(pg_snapshot::Snapshot, Vec<pg_snapshot::Warning>), String> {
-    let ext = std::path::Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("");
-    if ext == "json" {
-        let json = std::fs::read_to_string(path).map_err(|e| format!("read {path}: {e}"))?;
-        let snapshot = pg_snapshot::Snapshot::from_json(&json)
-            .map_err(|e| format!("parse snapshot {path}: {e}"))?;
-        Ok((snapshot, Vec::new()))
-    } else if ext.eq_ignore_ascii_case("fwdata") || ext.eq_ignore_ascii_case("fwbackup") {
-        let (snapshot, report) = pg_fwdata::import_file_lean(std::path::Path::new(path))
-            .map_err(|e| format!("import {path}: {e}"))?;
-        let mut warnings = report.warnings;
-        warnings.extend(snapshot.validate());
-        Ok((snapshot, warnings))
-    } else {
-        Err(format!(
+/// Refuse a grammar that has no entry guids to name; `flag` is the option in the refusal.
+fn require_snapshot_source(path: &str, flag: &str) -> Result<(), String> {
+    if pg_load::SourceKind::sniff(Path::new(path)) == pg_load::SourceKind::HcXml {
+        return Err(format!(
             "{flag} needs a grammar with entry guids: a .fwdata, .fwbackup or snapshot .json"
-        ))
+        ));
     }
+    Ok(())
 }
 
-/// The grammar of `path` with the entries and allomorphs named by `ids` deleted in memory, as `--retire` builds its second grammar; `flag` names the option in errors.
+/// The grammar of `path` with the entries and allomorphs named by `ids` deleted in memory, as `--retire` builds its second grammar; `flag` names the option in errors. The warnings are the retired grammar's own: the importer's, the validation of the edited snapshot, and the compile's.
 pub(crate) fn load_without(
     path: &str,
     ids: &[String],
     flag: &str,
 ) -> Result<(Arc<Grammar>, Vec<pg_snapshot::Warning>), String> {
-    let ext_json = std::path::Path::new(path)
-        .extension()
-        .is_some_and(|e| e == "json");
-    let (mut snapshot, mut warnings) = load_snapshot(path, flag)?;
+    require_snapshot_source(path, flag)?;
+    let options = pg_load::LoadOptions::default();
+    let (mut snapshot, import_warnings) =
+        pg_load::read_snapshot(Path::new(path), options.import).map_err(|e| e.to_string())?;
     let rest = crate::without::remove_rule_objects(&mut snapshot, ids, flag)?;
     retire_from_snapshot(&mut snapshot, &rest, flag)?;
-    if ext_json {
-        warnings = Vec::new();
-    }
-    let output =
-        pg_grammar::compile_project(&snapshot, &CompileOptions::grammar_only(warnings.clone()))
-            .map_err(|e| format!("compile {path} without the {flag} ids: {e}"))?;
-    Ok((Arc::new(output.grammar), warnings))
+    let loaded = pg_load::compile_snapshot(&snapshot, import_warnings, &options)
+        .map_err(|e| format!("compile {path} without the {flag} ids: {e}"))?;
+    Ok((loaded.grammar, loaded.diagnostics))
 }
 
-/// The retired grammar, whether every word must be re-parsed, and the owning entry of every allomorph and MSA guid of the original.
-fn load_retired(
-    path: &str,
-    ids: &[String],
-) -> Result<(Grammar, bool, BTreeMap<String, String>), String> {
-    let ext = std::path::Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("");
-    let (mut snapshot, mut warnings) = load_snapshot(path, "--retire")?;
+/// The retired grammar with what the comparison needs to know about the original.
+struct Retired {
+    grammar: Arc<Grammar>,
+    /// Every word must be re-parsed, not only those whose readings name a retired id.
+    reparse_all: bool,
+    /// The owning entry of every allomorph and MSA guid of the original, lowercased.
+    form_owner: BTreeMap<String, String>,
+}
+
+fn load_retired(path: &str, ids: &[String]) -> Result<Retired, String> {
+    require_snapshot_source(path, "--retire")?;
+    let options = pg_load::LoadOptions::default();
+    let baseline =
+        pg_load::load(pg_load::Source::Path(Path::new(path)), &options).map_err(|refusal| {
+            match refusal {
+                pg_load::LoadRefusal::Compile { error, .. } => format!("compile {path}: {error}"),
+                other => other.to_string(),
+            }
+        })?;
+    let mut snapshot = baseline
+        .snapshot
+        .expect("a load of a snapshot-bearing file keeps its snapshot");
     let form_owner: BTreeMap<String, String> = snapshot
         .lexicon
         .entries
@@ -339,21 +330,18 @@ fn load_retired(
         })
         .collect();
     let before = without_lexicon(&snapshot);
-    let unmodified = snapshot.clone();
     let allomorph = retire_from_snapshot(&mut snapshot, ids, "--retire")?;
-    if ext == "json" {
-        warnings = Vec::new();
-    }
     let after = without_lexicon(&snapshot);
-    let baseline =
-        pg_grammar::compile_project(&unmodified, &CompileOptions::grammar_only(warnings.clone()))
-            .map_err(|e| format!("compile {path}: {e}"))?
-            .grammar;
-    let output = pg_grammar::compile_project(&snapshot, &CompileOptions::grammar_only(warnings))
-        .map_err(|e| format!("compile {path} without the retired ids: {e}"))?;
+    let retired = pg_load::compile_snapshot(&snapshot, Vec::new(), &options)
+        .map_err(|e| format!("compile {path} without the retired ids: {e}"))?
+        .grammar;
     let reparse_all =
-        allomorph || rest_of_grammar_changed(&before, &after, &baseline, &output.grammar);
-    Ok((output.grammar, reparse_all, form_owner))
+        allomorph || rest_of_grammar_changed(&before, &after, &baseline.grammar, &retired);
+    Ok(Retired {
+        grammar: retired,
+        reparse_all,
+        form_owner,
+    })
 }
 
 fn parse_all(grammar: &Arc<Grammar>, s: &Settings<'_>, words: &[&String]) -> Vec<Parsed> {
@@ -436,8 +424,11 @@ pub(crate) fn run(
     settings: &Settings<'_>,
     out_path: &str,
 ) -> Result<BTreeMap<&'static str, usize>, String> {
-    let (retired, reparse_all, form_owner) = load_retired(grammar_path, ids)?;
-    let retired = std::sync::Arc::new(retired);
+    let Retired {
+        grammar: retired,
+        reparse_all,
+        form_owner,
+    } = load_retired(grammar_path, ids)?;
     let all: Vec<&String> = settings.words.iter().collect();
     let mut base = parse_all(baseline, settings, &all);
     base.iter_mut()
