@@ -29,6 +29,15 @@ may start", `R` is "a pass just ended, a pool token must come first".
   so a universal automaton means the pass zone accepts everything the pooled zone does: the stage rejects nothing there,
   the stratum is built as the pooled zone (`Accounting::vacuous_pass_strata`), and a grammar with no binding stratum
   builds no second cascade (`template_stage_need`: `build.templateStage` `none (vacuous)`).
+- **Short templates are skipped (cost rule).** A grammar whose qualifying templates all have fewer than three slots
+  (`MIN_STAGE_SLOTS`) builds no second cascade (`StageNeed::Short`, `build.templateStage` `none (short templates)`). The
+  stage's start-up cost is about the same for any template (WSL, diagnostic: tam +0.38 s and +2.6 G instructions, sme
+  +1.25 s and +9.1 G), but its rejections grow with template length: sme (one 2-slot and seven 1-slot templates)
+  gained 0 of 278 false `yes` for +1.25 s, tam (templates of up to 15 slots) went 857 to 374 and cost 2.72 s against
+  3.37 s over 1000 words (-19%, break-even about 380 words). The rule gives up, for such grammars, only the stage's
+  rejection of a repeated slot, a swapped pair in a 2-slot template, two passes with no ordinary rule between, and a
+  template opening on a stem that fails its requirement. It is a cost heuristic, not a soundness argument: the screen
+  answers stay sound either way, and a plain `no` is never changed.
 - **Bookkeeping.** A pass zone must contain the identity from its start state (built-in self-test). A slot rule has no
   arc only when the model proves every template listing it can never open (`Accounting::model_closed_rules`, derived
   from the model, not from the arcs); any other slot rule without an arc is a build error.

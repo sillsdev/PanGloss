@@ -576,3 +576,32 @@ fn a_pass_that_never_ends_in_a_state_is_refused_by_the_accounting() {
     });
     assert!(built.is_err());
 }
+
+#[test]
+fn a_grammar_whose_templates_have_at_most_two_slots_skips_the_stage_and_three_slots_build_it() {
+    let two = required_slot();
+    assert_eq!(template_stage_need(&two), StageNeed::Short);
+    assert!(!template_stage_applies(&two));
+    let three = ordered_template();
+    assert_eq!(template_stage_need(&three), StageNeed::Binds);
+    assert!(template_stage_applies(&three));
+}
+
+#[test]
+fn skipping_a_short_template_stage_only_gives_up_no_answers_and_never_changes_one() {
+    let two = required_slot();
+    let mut s = screens(&two, false);
+    let mut gave_up = 0;
+    for suf in suffixes(3) {
+        let word = format!("ta{suf}");
+        if !s.plain(&word) {
+            assert!(!s.staged(&word), "a plain no stays no: {word}");
+        } else if !s.staged(&word) {
+            gave_up += 1;
+        }
+    }
+    assert!(
+        gave_up > 0,
+        "the stage rejects what the skipped rule would let through"
+    );
+}
