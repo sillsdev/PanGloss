@@ -39,6 +39,7 @@
                   script's long-standing behavior, not because "build" is meant to imply a dev
                   profile). -TestOptBuild builds with pg-test-opt instead, sharing check/test's
                   artifacts.
+                  -ReleaseFeatures (with -Package pg-cli) adds --features foma-tools, as release.yml builds; the exe then lists `screen` in `--describe`.
     test          the fast suite, built with the pg-test-opt profile (release-derived, thin/no
                   LTO -- see rust/Cargo.toml's comment) instead of full release, unless
                   -DebugProfile. Prefers cargo-nextest when installed, like test.ps1 always has.
@@ -203,6 +204,8 @@ param(
     [switch]$DebugProfile,
     # build only: the pg-test-opt profile that check and test use, instead of fat-LTO --release.
     [switch]$TestOptBuild,
+    # build only, with -Package pg-cli: add `--features foma-tools`, the feature set release.yml builds pangloss with; without it the exe has no `screen` command.
+    [switch]$ReleaseFeatures,
     [switch]$HygieneBootstrap,
     # quick/test only: compile exactly what the mode would run and stop before running anything (the build-seed producer's way to fill target/ with test binaries).
     [switch]$CompileOnly,
@@ -270,6 +273,10 @@ if (-not $IsWindows -and -not $IsLinux) {
 }
 if ($WhatIf -and $Mode -ne 'gc') {
     Write-Host '[pg] -WhatIf applies to -Mode gc only.' -ForegroundColor Red
+    exit 2
+}
+if ($ReleaseFeatures -and ($Mode -ne 'build' -or $Package -ne 'pg-cli')) {
+    Write-Host '[pg] -ReleaseFeatures applies to -Mode build -Package pg-cli only.' -ForegroundColor Red
     exit 2
 }
 if ($TestOptBuild -and ($Mode -ne 'build' -or $DebugProfile)) {
@@ -1141,6 +1148,7 @@ if ($Mode -in @('quick', 'test', 'corpus-test', 'conformance-test')) {
         'build' {
             $cargoArgs += 'build'
             if ($TestOptBuild) { $cargoArgs += @('--profile', $script:TestOptProfile) } elseif (-not $DebugProfile) { $cargoArgs += '--release' }
+            if ($ReleaseFeatures) { $cargoArgs += @('--features', 'foma-tools') }
         }
         'release' {
             $cargoArgs += @('build', '--release')
