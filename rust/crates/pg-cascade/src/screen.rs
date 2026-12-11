@@ -752,8 +752,16 @@ impl Screen {
         self.scratch.labels.begin_word(self.universe as u32, fault);
         let plan = Arc::clone(&self.plan);
         for (i, b) in plan.iter().enumerate() {
-            if i + 1 == plan.len() && self.fuses(b) {
-                return self.fused_last(b.unit[0], &a, steps);
+            if i + 1 == plan.len() && self.fuses_last() {
+                // all but the layer next to the top are built; that layer is searched with the top
+                if b.reps > 1 {
+                    a = self.block(&b.unit, a, b.reps - 1, steps)?;
+                }
+                let (last, rest) = b.unit.split_last().expect("a block has a layer");
+                if !rest.is_empty() && !a.is_empty() {
+                    a = self.unit_step(rest, &a, steps)?;
+                }
+                return self.fused_last(*last, &a, steps);
             }
             a = self.block(&b.unit, a, b.reps, steps)?;
             if a.is_empty() {
@@ -771,13 +779,13 @@ impl Screen {
         )
     }
 
-    /// Whether the last block is one layer, whose pre-image is then searched together with the top layer instead of built.
-    fn fuses(&self, b: &Block) -> bool {
+    /// Whether the layer next to the top is searched with the top instead of having its pre-image built.
+    fn fuses_last(&self) -> bool {
         #[cfg(test)]
         if self.mutation == Some(Mutation::Unfused) {
             return false;
         }
-        b.reps == 1 && b.unit.len() == 1
+        true
     }
 
     fn fused_last(&mut self, id: usize, a: &TokenNfa, steps: &mut u64) -> Result<bool, Stop> {
@@ -789,7 +797,7 @@ impl Screen {
         #[cfg(not(test))]
         let fault = ();
         let tables = Arc::clone(&self.tables);
-        fused::search(
+        let found = fused::search(
             &tables[self.ids[0]],
             &tables[id],
             a,
@@ -798,7 +806,9 @@ impl Screen {
             steps,
             fault,
             &mut self.scratch,
-        )
+        )?;
+        self.stats.preimages += 1;
+        Ok(found)
     }
 
     /// The blocks, from the top layer down, that `run` applies to every word.
