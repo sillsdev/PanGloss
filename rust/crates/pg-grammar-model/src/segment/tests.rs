@@ -305,42 +305,128 @@ fn representation_matches_after_nfd_normalization() {
     assert_eq!(shape.interior().count(), 1);
 }
 
-#[test]
-fn load_variants_agree_with_the_originals_on_every_word_over_a_small_alphabet() {
-    let t = table(vec![
-        seg("c_a", &["a"]),
-        seg("c_s", &["s"]),
-        seg("c_sy", &["sy", "S"]),
-        seg("c_e", &["e", "e\u{301}"]),
-        seg("c_aa", &["a\u{300}\u{323}"]),
-        bnd("b1", &["+", "--"]),
+fn tables_under_test() -> Vec<CharDefTable> {
+    vec![
+        table(vec![
+            seg("c_a", &["a"]),
+            seg("c_s", &["s"]),
+            seg("c_sy", &["sy", "S"]),
+            seg("c_e", &["e", "e\u{301}"]),
+            seg("c_aa", &["a\u{300}\u{323}"]),
+            bnd("b1", &["+", "--"]),
+        ]),
+        // Overlapping keys of growing length: a, aa, aaa, aaab.
+        table(vec![
+            seg("c_a", &["a"]),
+            seg("c_aa", &["aa"]),
+            seg("c_aaa", &["aaa"]),
+            seg("c_aaab", &["aaab"]),
+            seg("c_b", &["b"]),
+            bnd("b1", &["#"]),
+        ]),
+        // One long multi-char grapheme key and nothing else long.
+        table(vec![
+            seg("c_ngw", &["ngw"]),
+            seg("c_n", &["n"]),
+            seg("c_g", &["g"]),
+            seg("c_w", &["w"]),
+            seg("c_o", &["o\u{308}", "o"]),
+            bnd("b1", &["-"]),
+        ]),
+        // Single-char keys only.
+        table(vec![
+            seg("c_x", &["x"]),
+            seg("c_y", &["y"]),
+            bnd("b1", &["."]),
+        ]),
+    ]
+}
+
+fn alphabet_of(t: &CharDefTable) -> Vec<char> {
+    let mut a: Vec<char> = t
+        .iter()
+        .flat_map(|(_, cd)| cd.representations().iter())
+        .flat_map(|r| r.chars())
+        .collect();
+    // Unknown chars, a precomposed letter (NFD-decomposes), and loose combining marks.
+    a.extend([
+        'z', '\u{e9}', '\u{f6}', '\u{301}', '\u{323}', '\u{308}', '\u{4e2d}',
     ]);
-    let alphabet = [
-        'a', 's', 'y', 'e', '\u{301}', '\u{e9}', '+', '-', 'z', '\u{300}', '\u{323}', 'S',
-    ];
-    let mut words = vec![String::new()];
-    let mut frontier = vec![String::new()];
-    for _ in 0..5 {
-        let mut next = Vec::new();
-        for w in &frontier {
-            for c in alphabet {
-                let mut x = w.clone();
-                x.push(c);
-                next.push(x);
+    a.sort_unstable();
+    a.dedup();
+    a
+}
+
+fn assert_same(t: &CharDefTable, w: &str) {
+    assert_eq!(segment(t, w), segment_reference(t, w), "segment {w:?}");
+    assert_eq!(
+        segment_phonemes_only(t, w),
+        segment_phonemes_only_reference(t, w),
+        "phonemes {w:?}"
+    );
+}
+
+#[test]
+fn segment_agrees_with_the_reference_on_every_short_word_over_each_alphabet() {
+    for t in tables_under_test() {
+        let alphabet = alphabet_of(&t);
+        let mut frontier = vec![String::new()];
+        let mut seen = 0usize;
+        assert_same(&t, "");
+        for _ in 0..5 {
+            let mut next = Vec::new();
+            for w in &frontier {
+                for &c in &alphabet {
+                    let mut x = w.clone();
+                    x.push(c);
+                    assert_same(&t, &x);
+                    seen += 1;
+                    next.push(x);
+                }
+            }
+            frontier = next;
+            if seen > 150_000 {
+                break;
             }
         }
-        words.extend(next.iter().cloned());
-        frontier = next;
-        if words.len() > 300_000 {
-            break;
+    }
+}
+
+#[test]
+fn segment_agrees_with_the_reference_on_random_long_words_over_each_alphabet() {
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut rnd = move |n: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % n as u64) as usize
+    };
+    for t in tables_under_test() {
+        let alphabet = alphabet_of(&t);
+        // Keys favoured so most words segment fully and the longest-key bound is exercised.
+        let keys: Vec<String> = t
+            .iter()
+            .flat_map(|(_, cd)| cd.representations().iter().cloned())
+            .collect();
+        for _ in 0..20_000 {
+            let len = rnd(14);
+            let mut w = String::new();
+            for _ in 0..len {
+                if rnd(4) == 0 {
+                    w.push(alphabet[rnd(alphabet.len())]);
+                } else {
+                    w.push_str(&keys[rnd(keys.len())]);
+                }
+            }
+            assert_same(&t, &w);
         }
     }
-    for w in &words {
-        assert_eq!(segment(&t, w), segment_load(&t, w), "segment {w:?}");
-        assert_eq!(
-            segment_phonemes_only(&t, w),
-            segment_phonemes_only_load(&t, w),
-            "phonemes {w:?}"
-        );
-    }
+}
+
+#[test]
+fn a_word_of_only_the_longest_key_segments_as_one_node() {
+    // Pins the length bound from below: a bound one char short could never match the longest key.
+    let t = &tables_under_test()[1];
+    let shape = segment(t, "aaab").unwrap();
+    assert_eq!(shape.interior().count(), 1);
 }

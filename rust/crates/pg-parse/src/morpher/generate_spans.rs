@@ -122,17 +122,15 @@ impl Morpher {
                 .map(|(_, text)| text.as_str())
                 .collect::<String>()
                 == surface
-            && pg_rules::shape_feat::segment_with_features_load(g, table, surface).is_ok_and(
-                |cut| {
-                    let cut: Vec<String> = (0..cut.len())
-                        .filter(|&i| cut.kind(i) == pg_shape::NodeKind::Segment)
-                        .map(|i| surface::to_plain_string_range(table, &cut, false, i..i + 1))
-                        .collect();
-                    cut.iter()
-                        .map(String::as_str)
-                        .eq(segments.iter().map(|(_, t)| t.as_str()))
-                },
-            );
+            && pg_rules::shape_feat::segment_with_features(g, table, surface).is_ok_and(|cut| {
+                let cut: Vec<String> = (0..cut.len())
+                    .filter(|&i| cut.kind(i) == pg_shape::NodeKind::Segment)
+                    .map(|i| surface::to_plain_string_range(table, &cut, false, i..i + 1))
+                    .collect();
+                cut.iter()
+                    .map(String::as_str)
+                    .eq(segments.iter().map(|(_, t)| t.as_str()))
+            });
         let rule_reason = |code: &'static str, rule: Option<PRuleId>| SpanReason {
             code,
             rule: rule.map(|id| step_rule(g, StepKind::Phon(id))),

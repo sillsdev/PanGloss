@@ -20,7 +20,7 @@ use pg_rules::pattern_match::{
     segment_byte_spans, segment_count, CompiledMatch, StraddleProbes,
 };
 use pg_rules::rule_text::{rule_text, RuleText, NON_LOCAL_CRITERIA, OUTPUT_ALTERED_REASONS};
-use pg_rules::shape_feat::segment_with_features_load as segment_with_features;
+use pg_rules::shape_feat::segment_with_features;
 use pg_snapshot::FwClass;
 use serde_json::{json, Value};
 

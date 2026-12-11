@@ -16,16 +16,6 @@ pub fn segment_with_features(
     Ok(attach_lanes(grammar, table, &bare))
 }
 
-/// [`segment_with_features`] over `segment_load`, which returns identical shapes and errors without a `String` per candidate; the plain `segment` is quadratic in the word's length, which an untrusted word list must not pay.
-pub fn segment_with_features_load(
-    grammar: &Grammar,
-    table: &CharDefTable,
-    word: &str,
-) -> Result<Shape, InvalidShape> {
-    let bare = pg_grammar_model::segment::segment_load(table, word)?;
-    Ok(attach_lanes(grammar, table, &bare))
-}
-
 fn attach_lanes(grammar: &Grammar, table: &CharDefTable, bare: &Shape) -> Shape {
     let w = pg_grammar_model::membership::width(&grammar.phon_features) as u32;
     let mut b = ShapeBuilder::with_features_capacity(w, bare.len());

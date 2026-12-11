@@ -139,7 +139,7 @@ impl Case {
 fn match_cut(g: &Grammar, surface: &str) -> Option<Vec<usize>> {
     use unicode_normalization::UnicodeNormalization;
     let table = &g.char_tables[g.strata.last()?.table.0 as usize];
-    let cut = pg_rules::shape_feat::segment_with_features_load(g, table, surface).ok()?;
+    let cut = pg_rules::shape_feat::segment_with_features(g, table, surface).ok()?;
     let mut starts = vec![0];
     for i in (0..cut.len()).filter(|&i| cut.kind(i) == pg_shape::NodeKind::Segment) {
         let text = pg_parse::surface::to_plain_string_range(table, &cut, false, i..i + 1);

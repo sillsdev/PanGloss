@@ -55,7 +55,8 @@ pub struct InvalidShape {
 /// none of the three reference grammars' character definitions or corpus words contain
 /// non-BMP scalars), documented here as the one place the port isn't unit-for-unit identical to
 /// the CLR by construction.
-pub fn segment(table: &CharDefTable, word: &str) -> Result<Shape, InvalidShape> {
+#[cfg(test)]
+pub(crate) fn segment_reference(table: &CharDefTable, word: &str) -> Result<Shape, InvalidShape> {
     let normalized = nfd(word);
     let chars: Vec<char> = normalized.chars().collect();
     let mut builder = ShapeBuilder::with_interior_capacity(chars.len());
@@ -109,7 +110,11 @@ pub fn segment(table: &CharDefTable, word: &str) -> Result<Shape, InvalidShape> 
 /// Using `segment` here was a confirmed bug: it accepted this environment as valid literal
 /// context and embedded a bogus `SEG[...]` node straight into the rule's LHS pattern, something
 /// legacy's loader never does for any grammar.
-pub fn segment_phonemes_only(table: &CharDefTable, word: &str) -> Result<Shape, InvalidShape> {
+#[cfg(test)]
+pub(crate) fn segment_phonemes_only_reference(
+    table: &CharDefTable,
+    word: &str,
+) -> Result<Shape, InvalidShape> {
     let normalized = nfd(word);
     let chars: Vec<char> = normalized.chars().collect();
     let mut builder = ShapeBuilder::with_interior_capacity(chars.len());
@@ -181,13 +186,13 @@ fn longest_match(
     None
 }
 
-/// [`segment`] without a `String` per candidate; the shapes and errors are identical.
-pub fn segment_load(table: &CharDefTable, word: &str) -> Result<Shape, InvalidShape> {
+/// Allocation-free, length-bounded `segment_reference`: same shapes and errors, no `String` per candidate.
+pub fn segment(table: &CharDefTable, word: &str) -> Result<Shape, InvalidShape> {
     segment_fast(table, word, false)
 }
 
-/// [`segment_phonemes_only`] without a `String` per candidate; the shapes and errors are identical.
-pub fn segment_phonemes_only_load(table: &CharDefTable, word: &str) -> Result<Shape, InvalidShape> {
+/// Allocation-free, length-bounded `segment_phonemes_only_reference`: same shapes and errors.
+pub fn segment_phonemes_only(table: &CharDefTable, word: &str) -> Result<Shape, InvalidShape> {
     segment_fast(table, word, true)
 }
 
