@@ -26,8 +26,17 @@
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"5","op":"suggest","word":"\u00e9d\u00e9","screen":"$any","maxEditsApplied":"$any","results":[{"source":"fieldworks","maxEditsApplied":"$any","status":"accepted","suggestions":[],"complete":true,"candidatesTried":0,"verified":0,"screenedOut":0,"language":"fx"}]}
 
 # a word that parses, is marked incorrect and has a parsing one-edit neighbour gets that neighbour as its correction, never itself
+# requires: screen
+# the cascade screens out 20 candidates and verifies 1; the mark filters the rest
+> {"id":"6","op":"suggest","word":"t\u00e9","maxEdits":1,"timeoutMs":10000}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"suggest","word":"t\u00e9","screen":"used","maxEditsApplied":"$any","results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"d\u00e9","edits":1,"kind":"edit"}],"complete":true,"candidatesTried":21,"verified":1,"screenedOut":20,"language":"fx"}]}
+# end
+# requires: !screen
+# with no cascade each candidate is verified (20); the mark filters the rest
 > {"id":"6","op":"suggest","word":"t\u00e9","maxEdits":1}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"suggest","word":"t\u00e9","screen":"$any","maxEditsApplied":"$any","results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"d\u00e9","edits":1,"kind":"edit"}],"complete":true,"candidatesTried":21,"verified":"$any","screenedOut":"$any","language":"fx"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"suggest","word":"t\u00e9","screen":"unavailable","maxEditsApplied":"$any","results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"d\u00e9","edits":1,"kind":"edit"}],"complete":true,"candidatesTried":21,"verified":20,"screenedOut":0,"language":"fx"}]}
+# end
+# requires: check
 # t e-acute parses in the grammar, yet its incorrect mark makes it misspelled, source fieldworks
 > {"id":"7","op":"check","checks":[{"word":"t\u00e9"}]}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"7","op":"check","results":[{"status":"misspelled","language":"fx","source":"fieldworks","form":"written"}],"wordforms":1}
@@ -37,6 +46,13 @@
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"8","op":"check","results":[{"status":"misspelled","language":"fx","source":"fieldworks","form":"written"}],"wordforms":1}
 
 # a case candidate (T e-acute) whose lowercase is marked incorrect is never offered
+# requires: screen
+# the cascade screens out 17 candidates and verifies 0; the mark filters the rest
+> {"id":"9","op":"suggest","word":"Tt","maxEdits":1,"timeoutMs":10000}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"9","op":"suggest","word":"Tt","screen":"used","maxEditsApplied":"$any","results":[{"source":"grammar","maxEditsApplied":1,"status":"none","suggestions":[],"complete":true,"candidatesTried":18,"verified":0,"screenedOut":17,"language":"fx"}]}
+# end
+# requires: !screen
+# with no cascade each candidate is verified (17); the mark filters the rest
 > {"id":"9","op":"suggest","word":"Tt","maxEdits":1}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"9","op":"suggest","word":"Tt","screen":"$any","maxEditsApplied":"$any","results":[{"source":"grammar","maxEditsApplied":1,"status":"none","suggestions":[],"complete":true,"candidatesTried":18,"verified":"$any","screenedOut":"$any","language":"fx"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"9","op":"suggest","word":"Tt","screen":"unavailable","maxEditsApplied":"$any","results":[{"source":"grammar","maxEditsApplied":1,"status":"none","suggestions":[],"complete":true,"candidatesTried":18,"verified":17,"screenedOut":0,"language":"fx"}]}
 # end
