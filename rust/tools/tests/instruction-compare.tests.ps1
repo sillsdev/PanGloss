@@ -416,6 +416,16 @@ Test-Case 'describe probe: a command is found by name' {
     Assert-True (-not (Test-DescribesCommand $null 'screen')) 'no describe output'
 }
 
+Test-Case 'describe probe on real describe output: a default-features build has no screen, a foma-tools build has it' {
+    # Fixtures: `pangloss --describe` of v0.39.29 builds (de173a4fe) without and with --features foma-tools, with the output schemas and flag details dropped.
+    # #1184 hit the refusal because its Windows base and head were built without the feature, which is the correct refusal.
+    $no = (Get-Content -LiteralPath "$PSScriptRoot\fixtures\describe-no-screen.json") -join "`n"
+    $yes = (Get-Content -LiteralPath "$PSScriptRoot\fixtures\describe-with-screen.json") -join "`n"
+    Assert-True (-not (Test-DescribesCommand $no 'screen')) 'a build without foma-tools must not pass as having screen'
+    Assert-True (Test-DescribesCommand $no 'batch') 'batch is listed in both'
+    Assert-True (Test-DescribesCommand $yes 'screen') 'a foma-tools build lists screen'
+}
+
 Test-Case 'screen signatures drop the wordform and index, keep outcome, reason and query answers, and compare by row index' {
     $dir = New-TestTempDir
     try {
