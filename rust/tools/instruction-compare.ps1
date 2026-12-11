@@ -27,7 +27,7 @@
   The "empty" run of each round is a one-word list (screen refuses an empty file; the word is the list's first), so it costs
   the grammar load plus the cascade build plus one word. Each grammar then gets three verdicts: build+load (the one-word
   runs), per-word (full run minus the same round's one-word run) and total (full run), printed as information; then an AMORTISED verdict
-  on cost(N) = build+load + N x per-word per round, N = -AmortiseWords (default 1000), and a break-even word count when
+  on cost(N) = build+load + N x per-word per round (per-word = the per-word run / the words in the list, repeats included), N = -AmortiseWords (default 1000), and a break-even word count when
   build and per-word move in opposite directions. OVERALL is REFUSED if any component is refused, else the amortised verdict; it sets the exit code.
   Refused, never measured: a cascade build or query that is not `built` on either side in any run (full or one-word), a pinned file that
   differs from screen-grammars.json, and a per-word share under -MinPerWordShare percent of the full run (raise -WordRepeat). -Set picks grammars from rust/tools/instruction-compare/screen-grammars.json
