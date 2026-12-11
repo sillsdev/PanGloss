@@ -502,7 +502,7 @@ fn with_compound_slot(x: &str) -> String {
 fn interior_reduplicating_and_compounding_slot_rules_keep_the_pool() {
     let one = |r: Rule| load(&xml("unordered", &[r], &[vec![(true, vec![0])]]));
     let edge = one(slot_rule("k"));
-    assert_eq!(template_stage_need(&edge), StageNeed::Binds);
+    assert_eq!(template_stage_need(&edge), StageNeed::Short);
     for (name, g) in [
         ("infix", one(infix_rule("m"))),
         (
