@@ -412,8 +412,7 @@ function Get-BreakEvenWords {
 }
 
 function Get-AmortisedVerdict {
-    # Owner ruling 2026-12-11: a screen change is judged by cost(N) = build+load + N x per-word, N at least 1000, not by "no component may regress".
-    # Welch on the per-round cost(N) values, like every other verdict here.
+    # A screen change is judged on cost(N) = build+load + N x per-word (Welch on per-round values), not on each component.
     param(
         [Parameter(Mandatory)][double[]]$StartBefore, [Parameter(Mandatory)][double[]]$StartAfter,
         [Parameter(Mandatory)][double[]]$NetBefore, [Parameter(Mandatory)][double[]]$NetAfter,
