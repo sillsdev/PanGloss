@@ -640,13 +640,13 @@ export type WordStatus = "ok" | "unsegmentable" | "incomplete";
  */
 export type MayApply = "unknown" | "notOnForm";
 /**
- * The form of the word the grammar accepted.
+ * The form of the word that matched: as written, or its lowercase.
  */
 export type CaseForm = "written" | "lowercase";
 /**
  * Which kind of resource answered a check: the language's one spelling source.
  */
-export type Source = "grammar" | "dictionary";
+export type Source = "grammar" | "dictionary" | "fieldworks";
 /**
  * What a check concludes. The vocabulary is the resident `check` op's (#911): a word verdict produces `accepted`,
  * `misspelled` and `incomplete`; the others describe a span or a text, and are the vocabulary's, not this module's.
@@ -1481,7 +1481,7 @@ export interface CheckAnswer {
  */
 export interface CheckResult {
   /**
-   * For `accepted`: which form of the word the grammar accepted.
+   * Which form of the word matched: for `accepted`, the form the source accepted; for a FieldWorks decision (`source` `fieldworks`), the form the person's mark was found on.
    */
   form?: CaseForm | null;
   /**
@@ -1493,7 +1493,7 @@ export interface CheckResult {
    */
   limits: string[];
   /**
-   * Which kind of resource decided: the language's one spelling source, a grammar or a dictionary. Absent for `mixed`, `unknown-language` and `skipped`, where nothing was asked.
+   * Which kind of resource decided: the language's one spelling source, a grammar or a dictionary, or `fieldworks` when a person's FieldWorks mark decided. Absent for `mixed`, `unknown-language` and `skipped`, where nothing was asked.
    */
   source?: Source | null;
   status: Status;

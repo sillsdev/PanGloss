@@ -7,12 +7,14 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::bounds::Bounds;
 use crate::envelope::{ErrorBody, OpRequest};
 use crate::session::{Session, SpellingSource};
 use crate::verdict::{Status, WordVerdict};
 use crate::Source;
+use crate::SpellingMark;
 use crate::StopReason;
 
 const VERSION: u32 = 1;
@@ -34,7 +36,7 @@ pub enum CasePolicy {
     Exact,
 }
 
-/// The form of the word the grammar accepted.
+/// The form of the word that matched: as written, or its lowercase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
@@ -175,10 +177,10 @@ pub struct CheckResult {
     /// The language that decided: the accepting one for `accepted`, else the first of the set this session holds. Absent for `mixed`, `unknown-language` and `skipped`, and for a grammar with no writing systems when the check named none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
-    /// Which kind of resource decided: the language's one spelling source, a grammar or a dictionary. Absent for `mixed`, `unknown-language` and `skipped`, where nothing was asked.
+    /// Which kind of resource decided: the language's one spelling source, a grammar or a dictionary, or `fieldworks` when a person's FieldWorks mark decided. Absent for `mixed`, `unknown-language` and `skipped`, where nothing was asked.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<Source>,
-    /// For `accepted`: which form of the word the grammar accepted.
+    /// Which form of the word matched: for `accepted`, the form the source accepted; for a FieldWorks decision (`source` `fieldworks`), the form the person's mark was found on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub form: Option<CaseForm>,
     /// For `incomplete`: why the search could not say (`capped`, `capture_capped`, `timed_out`, `invalid_shape`); absent when a cancel stopped it.
@@ -207,7 +209,8 @@ pub fn describe() -> Value {
         "readOnly": true,
         "request": REQUEST_FIELDS,
         "check": CHECK_FIELDS,
-        "sources": ["grammar", "dictionary"],
+        "sources": ["grammar", "dictionary", "fieldworks"],
+        "forms": ["written", "lowercase"],
         "statuses": ["accepted", "misspelled", "unknown-language", "mixed", "incomplete", "skipped"],
         "casePolicies": ["written-then-lower", "exact"],
         "errors": ERROR_CODES,
@@ -266,6 +269,8 @@ pub(crate) struct Judged {
     pub(crate) status: Status,
     form: Option<CaseForm>,
     pub(crate) limits: Vec<String>,
+    /// A person's FieldWorks mark decided the word, not the source.
+    fieldworks: bool,
 }
 
 pub(crate) fn judge(verdicts: &mut Verdicts<'_>, word: &str, policy: CasePolicy) -> Judged {
@@ -285,6 +290,7 @@ pub(crate) fn judge(verdicts: &mut Verdicts<'_>, word: &str, policy: CasePolicy)
             status: Status::Accepted,
             form: Some(*form),
             limits: Vec::new(),
+            fieldworks: false,
         };
     }
     let any = |wanted: Outcome| outcomes.iter().any(|(_, o, _)| *o == wanted);
@@ -315,6 +321,7 @@ pub(crate) fn judge(verdicts: &mut Verdicts<'_>, word: &str, policy: CasePolicy)
         status,
         form: None,
         limits,
+        fieldworks: false,
     }
 }
 
@@ -328,16 +335,64 @@ fn result(status: Status) -> CheckResult {
     }
 }
 
+/// The person's FieldWorks decision on the word and the form it was found on: the written form's mark first, then the lowercase form's when the policy asks it. `word` is NFD.
+pub(crate) fn spelling_mark(
+    session: &Session,
+    word: &str,
+    policy: CasePolicy,
+) -> Option<(SpellingMark, CaseForm)> {
+    let overlay = session.spelling_overlay();
+    if overlay.is_empty() {
+        return None;
+    }
+    if let Some(mark) = overlay.mark_of(word) {
+        return Some((mark, CaseForm::Written));
+    }
+    let lower = word.to_lowercase();
+    if policy == CasePolicy::WrittenThenLower && lower != word {
+        return overlay
+            .mark_of(&lower)
+            .map(|mark| (mark, CaseForm::Lowercase));
+    }
+    None
+}
+
+/// The person's decision over the source's verdict, when there is one.
+fn apply_spelling_overlay(
+    session: &Session,
+    word: &str,
+    policy: CasePolicy,
+    judged: Judged,
+) -> Judged {
+    match spelling_mark(session, word, policy) {
+        Some((mark, form)) => Judged {
+            status: match mark {
+                SpellingMark::Approved => Status::Accepted,
+                SpellingMark::Rejected => Status::Misspelled,
+            },
+            form: Some(form),
+            limits: Vec::new(),
+            fieldworks: true,
+        },
+        None => judged,
+    }
+}
+
 /// One dictionary's verdict on a word under the case policy; a dictionary never stops short.
 pub(super) fn judge_dictionary(
     pack: &pg_analyzer::DictionaryPack,
     word: &str,
     policy: CasePolicy,
 ) -> Judged {
+    // Packs are not normalised; a published one is NFC nearly always, so the NFC form is asked first.
+    let ask = |form: &str| {
+        let nfc: String = form.nfc().collect();
+        pack.accepts(&nfc) || (nfc != form && pack.accepts(form))
+    };
     let lower = word.to_lowercase();
-    let form = if pack.accepts(word) {
+    let form = if ask(word) {
         Some(CaseForm::Written)
-    } else if policy == CasePolicy::WrittenThenLower && lower != word && pack.accepts(&lower) {
+    } else if policy == CasePolicy::WrittenThenLower && lower != word && ask(&lower) {
         Some(CaseForm::Lowercase)
     } else {
         None
@@ -350,6 +405,7 @@ pub(super) fn judge_dictionary(
         },
         form,
         limits: Vec::new(),
+        fieldworks: false,
     }
 }
 
@@ -391,6 +447,8 @@ fn check_one(
         }
         (None, None) => unreachable!("validated to carry a word or runs"),
     };
+    // The one normalization point: the verdict cache, the dedupe and the overlay all key on NFD.
+    let word: &str = &word.nfd().collect::<String>();
     let order: Vec<Option<&str>> = match run_language {
         Some(tag) => vec![Some(tag)],
         None => language_order(request, check),
@@ -417,7 +475,14 @@ fn check_one(
     for (language, spelling_source) in held {
         let (source, judged) = match spelling_source {
             SpellingSource::Grammar => {
-                (Source::Grammar, judge(verdicts, word, request.case_policy))
+                let judged = judge(verdicts, word, request.case_policy);
+                let judged = apply_spelling_overlay(session, word, request.case_policy, judged);
+                let source = if judged.fieldworks {
+                    Source::Fieldworks
+                } else {
+                    Source::Grammar
+                };
+                (source, judged)
             }
             SpellingSource::Dictionary(pack) => (
                 Source::Dictionary,
@@ -449,7 +514,7 @@ fn check_one(
         status: judged.status,
         language,
         source: Some(source),
-        form: None,
+        form: judged.form,
         limits: judged.limits,
     }
 }
@@ -499,5 +564,30 @@ mod tests {
         super::super::tests_support::assert_request_fields::<super::CheckRequest>(
             &super::REQUEST_FIELDS,
         );
+    }
+
+    #[test]
+    fn describe_declares_exactly_the_forms_a_result_can_carry() {
+        // The match is exhaustive: a new `CaseForm` fails to compile until it is listed here and declared.
+        let emitted: Vec<String> = [super::CaseForm::Written, super::CaseForm::Lowercase]
+            .into_iter()
+            .map(|form| {
+                match form {
+                    super::CaseForm::Written | super::CaseForm::Lowercase => {}
+                }
+                serde_json::to_value(form)
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
+        let declared: Vec<String> = super::describe()["forms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(declared, emitted);
     }
 }

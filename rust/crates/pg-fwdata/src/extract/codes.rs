@@ -71,3 +71,6 @@ pub(crate) const MISSING_GUID: ImportWarningCode = ImportWarningCode::InvalidSou
 /// opposed to the directory never having been shipped at all, which is silent and not a warning).
 pub(crate) const WRITING_SYSTEM_STORE_UNREADABLE: ImportWarningCode =
     ImportWarningCode::FwdataWritingSystemStoreUnreadable;
+/// Wordforms that differ only in case or normalization carry opposite `SpellingStatus` marks; the check resolves them to incorrect.
+pub(crate) const CONFLICTING_SPELLING_MARKS: ImportWarningCode =
+    ImportWarningCode::FwdataConflictingSpellingMarks;

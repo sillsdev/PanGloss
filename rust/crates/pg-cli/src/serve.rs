@@ -80,6 +80,29 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
     })
 }
 
+/// What `serve` takes from a project load: the grammar, its load warnings, the trace metadata and the project's spelling decisions (empty for a snapshot or grammar XML).
+pub(crate) struct ServeLoad {
+    pub grammar: Arc<pg_grammar::model::Grammar>,
+    pub warnings: Vec<pg_snapshot::Warning>,
+    pub metadata: pg_service::rich_trace::TraceMetadata,
+    pub spellings: Vec<pg_fwdata::WordformSpelling>,
+}
+
+pub(crate) fn load_grammar_for_serve(path: &str) -> Result<ServeLoad, String> {
+    let loaded = crate::load_grammar_impl(path, true, crate::StatsIdentityRequest::None)
+        .map_err(|error| error.into_command_error())?;
+    let metadata = loaded
+        .metadata
+        .ok_or_else(|| "rich trace metadata was not captured".to_string())?;
+    crate::grammar_health::echo_substrate_report(&loaded.substrate);
+    Ok(ServeLoad {
+        grammar: loaded.grammar,
+        warnings: loaded.warnings,
+        metadata,
+        spellings: loaded.wordform_spellings,
+    })
+}
+
 /// Writes one protocol line and flushes; an `Err` means the host closed stdout.
 fn emit<T: serde::Serialize>(value: &T) -> std::io::Result<()> {
     let stdout = std::io::stdout();
@@ -104,7 +127,12 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
         }
     };
     let load_started = Instant::now();
-    let (grammar, warnings, metadata) = match crate::load_grammar_for_serve(&parsed.project) {
+    let ServeLoad {
+        grammar,
+        warnings,
+        metadata,
+        spellings,
+    } = match load_grammar_for_serve(&parsed.project) {
         Ok(loaded) => loaded,
         Err(e) => {
             let error = crate::cli_error::CliError::from_text(&e);
@@ -137,7 +165,8 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             }),
             metadata,
         },
-    );
+    )
+    .with_spelling_overlay(spelling_overlay(&spellings));
     let session = match hold_dictionaries(session, &parsed.dictionaries) {
         Ok(session) => Arc::new(session),
         Err(refused) => {
@@ -182,6 +211,17 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             return ExitCode::SUCCESS;
         }
     }
+}
+
+/// The project's spelling decisions as the service holds them.
+fn spelling_overlay(spellings: &[pg_fwdata::WordformSpelling]) -> pg_service::SpellingOverlay {
+    pg_service::SpellingOverlay::new(spellings.iter().map(|s| {
+        let mark = match s.status {
+            pg_fwdata::SpellingStatus::Correct => pg_service::SpellingMark::Approved,
+            pg_fwdata::SpellingStatus::Incorrect => pg_service::SpellingMark::Rejected,
+        };
+        (s.form.as_str(), mark)
+    }))
 }
 
 /// Loads each `--dictionary` pack and gives them to `session`; a pack that does not load, or a second source for a language, is a refusal that names it.

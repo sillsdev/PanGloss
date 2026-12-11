@@ -19,7 +19,7 @@ use crate::candidates::{self, Alphabet, Candidate, Kind, Tier2};
 use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
 use crate::session::{Session, SpellingSource};
 use crate::verdict::Status;
-use crate::{Source, StopReason};
+use crate::{Source, SpellingMark, StopReason};
 
 const VERSION: u32 = 1;
 const REQUEST_FIELDS: [&str; 5] = [
@@ -228,7 +228,7 @@ pub fn describe() -> Value {
         "version": VERSION,
         "readOnly": true,
         "request": REQUEST_FIELDS,
-        "sources": ["grammar", "dictionary"],
+        "sources": ["grammar", "dictionary", "fieldworks"],
         "statuses": ["suggestions", "none", "accepted", "unknown-language"],
         "kinds": ["case", "diacritic", "edit"],
         "errors": ERROR_CODES,
@@ -360,6 +360,15 @@ impl Search<'_> {
         if self.stop_now() {
             return None;
         }
+        // A wordform a person marked incorrect is never a correction.
+        let nfd: String = candidate.word.nfd().collect();
+        if let Some((SpellingMark::Rejected, _)) = super::check::spelling_mark(
+            self.session,
+            &nfd,
+            super::check::CasePolicy::WrittenThenLower,
+        ) {
+            return Some(false);
+        }
         let bounds = self.bounds.within(self.remaining());
         let verdict = self.session.check_word_bounded(&candidate.word, &bounds);
         self.verified += 1;
@@ -490,13 +499,31 @@ fn search_language(
         seen: HashMap::new(),
         cancelled: false,
     };
-    let judged = judge(
-        &mut verdicts,
-        &request.word,
+    // A person's FieldWorks mark decides as `check` does: approved needs no fix, rejected gets fixes even if it parses.
+    let nfd_word: String = request.word.nfd().collect();
+    let mark = super::check::spelling_mark(
+        session,
+        &nfd_word,
         super::check::CasePolicy::WrittenThenLower,
     );
-    if judged.status == Status::Accepted {
-        return group(search, SuggestStatus::Accepted);
+    let accepted = match mark {
+        Some((mark, _)) => mark == SpellingMark::Approved,
+        None => {
+            judge(
+                &mut verdicts,
+                &request.word,
+                super::check::CasePolicy::WrittenThenLower,
+            )
+            .status
+                == Status::Accepted
+        }
+    };
+    if accepted {
+        let mut accepted = group(search, SuggestStatus::Accepted);
+        if mark.is_some() {
+            accepted.source = Source::Fieldworks;
+        }
+        return accepted;
     }
     if verdicts.cancelled {
         search.stop = Some(StopReason::Cancelled);

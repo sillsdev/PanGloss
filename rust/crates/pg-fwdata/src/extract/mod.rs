@@ -7,11 +7,13 @@ mod morphology;
 mod msa_equality;
 mod phonology;
 mod project;
+mod spelling;
 mod stored_analyses;
 
 pub(crate) mod codes;
 
 pub(crate) use inventory::tracked_kind;
+pub(crate) use spelling::extract as wordform_spellings;
 pub(crate) use stored_analyses::extract as stored_analyses;
 
 use pg_snapshot::{

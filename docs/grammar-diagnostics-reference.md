@@ -38,7 +38,7 @@ Pin a page to a release tag: `https://github.com/sillsdev/PanGloss/blob/<tag>/do
 | [grammar.rule.rule-feature-unresolved](diagnostics/grammar.rule.rule-feature-unresolved.md) | Unresolved phonological rule feature |  | In Grammar > Phonological Rules, inspect Required Properties and Excluded Properties on the named rule. Reselect an intended existing property if the reference is stale; if FieldWorks shows a valid selection, report the loading failure. |
 | [migration.inferred-segment-with-feature-rule](diagnostics/migration.inferred-segment-with-feature-rule.md) | Unlisted character matches a feature class |  | If the character is a language phoneme, define its In Orthography as and Phonological Features in Grammar > Phonemes. Otherwise correct the unintended allomorph spelling in Lexicon > Lexicon Edit. |
 
-## Warnings (64)
+## Warnings (65)
 
 | Code | Title | Label | What to do |
 |---|---|---|---|
@@ -65,6 +65,7 @@ Pin a page to a release tag: `https://github.com/sillsdev/PanGloss/blob/<tag>/do
 | [invalid-source.duplicate-guid](diagnostics/invalid-source.duplicate-guid.md) | Duplicate FieldWorks identity |  | Report the named records to FieldWorks support and PanGloss. Internal identities are not editable grammar fields. Restore a known good backup if FieldWorks cannot open the project. |
 | [invalid-source.missing-guid](diagnostics/invalid-source.missing-guid.md) | Missing FieldWorks identity |  | Report the record details to FieldWorks support and PanGloss. No verified editable identity field repairs this finding; restore a known good backup if the project cannot open. |
 | [fwdata.writing-system-store-unreadable](diagnostics/fwdata.writing-system-store-unreadable.md) | Writing system data unavailable |  | In Tools > Configure > Set up Vernacular Writing Systems... and Set up Analysis Writing Systems..., check the project data and retry the import. |
+| [fwdata.conflicting-spelling-marks](diagnostics/fwdata.conflicting-spelling-marks.md) | Wordform marked both correct and incorrect |  | In Words > Analyses, find the wordforms that differ only in case or normalization and set their Spelling Status to the same value (or undecided), then retry the import. |
 | [snapshot.dangling-reference](diagnostics/snapshot.dangling-reference.md) | Missing snapshot reference |  | Use the finding description to identify the affected item and field. No single FieldWorks correction is known for this kind. If the project opens and shows the intended data, report the finding and PanGloss version to PanGloss; ask FieldWorks support for help if the project data is damaged. |
 | [snapshot.feature-structure-unresolved](diagnostics/snapshot.feature-structure-unresolved.md) | Unresolved feature structure |  | Use the finding description to identify the affected item and field. No single FieldWorks correction is known for this kind. If the project opens and shows the intended data, report the finding and PanGloss version to PanGloss; ask FieldWorks support for help if the project data is damaged. |
 | [snapshot.rule-feature-unresolved](diagnostics/snapshot.rule-feature-unresolved.md) | Unresolved rule or exception feature |  | In Grammar > Phonological Rules, inspect the named rule's required or excluded rule features. The unresolved target may be an inflection class or an exception feature. |

@@ -402,7 +402,7 @@
       ]
     },
     "CaseForm": {
-      "description": "The form of the word the grammar accepted.",
+      "description": "The form of the word that matched: as written, or its lowercase.",
       "enum": [
         "written",
         "lowercase"
@@ -514,7 +514,7 @@
               "type": "null"
             }
           ],
-          "description": "For `accepted`: which form of the word the grammar accepted."
+          "description": "Which form of the word matched: for `accepted`, the form the source accepted; for a FieldWorks decision (`source` `fieldworks`), the form the person's mark was found on."
         },
         "language": {
           "description": "The language that decided: the accepting one for `accepted`, else the first of the set this session holds. Absent for `mixed`, `unknown-language` and `skipped`, and for a grammar with no writing systems when the check named none.",
@@ -539,7 +539,7 @@
               "type": "null"
             }
           ],
-          "description": "Which kind of resource decided: the language's one spelling source, a grammar or a dictionary. Absent for `mixed`, `unknown-language` and `skipped`, where nothing was asked."
+          "description": "Which kind of resource decided: the language's one spelling source, a grammar or a dictionary, or `fieldworks` when a person's FieldWorks mark decided. Absent for `mixed`, `unknown-language` and `skipped`, where nothing was asked."
         },
         "status": {
           "$ref": "#/definitions/Status"
@@ -3811,6 +3811,11 @@
         {
           "const": "dictionary",
           "description": "A Hunspell dictionary pack.",
+          "type": "string"
+        },
+        {
+          "const": "fieldworks",
+          "description": "A person's FieldWorks `SpellingStatus` on the wordform, which outranks the grammar.",
           "type": "string"
         }
       ]

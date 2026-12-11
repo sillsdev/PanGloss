@@ -214,6 +214,14 @@ fn catalog_entry(code: &ImportWarningCode) -> Option<ImportCodeEntry> {
             &[],
             Some(PARSER_HELP),
         ),
+        FwdataConflictingSpellingMarks => entry(
+            DiagnosticLevel::Warning,
+            "Wordform marked both correct and incorrect",
+            "Two wordforms that differ only in case or normalization carry opposite spelling marks; the check treats the form as incorrect.",
+            "In Words > Analyses, find the wordforms that differ only in case or normalization and set their Spelling Status to the same value (or undecided), then retry the import.",
+            &[],
+            Some(PARSER_HELP),
+        ),
         FwdataWritingSystemStoreUnreadable => entry(
             DiagnosticLevel::Warning,
             "Writing system data unavailable",
