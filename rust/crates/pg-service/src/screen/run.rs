@@ -12,7 +12,7 @@ use serde::Serialize as SerializeDerive;
 
 use super::outcome::Verdict;
 use super::query_run::{
-    affected, run_queries, stopped_runs, Cell, QueryRun, Reasons, MAX_CELL_BYTES,
+    affected, cell_bytes_spent, run_queries, stopped_runs, Cell, QueryRun, Reasons, MAX_CELL_BYTES,
 };
 use super::query_summary::summary_json;
 use super::{Answerer, ScreenSession};
@@ -197,6 +197,7 @@ impl ScreenSession {
             }
             primary => Answers::Serial(primary),
         };
+        let mut cell_spent = cell_bytes_spent(&query_runs, words.len());
         let mut tally = Tally::default();
         let mut distinct = HashSet::new();
         let mut stopped = queries_stopped.is_some();
@@ -212,7 +213,7 @@ impl ScreenSession {
             };
             if verdict == Verdict::No {
                 for run in &mut query_runs {
-                    run.word_is_no(row_index, words.len());
+                    run.word_is_no(row_index, words.len(), &mut cell_spent);
                 }
             }
             tally.add(verdict, reason.as_deref(), word.count);

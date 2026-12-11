@@ -21,6 +21,15 @@ use super::{Answerer, ScreenSession, Word};
 /// Accounted bytes of answers one run keeps across its queries (twelve per row and query); a query that would pass it is refused with [`CELLS_BUDGET`], never answered `no`.
 pub(super) const MAX_CELL_BYTES: u64 = 1 << 30;
 
+/// The accounted bytes the queries' per-row answers already hold.
+pub(super) fn cell_bytes_spent(runs: &[QueryRun], rows: usize) -> u64 {
+    let row_bytes = (rows as u64).saturating_mul(std::mem::size_of::<(Cell, Option<u32>)>() as u64);
+    runs.iter()
+        .filter(|r| matches!(r.cells, Cells::Rows(_)))
+        .count() as u64
+        * row_bytes
+}
+
 /// The refusal code of a query the answer budget cannot hold.
 pub(super) const CELLS_BUDGET: &str = "budget.query-answers";
 
@@ -63,15 +72,18 @@ impl QueryRun {
         }
     }
 
-    /// A word the screen answers `no` uses no object: its answer here is `no` whatever the query's own screens said.
-    pub(super) fn word_is_no(&mut self, row: usize, rows: usize) {
+    /// A word the screen answers `no` uses no object: its answer here is `no` whatever the query's own screens said; a uniform answer expands to rows only inside the cell budget `spent` tracks.
+    pub(super) fn word_is_no(&mut self, row: usize, rows: usize, spent: &mut u64) {
         if self.refusal.is_some() {
             return;
         }
         if let Cells::All(cell, reason) = self.cells {
-            if cell == Cell::No {
+            let row_bytes =
+                (rows as u64).saturating_mul(std::mem::size_of::<(Cell, Option<u32>)>() as u64);
+            if cell == Cell::No || spent.saturating_add(row_bytes) > MAX_CELL_BYTES {
                 return;
             }
+            *spent += row_bytes;
             self.cells = Cells::Rows(vec![(cell, reason); rows]);
         }
         if let Cells::Rows(cells) = &mut self.cells {

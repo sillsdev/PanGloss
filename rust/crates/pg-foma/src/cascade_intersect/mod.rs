@@ -22,7 +22,8 @@ pub mod zone;
 
 pub use build::{
     build_cascade, build_cascade_capped, build_cascade_staged, build_cascade_within,
-    template_stage_applies, Accounting, TemplateStage, FOMA_BUILD_UNITS,
+    template_stage_applies, template_stage_need, Accounting, StageNeed, TemplateStage,
+    FOMA_BUILD_UNITS,
 };
 pub use phon::OpCaps;
 pub use refusal::{check_all, BuildError, Refusal};

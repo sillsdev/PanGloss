@@ -6,7 +6,10 @@ use pg_cascade::BuildMeter;
 use pg_grammar::model::Grammar;
 use std::collections::BTreeSet;
 
-use super::build::{build_cascade, build_cascade_staged, template_stage_applies, TemplateStage};
+use super::build::{
+    build_cascade, build_cascade_staged, template_stage_applies, template_stage_need, StageNeed,
+    TemplateStage,
+};
 use super::phon::OpCaps;
 use super::zone::{PassFault, PASS_FAULT};
 
@@ -15,6 +18,10 @@ struct Rule {
     pre: &'static str,
     suf: &'static str,
     listed: bool,
+    req: &'static str,
+    out: &'static str,
+    infix: &'static str,
+    twice: bool,
 }
 
 fn slot_rule(suf: &'static str) -> Rule {
@@ -22,6 +29,10 @@ fn slot_rule(suf: &'static str) -> Rule {
         pre: "",
         suf,
         listed: false,
+        req: "posV",
+        out: "posV",
+        infix: "",
+        twice: false,
     }
 }
 
@@ -30,6 +41,23 @@ fn pool_rule(pre: &'static str, suf: &'static str) -> Rule {
         pre,
         suf,
         listed: true,
+        req: "posV",
+        out: "posV",
+        infix: "",
+        twice: false,
+    }
+}
+
+fn typed(mut r: Rule, req: &'static str, out: &'static str) -> Rule {
+    r.req = req;
+    r.out = out;
+    r
+}
+
+fn infix_rule(infix: &'static str) -> Rule {
+    Rule {
+        infix,
+        ..pool_rule("", "")
     }
 }
 
@@ -40,7 +68,7 @@ fn xml(order: &str, rules: &[Rule], templates: &[Template]) -> String {
     let segments = ["a", "t", "k", "s", "m"];
     let mut x = String::from(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?><HermitCrabInput><Language><Name>n</Name>\
-<PartsOfSpeech><PartOfSpeech id=\"posV\"><Name>v</Name></PartOfSpeech></PartsOfSpeech><PhonologicalFeatureSystem>",
+<PartsOfSpeech><PartOfSpeech id=\"posV\"><Name>v</Name></PartOfSpeech><PartOfSpeech id=\"posN\"><Name>n</Name></PartOfSpeech></PartsOfSpeech><PhonologicalFeatureSystem>",
     );
     for j in 0..segments.len() {
         x += &format!(
@@ -81,14 +109,28 @@ fn xml(order: &str, rules: &[Rule], templates: &[Template]) -> String {
                 format!("<InsertSegments><PhoneticShape>{t}</PhoneticShape></InsertSegments>")
             }
         };
+        let body = if r.twice {
+            format!(
+                "<PhoneticSequence id=\"{id}in0\"><OptionalSegmentSequence min=\"1\" max=\"-1\"><SimpleContext naturalClass=\"ncAny\" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index=\"{id}in0\" /><CopyFromInput index=\"{id}in0\" /></MorphologicalOutput>"
+            )
+        } else if r.infix.is_empty() {
+            format!(
+                "<PhoneticSequence id=\"{id}in0\"><OptionalSegmentSequence min=\"1\" max=\"-1\"><SimpleContext naturalClass=\"ncAny\" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput>{}<CopyFromInput index=\"{id}in0\" />{}</MorphologicalOutput>",
+                ins(r.pre),
+                ins(r.suf)
+            )
+        } else {
+            format!(
+                "<PhoneticSequence id=\"{id}in0\"><OptionalSegmentSequence min=\"1\" max=\"-1\"><SimpleContext naturalClass=\"ncAny\" /></OptionalSegmentSequence></PhoneticSequence>\
+<PhoneticSequence id=\"{id}in1\"><OptionalSegmentSequence min=\"1\" max=\"-1\"><SimpleContext naturalClass=\"ncAny\" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index=\"{id}in0\" />{}<CopyFromInput index=\"{id}in1\" /></MorphologicalOutput>",
+                ins(r.infix)
+            )
+        };
         x += &format!(
-            "<MorphologicalRule id=\"{id}\" requiredPartsOfSpeech=\"posV\" outputPartOfSpeech=\"posV\" multipleApplication=\"1\"><Name>{id}</Name><MorphologicalSubrules>\
-<MorphologicalSubrule id=\"{id}s0\"><MorphologicalInput><PhoneticSequence id=\"{id}in0\">\
-<OptionalSegmentSequence min=\"1\" max=\"-1\"><SimpleContext naturalClass=\"ncAny\" /></OptionalSegmentSequence>\
-</PhoneticSequence></MorphologicalInput><MorphologicalOutput>{}<CopyFromInput index=\"{id}in0\" />{}</MorphologicalOutput></MorphologicalSubrule>\
+            "<MorphologicalRule id=\"{id}\" requiredPartsOfSpeech=\"{}\" outputPartOfSpeech=\"{}\" multipleApplication=\"1\"><Name>{id}</Name><MorphologicalSubrules>\
+<MorphologicalSubrule id=\"{id}s0\"><MorphologicalInput>{body}</MorphologicalSubrule>\
 </MorphologicalSubrules><MorphemeId>M{id}</MorphemeId></MorphologicalRule>",
-            ins(r.pre),
-            ins(r.suf)
+            r.req, r.out
         );
     }
     x += "</MorphologicalRuleDefinitions>";
@@ -348,8 +390,7 @@ fn a_linear_stratum_and_a_prefixed_template_keep_the_pool() {
         "unordered",
         &[Rule {
             pre: "m",
-            suf: "",
-            listed: false,
+            ..slot_rule("")
         }],
         &[vec![(true, vec![0])]],
     ));
@@ -396,4 +437,162 @@ fn a_rule_only_a_never_opening_template_reaches_is_closed_by_the_model() {
     let closed: Vec<u32> = acct.model_closed_rules.iter().map(|r| r.0).collect();
     assert_eq!(closed, vec![0, 1]);
     assert!(acct.unreached_rules.is_empty());
+}
+
+#[test]
+fn a_template_whose_rules_the_pool_also_lists_is_vacuous_and_builds_no_stage() {
+    let g = load(&xml(
+        "unordered",
+        &[pool_rule("", "k"), pool_rule("", "s")],
+        &[vec![(true, vec![0]), (true, vec![1])]],
+    ));
+    assert_eq!(template_stage_need(&g), StageNeed::Vacuous);
+    assert!(!template_stage_applies(&g));
+    assert_eq!(template_stage_need(&ordered_template()), StageNeed::Binds);
+    let none = load(&xml("linear", &[slot_rule("k")], &[vec![(true, vec![0])]]));
+    assert_eq!(template_stage_need(&none), StageNeed::None);
+}
+
+/// T1 turns the stem to N, an infix pool rule separates the passes, T2 needs N: the zone copies the infix forces must not reset the feature state.
+fn infix_between_feature_gated_passes() -> Grammar {
+    load(&xml(
+        "unordered",
+        &[
+            typed(slot_rule("k"), "posV", "posN"),
+            typed(slot_rule("s"), "posN", "posN"),
+            infix_rule("m"),
+        ],
+        &[vec![(true, vec![0])], vec![(true, vec![1])]],
+    ))
+}
+
+#[test]
+fn an_interior_pool_rule_keeps_the_pool_zone() {
+    let g = infix_between_feature_gated_passes();
+    assert_eq!(template_stage_need(&g), StageNeed::None);
+    assert!(!template_stage_applies(&g));
+}
+
+/// Rule `k` of the grammar's template slot swapped for a compounding rule.
+fn with_compound_slot(x: &str) -> String {
+    let seq = |id: &str| {
+        format!(
+            "<PhoneticSequence id=\"{id}\"><OptionalSegmentSequence min=\"1\" max=\"-1\"><SimpleContext naturalClass=\"ncAny\" /></OptionalSegmentSequence></PhoneticSequence>"
+        )
+    };
+    let rule = format!(
+        "<CompoundingRule id=\"cr0\" blockable=\"false\" multipleApplication=\"1\" headPartsOfSpeech=\"posV\" nonHeadPartsOfSpeech=\"posV\"><Name>cr0</Name><CompoundingSubrules>\
+<CompoundingSubrule><HeadMorphologicalInput>{}</HeadMorphologicalInput><NonHeadMorphologicalInput>{}</NonHeadMorphologicalInput>\
+<MorphologicalOutput><CopyFromInput index=\"h0\" /><CopyFromInput index=\"n0\" /></MorphologicalOutput></CompoundingSubrule></CompoundingSubrules></CompoundingRule>",
+        seq("h0"),
+        seq("n0")
+    );
+    x.replacen(
+        "<MorphologicalRuleDefinitions>",
+        &format!("<MorphologicalRuleDefinitions>{rule}"),
+        1,
+    )
+    .replace(
+        "morphologicalRules=\"mr0\"><Name>s0",
+        "morphologicalRules=\"cr0\"><Name>s0",
+    )
+}
+
+#[test]
+fn interior_reduplicating_and_compounding_slot_rules_keep_the_pool() {
+    let one = |r: Rule| load(&xml("unordered", &[r], &[vec![(true, vec![0])]]));
+    let edge = one(slot_rule("k"));
+    assert_eq!(template_stage_need(&edge), StageNeed::Binds);
+    for (name, g) in [
+        ("infix", one(infix_rule("m"))),
+        (
+            "redup",
+            one(Rule {
+                twice: true,
+                ..slot_rule("")
+            }),
+        ),
+        (
+            "compounding",
+            load(&with_compound_slot(&xml(
+                "unordered",
+                &[slot_rule("k")],
+                &[vec![(true, vec![0])]],
+            ))),
+        ),
+    ] {
+        assert_eq!(template_stage_need(&g), StageNeed::None, "{name}");
+    }
+}
+
+/// T1 (k) turns the stem to N, `m` is a pool rule on N, T2 (s) needs N.
+fn feature_gated_passes() -> Grammar {
+    load(&xml(
+        "unordered",
+        &[
+            typed(slot_rule("k"), "posV", "posN"),
+            typed(slot_rule("s"), "posN", "posN"),
+            typed(pool_rule("", "m"), "posN", "posN"),
+        ],
+        &[vec![(true, vec![0])], vec![(true, vec![1])]],
+    ))
+}
+
+#[test]
+fn a_template_opens_only_on_the_feature_state_its_requirement_unifies_with() {
+    let g = feature_gated_passes();
+    let got = staged_language(&g, false, 3);
+    assert!(got.contains("k") && got.contains("km") && got.contains("kms"));
+    assert!(
+        !got.contains("s") && !got.contains("ks") && !got.contains("m"),
+        "{got:?}"
+    );
+}
+
+#[test]
+fn opening_every_template_everywhere_turns_the_feature_test_red() {
+    let g = feature_gated_passes();
+    let got = with_fault(PassFault::ModelOpensEverywhere, || {
+        staged_language(&g, false, 3)
+    });
+    assert!(got.contains("s"));
+}
+
+#[test]
+fn a_pass_that_never_ends_in_a_state_is_refused_by_the_accounting() {
+    let g = feature_gated_passes();
+    let built = with_fault(PassFault::ModelNoExit, || {
+        build_cascade_staged(
+            &g,
+            false,
+            &mut BuildMeter::default_limits(),
+            super::build::FOMA_BUILD_UNITS,
+            OpCaps::SCREEN,
+            Some(TemplateStage::default()),
+        )
+    });
+    assert!(built.is_err());
+}
+
+#[test]
+fn a_two_entry_family_makes_the_model_one_state_and_the_zone_looser() {
+    use super::pass_model::FlatReason;
+    use pg_grammar::model::{FamilyDef, LexEntryId};
+    let mut g = feature_gated_passes();
+    g.families.push(FamilyDef {
+        name: None,
+        entries: vec![LexEntryId(0), LexEntryId(0)],
+    });
+    let mut meter = BuildMeter::default_limits();
+    let (_, acct) = build_cascade_staged(
+        &g,
+        false,
+        &mut meter,
+        super::build::FOMA_BUILD_UNITS,
+        OpCaps::SCREEN,
+        Some(TemplateStage::default()),
+    )
+    .expect("staged builds");
+    assert_eq!(acct.flat_pass_zones, vec![(0, FlatReason::Families)]);
+    assert!(staged_language(&g, false, 3).contains("s"));
 }

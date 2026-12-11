@@ -33,8 +33,8 @@ use pg_cascade::CascadeLayers;
 use pg_cascade::QueryCaps;
 use pg_cascade::{BuildMeter, Interrupt, InterruptReason};
 use pg_foma::cascade_intersect::{
-    build_cascade, build_cascade_staged, template_stage_applies, BuildError, OpCaps, TemplateStage,
-    FOMA_BUILD_UNITS,
+    build_cascade, build_cascade_staged, template_stage_need, BuildError, OpCaps, StageNeed,
+    TemplateStage, FOMA_BUILD_UNITS,
 };
 use pg_grammar::model::Grammar;
 use serde_json::{json, Value};
@@ -57,8 +57,8 @@ pub struct BuildLimits {
     pub bytes: u64,
     /// Asked between construction operations; the default never stops a build.
     pub interrupt: Interrupt,
-    /// The second stage run on the words the plain screen answers `yes`; `None` builds the plain screen alone.
-    pub template_stage: Option<TemplateStage>,
+    /// The second stage run on the words the plain screen answers `yes`.
+    pub template_stage: TemplateStage,
 }
 
 impl Default for BuildLimits {
@@ -66,7 +66,7 @@ impl Default for BuildLimits {
         BuildLimits {
             bytes: BuildMeter::default_limits().limits().0,
             interrupt: Interrupt::never(),
-            template_stage: Some(TemplateStage::default()),
+            template_stage: TemplateStage::default(),
         }
     }
 }
@@ -74,10 +74,10 @@ impl Default for BuildLimits {
 /// How the template stage stands: the build's `templateStage` (`docs/formats/screen.md`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StageStatus {
-    /// Not asked for.
-    Off,
     /// No stratum has suffix-only templates, so the stage would change nothing.
     None,
+    /// Suffix-only templates exist but allow every rule sequence the plain zone does, so no stage is built.
+    Vacuous,
     Built,
     /// The stage could not be built or read; the plain screen answers alone. The code says why.
     Refused(String),
@@ -87,8 +87,8 @@ impl StageStatus {
     /// The stable value of the summary's `build.templateStage`.
     pub fn code(&self) -> &str {
         match self {
-            StageStatus::Off => "off",
             StageStatus::None => "none",
+            StageStatus::Vacuous => "none (vacuous)",
             StageStatus::Built => "built",
             StageStatus::Refused(code) => code,
         }
@@ -177,7 +177,7 @@ impl ScreenSession {
             },
         };
         let mut screen_refusal = None;
-        let mut stage = StageStatus::Off;
+        let mut stage = StageStatus::None;
         let answerer = match (&analyzer, &refusal) {
             (_, Some(refusal)) => Answerer::Refused(refusal.code.clone()),
             (Some(analyzer), None) => {
@@ -196,12 +196,8 @@ impl ScreenSession {
                         Answerer::Refused(reason.code().to_string())
                     }
                     None => {
-                        let (screen, status) = match limits.template_stage {
-                            Some(options) => {
-                                Self::with_template_stage(&grammar, screen, caps, options, &limits)?
-                            }
-                            None => (screen, StageStatus::Off),
-                        };
+                        let (screen, status) =
+                            Self::with_template_stage(&grammar, screen, caps, &limits, &mut meter)?;
                         stage = status;
                         Answerer::Screen(Box::new(Mutex::new(screen)))
                     }
@@ -227,22 +223,21 @@ impl ScreenSession {
         grammar: &Grammar,
         mut screen: Screen,
         caps: ScreenCaps,
-        options: TemplateStage,
         limits: &BuildLimits,
+        meter: &mut BuildMeter,
     ) -> Result<(Screen, StageStatus), InterruptReason> {
-        if !template_stage_applies(grammar) {
-            return Ok((screen, StageStatus::None));
+        match template_stage_need(grammar) {
+            StageNeed::None => return Ok((screen, StageStatus::None)),
+            StageNeed::Vacuous => return Ok((screen, StageStatus::Vacuous)),
+            StageNeed::Binds => {}
         }
-        let steps = BuildMeter::default_limits().limits().1;
-        let mut meter =
-            BuildMeter::new(limits.bytes, steps).with_interrupt(limits.interrupt.clone());
         let built = build_cascade_staged(
             grammar,
             false,
-            &mut meter,
+            meter,
             FOMA_BUILD_UNITS,
             OpCaps::SCREEN,
-            Some(options),
+            Some(limits.template_stage),
         );
         let layers = match built {
             Ok((layers, _)) => layers,
