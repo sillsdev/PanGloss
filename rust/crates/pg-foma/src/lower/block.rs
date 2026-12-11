@@ -179,18 +179,27 @@ fn nodes_may_share(
         }
         lanes
     };
-    // HC matches by unification: a segment that leaves a feature unset (or authors every value) matches either value, so a lane also lets the nodes share when some segment is unconstrained on it.
+    let (lanes_a, lanes_b) = (lanes(a), lanes(b));
+    // HC matches by unification: a segment that leaves a feature unset (or authors every value) matches either value, so a lane also lets the nodes share when some segment that both nodes match is unconstrained on it. An authored segment counts as before. A provisional letter counts only where the parser's own class-membership lane admits it (`CharDef::membership_bits`, ADR 0008): it never satisfies a class that requires a feature value, so it cannot rescue one. C# agrees with that membership even with AcceptUnspecifiedGraphemes set: it adds undeclared letters featureless, outside every natural class (HCLoader.cs:2764-2772).
+    let membership = g.phon_features.len();
+    let admits = |lanes: &[u64], def: &pg_grammar::chardef::CharDef| {
+        !def.is_provisional()
+            || lanes.get(membership).is_none_or(|bits| bits & def.membership_bits() != 0)
+    };
     let unconstrained = |f: usize| {
         created.get(f) == Some(&true) || {
-        let full = g.phon_features.mask(pg_grammar::featsys::FlatIndex(f as u32));
-        table
-            .iter()
-            .any(|(_, def)| def.kind() == CharDefKind::Segment && def.feature_lanes().get(f) == Some(&full))
+            let full = g.phon_features.mask(pg_grammar::featsys::FlatIndex(f as u32));
+            table.iter().any(|(_, def)| {
+                def.kind() == CharDefKind::Segment
+                    && def.feature_lanes().get(f) == Some(&full)
+                    && admits(&lanes_a, def)
+                    && admits(&lanes_b, def)
+            })
         }
     };
-    lanes(a)
+    lanes_a
         .iter()
-        .zip(lanes(b).iter())
+        .zip(lanes_b.iter())
         .enumerate()
         .all(|(f, (x, y))| *x == 0 || *y == 0 || x & y != 0 || unconstrained(f))
 }
