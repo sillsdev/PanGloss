@@ -42,6 +42,23 @@ pub fn dictionaries_of(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// What `# requires:` may name: the serve ops (`screen` only in a build that has it) and `lexicon-calls`. A typo would otherwise skip its block silently.
+const KNOWN_TAGS: &[&str] = &[
+    "parse",
+    "generate",
+    "inventory",
+    "match",
+    "effects",
+    "segment",
+    "check",
+    "suggest",
+    "stems",
+    "lexicon",
+    "cancel",
+    "screen",
+    "lexicon-calls",
+];
+
 /// Replays `text` against `adapter`. `Err` names the file line and both sides of the first mismatch.
 pub fn run_transcript(adapter: &mut dyn Adapter, name: &str, text: &str) -> Result<(), String> {
     let ready_line = adapter.ready();
@@ -59,11 +76,21 @@ pub fn run_transcript(adapter: &mut dyn Adapter, name: &str, text: &str) -> Resu
         let line = raw.trim();
         if let Some(tag) = line.strip_prefix("# requires:") {
             let tag = tag.trim();
-            skipping = if tag == "lexicon-calls" {
-                !adapter.has_lexicon()
-            } else {
-                !capabilities.contains(&tag)
+            let (wanted, name) = match tag.strip_prefix('!') {
+                Some(absent) => (false, absent.trim()),
+                None => (true, tag),
             };
+            if !KNOWN_TAGS.contains(&name) {
+                return Err(format!(
+                    "{at}: `# requires: {tag}` names no capability; one of {KNOWN_TAGS:?}"
+                ));
+            }
+            let present = if name == "lexicon-calls" {
+                adapter.has_lexicon()
+            } else {
+                capabilities.contains(&name)
+            };
+            skipping = present != wanted;
             continue;
         }
         if line == "# end" {
@@ -194,4 +221,39 @@ fn first_signature(adapter: &mut dyn Adapter) -> String {
     let answer = adapter.lexicon("lexicon.catalog", "{}");
     let parsed: Value = serde_json::from_str(&answer).expect("the catalog answer is JSON");
     find(&parsed).unwrap_or_else(|| panic!("no signature in {answer}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fake;
+
+    impl Adapter for Fake {
+        fn ready(&mut self) -> String {
+            r#"{"capabilities":["check"]}"#.to_string()
+        }
+        fn send(&mut self, _line: &str) -> String {
+            unreachable!("these transcripts send nothing")
+        }
+    }
+
+    fn replay(text: &str) -> Result<(), String> {
+        run_transcript(&mut Fake, "t", text)
+    }
+
+    #[test]
+    fn requires_tags_must_name_a_capability() {
+        assert!(replay("# requires: check\n# end\n").is_ok());
+        assert!(replay("# requires: !screen\n# end\n").is_ok());
+        for bad in [
+            "# requires: chek",
+            "# requires: !chek",
+            "# requires: !",
+            "# requires:",
+        ] {
+            let failure = replay(&format!("{bad}\n# end\n")).expect_err(bad);
+            assert!(failure.contains("names no capability"), "{bad}: {failure}");
+        }
+    }
 }
