@@ -186,12 +186,12 @@ fn longest_match(
     None
 }
 
-/// Allocation-free, length-bounded [`segment_reference`]: same shapes and errors, no `String` per candidate.
+/// Allocation-free, length-bounded `segment_reference`: same shapes and errors, no `String` per candidate.
 pub fn segment(table: &CharDefTable, word: &str) -> Result<Shape, InvalidShape> {
     segment_fast(table, word, false)
 }
 
-/// Allocation-free, length-bounded [`segment_phonemes_only_reference`]: same shapes and errors.
+/// Allocation-free, length-bounded `segment_phonemes_only_reference`: same shapes and errors.
 pub fn segment_phonemes_only(table: &CharDefTable, word: &str) -> Result<Shape, InvalidShape> {
     segment_fast(table, word, true)
 }
