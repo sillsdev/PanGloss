@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::{MarkedQuery, QueryAnswer, QueryCaps, QueryReason};
+use super::{pinned_layers, MarkedQuery, QueryAnswer, QueryCaps, QueryReason};
 use crate::layer::{NfaLayer, ScreenLayers, Token};
 use crate::screen::trace::UTrace;
 use crate::screen::{Screen, ScreenStats};
@@ -13,8 +13,8 @@ pub struct QuerySet {
     members: Vec<MarkedQuery>,
     /// How far down the plain chain any query reads, as a built layer of `plain`.
     depth: usize,
-    /// The built layer of each source layer of `plain`; only the layers some query carries are layers of their own.
-    positions: Arc<[usize]>,
+    /// The built layer of each source layer some query carries, which is a layer of its own in `plain`.
+    positions: Arc<[Option<usize>]>,
 }
 
 impl QuerySet {
@@ -26,17 +26,21 @@ impl QuerySet {
             .min()
             .unwrap_or(0);
         let mut depth = source_depth;
-        let mut positions: Arc<[usize]> = Arc::from(Vec::new());
+        let mut positions: Arc<[Option<usize>]> = Arc::from(Vec::new());
         let plain = members.iter().any(MarkedQuery::needs_trace).then(|| {
             let mut screen_caps = caps.screen;
             screen_caps.max_bytes = screen_caps.max_bytes.min(caps.total_table_bytes);
             // Runs of layers no query carries compose, as in each query's own chain: the trace is read only at carriers, which stay apart.
-            let mut pinned = vec![false; layers.len()];
-            for s in members.iter().flat_map(MarkedQuery::carrier_sources) {
-                pinned[s] = true;
-            }
+            let pinned = pinned_layers(
+                layers.len(),
+                members.iter().flat_map(MarkedQuery::carrier_sources),
+            );
             let built = ScreenLayers::build_pinned(layers, caps.reduce, &pinned);
-            positions = (0..layers.len()).map(|s| built.position(s)).collect();
+            positions = pinned
+                .iter()
+                .enumerate()
+                .map(|(s, &p)| p.then(|| built.position(s)))
+                .collect();
             depth = built.position(source_depth);
             Screen::new(&built.refs(), screen_caps)
         });

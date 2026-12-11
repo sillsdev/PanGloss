@@ -181,6 +181,15 @@ impl MarkedQuery {
     }
 }
 
+/// The source layers a plain chain must keep apart: `carriers`, each read on its own.
+pub(super) fn pinned_layers(len: usize, carriers: impl IntoIterator<Item = usize>) -> Vec<bool> {
+    let mut pinned = vec![false; len];
+    for c in carriers {
+        pinned[c] = true;
+    }
+    pinned
+}
+
 /// A layer that accepts nothing.
 fn empty_layer(universe: u32, meter: &mut BuildMeter) -> Option<NfaLayer> {
     let mut b = NfaBuilder::new("no sites", universe, meter);
@@ -285,13 +294,13 @@ fn query_screen(
     let carriers = marked.len();
     let mut screen_caps = caps.screen;
     screen_caps.max_bytes = screen_caps.max_bytes.min(caps.total_table_bytes);
-    let mut pinned = vec![false; layers.len()];
-    for (li, _, _) in marked
-        .iter()
-        .filter(|_| fault != MarkFault::UnpinnedCarriers)
-    {
-        pinned[*li] = true;
-    }
+    let pinned = pinned_layers(
+        layers.len(),
+        marked
+            .iter()
+            .filter(|_| fault != MarkFault::UnpinnedCarriers)
+            .map(|(li, _, _)| *li),
+    );
     let plain = ScreenLayers::build_pinned(layers, caps.reduce, &pinned);
     let own: Vec<NfaLayer> = marked
         .iter()

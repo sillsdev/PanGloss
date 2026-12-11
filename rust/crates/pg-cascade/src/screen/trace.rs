@@ -41,8 +41,8 @@ pub struct UTrace {
     empty: TokenNfa,
     /// The set labels of the word's automata; each query starts from a copy.
     pub(super) labels: LabelTable,
-    /// Built layer of each source layer, when the chain was built over composed layers: a source layer a query pins is a layer of its own.
-    positions: Option<Arc<[usize]>>,
+    /// The built layer of each source layer a query carries, when the chain was built over composed layers.
+    positions: Option<Arc<[Option<usize>]>>,
 }
 
 impl UTrace {
@@ -60,15 +60,19 @@ impl UTrace {
         }
     }
 
-    /// Reads this trace by source layer: `positions[s]` is the built layer of source layer `s`, valid for the layers a query pins.
-    pub fn by_source(&mut self, positions: Arc<[usize]>) {
+    /// Reads this trace by source layer: `positions[s]` is the built layer of carrier layer `s`, and no other layer is read.
+    pub fn by_source(&mut self, positions: Arc<[Option<usize>]>) {
         self.positions = Some(positions);
     }
 
     /// The automaton fed to source layer `k` (`k == 0` is the result after layer 1), or why it is unknown.
     pub(super) fn fed_to(&self, k: usize) -> Result<&TokenNfa, Stop> {
         let k = match &self.positions {
-            Some(p) => p.get(k).copied().unwrap_or(k),
+            Some(p) => p
+                .get(k)
+                .copied()
+                .flatten()
+                .expect("the chain is read only at a carrier layer"),
             None => k,
         };
         if k == self.top {
