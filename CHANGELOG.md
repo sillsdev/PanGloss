@@ -5,6 +5,14 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.29
+
+Released 2026-12-10.
+
+- `check` accepts a word in any normalization (NFC, NFD or mixed) and keeps one verdict per NFD wordform, and `pangloss serve` on a FieldWorks project applies the project's `SpellingStatus` to `check` and `suggest`: a wordform marked correct is `accepted` and one marked incorrect is `misspelled`, each with `source: "fieldworks"` (#1057)
+- `screen` setup minimises composed layers with Hopcroft refinement: composition costs 0.5 G fewer instructions on tam and 3.5 G fewer on sme per run, rows identical (#1152)
+- **BREAKING for `pangloss screen` callers.** `pangloss screen` and the `serve` screen op answer with guess roots on instead of marking every word `undecided` with `construct.guess-roots`: guessing is inert in any grammar the cascade builds, which refuses lexical-pattern roots. Rename map: `screen --guess` and `screen --guess=false` are gone with no replacement (an unknown-flag usage error, exit 2); the summary's `guessRoots` object (`effective`, `source`) is gone with no replacement, so a `no` now holds with guessing on or off. `serve --guess` and `batch --guess` are unchanged. `suggest` no longer builds a second no-guess cascade and reads the screen op's, under the screen's own 4 GiB build ceiling. Callers to move in step: Motif `PanGlossRequest.cs:681` and `MarkedScreenSource.cs:119`; vern `cli-screen.ts:106`, its search fixtures and `docs/design/{spellcheck,search}.md`.
+
 ## 0.39.28
 
 Released 2026-12-10.
