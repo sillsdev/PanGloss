@@ -18,7 +18,7 @@
     "hermitCrabSha256": "f8f12eafd970c760e2e4112daae8cd9c373fd48f92c3e05c90c603411d266fe3",
     "inputXmlSha256": "3f82031d85b35ffc030491822233766adb88b87e3a6c06d168ee91ecdbfe334c",
     "inputWordsSha256": "b5df8c5544d16611c82d5f6a6054865e738189a4e1024693be07da495d1dde3c",
-    "legacyCaptureSha256": "cd1ada798062c2a981b40be92f7926dcc7ef51515e2ac4dbe895da5752216db0",
+    "legacyCaptureSha256": "ddbdbcf8957829f648c993c4e624b7273b5eca35d8547888c2660f88dcb827c2",
     "inputInvocationSha256": "e92df12b1a36c9fe5c795f8fb4a6e4c6399b779976933d373074076176fbd136",
     "parseSolverSolutionCount": 2,
     "sourceProjectPath": "07-featureless-phoneme/fieldworks-on/project.fwdata",

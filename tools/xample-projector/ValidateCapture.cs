@@ -178,6 +178,9 @@ namespace XampleProjector
 
 		private static void CheckPinSetRecord(JObject document, List<string> problems)
 		{
+			var mode = (string)document[Fields.Mode];
+			if (mode != "project" && mode != "parse" && mode != "parse-hc")
+				return;
 			var keys = document[Fields.AssemblyVersions] is JObject assemblyVersions
 				? assemblyVersions.Properties().Select(p => p.Name).ToList()
 				: null;

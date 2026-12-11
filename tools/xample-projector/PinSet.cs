@@ -67,27 +67,26 @@ namespace XampleProjector
 			return found;
 		}
 
-		/// <summary>The set named by <see cref="EnvVar"/>, or <see cref="DefaultName"/> when the variable is unset. An empty value is an error, not the default.</summary>
-		internal static PinSet FromEnvironment(string envValue) => Resolve(envValue ?? DefaultName);
-
-		/// <summary>
-		/// The set a capture was recorded under. A capture without "pinSet" predates the field and
-		/// is a <see cref="DefaultName"/> capture: the only defaulting here, and it goes away when
-		/// the checked-in captures are regenerated. A recorded name that is not a set throws.
-		/// </summary>
-		internal static PinSet ForCapture(string recordedPinSet) => Resolve(recordedPinSet ?? DefaultName);
+		/// <summary>The set named by <see cref="EnvVar"/>, or <see cref="DefaultName"/> when the variable is unset or empty (Windows cannot tell the two apart).</summary>
+		internal static PinSet FromEnvironment(string envValue) => Resolve(string.IsNullOrEmpty(envValue) ? DefaultName : envValue);
 
 		/// <summary>
 		/// What is wrong with a capture's pin-set record, judged against the set it records and not the selected one
 		/// (a 9.3.10 capture stays valid under 9.3.13). Every mode records it, so every mode is checked: an unknown
 		/// "pinSet" fails; a recorded "xampleDll" must be that set's DLL; and when the capture carries "assemblyVersions"
-		/// its keys must be exactly the set's files. A capture with no "pinSet" is a <see cref="DefaultName"/> capture.
+		/// its keys must be exactly the set's files. A capture with no "pinSet" is refused with the fix.
 		/// </summary>
 		internal static IReadOnlyList<string> CaptureProblems(string recordedPinSet, string recordedXampleDll, IReadOnlyCollection<string> assemblyVersionKeys)
 		{
 			var problems = new List<string>();
+			if (recordedPinSet == null)
+			{
+				problems.Add("\"pinSet\" is missing; the capture predates pin sets. Add \"pinSet\": \"<set>\" (one of " + string.Join(", ", All.Select(x => x.Name))
+					+ ") naming the FieldWorks build it was made with, or regenerate it");
+				return problems;
+			}
 			PinSet set;
-			try { set = ForCapture(recordedPinSet); }
+			try { set = Resolve(recordedPinSet); }
 			catch (ArgumentException ex)
 			{
 				problems.Add(ex.Message);

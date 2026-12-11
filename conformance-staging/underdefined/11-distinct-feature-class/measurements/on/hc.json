@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "mode": "parse-hc",
+  "pinSet": "9.3.10",
   "engineVersion": "3.8.2.0",
   "sourceSha256": "8aff44aa889de335a13ccb541dcad290fcf0bbec1e0e6b0364db4ab113356f63",
   "hcXmlSha256": "a7355aa2cb31ae66a892a9d897c76fd6ae86e0ced609e3061f8859dbff51bdeb",

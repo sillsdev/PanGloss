@@ -1,6 +1,8 @@
 {
   "schemaVersion": 1,
   "mode": "project",
+  "pinSet": "9.3.10",
+  "xampleDll": "xample64.dll",
   "fieldWorksVersion": "9.3.10.26161",
   "assemblyVersions": {
     "ParserCore.dll": "9.3.10.26161",

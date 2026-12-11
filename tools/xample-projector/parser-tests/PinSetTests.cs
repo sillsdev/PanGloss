@@ -10,6 +10,7 @@ namespace XampleProjector
 		internal static void Run()
 		{
 			ParserShapeTests.Check("pins: unset selects the 9.3.10 default", PinSet.FromEnvironment(null).Name == "9.3.10");
+			ParserShapeTests.Check("pins: empty reads as unset, as the README says", PinSet.FromEnvironment("").Name == "9.3.10");
 			var old = PinSet.Resolve("9.3.10");
 			var next = PinSet.Resolve("9.3.13");
 			ParserShapeTests.Check("pins: 9.3.10 pins xample64.dll", old.XampleDllName == "xample64.dll" && old.Files.ContainsKey("xample64.dll") && !old.Files.ContainsKey("xample.dll"));
@@ -21,7 +22,7 @@ namespace XampleProjector
 			ParserShapeTests.Check("pins: both sets pin the same file names but for the XAmple DLL",
 				old.Files.Keys.Where(k => k != old.XampleDllName).OrderBy(k => k).SequenceEqual(next.Files.Keys.Where(k => k != next.XampleDllName).OrderBy(k => k)));
 
-			foreach (var bad in new[] { "9.3.11", "", "9.3.13 ", "latest" })
+			foreach (var bad in new[] { "9.3.11", "9.3.13 ", "latest" })
 			{
 				string message = null;
 				try { PinSet.FromEnvironment(bad); }
@@ -30,15 +31,11 @@ namespace XampleProjector
 					message != null && message.Contains("9.3.10") && message.Contains("9.3.13") && message.Contains(PinSet.EnvVar));
 			}
 
-			ParserShapeTests.Check("pins: a capture without pinSet is a 9.3.10 capture", PinSet.ForCapture(null) == old);
-			ParserShapeTests.Check("pins: a capture records its own set", PinSet.ForCapture("9.3.13") == next);
-			var unknownRecorded = false;
-			try { PinSet.ForCapture("9.3.99"); } catch (ArgumentException) { unknownRecorded = true; }
-			ParserShapeTests.Check("pins: a capture recording an unknown set is refused", unknownRecorded);
 
 			var keys9310 = old.Files.Keys.ToList();
-			ParserShapeTests.Check("capture: no pinSet, 9.3.10 keys is valid", PinSet.CaptureProblems(null, null, keys9310).Count == 0);
-			ParserShapeTests.Check("capture: no pinSet, 9.3.13 keys is refused", PinSet.CaptureProblems(null, null, next.Files.Keys.ToList()).Count > 0);
+			var noPin = PinSet.CaptureProblems(null, null, keys9310);
+			ParserShapeTests.Check("capture: no pinSet is refused with a named fix", noPin.Count == 1 && noPin[0].Contains("pinSet") && noPin[0].Contains("9.3.10") && noPin[0].Contains("regenerate"));
+			ParserShapeTests.Check("capture: 9.3.10 recorded with 9.3.10 keys is valid", PinSet.CaptureProblems("9.3.10", "xample64.dll", keys9310).Count == 0);
 			ParserShapeTests.Check("capture: 9.3.13 recorded with its own keys and DLL is valid", PinSet.CaptureProblems("9.3.13", "xample.dll", next.Files.Keys.ToList()).Count == 0);
 			var wrongDll = PinSet.CaptureProblems("9.3.13", "xample64.dll", next.Files.Keys.ToList());
 			ParserShapeTests.Check("capture: recorded xampleDll that is not the set's is refused naming both", wrongDll.Count == 1 && wrongDll[0].Contains("xample64.dll") && wrongDll[0].Contains("xample.dll"));
