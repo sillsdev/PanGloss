@@ -388,6 +388,37 @@ fn queried(
 }
 
 #[test]
+fn a_word_over_the_step_cap_is_undecided_with_its_reason_never_a_guess() {
+    let caps = ScreenCaps {
+        max_steps: 1,
+        ..ScreenCaps::default()
+    };
+    let session =
+        ScreenSession::build_capped(Arc::new(grammar(ROOTS_GRAMMAR)), caps, QueryCaps::default());
+    let mut rows = Vec::new();
+    session
+        .run(
+            &words(&["kat", "tak"]),
+            &[],
+            1,
+            None,
+            |_| false,
+            |row| {
+                rows.push((row.outcome, row.reason));
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    for (verdict, reason) in rows {
+        assert_eq!(
+            (verdict, reason.as_deref()),
+            (Verdict::Undecided, Some("budget.screen-steps"))
+        );
+    }
+}
+
+#[test]
 fn a_screen_refused_after_a_good_build_is_refused_in_the_summary() {
     let caps = ScreenCaps {
         max_bytes: 1,

@@ -52,7 +52,7 @@ goes to stderr.
 - `counts` and `tokenCounts`: `yes`, `no`, `undecided` by row and weighted by `count` (`total` too).
 - `noByReason`, `noTokensByReason`: `shape.invalid` counts.
 - `undecidedByReason`, `undecidedTokensByReason`: per reason code.
-- `screen`: `tableBytes` (the layer tables, read once), `preimages`, `cycleSkips` (layer blocks cut short by a repeated automaton), `peakStates`, `steps`; null when refused.
+- `screen`: `tableBytes` (the layer tables, read once), `preimages` (each fused last-layer search counts as one), `cycleSkips` (layer blocks cut short by a repeated automaton), `peakStates` (the largest reduced automaton; the fused last-layer search builds none, so it is 0 for two layers), `steps`; null when refused.
 
 ## Stopping
 

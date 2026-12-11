@@ -169,11 +169,11 @@ impl Default for ScreenCaps {
 pub struct ScreenStats {
     /// Bytes of the layer tables read once per screen.
     pub table_bytes: u64,
-    /// Pre-images computed.
+    /// Pre-images computed, each fused last-layer search counting as one.
     pub preimages: u64,
     /// Blocks of identical layers cut short by a repeated automaton.
     pub cycle_skips: u64,
-    /// The largest reduced automaton, in states.
+    /// The largest reduced automaton in states; the fused search builds none, so it is 0 for two layers.
     pub peak_states: usize,
     /// Arc visits over every word.
     pub steps: u64,

@@ -18,26 +18,48 @@ struct Tally {
     undecided: u64,
     /// Pre-images the unfused screens built beyond the fused ones.
     saved: u64,
+    /// Instances where the two pipelines counted different steps, so the fused search ran.
+    paths_differ: u64,
 }
 
 fn refs(layers: &[NfaLayer]) -> Vec<&dyn Layer> {
     layers.iter().map(|l| l as &dyn Layer).collect()
 }
 
-/// Random stacks of two to four layers with every arc shape, compared word by word.
+/// Even instances are plain stacks of two to four layers; odd ones put a repeated block of one to three layers under the top and one more layer below it.
+fn stack(rng: &mut Rng, inst: u32, uni: u32) -> Vec<NfaLayer> {
+    if inst.is_multiple_of(2) {
+        let n = 2 + rng.below(3) as usize;
+        return (0..n).map(|_| shape_layer(rng, uni, false)).collect();
+    }
+    let mut layers = vec![shape_layer(rng, uni, false)];
+    let unit: Vec<NfaLayer> = (0..1 + rng.below(3))
+        .map(|_| shape_layer(rng, uni, false))
+        .collect();
+    for _ in 0..1 + rng.below(4) {
+        layers.extend(unit.iter().cloned());
+    }
+    layers.push(shape_layer(rng, uni, false));
+    layers
+}
+
+/// Random stacks with every arc shape, compared word by word.
 fn tally(instances: u32, fault: Option<FusedMutation>, caps: ScreenCaps) -> Tally {
     let mut rng = Rng(0x1025_f05e_0001);
     let mut t = Tally::default();
     for inst in 0..instances {
         let uni = 2 + inst % 3;
-        let n = 2 + rng.below(3) as usize;
-        let layers: Vec<NfaLayer> = (0..n).map(|_| shape_layer(&mut rng, uni, false)).collect();
+        let layers = stack(&mut rng, inst, uni);
         let refs = refs(&layers);
         let mut fused = Screen::new(&refs, caps);
         fused.mutation = fault.map(Mutation::Fused);
         let mut plain = Screen::new(&refs, caps).with_mutation(Mutation::Unfused);
         let mut words = all_words(uni, 3);
         words.extend((0..20).map(|_| random_word(&mut rng, uni)));
+        words.extend((0..5).map(|_| {
+            let len = 6 + rng.below(5);
+            (0..len).map(|_| rng.below(uni as u64) as u32).collect()
+        }));
         for w in words {
             t.compared += 1;
             let (f, p) = (fused.screen(&w), plain.screen(&w));
@@ -51,7 +73,11 @@ fn tally(instances: u32, fault: Option<FusedMutation>, caps: ScreenCaps) -> Tall
                 Screened::Undecided(_) => t.undecided += 1,
             }
         }
-        t.saved += plain.stats().preimages - fused.stats().preimages;
+        t.saved += plain
+            .stats()
+            .preimages
+            .saturating_sub(fused.stats().preimages);
+        t.paths_differ += u64::from(plain.stats().steps != fused.stats().steps);
     }
     t
 }
@@ -61,7 +87,11 @@ fn the_fused_search_equals_the_unfused_pipeline_and_the_probe_on_random_stacks()
     let t = tally(400, None, ScreenCaps::default());
     assert_eq!((t.vs_unfused, t.vs_probe, t.undecided), (0, 0, 0), "{t:?}");
     assert!(t.yes > 500 && t.yes < t.compared - 500, "{t:?}");
-    assert!(t.saved > 1000, "the fused search never ran: {t:?}");
+    assert!(t.paths_differ > 300, "the fused search never ran: {t:?}");
+    assert!(
+        t.saved > 1000,
+        "the fused search saved no pre-images: {t:?}"
+    );
 }
 
 fn red(m: FusedMutation) {
