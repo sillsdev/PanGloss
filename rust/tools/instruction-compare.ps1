@@ -162,6 +162,9 @@ try {
         if (-not $held) { $lock = $null; throw 'another instruction-compare run holds the machine-wide lock; two runs would share one trace' }
         $found = @(Get-ScheduledTask -TaskPath $PmcTaskPath -ErrorAction SilentlyContinue | ForEach-Object TaskName)
         Assert-PmcTasksPresent -Found $found -TaskPath $PmcTaskPath
+        $etwListing = @(& logman.exe query -ets 2>&1 | ForEach-Object { "$_" })
+        if ($LASTEXITCODE -ne 0) { throw "could not list active trace sessions (logman query -ets exit ${LASTEXITCODE}: $($etwListing -join ' ')); without that a live WPR session cannot be ruled out" }
+        Assert-NoActiveWprSession -Listing $etwListing -TempTraces @(Get-WprTempTraces)
         $python = (Get-Command python -ErrorAction SilentlyContinue).Source
         if (-not $python) { throw 'python is not on PATH; it reads the trace' }
         # Per-word flushes add file-system kernel work to the parsing thread, in bursts of 3M to 21M instructions on some runs (#260); both sides buffer or neither does.
@@ -241,18 +244,9 @@ try {
             $proc
         }
         $t0 = Get-Date
-        $startAttempted = $false; $runError = $null; $stopError = $null
-        try {
-            $startAttempted = $true
-            Invoke-PmcTask 'PanGloss PMC Start' 60 -TaskPath $PmcTaskPath
-            foreach ($job in $jobs) { & $runJobs $job $launch }
-        } catch { $runError = $_ }
-        if ($startAttempted) {
-            try { Invoke-PmcTask 'PanGloss PMC Stop' 900 -TaskPath $PmcTaskPath } catch { $stopError = $_ }
-        }
-        if ($runError -and $stopError) { throw "$($runError.Exception.Message); additionally the PMC Stop task failed: $($stopError.Exception.Message)" }
-        if ($runError) { throw $runError }
-        if ($stopError) { throw $stopError }
+        Invoke-PmcCollection -Start { Invoke-PmcTask 'PanGloss PMC Start' 60 -TaskPath $PmcTaskPath } `
+            -Stop { Invoke-PmcTask 'PanGloss PMC Stop' 900 -TaskPath $PmcTaskPath } `
+            -Body { foreach ($job in $jobs) { & $runJobs $job $launch } }
         Assert-DistinctPids -Pids @($jobs | ForEach-Object Pid)
         $traceFile = Get-Item 'C:\ProgramData\PanGlossPmc\current.etl'
         if ($traceFile.LastWriteTime -lt $t0) { throw "trace not refreshed: $($traceFile.FullName) is older than this run" }

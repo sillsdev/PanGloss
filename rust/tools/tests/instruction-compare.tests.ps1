@@ -600,4 +600,68 @@ Test-Case 'the checked-in screen set names the rig gate and parses' {
     foreach ($e in $m.entries) { Assert-True ($e.grammar -and $e.words -and $e.grammar_sha256 -and $e.words_sha256) "entry $($e.name) is incomplete" }
 }
 
+Test-Case 'an exception mid-run still runs Stop, once, and the error surfaces' {
+    $script:calls = @()
+    $threw = $null
+    try {
+        Invoke-PmcCollection -Start { $script:calls += 'start' } -Stop { $script:calls += 'stop' } -Body { $script:calls += 'body'; throw 'boom' }
+    } catch { $threw = $_.Exception.Message }
+    Assert-Equal 'boom' $threw
+    Assert-Equal 'start,body,stop' ($script:calls -join ',')
+}
+
+Test-Case 'a Start that fails still runs Stop and skips the body' {
+    $script:calls = @()
+    try { Invoke-PmcCollection -Start { $script:calls += 'start'; throw 'no start' } -Stop { $script:calls += 'stop' } -Body { $script:calls += 'body' } } catch { }
+    Assert-Equal 'start,stop' ($script:calls -join ',')
+}
+
+Test-Case 'a stopped pipeline (Ctrl+C) runs Stop' {
+    $script:calls = @()
+    try { Invoke-PmcCollection -Start { $script:calls += 'start' } -Stop { $script:calls += 'stop' } -Body { throw [System.Management.Automation.PipelineStoppedException]::new() } } catch { }
+    Assert-Equal 'start,stop' ($script:calls -join ',')
+}
+
+Test-Case 'a clean run starts, runs the body and stops in order' {
+    $script:calls = @()
+    Invoke-PmcCollection -Start { $script:calls += 'start' } -Stop { $script:calls += 'stop' } -Body { $script:calls += 'body' }
+    Assert-Equal 'start,body,stop' ($script:calls -join ',')
+}
+
+Test-Case 'a failing Stop after a body failure reports both' {
+    $msg = $null
+    try { Invoke-PmcCollection -Start { } -Stop { throw 'stop broke' } -Body { throw 'body broke' } } catch { $msg = $_.Exception.Message }
+    Assert-True ($msg -match 'body broke' -and $msg -match 'stop broke') "got: $msg"
+}
+
+Test-Case 'a failing Stop on a clean body still throws' {
+    $msg = $null
+    try { Invoke-PmcCollection -Start { } -Stop { throw 'stop broke' } -Body { } } catch { $msg = $_.Exception.Message }
+    Assert-Equal 'stop broke' $msg
+}
+
+Test-Case 'an already-active WPR session is refused, naming the session, the cancel command and leftover traces' {
+    $threw = $false
+    try {
+        Assert-NoActiveWprSession -Listing @('Data Collector Set   Type   Status', 'WPR_initiated_WprApp_WPR System Collector   Trace   Running') -TempTraces @('H:\temp\WPR_initiated_x.etl (13400 MB)')
+    } catch {
+        $threw = $true
+        $m = $_.Exception.Message
+        Assert-True ($m -match 'WPR_initiated_WprApp_WPR System Collector') $m
+        Assert-True ($m -match 'wpr\.exe -cancel') $m
+        Assert-True ($m -match 'WPR_initiated_x\.etl') $m
+    }
+    Assert-True $threw 'an active session must throw'
+}
+
+Test-Case 'no WPR session passes' {
+    Assert-NoActiveWprSession -Listing @('Data Collector Set   Type   Status', 'Circular Kernel Context Logger   Trace   Running')
+}
+
+Test-Case 'the PMC run is wrapped by Invoke-PmcCollection and checks for a live session before starting' {
+    $src = Get-Content -Raw "$PSScriptRoot\..\instruction-compare.ps1"
+    Assert-True ($src -match 'Invoke-PmcCollection') 'instruction-compare.ps1 must call Invoke-PmcCollection'
+    Assert-True ($src.IndexOf('Assert-NoActiveWprSession') -lt $src.IndexOf('Invoke-PmcCollection')) 'session check must precede start'
+}
+
 Write-TestSummary

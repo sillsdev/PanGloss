@@ -163,6 +163,42 @@ function Invoke-PmcTask {
     throw "$Name did not finish within $TimeoutSec s"
 }
 
+function Get-WprTempTraces {
+    # File-mode WPR writes its trace to a temp file until the Stop task moves it; a killed run leaves it behind (13 GB once).
+    param([string[]]$Dirs = @($env:TEMP, $env:TMP, 'H:\temp') )
+    @($Dirs | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique |
+        ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter 'WPR_initiated_*.etl' -File -ErrorAction SilentlyContinue } |
+        ForEach-Object { "$($_.FullName) ($([Math]::Round($_.Length / 1MB)) MB)" })
+}
+
+function Assert-NoActiveWprSession {
+    # Refuses on a live WPR session and never cancels it, because it may be another run's trace.
+    param([string[]]$Listing = @(), [string[]]$TempTraces = @())
+    $sessions = @($Listing | Where-Object { $_ -match 'WPR_initiated|WPR System Collector|NT Kernel Logger' } | ForEach-Object { $_.Trim() })
+    if ($sessions.Count -eq 0) { return }
+    $msg = "a WPR session is already active: $($sessions -join ' | '). It may be another run's live trace, so this tool will not cancel it. If you are sure nothing uses it, an elevated shell cancels it with: wpr.exe -cancel"
+    if ($TempTraces.Count -gt 0) { $msg += ". Leftover temp trace file(s) to delete after cancelling: $($TempTraces -join '; ')" }
+    throw $msg
+}
+
+function Invoke-PmcCollection {
+    # Stop runs after any exception or Ctrl+C once Start was attempted, so no WPR session is left recording.
+    param([Parameter(Mandatory)][scriptblock]$Start, [Parameter(Mandatory)][scriptblock]$Stop, [Parameter(Mandatory)][scriptblock]$Body)
+    $runError = $null
+    try {
+        & $Start
+        & $Body
+    } catch {
+        $runError = $_
+        throw
+    } finally {
+        try { & $Stop } catch {
+            if ($runError) { throw "$($runError.Exception.Message); additionally the PMC Stop task failed: $($_.Exception.Message)" }
+            throw
+        }
+    }
+}
+
 function Assert-TraceIntact {
     # $Report is the JSON object instruction_compare_etl.py prints; $Pids are the processes whose counts are used.
     param([Parameter(Mandatory)]$Report, [Parameter(Mandatory)][int[]]$Pids, [switch]$RequirePhase)
