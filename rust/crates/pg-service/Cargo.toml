@@ -49,6 +49,7 @@ pg-grammar = { workspace = true, features = ["test-support"] }
 pg-service = { path = ".", features = ["schema"] }
 # The moved trace-details tests read FieldWorks fixtures and the conformance suite.
 pg-fwdata.workspace = true
+pg-load.workspace = true
 pg-conformance-fixtures.workspace = true
 tempfile.workspace = true
 

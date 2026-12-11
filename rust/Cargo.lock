@@ -1200,6 +1200,7 @@ dependencies = [
  "pg-fwdata",
  "pg-grammar",
  "pg-lexicon",
+ "pg-load",
  "pg-parse",
  "pg-rules",
  "pg-service",
