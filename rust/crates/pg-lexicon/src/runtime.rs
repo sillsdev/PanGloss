@@ -268,6 +268,48 @@ impl SuppliedLexiconRuntime {
             .build_with_overlay(Arc::clone(&self.grammar), Arc::new(overlay)))
     }
 
+    /// A parser that sees the lexicon as it is now plus one wildcard root per class of the catalog, for "what stems could
+    /// this word have" questions: a guessing parse reads each analysis word's whole shape as an unknown stem of every
+    /// class. Wildcards live only on the returned parser's overlay, so the lexicon, its revision, `configHash` and every
+    /// cached verdict are untouched. Classes are ordered most entries first, then by id, and at most `max_synthesis`
+    /// (analysis word, class) syntheses are tried per parse. Each reading's root carries [`PREVIEW_ENTRY_ID`], and
+    /// [`preview_root`] names its class.
+    pub fn wildcard_morpher(
+        &self,
+        max_synthesis: usize,
+        settle: usize,
+    ) -> Result<Morpher, StructuredError> {
+        let roots: Vec<SuppliedRoot> = self.snapshot().roots.values().cloned().collect();
+        let mut classes: Vec<&crate::signature::ResolvedSignature> =
+            self.catalog.resolved_all().iter().collect();
+        classes.sort_by(|a, b| {
+            b.signature
+                .entry_count
+                .cmp(&a.signature.entry_count)
+                .then_with(|| a.signature.id.cmp(&b.signature.id))
+        });
+        let wildcards = classes
+            .into_iter()
+            .map(|resolved| SuppliedRoot {
+                entry_id: PREVIEW_ENTRY_ID.to_string(),
+                realization_id: format!("{PREVIEW_ENTRY_ID}:{}", resolved.signature.id.as_str()),
+                lexical_spelling: String::new(),
+                gloss: String::new(),
+                syn_fs: self.grammar.fs_interner.get(resolved.syn_fs).clone(),
+                mpr: resolved.mpr.clone(),
+                stratum: resolved.stratum,
+                authority: RootAuthority::Supplied,
+            })
+            .collect();
+        let overlay = SuppliedRootOverlay::build(&self.grammar, roots)
+            .and_then(|overlay| overlay.with_wildcards(&self.grammar, wildcards, max_synthesis))
+            .map(|overlay| overlay.settling(settle))
+            .map_err(|message| error("invalid_overlay", message))?;
+        Ok(self
+            .engine_config
+            .build_with_overlay(Arc::clone(&self.grammar), Arc::new(overlay)))
+    }
+
     pub fn snapshot(&self) -> Arc<LexiconSnapshot> {
         self.state
             .read()

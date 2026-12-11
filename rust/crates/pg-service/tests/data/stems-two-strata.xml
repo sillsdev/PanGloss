@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>StemsTwoStrata</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech><PartOfSpeech id="posV"><Name>V</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cM"><Representations><Representation>m</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cU"><Representations><Representation>u</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cZ"><Representations><Representation>z</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cT"><Representations><Representation>t</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass>
+    </NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRules="rZ">
+        <Name>Lower</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="rZ" requiredPartsOfSpeech="posV" outputPartOfSpeech="posV">
+            <Name>z_suffix</Name>
+            <MorphemeId>ZSUF</MorphemeId>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subZ">
+                <MorphologicalInput><PhoneticSequence id="stem"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="stem" /><InsertSegments><PhoneticShape>z</PhoneticShape></InsertSegments></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="eV" partOfSpeech="posV">
+            <Allomorphs><Allomorph id="aV"><PhoneticShape>mu</PhoneticShape></Allomorph></Allomorphs>
+            <Gloss>mu</Gloss>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+      <Stratum characterDefinitionTable="t1" morphologicalRules="rT">
+        <Name>Upper</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="rT" requiredPartsOfSpeech="posV" outputPartOfSpeech="posN">
+            <Name>t_nominalizer</Name>
+            <MorphemeId>TSUF</MorphemeId>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subT">
+                <MorphologicalInput><PhoneticSequence id="stem"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="stem" /><InsertSegments><PhoneticShape>t</PhoneticShape></InsertSegments></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="eN" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="aN"><PhoneticShape>zz</PhoneticShape></Allomorph></Allomorphs>
+            <Gloss>zz</Gloss>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>

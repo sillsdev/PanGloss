@@ -33,10 +33,11 @@ use pg_grammar_model::chardef::{CharDefId, CharDefTable};
 use pg_grammar_model::model::{AllomorphId, Grammar, LexEntryId, MorphemeId};
 use pg_rules::shape_feat::segment_with_features;
 use pg_rules::trace::{TraceHandle, TraceSink};
-use pg_rules::word::{GuessedRoot, MorphRecord, Word};
+use pg_rules::word::{GuessedRoot, MorphRecord, SuppliedRootData, Word};
 use pg_shape::{CdSet, NodeKind, Shape, NO_CHAR_DEF};
 use rustc_hash::FxHashSet as HashSet;
 
+use crate::morpher::supplied_word;
 use crate::surface::matching_reps_for_node;
 
 /// A resolved, table-independent view of one shape node — the `(kind, char_def, lanes, cd_set,
@@ -244,14 +245,46 @@ fn match_rec(
     results
 }
 
+/// How a guessed stem is spelled where its character definition has several spellings. Every ordinary parse uses
+/// [`GuessSpelling::FIRST_REPRESENTATION`], C#'s rule. Only a `stems` guess parse (an overlay with wildcard roots) spells
+/// as typed, and only this crate can build that value, so no other caller can switch a parse to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GuessSpelling<'a>(Option<&'a str>);
+
+impl GuessSpelling<'static> {
+    /// The first representation of the first matching character definition (`HermitCrabExtensions.cs:317-335`).
+    pub const FIRST_REPRESENTATION: Self = GuessSpelling(None);
+}
+
+impl<'a> GuessSpelling<'a> {
+    /// The representation the typed `word` uses wins, so a proposed stem is written the way the word was (a dependent
+    /// vowel sign stays a sign). A stems guess in this mode also leaves out the analysis word's optional nodes.
+    pub(crate) fn as_typed(word: &'a str) -> Self {
+        GuessSpelling(Some(word))
+    }
+
+    fn typed(self) -> Option<&'a str> {
+        self.0
+    }
+}
+
 /// §1.3 step 3: `match.ToString(table, false)` (`HermitCrabExtensions.cs:317-335`, `includeBdry =
 /// false`) — skip boundary and deleted nodes; per remaining node, the FIRST representation of the
 /// FIRST table char-def whose kind/identity/lanes match (table document order). Delegates to
 /// `surface::matching_reps_for_node`, the node-view-generalized core of `surface::
 /// matching_str_reps` (P11 §4.3's refactor), so this is *exactly* the same rendering rule the
 /// batch signature's surface column uses — no separate/duplicated predicate.
-pub fn render_match(table: &CharDefTable, matched: &[GuessNode]) -> String {
+///
+/// With `GuessSpelling::as_typed` the representation the typed word uses wins instead of the first, read left to
+/// right through the typed word.
+pub fn render_match(
+    table: &CharDefTable,
+    matched: &[GuessNode],
+    spelling: GuessSpelling<'_>,
+) -> String {
     let mut out = String::new();
+    // The typed text not yet matched: each node takes the spelling that occurs earliest in it (the longer on a tie, so a base letter never shadows its accented spelling), and the cursor moves past it.
+    let mut rest = spelling.typed().unwrap_or("");
     for node in matched {
         if node.kind == NodeKind::Boundary || node.deleted {
             continue;
@@ -264,8 +297,16 @@ pub fn render_match(table: &CharDefTable, matched: &[GuessNode]) -> String {
             &node.lanes,
             false,
         );
-        if let Some(first) = reps.into_iter().next() {
-            out.push_str(first);
+        let typed = reps
+            .iter()
+            .filter_map(|rep| rest.find(*rep).map(|at| (at, *rep)))
+            .min_by_key(|&(at, rep)| (at, std::cmp::Reverse(rep.len())));
+        if let Some((at, rep)) = typed {
+            rest = &rest[at + rep.len()..];
+        }
+        let pick = typed.map(|(_, rep)| rep).or_else(|| reps.first().copied());
+        if let Some(rep) = pick {
+            out.push_str(rep);
         }
     }
     out
@@ -307,10 +348,15 @@ pub fn render_match(table: &CharDefTable, matched: &[GuessNode]) -> String {
 /// call site is a documented no-op — every yielded `Word` is a fresh clone with no `Equals`
 /// override — the real dedup is the per-pattern `shape_set` here); duplicates across different
 /// patterns are real and survive, matching C#.
+///
+/// `spelling` is [`GuessSpelling::FIRST_REPRESENTATION`] in every ordinary parse, C#'s behaviour. In a `stems` guess
+/// parse it is `GuessSpelling::as_typed`: the guess is spelled as typed and leaves out the analysis word's optional
+/// nodes, exactly as a wildcard stem does, so the authored and wildcard guesses of one parse agree on the stem.
 pub fn lexical_guess(
     g: &Grammar,
     lexical_patterns: &[(AllomorphId, LexEntryId)],
     aw: &Word,
+    spelling: GuessSpelling<'_>,
     trace: &dyn TraceSink,
     parent: TraceHandle,
 ) -> Vec<Word> {
@@ -323,7 +369,10 @@ pub fn lexical_guess(
     };
     let table = &g.char_tables[g.strata[aw.stratum.0 as usize].table.0 as usize];
     let feat_width = g.phon_features.len();
-    let input_nodes = nodes_of(&aw.shape, table, feat_width);
+    let mut input_nodes = nodes_of(&aw.shape, table, feat_width);
+    if spelling.typed().is_some() {
+        input_nodes.retain(|node| !node.optional);
+    }
 
     let mut out = Vec::new();
     for &(pattern_allo, pattern_entry) in lexical_patterns {
@@ -340,7 +389,7 @@ pub fn lexical_guess(
         // Per-pattern dedup by rendered string: cross-pattern homographs are real, so this set resets for every pattern.
         let mut shape_set: HashSet<String> = HashSet::default();
         for m in match_nodes_with_pattern(&input_nodes, &pattern_nodes) {
-            let shape_string = render_match(table, &m);
+            let shape_string = render_match(table, &m, spelling);
             if !shape_set.insert(shape_string.clone()) {
                 continue;
             }
@@ -386,6 +435,122 @@ pub fn lexical_guess(
         );
     }
     out
+}
+
+/// One analysis word's wildcard guess: the stem text its whole shape renders to, then one rerooted word per class whose stratum is the word's, built only as the caller asks for it.
+///
+/// The pattern is a single iterative segment node, `[Any]+`: the same matcher and rendering as [`lexical_guess`], so the stem text is what an authored `[Any]*` would give, less the empty stem. A class's stratum must be the analysis word's, as for a real root, so the rendering table and the table the stem is read back with are one.
+pub(crate) struct WildcardGuess<'a> {
+    aw: &'a Word,
+    roots: &'a [SuppliedRootData],
+    stem: Option<(String, pg_shape::Shape)>,
+    next: usize,
+    /// The stem and realization id of the root the last yielded word used.
+    pub(crate) last: Option<(String, String)>,
+    /// Classes of the word's stratum that could not be tried because the rendered stem does not segment in its table.
+    pub(crate) unwritable: usize,
+    /// The analysis word carried segments an unapplied deletion rule may reinsert, and the stem leaves them out.
+    pub(crate) hidden_left_out: bool,
+}
+
+impl<'a> WildcardGuess<'a> {
+    pub(crate) fn new(
+        g: &Grammar,
+        roots: &'a [SuppliedRootData],
+        aw: &'a Word,
+        surface: &str,
+        trace: &dyn TraceSink,
+        parent: TraceHandle,
+    ) -> Self {
+        let lookup = if trace.is_tracing() {
+            let node_parent = aw.trace.unwrap_or(parent);
+            Some(trace.lexical_lookup(node_parent, aw.stratum, aw))
+        } else {
+            None
+        };
+        let table = &g.char_tables[g.strata[aw.stratum.0 as usize].table.0 as usize];
+        let mut input_nodes = nodes_of(&aw.shape, table, g.phon_features.len());
+        // Segments an unapplied deletion rule reinserts are optional: a stem is what the word shows, not what a rule might hide.
+        let before = input_nodes.len();
+        input_nodes.retain(|node| !node.optional);
+        let hidden_left_out = input_nodes.len() < before;
+        let any = GuessNode {
+            kind: NodeKind::Segment,
+            char_def: NO_CHAR_DEF,
+            lanes: Vec::new(),
+            cd_set: CdSet::Unrestricted,
+            optional: false,
+            iterative: true,
+            deleted: false,
+        };
+        let rendered = match_nodes_with_pattern(&input_nodes, std::slice::from_ref(&any))
+            .first()
+            .map(|m| render_match(table, m, GuessSpelling::as_typed(surface)))
+            .filter(|text| !text.is_empty());
+        let eligible = roots.iter().filter(|r| Self::applies(r, aw)).count();
+        let mut unwritable = 0;
+        let stem = rendered.and_then(|text| match segment_with_features(g, table, &text) {
+            Ok(shape) => Some((text, shape)),
+            Err(_) => {
+                unwritable = eligible;
+                None
+            }
+        });
+        if let Some(lookup) = lookup.filter(|_| trace.captures_details()) {
+            trace.complete_lexical_lookup(
+                lookup,
+                pg_rules::trace::LookupResult {
+                    mode: pg_rules::trace::LookupMode::Guesser,
+                    match_count: if stem.is_some() { eligible } else { 0 },
+                },
+            );
+        }
+        Self {
+            aw,
+            roots,
+            stem,
+            next: 0,
+            last: None,
+            unwritable,
+            hidden_left_out,
+        }
+    }
+
+    /// Classes this word has not yielded yet.
+    pub(crate) fn remaining(&self) -> usize {
+        if self.stem.is_none() {
+            return 0;
+        }
+        self.roots[self.next..]
+            .iter()
+            .filter(|r| Self::applies(r, self.aw))
+            .count()
+    }
+
+    /// A class applies to an analysis word of its stratum whose syntactic features it can unify with, the test a real
+    /// root passes in lexical lookup.
+    pub(crate) fn applies(root: &SuppliedRootData, aw: &Word) -> bool {
+        root.stratum == aw.stratum && pg_featstruct::is_unifiable(&root.syn_fs, &aw.syn_fs)
+    }
+}
+
+impl Iterator for WildcardGuess<'_> {
+    type Item = Word;
+
+    fn next(&mut self) -> Option<Word> {
+        let (text, shape) = self.stem.as_ref()?;
+        while let Some(root) = self.roots.get(self.next) {
+            self.next += 1;
+            if !Self::applies(root, self.aw) {
+                continue;
+            }
+            let mut root = root.clone();
+            root.lexical_spelling.clone_from(text);
+            self.last = Some((text.clone(), root.realization_id.clone()));
+            return Some(supplied_word(self.aw, root, shape.clone()));
+        }
+        None
+    }
 }
 
 #[cfg(test)]

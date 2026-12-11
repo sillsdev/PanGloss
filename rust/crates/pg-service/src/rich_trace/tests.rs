@@ -22,6 +22,7 @@ fn envelope_keeps_tree_result_and_unmeasured_timing_explicit() {
         guessed: false,
         candidates_generated: 1,
         cost: None,
+        wildcard: pg_parse::WildcardReport::default(),
     };
     let rows = vec![
         StatsRow {
@@ -175,6 +176,7 @@ fn v2_retains_analysis_when_projection_is_unavailable() {
         guessed: false,
         candidates_generated: 1,
         cost: None,
+        wildcard: pg_parse::WildcardReport::default(),
     };
     let value: serde_json::Value = serde_json::from_str(
         &render_envelope_v2(

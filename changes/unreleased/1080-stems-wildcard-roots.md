@@ -1,0 +1,7 @@
+- the `stems` op proposes from one wildcard root per class instead of from authored lexical patterns, so it answers for grammars with no `[Any]*` entry (tam, swh, sme, ejg); `status` `unavailable` is gone, an `accepted` answer carries `reason: already_parses`, a bounded search says `stopReason` `classes_capped` with `classesNotTried`, and an answer whose stems left out deletion-reinserted segments says `hidden_segments_left_out` in `limits` (#1080)
+- **Breaking, against v0.39.28 (`stems` batch, #1122):**
+  - `--describe` limits `stemsTried` (8) and `classesPerStem` (64) are removed; `wildcardSynthesis` (512 (analysis word, class) pairs per word) replaces them.
+  - the `stems_capped` limit code is removed; `stems_unwritable` and `hidden_segments_left_out` are new.
+  - `limit: 5` can now give 5 choices with `stopReason: max_choices` and `complete: false`, where it gave 4 with `complete: true`.
+  - `max_choices` now also means the search settled early: `limit` choices could no longer be outranked, so more may exist.
+  - a word's single `stopReason` follows a fixed order: a parse bound, then `classes_capped`, then `max_choices`.

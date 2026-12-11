@@ -77,6 +77,24 @@ pub struct ParseOutcome {
     pub candidates_generated: usize,
     /// This parse's cost counts, or `None` when the host did not turn cost measurement on.
     pub cost: Option<pg_cost::Counts>,
+    /// What the wildcard guess did; all zero unless the morpher carries wildcard roots and the guess branch ran.
+    pub wildcard: WildcardReport,
+}
+
+/// What a parse's wildcard guess tried and left.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WildcardReport {
+    /// (analysis word, class) pairs synthesised.
+    pub tried: usize,
+    /// Pairs left untried because the overlay's synthesis cap was reached.
+    pub not_tried: usize,
+    /// Pairs dropped because the rendered stem does not segment in the stratum's table.
+    pub unwritable: usize,
+    /// Some analysis word carried segments an unapplied deletion rule may reinsert; wildcard stems leave them out, so a stem
+    /// that holds such a segment is not proposed.
+    pub hidden_left_out: bool,
+    /// The search stopped because the requested number of choices could no longer be outranked; more may exist.
+    pub settled_early: bool,
 }
 
 /// Forward surfaces produced for one stored analysis, with an explicit signal when tracing could
@@ -111,6 +129,7 @@ pub(super) fn empty_outcome(invalid_shape: bool) -> ParseOutcome {
         guessed: false,
         candidates_generated: 0,
         cost: None,
+        wildcard: WildcardReport::default(),
     }
 }
 

@@ -622,7 +622,8 @@ export type StopReason =
   | "trace_limit"
   | "seed_limit"
   | "max_suggestions"
-  | "max_choices";
+  | "max_choices"
+  | "classes_capped";
 /**
  * What a natural class lists.
  */
@@ -670,9 +671,13 @@ export type ScreenState = "used" | "unavailable" | "refused";
  */
 export type StemsBody = StemsBatch | StemsAnswer;
 /**
+ * Why a proposal has no choices when `status` alone does not say.
+ */
+export type StemsReason = "already_parses";
+/**
  * What a proposal came to.
  */
-export type StemsStatus = "choices" | "none" | "accepted" | "unavailable";
+export type StemsStatus = "choices" | "none" | "accepted";
 /**
  * What became of a `cancel`.
  */
@@ -1663,9 +1668,13 @@ export interface StemsBatch {
  */
 export interface StemsAnswer {
   /**
-   * A proposal: at most `limit` (default 3), best first: fewest morphemes, then the guessing pattern's own class, then the class most entries have. A preview: the one stem and class when the word parses with them, else empty.
+   * A proposal: at most `limit` (default 3), best first: fewest morphemes, then the class most entries have, then the class id; one per stem and class. A preview: the one stem and class when the word parses with them, else empty.
    */
   choices: StemChoice[];
+  /**
+   * With `stopReason` `classes_capped`: how many (analysis word, class) pairs were not tried.
+   */
+  classesNotTried?: number | null;
   /**
    * True when the search finished.
    */
@@ -1675,12 +1684,16 @@ export interface StemsAnswer {
    */
   form: CaseForm;
   /**
-   * What cut a parse short or the search list: `capped`, `capture_capped`, `timed_out`, `invalid_shape`, `classes_capped`, `stems_capped`.
+   * What cut a parse short or the search list: `capped`, `capture_capped`, `timed_out`, `invalid_shape`, `classes_capped`, `stems_unwritable`, `hidden_segments_left_out`.
    */
   limits: string[];
+  /**
+   * Why there is nothing to add, when `status` is `accepted`.
+   */
+  reason?: StemsReason | null;
   status: StemsStatus;
   /**
-   * Why the search stopped early: `deadline`, `cancelled`, `work_limit`, `memory_limit` or `max_choices`.
+   * Why the search stopped early: `deadline`, `cancelled`, `work_limit`, `memory_limit`, `max_choices` or `classes_capped`.
    */
   stopReason?: StopReason | null;
   /**

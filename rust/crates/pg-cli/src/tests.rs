@@ -644,6 +644,7 @@ fn analyses_sidecar_preserves_cap_and_timeout_flags() {
         guessed: false,
         candidates_generated: 0,
         cost: None,
+        wildcard: pg_parse::WildcardReport::default(),
     };
     let mut encoded = Vec::new();
     write_parse_analysis_row(&mut encoded, 0, "kat", 12, &outcome, &grammar, None)

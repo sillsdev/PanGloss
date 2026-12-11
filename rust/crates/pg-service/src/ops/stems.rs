@@ -1,8 +1,11 @@
 //! `stems`: how an unknown word could be stored as an added stem. Wire shape and rules:
-//! `docs/formats/serve-protocol.md`, "Op `stems`". Mode 1 (`words`, `limit`) proposes stem and class choices from the
-//! root-guessing path for each word, in input order; mode 2 (`word`, `stem`, `class`) previews one choice. Both run the parser over a request-scoped
-//! preview of the lexicon ([`pg_lexicon::SuppliedLexiconRuntime::preview_morpher`]) and never touch the session's
-//! lexicon, `configHash`, verdicts or verdict cache: guessing is a per-call parse option, not a session setting.
+//! `docs/formats/serve-protocol.md`, "Op `stems`". Mode 1 (`words`, `limit`) proposes stem and class choices for each
+//! word, in input order, from one guessing parse over a request-scoped wildcard lexicon
+//! ([`pg_lexicon::SuppliedLexiconRuntime::wildcard_morpher`]); mode 2 (`word`, `stem`, `class`) previews one choice over
+//! a request-scoped literal preview ([`pg_lexicon::SuppliedLexiconRuntime::preview_morpher`]). Neither touches the
+//! session's lexicon, `configHash`, verdicts or verdict cache: guessing is a per-call parse option, not a session setting.
+
+use std::collections::HashMap;
 
 use pg_lexicon::{
     preview_root, ClassSignature, PreviewCandidate, SignatureId, SuppliedLexiconRuntime,
@@ -29,10 +32,8 @@ pub const DEFAULT_LIMIT: usize = 3;
 pub const MAX_LIMIT: usize = 5;
 /// Most words one proposals request carries; a server bound, not a request field.
 pub const MAX_WORDS: usize = 500;
-/// Most distinct guessed stems tried per request.
-const MAX_STEMS_TRIED: usize = 8;
-/// Most classes tried for one stem; the exact class of the guessing pattern comes first.
-const MAX_CLASSES_PER_STEM: usize = 64;
+/// Most (analysis word, class) syntheses one word's proposal tries; the rest are counted in `classesNotTried`.
+const MAX_WILDCARD_SYNTH: usize = 512;
 
 /// A `stems` request: `words` proposes choices for each word, `word` with `stem` and `class` previews one.
 #[derive(Debug, Clone, Deserialize)]
@@ -144,10 +145,17 @@ pub enum StemsStatus {
     Choices,
     /// No choice; `complete` says whether the search finished.
     None,
-    /// The grammar already accepts the word, so there is nothing to add.
+    /// The grammar already accepts the word, so there is nothing to add; `reason` says so.
     Accepted,
-    /// The grammar has no lexical pattern to guess a root from, so it cannot propose a stem.
-    Unavailable,
+}
+
+/// Why a proposal has no choices when `status` alone does not say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum StemsReason {
+    /// The word already parses with the grammar's own or the project's roots, for instance as a homograph or a compound.
+    AlreadyParses,
 }
 
 /// The parse a stem yields, in surface order.
@@ -231,16 +239,22 @@ pub struct StemsAnswer {
     /// The form of the word that was searched: as written, or its lowercase when the written form is outside the orthography.
     pub form: CaseForm,
     pub status: StemsStatus,
-    /// A proposal: at most `limit` (default 3), best first: fewest morphemes, then the guessing pattern's own class, then the class most entries have. A preview: the one stem and class when the word parses with them, else empty.
+    /// Why there is nothing to add, when `status` is `accepted`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<StemsReason>,
+    /// A proposal: at most `limit` (default 3), best first: fewest morphemes, then the class most entries have, then the class id; one per stem and class. A preview: the one stem and class when the word parses with them, else empty.
     pub choices: Vec<StemChoice>,
     /// True when the search finished.
     pub complete: bool,
-    /// Why the search stopped early: `deadline`, `cancelled`, `work_limit`, `memory_limit` or `max_choices`.
+    /// Why the search stopped early: `deadline`, `cancelled`, `work_limit`, `memory_limit`, `max_choices` or `classes_capped`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<StopReason>,
-    /// What cut a parse short or the search list: `capped`, `capture_capped`, `timed_out`, `invalid_shape`, `classes_capped`, `stems_capped`.
+    /// What cut a parse short or the search list: `capped`, `capture_capped`, `timed_out`, `invalid_shape`, `classes_capped`, `stems_unwritable`, `hidden_segments_left_out`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub limits: Vec<String>,
+    /// With `stopReason` `classes_capped`: how many (analysis word, class) pairs were not tried.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub classes_not_tried: Option<usize>,
 }
 
 const CHOICE_FIELDS: [&str; 3] = ["stem", "class", "parse"];
@@ -263,7 +277,8 @@ pub fn describe() -> Value {
         "serveOnly": true,
         "request": REQUEST_FIELDS,
         "batch": "results",
-        "statuses": ["choices", "none", "accepted", "unavailable"],
+        "statuses": ["choices", "none", "accepted"],
+        "reasons": ["already_parses"],
         "choice": {"fields": CHOICE_FIELDS, "class": CLASS_FIELDS, "parse": PARSE_FIELDS},
         "errors": ERROR_CODES,
         "stopReasons": StopReason::codes(&[
@@ -272,14 +287,14 @@ pub fn describe() -> Value {
             StopReason::WorkLimit,
             StopReason::MemoryLimit,
             StopReason::MaxChoices,
+            StopReason::ClassesCapped,
         ]),
         "limits": {
             "choices": MAX_LIMIT,
             "words": MAX_WORDS,
             "timeoutMs": MAX_TIMEOUT_MS,
             "wordChars": MAX_WORD_CHARS,
-            "stemsTried": MAX_STEMS_TRIED,
-            "classesPerStem": MAX_CLASSES_PER_STEM,
+            "wildcardSynthesis": MAX_WILDCARD_SYNTH,
         },
         "defaults": {"timeoutMs": DEFAULT_TIMEOUT_MS, "limit": DEFAULT_LIMIT},
     })
@@ -393,6 +408,16 @@ fn stem_parse(session: &Session, stem: &str, analysis: &WordAnalysis) -> StemPar
     }
 }
 
+/// The preview root a reading used, if it used one.
+fn used_preview_root(analysis: &WordAnalysis) -> Option<(SignatureId, &pg_parse::SuppliedRoot)> {
+    analysis
+        .morpheme_roots
+        .iter()
+        .flatten()
+        .chain(analysis.supplied_root.iter())
+        .find_map(|root| preview_root(root).map(|(_, id)| (id, root)))
+}
+
 /// The stem and class of the one preview root a reading uses; a reading of two different preview roots is no one stem's.
 fn preview_choice(analysis: &WordAnalysis) -> Option<(String, SignatureId)> {
     let mut roots: Vec<(String, SignatureId)> = Vec::new();
@@ -423,32 +448,33 @@ fn searched_form(run: &mut Run<'_>, morpher: &Morpher, word: &str) -> (String, C
     }
 }
 
-/// A guessed stem and the lexical-pattern entry it was guessed from.
-struct Guessed {
-    stem: String,
-    pattern: Option<u32>,
-}
-
-fn guessed_stems(outcome: &ParseOutcome) -> Vec<Guessed> {
-    let mut out: Vec<Guessed> = Vec::new();
-    for analysis in outcome.structured.iter().filter(|a| a.guessed) {
-        let Some(text) = analysis.guessed_string.as_deref().filter(|t| !t.is_empty()) else {
-            continue;
-        };
-        let stem: String = text.nfd().collect();
-        let pattern = analysis.guessed_pattern.map(|p| p.morpheme_id);
-        if !out.iter().any(|g| g.stem == stem && g.pattern == pattern) {
-            out.push(Guessed { stem, pattern });
-        }
-    }
-    out
-}
-
-/// A choice before the best are picked, with what ranks it.
+/// A choice before the best are picked.
 struct Ranked {
     choice: StemChoice,
-    /// Position of the class among those the pattern offers: 0 is the pattern's own class.
-    class_rank: usize,
+}
+
+/// A reading's stem and class: a wildcard root's stem and class, or an authored lexical pattern's guess in the exact class of the pattern's entry when the catalog holds that class. A guess from a pattern whose class the catalog lacks gives none: every wildcard of its part of speech covers the stem.
+fn stem_and_class<'a>(
+    session: &Session,
+    lexicon: &'a pg_lexicon::SuppliedLexiconRuntime,
+    analysis: &WordAnalysis,
+) -> Option<(String, &'a ClassSignature)> {
+    if let Some((id, root)) = used_preview_root(analysis) {
+        let class = lexicon.catalog().resolved(&id)?;
+        return Some((root.lexical_spelling.clone(), &class.signature));
+    }
+    let text = analysis
+        .guessed_string
+        .as_deref()
+        .filter(|t| !t.is_empty())?;
+    let grammar = session.grammar();
+    let pattern = analysis.guessed_pattern?;
+    let entry = grammar
+        .entries
+        .iter()
+        .find(|entry| entry.morpheme.0 == pattern.morpheme_id)?;
+    let class = lexicon.catalog().exact_for_pattern_entry(grammar, entry)?;
+    Some((text.to_string(), class))
 }
 
 fn propose(
@@ -458,108 +484,88 @@ fn propose(
     word: &str,
     form: CaseForm,
     limit: usize,
+    morpher: &Morpher,
 ) -> Result<StemsAnswer, ErrorBody> {
-    let morpher = session.parse_view().1;
-    let answer = |run: &Run<'_>, status, choices, more: bool| StemsAnswer {
+    let answer = |run: &Run<'_>,
+                  status,
+                  reason: Option<StemsReason>,
+                  choices,
+                  more: bool,
+                  not_tried: usize| StemsAnswer {
         word: word.nfc().collect(),
         form,
         status,
+        reason,
         choices,
         complete: run.stop.is_none() && !more,
         stop_reason: run.stop.or(more.then_some(StopReason::MaxChoices)),
         limits: run.limits.clone(),
+        classes_not_tried: (not_tried > 0).then_some(not_tried),
     };
     let guess = ParseOptions::default().with_guess_root(true);
-    let Some(outcome) = run.parse(&morpher, word, &guess) else {
-        return Ok(answer(run, StemsStatus::None, Vec::new(), false));
+    let Some(outcome) = run.parse(morpher, word, &guess) else {
+        return Ok(answer(run, StemsStatus::None, None, Vec::new(), false, 0));
     };
     if !outcome.structured.is_empty() && !outcome.guessed {
-        return Ok(answer(run, StemsStatus::Accepted, Vec::new(), false));
+        return Ok(answer(
+            run,
+            StemsStatus::Accepted,
+            Some(StemsReason::AlreadyParses),
+            Vec::new(),
+            false,
+            0,
+        ));
     }
     if outcome.invalid_shape {
         run.note(limit_code(pg_analyzer::LimitReason::InvalidShape));
     }
-    if morpher.lexical_patterns().is_empty() {
-        return Ok(answer(run, StemsStatus::Unavailable, Vec::new(), false));
+    if outcome.wildcard.unwritable > 0 {
+        run.note("stems_unwritable".to_string());
     }
-    let mut stems = guessed_stems(&outcome);
-    if stems.len() > MAX_STEMS_TRIED {
-        stems.truncate(MAX_STEMS_TRIED);
-        run.note("stems_capped".to_string());
+    if outcome.wildcard.hidden_left_out {
+        run.note("hidden_segments_left_out".to_string());
     }
-    let grammar = session.grammar();
-    // Each candidate stem with the classes its pattern offers; a stem outside the orthography cannot be stored.
-    let mut candidates: Vec<(String, Vec<&ClassSignature>)> = Vec::new();
-    for guessed in &stems {
-        let pattern_entry = guessed
-            .pattern
-            .and_then(|id| grammar.entries.iter().find(|entry| entry.morpheme.0 == id));
-        let Some(entry) = pattern_entry else { continue };
-        let mut classes = lexicon.catalog().for_pattern_entry(grammar, entry);
-        if classes.len() > MAX_CLASSES_PER_STEM {
-            classes.truncate(MAX_CLASSES_PER_STEM);
-            run.note("classes_capped".to_string());
-        }
-        if classes.is_empty() || pg_lexicon::validate_shape(grammar, &guessed.stem).is_err() {
+    let not_tried = outcome.wildcard.not_tried;
+    if not_tried > 0 {
+        run.note("classes_capped".to_string());
+    }
+    // One choice per stem and class: the reading with the fewest morphemes.
+    let mut best: HashMap<(String, SignatureId), Ranked> = HashMap::new();
+    for analysis in &outcome.structured {
+        let Some((stem, class)) = stem_and_class(session, lexicon, analysis) else {
+            continue;
+        };
+        // The preview takes the stem as NFD text, which the orthography must be able to write.
+        let nfd: String = stem.nfd().collect();
+        if pg_lexicon::validate_shape(session.grammar(), &nfd).is_err() {
             continue;
         }
-        candidates.push((guessed.stem.clone(), classes));
-    }
-    if candidates.is_empty() {
-        return Ok(answer(run, StemsStatus::None, Vec::new(), false));
-    }
-    let ids: Vec<Vec<SignatureId>> = candidates
-        .iter()
-        .map(|(_, classes)| classes.iter().map(|class| class.id.clone()).collect())
-        .collect();
-    let previews: Vec<PreviewCandidate<'_>> = candidates
-        .iter()
-        .zip(&ids)
-        .map(|((stem, _), signatures)| PreviewCandidate { stem, signatures })
-        .collect();
-    // One morpher answers for every candidate: the request builds an engine once, not once per stem.
-    if run.stop_now() {
-        return Ok(answer(run, StemsStatus::None, Vec::new(), false));
-    }
-    let preview = lexicon.preview_morpher(&previews).map_err(preview_error)?;
-    let Some(outcome) = run.parse(&preview, word, &ParseOptions::default()) else {
-        return Ok(answer(run, StemsStatus::None, Vec::new(), false));
-    };
-    let readings: Vec<(Option<(String, SignatureId)>, &WordAnalysis)> = outcome
-        .structured
-        .iter()
-        .map(|analysis| (preview_choice(analysis), analysis))
-        .collect();
-    let mut ranked: Vec<Ranked> = Vec::new();
-    for (stem, classes) in &candidates {
-        for (rank, class) in classes.iter().enumerate() {
-            let best = readings
-                .iter()
-                .filter(|(used, _)| {
-                    used.as_ref()
-                        .is_some_and(|(s, id)| s == stem && *id == class.id)
-                })
-                .map(|(_, analysis)| stem_parse(session, stem, analysis))
-                .min_by_key(|parse| parse.morphemes.len());
-            if let Some(parse) = best {
-                ranked.push(Ranked {
-                    choice: StemChoice {
-                        stem: stem.nfc().collect(),
-                        class: StemClass::new(grammar, (*class).clone()),
-                        parse,
-                    },
-                    class_rank: rank,
-                });
-            }
+        let parse = stem_parse(session, &stem, analysis);
+        let key = (stem.clone(), class.id.clone());
+        if best
+            .get(&key)
+            .is_some_and(|kept| kept.choice.parse.morphemes.len() <= parse.morphemes.len())
+        {
+            continue;
         }
+        best.insert(
+            key,
+            Ranked {
+                choice: StemChoice {
+                    stem: stem.nfc().collect(),
+                    class: StemClass::new(session.grammar(), class.clone()),
+                    parse,
+                },
+            },
+        );
     }
+    let mut ranked: Vec<Ranked> = best.into_values().collect();
     ranked.sort_by(|a, b| {
         a.choice
             .parse
             .morphemes
             .len()
             .cmp(&b.choice.parse.morphemes.len())
-            .then(a.class_rank.cmp(&b.class_rank))
             .then(
                 b.choice
                     .class
@@ -574,6 +580,7 @@ fn propose(
                     .id
                     .cmp(&b.choice.class.signature.id),
             )
+            .then(a.choice.stem.cmp(&b.choice.stem))
     });
     // Two patterns can offer the same stem and class; the better-ranked one stays.
     let mut seen: Vec<(String, SignatureId)> = Vec::new();
@@ -583,15 +590,20 @@ fn propose(
         seen.push(key);
         fresh
     });
-    let more = ranked.len() > limit;
+    let unoffered = ranked.len() > limit;
     ranked.truncate(limit);
     let choices: Vec<StemChoice> = ranked.into_iter().map(|r| r.choice).collect();
+    // One stopReason per word: a parse bound first, then the cap, then `max_choices` (the cap still shows in `limits` and `classesNotTried`).
+    if not_tried > 0 {
+        run.stop.get_or_insert(StopReason::ClassesCapped);
+    }
+    let more = unoffered || outcome.wildcard.settled_early;
     let status = if choices.is_empty() {
         StemsStatus::None
     } else {
         StemsStatus::Choices
     };
-    Ok(answer(run, status, choices, more))
+    Ok(answer(run, status, None, choices, more, not_tried))
 }
 
 fn lexicon_error(error: pg_lexicon::StructuredError) -> ErrorBody {
@@ -638,6 +650,7 @@ fn preview(
     let answer = |run: &Run<'_>, parse: Option<StemParse>| StemsAnswer {
         word: word.nfc().collect(),
         form,
+        reason: None,
         status: if parse.is_some() {
             StemsStatus::Choices
         } else {
@@ -654,6 +667,7 @@ fn preview(
         complete: run.stop.is_none(),
         stop_reason: run.stop,
         limits: run.limits.clone(),
+        classes_not_tried: None,
     };
     if stem.is_empty() || pg_lexicon::validate_shape(session.grammar(), &stem).is_err() {
         // A stem the orthography cannot write is a stem that does not parse the word, not a broken request.
@@ -711,6 +725,10 @@ pub(crate) fn run(
     }
     let words = request.words.as_deref().unwrap_or_default();
     let limit = request.limit.unwrap_or(DEFAULT_LIMIT);
+    // One wildcard parser serves every word of the request: the classes and `limit` are request-wide.
+    let wildcards = lexicon
+        .wildcard_morpher(MAX_WILDCARD_SYNTH, limit)
+        .map_err(lexicon_error)?;
     let mut results = Vec::with_capacity(words.len());
     let mut stop = None;
     for text in words {
@@ -727,7 +745,7 @@ pub(crate) fn run(
         }
         let nfd: String = text.nfd().collect();
         let (word, form) = searched_form(&mut run, &morpher, &nfd);
-        let answer = propose(session, lexicon, &mut run, &word, form, limit)?;
+        let answer = propose(session, lexicon, &mut run, &word, form, limit, &wildcards)?;
         // A word cut short by the request's own deadline or a cancel is not finished: the client resumes at it.
         if matches!(run.stop, Some(StopReason::Deadline | StopReason::Cancelled)) {
             match run.request_ended() {
