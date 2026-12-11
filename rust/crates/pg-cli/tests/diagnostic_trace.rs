@@ -27,13 +27,22 @@ const GRAMMAR: &str = include_str!("../../pg-parse/tests/data/trace-family.xml")
 const ALLOMORPH_BLOCKED: &str =
     include_str!("../../pg-service/tests/data/trace-allomorph-blocked.xml");
 const SYNTHESIS_STOPS: &str = include_str!("data/trace-synthesis-stops.xml");
+const DISJUNCTIVE_CELL: pg_conformance_fixtures::SuiteCell = pg_conformance_fixtures::SuiteCell {
+    case: "same-form-allomorphs-by-class",
+    suffix: "fe",
+    letters: &[
+        ("a", "p"),
+        ("b", "q"),
+        ("k", "v"),
+        ("n", "w"),
+        ("s", "x"),
+        ("u", "z"),
+    ],
+};
+
+/// The `fe` cell of the suite case `edge-cases/same-form-allomorphs-by-class`; its words are spelled with the cell's letters.
 fn disjunctive_synthesis() -> String {
-    // The suite fixture sillsdev/fieldworks-parser-conformance edge-cases/disjunctive-folded-env-blocks.
-    std::fs::read_to_string(
-        pg_conformance_fixtures::suite_root()
-            .join("edge-cases/disjunctive-folded-env-blocks/grammar.xml"),
-    )
-    .expect("conformance suite fixture")
+    DISJUNCTIVE_CELL.load_grammar_xml()
 }
 
 fn run(args: &[&str]) -> Output {
@@ -419,19 +428,23 @@ fn the_blocked_stop_names_the_later_allomorph_as_blocked_and_the_earlier_as_bloc
 
 #[test]
 fn a_disjunctive_break_before_the_analysed_allomorph_is_a_typed_stop() {
-    let data = parse(&disjunctive_synthesis(), "banku", &[]);
+    let data = parse(
+        &disjunctive_synthesis(),
+        &DISJUNCTIVE_CELL.word("banku"),
+        &[],
+    );
     let (blocked, blocker) = blocked_pair_at(&data, "morphology");
     assert!(
-        blocked.ends_with(&allomorph_index(&disjunctive_synthesis(), "subKu")),
+        blocked.ends_with(&allomorph_index(&disjunctive_synthesis(), "subKu_fe")),
         "blocked {blocked}"
     );
     assert!(
-        blocker.ends_with(&allomorph_index(&disjunctive_synthesis(), "subKa")),
+        blocker.ends_with(&allomorph_index(&disjunctive_synthesis(), "subKa_fe")),
         "blocker {blocker}"
     );
     assert_eq!(data[data.len() - 2]["search"]["outputCount"], 0);
     for word in ["basku", "banka", "ban"] {
-        let data = parse(&disjunctive_synthesis(), word, &[]);
+        let data = parse(&disjunctive_synthesis(), &DISJUNCTIVE_CELL.word(word), &[]);
         assert!(
             data.iter().all(|row| row["reason"] != "allomorph_blocked"),
             "{word}"
@@ -476,13 +489,19 @@ fn the_disjunctive_break_changes_no_parse() {
     let grammar = temp.path().join("grammar.xml");
     fs::write(&grammar, disjunctive_synthesis()).unwrap();
     for (word, line) in [
-        ("banku", "banku\t-"),
-        ("basku", "basku\tBAS+DAT|basku"),
-        ("banka", "banka\tBAN+DAT|banka"),
-        ("ban", "ban\tBAN|ban"),
+        ("banku", "-"),
+        ("basku", "BAS_fe+DAT_fe|"),
+        ("banka", "BAN_fe+DAT_fe|"),
+        ("ban", "BAN_fe|"),
     ] {
-        let out = run(&["parse", grammar.to_str().unwrap(), word]);
+        let word = DISJUNCTIVE_CELL.word(word);
+        let out = run(&["parse", grammar.to_str().unwrap(), &word]);
         success(&out);
+        let line = if line == "-" {
+            format!("{word}\t-")
+        } else {
+            format!("{word}\t{line}{word}")
+        };
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim_end(), line);
     }
 }
@@ -1057,7 +1076,11 @@ fn describe_advertises_exactly_the_tuples_emitted_by_the_cli() {
         parse(&early_root_grammar(), AMBIGUOUS_ROOTLESS_WORD, &[]),
         parse(&nonblocking_grammar(), "kibes", &[]),
         parse(ALLOMORPH_BLOCKED, "wakta", &[]),
-        parse(&disjunctive_synthesis(), "banku", &[]),
+        parse(
+            &disjunctive_synthesis(),
+            &DISJUNCTIVE_CELL.word("banku"),
+            &[],
+        ),
     ];
     let alternatives = lookup_alternative_grammars().map(|xml| parse(&xml, "kibes", &[]));
     let emitted: BTreeSet<_> = fixtures

@@ -616,7 +616,7 @@ The `mutate`/`parse` live proof reads the same suite root (this repo's `conforma
 `$env:HC_CONFORMANCE_SUITE`). Skipped (with reason) only when FieldWorks itself is absent, or when
 `conformance\edge-cases\deep-optional-affix-nesting\grammar.xml` isn't found there; it
 separately tries a short list of `conformance\edge-cases\*` fixtures with a `SegmentNaturalClass`
-(`disjunctive-recheck`, `free-fluctuating-allomorph-pair`, `strrep-identity`, `diacritic-segments`,
+(`disjunctive-recheck`, `strrep-identity`, `diacritic-segments`,
 `loader-pattern-shapes`, in that order) for its referenced-phoneme refusal probe, using the first
 one that authors successfully and reporting which.
 

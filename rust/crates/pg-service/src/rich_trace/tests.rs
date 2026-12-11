@@ -822,13 +822,15 @@ fn a_blocked_allomorph_names_both_allomorphs_in_the_evidence() {
             "wakta",
         ),
         (
-            std::fs::read_to_string(
-                pg_conformance_fixtures::suite_root()
-                    .join("edge-cases/disjunctive-folded-env-blocks/grammar.xml"),
-            )
-            .expect("conformance suite fixture")
+            // The `fe` cell of the suite case `same-form-allomorphs-by-class`; `banku` is `qpwvz` in its letters.
+            pg_conformance_fixtures::SuiteCell {
+                case: "same-form-allomorphs-by-class",
+                suffix: "fe",
+                letters: &[],
+            }
+            .load_grammar_xml()
             .as_str(),
-            "banku",
+            "qpwvz",
         ),
     ] {
         let details = trace_details_for(xml, word);

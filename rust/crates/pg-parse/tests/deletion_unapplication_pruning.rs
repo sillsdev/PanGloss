@@ -136,22 +136,31 @@ fn a_pair_of_deleted_segments_is_found_with_or_without_the_rule_that_follows() {
     }
 }
 
-/// `prHiatusI` deletes `i` after a high vowel, so `TUKI`, `TUIIKI`, `TUIIIKI` and `TUIIIIKI` all surface as `tuki`: the star finds all four at every DelReapps, where hc.dll finds one, three or four (suite fixture `deletion-reapplications`).
+/// `prHiatusI` deletes `i` after a high vowel, so `TUKI`, `TUIIKI`, `TUIIIKI` and `TUIIIIKI` all surface as `tuki`: the star finds all four at every DelReapps, where hc.dll finds one, three or four (suite fixture `deletion-cells-affix`, cell `rea14`: `tuki` spelled `λμκe`).
 #[test]
 fn a_run_of_deleted_vowels_is_found_whole_at_every_delreapps() {
-    let fixture = pg_conformance_fixtures::require_fixture("edge-cases", "deletion-reapplications");
-    let mut grammar = std::sync::Arc::new(fixture.load_grammar());
+    let cell = pg_conformance_fixtures::SuiteCell {
+        case: "deletion-cells-affix",
+        suffix: "rea14",
+        letters: &[],
+    };
+    let mut grammar = std::sync::Arc::new(cell.load_grammar());
     for (delreapps, hc_dll) in [(0, 1), (1, 3), (2, 4)] {
         std::sync::Arc::get_mut(&mut grammar)
             .expect("sole owner")
             .deletion_reapplications = delreapps;
         assert_eq!(
-            root_ids(&grammar, "tuki", true),
-            ["TUIIIIKI", "TUIIIKI", "TUIIKI", "TUKI"],
+            root_ids(&grammar, "λμκe", true),
+            [
+                "TUIIIIKI_rea14",
+                "TUIIIKI_rea14",
+                "TUIIKI_rea14",
+                "TUKI_rea14"
+            ],
             "DelReapps {delreapps}"
         );
         assert_eq!(
-            root_ids(&grammar, "tuki", false).len(),
+            root_ids(&grammar, "λμκe", false).len(),
             hc_dll,
             "hc.dll at DelReapps {delreapps}"
         );

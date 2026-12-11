@@ -159,7 +159,7 @@ fn reachable_variant_coverage_does_not_regress() {
         "variant inventory changed; review the new obligations"
     );
     assert!(
-        // partial-class-disagree-bounded-ltr-left and partial-class-disagree-bounded-ltr-left cover the three unlowerable variant fixture gaps.
+        // nullable-disagree-bounded-ltr-left and nullable-disagree-bounded-ltr-left cover the three unlowerable variant fixture gaps.
         missing_fixture <= 3,
         "{missing_fixture} obligations lack passing fixtures, exceeding 3"
     );

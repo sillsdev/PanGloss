@@ -493,7 +493,7 @@ fn fuzz_units() -> Vec<Unit> {
 }
 
 /// Fixtures whose cascade build does not finish in test time, as the W6 whole-rule gate skips them (its `SPREAD` list in `cascade_fuzz/whole_rule.rs`).
-const HEAVY: &[&str] = &["machine:edge-cases/ambiguous-disagree-feature-class-bounded-rtl"];
+const HEAVY: &[&str] = &["machine:edge-cases/nullable-disagree-bounded-ltr-left"];
 
 /// The first words of a fixture's list that its edits are asked about, so one long list cannot set the run's cost.
 const CONFORMANCE_WORDS: usize = 60;

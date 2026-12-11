@@ -108,8 +108,11 @@ enum Engine {
     Screen(&'static CascadeAnalyzer, Box<Screen>, Box<Screen>),
 }
 
-/// The grammar whose 2,335-row alphabet takes 17 s and 566 MB to build: the screen's per-operation caps refuse it by name (`cascade_w6_fuzz`), so this gate builds it with them off to keep checking its screen.
-const UNCAPPED_LABEL: &str = "machine:edge-cases/ambiguous-disagree-feature-class-bounded-rtl";
+/// The grammars the screen's per-operation caps refuse by name (a 2,335-row alphabet folded into the first; one operation of 1,029,937 units in the second; `cascade_w6_fuzz`), so this gate builds them with the caps off to keep checking their screens.
+const UNCAPPED_LABELS: [&str; 2] = [
+    "machine:edge-cases/nullable-disagree-bounded-ltr-left",
+    "machine:edge-cases/simultaneous-subrule-genuine-overlap",
+];
 
 fn engine(
     label: &str,
@@ -125,7 +128,7 @@ fn engine(
         return Engine::Refused(construct_reason(first.construct));
     }
     let mut meter = BuildMeter::default_limits();
-    let caps = if label == UNCAPPED_LABEL {
+    let caps = if UNCAPPED_LABELS.contains(&label) {
         OpCaps::NONE
     } else {
         OpCaps::SCREEN

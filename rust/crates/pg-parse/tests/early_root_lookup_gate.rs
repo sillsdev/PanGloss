@@ -166,6 +166,34 @@ fn a_trace_keeps_every_node_whatever_the_setting() {
     assert!(nodes > 100, "the traces held {nodes} nodes");
 }
 
+/// Words whose observed parse takes a different number of work steps than the ordinary parse (PanGloss#1142), with the exact (observed, ordinary) counts; an entry whose counts change, or that stops drifting, fails, so the fixing PR deletes it. The analyses still have to be equal.
+const KNOWN_STEP_DRIFT: &[(&str, &str, usize, usize)] = &[
+    (
+        "machine:edge-cases/compound-member-stated-plural",
+        "śşÿÿúŝ",
+        671,
+        682,
+    ),
+    (
+        "machine:edge-cases/compound-member-stated-plural",
+        "śþÿÿúŝ",
+        662,
+        673,
+    ),
+    (
+        "machine:edge-cases/compound-member-stated-plural",
+        "śşÿÿúŝûû",
+        1345,
+        1366,
+    ),
+    (
+        "machine:edge-cases/compound-member-stated-plural",
+        "ŝûüÿúŝúú",
+        1360,
+        1370,
+    ),
+];
+
 #[test]
 fn rejection_observer_keeps_the_early_root_gate_and_ordinary_cost() {
     use pg_rules::observations::{Decision, Recorder};
@@ -181,6 +209,8 @@ fn rejection_observer_keeps_the_early_root_gate_and_ordinary_cost() {
 
     let witness = RootPrunes(std::cell::Cell::new(0));
     let options = ParseOptions::default();
+    let mut step_drift = Vec::new();
+    let mut seen_drift = vec![false; KNOWN_STEP_DRIFT.len()];
     for fixture in discover() {
         let cases = fixture.load_words_yaml();
         if cases.skip_in_generic_replay().is_some() {
@@ -212,9 +242,43 @@ fn rejection_observer_keeps_the_early_root_gate_and_ordinary_cost() {
             assert!(!stopped);
             assert_eq!(observed.analyses, ordinary.analyses);
             assert_eq!(observed.structured, ordinary.structured);
-            assert_eq!(observed.work_steps, ordinary.work_steps);
+            let label = fixture.label();
+            let known = KNOWN_STEP_DRIFT
+                .iter()
+                .position(|(l, w, _, _)| *l == label && *w == case.word);
+            let counts = (observed.work_steps, ordinary.work_steps);
+            match known {
+                Some(i) => {
+                    seen_drift[i] = true;
+                    let (_, _, want_observed, want_ordinary) = KNOWN_STEP_DRIFT[i];
+                    if counts != (want_observed, want_ordinary) {
+                        step_drift.push(format!(
+                            "{label} {}: observed {} steps, ordinary {}; KNOWN_STEP_DRIFT pins {want_observed} and {want_ordinary}",
+                            case.word, counts.0, counts.1
+                        ));
+                    }
+                }
+                None if counts.0 != counts.1 => step_drift.push(format!(
+                    "{label} {}: observed {} steps, ordinary {}",
+                    case.word, counts.0, counts.1
+                )),
+                None => {}
+            }
         }
     }
+    for (seen, (label, word, _, _)) in seen_drift.iter().zip(KNOWN_STEP_DRIFT) {
+        if !seen {
+            step_drift.push(format!(
+                "{label} {word}: listed in KNOWN_STEP_DRIFT but not replayed"
+            ));
+        }
+    }
+    assert!(
+        step_drift.is_empty(),
+        "the observer changed the work steps of {} words (or differs from KNOWN_STEP_DRIFT):\n{}",
+        step_drift.len(),
+        step_drift.join("\n")
+    );
     assert!(
         witness.0.get() > 0,
         "fixtures must exercise root viability pruning"

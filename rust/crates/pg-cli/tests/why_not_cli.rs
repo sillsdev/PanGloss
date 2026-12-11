@@ -267,14 +267,27 @@ fn data(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// The `fe` cell of the suite case `edge-cases/same-form-allomorphs-by-class`, as a grammar file; its words are spelled with the cell's letters.
 fn disjunctive_fixture() -> String {
-    // The suite fixture sillsdev/fieldworks-parser-conformance edge-cases/disjunctive-folded-env-blocks.
-    pg_conformance_fixtures::suite_root()
-        .join("edge-cases/disjunctive-folded-env-blocks/grammar.xml")
-        .to_str()
-        .unwrap()
-        .to_string()
+    static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    let dir = DIR.get_or_init(|| tempfile::tempdir().unwrap());
+    let path = dir.path().join("disjunctive-fe.xml");
+    std::fs::write(&path, DISJUNCTIVE_CELL.load_grammar_xml()).unwrap();
+    path.to_str().unwrap().to_string()
 }
+
+const DISJUNCTIVE_CELL: pg_conformance_fixtures::SuiteCell = pg_conformance_fixtures::SuiteCell {
+    case: "same-form-allomorphs-by-class",
+    suffix: "fe",
+    letters: &[
+        ("a", "p"),
+        ("b", "q"),
+        ("k", "v"),
+        ("n", "w"),
+        ("s", "x"),
+        ("u", "z"),
+    ],
+};
 
 fn answer_on(grammar: &str, word: &str, args: &[&str]) -> Value {
     let o = Command::new(BIN)
@@ -878,7 +891,11 @@ fn every_declared_kind_is_really_answered_and_the_rest_are_unknown() {
             "kibuton",
             &["--expect", "eKib,mrPast2,mrPl"],
         ),
-        answer_on(&disjunctive_fixture(), "banku", &["--expect", "eBan,mrDat"]),
+        answer_on(
+            &disjunctive_fixture(),
+            &DISJUNCTIVE_CELL.word("banku"),
+            &["--expect", "eBan_fe,mrDat_fe"],
+        ),
         answer_on(
             "why-not-pos-clash.xml",
             "lost",
@@ -1151,7 +1168,11 @@ fn a_json_choice_with_neither_id_nor_guid_or_half_a_guid_is_an_error() {
 
 #[test]
 fn a_disjunctive_break_before_the_analysed_allomorph_is_a_named_other_gate() {
-    let r = answer_on(&disjunctive_fixture(), "banku", &["--expect", "eBan,mrDat"]);
+    let r = answer_on(
+        &disjunctive_fixture(),
+        &DISJUNCTIVE_CELL.word("banku"),
+        &["--expect", "eBan_fe,mrDat_fe"],
+    );
     assert_eq!(failure_kind(&r), "other_gate", "{r}");
     assert!(
         r["failure"]["hc_reason"].is_null(),
@@ -1160,22 +1181,26 @@ fn a_disjunctive_break_before_the_analysed_allomorph_is_a_named_other_gate() {
     assert_eq!(r["failure"]["gate"], "disjunctive_allomorph", "{r}");
     assert_eq!(r["failure"]["provenance"], "derived", "{r}");
     assert_eq!(r["failure"]["object"]["type"], "allomorph", "{r}");
-    assert_eq!(r["failure"]["object"]["id"], "subKu", "{r}");
+    assert_eq!(r["failure"]["object"]["id"], "subKu_fe", "{r}");
     assert_eq!(r["failure"]["position"], 1, "{r}");
     let morphs = r["failure"]["morphs"].as_array().unwrap();
     assert_eq!(morphs.len(), 2, "{r}");
-    assert_eq!(morphs[0]["allomorph"], "subKu", "blocked first: {r}");
-    assert_eq!(morphs[1]["allomorph"], "subKa", "blocker second: {r}");
+    assert_eq!(morphs[0]["allomorph"], "subKu_fe", "blocked first: {r}");
+    assert_eq!(morphs[1]["allomorph"], "subKa_fe", "blocker second: {r}");
 }
 
 #[test]
 fn the_parses_beside_a_disjunctive_break_are_still_accepted() {
     for (word, expect) in [
-        ("basku", "eBas,mrDat"),
-        ("banka", "eBan,mrDat"),
-        ("ban", "eBan"),
+        ("basku", "eBas_fe,mrDat_fe"),
+        ("banka", "eBan_fe,mrDat_fe"),
+        ("ban", "eBan_fe"),
     ] {
-        let r = answer_on(&disjunctive_fixture(), word, &["--expect", expect]);
+        let r = answer_on(
+            &disjunctive_fixture(),
+            &DISJUNCTIVE_CELL.word(word),
+            &["--expect", expect],
+        );
         assert_eq!(r["result"], "accepted", "{word}: {r}");
     }
 }

@@ -8,16 +8,29 @@ use pg_shape::Shape;
 
 use pg_grammar_model::model::MorphemeId;
 
-fn load_grammar(name: &str) -> Grammar {
-    pg_conformance_fixtures::require_fixture("edge-cases", name).load_grammar()
-}
+const NULL_PREFIX: pg_conformance_fixtures::SuiteCell = pg_conformance_fixtures::SuiteCell {
+    case: "null-prefix-root-initial-deletion-later-suffix",
+    suffix: "nullprefix",
+    letters: &[],
+};
+
+const EPENTHESIS: pg_conformance_fixtures::SuiteCell = pg_conformance_fixtures::SuiteCell {
+    case: "null-prefix-root-initial-deletion-later-suffix",
+    suffix: "epenth",
+    letters: &[("a", "h"), ("p", "j"), ("s", "k"), ("t", "l")],
+};
 
 fn null_prefix_grammar() -> Grammar {
-    load_grammar("null-prefix-root-initial-deletion-later-suffix")
+    NULL_PREFIX.load_grammar()
 }
 
 fn epenthesis_grammar() -> Grammar {
-    load_grammar("epenthesis-beside-prefix-then-prefix-deletion")
+    EPENTHESIS.load_grammar()
+}
+
+/// A word written in the original letters, spelled in the epenthesis cell's.
+fn ep(text: &str) -> String {
+    EPENTHESIS.word(text)
 }
 
 const ROOT: u32 = 100;
@@ -146,13 +159,13 @@ fn an_optional_deleted_node_leaves_no_gap() {
 fn epenthesis_then_prefix_deletion() -> (Grammar, Word) {
     let g = epenthesis_grammar();
     let (prefix, _) = rules(&g);
-    let mut word = synthesize(&g, &root_word(&g, "sa"), prefix).remove(0);
-    let inserted = synthesize(&g, &root_word(&g, "asa"), prefix).remove(0);
+    let mut word = synthesize(&g, &root_word(&g, &ep("sa")), prefix).remove(0);
+    let inserted = synthesize(&g, &root_word(&g, &ep("asa")), prefix).remove(0);
     word.remap_morph_orders(word.shape.len(), &keys(3, &[], &[0]));
     word.shape = inserted.shape;
     let old_len = word.shape.len();
     word.remap_morph_orders(old_len, &keys(4, &[0], &[]));
-    word.shape = shape(&g, "asa");
+    word.shape = shape(&g, &ep("asa"));
     (g, word)
 }
 
@@ -179,7 +192,7 @@ fn an_epenthetic_node_at_a_morphs_edge_does_not_keep_the_morph() {
 #[test]
 fn an_epenthetic_node_strictly_inside_a_morph_keeps_it() {
     let g = epenthesis_grammar();
-    let mut word = root_word(&g, "sasa");
+    let mut word = root_word(&g, &ep("sasa"));
     word.remap_morph_orders(word.shape.len(), &keys(4, &[], &[1]));
     assert!(word.extras.bare_nodes().is_empty());
     let old_len = word.shape.len();
@@ -194,10 +207,10 @@ fn an_epenthetic_node_strictly_inside_a_morph_keeps_it() {
 #[test]
 fn an_insertion_at_the_edge_is_bare_and_follows_the_node_through_later_rewrites() {
     let g = epenthesis_grammar();
-    let mut word = root_word(&g, "sa");
+    let mut word = root_word(&g, &ep("sa"));
     word.remap_morph_orders(word.shape.len(), &keys(2, &[], &[1]));
     assert_eq!(word.extras.bare_nodes(), &[2]);
-    word.shape = shape(&g, "saa");
+    word.shape = shape(&g, &ep("saa"));
     word.remap_morph_orders(word.shape.len(), &[1, 2, 4, 6]);
     assert_eq!(word.extras.bare_nodes(), &[0, 3]);
 }
@@ -235,7 +248,7 @@ fn a_morph_span_ends_before_a_bare_node_at_its_right_edge() {
 #[test]
 fn a_swap_moves_bare_nodes_but_leaves_deleted_gaps_in_place() {
     let g = epenthesis_grammar();
-    let mut word = root_word(&g, "sapt");
+    let mut word = root_word(&g, &ep("sapt"));
     word.extras.set_shape_marks(vec![1, 4], vec![0, 3]);
     word.reorder_morphs(&[0, 2, 1, 3, 4, 5]);
     assert_eq!(word.extras.bare_nodes(), &[1, 3]);

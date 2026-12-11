@@ -179,7 +179,7 @@ Both gaps are now closed: `Simultaneous` loads and has real synthesis semantics
 `(classify(rule, sr), rule.mode)`, collecting every accepted match against one pristine snapshot
 before applying any of them (mirroring C#'s `SimultaneousPhonologicalPatternRule.Apply` exactly),
 instead of `syn_feature`'s find-one-then-rescan Iterative shape. Oracle-verified via the
-`rewrite/simultaneous-feeding`/`simultaneous-feeding-control-iterative` conformance fixtures.
+`rewrite/simultaneous-feeding`/`simultaneous-feeding` conformance fixtures.
 
 ## `deletion_rules_multi_position_reinsertion`: reinsertion is a single pass, not enumerated
 

@@ -162,12 +162,12 @@ fn resolve_alpha_tuples_surviving_count_reflects_the_owning_table_not_table_zero
 fn ambiguous_disagreement_still_refuses_unsupported_class_shapes() {
     // The suite case holds six cells in one grammar; this one is the right-to-left rule with a right-hand class.
     let fixture = pg_conformance_fixtures::SuiteCell {
-        case: "partial-class-disagree-bounded-ltr-left",
-        suffix: "bounded-rtl-right",
+        case: "nullable-disagree-bounded-ltr-left",
+        suffix: "bounded-rtl-right_pc",
         letters: &[],
     };
     let xml = fixture.load_grammar_xml();
-    let cell = "_bounded-rtl-right";
+    let cell = "_bounded-rtl-right_pc";
     let class_start = xml
         .find(&format!("<SegmentNaturalClass id=\"ncVowel{cell}\">"))
         .expect("fixture has its explicit vowel class");

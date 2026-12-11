@@ -22,26 +22,24 @@ edge-cases/simultaneous-epenthesis-cascade
 # docs/divergences/132-metathesis-analysis-pairs-a-switch-with-a-restored-segment.md; the cargo gate grades them on the suite's `reference-defect` rows (`intended`), which the C# driver cannot, so this ID stays here.
 edge-cases/metathesis-deletion-restores-segment-between-switches
 
-# edge-cases/metathesis-boundary-right-to-left-prefix -- the words `ts`, `+ts`, `t+s`, `gf` and `+gf`: a right-to-left
+# edge-cases/metathesis-boundary-null-prefix -- the words `ts`, `+ts`, `t+s`, `gf` and `+gf`: a right-to-left
 # swap across a prefix or suffix boundary. hc.dll hands the skipped boundary to the first switch matched and moves
 # it ahead of the swap (`+?ts`); PanGloss keeps the boundary between the switches (`t+?s`), the answer a fixed Machine
 # gives (sillsdev/machine#649, #725). Planned difference: docs/divergences/137-rtl-metathesis-synthesis-boundary-between-switches.md;
 # the cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
-edge-cases/metathesis-boundary-right-to-left-prefix
+edge-cases/metathesis-boundary-null-prefix
 
-# edge-cases/metathesis-boundary-context-left-right-to-left -- the words `ats`, `at+s` and `a+ts`: a right-to-left swap
+# edge-cases/metathesis-boundary-null-prefix -- the words `ats`, `at+s` and `a+ts`: a right-to-left swap
 # after a context node. hc.dll gives the skipped boundary between the context and the earlier switch to that switch's
 # group and moves it behind the swap (`at+?s`); PanGloss leaves it ahead of the pair (`a+?ts`), the answer a fixed Machine
 # and hc.dll's left-to-right control give (sillsdev/machine#649, #725). Planned difference: docs/divergences/137-rtl-metathesis-synthesis-boundary-between-switches.md;
 # the cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
-edge-cases/metathesis-boundary-context-left-right-to-left
 
-# edge-cases/metathesis-middle-context-boundary-right-to-left -- the words `tps` and `tp+s`: a right-to-left swap with a
+# edge-cases/metathesis-boundary-null-prefix, cell rtlmiddle -- the words `ljk` and `lj+k` (`tps` and `tp+s` before the fold): a right-to-left swap with a
 # boundary between the middle context node and the later switch. hc.dll drops the middle context (machine#619) and hands
 # the skipped boundary to the later switch's group (machine#649), so it gives no parse to any swapped word; PanGloss keeps
 # the boundary in place (`tp+?s`), the answer a fixed Machine gives (#769). Planned difference:
 # docs/divergences/137-rtl-metathesis-synthesis-boundary-between-switches.md; graded on the suite's `reference-defect` rows (`intended`); the C# driver cannot, so this fixture ID stays here.
-edge-cases/metathesis-middle-context-boundary-right-to-left
 
 # staging:edge-cases/family-blocked-generation -- hc.dll reports B twice for `aat` (the plain lookup of B and the
 # blocked A+T, whose fresh B seed is not value-equal to the looked-up one); PanGloss deduplicates by WordKey
@@ -62,24 +60,21 @@ edge-cases/metathesis-swap-then-gap
 # docs/divergences/132-metathesis-analysis-pairs-a-switch-with-a-restored-segment.md; the cargo gate grades them on the suite's `reference-defect` rows (`intended`), which the C# driver cannot, so this ID stays here.
 edge-cases/pos-scoped-deletion-blocks-metathesis
 
-# edge-cases/metathesis-middle-context-restored-optional -- the words `asa` and `+asa` (PanGloss #763): hc.dll's analysis of `s t a -> a t s` joins the optional `p` that `pd` restores next to the right switch to that switch and pairs it with the left one, so it cannot undo the swap and has no parse
+# edge-cases/metathesis-swap-then-gap -- the words `asa` and `+asa` (PanGloss #763): hc.dll's analysis of `s t a -> a t s` joins the optional `p` that `pd` restores next to the right switch to that switch and pairs it with the left one, so it cannot undo the swap and has no parse
 # (sillsdev/machine#649; the suite rows are empty and status.yaml records `R0|asa`, `PRE+R0|+?asa` as the intended answers). PanGloss lets the middle node match the restored optional `t` and gives them. Planned difference:
 # docs/divergences/132-metathesis-analysis-pairs-a-switch-with-a-restored-segment.md.
 # The cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
-edge-cases/metathesis-middle-context-restored-optional
 
 # edge-cases/metathesis-skipped-optional-both-pairings and its -rtl sibling -- (from fpc #110, pinned by this bump). Owner-approved deliberate divergence: #614 landed 2026-12-02 23:13 by owner decision (grammars-rig/OWNER-DECISIONS.md:167, PanGloss #392 decided as A). The suite rows are the reference's
 # (sillsdev/machine#649 keeps one pairing of a skipped optional node) and status.yaml records the extra analyses as the intended answer; PanGloss
 # reports both pairings on purpose (#392). Planned difference: docs/divergences/132-metathesis-analysis-pairs-a-switch-with-a-restored-segment.md;
 # the cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
 edge-cases/metathesis-skipped-optional-both-pairings
-edge-cases/metathesis-skipped-optional-both-pairings-rtl
 
-# edge-cases/metathesis-deletion-restores-segment-between-switches-rtl -- the words `ats`, `atsa`, `at+s`, `at+sa`, `a+ts` and `a+tsa`: hc.dll hands the skipped boundary between the
+# edge-cases/metathesis-deletion-restores-segment-between-switches -- the words `ats`, `atsa`, `at+s`, `at+sa`, `a+ts` and `a+tsa`: hc.dll hands the skipped boundary between the
 # switches to the first switch matched and moves it ahead of the swap; PanGloss keeps it between the switches, the answer a fixed Machine gives
 # (sillsdev/machine#649, #725). Planned difference: docs/divergences/137-rtl-metathesis-synthesis-boundary-between-switches.md;
 # the cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
-edge-cases/metathesis-deletion-restores-segment-between-switches-rtl
 
 # edge-cases/infix-split-root-allomorph-environment -- the word `ginabas`: hc.dll tests the root allomorph's disjunctive environment at each infix piece and gives no parse;
 # PanGloss tests it over the whole root, the answer a fixed Machine gives (sillsdev/machine#630, PanGloss #782). Planned difference:
@@ -87,14 +82,12 @@ edge-cases/metathesis-deletion-restores-segment-between-switches-rtl
 # the cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
 edge-cases/infix-split-root-allomorph-environment
 
-# edge-cases/infix-split-root-allomorph-word-boundary-environment -- the words `ginabas` and `ginabs` (sillsdev/machine#630, PanGloss #804; in the suite since fieldworks-parser-conformance#121): hc.dll tests the root allomorph's `# _ #` environment at each infix piece, so it parses `ginabas` and gives `ginabs` no parse;
+# edge-cases/infix-split-root-allomorph-environment -- the words `ginabas` and `ginabs` (sillsdev/machine#630, PanGloss #804; in the suite since fieldworks-parser-conformance#121): hc.dll tests the root allomorph's `# _ #` environment at each infix piece, so it parses `ginabas` and gives `ginabs` no parse;
 # PanGloss tests it over the whole root, the answer a fixed Machine gives. Planned difference: docs/divergences/138-infix-split-root-allomorph-environment-whole-root.md;
 # the cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
-edge-cases/infix-split-root-allomorph-word-boundary-environment
 
-# edge-cases/infix-split-root-allomorph-environment-compound -- the word `ginabasgabas` (sillsdev/machine#630, PanGloss #804): hc.dll blocks the infix-split root's `gabas` at the piece `g` inside a compound; PanGloss tests the environment over the whole root. Planned difference:
+# edge-cases/infix-split-root-allomorph-environment -- the word `ginabasgabas` (sillsdev/machine#630, PanGloss #804): hc.dll blocks the infix-split root's `gabas` at the piece `g` inside a compound; PanGloss tests the environment over the whole root. Planned difference:
 # docs/divergences/138-infix-split-root-allomorph-environment-whole-root.md; the cargo gate grades it on the suite's `reference-defect` row (`intended`), which the C# driver cannot do, so this fixture ID stays here.
-edge-cases/infix-split-root-allomorph-environment-compound
 
 # edge-cases/discontinuous-morph-environment -- the words `zuexbu` and `zuixdu` (sillsdev/machine#630, PanGloss #804): hc.dll tests the root's required environment at each piece of the root split by the infix and gives no parse; PanGloss tests it over the whole root. Planned difference:
 # docs/divergences/138-infix-split-root-allomorph-environment-whole-root.md; the cargo gate grades them on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
@@ -106,16 +99,16 @@ edge-cases/discontinuous-morph-environment
 # docs/divergences/139-excluded-inflection-classes-exclude-on-any.md; the cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
 edge-cases/excluded-classes-any-of
 
-# edge-cases/deletion-reapplications -- the word `tuki`: the suite row records hc.dll's answer, which puts back one `i`
+# edge-cases/deletion-cells-affix -- the word `tuki`: the suite row records hc.dll's answer, which puts back one `i`
 # per place and pass, so it finds one, three or four of TUKI, TUIIKI, TUIIIKI and TUIIIIKI depending on DelReapps.
 # PanGloss undoes a one-segment deletion as "any number of copies" and finds all four at every DelReapps, as the
 # grammar generates them. Planned difference: docs/divergences/141-deletion-star.md; the cargo gate records the rows
 # as `pangloss_expectations`, which the C# driver cannot read, so this fixture ID stays here.
-edge-cases/deletion-reapplications
+edge-cases/deletion-cells-affix
 
 # edge-cases/lexical-lookup-sibling-allomorphs -- the word `bu`: the allomorph `buii` of BU generates `bu`, but hc.dll
 # puts back one `i` and finds no parse (the row is expect_fail). PanGloss finds BU (divergence 141, same mechanism as
-# edge-cases/deletion-reapplications above; the C# driver cannot read `pangloss_expectations`).
+# edge-cases/deletion-cells-affix above; the C# driver cannot read `pangloss_expectations`).
 edge-cases/lexical-lookup-sibling-allomorphs
 
 # edge-cases/compound-nonhead-stem-name and the five edge-cases/compound-member-stated-* cases -- reference-defect rows: hc.dll checks a compound non-head root's stem name against the whole
@@ -123,7 +116,15 @@ edge-cases/lexical-lookup-sibling-allomorphs
 # rows' `intended`; the C# driver would fail them. docs/divergences/142-compound-nonhead-stem-name.md
 edge-cases/compound-nonhead-stem-name
 edge-cases/compound-member-stated-plural
-edge-cases/compound-member-stated-singular
-edge-cases/compound-member-stated-gen-sg
-edge-cases/compound-member-stated-gen-only
 edge-cases/compound-member-stated-plural-head-first
+
+# The deletion-star cases (docs/divergences/141-deletion-star.md): graded on the suite's `reference-defect` rows (`intended`); the C# driver cannot, so these fixture IDs stay here.
+edge-cases/convergent-deletion-optional-reduplication
+edge-cases/deletion-cells-cascade
+edge-cases/deletion-cells-compound-three-roots
+edge-cases/deletion-cells-infix-compound
+edge-cases/metathesis-context-and-middle-restored-optional
+
+# edge-cases/simultaneous-partial-segment-focus -- the 8 words `kak`, `kaktk`, `kan`, `kantk`, `kkk`, `kkknk`, `kkt`, `knt`: a feature a phoneme leaves unset matches a rule's class in PanGloss, where hc.dll uses subsumption.
+# Permanent divergence 129 (docs/divergences/129-unspecified-feature-satisfies-minus-pin.md); the cargo gate records the words as `pangloss_expectations`, which the C# driver cannot read, so this fixture ID stays here.
+edge-cases/simultaneous-partial-segment-focus

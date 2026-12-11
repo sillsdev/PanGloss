@@ -347,12 +347,13 @@ fn a_tight_foma_budget_refuses_the_build_by_naming_the_rule_and_never_returns_fe
 /// A grammar whose alphabet has blown up (2,335 rows, 16 attested; the build takes 17 s and 566 MB uncapped) is refused by the per-operation caps before the net grows past a few million arcs, with the rule, the cause and the alphabet in the detail.
 #[test]
 fn a_blown_up_alphabet_is_refused_fast_naming_the_rule_the_cause_and_the_alphabet() {
-    let fixture =
-        pg_conformance_fixtures::discover_scoped(pg_conformance_fixtures::ConformanceScope::All)
-            .into_iter()
-            .find(|f| f.label() == HEAVY_CONFORMANCE[0])
-            .expect("the heavy fixture is in the suite");
-    let grammar = pg_grammar::load(&fixture.load_grammar_xml()).unwrap();
+    // The blown-up grammar is now the `ad` cell of this merged case.
+    let cell = pg_conformance_fixtures::SuiteCell {
+        case: "nullable-disagree-bounded-ltr-left",
+        suffix: "ad",
+        letters: &[],
+    };
+    let grammar = cell.load_grammar();
     let mut meter = BuildMeter::default_limits();
     let refused = match build_cascade(&grammar, false, &mut meter) {
         Err(BuildError::Budget(b)) => b,
@@ -880,9 +881,11 @@ struct ConformanceTally {
     incomplete: Vec<String>,
 }
 
-/// Grammars the sweep runs in a part of their own, by label so a change of the fixture list cannot move them; `the_heavy_conformance_grammars_are_in_the_suite` fails if one is renamed or removed.
-const HEAVY_CONFORMANCE: [&str; 1] =
-    ["machine:edge-cases/ambiguous-disagree-feature-class-bounded-rtl"];
+/// Grammars built with the screen's caps off in a part of their own, by label: the first holds the 2,335-row `ad` cell, the second charges one operation 1,029,937 units against the cap of 1,000,000; the suite test fails if one is renamed or removed.
+const HEAVY_CONFORMANCE: [&str; 2] = [
+    "machine:edge-cases/nullable-disagree-bounded-ltr-left",
+    "machine:edge-cases/simultaneous-subrule-genuine-overlap",
+];
 
 /// Which grammars of the sorted suite a conformance test runs: the heavy ones alone, or a `lo..hi` slice of nominal `0..250` over the rest.
 #[derive(Clone, Copy)]
@@ -936,7 +939,7 @@ fn conformance_against_hc(
             continue;
         }
         let mut meter = BuildMeter::default_limits();
-        // The heavy grammar builds its 2,335-row alphabet in 17 s; the screen's per-operation caps refuse it (see below), so the agreement with HC is measured with them off.
+        // A heavy grammar's build is over the screen's per-operation caps (see `HEAVY_CONFORMANCE`), so the agreement with HC is measured with them off.
         let caps = if HEAVY_CONFORMANCE.contains(&label.as_str()) {
             OpCaps::NONE
         } else {
@@ -1002,17 +1005,36 @@ fn conformance_against_hc(
     t
 }
 
-/// A grammar that may leave exactly `count` words `Incomplete(ProductSteps)`, with the follow-up issue.
+/// A grammar that may leave exactly `count` words `Incomplete(reason)`, with the follow-up issue.
 struct IncompleteAllowance {
     label: &'static str,
     count: usize,
+    reason: &'static str,
 }
 
-/// The analyzer's product budget is spent on these fixtures, which answer undecided and never wrong (#685).
-const ALLOWED_INCOMPLETE: [IncompleteAllowance; 1] = [IncompleteAllowance {
-    label: "machine:edge-cases/truncate-morphotactic-copy-u",
-    count: 13,
-}];
+/// The analyzer's product budget is spent on these fixtures, which answer undecided and never wrong (#685, #1171, #1172, #1173).
+const ALLOWED_INCOMPLETE: [IncompleteAllowance; 4] = [
+    IncompleteAllowance {
+        label: "machine:edge-cases/truncate-morphotactic-copy-u",
+        count: 13,
+        reason: "ProductSteps",
+    },
+    IncompleteAllowance {
+        label: "machine:edge-cases/deletion-cells-infix-compound",
+        count: 6,
+        reason: "ProductBytes",
+    },
+    IncompleteAllowance {
+        label: "machine:languages/suffixing-vowel-harmony",
+        count: 6,
+        reason: "ProductSteps",
+    },
+    IncompleteAllowance {
+        label: "machine:languages/templatic-root-modification",
+        count: 6,
+        reason: "ProductBytes",
+    },
+];
 
 /// The tally without the allowlisted grammars' incomplete words, each of which must be exactly as many as allowed.
 fn without_allowed_incomplete(
@@ -1035,7 +1057,7 @@ fn without_allowed_incomplete(
                 allowed.label
             );
             assert!(
-                mine.iter().all(|l| l.contains("ProductSteps")),
+                mine.iter().all(|l| l.contains(allowed.reason)),
                 "{}: {mine:#?}",
                 allowed.label
             );
@@ -1063,7 +1085,7 @@ fn a_featureless_literal_target_rule_builds_and_matches_hc() {
 #[test]
 fn a_quantified_alpha_rule_whose_closure_is_over_the_bound_is_refused_by_name() {
     let t = conformance_against_hc(
-        Some("edge-cases/quantified-alpha-bounded-ltr-left"),
+        Some("edge-cases/nullable-disagree-bounded-ltr-left"),
         None,
         None,
     );

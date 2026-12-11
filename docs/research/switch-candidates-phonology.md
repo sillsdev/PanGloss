@@ -312,7 +312,7 @@ one ([De Gruyter](https://www.degruyterbrill.com/document/doi/10.1515/9783110876
 family; the Tupian nasal-spreading case above is the concrete attested instance in the corpus.
 
 **Fixture.** Two exist and are the right shape (`right-to-left-anchor-environment` upstream,
-`right-to-left-metathesis-reversal` and `right-to-left-bounded-quantifier-rewrite` staged). What is
+`right-to-left-segments-environment` and `right-to-left-segments-environment` staged). What is
 missing is the **direction-discriminating minimal pair**: `direction-discriminating-spread`, one
 rule text instantiated twice, once LTR and once RTL, over a run of ≥3 eligible segments, with words
 whose analyses differ *only* because of direction. Also missing: a fixture where the RTL rule is
@@ -643,7 +643,7 @@ touch-up cannot analyse such a form at all. Rotuman is the other classical Austr
 **Families.** Austronesian (Amarasi and other Timor languages, Rotuman); Arawakan (Caquinte, where
 `linguistic-recipe-harvest.md` records boundary-crossing metathesis).
 
-**Fixture.** `metathesis-phase-isolation` (upstream, LTR) and `right-to-left-metathesis-reversal`
+**Fixture.** `metathesis-phase-isolation` (upstream, LTR) and `right-to-left-segments-environment`
 (staged) cover direction. Two genuine gaps: `boundary-crossing-metathesis`, where the two swapped
 segments belong to *different* morphemes so the swap cannot be pre-applied to either morph's own
 text (the Caquinte shape, and the case §3.1's partition must not mis-assign); and

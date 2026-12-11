@@ -39,7 +39,7 @@ Three vocabularies have to be reconciled, and they disagree in informative ways:
 | `Dir::LeftToRight`/`RightToLeft` (model.rs:392-394) | `LeftToRightRewrite` (**Proven**) / `RightToLeftRewrite` (**ConfigPredicate**, `capability.rs:264-272`) | — | direction rows (G9-added) | Yes — `right-to-left-anchor-environment` and several `right-to-left-*` staged fixtures |
 | `PhonRuleDef::Metathesis` (model.rs:405, `MetathesisRuleDef` model.rs:466) | `Metathesis` | **ConfigPredicate** (`ConfirmOnly` for in-scope shapes, `capability.rs:273-279`) | `MetathesisRule` | Yes — `metathesis-phase-isolation` (LTR); RTL closed in staging |
 | empty-LHS `RewriteRuleDef` (model.rs:417's own doc) | `Epenthesis` | **ConfigPredicate** | folded into the Iterative row | Yes |
-| `RewriteSubruleDef` gating (model.rs:423-427) | `SubruleGating` | **Proven** (`gate.rs`'s partition, `capability.rs:281`) | G9-added row | Yes — `subrule-morphosyntactic-gating` |
+| `RewriteSubruleDef` gating (model.rs:423-427) | `SubruleGating` | **Proven** (`gate.rs`'s partition, `capability.rs:281`) | G9-added row | Yes — `category-limited-phonological-rule` |
 | Circumfix-shaped `OutputAction` drop (model.rs:696-709) | `CircumfixOutputAction` | **ConfigPredicate** | folded into affixation row | Yes — multiple |
 | `AffixAllomorphDef::redup_hint` + true copy-≥2 RHS (model.rs:682,690-694) | `Reduplication` | **ConfigPredicate** (peel-eligible only for `AffixProcess`, never `RealizationalRule` — a permanent carve-out, `capability.rs:283-294`) | `AffixProcessRule: reduplication (ReduplicationHint)` | Yes |
 | `MorphemeCoOccurrenceRuleDef`/`AllomorphCoOccurrenceRuleDef` (model.rs:527-550) | `CoOccurrenceConstraint` | **ConfirmOnly, permanent** | `MorphemeCoOccurrenceRule/AllomorphCoOccurrenceRule` | Yes |
@@ -94,7 +94,7 @@ Three tiers, in increasing distance from "ships as an upstream `sillsdev/machine
   `bistratal-overlapping-segment-representation`, `deep-optional-affix-nesting`,
   `diacritic-segments`, `disjunctive-recheck`, `loader-default-symbol`, `loader-isactive`,
   `loader-pattern-shapes`, `mpr-gated-exception`, `right-to-left-anchor-environment`,
-  `simultaneous-epenthesis-cascade`, `strrep-identity`, `subrule-morphosyntactic-gating`,
+  `simultaneous-epenthesis-cascade`, `strrep-identity`, `category-limited-phonological-rule`,
   `truncate-morphotactic`.
 - **`conformance-staging/edge-cases/`** (24 fixtures) — this repo's own pre-graduation staging
   area (`conformance-staging` skill), including the recipe-optimizer's four synthetic plan-shape
@@ -115,9 +115,9 @@ every gap it identified has a tracked outcome (§2, "The real gap list"):
 |---|---|
 | Compounding, recursive/self-feeding | **Closed 2026-07-26** — `recursive-endocentric-compounding` |
 | Multi-table, shared representation across tables | **Closed 2026-07-26** — `two-table-shared-representation-recall` |
-| `SubruleGating` as its own tagged phenomenon | **Closed** — `subrule-morphosyntactic-gating` |
+| `SubruleGating` as its own tagged phenomenon | **Closed** — `category-limited-phonological-rule` |
 | Right-to-left rewrite — anchor/segment/alpha-polarity excluded shapes | **Partially closed** — bounded and genuinely-unbounded quantifier shapes landed (the bounded shape *found a real recall bug* in `reversed_slots`, which was corrected); anchor/segment-literal/alpha-disagreement siblings remain open |
-| Metathesis, right-to-left | **Closed 2026-07-26** — `right-to-left-metathesis-reversal` |
+| Metathesis, right-to-left | **Closed 2026-07-26** — `right-to-left-segments-environment` |
 | `QuantifierPattern`, genuinely unbounded (Kleene, not finite) | **Closed 2026-07-26** — `unbounded-iterative-quantifier-expansion`; the doc flags this mattered more than expected: it was blocking a reference grammar on the compiled path, not just a coverage row |
 | `CircumfixOutputAction`, missing structural-composite shapes | **Census done, all three closed** — the census found the mechanism was already allomorph-complete; every gap was in candidate *selection* |
 | `SimultaneousRewrite`, genuine subrule-environment overlap | **Oracle gap discharged 2026-07-26** via `simultaneous-subrule-genuine-overlap`, this repo's first fixture with real `hc.dll` (C#) ground truth — the two engines agree and the agreement *discriminates* resolution order |

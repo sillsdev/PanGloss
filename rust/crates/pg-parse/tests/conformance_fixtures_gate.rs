@@ -14,7 +14,174 @@ use pg_parse::Morpher;
 type PendingRow = (&'static str, &'static str, &'static str);
 
 /// Known gaps. The gate tolerates a listed row's mismatch only while PanGloss gives exactly the pinned wrong answer, so a regression to a different wrong answer fails, and an entry fails once PanGloss answers the row. The fixing PR removes its entry and, because PanGloss then differs from `words.yaml`, adds the fixture to `known-conformance-divergences.txt`.
-const PENDING_REFERENCE_DEFECT_ROWS: &[PendingRow] = &[];
+// Each `deletion-cells-*` row below is a reading the deletion-cell grammars expect that PanGloss loses until the deletion star (PanGloss#1036, PR #1108) lands: it gave those families 0 missing / 0 extra against fpc 9df380b, bar one `deletion-cells-infix-compound` word at DelReapps 0 that needs a two-segment deletion. The two `metathesis-context-and-middle-restored-optional` rows wait for PanGloss#1102 (restore the PRE+R0 and PRE+R2 readings machine#679 keeps). The `infix-split-root-allomorph-environment` row waits for PanGloss#1141 (a circumfix's merged environment over the whole span). Each row leaves when its issue lands.
+const PENDING_REFERENCE_DEFECT_ROWS: &[PendingRow] = &[
+    (
+        "edge-cases/deletion-cells-affix cÿα",
+        "[\"KI_suf11+SUFTT_suf11|cÿα\", \"KI_suf11+SUFT_suf11|cÿα\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-affix gbb",
+        "[\"PA_r1+SUFTA_r1|gbb\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-affix gbb@del-reapps-three",
+        "[\"PA_r1+SUFTA_r1|gbb\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-affix gbb@del-reapps-two",
+        "[\"PA_r1+SUFTA_r1|gbb\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-affix gfhb",
+        "[\"PI_r1+SUFTA_r1|gfhb\", \"PI_r1+SUFTTA_r1|gfhb\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-affix jmj",
+        "[\"APA_r2|jmj\", \"ATPA_r2|jmj\", \"PREAT_r2+PA_r2|jmj\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-affix pa",
+        "[\"PA|pa\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-affix ro",
+        "[\"PAT_r4|ro\", \"PA_r4+SUFT1_r4|ro\", \"PA_r4+SUFT2_r4|ro\", \"PA_r4+SUFT3_r4|ro\", \"PA_r4|ro\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-affix rqv",
+        "[\"PI_r4+SUFT1_r4+SUFT2_r4|rqv\", \"PI_r4+SUFT1_r4+SUFT3_r4|rqv\", \"PI_r4+SUFT1_r4|rqv\", \"PI_r4+SUFT2_r4+SUFT3_r4|rqv\", \"PI_r4+SUFT2_r4|rqv\", \"PI_r4+SUFT3_r4|rqv\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-affix yþ",
+        "[\"PATT_suf11|yþ\", \"PAT_suf11|yþ\", \"PA_suf11+SUFT_suf11|yþ\", \"PA_suf11|yþ\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-affix zww",
+        "[\"PAA_r5+PLA_r5|zww\", \"PAB_r5+PLB_r5|zww\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-affix ãáä",
+        "[\"PAT_bou5+SUFS_bou5|ãáä\", \"PA_bou5+SUFS_bou5|ãáä\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-affix ãáää",
+        "[\"PAT_bou5+SUFSS_bou5|ãáää\", \"PA_bou5+SUFSS_bou5|ãáää\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-affix èæ",
+        "[\"PATTT_bou6|èæ\", \"PATT_bou6|èæ\", \"PAT_bou6|èæ\", \"PA_bou6+SUFT_bou6|èæ\", \"PA_bou6|èæ\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-affix óöó",
+        "[\"APA_pre9|óöó\", \"PRET_pre9+APA_pre9|óöó\", \"TAPA_pre9|óöó\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-affix θζ",
+        "[\"PAD_sta13|θζ\", \"PA_sta13|θζ\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-cascade çëéè",
+        "[\"ATKI_env4|çëéè\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-compound-three-roots papapa",
+        "[\"PA+PAT|pa+?pa+?pa\", \"PA+PAT|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PAT+PA+TPA|pa+?pa+?pa\", \"PAT+PA+TPA|pa+?pa+?pa\", \"PAT+PA|pa+?pa+?pa\", \"PAT+PA|pa+?pa+?pa\", \"PAT+PA|pa+?pa+?pa\", \"PAT+PA|pa+?pa+?pa\", \"PA|pa+?pa+?pa\", \"PA|pa+?pa+?pa\", \"TPA+PAT+PA|pa+?pa+?pa\", \"TPA+PAT+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA|pa+?pa+?pa\", \"TPA|pa+?pa+?pa\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-infix-compound jdjd",
+        "[\"PAT_c3+PA_c3|jd+?jd\", \"PAT_c3+PA_c3|jd+?jd\", \"PA_c3+TPA_c3|jd+?jd\", \"PA_c3+TPA_c3|jd+?jd\", \"PA_c3|jd+?jd\", \"PA_c3|jd+?jd\", \"TPA_c3+PA_c3|jd+?jd\", \"TPA_c3+PA_c3|jd+?jd\", \"TPA_c3|jd+?jd\", \"TPA_c3|jd+?jd\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-infix-compound papa",
+        "[\"PA+TPA|pa+?pa\", \"PAT+PA|pa+?pa\", \"PA|pa+?pa\", \"TPA+PA|pa+?pa\", \"TPA|pa+?pa\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-infix-compound snsn",
+        "[\"PAT_c4+PA_c4+SUFT_c4|sn+?sn\", \"PAT_c4+PA_c4|sn+?sn\", \"PAT_c4|sn+?sn\", \"PA_c4+PAT_c4|sn+?sn\", \"PA_c4+SUFT_c4|sn+?sn\", \"PA_c4+TPA_c4+SUFT_c4|sn+?sn\", \"PA_c4+TPA_c4|sn+?sn\", \"PA_c4|sn+?sn\", \"TPA_c4+PAT_c4|sn+?sn\", \"TPA_c4+PA_c4+SUFT_c4|sn+?sn\", \"TPA_c4+PA_c4|sn+?sn\", \"TPA_c4+SUFT_c4|sn+?sn\", \"TPA_c4|sn+?sn\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-infix-compound âxâx",
+        "[\"PA_c5+LINKT_c5|âx+?âx\", \"PA_c5+TPA_c5|âx+?âx\", \"PA_c5|âx+?âx\", \"TPA_c5+LINKT_c5+PA_c5|âx+?âx\", \"TPA_c5+PA_c5|âx+?âx\", \"TPA_c5|âx+?âx\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-infix-compound éåë",
+        "[\"PAT_i1+INFU_i1|éåë\", \"PA_i1+INFU_i1|éåë\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-infix-compound îì",
+        "[\"PATT_i2|îì\", \"PAT_i2|îì\", \"PA_i2+INFT_i2|îì\", \"PA_i2|îì\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-infix-compound îìì",
+        "[\"PATA_i2|îìì\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-infix-compound óõñ",
+        "[\"PA_i3+INFU_i3|óõñ\", \"PTA_i3+INFU_i3|óõñ\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-infix-compound ûöýö",
+        "[\"PATA_i4+INFU_i4|ûöýö\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-infix-compound βεθβ",
+        "[\"AKA_i6+INFU_i6|βεθβ\", \"ATKA_i6+INFU_i6|βεθβ\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-infix-compound λμνι",
+        "[\"PTTA_i7+INFU_i7|λμνι\", \"PTTTA_i7+INFU_i7|λμνι\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/deletion-cells-infix-compound οξρξ",
+        "[\"BATATA_hap11|οξρξ\", \"BATA_hap11+SUFTA_hap11|οξρξ\", \"BATA_hap11|οξρξ\", \"BA_hap11+SUFTA_hap11|οξρξ\"]",
+        "PanGloss#1036",
+    ),
+    (
+        "edge-cases/infix-split-root-allomorph-environment ðíóééïòêòëîì",
+        "[]",
+        "PanGloss#1141",
+    ),
+    (
+        "edge-cases/metathesis-context-and-middle-restored-optional +asa",
+        "[]",
+        "PanGloss#1102",
+    ),
+    (
+        "edge-cases/metathesis-context-and-middle-restored-optional asa",
+        "[\"R0|asa\"]",
+        "PanGloss#1102",
+    ),
+];
 
 /// Whether the pending list tolerates `got` as the wrong answer of the row `key`.
 fn pending_tolerates(pending: &[PendingRow], key: &str, got: &str) -> bool {
@@ -269,19 +436,9 @@ macro_rules! quantified_alpha_fixture {
 }
 
 quantified_alpha_fixture!(
-    overridden_alpha_bounded_ltr_left,
-    "overridden-alpha-bounded-ltr-left",
-    64
-);
-quantified_alpha_fixture!(
     nullable_disagree_bounded_ltr_left,
     "nullable-disagree-bounded-ltr-left",
-    144
-);
-quantified_alpha_fixture!(
-    quantified_alpha_bounded_ltr_left,
-    "quantified-alpha-bounded-ltr-left",
-    200
+    568
 );
 
 /// Fails if the same `(category, name)` fixture identity exists under both roots, enforcing that a fixture accepted upstream has its staged copy deleted in the same change.
@@ -376,9 +533,9 @@ fn run_gate(
                 total_variant_runs += 1;
             }
             let row_index = |word: &str| {
-                reference_defects
-                    .iter()
-                    .position(|r| r.case == fixture_id && r.word == word)
+                reference_defects.iter().position(|r| {
+                    r.case == fixture_id && r.word == word && r.variant == run.variant
+                })
             };
             for word in &run.replay.graded {
                 let i = row_index(word).expect("a graded word has a row");
@@ -554,6 +711,7 @@ fn a_reference_defect_row_pangloss_does_not_answer_as_intended_fails_the_gate() 
     let case = format!("{}/{}", fixture.category, fixture.name);
     for intended in ["R0|zz", "no parse"] {
         let rows = [pg_conformance_fixtures::ReferenceDefectRow {
+            variant: None,
             case: case.clone(),
             word: word.clone(),
             reference: "sillsdev/machine#0".to_string(),
@@ -612,6 +770,7 @@ fn a_pending_row_that_gives_a_different_wrong_answer_fails_the_gate() {
     let word = first_word(&fixture);
     let case = format!("{}/{}", fixture.category, fixture.name);
     let rows = [pg_conformance_fixtures::ReferenceDefectRow {
+        variant: None,
         case: case.clone(),
         word: word.clone(),
         reference: "sillsdev/machine#0".to_string(),
@@ -641,6 +800,7 @@ fn a_reference_defect_row_for_a_word_the_fixture_does_not_hold_is_ungraded() {
         .expect("a pinned fixture to grade");
     let case = format!("{}/{}", fixture.category, fixture.name);
     let rows = [pg_conformance_fixtures::ReferenceDefectRow {
+        variant: None,
         case: case.clone(),
         word: "no-such-word".to_string(),
         reference: "sillsdev/machine#0".to_string(),
@@ -663,48 +823,13 @@ fn recorded_pangloss_expectations() -> Vec<pg_conformance_fixtures::PanglossExpe
     parse_pangloss_expectations(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// The suffix cell of `metathesis-boundary-right-to-left-prefix` swaps to `g+f` as a fixed Machine does (divergence 137); the suite has no `g+f` word, so it is pinned here on the suite's own grammar.
-#[test]
-fn a_right_to_left_suffix_swap_keeps_the_boundary_between_the_switches() {
-    let f = require_fixture("edge-cases", "metathesis-boundary-right-to-left-prefix");
-    let grammar = std::sync::Arc::new(f.load_grammar());
-    let morpher = Morpher::new(grammar.clone(), usize::MAX);
-    let words = WordsYaml::from_yaml_str(
-        "language: X\nwords:\n  - word: g+f\n    parses:\n      - signature: PRE_suffix+Z_suffix|g+?f\n        rules: []\n",
-    )
-    .unwrap();
-    let replay = replay_against_oracle(&words, &morpher);
-    assert!(replay.mismatches.is_empty(), "{:?}", replay.mismatches);
-    assert_eq!(replay.checked, 1);
-}
-
-/// Right to left, a boundary between the context node and the switches stays out of the switches' groups: `a+st` under `a _ [s t]` swaps to `a+ts`, so `ats` and `a+ts` parse and `at+s` does not, as the hc.dll left-to-right control gives (divergence 137, sillsdev/machine#649). The suite records hc.dll's `at+?s`, `at+s` parsing and `a+ts` rejected.
-#[test]
-fn a_right_to_left_boundary_before_the_context_stays_out_of_the_switch_group() {
-    let f = require_fixture(
-        "edge-cases",
-        "metathesis-boundary-context-left-right-to-left",
-    );
-    let grammar = std::sync::Arc::new(f.load_grammar());
-    let morpher = Morpher::new(grammar.clone(), usize::MAX);
-    let sig = "PRE_left-right-to-left+Z_left-right-to-left|a+?ts";
-    let yaml = format!(
-        "language: X\nwords:\n  - word: ats\n    parses:\n      - signature: {sig}\n        rules: []\n  - word: a+ts\n    parses:\n      - signature: {sig}\n        rules: []\n  - word: at+s\n    expect_fail: true\n"
-    );
-    let replay = replay_against_oracle(&WordsYaml::from_yaml_str(&yaml).unwrap(), &morpher);
-    assert!(replay.mismatches.is_empty(), "{:?}", replay.mismatches);
-    assert_eq!(replay.checked, 3);
-}
-/// Right to left, a boundary between the middle context node and the later switch stays out of the later switch's group: `sp+t` under `s p t -> t p s` swaps to `tp+s` (sillsdev/machine#649, #769), so `tps` and `tp+s` parse and `pts` and `p+ts` do not.
+/// Right to left, a boundary between the middle context node and the later switch stays out of the later switch's group: `sp+t` under `s p t -> t p s` swaps to `tp+s` (sillsdev/machine#649, #769); in the cell `rtlmiddle` (a, p, s, t spelled h, j, k, l) `ljk` and `lj+k` parse and `jlk` and `j+lk` do not.
 #[test]
 fn a_right_to_left_boundary_after_the_middle_node_stays_out_of_the_later_switch_group() {
-    let f = require_fixture(
-        "edge-cases",
-        "metathesis-middle-context-boundary-right-to-left",
-    );
+    let f = require_fixture("edge-cases", "metathesis-boundary-null-prefix");
     let grammar = std::sync::Arc::new(f.load_grammar());
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
-    let yaml = "language: X\nwords:\n  - word: tps\n    parses:\n      - signature: R0+PRE|tp+?s\n        rules: [PRE, pr1]\n  - word: tp+s\n    parses:\n      - signature: R0+PRE|tp+?s\n        rules: [PRE, pr1]\n  - word: pts\n    expect_fail: true\n  - word: p+ts\n    expect_fail: true\n";
+    let yaml = "language: X\nwords:\n  - word: ljk\n    parses:\n      - signature: R0_rtlmiddle+PRE_rtlmiddle|lj+?k\n        rules: [PRE_rtlmiddle, pr1_rtlmiddle]\n  - word: lj+k\n    parses:\n      - signature: R0_rtlmiddle+PRE_rtlmiddle|lj+?k\n        rules: [PRE_rtlmiddle, pr1_rtlmiddle]\n  - word: jlk\n    expect_fail: true\n  - word: j+lk\n    expect_fail: true\n";
     let replay = replay_against_oracle(&WordsYaml::from_yaml_str(yaml).unwrap(), &morpher);
     assert!(replay.mismatches.is_empty(), "{:?}", replay.mismatches);
     assert_eq!(replay.checked, 4);

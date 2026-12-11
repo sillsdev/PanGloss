@@ -8,7 +8,7 @@ use pg_parse::{Morpher, ParseOptions};
 
 /// The suite folded the anchored variant into this case; the bounded quantifier is its own cell.
 const CELL: pg_conformance_fixtures::SuiteCell = pg_conformance_fixtures::SuiteCell {
-    case: "right-to-left-bounded-quantifier-rewrite",
+    case: "right-to-left-segments-environment",
     suffix: "bounded-quantifier",
     letters: &[],
 };

@@ -52,7 +52,7 @@ machine:edge-cases/final-template-partial-discriminators,yes,0,0,0,ok
 machine:edge-cases/final-template-partial-reachability,yes,0,0,0,ok
 machine:edge-cases/final-template-partial-reachability,yes,0,0,0,ok
 machine:edge-cases/flex-null-affix-environments,yes,0,0,0,ok
-machine:edge-cases/free-fluctuating-allomorph-pair,yes,0,0,0,ok
+machine:edge-cases/disjunctive-recheck,yes,0,0,0,ok
 machine:edge-cases/geminate-under-merge,yes,0,0,0,ok
 machine:edge-cases/guess-roots-settings,yes,0,0,0,ok
 machine:edge-cases/guesser-pattern-root-fallback,yes,0,0,0,ok

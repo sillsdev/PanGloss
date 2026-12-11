@@ -4,7 +4,7 @@ rust/crates/pg-cli/src/diagnostic/evidence.rs	2694
 rust/crates/pg-cli/src/main.rs	2507
 rust/crates/pg-cli/src/stats_cmd.rs	3067
 rust/crates/pg-cli/src/stats_cmd/tests.rs	4289
-rust/crates/pg-conformance-fixtures/src/lib.rs	2226
+rust/crates/pg-conformance-fixtures/src/lib.rs	2128
 rust/crates/pg-facts/src/phonology.rs	1593
 rust/crates/pg-facts/src/stats.rs	2267
 rust/crates/pg-foma/src/emit.rs	4616

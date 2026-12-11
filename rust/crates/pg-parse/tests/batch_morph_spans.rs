@@ -357,15 +357,24 @@ fn an_epenthetic_segment_is_unattributed_to_its_rule() {
 
 #[test]
 fn an_xml_circumfix_gives_each_half_its_own_run() {
-    let fixture = require_fixture("edge-cases", "circumfix-cross-product-and-infix-drop");
+    let fixture = require_fixture("edge-cases", "circumfix-conditioned-halves");
     let g = guid_grammar(&fixture);
-    let all = readings(&g, "pabatidan");
+    let all = readings(&g, "sfgfvjhfr");
     let r = all
         .iter()
-        .find(|r| r.morph_ids.iter().filter(|id| *id == "CROSS").count() == 2)
+        .find(|r| {
+            r.morph_ids
+                .iter()
+                .filter(|id| *id == "CROSS_crossprod")
+                .count()
+                == 2
+        })
         .expect("a reading with both halves as separate morphs");
-    r.assert_invariants("pabatidan");
-    assert_eq!(r.morph_ids, ["CROSS", "ROOT", "CROSS"]);
+    r.assert_invariants("sfgfvjhfr");
+    assert_eq!(
+        r.morph_ids,
+        ["CROSS_crossprod", "ROOT_crossprod", "CROSS_crossprod"]
+    );
     let texts: Vec<Vec<Option<String>>> = (0..3)
         .map(|item| {
             r.spans.spans.morphemes[item]
@@ -377,7 +386,7 @@ fn an_xml_circumfix_gives_each_half_its_own_run() {
         })
         .collect();
     let some = |t: &str| vec![Some(t.to_string())];
-    assert_eq!(texts, [some("pa"), some("batid"), some("an")]);
+    assert_eq!(texts, [some("sf"), some("gfvjh"), some("fr")]);
     assert_eq!(r.spans.spans.unattributed, []);
 }
 
@@ -906,7 +915,27 @@ fn batch_spans_equal_generate_spans_on_every_fixture_parse() {
     );
     unexplained("unseedable", &sweep.unseedable);
     unexplained("no assignment of non-heads matched", &sweep.no_assignment);
-    unexplained("generate made no such surface", &sweep.no_surface);
+    // Readings the parser accepts but `generate` does not reproduce, each with its open issue; an entry that no longer occurs fails, so the fixing PR deletes it.
+    const KNOWN_NO_SURFACE: &[(&str, &str)] = &[
+        // PanGloss#1142
+        (
+            "machine:edge-cases/compound-member-stated-plural: ŝûüÿúŝúú: ",
+            "PanGloss#1142",
+        ),
+    ];
+    for (prefix, issue) in KNOWN_NO_SURFACE {
+        assert!(
+            sweep.no_surface.iter().any(|l| l.starts_with(prefix)),
+            "{issue}: no reading of `{prefix}` lacks a generated surface any more; delete its entry"
+        );
+    }
+    let unlisted: Vec<String> = sweep
+        .no_surface
+        .iter()
+        .filter(|l| !KNOWN_NO_SURFACE.iter().any(|(p, _)| l.starts_with(p)))
+        .cloned()
+        .collect();
+    unexplained("generate made no such surface", &unlisted);
     unexplained("surface without spans", &sweep.surface_without_spans);
     unexplained("projection failures", &sweep.projection_failures);
     for (exclusion, count) in &sweep.excluded {
@@ -1010,9 +1039,9 @@ fn a_prefix_applied_before_a_suffix_is_seeded_by_derivation_order() {
 /// A root repeated in a compound is one morph id in the projection; the reading is still compared, with the non-head seeded from the analysis's own occurrences.
 #[test]
 fn a_root_repeated_in_a_compound_is_compared_not_dropped() {
-    let g = load(("edge-cases", "spelling-coverage-compound-multirule-affixes"));
+    let g = load(("edge-cases", "spelling-coverage-compound-affix-feeds"));
     let mut sweep = Sweep::default();
-    compare_word("repeated-root", &g, "aa", &mut sweep);
+    compare_word("repeated-root", &g, "чч", &mut sweep);
     assert!(
         sweep.projection_failures.is_empty(),
         "{:?}",

@@ -44,7 +44,7 @@ resynthesizes many such shapes via the real engine, but that coverage is bounded
 enumeration budget/pruning and is not a proven exact-containment argument — the real-world grammar
 that surfaced this gap had allomorphs of this exact shape sitting in its own uncovered list, even
 though a minimal synthetic construction of the same shape
-(`conformance-staging/edge-cases/circumfix-cross-product-and-infix-drop`) happens to already be
+(`conformance-staging/edge-cases/circumfix-conditioned-halves`) happens to already be
 covered by `crate::preexpand` incidentally; see that fixture's own `STAGING.md`, "Findings for unit
 3", for why the incidental case does not generalize.
 

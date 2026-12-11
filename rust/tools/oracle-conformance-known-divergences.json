@@ -36,7 +36,7 @@
     }
   ],
   "evidence_measured_date": "2026-09-30",
-  "_pangloss_expectations_comment": "Words on which PanGloss deliberately disagrees with a pinned or staged fixture row whose expected answer is hc.dll's. conformance_fixtures_gate excuses a mismatch only on the named copy and only when both renderings match exactly, and fails on an entry the fixture no longer needs. A word with a `reference-defect` row in the suite's status.yaml never belongs here: the gate grades it on the row's `intended` answer (ADR 0011).",
+  "_pangloss_expectations_comment": "Words on which PanGloss deliberately disagrees with a pinned or staged fixture row whose expected answer is hc.dll's. conformance_fixtures_gate excuses a mismatch only on the named copy and only when both renderings match exactly, and fails on an entry the fixture no longer needs. A word with a `reference-defect` row in the suite's status.yaml never belongs here at the setting the row names (a `variant` settings run with no row of its own is graded on hc.dll's answer, so its words are listed here): the gate grades it on the row's `intended` answer (ADR 0011).",
   "pangloss_expectations": [
     {
       "fixture": "staging:edge-cases/family-blocked-generation",
@@ -47,28 +47,436 @@
       "note": "hc.dll reports B twice for aat: the plain lookup of B and the blocked A+T, whose fresh B seed is not value-equal to the looked-up one. PanGloss deduplicates by WordKey and reports B once. The fixture is staged because the suite retired it at df2b0e7. Delete if PanGloss ever reports both or the staged row changes."
     },
     {
-      "fixture": "edge-cases/deletion-reapplications",
-      "word": "tuki",
-      "upstream": "[\"TUIIIKI|tuki\", \"TUIIKI|tuki\", \"TUKI|tuki\"]",
-      "pangloss": "[\"TUIIIIKI|tuki\", \"TUIIIKI|tuki\", \"TUIIKI|tuki\", \"TUKI|tuki\"]",
-      "divergence": "141",
-      "note": "hc.dll undoes `prHiatusI` (delete `i` after a high vowel) by putting back one `i` per place and pass, so the suite row (DelReapps 1) holds the three roots reached with at most three `i`s and lacks TUIIIIKI, which the grammar also generates as `tuki`. PanGloss puts back any number of `i`s, so it also reports TUIIIIKI, at every DelReapps. Delete when the suite row moves to the generation answer."
+      "fixture": "edge-cases/simultaneous-partial-segment-focus",
+      "word": "kantk",
+      "upstream": "[\"KANTK|[kn]a[kn]t[kn]\"]",
+      "pangloss": "[]",
+      "divergence": "129",
+      "note": "Permanent divergence 129 (owner ruling 2026-11-05, ADR 0009): a feature the phoneme leaves unset matches a rule's class in PanGloss, where hc.dll uses subsumption; the fixture's README names this (fpc ca09a12)."
     },
     {
-      "fixture": "edge-cases/deletion-reapplications",
-      "word": "tuki",
-      "upstream": "[\"TUKI|tuki\"]",
-      "pangloss": "[\"TUIIIIKI|tuki\", \"TUIIIKI|tuki\", \"TUIIKI|tuki\", \"TUKI|tuki\"]",
-      "divergence": "141",
-      "note": "The same at DelReapps 0 (variant del-reapps-zero): hc.dll finds only TUKI; PanGloss finds all four roots, which the grammar generates as `tuki`. Delete when the suite row moves to the generation answer."
+      "fixture": "edge-cases/simultaneous-partial-segment-focus",
+      "word": "kan",
+      "upstream": "[\"KAN|[kn]a[kn]\"]",
+      "pangloss": "[]",
+      "divergence": "129",
+      "note": "Permanent divergence 129 (owner ruling 2026-11-05, ADR 0009): a feature the phoneme leaves unset matches a rule's class in PanGloss, where hc.dll uses subsumption; the fixture's README names this (fpc ca09a12)."
     },
     {
-      "fixture": "edge-cases/lexical-lookup-sibling-allomorphs",
-      "word": "bu",
+      "fixture": "edge-cases/simultaneous-partial-segment-focus",
+      "word": "knt",
+      "upstream": "[\"KNT|[kn][kn]t\"]",
+      "pangloss": "[]",
+      "divergence": "129",
+      "note": "Permanent divergence 129 (owner ruling 2026-11-05, ADR 0009): a feature the phoneme leaves unset matches a rule's class in PanGloss, where hc.dll uses subsumption; the fixture's README names this (fpc ca09a12)."
+    },
+    {
+      "fixture": "edge-cases/simultaneous-partial-segment-focus",
+      "word": "kkk",
+      "upstream": "[\"KAT|[kn][kn][kn]\"]",
+      "pangloss": "[\"KAN|[kn][kn][kn]\", \"KAT|[kn][kn][kn]\", \"KNT|[kn][kn][kn]\"]",
+      "divergence": "129",
+      "note": "Permanent divergence 129 (owner ruling 2026-11-05, ADR 0009): a feature the phoneme leaves unset matches a rule's class in PanGloss, where hc.dll uses subsumption; the fixture's README names this (fpc ca09a12)."
+    },
+    {
+      "fixture": "edge-cases/simultaneous-partial-segment-focus",
+      "word": "kkknk",
       "upstream": "[]",
-      "pangloss": "[\"BU|bu\"]",
+      "pangloss": "[\"KANTK|[kn][kn][kn][kn][kn]\"]",
+      "divergence": "129",
+      "note": "Permanent divergence 129 (owner ruling 2026-11-05, ADR 0009): a feature the phoneme leaves unset matches a rule's class in PanGloss, where hc.dll uses subsumption; the fixture's README names this (fpc ca09a12)."
+    },
+    {
+      "fixture": "edge-cases/simultaneous-partial-segment-focus",
+      "word": "kaktk",
+      "upstream": "[\"KANTK|[kn]a[kn]t[kn]\"]",
+      "pangloss": "[]",
+      "divergence": "129",
+      "note": "Permanent divergence 129 (owner ruling 2026-11-05, ADR 0009): a feature the phoneme leaves unset matches a rule's class in PanGloss, where hc.dll uses subsumption; the fixture's README names this (fpc ca09a12)."
+    },
+    {
+      "fixture": "edge-cases/simultaneous-partial-segment-focus",
+      "word": "kak",
+      "upstream": "[\"KAN|[kn]a[kn]\"]",
+      "pangloss": "[]",
+      "divergence": "129",
+      "note": "Permanent divergence 129 (owner ruling 2026-11-05, ADR 0009): a feature the phoneme leaves unset matches a rule's class in PanGloss, where hc.dll uses subsumption; the fixture's README names this (fpc ca09a12)."
+    },
+    {
+      "fixture": "edge-cases/simultaneous-partial-segment-focus",
+      "word": "kkt",
+      "upstream": "[\"KNT|[kn][kn]t\"]",
+      "pangloss": "[]",
+      "divergence": "129",
+      "note": "Permanent divergence 129 (owner ruling 2026-11-05, ADR 0009): a feature the phoneme leaves unset matches a rule's class in PanGloss, where hc.dll uses subsumption; the fixture's README names this (fpc ca09a12)."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-affix",
+      "word": "pa",
+      "upstream": "[\"PADD+DEV|pa\", \"PA|pa\"]",
+      "pangloss": "[\"PA|pa\"]",
       "divergence": "141",
-      "note": "BU's allomorph `buii` generates `bu` (`i` after `u` deletes), but hc.dll puts back one `i` and matches only `bui`, so the suite row (expect_fail) has no parse. PanGloss puts back any number of `i`s and finds BU. Delete when the suite row moves to the generation answer."
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-affix",
+      "word": "gbb",
+      "upstream": "[\"PATT_r1+SUFTA_r1|gbb\", \"PAT_r1+SUFTA_r1|gbb\", \"PAT_r1+SUFTTA_r1|gbb\", \"PA_r1+SUFTA_r1|gbb\", \"PA_r1+SUFTTA_r1|gbb\", \"PA_r1+SUFTTTA_r1|gbb\"]",
+      "pangloss": "[\"PA_r1+SUFTA_r1|gbb\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-affix",
+      "word": "gfhb",
+      "upstream": "[\"PI_r1+SUFTA_r1|gfhb\", \"PI_r1+SUFTTA_r1|gfhb\", \"PI_r1+SUFTTTA_r1|gfhb\"]",
+      "pangloss": "[\"PI_r1+SUFTA_r1|gfhb\", \"PI_r1+SUFTTA_r1|gfhb\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-affix",
+      "word": "jmj",
+      "upstream": "[\"APA_r2|jmj\", \"ATPA_r2|jmj\", \"PREATTT_r2+PA_r2|jmj\", \"PREATT_r2+PA_r2|jmj\", \"PREAT_r2+PA_r2|jmj\"]",
+      "pangloss": "[\"APA_r2|jmj\", \"ATPA_r2|jmj\", \"PREAT_r2+PA_r2|jmj\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-affix",
+      "word": "ro",
+      "upstream": "[\"PAT_r4+SUFT1_r4+SUFT2_r4|ro\", \"PAT_r4+SUFT1_r4+SUFT3_r4|ro\", \"PAT_r4+SUFT1_r4|ro\", \"PAT_r4+SUFT2_r4+SUFT3_r4|ro\", \"PAT_r4+SUFT2_r4|ro\", \"PAT_r4+SUFT3_r4|ro\", \"PAT_r4|ro\", \"PA_r4+SUFT1_r4+SUFT2_r4+SUFT3_r4|ro\", \"PA_r4+SUFT1_r4+SUFT2_r4|ro\", \"PA_r4+SUFT1_r4+SUFT3_r4|ro\", \"PA_r4+SUFT1_r4|ro\", \"PA_r4+SUFT2_r4+SUFT3_r4|ro\", \"PA_r4+SUFT2_r4|ro\", \"PA_r4+SUFT3_r4|ro\", \"PA_r4|ro\"]",
+      "pangloss": "[\"PAT_r4|ro\", \"PA_r4+SUFT1_r4|ro\", \"PA_r4+SUFT2_r4|ro\", \"PA_r4+SUFT3_r4|ro\", \"PA_r4|ro\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-affix",
+      "word": "rqv",
+      "upstream": "[\"PI_r4+SUFT1_r4+SUFT2_r4+SUFT3_r4|rqv\", \"PI_r4+SUFT1_r4+SUFT2_r4|rqv\", \"PI_r4+SUFT1_r4+SUFT3_r4|rqv\", \"PI_r4+SUFT1_r4|rqv\", \"PI_r4+SUFT2_r4+SUFT3_r4|rqv\", \"PI_r4+SUFT2_r4|rqv\", \"PI_r4+SUFT3_r4|rqv\"]",
+      "pangloss": "[\"PI_r4+SUFT1_r4+SUFT2_r4|rqv\", \"PI_r4+SUFT1_r4+SUFT3_r4|rqv\", \"PI_r4+SUFT1_r4|rqv\", \"PI_r4+SUFT2_r4+SUFT3_r4|rqv\", \"PI_r4+SUFT2_r4|rqv\", \"PI_r4+SUFT3_r4|rqv\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-affix",
+      "word": "zww",
+      "upstream": "[\"PAA_r5+PLA_r5|zww\", \"PAB_r5+PLB_r5|zww\", \"PATA_r5+PLA_r5|zww\", \"PATTB_r5+PLB_r5|zww\"]",
+      "pangloss": "[\"PAA_r5+PLA_r5|zww\", \"PAB_r5+PLB_r5|zww\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-affix",
+      "word": "ãá",
+      "upstream": "[\"PATT_bou5|ãá\", \"PAT_bou5|ãá\", \"PA_bou5|ãá\"]",
+      "pangloss": "[\"PATTT_bou5|ãá\", \"PATT_bou5|ãá\", \"PAT_bou5|ãá\", \"PA_bou5|ãá\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss undoes a one-segment deletion as any number of copies, so it finds readings beyond hc.dll's cap at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-affix",
+      "word": "ãáä",
+      "upstream": "[\"PATT_bou5+SUFS_bou5|ãáä\", \"PAT_bou5+SUFS_bou5|ãáä\", \"PA_bou5+SUFS_bou5|ãáä\"]",
+      "pangloss": "[\"PAT_bou5+SUFS_bou5|ãáä\", \"PA_bou5+SUFS_bou5|ãáä\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-affix",
+      "word": "ãáää",
+      "upstream": "[\"PATT_bou5+SUFSS_bou5|ãáää\", \"PAT_bou5+SUFSS_bou5|ãáää\", \"PA_bou5+SUFSS_bou5|ãáää\"]",
+      "pangloss": "[\"PAT_bou5+SUFSS_bou5|ãáää\", \"PA_bou5+SUFSS_bou5|ãáää\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-affix",
+      "word": "èæ",
+      "upstream": "[\"PATT_bou6|èæ\", \"PAT_bou6+SUFT_bou6|èæ\", \"PAT_bou6|èæ\", \"PA_bou6+SUFDD_bou6|èæ\", \"PA_bou6+SUFTT_bou6|èæ\", \"PA_bou6+SUFT_bou6|èæ\", \"PA_bou6|èæ\"]",
+      "pangloss": "[\"PATTT_bou6|èæ\", \"PATT_bou6|èæ\", \"PAT_bou6|èæ\", \"PA_bou6+SUFT_bou6|èæ\", \"PA_bou6|èæ\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss undoes a one-segment deletion as any number of copies, so it finds readings beyond hc.dll's cap at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-affix",
+      "word": "óöó",
+      "upstream": "[\"APA_pre9|óöó\", \"PRETTT_pre9+APA_pre9|óöó\", \"PRETT_pre9+APA_pre9|óöó\", \"PRETT_pre9+TAPA_pre9|óöó\", \"PRET_pre9+APA_pre9|óöó\", \"PRET_pre9+TAPA_pre9|óöó\", \"TAPA_pre9|óöó\"]",
+      "pangloss": "[\"APA_pre9|óöó\", \"PRET_pre9+APA_pre9|óöó\", \"TAPA_pre9|óöó\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-affix",
+      "word": "üù",
+      "upstream": "[\"PATTT_run10|üù\", \"PATT_run10|üù\", \"PAT_run10|üù\", \"PA_run10|üù\"]",
+      "pangloss": "[\"PATTTTTT_run10|üù\", \"PATTTTT_run10|üù\", \"PATTTT_run10|üù\", \"PATTT_run10|üù\", \"PATT_run10|üù\", \"PAT_run10|üù\", \"PA_run10|üù\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss undoes a one-segment deletion as any number of copies, so it finds readings beyond hc.dll's cap at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-affix",
+      "word": "yþ",
+      "upstream": "[\"PATT_suf11+SUFT_suf11|yþ\", \"PATT_suf11|yþ\", \"PAT_suf11+SUFTT_suf11|yþ\", \"PAT_suf11+SUFT_suf11|yþ\", \"PAT_suf11|yþ\", \"PA_suf11+SUFTTT_suf11|yþ\", \"PA_suf11+SUFTT_suf11|yþ\", \"PA_suf11+SUFT_suf11|yþ\", \"PA_suf11|yþ\"]",
+      "pangloss": "[\"PATT_suf11|yþ\", \"PAT_suf11|yþ\", \"PA_suf11+SUFT_suf11|yþ\", \"PA_suf11|yþ\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-affix",
+      "word": "cÿα",
+      "upstream": "[\"KI_suf11+SUFTTT_suf11|cÿα\", \"KI_suf11+SUFTT_suf11|cÿα\", \"KI_suf11+SUFT_suf11|cÿα\"]",
+      "pangloss": "[\"KI_suf11+SUFTT_suf11|cÿα\", \"KI_suf11+SUFT_suf11|cÿα\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-affix",
+      "word": "θζ",
+      "upstream": "[\"PAD_sta13|θζ\", \"PATT_sta13|θζ\", \"PA_sta13|θζ\"]",
+      "pangloss": "[\"PAD_sta13|θζ\", \"PA_sta13|θζ\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-affix",
+      "word": "λμκe",
+      "upstream": "[\"TUIIIKI_rea14|λμκe\", \"TUIIKI_rea14|λμκe\", \"TUKI_rea14|λμκe\"]",
+      "pangloss": "[\"TUIIIIKI_rea14|λμκe\", \"TUIIIKI_rea14|λμκe\", \"TUIIKI_rea14|λμκe\", \"TUKI_rea14|λμκe\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss undoes a one-segment deletion as any number of copies, so it finds readings beyond hc.dll's cap at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-affix",
+      "word": "jmj",
+      "upstream": "[\"APA_r2|jmj\", \"ATPA_r2|jmj\", \"PREATT_r2+PA_r2|jmj\", \"PREAT_r2+PA_r2|jmj\"]",
+      "pangloss": "[\"APA_r2|jmj\", \"ATPA_r2|jmj\", \"PREAT_r2+PA_r2|jmj\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-affix",
+      "word": "ro",
+      "upstream": "[\"PAT_r4+SUFT1_r4|ro\", \"PAT_r4+SUFT2_r4|ro\", \"PAT_r4+SUFT3_r4|ro\", \"PAT_r4|ro\", \"PA_r4+SUFT1_r4+SUFT2_r4|ro\", \"PA_r4+SUFT1_r4+SUFT3_r4|ro\", \"PA_r4+SUFT1_r4|ro\", \"PA_r4+SUFT2_r4+SUFT3_r4|ro\", \"PA_r4+SUFT2_r4|ro\", \"PA_r4+SUFT3_r4|ro\", \"PA_r4|ro\"]",
+      "pangloss": "[\"PAT_r4|ro\", \"PA_r4+SUFT1_r4|ro\", \"PA_r4+SUFT2_r4|ro\", \"PA_r4+SUFT3_r4|ro\", \"PA_r4|ro\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-affix",
+      "word": "ãáä",
+      "upstream": "[\"PATTT_bou5+SUFS_bou5|ãáä\", \"PATT_bou5+SUFS_bou5|ãáä\", \"PAT_bou5+SUFS_bou5|ãáä\", \"PA_bou5+SUFS_bou5|ãáä\"]",
+      "pangloss": "[\"PAT_bou5+SUFS_bou5|ãáä\", \"PA_bou5+SUFS_bou5|ãáä\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-affix",
+      "word": "ãáää",
+      "upstream": "[\"PATTT_bou5+SUFSS_bou5|ãáää\", \"PATT_bou5+SUFSS_bou5|ãáää\", \"PAT_bou5+SUFSS_bou5|ãáää\", \"PA_bou5+SUFSS_bou5|ãáää\"]",
+      "pangloss": "[\"PAT_bou5+SUFSS_bou5|ãáää\", \"PA_bou5+SUFSS_bou5|ãáää\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-affix",
+      "word": "èæ",
+      "upstream": "[\"PATTT_bou6+SUFT_bou6|èæ\", \"PATTT_bou6|èæ\", \"PATT_bou6+SUFT_bou6|èæ\", \"PATT_bou6|èæ\", \"PAT_bou6+SUFT_bou6|èæ\", \"PAT_bou6|èæ\", \"PA_bou6+SUFDD_bou6|èæ\", \"PA_bou6+SUFTT_bou6|èæ\", \"PA_bou6+SUFT_bou6|èæ\", \"PA_bou6|èæ\"]",
+      "pangloss": "[\"PATTT_bou6|èæ\", \"PATT_bou6|èæ\", \"PAT_bou6|èæ\", \"PA_bou6+SUFT_bou6|èæ\", \"PA_bou6|èæ\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-affix",
+      "word": "óöó",
+      "upstream": "[\"APA_pre9|óöó\", \"PRETT_pre9+APA_pre9|óöó\", \"PRET_pre9+APA_pre9|óöó\", \"PRET_pre9+TAPA_pre9|óöó\", \"TAPA_pre9|óöó\"]",
+      "pangloss": "[\"APA_pre9|óöó\", \"PRET_pre9+APA_pre9|óöó\", \"TAPA_pre9|óöó\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-affix",
+      "word": "yþ",
+      "upstream": "[\"PATT_suf11+SUFT_suf11|yþ\", \"PATT_suf11|yþ\", \"PAT_suf11+SUFT_suf11|yþ\", \"PAT_suf11|yþ\", \"PA_suf11+SUFTT_suf11|yþ\", \"PA_suf11+SUFT_suf11|yþ\", \"PA_suf11|yþ\"]",
+      "pangloss": "[\"PATT_suf11|yþ\", \"PAT_suf11|yþ\", \"PA_suf11+SUFT_suf11|yþ\", \"PA_suf11|yþ\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-cascade",
+      "word": "çëéè",
+      "upstream": "[\"AITIKI_env4|çëéè\", \"ATKI_env4|çëéè\"]",
+      "pangloss": "[\"ATKI_env4|çëéè\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-compound-three-roots",
+      "word": "papapa",
+      "upstream": "[\"PA+PAT+TPA|pa+?pa+?pa\", \"PA+PAT+TPA|pa+?pa+?pa\", \"PA+PAT+TTPA|pa+?pa+?pa\", \"PA+PAT+TTPA|pa+?pa+?pa\", \"PA+PATT+TPA|pa+?pa+?pa\", \"PA+PATT+TPA|pa+?pa+?pa\", \"PA+PATT|pa+?pa+?pa\", \"PA+PATT|pa+?pa+?pa\", \"PA+PAT|pa+?pa+?pa\", \"PA+PAT|pa+?pa+?pa\", \"PA+TPA+TTPA|pa+?pa+?pa\", \"PA+TPA+TTPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TTPA+TPA|pa+?pa+?pa\", \"PA+TTPA+TPA|pa+?pa+?pa\", \"PA+TTPA|pa+?pa+?pa\", \"PA+TTPA|pa+?pa+?pa\", \"PA+TTPA|pa+?pa+?pa\", \"PA+TTPA|pa+?pa+?pa\", \"PA+TTPA|pa+?pa+?pa\", \"PA+TTPA|pa+?pa+?pa\", \"PAT+PA+TPA|pa+?pa+?pa\", \"PAT+PA+TPA|pa+?pa+?pa\", \"PAT+PA+TTPA|pa+?pa+?pa\", \"PAT+PA+TTPA|pa+?pa+?pa\", \"PAT+PATT+PA|pa+?pa+?pa\", \"PAT+PATT+PA|pa+?pa+?pa\", \"PAT+PATT+TPA|pa+?pa+?pa\", \"PAT+PATT+TPA|pa+?pa+?pa\", \"PAT+PA|pa+?pa+?pa\", \"PAT+PA|pa+?pa+?pa\", \"PAT+PA|pa+?pa+?pa\", \"PAT+PA|pa+?pa+?pa\", \"PAT+TPA+PA|pa+?pa+?pa\", \"PAT+TPA+PA|pa+?pa+?pa\", \"PAT+TPA+TTPA|pa+?pa+?pa\", \"PAT+TPA+TTPA|pa+?pa+?pa\", \"PAT+TPA|pa+?pa+?pa\", \"PAT+TPA|pa+?pa+?pa\", \"PAT+TPA|pa+?pa+?pa\", \"PAT+TPA|pa+?pa+?pa\", \"PAT+TTPA+PA|pa+?pa+?pa\", \"PAT+TTPA+PA|pa+?pa+?pa\", \"PAT+TTPA+TPA|pa+?pa+?pa\", \"PAT+TTPA+TPA|pa+?pa+?pa\", \"PAT+TTPA|pa+?pa+?pa\", \"PAT+TTPA|pa+?pa+?pa\", \"PAT+TTPA|pa+?pa+?pa\", \"PAT+TTPA|pa+?pa+?pa\", \"PATT+PA+TPA|pa+?pa+?pa\", \"PATT+PA+TPA|pa+?pa+?pa\", \"PATT+PA+TTPA|pa+?pa+?pa\", \"PATT+PA+TTPA|pa+?pa+?pa\", \"PATT+PAT+PA|pa+?pa+?pa\", \"PATT+PAT+PA|pa+?pa+?pa\", \"PATT+PAT+TPA|pa+?pa+?pa\", \"PATT+PAT+TPA|pa+?pa+?pa\", \"PATT+PAT+TTPA|pa+?pa+?pa\", \"PATT+PAT+TTPA|pa+?pa+?pa\", \"PATT+PA|pa+?pa+?pa\", \"PATT+PA|pa+?pa+?pa\", \"PATT+PA|pa+?pa+?pa\", \"PATT+PA|pa+?pa+?pa\", \"PATT+TPA+PA|pa+?pa+?pa\", \"PATT+TPA+PA|pa+?pa+?pa\", \"PATT+TPA+TTPA|pa+?pa+?pa\", \"PATT+TPA+TTPA|pa+?pa+?pa\", \"PATT+TPA|pa+?pa+?pa\", \"PATT+TPA|pa+?pa+?pa\", \"PATT+TPA|pa+?pa+?pa\", \"PATT+TPA|pa+?pa+?pa\", \"PA|pa+?pa+?pa\", \"PA|pa+?pa+?pa\", \"TPA+PA+TTPA|pa+?pa+?pa\", \"TPA+PA+TTPA|pa+?pa+?pa\", \"TPA+PAT+PA|pa+?pa+?pa\", \"TPA+PAT+PA|pa+?pa+?pa\", \"TPA+PAT+TTPA|pa+?pa+?pa\", \"TPA+PAT+TTPA|pa+?pa+?pa\", \"TPA+PATT+PA|pa+?pa+?pa\", \"TPA+PATT+PA|pa+?pa+?pa\", \"TPA+PATT|pa+?pa+?pa\", \"TPA+PATT|pa+?pa+?pa\", \"TPA+PAT|pa+?pa+?pa\", \"TPA+PAT|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+TTPA+PA|pa+?pa+?pa\", \"TPA+TTPA+PA|pa+?pa+?pa\", \"TPA+TTPA|pa+?pa+?pa\", \"TPA+TTPA|pa+?pa+?pa\", \"TPA+TTPA|pa+?pa+?pa\", \"TPA+TTPA|pa+?pa+?pa\", \"TPA+TTPA|pa+?pa+?pa\", \"TPA+TTPA|pa+?pa+?pa\", \"TPA|pa+?pa+?pa\", \"TPA|pa+?pa+?pa\", \"TTPA+PA+TPA|pa+?pa+?pa\", \"TTPA+PA+TPA|pa+?pa+?pa\", \"TTPA+PAT+PA|pa+?pa+?pa\", \"TTPA+PAT+PA|pa+?pa+?pa\", \"TTPA+PAT+TPA|pa+?pa+?pa\", \"TTPA+PAT+TPA|pa+?pa+?pa\", \"TTPA+PATT+PA|pa+?pa+?pa\", \"TTPA+PATT+PA|pa+?pa+?pa\", \"TTPA+PATT+TPA|pa+?pa+?pa\", \"TTPA+PATT+TPA|pa+?pa+?pa\", \"TTPA+PAT|pa+?pa+?pa\", \"TTPA+PAT|pa+?pa+?pa\", \"TTPA+PA|pa+?pa+?pa\", \"TTPA+PA|pa+?pa+?pa\", \"TTPA+PA|pa+?pa+?pa\", \"TTPA+PA|pa+?pa+?pa\", \"TTPA+PA|pa+?pa+?pa\", \"TTPA+PA|pa+?pa+?pa\", \"TTPA+TPA+PA|pa+?pa+?pa\", \"TTPA+TPA+PA|pa+?pa+?pa\", \"TTPA+TPA|pa+?pa+?pa\", \"TTPA+TPA|pa+?pa+?pa\", \"TTPA+TPA|pa+?pa+?pa\", \"TTPA+TPA|pa+?pa+?pa\", \"TTPA+TPA|pa+?pa+?pa\", \"TTPA+TPA|pa+?pa+?pa\", \"TTPA|pa+?pa+?pa\", \"TTPA|pa+?pa+?pa\"]",
+      "pangloss": "[\"PA+PAT|pa+?pa+?pa\", \"PA+PAT|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PAT+PA+TPA|pa+?pa+?pa\", \"PAT+PA+TPA|pa+?pa+?pa\", \"PAT+PA|pa+?pa+?pa\", \"PAT+PA|pa+?pa+?pa\", \"PAT+PA|pa+?pa+?pa\", \"PAT+PA|pa+?pa+?pa\", \"PA|pa+?pa+?pa\", \"PA|pa+?pa+?pa\", \"TPA+PAT+PA|pa+?pa+?pa\", \"TPA+PAT+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA|pa+?pa+?pa\", \"TPA|pa+?pa+?pa\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-compound-three-roots",
+      "word": "papapa",
+      "upstream": "[\"PA+PATT|pa+?pa+?pa\", \"PA+PATT|pa+?pa+?pa\", \"PA+PAT|pa+?pa+?pa\", \"PA+PAT|pa+?pa+?pa\", \"PA+TPA+TTPA|pa+?pa+?pa\", \"PA+TPA+TTPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TTPA+TPA|pa+?pa+?pa\", \"PA+TTPA+TPA|pa+?pa+?pa\", \"PA+TTPA|pa+?pa+?pa\", \"PA+TTPA|pa+?pa+?pa\", \"PA+TTPA|pa+?pa+?pa\", \"PA+TTPA|pa+?pa+?pa\", \"PA+TTPA|pa+?pa+?pa\", \"PA+TTPA|pa+?pa+?pa\", \"PAT+PA+TPA|pa+?pa+?pa\", \"PAT+PA+TPA|pa+?pa+?pa\", \"PAT+PA+TTPA|pa+?pa+?pa\", \"PAT+PA+TTPA|pa+?pa+?pa\", \"PAT+PATT+PA|pa+?pa+?pa\", \"PAT+PATT+PA|pa+?pa+?pa\", \"PAT+PA|pa+?pa+?pa\", \"PAT+PA|pa+?pa+?pa\", \"PAT+PA|pa+?pa+?pa\", \"PAT+PA|pa+?pa+?pa\", \"PATT+PA+TPA|pa+?pa+?pa\", \"PATT+PA+TPA|pa+?pa+?pa\", \"PATT+PA+TTPA|pa+?pa+?pa\", \"PATT+PA+TTPA|pa+?pa+?pa\", \"PATT+PAT+PA|pa+?pa+?pa\", \"PATT+PAT+PA|pa+?pa+?pa\", \"PATT+PA|pa+?pa+?pa\", \"PATT+PA|pa+?pa+?pa\", \"PATT+PA|pa+?pa+?pa\", \"PATT+PA|pa+?pa+?pa\", \"PA|pa+?pa+?pa\", \"PA|pa+?pa+?pa\", \"TPA+PA+TTPA|pa+?pa+?pa\", \"TPA+PA+TTPA|pa+?pa+?pa\", \"TPA+PAT+PA|pa+?pa+?pa\", \"TPA+PAT+PA|pa+?pa+?pa\", \"TPA+PATT+PA|pa+?pa+?pa\", \"TPA+PATT+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+TTPA+PA|pa+?pa+?pa\", \"TPA+TTPA+PA|pa+?pa+?pa\", \"TPA+TTPA|pa+?pa+?pa\", \"TPA+TTPA|pa+?pa+?pa\", \"TPA+TTPA|pa+?pa+?pa\", \"TPA+TTPA|pa+?pa+?pa\", \"TPA+TTPA|pa+?pa+?pa\", \"TPA+TTPA|pa+?pa+?pa\", \"TPA|pa+?pa+?pa\", \"TPA|pa+?pa+?pa\", \"TTPA+PA+TPA|pa+?pa+?pa\", \"TTPA+PA+TPA|pa+?pa+?pa\", \"TTPA+PAT+PA|pa+?pa+?pa\", \"TTPA+PAT+PA|pa+?pa+?pa\", \"TTPA+PATT+PA|pa+?pa+?pa\", \"TTPA+PATT+PA|pa+?pa+?pa\", \"TTPA+PA|pa+?pa+?pa\", \"TTPA+PA|pa+?pa+?pa\", \"TTPA+PA|pa+?pa+?pa\", \"TTPA+PA|pa+?pa+?pa\", \"TTPA+PA|pa+?pa+?pa\", \"TTPA+PA|pa+?pa+?pa\", \"TTPA+TPA+PA|pa+?pa+?pa\", \"TTPA+TPA+PA|pa+?pa+?pa\", \"TTPA+TPA|pa+?pa+?pa\", \"TTPA+TPA|pa+?pa+?pa\", \"TTPA+TPA|pa+?pa+?pa\", \"TTPA+TPA|pa+?pa+?pa\", \"TTPA+TPA|pa+?pa+?pa\", \"TTPA+TPA|pa+?pa+?pa\", \"TTPA|pa+?pa+?pa\", \"TTPA|pa+?pa+?pa\"]",
+      "pangloss": "[\"PA+PAT|pa+?pa+?pa\", \"PA+PAT|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PA+TPA|pa+?pa+?pa\", \"PAT+PA+TPA|pa+?pa+?pa\", \"PAT+PA+TPA|pa+?pa+?pa\", \"PAT+PA|pa+?pa+?pa\", \"PAT+PA|pa+?pa+?pa\", \"PAT+PA|pa+?pa+?pa\", \"PAT+PA|pa+?pa+?pa\", \"PA|pa+?pa+?pa\", \"PA|pa+?pa+?pa\", \"TPA+PAT+PA|pa+?pa+?pa\", \"TPA+PAT+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA+PA|pa+?pa+?pa\", \"TPA|pa+?pa+?pa\", \"TPA|pa+?pa+?pa\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-infix-compound",
+      "word": "rqro",
+      "upstream": "[\"KI_c4+KE_c4+SUFTT_c4|rq+?ro\", \"KI_c4+KE_c4+SUFT_c4|rq+?ro\", \"KI_c4+KE_c4|rq+?ro\"]",
+      "pangloss": "[\"KI_c4+KE_c4+SUFT_c4|rq+?ro\", \"KI_c4+KE_c4|rq+?ro\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-infix-compound",
+      "word": "papa",
+      "upstream": "[\"PA+TPA|pa+?pa\", \"PA+TTPA|pa+?pa\", \"PAT+PA|pa+?pa\", \"PAT+TPA|pa+?pa\", \"PAT+TTPA|pa+?pa\", \"PATT+PA|pa+?pa\", \"PATT+TPA|pa+?pa\", \"PA|pa+?pa\", \"TPA+PA|pa+?pa\", \"TPA+TTPA|pa+?pa\", \"TPA|pa+?pa\", \"TTPA+PA|pa+?pa\", \"TTPA+TPA|pa+?pa\", \"TTPA|pa+?pa\"]",
+      "pangloss": "[\"PA+TPA|pa+?pa\", \"PAT+PA|pa+?pa\", \"PA|pa+?pa\", \"TPA+PA|pa+?pa\", \"TPA|pa+?pa\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-infix-compound",
+      "word": "jdjd",
+      "upstream": "[\"PATT_c3+PA_c3|jd+?jd\", \"PATT_c3+PA_c3|jd+?jd\", \"PATT_c3+TPA_c3|jd+?jd\", \"PATT_c3+TPA_c3|jd+?jd\", \"PAT_c3+PA_c3|jd+?jd\", \"PAT_c3+PA_c3|jd+?jd\", \"PAT_c3+TPA_c3|jd+?jd\", \"PAT_c3+TPA_c3|jd+?jd\", \"PAT_c3+TTPA_c3|jd+?jd\", \"PAT_c3+TTPA_c3|jd+?jd\", \"PA_c3+TPA_c3|jd+?jd\", \"PA_c3+TPA_c3|jd+?jd\", \"PA_c3+TTPA_c3|jd+?jd\", \"PA_c3+TTPA_c3|jd+?jd\", \"PA_c3|jd+?jd\", \"PA_c3|jd+?jd\", \"TPA_c3+PA_c3|jd+?jd\", \"TPA_c3+PA_c3|jd+?jd\", \"TPA_c3+TTPA_c3|jd+?jd\", \"TPA_c3+TTPA_c3|jd+?jd\", \"TPA_c3|jd+?jd\", \"TPA_c3|jd+?jd\", \"TTPA_c3+PA_c3|jd+?jd\", \"TTPA_c3+PA_c3|jd+?jd\", \"TTPA_c3+TPA_c3|jd+?jd\", \"TTPA_c3+TPA_c3|jd+?jd\", \"TTPA_c3|jd+?jd\", \"TTPA_c3|jd+?jd\"]",
+      "pangloss": "[\"PAT_c3+PA_c3|jd+?jd\", \"PAT_c3+PA_c3|jd+?jd\", \"PA_c3+TPA_c3|jd+?jd\", \"PA_c3+TPA_c3|jd+?jd\", \"PA_c3|jd+?jd\", \"PA_c3|jd+?jd\", \"TPA_c3+PA_c3|jd+?jd\", \"TPA_c3+PA_c3|jd+?jd\", \"TPA_c3|jd+?jd\", \"TPA_c3|jd+?jd\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-infix-compound",
+      "word": "snsn",
+      "upstream": "[\"PAT_c4+PA_c4+SUFTT_c4|sn+?sn\", \"PAT_c4+PA_c4+SUFT_c4|sn+?sn\", \"PAT_c4+PA_c4|sn+?sn\", \"PAT_c4+SUFTT_c4|sn+?sn\", \"PAT_c4+SUFT_c4|sn+?sn\", \"PAT_c4+TPA_c4+SUFTT_c4|sn+?sn\", \"PAT_c4+TPA_c4+SUFT_c4|sn+?sn\", \"PAT_c4+TPA_c4|sn+?sn\", \"PAT_c4+TTPA_c4+SUFTT_c4|sn+?sn\", \"PAT_c4+TTPA_c4+SUFT_c4|sn+?sn\", \"PAT_c4+TTPA_c4|sn+?sn\", \"PAT_c4|sn+?sn\", \"PA_c4+PAT_c4+SUFTT_c4|sn+?sn\", \"PA_c4+PAT_c4+SUFT_c4|sn+?sn\", \"PA_c4+PAT_c4|sn+?sn\", \"PA_c4+SUFTT_c4|sn+?sn\", \"PA_c4+SUFT_c4|sn+?sn\", \"PA_c4+TPA_c4+SUFTT_c4|sn+?sn\", \"PA_c4+TPA_c4+SUFT_c4|sn+?sn\", \"PA_c4+TPA_c4|sn+?sn\", \"PA_c4+TTPA_c4+SUFTT_c4|sn+?sn\", \"PA_c4+TTPA_c4+SUFT_c4|sn+?sn\", \"PA_c4+TTPA_c4|sn+?sn\", \"PA_c4|sn+?sn\", \"TPA_c4+PAT_c4+SUFTT_c4|sn+?sn\", \"TPA_c4+PAT_c4+SUFT_c4|sn+?sn\", \"TPA_c4+PAT_c4|sn+?sn\", \"TPA_c4+PA_c4+SUFTT_c4|sn+?sn\", \"TPA_c4+PA_c4+SUFT_c4|sn+?sn\", \"TPA_c4+PA_c4|sn+?sn\", \"TPA_c4+SUFTT_c4|sn+?sn\", \"TPA_c4+SUFT_c4|sn+?sn\", \"TPA_c4+TTPA_c4+SUFTT_c4|sn+?sn\", \"TPA_c4+TTPA_c4+SUFT_c4|sn+?sn\", \"TPA_c4+TTPA_c4|sn+?sn\", \"TPA_c4|sn+?sn\", \"TTPA_c4+PAT_c4+SUFTT_c4|sn+?sn\", \"TTPA_c4+PAT_c4+SUFT_c4|sn+?sn\", \"TTPA_c4+PAT_c4|sn+?sn\", \"TTPA_c4+PA_c4+SUFTT_c4|sn+?sn\", \"TTPA_c4+PA_c4+SUFT_c4|sn+?sn\", \"TTPA_c4+PA_c4|sn+?sn\", \"TTPA_c4+SUFTT_c4|sn+?sn\", \"TTPA_c4+SUFT_c4|sn+?sn\", \"TTPA_c4+TPA_c4+SUFTT_c4|sn+?sn\", \"TTPA_c4+TPA_c4+SUFT_c4|sn+?sn\", \"TTPA_c4+TPA_c4|sn+?sn\", \"TTPA_c4|sn+?sn\"]",
+      "pangloss": "[\"PAT_c4+PA_c4+SUFT_c4|sn+?sn\", \"PAT_c4+PA_c4|sn+?sn\", \"PAT_c4|sn+?sn\", \"PA_c4+PAT_c4|sn+?sn\", \"PA_c4+SUFT_c4|sn+?sn\", \"PA_c4+TPA_c4+SUFT_c4|sn+?sn\", \"PA_c4+TPA_c4|sn+?sn\", \"PA_c4|sn+?sn\", \"TPA_c4+PAT_c4|sn+?sn\", \"TPA_c4+PA_c4+SUFT_c4|sn+?sn\", \"TPA_c4+PA_c4|sn+?sn\", \"TPA_c4+SUFT_c4|sn+?sn\", \"TPA_c4|sn+?sn\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-infix-compound",
+      "word": "âxâx",
+      "upstream": "[\"PA_c5+LINKT_c5+TPA_c5|âx+?âx\", \"PA_c5+LINKT_c5|âx+?âx\", \"PA_c5+TPA_c5|âx+?âx\", \"PA_c5|âx+?âx\", \"TPA_c5+LINKT_c5+PA_c5|âx+?âx\", \"TPA_c5+LINKT_c5|âx+?âx\", \"TPA_c5+PA_c5|âx+?âx\", \"TPA_c5|âx+?âx\"]",
+      "pangloss": "[\"PA_c5+LINKT_c5|âx+?âx\", \"PA_c5+TPA_c5|âx+?âx\", \"PA_c5|âx+?âx\", \"TPA_c5+LINKT_c5+PA_c5|âx+?âx\", \"TPA_c5+PA_c5|âx+?âx\", \"TPA_c5|âx+?âx\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-infix-compound",
+      "word": "éåë",
+      "upstream": "[\"PATT_i1+INFU_i1|éåë\", \"PAT_i1+INFU_i1|éåë\", \"PA_i1+INFU_i1|éåë\"]",
+      "pangloss": "[\"PAT_i1+INFU_i1|éåë\", \"PA_i1+INFU_i1|éåë\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-infix-compound",
+      "word": "éå",
+      "upstream": "[\"PATT_i1|éå\", \"PAT_i1|éå\", \"PA_i1|éå\"]",
+      "pangloss": "[\"PATTT_i1|éå\", \"PATT_i1|éå\", \"PAT_i1|éå\", \"PA_i1|éå\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss undoes a one-segment deletion as any number of copies, so it finds readings beyond hc.dll's cap at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-infix-compound",
+      "word": "îì",
+      "upstream": "[\"PATT_i2+INFT_i2|îì\", \"PATT_i2|îì\", \"PAT_i2+INFTT_i2|îì\", \"PAT_i2+INFT_i2|îì\", \"PAT_i2|îì\", \"PA_i2+INFTTT_i2|îì\", \"PA_i2+INFTT_i2|îì\", \"PA_i2+INFT_i2|îì\", \"PA_i2|îì\"]",
+      "pangloss": "[\"PATT_i2|îì\", \"PAT_i2|îì\", \"PA_i2+INFT_i2|îì\", \"PA_i2|îì\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-infix-compound",
+      "word": "îìì",
+      "upstream": "[\"PATA_i2+INFTT_i2|îìì\", \"PATA_i2+INFT_i2|îìì\", \"PATA_i2|îìì\"]",
+      "pangloss": "[\"PATA_i2|îìì\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-infix-compound",
+      "word": "óõñ",
+      "upstream": "[\"PA_i3+INFU_i3|óõñ\", \"PTA_i3+INFU_i3|óõñ\", \"PTTA_i3+INFU_i3|óõñ\", \"PTTTA_i3+INFU_i3|óõñ\"]",
+      "pangloss": "[\"PA_i3+INFU_i3|óõñ\", \"PTA_i3+INFU_i3|óõñ\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-infix-compound",
+      "word": "ûöýö",
+      "upstream": "[\"PATA_i4+INFU_i4|ûöýö\", \"PATTA_i4+INFU_i4|ûöýö\", \"PATTTA_i4+INFU_i4|ûöýö\"]",
+      "pangloss": "[\"PATA_i4+INFU_i4|ûöýö\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-infix-compound",
+      "word": "βεθβ",
+      "upstream": "[\"AKA_i6+INFU_i6|βεθβ\", \"ATKA_i6+INFU_i6|βεθβ\", \"ATTKA_i6+INFU_i6|βεθβ\", \"ATTTKA_i6+INFU_i6|βεθβ\"]",
+      "pangloss": "[\"AKA_i6+INFU_i6|βεθβ\", \"ATKA_i6+INFU_i6|βεθβ\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-infix-compound",
+      "word": "λμνι",
+      "upstream": "[\"PTTA_i7+INFU_i7|λμνι\", \"PTTTA_i7+INFU_i7|λμνι\", \"PTTTTA_i7+INFU_i7|λμνι\"]",
+      "pangloss": "[\"PTTA_i7+INFU_i7|λμνι\", \"PTTTA_i7+INFU_i7|λμνι\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-infix-compound",
+      "word": "papa",
+      "upstream": "[\"PA+TPA|pa+?pa\", \"PA+TTPA|pa+?pa\", \"PAT+PA|pa+?pa\", \"PATT+PA|pa+?pa\", \"PA|pa+?pa\", \"TPA+PA|pa+?pa\", \"TPA+TTPA|pa+?pa\", \"TPA|pa+?pa\", \"TTPA+PA|pa+?pa\", \"TTPA+TPA|pa+?pa\", \"TTPA|pa+?pa\"]",
+      "pangloss": "[\"PA+TPA|pa+?pa\", \"PAT+PA|pa+?pa\", \"PA|pa+?pa\", \"TPA+PA|pa+?pa\", \"TPA|pa+?pa\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-infix-compound",
+      "word": "jdjd",
+      "upstream": "[\"PATT_c3+PA_c3|jd+?jd\", \"PATT_c3+PA_c3|jd+?jd\", \"PAT_c3+PA_c3|jd+?jd\", \"PAT_c3+PA_c3|jd+?jd\", \"PA_c3+TPA_c3|jd+?jd\", \"PA_c3+TPA_c3|jd+?jd\", \"PA_c3+TTPA_c3|jd+?jd\", \"PA_c3+TTPA_c3|jd+?jd\", \"PA_c3|jd+?jd\", \"PA_c3|jd+?jd\", \"TPA_c3+PA_c3|jd+?jd\", \"TPA_c3+PA_c3|jd+?jd\", \"TPA_c3+TTPA_c3|jd+?jd\", \"TPA_c3+TTPA_c3|jd+?jd\", \"TPA_c3|jd+?jd\", \"TPA_c3|jd+?jd\", \"TTPA_c3+PA_c3|jd+?jd\", \"TTPA_c3+PA_c3|jd+?jd\", \"TTPA_c3+TPA_c3|jd+?jd\", \"TTPA_c3+TPA_c3|jd+?jd\", \"TTPA_c3|jd+?jd\", \"TTPA_c3|jd+?jd\"]",
+      "pangloss": "[\"PAT_c3+PA_c3|jd+?jd\", \"PAT_c3+PA_c3|jd+?jd\", \"PA_c3+TPA_c3|jd+?jd\", \"PA_c3+TPA_c3|jd+?jd\", \"PA_c3|jd+?jd\", \"PA_c3|jd+?jd\", \"TPA_c3+PA_c3|jd+?jd\", \"TPA_c3+PA_c3|jd+?jd\", \"TPA_c3|jd+?jd\", \"TPA_c3|jd+?jd\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-infix-compound",
+      "word": "snsn",
+      "upstream": "[\"PAT_c4+PA_c4+SUFTT_c4|sn+?sn\", \"PAT_c4+PA_c4+SUFT_c4|sn+?sn\", \"PAT_c4+PA_c4|sn+?sn\", \"PAT_c4+SUFT_c4|sn+?sn\", \"PAT_c4+TPA_c4+SUFTT_c4|sn+?sn\", \"PAT_c4+TPA_c4+SUFT_c4|sn+?sn\", \"PAT_c4+TPA_c4|sn+?sn\", \"PAT_c4+TTPA_c4+SUFTT_c4|sn+?sn\", \"PAT_c4+TTPA_c4+SUFT_c4|sn+?sn\", \"PAT_c4+TTPA_c4|sn+?sn\", \"PAT_c4|sn+?sn\", \"PA_c4+PAT_c4+SUFT_c4|sn+?sn\", \"PA_c4+PAT_c4|sn+?sn\", \"PA_c4+SUFTT_c4|sn+?sn\", \"PA_c4+SUFT_c4|sn+?sn\", \"PA_c4+TPA_c4+SUFTT_c4|sn+?sn\", \"PA_c4+TPA_c4+SUFT_c4|sn+?sn\", \"PA_c4+TPA_c4|sn+?sn\", \"PA_c4+TTPA_c4+SUFTT_c4|sn+?sn\", \"PA_c4+TTPA_c4+SUFT_c4|sn+?sn\", \"PA_c4+TTPA_c4|sn+?sn\", \"PA_c4|sn+?sn\", \"TPA_c4+PAT_c4+SUFT_c4|sn+?sn\", \"TPA_c4+PAT_c4|sn+?sn\", \"TPA_c4+PA_c4+SUFTT_c4|sn+?sn\", \"TPA_c4+PA_c4+SUFT_c4|sn+?sn\", \"TPA_c4+PA_c4|sn+?sn\", \"TPA_c4+SUFTT_c4|sn+?sn\", \"TPA_c4+SUFT_c4|sn+?sn\", \"TPA_c4+TTPA_c4+SUFTT_c4|sn+?sn\", \"TPA_c4+TTPA_c4+SUFT_c4|sn+?sn\", \"TPA_c4+TTPA_c4|sn+?sn\", \"TPA_c4|sn+?sn\", \"TTPA_c4+PAT_c4+SUFT_c4|sn+?sn\", \"TTPA_c4+PAT_c4|sn+?sn\", \"TTPA_c4+PA_c4+SUFTT_c4|sn+?sn\", \"TTPA_c4+PA_c4+SUFT_c4|sn+?sn\", \"TTPA_c4+PA_c4|sn+?sn\", \"TTPA_c4+SUFTT_c4|sn+?sn\", \"TTPA_c4+SUFT_c4|sn+?sn\", \"TTPA_c4+TPA_c4+SUFTT_c4|sn+?sn\", \"TTPA_c4+TPA_c4+SUFT_c4|sn+?sn\", \"TTPA_c4+TPA_c4|sn+?sn\", \"TTPA_c4|sn+?sn\"]",
+      "pangloss": "[\"PAT_c4+PA_c4+SUFT_c4|sn+?sn\", \"PAT_c4+PA_c4|sn+?sn\", \"PAT_c4|sn+?sn\", \"PA_c4+PAT_c4|sn+?sn\", \"PA_c4+SUFT_c4|sn+?sn\", \"PA_c4+TPA_c4+SUFT_c4|sn+?sn\", \"PA_c4+TPA_c4|sn+?sn\", \"PA_c4|sn+?sn\", \"TPA_c4+PAT_c4|sn+?sn\", \"TPA_c4+PA_c4+SUFT_c4|sn+?sn\", \"TPA_c4+PA_c4|sn+?sn\", \"TPA_c4+SUFT_c4|sn+?sn\", \"TPA_c4|sn+?sn\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-infix-compound",
+      "word": "éåë",
+      "upstream": "[\"PATTT_i1+INFU_i1|éåë\", \"PATT_i1+INFU_i1|éåë\", \"PAT_i1+INFU_i1|éåë\", \"PA_i1+INFU_i1|éåë\"]",
+      "pangloss": "[\"PAT_i1+INFU_i1|éåë\", \"PA_i1+INFU_i1|éåë\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-infix-compound",
+      "word": "îì",
+      "upstream": "[\"PATT_i2+INFT_i2|îì\", \"PATT_i2|îì\", \"PAT_i2+INFT_i2|îì\", \"PAT_i2|îì\", \"PA_i2+INFTT_i2|îì\", \"PA_i2+INFT_i2|îì\", \"PA_i2|îì\"]",
+      "pangloss": "[\"PATT_i2|îì\", \"PAT_i2|îì\", \"PA_i2+INFT_i2|îì\", \"PA_i2|îì\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/deletion-cells-infix-compound",
+      "word": "îìì",
+      "upstream": "[\"PATA_i2+INFT_i2|îìì\", \"PATA_i2|îìì\"]",
+      "pangloss": "[\"PATA_i2|îìì\"]",
+      "divergence": "141",
+      "note": "Deletion-star family, closed by PanGloss#1036 (docs/divergences/141-deletion-star.md): PanGloss lacks readings hc.dll finds at this DelReapps setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
     }
   ]
 }

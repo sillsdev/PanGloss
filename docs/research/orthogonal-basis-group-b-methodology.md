@@ -8,8 +8,8 @@ cascade/strata, lexical class, allomorph priority, and zero morphology.
 |---|---|---|---|
 | Compounding | `staging:edge-cases/compounding-non-recursive` | `staging:edge-cases/recursive-endocentric-compounding` | yes |
 | Interdigitation | `staging:edge-cases/infix-interdigitation` | `machine:languages/templatic-root-modification` | yes |
-| Bounded metathesis | `staging:edge-cases/right-to-left-metathesis-reversal` | `staging:edge-cases/multi-table-metathesis-shared-representation` | yes |
-| Feature/POS/MPR gates | `machine:edge-cases/mpr-gated-exception` | `machine:edge-cases/subrule-morphosyntactic-gating` | partly — see "The gate pair is only half-independent" |
+| Bounded metathesis | `staging:edge-cases/right-to-left-segments-environment` | `staging:edge-cases/multi-table-metathesis-shared-representation` | yes |
+| Feature/POS/MPR gates | `machine:edge-cases/mpr-gated-exception` | `machine:edge-cases/category-limited-phonological-rule` | partly — see "The gate pair is only half-independent" |
 | Unbounded peeled copy | `machine:languages/suffixing-extension-slot-ordering` | `machine:languages/metathesis-phase-isolation` | yes |
 | Bounded copy | `machine:languages/metathesis-phase-isolation` / `mrRedupCV` (`tutula`) | the same fixture / `mrRedupHi` (`titula`) | distinct bounded-copy rules and committed word paths; still one independent source fixture |
 
@@ -118,8 +118,8 @@ hand-derived expectation would pin this file's arithmetic instead of the grammar
 
 ## The gate pair is only half-independent
 
-`mpr-gated-exception` and `subrule-morphosyntactic-gating` are independent in the MPR direction,
-and that half is asserted, not argued: `subrule-morphosyntactic-gating` declares no MPR features at
+`mpr-gated-exception` and `category-limited-phonological-rule` are independent in the MPR direction,
+and that half is asserted, not argued: `category-limited-phonological-rule` declares no MPR features at
 all (`gate_exercise_pos_requirement_on_a_rewrite_subrule` checks `Grammar::mpr_names.is_empty()`),
 so no regression in `excluded_mpr` handling can be detected there and `mpr-gated-exception` is the
 only witness for it.

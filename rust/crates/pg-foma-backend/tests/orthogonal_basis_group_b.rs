@@ -32,7 +32,7 @@ const INTERDIGITATION_MODIFY_INPUT: Fixture =
 
 /// Bounded-metathesis exercise 1: right-to-left direction, multi-member switch classes, one table.
 const METATHESIS_RIGHT_TO_LEFT: Fixture =
-    Fixture::upstream("edge-cases", "right-to-left-metathesis-reversal");
+    Fixture::upstream("edge-cases", "right-to-left-segments-environment");
 /// Bounded-metathesis exercise 2: two tables declaring one spelling at misaligned raw indices.
 const METATHESIS_ACROSS_TABLES: Fixture =
     Fixture::staged("multi-table-metathesis-shared-representation");
@@ -40,7 +40,8 @@ const METATHESIS_ACROSS_TABLES: Fixture =
 /// Gate exercise 1: an MPR-feature EXCLUSION on a morphological rule's own input.
 const GATE_MPR_EXCLUSION: Fixture = Fixture::upstream("edge-cases", "mpr-gated-exception");
 /// Gate exercise 2: a part-of-speech REQUIREMENT on a phonological rewrite SUBRULE.
-const GATE_SUBRULE_POS: Fixture = Fixture::upstream("edge-cases", "subrule-morphosyntactic-gating");
+const GATE_SUBRULE_POS: Fixture =
+    Fixture::upstream("edge-cases", "category-limited-phonological-rule").cell("gating");
 
 /// Unbounded-peeled-copy exercise 1: the peel's SUFFIX scan (`redupMorphType="suffix"`).
 const PEELED_COPY_SUFFIX_SCAN: Fixture =
@@ -71,6 +72,8 @@ struct Fixture {
     root: FixtureRoot,
     category: &'static str,
     name: &'static str,
+    /// The cell of a folded suite case this exercise reads, when the case holds several grammars.
+    cell: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -85,6 +88,7 @@ impl Fixture {
             root: FixtureRoot::Staging,
             category: "edge-cases",
             name,
+            cell: None,
         }
     }
 
@@ -93,7 +97,13 @@ impl Fixture {
             root: FixtureRoot::Machine,
             category,
             name,
+            cell: None,
         }
+    }
+
+    const fn cell(mut self, cell: &'static str) -> Self {
+        self.cell = Some(cell);
+        self
     }
 
     // (category, name) alone is a unique key across both roots, so `self.root` is never part of the lookup.
@@ -104,10 +114,20 @@ impl Fixture {
     /// The loaded grammar plus its committed word record, which is what every exercise starts from.
     fn open(self) -> (String, Grammar, WordsYaml) {
         let fixture = self.resolve();
+        let case = match self.cell {
+            Some(suffix) => {
+                pg_conformance_fixtures::CaseRef::Cell(pg_conformance_fixtures::SuiteCell {
+                    case: self.name,
+                    suffix,
+                    letters: &[],
+                })
+            }
+            None => pg_conformance_fixtures::CaseRef::Whole(fixture.clone()),
+        };
         let label = fixture.label();
-        let grammar = pg_grammar::load(&fixture.load_grammar_xml())
+        let grammar = pg_grammar::load(&case.load_grammar_xml())
             .unwrap_or_else(|e| panic!("{label}: fixture failed to load: {e}"));
-        let words = fixture.load_words_yaml();
+        let words = case.load_words_yaml();
         (label, grammar, words)
     }
 }
@@ -980,7 +1000,7 @@ fn gate_exercise_mpr_feature_exclusion_on_a_morphological_rule() {
     );
 }
 
-/// Gate exercise 2: a POS requirement on a phonological rewrite subrule; `pat`/`bat` present the identical environment, differing only in a zero-exponence derivation, so only the gate's licensing explains the surface difference.
+/// Gate exercise 2: a POS requirement on a phonological rewrite subrule; `gdh`/`fdh` present the identical environment, differing only in a zero-exponence derivation, so only the gate's licensing explains the surface difference.
 /// This grammar declares no MPR features, so it cannot detect an MPR-exclusion regression (the other independence half is argued only; see docs/research/orthogonal-basis-group-b-methodology.md).
 #[test]
 fn gate_exercise_pos_requirement_on_a_rewrite_subrule() {
@@ -1010,14 +1030,14 @@ fn gate_exercise_pos_requirement_on_a_rewrite_subrule() {
     let ungated = assert_identities_and_multiplicity(
         &label,
         &occurrences,
-        "pat",
+        "gdh",
         1,
         "the gate is unlicensed, so the identical phonological environment is left untouched",
     );
     let gated = assert_identities_and_multiplicity(
         &label,
         &occurrences,
-        "bat",
+        "fdh",
         1,
         "a zero-exponence derivation licensed the subrule, which then rewrote the same environment",
     );

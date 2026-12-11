@@ -1,4 +1,4 @@
-use pg_conformance_fixtures::{discover_filter_passes, require_fixture};
+use pg_conformance_fixtures::discover_filter_passes;
 use pg_grammar::load;
 use pg_parse::{Morpher, ParseOptions, ParseOutcome};
 use pg_rules::trace::{
@@ -6,8 +6,18 @@ use pg_rules::trace::{
     TraceNode, TraceType, TreeTraceSink,
 };
 
+/// The `composite` cell of the suite case `optional-template-composite`, one element per line joined so the string edits below do not depend on the suite's indentation.
 fn optional_template_xml() -> String {
-    require_fixture("edge-cases", "optional-template-composite").load_grammar_xml()
+    pg_conformance_fixtures::SuiteCell {
+        case: "optional-template-composite",
+        suffix: "composite",
+        letters: &[],
+    }
+    .load_grammar_xml()
+    .lines()
+    .map(str::trim)
+    .collect::<String>()
+    .replace("\"/>", "\" />")
 }
 
 fn exact_span_xml() -> String {
@@ -261,8 +271,8 @@ fn assert_applicable_but_unapplied_template_cause(fixture_xml: &str) {
             "<PhoneticSequence id=\"stemVac\"><OptionalSegmentSequence min=\"1\" max=\"-1\"><SimpleContext naturalClass=\"ncAny\" /></OptionalSegmentSequence><Segment segment=\"cU\" /></PhoneticSequence>",
         )
         .replace(
-            "<Name>template1</Name>\n            <Slot optional=\"true\" morphologicalRules=\"mrOpt1\"><Name>t1pfx</Name></Slot>",
-            "<Name>template1</Name>\n            <Slot morphologicalRules=\"mrVacuous\"><Name>t1pfx</Name></Slot>",
+            "<Name>template1</Name><Slot optional=\"true\" morphologicalRules=\"mrOpt1\"><Name>t1pfx</Name></Slot>",
+            "<Name>template1</Name><Slot morphologicalRules=\"mrVacuous\"><Name>t1pfx</Name></Slot>",
         )
         .replace(
             "<Slot optional=\"true\" morphologicalRules=\"mrTrunc\"><Name>t3trunc</Name></Slot>",

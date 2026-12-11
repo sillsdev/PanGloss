@@ -18,7 +18,7 @@ no material of its own, so "cross-product" means prefix-typed x suffix-typed -- 
 
 ## Why the cross-product is accepted
 
-`conformance-staging/edge-cases/circumfix-cross-product-and-infix-drop` settles this, and it is the
+`conformance-staging/edge-cases/circumfix-conditioned-halves` settles this, and it is the
 right authority: it is the engine's own conformance suite, not a guess about FieldWorks.
 
 Its `mrCross` declares **four** `MorphologicalSubrule`s realizing a 2-prefix (`pa-`/`ma-`) x 2-suffix
@@ -31,7 +31,7 @@ trailing `InsertSegments` around the copied stem) and that all four "are individ
 So the shape needs nothing new from the emitter. `subCrossBA`/`subCrossBB` are also deliberately
 declared 3rd and 4th, pinning the "declared later" reachability concern, and four further fixtures
 cover overlap and precedence: `circumfix-reduplication-precedence`,
-`circumfix-infix-interior-action-precedence`, `circumfix-in-template-slot`,
+`circumfix-infix-interior-action-precedence`, `circumfix-conditioned-halves`,
 `circumfix-non-first-allomorph-selection`.
 
 The RHS the loader must build is therefore:

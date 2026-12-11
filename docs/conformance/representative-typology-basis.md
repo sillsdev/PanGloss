@@ -253,14 +253,14 @@ by name and design; no fixture anywhere exercises genuine self-feeding compoundi
    than `FeatureNaturalClass`) LHS/RHS, an `Anchor` (word-edge) constraint combined with
    `Dir::RightToLeft`, or a disagreeing-polarity alpha-variable. The bounded and genuinely
    unbounded `Quantifier` shapes are now covered by their own fixtures, including
-   `right-to-left-bounded-quantifier-rewrite`.
+   `right-to-left-segments-environment`.
 3. **What makes it a good FST stress case.** Right-to-left scanning combined with a quantifier or an anchor is exactly where a reversal-based compilation strategy (reverse the tape,
    apply an LTR-equivalent rule, reverse back) can silently mis-handle an edge condition that only
    makes sense relative to the *original* (non-reversed) string edges, or a quantifier whose bound
    must be re-derived post-reversal. It is a direct, per-shape stress test of whether the "safety-net
    union" argument that makes the reversal recall-preserving still holds once anchors/quantifiers/
    alpha-polarity enter the picture.
-4. **Fixture name:** `right-to-left-bounded-quantifier-rewrite` (for the `Quantifier` shape;
+4. **Fixture name:** `right-to-left-segments-environment` (for the `Quantifier` shape;
    name subsequent per-shape fixtures analogously, e.g. `right-to-left-anchored-rewrite`,
    `right-to-left-segment-literal-rewrite`, `right-to-left-alpha-disagreement-rewrite` — one
    `edge-cases/` fixture per newly-supported shape, per design.md's own fixture-enumeration rule D4).
@@ -268,7 +268,7 @@ by name and design; no fixture anywhere exercises genuine self-feeding compoundi
    https://wals.info/chapter/15;
    https://www.academia.edu/2131712/Directional_Effects_in_Phonological_Theory_Dissertation_Chapter_4_.
 
-**Covered already?** The quantifier shape is closed by `right-to-left-bounded-quantifier-rewrite`;
+**Covered already?** The quantifier shape is closed by `right-to-left-segments-environment`;
 the 3 named fixtures already cover the original in-scope RTL cases
 (`rtl_plain_rule...`, `rtl_feature_environment_swap...`, `rtl_deletion...`, per design.md's own
 citation). The remaining excluded shapes above are still open.
@@ -312,7 +312,7 @@ research.
    tape" strategy is tempting but wrong for the same edge-condition reasons as §1.2.2 — metathesis's
    swap relation is itself asymmetric (which segment moves where), so reversal changes which
    segment counts as "moving" relative to the word edge.
-4. **Proposed fixture name:** `right-to-left-metathesis-reversal`.
+4. **Proposed fixture name:** `right-to-left-segments-environment`.
 5. **Citations:** https://scottseyfarth.com/docs/HumeSeyfarth.pdf;
    https://metathesisinlanguage.osu.edu/pdfs/hume_metathesisS5.pdf;
    https://www.researchgate.net/publication/372327706_Metathesis.
@@ -421,7 +421,7 @@ explicit prioritization" per that document.
    morphosyntactic gate disambiguates which one is licensed), which is exactly the kind of
    over-generation a propose-then-confirm pipeline must resolve at confirm time, not silently admit
    at propose time.
-4. **Proposed fixture name:** `subrule-morphosyntactic-gating`.
+4. **Proposed fixture name:** `category-limited-phonological-rule`.
 5. **Citations:** https://web.stanford.edu/~zwicky/RulesOfAllomorphy.pdf;
    https://www.learnsanskrit.org/references/sandhi/internal/;
    https://sanskritstudio.wordpress.com/2014/01/22/sanskrit-external-sandhi-overview/.
@@ -534,10 +534,10 @@ Each is included here only so a future reader does not mistake "not discussed ab
 | **Compounding — recursive/self-feeding** | `recursive-endocentric-compounding` | Unbounded compound-of-compounds recursion | **No** |
 | **RightToLeftRewrite — remaining excluded shapes** | per-shape siblings | Directional stress/harmony rule scanning, anchor/segment/alpha-var edge cases | **No** |
 | LeftToRightRewrite (as its own tagged phenomenon) | — (upstream `constructs.txt` row only) | Directionality independent of iterativity | Latent yes / tagged no |
-| **Metathesis — right-to-left** | `right-to-left-metathesis-reversal` | Rotuman-style right-anchored transposition | **No** |
+| **Metathesis — right-to-left** | `right-to-left-segments-environment` | Rotuman-style right-anchored transposition | **No** |
 | **MultiTable — shared representation** | `bistratal-overlapping-segment-representation` | Native/loan (stratal) phonology sharing a spelling | **No** |
 | **QuantifierPattern — unbounded** | `unbounded-iterative-quantifier-expansion` | Scalar/iconic triplication-and-beyond | **No** |
-| **SubruleGating** | `subrule-morphosyntactic-gating` | Internal/external-sandhi-style subrule blocking | **No** |
+| **SubruleGating** | `category-limited-phonological-rule` | Internal/external-sandhi-style subrule blocking | **No** |
 | CircumfixOutputAction — missing structural-composite shapes | none (premature) | Unknown pending census | Unknown |
 | RealizationalMorphology / MprGroupAppend / CoOccurrenceConstraint | — | (permanent carve-out, no split) | Yes |
 | Reduplication × RealizationalRule | none (permanent carve-out) | Oracle-parity quirk | N/A |
@@ -555,16 +555,16 @@ than rewritten, so the pattern research that motivated each fixture stays tracea
    `two-table-shared-representation-recall`; note the token-space fix turned out *smaller* than this
    list feared, because the original disjoint-range approach was withdrawn as the wrong fix (it
    entrenched a false negative) in favour of render-time cross-table aliasing.
-3. `SubruleGating` — **CLOSED**. Fixture `subrule-morphosyntactic-gating`; and its `exercises:` tag had
+3. `SubruleGating` — **CLOSED**. Fixture `category-limited-phonological-rule`; and its `exercises:` tag had
    to be corrected from a characteristic name to the real `constructs.txt` row id, without which it was
    silently crediting nothing.
 4. `RightToLeftRewrite` — excluded pattern shapes — **PARTIALLY CLOSED**. Bounded and genuinely
    unbounded quantifier shapes are supported; the bounded shape landed
-   (`right-to-left-bounded-quantifier-rewrite`) and exposed a real recall bug:
+   (`right-to-left-segments-environment`) and exposed a real recall bug:
    `reversed_slots` was a shallow reverse that left a repetition group's contents in document order, so
    the mirror was not the reverse of the original. Remaining shapes are tasks.md 4.2.
 5. `Metathesis` — right-to-left — **CLOSED 2026-07-26** (4.6). Fixture
-   `right-to-left-metathesis-reversal`, `ConfirmOnly` as predicted.
+   `right-to-left-segments-environment`, `ConfirmOnly` as predicted.
 6. `QuantifierPattern` — unbounded — **CLOSED 2026-07-26** (4.5). Fixture
    `unbounded-iterative-quantifier-expansion`. This one mattered more than the research predicted: it
    was blocking a *reference* grammar on the compiled path, not just a coverage row.

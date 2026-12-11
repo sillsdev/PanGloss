@@ -301,16 +301,16 @@ fn a_prefix_a_rule_deletes_keeps_empty_spans_and_the_epenthesis_beside_it_is_una
     let case = Case::of(
         (
             "edge-cases",
-            "epenthesis-beside-prefix-then-prefix-deletion",
+            "null-prefix-root-initial-deletion-later-suffix",
         ),
-        "asa",
-        "PR0+R0|asa",
+        "hkh",
+        "PR0_epenth+R0_epenth|hkh",
     );
-    assert_eq!(case.got("R0"), runs(&[(1, 3)]));
-    assert_eq!(case.got("PR0"), runs(&[]));
+    assert_eq!(case.got("R0_epenth"), runs(&[(1, 3)]));
+    assert_eq!(case.got("PR0_epenth"), runs(&[]));
     assert_eq!(
         case.unattributed(),
-        [(0, 1, "inserted_by_rule", Some("pe0".to_string()))]
+        [(0, 1, "inserted_by_rule", Some("pe0_epenth".to_string()))]
     );
 }
 
@@ -340,24 +340,26 @@ fn a_merger_across_an_edge_has_typed_null_spans_naming_the_rule() {
 #[test]
 fn a_metathesis_across_an_edge_nulls_both_morphemes_and_only_those() {
     let case = Case::of(
-        (
-            "edge-cases",
-            "metathesis-boundary-context-left-right-to-left",
-        ),
-        "gfb",
-        "Z_right+SUF_right|g+?fb",
+        ("edge-cases", "metathesis-boundary-null-prefix"),
+        "ôóñ",
+        "Z_right_rtlcontext+SUF_right_rtlcontext|ô+?óñ",
     );
     assert_eq!(
-        case.got("Z_right"),
-        Got::Null("span_lost_by_rule", Some("m_right".to_string()))
+        case.got("Z_right_rtlcontext"),
+        Got::Null("span_lost_by_rule", Some("m_right_rtlcontext".to_string()))
     );
     assert_eq!(
-        case.got("SUF_right"),
-        Got::Null("span_lost_by_rule", Some("m_right".to_string()))
+        case.got("SUF_right_rtlcontext"),
+        Got::Null("span_lost_by_rule", Some("m_right_rtlcontext".to_string()))
     );
     assert_eq!(
         case.unattributed(),
-        [(0, 3, "span_lost_by_rule", Some("m_right".to_string()))]
+        [(
+            0,
+            3,
+            "span_lost_by_rule",
+            Some("m_right_rtlcontext".to_string())
+        )]
     );
     // A third morpheme the swap does not touch keeps its span.
     let case = Case::of(
@@ -453,11 +455,11 @@ fn a_full_reduplication_without_a_direction_hint_does_not_pick_a_copy() {
 #[test]
 fn an_affix_inside_an_ambiguous_reduplication_is_null_too() {
     let case = Case::of(
-        ("edge-cases", "partial-rule-wrapped-material"),
-        "loplopt",
-        "LOP+T+RD|loplopt",
+        ("edge-cases", "partial-rule-truncated-material"),
+        "øûüøûüc",
+        "LOP_wrapped+T_wrapped+RD_wrapped|øûüøûüc",
     );
-    for morpheme in ["LOP", "T", "RD"] {
+    for morpheme in ["LOP_wrapped", "T_wrapped", "RD_wrapped"] {
         assert_eq!(
             case.got(morpheme),
             Got::Null("span_ambiguous_copy", None),

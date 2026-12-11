@@ -11,35 +11,35 @@ use std::time::Duration;
 use pg_grammar::model::Grammar;
 use pg_parse::Morpher;
 
-const K_MSA_GUID: &str = "ac0efd5d-b9d3-4aa3-9916-4650082e7ea4";
-const K_ALLOMORPH_GUID: &str = "2083cd7f-43f1-4c7e-a110-47cf88f6914f";
+const K_MSA_GUID: &str = "a4dfc087-b69f-4d29-be1f-befee0595681";
+const K_ALLOMORPH_GUID: &str = "185eacb3-3c3c-40f6-bc0a-112febf28ea9";
 const PREFIX_MSA_GUIDS: &[&str] = &[
-    "04a3dcc1-a7d7-43b5-9952-e572c2dec5ab",
-    "08fb76a0-6c51-4667-b8a3-18e46eab5dd5",
-    "0ba5b050-ae6e-4a4d-93e3-33a9ea537c4d",
-    "0f59e0b9-ce29-40ef-b618-3a19a0049e1a",
-    "12199e48-53ec-45f0-bec1-f39067499611",
-    "1283e545-cb0f-48a5-a02e-e0031433a22f",
-    "4af8b147-4605-4658-ae6d-a54a24877af6",
-    "6fd163ec-d17d-4fa2-ac52-1b3c426ad360",
-    "7dd0b62a-9b13-4ba1-9e2f-3e9f70079c0d",
-    "9aa05e36-98da-41b6-a7f7-dfd64c90fec2",
-    "ad262853-28dd-4db3-a9d8-835b9bed8ca7",
-    "e506c479-8cf3-43f0-b9c2-cbdbe51d9e78",
+    "17283109-3d5e-45a2-9b02-a79e2d7fa79e",
+    "1bc97fc8-fce8-48e1-92ec-bc733b9b932f",
+    "334b04ce-64c8-4e4e-a42f-eae7dd84b199",
+    "3e0781ea-29eb-47fa-9ccb-e4e8d3fa3f48",
+    "47ef65c9-3123-458e-bf71-9edfc62331d0",
+    "6a6f7888-f829-401e-9488-428242958eb7",
+    "9591509f-f6ce-42cb-9e0d-7d85b5d94db9",
+    "997dc5b9-d920-43a8-b5f9-aca7a1371b20",
+    "b1d8cb5a-23b6-43f8-b0c4-7c1f80fcac15",
+    "c7070eaf-ded8-409e-9266-52a8625e210f",
+    "d4837a92-deb0-481b-8e35-69005992137b",
+    "e37235c0-5984-46b2-b2fe-4770c823221b",
 ];
 const PREFIX_ALLOMORPH_GUIDS: &[&str] = &[
-    "09755be4-f77e-48bd-ad4c-3d09c6d802e5",
-    "24762447-ccaa-4b45-b6e2-0ade951f16b9",
-    "2d5f5a1b-1e53-4970-b24d-bda51bc239e4",
-    "3a2435eb-c360-40b0-a696-82eff57c24d4",
-    "3cca4a60-a091-49d4-acea-2f39eeafdb43",
-    "4620eefc-b39a-43f4-8d88-7ffcf68c8d6d",
-    "477c8851-8316-4290-befa-06a25db7323f",
-    "7c6cfb58-ed2b-4b8c-9798-db07aea4f1f7",
-    "8f80ab18-943d-4032-a807-654af6e5f60b",
-    "90c3fd50-5aa8-4901-a212-be0cc58abc7c",
-    "a3afc424-e5bb-432c-9d58-9951a93bee55",
-    "ad15384a-225b-4573-bec3-c056535ac7a6",
+    "0377c295-2f9b-4632-88d4-cc2242cb4014",
+    "165b3f5e-578e-4fd8-a568-52f698cff7a7",
+    "269c6109-c7a9-430e-9d1d-61940415c57c",
+    "281b44be-7a78-4e77-bef3-a656c1fb0055",
+    "3f46e44f-e723-4b70-8b48-9f9e1bd57cc0",
+    "4d99790b-eb94-4ee0-ab21-0c43c9cc4997",
+    "59cd7d0a-0e6d-4adb-9ad2-68cce7d8e244",
+    "5b34bcfe-7fb3-4d4c-b7cd-37dee6315175",
+    "829c115a-4908-4b00-86b5-bcfc6247108c",
+    "94dfe247-eccb-4105-9ff4-e4666bc7744b",
+    "e3d9600d-7ad2-4cc0-9c61-83d1da2f11b5",
+    "e94943e6-3a92-4aa0-b512-76602e109e71",
 ];
 
 /// Wall-clock deadline armed on every `Morpher` built in `run_conformance`; generous relative to a normal word's low-single-digit-millisecond parse time, but small enough that every corpus word hitting it stays a bounded, if slow, run rather than an unbounded hang.
