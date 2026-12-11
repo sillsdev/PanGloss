@@ -120,7 +120,7 @@ pub struct Suggestion {
     /// Damerau-Levenshtein distance over base letters from the word with its wrong-script letters replaced; case, diacritic and script variants are 0.
     pub edits: u8,
     /// The wrong-script letters of the word as sent that this suggestion replaces, which cost nothing. Absent when the word has none.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<ScriptChange>,
 }
 
@@ -160,7 +160,7 @@ pub struct SuggestGroup {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<StopReason>,
     /// What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limits: Vec<String>,
     /// Candidates the search reached, screened out or verified.
     pub candidates_tried: u64,

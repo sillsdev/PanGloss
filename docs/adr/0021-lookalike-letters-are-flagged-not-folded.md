@@ -31,6 +31,7 @@ different matter and is always done (it changes no letters).
 - Q2: a look-alike in a script the inventory uses (Latin ɑ, ſ, dotless ı) stays `misspelled` in 1.0, with no fix and no hint; `suggest` finds it as an ordinary edit. To be revisited with data.
 - Q3: when a mixed word's script fix is not accepted, `suggest` searches edits from the swapped word. Swaps cost nothing and are listed in each suggestion's `changes`.
 - Q4: a `misspelled` word holding a foreign letter with no look-alike carries `foreignLetters` (position, letter, script) so a host can name it.
+- The mapping applies to words the grammar's language turns down: `misspelled`, and `incomplete` with only `invalid_shape` (a letter outside the grammar's character tables always gives that). The hint covers the same two.
 - Only the grammar's language has an inventory; a dictionary source gets no fix, no hint and no script tier, as it gets no case or diacritic tier from `suggest`.
 
 ## Alternatives considered

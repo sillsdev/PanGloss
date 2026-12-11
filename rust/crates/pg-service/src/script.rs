@@ -26,7 +26,7 @@ pub struct ScriptChange {
     pub to_script: String,
 }
 
-/// A letter outside the inventory, in a script the inventory does not use, that looks like no inventory letter.
+/// A letter outside the inventory, in a script the inventory does not use, that has no single inventory look-alike (it looks like none, or like several).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -208,18 +208,23 @@ impl Inventory {
                 analysis.mapped.push(c);
                 continue;
             };
-            match self.look_alike(c) {
+            // A precomposed letter maps by its base and keeps its marks.
+            let mut parts = c.nfd();
+            let base = parts.next().unwrap_or(c);
+            let marks: String = parts.collect();
+            match self.look_alike(base) {
                 Some(to) => {
+                    let replacement: String = std::iter::once(to).chain(marks.chars()).collect();
                     analysis.changes.push(ScriptChange {
                         at,
                         from: c.to_string(),
-                        to: to.to_string(),
+                        to: replacement.nfc().collect(),
                         from_script: script.short_name().to_string(),
                         to_script: scripts_of(to)
                             .next()
                             .map_or_else(String::new, |s| s.short_name().to_string()),
                     });
-                    analysis.mapped.push(to);
+                    analysis.mapped.push_str(&replacement);
                 }
                 None => {
                     analysis.unmapped.push(ForeignLetter {

@@ -185,13 +185,13 @@ pub struct CheckResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub form: Option<CaseForm>,
     /// For `incomplete`: why the search could not say (`capped`, `capture_capped`, `timed_out`, `invalid_shape`); absent when a cancel stopped it.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limits: Vec<String>,
     /// For `wrong-script`: the word with its look-alike letters replaced, which the language accepts. Absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fix: Option<ScriptFix>,
-    /// For a rejected word (`misspelled`, or `incomplete` with only `invalid_shape`): letters of the word that lie outside the language's inventory, in a script it does not use, and look like no letter of it. Absent when there are none, and always absent for a language with no inventory.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    /// For a rejected word (`misspelled`, or `incomplete` with only `invalid_shape`): letters of the word that lie outside the language's inventory, in a script it does not use, and have no single look-alike in it (they look like none, or like several). Absent when there are none, and always absent for a language with no inventory.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub foreign_letters: Vec<ForeignLetter>,
 }
 
@@ -550,6 +550,9 @@ fn check_one(
     answer
 }
 
+/// The limit a rejected word carries when its swapped form could not be decided.
+const SCRIPT_CHECK_INCOMPLETE: &str = "script_check_incomplete";
+
 /// Whether the language turned the word down: it was searched and not found, or the orthography cannot hold a letter of it.
 fn rejected(status: Status, limits: &[String]) -> bool {
     status == Status::Misspelled || (status == Status::Incomplete && limits == ["invalid_shape"])
@@ -584,6 +587,10 @@ fn flag_script(
                 foreign_letters: Vec::new(),
             };
             return;
+        }
+        // A swapped word the search could not finish may still be a repair: say so rather than keep the status alone.
+        if judged.status == Status::Incomplete {
+            answer.limits.push(SCRIPT_CHECK_INCOMPLETE.to_string());
         }
     }
     answer.foreign_letters = analysis.unmapped;

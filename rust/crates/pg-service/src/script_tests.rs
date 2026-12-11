@@ -101,3 +101,13 @@ fn a_combining_mark_after_a_look_alike_is_kept() {
     assert_eq!(a.mapped, "a\u{301}");
     assert_eq!(a.into_fix().word, "\u{e1}");
 }
+
+#[test]
+fn a_precomposed_foreign_letter_maps_by_its_base_and_keeps_its_mark() {
+    // Cyrillic yo is e plus a diaeresis; the inventory has e and the diaeresis.
+    let inv = Inventory::new(["e", "k", "\u{308}"]);
+    let a = inv.analyse("k\u{451}");
+    assert_eq!(swaps(&a), [(1, "\u{451}", "\u{eb}")]);
+    assert_eq!(a.mapped, "ke\u{308}");
+    assert_eq!(a.into_fix().word, "k\u{eb}");
+}
