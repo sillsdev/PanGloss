@@ -7,7 +7,8 @@ use pg_cascade::layer::{Layer, ReduceCaps, Reduction};
 use pg_cascade::screen::{Screen, ScreenCaps, Screened};
 use pg_cascade::BuildMeter;
 use pg_foma::cascade_intersect::{
-    build_cascade_capped, check_all, BuildError, OpCaps, FOMA_BUILD_UNITS,
+    build_cascade_capped, build_cascade_staged, check_all, template_stage_applies, BuildError,
+    OpCaps, TemplateStage, FOMA_BUILD_UNITS,
 };
 use pg_foma_runtime::cascade_analyzer::CascadeAnalyzer;
 use pg_grammar::model::Grammar;
@@ -104,8 +105,13 @@ fn tokens_of(analyzer: &CascadeAnalyzer, word: &str) -> Option<Vec<u32>> {
 /// How one run's grammar answers: a build refusal for every word, or a screen.
 enum Engine {
     Refused(String),
-    /// Analyzer, screen over reduced layers (the answer), screen over raw layers (the differential).
-    Screen(&'static CascadeAnalyzer, Box<Screen>, Box<Screen>),
+    /// Analyzer, reduced screen, raw screen (the differential), reduced screen with the template stage (the answer).
+    Screen(
+        &'static CascadeAnalyzer,
+        Box<Screen>,
+        Box<Screen>,
+        Box<Screen>,
+    ),
 }
 
 /// The grammars the screen's per-operation caps refuse by name (a 2,335-row alphabet folded into the first; one operation of 1,029,937 units in the second; `cascade_w6_fuzz`), so this gate builds them with the caps off to keep checking their screens.
@@ -148,10 +154,31 @@ fn engine(
             }
             let reduced_refs: &'static [&'static dyn Layer] =
                 Box::leak(reduced.refs().into_boxed_slice());
+            let mut staged = Screen::new(reduced_refs, ScreenCaps::default());
+            if template_stage_applies(grammar) {
+                let (stage_layers, _) = build_cascade_staged(
+                    grammar,
+                    false,
+                    &mut BuildMeter::default_limits(),
+                    FOMA_BUILD_UNITS,
+                    caps,
+                    Some(TemplateStage::default()),
+                )
+                .unwrap_or_else(|e| panic!("{label}: the template stage does not build: {e:?}"));
+                let stage_layers: &'static _ = Box::leak(Box::new(stage_layers));
+                let stage_reduced: &'static _ =
+                    Box::leak(Box::new(stage_layers.screen_layers(ReduceCaps::default())));
+                let stage_refs: &'static [&'static dyn Layer] =
+                    Box::leak(stage_reduced.refs().into_boxed_slice());
+                staged
+                    .attach_template_stage(Screen::new(stage_refs, ScreenCaps::default()))
+                    .unwrap_or_else(|r| panic!("{label}: the template stage is refused: {r:?}"));
+            }
             Engine::Screen(
                 analyzer,
                 Box::new(Screen::new(reduced_refs, ScreenCaps::default())),
                 Box::new(Screen::new(refs, ScreenCaps::default())),
+                Box::new(staged),
             )
         }
         Err(BuildError::Refused(r)) => Engine::Refused(construct_reason(r.construct)),
@@ -171,6 +198,7 @@ fn the_screen_loses_no_conformance_reading() {
     let (mut grammars, mut admitted_grammars) = (0u64, 0u64);
     let mut kinds = [0u64; 3];
     let (mut compared, mut differences) = (0u64, 0u64);
+    let mut stage_no = 0u64;
     // Words where only the raw screen is undecided (its product budget), by grammar; any other difference is a failure.
     let mut raw_budget_only: BTreeMap<String, u64> = BTreeMap::new();
 
@@ -213,25 +241,30 @@ fn the_screen_loses_no_conformance_reading() {
                 let expected = !entry.expect_fail && !entry.parses.is_empty();
                 let outcome: Result<Screened, String> = match &mut engine {
                     Engine::Refused(reason) => Err(reason.clone()),
-                    Engine::Screen(analyzer, screen, raw) => match tokens_of(analyzer, &entry.word)
-                    {
-                        Some(tokens) => {
-                            let answer = screen.screen(&tokens);
-                            compared += 1;
-                            let raw_answer = raw.screen(&tokens);
-                            if answer != raw_answer {
-                                if matches!(&raw_answer, Screened::Undecided(r) if r.code().starts_with("budget."))
-                                    && !matches!(answer, Screened::Undecided(_))
-                                {
-                                    *raw_budget_only.entry(fixture.label()).or_default() += 1;
-                                } else {
-                                    differences += 1;
+                    Engine::Screen(analyzer, screen, raw, staged) => {
+                        match tokens_of(analyzer, &entry.word) {
+                            Some(tokens) => {
+                                let answer = screen.screen(&tokens);
+                                compared += 1;
+                                let raw_answer = raw.screen(&tokens);
+                                if answer != raw_answer {
+                                    if matches!(&raw_answer, Screened::Undecided(r) if r.code().starts_with("budget."))
+                                        && !matches!(answer, Screened::Undecided(_))
+                                    {
+                                        *raw_budget_only.entry(fixture.label()).or_default() += 1;
+                                    } else {
+                                        differences += 1;
+                                    }
                                 }
+                                let narrowed = staged.screen(&tokens);
+                                if answer == Screened::Yes && narrowed == Screened::No {
+                                    stage_no += 1;
+                                }
+                                Ok(narrowed)
                             }
-                            Ok(answer)
+                            None => Err(UNKNOWN_CHARACTER.to_string()),
                         }
-                        None => Err(UNKNOWN_CHARACTER.to_string()),
-                    },
+                    }
                 };
                 let (is_yes, is_no) = match outcome {
                     Ok(Screened::Yes) => (true, false),
@@ -291,6 +324,7 @@ fn the_screen_loses_no_conformance_reading() {
             "quotient": kinds[Reduction::Quotient as usize],
             "raw": kinds[Reduction::Raw as usize],
         },
+        "templateStageNo": stage_no,
         "rawDifferential": { "compared": compared, "differences": differences, "rawBudgetOnly": raw_budget_only },
         "totals": total.json(),
         "overReportRate": rate(total.over_report, total.rejected_words),
@@ -362,7 +396,7 @@ fn a_deleting_rule_beside_partial_rules_never_loses_a_reading_on_plain_screen() 
             Box::leak(Box::new(std::sync::Arc::new(loaded)));
         let named = fixture.label() == "machine:edge-cases/partial-rule-deleted-material";
         let mut ignored = (BTreeMap::new(), [0u64; 3]);
-        let Engine::Screen(analyzer, mut screen, _) =
+        let Engine::Screen(analyzer, _, _, mut screen) =
             engine(&fixture.label(), grammar, &mut ignored.0, &mut ignored.1)
         else {
             assert!(!named, "the deleted-material fixture must be admitted");

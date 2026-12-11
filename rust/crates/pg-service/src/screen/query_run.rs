@@ -63,6 +63,22 @@ impl QueryRun {
         }
     }
 
+    /// A word the screen answers `no` uses no object: its answer here is `no` whatever the query's own screens said.
+    pub(super) fn word_is_no(&mut self, row: usize, rows: usize) {
+        if self.refusal.is_some() {
+            return;
+        }
+        if let Cells::All(cell, reason) = self.cells {
+            if cell == Cell::No {
+                return;
+            }
+            self.cells = Cells::Rows(vec![(cell, reason); rows]);
+        }
+        if let Cells::Rows(cells) = &mut self.cells {
+            cells[row] = (Cell::No, None);
+        }
+    }
+
     pub(super) fn refused(&self) -> bool {
         self.refusal.is_some()
     }

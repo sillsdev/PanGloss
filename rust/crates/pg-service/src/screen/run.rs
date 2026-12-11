@@ -174,7 +174,7 @@ impl ScreenSession {
             .as_ref()
             .map_or(&[][..], |a| a.phonology.as_slice());
         let mut interned = Reasons::default();
-        let (query_runs, queries_stopped) = run_queries(
+        let (mut query_runs, queries_stopped) = run_queries(
             self,
             specs,
             |spec| resolve(&self.grammar, phonology, spec),
@@ -210,6 +210,11 @@ impl ScreenSession {
                 stopped = true;
                 break;
             };
+            if verdict == Verdict::No {
+                for run in &mut query_runs {
+                    run.word_is_no(row_index, words.len());
+                }
+            }
             tally.add(verdict, reason.as_deref(), word.count);
             distinct.insert(pg_grammar::nfd::nfd(&word.wordform));
             emit(row_of(

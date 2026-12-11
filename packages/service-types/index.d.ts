@@ -1819,6 +1819,10 @@ export interface ScreenBuild {
    * `built`; `refused` (the cascade was not built, or the screen refused its layer tables), in which case every word is `undecided` with `reason`; or `stopped` (the request was cancelled or ran out of time while the cascade built), in which case `reason` is the stop reason and no row is returned; the build goes on in the background, so a later request finds it done.
    */
   status: string;
+  /**
+   * How the template stage stands on a built screen: `built`, `none` (no suffix-only template stratum), `off`, or the code that refused it, in which case the plain screen answers alone.
+   */
+  templateStage?: string | null;
 }
 /**
  * Rows per outcome.
