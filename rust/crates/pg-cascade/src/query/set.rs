@@ -1,5 +1,7 @@
 //! Many queries over one layer stack, answered a word at a time off one plain chain (#1078).
 
+use std::sync::Arc;
+
 use super::{MarkedQuery, QueryAnswer, QueryCaps, QueryReason};
 use crate::layer::{NfaLayer, ScreenLayers, Token};
 use crate::screen::trace::UTrace;
@@ -9,28 +11,40 @@ use crate::screen::{Screen, ScreenStats};
 pub struct QuerySet {
     plain: Option<Screen>,
     members: Vec<MarkedQuery>,
-    /// How far down the plain chain any query reads.
+    /// How far down the plain chain any query reads, as a built layer of `plain`.
     depth: usize,
+    /// The built layer of each source layer of `plain`; only the layers some query carries are layers of their own.
+    positions: Arc<[usize]>,
 }
 
 impl QuerySet {
     /// The queries `members`, built over `layers`. The chain is only built when some query has a carrier.
     pub fn new(layers: &[NfaLayer], caps: QueryCaps, members: Vec<MarkedQuery>) -> QuerySet {
-        let depth = members
+        let source_depth = members
             .iter()
             .filter_map(MarkedQuery::trace_depth)
             .min()
             .unwrap_or(0);
+        let mut depth = source_depth;
+        let mut positions: Arc<[usize]> = Arc::from(Vec::new());
         let plain = members.iter().any(MarkedQuery::needs_trace).then(|| {
             let mut screen_caps = caps.screen;
             screen_caps.max_bytes = screen_caps.max_bytes.min(caps.total_table_bytes);
-            let built = ScreenLayers::build_per_layer(layers, caps.reduce);
+            // Runs of layers no query carries compose, as in each query's own chain: the trace is read only at carriers, which stay apart.
+            let mut pinned = vec![false; layers.len()];
+            for s in members.iter().flat_map(MarkedQuery::carrier_sources) {
+                pinned[s] = true;
+            }
+            let built = ScreenLayers::build_pinned(layers, caps.reduce, &pinned);
+            positions = (0..layers.len()).map(|s| built.position(s)).collect();
+            depth = built.position(source_depth);
             Screen::new(&built.refs(), screen_caps)
         });
         QuerySet {
             plain,
             members,
             depth,
+            positions,
         }
     }
 
@@ -72,7 +86,11 @@ impl QuerySet {
             .enumerate()
             .any(|(i, m)| wanted(i) && m.needs_trace());
         let trace = match (&mut self.plain, need) {
-            (Some(plain), true) => Some(plain.trace(word, self.depth)),
+            (Some(plain), true) => {
+                let mut trace = plain.trace(word, self.depth);
+                trace.by_source(Arc::clone(&self.positions));
+                Some(trace)
+            }
             _ => None,
         };
         let empty = UTrace::unused();

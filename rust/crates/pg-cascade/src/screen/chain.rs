@@ -125,6 +125,16 @@ impl Screen {
         self.marks.iter().position(Option::is_some)
     }
 
+    /// The source layer of each carrier: the layers whose input the query reads from the plain chain.
+    pub fn carrier_sources(&self) -> Vec<usize> {
+        self.marks
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.is_some())
+            .map(|(k, _)| self.source_of(k))
+            .collect()
+    }
+
     /// The source layer the plain chain must reach for this query.
     pub fn trace_depth(&self) -> Option<usize> {
         self.first_carrier().map(|k| self.source_of(k))

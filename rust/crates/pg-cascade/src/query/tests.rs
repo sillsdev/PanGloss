@@ -2,7 +2,10 @@
 use super::super::{
     BuildMeter, Input, NfaBuilder, NfaLayer, Output, QueryAnswer, QueryCaps, Tag, TokenSet,
 };
-use super::{with_query_screen, with_query_screen_fault, MarkFault, MarkSpec};
+use super::{
+    build_marked_query, with_query_screen, with_query_screen_fault, MarkFault, MarkSpec, QuerySet,
+};
+use crate::budget::Interrupt;
 fn layers() -> Vec<NfaLayer> {
     let mut m = BuildMeter::default_limits();
     // L0 lexicon: emits `a` tagged root 0.
@@ -241,4 +244,32 @@ fn a_carrier_left_inside_a_composed_run_is_caught() {
         planted.map_or(true, |got| got != want),
         "the unpinned carrier was not caught"
     );
+}
+
+/// Queries of one set share one composed plain chain, and each reads it at its own carrier.
+#[test]
+fn queries_sharing_a_composed_chain_answer_as_each_would_alone() {
+    let ls = composable_around_a_carrier();
+    let words: [&[u32]; 4] = [&[0], &[1], &[0, 0], &[1, 0]];
+    let specs: Vec<MarkSpec> = [&[3usize][..], &[2], &[4], &[1, 4]]
+        .iter()
+        .map(|c| MarkSpec {
+            changed_layers: c.to_vec(),
+            ..MarkSpec::default()
+        })
+        .collect();
+    for caps in [uncomposed(), QueryCaps::default()] {
+        let members = specs
+            .iter()
+            .map(|s| build_marked_query(&ls, s, caps, &Interrupt::never()).unwrap())
+            .collect();
+        let mut set = QuerySet::new(&ls, caps, members);
+        for w in words {
+            let together = set.answer(w, |_| true);
+            for (i, spec) in specs.iter().enumerate() {
+                let alone = with_query_screen(&ls, spec, uncomposed(), |q| q.answer(w));
+                assert_eq!(together[i], Some(alone), "query {i}, word {w:?}");
+            }
+        }
+    }
 }

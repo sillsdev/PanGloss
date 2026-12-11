@@ -130,6 +130,14 @@ impl MarkedQuery {
         self.refused.is_none() && self.screen.as_ref().is_some_and(|s| s.refusal().is_none())
     }
 
+    /// The source layers whose input the query reads from the plain chain.
+    pub(super) fn carrier_sources(&self) -> Vec<usize> {
+        self.screen
+            .as_ref()
+            .map(Screen::carrier_sources)
+            .unwrap_or_default()
+    }
+
     /// How far down the plain chain the query reads.
     pub(super) fn trace_depth(&self) -> Option<usize> {
         self.screen.as_ref().and_then(Screen::trace_depth)
