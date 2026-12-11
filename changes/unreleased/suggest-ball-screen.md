@@ -1,0 +1,1 @@
+- `suggest` screens the edit-1 and edit-2 candidates with one ball run per tier instead of one screen call per candidate; suggestions and their order are unchanged, and a tier that cannot use the ball says why in `limits` (#1104)

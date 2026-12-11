@@ -39,6 +39,13 @@ pub(super) enum Tokenized {
     NoLayers,
 }
 
+impl Tokenized {
+    /// True when the screen answers this wordform itself: its tokens, or the invalid shape.
+    pub(super) fn is_decided(&self) -> bool {
+        matches!(self, Tokenized::Tokens(_) | Tokenized::InvalidShape)
+    }
+}
+
 impl ScreenSession {
     /// `None` when the session is refused: every wordform is then undecided with the refusal's code.
     pub(super) fn tokenize(&self, wordform: &str) -> Option<Tokenized> {

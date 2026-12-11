@@ -1,5 +1,6 @@
 //! The edit-ball seam: the spellings within `edits` of a word that the screen answers `yes` for, in one run.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use pg_cascade::screen::{ball_build, BallOutcome, ScreenReason};
@@ -17,7 +18,7 @@ const MAX_TOKENS: usize = 512;
 
 /// What the ball screen found.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Survivors {
+pub(super) enum Survivors {
     Words(BallSurvivors),
     /// No candidate is excluded: the stable reason code (`docs/formats/screen.md`).
     Undecided(String),
@@ -26,7 +27,7 @@ pub(crate) enum Survivors {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct BallSurvivors {
+pub(super) struct BallSurvivors {
     /// NFD survivors in tape-token order, the word itself and its case and diacritic variants included; never the empty string or a shape the character table cannot segment.
     pub words: Vec<String>,
     /// Alphabet units with no tape symbol; candidates using one are not in `words` and stay on the caller's own path.
@@ -35,7 +36,7 @@ pub(crate) struct BallSurvivors {
 
 impl ScreenSession {
     /// Ball survivors; `Undecided` or `Stopped` excludes nothing, so the caller keeps screening candidate by candidate.
-    pub(crate) fn survivors(
+    pub(super) fn survivors(
         &self,
         word: &str,
         edits: u8,
@@ -106,5 +107,96 @@ impl ScreenSession {
             words,
             outside_alphabet,
         })
+    }
+}
+
+/// What `suggest` keeps from one ball run: the spellings the screen did not exclude.
+#[derive(Debug)]
+pub(crate) struct BallFilter {
+    words: HashSet<String>,
+}
+
+/// Why a ball excluded nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Undecided {
+    /// A state, byte, step or survivor cap.
+    Capped,
+    /// The word, or at two edits an alphabet letter, has no tape symbol.
+    OffAlphabet,
+    /// The screen would not answer for another reason.
+    Other,
+}
+
+impl Undecided {
+    /// The `limits` code `suggest` reports for it.
+    pub(crate) fn limit_code(self) -> &'static str {
+        match self {
+            Undecided::Capped => "ball_capped",
+            Undecided::OffAlphabet => "ball_off_alphabet",
+            Undecided::Other => "ball_undecided",
+        }
+    }
+}
+
+/// One ball run as `suggest` reads it.
+#[derive(Debug)]
+pub(crate) enum Ball {
+    Filter(BallFilter),
+    /// Nothing is excluded: the caller screens candidate by candidate.
+    Undecided(Undecided),
+    /// The request was cancelled or ran out of time.
+    Stopped,
+}
+
+impl ScreenSession {
+    /// The ball of `word` within `edits`; undecided, never a filter, when it cannot exclude losslessly.
+    pub(crate) fn ball_filter(
+        &self,
+        word: &str,
+        edits: u8,
+        alphabet: &Alphabet,
+        bounds: &Bounds,
+        timeout: Duration,
+    ) -> Ball {
+        match self.survivors(word, edits, alphabet, bounds, timeout) {
+            Survivors::Stopped => Ball::Stopped,
+            Survivors::Undecided(code) if code == ScreenReason::TokenOutsideAlphabet.code() => {
+                Ball::Undecided(Undecided::OffAlphabet)
+            }
+            Survivors::Undecided(code) if code.starts_with("budget.") => {
+                Ball::Undecided(Undecided::Capped)
+            }
+            Survivors::Undecided(_) => Ball::Undecided(Undecided::Other),
+            Survivors::Words(found) if edits >= 2 && !found.outside_alphabet.is_empty() => {
+                Ball::Undecided(Undecided::OffAlphabet)
+            }
+            Survivors::Words(found) => Ball::Filter(BallFilter {
+                words: found.words.into_iter().collect(),
+            }),
+        }
+    }
+
+    /// True when the screen proves `candidate` unparsable; a candidate it cannot read stays in.
+    pub(crate) fn ball_excludes(&self, filter: &BallFilter, candidate: &str) -> bool {
+        debug_assert!(
+            unicode_normalization::is_nfd(candidate),
+            "candidates are NFD"
+        );
+        #[cfg(test)]
+        if tests_support::WRONG_DROP.with(std::cell::Cell::get) && filter.words.contains(candidate)
+        {
+            return true;
+        }
+        self.tokenize(candidate).is_some_and(|t| t.is_decided())
+            && !filter.words.contains(candidate)
+    }
+}
+
+/// A planted fault for the tests that prove a wrong exclusion is caught.
+#[cfg(test)]
+pub(crate) mod tests_support {
+    thread_local! {
+        /// While set, `ball_excludes` also excludes every survivor.
+        pub(crate) static WRONG_DROP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 }
