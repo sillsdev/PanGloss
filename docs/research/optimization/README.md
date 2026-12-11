@@ -14,7 +14,7 @@ Sections: [owner policy on memos](#owner-policy-on-memos-2026-11-27), [2026-11-2
 
 | Idea | Status | Target blowup | Issues | Entry |
 |---|---|---|---|---|
-| partial-aware-final-template-refusal (keep the analysis-side final-template check for words that cannot reach a partial rule) | landed (part of #1036; Linux counters, provisional) | chains of template, rule, template that synthesis refuses, once any rule is partial and HermitCrab turns the check off grammar-wide (AnalysisAffixTemplateRule.cs:74) | PanGloss #1036; machine#643 | [entry](#partial-aware-final-template-refusal) |
+| partial-aware-final-template-refusal (keep the analysis-side final-template check for words that cannot reach a partial rule) | landed (#1155, part of #1036) | chains of template, rule, template that synthesis refuses, once any rule is partial and HermitCrab turns the check off grammar-wide (AnalysisAffixTemplateRule.cs:74) | PanGloss #1036; machine#643 | [entry](#partial-aware-final-template-refusal) |
 | multi-msa-pair-gate (dead adjacent affix pairs) | landed (PR #587) | sibling MSAs of one affix multiplying analysis candidates that synthesis rejects at the outer rule's feature gate | PanGloss #584 | [entry](#multi-msa-pair-gate) |
 | shape-table (per-word shape graph) | landed | same rule re-matched on the same shape across parent paths | PanGloss #481, PR #488; machine#653 | [entry](#shape-table) |
 | match-memo (per-parse rule-match memo) | landed, superseded by shape-table | same as above | PanGloss #477, PR #480 | [entry](#match-memo) |
@@ -300,8 +300,8 @@ Fields: Status; Blowup; Mechanism; Where; Gain; Parity; Memo/cache; Prior art; I
 - **Status:** rejected: arc checks down only 1.6% for 2.3x traversal instances (machine#596). Two-pass nondeterministic traversal.
 
 ### partial-aware-final-template-refusal
-- **Status:** landed (part of #1036; Linux counters, provisional). In a stratum whose only partial rules cannot be undone from a word's part of speech, analysis keeps refusing a final template after an ordinary rule, as synthesis does. The reach set of partial rules is computed once per parser (`partial_rule_pos_reach`); `EngineSwitches::final_template_pruning` turns it off.
-- **Result:** Mbugwe 1,500 words 2,925.6M to 842.9M work (0.29x), the 6 words main memory-capped finish with the readings an uncapped run gives, every other word identical in readings and order; eight other grammars unchanged to the step (Amharic 727 steps fewer). Fixtures: `final-template-partial-pos-reachable`, `-unreachable`, `-colliding-templates` (fieldworks-parser-conformance branch `pgg-1036-bound3-fixtures`, not landed).
+- **Status:** landed (#1155, part of #1036). In a stratum whose only partial rules cannot be undone from a word's part of speech, analysis keeps refusing a final template after an ordinary rule, as synthesis does. The reach set of partial rules is computed once per parser (`partial_rule_pos_reach`); `EngineSwitches::final_template_pruning` turns it off.
+- **Result:** Mbugwe 1,500 words 2,925.6M to 842.9M work (0.29x), the 6 words main memory-capped finish with the readings an uncapped run gives, every other word identical in readings and order; eight other grammars unchanged to the step (Amharic 727 steps fewer). Fixtures: `final-template-partial-pos-reachable`, `-unreachable`, `-colliding-templates` (fieldworks-parser-conformance 1992177). Windows instruction-compare (parse, same filtered word list both sides, 0 status/signature differences): Mbugwe 0.1893 of base instructions over 1637 words (8 excluded: 5 base memory-capped, 1 manual, 2 unsegmentable); Amharic 0.9966 over 669 words (neutral).
 - **Assumed:** HermitCrab's analysis is complete per template (the premise the check already uses when no rule is partial). Upstream: the grammar-wide switch-off is reported on sillsdev/machine#643.
 
 ### final-template-prune
