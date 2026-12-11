@@ -899,3 +899,19 @@ fn the_build_reports_a_vacuous_template_stage_and_builds_none() {
     let plain = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)));
     assert_eq!(plain.build_json()["templateStage"], "none");
 }
+
+#[test]
+fn the_build_reports_short_templates_and_builds_no_stage() {
+    let short = STAGE_GRAMMAR.replace(
+        "<Slot optional=\"true\" morphologicalRules=\"mr2\"><Name>s2</Name></Slot>",
+        "",
+    );
+    assert_ne!(short, STAGE_GRAMMAR);
+    let session = ScreenSession::build(Arc::new(grammar(&short)));
+    assert_eq!(
+        session.build_json()["templateStage"],
+        "none (short templates)"
+    );
+    let long = ScreenSession::build(Arc::new(grammar(STAGE_GRAMMAR)));
+    assert_eq!(long.build_json()["templateStage"], "built");
+}

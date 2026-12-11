@@ -78,6 +78,8 @@ pub enum StageStatus {
     None,
     /// Suffix-only templates exist but allow every rule sequence the plain zone does, so no stage is built.
     Vacuous,
+    /// No template has three slots, so the stage would cost more start-up than it saves.
+    ShortTemplates,
     Built,
     /// The stage could not be built or read; the plain screen answers alone. The code says why.
     Refused(String),
@@ -89,6 +91,7 @@ impl StageStatus {
         match self {
             StageStatus::None => "none",
             StageStatus::Vacuous => "none (vacuous)",
+            StageStatus::ShortTemplates => "none (short templates)",
             StageStatus::Built => "built",
             StageStatus::Refused(code) => code,
         }
@@ -229,6 +232,7 @@ impl ScreenSession {
         match template_stage_need(grammar) {
             StageNeed::None => return Ok((screen, StageStatus::None)),
             StageNeed::Vacuous => return Ok((screen, StageStatus::Vacuous)),
+            StageNeed::Short => return Ok((screen, StageStatus::ShortTemplates)),
             StageNeed::Binds => {}
         }
         let built = build_cascade_staged(

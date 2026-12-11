@@ -307,15 +307,20 @@ pub fn build_cascade_capped(
 }
 
 /// What the template stage would do for a grammar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum StageNeed {
     /// No Unordered stratum has templates whose slot rules are all edge suffixes.
     None,
     /// Such strata exist, but each pass zone accepts every rule sequence its pooled zone does, so the stage rejects nothing.
     Vacuous,
-    /// Some pass zone is stricter than its pooled zone.
+    /// Some pass zone is stricter, but no template has [`MIN_STAGE_SLOTS`] slots, so the stage is not worth its start-up.
+    Short,
+    /// Some pass zone is stricter than its pooled zone and some template has [`MIN_STAGE_SLOTS`] or more slots.
     Binds,
 }
+
+/// The slot count from which a template's order and count limits repay the stage's start-up (cost rule, `docs/formats/screen.md`).
+pub const MIN_STAGE_SLOTS: usize = 3;
 
 /// Whether [`build_cascade_staged`] with a stage would build a pass zone that can reject something.
 pub fn template_stage_applies(g: &Grammar) -> bool {
@@ -344,7 +349,11 @@ pub fn template_stage_need(g: &Grammar) -> StageNeed {
         };
         match stage_is_vacuous_in(g, si, st, &pt, &units, &nh_sets, false) {
             Ok(true) => need = need.max_vacuous(),
-            _ => return StageNeed::Binds,
+            Ok(false) if pt.iter().any(|(t, _)| t.slots.len() >= MIN_STAGE_SLOTS) => {
+                return StageNeed::Binds
+            }
+            Ok(false) => need = need.max_short(),
+            Err(_) => return StageNeed::Binds,
         }
     }
     need
@@ -357,6 +366,10 @@ impl StageNeed {
         } else {
             self
         }
+    }
+
+    fn max_short(self) -> StageNeed {
+        StageNeed::Short
     }
 }
 
