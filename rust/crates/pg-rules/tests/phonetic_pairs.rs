@@ -5,7 +5,12 @@ use pg_rules::phonetic_pairs::{
 };
 
 /// A grammar with the given segments (id, representations), singleton segment classes `nc<id>`, and rules.
-fn grammar_xml(segments: &[(&str, &[&str])], classes: &str, rules: &str, rule_ids: &str) -> String {
+pub(crate) fn grammar_xml(
+    segments: &[(&str, &[&str])],
+    classes: &str,
+    rules: &str,
+    rule_ids: &str,
+) -> String {
     let defs: String = segments
         .iter()
         .map(|(id, reps)| {
@@ -40,16 +45,22 @@ fn grammar_xml(segments: &[(&str, &[&str])], classes: &str, rules: &str, rule_id
     )
 }
 
-fn seg(id: &str) -> String {
+pub(crate) fn seg(id: &str) -> String {
     format!("<Segment segment=\"{id}\" />")
 }
 
-fn ctx(class: &str) -> String {
+pub(crate) fn ctx(class: &str) -> String {
     format!("<SimpleContext naturalClass=\"{class}\" />")
 }
 
 /// One rule with one subrule: `input` and `output` sequence bodies, optional left and right environment bodies.
-fn rule(id: &str, input: &str, output: &str, left: Option<&str>, right: Option<&str>) -> String {
+pub(crate) fn rule(
+    id: &str,
+    input: &str,
+    output: &str,
+    left: Option<&str>,
+    right: Option<&str>,
+) -> String {
     let env = |tag: &str, body: Option<&str>| {
         body.map(|b| {
             format!("<{tag}><PhoneticTemplate><PhoneticSequence>{b}</PhoneticSequence></PhoneticTemplate></{tag}>")
@@ -89,7 +100,7 @@ fn skipped<'a>(p: &'a PhoneticPairs, rule: &str) -> &'a SkippedRule {
         .unwrap_or_else(|| panic!("{rule} not skipped: {:?}", p.skipped))
 }
 
-const LETTERS: &[(&str, &[&str])] = &[
+pub(crate) const LETTERS: &[(&str, &[&str])] = &[
     ("cN", &["n"]),
     ("cM", &["m"]),
     ("cW", &["w"]),
@@ -581,4 +592,32 @@ fn on_a_featured_grammar_a_segment_that_spells_more_than_one_letter_is_a_feature
         skipped(&p, "sparse-output").reason,
         SkipReason::FeatureChange
     );
+}
+
+#[test]
+fn a_provisional_letter_pairs_with_nothing() {
+    let segs: &[(&str, &[&str])] = &[
+        ("cS", &["s"]),
+        ("cH", &["h"]),
+        ("cSh", &["sh"]),
+        ("cN", &["n"]),
+    ];
+    let xml = grammar_xml(segs, "", "", "");
+    let plain = derive(&xml);
+    assert_eq!(pairs_of(&plain, PairSource::Multigraph).len(), 2);
+    for provisional in ["h", "s", "sh"] {
+        let mut grammar = pg_grammar::load(&xml).expect("fixture grammar loads");
+        let id = grammar.char_tables[0]
+            .lookup_nfd(provisional)
+            .expect("code");
+        grammar.char_tables[0].mark_provisional(id);
+        let p = derive_phonetic_pairs(&grammar);
+        assert!(
+            p.pairs
+                .iter()
+                .all(|x| x.from != provisional && x.to != provisional),
+            "{provisional}: {:?}",
+            p.pairs
+        );
+    }
 }

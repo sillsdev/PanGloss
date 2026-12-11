@@ -253,6 +253,34 @@ fn greedy_longest_match_prefers_two_char_rep_over_two_singles() {
 }
 
 #[test]
+fn segment_units_ids_equal_segments_on_known_letter_words() {
+    let t = table(vec![
+        seg("c_s", &["s"]),
+        seg("c_y", &["y"]),
+        seg("c_sy", &["sy"]),
+        seg("c_a", &["a", "A"]),
+        seg("c_e", &["e\u{301}"]),
+        bnd("b1", &["+"]),
+    ]);
+    for word in ["sya", "ysAsy", "a+sy", "\u{e9}a", "SY"] {
+        let ids: Vec<Option<u32>> = match segment(&t, word) {
+            Ok(shape) => shape.interior().map(|(_, _, id, _)| Some(id)).collect(),
+            Err(_) => continue,
+        };
+        let units: Vec<Option<u32>> = segment_units(&t, word)
+            .iter()
+            .map(|u| u.id.map(|i| i.0))
+            .collect();
+        assert_eq!(units, ids, "{word}");
+    }
+    let unknown = segment_units(&t, "azy");
+    assert_eq!(
+        unknown.iter().map(|u| u.id.is_some()).collect::<Vec<_>>(),
+        [true, false, true]
+    );
+}
+
+#[test]
 fn boundary_becomes_optional_node() {
     let t = table(vec![seg("c1", &["a"]), bnd("b1", &["+"])]);
     let shape = segment(&t, "a+a").unwrap();

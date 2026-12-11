@@ -288,6 +288,7 @@ function Get-TestSourceCrateSpecs {
             'nonhead_resolution_gate.rs'
             'p7_segments_union_census.rs'
             'part1_checkpoint.rs'
+            'phonetic_candidates.rs'
             'phonetic_pairs.rs'
             'redup_and_free_fluctuation_gate.rs'
             'rewrite_gate.rs'
