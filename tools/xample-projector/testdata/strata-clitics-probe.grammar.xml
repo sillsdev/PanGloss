@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput>
+  <Language>
+    <Name>StrataCliticsProbe</Name>
+    <!--
+      Author-input probe for XampleProjector's own build.ps1 -Mode test, not a conformance fixture; its counts follow from
+      the probe's own designed semantics, not an oracle. strata-probe.grammar.xml plus a Clitics stratum with the enclitic
+      -ku (rule mrEn, stem copy eKu; author pairs them with the enclitic-of option eKu=mrEn). HCLoader keeps Clitics last, so the
+      enclitic follows the derivation (mokaku) and cannot precede it (mokuka). The HC/Strata string must leave the clitic
+      rule and entry in Clitics: their names (-ku, ku) are different from every name the string carries.
+    -->
+    <PartsOfSpeech>
+      <PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech>
+      <PartOfSpeech id="posV"><Name>v</Name></PartOfSpeech>
+    </PartsOfSpeech>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cM"><Representations><Representation>m</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cO"><Representations><Representation>o</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cK"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cU"><Representations><Representation>u</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cS"><Representations><Representation>s</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass>
+    </NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered">
+        <Name>Main</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mrPlu" requiredPartsOfSpeech="posN">
+            <Name>plu</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subPlu">
+                <MorphologicalInput><PhoneticSequence id="stemPlu"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="stemPlu" /><InsertSegments><PhoneticShape>s</PhoneticShape></InsertSegments></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>PLU</MorphemeId>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <AffixTemplates>
+          <AffixTemplate requiredPartsOfSpeech="posN">
+            <Name>nounTemplate</Name>
+            <Slot optional="true" morphologicalRules="mrPlu">
+              <Name>slotPlu</Name>
+            </Slot>
+          </AffixTemplate>
+        </AffixTemplates>
+        <LexicalEntries>
+          <LexicalEntry id="eMo" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="aMo"><PhoneticShape>mo</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>MO</MorphemeId>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="mrVrb">
+        <Name>Derivation</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mrVrb" requiredPartsOfSpeech="posN" outputPartOfSpeech="posV">
+            <Name>vrb</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subVrb">
+                <MorphologicalInput><PhoneticSequence id="stemVrb"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="stemVrb" /><InsertSegments><PhoneticShape>ka</PhoneticShape></InsertSegments></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>VRB</MorphemeId>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+      </Stratum>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="mrEn">
+        <Name>Clitics</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mrEn">
+            <Name>mrEn</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subEn">
+                <MorphologicalInput><PhoneticSequence id="stemEn"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="stemEn" /><InsertSegments><PhoneticShape>ku</PhoneticShape></InsertSegments></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <MorphemeId>EN</MorphemeId>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="eKu" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="aKu"><PhoneticShape>ku</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>KU</MorphemeId>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>

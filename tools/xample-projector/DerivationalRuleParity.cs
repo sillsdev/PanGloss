@@ -32,10 +32,13 @@ namespace XampleProjector
 		internal static void Check(XDocument hcDoc, GrammarModel grammar, IDictionary<string, object> report)
 		{
 			var language = hcDoc.Root.Element("Language");
-			var morphology = language.Element("Strata").Elements("Stratum").First();
-			var produced = (morphology.Element("MorphologicalRuleDefinitions")?.Elements("MorphologicalRule") ?? Enumerable.Empty<XElement>())
+			// HCLoader's own layout lists the derivational rules on Morphology; the HC/Strata layout spreads them over the fixture's strata, so every
+			// stratum but Clitics (whose list holds the enclitic rules) is read. StrataLayout checks which stratum holds which, by rule Gloss as a multiset only (two rules of one Gloss swapped between strata would pass).
+			var allStrata = language.Element("Strata").Elements("Stratum").ToList();
+			var readStrata = StrataLayout.IsLayered(grammar) ? allStrata.Where(st => (string)st.Element("Name") != "Clitics").ToList() : allStrata.Take(1).ToList();
+			var produced = readStrata.SelectMany(st => st.Element("MorphologicalRuleDefinitions")?.Elements("MorphologicalRule") ?? Enumerable.Empty<XElement>())
 				.ToDictionary(r => (string)r.Attribute("id"));
-			var listed = ((string)morphology.Attribute("morphologicalRules") ?? "").Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).ToList();
+			var listed = readStrata.SelectMany(st => ((string)st.Attribute("morphologicalRules") ?? "").Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)).ToList();
 
 			var expected = grammar.MorphologicalRules.Values.Where(r => r.IsDerivational).ToList();
 			if (listed.Count != expected.Count)

@@ -26,6 +26,7 @@ namespace XampleProjector
 			PhonologicalRuleTests.Run();
 			MprGroupAndLoopTests.Run();
 			StrataTests.Run();
+			StrataLayoutTests.Run();
 			RepeatLimitAndGuesserTests.Run();
 			DerivationalRuleTests.Run();
 			AffixBoundaryTests.Run();
@@ -116,8 +117,8 @@ namespace XampleProjector
 				Check($"shape3 {name}: clitic rule recognised", g.MorphologicalRules["mrEn"].IsClitic);
 			}
 
-			var message = Refuse("shape3 second stratum not Clitics", Grammar(rules: SlotRule("mrPlu", "posN", "", "plu", AnyStem("s3")), clitics: CliticStratum("Phonology")));
-			Check("shape3 refusal names both strata and the reason", message.Contains("\"Main\"") && message.Contains("\"Phonology\"") && message.Contains("HC/Strata string"));
+			var other = Accept("shape3 second stratum not Clitics is a custom stratum", Grammar(rules: SlotRule("mrPlu", "posN", "", "plu", AnyStem("s3")), clitics: CliticStratum("Phonology")));
+			Check("shape3 the second stratum is read as a stratum of its own, not as Clitics", other != null && other.Strata.Count == 2 && !other.MorphologicalRules["mrEn"].IsClitic);
 			Refuse("shape3 both strata named Clitics", Grammar(mainName: "Clitics_aa", rules: SlotRule("mrPlu", "posN", "", "plu", AnyStem("s3")), clitics: CliticStratum("Clitics_bb")));
 			Refuse("shape3 Clitics stratum first", Grammar(mainName: "Clitics", rules: SlotRule("mrPlu", "posN", "", "plu", AnyStem("s3")), clitics: CliticStratum("Main2")));
 		}

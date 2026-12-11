@@ -164,6 +164,20 @@ namespace XampleProjector
 	}
 
 	/// <summary>
+	/// One stratum of the fixture other than Clitics and Surface, in the fixture's order, with what it holds. The membership lists carry fixture ids
+	/// (a phonological rule by <see cref="PhonologicalRuleModel.Id"/>, a template by its name); a derivational rule belongs to the stratum that lists it.
+	/// A grammar with more than one is authored through the ParserParameters HC/Strata string (<see cref="StrataLayout"/>).
+	/// </summary>
+	internal sealed class StratumModel
+	{
+		internal string Name { get; set; }
+		internal IReadOnlyList<string> DerivationalRuleIds { get; set; } = System.Array.Empty<string>();
+		internal IReadOnlyList<string> PhonologicalRuleIds { get; set; } = System.Array.Empty<string>();
+		internal IReadOnlyList<string> EntryIds { get; set; } = System.Array.Empty<string>();
+		internal IReadOnlyList<string> TemplateNames { get; set; } = System.Array.Empty<string>();
+	}
+
+	/// <summary>
 	/// The fully-validated supported subset of one HermitCrabInput grammar.xml, ready to author into
 	/// LibLCM. Every field here has already passed <see cref="GrammarParser"/>'s refusal checks --
 	/// nothing downstream needs to re-check representability, only construct LCM objects.
@@ -178,7 +192,9 @@ namespace XampleProjector
 		internal IReadOnlyList<SegmentNaturalClassModel> NaturalClasses { get; set; } = System.Array.Empty<SegmentNaturalClassModel>();
 		internal IReadOnlyList<FeatureNaturalClassModel> FeatureNaturalClasses { get; set; } = System.Array.Empty<FeatureNaturalClassModel>();
 		internal IReadOnlyList<MprFeatureModel> MprFeatures { get; set; } = System.Array.Empty<MprFeatureModel>();
-		/// <summary>In the order the stratum lists them, which is the order HCLoader applies them (PhonRulesOS order).</summary>
+		/// <summary>The strata other than Clitics, in order. One entry is HCLoader's own layout; several need the HC/Strata string.</summary>
+		internal IReadOnlyList<StratumModel> Strata { get; set; } = System.Array.Empty<StratumModel>();
+		/// <summary>In the order the strata list them (a stratum's rules together, strata in order), which is the order author writes PhonRulesOS in and HCLoader applies them in within each stratum.</summary>
 		internal IReadOnlyList<PhonologicalRuleModel> PhonologicalRules { get; set; } = System.Array.Empty<PhonologicalRuleModel>();
 		internal IReadOnlyDictionary<string, MorphologicalRuleModel> MorphologicalRules { get; set; }
 		internal IReadOnlyList<AffixTemplateModel> AffixTemplates { get; set; } = System.Array.Empty<AffixTemplateModel>();

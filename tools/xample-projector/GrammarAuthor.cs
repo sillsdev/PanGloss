@@ -69,6 +69,8 @@ namespace XampleProjector
 			msaCopyGroups = msaCopyGroups ?? Array.Empty<IReadOnlyList<string>>();
 			variantOf = variantOf ?? new Dictionary<string, string>();
 			var result = new AuthorResult();
+			var entryByLexId = new Dictionary<string, ILexEntry>();
+			var ruleEntryMap = new Dictionary<string, ILexEntry>();
 			var envCtx = new EnvCtx
 			{
 				Cache = cache,
@@ -107,12 +109,11 @@ namespace XampleProjector
 				}, result);
 
 				var ruleMsaMap = new Dictionary<string, IMoMorphSynAnalysis>();
-				var ruleEntryMap = new Dictionary<string, ILexEntry>();
 				var alloFormMap = new Dictionary<string, IMoForm>();
 				CreateAffixRules(cache, grammar, posMap, mprMap, ruleMsaMap, ruleEntryMap, alloFormMap, result, envCtx, msaCopyGroups, envCopyGroups);
 
 				var stemEntryMsaMap = new Dictionary<string, IMoStemMsa>();
-				CreateStemEntries(cache, grammar, posMap, mprMap, stemEntryMsaMap, alloFormMap, result, envCtx, msaCopyGroups, variantOf, encliticOf);
+				CreateStemEntries(cache, grammar, posMap, mprMap, stemEntryMsaMap, alloFormMap, result, envCtx, msaCopyGroups, variantOf, encliticOf, entryByLexId);
 
 				CreateAffixTemplatesAndSlots(cache, grammar, posMap, ruleMsaMap, result);
 				CreateCoOccurrenceRules(cache, grammar, ruleMsaMap, stemEntryMsaMap, alloFormMap, result, halfProhibs);
@@ -124,7 +125,36 @@ namespace XampleProjector
 				// collections rather than the LCM side just created.
 				ReconcileAuthored(grammar, result);
 			});
+			if (StrataLayout.IsLayered(grammar))
+				NonUndoableUnitOfWorkHelper.Do(cache.ActionHandlerAccessor, () => WriteStrata(cache, grammar, result, entryByLexId, ruleEntryMap, encliticOf));
 			return result;
+		}
+
+		/// <summary>
+		/// Writes the ParserParameters HC/Strata string for a grammar with several strata (<see cref="StrataLayout"/>). It runs after the project is
+		/// complete, in its own unit of work, because the names it carries are the FieldWorks display names HCLoader compares (an entry's or an affix
+		/// rule's ShortName), and those can depend on the other entries (homograph numbers), so they are read once nothing more is added.
+		/// </summary>
+		private static void WriteStrata(LcmCache cache, GrammarModel grammar, AuthorResult result, Dictionary<string, ILexEntry> entryByLexId,
+			Dictionary<string, ILexEntry> ruleEntryMap, IReadOnlyDictionary<string, string> encliticOf)
+		{
+			var entryNames = entryByLexId.ToDictionary(kv => kv.Key, kv => kv.Value.ShortName);
+			var ruleNames = new Dictionary<string, string>();
+			foreach (var rule in grammar.MorphologicalRules.Values.Where(r => r.IsDerivational))
+				ruleNames[rule.Id] = ruleEntryMap[rule.Id].ShortName;
+			// A clitic rule and the stem copy of its enclitic are one FieldWorks entry (author pairs them), so they share its name.
+			foreach (var pair in encliticOf)
+				ruleNames[pair.Value] = entryByLexId[pair.Key].ShortName;
+			// A phonological rule and a template are keyed by Name.BestAnalysisAlternative (LoadPhonologicalRule, LoadAffixTemplate), not ShortName, and
+			// LibLCM may store the text in another normalization form than the fixture's, so those names are read back from the project too.
+			var phonologicalNames = grammar.PhonologicalRules.ToDictionary(r => r.Id,
+				r => ((IPhSegmentRule)cache.ServiceLocator.GetObject(result.GuidMap[r.Id])).Name.BestAnalysisAlternative.Text);
+			var templateNames = grammar.AffixTemplates.ToDictionary(t => t.Name,
+				t => ((IMoInflAffixTemplate)cache.ServiceLocator.GetObject(result.GuidMap[t.Name])).Name.BestAnalysisAlternative.Text);
+			var groups = StrataLayout.Plan(grammar, entryNames, ruleNames, phonologicalNames, templateNames);
+			var parameters = System.Xml.Linq.XElement.Parse(cache.LanguageProject.MorphologicalDataOA.ParserParameters);
+			parameters.Element("HC").Add(new System.Xml.Linq.XElement("Strata", StrataLayout.ToStrataString(groups)));
+			cache.LanguageProject.MorphologicalDataOA.ParserParameters = parameters.ToString(System.Xml.Linq.SaveOptions.DisableFormatting);
 		}
 
 		private static Dictionary<string, IPartOfSpeech> CreatePartsOfSpeech(LcmCache cache, GrammarModel grammar, AuthorResult result)
@@ -515,12 +545,11 @@ namespace XampleProjector
 			Dictionary<string, ICmPossibility> mprMap, Dictionary<string, IMoStemMsa> stemEntryMsaMap, Dictionary<string, IMoForm> alloFormMap,
 			AuthorResult result, EnvCtx envCtx,
 			IReadOnlyList<IReadOnlyList<string>> msaCopyGroups, IReadOnlyDictionary<string, string> variantOf,
-			IReadOnlyDictionary<string, string> encliticOf)
+			IReadOnlyDictionary<string, string> encliticOf, Dictionary<string, ILexEntry> entryByLexId)
 		{
 			var entryFactory = cache.ServiceLocator.GetInstance<ILexEntryFactory>();
 			var copyMembers = CopyMemberToCanonical(msaCopyGroups);
 			var variantEntryByMain = new Dictionary<Guid, ILexEntry>();
-			var entryByLexId = new Dictionary<string, ILexEntry>();
 			var stemAllomorphFactory = cache.ServiceLocator.GetInstance<IMoStemAllomorphFactory>();
 			var stemType = cache.ServiceLocator.GetInstance<IMoMorphTypeRepository>().GetObject(MoMorphTypeTags.kguidMorphStem);
 
