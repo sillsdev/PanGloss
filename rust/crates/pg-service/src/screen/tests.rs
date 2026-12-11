@@ -10,6 +10,7 @@ use super::query_run::{run_queries, Cell, Reasons, CELLS_BUDGET, MAX_CELL_BYTES}
 use super::{BuildLimits, ScreenSession, Verdict, Word};
 
 const ROOTS_GRAMMAR: &str = include_str!("../../tests/data/screen-guess-roots-grammar.xml");
+const STAGE_GRAMMAR: &str = include_str!("../../tests/data/screen-template-stage-grammar.xml");
 const PATTERN_GRAMMAR: &str = include_str!("../../tests/data/screen-guess-pattern-grammar.xml");
 
 fn grammar(xml: &str) -> Grammar {
@@ -847,4 +848,70 @@ fn a_stop_during_the_query_phase_on_several_threads_refuses_the_query_and_answer
             assert_eq!(q["counts"]["maybe"], 0);
         }
     }
+}
+
+/// Words over the stage grammar with the root query, as the rows' JSON and the run's summary.
+fn stage_run(session: &ScreenSession) -> (Vec<serde_json::Value>, serde_json::Value) {
+    let mut rows = Vec::new();
+    let run = session
+        .run(
+            &words(&["taks", "task", "ta"]),
+            &[root_query("q")],
+            1,
+            None,
+            |_| false,
+            |row| {
+                rows.push(serde_json::to_value(&row).unwrap());
+                Ok(())
+            },
+        )
+        .unwrap();
+    (rows, run.queries.unwrap())
+}
+
+#[test]
+fn a_word_the_template_stage_turns_to_no_is_no_for_every_query() {
+    let session = ScreenSession::build(Arc::new(grammar(STAGE_GRAMMAR)));
+    assert_eq!(session.build_json()["templateStage"], "built");
+    let (rows, queries) = stage_run(&session);
+    let outcomes: Vec<&str> = rows
+        .iter()
+        .map(|r| r["outcome"].as_str().unwrap())
+        .collect();
+    assert_eq!(outcomes, ["yes", "no", "yes"]);
+    assert_ne!(rows[1]["affected"], "maybe");
+    assert!(rows[0]["affected"] == "maybe" && rows[2]["affected"] == "maybe");
+    assert_eq!(
+        queries["q"]["counts"],
+        serde_json::json!({"maybe": 2, "no": 1, "undecided": 0})
+    );
+}
+
+#[test]
+fn the_build_reports_a_vacuous_template_stage_and_builds_none() {
+    let vacuous = STAGE_GRAMMAR.replace(
+        "morphologicalRules=\"\"",
+        "morphologicalRules=\"mr0 mr1 mr2\"",
+    );
+    assert_ne!(vacuous, STAGE_GRAMMAR);
+    let session = ScreenSession::build(Arc::new(grammar(&vacuous)));
+    assert_eq!(session.build_json()["templateStage"], "none (vacuous)");
+    let plain = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)));
+    assert_eq!(plain.build_json()["templateStage"], "none");
+}
+
+#[test]
+fn the_build_reports_short_templates_and_builds_no_stage() {
+    let short = STAGE_GRAMMAR.replace(
+        "<Slot optional=\"true\" morphologicalRules=\"mr2\"><Name>s2</Name></Slot>",
+        "",
+    );
+    assert_ne!(short, STAGE_GRAMMAR);
+    let session = ScreenSession::build(Arc::new(grammar(&short)));
+    assert_eq!(
+        session.build_json()["templateStage"],
+        "none (short templates)"
+    );
+    let long = ScreenSession::build(Arc::new(grammar(STAGE_GRAMMAR)));
+    assert_eq!(long.build_json()["templateStage"], "built");
 }

@@ -28,11 +28,14 @@ mod tests;
 use std::sync::{Arc, Mutex};
 
 use pg_cascade::layer::ReduceCaps;
-use pg_cascade::screen::{Screen, ScreenCaps};
+use pg_cascade::screen::{Screen, ScreenCaps, ScreenReason};
 use pg_cascade::CascadeLayers;
 use pg_cascade::QueryCaps;
 use pg_cascade::{BuildMeter, Interrupt, InterruptReason};
-use pg_foma::cascade_intersect::{build_cascade, BuildError};
+use pg_foma::cascade_intersect::{
+    build_cascade, build_cascade_staged, template_stage_need, BuildError, OpCaps, StageNeed,
+    TemplateStage, FOMA_BUILD_UNITS,
+};
 use pg_grammar::model::Grammar;
 use serde_json::{json, Value};
 
@@ -54,6 +57,8 @@ pub struct BuildLimits {
     pub bytes: u64,
     /// Asked between construction operations; the default never stops a build.
     pub interrupt: Interrupt,
+    /// The second stage run on the words the plain screen answers `yes`.
+    pub template_stage: TemplateStage,
 }
 
 impl Default for BuildLimits {
@@ -61,6 +66,34 @@ impl Default for BuildLimits {
         BuildLimits {
             bytes: BuildMeter::default_limits().limits().0,
             interrupt: Interrupt::never(),
+            template_stage: TemplateStage::default(),
+        }
+    }
+}
+
+/// How the template stage stands: the build's `templateStage` (`docs/formats/screen.md`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StageStatus {
+    /// No stratum has suffix-only templates, so the stage would change nothing.
+    None,
+    /// Suffix-only templates exist but allow every rule sequence the plain zone does, so no stage is built.
+    Vacuous,
+    /// No template has three or more slots, so the stage would cost more start-up than it saves.
+    ShortTemplates,
+    Built,
+    /// The stage could not be built or read; the plain screen answers alone. The code says why.
+    Refused(String),
+}
+
+impl StageStatus {
+    /// The stable value of the summary's `build.templateStage`.
+    pub fn code(&self) -> &str {
+        match self {
+            StageStatus::None => "none",
+            StageStatus::Vacuous => "none (vacuous)",
+            StageStatus::ShortTemplates => "none (short templates)",
+            StageStatus::Built => "built",
+            StageStatus::Refused(code) => code,
         }
     }
 }
@@ -77,6 +110,7 @@ pub struct ScreenSession {
     grammar: Arc<Grammar>,
     analyzer: Option<CascadeLayers>,
     refusal: Option<BuildRefusal>,
+    stage: StageStatus,
     answerer: Answerer,
     build_limits: (u64, u64),
     caps: ScreenCaps,
@@ -146,14 +180,16 @@ impl ScreenSession {
             },
         };
         let mut screen_refusal = None;
+        let mut stage = StageStatus::None;
         let answerer = match (&analyzer, &refusal) {
             (_, Some(refusal)) => Answerer::Refused(refusal.code.clone()),
             (Some(analyzer), None) => {
-                // the screen reads each layer determinised, trimmed and minimised once, not the raw NFAs (#669)
-                let reduced = analyzer.screen_layers_until(ReduceCaps::default(), interrupt)?;
-                let screen = Screen::new(&reduced.refs(), caps);
-                match screen.refusal() {
-                    Some(reason) => {
+                let (screen, status) =
+                    Self::build_screen(&grammar, analyzer, caps, &limits, &mut meter)?;
+                stage = status;
+                match screen {
+                    Ok(screen) => Answerer::Screen(Box::new(Mutex::new(screen))),
+                    Err(reason) => {
                         screen_refusal = Some(BuildRefusal {
                             code: reason.code().to_string(),
                             detail: format!(
@@ -163,7 +199,6 @@ impl ScreenSession {
                         });
                         Answerer::Refused(reason.code().to_string())
                     }
-                    None => Answerer::Screen(Box::new(Mutex::new(screen))),
                 }
             }
             (None, None) => unreachable!("a build either yields layers or a refusal"),
@@ -173,6 +208,7 @@ impl ScreenSession {
             grammar,
             analyzer,
             refusal,
+            stage,
             answerer,
             build_limits,
             caps,
@@ -180,14 +216,71 @@ impl ScreenSession {
         })
     }
 
+    /// The screen over the stage cascade when the stage binds (it alone answers every word), else over the plain cascade, with the stage's status.
+    fn build_screen(
+        grammar: &Grammar,
+        analyzer: &CascadeLayers,
+        caps: ScreenCaps,
+        limits: &BuildLimits,
+        meter: &mut BuildMeter,
+    ) -> Result<(Result<Screen, ScreenReason>, StageStatus), InterruptReason> {
+        let mut status = match template_stage_need(grammar) {
+            StageNeed::None => StageStatus::None,
+            StageNeed::Vacuous => StageStatus::Vacuous,
+            StageNeed::Short => StageStatus::ShortTemplates,
+            StageNeed::Binds => StageStatus::Built,
+        };
+        if status == StageStatus::Built {
+            let built = build_cascade_staged(
+                grammar,
+                false,
+                meter,
+                FOMA_BUILD_UNITS,
+                OpCaps::SCREEN,
+                Some(limits.template_stage),
+            );
+            match built {
+                Ok((layers, _)) => {
+                    // the screen reads each layer determinised, trimmed and minimised once, not the raw NFAs (#669)
+                    let reduced =
+                        layers.screen_layers_until(ReduceCaps::default(), &limits.interrupt)?;
+                    let screen = Screen::new(&reduced.refs(), caps);
+                    match screen.refusal() {
+                        None => return Ok((Ok(screen), status)),
+                        Some(reason) => status = StageStatus::Refused(reason.code().to_string()),
+                    }
+                }
+                Err(error) => match error.interrupted() {
+                    Some(reason) => return Err(reason),
+                    None => status = StageStatus::Refused(refusal_of(&error).code),
+                },
+            }
+        }
+        // the screen reads each layer determinised, trimmed and minimised once, not the raw NFAs (#669)
+        let reduced = analyzer.screen_layers_until(ReduceCaps::default(), &limits.interrupt)?;
+        let screen = Screen::new(&reduced.refs(), caps);
+        Ok((
+            match screen.refusal() {
+                None => Ok(screen),
+                Some(reason) => Err(reason),
+            },
+            status,
+        ))
+    }
+
     /// The summary's `build` object: `refused` for a refused cascade or a refused screen.
     pub fn build_json(&self) -> Value {
         match &self.refusal {
-            None => json!({"status": "built"}),
+            None => json!({"status": "built", "templateStage": self.stage.code()}),
             Some(refusal) => {
                 json!({"status": "refused", "reason": refusal.code, "detail": refusal.detail})
             }
         }
+    }
+
+    /// How the template stage stands.
+    pub fn template_stage(&self) -> &StageStatus {
+        &self.stage
     }
 
     /// Why every word is undecided before it is read: the cascade was not built, or the screen refused its layers.

@@ -154,6 +154,7 @@ function Get-TestSourceCrateSpecs {
             'cascade_query_head_conformance_sweep.rs'
             'cascade_screen_agreement.rs'
             'cascade_screen_conformance_gate.rs'
+            'cascade_template_stage.rs'
             'cascade_sena_recall.rs'
             'cascade_w11_templates.rs'
             'cascade_w5_fuzz.rs'
