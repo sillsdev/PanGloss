@@ -588,8 +588,9 @@ fn flag_script(
             };
             return;
         }
-        // A swapped word the search could not finish may still be a repair: say so rather than keep the status alone.
-        if judged.status == Status::Incomplete {
+        // A swapped word a bound stopped may still be a repair: say so rather than keep the status alone.
+        if judged.status == Status::Incomplete && judged.limits.iter().any(|l| l != "invalid_shape")
+        {
             answer.limits.push(SCRIPT_CHECK_INCOMPLETE.to_string());
         }
     }
