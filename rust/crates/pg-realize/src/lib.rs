@@ -4,51 +4,15 @@
 //! `gloss_bundle` resolves a `pg_parse::WordAnalysis`'s grammar-tier morpheme ordinals against
 //! `Grammar::morphemes` to produce a `GlossBundle`, and `leipzig` renders that bundle as a
 //! Leipzig-style gloss string (`house-pl-poss.1s`). Neither function touches `result_signature`,
-//! `ParseOutcome.analyses`, or any other parity-frozen output — this crate is consumed only by
-//! new, additive call sites (`pg-cli`'s `--gloss` flag today; later IR/realizer layers build on
-//! top of it).
+//! `ParseOutcome.analyses`, or any other parity-frozen output; callers are `pg-cli`'s `--gloss`
+//! flag and `pg-wasm`'s per-analysis `leipzig` and `morphemeIds`.
 //!
 //! Degrades gracefully everywhere: an out-of-range morpheme ordinal, a missing gloss, or a
-//! guessed root never panics — worst case is a `[?]` token in the rendered string.
-//!
-//! `ir` defines a typed IR on top of the gloss bundle: `ir::GlossIr` and its closed-enum
-//! feature slots, and `map` defines `map::RealizeMap`, the per-grammar sidecar mapping from
-//! raw gloss strings to those features. `ir::to_ir` builds a `GlossIr` from a `GlossBundle` the
-//! same way `gloss_bundle`/`leipzig` are built: total, additive, never touching parity output.
-//!
-//! `realize` defines the realizer layer on top of the IR: the `realize::Realizer` trait and
-//! its `realize::Realization` result type (the Architecture-A upgrade seam, see that module's
-//! doc), and `table` defines `table::TableRealizer`, a compile-time English
-//! construction-table implementation.
-//!
-//! `infer`: `infer_english` builds a `RealizeMap` straight from a grammar's affix glosses via
-//! a built-in English alias table, so grammars without a hand-authored sidecar still get
-//! natural-ish phrases. Wiring the inferred-map/sidecar-override precedence into `pg-wasm` is a
-//! separate, later phase.
-//!
-//! `signature`: a canonical string encoding of a word's whole analysis set (`gloss_bundle`'s
-//! tokens plus each analysis's surface shape), for shared use across downstream consumers that
-//! need to compare whole analysis sets — see that module's doc for the full encoding, and its own
-//! top-of-file note for why it is a parallel format next to `pg_parse::result_signature`, never a
-//! change to it.
+//! guessed root never panics; the worst case is a `[?]` token in the rendered string.
 #![forbid(unsafe_code)]
 
 use pg_grammar::model::Grammar;
 use pg_parse::WordAnalysis;
-
-pub mod infer;
-pub mod ir;
-pub mod map;
-pub mod realize;
-pub mod signature;
-pub mod table;
-
-pub use infer::infer_english;
-pub use ir::{to_ir, CaseRole, Concept, GlossIr, Num, Poss};
-pub use map::{FeatureAssignment, MapError, RealizeMap};
-pub use realize::{Realization, Realizer};
-pub use signature::{gloss_analysis_set_signature, gloss_signature_entry, word_gloss_signature};
-pub use table::TableRealizer;
 
 /// One morpheme's display data, resolved from `Grammar::morphemes` (or synthesized for the
 /// guessed-root sentinel / an out-of-range ordinal — see `gloss_bundle`'s doc for the exact

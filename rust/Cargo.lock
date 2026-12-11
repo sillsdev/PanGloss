@@ -1158,7 +1158,6 @@ version = "0.39.31"
 dependencies = [
  "pg-grammar",
  "pg-parse",
- "serde_json",
 ]
 
 [[package]]

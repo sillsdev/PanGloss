@@ -23,7 +23,7 @@ For a single JSON document containing the trace plus the parse result and existi
 pangloss parse <grammar> <word> --trace --json --trace-details
 ```
 
-This flag is valid only for JSON tracing on `parse`. With `--trace` alone it writes the document to standard output; with `--trace=<path>` it writes the document to that file. `--gloss` and `--natural-gloss` cannot be combined with it because they produce text output.
+This flag is valid only for JSON tracing on `parse`. With `--trace` alone it writes the document to standard output; with `--trace=<path>` it writes the document to that file. `--gloss` cannot be combined with it because it produces text output.
 
 The `pangloss.trace-details` object (`schemaVersion` 7) contains the v1 search and category fields plus parser provenance, writing systems, stable document-local analysis IDs, FieldWorks projection status, captured morph display data when a snapshot supplies it, typed source identities, attempted morph snapshots, branch outcomes, and owner-published failure context. The exact contract is in [trace-details.md](trace-details.md). The CLI-emitted [example](examples/trace-details-matinlu.json) shows the current profile. `search` reports completion flags, `workSteps`, and parser `elapsedNs`; it does not contain per-node timers. `categories` includes work-step attribution with an explicit remainder, and, when `--rule-costs` is given, `ruleCosts` ranks the costliest objects. The ordinary `--trace` tree remains embedded under `trace`, with its source order and fields preserved.
 

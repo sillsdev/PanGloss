@@ -8,7 +8,7 @@ PanGloss exposes a small, opt-in JSON envelope for the data needed by a Try-a-Wo
 pangloss parse <grammar> <word> --trace --trace-format=json --trace-details
 ```
 
-`parse` already accepts exactly one word. `--trace-details` is valid only with `--trace` and JSON format. It is absent from `batch`. `--gloss` and `--natural-gloss` are rejected in this mode so the trace destination remains a single JSON document. With no `--trace-details`, parse and trace output follow the existing paths unchanged.
+`parse` already accepts exactly one word. `--trace-details` is valid only with `--trace` and JSON format. It is absent from `batch`. `--gloss` is rejected in this mode so the trace destination remains a single JSON document. With no `--trace-details`, parse and trace output follow the existing paths unchanged.
 
 ## Output
 

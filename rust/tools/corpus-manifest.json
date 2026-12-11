@@ -36,8 +36,7 @@
             "skip_leading_lines": 0,
             "notes": "No header. Two known non-representative lines documented in docs/fst-plan/corpus-word-list-hazards.md: line 100 'meⁿ' is alphabet-valid (segment char29) but is a bound meN- prefix fragment with no attached root, so it always analyzes as ok/no-parse ('-'); line 119 'write-CONTpijit' is gloss-template contamination (uppercase Latin letters + an English word + a gloss abbreviation) that contains characters outside the char table and is always batch status SKIPPED."
           }
-        },
-        { "path": "indonesian-realize.toml", "role": "realizer-config", "required": false }
+        }
       ],
       "requiring_tests": [
         "pg-foma-backend --test five_language_backend_reports_gate indonesian_backend_reports_are_complete"
@@ -80,8 +79,7 @@
             "notes": "Lines 1-4 are an English-gloss header ('break','pay','pfv','want'), not Ethiopic surface words; a naive head -N slice reads these as unanalyzable words and presents as a recall failure (the motivating bug for docs/fst-plan/corpus-word-list-hazards.md). Real words start at line 5. Separately, 17 word lines beyond the header (e.g. lines 63-65, 71-75, 91, 105, 355, 502, 512, 601, 604, 615, 627) use Ethiopic letter variants (ሕ ሐ ሥ ሦ ሃ ዓ ፀ) that are absent from the grammar's CharacterDefinitionTable and are therefore also guaranteed batch status SKIPPED. This corpus is also SLOW: several individual words (e.g. lines 5, 12, 17, 29-32) take multiple seconds to confirm and can make even a 40-word sample exceed a naive process timeout; always pass --word-timeout-ms to `pangloss batch` when sampling it."
           }
         },
-        { "path": "amharic-worst-words.txt", "role": "pinned-worst-case", "required": false },
-        { "path": "amharic-realize.toml", "role": "realizer-config", "required": false }
+        { "path": "amharic-worst-words.txt", "role": "pinned-worst-case", "required": false }
       ],
       "requiring_tests": [
         "pg-foma --test f3_interdigitation_gate",

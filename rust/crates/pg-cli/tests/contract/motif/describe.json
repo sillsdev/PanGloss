@@ -389,14 +389,6 @@
                   "takes_value": false
                 },
                 {
-                  "name": "--natural-gloss",
-                  "takes_value": true
-                },
-                {
-                  "name": "--realize-map",
-                  "takes_value": true
-                },
-                {
                   "name": "--guess",
                   "takes_value": true
                 },

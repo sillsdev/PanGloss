@@ -20,19 +20,17 @@ if (!fs.existsSync(PKG)) {
 }
 const pkg = require(PKG);
 
-function readMaybe(p) { try { return fs.readFileSync(p, "utf8"); } catch { return null; } }
-function loadGrammar(xmlName, realizeName) {
+function loadGrammar(xmlName) {
   const xmlPath = path.join(DATA, xmlName);
   if (!fs.existsSync(xmlPath)) return null;
-  const realize = realizeName ? readMaybe(path.join(DATA, realizeName)) : null;
-  return new pkg.PanGlossGrammar(fs.readFileSync(xmlPath, "utf8"), realize || undefined);
+  return new pkg.PanGlossGrammar(fs.readFileSync(xmlPath, "utf8"));
 }
 function analysesOf(token) {
   return (token.glosses || []).map((g, i) => ({...g, guessed: token.structured[i].guessed, provenance: token.structured[i].provenance}));
 }
 function glossesFor(result, word) {
   const tok = result.tokens.find((t) => (t.text || "").toLowerCase() === word.toLowerCase());
-  return tok ? analysesOf(tok).map((a) => a.gloss || a.leipzig).filter(Boolean) : [];
+  return tok ? analysesOf(tok).map((a) => a.leipzig).filter(Boolean) : [];
 }
 
 let failures = 0;
@@ -90,7 +88,7 @@ function checkWasmTokenization() {
       '<LexicalEntry id="authored-bang" partOfSpeech="posN"><Allomorphs><Allomorph id="bang-root"><PhoneticShape>!</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>' +
       "</LexicalEntries>",
   );
-  const runtime = new pkg.PanGlossGrammar(grammarXml, undefined);
+  const runtime = new pkg.PanGlossGrammar(grammarXml);
   const wordTexts = ["é", "e\u0301", "!", "e\u0300", "b'b"];
   const whitespaceMark = " \u0301";
   const text = wordTexts.join(" ") + whitespaceMark;
@@ -139,13 +137,12 @@ function checkWasmTokenization() {
       tokenMatchesOwner(nfdToken, nfdOwner),
     JSON.stringify({nfcOwner, nfdOwner, nfcToken, nfdToken}));
 
-  const nfcDisplay = analysesOf(nfcToken).map(({gloss, complete, residue, guessed, provenance, morphemeIds}) =>
-    ({gloss, complete, residue, guessed, provenance, morphemeIds}));
-  const nfdDisplay = analysesOf(nfdToken).map(({gloss, complete, residue, guessed, provenance, morphemeIds}) =>
-    ({gloss, complete, residue, guessed, provenance, morphemeIds}));
-  check("WASM NFC/NFD displayed analyses preserve multiplicity and completion",
-    !!nfcDisplay && canonical(nfcDisplay) === canonical(nfdDisplay) &&
-      nfcDisplay.every(({complete, residue}) => typeof complete === "boolean" && Array.isArray(residue)),
+  const nfcDisplay = analysesOf(nfcToken).map(({leipzig, guessed, provenance, morphemeIds}) =>
+    ({leipzig, guessed, provenance, morphemeIds}));
+  const nfdDisplay = analysesOf(nfdToken).map(({leipzig, guessed, provenance, morphemeIds}) =>
+    ({leipzig, guessed, provenance, morphemeIds}));
+  check("WASM NFC/NFD displayed analyses preserve multiplicity",
+    !!nfcDisplay && canonical(nfcDisplay) === canonical(nfdDisplay),
     JSON.stringify({nfcDisplay, nfdDisplay}));
 
   const unknownCombining = tokenByText.get("e\u0300");
@@ -183,7 +180,7 @@ try {
   console.log("start() ok (module loaded, panic hook installed)");
   checkWasmTokenization();
 
-  const runtime = new pkg.PanGlossGrammar(BINDING_FIXTURE.grammarXml, undefined);
+  const runtime = new pkg.PanGlossGrammar(BINDING_FIXTURE.grammarXml);
   const catalog = runtime.classCatalog();
   const signature = catalog.signatures[0].id;
   const invalidAdd = captureError(() => runtime.addSuppliedEntry({stem: "", gloss: "", signatures: [signature]}));
@@ -220,7 +217,7 @@ try {
   const restored = runtime.importSuppliedLexicon({document: exported});
   const afterRestore = runtime.listSuppliedEntries();
 
-  const caseRuntime = new pkg.PanGlossGrammar(BINDING_FIXTURE.grammarXml, undefined);
+  const caseRuntime = new pkg.PanGlossGrammar(BINDING_FIXTURE.grammarXml);
   const caseSignature = caseRuntime.classCatalog().signatures[0].id;
   const caseAdded = caseRuntime.addSuppliedEntry({stem: "B", gloss: "", signatures: [caseSignature]});
   const caseGet = caseRuntime.getSuppliedEntry(caseAdded.value.id);
@@ -253,7 +250,7 @@ try {
     refreshedAfterEdit ? undefined : JSON.stringify({originalCaseText, refreshedCaseText, caseUpdated}));
   check("WASM authored-case identity is exact", refreshed.text === "B" && refreshed.analyses.every(([surface]) => surface === "B"));
 
-  const ind = loadGrammar("indonesian-hc.xml", "indonesian-realize.toml");
+  const ind = loadGrammar("indonesian-hc.xml");
   if (ind) {
     const g = glossesFor(ind.analyzeText("ajar", profile), "ajar");
     console.log("  ajar ->", JSON.stringify(g));
@@ -261,7 +258,7 @@ try {
       g.includes("instruct") && g.includes("teach"), `${g.length} analyses`);
   } else console.log("SKIP  indonesian (sample data absent)");
 
-  const sena = loadGrammar("sena-hc.xml", "sena-realize.toml");
+  const sena = loadGrammar("sena-hc.xml");
   if (sena) {
     const g = glossesFor(sena.analyzeText("mbali", profile), "mbali");
     console.log("  mbali ->", JSON.stringify(g));

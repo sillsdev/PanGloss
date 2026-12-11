@@ -212,7 +212,7 @@ pub(crate) fn validate_details(
     }
     if details && has_text_output_flags {
         return Err(crate::cli_error::usage(
-            "--trace-details cannot be combined with --gloss or --natural-gloss",
+            "--trace-details cannot be combined with --gloss",
         ));
     }
     Ok(())

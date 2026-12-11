@@ -1,5 +1,4 @@
-//! N0 integration gate: parses real sample-grammar words end-to-end through `Morpher` -> `pg_realize::gloss_bundle` -> `pg_realize::leipzig`, and pins the exact resulting strings.
-//! See docs/natural-phrases-plan.md N0 for the plan; the doubled dashes in `beg--pfv--pfv.3m` are real grammar data (a `-pfv-` gloss), not a rendering bug. Sample grammars are gitignored, so real-grammar tests self-skip when absent; the two guessed-root tests below use a synthetic inline grammar and always run.
+//! N0 integration gate: parses real sample-grammar words end-to-end through `Morpher` -> `pg_realize::gloss_bundle` -> `pg_realize::leipzig`, and pins the exact resulting strings. The doubled dashes in `beg--pfv--pfv.3m` are real grammar data (a `-pfv-` gloss), not a rendering bug. Sample grammars are gitignored, so real-grammar tests self-skip when absent; the two guessed-root tests below use a synthetic inline grammar and always run.
 
 use std::path::{Path, PathBuf};
 

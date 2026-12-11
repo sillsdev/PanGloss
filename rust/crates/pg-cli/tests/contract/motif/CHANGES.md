@@ -25,3 +25,4 @@ One line per regeneration: the reason, then the digest of the fixtures it produc
 - describe sources fieldworks and check forms (changes/unreleased/1057-check-overlay.md, #1057) (fixtures sha256 1cf383559d5d964bddd944c874bb7d1e2855844fe67e49266122d834fb6a2881)
 - describe pins the release value of screenPrefilter (true, the foma-tools build); no behaviour change, the pin was generated from a non-screen build (fixtures sha256 2157105b19df7c7bc36185e45396cd4005adecc2d282b2a0793c96d31ae5143f)
 - wrong-script status, fix and foreignLetters, suggest kind script (changes/unreleased/1051-wrong-script.md, #1051) (fixtures sha256 13e27a43f3830688a30afb16d356758ea3a6928d26ca30901faa7075b348245b)
+- #974 retire English realization: removes parse --natural-gloss and --realize-map (changes/unreleased/974-retire-english-realization.md) (fixtures sha256 445a8a96ecc177f89d0fd350718cde48779dbf42882502a55f964fd090e5d95a)

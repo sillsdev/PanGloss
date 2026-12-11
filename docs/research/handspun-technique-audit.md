@@ -16,8 +16,8 @@ the disagreement is stated.
 
 Contrary to any assumption from naming, the four hand-tuned reference grammars are **Amharic, Aweti,
 Indonesian, Sena** — confirmed by the fixture files under `samples/data/`: `amharic-hc.xml`,
-`amharic-realize.toml`, `amharic-worst-words.txt`; `aweti.fwdata`, `aweti.json`; `indonesian-hc.xml`,
-`indonesian-realize.toml`; `sena-hc.xml`, `sena-words.txt`, `sena-worst-words.txt`. (The
+`amharic-realize.toml` (sidecar retired in #974), `amharic-worst-words.txt`; `aweti.fwdata`, `aweti.json`; `indonesian-hc.xml`,
+`indonesian-realize.toml` (retired in #974); `sena-hc.xml`, `sena-words.txt`, `sena-worst-words.txt`. (The
 "recipe-*-generic" fixtures named in some 2026-07-28 evidence documents are a *different* set — four
 **synthetic promoted plan-shape fixtures**, explicitly distinguished from the four language corpora
 in `docs/fst-plan/four-grammar-recipe-evidence-2026-07-28.md`'s own banner: "a naming caution: the
