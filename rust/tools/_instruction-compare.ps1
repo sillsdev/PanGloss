@@ -395,14 +395,41 @@ function Get-ScreenDiffNote {
     return $lines
 }
 
+function Get-AmortisedCosts {
+    # Per-round cost of one side at $Words words: that round's build+load (one-word run) plus $Words times that round's per-word (full minus one-word run). Arrays are in round order.
+    param([Parameter(Mandatory)][double[]]$Start, [Parameter(Mandatory)][double[]]$Net, [Parameter(Mandatory)][int]$Words)
+    if ($Start.Count -ne $Net.Count) { throw "build+load has $($Start.Count) round(s) and per-word $($Net.Count); the amortised cost pairs them by round" }
+    return [double[]]@(0..($Start.Count - 1) | ForEach-Object { $Start[$_] + $Words * $Net[$_] })
+}
+
+function Get-BreakEvenWords {
+    # Word count at which build+load and per-word changes cancel: $null unless they move in opposite directions (means of the rounds).
+    param([Parameter(Mandatory)][double[]]$StartBefore, [Parameter(Mandatory)][double[]]$StartAfter, [Parameter(Mandatory)][double[]]$NetBefore, [Parameter(Mandatory)][double[]]$NetAfter)
+    $db = ($StartAfter | Measure-Object -Average).Average - ($StartBefore | Measure-Object -Average).Average
+    $dw = ($NetAfter | Measure-Object -Average).Average - ($NetBefore | Measure-Object -Average).Average
+    if ($db -eq 0 -or $dw -eq 0 -or [Math]::Sign($db) -eq [Math]::Sign($dw)) { return $null }
+    return -$db / $dw
+}
+
+function Get-AmortisedVerdict {
+    # Owner ruling 2026-12-11: a screen change is judged by cost(N) = build+load + N x per-word, N at least 1000, not by "no component may regress".
+    # Welch on the per-round cost(N) values, like every other verdict here.
+    param(
+        [Parameter(Mandatory)][double[]]$StartBefore, [Parameter(Mandatory)][double[]]$StartAfter,
+        [Parameter(Mandatory)][double[]]$NetBefore, [Parameter(Mandatory)][double[]]$NetAfter,
+        [int]$Words = 1000, [Parameter(Mandatory)][int]$DifferingWords, [double]$MinPercent = 0.5, [string]$Problem = ''
+    )
+    $b = Get-AmortisedCosts -Start $StartBefore -Net $NetBefore -Words $Words
+    $a = Get-AmortisedCosts -Start $StartAfter -Net $NetAfter -Words $Words
+    $v = Get-InstructionVerdict -BeforeNet $b -AfterNet $a -DifferingWords $DifferingWords -MinPercent $MinPercent -Problem $Problem
+    $v | Add-Member -NotePropertyName Before -NotePropertyValue $b -PassThru | Add-Member -NotePropertyName After -NotePropertyValue $a -PassThru
+}
+
 function Get-ScreenOverallVerdict {
-    # One verdict from the three components, worst first: REFUSED, a regression anywhere, INCONCLUSIVE, then GO if any component improved, else no change.
-    param([Parameter(Mandatory)][string[]]$Verdicts)
-    if ($Verdicts -contains 'REFUSED') { return 'REFUSED' }
-    if (@($Verdicts | Where-Object { $_ -like 'NO-GO (regression)' }).Count -gt 0) { return 'NO-GO (regression)' }
-    if ($Verdicts -contains 'INCONCLUSIVE') { return 'INCONCLUSIVE' }
-    if ($Verdicts -contains 'GO') { return 'GO' }
-    return 'NO-GO (no change)'
+    # REFUSED in any component (build status, row differences, pins, per-word share) comes first; otherwise the amortised verdict decides. The component verdicts are information.
+    param([Parameter(Mandatory)][string[]]$Verdicts, [Parameter(Mandatory)][string]$Amortised)
+    if ($Verdicts -contains 'REFUSED' -or $Amortised -eq 'REFUSED') { return 'REFUSED' }
+    return $Amortised
 }
 
 function Get-PerWordShareProblem {

@@ -160,7 +160,7 @@ not optimizing grammars, we are optimizing the FST creation." Every screen PR is
   The log file matters: the tool's output only reaches the pane when it ends, and a run takes 5 to 45 minutes.
 - Extra screen arguments go through `-BatchArgsFile` (one per line), identical on both sides. A binary before #1146 needs `--guess=false`, or the lane
   grammars are refused at build (`construct.guess-roots`); from #1146 on the flag is gone and must not be passed.
-- Exit codes: 0 overall GO; 10 NO-GO (regression, or no change anywhere); 11 INCONCLUSIVE; 3 a refusal; 2 the whole run refused (PMC tasks absent,
+- Exit codes: 0 overall GO; 10 NO-GO (amortised regression or no change); 11 INCONCLUSIVE; 3 a refusal; 2 the whole run refused (PMC tasks absent,
   trace lost, a run failed, bad arguments or a missing/mismatching pinned file, another run holds the lock, temp directory not deleted).
 - The tool refuses, never measures, when:
   - any run's cascade build (the full runs and the one-word runs, both sides) is not `built`, or a `--query` query is `refused`: a refused build is
@@ -177,11 +177,15 @@ not optimizing grammars, we are optimizing the FST creation." Every screen PR is
   its `out/<name>/types.tsv` samples; etu is the whole `ph1.words` list as `word<TAB>1`). Copy the files, never commit them. Cebuano: the rig's current
   grammar (Apply 2026-11-24), plain (no queries).
 - A set with queries measures `screen --query` for the grammars that have one; `-NoQuery` measures the same grammars plain. Run both.
-- Per grammar, three Welch verdicts (ADR 0015) on the same rounds, and an OVERALL line (the worst: refused, then a regression anywhere, then inconclusive,
-  then GO if any component improved, else no change) that sets the exit code:
+- Per grammar, three Welch verdicts (ADR 0015) on the same rounds, printed as information:
   - build+load: the one-word runs (screen refuses an empty list): grammar load + cascade build + one word;
   - per-word: full run minus the same round's one-word run (the load-ratio refusal is replaced by the per-word share check above);
   - total: the full run.
+- The verdict that counts is the AMORTISED one: cost(N) = build+load + N x per-word per round, N = `-AmortiseWords` (default 1000), Welch on those
+  per-round values. OVERALL is that verdict, and it sets the exit code; REFUSED (build status, differing rows, pins, per-word share) still comes first.
+  When build+load and per-word move in opposite directions the tool prints the break-even word count. Owner ruling 2026-12-11: a screen speed change
+  is judged by total cost amortised over at least 1000 words, not by "no component may regress"; the old worst-of-three rule gave a false NO-GO on #1163
+  (build +0.86%, per-word -57%). Never pass `-AmortiseWords` under 1000 to land a change.
   The one-word to full ratio is printed. `-WordRepeat N` screens the list N times over in each full run; repeated rows have their own indices, so the row
   comparison still works, and a word's cost does not depend on the words before it. Use it: on a 2000-word lane list per-word is about 2% of the full run.
 - There is no `--phase-marks` on screen, so no direct split of cascade build from grammar load: build+load is one figure. A direct split needs a switch on

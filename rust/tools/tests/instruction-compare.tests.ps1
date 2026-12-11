@@ -530,20 +530,48 @@ Test-Case 'a refused build on both sides yields REFUSED for every component, so 
         $m | Add-Member -NotePropertyName Label -NotePropertyValue 'before full run'
         $problem = Get-ScreenBuildProblem -Summaries @($m, $m)
         $vs = foreach ($i in 1..3) { (Get-InstructionVerdict -BeforeNet @(100, 101) -AfterNet @(50, 51) -DifferingWords 0 -Problem $problem).Verdict }
-        Assert-Equal 'REFUSED' (Get-ScreenOverallVerdict -Verdicts @($vs))
+        Assert-Equal 'REFUSED' (Get-ScreenOverallVerdict -Verdicts @($vs) -Amortised 'GO')
         Assert-Equal 3 (Get-VerdictExitCode -Verdicts @('REFUSED'))
     } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
 }
 
-Test-Case 'overall verdict: a regression in any component wins over GO, REFUSED wins over all, flat per-word beside a GO is GO' {
-    Assert-Equal 'NO-GO (regression)' (Get-ScreenOverallVerdict -Verdicts @('GO', 'NO-GO (regression)', 'GO'))
-    Assert-Equal 'NO-GO (regression)' (Get-ScreenOverallVerdict -Verdicts @('GO', 'NO-GO (regression)', 'INCONCLUSIVE'))
-    Assert-Equal 'REFUSED' (Get-ScreenOverallVerdict -Verdicts @('GO', 'REFUSED', 'NO-GO (regression)'))
-    Assert-Equal 'INCONCLUSIVE' (Get-ScreenOverallVerdict -Verdicts @('GO', 'INCONCLUSIVE', 'NO-GO (no change)'))
-    Assert-Equal 'GO' (Get-ScreenOverallVerdict -Verdicts @('GO', 'NO-GO (no change)', 'GO'))
-    Assert-Equal 'NO-GO (no change)' (Get-ScreenOverallVerdict -Verdicts @('NO-GO (no change)', 'NO-GO (no change)', 'NO-GO (no change)'))
-    Assert-Equal 10 (Get-VerdictExitCode -Verdicts @((Get-ScreenOverallVerdict -Verdicts @('GO', 'NO-GO (regression)', 'GO'))))
-    Assert-Equal 0 (Get-VerdictExitCode -Verdicts @((Get-ScreenOverallVerdict -Verdicts @('GO', 'NO-GO (no change)', 'GO'))))
+# Per-round values: build+load (one-word runs) and per-word (full minus one-word), five rounds per side.
+$script:b0 = [double[]]@(700e6, 702e6, 698e6, 701e6, 699e6)
+
+Test-Case 'amortised verdict: a #1163-like case (build +0.9%, per-word -57%) is GO although build alone regresses' {
+    $sb = $script:b0; $sa = [double[]]@($sb | ForEach-Object { $_ * 1.0086 })
+    $nb = [double[]]@(20e3, 20.2e3, 19.8e3, 20.1e3, 19.9e3); $na = [double[]]@($nb | ForEach-Object { $_ * 0.43 })
+    Assert-Equal 'NO-GO (regression)' (Get-InstructionVerdict -BeforeNet $sb -AfterNet $sa -DifferingWords 0).Verdict
+    $v = Get-AmortisedVerdict -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na -Words 1000 -DifferingWords 0
+    Assert-Equal 'GO' $v.Verdict
+    Assert-Equal 'GO' (Get-ScreenOverallVerdict -Verdicts @('NO-GO (regression)', 'GO', 'GO') -Amortised $v.Verdict)
+    Assert-Equal 0 (Get-VerdictExitCode -Verdicts @('GO'))
+    $be = Get-BreakEvenWords -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na
+    Assert-True ($be -gt 0 -and $be -lt 1000) "break-even $be"
+}
+
+Test-Case 'amortised verdict: a per-word regression that outweighs a build saving at N=1000 is NO-GO, and fewer words can flip it' {
+    $sb = $script:b0; $sa = [double[]]@($sb | ForEach-Object { $_ * 0.99 })
+    $nb = [double[]]@(20e3, 20.2e3, 19.8e3, 20.1e3, 19.9e3); $na = [double[]]@($nb | ForEach-Object { $_ * 1.6 })
+    $v = Get-AmortisedVerdict -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na -Words 1000 -DifferingWords 0
+    Assert-Equal 'NO-GO (regression)' $v.Verdict
+    Assert-Equal 'NO-GO (regression)' (Get-ScreenOverallVerdict -Verdicts @('GO', 'NO-GO (regression)', 'NO-GO (regression)') -Amortised $v.Verdict)
+    Assert-Equal 10 (Get-VerdictExitCode -Verdicts @($v.Verdict))
+    Assert-Equal 'GO' (Get-AmortisedVerdict -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na -Words 10 -DifferingWords 0).Verdict
+    Assert-True ($null -ne (Get-BreakEvenWords -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na))
+}
+
+Test-Case 'amortised verdict: no break-even when both move the same way; REFUSED wins over the amortised verdict' {
+    $sb = $script:b0; $sa = [double[]]@($sb | ForEach-Object { $_ * 0.9 })
+    $nb = [double[]]@(20e3, 20.2e3, 19.8e3, 20.1e3, 19.9e3); $na = [double[]]@($nb | ForEach-Object { $_ * 0.5 })
+    Assert-True ($null -eq (Get-BreakEvenWords -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na))
+    $v = Get-AmortisedVerdict -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na -DifferingWords 0
+    Assert-Equal 'GO' $v.Verdict
+    Assert-Equal 'REFUSED' (Get-ScreenOverallVerdict -Verdicts @('GO', 'REFUSED', 'GO') -Amortised 'GO')
+    Assert-Equal 'REFUSED' (Get-ScreenOverallVerdict -Verdicts @('GO', 'GO', 'GO') -Amortised 'REFUSED')
+    Assert-Equal 'REFUSED' (Get-AmortisedVerdict -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na -DifferingWords 2).Verdict
+    Assert-Equal 'REFUSED' (Get-AmortisedVerdict -StartBefore $sb -StartAfter $sa -NetBefore $nb -NetAfter $na -DifferingWords 0 -Problem 'build refused').Verdict
+    Assert-Equal 3 (Get-VerdictExitCode -Verdicts @('REFUSED'))
 }
 
 Test-Case 'a differing screen row names the fields, never the word' {
