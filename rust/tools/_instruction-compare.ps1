@@ -213,7 +213,12 @@ function Assert-TraceIntact {
     foreach ($p in $Pids) {
         if ([double]$Report.instructions."$p" -le 0) { throw "no instructions attributed to measured pid $p; the trace missed the process" }
         if ($RequirePhase) {
-            if ([int]$Report.phase."$p" -ne 2) { throw "pid $p did not run both phase marks (reached phase $($Report.phase."$p") of 2; thread totals $(@($Report.thread_instructions."$p") -join ', ')); the parse phase cannot be cut from the load. The reader needs exactly two threads of 51M to 69M instructions besides the busiest; is the binary's batch --phase-marks working?" }
+            if ([int]$Report.phase."$p" -ne 2) {
+                $cands = if ($null -ne $Report.mark_candidates."$p") { @($Report.mark_candidates."$p") } else { @() }
+                $named = if ($cands.Count -eq 2) { 'two candidate threads were found but the phase did not run through them in order' }
+                    else { "$($cands.Count) candidate thread(s) in the marker band: " + $(if ($cands.Count -eq 0) { 'none' } else { (($cands | ForEach-Object { "thread #$($_[0]) ($('{0:N0}' -f [double]$_[1]) instructions)" }) -join ', ') }) + '; a parse thread that lands in the band is indistinguishable by size' }
+                throw "pid $p did not run both phase marks (reached phase $($Report.phase."$p") of 2; thread totals $(@($Report.thread_instructions."$p") -join ', ')); the parse phase cannot be cut from the load. The reader needs exactly two threads of 51M to 69M instructions besides the busiest; $named. Is the binary's batch --phase-marks working, and is the word list a plain one-word-per-line list (batch skips a line holding a TAB, so the run parses nothing)?"
+            }
             if ([double]$Report.parse_instructions."$p" -le 0) { throw "no instructions attributed to the parse phase of pid $p" }
         }
     }
@@ -475,4 +480,36 @@ function Get-PerWordShareProblem {
     $why = 'per-word is only {0:0.0}% of the full run (the one-word run is {1:0.0}%); below {2:0.#}% the build''s noise decides the per-word figure' -f $SharePercent, (100 - $SharePercent), $MinPercent
     if ($Repeated) { return "$why even with -WordRepeat; raise it" }
     return "$why. Rerun with -WordRepeat N (a word's cost does not depend on the words before it) until per-word is at least $MinPercent% of the full run"
+}
+
+function Get-TabbedWordLine {
+    # `pangloss batch` reads one word per line and does not split on TAB; a line holding one is skipped unparsed. Returns "line N" text for the first such line, else $null.
+    param([Parameter(Mandatory)][string]$Path)
+    $n = 0
+    foreach ($line in [IO.File]::ReadLines($Path)) {
+        $n++
+        if ($line.Contains("`t")) { return "line $n" }
+    }
+    return $null
+}
+
+function Read-BatchCompleteLine {
+    # The counts `batch` prints on stderr: "batch complete: N words parsed (M skipped), ...". $null when the line is absent.
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    foreach ($line in [IO.File]::ReadLines($Path)) {
+        if ($line -match 'batch complete: (\d+) words parsed \((\d+) skipped\)') { return [PSCustomObject]@{ Parsed = [int]$Matches[1]; Skipped = [int]$Matches[2] } }
+    }
+    return $null
+}
+
+function Get-BatchRunProblem {
+    # A batch run that skipped any word, or parsed other than the list's size, measured nothing about parsing. $null when every run parsed the whole list.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Runs)
+    foreach ($r in $Runs) {
+        if ($null -eq $r.Counts) { return "$($r.Label): no 'batch complete: N words parsed (M skipped)' line on stderr, so the run cannot be shown to have parsed its list" }
+        if ($r.Counts.Skipped -gt 0) { return "$($r.Label): batch skipped $($r.Counts.Skipped) word(s) (parsed $($r.Counts.Parsed)); a skipped word is read but never parsed, so its cost says nothing about parsing. A line holding a TAB is skipped: use cut -f1 on a word<TAB>count list" }
+        if ($r.Counts.Parsed -ne $r.InputWords) { return "$($r.Label): batch parsed $($r.Counts.Parsed) word(s) but the list has $($r.InputWords)" }
+    }
+    return $null
 }

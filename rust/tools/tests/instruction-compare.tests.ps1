@@ -358,6 +358,60 @@ print(json.dumps(t.report()))
     Assert-Equal 0 ([int]$r.phase.'9') 'three marker threads'
 }
 
+Test-Case 'batch: a TAB-bearing word list is found by line number; a plain one is not' {
+    $d = Join-Path ([IO.Path]::GetTempPath()) "ic-tab-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory $d | Out-Null
+    try {
+        $plain = Join-Path $d 'plain.txt'; [IO.File]::WriteAllText($plain, "alpha`nbeta`n")
+        $tabbed = Join-Path $d 'tabbed.txt'; [IO.File]::WriteAllText($tabbed, "alpha`nbeta`t1`ngamma`n")
+        Assert-True ($null -eq (Get-TabbedWordLine $plain))
+        Assert-Equal 'line 2' (Get-TabbedWordLine $tabbed)
+    } finally { Remove-Item -Recurse -Force $d }
+}
+
+Test-Case 'batch: the summary line on stderr is parsed, and skipped rows or a parsed count other than the list size refuse' {
+    $d = Join-Path ([IO.Path]::GetTempPath()) "ic-sum-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory $d | Out-Null
+    try {
+        $err = Join-Path $d 'run.err'
+        [IO.File]::WriteAllText($err, "PARSEELAPSED`tengine=x`telapsed_ms=1.0`nbatch complete: 40 words parsed (0 skipped), 0 hit a search cap, 0 timed out [threads=1]`n")
+        $c = Read-BatchCompleteLine $err
+        Assert-Equal 40 $c.Parsed; Assert-Equal 0 $c.Skipped
+        [IO.File]::WriteAllText($err, "batch complete: 0 words parsed (40 skipped), 0 hit a search cap, 0 timed out [threads=1]`n")
+        $bad = Read-BatchCompleteLine $err
+        Assert-Equal 40 $bad.Skipped
+        Assert-True ($null -eq (Read-BatchCompleteLine (Join-Path $d 'absent.err')))
+        $run = { param($counts, $n) [PSCustomObject]@{ Label = 'before run (round 1)'; InputWords = $n; Counts = $counts } }
+        Assert-True ($null -eq (Get-BatchRunProblem -Runs @(& $run $c 40)))
+        $msg = Get-BatchRunProblem -Runs @(& $run $bad 40)
+        Assert-True ($msg -match 'skipped 40' -and $msg -match 'cut -f1') "skipped: $msg"
+        $msg = Get-BatchRunProblem -Runs @(& $run $c 41)
+        Assert-True ($msg -match 'parsed 40' -and $msg -match 'has 41') "count: $msg"
+        $msg = Get-BatchRunProblem -Runs @(& $run $null 40)
+        Assert-True ($msg -match 'no .batch complete') "absent: $msg"
+    } finally { Remove-Item -Recurse -Force $d }
+}
+
+Test-Case 'phase marks: with three threads in the marker band the report and the refusal name the candidates' {
+    $r = Invoke-Tally @'
+M = 1_000_000
+t = Tally([9])
+t.process_start(9)
+for tid in (30, 31, 32, 33, 34): t.thread_start(9, tid)
+t.cswitch(0, 30, 1, (3000 * M,)); t.cswitch(0, 31, 30, (3010 * M,)); t.cswitch(0, 32, 31, (3070 * M,)); t.cswitch(0, 33, 32, (3130 * M,)); t.cswitch(0, 34, 33, (3198 * M,)); t.cswitch(0, 1, 34, (5000 * M,))
+print(json.dumps(t.report()))
+'@
+    Assert-Equal 3 @($r.mark_candidates.'9').Count
+    Assert-Equal 1 ([int]@($r.mark_candidates.'9')[0][0])
+    Assert-Equal 3 ([int]@($r.mark_candidates.'9')[2][0])
+    $ok = [PSCustomObject]@{ rc = 0; events_lost = 0; buffers_lost = 0; callback_errors = 0; switches = 10; counters = 1; gaps_on_target = 0
+        instructions = [PSCustomObject]@{ '9' = 5e9 }; parse_instructions = [PSCustomObject]@{ '9' = 0 }; phase = [PSCustomObject]@{ '9' = 0 }
+        thread_instructions = [PSCustomObject]@{ '9' = @(1, 2) }; mark_candidates = $r.mark_candidates }
+    $msg = ''
+    try { Assert-TraceIntact -Report $ok -Pids @(9) -RequirePhase } catch { $msg = $_.Exception.Message }
+    Assert-True ($msg -match '3 candidate thread' -and $msg -match 'thread #1' -and $msg -match 'thread #3') $msg
+}
+
 Test-Case 'a trace without a completed phase is refused when the parse phase is required' {
     $ok = [PSCustomObject]@{ rc = 0; events_lost = 0; buffers_lost = 0; callback_errors = 0; switches = 10; counters = 1; gaps_on_target = 0
         instructions = [PSCustomObject]@{ '41' = 5e9 }; parse_instructions = [PSCustomObject]@{ '41' = 1e9 }; phase = [PSCustomObject]@{ '41' = 2 } }
