@@ -134,14 +134,10 @@ class Tally:
         for owner in {old_owner, new_owner} - {None}:
             self.switches.setdefault(owner, []).append((old, new, delta))
 
-    def _mark_candidates(self, owner):
-        """Threads, other than the busiest, whose total lies in the marker band: (position in creation order, total) for each."""
+    def _parse_instructions(self, owner):
         order = self.thread_order.get(owner, [])
         busiest = max(order, key=lambda t: self.thread_instructions[owner + (t,)], default=None)
-        return [(i, t) for i, t in enumerate(order) if t != busiest and MARK_MIN <= self.thread_instructions[owner + (t,)] <= MARK_MAX]
-
-    def _parse_instructions(self, owner):
-        marks = [t for _, t in self._mark_candidates(owner)]
+        marks = [t for t in order if t != busiest and MARK_MIN <= self.thread_instructions[owner + (t,)] <= MARK_MAX]
         if len(marks) != 2:
             return 0, 0
         begin, end = marks
@@ -199,8 +195,6 @@ class Tally:
             "thread_instructions": {str(p): per_thread[p] for p in self.pids},
             "parse_instructions": {str(p): parse[p][0] for p in self.pids},
             "phase": {str(p): parse[p][1] for p in self.pids},
-            # The threads the reader considered marker threads, by position in creation order, so a refusal can name them when there are not exactly two.
-            "mark_candidates": {str(p): [[i, self.thread_instructions[final[p] + (t,)]] for i, t in self._mark_candidates(final[p])] for p in self.pids},
             "word_instructions": {str(p): words[p] for p in words},
         })
 

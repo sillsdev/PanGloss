@@ -199,6 +199,14 @@ function Invoke-PmcCollection {
     }
 }
 
+function Get-MarkCandidateThreads {
+    # The threads instruction_compare_etl.py counts as phase-mark candidates: other than the busiest, a total in its 51M to 69M band. Index is the position in creation order.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][double[]]$ThreadInstructions, [double]$Min = 51e6, [double]$Max = 69e6)
+    if ($ThreadInstructions.Count -eq 0) { return @() }
+    $busiest = [array]::IndexOf($ThreadInstructions, ($ThreadInstructions | Measure-Object -Maximum).Maximum)
+    return @(0..($ThreadInstructions.Count - 1) | Where-Object { $_ -ne $busiest -and $ThreadInstructions[$_] -ge $Min -and $ThreadInstructions[$_] -le $Max } | ForEach-Object { [PSCustomObject]@{ Index = $_; Instructions = $ThreadInstructions[$_] } })
+}
+
 function Assert-TraceIntact {
     # $Report is the JSON object instruction_compare_etl.py prints; $Pids are the processes whose counts are used.
     param([Parameter(Mandatory)]$Report, [Parameter(Mandatory)][int[]]$Pids, [switch]$RequirePhase)
@@ -214,9 +222,9 @@ function Assert-TraceIntact {
         if ([double]$Report.instructions."$p" -le 0) { throw "no instructions attributed to measured pid $p; the trace missed the process" }
         if ($RequirePhase) {
             if ([int]$Report.phase."$p" -ne 2) {
-                $cands = if ($null -ne $Report.mark_candidates."$p") { @($Report.mark_candidates."$p") } else { @() }
+                $cands = @(Get-MarkCandidateThreads -ThreadInstructions ([double[]]@($Report.thread_instructions."$p")))
                 $named = if ($cands.Count -eq 2) { 'two candidate threads were found but the phase did not run through them in order' }
-                    else { "$($cands.Count) candidate thread(s) in the marker band: " + $(if ($cands.Count -eq 0) { 'none' } else { (($cands | ForEach-Object { "thread #$($_[0]) ($('{0:N0}' -f [double]$_[1]) instructions)" }) -join ', ') }) + '; a parse thread that lands in the band is indistinguishable by size' }
+                    else { "$($cands.Count) candidate thread(s) in the marker band: " + $(if ($cands.Count -eq 0) { 'none' } else { (($cands | ForEach-Object { "thread #$($_.Index) ($('{0:N0}' -f $_.Instructions) instructions)" }) -join ', ') }) + '; a parse thread that lands in the band is indistinguishable by size' }
                 throw "pid $p did not run both phase marks (reached phase $($Report.phase."$p") of 2; thread totals $(@($Report.thread_instructions."$p") -join ', ')); the parse phase cannot be cut from the load. The reader needs exactly two threads of 51M to 69M instructions besides the busiest; $named. Is the binary's batch --phase-marks working, and is the word list a plain one-word-per-line list (batch skips a line holding a TAB, so the run parses nothing)?"
             }
             if ([double]$Report.parse_instructions."$p" -le 0) { throw "no instructions attributed to the parse phase of pid $p" }

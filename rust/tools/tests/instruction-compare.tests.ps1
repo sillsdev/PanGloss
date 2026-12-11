@@ -392,21 +392,14 @@ Test-Case 'batch: the summary line on stderr is parsed, and skipped rows or a pa
     } finally { Remove-Item -Recurse -Force $d }
 }
 
-Test-Case 'phase marks: with three threads in the marker band the report and the refusal name the candidates' {
-    $r = Invoke-Tally @'
-M = 1_000_000
-t = Tally([9])
-t.process_start(9)
-for tid in (30, 31, 32, 33, 34): t.thread_start(9, tid)
-t.cswitch(0, 30, 1, (3000 * M,)); t.cswitch(0, 31, 30, (3010 * M,)); t.cswitch(0, 32, 31, (3070 * M,)); t.cswitch(0, 33, 32, (3130 * M,)); t.cswitch(0, 34, 33, (3198 * M,)); t.cswitch(0, 1, 34, (5000 * M,))
-print(json.dumps(t.report()))
-'@
-    Assert-Equal 3 @($r.mark_candidates.'9').Count
-    Assert-Equal 1 ([int]@($r.mark_candidates.'9')[0][0])
-    Assert-Equal 3 ([int]@($r.mark_candidates.'9')[2][0])
+Test-Case 'phase marks: with three threads in the marker band the refusal names the candidates' {
+    $threads = [double[]]@(31e6, 60e6, 68e6, 60.3e6, 1680e6, 43e3)
+    $c = @(Get-MarkCandidateThreads -ThreadInstructions $threads)
+    Assert-Equal 3 $c.Count
+    Assert-Equal 1 $c[0].Index; Assert-Equal 3 $c[2].Index
     $ok = [PSCustomObject]@{ rc = 0; events_lost = 0; buffers_lost = 0; callback_errors = 0; switches = 10; counters = 1; gaps_on_target = 0
         instructions = [PSCustomObject]@{ '9' = 5e9 }; parse_instructions = [PSCustomObject]@{ '9' = 0 }; phase = [PSCustomObject]@{ '9' = 0 }
-        thread_instructions = [PSCustomObject]@{ '9' = @(1, 2) }; mark_candidates = $r.mark_candidates }
+        thread_instructions = [PSCustomObject]@{ '9' = $threads } }
     $msg = ''
     try { Assert-TraceIntact -Report $ok -Pids @(9) -RequirePhase } catch { $msg = $_.Exception.Message }
     Assert-True ($msg -match '3 candidate thread' -and $msg -match 'thread #1' -and $msg -match 'thread #3') $msg
