@@ -28,7 +28,7 @@
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"check","results":[{"status":"accepted","language":"$any","source":"grammar","form":"written"}],"wordforms":1}
 
 # a swapped word the search cannot finish under the work bound keeps the status and says so in limits
-> {"id":"6a","op":"check","maxWork":1,"checks":[{"word":"t\u0430y"}]}
+> {"id":"6a","op":"check","maxWork":8,"checks":[{"word":"tаyаyаy"}]}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"6a","op":"check","results":[{"status":"incomplete","language":"$any","source":"grammar","limits":["invalid_shape","script_check_incomplete"]}],"wordforms":2}
 
 # requires: suggest
