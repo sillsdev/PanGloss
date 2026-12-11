@@ -1179,11 +1179,14 @@ dependencies = [
  "pg-cost",
  "pg-featstruct",
  "pg-fst",
+ "pg-fwdata",
  "pg-grammar",
  "pg-grammar-model",
  "pg-shape",
  "rustc-hash",
  "smallvec",
+ "unicode-normalization",
+ "unicode-segmentation",
  "web-time",
 ]
 

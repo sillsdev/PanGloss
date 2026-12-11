@@ -19,6 +19,8 @@ mod lossless_conversion_gate;
 mod measure_only_confinement_gate;
 #[path = "../merge_msas.rs"]
 mod merge_msas;
+#[path = "../named_strata_move_rule.rs"]
+mod named_strata_move_rule;
 #[path = "../p5_closure_property.rs"]
 mod p5_closure_property;
 #[path = "../process_allomorph_inflection_classes.rs"]
