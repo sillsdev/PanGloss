@@ -443,8 +443,8 @@ fn a_rule_only_a_never_opening_template_reaches_is_closed_by_the_model() {
 fn a_template_whose_rules_the_pool_also_lists_is_vacuous_and_builds_no_stage() {
     let g = load(&xml(
         "unordered",
-        &[pool_rule("", "k"), pool_rule("", "s")],
-        &[vec![(true, vec![0]), (true, vec![1])]],
+        &[pool_rule("", "k"), pool_rule("", "s"), pool_rule("", "m")],
+        &[vec![(true, vec![0]), (true, vec![1]), (true, vec![2])]],
     ));
     assert_eq!(template_stage_need(&g), StageNeed::Vacuous);
     assert!(!template_stage_applies(&g));

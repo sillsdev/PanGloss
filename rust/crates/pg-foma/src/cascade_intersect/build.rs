@@ -313,9 +313,9 @@ pub enum StageNeed {
     None,
     /// Such strata exist, but each pass zone accepts every rule sequence its pooled zone does, so the stage rejects nothing.
     Vacuous,
-    /// Some pass zone is stricter, but no template has [`MIN_STAGE_SLOTS`] slots, so the stage is not worth its start-up.
+    /// Such strata exist but no template has [`MIN_STAGE_SLOTS`] slots, so the stage is not worth its start-up (checked before vacuity).
     Short,
-    /// Some pass zone is stricter than its pooled zone and some template has [`MIN_STAGE_SLOTS`] or more slots.
+    /// Some stratum has a template of [`MIN_STAGE_SLOTS`] or more slots and a pass zone stricter than its pooled zone.
     Binds,
 }
 
@@ -347,13 +347,13 @@ pub fn template_stage_need(g: &Grammar) -> StageNeed {
         let Ok(Some(pt)) = pass_templates_of(g, st, &units, &nh_sets) else {
             continue;
         };
+        if pt.iter().all(|(t, _)| t.slots.len() < MIN_STAGE_SLOTS) {
+            need = need.max_short();
+            continue;
+        }
         match stage_is_vacuous_in(g, si, st, &pt, &units, &nh_sets, false) {
             Ok(true) => need = need.max_vacuous(),
-            Ok(false) if pt.iter().any(|(t, _)| t.slots.len() >= MIN_STAGE_SLOTS) => {
-                return StageNeed::Binds
-            }
-            Ok(false) => need = need.max_short(),
-            Err(_) => return StageNeed::Binds,
+            _ => return StageNeed::Binds,
         }
     }
     need
@@ -369,7 +369,7 @@ impl StageNeed {
     }
 
     fn max_short(self) -> StageNeed {
-        StageNeed::Short
+        self.max(StageNeed::Short)
     }
 }
 
