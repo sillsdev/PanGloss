@@ -438,6 +438,7 @@ function Get-TestSourceCrateSpecs {
             'lossless_conversion_gate.rs'
             'measure_only_confinement_gate.rs'
             'merge_msas.rs'
+            'named_strata_move_rule.rs'
             'p5_closure_property.rs'
             'process_allomorph_inflection_classes.rs'
         )
