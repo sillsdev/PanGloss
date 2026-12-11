@@ -34,6 +34,7 @@ Language Pack. Build reports and word-assessment reports are separate immutable 
 | `pg-cli` | `pangloss` binary: batch, parity-diff, bench (mirrors C# `hc batch` TSV) |
 | `pg-snapshot` | PanGloss's owned, versioned JSON project-snapshot format (serde model + IO + validation) |
 | `pg-fwdata` | streaming `.fwdata` (FieldWorks project file) reader → `pg-snapshot::Snapshot` |
+| `pg-load` | the one source-to-`Grammar` entry: `load(Source, &LoadOptions)` sniffs, imports, validates and compiles, returning diagnostics in ADR 0008 order (never prints) |
 
 ## Direct FieldWorks project import (`.fwdata` → `Grammar`)
 

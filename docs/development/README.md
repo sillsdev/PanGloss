@@ -3,7 +3,7 @@
 ## Layout
 
 - `rust/`: the engine workspace (crate map in [`rust/README.md`](../../rust/README.md)). Key crates:
-  `pg-grammar` (XML/snapshot to `Grammar`), `pg-fwdata` + `pg-snapshot` (FieldWorks import),
+  `pg-grammar` (XML/snapshot to `Grammar`), `pg-fwdata` + `pg-snapshot` (FieldWorks import), `pg-load` (the one source-to-`Grammar` entry: sniff, import, validate, compile),
   `pg-foma` (lexc emit, FST propose, confirm orchestration), `pg-parse`/`pg-rules`/`pg-fst`
   (the HermitCrab engine, used both standalone and as the confirmer), `pg-cli` (the `pangloss`
   binary), `pg-wasm` (browser build). `pg-foma` pins the official `foma` crate (crates.io,

@@ -19,9 +19,9 @@ pub(crate) static IMPORT_MS: AtomicU64 = AtomicU64::new(0);
 /// Wall-clock milliseconds of grammar compilation, recorded by the grammar loader for `--timing`.
 pub(crate) static COMPILE_MS: AtomicU64 = AtomicU64::new(0);
 
-/// Stores the elapsed milliseconds since `since` into `slot`.
-pub(crate) fn record_ms(slot: &AtomicU64, since: Instant) {
-    slot.store(since.elapsed().as_millis() as u64, Ordering::Relaxed);
+/// Stores `elapsed`, in milliseconds, into `slot`.
+pub(crate) fn record_ms(slot: &AtomicU64, elapsed: Duration) {
+    slot.store(elapsed.as_millis() as u64, Ordering::Relaxed);
 }
 
 pub(crate) struct ServeArgs {

@@ -1170,11 +1170,8 @@ fn batch_stats_identities_match_full_import_and_legacy_fingerprints() {
     let tsv = scratch.path().join("out.tsv");
     let cases = [
         ("fixture.fwdata", xml.as_str(), snapshot.grammar_hash()),
-        (
-            "raw.FWDATA",
-            xml.as_str(),
-            stats_manifest::sha256_hex(xml.as_bytes()),
-        ),
+        // The extension is sniffed case-insensitively, so `.FWDATA` is identified as `.fwdata` is (#972); the hash is of the snapshot imported from this file name, which names the project.
+        ("raw.FWDATA", xml.as_str(), String::new()),
         ("fixture.json", &snapshot.to_json(), snapshot.grammar_hash()),
         (
             "fixture.xml",
@@ -1185,6 +1182,14 @@ fn batch_stats_identities_match_full_import_and_legacy_fingerprints() {
     for (name, source, expected_hash) in cases {
         let grammar = scratch.path().join(name);
         fs::write(&grammar, source).unwrap();
+        let expected_hash = if name == "raw.FWDATA" {
+            pg_fwdata::import_file(&grammar)
+                .expect("import raw.FWDATA")
+                .0
+                .grammar_hash()
+        } else {
+            expected_hash
+        };
         let cache = scratch.path().join(format!("{name}.sqlite"));
         let args = [
             grammar.to_str().unwrap(),

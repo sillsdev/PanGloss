@@ -844,6 +844,7 @@ dependencies = [
  "pg-fst",
  "pg-fwdata",
  "pg-grammar",
+ "pg-load",
  "pg-pack",
  "pg-parse",
  "pg-realize",
@@ -1111,6 +1112,15 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "pg-load"
+version = "0.39.31"
+dependencies = [
+ "pg-fwdata",
+ "pg-grammar",
+ "pg-snapshot",
 ]
 
 [[package]]
