@@ -378,19 +378,20 @@ jobs:
 
           # Binaries that cannot run directly on the runner: musl runs in a stock alpine container (no glibc, so a
           # dynamic binary fails there), armv7 runs under qemu-user with the cross glibc.
+          # macOS bash 3.2 treats an empty array as unset under set -u, hence the ${run[@]+...} expansions below.
           run=()
           case "${SMOKE:-}" in
             alpine) run=(docker run --rm -v "$RUNNER_TEMP:$RUNNER_TEMP" -v "$PWD:$PWD" -w "$PWD" alpine:3.20) ;;
             qemu-arm) run=(qemu-arm -L /usr/arm-linux-gnueabihf) ;;
           esac
 
-          actual="$("${run[@]}" "$smoke_binary" --version)"
+          actual="$(${run[@]+"${run[@]}"} "$smoke_binary" --version)"
           expected="pangloss $RELEASE_VERSION"
           if [[ "$actual" != "$expected" ]]; then
             echo "::error::expected '$expected', got '$actual'"
             exit 1
           fi
-          parse="$("${run[@]}" "$smoke_binary" parse conformance-staging/edge-cases/adjacent-nullable-copies/grammar.xml ttp)"
+          parse="$(${run[@]+"${run[@]}"} "$smoke_binary" parse conformance-staging/edge-cases/adjacent-nullable-copies/grammar.xml ttp)"
           if [[ "$parse" != $'ttp\tROOT+SUFFIX|ttp' ]]; then
             echo "::error::tiny parse gave '$parse'"
             exit 1
