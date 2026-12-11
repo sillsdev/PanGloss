@@ -22,8 +22,6 @@ pub const MODEL_STATE_CAP: usize = 256;
 pub enum FlatReason {
     /// The closure passed [`MODEL_STATE_CAP`] structures.
     StateCap,
-    /// A lexical family has two entries: `ChooseInflectionalStem` may swap the stem for a sibling mid-derivation.
-    Families,
 }
 
 /// The model, and why it tracks nothing when it does not.
@@ -63,9 +61,6 @@ pub fn pass_model(
         model: PassModel::flat(pool.len(), templates.len(), required),
         flat: Some(reason),
     };
-    if g.families.iter().any(|f| f.entries.len() > 1) {
-        return flat(FlatReason::Families);
-    }
     let mut keep = BTreeSet::new();
     for r in &g.mrules {
         let req = match r {
