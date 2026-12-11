@@ -5,7 +5,7 @@ mod compose;
 use super::*;
 use crate::product::{Outcome, Product, ProductScratch, Request};
 use crate::tests::{gen_instance, Lazy, RLayer, Rng};
-use crate::NfaLayer;
+use crate::{LayerScratch, NfaLayer};
 
 fn probe(refs: &[&dyn Layer], word: &[Token]) -> bool {
     let product = Product::new(refs).unwrap();
@@ -713,6 +713,11 @@ struct BigTally {
 }
 
 fn big_run(mutation: Option<ReduceMutation>) -> BigTally {
+    big_run_with(mutation, None)
+}
+
+/// [`big_run`] with every layer reduced under `forced` caps when given.
+fn big_run_with(mutation: Option<ReduceMutation>, forced: Option<ReduceCaps>) -> BigTally {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     let mut t = BigTally::default();
     for inst in 0..400u32 {
@@ -725,11 +730,11 @@ fn big_run(mutation: Option<ReduceMutation>) -> BigTally {
             })
             .collect();
         let refs: Vec<&dyn Layer> = built.iter().map(|b| b as &dyn Layer).collect();
-        let caps = if inst.is_multiple_of(2) {
+        let caps = forced.unwrap_or(if inst.is_multiple_of(2) {
             ReduceCaps::default()
         } else {
             quotient_caps()
-        };
+        });
         let reduced = ScreenLayers::build_mutated(&built, caps, mutation);
         for (raw, red) in built.iter().zip(reduced.layers()) {
             t.kinds[red.reduction() as usize] += 1;
@@ -759,6 +764,18 @@ fn bigger_layers_reduce_exactly_through_the_layer_trait() {
         t.kinds[0] > 100 && t.kinds[1] > 10,
         "a rung never ran: {t:?}"
     );
+}
+
+#[test]
+fn a_pair_expansion_cap_of_zero_routes_every_layer_to_the_quotient_exactly() {
+    let caps = ReduceCaps {
+        max_pair_expansion: 0,
+        ..ReduceCaps::default()
+    };
+    let t = big_run_with(None, Some(caps));
+    assert_eq!(t.kinds[0], 0, "a layer still took the subset rung: {t:?}");
+    assert!(t.kinds[1] > 100, "the quotient rung never ran: {t:?}");
+    assert_eq!(t.mismatches + t.layer_mismatches + t.undecided, 0, "{t:?}");
 }
 
 #[test]

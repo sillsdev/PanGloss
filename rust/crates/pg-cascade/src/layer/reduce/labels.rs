@@ -10,7 +10,7 @@ pub(crate) const SET: u32 = 1 << 31;
 
 /// The interned sets of one word, plus the union being built.
 #[derive(Default, Clone)]
-pub(crate) struct LabelTable {
+pub struct LabelTable {
     /// Bitset words per set: `ceil(universe / 64)`.
     stride: usize,
     /// The sets, `stride` words each.
@@ -63,6 +63,94 @@ impl LabelTable {
         self.fault = fault;
     }
 
+    /// The index of set `label` among the table's sets.
+    pub(crate) fn set_index(&self, label: u32) -> usize {
+        (label & !SET) as usize
+    }
+
+    /// How many tokens `label` has.
+    pub(crate) fn len_of(&self, label: u32) -> u32 {
+        if label & SET == 0 {
+            1
+        } else {
+            self.set_words(label).iter().map(|w| w.count_ones()).sum()
+        }
+    }
+
+    /// How many sets the table holds.
+    pub(crate) fn set_count(&self) -> usize {
+        self.chain.len()
+    }
+
+    /// The bitset words of set `label`.
+    pub(crate) fn set_words(&self, label: u32) -> &[u64] {
+        let at = (label & !SET) as usize * self.stride;
+        &self.words[at..at + self.stride]
+    }
+
+    /// The tokens `label` of this table and `other` of `table` share, as a label of this table, or `None` when none; the caller counts the step.
+    pub(crate) fn meet(&mut self, label: u32, table: &LabelTable, other: u32) -> Option<u32> {
+        match (label & SET == 0, other & SET == 0) {
+            (true, true) => (label == other).then_some(label),
+            (true, false) => table.contains(other, label).then_some(label),
+            (false, true) => self.contains(label, other).then_some(other),
+            (false, false) => {
+                let a = &self.words[(label & !SET) as usize * self.stride..][..self.stride];
+                let b = table.set_words(other);
+                let mut any = false;
+                let mut subset = true;
+                for (x, y) in a.iter().zip(b) {
+                    any |= x & y != 0;
+                    subset &= x & !y == 0;
+                }
+                if !any {
+                    return None;
+                }
+                if subset || self.faulted(ReduceMutation::ProductMeetKeepsWholeSet) {
+                    return Some(label);
+                }
+                let mut and: Vec<u64> = a.iter().zip(b).map(|(x, y)| x & y).collect();
+                std::mem::swap(&mut self.acc, &mut and);
+                let l = self.acc_finish();
+                std::mem::swap(&mut self.acc, &mut and);
+                Some(l)
+            }
+        }
+    }
+
+    /// Whether `label` of this table and `other` of `table` share a token.
+    pub(crate) fn meets(&self, label: u32, table: &LabelTable, other: u32) -> bool {
+        match (label & SET == 0, other & SET == 0) {
+            (true, true) => label == other,
+            (true, false) => table.contains(other, label),
+            (false, true) => self.contains(label, other),
+            (false, false) => self
+                .set_words(label)
+                .iter()
+                .zip(table.set_words(other))
+                .any(|(x, y)| x & y != 0),
+        }
+    }
+
+    /// The label of this table for the tokens of `label` of `table`: a token stays, a set is interned.
+    pub(crate) fn import(&mut self, table: &LabelTable, label: u32) -> u32 {
+        if label & SET == 0 {
+            return label;
+        }
+        self.acc_clear();
+        let words = table.set_words(label);
+        if self.faulted(ReduceMutation::ProductImportDropsToken) {
+            let mut w = words.to_vec();
+            if let Some(x) = w.iter_mut().find(|x| **x != 0) {
+                *x &= *x - 1;
+            }
+            self.acc_add_words(&w);
+        } else {
+            self.acc_add_words(words);
+        }
+        self.acc_finish()
+    }
+
     /// Steps one set operation costs.
     pub(crate) fn op_cost(&self) -> u64 {
         1 + (self.stride as u64).div_ceil(8)
@@ -108,6 +196,18 @@ impl LabelTable {
     /// Starts a union.
     pub(crate) fn acc_clear(&mut self) {
         self.acc.fill(0);
+    }
+
+    /// Adds the tokens of a bitset of `stride` words to the union.
+    pub(crate) fn acc_add_words(&mut self, words: &[u64]) {
+        for (a, w) in self.acc.iter_mut().zip(words) {
+            *a |= w;
+        }
+    }
+
+    /// Whether the planted `m` is on.
+    pub(crate) fn faulted(&self, m: ReduceMutation) -> bool {
+        mutated(self.fault, m)
     }
 
     /// Adds the members of `label` to the union.
@@ -193,5 +293,21 @@ impl LabelTable {
             r = e;
         }
         v.truncate(w);
+    }
+}
+
+/// Tables compare and hash by the CONTENT of their sets, never by their ids alone.
+impl PartialEq for LabelTable {
+    fn eq(&self, other: &Self) -> bool {
+        self.stride == other.stride && self.words == other.words
+    }
+}
+
+impl Eq for LabelTable {}
+
+impl std::hash::Hash for LabelTable {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(&self.stride, state);
+        std::hash::Hash::hash(&self.words, state);
     }
 }

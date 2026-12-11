@@ -1,6 +1,8 @@
 //! Tests of the token NFA: the reduction keeps the language, and set-labelled arcs equal their expansion (#1025).
 
+use super::set_arc_tests::shape_layer;
 use super::*;
+use crate::layer::SetOut;
 use crate::tests::Rng;
 
 // ---------------------------------------------------------------- the token NFA reduction
@@ -269,15 +271,9 @@ fn explicit_preimage(t: &Table, a: &RawNfa) -> RawNfa {
         let (q, s) = order[i];
         i += 1;
         let mut targets = Vec::new();
-        for &(inp, to) in &t.eps_out[q as usize] {
-            targets.push((inp, (to, s)));
-        }
+        t.each_quiet(q, |inp, to| targets.push((inp, (to, s))));
         for &(o, s2) in &a.arcs[s as usize] {
-            for &(k, inp, to) in &t.by_out[q as usize] {
-                if k == o {
-                    targets.push((inp, (to, s2)));
-                }
-            }
+            t.each_writing(q, o, |inp, to| targets.push((inp, (to, s2))));
         }
         let (mut eps, mut arcs) = (Vec::new(), Vec::new());
         for (inp, nn) in targets {
@@ -300,23 +296,66 @@ fn explicit_preimage(t: &Table, a: &RawNfa) -> RawNfa {
     out
 }
 
+/// What [`preimage_run`] saw: pre-images that differ from the explicit one, set arcs in them, and the layer arcs that take the set-meet paths.
+#[derive(Default, Debug)]
+struct PreimageTally {
+    bad: u64,
+    sets: u64,
+    /// wide arcs that write a set of tokens (`SetOut::Any` of a set), met by `meets`
+    writes_set: u64,
+    /// wide arcs that read a set and write what they read (`SetOut::Same`), met by `meet`
+    same_set: u64,
+}
+
 /// Two-layer stacks over `uni` tokens on which the set-labelled pre-image, expanded, differs from the explicit one, and the set arcs seen (130 tokens span three bitset words).
 fn preimage_mismatches_over(uni: u32, mutation: Option<ReduceMutation>) -> (u64, u64) {
+    let t = preimage_run(uni, mutation, false);
+    (t.bad, t.sets)
+}
+
+/// [`preimage_mismatches_over`] with the layers drawn by `shape_layer` (images, unmapped images and empty classes) when `shaped`, else by `big_layer`.
+fn preimage_run(uni: u32, mutation: Option<ReduceMutation>, shaped: bool) -> PreimageTally {
     let wide = uni > 64;
-    let (instances, lang_len) = if wide { (12, 2) } else { (250, 4) };
+    let (instances, lang_len) = match (wide, shaped) {
+        (true, true) => (40, 2),
+        (true, false) => (12, 2),
+        _ => (250, 4),
+    };
     let mut rng = Rng(0x1025_5e7a_0001 + u64::from(uni));
-    let (mut bad, mut sets) = (0, 0);
+    let mut tally = PreimageTally::default();
     let mut scratch = Scratch::default();
-    for _ in 0..instances {
+    for inst in 0..instances {
         let tables: Vec<Table> = (0..2)
             .map(|_| {
                 let n = 3 + rng.below(5) as u32;
-                Table::read(&big_layer(&mut rng, uni, n), u64::MAX).unwrap()
+                let l = if shaped {
+                    shape_layer(&mut rng, uni, inst % 3 == 0)
+                } else {
+                    big_layer(&mut rng, uni, n)
+                };
+                Table::read(&l, u64::MAX).unwrap()
             })
             .collect();
+        for t in &tables {
+            for w in t.wide.iter().flatten() {
+                match w.out {
+                    SetOut::Any(l) if t.labels.is_set(l) => tally.writes_set += 1,
+                    SetOut::Same if t.labels.is_set(w.input) => tally.same_set += 1,
+                    _ => {}
+                }
+            }
+        }
         let words: Vec<Vec<u32>> = if wide {
             // tokens the first layer writes, so the pre-images are not empty
-            let outs: Vec<u32> = tables[0].by_out.iter().flatten().map(|a| a.0).collect();
+            let outs: Vec<u32> = (0..uni)
+                .filter(|&o| {
+                    (0..tables[0].finals.len() as u32).any(|q| {
+                        let mut any = false;
+                        tables[0].each_writing(q, o, |_, _| any = true);
+                        any
+                    })
+                })
+                .collect();
             (0..8)
                 .filter(|_| !outs.is_empty())
                 .map(|_| {
@@ -347,8 +386,8 @@ fn preimage_mismatches_over(uni: u32, mutation: Option<ReduceMutation>) -> (u64,
                 };
                 let want = token_language(&explicit_preimage(t, &before), lang_len);
                 let got = token_language(&RawNfa::of(&next, &scratch.labels), lang_len);
-                bad += u64::from(want != got);
-                sets += next
+                tally.bad += u64::from(want != got);
+                tally.sets += next
                     .arcs
                     .iter()
                     .filter(|&&(l, _)| scratch.labels.is_set(l))
@@ -357,11 +396,44 @@ fn preimage_mismatches_over(uni: u32, mutation: Option<ReduceMutation>) -> (u64,
             }
         }
     }
-    (bad, sets)
+    tally
 }
 
 fn preimage_mismatches(mutation: Option<ReduceMutation>) -> (u64, u64) {
     preimage_mismatches_over(3, mutation)
+}
+
+#[test]
+fn mutations_in_the_set_level_product_go_red() {
+    for m in [
+        ReduceMutation::ProductMeetKeepsWholeSet,
+        ReduceMutation::ProductSkipsSetInputArcs,
+        ReduceMutation::ProductImportDropsToken,
+    ] {
+        assert!(preimage_mismatches(Some(m)).0 > 0, "{m:?}");
+    }
+    assert!(preimage_mismatches_over(130, Some(ReduceMutation::ProductImportDropsToken)).0 > 0);
+}
+
+#[test]
+fn the_set_level_product_equals_its_expansion_with_images_and_empty_classes() {
+    for uni in [3, 5, 70] {
+        let t = preimage_run(uni, None, true);
+        assert_eq!(t.bad, 0, "uni {uni}: {t:?}");
+        assert!(t.writes_set > 20, "meets never ran at uni {uni}: {t:?}");
+        assert!(t.same_set > 20, "meet never ran at uni {uni}: {t:?}");
+    }
+}
+
+#[test]
+fn mutations_in_the_set_level_product_go_red_with_images_and_empty_classes() {
+    for m in [
+        ReduceMutation::ProductMeetKeepsWholeSet,
+        ReduceMutation::ProductSkipsSetInputArcs,
+        ReduceMutation::ProductImportDropsToken,
+    ] {
+        assert!(preimage_run(5, Some(m), true).bad > 0, "{m:?}");
+    }
 }
 
 #[test]

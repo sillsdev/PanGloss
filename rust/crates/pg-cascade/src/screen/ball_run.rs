@@ -424,7 +424,7 @@ impl Screen {
                 frow.iter()
                     .filter(move |&&(label, _)| lab.contains(label, inp))
             };
-            for &(inp, to) in &t.eps_out[q as usize] {
+            t.each_quiet(q, |inp, to| {
                 if inp == EPS {
                     ev.push(intern((to, fs, bq), &mut nodes));
                 } else {
@@ -432,18 +432,13 @@ impl Screen {
                         ev.push(intern((to, f2, bq), &mut nodes));
                     }
                 }
-            }
-            let row = &t.by_out[q as usize];
+            });
             for &(blabel, b2) in b.row(bq) {
                 if labels.is_set(blabel) {
                     *steps += labels.op_cost();
                 }
                 for o in labels.members(blabel) {
-                    let lo = row.partition_point(|&(k, _, _)| k < o);
-                    for &(k, inp, to) in &row[lo..] {
-                        if k != o {
-                            break;
-                        }
+                    t.each_writing(q, o, |inp, to| {
                         if inp == EPS {
                             av.push((o, intern((to, fs, b2), &mut nodes)));
                         } else {
@@ -451,7 +446,7 @@ impl Screen {
                                 av.push((o, intern((to, f2, b2), &mut nodes)));
                             }
                         }
-                    }
+                    });
                 }
             }
             *steps += (ev.len() + av.len() + frow.len()) as u64 + 1;

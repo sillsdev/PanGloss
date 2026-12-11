@@ -13,12 +13,14 @@ use super::budget::{BuildMeter, BuildRefused};
 pub mod mark;
 pub mod reduce;
 pub use mark::{LayerMark, MarkFault};
+pub use reduce::LabelTable;
 #[cfg(test)]
 pub(crate) use reduce::MINIMAL_RUNS;
-pub(crate) use reduce::{LabelTable, ReduceMutation, ReduceScratch, ReduceStop, TokenNfa};
 pub use reduce::{
     LayerPool, QuotientLayer, ReduceCaps, ReducedLayer, Reduction, ScreenLayers, TableLayer,
 };
+pub(crate) use reduce::{ReduceMutation, ReduceScratch, ReduceStop, TokenNfa};
+pub use reduce::{SetArc, SetOut, NO_INPUT};
 
 pub type Token = u32;
 pub type StateId = u32;
@@ -128,6 +130,16 @@ impl TokenSet {
 
     pub fn iter(&self) -> impl Iterator<Item = Token> + '_ {
         (0..self.universe).filter(move |&t| self.contains(t))
+    }
+
+    /// The bitset words, token `t` at bit `t % 64` of word `t / 64`.
+    pub(crate) fn words(&self) -> &[u64] {
+        &self.words
+    }
+
+    /// How many tokens the set holds.
+    pub(crate) fn count(&self) -> u64 {
+        self.words.iter().map(|w| u64::from(w.count_ones())).sum()
     }
 
     pub fn covers_all(&self) -> bool {
@@ -251,6 +263,89 @@ pub trait Layer: Sync {
         s: StateId,
         f: &mut dyn FnMut(Arc<'a>),
     ) -> u64;
+    /// The arcs from `s` with no edits as set-level arcs, unmerged, pushed onto `out` with their sets interned in `labels`. They stand for exactly the pairs `arcs_from` gives for every input; the default reads every token, so a layer whose arcs are classes overrides it.
+    fn set_arcs(
+        &self,
+        scratch: &mut LayerScratch,
+        s: StateId,
+        labels: &mut LabelTable,
+        out: &mut Vec<SetArc>,
+    ) {
+        per_token_set_arcs(self, scratch, s, labels, out);
+    }
+}
+
+/// [`Layer::set_arcs`] from `arcs_from` on every token: tokens that go to one state with the same writes form one arc.
+pub(crate) fn per_token_set_arcs<L: Layer + ?Sized>(
+    layer: &L,
+    scratch: &mut LayerScratch,
+    s: StateId,
+    labels: &mut LabelTable,
+    out: &mut Vec<SetArc>,
+) {
+    layer.arcs_from(scratch, s, None, &mut |a| {
+        if a.edits == 0 && a.output != Some(NO_IMAGE) {
+            let o = a.output.map_or(SetOut::Eps, SetOut::Any);
+            out.push(SetArc {
+                input: NO_INPUT,
+                out: o,
+                to: a.to,
+            });
+        }
+    });
+    // per (target, token): what the layer writes there
+    let mut moves: Vec<(StateId, Token, Option<Token>)> = Vec::new();
+    for t in 0..layer.universe() {
+        layer.arcs_from(scratch, s, Some(t), &mut |a| {
+            if a.edits == 0 && a.output != Some(NO_IMAGE) {
+                moves.push((a.to, t, a.output));
+            }
+        });
+    }
+    moves.sort_unstable();
+    moves.dedup();
+    let mut same: std::collections::BTreeMap<StateId, Vec<Token>> = Default::default();
+    let mut by: std::collections::BTreeMap<(StateId, Vec<Option<Token>>), Vec<Token>> =
+        Default::default();
+    let mut r = 0;
+    while r < moves.len() {
+        let (to, t, _) = moves[r];
+        let mut e = r + 1;
+        while e < moves.len() && moves[e].0 == to && moves[e].1 == t {
+            e += 1;
+        }
+        let outs: Vec<Option<Token>> = moves[r..e].iter().map(|m| m.2).collect();
+        if outs == [Some(t)] {
+            same.entry(to).or_default().push(t);
+        } else {
+            by.entry((to, outs)).or_default().push(t);
+        }
+        r = e;
+    }
+    let mut label = |ts: &[Token]| {
+        labels.acc_clear();
+        for &t in ts {
+            labels.acc_add(t);
+        }
+        labels.acc_finish()
+    };
+    for (to, ts) in same {
+        out.push(SetArc {
+            input: label(&ts),
+            out: SetOut::Same,
+            to,
+        });
+    }
+    for ((to, outs), ts) in by {
+        let input = label(&ts);
+        for o in outs {
+            out.push(SetArc {
+                input,
+                out: o.map_or(SetOut::Eps, SetOut::Any),
+                to,
+            });
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -526,6 +621,20 @@ impl Layer for NfaLayer {
             }
         }
         steps
+    }
+
+    fn set_arcs(
+        &self,
+        scratch: &mut LayerScratch,
+        s: StateId,
+        labels: &mut LabelTable,
+        out: &mut Vec<SetArc>,
+    ) {
+        if self.has_edits {
+            per_token_set_arcs(self, scratch, s, labels, out);
+        } else {
+            self.state_set_arcs(s as usize, labels, out);
+        }
     }
 
     fn arcs_free<'a>(
