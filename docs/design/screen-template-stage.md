@@ -1,6 +1,6 @@
 # The screen's template stage
 
-A second screen, run only on the words the plain screen answers `yes`, that reads each suffix-only template as a pass
+A screen over a second cascade, which replaces the plain screen when the stage binds, that reads each suffix-only template as a pass
 instead of a pool of affixes. It removes `yes` answers for words HermitCrab rejects (ADR 0017: extra accepts cost
 precision, never correctness) and never adds one. Slice 1 of the precision work (#1083) bounded passes by a layer
 count; this stage is unbounded and sits behind the plain screen, so a word the plain screen rejects pays nothing.
@@ -22,15 +22,15 @@ may start", `R` is "a pass just ended, a pool token must come first".
   refused by the cascade build before any zone exists).
 - **Fallback to the pool.** A stratum keeps the plain pool zone when any slot rule is interior, compounding,
   reduplicating, non-head, or writes a prefix, or the stratum has an interior pool rule (zone copies would reset the feature state). The stage then builds nothing for that stratum, and
-  `template_stage_applies` is false when no stratum qualifies (no second cascade is built).
+  `template_stage_applies` is false when no stratum qualifies (no stage cascade is built).
 - **Vacuous strata are skipped.** Before any automaton is built, the rule-symbol automaton of a stratum's pass zone
   (pool moves, template chains, the feature-structure states) is checked for universality by subset construction
   (`stage_is_vacuous`, cap 20,000 subsets, over the cap it counts as binding). Both zones carry the same arcs per rule,
   so a universal automaton means the pass zone accepts everything the pooled zone does: the stage rejects nothing there,
   the stratum is built as the pooled zone (`Accounting::vacuous_pass_strata`), and a grammar with no binding stratum
-  builds no second cascade (`template_stage_need`: `build.templateStage` `none (vacuous)`).
+  builds no stage cascade (`template_stage_need`: `build.templateStage` `none (vacuous)`).
 - **Short templates are skipped (cost rule).** A grammar whose qualifying templates all have fewer than three slots
-  (`MIN_STAGE_SLOTS`) builds no second cascade (`StageNeed::Short`, `build.templateStage` `none (short templates)`; checked before vacuity, so no rule alternatives are built for it). The
+  (`MIN_STAGE_SLOTS`) builds no stage cascade (`StageNeed::Short`, `build.templateStage` `none (short templates)`; checked before vacuity, so no rule alternatives are built for it). The
   stage's start-up cost is about the same for any template (WSL, diagnostic, not the Windows instruction compare: tam +0.38 s and +2.6 G instructions, sme
   +1.25 s and +9.1 G), but its rejections grow with template length: sme (one 2-slot and seven 1-slot templates)
   gained 0 of 278 false `yes` for +1.25 s, tam (templates of up to 15 slots) went 857 to 374 and cost 2.72 s against
@@ -66,3 +66,4 @@ off. A reviewer must clear, with C# replays, before it can default on:
 
 Evidence needed: the mode-3 rows of every lane (0 `no` on HC-accepted), a partial-root and a compound fixture pair run
 on C#, and the conformance gate with the option on.
+- **One run per word.** The stage cascade differs from the plain one only in its pass zones, so the service reads the screen over it alone: its `no` is the plain `no` or a narrowed `yes`, and a word it passes is one the plain cascade passes (WSL, tam rows identical to the two-screen order: 937 `no`). Running the plain screen first and the stage after every `yes` cost 1.50x the instructions per word on Windows; the plain cascade is still built for queries.

@@ -73,10 +73,7 @@ fn check_xml(x: String, required: bool, roots: &[&str], len: usize) -> (usize, u
     )
     .expect("staged builds");
     let mut plain = screen_of(&plain_layers);
-    let mut staged = screen_of(&plain_layers);
-    staged
-        .attach_template_stage(screen_of(&stage_layers))
-        .expect("stage attaches");
+    let mut staged = screen_of(&stage_layers);
     let ids = plain_layers.char_ids.clone();
     let (mut analysed, mut plain_yes, mut staged_yes) = (0, 0, 0);
     for w in words(roots, len) {

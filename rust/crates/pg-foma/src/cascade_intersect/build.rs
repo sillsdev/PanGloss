@@ -309,11 +309,11 @@ pub fn build_cascade_capped(
 /// What the template stage would do for a grammar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum StageNeed {
-    /// No Unordered stratum has templates whose slot rules are all edge suffixes.
+    /// No Unordered stratum has templates, or none of its templates with three or more slots has slot rules that are all edge suffixes.
     None,
     /// Strata with a template of [`MIN_STAGE_SLOTS`] or more slots exist, but each pass zone accepts every rule sequence its pooled zone does, so the stage rejects nothing.
     Vacuous,
-    /// Such strata exist but none has a template of [`MIN_STAGE_SLOTS`] or more slots, so the stage is not worth its start-up.
+    /// Unordered strata have templates but none has [`MIN_STAGE_SLOTS`] or more slots, so the stage is not worth its start-up (read from the slot counts alone).
     Short,
     /// Some stratum has a template of [`MIN_STAGE_SLOTS`] or more slots and a pass zone stricter than its pooled zone.
     Binds,
@@ -330,28 +330,34 @@ pub fn template_stage_applies(g: &Grammar) -> bool {
 /// What the stage would do for `g`, decided from the grammar alone (no automaton is built).
 pub fn template_stage_need(g: &Grammar) -> StageNeed {
     let units: Arc<[u32]> = Arc::from(Vec::new());
-    let nh_sets = if g
-        .mrules
-        .iter()
-        .any(|r| matches!(r, MorphRuleDef::Compounding(_)))
-    {
-        non_head_sets(g, &non_head_lexicon(g))
-    } else {
-        NonHeadSets::new()
-    };
+    let mut nh_sets = None;
     let (mut short, mut long_vacuous) = (false, false);
     for (si, st) in g.strata.iter().enumerate() {
         if st.mrule_order != MorphRuleOrder::Unordered || st.templates.is_empty() {
             continue;
         }
-        let Ok(Some(pt)) = pass_templates_of(g, st, &units, &nh_sets) else {
-            continue;
+        // the cost rule reads only the slot counts, before any rule alternative is compiled
+        let long = |t: &pg_grammar::model::TemplateId| {
+            g.templates[t.0 as usize].slots.len() >= MIN_STAGE_SLOTS
         };
-        if pt.iter().all(|(t, _)| t.slots.len() < MIN_STAGE_SLOTS) {
+        if !st.templates.iter().any(long) {
             short = true;
             continue;
         }
-        match stage_is_vacuous_in(g, si, st, &pt, &units, &nh_sets, false) {
+        let nh_sets = nh_sets.get_or_insert_with(|| {
+            if g.mrules
+                .iter()
+                .any(|r| matches!(r, MorphRuleDef::Compounding(_)))
+            {
+                non_head_sets(g, &non_head_lexicon(g))
+            } else {
+                NonHeadSets::new()
+            }
+        });
+        let Ok(Some(pt)) = pass_templates_of(g, st, &units, nh_sets) else {
+            continue;
+        };
+        match stage_is_vacuous_in(g, si, st, &pt, &units, nh_sets, false) {
             Ok(true) => long_vacuous = true,
             _ => return StageNeed::Binds,
         }

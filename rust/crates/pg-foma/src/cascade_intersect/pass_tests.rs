@@ -181,10 +181,7 @@ fn screens(grammar: &Grammar, required: bool) -> Screens {
     )
     .expect("staged builds");
     assert!(acct.pass_zones > 0, "a pass zone was built");
-    let mut staged = screen_of(&plain_layers);
-    staged
-        .attach_template_stage(screen_of(&staged_layers))
-        .expect("the stage attaches");
+    let staged = screen_of(&staged_layers);
     Screens {
         plain: screen_of(&plain_layers),
         staged,
@@ -461,8 +458,13 @@ fn infix_between_feature_gated_passes() -> Grammar {
             typed(slot_rule("k"), "posV", "posN"),
             typed(slot_rule("s"), "posN", "posN"),
             infix_rule("m"),
+            typed(slot_rule("s"), "posV", "posN"),
+            typed(slot_rule("k"), "posV", "posN"),
         ],
-        &[vec![(true, vec![0])], vec![(true, vec![1])]],
+        &[
+            vec![(true, vec![0]), (true, vec![3]), (true, vec![4])],
+            vec![(true, vec![1])],
+        ],
     ))
 }
 
@@ -500,9 +502,16 @@ fn with_compound_slot(x: &str) -> String {
 
 #[test]
 fn interior_reduplicating_and_compounding_slot_rules_keep_the_pool() {
-    let one = |r: Rule| load(&xml("unordered", &[r], &[vec![(true, vec![0])]]));
+    let long = vec![(true, vec![0]), (true, vec![1]), (true, vec![2])];
+    let one = |r: Rule| {
+        load(&xml(
+            "unordered",
+            &[r, slot_rule("s"), slot_rule("m")],
+            std::slice::from_ref(&long),
+        ))
+    };
     let edge = one(slot_rule("k"));
-    assert_eq!(template_stage_need(&edge), StageNeed::Short);
+    assert_eq!(template_stage_need(&edge), StageNeed::Binds);
     for (name, g) in [
         ("infix", one(infix_rule("m"))),
         (
@@ -516,8 +525,8 @@ fn interior_reduplicating_and_compounding_slot_rules_keep_the_pool() {
             "compounding",
             load(&with_compound_slot(&xml(
                 "unordered",
-                &[slot_rule("k")],
-                &[vec![(true, vec![0])]],
+                &[slot_rule("k"), slot_rule("s"), slot_rule("m")],
+                std::slice::from_ref(&long),
             ))),
         ),
     ] {
