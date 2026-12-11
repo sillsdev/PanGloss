@@ -7,7 +7,7 @@ use crate::product::{Outcome, Product, ProductScratch, Request};
 use crate::tests::{gen_instance, Lazy, RLayer, Rng};
 use crate::{LayerScratch, NfaLayer};
 
-fn probe(refs: &[&dyn Layer], word: &[Token]) -> bool {
+pub(super) fn probe(refs: &[&dyn Layer], word: &[Token]) -> bool {
     let product = Product::new(refs).unwrap();
     let mut scratch = ProductScratch::new(refs.len());
     match product.run(&mut scratch, &Request::new(word, 0)) {

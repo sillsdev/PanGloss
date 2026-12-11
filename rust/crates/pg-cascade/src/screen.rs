@@ -30,6 +30,13 @@
 //! expansion; the product loop expands members as before, and the reduction merges arcs to one block by label union. A plain arc costs 1 step,
 //! a set operation `1 + ceil(words / 8)`.
 //!
+//! # The last layer
+//!
+//! The reduced pre-image of the layer next to the top is only ever asked whether the top layer can write a string of it, so when that layer
+//! is one layer (not a repeated block) it is never built: `fused::search` walks the product of top, layer and word automaton and stops at
+//! the first triple whose three states are final. Emptiness depends only on languages, and reduction keeps them, so the answer is the
+//! pipeline's; a cap still ends the word `Undecided`.
+//!
 //! # Identical layers
 //!
 //! The copies of an unordered stratum are adjacent layers with equal tables, or a short unit of
@@ -62,6 +69,9 @@ mod ball_tests;
 #[cfg(test)]
 mod cap_tests;
 pub mod chain;
+mod fused;
+#[cfg(test)]
+mod fused_tests;
 #[cfg(test)]
 mod nfa_tests;
 #[cfg(test)]
@@ -73,6 +83,7 @@ mod table_tests;
 mod tests;
 pub mod trace;
 
+use fused::FusedScratch;
 use table::{Table, EPS};
 
 /// Most cells of the dense node index of one pre-image.
@@ -191,6 +202,10 @@ pub(crate) enum Mutation {
     BallDeterminiseLosesFinal,
     /// A cap in the forward pass answers an empty language instead of `Undecided`.
     BallForwardCapIsNo,
+    /// The fused last-layer search has a planted fault.
+    Fused(fused::FusedMutation),
+    /// Not a fault: the last pre-image is built and reduced, the pipeline the fused search is compared with.
+    Unfused,
 }
 
 /// Why one word stopped.
@@ -215,6 +230,8 @@ pub(crate) struct Scratch {
     dense_limit: usize,
     nodes: Vec<(u32, u32)>,
     ids: FxHashMap<(u32, u32), u32>,
+    /// The buffers of the fused last-layer search.
+    fused: FusedScratch,
 }
 
 impl Default for Scratch {
@@ -229,6 +246,7 @@ impl Default for Scratch {
             dense_limit: DENSE_LIMIT,
             nodes: Vec::new(),
             ids: FxHashMap::default(),
+            fused: FusedScratch::default(),
         }
     }
 }
@@ -733,7 +751,10 @@ impl Screen {
         let fault = None;
         self.scratch.labels.begin_word(self.universe as u32, fault);
         let plan = Arc::clone(&self.plan);
-        for b in plan.iter() {
+        for (i, b) in plan.iter().enumerate() {
+            if i + 1 == plan.len() && self.fuses(b) {
+                return self.fused_last(b.unit[0], &a, steps);
+            }
             a = self.block(&b.unit, a, b.reps, steps)?;
             if a.is_empty() {
                 return Ok(false);
@@ -747,6 +768,36 @@ impl Screen {
             self.caps,
             held,
             steps,
+        )
+    }
+
+    /// Whether the last block is one layer, whose pre-image is then searched together with the top layer instead of built.
+    fn fuses(&self, b: &Block) -> bool {
+        #[cfg(test)]
+        if self.mutation == Some(Mutation::Unfused) {
+            return false;
+        }
+        b.reps == 1 && b.unit.len() == 1
+    }
+
+    fn fused_last(&mut self, id: usize, a: &TokenNfa, steps: &mut u64) -> Result<bool, Stop> {
+        #[cfg(test)]
+        let fault = match self.mutation {
+            Some(Mutation::Fused(m)) => Some(m),
+            _ => None,
+        };
+        #[cfg(not(test))]
+        let fault = ();
+        let tables = Arc::clone(&self.tables);
+        fused::search(
+            &tables[self.ids[0]],
+            &tables[id],
+            a,
+            self.caps,
+            self.stats.table_bytes,
+            steps,
+            fault,
+            &mut self.scratch,
         )
     }
 
