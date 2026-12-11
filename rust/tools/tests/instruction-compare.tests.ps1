@@ -409,4 +409,167 @@ Test-Case 'describe probe: only a batch command that lists the flag counts' {
     Assert-True (-not (Test-DescribesBatchFlag 'pangloss 0.16 usage text' '--no-flush')) 'unparsable output'
 }
 
+Test-Case 'describe probe: a command is found by name' {
+    $d = '{"commands":[{"name":"batch","flags":[]},{"name":"screen","flags":[]}]}'
+    Assert-True (Test-DescribesCommand $d 'screen') 'screen listed'
+    Assert-True (-not (Test-DescribesCommand '{"commands":[{"name":"batch","flags":[]}]}' 'screen')) 'screen absent'
+    Assert-True (-not (Test-DescribesCommand $null 'screen')) 'no describe output'
+}
+
+Test-Case 'screen signatures drop the wordform and index, keep outcome, reason and query answers, and compare by row index' {
+    $dir = New-TestTempDir
+    try {
+        $a = Write-Batch $dir 'a.jsonl' @('{"type":"screen-row","index":0,"wordform":"secret","outcome":"yes"}', '', '{"type":"screen-row","index":2,"wordform":"other","outcome":"no","reason":"shape.invalid"}')
+        $b = Write-Batch $dir 'b.jsonl' @('{"type":"screen-row","index":0,"wordform":"changed","outcome":"yes"}', '{"type":"screen-row","index":2,"wordform":"x","outcome":"undecided","reason":"budget.screen-states"}')
+        $sa = Read-ScreenSignatures $a
+        Assert-Equal 2 $sa.Count
+        Assert-True ($sa[0] -notmatch 'secret') 'the word text must not be kept'
+        $r = Compare-BatchSignatures -Before $sa -After (Read-ScreenSignatures $b)
+        Assert-Equal 2 $r.Words
+        Assert-Equal 1 $r.Differ
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
+}
+
+Test-Case 'screen summary reports the build status, counts and query statuses' {
+    $dir = New-TestTempDir
+    try {
+        $p = Write-Batch $dir 's.json' @('{"build":{"status":"refused","reason":"budget.construction"},"counts":{"yes":1,"no":2,"undecided":3},"queries":{"q1":{"status":"answered"}}}')
+        $m = Read-ScreenSummary $p
+        Assert-Equal 'refused (budget.construction)' $m.Build
+        Assert-Equal 3 $m.Undecided
+        Assert-Equal 'q1=answered' $m.Queries
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
+}
+
+function Get-TestPin([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
+
+function New-ScreenFixture([string]$Dir) {
+    # Two grammars under $Dir, each with a one-word list; returns the manifest entries with real pins.
+    $entries = @()
+    foreach ($n in 'tam', 'sme') {
+        New-Item -ItemType Directory (Join-Path $Dir $n) | Out-Null
+        [IO.File]::WriteAllText((Join-Path $Dir "$n/g.xml"), "grammar $n")
+        [IO.File]::WriteAllText((Join-Path $Dir "$n/w.tsv"), "word`t1`n`n")
+        $e = [ordered]@{ name = $n; gate = ($n -eq 'tam'); grammar = 'g.xml'; words = 'w.tsv'; grammar_sha256 = (Get-TestPin (Join-Path $Dir "$n/g.xml")); words_sha256 = (Get-TestPin (Join-Path $Dir "$n/w.tsv")); word_count = 1 }
+        if ($n -eq 'tam') { [IO.File]::WriteAllText((Join-Path $Dir 'tam/q.json'), '{}'); $e.queries = 'q.json'; $e.queries_sha256 = (Get-TestPin (Join-Path $Dir 'tam/q.json')) }
+        $entries += [PSCustomObject]$e
+    }
+    $entries += [PSCustomObject]@{ name = 'ceb'; gate = $false; grammar = 'g.xml'; words = 'w.tsv'; grammar_sha256 = 'x'; words_sha256 = 'x'; word_count = 1 }
+    return [PSCustomObject]@{ entries = $entries }
+}
+
+Test-Case 'a screen set resolves under the root, refuses a missing named or gate grammar and skips a missing optional one under all' {
+    $dir = New-TestTempDir
+    try {
+        $m = New-ScreenFixture $dir
+        $one = Resolve-ScreenSet -Manifest $m -Root $dir -Names 'tam'
+        Assert-Equal 1 @($one.Grammars).Count
+        Assert-True ($one.Queries[0] -like '*q.json') 'tam has queries'
+        $all = Resolve-ScreenSet -Manifest $m -Root $dir -Names 'all'
+        Assert-Equal 2 @($all.Grammars).Count
+        Assert-Equal '' $all.Queries[1]
+        Assert-True ($all.Notes[0] -match 'SKIPPED ceb') 'the optional grammar is skipped with a note'
+        $threw = $false
+        try { Resolve-ScreenSet -Manifest $m -Root $dir -Names 'ceb' | Out-Null } catch { $threw = $true; Assert-True ($_.Exception.Message -match 'ceb') }
+        Assert-True $threw 'a named grammar that is missing must refuse'
+        Remove-Item (Join-Path $dir 'tam') -Recurse -Force
+        $threw = $false
+        try { Resolve-ScreenSet -Manifest $m -Root $dir -Names 'gate' | Out-Null } catch { $threw = $true }
+        Assert-True $threw 'a missing gate grammar must refuse'
+        $threw = $false
+        try { Resolve-ScreenSet -Manifest $m -Root $dir -Names 'nope' | Out-Null } catch { $threw = $true }
+        Assert-True $threw 'an unknown name must refuse'
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
+}
+
+Test-Case 'pins are enforced: a changed grammar, word list or queries file, a missing pin or a wrong word count refuses and names how to re-pin' {
+    $dir = New-TestTempDir
+    try {
+        $m = New-ScreenFixture $dir
+        Resolve-ScreenSet -Manifest $m -Root $dir -Names 'tam' | Out-Null
+        $expectRefusal = {
+            param([string]$Pattern, [string]$Why)
+            $msg = $null
+            try { Resolve-ScreenSet -Manifest $m -Root $dir -Names 'tam' | Out-Null } catch { $msg = $_.Exception.Message }
+            Assert-True ($null -ne $msg) "$Why must refuse"
+            Assert-True ($msg -match $Pattern) "$Why : $msg"
+            Assert-True ($msg -match 're-pin') "$Why : the message must say how to re-pin: $msg"
+        }
+        $tam = Join-Path $dir 'tam'
+        [IO.File]::WriteAllText("$tam/g.xml", 'changed'); & $expectRefusal 'grammar file does not match' 'a changed grammar'
+        [IO.File]::WriteAllText("$tam/g.xml", 'grammar tam')
+        [IO.File]::WriteAllText("$tam/q.json", '{"x":1}'); & $expectRefusal 'queries file does not match' 'a changed queries file'
+        [IO.File]::WriteAllText("$tam/q.json", '{}')
+        [IO.File]::WriteAllText("$tam/w.tsv", "other`t1`n"); & $expectRefusal 'word list file does not match' 'a changed word list'
+        [IO.File]::WriteAllText("$tam/w.tsv", "word`t1`n`n")
+        $m.entries[0].word_count = 2; & $expectRefusal 'has 1 word' 'a wrong word count'
+        $m.entries[0].word_count = 1
+        $m.entries[0].queries_sha256 = $null; & $expectRefusal 'no sha256 pin for its queries' 'a missing queries pin'
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
+}
+
+Test-Case 'a refused or stopped cascade build, or a refused query, in any run is a problem; a built one is not' {
+    $ok = [PSCustomObject]@{ Label = 'before full run'; Build = 'built'; BuildStatus = 'built'; RefusedQueries = @() }
+    Assert-True ($null -eq (Get-ScreenBuildProblem -Summaries @($ok, $ok)))
+    $refused = [PSCustomObject]@{ Label = 'after one-word run (round 2)'; Build = 'refused (construct.guess-roots)'; BuildStatus = 'refused'; RefusedQueries = @() }
+    $p = Get-ScreenBuildProblem -Summaries @($ok, $refused)
+    Assert-True ($p -match 'after one-word run \(round 2\)' -and $p -match 'never a measurement') $p
+    $stopped = [PSCustomObject]@{ Label = 'x'; Build = 'stopped (deadline)'; BuildStatus = 'stopped'; RefusedQueries = @() }
+    Assert-True ($null -ne (Get-ScreenBuildProblem -Summaries @($stopped)))
+    $q = [PSCustomObject]@{ Label = 'x'; Build = 'built'; BuildStatus = 'built'; RefusedQueries = @('root-0') }
+    Assert-True ((Get-ScreenBuildProblem -Summaries @($q)) -match 'root-0')
+}
+
+Test-Case 'a refused build on both sides yields REFUSED for every component, so the exit code is 3, not a verdict' {
+    $dir = New-TestTempDir
+    try {
+        $p = Write-Batch $dir 's.json' @('{"build":{"status":"refused","reason":"construct.guess-roots"},"counts":{"yes":0,"no":0,"undecided":5},"queries":{"q":{"status":"refused"}}}')
+        $m = Read-ScreenSummary $p
+        Assert-Equal 'refused' $m.BuildStatus
+        Assert-Equal 'q' ($m.RefusedQueries -join ',')
+        $m | Add-Member -NotePropertyName Label -NotePropertyValue 'before full run'
+        $problem = Get-ScreenBuildProblem -Summaries @($m, $m)
+        $vs = foreach ($i in 1..3) { (Get-InstructionVerdict -BeforeNet @(100, 101) -AfterNet @(50, 51) -DifferingWords 0 -Problem $problem).Verdict }
+        Assert-Equal 'REFUSED' (Get-ScreenOverallVerdict -Verdicts @($vs))
+        Assert-Equal 3 (Get-VerdictExitCode -Verdicts @('REFUSED'))
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
+}
+
+Test-Case 'overall verdict: a regression in any component wins over GO, REFUSED wins over all, flat per-word beside a GO is GO' {
+    Assert-Equal 'NO-GO (regression)' (Get-ScreenOverallVerdict -Verdicts @('GO', 'NO-GO (regression)', 'GO'))
+    Assert-Equal 'NO-GO (regression)' (Get-ScreenOverallVerdict -Verdicts @('GO', 'NO-GO (regression)', 'INCONCLUSIVE'))
+    Assert-Equal 'REFUSED' (Get-ScreenOverallVerdict -Verdicts @('GO', 'REFUSED', 'NO-GO (regression)'))
+    Assert-Equal 'INCONCLUSIVE' (Get-ScreenOverallVerdict -Verdicts @('GO', 'INCONCLUSIVE', 'NO-GO (no change)'))
+    Assert-Equal 'GO' (Get-ScreenOverallVerdict -Verdicts @('GO', 'NO-GO (no change)', 'GO'))
+    Assert-Equal 'NO-GO (no change)' (Get-ScreenOverallVerdict -Verdicts @('NO-GO (no change)', 'NO-GO (no change)', 'NO-GO (no change)'))
+    Assert-Equal 10 (Get-VerdictExitCode -Verdicts @((Get-ScreenOverallVerdict -Verdicts @('GO', 'NO-GO (regression)', 'GO'))))
+    Assert-Equal 0 (Get-VerdictExitCode -Verdicts @((Get-ScreenOverallVerdict -Verdicts @('GO', 'NO-GO (no change)', 'GO'))))
+}
+
+Test-Case 'a differing screen row names the fields, never the word' {
+    $dir = New-TestTempDir
+    try {
+        $a = Write-Batch $dir 'a.jsonl' @('{"type":"screen-row","index":0,"wordform":"secret","outcome":"yes"}', '{"type":"screen-row","index":1,"wordform":"w","outcome":"no","reason":"shape.invalid"}')
+        $b = Write-Batch $dir 'b.jsonl' @('{"type":"screen-row","index":0,"wordform":"secret","outcome":"yes"}', '{"type":"screen-row","index":1,"wordform":"w","outcome":"undecided","reason":"budget.screen-states","uses":3}')
+        $lines = @(Get-ScreenDiffNote -Before (Read-ScreenSignatures $a) -After (Read-ScreenSignatures $b))
+        Assert-Equal 1 $lines.Count
+        Assert-True ($lines[0] -match 'row 1' -and $lines[0] -match 'outcome "no" -> "undecided"' -and $lines[0] -match 'uses \(absent\) -> 3') $lines[0]
+        Assert-True ($lines[0] -notmatch 'secret')
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
+}
+
+Test-Case 'per-word share: below the floor refuses unless -WordRepeat raised it, and says which' {
+    Assert-True ($null -eq (Get-PerWordShareProblem -SharePercent 40 -MinPercent 10))
+    $p = Get-PerWordShareProblem -SharePercent 2.3 -MinPercent 10
+    Assert-True ($p -match 'WordRepeat' -and $p -match '2\.3%') $p
+    Assert-True ((Get-PerWordShareProblem -SharePercent 2.3 -MinPercent 10 -Repeated) -match 'even with -WordRepeat')
+}
+
+Test-Case 'the checked-in screen set names the rig gate and parses' {
+    $m = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "../instruction-compare/screen-grammars.json")) | ConvertFrom-Json
+    $gate = @($m.entries | Where-Object gate | ForEach-Object name) | Sort-Object
+    Assert-Equal 'etu,sme,swh,tam' ($gate -join ',')
+    foreach ($e in $m.entries) { Assert-True ($e.grammar -and $e.words -and $e.grammar_sha256 -and $e.words_sha256) "entry $($e.name) is incomplete" }
+}
+
 Write-TestSummary
