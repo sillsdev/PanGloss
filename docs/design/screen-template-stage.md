@@ -1,0 +1,51 @@
+# The screen's template stage
+
+A second screen, run only on the words the plain screen answers `yes`, that reads each suffix-only template as a pass
+instead of a pool of affixes. It removes `yes` answers for words HermitCrab rejects (ADR 0017: extra accepts cost
+precision, never correctness) and never adds one. Slice 1 of the precision work (#1083) bounded passes by a layer
+count; this stage is unbounded and sits behind the plain screen, so a word the plain screen rejects pays nothing.
+
+## What it models
+
+HermitCrab feeds a template's output only to ordinary rules (`SynthesisStratumRule.ApplyTemplates`), so one
+Unordered stratum derives `rules* pass? (rules+ pass?)*`. A pass is one template: its slots in ascending order, each
+slot at most once, one rule of the slot. When every slot allomorph is an edge suffix, a pass is one contiguous run at
+the right edge and one layer encodes the suffix side as `pool* (pass pool+)* pass?` (`zone/pass.rs`). `S` is "a pass
+may start", `R` is "a pass just ended, a pool token must come first".
+
+- **Prefix switch.** A pool prefix token on the left sends the suffix side to the plain pool: the ordinary rule that
+  separates two passes may stand on the other side of the stem and leave no suffix token.
+- **Feature structures** (`pass_model.rs`). The states are the stem's syntactic feature structures projected onto the
+  features some requirement names, closed under the pool rules, the template openings (`required_syn_fs`) and each
+  pass's slot steps. A later stratum starts from the closure of the earlier strata's rules. The model has one state
+  when the closure passes `MODEL_STATE_CAP` or a lexical family has two entries (`ChooseInflectionalStem` may swap
+  the stem mid-derivation); both are counted in `Accounting::flat_pass_zones`.
+- **Fallback to the pool.** A stratum keeps the plain pool zone when any slot rule is interior, compounding,
+  reduplicating, non-head, or writes a prefix. The stage then builds nothing for that stratum, and
+  `template_stage_applies` is false when no stratum qualifies (no second cascade is built).
+- **Bookkeeping.** A pass zone must contain the identity from its start state (built-in self-test). A slot rule has no
+  arc only when the model proves every template listing it can never open (`Accounting::model_closed_rules`, derived
+  from the model, not from the arcs); any other slot rule without an arc is a build error.
+
+## Required slots (off)
+
+`TemplateStage::required_slots` makes a non-empty pass fill every non-optional slot (HermitCrab `ApplySlots` returns
+without output at an unfilled required slot); an empty pass is always allowed. It is a build option that defaults to
+off. A reviewer must clear, with C# replays, before it can default on:
+
+1. **Partial roots and partial words.** `SynthesisAffixTemplatesRule` opens no template for a partial root and passes
+   a partial word through when an applicable template yields nothing. Confirm no HermitCrab derivation puts a
+   partly filled pass on the surface for such a word, including a root made partial by a partial rule
+   (`Word.IsPartial`) and a guessed root with an empty feature structure (`Morpher.cs:617`).
+2. **Compounding.** A head's pass beside a compounding rule: the non-head's own affixes, a compound between two
+   passes, and a template whose slot rule is also a stratum rule. Confirm the pass's contiguity holds when a non-head
+   block sits on the suffix side.
+3. **Family stem swap.** `ChooseInflectionalStem` replaces the root before the slots run: confirm the swapped stem
+   fills the same slots, so a required slot the swap makes unfillable cannot hide a derivation.
+4. **Realizational and final flags.** The `RealizationalFeatureStruct` unifiability gate and `IsFinal` /
+   `IsLastAppliedRuleFinal` are not modelled: confirm they only remove derivations.
+5. **Phonology.** Deletion or epenthesis that leaves a required slot's allomorph with no surface material still takes
+   the slot's arc in the zone (it sits before the phonology layers); confirm for deletion-with-partial-rules grammars.
+
+Evidence needed: the mode-3 rows of every lane (0 `no` on HC-accepted), a partial-root and a compound fixture pair run
+on C#, and the conformance gate with the option on.
