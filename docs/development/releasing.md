@@ -74,7 +74,7 @@ starts `.github/workflows/release.yml`, which requires that run to be green (a `
 that bypassed the queue) and polls only while it is still going. Release does not re-run lint, build + test or FST on that commit. Before building, release preflight confirms the tag commit is reachable
 from `origin/main`, the tag is annotated and matches the workspace version, `Cargo.lock` passes
 locked metadata validation, and the changelog has the version section. The workflow then runs
-`rust-gates.yml` with release gates only (version, WordMaker parity and conformance), builds and smoke-checks five platform binaries (each runs `--version` and a tiny parse of a committed grammar on its own runner), checks the release files and their values, and publishes a GitHub release on the existing tag. The release has these files, each with a `.sha256` file holding the bare lowercase hex digest:
+`rust-gates.yml` with release gates only (version, WordMaker parity and conformance), builds and smoke-checks nine platform binaries (each runs `--version` and a tiny parse of a committed grammar; the Alpine ones inside an alpine container and the armhf one under qemu-user, see below), checks the release files and their values, and publishes a GitHub release on the existing tag. The release has these files, each with a `.sha256` file holding the bare lowercase hex digest:
 
 | File | Target | GitHub-hosted runner |
 |---|---|---|
@@ -83,13 +83,23 @@ locked metadata validation, and the changelog has the version section. The workf
 | `pangloss-linux-arm64` | `aarch64-unknown-linux-gnu` | `ubuntu-22.04-arm` |
 | `pangloss-osx-arm64` | `aarch64-apple-darwin` | `macos-15` |
 | `pangloss-osx-x64` | `x86_64-apple-darwin` | `macos-15-intel` |
+| `pangloss-win-arm64.exe` | `aarch64-pc-windows-msvc` | `windows-11-arm` (native) |
+| `pangloss-alpine-x64` | `x86_64-unknown-linux-musl` (static) | `ubuntu-22.04` with `musl-tools` |
+| `pangloss-alpine-arm64` | `aarch64-unknown-linux-musl` (static) | `ubuntu-22.04-arm` with `musl-tools` |
+| `pangloss-linux-armhf` | `armv7-unknown-linux-gnueabihf` | `ubuntu-22.04`, cross-compiled with `gcc-arm-linux-gnueabihf` |
+
+These match the platforms VS Code ships for. The Alpine files are fully static (musl, with the bundled SQLite and mimalloc built by
+`musl-gcc`), so they run on any Linux, not only Alpine; the smoke test runs them in `alpine:3.20`, which has no glibc. The armhf file is a
+32-bit hard-float glibc build with the same 2.35 baseline as `linux-x64`; GitHub has no 32-bit Arm runner, so its smoke test runs under
+`qemu-arm` (`qemu-user`) with the cross glibc, which proves the binary starts and parses but not native speed. The legacy `pangloss.exe`
+copy is the x64 build only.
 
 `THIRD_PARTY_NOTICES.md` ships beside them. Downloads are not executable and the macOS files are unsigned: run `chmod +x`, and on macOS
 `xattr -d com.apple.quarantine <file>` after a browser download. `macos-smoke.yml` builds both macOS targets nightly and on a PR that
 touches it or `release.yml`. The release needs every leg: one failed or unavailable runner (the Intel macOS image is due to be
 retired) fails `build` and blocks `publish`; retry the failed job, or re-run the workflow, and publish resumes safely. Run an
 `assets_only` rehearsal on a branch before tagging a change to platform-specific code. All runners are free for this public repository; the arm64 Linux
-runner keeps the glibc 2.35 baseline of the x64 one. Windows arm64 is not shipped. CI never commits to `main` or creates or moves a tag.
+runner keeps the glibc 2.35 baseline of the x64 one. CI never commits to `main` or creates or moves a tag.
 
 Rust CI's shared gates include explicit FST tests and doctests for `pg-foma`, `pg-foma-runtime`,
 `pg-foma-backend` and `pg-cli` with `foma-tools`, in addition to the default-member suite.
