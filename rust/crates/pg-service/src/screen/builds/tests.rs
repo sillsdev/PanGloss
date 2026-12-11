@@ -199,3 +199,125 @@ fn a_thread_that_cannot_start_answers_internal_and_the_next_request_tries_again(
         .refusal()
         .is_none());
 }
+
+#[test]
+fn prebuild_starts_the_one_build_without_waiting_and_a_request_shares_it() {
+    let session = session(false, EngineConfig::cli());
+    let screens = Arc::clone(session.screen_builds());
+    screens.probe.held.store(true, Ordering::SeqCst);
+    let before = Instant::now();
+    session.prebuild_screen();
+    assert!(
+        before.elapsed() < Duration::from_secs(5),
+        "prebuild must not wait"
+    );
+    wait_for("the build to start", || {
+        screens.probe.started.load(Ordering::SeqCst) == 1
+    });
+    assert_eq!(screens.probe.finished.load(Ordering::SeqCst), 0);
+    // A second prebuild and a request join the build in flight.
+    session.prebuild_screen();
+    assert!(session.screen(&within(Duration::from_millis(30))).is_err());
+    screens.probe.held.store(false, Ordering::SeqCst);
+    let screen = session.screen(&Interrupt::never()).unwrap();
+    assert!(screen.refusal().is_none());
+    assert_eq!(screens.probe.started.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_prebuilt_screen_gives_the_rows_a_lazy_one_does() {
+    let lazy = session(false, EngineConfig::cli());
+    let warm = session(false, EngineConfig::cli());
+    warm.prebuild_screen();
+    wait_for("the prebuild to finish", || {
+        warm.screen_builds().screen.cell.get().is_some()
+    });
+    let words = ["kitabu", "kitab", "zzzz", "ab"];
+    let rows = |screen: &crate::screen::ScreenSession| {
+        let list: Vec<crate::screen::Word> = words
+            .iter()
+            .enumerate()
+            .map(|(index, w)| crate::screen::Word {
+                index,
+                wordform: (*w).to_string(),
+                count: 1,
+            })
+            .collect();
+        let mut out = Vec::new();
+        screen
+            .run(
+                &list,
+                &[],
+                1,
+                None,
+                |_| false,
+                |row| {
+                    out.push(format!("{:?} {:?}", row.outcome, row.reason));
+                    Ok(())
+                },
+            )
+            .unwrap();
+        out
+    };
+    let expected = rows(lazy.screen(&Interrupt::never()).unwrap());
+    assert_eq!(expected.len(), words.len());
+    assert_eq!(rows(warm.screen(&Interrupt::never()).unwrap()), expected);
+}
+
+#[test]
+fn a_prebuilt_refusal_is_reported_by_the_first_request_and_not_retried() {
+    let pattern = include_str!("../../../tests/data/screen-guess-pattern-grammar.xml");
+    let session =
+        Session::open_hc_xml(pattern, EngineConfig::cli().with_guess(Some(true))).unwrap();
+    session.prebuild_screen();
+    wait_for("the prebuild to finish", || {
+        session.screen_builds().screen.cell.get().is_some()
+    });
+    let screen = session.screen(&Interrupt::never()).unwrap();
+    assert_eq!(
+        screen.refusal().unwrap().code,
+        "construct.root-natural-class-node"
+    );
+    assert_eq!(
+        session.screen_builds().probe.started.load(Ordering::SeqCst),
+        1
+    );
+}
+
+#[test]
+fn a_prebuild_that_cannot_start_leaves_the_first_request_to_start_and_report_it() {
+    let session = session(false, EngineConfig::cli());
+    session
+        .screen_builds()
+        .probe
+        .refuse_spawn
+        .store(true, Ordering::SeqCst);
+    session.prebuild_screen();
+    assert_eq!(
+        session.screen_builds().probe.started.load(Ordering::SeqCst),
+        0
+    );
+    assert!(session
+        .screen(&Interrupt::never())
+        .unwrap()
+        .refusal()
+        .is_none());
+}
+
+#[test]
+fn closing_the_session_during_a_prebuild_stops_it() {
+    let session = session(false, EngineConfig::cli());
+    let screens = Arc::clone(session.screen_builds());
+    screens.probe.held.store(true, Ordering::SeqCst);
+    session.prebuild_screen();
+    wait_for("the build to start", || {
+        screens.probe.started.load(Ordering::SeqCst) == 1
+    });
+    let closed_at = Instant::now();
+    drop(session);
+    wait_for("the build to stop", || {
+        screens.probe.finished.load(Ordering::SeqCst) == 1
+    });
+    assert!(closed_at.elapsed() < Duration::from_secs(30));
+    assert!(screens.screen.cell.get().is_none());
+}

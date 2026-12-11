@@ -88,6 +88,28 @@ impl ScreenBuilds {
         self.closed.store(true, Ordering::Relaxed);
     }
 
+    /// Starts the build now if none has started, and does not wait for it. A host calls this when it opens a grammar so
+    /// the first request finds the screen built or building. It is the same build in the same slot as a request's, so a
+    /// request that follows waits on it and nothing is built twice. A refusal or panic of the build is kept and reported
+    /// to the first request that needs the screen, never here. A thread that cannot start leaves the slot idle, so the
+    /// first request starts it again and reports the failure. Targets without threads do nothing: building there would
+    /// block the caller.
+    pub(crate) fn prebuild(self: &Arc<Self>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let slot = &self.screen;
+            let mut phase = lock(&slot.phase);
+            if !matches!(*phase, Phase::Idle) || self.closed.load(Ordering::Relaxed) {
+                return;
+            }
+            *phase = Phase::Building;
+            drop(phase);
+            if self.start().is_err() {
+                *lock(&slot.phase) = Phase::Idle;
+            }
+        }
+    }
+
     /// The screen, starting its build if none has started. Waits while it builds, until `interrupt` names a reason:
     /// that is this request's, and the build goes on.
     pub(crate) fn get<'a>(

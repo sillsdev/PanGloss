@@ -1,0 +1,1 @@
+- `pangloss serve` starts building the cascade screen in the background when the grammar is opened, so the first `screen` or `suggest` request finds it built or in flight; one-shot CLI calls stay cold, there is no new flag, and a refused or failed build is reported by the first request exactly as before (#1179)

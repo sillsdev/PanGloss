@@ -589,6 +589,15 @@ impl Session {
         self.screens.get(interrupt)
     }
 
+    /// Starts the screen's background build without waiting for it, so a long-lived host (`pangloss serve`) has it built
+    /// or building before the first `screen` or `suggest` request. The same build as [`Session::screen`]'s, in the
+    /// same slot; a refusal is reported by the first request that needs the screen. No-op if a build has started, and
+    /// on targets without threads.
+    #[cfg(feature = "screen")]
+    pub fn prebuild_screen(&self) {
+        self.screens.prebuild();
+    }
+
     #[cfg(all(feature = "screen", test))]
     pub(crate) fn screen_builds(&self) -> &Arc<crate::screen::builds::ScreenBuilds> {
         &self.screens
