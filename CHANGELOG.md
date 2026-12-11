@@ -5,6 +5,13 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.30
+
+Released 2026-12-10.
+
+- `pangloss screen --query` answers the marked queries on the same worker threads as the plain pass (`--threads`; blocks of 256 words, deadline and cancel asked before each block), so the marked pass no longer runs on one thread. Rows and per-query counts are unchanged. The `serve` screen op still runs on one thread.
+- `pangloss screen --query` composes the layers no query carries in the shared plain chain, as the plain pass and each query's own chain already did, so the marked pass costs about 2.3x fewer instructions per word on swh C2b (730k to 318k, rows and per-query answers identical). The chain had been built one layer at a time since the backward screen landed (#997), which made the per-word marked pass about 4x the 0.39.18 forward pass.
+
 ## 0.39.29
 
 Released 2026-12-10.
