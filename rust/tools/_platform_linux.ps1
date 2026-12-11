@@ -241,17 +241,17 @@ function global:Resolve-LinuxTargetDir {
 
 function global:Use-LinuxSccache {
     param(
-        [scriptblock]$CommandResolver = { Get-Command sccache -ErrorAction SilentlyContinue },
+        [scriptblock]$CommandResolver,
         [scriptblock]$DirectoryCreator = { param([string]$Path) New-Item -ItemType Directory -Force -Path $Path | Out-Null }
     )
-    $command = & $CommandResolver
-    if (-not $command) { return $false }
+    $sccacheExe = Resolve-SccacheExecutable -CommandResolver $CommandResolver
+    if (-not $sccacheExe) { return $false }
     $oldWrapper = $env:RUSTC_WRAPPER
     $oldDir = $env:SCCACHE_DIR
     $oldSize = $env:SCCACHE_CACHE_SIZE
     $oldIdle = $env:SCCACHE_IDLE_TIMEOUT
     try {
-        $env:RUSTC_WRAPPER = 'sccache'
+        $env:RUSTC_WRAPPER = $sccacheExe
         # Whichever pg.ps1 first starts the shared daemon sets its environment: pin the idle timeout with the dir and size below.
         if (-not $env:SCCACHE_IDLE_TIMEOUT) { $env:SCCACHE_IDLE_TIMEOUT = '0' }
         if (-not $env:SCCACHE_DIR -and $env:PANGLOSS_CARGO_CACHE_ROOT) {
@@ -274,10 +274,10 @@ function global:Use-LinuxSccache {
         }
         return $true
     } catch {
-        $env:RUSTC_WRAPPER = $oldWrapper
-        $env:SCCACHE_DIR = $oldDir
-        $env:SCCACHE_CACHE_SIZE = $oldSize
-        $env:SCCACHE_IDLE_TIMEOUT = $oldIdle
+        # Put back exactly what the caller had (a caller-set SCCACHE_DIR stays theirs, an unset one stays unset).
+        foreach ($pair in @(@('RUSTC_WRAPPER', $oldWrapper), @('SCCACHE_DIR', $oldDir), @('SCCACHE_CACHE_SIZE', $oldSize), @('SCCACHE_IDLE_TIMEOUT', $oldIdle))) {
+            [Environment]::SetEnvironmentVariable($pair[0], $pair[1])
+        }
         throw
     }
 }

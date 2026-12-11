@@ -142,8 +142,10 @@ rustflags = ["-C", "x"]'
         [Environment]::SetEnvironmentVariable($name, 'v')
         try { Assert-True ((Get-WarmContentKey -RepoRoot $root) -ne $k1) "$name changes the key" } finally { [Environment]::SetEnvironmentVariable($name, [NullString]::Value) }
     }
+    $env:RUSTC_WRAPPER = '/usr/bin/sccache'
+    try { Assert-Equal $k1 (Get-WarmContentKey -RepoRoot $root) 'pg sets RUSTC_WRAPPER=<absolute sccache> after the key' } finally { $env:RUSTC_WRAPPER = $null }
     $env:RUSTC_WRAPPER = 'sccache'
-    try { Assert-Equal $k1 (Get-WarmContentKey -RepoRoot $root) 'pg sets RUSTC_WRAPPER=sccache after the key' } finally { $env:RUSTC_WRAPPER = $null }
+    try { Assert-True ((Get-WarmContentKey -RepoRoot $root) -ne $k1) 'a bare sccache wrapper is keyed' } finally { $env:RUSTC_WRAPPER = $null }
     $env:RUSTC_WRAPPER = 'other'
     try { Assert-True ((Get-WarmContentKey -RepoRoot $root) -ne $k1) 'another wrapper is keyed' } finally { $env:RUSTC_WRAPPER = $null }
     foreach ($name in 'CARGO_TARGET_DIR', 'CARGO_MANIFEST_DIR', 'CARGO_BUILD_JOBS', 'PANGLOSS_ADMITTED', 'PANGLOSS_CORPUS_REQUIRED') {
