@@ -1479,7 +1479,7 @@ fn stays_marked_beside_an_unqueried_pass(case: Case) {
     assert_eq!(gate(&a.summary)["status"], "wide", "{}", a.summary);
 }
 
-/// A boundary literal cannot be written in an environment (`segment_phonemes_only_load` reads phonemes only), so the gate's boundary-literal shape is unreachable from a FieldWorks project: the environment does not resolve, the query is refused, and no word is narrowed.
+/// A boundary literal cannot be written in an environment (`segment_phonemes_only` reads phonemes only), so the gate's boundary-literal shape is unreachable from a FieldWorks project: the environment does not resolve, the query is refused, and no word is narrowed.
 #[test]
 fn an_environment_with_a_boundary_literal_never_resolves_so_no_word_is_narrowed() {
     let (rows, summary) = screen_objects(

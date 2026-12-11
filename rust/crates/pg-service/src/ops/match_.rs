@@ -6,7 +6,7 @@ use pg_rules::pattern_match::{
     compile_match, compile_match_engine, has_stray_boundary, segment_byte_spans,
 };
 use pg_rules::pattern_text::{boundary_char_def, parse_pattern, PatternError};
-use pg_rules::shape_feat::segment_with_features_load as segment_with_features;
+use pg_rules::shape_feat::segment_with_features;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 

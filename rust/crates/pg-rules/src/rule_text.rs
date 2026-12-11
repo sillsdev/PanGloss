@@ -11,7 +11,7 @@ use pg_grammar_model::model::{
 use crate::pattern_match::compile_match_as_engine;
 use crate::pattern_text::{PatternPrinter, Place, Unprintable};
 use crate::rewrite::mut_shape::node_pins;
-use crate::shape_feat::segment_with_features_load as segment_with_features;
+use crate::shape_feat::segment_with_features;
 
 /// The `nonLocal` reasons, in the order they are reported.
 pub const NON_LOCAL_CRITERIA: [&str; 4] = [

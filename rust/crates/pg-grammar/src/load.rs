@@ -32,7 +32,7 @@ use pg_shape::NodeKind;
 use crate::chardef::CharDefId;
 use crate::featsys::FlatIndex;
 use crate::model::*;
-use crate::segment::{segment_load as segment, segment_with_patterns};
+use crate::segment::{segment, segment_with_patterns};
 use crate::{load_char_def_table_from_xml, GrammarError, GrammarPhonology};
 
 // Minimal read-only DOM built from quick_xml events (mirrors the XElement subset the C# uses).
