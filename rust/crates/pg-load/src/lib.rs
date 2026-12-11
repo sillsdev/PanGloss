@@ -11,7 +11,7 @@ mod options;
 mod refusal;
 mod source;
 
-pub use load::{compile_snapshot, load, CompileRecord, Loaded};
+pub use load::{compile_snapshot, load, read_snapshot, CompileRecord, Loaded};
 pub use options::{ImportDetail, LoadOptions};
 pub use refusal::LoadRefusal;
 pub use source::{Source, SourceKind};
