@@ -18,7 +18,6 @@ pub(super) struct FusedScratch {
 }
 
 /// A planted fault of the search; each must turn a comparison red.
-#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FusedMutation {
     /// The top layer's moves that write nothing are not followed.
@@ -39,18 +38,10 @@ pub(crate) enum FusedMutation {
     SeenIgnoresTop,
 }
 
-#[cfg(test)]
 pub(super) type Fault = Option<FusedMutation>;
-#[cfg(not(test))]
-pub(super) type Fault = ();
 
-#[cfg(test)]
 fn planted(fault: Fault, m: FusedMutation) -> bool {
-    fault == Some(m)
-}
-#[cfg(not(test))]
-fn planted(_: Fault, _: ()) -> bool {
-    false
+    cfg!(test) && fault == Some(m)
 }
 
 /// Whether `top` can write some string that `last` reads from a string of `a`, the word's automaton.

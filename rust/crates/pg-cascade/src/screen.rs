@@ -795,7 +795,7 @@ impl Screen {
             _ => None,
         };
         #[cfg(not(test))]
-        let fault = ();
+        let fault = None;
         let tables = Arc::clone(&self.tables);
         let found = fused::search(
             &tables[self.ids[0]],
