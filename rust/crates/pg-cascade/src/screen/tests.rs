@@ -295,7 +295,8 @@ fn a_cycle_of_period_two_lands_on_the_right_phase() {
         let yes_no = |yes| if yes { Screened::Yes } else { Screened::No };
         assert_eq!(a, yes_no(odd), "{copies} copies, word 1 0");
         assert_eq!(b, yes_no(!odd), "{copies} copies, word 0 1");
-        if copies >= 3 {
+        // the copy next to the top is searched with the top, so the block that can repeat has one copy fewer
+        if copies >= 4 {
             assert!(
                 screen.stats().cycle_skips >= 2,
                 "{copies} copies never skipped"
