@@ -241,11 +241,13 @@ fn guess_roots_does_not_change_the_screen() {
 }
 
 /// A word list the screen cannot finish within a test: `lines` copies of a word the grammar accepts.
+#[cfg(target_os = "linux")]
 fn long_list(lines: usize) -> String {
     "kat\t1\n".repeat(lines)
 }
 
 /// The stopped summary's invariants: both files exist, the count of rows written equals `wordforms.done`, and no unscreened word is a row.
+#[cfg(target_os = "linux")]
 fn assert_stopped_shape(dir: &Path, reason: &str, input_rows: usize) -> Value {
     assert!(dir.join("rows.jsonl").exists(), "rows file missing");
     let summary = summary(dir);
