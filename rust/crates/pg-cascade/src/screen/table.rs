@@ -61,6 +61,15 @@ impl Table {
             t.labels.merge_set_arcs(&mut raw, 0, &mut 0);
             let (mut quiet, mut narrow, mut wide) = (Vec::new(), Vec::new(), Vec::new());
             for a in raw.iter().copied() {
+                // an arc that reads from or writes into a class with no member never fires
+                let empty = |l: u32| l != EPS && t.labels.len_of(l) == 0;
+                let dead = match a.out {
+                    SetOut::Any(o) => empty(a.input) || empty(o),
+                    _ => empty(a.input),
+                };
+                if dead {
+                    continue;
+                }
                 match a.out {
                     SetOut::Eps => quiet.push((a.input, a.to)),
                     SetOut::Any(o) if !t.labels.is_set(o) => narrow.push((o, a.input, a.to)),
@@ -89,6 +98,13 @@ impl Table {
             + self.narrow.iter().map(Vec::len).sum::<usize>() * 12
             + self.wide.iter().map(Vec::len).sum::<usize>() * 16;
         (arcs + self.finals.len() * 49) as u64 + self.labels.bytes()
+    }
+
+    /// Calls `f(to)` once per quiet arc, whatever tokens it reads.
+    pub(super) fn each_quiet_to(&self, q: u32, mut f: impl FnMut(u32)) {
+        for &(_, to) in &self.quiet[q as usize] {
+            f(to);
+        }
     }
 
     /// Calls `f(input token or EPS, to)` for every move of `q` that writes nothing, one call per token of a set.
@@ -132,5 +148,48 @@ impl Table {
                 f(x);
             }
         }
+    }
+}
+
+impl Table {
+    /// Calls `f(to)` for every move of `q` that writes some token of `label`, a token or set of `word`, and returns the arcs visited.
+    pub(super) fn each_target(
+        &self,
+        q: u32,
+        word: &LabelTable,
+        label: u32,
+        mut f: impl FnMut(u32),
+    ) -> u64 {
+        let row = &self.narrow[q as usize];
+        let mut visited = 0;
+        if !word.is_set(label) {
+            let lo = row.partition_point(|&(k, _, _)| k < label);
+            for &(k, _, to) in &row[lo..] {
+                if k != label {
+                    break;
+                }
+                visited += 1;
+                f(to);
+            }
+        } else {
+            for &(k, _, to) in row {
+                visited += 1;
+                if word.contains(label, k) {
+                    f(to);
+                }
+            }
+        }
+        for a in &self.wide[q as usize] {
+            visited += 1;
+            let reaches = match a.out {
+                SetOut::Same => word.meets(label, &self.labels, a.input),
+                SetOut::Any(r) => word.meets(label, &self.labels, r),
+                SetOut::Eps => false,
+            };
+            if reaches {
+                f(a.to);
+            }
+        }
+        visited
     }
 }

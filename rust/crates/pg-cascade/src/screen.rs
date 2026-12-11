@@ -48,7 +48,9 @@ use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
-use super::layer::{LabelTable, Layer, ReduceMutation, ReduceScratch, ReduceStop, Token, TokenNfa};
+use super::layer::{
+    LabelTable, Layer, ReduceMutation, ReduceScratch, ReduceStop, SetOut, Token, TokenNfa,
+};
 
 mod ball;
 mod ball_run;
@@ -201,15 +203,18 @@ pub(crate) struct Scratch {
     reduce: ReduceScratch,
     /// The set labels of the word being screened; cleared by `Screen::run` before each word.
     labels: LabelTable,
-    /// The `(node, token)` arcs of one node, grouped by node into set arcs.
-    toks: Vec<(u32, u32)>,
+    /// The `(node, label)` parts of one node's arcs, grouped by node into set arcs.
+    parts: Vec<(u32, u32)>,
+    /// The members of a set label being walked.
+    members: Vec<u32>,
+    /// Per set of the table being read, its label in this word's table, or `u32::MAX`.
+    tcache: Vec<u32>,
     /// `dense[q * na + s]` is the node of `(q, s)`, or `u32::MAX`.
     dense: Vec<u32>,
     /// Most cells of the dense index; a pre-image over more cells uses the hash map.
     dense_limit: usize,
     nodes: Vec<(u32, u32)>,
     ids: FxHashMap<(u32, u32), u32>,
-    r: Vec<(u32, (u32, u32))>,
 }
 
 impl Default for Scratch {
@@ -217,12 +222,13 @@ impl Default for Scratch {
         Scratch {
             reduce: ReduceScratch::default(),
             labels: LabelTable::default(),
-            toks: Vec::new(),
+            parts: Vec::new(),
+            members: Vec::new(),
+            tcache: Vec::new(),
             dense: Vec::new(),
             dense_limit: DENSE_LIMIT,
             nodes: Vec::new(),
             ids: FxHashMap::default(),
-            r: Vec::new(),
         }
     }
 }
@@ -277,14 +283,18 @@ fn product(
 ) -> Result<TokenNfa, Stop> {
     let na = a.states();
     let held = held + a.bytes();
+    scratch.tcache.clear();
+    scratch.tcache.resize(t.labels.set_count(), u32::MAX);
+    let tab = &t.labels;
     let Scratch {
         reduce,
         labels,
-        toks,
+        parts,
+        members,
+        tcache,
         dense,
         nodes,
         ids,
-        r,
         ..
     } = scratch;
     let use_dense = dense_cells > 0;
@@ -313,23 +323,13 @@ fn product(
         }
         let (q, s) = nodes[i];
         i += 1;
-        r.clear();
-        t.each_quiet(q, |inp, to| r.push((inp, (to, s))));
-        for &(label, s2) in a.row(s) {
-            if labels.is_set(label) {
-                *steps += labels.op_cost();
-            }
-            for o in labels.members(label) {
-                t.each_writing(q, o, |inp, to| r.push((inp, (to, s2))));
-            }
-        }
-        *steps += r.len() as u64 + 1;
         let (eps_from, arcs_from) = (reduce.eps.len(), reduce.arcs.len());
-        toks.clear();
-        for &(inp, nn) in r.iter() {
+        parts.clear();
+        let mut node = |to: u32, s: u32, nodes: &mut Vec<(u32, u32)>| -> u32 {
             let n = nodes.len() as u32;
-            let id = if use_dense {
-                let slot = &mut dense[nn.0 as usize * na + nn.1 as usize];
+            let nn = (to, s);
+            if use_dense {
+                let slot = &mut dense[to as usize * na + s as usize];
                 if *slot == u32::MAX {
                     *slot = n;
                     nodes.push(nn);
@@ -340,29 +340,97 @@ fn product(
                     nodes.push(nn);
                     n
                 })
-            };
-            if inp == EPS {
-                reduce.eps.push(id);
+            }
+        };
+        // a move of the table: its input (a table label or EPS) goes to node `(to, s2)`
+        macro_rules! emit {
+            ($inp:expr, $to:expr, $s2:expr) => {{
+                let id = node($to, $s2, nodes);
+                if $inp == EPS {
+                    reduce.eps.push(id);
+                } else {
+                    let l = import(labels, tcache, tab, steps, $inp);
+                    parts.push((id, l));
+                }
+            }};
+        }
+        for &(inp, to) in &t.quiet[q as usize] {
+            *steps += 1;
+            emit!(inp, to, s);
+        }
+        let narrow = &t.narrow[q as usize];
+        for &(label, s2) in a.row(s) {
+            let one = !labels.is_set(label);
+            let cost = if one { 1 } else { labels.op_cost() };
+            *steps += cost;
+            if one {
+                let lo = narrow.partition_point(|&(k, _, _)| k < label);
+                for &(k, inp, to) in &narrow[lo..] {
+                    if k != label {
+                        break;
+                    }
+                    *steps += 1;
+                    emit!(inp, to, s2);
+                }
+            } else if narrow.len() as u32 <= labels.len_of(label) {
+                for &(k, inp, to) in narrow {
+                    *steps += 1;
+                    if labels.contains(label, k) {
+                        emit!(inp, to, s2);
+                    }
+                }
             } else {
-                toks.push((id, inp));
+                members.clear();
+                members.extend(labels.members(label));
+                for &o in members.iter() {
+                    let lo = narrow.partition_point(|&(k, _, _)| k < o);
+                    for &(k, inp, to) in &narrow[lo..] {
+                        if k != o {
+                            break;
+                        }
+                        *steps += 1;
+                        emit!(inp, to, s2);
+                    }
+                }
+            }
+            for w in &t.wide[q as usize] {
+                if labels.faulted(ReduceMutation::ProductSkipsSetInputArcs) && tab.is_set(w.input) {
+                    continue;
+                }
+                *steps += cost;
+                match w.out {
+                    SetOut::Same => {
+                        if let Some(x) = labels.meet(label, tab, w.input) {
+                            let id = node(w.to, s2, nodes);
+                            parts.push((id, x));
+                        }
+                    }
+                    SetOut::Any(r) => {
+                        if labels.meets(label, tab, r) {
+                            emit!(w.input, w.to, s2);
+                        }
+                    }
+                    SetOut::Eps => {}
+                }
             }
         }
-        // one arc per target node, labelled with the union of the tokens that reach it
-        toks.sort_unstable();
-        toks.dedup();
+        *steps += parts.len() as u64 + 1;
+        // one arc per target node, labelled with the union of the labels that reach it
+        parts.sort_unstable();
+        parts.dedup();
         let mut k = 0;
-        while k < toks.len() {
-            let id = toks[k].0;
+        while k < parts.len() {
+            let id = parts[k].0;
             let mut e = k + 1;
-            while e < toks.len() && toks[e].0 == id {
+            while e < parts.len() && parts[e].0 == id {
                 e += 1;
             }
             let label = if e == k + 1 {
-                toks[k].1
+                parts[k].1
             } else {
                 labels.acc_clear();
-                for &(_, tok) in &toks[k..e] {
-                    labels.acc_add(tok);
+                for &(_, l) in &parts[k..e] {
+                    labels.acc_add(l);
                 }
                 *steps += (e - k) as u64 * labels.op_cost();
                 labels.acc_finish()
@@ -382,6 +450,25 @@ fn product(
             ReduceStop::Steps => ScreenReason::StepCap,
             ReduceStop::Bytes => ScreenReason::ByteCap,
         })
+}
+
+/// The label of this word's table for set `l` of the table `tab`, imported once per pre-image.
+fn import(
+    labels: &mut LabelTable,
+    cache: &mut [u32],
+    tab: &LabelTable,
+    steps: &mut u64,
+    l: u32,
+) -> u32 {
+    if !tab.is_set(l) {
+        return l;
+    }
+    let k = tab.set_index(l);
+    if cache[k] == u32::MAX {
+        cache[k] = labels.import(tab, l);
+        *steps += labels.op_cost();
+    }
+    cache[k]
 }
 
 fn key(a: &TokenNfa) -> u64 {
@@ -417,14 +504,14 @@ fn top_writes_into(
             return Err(ScreenReason::ByteCap);
         }
         let mut next: Vec<(u32, u32)> = Vec::new();
-        t.each_quiet(q, |_, to| next.push((to, s)));
+        t.each_quiet_to(q, |to| next.push((to, s)));
         for &(label, s2) in a.row(s) {
-            if labels.is_set(label) {
-                *steps += labels.op_cost();
-            }
-            for o in labels.members(label) {
-                t.each_writing(q, o, |_, to| next.push((to, s2)));
-            }
+            *steps += if labels.is_set(label) {
+                labels.op_cost()
+            } else {
+                1
+            };
+            *steps += t.each_target(q, labels, label, |to| next.push((to, s2)));
         }
         *steps += next.len() as u64 + 1;
         for nn in next {

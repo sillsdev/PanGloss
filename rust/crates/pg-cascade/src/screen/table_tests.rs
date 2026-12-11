@@ -93,6 +93,61 @@ fn a_table_over_several_bitset_words_answers_like_the_pairs_of_its_layer() {
     }
 }
 
+/// The states `each_target` reaches from `q` for word label `label`, against the union of `each_writing` over its members.
+fn targets_agree(t: &Table, word: &LabelTable, q: u32, label: u32) -> bool {
+    let mut got = BTreeSet::new();
+    t.each_target(q, word, label, |to| {
+        got.insert(to);
+    });
+    let mut want = BTreeSet::new();
+    for o in word.members(label) {
+        t.each_writing(q, o, |_, to| {
+            want.insert(to);
+        });
+    }
+    got == want
+}
+
+/// `each_target` against `each_writing` on `insts` random layers over `uni(inst)` tokens; the number of comparisons.
+fn each_target_compared(seed: u64, insts: u32, uni: impl Fn(u32) -> u32) -> u64 {
+    let mut rng = Rng(seed);
+    let mut compared = 0;
+    for inst in 0..insts {
+        let uni = uni(inst);
+        let l = shape_layer(&mut rng, uni, inst % 3 == 0);
+        let t = Table::read(&l, u64::MAX).unwrap();
+        let mut word = LabelTable::default();
+        word.begin_word(uni, None);
+        let mut labels: Vec<u32> = (0..uni.min(8)).collect();
+        for _ in 0..6 {
+            word.acc_clear();
+            for o in 0..uni {
+                if rng.chance(50) {
+                    word.acc_add(o);
+                }
+            }
+            labels.push(word.acc_finish());
+        }
+        for q in 0..t.finals.len() as u32 {
+            for &label in &labels {
+                assert!(targets_agree(&t, &word, q, label), "layer {inst} state {q}");
+                compared += 1;
+            }
+        }
+    }
+    compared
+}
+
+#[test]
+fn each_target_reaches_what_each_writing_reaches_for_tokens_and_sets() {
+    assert!(each_target_compared(0x7a26_1025, 400, |i| 2 + i % 5) > 5000);
+}
+
+#[test]
+fn each_target_agrees_over_several_bitset_words() {
+    assert!(each_target_compared(0x7a27_1025, 40, |i| 65 + i % 66) > 500);
+}
+
 /// A layer that only has `arcs_from`, so `set_arcs` is the default read of every token.
 struct PerToken<'a>(&'a NfaLayer);
 

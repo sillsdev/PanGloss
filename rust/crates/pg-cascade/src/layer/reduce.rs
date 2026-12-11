@@ -167,6 +167,12 @@ pub(crate) enum ReduceMutation {
     SetInternCollision,
     /// Arcs of a row merge into one arc whatever their targets.
     SetMergeIgnoresTarget,
+    /// The product meets a set arc of the word with a set arc of the table and keeps the word's whole set.
+    ProductMeetKeepsWholeSet,
+    /// The product never follows a table arc whose input is a set of the table's own.
+    ProductSkipsSetInputArcs,
+    /// Importing a set of the table into the word's table drops its first token.
+    ProductImportDropsToken,
     /// A composed layer is final when its first operand is, not when both are.
     ComposeFinalsFromFirstOnly,
     /// First-operand moves that write nothing are dropped from a composition.

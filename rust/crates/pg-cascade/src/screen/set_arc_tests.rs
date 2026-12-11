@@ -36,6 +36,14 @@ pub(super) fn shape_layer(rng: &mut Rng, uni: u32, holes: bool) -> NfaLayer {
                     1 => Output::Eps,
                     _ => Output::Tok(t2),
                 };
+                if let Output::Tok(x) = o {
+                    // a second writer of the same class to the same state: the arcs merge to one that writes a set
+                    let y = (x + 1 + rng.below(u64::from(uni - 1).max(1)) as u32) % uni;
+                    if rng.chance(50) && y != x {
+                        b.add_arc(from, Input::Class(s), Output::Tok(y), to, &[], 0, 0)
+                            .unwrap();
+                    }
+                }
                 (Input::Class(s), o)
             }
             _ => {
