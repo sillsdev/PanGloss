@@ -18,7 +18,7 @@
     "hermitCrabSha256": "f8f12eafd970c760e2e4112daae8cd9c373fd48f92c3e05c90c603411d266fe3",
     "inputXmlSha256": "46800050f8b42f3c9432f8fd623ae659f8bb37060af9756c8a0b538c74bdb26c",
     "inputWordsSha256": "3a3c53c22775a3b1e3229286fffd8c45e9f5e73ff7bff0848c87c459f76f4b90",
-    "legacyCaptureSha256": "3ac328298e1130ae86c4d3c1b1eb397d2fd73215659a1d126631c098018fc4a9",
+    "legacyCaptureSha256": "e278cc28b352b25272bbed0d61a374891e879115a8e3ca523405f2320a13256b",
     "inputInvocationSha256": "11f3a34ce82e882c8cc958335c5565a28256793f9fb5a8d2b6f64f482ab3450a",
     "parseSolverSolutionCount": 1,
     "sourceProjectPath": "03-multigraph/fieldworks/project.fwdata",

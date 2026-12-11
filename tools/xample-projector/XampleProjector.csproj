@@ -18,7 +18,9 @@
       runtime instead (see Program.ResolveFieldWorksAssembly and SetDllDirectory in Main).
     -->
     <FieldWorksDir Condition="'$(FieldWorksDir)'==''">$(PANGLOSS_FIELDWORKS_DIR)</FieldWorksDir>
-    <FieldWorksDir Condition="'$(FieldWorksDir)'==''">C:\Program Files\SIL\FieldWorks 9</FieldWorksDir>
+    <!-- The default install directory is defined once, as Program.DefaultFieldWorksDir; build.ps1 reads it from Program.cs the same way. -->
+    <PgDefaultFieldWorksDir>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)Program.cs')), 'DefaultFieldWorksDir = @"([^"]+)"').Groups[1].Value)</PgDefaultFieldWorksDir>
+    <FieldWorksDir Condition="'$(FieldWorksDir)'==''">$(PgDefaultFieldWorksDir)</FieldWorksDir>
   </PropertyGroup>
 
   <!--
@@ -29,9 +31,9 @@
   -->
   <Target Name="RefuseDivergentFieldWorksDir" BeforeTargets="BeforeResolveReferences;CoreCompile">
     <PropertyGroup>
-      <!-- The directory the tool probes at runtime: PANGLOSS_FIELDWORKS_DIR, else Program.DefaultFieldWorksDir. -->
+      <!-- The directory the tool probes at runtime: PANGLOSS_FIELDWORKS_DIR, else PgDefaultFieldWorksDir. -->
       <_PgFwRuntime Condition="'$(PANGLOSS_FIELDWORKS_DIR)'!=''">$([MSBuild]::NormalizeDirectory('$(PANGLOSS_FIELDWORKS_DIR)'))</_PgFwRuntime>
-      <_PgFwRuntime Condition="'$(PANGLOSS_FIELDWORKS_DIR)'==''">$([MSBuild]::NormalizeDirectory('C:\Program Files\SIL\FieldWorks 9'))</_PgFwRuntime>
+      <_PgFwRuntime Condition="'$(PANGLOSS_FIELDWORKS_DIR)'==''">$([MSBuild]::NormalizeDirectory('$(PgDefaultFieldWorksDir)'))</_PgFwRuntime>
       <_PgFwBuild>$([MSBuild]::NormalizeDirectory('$(FieldWorksDir)'))</_PgFwBuild>
       <_PgFwSame>$([System.String]::Equals('$(_PgFwRuntime)', '$(_PgFwBuild)', System.StringComparison.OrdinalIgnoreCase))</_PgFwSame>
     </PropertyGroup>

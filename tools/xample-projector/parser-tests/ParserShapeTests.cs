@@ -31,6 +31,7 @@ namespace XampleProjector
 			AffixBoundaryTests.Run();
 			PhonologicalRuleBodyTests.Run();
 			PinSetTests.Run();
+			CheckedInCaptureTests.Run();
 			if (_failures > 0)
 			{
 				Console.Error.WriteLine($"{_failures} check(s) FAILED");

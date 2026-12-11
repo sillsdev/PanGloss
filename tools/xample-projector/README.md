@@ -729,10 +729,10 @@ falling back. `PANGLOSS_FIELDWORKS_DIR` points at the matching install or build 
 directory and refuses (exit 3) on any mismatch, printing both versions. `parse` also checks the
 native module actually loaded. `project`, `parse` and `parse-hc` captures record the set name as `pinSet` (`project` also records
 `xampleDll`). `--validate-capture` checks a capture against the set it records, not the selected
-one, so a 9.3.10 capture stays valid under 9.3.13; a capture without `pinSet` predates the field and
-is read as `9.3.10` (the only defaulting, removed once the checked-in captures are regenerated), and
-a recorded name that is not a set fails. On Windows an empty `PANGLOSS_FIELDWORKS_PINS` reads as
-unset (the default set); any other unknown name is refused. The build refuses when the directory MSBuild compiles against (`FieldWorksDir`, a machine-level
+one, so a 9.3.10 capture stays valid under 9.3.13; a `project`, `parse` or `parse-hc` capture without `pinSet` is refused, naming the fix (add
+`"pinSet"` for the build it was made with, or regenerate), and a recorded name that is not a set
+fails. Every checked-in capture (`testdata/`, `conformance-staging/underdefined/`, `docs/divergences/evidence/`) is annotated `9.3.10`, which their recorded versions and `engine-provenance.json` show, and `parser-tests` runs `--validate-capture` over all of them. An empty `PANGLOSS_FIELDWORKS_PINS` reads as unset (the
+default set), the same on every platform; any other unknown name is refused. The build refuses when the directory MSBuild compiles against (`FieldWorksDir`, a machine-level
 environment variable of that name included) differs from the one the tool probes at runtime
 (`PANGLOSS_FIELDWORKS_DIR`, or the default install when it is unset); paths are compared after
 `NormalizeDirectory`, ignoring case. There is no MSBuild-condition test harness, so this is checked by hand on Windows. There is no command-line option for the set: the environment

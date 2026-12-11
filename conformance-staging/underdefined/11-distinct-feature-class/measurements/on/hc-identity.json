@@ -18,7 +18,7 @@
     "hermitCrabSha256": "f8f12eafd970c760e2e4112daae8cd9c373fd48f92c3e05c90c603411d266fe3",
     "inputXmlSha256": "b953b11044974c47043e9e90b07503d59bcfbb3bd6382db95673ae5c29a971d3",
     "inputWordsSha256": "b5df8c5544d16611c82d5f6a6054865e738189a4e1024693be07da495d1dde3c",
-    "legacyCaptureSha256": "1ebf063df2427643c377ab8392b005204cfcee9fba71fbfdb4fb7b2629f527d6",
+    "legacyCaptureSha256": "4cca09e0cd62bbb475ce14247b68bcd644ed493303eda4953c9d8f37ff60293d",
     "inputInvocationSha256": "6c001ac6cdd91a46c692c6ef08be6668f5c567d177cd742d74bef50e0e4a7676",
     "parseSolverSolutionCount": 1,
     "sourceProjectPath": "11-distinct-feature-class/fieldworks-on/project.fwdata",

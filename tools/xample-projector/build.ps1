@@ -855,7 +855,7 @@ finally {
 }
 
 $fieldWorksDir = $env:PANGLOSS_FIELDWORKS_DIR
-if ([string]::IsNullOrEmpty($fieldWorksDir)) { $fieldWorksDir = 'C:\Program Files\SIL\FieldWorks 9' }
+if ([string]::IsNullOrEmpty($fieldWorksDir)) { $fieldWorksDir = ([regex]::Match((Get-Content -LiteralPath (Join-Path $root 'Program.cs') -Raw), 'DefaultFieldWorksDir = @"([^"]+)"')).Groups[1].Value }
 $fwProjectsDir = $env:PANGLOSS_FW_PROJECTS_DIR
 if ([string]::IsNullOrEmpty($fwProjectsDir)) { $fwProjectsDir = 'C:\Users\johnm\Documents\repos\FieldWorks\DistFiles\Projects' }
 $senaSource = Join-Path $fwProjectsDir 'Sena 3'
