@@ -5,6 +5,18 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.31
+
+Released 2026-12-11.
+
+### Parse results may change
+
+- Analysis now refuses a final template in a stratum whose partial rules no word can reach from its part of speech, where it was off for the whole grammar when any rule was partial: Mbugwe's 1,500-word sample takes 0.29x the work, and the six words main memory-capped now return readings (#1036)
+
+### Changes
+
+- Releases also ship `pangloss-win-arm64.exe`, static musl `pangloss-alpine-x64` and `pangloss-alpine-arm64`, and `pangloss-linux-armhf`, each with a `.sha256` file
+
 ## 0.39.30
 
 Released 2026-12-10.
