@@ -25,8 +25,8 @@ use super::repr::build_repr;
 use super::schedule::{build_h, HRule};
 use super::spell::{spell_table, Spelling};
 use super::zone::{
-    build_pass_zone, build_zone, classify, AlloShape, Alt, NhBlock, PassSlot, PassTemplate,
-    Position, ZoneKind,
+    build_pass_zone, build_zone, classify, stage_is_vacuous, AlloShape, Alt, NhBlock, PassSlot,
+    PassTemplate, Position, ZoneKind,
 };
 
 /// What was mapped to a layer, for the accounting check and the report.
@@ -65,6 +65,8 @@ pub struct Accounting {
     pub epsilon_widened_rows: usize,
     /// Zones built as template-stage pass zones.
     pub pass_zones: usize,
+    /// Strata whose pass zone would accept all the pooled zone does: built as the pooled zone.
+    pub vacuous_pass_strata: Vec<usize>,
     /// Pass zones whose model tracks no feature structure, and why.
     pub flat_pass_zones: Vec<(usize, FlatReason)>,
     /// Rules the pass model proves no template can ever reach: they have no arc in any pass zone, by construction.
@@ -304,9 +306,24 @@ pub fn build_cascade_capped(
     build_cascade_staged(g, supplied_roots, meter, foma_units, caps, None)
 }
 
-/// Whether [`build_cascade_staged`] with a stage would build any pass zone: some Unordered stratum has templates and
-/// every slot rule of them is an edge suffix.
+/// What the template stage would do for a grammar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StageNeed {
+    /// No Unordered stratum has templates whose slot rules are all edge suffixes.
+    None,
+    /// Such strata exist, but each pass zone accepts every rule sequence its pooled zone does, so the stage rejects nothing.
+    Vacuous,
+    /// Some pass zone is stricter than its pooled zone.
+    Binds,
+}
+
+/// Whether [`build_cascade_staged`] with a stage would build a pass zone that can reject something.
 pub fn template_stage_applies(g: &Grammar) -> bool {
+    template_stage_need(g) == StageNeed::Binds
+}
+
+/// What the stage would do for `g`, decided from the grammar alone (no automaton is built).
+pub fn template_stage_need(g: &Grammar) -> StageNeed {
     let units: Arc<[u32]> = Arc::from(Vec::new());
     let nh_sets = if g
         .mrules
@@ -317,11 +334,30 @@ pub fn template_stage_applies(g: &Grammar) -> bool {
     } else {
         NonHeadSets::new()
     };
-    g.strata.iter().any(|st| {
-        st.mrule_order == MorphRuleOrder::Unordered
-            && !st.templates.is_empty()
-            && matches!(pass_templates_of(g, st, &units, &nh_sets), Ok(Some(_)))
-    })
+    let mut need = StageNeed::None;
+    for (si, st) in g.strata.iter().enumerate() {
+        if st.mrule_order != MorphRuleOrder::Unordered || st.templates.is_empty() {
+            continue;
+        }
+        let Ok(Some(pt)) = pass_templates_of(g, st, &units, &nh_sets) else {
+            continue;
+        };
+        match stage_is_vacuous_in(g, si, st, &pt, &units, &nh_sets, false) {
+            Ok(true) => need = need.max_vacuous(),
+            _ => return StageNeed::Binds,
+        }
+    }
+    need
+}
+
+impl StageNeed {
+    fn max_vacuous(self) -> StageNeed {
+        if self == StageNeed::None {
+            StageNeed::Vacuous
+        } else {
+            self
+        }
+    }
 }
 
 /// [`build_cascade_capped`], with the template stage's pass zones when `stage` is set.
@@ -535,6 +571,23 @@ pub fn build_cascade_staged(
                         pass_templates_of(g, stratum, units, &nh_sets)?
                     }
                     _ => None,
+                };
+                let pass_templates = match (pass_templates, stage) {
+                    (Some(pt), Some(opts))
+                        if stage_is_vacuous_in(
+                            g,
+                            si,
+                            stratum,
+                            &pt,
+                            units,
+                            &nh_sets,
+                            opts.required_slots,
+                        )? =>
+                    {
+                        acct.vacuous_pass_strata.push(si);
+                        None
+                    }
+                    (pt, _) => pt,
                 };
                 if pass_templates.is_none() {
                     roles.extend(slot_rules.iter().flatten().copied());
@@ -799,6 +852,11 @@ fn pass_templates_of(
     units: &Arc<[u32]>,
     nh_sets: &NonHeadSets,
 ) -> Result<Option<Vec<(PassTemplate, usize)>>, BuildError> {
+    for &id in &stratum.mrules {
+        if rule_interior(g, id)? {
+            return Ok(None);
+        }
+    }
     let mut out = Vec::new();
     for &tid in &stratum.templates {
         let mut slots = Vec::new();
@@ -826,6 +884,26 @@ fn pass_templates_of(
         out.push((PassTemplate { slots }, tid.0 as usize));
     }
     Ok(Some(out))
+}
+
+/// Whether the pass zone of `stratum` is as loose as its pooled zone.
+fn stage_is_vacuous_in(
+    g: &Grammar,
+    si: usize,
+    stratum: &pg_grammar::model::StratumDef,
+    templates: &[(PassTemplate, usize)],
+    units: &Arc<[u32]>,
+    nh_sets: &NonHeadSets,
+    required: bool,
+) -> Result<bool, BuildError> {
+    let mut positions = Vec::new();
+    for &id in &stratum.mrules {
+        let (alts, max_apps) = rule_alts(g, id, units, nh_sets)?;
+        positions.push(Position::new(max_apps, alts));
+    }
+    let modelled = pass_model(g, si, &stratum.mrules, templates, required);
+    let passes: Vec<PassTemplate> = templates.iter().map(|(t, _)| t.clone()).collect();
+    Ok(stage_is_vacuous(&positions, &passes, &modelled.model))
 }
 
 struct PassZoneInput<'a> {

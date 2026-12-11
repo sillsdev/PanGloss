@@ -29,7 +29,7 @@ use pg_grammar::model::{
 
 mod pass;
 
-pub use pass::{build_pass_zone, PassModel, PassSlot, PassTemplate};
+pub use pass::{build_pass_zone, stage_is_vacuous, PassModel, PassSlot, PassTemplate};
 #[cfg(test)]
 pub(crate) use pass::{PassFault, FAULT as PASS_FAULT};
 

@@ -23,9 +23,17 @@ may start", `R` is "a pass just ended, a pool token must come first".
 - **Fallback to the pool.** A stratum keeps the plain pool zone when any slot rule is interior, compounding,
   reduplicating, non-head, or writes a prefix. The stage then builds nothing for that stratum, and
   `template_stage_applies` is false when no stratum qualifies (no second cascade is built).
+- **Vacuous strata are skipped.** Before any automaton is built, the rule-symbol automaton of a stratum's pass zone
+  (pool moves, template chains, the feature-structure states) is checked for universality by subset construction
+  (`stage_is_vacuous`, cap 20,000 subsets, over the cap it counts as binding). Both zones carry the same arcs per rule,
+  so a universal automaton means the pass zone accepts everything the pooled zone does: the stage rejects nothing there,
+  the stratum is built as the pooled zone (`Accounting::vacuous_pass_strata`), and a grammar with no binding stratum
+  builds no second cascade (`template_stage_need`: `build.templateStage` `none (vacuous)`).
 - **Bookkeeping.** A pass zone must contain the identity from its start state (built-in self-test). A slot rule has no
   arc only when the model proves every template listing it can never open (`Accounting::model_closed_rules`, derived
   from the model, not from the arcs); any other slot rule without an arc is a build error.
+
+- **Budget.** The stage's cascade builds on the same `BuildMeter` as the plain one, so the screen's byte and step limits cover both; a build that runs out on the stage is refused with its budget code and the plain screen answers alone.
 
 ## Required slots (off)
 

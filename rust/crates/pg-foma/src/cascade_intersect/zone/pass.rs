@@ -62,6 +62,10 @@ pub(crate) enum PassFault {
     SkipRequired,
     /// A pool prefix does not switch the suffix side to the plain pool.
     KeepPassesAfterPrefix,
+    /// The model opens every template in every feature state.
+    ModelOpensEverywhere,
+    /// The model never lets a pass end in a state.
+    ModelNoExit,
 }
 
 #[cfg(test)]
@@ -247,4 +251,91 @@ fn suffix_arcs(
         nh_block(sk, from, to, nh, tag, cache)?;
     }
     Ok(())
+}
+
+/// Most subsets the vacuity check explores before it gives up and calls the stage binding.
+const VACUITY_SUBSET_CAP: usize = 20_000;
+
+/// Whether the pass zone accepts every rule sequence the pooled zone does (universality of the rule-symbol automaton).
+pub fn stage_is_vacuous(pool: &[Position], templates: &[PassTemplate], model: &PassModel) -> bool {
+    let symbol_of = |a: &Alt| (is_null(a) || !a.suf.is_empty()).then_some(a.rule.0);
+    let n = model.states;
+    // States: S[f] = f, R[f] = n + f, then one chain node per template and slot boundary.
+    let mut total = 2 * n;
+    let mut moves: Vec<(usize, u32, usize)> = Vec::new();
+    let mut eps: Vec<(usize, usize)> = Vec::new();
+    let mut symbols = BTreeSet::new();
+    for (pi, p) in pool.iter().enumerate() {
+        for a in &p.alts {
+            let Some(r) = symbol_of(a) else { continue };
+            symbols.insert(r);
+            for &(f, g) in &model.pool_edges[pi] {
+                moves.push((f, r, g));
+                moves.push((n + f, r, g));
+            }
+        }
+    }
+    for (ti, t) in templates.iter().enumerate() {
+        let c0 = total;
+        total += 1;
+        for &f in &model.open[ti] {
+            eps.push((f, c0));
+        }
+        let mut cur = c0;
+        for slot in &t.slots {
+            let next = total;
+            total += 1;
+            if !model.required || slot.optional {
+                eps.push((cur, next));
+            }
+            for a in &slot.alts {
+                if let Some(r) = symbol_of(a) {
+                    symbols.insert(r);
+                    moves.push((cur, r, next));
+                }
+            }
+            cur = next;
+        }
+        for &f in &model.exit[ti] {
+            eps.push((cur, n + f));
+        }
+    }
+    let close = |mut set: BTreeSet<usize>| {
+        let mut work: Vec<usize> = set.iter().copied().collect();
+        while let Some(s) = work.pop() {
+            for &(a, b) in &eps {
+                if a == s && set.insert(b) {
+                    work.push(b);
+                }
+            }
+        }
+        set
+    };
+    let accepting = |set: &BTreeSet<usize>| set.iter().any(|&s| s < 2 * n);
+    let start = close(model.starts.iter().copied().collect());
+    let mut seen = BTreeSet::from([start.clone()]);
+    let mut work = vec![start];
+    while let Some(set) = work.pop() {
+        if !accepting(&set) {
+            return false;
+        }
+        for &r in &symbols {
+            let next: BTreeSet<usize> = moves
+                .iter()
+                .filter(|(from, sym, _)| *sym == r && set.contains(from))
+                .map(|&(_, _, to)| to)
+                .collect();
+            let next = close(next);
+            if next.is_empty() {
+                return false;
+            }
+            if seen.insert(next.clone()) {
+                if seen.len() > VACUITY_SUBSET_CAP {
+                    return false;
+                }
+                work.push(next);
+            }
+        }
+    }
+    true
 }

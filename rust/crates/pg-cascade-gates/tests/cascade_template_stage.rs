@@ -41,7 +41,18 @@ fn words(roots: &[&str], len: usize) -> Vec<String> {
 
 /// `(hc analysed, plain yes, staged yes)` counts over the words.
 fn check(strata: &[Stratum], required: bool, roots: &[&str], len: usize) -> (usize, usize, usize) {
-    let x = xml(strata);
+    check_xml(xml(strata), required, roots, len)
+}
+
+/// `xml` with rule `mr{k}` requiring `req` and outputting `out` as parts of speech.
+fn typed(x: &str, k: usize, req: &str, out: &str) -> String {
+    let from = format!("<MorphologicalRule id=\"mr{k}\" requiredPartsOfSpeech=\"posV\" outputPartOfSpeech=\"posV\"");
+    let to = format!("<MorphologicalRule id=\"mr{k}\" requiredPartsOfSpeech=\"{req}\" outputPartOfSpeech=\"{out}\"");
+    assert!(x.contains(&from));
+    x.replacen(&from, &to, 1)
+}
+
+fn check_xml(x: String, required: bool, roots: &[&str], len: usize) -> (usize, usize, usize) {
     let grammar: &'static std::sync::Arc<Grammar> = Box::leak(Box::new(std::sync::Arc::new(
         pg_grammar::load(&x).unwrap_or_else(|e| panic!("{e}\n{x}")),
     )));
@@ -169,5 +180,37 @@ fn a_second_stratum_and_non_final_templates_lose_nothing() {
             let (analysed, _, _) = check(&[s0, s1], required, &["ta", "ka"], 3);
             assert_eq!(analysed > 0, template_final, "final {template_final}");
         }
+    }
+}
+
+#[test]
+fn feature_gated_templates_lose_no_hermitcrab_reading() {
+    for required in [false, true] {
+        let s = stratum(
+            "unordered",
+            vec![
+                slot_rule("", "k"),
+                slot_rule("", "s"),
+                list_rule("", "m"),
+                list_rule("", "a"),
+            ],
+            vec![
+                t(true, vec![(true, vec![0])]),
+                t(true, vec![(true, vec![1])]),
+            ],
+        );
+        let x = xml(&[s]).replacen(
+            "<PartOfSpeech id=\"posV\"><Name>v</Name></PartOfSpeech>",
+            "<PartOfSpeech id=\"posV\"><Name>v</Name></PartOfSpeech><PartOfSpeech id=\"posN\"><Name>n</Name></PartOfSpeech>",
+            1,
+        );
+        let x = typed(&x, 0, "posV", "posN");
+        let x = typed(&x, 1, "posN", "posN");
+        let x = typed(&x, 2, "posN", "posN");
+        let (analysed, plain, staged) = check_xml(x, required, &["ta"], 4);
+        assert!(
+            analysed >= 3 && staged < plain,
+            "{analysed} {plain} {staged}"
+        );
     }
 }

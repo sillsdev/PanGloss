@@ -192,6 +192,14 @@ pub fn pass_model(
         }
         at += 1;
     }
+    #[cfg(test)]
+    match super::zone::PASS_FAULT.with(|c| c.get()) {
+        Some(super::zone::PassFault::ModelOpensEverywhere) => {
+            open.iter_mut().for_each(|o| *o = (0..list.len()).collect());
+        }
+        Some(super::zone::PassFault::ModelNoExit) => exit.iter_mut().for_each(Vec::clear),
+        _ => {}
+    }
     Modelled {
         model: PassModel {
             states: list.len(),

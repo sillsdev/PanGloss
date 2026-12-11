@@ -3487,7 +3487,7 @@
           "type": "string"
         },
         "templateStage": {
-          "description": "How the template stage stands on a built screen: `built`, `none` (no suffix-only template stratum), `off`, or the code that refused it, in which case the plain screen answers alone.",
+          "description": "How the template stage stands on a built screen: `built`, `none` (no suffix-only template stratum), `none (vacuous)` (such strata exist but allow every rule sequence the plain screen does, so no stage is built), or the code that refused it, in which case the plain screen answers alone.",
           "type": [
             "string",
             "null"
