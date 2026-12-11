@@ -28,7 +28,7 @@ mod tests;
 use std::sync::{Arc, Mutex};
 
 use pg_cascade::layer::ReduceCaps;
-use pg_cascade::screen::{Screen, ScreenCaps};
+use pg_cascade::screen::{Screen, ScreenCaps, ScreenReason};
 use pg_cascade::CascadeLayers;
 use pg_cascade::QueryCaps;
 use pg_cascade::{BuildMeter, Interrupt, InterruptReason};
@@ -184,11 +184,12 @@ impl ScreenSession {
         let answerer = match (&analyzer, &refusal) {
             (_, Some(refusal)) => Answerer::Refused(refusal.code.clone()),
             (Some(analyzer), None) => {
-                // the screen reads each layer determinised, trimmed and minimised once, not the raw NFAs (#669)
-                let reduced = analyzer.screen_layers_until(ReduceCaps::default(), interrupt)?;
-                let screen = Screen::new(&reduced.refs(), caps);
-                match screen.refusal() {
-                    Some(reason) => {
+                let (screen, status) =
+                    Self::build_screen(&grammar, analyzer, caps, &limits, &mut meter)?;
+                stage = status;
+                match screen {
+                    Ok(screen) => Answerer::Screen(Box::new(Mutex::new(screen))),
+                    Err(reason) => {
                         screen_refusal = Some(BuildRefusal {
                             code: reason.code().to_string(),
                             detail: format!(
@@ -197,12 +198,6 @@ impl ScreenSession {
                             ),
                         });
                         Answerer::Refused(reason.code().to_string())
-                    }
-                    None => {
-                        let (screen, status) =
-                            Self::with_template_stage(&grammar, screen, caps, &limits, &mut meter)?;
-                        stage = status;
-                        Answerer::Screen(Box::new(Mutex::new(screen)))
                     }
                 }
             }
@@ -221,43 +216,56 @@ impl ScreenSession {
         })
     }
 
-    /// `screen` with the template stage behind it, or alone with the reason the stage is absent.
-    fn with_template_stage(
+    /// The screen over the stage cascade when the stage binds (it alone answers every word), else over the plain cascade, with the stage's status.
+    fn build_screen(
         grammar: &Grammar,
-        mut screen: Screen,
+        analyzer: &CascadeLayers,
         caps: ScreenCaps,
         limits: &BuildLimits,
         meter: &mut BuildMeter,
-    ) -> Result<(Screen, StageStatus), InterruptReason> {
-        match template_stage_need(grammar) {
-            StageNeed::None => return Ok((screen, StageStatus::None)),
-            StageNeed::Vacuous => return Ok((screen, StageStatus::Vacuous)),
-            StageNeed::Short => return Ok((screen, StageStatus::ShortTemplates)),
-            StageNeed::Binds => {}
-        }
-        let built = build_cascade_staged(
-            grammar,
-            false,
-            meter,
-            FOMA_BUILD_UNITS,
-            OpCaps::SCREEN,
-            Some(limits.template_stage),
-        );
-        let layers = match built {
-            Ok((layers, _)) => layers,
-            Err(error) => {
-                return match error.interrupted() {
-                    Some(reason) => Err(reason),
-                    None => Ok((screen, StageStatus::Refused(refusal_of(&error).code))),
-                };
-            }
+    ) -> Result<(Result<Screen, ScreenReason>, StageStatus), InterruptReason> {
+        let mut status = match template_stage_need(grammar) {
+            StageNeed::None => StageStatus::None,
+            StageNeed::Vacuous => StageStatus::Vacuous,
+            StageNeed::Short => StageStatus::ShortTemplates,
+            StageNeed::Binds => StageStatus::Built,
         };
-        let reduced = layers.screen_layers_until(ReduceCaps::default(), &limits.interrupt)?;
-        let stage = Screen::new(&reduced.refs(), caps);
-        match screen.attach_template_stage(stage) {
-            Ok(()) => Ok((screen, StageStatus::Built)),
-            Err(reason) => Ok((screen, StageStatus::Refused(reason.code().to_string()))),
+        if status == StageStatus::Built {
+            let built = build_cascade_staged(
+                grammar,
+                false,
+                meter,
+                FOMA_BUILD_UNITS,
+                OpCaps::SCREEN,
+                Some(limits.template_stage),
+            );
+            match built {
+                Ok((layers, _)) => {
+                    // the screen reads each layer determinised, trimmed and minimised once, not the raw NFAs (#669)
+                    let reduced =
+                        layers.screen_layers_until(ReduceCaps::default(), &limits.interrupt)?;
+                    let screen = Screen::new(&reduced.refs(), caps);
+                    match screen.refusal() {
+                        None => return Ok((Ok(screen), status)),
+                        Some(reason) => status = StageStatus::Refused(reason.code().to_string()),
+                    }
+                }
+                Err(error) => match error.interrupted() {
+                    Some(reason) => return Err(reason),
+                    None => status = StageStatus::Refused(refusal_of(&error).code),
+                },
+            }
         }
+        // the screen reads each layer determinised, trimmed and minimised once, not the raw NFAs (#669)
+        let reduced = analyzer.screen_layers_until(ReduceCaps::default(), &limits.interrupt)?;
+        let screen = Screen::new(&reduced.refs(), caps);
+        Ok((
+            match screen.refusal() {
+                None => Ok(screen),
+                Some(reason) => Err(reason),
+            },
+            status,
+        ))
     }
 
     /// The summary's `build` object: `refused` for a refused cascade or a refused screen.

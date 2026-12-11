@@ -155,7 +155,7 @@ fn engine(
             }
             let reduced_refs: &'static [&'static dyn Layer] =
                 Box::leak(reduced.refs().into_boxed_slice());
-            let mut staged = Screen::new(reduced_refs, ScreenCaps::default());
+            let mut staged_refs = reduced_refs;
             if template_stage_need(grammar) >= StageNeed::Short {
                 *stages += 1;
                 let (stage_layers, _) = build_cascade_staged(
@@ -172,9 +172,11 @@ fn engine(
                     Box::leak(Box::new(stage_layers.screen_layers(ReduceCaps::default())));
                 let stage_refs: &'static [&'static dyn Layer] =
                     Box::leak(stage_reduced.refs().into_boxed_slice());
-                staged
-                    .attach_template_stage(Screen::new(stage_refs, ScreenCaps::default()))
-                    .unwrap_or_else(|r| panic!("{label}: the template stage is refused: {r:?}"));
+                staged_refs = stage_refs;
+            }
+            let staged = Screen::new(staged_refs, ScreenCaps::default());
+            if let Some(reason) = staged.refusal() {
+                panic!("{label}: the template stage's screen is refused: {reason:?}");
             }
             Engine::Screen(
                 analyzer,
