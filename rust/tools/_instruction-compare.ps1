@@ -432,17 +432,18 @@ function Get-ScreenDiffNote {
 }
 
 function Get-AmortisedCosts {
-    # Per-round cost of one side at $Words words: that round's build+load (one-word run) plus $Words times that round's per-word (full minus one-word run). Arrays are in round order.
-    param([Parameter(Mandatory)][double[]]$Start, [Parameter(Mandatory)][double[]]$Net, [Parameter(Mandatory)][int]$Words)
+    # Per-round cost of one side at $Words words: that round's build+load (one-word run) plus $Words times that round's per-word. $Net is full minus one-word run, which covers the whole list, so per-word is $Net / $ListWords (the words in the measured list, repeats included). Arrays are in round order.
+    param([Parameter(Mandatory)][double[]]$Start, [Parameter(Mandatory)][double[]]$Net, [Parameter(Mandatory)][int]$Words, [Parameter(Mandatory)][int]$ListWords)
+    if ($ListWords -lt 1) { throw "the measured list has $ListWords word(s); per-word cost needs at least one" }
     if ($Start.Count -ne $Net.Count) { throw "build+load has $($Start.Count) round(s) and per-word $($Net.Count); the amortised cost pairs them by round" }
-    return [double[]]@(0..($Start.Count - 1) | ForEach-Object { $Start[$_] + $Words * $Net[$_] })
+    return [double[]]@(0..($Start.Count - 1) | ForEach-Object { $Start[$_] + $Words * ($Net[$_] / $ListWords) })
 }
 
 function Get-BreakEvenWords {
     # Word count at which build+load and per-word changes cancel: $null unless they move in opposite directions (means of the rounds).
-    param([Parameter(Mandatory)][double[]]$StartBefore, [Parameter(Mandatory)][double[]]$StartAfter, [Parameter(Mandatory)][double[]]$NetBefore, [Parameter(Mandatory)][double[]]$NetAfter)
+    param([Parameter(Mandatory)][double[]]$StartBefore, [Parameter(Mandatory)][double[]]$StartAfter, [Parameter(Mandatory)][double[]]$NetBefore, [Parameter(Mandatory)][double[]]$NetAfter, [Parameter(Mandatory)][int]$ListWords)
     $db = ($StartAfter | Measure-Object -Average).Average - ($StartBefore | Measure-Object -Average).Average
-    $dw = ($NetAfter | Measure-Object -Average).Average - ($NetBefore | Measure-Object -Average).Average
+    $dw = (($NetAfter | Measure-Object -Average).Average - ($NetBefore | Measure-Object -Average).Average) / $ListWords
     if ($db -eq 0 -or $dw -eq 0 -or [Math]::Sign($db) -eq [Math]::Sign($dw)) { return $null }
     return -$db / $dw
 }
@@ -452,10 +453,10 @@ function Get-AmortisedVerdict {
     param(
         [Parameter(Mandatory)][double[]]$StartBefore, [Parameter(Mandatory)][double[]]$StartAfter,
         [Parameter(Mandatory)][double[]]$NetBefore, [Parameter(Mandatory)][double[]]$NetAfter,
-        [int]$Words = 1000, [Parameter(Mandatory)][int]$DifferingWords, [double]$MinPercent = 0.5, [string]$Problem = ''
+        [Parameter(Mandatory)][int]$ListWords, [int]$Words = 1000, [Parameter(Mandatory)][int]$DifferingWords, [double]$MinPercent = 0.5, [string]$Problem = ''
     )
-    $b = Get-AmortisedCosts -Start $StartBefore -Net $NetBefore -Words $Words
-    $a = Get-AmortisedCosts -Start $StartAfter -Net $NetAfter -Words $Words
+    $b = Get-AmortisedCosts -Start $StartBefore -Net $NetBefore -Words $Words -ListWords $ListWords
+    $a = Get-AmortisedCosts -Start $StartAfter -Net $NetAfter -Words $Words -ListWords $ListWords
     $v = Get-InstructionVerdict -BeforeNet $b -AfterNet $a -DifferingWords $DifferingWords -MinPercent $MinPercent -Problem $Problem
     $v | Add-Member -NotePropertyName Before -NotePropertyValue $b -PassThru | Add-Member -NotePropertyName After -NotePropertyValue $a -PassThru
 }

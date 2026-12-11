@@ -368,9 +368,9 @@ try {
             & $show 'build+load (grammar load + cascade build + one word)' $startB $startA $vStart
             & $show 'per-word (full run minus the same round''s one-word run)' $side.before.Net $side.after.Net $v
             & $show 'total (full run)' $totB $totA $vTotal
-            $vAmort = Get-AmortisedVerdict -StartBefore $startB -StartAfter $startA -NetBefore $side.before.Net -NetAfter $side.after.Net -Words $AmortiseWords -DifferingWords $differing -MinPercent $MinPercent -Problem $perWordProblem
+            $vAmort = Get-AmortisedVerdict -StartBefore $startB -StartAfter $startA -NetBefore $side.before.Net -NetAfter $side.after.Net -ListWords $side.before.Full[0].InputWords -Words $AmortiseWords -DifferingWords $differing -MinPercent $MinPercent -Problem $perWordProblem
             & $show "amortised over $AmortiseWords words (build+load + $AmortiseWords x per-word, per round)" $vAmort.Before $vAmort.After $vAmort
-            $breakEven = Get-BreakEvenWords -StartBefore $startB -StartAfter $startA -NetBefore $side.before.Net -NetAfter $side.after.Net
+            $breakEven = Get-BreakEvenWords -StartBefore $startB -StartAfter $startA -NetBefore $side.before.Net -NetAfter $side.after.Net -ListWords $side.before.Full[0].InputWords
             if ($null -ne $breakEven) { Write-Host ("  break-even: build+load and per-word move in opposite directions; the changes cancel at {0:N0} words" -f $breakEven) }
             $screenVerdict = Get-ScreenOverallVerdict -Verdicts @($vStart.Verdict, $v.Verdict, $vTotal.Verdict) -Amortised $vAmort.Verdict
             Write-Host "  OVERALL $screenVerdict (the amortised verdict at $AmortiseWords words; REFUSED in any component wins; the three components above are information)"
