@@ -172,7 +172,7 @@ try {
         if ($screen) {
             # screen has neither --no-flush nor --phase-marks: the subtraction path always applies.
             foreach ($exe in $Before, $After) {
-                if (-not (Test-DescribesCommand (Get-Describe $exe) 'screen')) { throw "binary does not list a screen command in --describe: $exe" }
+                if (-not (Test-DescribesCommand (Get-Describe $exe) 'screen')) { throw "binary does not list a screen command in --describe: $exe (build with --features foma-tools: pg.ps1 -Mode build -Package pg-cli -ReleaseFeatures, see .claude/skills/land-an-optimization/sweep.md)" }
             }
         } else {
             $noFlush = (Test-DescribesBatchFlag (Get-Describe $Before) '--no-flush') -and (Test-DescribesBatchFlag (Get-Describe $After) '--no-flush')

@@ -126,6 +126,7 @@ The inventory leaves three choices open; the v0.35.0 sweep took these, and the P
   `stile worktree new <windows clone> --detach <sha> --path H:\repos\PanGloss.worktrees\sweep-before-<N>` (origin/main sha) and
   `... sweep-after-<N>` (PR head sha); run through `herdr-x run win` (`~/.claude/skills/herdr/wsl/herdr-x`, not on PATH). `--detach` and `--path` are in `stile worktree new --help`.
 - Build each: `herdr-x run win --cwd <worktree> --wait -- 'pwsh -NoProfile -File rust/tools/pg.ps1 -Mode build -Package pg-cli -Jobs 1'`.
+  For `-Command screen` add `-ReleaseFeatures` (`... -Mode build -Package pg-cli -ReleaseFeatures -Jobs 1`): it passes `--features foma-tools`, as release.yml does. A default build has no `screen` command (16.8 MB against 19.1 MB) and the tool refuses it (#1184 base and head were built that way). Check each exe before measuring: `& <exe> --describe | Select-String '"screen"'` must print a line.
   The exe lands at `C:\cargo-targets\<worktree name>\release\pangloss.exe` (11 to 15 min each).
 - Make every Windows tree with `stile worktree new`, as above; `git worktree add` skips the registration `stile` keeps and the cleanup it enables.
 - `herdr-x run win` hands the command to PowerShell, so write arrays in PowerShell syntax (`-Grammars a.fwdata,b.fwdata` or `@(...)`), not
