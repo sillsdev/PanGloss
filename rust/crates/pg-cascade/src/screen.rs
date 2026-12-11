@@ -30,6 +30,13 @@
 //! expansion; the product loop expands members as before, and the reduction merges arcs to one block by label union. A plain arc costs 1 step,
 //! a set operation `1 + ceil(words / 8)`.
 //!
+//! # The last layer
+//!
+//! The reduced pre-image of the layer next to the top is only ever asked whether the top layer can write a string of it, so when that layer
+//! is one layer (not a repeated block) it is never built: `fused::search` walks the product of top, layer and word automaton and stops at
+//! the first triple whose three states are final. Emptiness depends only on languages, and reduction keeps them, so the answer is the
+//! pipeline's; a cap still ends the word `Undecided`.
+//!
 //! # Identical layers
 //!
 //! The copies of an unordered stratum are adjacent layers with equal tables, or a short unit of
@@ -62,6 +69,9 @@ mod ball_tests;
 #[cfg(test)]
 mod cap_tests;
 pub mod chain;
+mod fused;
+#[cfg(test)]
+mod fused_tests;
 #[cfg(test)]
 mod nfa_tests;
 #[cfg(test)]
@@ -73,6 +83,7 @@ mod table_tests;
 mod tests;
 pub mod trace;
 
+use fused::FusedScratch;
 use table::{Table, EPS};
 
 /// Most cells of the dense node index of one pre-image.
@@ -158,11 +169,11 @@ impl Default for ScreenCaps {
 pub struct ScreenStats {
     /// Bytes of the layer tables read once per screen.
     pub table_bytes: u64,
-    /// Pre-images computed.
+    /// Pre-images computed, each fused last-layer search counting as one.
     pub preimages: u64,
     /// Blocks of identical layers cut short by a repeated automaton.
     pub cycle_skips: u64,
-    /// The largest reduced automaton, in states.
+    /// The largest reduced automaton in states; the fused search builds none, so it is 0 for two layers.
     pub peak_states: usize,
     /// Arc visits over every word.
     pub steps: u64,
@@ -191,6 +202,10 @@ pub(crate) enum Mutation {
     BallDeterminiseLosesFinal,
     /// A cap in the forward pass answers an empty language instead of `Undecided`.
     BallForwardCapIsNo,
+    /// The fused last-layer search has a planted fault.
+    Fused(fused::FusedMutation),
+    /// Not a fault: the last pre-image is built and reduced, the pipeline the fused search is compared with.
+    Unfused,
 }
 
 /// Why one word stopped.
@@ -215,6 +230,8 @@ pub(crate) struct Scratch {
     dense_limit: usize,
     nodes: Vec<(u32, u32)>,
     ids: FxHashMap<(u32, u32), u32>,
+    /// The buffers of the fused last-layer search.
+    fused: FusedScratch,
 }
 
 impl Default for Scratch {
@@ -229,6 +246,7 @@ impl Default for Scratch {
             dense_limit: DENSE_LIMIT,
             nodes: Vec::new(),
             ids: FxHashMap::default(),
+            fused: FusedScratch::default(),
         }
     }
 }
@@ -733,7 +751,18 @@ impl Screen {
         let fault = None;
         self.scratch.labels.begin_word(self.universe as u32, fault);
         let plan = Arc::clone(&self.plan);
-        for b in plan.iter() {
+        for (i, b) in plan.iter().enumerate() {
+            if i + 1 == plan.len() && self.fuses_last() {
+                // all but the layer next to the top are built; that layer is searched with the top
+                if b.reps > 1 {
+                    a = self.block(&b.unit, a, b.reps - 1, steps)?;
+                }
+                let (last, rest) = b.unit.split_last().expect("a block has a layer");
+                if !rest.is_empty() && !a.is_empty() {
+                    a = self.unit_step(rest, &a, steps)?;
+                }
+                return self.fused_last(*last, &a, steps);
+            }
             a = self.block(&b.unit, a, b.reps, steps)?;
             if a.is_empty() {
                 return Ok(false);
@@ -748,6 +777,38 @@ impl Screen {
             held,
             steps,
         )
+    }
+
+    /// Whether the layer next to the top is searched with the top instead of having its pre-image built.
+    fn fuses_last(&self) -> bool {
+        #[cfg(test)]
+        if self.mutation == Some(Mutation::Unfused) {
+            return false;
+        }
+        true
+    }
+
+    fn fused_last(&mut self, id: usize, a: &TokenNfa, steps: &mut u64) -> Result<bool, Stop> {
+        #[cfg(test)]
+        let fault = match self.mutation {
+            Some(Mutation::Fused(m)) => Some(m),
+            _ => None,
+        };
+        #[cfg(not(test))]
+        let fault = None;
+        let tables = Arc::clone(&self.tables);
+        let found = fused::search(
+            &tables[self.ids[0]],
+            &tables[id],
+            a,
+            self.caps,
+            self.stats.table_bytes,
+            steps,
+            fault,
+            &mut self.scratch,
+        )?;
+        self.stats.preimages += 1;
+        Ok(found)
     }
 
     /// The blocks, from the top layer down, that `run` applies to every word.

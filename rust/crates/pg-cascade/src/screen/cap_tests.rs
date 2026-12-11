@@ -57,7 +57,8 @@ fn refinement_stops_at_the_step_cap() {
 
 #[test]
 fn a_long_word_stops_in_refinement_as_undecided() {
-    let layers = [identity(), identity()];
+    // the layer next to the top is searched, not refined, so a second layer below it is the one refined
+    let layers = [identity(), identity(), identity()];
     let word = [0; 300];
     let mut full = Screen::new(&refs(&layers), ScreenCaps::default());
     assert_eq!(full.screen(&word), Screened::Yes);
@@ -65,6 +66,26 @@ fn a_long_word_stops_in_refinement_as_undecided() {
     assert_eq!(
         tiny.screen(&word),
         Screened::Undecided(ScreenReason::StepCap)
+    );
+}
+
+#[test]
+fn a_long_word_stops_in_the_fused_search_as_undecided() {
+    // two layers: the one next to the top is searched with the top, never refined
+    let layers = [identity(), identity()];
+    let word = [0; 300];
+    let mut full = Screen::new(&refs(&layers), ScreenCaps::default());
+    assert_eq!(full.screen(&word), Screened::Yes);
+    assert_eq!(full.stats().preimages, 1, "{:?}", full.stats());
+    let mut tiny = Screen::new(&refs(&layers), caps(u64::MAX, 200));
+    assert_eq!(
+        tiny.screen(&word),
+        Screened::Undecided(ScreenReason::StepCap)
+    );
+    let mut small = Screen::new(&refs(&layers), caps(1, u64::MAX));
+    assert_eq!(
+        small.screen(&word),
+        Screened::Undecided(ScreenReason::ByteCap)
     );
 }
 
