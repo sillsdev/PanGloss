@@ -85,6 +85,7 @@ pub(super) fn search(pack: &DictionaryPack, word: &str, cap: u64, max: usize) ->
             word: candidate,
             kind,
             edits: edits.min(u8::MAX as usize) as u8,
+            changes: Vec::new(),
         });
     }
     let tried = kept.len() as u64;

@@ -28,6 +28,7 @@ pub mod rich_trace;
 pub mod schema;
 #[cfg(feature = "screen")]
 pub mod screen;
+mod script;
 pub mod session;
 mod spelling_overlay;
 pub mod stop;
@@ -40,6 +41,7 @@ pub use envelope::{
     Answer, AnswerBody, Bye, CancelAnswer, CancelRequest, ErrorBody, ErrorCode, Limits, Op,
     OpRequest, Request, Response, SCHEMA, SCHEMA_VERSION,
 };
+pub use script::{ForeignLetter, ScriptChange, ScriptFix};
 pub use session::{
     DictionaryEntry, Direction, Engine, GrammarIdParts, GrammarSource, LoadReport, LoadTiming,
     Ready, Session, Source, WritingSystemEntry, WritingSystems,

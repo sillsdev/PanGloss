@@ -16,6 +16,7 @@ use crate::verdict::{Status, WordVerdict};
 use crate::Source;
 use crate::SpellingMark;
 use crate::StopReason;
+use crate::{ForeignLetter, ScriptFix};
 
 const VERSION: u32 = 1;
 const REQUEST_FIELDS: [&str; 3] = ["checks", "languages", "casePolicy"];
@@ -186,6 +187,12 @@ pub struct CheckResult {
     /// For `incomplete`: why the search could not say (`capped`, `capture_capped`, `timed_out`, `invalid_shape`); absent when a cancel stopped it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub limits: Vec<String>,
+    /// For `wrong-script`: the word with its look-alike letters replaced, which the language accepts. Absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fix: Option<ScriptFix>,
+    /// For a rejected word (`misspelled`, or `incomplete` with only `invalid_shape`): letters of the word that lie outside the language's inventory, in a script it does not use, and look like no letter of it. Absent when there are none, and always absent for a language with no inventory.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub foreign_letters: Vec<ForeignLetter>,
 }
 
 /// The answer to `check`.
@@ -211,7 +218,7 @@ pub fn describe() -> Value {
         "check": CHECK_FIELDS,
         "sources": ["grammar", "dictionary", "fieldworks"],
         "forms": ["written", "lowercase"],
-        "statuses": ["accepted", "misspelled", "unknown-language", "mixed", "incomplete", "skipped"],
+        "statuses": ["accepted", "misspelled", "unknown-language", "mixed", "incomplete", "skipped", "wrong-script"],
         "casePolicies": ["written-then-lower", "exact"],
         "errors": ERROR_CODES,
         "stopReasons": StopReason::codes(&[StopReason::Cancelled]),
@@ -332,6 +339,8 @@ fn result(status: Status) -> CheckResult {
         source: None,
         form: None,
         limits: Vec::new(),
+        fix: None,
+        foreign_letters: Vec::new(),
     }
 }
 
@@ -447,6 +456,8 @@ fn check_one(
         }
         (None, None) => unreachable!("validated to carry a word or runs"),
     };
+    // `at` in a wrong-script fix counts the word as sent.
+    let sent: &str = word;
     // The one normalization point: the verdict cache, the dedupe and the overlay all key on NFD.
     let word: &str = &word.nfd().collect::<String>();
     let order: Vec<Option<&str>> = match run_language {
@@ -472,6 +483,8 @@ fn check_one(
         return result(Status::UnknownLanguage);
     }
     let mut undecided: Option<(Option<String>, Source, Judged)> = None;
+    // The grammar's language, when its own source rejected the word: the only language whose inventory is known.
+    let mut grammar_rejected: Option<Option<String>> = None;
     for (language, spelling_source) in held {
         let (source, judged) = match spelling_source {
             SpellingSource::Grammar => {
@@ -496,7 +509,12 @@ fn check_one(
                 source: Some(source),
                 form: judged.form,
                 limits: Vec::new(),
+                fix: None,
+                foreign_letters: Vec::new(),
             };
+        }
+        if source == Source::Grammar && rejected(judged.status, &judged.limits) {
+            grammar_rejected.get_or_insert_with(|| language.clone());
         }
         // An incomplete language outranks a misspelling: the next one may have been the one that accepts.
         let better = match &undecided {
@@ -510,13 +528,65 @@ fn check_one(
         }
     }
     let (language, source, judged) = undecided.expect("at least one language was held");
-    CheckResult {
+    let mut answer = CheckResult {
         status: judged.status,
         language,
         source: Some(source),
         form: judged.form,
         limits: judged.limits,
+        fix: None,
+        foreign_letters: Vec::new(),
+    };
+    if let (true, Some(language)) = (rejected(answer.status, &answer.limits), grammar_rejected) {
+        flag_script(
+            session,
+            request.case_policy,
+            verdicts,
+            sent,
+            language,
+            &mut answer,
+        );
     }
+    answer
+}
+
+/// Whether the language turned the word down: it was searched and not found, or the orthography cannot hold a letter of it.
+fn rejected(status: Status, limits: &[String]) -> bool {
+    status == Status::Misspelled || (status == Status::Incomplete && limits == ["invalid_shape"])
+}
+
+/// Flags a rejected word's wrong-script letters: `wrong-script` with a fix when the grammar accepts the swapped word.
+fn flag_script(
+    session: &Session,
+    policy: CasePolicy,
+    verdicts: &mut Verdicts<'_>,
+    sent: &str,
+    language: Option<String>,
+    answer: &mut CheckResult,
+) {
+    let analysis = session.script_inventory().analyse(sent);
+    if analysis.has_candidate_fix() {
+        let mapped: String = analysis.mapped.nfd().collect();
+        let judged = judge(verdicts, &mapped, policy);
+        let judged = apply_spelling_overlay(session, &mapped, policy, judged);
+        if judged.status == Status::Accepted {
+            *answer = CheckResult {
+                status: Status::WrongScript,
+                language,
+                source: Some(if judged.fieldworks {
+                    Source::Fieldworks
+                } else {
+                    Source::Grammar
+                }),
+                form: judged.form,
+                limits: Vec::new(),
+                fix: Some(analysis.into_fix()),
+                foreign_letters: Vec::new(),
+            };
+            return;
+        }
+    }
+    answer.foreign_letters = analysis.unmapped;
 }
 
 /// Answers one `check` request. Words are checked in request order; a cancel stops the run and the checks it did not

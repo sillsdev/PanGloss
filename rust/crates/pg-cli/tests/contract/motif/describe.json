@@ -1262,7 +1262,8 @@
                   "unknown-language",
                   "mixed",
                   "incomplete",
-                  "skipped"
+                  "skipped",
+                  "wrong-script"
                 ],
                 "stopReasons": [
                   "cancelled"
@@ -1929,7 +1930,8 @@
                 "kinds": [
                   "case",
                   "diacritic",
-                  "edit"
+                  "edit",
+                  "script"
                 ],
                 "limits": {
                   "diacriticVariants": 512,

@@ -154,6 +154,8 @@ pub struct Session {
     engine: Engine,
     ceilings: Limits,
     inflight: crate::bounds::Inflight,
+    /// The language's letters for wrong-script detection, built on the first rejected word.
+    script_inventory: OnceLock<crate::script::Inventory>,
     /// Built on the first `ruleCosts` request, then kept for the life of the session.
     identities: OnceLock<StatsIdentityCatalog>,
     grammar_id_parts: GrammarIdParts,
@@ -258,6 +260,7 @@ impl Session {
             engine,
             ceilings,
             inflight: crate::bounds::Inflight::default(),
+            script_inventory: OnceLock::new(),
             identities: OnceLock::new(),
             grammar_id: grammar_id_parts.id(),
             grammar_id_parts,
@@ -377,6 +380,12 @@ impl Session {
 
     pub(crate) fn spelling_overlay(&self) -> &crate::SpellingOverlay {
         &self.spelling
+    }
+
+    /// The language's letters, for telling a wrong-script letter from a right one.
+    pub(crate) fn script_inventory(&self) -> &crate::script::Inventory {
+        self.script_inventory
+            .get_or_init(|| crate::script::Inventory::of(self))
     }
 
     /// The Hunspell packs this session holds.

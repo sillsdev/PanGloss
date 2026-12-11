@@ -1,0 +1,41 @@
+# project: tests/data/wrong-script.xml
+# Acceptance transcript for wrong-script look-alikes (#1051): a Latin inventory (the grammar's segments; no exemplars), roots kib, zod, vem, fom, tay, kem-acute, keo-acute.
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":"$any"}
+
+# requires: check
+# a Cyrillic a in tay: rejected as sent, accepted once swapped, so the verdict is wrong-script with the fix
+> {"id":"1","op":"check","checks":[{"word":"tаy"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"check","results":[{"status":"wrong-script","language":"$any","source":"grammar","form":"written","fix":{"word":"tay","changes":[{"at":1,"from":"а","to":"a","fromScript":"Cyrl","toScript":"Latn"}]}}],"wordforms":2}
+
+# a look-alike plus a typo: the swapped word is still wrong, so the verdict is unchanged and there is no hint (every foreign letter has a look-alike)
+> {"id":"2","op":"check","checks":[{"word":"tаx"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"check","results":[{"status":"incomplete","language":"$any","source":"grammar","limits":["invalid_shape"]}],"wordforms":2}
+
+# a foreign letter with no look-alike: the orthography cannot hold it (incomplete, invalid_shape), with a hint naming the letter and its script
+> {"id":"3","op":"check","checks":[{"word":"zλd"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"3","op":"check","results":[{"status":"incomplete","language":"$any","source":"grammar","limits":["invalid_shape"],"foreignLetters":[{"at":1,"letter":"λ","script":"Grek"}]}],"wordforms":1}
+
+# a same-script look-alike (Latin alpha) is neither fixed nor listed
+> {"id":"4","op":"check","checks":[{"word":"tɑy"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"4","op":"check","results":[{"status":"incomplete","language":"$any","source":"grammar","limits":["invalid_shape"]}],"wordforms":1}
+
+# at counts code points in the word as sent: NFD puts the acute in its own code point, NFC does not; the echoed word is NFC either way
+> {"id":"5","op":"check","checks":[{"word":"kéо"},{"word":"kéо"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"5","op":"check","results":[{"status":"wrong-script","language":"$any","source":"grammar","form":"written","fix":{"word":"kéo","changes":[{"at":3,"from":"о","to":"o","fromScript":"Cyrl","toScript":"Latn"}]}},{"status":"wrong-script","language":"$any","source":"grammar","form":"written","fix":{"word":"kéo","changes":[{"at":2,"from":"о","to":"o","fromScript":"Cyrl","toScript":"Latn"}]}}],"wordforms":2}
+
+# an accepted word is never mapped
+> {"id":"6","op":"check","checks":[{"word":"tay"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"check","results":[{"status":"accepted","language":"$any","source":"grammar","form":"written"}],"wordforms":1}
+
+# requires: suggest
+# the verified script fix is first, kind script, 0 edits, and lists its change
+> {"id":"7","op":"suggest","word":"tаy","maxEdits":0}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"7","op":"suggest","word":"tаy","screen":"$any","maxEditsApplied":0,"results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"tay","kind":"script","edits":0,"changes":[{"at":1,"from":"а","to":"a","fromScript":"Cyrl","toScript":"Latn"}]}],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
+
+# a look-alike plus a typo: the script fix is not accepted, so edits are searched from the swapped word and each lists the swap
+> {"id":"8","op":"suggest","word":"tаx","maxEdits":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"8","op":"suggest","word":"tаx","screen":"$any","maxEditsApplied":1,"results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"tay","kind":"edit","edits":1,"changes":[{"at":1,"from":"а","to":"a","fromScript":"Cyrl","toScript":"Latn"}]}],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
+
+# a word reached by two routes is verified once: the swapped word is the script tier's candidate and the base of the edit tiers, so it is never asked again
+> {"id":"9","op":"suggest","word":"tаy","maxEdits":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"9","op":"suggest","word":"tаy","screen":"$any","maxEditsApplied":1,"results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"tay","kind":"script","edits":0,"changes":[{"at":1,"from":"а","to":"a","fromScript":"Cyrl","toScript":"Latn"}]}],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}

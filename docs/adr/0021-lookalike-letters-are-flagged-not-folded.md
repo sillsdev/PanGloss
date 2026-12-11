@@ -25,6 +25,14 @@ different matter and is always done (it changes no letters).
 - Matching uses NFD internally; only NFC and NFD are used for normalization, never NFKC or NFKD.
 - The fix is applied by the client, one word at a time or all at once. The fix is only offered when verified.
 
+## Owner decisions, 2026-12-10
+
+- Q1: each change's `at` counts code points in the word as sent (NFC, NFD or mixed); the echoed `word` is NFC.
+- Q2: a look-alike in a script the inventory uses (Latin ɑ, ſ, dotless ı) stays `misspelled` in 1.0, with no fix and no hint; `suggest` finds it as an ordinary edit. To be revisited with data.
+- Q3: when a mixed word's script fix is not accepted, `suggest` searches edits from the swapped word. Swaps cost nothing and are listed in each suggestion's `changes`.
+- Q4: a `misspelled` word holding a foreign letter with no look-alike carries `foreignLetters` (position, letter, script) so a host can name it.
+- Only the grammar's language has an inventory; a dictionary source gets no fix, no hint and no script tier, as it gets no case or diacritic tier from `suggest`.
+
 ## Alternatives considered
 
 - Fold look-alikes silently before checking: the text stays wrong in the file while the checker says nothing.
