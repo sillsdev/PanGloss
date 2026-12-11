@@ -1,5 +1,8 @@
 //! Runs each Motif invocation in `tests/contract/motif/*.json` against the shipped binary and compares its output shape (see that directory's README).
 
+// The shipped binary is a `foma-tools` build and `--describe` reports what was compiled in, so the comparison runs only there.
+#![cfg_attr(not(feature = "foma-tools"), allow(dead_code))]
+
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -419,6 +422,7 @@ fn regenerate(reason: &str) {
     std::fs::write(&ledger, text).unwrap();
 }
 
+#[cfg(feature = "foma-tools")]
 #[test]
 fn motif_contract_fixtures_match_the_shipped_binary() {
     if let Ok(reason) = std::env::var(REGENERATE) {
@@ -483,7 +487,7 @@ fn fixtures_were_changed_only_through_the_regenerate_command() {
     assert!(
         last.contains(&format!("sha256 {digest}")),
         "the fixtures under tests/contract/motif/ do not match the last CHANGES.md entry (digest {digest}). \
-         Edit them only by running `{REGENERATE}=\"<reason>\" pg.ps1 -Mode test -Package pg-cli -TestTarget motif_contract`, \
+         Edit them only by running `{REGENERATE}=\"<reason>\" pg.ps1 -Mode test -Package pg-cli -TestTarget motif_contract --features pg-cli/foma-tools`, \
          which records the reason; see tests/contract/motif/README.md."
     );
 }
