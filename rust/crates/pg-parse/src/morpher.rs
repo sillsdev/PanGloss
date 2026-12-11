@@ -168,6 +168,16 @@ impl Morpher {
         morpher
     }
 
+    /// Whether a guessing parse has anything to guess from: an authored lexical pattern or a request's wildcard roots.
+    #[inline]
+    pub(crate) fn guess_sources_present(&self) -> bool {
+        !self.lexical_patterns.is_empty()
+            || self
+                .overlay
+                .as_deref()
+                .is_some_and(SuppliedRootOverlay::has_wildcards)
+    }
+
     /// Whether the parse sees roots the grammar does not own: a supplied-root overlay that adds or hides one.
     pub fn has_supplied_roots(&self) -> bool {
         self.overlay
@@ -181,6 +191,7 @@ mod generate;
 mod generate_spans;
 mod generate_trace;
 mod lookup;
+pub(crate) use lookup::supplied_word;
 mod non_head_lookup;
 pub mod options;
 pub mod outcome;

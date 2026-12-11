@@ -3,13 +3,13 @@
 < {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":"$any"}
 
 # requires: stems
-# an unknown word gets stem and class choices, the whole word first since it needs no affix
+# an unknown word gets stem and class choices from wildcard roots, the whole word first (in the noun and the verb class) since it needs no affix
 > {"id":"1","op":"stems","words":["dad"]}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"stems","results":[{"word":"dad","form":"written","status":"choices","choices":[{"stem":"dad","class":"$any","parse":{"morphemes":"$any","rootIndex":"$any"}},{"stem":"da","class":"$any","parse":{"morphemes":"$any","rootIndex":"$any"}}],"complete":true}],"complete":true}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"stems","results":[{"word":"dad","form":"written","status":"choices","choices":[{"stem":"dad","class":"$any","parse":{"morphemes":"$any","rootIndex":"$any"}},{"stem":"dad","class":"$any","parse":{"morphemes":"$any","rootIndex":"$any"}},{"stem":"da","class":"$any","parse":{"morphemes":"$any","rootIndex":"$any"}}],"complete":true}],"complete":true}
 
-# a batch answers every word in input order; a word the grammar accepts needs no stem
+# a batch answers every word in input order; a word the grammar accepts needs no stem and says why
 > {"id":"2","op":"stems","words":["ga","dad"],"limit":1}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"stems","results":[{"word":"ga","form":"written","status":"accepted","choices":[],"complete":true},{"word":"dad","form":"written","status":"choices","choices":[{"stem":"dad","class":"$any","parse":{"morphemes":"$any","rootIndex":"$any"}}],"complete":false,"stopReason":"max_choices"}],"complete":true}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"stems","results":[{"word":"ga","form":"written","status":"accepted","reason":"already_parses","choices":[],"complete":true},{"word":"dad","form":"written","status":"choices","choices":[{"stem":"dad","class":"$any","parse":{"morphemes":"$any","rootIndex":"$any"}}],"complete":false,"stopReason":"max_choices"}],"complete":true}
 
 # word alone, an empty list and a bad limit are refused (the 501-word cap is a Rust test)
 > {"id":"w1","op":"stems","word":"dad"}

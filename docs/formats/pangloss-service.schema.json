@@ -4095,11 +4095,20 @@
       "description": "One word's answer: `status` and `choices`, up to `limit` of them for a proposal and at most one for a preview.",
       "properties": {
         "choices": {
-          "description": "A proposal: at most `limit` (default 3), best first: fewest morphemes, then the guessing pattern's own class, then the class most entries have. A preview: the one stem and class when the word parses with them, else empty.",
+          "description": "A proposal: at most `limit` (default 3), best first: fewest morphemes, then the class most entries have, then the class id; one per stem and class. A preview: the one stem and class when the word parses with them, else empty.",
           "items": {
             "$ref": "#/definitions/StemChoice"
           },
           "type": "array"
+        },
+        "classesNotTried": {
+          "description": "With `stopReason` `classes_capped`: how many (analysis word, class) pairs were not tried.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "complete": {
           "description": "True when the search finished.",
@@ -4114,11 +4123,22 @@
           "description": "The form of the word that was searched: as written, or its lowercase when the written form is outside the orthography."
         },
         "limits": {
-          "description": "What cut a parse short or the search list: `capped`, `capture_capped`, `timed_out`, `invalid_shape`, `classes_capped`, `stems_capped`.",
+          "description": "What cut a parse short or the search list: `capped`, `capture_capped`, `timed_out`, `invalid_shape`, `classes_capped`, `stems_unwritable`, `hidden_segments_left_out`.",
           "items": {
             "type": "string"
           },
           "type": "array"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StemsReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why there is nothing to add, when `status` is `accepted`."
         },
         "status": {
           "$ref": "#/definitions/StemsStatus"
@@ -4132,7 +4152,7 @@
               "type": "null"
             }
           ],
-          "description": "Why the search stopped early: `deadline`, `cancelled`, `work_limit`, `memory_limit` or `max_choices`."
+          "description": "Why the search stopped early: `deadline`, `cancelled`, `work_limit`, `memory_limit`, `max_choices` or `classes_capped`."
         },
         "word": {
           "description": "The word in NFC.",
@@ -4192,6 +4212,16 @@
       ],
       "description": "The answer to `stems`: a proposals batch, or the one preview."
     },
+    "StemsReason": {
+      "description": "Why a proposal has no choices when `status` alone does not say.",
+      "oneOf": [
+        {
+          "const": "already_parses",
+          "description": "The word already parses with the grammar's own or the project's roots, for instance as a homograph or a compound.",
+          "type": "string"
+        }
+      ]
+    },
     "StemsStatus": {
       "description": "What a proposal came to.",
       "oneOf": [
@@ -4207,12 +4237,7 @@
         },
         {
           "const": "accepted",
-          "description": "The grammar already accepts the word, so there is nothing to add.",
-          "type": "string"
-        },
-        {
-          "const": "unavailable",
-          "description": "The grammar has no lexical pattern to guess a root from, so it cannot propose a stem.",
+          "description": "The grammar already accepts the word, so there is nothing to add; `reason` says so.",
           "type": "string"
         }
       ]
@@ -4303,7 +4328,12 @@
         },
         {
           "const": "max_choices",
-          "description": "`stems`: more stem choices were found than the answer carries, and the rest were dropped.",
+          "description": "`stems`: more stem choices were found than the answer carries, or the search stopped once the answer's choices could no longer be outranked; the rest were dropped or never tried.",
+          "type": "string"
+        },
+        {
+          "const": "classes_capped",
+          "description": "`stems`: more (analysis word, class) pairs were possible than one proposal tries.",
           "type": "string"
         }
       ]

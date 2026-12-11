@@ -1,7 +1,7 @@
 //! The parse entry points and the search they drive: segment, analyze, look up, synthesize, filter.
 
 use super::options::{ParseOptions, ParseRun, ReadingReports, RunSink};
-use super::outcome::{empty_outcome, ParseOutcome};
+use super::outcome::{empty_outcome, ParseOutcome, WildcardReport};
 use super::trace::{consume_parser_work, record_cut, record_stratum_cut};
 use super::*;
 
@@ -175,7 +175,7 @@ impl Morpher {
         let early_lookup = self.early_root_check_from.is_some()
             && !tree_tracing
             && !opts.guess_only
-            && !(opts.guess_root && !self.lexical_patterns.is_empty())
+            && !(opts.guess_root && self.guess_sources_present())
             && !pg_rules::branch_census::enabled()
             && !alt_yield::enabled();
         // Within this call the check depends only on shape and stratum, and many states of a word share a shape.
@@ -459,122 +459,212 @@ impl Morpher {
         }
 
         // Guess branch: only on a total miss of the normal path, only when the caller opted in, and only when a lexical pattern exists to guess from (without one C#'s `LexicalGuess` yields nothing); reuses `results.values()` with no re-analysis.
-        let (ordered_matches, guessed): (Vec<Word>, bool) =
-            if opts.guess_root && matches.is_empty() && !self.lexical_patterns.is_empty() {
-                let mut guess_matches: Vec<Word> = Vec::new();
-                for aw in results.iter().flat_map(Canonicals::words) {
-                    let aw = &aw;
-                    if opts.partials != 0 {
-                        self.prepare_partial_seed(aw, &aw.trail);
+        let mut wildcard_report = WildcardReport::default();
+        let (ordered_matches, guessed): (Vec<Word>, bool) = if opts.guess_root
+            && matches.is_empty()
+            && self.guess_sources_present()
+        {
+            let mut guess_matches: Vec<Word> = Vec::new();
+            let wildcards = self
+                .overlay
+                .as_deref()
+                .map(SuppliedRootOverlay::wildcards)
+                .filter(|w| !w.roots.is_empty());
+            // With wildcards, the analysis words with the fewest affixes come first, so a cap leaves the likeliest readings tried.
+            let mut analysis_words: Box<dyn Iterator<Item = Word> + '_> = if wildcards.is_some() {
+                let mut all: Vec<Word> = results.iter().flat_map(Canonicals::words).collect();
+                all.sort_by_key(|w| w.mrule_app_index);
+                Box::new(all.into_iter())
+            } else {
+                Box::new(results.iter().flat_map(Canonicals::words))
+            };
+            // Distinct (stem, class) wildcard choices from words with fewer affixes than the current one are settled: nothing later outranks them. The search stops only at the start of a new affix level, once every word of the levels before it was tried, so a better-ranked class of a later word in the same level is never skipped.
+            let settle = wildcards.map_or(0, |w| w.settle);
+            let mut settled: std::collections::HashSet<(String, String)> = Default::default();
+            let mut pending: std::collections::HashSet<(String, String)> = Default::default();
+            let mut pending_level = -1i32;
+            let mut settled_early = false;
+            let mut wildcard_tried = 0usize;
+            let mut wildcard_not_tried = 0usize;
+            let mut wildcard_unwritable = 0usize;
+            let mut wildcard_hidden_left_out = false;
+            'words: while let Some(aw) = analysis_words.next() {
+                let aw = &aw;
+                if settle > 0 {
+                    if aw.mrule_app_index > pending_level {
+                        settled.extend(pending.drain());
                     }
+                    pending_level = aw.mrule_app_index;
+                    if settled.len() >= settle {
+                        settled_early = true;
+                        break;
+                    }
+                }
+                if opts.partials != 0 {
+                    self.prepare_partial_seed(aw, &aw.trail);
+                }
+                if !consume_parser_work(
+                    stats,
+                    ParserWork::CandidateExpansion,
+                    aw.stratum,
+                    Direction::Analysis,
+                ) {
+                    record_cut(recorder, budget, aw);
+                    break;
+                }
+                if let Some(stats) = stats {
+                    stats.record_guesser_attempt(aw.stratum, aw.shape.len() as u64);
+                }
+                // `HC_ALT_YIELD=1`: this canonical's stashed alternatives count (docs/research/alt-yield.md).
+                alt_yield::record_canonical(aw.alternatives.len());
+                // C#'s `.Distinct()` here is a documented no-op (fresh clones, no `Equals` override), so consuming `guess::lexical_guess`'s output directly is faithful.
+                let authored_guesses = {
+                    let _guesser_time = stats.map(|stats| {
+                        stats.time_enter(
+                            pg_rules::stats::ObjectKind::Guesser,
+                            aw.stratum,
+                            0,
+                            pg_rules::stats::ALLOMORPH_NONE,
+                            pg_rules::stats::Direction::Analysis,
+                        )
+                    });
+                    if self.lexical_patterns.is_empty() {
+                        Vec::new()
+                    } else {
+                        guess::lexical_guess(
+                            g,
+                            &self.lexical_patterns,
+                            aw,
+                            wildcards.map_or(guess::GuessSpelling::FIRST_REPRESENTATION, |_| {
+                                guess::GuessSpelling::as_typed(word)
+                            }),
+                            trace,
+                            root,
+                        )
+                    }
+                };
+                let mut authored_guesses = authored_guesses.into_iter();
+                let mut wildcard_guess = wildcards
+                    .map(|w| guess::WildcardGuess::new(g, &w.roots, aw, word, trace, root));
+                wildcard_unwritable += wildcard_guess.as_ref().map_or(0, |w| w.unwritable);
+                wildcard_hidden_left_out |=
+                    wildcard_guess.as_ref().is_some_and(|w| w.hidden_left_out);
+                let mut current_key: Option<(String, String)> = None;
+                loop {
+                    let synthesis_word = if let Some(word) = authored_guesses.next() {
+                        word
+                    } else if let Some(wild) = wildcard_guess.as_mut() {
+                        if wildcard_tried >= wildcards.map_or(usize::MAX, |w| w.max_synthesis) {
+                            wildcard_not_tried += wild.remaining();
+                            for rest in analysis_words.by_ref() {
+                                wildcard_not_tried += wildcards.map_or(0, |w| {
+                                    w.roots
+                                        .iter()
+                                        .filter(|r| guess::WildcardGuess::applies(r, &rest))
+                                        .count()
+                                });
+                            }
+                            break 'words;
+                        }
+                        let Some(word) = wild.next() else {
+                            break;
+                        };
+                        wildcard_tried += 1;
+                        current_key = wild.last.clone();
+                        word
+                    } else {
+                        break;
+                    };
                     if !consume_parser_work(
                         stats,
                         ParserWork::CandidateExpansion,
-                        aw.stratum,
-                        Direction::Analysis,
+                        synthesis_word.stratum,
+                        Direction::Synthesis,
                     ) {
-                        record_cut(recorder, budget, aw);
+                        record_cut(recorder, budget, &synthesis_word);
                         break;
                     }
-                    if let Some(stats) = stats {
-                        stats.record_guesser_attempt(aw.stratum, aw.shape.len() as u64);
-                    }
-                    // `HC_ALT_YIELD=1`: this canonical's stashed alternatives count (docs/research/alt-yield.md).
-                    alt_yield::record_canonical(aw.alternatives.len());
-                    // C#'s `.Distinct()` here is a documented no-op (fresh clones, no `Equals` override), so consuming `guess::lexical_guess`'s output directly is faithful.
-                    let guessed_words = {
-                        let _guesser_time = stats.map(|stats| {
-                            stats.time_enter(
-                                pg_rules::stats::ObjectKind::Guesser,
-                                aw.stratum,
-                                0,
-                                pg_rules::stats::ALLOMORPH_NONE,
-                                pg_rules::stats::Direction::Analysis,
-                            )
-                        });
-                        guess::lexical_guess(g, &self.lexical_patterns, aw, trace, root)
-                    };
-                    for synthesis_word in guessed_words {
+                    let expanded = recorder.map_or_else(
+                        || synthesis_word.expand_alternatives(),
+                        |recorder| synthesis_word.expand_alternatives_observed(recorder),
+                    );
+                    alt_yield::record_expansion(expanded.len());
+                    for alt in expanded {
+                        if opts.partials != 0 {
+                            self.prepare_partial_seed(aw, &alt.trail);
+                        }
                         if !consume_parser_work(
                             stats,
                             ParserWork::CandidateExpansion,
-                            synthesis_word.stratum,
+                            alt.stratum,
                             Direction::Synthesis,
                         ) {
-                            record_cut(recorder, budget, &synthesis_word);
+                            record_cut(recorder, budget, &alt);
                             break;
                         }
-                        let expanded = recorder.map_or_else(
-                            || synthesis_word.expand_alternatives(),
-                            |recorder| synthesis_word.expand_alternatives_observed(recorder),
+                        let seed = recorder.map(|_| alt.clone());
+                        let produced = self.synthesis_pipeline_traced(
+                            alt,
+                            trace,
+                            root,
+                            budget,
+                            stats,
+                            FinalTemplateSynthesisPolicy {
+                                always_enforce: self.always_enforce_final_templates,
+                            },
                         );
-                        alt_yield::record_expansion(expanded.len());
-                        for alt in expanded {
-                            if opts.partials != 0 {
-                                self.prepare_partial_seed(aw, &alt.trail);
+                        if let Some(seed) = seed.filter(|_| produced.is_empty()) {
+                            if budget.search_stopped() {
+                                record_cut(recorder, budget, &seed);
                             }
-                            if !consume_parser_work(
-                                stats,
-                                ParserWork::CandidateExpansion,
-                                alt.stratum,
-                                Direction::Synthesis,
-                            ) {
-                                record_cut(recorder, budget, &alt);
+                        }
+                        for vw in produced {
+                            if pg_fst::work::stopped() {
+                                record_cut(recorder, budget, &vw);
                                 break;
                             }
-                            let seed = recorder.map(|_| alt.clone());
-                            let produced = self.synthesis_pipeline_traced(
-                                alt,
-                                trace,
-                                root,
-                                budget,
-                                stats,
-                                FinalTemplateSynthesisPolicy {
-                                    always_enforce: self.always_enforce_final_templates,
-                                },
-                            );
-                            if let Some(seed) = seed.filter(|_| produced.is_empty()) {
-                                if budget.search_stopped() {
-                                    record_cut(recorder, budget, &seed);
+                            candidates_generated += 1;
+                            if self.is_word_valid_traced_with_stats(&vw, trace, root, stats)
+                                && self.is_match_traced(&vw, word, trace, root, stats)
+                            {
+                                if alt_yield::enabled() {
+                                    if let Ok(id) = AnalysisIdentity::project(
+                                        &self.structured_analysis(&vw, true),
+                                        g,
+                                    ) {
+                                        alt_yield::record_identity(id);
+                                    }
                                 }
-                            }
-                            for vw in produced {
                                 if pg_fst::work::stopped() {
                                     record_cut(recorder, budget, &vw);
                                     break;
                                 }
-                                candidates_generated += 1;
-                                if self.is_word_valid_traced_with_stats(&vw, trace, root, stats)
-                                    && self.is_match_traced(&vw, word, trace, root, stats)
-                                {
-                                    if alt_yield::enabled() {
-                                        if let Ok(id) = AnalysisIdentity::project(
-                                            &self.structured_analysis(&vw, true),
-                                            g,
-                                        ) {
-                                            alt_yield::record_identity(id);
-                                        }
-                                    }
-                                    if pg_fst::work::stopped() {
-                                        record_cut(recorder, budget, &vw);
-                                        break;
-                                    }
-                                    // No dedup here, unlike the normal path: a plain `Vec`, not a `WordKey`-deduped `WordSet`.
-                                    guess_matches.push(vw);
-                                } else if pg_fst::work::stopped() {
-                                    record_cut(recorder, budget, &vw);
+                                // No dedup here, unlike the normal path: a plain `Vec`, not a `WordKey`-deduped `WordSet`.
+                                guess_matches.push(vw);
+                                if let Some(key) = current_key.clone() {
+                                    pending.insert(key);
                                 }
+                            } else if pg_fst::work::stopped() {
+                                record_cut(recorder, budget, &vw);
                             }
                         }
                     }
                 }
-                // Descending by morph count; a stable sort deliberately strengthens C#'s unstable `List.Sort` into deterministic tie order.
-                guess_matches.sort_by_key(|w| std::cmp::Reverse(w.morphs.len()));
-                let guessed = !guess_matches.is_empty();
-                (guess_matches, guessed)
-            } else {
-                (matches.into_vec(), false)
+            }
+            // Descending by morph count; a stable sort deliberately strengthens C#'s unstable `List.Sort` into deterministic tie order.
+            guess_matches.sort_by_key(|w| std::cmp::Reverse(w.morphs.len()));
+            let guessed = !guess_matches.is_empty();
+            wildcard_report = WildcardReport {
+                tried: wildcard_tried,
+                not_tried: wildcard_not_tried,
+                unwritable: wildcard_unwritable,
+                hidden_left_out: wildcard_hidden_left_out,
+                settled_early,
             };
+            (guess_matches, guessed)
+        } else {
+            (matches.into_vec(), false)
+        };
 
         // Both `analyses` and `structured` follow `ordered_matches`: deterministic first-seen order (C# `HashSet<Word>` semantics at MaxDegreeOfParallelism 1; its parallel path has no defined order), or descending morph count for guesses (#64).
         let mut analyses: Vec<(String, String)> = Vec::with_capacity(ordered_matches.len());
@@ -620,6 +710,7 @@ impl Morpher {
             guessed,
             candidates_generated,
             cost: None,
+            wildcard: wildcard_report,
         };
         (outcome, reports)
     }

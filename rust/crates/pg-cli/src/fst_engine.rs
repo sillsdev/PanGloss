@@ -55,6 +55,7 @@ impl<'g> Session<'g> {
             guessed: false,
             candidates_generated: 0,
             cost: None,
+            wildcard: pg_parse::WildcardReport::default(),
         };
         if let Some(stratum) = self.grammar.strata.last() {
             let table = &self.grammar.char_tables[stratum.table.0 as usize];

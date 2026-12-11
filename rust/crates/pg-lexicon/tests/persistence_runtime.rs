@@ -490,3 +490,30 @@ fn a_fingerprint_mismatch_is_a_compatible_migration_for_import() {
     let report = rt.import_document(other).unwrap();
     assert!(!report.exact_match && report.compatible_migration && report.changed);
 }
+
+#[test]
+fn a_wildcard_morpher_guesses_every_class_and_leaves_the_lexicon_alone() {
+    let rt = runtime(XML);
+    let before = rt.snapshot();
+    let shared_before = rt.morpher(&before);
+    let wild = rt.wildcard_morpher(10, 0).unwrap();
+    assert!(wild.has_supplied_roots());
+    let guess = pg_parse::ParseOptions::default().with_guess_root(true);
+    let out = wild.parse_word_opts("bb", &guess);
+    assert_eq!(out.structured.len(), rt.catalog().len());
+    let root = preview_root_of(&out.structured[0]);
+    assert_eq!(root, rt.catalog().signatures()[0].id);
+    // The lexicon, its revision and the shared parser never see the wildcards.
+    let after = rt.snapshot();
+    assert_eq!(before.revision(), after.revision());
+    assert!(!after.has_roots());
+    assert!(!rt.morpher(&after).has_supplied_roots());
+    assert!(std::sync::Arc::ptr_eq(&shared_before, &rt.morpher(&after)));
+    assert!(rt.parse_word("bb").structured.is_empty());
+}
+
+fn preview_root_of(analysis: &pg_parse::WordAnalysis) -> SignatureId {
+    preview_root(analysis.supplied_root.as_ref().unwrap())
+        .unwrap()
+        .1
+}

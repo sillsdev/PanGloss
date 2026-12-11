@@ -210,6 +210,18 @@ impl ClassCatalog {
         exact
     }
 
+    /// The signature whose class is exactly `entry`'s, if the catalog holds it.
+    pub fn exact_for_pattern_entry(
+        &self,
+        grammar: &Grammar,
+        entry: &pg_grammar::model::LexEntryDef,
+    ) -> Option<&ClassSignature> {
+        let (_, _, _, encoding) = entry_identity(grammar, entry).ok()?;
+        self.signatures
+            .iter()
+            .find(|signature| signature.canonical_encoding == encoding)
+    }
+
     pub fn len(&self) -> usize {
         self.signatures.len()
     }
@@ -220,6 +232,11 @@ impl ClassCatalog {
 
     pub fn signatures(&self) -> &[ClassSignature] {
         &self.signatures
+    }
+
+    /// Every class with what a root of it carries, in signature id order.
+    pub fn resolved_all(&self) -> &[ResolvedSignature] {
+        &self.resolved
     }
 
     pub fn resolved(&self, id: &SignatureId) -> Option<&ResolvedSignature> {

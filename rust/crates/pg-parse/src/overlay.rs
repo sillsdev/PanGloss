@@ -55,6 +55,19 @@ struct OverlayTrie {
 pub struct SuppliedRootOverlay {
     tries: Vec<OverlayTrie>,
     suppressed_official: BTreeSet<String>,
+    wildcards: Wildcards,
+}
+
+/// Request-scoped class payloads that stand for "any stem" and are never looked up by spelling.
+/// They are used only by the root guesser (`guess::WildcardGuess`), in the order given, and
+/// only on a total miss of the normal parse.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Wildcards {
+    pub(crate) roots: Vec<SuppliedRootData>,
+    /// Most (analysis word, class) syntheses one parse tries; the rest are counted, not tried.
+    pub(crate) max_synthesis: usize,
+    /// Stop once this many distinct (stem, class) choices can no longer be outranked; 0 never stops early.
+    pub(crate) settle: usize,
 }
 
 impl SuppliedRootOverlay {
@@ -70,7 +83,46 @@ impl SuppliedRootOverlay {
                 })
                 .collect(),
             suppressed_official: BTreeSet::new(),
+            wildcards: Wildcards::default(),
         }
+    }
+
+    /// Adds wildcard roots: each `roots` entry gives a class (syntactic features, MPRs, stratum, realization id) and its
+    /// `lexical_spelling` is ignored. They never enter a trie, so a spelling search cannot find them.
+    pub fn with_wildcards(
+        mut self,
+        grammar: &Grammar,
+        roots: Vec<SuppliedRoot>,
+        max_synthesis: usize,
+    ) -> Result<Self, String> {
+        for root in &roots {
+            if grammar.strata.get(root.stratum.0 as usize).is_none() {
+                return Err(format!("invalid wildcard root stratum {}", root.stratum.0));
+            }
+        }
+        self.wildcards = Wildcards {
+            roots: roots.iter().map(SuppliedRoot::to_data).collect(),
+            max_synthesis,
+            settle: 0,
+        };
+        Ok(self)
+    }
+
+    /// The parse stops once `choices` distinct (stem, class) wildcard choices are settled: found by analysis words with
+    /// fewer affixes than any word still to be tried, so no later word can rank above them. 0 never stops early.
+    #[must_use]
+    pub fn settling(mut self, choices: usize) -> Self {
+        self.wildcards.settle = choices;
+        self
+    }
+
+    /// Whether the overlay carries wildcard roots.
+    pub fn has_wildcards(&self) -> bool {
+        !self.wildcards.roots.is_empty()
+    }
+
+    pub(crate) fn wildcards(&self) -> &Wildcards {
+        &self.wildcards
     }
 
     pub fn build(grammar: &Grammar, roots: Vec<SuppliedRoot>) -> Result<Self, String> {
@@ -93,9 +145,10 @@ impl SuppliedRootOverlay {
         Ok(overlay)
     }
 
-    /// Whether the overlay supplies no root and hides no official one.
+    /// Whether the overlay supplies no root, hides no official one and carries no wildcard.
     pub fn is_empty(&self) -> bool {
         self.suppressed_official.is_empty()
+            && self.wildcards.roots.is_empty()
             && self
                 .tries
                 .iter()

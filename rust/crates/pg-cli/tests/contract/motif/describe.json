@@ -1878,13 +1878,15 @@
                 ],
                 "limits": {
                   "choices": 5,
-                  "classesPerStem": 64,
-                  "stemsTried": 8,
                   "timeoutMs": 10000,
+                  "wildcardSynthesis": 512,
                   "wordChars": 64,
                   "words": 500
                 },
                 "readOnly": true,
+                "reasons": [
+                  "already_parses"
+                ],
                 "request": [
                   "words",
                   "limit",
@@ -1897,15 +1899,15 @@
                 "statuses": [
                   "choices",
                   "none",
-                  "accepted",
-                  "unavailable"
+                  "accepted"
                 ],
                 "stopReasons": [
                   "deadline",
                   "cancelled",
                   "work_limit",
                   "memory_limit",
-                  "max_choices"
+                  "max_choices",
+                  "classes_capped"
                 ],
                 "version": 1
               },

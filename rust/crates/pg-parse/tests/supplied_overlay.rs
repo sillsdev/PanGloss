@@ -558,3 +558,219 @@ fn wide_supplied_root_survives_analysis_wire_and_generation() {
         .iter()
         .all(|a| a.supplied_root.is_none()));
 }
+
+fn wildcard(id: &str) -> SuppliedRoot {
+    let mut root = supplied("pgl_wild", "", "", RootAuthority::Supplied);
+    root.realization_id = format!("pgl_wild:{id}");
+    root
+}
+
+fn wildcard_morpher(
+    g: &std::sync::Arc<pg_grammar_model::model::Grammar>,
+    classes: usize,
+    cap: usize,
+) -> Morpher {
+    let roots = (0..classes).map(|i| wildcard(&format!("sig{i}"))).collect();
+    let overlay = SuppliedRootOverlay::empty(g)
+        .with_wildcards(g, roots, cap)
+        .unwrap();
+    Morpher::new_with_overlay(g.clone(), 100_000, std::sync::Arc::new(overlay))
+}
+
+#[test]
+fn a_wildcards_only_overlay_is_not_empty_and_counts_as_supplied_roots() {
+    let g = std::sync::Arc::new(grammar());
+    let none = SuppliedRootOverlay::empty(&g)
+        .with_wildcards(&g, Vec::new(), 8)
+        .unwrap();
+    assert!(none.is_empty() && !none.has_wildcards());
+    assert!(
+        !Morpher::new_with_overlay(g.clone(), 10_000, std::sync::Arc::new(none))
+            .has_supplied_roots()
+    );
+    let wild = SuppliedRootOverlay::empty(&g)
+        .with_wildcards(&g, vec![wildcard("sig0")], 8)
+        .unwrap();
+    assert!(!wild.is_empty() && wild.has_wildcards());
+    assert!(
+        Morpher::new_with_overlay(g.clone(), 10_000, std::sync::Arc::new(wild))
+            .has_supplied_roots()
+    );
+}
+
+#[test]
+fn wildcards_guess_the_whole_unknown_word_once_per_class_and_only_when_asked() {
+    let g = std::sync::Arc::new(grammar());
+    let morpher = wildcard_morpher(&g, 2, 100);
+    // Guessing off: an unknown word stays unparsed, and a known word parses as without wildcards.
+    assert!(morpher.parse_word("bb").structured.is_empty());
+    let plain = Morpher::new(g.clone(), 100_000);
+    assert_eq!(
+        morpher.parse_word("a").signature(),
+        plain.parse_word("a").signature()
+    );
+    let out = morpher.parse_word_opts("bb", &ParseOptions::default().with_guess_root(true));
+    assert!(out.guessed);
+    assert_eq!(out.structured.len(), 2, "one reading per class");
+    for analysis in &out.structured {
+        assert_eq!(
+            analysis.supplied_root.as_ref().unwrap().lexical_spelling,
+            "bb"
+        );
+    }
+    let ids: Vec<_> = out
+        .structured
+        .iter()
+        .map(|a| a.supplied_root.as_ref().unwrap().realization_id.clone())
+        .collect();
+    assert_eq!(
+        ids,
+        ["pgl_wild:sig0", "pgl_wild:sig1"],
+        "classes in the order given"
+    );
+    assert_eq!(out.wildcard.tried, 2);
+    assert_eq!(out.wildcard.not_tried, 0);
+}
+
+#[test]
+fn a_known_word_is_not_guessed_even_with_wildcards() {
+    let g = std::sync::Arc::new(grammar());
+    let morpher = wildcard_morpher(&g, 2, 100);
+    let out = morpher.parse_word_opts("a", &ParseOptions::default().with_guess_root(true));
+    assert!(!out.guessed && !out.structured.is_empty());
+    assert_eq!(out.wildcard.tried, 0);
+}
+
+#[test]
+fn the_synthesis_cap_counts_the_classes_it_left_untried() {
+    let g = std::sync::Arc::new(grammar());
+    let morpher = wildcard_morpher(&g, 5, 3);
+    let out = morpher.parse_word_opts("bb", &ParseOptions::default().with_guess_root(true));
+    assert_eq!(out.structured.len(), 3);
+    assert_eq!(out.wildcard.tried, 3);
+    assert_eq!(out.wildcard.not_tried, 2);
+}
+
+#[test]
+fn wildcard_roots_are_not_found_by_spelling_and_never_enter_the_root_search() {
+    let g = std::sync::Arc::new(grammar());
+    let overlay = SuppliedRootOverlay::empty(&g)
+        .with_wildcards(&g, vec![wildcard("sig0")], 8)
+        .unwrap();
+    assert_eq!(overlay.node_count(StratumId(0)), 1);
+    let morpher = Morpher::new_with_overlay(g.clone(), 100_000, std::sync::Arc::new(overlay));
+    assert!(morpher.parse_word("").structured.is_empty());
+    assert!(morpher.parse_word("b").structured.is_empty());
+}
+
+/// Suffixes `-b` and `-bb` in one template slot, so `xbb` has two analysis words with one affix each (`xb` and `x`). A `required` slot leaves the bare word without a reading.
+fn two_suffix_grammar(required: bool) -> pg_grammar_model::model::Grammar {
+    let rule = |id: &str, tag: &str| {
+        format!(
+            r#"<MorphologicalRule id="{id}"><Name>{id}</Name><MorphologicalSubrules><MorphologicalSubrule><MorphologicalInput><PhoneticSequence id="stem"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="nc" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="stem" /><InsertSegments><PhoneticShape>{tag}</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules></MorphologicalRule>"#
+        )
+    };
+    let xml = format!(
+        r#"<HermitCrabInput><Language><Name>T</Name><PartsOfSpeech><PartOfSpeech id="n"><Name>n</Name></PartOfSpeech></PartsOfSpeech><CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions><SegmentDefinition id="x"><Representations><Representation>x</Representation></Representations></SegmentDefinition><SegmentDefinition id="b"><Representations><Representation>b</Representation></Representations></SegmentDefinition></SegmentDefinitions></CharacterDefinitionTable><NaturalClasses><SegmentNaturalClass id="nc"><Name>Any</Name><Segment segment="x" /><Segment segment="b" /></SegmentNaturalClass></NaturalClasses><Strata><Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered"><Name>S</Name><MorphologicalRuleDefinitions>{}{}</MorphologicalRuleDefinitions><AffixTemplates><AffixTemplate id="tpl" final="true"><Name>Tpl</Name><Slot morphologicalRules="mrB mrBB" optional="{}" /></AffixTemplate></AffixTemplates><LexicalEntries><LexicalEntry id="e" partOfSpeech="n"><Gloss>e</Gloss><Allomorphs><Allomorph id="ae"><PhoneticShape>xx</PhoneticShape></Allomorph></Allomorphs></LexicalEntry></LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#,
+        rule("mrB", "b"),
+        rule("mrBB", "bb"),
+        !required,
+    );
+    pg_grammar::load(&xml).expect("two-suffix grammar loads")
+}
+
+fn settling_morpher(
+    g: &std::sync::Arc<pg_grammar_model::model::Grammar>,
+    classes: usize,
+    settle: usize,
+) -> Morpher {
+    let roots = (0..classes).map(|i| wildcard(&format!("sig{i}"))).collect();
+    let overlay = SuppliedRootOverlay::empty(g)
+        .with_wildcards(g, roots, 100)
+        .unwrap()
+        .settling(settle);
+    Morpher::new_with_overlay(g.clone(), 100_000, std::sync::Arc::new(overlay))
+}
+
+fn stem_classes(out: &pg_parse::ParseOutcome) -> Vec<(String, String)> {
+    let mut found: Vec<_> = out
+        .structured
+        .iter()
+        .filter_map(|a| a.supplied_root.as_ref())
+        .map(|r| (r.lexical_spelling.clone(), r.realization_id.clone()))
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
+#[test]
+fn settling_stops_once_enough_choices_cannot_be_outranked() {
+    let g = std::sync::Arc::new(two_suffix_grammar(false));
+    let guess = ParseOptions::default().with_guess_root(true);
+    // The bare word fills five classes, more than two, so the words with an affix are never tried.
+    let out = settling_morpher(&g, 5, 2).parse_word_opts("xbb", &guess);
+    assert!(out.wildcard.settled_early, "{:?}", out.wildcard);
+    assert_eq!(out.wildcard.tried, 5);
+    assert_eq!(out.wildcard.not_tried, 0);
+    assert!(stem_classes(&out).iter().all(|(stem, _)| stem == "xbb"));
+    // With no settle count every analysis word is tried.
+    let all = settling_morpher(&g, 5, 0).parse_word_opts("xbb", &guess);
+    assert!(!all.wildcard.settled_early);
+    assert!(all.wildcard.tried > 5, "{:?}", all.wildcard);
+}
+
+/// Two analysis words share one affix level (`xb` + `-b`, `x` + `-bb`). The best class of the second word must be tried even though the first word alone gives more readings than the settle count: the search stops only between levels.
+#[test]
+fn settling_tries_every_word_of_an_affix_level() {
+    let g = std::sync::Arc::new(two_suffix_grammar(true));
+    let out = settling_morpher(&g, 5, 3)
+        .parse_word_opts("xbb", &ParseOptions::default().with_guess_root(true));
+    let found = stem_classes(&out);
+    for stem in ["x", "xb"] {
+        assert!(
+            found.contains(&(stem.to_string(), "pgl_wild:sig0".to_string())),
+            "{stem} in the best class: {found:?}"
+        );
+    }
+    assert!(!out.wildcard.settled_early, "{:?}", out.wildcard);
+}
+
+/// In a stems guess parse an authored `[Any]*` pattern spells its stem as typed, as the wildcards do; an ordinary guess parse keeps the first spelling, C#'s rule.
+#[test]
+fn an_authored_pattern_guess_is_spelled_as_typed_only_in_a_stems_parse() {
+    let xml = r#"<HermitCrabInput><Language><Name>T</Name><PartsOfSpeech><PartOfSpeech id="n"><Name>n</Name></PartOfSpeech></PartsOfSpeech><CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions><SegmentDefinition id="a"><Representations><Representation>a</Representation><Representation>á</Representation></Representations></SegmentDefinition><SegmentDefinition id="b"><Representations><Representation>b</Representation></Representations></SegmentDefinition></SegmentDefinitions></CharacterDefinitionTable><NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses><Strata><Stratum characterDefinitionTable="t"><Name>S</Name><LexicalEntries><LexicalEntry id="pattern" partOfSpeech="n"><Gloss>guess</Gloss><Allomorphs><Allomorph id="ap"><PhoneticShape>[Any]*</PhoneticShape></Allomorph></Allomorphs></LexicalEntry></LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#;
+    let g = std::sync::Arc::new(pg_grammar::load(xml).unwrap());
+    let word = "ba\u{e1}".to_string();
+    let guess = ParseOptions::default().with_guess_root(true);
+    let authored = |out: &pg_parse::ParseOutcome| -> Vec<String> {
+        out.structured
+            .iter()
+            .filter_map(|a| a.guessed_string.clone())
+            .collect()
+    };
+    let plain = Morpher::new(g.clone(), 100_000).parse_word_opts(&word, &guess);
+    assert_eq!(authored(&plain), ["baa"], "first spelling");
+    let stems = wildcard_morpher(&g, 1, 100).parse_word_opts(&word, &guess);
+    assert_eq!(authored(&stems), std::slice::from_ref(&word), "as typed");
+    for (stem, _) in stem_classes(&stems) {
+        assert_eq!(stem, word, "the wildcard agrees");
+    }
+}
+
+/// A guessed stem is what the word shows, never the segments a deletion rule may have hidden.
+#[test]
+fn a_wildcard_stem_leaves_out_segments_a_deletion_rule_may_have_hidden() {
+    let g = std::sync::Arc::new(
+        pg_grammar::load(include_str!("data/deletion-unapplication/ti-one-rule.xml")).unwrap(),
+    );
+    let morpher = wildcard_morpher(&g, 1, 100);
+    let out = morpher.parse_word_opts("tit", &ParseOptions::default().with_guess_root(true));
+    assert!(!out.structured.is_empty(), "the wildcard matches the word");
+    for analysis in &out.structured {
+        assert_eq!(
+            analysis.supplied_root.as_ref().unwrap().lexical_spelling,
+            "tit"
+        );
+    }
+}

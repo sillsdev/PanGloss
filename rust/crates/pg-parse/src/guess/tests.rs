@@ -273,7 +273,7 @@ fn render_match_skips_boundaries_and_renders_concrete_and_class_nodes() {
     let plus = table.lookup_nfd("+").unwrap().0;
     let matched = vec![seg(a), boundary(plus), seg(i)];
     assert_eq!(
-        render_match(table, &matched),
+        render_match(table, &matched, GuessSpelling::FIRST_REPRESENTATION),
         "ai",
         "the boundary node must be skipped"
     );
@@ -289,11 +289,130 @@ fn render_match_renders_the_first_matching_table_rep_for_an_abstract_node() {
         cd_set: CdSet::Members(CdBits::from_ids([a])),
         ..any_class(false, false)
     };
-    assert_eq!(render_match(table, &[restricted]), "a");
+    assert_eq!(
+        render_match(table, &[restricted], GuessSpelling::FIRST_REPRESENTATION),
+        "a"
+    );
 }
 
 #[test]
 fn render_match_of_an_empty_match_is_the_empty_string() {
     let g = render_grammar();
-    assert_eq!(render_match(&g.char_tables[0], &[]), "");
+    assert_eq!(
+        render_match(&g.char_tables[0], &[], GuessSpelling::FIRST_REPRESENTATION),
+        ""
+    );
+}
+
+/// One character definition with two spellings (an independent vowel and its dependent sign), a base letter with an accented spelling, and a digraph pair that the greedy segmenter cannot read back from the text `abc`.
+fn spelling_grammar() -> pg_grammar_model::model::Grammar {
+    const XML: &str = r#"<HermitCrabInput><Language><Name>Spelling</Name>
+    <PartsOfSpeech><PartOfSpeech id="n"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t1"><Name>Main</Name><SegmentDefinitions>
+      <SegmentDefinition id="cAi"><Representations><Representation>ஐ</Representation><Representation>ை</Representation></Representations></SegmentDefinition>
+      <SegmentDefinition id="cA"><Representations><Representation>a</Representation><Representation>á</Representation></Representations></SegmentDefinition>
+      <SegmentDefinition id="cB"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+      <SegmentDefinition id="cAB"><Representations><Representation>ab</Representation></Representations></SegmentDefinition>
+      <SegmentDefinition id="cBC"><Representations><Representation>bc</Representation></Representations></SegmentDefinition>
+    </SegmentDefinitions></CharacterDefinitionTable>
+    <Strata><Stratum characterDefinitionTable="t1"><Name>S</Name></Stratum></Strata>
+  </Language></HermitCrabInput>"#;
+    pg_grammar::load(XML).expect("spelling grammar loads")
+}
+
+#[test]
+fn render_match_spells_as_typed_only_when_asked() {
+    let g = spelling_grammar();
+    let table = &g.char_tables[0];
+    let ai = table.lookup_nfd("\u{0B90}").unwrap().0;
+    let a = table.lookup_nfd("a").unwrap().0;
+    let b = table.lookup_nfd("b").unwrap().0;
+    let sign = [seg(ai), seg(a), seg(ai)];
+    assert_eq!(
+        render_match(table, &sign, GuessSpelling::FIRST_REPRESENTATION),
+        "\u{0B90}a\u{0B90}",
+        "an ordinary parse keeps the first spelling"
+    );
+    assert_eq!(
+        render_match(table, &sign, GuessSpelling::as_typed("\u{0BC8}a\u{0BC8}")),
+        "\u{0BC8}a\u{0BC8}"
+    );
+    // Read left to right: a plain and an accented spelling of one definition each keep their place, and the base letter never shadows the accented one.
+    assert_eq!(
+        render_match(
+            table,
+            &[seg(b), seg(a), seg(a)],
+            GuessSpelling::as_typed("baa\u{0301}")
+        ),
+        "baa\u{0301}"
+    );
+    assert_eq!(
+        render_match(
+            table,
+            &[seg(b), seg(a)],
+            GuessSpelling::as_typed("ba\u{0301}")
+        ),
+        "ba\u{0301}"
+    );
+    // A spelling the typed word does not show falls back to the first.
+    assert_eq!(
+        render_match(table, &[seg(ai)], GuessSpelling::as_typed("zz")),
+        "\u{0B90}"
+    );
+}
+
+fn stratum_word(cds: &[u32]) -> Word {
+    let mut b = pg_shape::ShapeBuilder::new();
+    for &cd in cds {
+        b.push_segment(cd);
+    }
+    Word::new(b.finish(), pg_grammar_model::model::StratumId(0))
+}
+
+fn class_root(class: &str) -> SuppliedRootData {
+    SuppliedRootData {
+        entry_id: "pgl_wild".into(),
+        realization_id: format!("pgl_wild:{class}"),
+        authority: pg_rules::word::SuppliedAuthorityData::Supplied,
+        lexical_spelling: String::new(),
+        gloss: String::new(),
+        syn_fs: pg_featstruct::FeatureStruct::EMPTY,
+        mpr: pg_grammar_model::model::MprSet::EMPTY,
+        stratum: pg_grammar_model::model::StratumId(0),
+    }
+}
+
+/// A rendered stem the stratum's table cannot read back is not tried, and every class it would have gone to is counted.
+#[test]
+fn a_wildcard_stem_the_table_cannot_read_back_is_counted_unwritable() {
+    let g = spelling_grammar();
+    let table = &g.char_tables[0];
+    let a = table.lookup_nfd("a").unwrap().0;
+    let bc = table.lookup_nfd("bc").unwrap().0;
+    let roots = [class_root("sig0"), class_root("sig1")];
+    // "a" + "bc" renders "abc", which greedy segmentation reads as "ab" and then a "c" no definition spells.
+    let aw = stratum_word(&[a, bc]);
+    let guess = WildcardGuess::new(
+        &g,
+        &roots,
+        &aw,
+        "abc",
+        &pg_rules::trace::NoopSink,
+        TraceHandle::DUMMY,
+    );
+    assert_eq!(guess.unwritable, 2);
+    assert_eq!(guess.remaining(), 0);
+    assert_eq!(guess.count(), 0);
+    // A stem it can read back is tried in every class.
+    let ab = stratum_word(&[a]);
+    let guess = WildcardGuess::new(
+        &g,
+        &roots,
+        &ab,
+        "a",
+        &pg_rules::trace::NoopSink,
+        TraceHandle::DUMMY,
+    );
+    assert_eq!(guess.unwritable, 0);
+    assert_eq!(guess.remaining(), 2);
 }

@@ -5,7 +5,8 @@ use pg_service::{CallCtx, CancelToken, GrammarSource, LoadReport, Request, Sessi
 use serde_json::{json, Value};
 
 const GUESSING: &str = include_str!("data/stems-guess.xml");
-const NON_GUESSING: &str = include_str!("data/suggest-diacritic.xml");
+const TWO_STRATA: &str = include_str!("data/stems-two-strata.xml");
+const DELETION: &str = include_str!("data/stems-deletion.xml");
 
 fn session(xml: &str) -> Session {
     let grammar = std::sync::Arc::new(pg_grammar::load(xml).expect("fixture grammar loads"));
@@ -43,6 +44,13 @@ fn one(session: &Session, word: &str) -> Value {
     answer["results"][0].clone()
 }
 
+fn limits(answer: &Value) -> Vec<&str> {
+    answer["limits"]
+        .as_array()
+        .map(|list| list.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
+}
+
 fn choices(answer: &Value) -> &Vec<Value> {
     answer["choices"]
         .as_array()
@@ -54,7 +62,9 @@ fn an_unknown_word_gets_ranked_stem_choices_in_the_grammars_classes() {
     let session = session(GUESSING);
     let answer = one(&session, "dad");
     assert_eq!(answer["status"], "choices", "{answer}");
+    // Two classes and one suffixed reading make three readings in all, no more than the default limit, so the search ends of itself.
     assert_eq!(answer["complete"], true, "{answer}");
+    assert!(answer.get("stopReason").is_none(), "{answer}");
     let list = choices(&answer);
     assert!(list.len() <= 3, "{answer}");
     // The whole word as the stem needs no affix, so it comes first.
@@ -67,8 +77,18 @@ fn an_unknown_word_gets_ranked_stem_choices_in_the_grammars_classes() {
     for choice in list {
         let id = choice["class"]["id"].as_str().unwrap();
         assert!(id.starts_with("sig_"), "{answer}");
-        assert_eq!(choice["class"]["pos"]["label"], "N", "{answer}");
     }
+    // Every class of the grammar is offered, so the verb class is a choice for the whole word too.
+    assert!(
+        list.iter()
+            .any(|c| c["stem"] == "dad" && c["class"]["pos"]["label"] == "V"),
+        "{answer}"
+    );
+    assert!(
+        list.iter()
+            .any(|c| c["stem"] == "dad" && c["class"]["pos"]["label"] == "N"),
+        "{answer}"
+    );
 }
 
 #[test]
@@ -79,18 +99,82 @@ fn a_word_the_grammar_accepts_needs_no_stem() {
     assert_eq!(choices(&answer).len(), 0);
 }
 
+/// Wildcards cover every class, so a grammar with no authored pattern proposes just the same.
 #[test]
-fn a_grammar_without_a_lexical_pattern_cannot_propose() {
-    let session = session(NON_GUESSING);
-    let answer = one(&session, "zzzq");
-    assert_eq!(answer["status"], "unavailable", "{answer}");
+fn a_grammar_without_a_lexical_pattern_still_proposes_from_wildcards() {
+    let without = GUESSING.replacen("[Any]*", "gg", 1);
+    assert_ne!(without, GUESSING, "the fixture edit must apply");
+    let with_pattern = one(&session(GUESSING), "dad");
+    let no_pattern = one(&session(&without), "dad");
+    assert_eq!(no_pattern["status"], "choices", "{no_pattern}");
+    assert_eq!(
+        stems_and_classes(&with_pattern),
+        stems_and_classes(&no_pattern),
+        "authored pattern {with_pattern} vs wildcards {no_pattern}"
+    );
+}
+
+fn stems_and_classes(answer: &Value) -> Vec<(String, String, usize)> {
+    let mut out: Vec<_> = choices(answer)
+        .iter()
+        .map(|c| {
+            (
+                c["stem"].as_str().unwrap().to_string(),
+                c["class"]["id"].as_str().unwrap().to_string(),
+                c["parse"]["morphemes"].as_array().unwrap().len(),
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Each returned choice re-parses the word as a real root in its class, and a class not returned does not.
+#[test]
+fn every_choice_reparses_in_its_class() {
+    let session = session(GUESSING);
+    let answer = one(&session, "dad");
+    for choice in choices(&answer) {
+        let again = ask(
+            &session,
+            "stems",
+            json!({"word": "dad", "stem": choice["stem"], "class": choice["class"]["id"]}),
+        );
+        assert_eq!(again["status"], "choices", "{choice} {again}");
+        assert_eq!(
+            choices(&again)[0]["parse"]["morphemes"],
+            choice["parse"]["morphemes"]
+        );
+    }
+    // The verb class takes no noun suffix, so "da" in it does not give "dad".
+    let verb = choices(&answer)
+        .iter()
+        .find(|c| c["class"]["pos"]["label"] == "V")
+        .expect("a verb choice")["class"]["id"]
+        .clone();
+    let no = ask(
+        &session,
+        "stems",
+        json!({"word": "dad", "stem": "da", "class": verb}),
+    );
+    assert_eq!(no["status"], "none", "{no}");
+}
+
+#[test]
+fn a_word_that_parses_says_why_nothing_is_offered() {
+    let answer = one(&session(GUESSING), "ga");
+    assert_eq!(answer["status"], "accepted", "{answer}");
+    assert_eq!(answer["reason"], "already_parses", "{answer}");
 }
 
 #[test]
 fn the_preview_says_whether_the_word_parses_with_one_stem_in_one_class() {
     let session = session(GUESSING);
     let proposal = one(&session, "dad");
-    let first = &choices(&proposal)[0];
+    let first = choices(&proposal)
+        .iter()
+        .find(|c| c["class"]["pos"]["label"] == "N")
+        .expect("a noun choice");
     let class = first["class"]["id"].clone();
     let yes = ask(
         &session,
@@ -214,8 +298,12 @@ fn limit_sets_the_choices_per_word() {
     let default = ask(&session, "stems", json!({"words": ["dad"]}));
     assert_eq!(choices(&default["results"][0]).len(), 3, "{default}");
     let five = ask(&session, "stems", json!({"words": ["dad"], "limit": 5}));
-    assert_eq!(choices(&five["results"][0]).len(), 4, "{five}");
-    assert_eq!(five["results"][0]["complete"], true, "{five}");
+    // Five readings exist in all, so a limit of five loses none and the search ends of itself.
+    assert_eq!(choices(&five["results"][0]).len(), 5, "{five}");
+    assert!(five["results"][0].get("stopReason").is_none(), "{five}");
+    let four = ask(&session, "stems", json!({"words": ["dad"], "limit": 4}));
+    assert_eq!(choices(&four["results"][0]).len(), 4, "{four}");
+    assert_eq!(four["results"][0]["stopReason"], "max_choices", "{four}");
     let one = ask(&session, "stems", json!({"words": ["dad"], "limit": 1}));
     assert_eq!(choices(&one["results"][0]).len(), 1, "{one}");
     assert_eq!(one["results"][0]["stopReason"], "max_choices", "{one}");
@@ -330,17 +418,22 @@ fn a_choice_class_is_a_proper_noun_only_where_the_grammar_flags_its_part_of_spee
     let flagged = one(&flagged_session(&["posN"]), "dad");
     let list = choices(&flagged);
     assert!(!list.is_empty(), "{flagged}");
-    for choice in list {
+    for choice in list.iter().filter(|c| c["class"]["pos"]["label"] == "N") {
         assert_eq!(choice["class"]["properNoun"], true, "{flagged}");
         // The flag rides beside the class fields, not instead of them.
         assert!(choice["class"]["id"].is_string(), "{flagged}");
     }
     let other = one(&flagged_session(&["posV"]), "dad");
     for choice in choices(&other) {
-        assert!(choice["class"].get("properNoun").is_none(), "{other}");
+        let verb = choice["class"]["pos"]["label"] == "V";
+        assert_eq!(choice["class"].get("properNoun").is_some(), verb, "{other}");
     }
     // A preview carries it too.
-    let class = choices(&flagged)[0]["class"]["id"].clone();
+    let first_noun = list
+        .iter()
+        .find(|c| c["class"]["pos"]["label"] == "N")
+        .expect("a noun choice");
+    let class = first_noun["class"]["id"].clone();
     let preview = ask(
         &flagged_session(&["posN"]),
         "stems",
@@ -376,7 +469,11 @@ fn the_choice_class_and_parse_keys_equal_what_describe_lists() {
     let describe = pg_service::ops::stems::describe();
     let session = flagged_session(&["posN"]);
     let proposal = one(&session, "dad");
-    let first = &choices(&proposal)[0];
+    // The flagged class (posN) carries every key, `properNoun` included.
+    let first = choices(&proposal)
+        .iter()
+        .find(|choice| choice["class"]["properNoun"] == true)
+        .expect("a proper-noun class choice");
     assert_eq!(keys(first), listed(&describe, "fields"), "{first}");
     assert_eq!(keys(&first["class"]), listed(&describe, "class"), "{first}");
     assert_eq!(keys(&first["parse"]), listed(&describe, "parse"), "{first}");
@@ -492,13 +589,6 @@ fn grown(classes: usize, suffixes: usize) -> String {
     xml
 }
 
-fn limits(answer: &Value) -> Vec<&str> {
-    answer["limits"]
-        .as_array()
-        .map(|l| l.iter().map(|v| v.as_str().unwrap()).collect())
-        .unwrap_or_default()
-}
-
 #[test]
 fn more_qualifying_choices_than_three_say_max_choices() {
     let session = session(&grown(1, 0));
@@ -506,20 +596,6 @@ fn more_qualifying_choices_than_three_say_max_choices() {
     assert_eq!(choices(&answer).len(), 3, "{answer}");
     assert_eq!(answer["complete"], false, "{answer}");
     assert_eq!(answer["stopReason"], "max_choices", "{answer}");
-}
-
-#[test]
-fn more_than_eight_guessed_stems_are_capped_and_said_so() {
-    let session = session(&grown(0, 9));
-    let answer = one(&session, "dadddddddddd");
-    assert!(limits(&answer).contains(&"stems_capped"), "{answer}");
-}
-
-#[test]
-fn more_than_sixty_four_classes_for_a_stem_are_capped_and_said_so() {
-    let session = session(&grown(70, 0));
-    let answer = one(&session, "dad");
-    assert!(limits(&answer).contains(&"classes_capped"), "{answer}");
 }
 
 #[test]
@@ -616,9 +692,9 @@ fn a_work_or_memory_bound_stops_a_proposal_with_its_own_reason() {
     assert_eq!(memory["stopReason"], "memory_limit", "{memory}");
 }
 
-/// Today a Noun pattern offers Noun classes only, so a grammar's ProperNoun class is never proposed; the wildcard guess change flips this.
+/// Every class gets a wildcard, so a grammar's ProperNoun class is proposed and flagged.
 #[test]
-fn a_noun_pattern_does_not_offer_the_proper_noun_class_yet() {
+fn the_proper_noun_class_is_proposed_and_flagged() {
     let xml = GUESSING
         .replacen(
             "</PartsOfSpeech>",
@@ -646,9 +722,158 @@ fn a_noun_pattern_does_not_offer_the_proper_noun_class_yet() {
     let answer = one(&session, "dad");
     let list = choices(&answer);
     assert!(!list.is_empty(), "{answer}");
+    let proper: Vec<&Value> = list
+        .iter()
+        .filter(|choice| choice["class"]["pos"]["label"] == "P")
+        .collect();
+    assert!(!proper.is_empty(), "{answer}");
     for choice in list {
-        assert_eq!(choice["class"]["pos"]["label"], "N", "{answer}");
-        assert!(choice["class"].get("properNoun").is_none(), "{answer}");
+        let is_proper = choice["class"]["pos"]["label"] == "P";
+        assert_eq!(
+            choice["class"].get("properNoun").is_some_and(|v| v == true),
+            is_proper,
+            "{answer}"
+        );
+    }
+}
+
+/// A stem that needs affixes from both strata: the class of the lower stratum takes the stem, and every choice re-parses.
+#[test]
+fn wildcards_respect_strata_and_every_choice_reparses() {
+    let session = session(TWO_STRATA);
+    let answer = one(&session, "tuzt");
+    assert_eq!(answer["status"], "choices", "{answer}");
+    for choice in choices(&answer) {
+        let again = ask(
+            &session,
+            "stems",
+            json!({"word": "tuzt", "stem": choice["stem"], "class": choice["class"]["id"]}),
+        );
+        assert_eq!(again["status"], "choices", "{choice} {again}");
+    }
+    // The lower stratum's verb class takes "mu" through both affixes; the upper stratum's noun class cannot.
+    let verb = choices(&answer)
+        .iter()
+        .find(|c| c["class"]["pos"]["label"] == "V")
+        .expect("a verb class")["class"]["id"]
+        .clone();
+    let both = ask(
+        &session,
+        "stems",
+        json!({"word": "tuzt", "stem": "tu", "class": verb}),
+    );
+    assert_eq!(both["status"], "choices", "{both}");
+    assert_eq!(
+        choices(&both)[0]["parse"]["morphemes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3,
+        "{both}"
+    );
+}
+
+fn many_classes(count: usize) -> String {
+    let features: String = (0..count)
+        .map(|i| format!(r#"<MorphologicalPhonologicalRuleFeature id="m{i}">M{i}</MorphologicalPhonologicalRuleFeature>"#))
+        .collect();
+    let entries: String = (0..count)
+        .map(|i| {
+            format!(
+                r#"<LexicalEntry id="e{i}" partOfSpeech="posN" ruleFeatures="m{i}"><Allomorphs><Allomorph id="a{i}"><PhoneticShape>ga</PhoneticShape></Allomorph></Allomorphs><Gloss>g{i}</Gloss></LexicalEntry>"#
+            )
+        })
+        .collect();
+    GUESSING
+        .replacen(
+            "<CharacterDefinitionTable",
+            &format!("<MorphologicalPhonologicalRuleFeatures>{features}</MorphologicalPhonologicalRuleFeatures><CharacterDefinitionTable"),
+            1,
+        )
+        .replacen("<LexicalEntries>", &format!("<LexicalEntries>{entries}"), 1)
+}
+
+#[test]
+fn more_classes_than_the_cap_gives_an_incomplete_answer_with_a_count_and_never_hangs() {
+    let session = session(&many_classes(600));
+    let classes = stem_classes(&ask(&session, "inventory", json!({}))).len();
+    assert!(classes > 512, "{classes}");
+    let answer = one(&session, "dad");
+    // The wire result: the cap is the stop, with the count left untried and the code in `limits`.
+    assert_eq!(answer["status"], "choices", "{answer}");
+    assert_eq!(answer["complete"], false, "{answer}");
+    assert_eq!(answer["stopReason"], "classes_capped", "{answer}");
+    assert!(limits(&answer).contains(&"classes_capped"), "{answer}");
+    // Each analysis word meets the classes it can unify with: what was tried (512) and what was not cover more than one word's classes.
+    let not_tried = answer["classesNotTried"].as_u64().unwrap() as usize;
+    assert!(512 + not_tried > classes, "{answer}");
+    // More than `limit` choices qualified too, and the cap still wins: one stopReason per word, a bound before the cap before `max_choices`.
+    assert_eq!(choices(&answer).len(), 3, "{answer}");
+}
+
+/// A shape-constrained authored pattern guesses alongside the wildcards, and its (stem, class) is not offered twice.
+#[test]
+fn an_authored_pattern_and_the_wildcards_give_one_choice_per_stem_and_class() {
+    let constrained = GUESSING.replacen(
+        r#"<Allomorph id="aPattern"><PhoneticShape>[Any]*</PhoneticShape></Allomorph>"#,
+        r#"<Allomorph id="aPattern"><PhoneticShape>d[Any]*</PhoneticShape></Allomorph><Allomorph id="aPlain"><PhoneticShape>gg</PhoneticShape></Allomorph>"#,
+        1,
+    );
+    assert_ne!(constrained, GUESSING, "the fixture edit must apply");
+    let session = session(&constrained);
+    let answer = one(&session, "dad");
+    assert_eq!(answer["status"], "choices", "{answer}");
+    let mut seen = std::collections::BTreeSet::new();
+    for choice in choices(&answer) {
+        assert!(
+            seen.insert((
+                choice["stem"].clone().to_string(),
+                choice["class"]["id"].clone().to_string()
+            )),
+            "offered twice: {answer}"
+        );
+    }
+    let plain = one(&self::session(GUESSING), "dad");
+    assert_eq!(stems_and_classes(&answer), stems_and_classes(&plain));
+}
+
+/// An unknown word comes back as its own stem, without segments a deletion rule may have hidden.
+#[test]
+fn a_surface_deleted_segment_is_not_part_of_the_proposed_stem() {
+    let session = session(DELETION);
+    let answer = one(&session, "tip");
+    let list = choices(&answer);
+    assert!(!list.is_empty(), "{answer}");
+    // The answer says a stem holding a surface-deleted segment was not looked for.
+    assert!(
+        limits(&answer).contains(&"hidden_segments_left_out"),
+        "{answer}"
+    );
+    for choice in list {
+        assert_eq!(choice["stem"], "tip", "{answer}");
+        assert_eq!(
+            choice["parse"]["morphemes"].as_array().unwrap().len(),
+            1,
+            "{answer}"
+        );
+    }
+}
+
+/// Where a segment has two spellings the stem is written the way the word was typed, and the stem previews back to it.
+#[test]
+fn a_proposed_stem_keeps_the_spelling_the_word_was_typed_in() {
+    let session = session(DELETION);
+    let answer = one(&session, "tib");
+    let list = choices(&answer);
+    assert!(!list.is_empty(), "{answer}");
+    for choice in list {
+        assert_eq!(choice["stem"], "tib", "{answer}");
+        let preview = ask(
+            &session,
+            "stems",
+            json!({"word": "tib", "stem": choice["stem"], "class": choice["class"]["id"]}),
+        );
+        assert_eq!(choices(&preview).len(), 1, "{preview}");
     }
 }
 
@@ -677,7 +902,7 @@ fn every_stems_choice_class_is_in_the_inventory_stem_classes() {
         let preview = ask(
             &session,
             "stems",
-            json!({"word": "dad", "stem": "da", "class": choices(&proposal)[0]["class"]["id"]}),
+            json!({"word": "dad", "stem": choices(&proposal)[0]["stem"], "class": choices(&proposal)[0]["class"]["id"]}),
         );
         assert!(listed.contains(&choices(&preview)[0]["class"]), "{preview}");
     }
@@ -758,4 +983,27 @@ fn a_work_bound_inside_the_stem_classes_is_an_incomplete_answer() {
     assert_eq!(cut["complete"], false, "{cut}");
     assert_eq!(cut["stopReason"], "work_limit", "{cut}");
     assert_eq!(stem_classes(&cut).len(), 1, "{cut}");
+}
+
+/// Where one character definition has an independent and a dependent spelling, the stem is spelled as the word was typed.
+#[test]
+fn a_proposed_stem_uses_the_vowel_sign_the_word_was_typed_with() {
+    let tamil = GUESSING.replacen(
+        "<Representation>d</Representation>",
+        "<Representation>\u{0B90}</Representation><Representation>\u{0BC8}</Representation>",
+        1,
+    );
+    assert_ne!(tamil, GUESSING, "the fixture edit must apply");
+    let session = session(&tamil);
+    let word = "\u{0BC8}a\u{0BC8}";
+    let answer = one(&session, word);
+    assert_eq!(answer["status"], "choices", "{answer}");
+    for choice in choices(&answer) {
+        let stem = choice["stem"].as_str().unwrap();
+        assert!(
+            !stem.contains('\u{0B90}'),
+            "independent vowel offered: {answer}"
+        );
+        assert!(stem.contains('\u{0BC8}'), "{answer}");
+    }
 }

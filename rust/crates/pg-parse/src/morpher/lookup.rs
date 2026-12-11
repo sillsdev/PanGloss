@@ -221,8 +221,6 @@ impl Morpher {
             let ResolvedRoot::Supplied(root) = root else {
                 continue;
             };
-            let mut nw = aw.clone_without_alternatives();
-            nw.source = Some(Rc::new(aw.clone()));
             let table = &g.char_tables[g.strata[root.stratum.0 as usize].table.0 as usize];
             let Ok(shape) = segment_with_features(g, table, &root.lexical_spelling) else {
                 continue;
@@ -234,17 +232,7 @@ impl Morpher {
                     shape.len() as u64,
                 );
             }
-            nw.shape = shape;
-            nw.stratum = root.stratum;
-            nw.syn_fs = root.syn_fs.clone();
-            nw.mpr = root.mpr.clone();
-            nw.flags.set_is_partial(false);
-            nw.root_allomorph = Some(AllomorphId::GUESSED);
-            nw.set_root_runtime_id(Some(root.realization_id.clone()));
-            nw.morphs = vec![
-                MorphRecord::new(AllomorphId::GUESSED, MorphemeId::GUESSED, 0)
-                    .with_runtime_root(RuntimeRoot::Supplied(root)),
-            ];
+            let nw = supplied_word(aw, root, shape);
             out.push(nw);
         }
         if let Some(lookup) = lookup.filter(|_| trace.captures_details()) {
@@ -432,3 +420,26 @@ impl Morpher {
 
 #[cfg(test)]
 mod root_cache_tests;
+
+/// The analysis word `aw` rerooted on the supplied `root`, whose stem is `shape`: what a real root's materialisation and a wildcard root's both produce.
+pub(crate) fn supplied_word(
+    aw: &Word,
+    root: pg_rules::word::SuppliedRootData,
+    shape: pg_shape::Shape,
+) -> Word {
+    // The clone drops alternatives and records `aw` as its source, the boundary `expand_alternatives` walks back from.
+    let mut nw = aw.clone_without_alternatives();
+    nw.source = Some(Rc::new(aw.clone()));
+    nw.shape = shape;
+    nw.stratum = root.stratum;
+    nw.syn_fs = root.syn_fs.clone();
+    nw.mpr = root.mpr.clone();
+    nw.flags.set_is_partial(false);
+    nw.root_allomorph = Some(AllomorphId::GUESSED);
+    nw.set_root_runtime_id(Some(root.realization_id.clone()));
+    nw.morphs = vec![
+        MorphRecord::new(AllomorphId::GUESSED, MorphemeId::GUESSED, 0)
+            .with_runtime_root(RuntimeRoot::Supplied(root)),
+    ];
+    nw
+}

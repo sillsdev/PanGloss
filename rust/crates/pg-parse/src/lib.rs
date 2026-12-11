@@ -32,7 +32,7 @@ pub use batch::{hc_parse_batch, BatchWordOutcome};
 pub use engine_config::EngineConfig;
 pub use identity::{AnalysisIdentity, IdentityError, MorphemeKey, IDENTITY_PROFILE};
 pub use morpher::options::{ParseOptions, ParseRun};
-pub use morpher::outcome::{ParseOutcome, StopReasons, TracedSynthesisOutcome};
+pub use morpher::outcome::{ParseOutcome, StopReasons, TracedSynthesisOutcome, WildcardReport};
 pub use morpher::{
     GenMorpheme, GenerateWordsOutcome, GenerateWordsStopReason, Morpher, SynthesisBudget,
 };
