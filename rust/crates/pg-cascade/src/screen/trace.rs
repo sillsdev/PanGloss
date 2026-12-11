@@ -9,6 +9,8 @@
 //! the stored ones reads the stored iteration the cycle maps it to. A cap hit while building the trace is kept with the
 //! layer it stopped at: a query that reads below that layer is `Undecided`, never `No`; one that reads above it is unaffected.
 
+use std::sync::Arc;
+
 use rustc_hash::FxHashMap;
 
 use super::{key, Screen, ScreenReason, Stop};
@@ -39,6 +41,8 @@ pub struct UTrace {
     empty: TokenNfa,
     /// The set labels of the word's automata; each query starts from a copy.
     pub(super) labels: LabelTable,
+    /// The built layer of each source layer a query carries, when the chain was built over composed layers.
+    positions: Option<Arc<[Option<usize>]>>,
 }
 
 impl UTrace {
@@ -52,11 +56,25 @@ impl UTrace {
             stopped: Some(ScreenReason::StepCap),
             empty: TokenNfa::empty(),
             labels: LabelTable::default(),
+            positions: None,
         }
     }
 
-    /// The automaton fed to layer `k` (`k == 0` is the result after layer 1), or why it is unknown.
+    /// Reads this trace by source layer: `positions[s]` is the built layer of carrier layer `s`, and no other layer is read.
+    pub fn by_source(&mut self, positions: Arc<[Option<usize>]>) {
+        self.positions = Some(positions);
+    }
+
+    /// The automaton fed to source layer `k` (`k == 0` is the result after layer 1), or why it is unknown.
     pub(super) fn fed_to(&self, k: usize) -> Result<&TokenNfa, Stop> {
+        let k = match &self.positions {
+            Some(p) => p
+                .get(k)
+                .copied()
+                .flatten()
+                .expect("the chain is read only at a carrier layer"),
+            None => k,
+        };
         if k == self.top {
             return Ok(&self.word);
         }
@@ -99,6 +117,7 @@ impl Screen {
             stopped: None,
             empty: TokenNfa::empty(),
             labels: LabelTable::default(),
+            positions: None,
         };
         if let Some(r) = self.refusal {
             tr.stopped = Some(r);

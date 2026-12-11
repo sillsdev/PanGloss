@@ -109,6 +109,22 @@ pub struct MarkedQuery {
 }
 
 impl MarkedQuery {
+    /// Another copy over the same tables with its own counters and scratch, for a second thread.
+    pub fn fork(&self) -> MarkedQuery {
+        MarkedQuery {
+            screen: self.screen.as_ref().map(Screen::fork),
+            refused: self.refused,
+            carriers: self.carriers,
+        }
+    }
+
+    /// Adds a fork's per-word counters to this query's.
+    pub fn absorb(&mut self, fork: &MarkedQuery) {
+        if let (Some(screen), Some(other)) = (&mut self.screen, &fork.screen) {
+            screen.absorb(&other.stats());
+        }
+    }
+
     /// Does some derivation of the word use a member? `Undecided` when a cap was hit.
     /// `trace` is the word's plain chain, built to [`QueryScreen::trace_depth`].
     pub(super) fn answer(&mut self, word: &[Token], trace: &UTrace) -> QueryAnswer {
@@ -128,6 +144,14 @@ impl MarkedQuery {
     /// Whether the query needs the word's plain chain: it is neither refused nor without carriers.
     pub(super) fn needs_trace(&self) -> bool {
         self.refused.is_none() && self.screen.as_ref().is_some_and(|s| s.refusal().is_none())
+    }
+
+    /// The source layers whose input the query reads from the plain chain.
+    pub(super) fn carrier_sources(&self) -> Vec<usize> {
+        self.screen
+            .as_ref()
+            .map(Screen::carrier_sources)
+            .unwrap_or_default()
     }
 
     /// How far down the plain chain the query reads.
@@ -155,6 +179,15 @@ impl MarkedQuery {
     pub fn carriers(&self) -> usize {
         self.carriers
     }
+}
+
+/// The source layers a plain chain must keep apart: `carriers`, each read on its own.
+pub(super) fn pinned_layers(len: usize, carriers: impl IntoIterator<Item = usize>) -> Vec<bool> {
+    let mut pinned = vec![false; len];
+    for c in carriers {
+        pinned[c] = true;
+    }
+    pinned
 }
 
 /// A layer that accepts nothing.
@@ -261,13 +294,13 @@ fn query_screen(
     let carriers = marked.len();
     let mut screen_caps = caps.screen;
     screen_caps.max_bytes = screen_caps.max_bytes.min(caps.total_table_bytes);
-    let mut pinned = vec![false; layers.len()];
-    for (li, _, _) in marked
-        .iter()
-        .filter(|_| fault != MarkFault::UnpinnedCarriers)
-    {
-        pinned[*li] = true;
-    }
+    let pinned = pinned_layers(
+        layers.len(),
+        marked
+            .iter()
+            .filter(|_| fault != MarkFault::UnpinnedCarriers)
+            .map(|(li, _, _)| *li),
+    );
     let plain = ScreenLayers::build_pinned(layers, caps.reduce, &pinned);
     let own: Vec<NfaLayer> = marked
         .iter()

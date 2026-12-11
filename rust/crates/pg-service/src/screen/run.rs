@@ -181,6 +181,7 @@ impl ScreenSession {
             words,
             &mut interned,
             MAX_CELL_BYTES,
+            threads,
             interrupt,
         );
         let mut screen = match &self.answerer {

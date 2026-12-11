@@ -1,6 +1,8 @@
 //! Many queries over one layer stack, answered a word at a time off one plain chain (#1078).
 
-use super::{MarkedQuery, QueryAnswer, QueryCaps, QueryReason};
+use std::sync::Arc;
+
+use super::{pinned_layers, MarkedQuery, QueryAnswer, QueryCaps, QueryReason};
 use crate::layer::{NfaLayer, ScreenLayers, Token};
 use crate::screen::trace::UTrace;
 use crate::screen::{Screen, ScreenStats};
@@ -9,28 +11,64 @@ use crate::screen::{Screen, ScreenStats};
 pub struct QuerySet {
     plain: Option<Screen>,
     members: Vec<MarkedQuery>,
-    /// How far down the plain chain any query reads.
+    /// How far down the plain chain any query reads, as a built layer of `plain`.
     depth: usize,
+    /// The built layer of each source layer some query carries, which is a layer of its own in `plain`.
+    positions: Arc<[Option<usize>]>,
 }
 
 impl QuerySet {
     /// The queries `members`, built over `layers`. The chain is only built when some query has a carrier.
     pub fn new(layers: &[NfaLayer], caps: QueryCaps, members: Vec<MarkedQuery>) -> QuerySet {
-        let depth = members
+        let source_depth = members
             .iter()
             .filter_map(MarkedQuery::trace_depth)
             .min()
             .unwrap_or(0);
+        let mut depth = source_depth;
+        let mut positions: Arc<[Option<usize>]> = Arc::from(Vec::new());
         let plain = members.iter().any(MarkedQuery::needs_trace).then(|| {
             let mut screen_caps = caps.screen;
             screen_caps.max_bytes = screen_caps.max_bytes.min(caps.total_table_bytes);
-            let built = ScreenLayers::build_per_layer(layers, caps.reduce);
+            // Runs of layers no query carries compose, as in each query's own chain: the trace is read only at carriers, which stay apart.
+            let pinned = pinned_layers(
+                layers.len(),
+                members.iter().flat_map(MarkedQuery::carrier_sources),
+            );
+            let built = ScreenLayers::build_pinned(layers, caps.reduce, &pinned);
+            positions = pinned
+                .iter()
+                .enumerate()
+                .map(|(s, &p)| p.then(|| built.position(s)))
+                .collect();
+            depth = built.position(source_depth);
             Screen::new(&built.refs(), screen_caps)
         });
         QuerySet {
             plain,
             members,
             depth,
+            positions,
+        }
+    }
+
+    /// Another set over the same tables with its own counters and scratch, for a second thread.
+    pub fn fork(&self) -> QuerySet {
+        QuerySet {
+            plain: self.plain.as_ref().map(Screen::fork),
+            members: self.members.iter().map(MarkedQuery::fork).collect(),
+            depth: self.depth,
+            positions: Arc::clone(&self.positions),
+        }
+    }
+
+    /// Adds a fork's per-word counters to this set's, as if it had answered those words too.
+    pub fn absorb(&mut self, fork: &QuerySet) {
+        if let (Some(plain), Some(other)) = (&mut self.plain, &fork.plain) {
+            plain.absorb(&other.stats());
+        }
+        for (m, f) in self.members.iter_mut().zip(&fork.members) {
+            m.absorb(f);
         }
     }
 
@@ -72,7 +110,11 @@ impl QuerySet {
             .enumerate()
             .any(|(i, m)| wanted(i) && m.needs_trace());
         let trace = match (&mut self.plain, need) {
-            (Some(plain), true) => Some(plain.trace(word, self.depth)),
+            (Some(plain), true) => {
+                let mut trace = plain.trace(word, self.depth);
+                trace.by_source(Arc::clone(&self.positions));
+                Some(trace)
+            }
             _ => None,
         };
         let empty = UTrace::unused();

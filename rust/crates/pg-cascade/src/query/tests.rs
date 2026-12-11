@@ -2,7 +2,10 @@
 use super::super::{
     BuildMeter, Input, NfaBuilder, NfaLayer, Output, QueryAnswer, QueryCaps, Tag, TokenSet,
 };
-use super::{with_query_screen, with_query_screen_fault, MarkFault, MarkSpec};
+use super::{
+    build_marked_query, with_query_screen, with_query_screen_fault, MarkFault, MarkSpec, QuerySet,
+};
+use crate::budget::Interrupt;
 fn layers() -> Vec<NfaLayer> {
     let mut m = BuildMeter::default_limits();
     // L0 lexicon: emits `a` tagged root 0.
@@ -241,4 +244,158 @@ fn a_carrier_left_inside_a_composed_run_is_caught() {
         planted.map_or(true, |got| got != want),
         "the unpinned carrier was not caught"
     );
+}
+
+fn changed(layers: &[usize]) -> MarkSpec {
+    MarkSpec {
+        changed_layers: layers.to_vec(),
+        ..MarkSpec::default()
+    }
+}
+
+fn root_mark() -> MarkSpec {
+    let mut spec = MarkSpec::default();
+    spec.tags.insert(Tag::root(0));
+    spec
+}
+
+fn rule_mark() -> MarkSpec {
+    let mut spec = MarkSpec::default();
+    spec.tags.insert(Tag::rule(0));
+    spec
+}
+
+/// Each query of `specs` answered inside one set, on composed and uncomposed layers, equals the query alone on uncomposed layers; `wanted` picks the members asked.
+fn set_equals_alone(
+    ls: &[NfaLayer],
+    specs: &[MarkSpec],
+    caps: QueryCaps,
+    wanted: impl Fn(usize) -> bool,
+) -> Vec<Option<QueryAnswer>> {
+    let words: [&[u32]; 5] = [&[0], &[1], &[0, 0], &[1, 0], &[1, 1, 0]];
+    let mut seen = Vec::new();
+    for set_caps in [uncomposed_with(caps), caps] {
+        let members = specs
+            .iter()
+            .map(|s| build_marked_query(ls, s, set_caps, &Interrupt::never()).unwrap())
+            .collect();
+        let mut set = QuerySet::new(ls, set_caps, members);
+        for w in words {
+            let together = set.answer(w, &wanted);
+            for (i, spec) in specs.iter().enumerate() {
+                let alone = wanted(i)
+                    .then(|| with_query_screen(ls, spec, uncomposed_with(caps), |q| q.answer(w)));
+                assert_eq!(together[i], alone, "query {i}, word {w:?}");
+            }
+            seen.extend(together);
+        }
+    }
+    seen
+}
+
+fn uncomposed_with(mut caps: QueryCaps) -> QueryCaps {
+    caps.reduce.max_compose_states = 0;
+    caps
+}
+
+/// Queries of one set share one composed plain chain, and each reads it at its own carrier.
+#[test]
+fn queries_sharing_a_composed_chain_answer_as_each_would_alone() {
+    let ls = composable_around_a_carrier();
+    let specs: Vec<MarkSpec> = [&[3usize][..], &[2], &[4], &[1, 4]]
+        .iter()
+        .map(|c| changed(c))
+        .collect();
+    set_equals_alone(&ls, &specs, QueryCaps::default(), |_| true);
+}
+
+#[test]
+fn a_set_with_a_layer_zero_carrier_and_a_deep_one_reads_each_at_its_own_layer() {
+    let ls = composable_around_a_carrier();
+    let specs = [root_mark(), changed(&[3])];
+    let seen = set_equals_alone(&ls, &specs, QueryCaps::default(), |_| true);
+    assert!(seen.contains(&Some(QueryAnswer::Maybe)));
+}
+
+#[test]
+fn a_set_with_a_last_layer_carrier_and_a_layer_zero_carrier() {
+    let ls = composable_around_a_carrier();
+    let last = ls.len() - 1;
+    set_equals_alone(
+        &ls,
+        &[changed(&[last]), root_mark()],
+        QueryCaps::default(),
+        |_| true,
+    );
+}
+
+#[test]
+fn a_set_of_overlapping_adjacent_carriers() {
+    let ls = composable_around_a_carrier();
+    set_equals_alone(
+        &ls,
+        &[changed(&[2, 3]), changed(&[3, 4])],
+        QueryCaps::default(),
+        |_| true,
+    );
+}
+
+#[test]
+fn a_set_answers_only_the_members_asked() {
+    let ls = composable_around_a_carrier();
+    let specs = [changed(&[1]), changed(&[5])];
+    let second = set_equals_alone(&ls, &specs, QueryCaps::default(), |m| m == 1);
+    assert!(second.iter().step_by(2).all(Option::is_none));
+    let first = set_equals_alone(&ls, &specs, QueryCaps::default(), |m| m == 0);
+    assert!(first.iter().skip(1).step_by(2).all(Option::is_none));
+    let none = set_equals_alone(&ls, &specs, QueryCaps::default(), |_| false);
+    assert!(none.iter().all(Option::is_none));
+}
+
+#[test]
+fn a_set_over_a_repeated_unit_with_a_carrier_in_it() {
+    let mut ls = layers();
+    let l3 = ls[3].clone();
+    ls.extend(std::iter::repeat_n(l3, 5));
+    let specs = [rule_mark(), root_mark(), changed(&[2])];
+    set_equals_alone(&ls, &specs, QueryCaps::default(), |_| true);
+}
+
+#[test]
+fn a_set_with_a_refused_member_answers_the_live_one_as_it_would_alone() {
+    let ls = composable_around_a_carrier();
+    let live = changed(&[3]);
+    let carrierless = changed(&[]);
+    let refused_caps = QueryCaps {
+        total_table_bytes: 1,
+        ..QueryCaps::default()
+    };
+    let refused = build_marked_query(&ls, &live, refused_caps, &Interrupt::never()).unwrap();
+    let members = vec![
+        refused,
+        build_marked_query(&ls, &live, QueryCaps::default(), &Interrupt::never()).unwrap(),
+        build_marked_query(&ls, &carrierless, QueryCaps::default(), &Interrupt::never()).unwrap(),
+    ];
+    let mut set = QuerySet::new(&ls, QueryCaps::default(), members);
+    let alone = with_query_screen(&ls, &live, QueryCaps::default(), |q| q.answer(&[1]));
+    let got = set.answer(&[1], |_| true);
+    assert!(matches!(got[0], Some(QueryAnswer::Undecided(_))), "{got:?}");
+    assert_eq!(got[1], Some(alone));
+    assert_eq!(got[2], Some(QueryAnswer::No));
+}
+
+#[test]
+fn a_cap_hit_in_the_shared_chain_is_undecided_for_every_carrier_below_it() {
+    let ls = composable_around_a_carrier();
+    let mut caps = QueryCaps::default();
+    caps.screen.max_steps = 1;
+    let specs = [root_mark(), changed(&[3])];
+    let seen = set_equals_alone(&ls, &specs, caps, |_| true);
+    assert!(
+        seen.iter()
+            .flatten()
+            .any(|a| matches!(a, QueryAnswer::Undecided(_))),
+        "{seen:?}"
+    );
+    assert!(!seen.contains(&Some(QueryAnswer::No)), "{seen:?}");
 }

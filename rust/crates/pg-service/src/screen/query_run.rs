@@ -1,5 +1,7 @@
 //! The queries of a screen: per word and named query, `maybe`, `no` or `undecided` (docs/formats/screen.md).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use web_time::Instant;
 
 use pg_cascade::screen::ScreenReason;
@@ -182,6 +184,7 @@ enum Slot {
 }
 
 /// Answers every query for every word, one plain chain per word and set of queries (#1078); queries needing no screen keep one answer for all rows.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run_queries(
     session: &ScreenSession,
     specs: &[QuerySpec],
@@ -189,6 +192,7 @@ pub(super) fn run_queries(
     words: &[Word],
     reasons: &mut Reasons,
     max_cell_bytes: u64,
+    threads: usize,
     interrupt: &Interrupt,
 ) -> (Vec<QueryRun>, Option<InterruptReason>) {
     if specs.is_empty() {
@@ -385,6 +389,7 @@ pub(super) fn run_queries(
                 &[job],
                 &mut slots,
                 &tokenized,
+                threads,
                 interrupt,
             ) {
                 stopped = Some(reason);
@@ -392,7 +397,7 @@ pub(super) fn run_queries(
         }
     }
     if stopped.is_none() {
-        if let Err(reason) = run_plans(session, &mut slots, &tokenized, interrupt) {
+        if let Err(reason) = run_plans(session, &mut slots, &tokenized, threads, interrupt) {
             stopped = Some(reason);
         }
     }
@@ -444,6 +449,7 @@ fn run_plans(
     session: &ScreenSession,
     slots: &mut [Slot],
     tokenized: &[Option<Tokenized>],
+    threads: usize,
     interrupt: &Interrupt,
 ) -> Result<(), InterruptReason> {
     if !slots.iter().any(|slot| matches!(slot, Slot::Screen(_))) {
@@ -492,6 +498,7 @@ fn run_plans(
                 build,
                 slots,
                 tokenized,
+                threads,
                 interrupt,
             )?;
             (bytes, build) = (0, 0.0);
@@ -501,7 +508,7 @@ fn run_plans(
         let started = Instant::now();
         let set = QuerySet::new(&analyzer.layers, caps, members);
         build += started.elapsed().as_secs_f64();
-        run_members(set, &jobs, build, slots, tokenized, interrupt)?;
+        run_members(set, &jobs, build, slots, tokenized, threads, interrupt)?;
     }
     Ok(())
 }
@@ -513,6 +520,7 @@ fn run_set(
     jobs: &[Job],
     slots: &mut [Slot],
     tokenized: &[Option<Tokenized>],
+    threads: usize,
     interrupt: &Interrupt,
 ) -> Result<(), InterruptReason> {
     let started = Instant::now();
@@ -527,43 +535,47 @@ fn run_set(
         .collect::<Result<Vec<_>, _>>()?;
     let set = QuerySet::new(layers, caps, members);
     let build = started.elapsed().as_secs_f64();
-    run_members(set, jobs, build, slots, tokenized, interrupt)
+    run_members(set, jobs, build, slots, tokenized, threads, interrupt)
 }
 
-/// Runs the words over `set`, whose queries are `jobs` in order, and records each query's answers and counters.
-fn run_members(
-    mut set: QuerySet,
-    jobs: &[Job],
-    build: f64,
-    slots: &mut [Slot],
+/// One word's answers, per job of the set; `None` when no job needs the word.
+type WordAnswers = Option<Vec<Option<QueryAnswer>>>;
+
+/// Words a worker takes at a time, and between two asks of the interrupt.
+const WORDS_PER_POLL: usize = 256;
+
+/// Answers the words `range` on `set`, stopping with the reason when `interrupt` fires.
+fn answer_words(
+    set: &mut QuerySet,
+    needs: &[Vec<bool>],
     tokenized: &[Option<Tokenized>],
+    range: std::ops::Range<usize>,
     interrupt: &Interrupt,
-) -> Result<(), InterruptReason> {
-    let mut run_seconds = 0.0;
-    let mut wanted = vec![false; jobs.len()];
-    for (i, t) in tokenized.iter().enumerate() {
-        if i % WORDS_PER_POLL == 0 {
-            if let Some(reason) = interrupt.why() {
-                return Err(reason);
-            }
-        }
-        let Some(Tokenized::Tokens(tokens)) = t else {
-            continue;
-        };
-        let mut any = false;
-        for (w, &(si, _)) in wanted.iter_mut().zip(jobs) {
-            *w = match &slots[si] {
-                Slot::Screen(plan) => plan.needs[i],
-                Slot::Done(_) => false,
+) -> Result<Vec<WordAnswers>, InterruptReason> {
+    if let Some(reason) = interrupt.why() {
+        return Err(reason);
+    }
+    let mut wanted = vec![false; needs.len()];
+    Ok(range
+        .map(|i| {
+            let Some(Tokenized::Tokens(tokens)) = &tokenized[i] else {
+                return None;
             };
-            any |= *w;
-        }
-        if !any {
-            continue;
-        }
-        let started = Instant::now();
-        let answers = set.answer(tokens, |m| wanted[m]);
-        run_seconds += started.elapsed().as_secs_f64();
+            let mut any = false;
+            for (w, n) in wanted.iter_mut().zip(needs) {
+                *w = n[i];
+                any |= *w;
+            }
+            any.then(|| set.answer(tokens, |m| wanted[m]))
+        })
+        .collect())
+}
+
+/// Records one block of answers, the words from `start` on, into the plans of `jobs`.
+fn record(slots: &mut [Slot], jobs: &[Job], start: usize, block: Vec<WordAnswers>) {
+    for (offset, answers) in block.into_iter().enumerate() {
+        let Some(answers) = answers else { continue };
+        let i = start + offset;
         for (&(si, pi), answer) in jobs.iter().zip(answers) {
             let (Slot::Screen(plan), Some(a)) = (&mut slots[si], answer) else {
                 continue;
@@ -579,6 +591,111 @@ fn run_members(
             });
         }
     }
+}
+
+/// Answers every word on up to `threads` workers, each on its own fork of `set`, recording each block as it arrives.
+fn run_blocks(
+    set: &mut QuerySet,
+    jobs: &[Job],
+    slots: &mut [Slot],
+    needs: &[Vec<bool>],
+    tokenized: &[Option<Tokenized>],
+    threads: usize,
+    interrupt: &Interrupt,
+) -> Result<(), InterruptReason> {
+    let len = tokenized.len();
+    let blocks = len.div_ceil(WORDS_PER_POLL);
+    let range = |block: usize| block * WORDS_PER_POLL..((block + 1) * WORDS_PER_POLL).min(len);
+    let workers = threads.min(blocks);
+    if workers <= 1 {
+        for block in 0..blocks {
+            let range = range(block);
+            let start = range.start;
+            let answers = answer_words(set, needs, tokenized, range, interrupt)?;
+            record(slots, jobs, start, answers);
+        }
+        return Ok(());
+    }
+    let next = AtomicUsize::new(0);
+    let (sender, receiver) = std::sync::mpsc::channel::<(usize, Vec<WordAnswers>)>();
+    let done: Vec<(QuerySet, Option<InterruptReason>)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                let mut fork = set.fork();
+                let (next, sender) = (&next, sender.clone());
+                scope.spawn(move || {
+                    let mut stopped = None;
+                    loop {
+                        let block = next.fetch_add(1, Ordering::Relaxed);
+                        if block >= blocks {
+                            break;
+                        }
+                        let range = range(block);
+                        let start = range.start;
+                        match answer_words(&mut fork, needs, tokenized, range, interrupt) {
+                            Ok(answers) => {
+                                if sender.send((start, answers)).is_err() {
+                                    break;
+                                }
+                            }
+                            Err(reason) => {
+                                stopped = Some(reason);
+                                break;
+                            }
+                        }
+                    }
+                    (fork, stopped)
+                })
+            })
+            .collect();
+        drop(sender);
+        for (start, answers) in receiver {
+            record(slots, jobs, start, answers);
+        }
+        handles
+            .into_iter()
+            .map(|h| {
+                h.join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    });
+    let mut stopped = None;
+    for (fork, why) in done {
+        set.absorb(&fork);
+        stopped = stopped.or(why);
+    }
+    stopped.map_or(Ok(()), Err)
+}
+
+/// Runs the words over `set`, whose queries are `jobs` in order, on up to `threads` workers (each on its own fork of `set`), and records each query's answers and counters. Each block is recorded as it arrives, so only the blocks in flight are held.
+#[allow(clippy::too_many_arguments)]
+fn run_members(
+    mut set: QuerySet,
+    jobs: &[Job],
+    build: f64,
+    slots: &mut [Slot],
+    tokenized: &[Option<Tokenized>],
+    threads: usize,
+    interrupt: &Interrupt,
+) -> Result<(), InterruptReason> {
+    let started = Instant::now();
+    // the plans' `needs` are read by the workers while the plans take the answers, so they are lent out for the run
+    let needs: Vec<Vec<bool>> = jobs
+        .iter()
+        .map(|&(si, _)| match &mut slots[si] {
+            Slot::Screen(plan) => std::mem::take(&mut plan.needs),
+            Slot::Done(_) => unreachable!("a job belongs to a plan"),
+        })
+        .collect();
+    let outcome = run_blocks(&mut set, jobs, slots, &needs, tokenized, threads, interrupt);
+    for (&(si, _), n) in jobs.iter().zip(needs) {
+        if let Slot::Screen(plan) = &mut slots[si] {
+            plan.needs = n;
+        }
+    }
+    outcome?;
+    let run_seconds = started.elapsed().as_secs_f64();
     let share = 1.0 / jobs.len().max(1) as f64;
     for (m, &(si, pi)) in jobs.iter().enumerate() {
         let Slot::Screen(plan) = &mut slots[si] else {
@@ -647,9 +764,6 @@ fn finish(
         head: head_json,
     }
 }
-
-/// Words a query answers between two asks of the interrupt.
-const WORDS_PER_POLL: usize = 256;
 
 /// The refusal code of a query a stop ended before it answered: `stopped.deadline` or `stopped.cancelled`.
 fn stop_code(reason: InterruptReason) -> String {
