@@ -741,7 +741,7 @@ pub(crate) fn allomorph_morpheme(g: &Grammar, a: AllomorphId) -> Option<Morpheme
 pub(crate) fn resolve_choice(
     g: &Grammar,
     choice: &ExpectedMorph,
-) -> Result<engine::Pin, WhyNotError> {
+) -> Result<engine::pins::Pin, WhyNotError> {
     let morpheme = resolve_morpheme(g, choice)?;
     let allomorph = match &choice.allomorph {
         None => None,
@@ -767,7 +767,7 @@ pub(crate) fn resolve_choice(
             Some(id)
         }
     };
-    Ok(engine::Pin {
+    Ok(engine::pins::Pin {
         morpheme,
         allomorph,
     })
@@ -841,8 +841,11 @@ pub fn select_best(results: &[CandidateResult]) -> Option<usize> {
 }
 
 /// Every concrete sequence a candidate expands to: one choice per position, in position order.
-fn expand(g: &Grammar, cand: &Candidate) -> Result<Vec<engine::ResolvedSequence>, WhyNotError> {
-    let mut out = vec![engine::ResolvedSequence {
+fn expand(
+    g: &Grammar,
+    cand: &Candidate,
+) -> Result<Vec<engine::pins::ResolvedSequence>, WhyNotError> {
+    let mut out = vec![engine::pins::ResolvedSequence {
         pins: Vec::new(),
         choices: Vec::new(),
     }];
@@ -850,7 +853,7 @@ fn expand(g: &Grammar, cand: &Candidate) -> Result<Vec<engine::ResolvedSequence>
         let mut next = Vec::with_capacity(out.len() * position.len());
         for prefix in &out {
             for choice in position {
-                let mut seq = engine::ResolvedSequence {
+                let mut seq = engine::pins::ResolvedSequence {
                     pins: prefix.pins.clone(),
                     choices: prefix.choices.clone(),
                 };
@@ -860,7 +863,7 @@ fn expand(g: &Grammar, cand: &Candidate) -> Result<Vec<engine::ResolvedSequence>
             }
         }
         out = next;
-        if out.len() > engine::MAX_SEQUENCES {
+        if out.len() > engine::pins::MAX_SEQUENCES {
             break;
         }
     }
@@ -875,12 +878,12 @@ fn answer(
     cand: &Candidate,
 ) -> Result<WhyNotOutcome, WhyNotError> {
     let sequences = expand(g, cand)?;
-    if sequences.len() > engine::MAX_SEQUENCES {
+    if sequences.len() > engine::pins::MAX_SEQUENCES {
         return Ok(WhyNotOutcome::Unknown(Stop {
             reason: StopReason::ChoicesCapped,
             note: Some(format!(
                 "the choices multiply to more than {} sequences",
-                engine::MAX_SEQUENCES
+                engine::pins::MAX_SEQUENCES
             )),
         }));
     }
