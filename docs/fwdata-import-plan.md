@@ -24,8 +24,7 @@ gaps relative to HCLoader's export, and a missing variant-entry affix-rule allom
 
 Today PanGloss ingests a HermitCrab grammar XML file exported from a FieldWorks project by
 FieldWorks-side tooling (`Src/GenerateHCConfig`: `LcmCache` → `HCLoader.Load` →
-`XmlLanguageWriter.Save`), plus sidecar files (`*-lexical.json` gloss data, `*-realize.toml`
-feature maps). This plan replaces that input path: **PanGloss ingests the FieldWorks project
+`XmlLanguageWriter.Save`), plus sidecar files (`*-lexical.json` gloss data). This plan replaces that input path: **PanGloss ingests the FieldWorks project
 file (`.fwdata`) directly.**
 
 Why:
@@ -216,7 +215,6 @@ Baseline: `cargo test --workspace` green at branch point (verified).
 - pg-wasm: accept snapshot JSON (constructor overload), surface senses/gloss data to the
   demo (replaces `*-lexical.json`), and an add-to-dictionary path that appends to the
   snapshot and recompiles (replacing `augment_xml` byte-surgery on the XML path).
-- Realize-map enrichment from snapshot glosses (feeds `pg-realize::infer`).
 - XAMPLE-style backend over the same snapshot (reference: FieldWorks
   `M3ModelExportServices.cs` + `Src/Transforms/Application/FxtM3ParserToXAmple*.xsl`).
 - Consider `.fwbackup` (zip) input support.

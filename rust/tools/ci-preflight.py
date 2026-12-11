@@ -231,7 +231,7 @@ def self_test():
     rules = parse_map(
         "rules:\n  - id: tools-a\n    why: read by nothing\n    paths:\n      - rust/tools/a-*.ps1\n"
         "      - rust/tools/tests/a.tests.ps1\n    jobs: [lint, windows]\n"
-        "  - id: wf\n    why: own trigger\n    paths:\n      - .github/workflows/gf-ci.yml\n    jobs: [lint]\n"
+        "  - id: wf\n    why: own trigger\n    paths:\n      - .github/workflows/macos-smoke.yml\n    jobs: [lint]\n"
     )
     assert validate_shape(rules) == [], validate_shape(rules)
     cases = [
@@ -257,13 +257,13 @@ def self_test():
         (["conformance-staging/x/STAGING.md"], "all", None),
         (["rust/tools/a-one.ps1"], "mapped", ["lint", "windows"]),
         (["rust/tools/a-one.ps1", "docs/a.md"], "mapped", ["lint", "windows"]),
-        (["rust/tools/a-one.ps1", ".github/workflows/gf-ci.yml"], "mapped", ["lint", "windows"]),
+        (["rust/tools/a-one.ps1", ".github/workflows/macos-smoke.yml"], "mapped", ["lint", "windows"]),
         (["rust/tools/a-one.ps1", "rust/tools/pg.ps1"], "all", None),
         (["rust/tools/b-new.ps1"], "all", None),
         ([".github/workflows/rust-ci.yml"], "all", None),
         (["rust/tools/ci-preflight.py"], "all", None),
         (["rust/tools/a-sub/x.ps1"], "all", None),
-        ([".github/workflows/gf-ci.yml"], "mapped", ["lint"]),
+        ([".github/workflows/macos-smoke.yml"], "mapped", ["lint"]),
         (["totally/new/path.txt"], "all", None),
     ]
     for paths, scope, jobs in cases:

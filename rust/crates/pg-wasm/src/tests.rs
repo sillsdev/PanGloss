@@ -1,6 +1,6 @@
 use super::*;
 
-// A small, hand-built, original HermitCrab XML fixture, just enough to exercise affix_glosses/build_realize_map; PanGlossGrammar's wasm-bindgen methods can't easily be driven from a plain cargo test, so these tests target the plain-Rust helpers directly.
+// A small, hand-built, original HermitCrab XML fixture, just enough to exercise the work-limit constructors; PanGlossGrammar's wasm-bindgen methods can't easily be driven from a plain cargo test, so these tests target the plain-Rust helpers directly.
 const TEST_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <HermitCrabInput>
   <Language>
@@ -67,54 +67,9 @@ const TEST_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 "#;
 
 #[test]
-fn affix_glosses_includes_rule_glosses_but_not_root_glosses() {
-    let g = pg_grammar::load(TEST_XML).expect("test fixture loads");
-    let glosses = affix_glosses(&g);
-    assert!(
-        glosses.iter().any(|s| s == "pl"),
-        "the plural rule's gloss must be included: {glosses:?}"
-    );
-    assert!(
-        !glosses.iter().any(|s| s == "house"),
-        "a lexical-entry (root) gloss must not be treated as an affix gloss: {glosses:?}"
-    );
-}
-
-#[test]
-fn build_realize_map_infers_from_affix_glosses_when_no_sidecar() {
-    let g = pg_grammar::load(TEST_XML).expect("test fixture loads");
-    let map = build_realize_map(&g, None).expect("builds base map");
-    assert_eq!(
-        map.lookup("pl"),
-        Some(pg_realize::FeatureAssignment::Num(pg_realize::Num::Pl)),
-        "the built-in English alias table must recognize the affix rule's 'pl' gloss"
-    );
-}
-
-#[test]
-fn build_realize_map_lets_sidecar_override_the_inferred_base() {
-    let g = pg_grammar::load(TEST_XML).expect("test fixture loads");
-    let sidecar = "[features]\n\"pl\" = \"Ignore\"\n";
-    let map = build_realize_map(&g, Some(sidecar)).expect("builds overridden map");
-    assert_eq!(
-        map.lookup("pl"),
-        Some(pg_realize::FeatureAssignment::Ignore),
-        "an explicit sidecar mapping must win over the inferred base for the same gloss key"
-    );
-}
-
-#[test]
-fn build_realize_map_treats_blank_sidecar_the_same_as_none() {
-    let g = pg_grammar::load(TEST_XML).expect("test fixture loads");
-    let with_none = build_realize_map(&g, None).expect("builds with None");
-    let with_blank = build_realize_map(&g, Some("   \n")).expect("builds with blank sidecar");
-    assert_eq!(with_none, with_blank);
-}
-
-#[test]
 fn without_work_limits_removes_the_cap_that_new_keeps() {
-    let limited = PanGlossGrammar::new(TEST_XML, None).expect("loads");
-    let unlimited = PanGlossGrammar::without_work_limits(TEST_XML, None).expect("loads");
+    let limited = PanGlossGrammar::new(TEST_XML).expect("loads");
+    let unlimited = PanGlossGrammar::without_work_limits(TEST_XML).expect("loads");
     assert_eq!(*limited.session.config(), pg_parse::EngineConfig::browser());
     assert_eq!(
         *unlimited.session.config(),
@@ -127,7 +82,7 @@ fn wide_mpr_browser_payload_round_trips_supplied_generation() {
     let fixture =
         pg_conformance_fixtures::require_fixture("edge-cases", "mpr-wide-inflection-classes");
     let xml = fixture.load_grammar_xml();
-    let host = PanGlossGrammar::without_work_limits(&xml, None).unwrap();
+    let host = PanGlossGrammar::without_work_limits(&xml).unwrap();
     let signature = host
         .session
         .lexicon()
@@ -264,7 +219,7 @@ fn every_service_transcript_replays_on_the_browser_session() {
             None => service.join("../pg-parse/tests/data/trace-family.xml"),
         };
         let xml = std::fs::read_to_string(project).unwrap();
-        let host = PanGlossGrammar::new(&xml, None).expect("the transcript's grammar loads");
+        let host = PanGlossGrammar::new(&xml).expect("the transcript's grammar loads");
         if let Err(failure) =
             transcript::run_transcript(&mut in_process::InProcess(host.session()), &name, &text)
         {

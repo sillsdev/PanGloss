@@ -16,7 +16,7 @@ use crate::{
     parse_word_mem_cap, parse_work_cap, retire, validate_details, DEFAULT_WORK_CAP,
 };
 
-/// `parse <grammar> <word> [flags...]`: traces, glosses, and/or realizes exactly one word's analyses. Flag semantics are detailed in the top-level usage banner; `--gloss`/`--natural-gloss` never touch the `word\tsignature` parity line, and a missing default-resolved realize-map sidecar degrades to empty while an explicitly named one failing is a hard error.
+/// `parse <grammar> <word> [flags...]`: traces and/or glosses exactly one word's analyses. Flag semantics are detailed in the top-level usage banner; `--gloss` never touches the `word\tsignature` parity line.
 pub(crate) fn run_parse(args: &[String]) -> Result<(), String> {
     let parsed = cli_args::parse("parse", args)?;
     diagnostic::with_options(&parsed, run_parse_impl)
@@ -30,8 +30,6 @@ fn run_parse_impl(
     let mut json_trace = false;
     let mut trace_details = false;
     let mut gloss = false;
-    let mut natural_gloss: Option<String> = None;
-    let mut realize_map_arg: Option<String> = None;
     let mut guess_arg: Option<bool> = None;
     let mut redundant_deletions_arg: Option<bool> = None;
     let mut work_cap = DEFAULT_WORK_CAP;
@@ -60,8 +58,6 @@ fn run_parse_impl(
             "--json" => json_trace = true,
             "--trace-details" => trace_details = true,
             "--gloss" => gloss = true,
-            "--natural-gloss" => natural_gloss = Some(flag.arg().to_string()),
-            "--realize-map" => realize_map_arg = Some(flag.arg().to_string()),
             "--guess" => guess_arg = parsed.boolean("--guess"),
             "--remove-redundant-deletion-unapplications" => {
                 redundant_deletions_arg =
@@ -103,28 +99,14 @@ fn run_parse_impl(
             "--json writes the trace as JSON, so it needs --trace",
         ));
     }
-    validate_details(
-        trace_dest.is_some(),
-        json_trace,
-        trace_details,
-        gloss || natural_gloss.is_some(),
-    )?;
-    if let Some(v) = &natural_gloss {
-        if v != "eng" {
-            return Err(format!(
-                "unsupported --natural-gloss value: {v} (supported: eng)"
-            ));
-        }
-    }
+    validate_details(trace_dest.is_some(), json_trace, trace_details, gloss)?;
     let [grammar_path, word] = parsed.positionals() else {
         unreachable!("the parser enforces parse's two positionals");
     };
 
     let mut diagnostic_slots = None;
     let (grammar, warnings, trace_metadata) = if let Some(options) = &diagnostic {
-        options.distinct_from(
-            std::iter::once(grammar_path.as_str()).chain(realize_map_arg.as_deref()),
-        )?;
+        options.distinct_from(std::iter::once(grammar_path.as_str()))?;
         let (loaded, slots) = load_diagnostic_grammar(grammar_path)?;
         diagnostic_slots = Some(slots);
         (
@@ -143,18 +125,6 @@ fn run_parse_impl(
         (grammar, warnings, rich_trace::TraceMetadata::default())
     };
     grammar_health::echo_load_warnings(&warnings);
-    // --natural-gloss=eng setup built once up front, since neither the embedded table nor the sidecar map depends on the word being parsed.
-    let natural: Option<(pg_realize::TableRealizer, pg_realize::RealizeMap)> = match &natural_gloss
-    {
-        None => None,
-        Some(_) => {
-            let realizer = pg_realize::TableRealizer::new()
-                .map_err(|e| format!("load embedded natural-gloss assets: {e}"))?;
-            let map = load_realize_map(grammar_path, realize_map_arg.as_deref())?;
-            Some((realizer, map))
-        }
-    };
-
     let config = crate::engine_config(work_cap, word_mem_cap, word_timeout)
         .with_redundant_deletions(redundant_deletions_arg)
         .with_guess(guess_arg);
@@ -170,13 +140,7 @@ fn run_parse_impl(
         println!("{}\t{}", word, outcome.signature());
         print_guessed_line(guess, outcome.guessed);
         println!("{}", work_line(outcome.work_steps, work_cap));
-        print_realize_lines(
-            session.grammar(),
-            &outcome.structured,
-            word,
-            gloss,
-            natural.as_ref(),
-        );
+        print_gloss_lines(session.grammar(), &outcome.structured, word, gloss);
         let rendered = match sink.root() {
             Some(root) => trace_render::render_text(session.grammar(), &sink, root),
             None => String::new(), // no strata / invalid shape: nothing was ever traced
@@ -217,7 +181,7 @@ fn run_parse_impl(
         trace.finish()?;
         println!("{}\t{}", word, outcome.signature());
         print_guessed_line(guess, outcome.guessed);
-        print_realize_lines(&grammar, &outcome.structured, word, gloss, natural.as_ref());
+        print_gloss_lines(&grammar, &outcome.structured, word, gloss);
         if let Some(note) = incomplete_parse_note(outcome.stop_reasons()) {
             crate::grammar_health::echo_note(&format!("pangloss parse: {note}"));
         }
@@ -246,13 +210,7 @@ fn run_parse_impl(
     if let Some(costs) = &parts.rule_costs {
         println!("ruleCosts:\t{costs}");
     }
-    print_realize_lines(
-        session.grammar(),
-        &parts.structured,
-        word,
-        gloss,
-        natural.as_ref(),
-    );
+    print_gloss_lines(session.grammar(), &parts.structured, word, gloss);
     if let (Some(dest), Document::Tree(tree)) = (trace_dest, parts.document) {
         write_document(&dest, tree)?;
     }
@@ -344,64 +302,15 @@ fn print_guessed_line(guess_requested: bool, guessed: bool) {
 /// The stderr marker for analyses guessed because the project, not the command line, enabled guessing.
 const GUESSED_NOTE: &str = "note: these analyses were guessed from a lexical pattern, not found in the lexicon; the project's GuessRoots setting enabled guessing, and --guess=false turns it off";
 
-/// For each analysis, optionally prints a `gloss:` line then an `eng:` line, interleaved per analysis (not two separate passes) so a reader can tell which `eng:` line goes with which `gloss:` line; reads `.structured`, not `.analyses`, since `gloss_bundle` needs numeric morpheme ordinals.
-fn print_realize_lines(
-    grammar: &Grammar,
-    structured: &[WordAnalysis],
-    word: &str,
-    gloss: bool,
-    natural: Option<&(pg_realize::TableRealizer, pg_realize::RealizeMap)>,
-) {
+/// For each analysis, prints a `gloss:` line when `--gloss` was given; reads `.structured`, not `.analyses`, since `gloss_bundle` needs numeric morpheme ordinals.
+fn print_gloss_lines(grammar: &Grammar, structured: &[WordAnalysis], word: &str, gloss: bool) {
+    if !gloss {
+        return;
+    }
     for analysis in structured {
         let bundle = pg_realize::gloss_bundle(grammar, analysis);
-        if gloss {
-            println!("gloss:\t{}", pg_realize::leipzig(&bundle, word));
-        }
-        if let Some((realizer, map)) = natural {
-            let ir = pg_realize::to_ir(&bundle, map, word);
-            let realization = pg_realize::Realizer::realize(realizer, &ir);
-            if realization.residue.is_empty() {
-                println!("eng:\t{}", realization.text);
-            } else {
-                println!(
-                    "eng:\t{} ({})",
-                    realization.text,
-                    realization.residue.join("-")
-                );
-            }
-        }
+        println!("gloss:\t{}", pg_realize::leipzig(&bundle, word));
     }
-}
-
-/// Resolves and loads the `--natural-gloss=eng` sidecar map: an explicit `--realize-map` path wins when given, else the default is derived from the grammar path's stem; an explicit path or a parse failure is a hard error, but a missing default-resolved path degrades to `RealizeMap::empty()`.
-fn load_realize_map(
-    grammar_path: &str,
-    explicit_arg: Option<&str>,
-) -> Result<pg_realize::RealizeMap, String> {
-    let (path, explicit) = match explicit_arg {
-        Some(p) => (std::path::PathBuf::from(p), true),
-        None => (default_realize_map_path(grammar_path), false),
-    };
-    if !path.exists() {
-        if explicit {
-            return Err(crate::cli_error::usage(format!(
-                "--realize-map file not found: {}",
-                path.display()
-            )));
-        }
-        return Ok(pg_realize::RealizeMap::empty());
-    }
-    let text = fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
-    pg_realize::RealizeMap::parse(&text).map_err(|e| format!("parse {}: {e}", path.display()))
-}
-
-/// `<grammar-dir>/<grammar-stem-with-"-hc"-suffix-stripped>-realize.toml`.
-fn default_realize_map_path(grammar_path: &str) -> std::path::PathBuf {
-    let path = std::path::Path::new(grammar_path);
-    let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-    let stem = stem.strip_suffix("-hc").unwrap_or(stem);
-    dir.join(format!("{stem}-realize.toml"))
 }
 
 #[cfg(test)]

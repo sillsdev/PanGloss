@@ -36,7 +36,7 @@ The concrete HermitCrab `Morpheme` class exposes `Id` as an unconstrained nullab
 
 The XML loader assigns `LexEntry.Id` and affix/realizational-rule `Id` directly from the optional `<MorphemeId>` element. It does not reject a missing, empty, or duplicate value. See [`XmlLanguageLoader.cs`](../../machine/src/SIL.Machine.Morphology.HermitCrab/XmlLanguageLoader.cs), lines 435–442, 852–866, and 947–960.
 
-This is not merely theoretical. The repository's documented Indonesian grammar has `<MorphemeId>` unset for every morpheme, and existing conformance notes explain that raw ID-based signatures consequently collapse. See [`natural-glosses-plan.md`](../natural-glosses-plan.md), lines 59–65, and [`04-standard-fst-poc.md`](../../reports/04-standard-fst-poc.md), around line 504. Several checked-in edge grammars intentionally omit rule `MorphemeId` to preserve this production behavior; see [`strrep-identity/words.yaml`](../../machine/conformance/edge-cases/strrep-identity/words.yaml), lines 1–7.
+This is not merely theoretical. The repository's documented Indonesian grammar has `<MorphemeId>` unset for every morpheme, and existing conformance notes explain that raw ID-based signatures consequently collapse. See [`04-standard-fst-poc.md`](../../reports/04-standard-fst-poc.md), around line 504. Several checked-in edge grammars intentionally omit rule `MorphemeId` to preserve this production behavior; see [`strrep-identity/words.yaml`](../../machine/conformance/edge-cases/strrep-identity/words.yaml), lines 1–7.
 
 A direct XML audit of the three bundled real-language grammars found that every selected lexical
 entry, morphological rule, and realizational rule omitted `<MorphemeId>`, while every corresponding

@@ -5,7 +5,6 @@
 /samples/data/*-words.txt
 /samples/data/*.fwdata
 /samples/data/*.json
-/samples/data/*-realize.toml
 # Same rule, same reason, for the Python research harness's real-data adapter path
 # (research/README.md "Bringing in a real corpus") -- everything under here except the
 # README explaining the convention.

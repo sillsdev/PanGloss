@@ -16,7 +16,7 @@ pin an external test double to the real CLI surface instead of to prose document
 The only engine `parse` runs is the default HermitCrab one.
 
 ```
-pangloss parse <grammar> <word> [--gloss] [--natural-gloss=eng] [--realize-map=<path>] [--without <guid>[,<guid>...]] [--work-cap N|unbounded] [--word-timeout-ms N]
+pangloss parse <grammar> <word> [--gloss] [--without <guid>[,<guid>...]] [--work-cap N|unbounded] [--word-timeout-ms N]
 ```
 
 `--without` parses as if the named lexical entries, allomorphs, phonological rules, compound rules,

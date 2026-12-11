@@ -1,15 +1,15 @@
 //! Browser entry point for the PanGloss demo (`PanGloss-demo`, a sibling repo): a thin
 //! `wasm-bindgen` wrapper over the existing `pg-grammar` / `pg-parse` / `pg-realize` pipeline.
-//! Mirrors `pg-cli`'s `parse --gloss --natural-gloss=eng` glue (`pg-cli/src/main.rs`
-//! `print_realize_lines`) but for a whole run of text at once, tokenized here rather than one
+//! Mirrors `pg-cli`'s `parse --gloss` glue (`pg-cli/src/parse_cmd.rs` `print_gloss_lines`) but for a
+//! whole run of text at once, tokenized here rather than one
 //! word at a time on a command line.
 //!
 #![forbid(unsafe_code)]
 
-use pg_grammar::model::{Grammar, MorphRuleDef};
+use pg_grammar::model::Grammar;
 use pg_parse::EngineConfig;
 use pg_parse::WordAnalysis;
-use pg_realize::{gloss_bundle, leipzig, to_ir, RealizeMap, Realizer, TableRealizer};
+use pg_realize::{gloss_bundle, leipzig};
 use pg_service::{CallCtx, CancelToken, Session, WordVerdict};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
@@ -26,18 +26,12 @@ pub fn start() {
     console_error_panic_hook::set_once();
 }
 
-/// The English rendering of one analysis, in the order of the verdict's `structured`.
+/// The display data of one analysis, in the order of the verdict's `structured`.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Gloss {
     /// Leipzig-style gloss, e.g. `1-child` (`pg_realize::leipzig`).
     leipzig: String,
-    /// Natural-English realization text, e.g. `child` (`pg_realize::Realizer::realize`).
-    gloss: String,
-    /// False when the realizer only partially covered the analysis's features.
-    complete: bool,
-    /// Leftover feature tags the realizer couldn't render into `gloss` (empty when `complete`).
-    residue: Vec<String>,
     /// One entry per surface morpheme, same order as `pg_realize::GlossBundle.tokens`: each morpheme's `<Property name="ID">` value if it has one, `None` otherwise; for a FieldWorks-converted grammar this is the LCM Hvo the `LexicalDataDump` sidecar is keyed by.
     morpheme_ids: Vec<Option<String>>,
 }
@@ -63,20 +57,12 @@ struct AnalyzeTextResult {
     tokens: Vec<TokenOut>,
 }
 
-fn glosses_of(
-    grammar: &Grammar,
-    realize_map: &RealizeMap,
-    realizer: &TableRealizer,
-    lower: &str,
-    analyses: &[WordAnalysis],
-) -> Vec<Gloss> {
+fn glosses_of(grammar: &Grammar, lower: &str, analyses: &[WordAnalysis]) -> Vec<Gloss> {
     analyses
         .iter()
         .map(|wa| {
             let bundle = gloss_bundle(grammar, wa);
             let leipzig_tag = leipzig(&bundle, lower);
-            let ir = to_ir(&bundle, realize_map, lower);
-            let realization = realizer.realize(&ir);
             let morpheme_ids = bundle
                 .tokens
                 .iter()
@@ -89,81 +75,38 @@ fn glosses_of(
                 .collect();
             Gloss {
                 leipzig: leipzig_tag,
-                gloss: realization.text,
-                complete: realization.complete,
-                residue: realization.residue,
                 morpheme_ids,
             }
         })
         .collect()
 }
 
-/// A loaded grammar plus the (grammar-independent) English realization pipeline, kept together so
+/// A loaded grammar session, so
 /// JS makes one object per grammar and calls `PanGlossGrammar::analyze_text` on it repeatedly.
 #[wasm_bindgen]
 pub struct PanGlossGrammar {
     session: Session,
-    realize_map: RealizeMap,
-    realizer: TableRealizer,
-}
-
-/// Every affix-morpheme `<Gloss>` string in `grammar` (`AffixProcess`/`Realizational` rules' own morpheme gloss, never lexical-entry root glosses); this is the vocabulary `pg_realize::infer_english` matches its English alias table against, where a root gloss like "house" would only ever add noise.
-fn affix_glosses(grammar: &Grammar) -> Vec<String> {
-    grammar
-        .mrules
-        .iter()
-        .filter_map(|mrule| match mrule {
-            MorphRuleDef::AffixProcess(def) => Some(def.morpheme),
-            MorphRuleDef::Realizational(def) => Some(def.morpheme),
-            MorphRuleDef::Compounding(_) => None,
-        })
-        .filter_map(|morpheme_id| grammar.morphemes.get(morpheme_id.0 as usize))
-        .filter_map(|info| info.gloss.clone())
-        .collect()
-}
-
-/// Build the `RealizeMap` a `PanGlossGrammar` should use: start from `pg_realize::infer_english` over the grammar's affix-morpheme glosses, then, if `realize_toml` is non-empty, parse it and let it override the base per-key (sidecar wins).
-fn build_realize_map(grammar: &Grammar, realize_toml: Option<&str>) -> Result<RealizeMap, JsValue> {
-    let glosses = affix_glosses(grammar);
-    let mut map = pg_realize::infer_english(glosses.iter().map(String::as_str));
-    if let Some(text) = realize_toml {
-        if !text.trim().is_empty() {
-            let sidecar = RealizeMap::parse(text).map_err(|e| js_err("parse realize-map", &e))?;
-            map.extend_overriding(sidecar);
-        }
-    }
-    Ok(map)
 }
 
 #[wasm_bindgen]
 impl PanGlossGrammar {
     /// `xml` is a HermitCrab grammar document (`<HermitCrabInput>...`, e.g. the output of
-    /// FieldWorks' `GenerateHCConfig.exe`, or `pg_grammar`'s own test fixtures). `realize_toml` is
-    /// the optional per-grammar `pg_realize::RealizeMap` sidecar (`samples/data/*-realize.toml`'s
-    /// format) — pass `None`/empty when a grammar has no sidecar; `pg_realize` already degrades
-    /// gracefully to Leipzig-only glosses in that case (e.g. today's Sena sample).
+    /// FieldWorks' `GenerateHCConfig.exe`, or `pg_grammar`'s own test fixtures).
     #[wasm_bindgen(constructor)]
-    pub fn new(xml: &str, realize_toml: Option<String>) -> Result<PanGlossGrammar, JsValue> {
-        Self::with_policy(xml, realize_toml, EngineConfig::browser())
+    pub fn new(xml: &str) -> Result<PanGlossGrammar, JsValue> {
+        Self::with_policy(xml, EngineConfig::browser())
     }
 
     /// `new` with no attempt or work limit, for a deployed grammar the host trusts: a pathological
     /// word runs until it finishes and blocks the calling thread, so run this off the UI thread.
     #[wasm_bindgen(js_name = withoutWorkLimits)]
-    pub fn without_work_limits(
-        xml: &str,
-        realize_toml: Option<String>,
-    ) -> Result<PanGlossGrammar, JsValue> {
-        Self::with_policy(xml, realize_toml, EngineConfig::without_limits())
+    pub fn without_work_limits(xml: &str) -> Result<PanGlossGrammar, JsValue> {
+        Self::with_policy(xml, EngineConfig::without_limits())
     }
 
     /// Construct with a counted per-word memory ceiling in MiB; zero is unbounded.
-    #[wasm_bindgen(js_name = withWordMemCap)]
-    pub fn with_word_mem_cap(
-        xml: &str,
-        realize_toml: Option<String>,
-        mib: u32,
-    ) -> Result<PanGlossGrammar, JsValue> {
+    #[wasm_bindgen(js_name = withWordMemCapMib)]
+    pub fn with_word_mem_cap(xml: &str, mib: u32) -> Result<PanGlossGrammar, JsValue> {
         let word_mem_cap = if mib == 0 {
             None
         } else {
@@ -174,31 +117,20 @@ impl PanGlossGrammar {
             )
         };
         let policy = EngineConfig::browser().with_word_mem_cap(word_mem_cap);
-        Self::with_policy(xml, realize_toml, policy)
+        Self::with_policy(xml, policy)
     }
 
-    fn with_policy(
-        xml: &str,
-        realize_toml: Option<String>,
-        config: EngineConfig,
-    ) -> Result<PanGlossGrammar, JsValue> {
+    fn with_policy(xml: &str, config: EngineConfig) -> Result<PanGlossGrammar, JsValue> {
         let session = Session::open_hc_xml(xml, config).map_err(|e| js_err("load grammar", &e))?;
-        let realizer =
-            TableRealizer::new().map_err(|e| js_err("load embedded English table", &e))?;
-        let realize_map = build_realize_map(session.grammar(), realize_toml.as_deref())?;
         session
             .lexicon()
             .map_err(|e| js_err("initialize supplied lexicon", &e))?;
-        Ok(PanGlossGrammar {
-            session,
-            realize_map,
-            realizer,
-        })
+        Ok(PanGlossGrammar { session })
     }
 
     /// Tokenizes `text` and checks every word token through the session's word verdict, returning
     /// `{ tokens }` (see `AnalyzeTextResult`): each word carries its `status`, analyses and stop flags, and the
-    /// glosses the realizer makes of each analysis. A word the grammar has no analysis for has none, never a
+    /// Leipzig gloss and morpheme ids of each analysis. A word the grammar has no analysis for has none, never a
     /// guessed one: a guessed root is not evidence that a word is valid.
     ///
     /// The session keeps the verdicts of the current lexicon revision, so re-analyzing text that shares vocabulary
@@ -238,13 +170,7 @@ impl PanGlossGrammar {
                         },
                     );
                     let check_ms = start.elapsed().as_secs_f64() * 1000.0;
-                    let glosses = glosses_of(
-                        self.session.grammar(),
-                        &self.realize_map,
-                        &self.realizer,
-                        word,
-                        &verdict.structured,
-                    );
+                    let glosses = glosses_of(self.session.grammar(), word, &verdict.structured);
                     TokenOut {
                         kind: "word",
                         text: word.to_string(),

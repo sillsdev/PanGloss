@@ -464,8 +464,6 @@ function Get-TestSourceCrateSpecs {
         MaxTargets = 1
         ExpectedSourceNames = @(
             'n0_gloss_gate.rs'
-            'n1_ir_gate.rs'
-            'n2_realize_gate.rs'
         )
     }
     @{

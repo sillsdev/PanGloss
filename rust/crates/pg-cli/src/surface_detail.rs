@@ -132,8 +132,8 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         "--out" | "--summary-out" | "--analyses" | "--retire-out" | "--cache"
         | "--stats-manifest" | "--context" | "--stats" | "--snapshot-out" | "--facts-out"
         | "--facts-context" | "--profile" | "--grammar" | "--pack" | "--policy" | "--request"
-        | "--requests" | "--attested" | "--realize-map" | "--targets" | "--counts-out"
-        | "--trace-rejections" | "--query" | "--project" | "--report-out" => PATH,
+        | "--requests" | "--attested" | "--targets" | "--counts-out" | "--trace-rejections"
+        | "--query" | "--project" | "--report-out" => PATH,
         "--diagnostics-out" => at(PATH, Experimental),
         "--expect-json" => repeated(PATH),
         "--result-cache" => TEXT,
@@ -189,7 +189,6 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         "--engine" => with_default(choice(&["hc", "fst"]), "hc"),
         "--prefilter" => with_default(choice(&["auto", "on", "off"]), "off"),
         "--stats-profile" => choice(&["full", "word-only"]),
-        "--natural-gloss" => choice(&["eng"]),
         "--stored-analyses" => with_default(choice(&["bounded", "all", "off"]), "bounded"),
         "--direction" => choice(&["analysis", "synthesis"]),
         "--group" => with_default(

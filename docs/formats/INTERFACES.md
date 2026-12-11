@@ -50,7 +50,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | batch engine | `--engine hc` (the fst engine and the prefilter exist only in an old-fst build, ADR 0019), `--partials`, `--start` | 0.18 to 0.24 | L, D | experimental |
 | batch diagnostics | `--cost-column`, `--no-flush`, `--phase-marks`, `--word-phase-marks` | 0.13+ | D, L | experimental |
 | rejection trace (`parse`, `batch`) | `--trace-rejections`, `--trace-options`, `--trace-max-paths`, `--trace-max-events`, `--trace-max-bytes`, `--trace-max-depth` | 0.3.0 | M (parse) | stable |
-| parse | `--trace[=file]`, `--json`, `--trace-details`, `--rule-costs[=N]` (0.35.4), `--gloss`, `--natural-gloss`, `--realize-map`, `--guess`, `--without` | | M for the trace trio; `--rule-costs`: frozen; `--without`: supported; rest none | stable (`--rule-costs` frozen) |
+| parse | `--trace[=file]`, `--json`, `--trace-details`, `--rule-costs[=N]` (0.35.4), `--gloss`, `--guess`, `--without` | | M for the trace trio; `--rule-costs`: frozen; `--without`: supported; rest none | stable (`--rule-costs` frozen) |
 | serve | `--project`, `--work-cap`, `--word-timeout-ms`, `--word-mem-cap-mib`, `--guess`, `--timing`; `--dictionary <language>=<prefix>` (repeatable; unreleased, #914) | 0.3.1 | M; `--dictionary`: V | stable; `--dictionary` experimental |
 | grammar-health | `--fw-project`, `--stored-analyses`, `--snapshot-out`, `--facts-out`, `--facts-context`, `--facts-light`, `--shadowed`, `--include-selectable` (0.35.1), `--log-guids` | | M for the first group; `--shadowed` planned (motif#438); `--include-selectable`: frozen | stable (`--include-selectable` frozen) |
 | generate | `--request`, `--requests`, `--attested`, `--out`, `--append`, `--max-rows`, `--start-line`, `--trace-all` | 0.29.0 to 0.35.3 | M | stable; `--out`, `--append`, `--max-rows`, `--start-line`, `--trace-all` experimental |
@@ -150,7 +150,7 @@ The `--describe` `facts` block is `{format: "pangloss-grammar-facts", schemaVers
 
 ## WASM / JS (`pg-wasm`)
 
-`PanGlossGrammar` (constructor, `withoutWorkLimits`, `withWordMemCap`, the read-only `grammarId` and `configHash` getters (the `ready` values of `serve` and the C ABI), `analyzeText(text, profile)` and `analyzeWord(word)`, which answer with the session's word verdict (no caller cache), `classCatalog`,
+`PanGlossGrammar` (constructor, `withoutWorkLimits`, `withWordMemCapMib`, the read-only `grammarId` and `configHash` getters (the `ready` values of `serve` and the C ABI), `analyzeText(text, profile)` and `analyzeWord(word)`, which answer with the session's word verdict (no caller cache), `classCatalog`,
 `classificationMatrix`, and the supplied-entry, lexicon, gloss-language and authority methods) and `PgPack` (`grammarId`,
 `signatureState`, and others). Analysis-only, on an XML grammar (`openspec/changes/make-wasm-analysis-only`). Callers: none confirmed.
 

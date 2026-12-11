@@ -590,16 +590,6 @@ const PARSE_FLAGS: &[FlagSpec] = &[
         summary: "print a Leipzig gloss line per analysis",
     },
     FlagSpec {
-        name: "--natural-gloss",
-        takes_value: true,
-        summary: "eng; print a natural-language realization line per analysis",
-    },
-    FlagSpec {
-        name: "--realize-map",
-        takes_value: true,
-        summary: "explicit --natural-gloss sidecar map path override",
-    },
-    FlagSpec {
         name: "--guess",
         takes_value: true,
         summary: "retry an out-of-lexicon empty analysis via the lexical-pattern guesser; =false turns it off; overrides the project's <HC><GuessRoots> (default true), which applies when the flag is absent",

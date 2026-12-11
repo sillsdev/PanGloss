@@ -16,7 +16,7 @@ struct Wasm {
 
 impl Wasm {
     fn open(xml: &str) -> Self {
-        let grammar = PanGlossGrammar::new(xml, None).unwrap_or_else(|_| panic!("grammar loads"));
+        let grammar = PanGlossGrammar::new(xml).unwrap_or_else(|_| panic!("grammar loads"));
         let ready = serde_json::to_string(&grammar.session().ready()).unwrap();
         Wasm {
             grammar,
