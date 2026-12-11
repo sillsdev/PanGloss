@@ -109,6 +109,22 @@ pub struct MarkedQuery {
 }
 
 impl MarkedQuery {
+    /// Another copy over the same tables with its own counters and scratch, for a second thread.
+    pub fn fork(&self) -> MarkedQuery {
+        MarkedQuery {
+            screen: self.screen.as_ref().map(Screen::fork),
+            refused: self.refused,
+            carriers: self.carriers,
+        }
+    }
+
+    /// Adds a fork's per-word counters to this query's.
+    pub fn absorb(&mut self, fork: &MarkedQuery) {
+        if let (Some(screen), Some(other)) = (&mut self.screen, &fork.screen) {
+            screen.absorb(&other.stats());
+        }
+    }
+
     /// Does some derivation of the word use a member? `Undecided` when a cap was hit.
     /// `trace` is the word's plain chain, built to [`QueryScreen::trace_depth`].
     pub(super) fn answer(&mut self, word: &[Token], trace: &UTrace) -> QueryAnswer {

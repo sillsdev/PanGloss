@@ -6,7 +6,7 @@ use pg_foma::cascade_intersect::query::{resolve, QueryObject, QuerySpec};
 use pg_grammar::model::Grammar;
 use pg_parse::{Morpher, ParseOptions};
 
-use super::query_run::{run_queries, Cell, Reasons, CELLS_BUDGET};
+use super::query_run::{run_queries, Cell, Reasons, CELLS_BUDGET, MAX_CELL_BYTES};
 use super::{BuildLimits, ScreenSession, Verdict, Word};
 
 const ROOTS_GRAMMAR: &str = include_str!("../../tests/data/screen-guess-roots-grammar.xml");
@@ -173,6 +173,7 @@ fn answers_past_the_budget_are_undecided_with_a_code_never_no() {
         &words(&["kat", "tak"]),
         &mut reasons,
         one_query,
+        1,
         &pg_cascade::Interrupt::never(),
     )
     .0;
@@ -728,4 +729,51 @@ fn a_stop_after_the_first_words_of_a_long_query_phase_still_refuses_the_query() 
         refused_mid_loop += 1;
     }
     assert_eq!(refused_mid_loop, total);
+}
+
+#[test]
+fn query_answers_on_several_threads_equal_those_on_one_in_the_same_order() {
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)));
+    let spec = |name: &str, id: &str| QuerySpec {
+        name: name.to_string(),
+        objects: vec![QueryObject {
+            kind: "root".to_string(),
+            id: Some(id.to_string()),
+            may_be_absent: false,
+        }],
+    };
+    let specs = vec![spec("a", "le1"), spec("b", "le1")];
+    let base = ["kat", "tak", "zzz", "ka", "katk", "a"];
+    let list: Vec<&str> = (0..200).map(|i| base[i * 7 % base.len()]).collect();
+    let phonology = &session.analyzer.as_ref().unwrap().phonology;
+    let run = |threads: usize| {
+        let mut reasons = Reasons::default();
+        let runs = run_queries(
+            &session,
+            &specs,
+            |s| resolve(&session.grammar, phonology, s),
+            &words(&list),
+            &mut reasons,
+            MAX_CELL_BYTES,
+            threads,
+            &pg_cascade::Interrupt::never(),
+        )
+        .0;
+        runs.iter()
+            .map(|r| {
+                (
+                    (0..list.len()).map(|i| r.cell(i)).collect::<Vec<_>>(),
+                    r.stats,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let one = run(1);
+    assert!(
+        one[0].0.iter().any(|c| c.0 == Cell::Maybe),
+        "some word uses le1"
+    );
+    for threads in [2, 4, 8] {
+        assert_eq!(run(threads), one, "{threads} threads");
+    }
 }

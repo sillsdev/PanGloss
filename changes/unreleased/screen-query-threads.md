@@ -1,0 +1,1 @@
+- `pangloss screen --query` and the `serve` screen op answer the marked queries on the same worker threads as the plain pass (`--threads`, rows in input order, deadline and cancel polled per block of words), so the marked pass no longer runs on one thread. Rows and per-query counts are unchanged.

@@ -181,6 +181,7 @@ impl ScreenSession {
             words,
             &mut interned,
             MAX_CELL_BYTES,
+            threads,
             interrupt,
         );
         let mut screen = match &self.answerer {
@@ -240,7 +241,7 @@ impl ScreenSession {
 }
 
 /// Words a worker takes at a time: small enough to balance a skewed list, large enough that the counter is not contended.
-const BLOCK: usize = 32;
+pub(super) const BLOCK: usize = 32;
 
 type Answer = (Verdict, Option<String>);
 

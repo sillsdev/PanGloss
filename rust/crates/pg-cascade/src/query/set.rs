@@ -48,6 +48,26 @@ impl QuerySet {
         }
     }
 
+    /// Another set over the same tables with its own counters and scratch, for a second thread.
+    pub fn fork(&self) -> QuerySet {
+        QuerySet {
+            plain: self.plain.as_ref().map(Screen::fork),
+            members: self.members.iter().map(MarkedQuery::fork).collect(),
+            depth: self.depth,
+            positions: Arc::clone(&self.positions),
+        }
+    }
+
+    /// Adds a fork's per-word counters to this set's, as if it had answered those words too.
+    pub fn absorb(&mut self, fork: &QuerySet) {
+        if let (Some(plain), Some(other)) = (&mut self.plain, &fork.plain) {
+            plain.absorb(&other.stats());
+        }
+        for (m, f) in self.members.iter_mut().zip(&fork.members) {
+            m.absorb(f);
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.members.len()
     }
