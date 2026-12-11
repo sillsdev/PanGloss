@@ -850,6 +850,7 @@ fn final_template_after_ordinary_rule_is_pruned_only_when_policy_enforced() {
             policy: FinalTemplateAnalysisPolicy {
                 enforce: true,
                 all_templates_final: true,
+                ..Default::default()
             },
             stats: Some(&stats),
             ..Default::default()
@@ -879,6 +880,7 @@ fn final_template_after_ordinary_rule_is_pruned_only_when_policy_enforced() {
             policy: FinalTemplateAnalysisPolicy {
                 enforce: true,
                 all_templates_final: true,
+                ..Default::default()
             },
             trace: Some(&trace_sink),
             parent: Some(trace_root),
@@ -937,6 +939,7 @@ fn stratum_outputs_carry_the_final_template_state_out() {
             policy: FinalTemplateAnalysisPolicy {
                 enforce: true,
                 all_templates_final: false,
+                ..Default::default()
             },
             ..Default::default()
         },
@@ -995,6 +998,7 @@ fn final_template_state_resets_only_on_entry_to_a_blocking_stratum() {
             policy: FinalTemplateAnalysisPolicy {
                 enforce: true,
                 all_templates_final: false,
+                ..Default::default()
             },
             ..Default::default()
         },
@@ -1026,6 +1030,7 @@ fn final_template_state_resets_only_on_entry_to_a_blocking_stratum() {
             policy: FinalTemplateAnalysisPolicy {
                 enforce: true,
                 all_templates_final: true,
+                ..Default::default()
             },
             ..Default::default()
         },
@@ -1053,6 +1058,7 @@ fn final_template_state_resets_only_on_entry_to_a_blocking_stratum() {
             policy: FinalTemplateAnalysisPolicy {
                 enforce: true,
                 all_templates_final: true,
+                ..Default::default()
             },
             ..Default::default()
         },
@@ -1144,6 +1150,7 @@ fn compounding_analysis_marks_non_template_before_final_template_selection() {
             policy: FinalTemplateAnalysisPolicy {
                 enforce: true,
                 all_templates_final: true,
+                ..Default::default()
             },
             stats: Some(&stats),
             ..Default::default()

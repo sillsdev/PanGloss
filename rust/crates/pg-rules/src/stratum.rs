@@ -18,7 +18,7 @@ use crate::stats::StatsCollector;
 use crate::trace::{FailureReason, TraceHandle, TraceSink};
 use crate::word::Word;
 use crate::word_set::WordSet;
-use pg_grammar_model::model::{Grammar, MRuleId, SlotDef, StratumId, TemplateId};
+use pg_grammar_model::model::{Grammar, MRuleId, MorphRuleDef, SlotDef, StratumId, TemplateId};
 use pg_shape::Shape;
 use std::cell::Cell;
 use web_time::Duration;
@@ -145,6 +145,57 @@ pub type RuleFilter<'a> = &'a (dyn Fn(RuleRef) -> bool + Sync);
 pub struct FinalTemplateAnalysisPolicy {
     pub enforce: bool,
     pub all_templates_final: bool,
+    /// With `enforce` off only because this unordered stratum has partial rules (none in a stratum synthesis applies earlier, no partial lexical entry), a final template is still refused right after a rule synthesis would refuse after it (a non-partial, non-clitic ordinary affix rule or a compounding rule) when no partial rule of the stratum can still be undone, so the word cannot be partial when that rule runs (`partial_rule_pos_reach`).
+    pub refine: bool,
+    /// The part-of-speech symbols from which a partial rule of this stratum can still be undone (`partial_rule_pos_reach`); read only under `refine`.
+    pub partial_pos_reach: u64,
+    /// The stratum above refines, so a template state it left behind is cleared on entry; without the refinement it would never have been set.
+    pub clear_entry_state: bool,
+}
+
+/// The part-of-speech symbols (bits of `SynFeatureSystem::pos`, all bits for "any") from which analysis can still undo a partial rule of stratum `s`: a partial rule's gate is `priority_union(required, out)`, and only a rule whose output names a part of speech changes the word's (to its required one, or to none), so the closure over those moves bounds every path. Other syntactic features, MPR gates and narrowing are ignored, which only widens the set.
+pub fn partial_rule_pos_reach(g: &Grammar, s: StratumId) -> u64 {
+    use pg_featstruct::FeatureValue;
+    let sd = &g.strata[s.0 as usize];
+    let pos = g.syn_features.pos;
+    let pos_of = |id: pg_featstruct::FsId| match g.fs_interner.get(id).get(pos) {
+        Some(FeatureValue::Symbolic(bits)) => Some(bits.0),
+        _ => None,
+    };
+    let slot_rules = sd.templates.iter().flat_map(|t| {
+        g.templates[t.0 as usize]
+            .slots
+            .iter()
+            .flat_map(|slot| slot.rules.iter())
+    });
+    let mut reach = 0u64;
+    let mut moves = Vec::new();
+    for &id in sd.mrules.iter().chain(slot_rules) {
+        let (req, out, partial) = match &g.mrules[id.0 as usize] {
+            MorphRuleDef::AffixProcess(r) => (r.required_syn_fs, r.out_syn_fs, r.is_partial()),
+            MorphRuleDef::Compounding(r) => (r.head_required_syn_fs, r.out_syn_fs, false),
+            // A realizational rule's features sit under the head feature, so it never sets the part of speech.
+            MorphRuleDef::Realizational(_) => continue,
+        };
+        let (req, out) = (pos_of(req), pos_of(out));
+        if partial {
+            reach |= out.or(req).unwrap_or(u64::MAX);
+        }
+        if let Some(out) = out {
+            moves.push((out, req.unwrap_or(u64::MAX)));
+        }
+    }
+    loop {
+        let before = reach;
+        for &(out, after) in &moves {
+            if after & reach != 0 {
+                reach |= out;
+            }
+        }
+        if reach == before {
+            return reach;
+        }
+    }
 }
 
 /// Synthesis-side override for the final-template rescue gate. Kept separate from analysis policy

@@ -397,6 +397,22 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                     role,
                     matches!(rule, MorphRuleDef::Realizational(_)),
                 );
+            } else if self.policy.refine {
+                // A partial rule may run after a final template in synthesis, so it never arms the refusal.
+                if matches!(rule, MorphRuleDef::AffixProcess(def) if def.is_partial()) {
+                    o.flags.final_template_state = crate::word::FinalTemplateState::None;
+                } else if !keeps_template_state {
+                    let state = analysis_state_after_mrule(
+                        role,
+                        matches!(rule, MorphRuleDef::Realizational(_)),
+                    );
+                    // Armed only where the check can act, so words it cannot prune merge as before.
+                    o.flags.final_template_state = if self.refine_applies(o) {
+                        state
+                    } else {
+                        crate::word::FinalTemplateState::None
+                    };
+                }
             }
             if let Some(recorder) = self.trace_mode.recorder() {
                 o.trace = recorder.advance(w.trace);
@@ -510,6 +526,9 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             .g
             .is_blocking_stratum(self.stratum_id, |s| self.rule_admitted(RuleRef::Stratum(s)))
         {
+            input.flags.final_template_state = crate::word::FinalTemplateState::None;
+        }
+        if self.policy.clear_entry_state {
             input.flags.final_template_state = crate::word::FinalTemplateState::None;
         }
         input.source = Some(source.clone());

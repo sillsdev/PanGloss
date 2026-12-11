@@ -49,6 +49,8 @@ pub struct Morpher {
     final_template_facts: pg_grammar_model::model::FinalTemplatePruneFacts,
     always_enforce_final_templates: bool,
     prune_final_templates: bool,
+    /// Per stratum: the part-of-speech reach of its partial rules (`pg_rules::stratum::partial_rule_pos_reach`) when the partial-aware final-template refusal applies there, else `None`. Built once with the parser and read only under `prune_final_templates`.
+    partial_aware_reach: Vec<Option<u64>>,
     /// The output size from which the last-analysed stratum drops the alternatives of a word no root matches; `None` never does.
     early_root_check_from: Option<usize>,
     root_index: RootAllomorphIndex,
@@ -84,6 +86,29 @@ pub struct Morpher {
     guess_roots: bool,
 }
 
+/// Per stratum, the part-of-speech reach of its partial rules where the partial-aware final-template refusal applies, else `None`. It applies to the first stratum with a partial rule when default pruning is off only for that reason: the stratum's rules are unordered, no slot rule is an ordinary rule, and no lexical entry is partial.
+fn partial_aware_reach(
+    g: &Grammar,
+    facts: &pg_grammar_model::model::FinalTemplatePruneFacts,
+) -> Vec<Option<u64>> {
+    let partial_below = facts.partial_rule_at_or_below();
+    let eligible =
+        facts.slot_rules_disjoint_from_mrules() && !g.entries.iter().any(|e| e.is_partial());
+    (0..g.strata.len())
+        .map(|s| {
+            let applies = eligible
+                && !facts.default_prune_enabled()[s]
+                && partial_below[s]
+                && (s == 0 || !partial_below[s - 1])
+                && matches!(
+                    g.strata[s].mrule_order,
+                    pg_grammar_model::model::MorphRuleOrder::Unordered
+                );
+            applies.then(|| pg_rules::stratum::partial_rule_pos_reach(g, StratumId(s as u8)))
+        })
+        .collect()
+}
+
 impl Morpher {
     /// Build the parser: one root-allomorph trie per stratum (C# `Morpher` ctor, Morpher.cs:35-48).
     pub fn new(grammar: Arc<Grammar>, work_cap: usize) -> Self {
@@ -91,6 +116,7 @@ impl Morpher {
         let final_template_facts = g
             .final_template_prune_facts()
             .unwrap_or_else(|err| panic!("invalid Grammar for Morpher::new: {err}"));
+        let partial_aware_reach = partial_aware_reach(g, &final_template_facts);
         let root_index = RootAllomorphIndex::build(g);
         let non_head_eligible = build_non_head_eligible(g, &root_index);
         Morpher {
@@ -98,6 +124,7 @@ impl Morpher {
             final_template_facts,
             always_enforce_final_templates: g.always_enforce_final_templates,
             prune_final_templates: true,
+            partial_aware_reach,
             early_root_check_from: Some(EARLY_ROOT_CHECK_WORDS),
             root_index,
             non_head_eligible,
