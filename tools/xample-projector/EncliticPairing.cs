@@ -30,7 +30,7 @@ namespace XampleProjector
 				var entries = candidates.Where(e => e.Allomorphs[0].Shape == shape).ToList();
 				var rivals = unpairedRules.Where(r => r.Id != rule.Id && r.Subrules[0].InsertShape == shape).ToList();
 				if (entries.Count == 0)
-					throw new GrammarAuthorException($"author.enclitic: clitic rule \"{rule.Id}\" has no stem entry copy in the Stratum named Clitics with one allomorph of its shape \"{shape}\" and a part of speech (pass --enclitic-of entryId={rule.Id} if the copy differs)");
+					throw new GrammarAuthorException($"author.enclitic: clitic rule \"{rule.Id}\" has no stem entry copy in the Stratum named Clitics with one allomorph of its shape \"{shape}\" and a part of speech (pass --enclitic-of entryId={rule.Id} if the copy differs). HCLoader can emit a clitic rule with no stem copy, from an enclitic-typed MoAffixAllomorph on an entry with a stem MSA (a MoStemAllomorph form gives both); author does not author that shape yet");
 				if (entries.Count > 1 || rivals.Count > 0)
 					throw new GrammarAuthorException($"author.enclitic: clitic rule \"{rule.Id}\" cannot be paired by shape \"{shape}\" ({entries.Count} candidate entries [{string.Join(",", entries.Select(e => e.Id))}], {rivals.Count} other rule(s) of that shape); pass --enclitic-of entryId={rule.Id}");
 				pairs[entries[0].Id] = rule.Id;

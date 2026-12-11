@@ -91,12 +91,17 @@ namespace XampleProjector
 		}
 
 		/// <summary>
-		/// The strata HCLoader produced are the three it always builds, in its order, on the one character table, with nothing in Surface: author never
-		/// writes the ParserParameters HC/Strata string, so HCLoader.cs:240-246 is the whole layout (a grammar needing any other layout is refused when
-		/// parsed). Phonological rules apply on Morphology (NotOnClitics defaults true, HCLoader.cs:112), so Clitics lists none and Morphology lists all.
+		/// The strata HCLoader produced are the three it always builds, in its order, on the one character table, with nothing in Surface: author writes
+		/// the ParserParameters HC/Strata string only for a grammar with several strata (<see cref="StrataLayout.Check"/> handles that), so for one
+		/// stratum HCLoader.cs:240-246 is the whole layout. Phonological rules apply on Morphology (NotOnClitics defaults true, HCLoader.cs:108), so Clitics lists none and Morphology lists all.
 		/// </summary>
 		internal static void CheckStrata(XDocument hcDoc, GrammarModel grammar, IDictionary<string, object> report)
 		{
+			if (StrataLayout.IsLayered(grammar))
+			{
+				StrataLayout.Check(hcDoc, grammar, report);
+				return;
+			}
 			var strata = Strata(hcDoc).ToList();
 			var names = strata.Select(st => (string)st.Element("Name")).ToList();
 			var expectedNames = new[] { "Morphology", "Clitics", "Surface" };

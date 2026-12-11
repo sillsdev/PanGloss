@@ -1581,6 +1581,26 @@ finally {
 	Remove-Item -Path $derivTempRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+# --- Strata probes (#1100): a fixture with several strata is refused before LibLCM is touched. The HC/Strata string would lay it out, but
+#     HCLoader.MoveMatchingItems adds each moved item to its new stratum and then removes it from the old one, and the Stratum collection
+#     handlers set item.Stratum = null on that removal, so XmlLanguageWriter.Save fails with a NullReferenceException on every moved entry, rule
+#     and template (Windows run of PR 1181). Remove this block's refusals and restore the probes' author/project/verify-parity steps (see
+#     StrataLayout.cs) when FieldWorks adds before it removes. ---
+$strataTempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("xample-projector-strata-" + [System.Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $strataTempRoot -Force | Out-Null
+try {
+	foreach ($strataProbe in @(@{ File = 'strata-probe.grammar.xml'; Name = 'StrataProbe' }, @{ File = 'strata-clitics-probe.grammar.xml'; Name = 'StrataClitics' })) {
+		$strataOut = Join-Path $strataTempRoot $strataProbe.Name
+		Assert-ProjectorExit -ExePath $exePath -Label "$($strataProbe.Name) layered-fixture refusal" -ExpectedExitCode 7 -ExpectedSubstrings 'MoveMatchingItems', 'Stratum = null', 'Derivation' -Arguments @(
+			'author', '--grammar', (Join-Path $root "testdata\$($strataProbe.File)"), '--out-dir', $strataOut, '--name', $strataProbe.Name, '--enclitic-of', 'eKu=mrEn') | Out-Null
+		if (Test-Path $strataOut) { throw "$($strataProbe.Name): the refusal left a project directory behind." }
+	}
+	Write-Host 'Strata probes OK: a layered fixture is refused by name (HCLoader.MoveMatchingItems nulls Stratum) before any project is written.'
+}
+finally {
+	Remove-Item -Path $strataTempRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 if (-not (Test-Path $pilotGrammar)) {
 	Write-Host "SKIPPED (author/verify-parity live tests): conformance suite fixture not found at $pilotGrammar"
 	exit 0

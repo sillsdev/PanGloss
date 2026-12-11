@@ -96,6 +96,7 @@ namespace XampleProjector
 			try
 			{
 				grammar = GrammarParser.Parse(LoadGrammarDocument(grammarPath), GuessingMarker.ForGrammar(grammarPath));
+				StrataLayout.RefuseUntilHcLoaderKeepsStratum(grammar);
 				GrammarAuthor.ValidateMsaCopyGroups(grammar, msaCopyGroups);
 				GrammarAuthor.ValidateVariants(grammar, variantOf);
 				encliticOf = EncliticPairing.DeriveEncliticPairs(grammar, encliticOf);
@@ -112,6 +113,7 @@ namespace XampleProjector
 
 			Directory.CreateDirectory(outDir);
 			var projectDir = Path.Combine(outDir, projectName);
+			var projectDirIsNew = !Directory.Exists(projectDir);
 			Directory.CreateDirectory(projectDir);
 			var projectPath = Path.Combine(projectDir, projectName + ".fwdata");
 
@@ -136,6 +138,12 @@ namespace XampleProjector
 					return ExitCodes.AuthorRefusal;
 				}
 			});
+			if (sessionExit == ExitCodes.AuthorRefusal && projectDirIsNew)
+			{
+				// A refusal that needs the finished project (a stratum name clash is found only from the names LCM gives the authored items)
+				// leaves a project with no author-response.json that nothing can use; remove it with the directory this run created.
+				Directory.Delete(projectDir, recursive: true);
+			}
 			if (sessionExit != ExitCodes.Ok)
 				return sessionExit;
 

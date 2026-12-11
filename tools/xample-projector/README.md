@@ -361,24 +361,36 @@ Supported:
   missing or naming more than one symbol, a nested `FeatureValue` (a complex value), `defaultSymbol`, `isActive="no"`,
   any child of the system other than `SymbolicFeature`, and one feature given twice on a segment or class.
   `verify-parity` checks the authored feature, symbol and feature-class guids and each segment's and class's values.
-- Strata: exactly one `Stratum`, or that one plus a second named `Clitics` (see the enclitic bullet below), in
-  either case optionally followed by an empty `Surface`. That is HCLoader's whole layout (Morphology, Clitics, Surface;
-  `HCLoader.cs:240-246`): every stratum shares the one character definition table (so the segments, graphemes and
-  boundary markers cannot differ per stratum), the morphological rule order is always unordered, nothing is
-  cyclic, phonological rules apply on Morphology, and Surface is empty, so a fixture's Surface is checked empty (no
-  rule lists, entries, templates, cyclicity or inactive flag; the same table) and set aside. `verify-parity` checks
-  the produced strata are exactly those three, in order, on one table, with every phonological rule on Morphology and
-  nothing in Surface. FieldWorks reaches any other layout only through the ParserParameters `HC/Strata` string, which moves
-  rules, stem entries, templates and phonological rules into named strata by FieldWorks display name
-  (`entry.ShortName`, the rule name; `HCLoader.cs:376-486, 497-505`) and drops empty strata. `author` does not write that
-  string, so refused with a named reason: any stratum between the first and `Clitics` (or a second non-`Clitics`
-  stratum, such as `S0`/`S1`, `Main`/`Second`, `Derivation`/`Inflection`, `Late`), a `Surface` that holds rules or
-  entries, a stratum on another character definition table, a cyclic stratum, and a first stratum named `Clitics`.
+- Strata: one or more `Stratum`, then optionally one named `Clitics` (see the enclitic bullet below), then optionally an empty
+  `Surface`. One stratum is HCLoader's own layout (Morphology, Clitics, Surface; `HCLoader.cs:240-246`): every stratum shares the one
+  character definition table (so the segments, graphemes and boundary markers cannot differ per stratum), the morphological rule order is
+  always unordered, nothing is cyclic, phonological rules apply on Morphology, and Surface is empty, so a fixture's Surface is checked
+  empty (no rule lists, entries, templates, cyclicity or inactive flag; the same table) and set aside; `verify-parity` checks the produced
+  strata are exactly those three, in order, on one table, with every phonological rule on Morphology and nothing in Surface.
+  **Several strata** (`S0`/`S1`, `Main`/`Second`, `Derivation`/`Inflection`, `Late`) parse (`StrataLayout.cs`, one `StratumModel` each) but
+  `author` refuses them, by name, before touching LibLCM: FieldWorks has no stratum object, only the ParserParameters `HC/Strata`
+  string, and `HCLoader.MoveMatchingItems` (`HCLoader.cs:509-521`) adds each moved item to its new stratum and then removes it from the
+  old one; Machine's `Stratum` collection handlers (`Stratum.cs`: `EntriesChanged`, `MorphologicalRulesChanged`, `TemplatesChanged`) set
+  `Stratum = null` on that removal. Every stem entry, affix rule and template moved by name therefore has no `Stratum`, and
+  `XmlLanguageWriter.Save` (`entry.Stratum.CharacterDefinitionTable`, `rule.Stratum.CharacterDefinitionTable`) and the synthesis rule
+  (`RootAllomorph.Morpheme.Stratum.Depth`) dereference null: the Windows run of #1181 got that `NullReferenceException` from both
+  probes and from `variant-complex-form-ref-senseless-entry`. It is a loader defect for any multi-stratum `HC/Strata` string, not a
+  property of our layout, and no workaround is built. The conformance lead confirmed it by running HCLoader (FieldWorks 9.3.11, Machine 3.8.2 and 3.9.6, `_briefs/conformance/hcloader-strata-defect.md`): a moved entry throws in `Morpher.Synthesize` and in the writer, a moved rule throws in the writer only, and the loader reports no diagnostic; templates share the code path but were not run. Removing before adding fixes it. PanGloss gives the fixed answer (`docs/divergences/120`). `StrataLayout.RefuseUntilHcLoaderKeepsStratum` is the one refusal; when FieldWorks
+  adds before it removes (or removes first) delete it and the layout applies as written: `WriteStrata` writes one parenthesised group
+  per non-empty fixture stratum (phonological rules, entries, unslotted rules, templates, named as HCLoader keys them: `ShortName` for
+  entries and affix rules, `Name.BestAnalysisAlternative` for phonological rules and templates, all read back from the finished project),
+  `StrataLayout.Plan` refuses by name an item whose name would move another into the wrong stratum (two items of one name in different
+  strata, including an enclitic's; a name with a comma, parenthesis or edge space; `Clitics`, `CompoundRules`, `Morphology`,
+  `Phonology`, `Templates`), the parser refuses a per-stratum rule order, cyclicity, another table, an inactive stratum, an unlisted or
+  twice-listed rule, and a `Clitics`-named stratum anywhere but last, and `verify-parity` (`StrataLayout.Check`) compares each stratum's
+  members. The two probes (`testdata/strata-probe.grammar.xml`, `testdata/strata-clitics-probe.grammar.xml`) are asserted refused by
+  `build.ps1 -Mode test`; their designed counts (`mo=1 moka=1 mos=1 moska=1 mokas=0 ka=0` and, with the enclitic `-ku`,
+  `mo=1 moku=1 moka=1 mokaku=1 mokuka=0`) apply once it is lifted.
   `morphologicalRuleOrder`/`morphologicalRules` are recorded in `unmapped`, never authored -- FieldWorks orders rules via
   slots/templates, not a stratum list. The two boundary definitions HCLoader adds to every table (the null boundary
   `^0,*0,&0,∅` and `.`, `HCLoader.cs:2759-2760`) are not authored; a reference to one is refused where it is read.
 - `PhonologicalRuleDefinitions` -> `IPhRegularRule` (`PhonologicalRule`; one `IPhSegRuleRHS` per subrule) and `IPhMetathesisRule`
-  (`MetathesisRule`), created in the order the one stratum's `phonologicalRules` lists them (HCLoader puts every active rule in one
+  (`MetathesisRule`), created in the order the strata' `phonologicalRules` list them (HCLoader puts every active rule in one
   stratum in `PhonRulesOS` order, `HCLoader.cs:315-346`; a rule the stratum does not list, lists twice or does not define is refused).
   Input and output are simple contexts (segment, `+` boundary, featured natural class, with `AlphaVariables` as pooled
   `IPhFeatureConstraint`s, one per feature per rule); environments may also hold `OptionalSegmentSequence` (`IPhIterationContext`,
@@ -470,9 +482,10 @@ Supported:
   `--msa-copies`/`--variant-of` member; an ordinary stem entry declared in the `Clitics` stratum; a proclitic
   (prefix) clitic rule, or one with a part of speech, an environment or a slot; the `isCliticRule` attribute; a
   clitic rule missing from the `Clitics` `morphologicalRules`, or that list naming an id that is not one of its
-  rules; and a second stratum under any other name (the conformance suite's merged-cell form `Clitics_<suffix>` counts as `Clitics`; HCLoader builds its own strata, `HCLoader.cs:240-246`), an inactive `Clitics` stratum, one with a different character
+  rules; and a stratum named Clitics that is not the last (the conformance suite's merged-cell form `Clitics_<suffix>` counts as `Clitics`; HCLoader builds its own strata, `HCLoader.cs:240-246`), an inactive `Clitics` stratum, one with a different character
   table, with `phonologicalRules` or `cyclicity="cyclic"`, or with affix templates. `--msa-copies` and
   `--variant-of` compose with it for the stems the prohibition names.
+  A clitic rule with no stem copy (the Clitics stratum holds only the rule) is refused (`author.enclitic ... no stem entry copy`): HCLoader emits one from an enclitic-typed `MoAffixAllomorph` on an entry with a stem MSA (`IsValidRuleForm` true, `IsValidLexEntryForm` false, `HCLoader.cs:549-602`), so FieldWorks can hold it, but author only builds the `MoStemAllomorph` form that gives both; `clitic-flex-layout-blocking-morphology` and `non-clitic-after-final-template-layout` are that shape and also layered, so they wait on the loader defect above as well.
 - `Gloss` -> the LexSense gloss FieldWorks' `HCLoader.GetGloss` reads; when the fixture gives none,
   the fixture's own `MorphemeId` is used as the gloss instead -- this is also what lets
   `verify-parity` trace a produced rule back to its fixture origin (see above), since HCLoader never
@@ -500,6 +513,7 @@ the rows marked pilot below; the rest are exercised only by the smaller probes n
 | `MorphemeCoOccurrenceRule type="exclude"` | implemented, no live fixture yet |
 | Enclitic (`Clitics`-stratum rule + `--enclitic-of` stem entry copy) and a `MorphemeCoOccurrenceRule` over it | `testdata/enclitic-probe.grammar.xml` (`build.ps1 -Mode test`'s own probe: authored counts, one object per clitic rule and stem copy, and the live HC engine gives `k=1 kx=0 ky=1`), plus the two enclitic ad hoc prohibition fixtures under `conformance-staging/edge-cases` |
 | `AllomorphCoOccurrenceRule type="exclude"` | `testdata/allomorph-cooccurrence-probe.grammar.xml` (`build.ps1 -Mode test`'s own probe, not a conformance-suite fixture; `verify-parity --expect k=1 --expect xk=0` additionally proves the exclusion binds in the live HC engine, not just that an `IMoAlloAdhocProhib` object exists -- these two counts follow from the probe's own designed semantics (one optional prefix slot, excluded "anywhere" from the sole lexical entry), not an oracle, since this fixture is not a conformance-suite fixture) |
+| Several strata (refused: HCLoader leaves moved items with no `Stratum`; `StrataLayout.cs`) | `testdata/strata-probe.grammar.xml` and `testdata/strata-clitics-probe.grammar.xml` (`build.ps1 -Mode test` asserts the refusal; the counts below apply once it is lifted: `mo=1 moku=1 moka=1 mokaku=1 mokuka=0` for the Clitics one; `build.ps1 -Mode test`'s own probes, not a conformance-suite fixture; counts `mo=1 moka=1 mos=1 moska=1 mokas=0 ka=0` follow from its designed semantics, strata applied in order, not an oracle; it also pins the linear-stratum refusal) and the Linux `parser-tests` for the parse, the name plan and the strata comparison. `WriteStrata` and `StrataLayout.Check` have not yet run against LibLCM |
 | Unslotted derivational rule (`MoDerivAffMsa`, Morphology stratum rule list) | `testdata/derivational-rule-probe.grammar.xml` (`build.ps1 -Mode test`'s own probe, not a conformance-suite fixture; the counts follow from its designed semantics, not an oracle; it also pins the unlisted-rule refusal) and the Linux `parser-tests` for the list comparison |
 | `verify-parity --guid-map` binding (class, slot order, `SlotsRC`, allomorph order) | pilot fixture (positive case) + two deliberately-corrupted copies of its own `author-response.json` (negative cases, exit 8) |
 

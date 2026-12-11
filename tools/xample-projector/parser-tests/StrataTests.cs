@@ -39,8 +39,8 @@ namespace XampleProjector
 
 			ParserShapeTests.RefuseNaming("boundaries: a rule naming HCLoader's own null boundary", ParserShapeTests.Grammar(rules, phonologicalRules: Rule("p1", "<BoundaryMarker boundary=\"bNull\"/>")).Replace("</SegmentDefinitions></CharacterDefinitionTable>", Boundaries), "bNull", "does not name a BoundaryDefinition");
 
-			var custom = ParserShapeTests.Refuse("strata: a middle stratum", ParserShapeTests.Grammar(rules, mainName: "Morphology", clitics: Surface("t1", "Late") + Surface("t1")));
-			ParserShapeTests.Check("strata: a middle stratum is named with the ParserParameters mechanism", custom.Contains("\"Late\"") && custom.Contains("ParserParameters HC/Strata string") && custom.Contains("HCLoader.cs:376-486"));
+			var middle = ParserShapeTests.Accept("strata: a stratum between the first and Surface is laid out with HC/Strata", ParserShapeTests.Grammar(rules, mainName: "Morphology", clitics: Surface("t1", "Late") + Surface("t1")));
+			ParserShapeTests.Check("strata: both strata are kept in order", middle != null && middle.Strata.Select(st => st.Name).SequenceEqual(new[] { "Morphology", "Late" }));
 			var tables = ParserShapeTests.Refuse("strata: two tables", ParserShapeTests.Grammar(rules, clitics: Surface("t2", "Later")));
 			ParserShapeTests.Check("strata: differing tables are named", tables.Contains("different character definition tables"));
 			var cyclic = ParserShapeTests.Refuse("strata: cyclic custom stratum", ParserShapeTests.Grammar(rules, clitics: Surface("t1", "Later", " cyclicity=\"cyclic\"")));
@@ -93,11 +93,11 @@ namespace XampleProjector
 			ParserShapeTests.Fail($"{label}: expected a mismatch");
 		}
 
-		private static string Rule(string id, string input = "<Segment segment=\"cA\"/>") =>
+		internal static string Rule(string id, string input = "<Segment segment=\"cA\"/>") =>
 			$"<PhonologicalRule id=\"{id}\"><Name>{id}</Name><PhoneticInput><PhoneticSequence>{input}</PhoneticSequence></PhoneticInput>"
 			+ "<PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment=\"cK\"/></PhoneticSequence></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>";
 
-		private static string Surface(string table, string name = "Surface", string attributes = "", string children = "") =>
+		internal static string Surface(string table, string name = "Surface", string attributes = "", string children = "") =>
 			$"<Stratum characterDefinitionTable=\"{table}\"{attributes}><Name>{name}</Name>{children}</Stratum>";
 	}
 }

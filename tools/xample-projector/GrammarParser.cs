@@ -62,13 +62,15 @@ namespace XampleProjector
 			// cannot change a parse, so it is checked empty here and then set aside.
 			var surfaceStratum = allStrata.Count >= 2 && IsSurfaceStratumName((string)allStrata[allStrata.Count - 1].Element("Name")) ? allStrata[allStrata.Count - 1] : null;
 			var strata = surfaceStratum == null ? allStrata : allStrata.Take(allStrata.Count - 1).ToList();
-			// One stratum, or that stratum plus the Clitics stratum HCLoader emits for FieldWorks enclitic entries
-			// (HCLoader.cs:243 creates it, last, named "Clitics"). The conformance suite suffixes every name of a merged
-			// cell ("Clitics_<cell>"), so that form names the same stratum; no stratum name reaches LCM.
-			var cliticStratum = strata.Count == 2 && IsCliticsStratumName((string)strata[1].Element("Name")) && !IsCliticsStratumName((string)strata[0].Element("Name")) ? strata[1] : null;
-			if (strata.Count != 1 && cliticStratum == null)
+			// Any number of strata, then optionally the Clitics stratum HCLoader emits for FieldWorks enclitic entries (HCLoader.cs:243 creates it,
+			// last, named "Clitics"; the CreateStrata insert keeps it last, HCLoader.cs:388-390). The conformance suite suffixes every name of a
+			// merged cell ("Clitics_<cell>"), so that form names the same stratum. More than one stratum before it is the HC/Strata layout.
+			var cliticStratum = strata.Count >= 2 && IsCliticsStratumName((string)strata[strata.Count - 1].Element("Name")) ? strata[strata.Count - 1] : null;
+			var mainStrata = cliticStratum == null ? strata : strata.Take(strata.Count - 1).ToList();
+			if (mainStrata.Count == 0 || mainStrata.Any(st => IsCliticsStratumName((string)st.Element("Name"))))
 				throw new GrammarAuthorException(CustomStrataRefusal(strata, allStrata.Count));
-			var stratum = strata[0];
+			var stratum = mainStrata[0];
+			CheckStrataSharedShape(mainStrata);
 			RefuseIfInactive(stratum, "Stratum");
 			if (surfaceStratum != null)
 				CheckSurfaceStratumEmpty(surfaceStratum, stratum);
@@ -183,7 +185,7 @@ namespace XampleProjector
 				GuessingOn = guessingOn,
 			};
 
-			var phonologicalRules = PhonologicalRuleParser.Parse(language, stratum, new RuleParseContext
+			var phonologicalRules = PhonologicalRuleParser.Parse(language, mainStrata, new RuleParseContext
 			{
 				SegmentIds = ctx.SegmentIds,
 				SegmentClassIds = ctx.SegmentClassIds,
@@ -197,7 +199,8 @@ namespace XampleProjector
 			});
 
 			var rules = new Dictionary<string, MorphologicalRuleModel>();
-			ParseStratumRules(stratum, clitic: false);
+			foreach (var mainStratum in mainStrata)
+				ParseStratumRules(mainStratum, clitic: false);
 			if (cliticStratum != null)
 			{
 				ParseStratumRules(cliticStratum, clitic: true);
@@ -234,9 +237,12 @@ namespace XampleProjector
 
 			var templates = new List<AffixTemplateModel>();
 			var referencedRuleIds = new HashSet<string>();
-			var templatesElem = stratum.Element("AffixTemplates");
-			if (templatesElem != null)
+			var templateNamesByStratum = mainStrata.Select(_ => new List<string>()).ToList();
+			for (var stratumIndex = 0; stratumIndex < mainStrata.Count; stratumIndex++)
 			{
+				var templatesElem = mainStrata[stratumIndex].Element("AffixTemplates");
+				if (templatesElem == null)
+					continue;
 				foreach (var te in templatesElem.Elements("AffixTemplate"))
 				{
 					var templateName = (string)te.Element("Name");
@@ -280,6 +286,7 @@ namespace XampleProjector
 							RuleIds = ruleIds,
 						});
 					}
+					templateNamesByStratum[stratumIndex].Add(templateName);
 					templates.Add(new AffixTemplateModel
 					{
 						Name = templateName,
@@ -290,19 +297,26 @@ namespace XampleProjector
 			}
 
 			// HCLoader puts a rule that no slot names into the Morphology stratum's own rule list: a derivational affix
-			// (MoDerivAffMsa, HCLoader.cs:932-933, 965-973) or a slotless inflectional one (partial, refused above).
-			var stratumListed = SplitIds((string)stratum.Attribute("morphologicalRules"));
+			// (MoDerivAffMsa, HCLoader.cs:932-933, 965-973) or a slotless inflectional one (partial, refused above). With several strata
+			// the rule belongs to the one stratum that lists it (HC/Strata moves it there by name, MoveRule).
+			var stratumListed = mainStrata.Select(st => SplitIds((string)st.Attribute("morphologicalRules"))).ToList();
+			var derivationalByStratum = mainStrata.Select(_ => new List<string>()).ToList();
 			foreach (var rule in rules.Values.Where(r => !r.IsClitic && !referencedRuleIds.Contains(r.Id)))
 			{
 				if (rule.Subrules[0].IsCircumfix)
 					throw new GrammarAuthorException($"MorphologicalRule \"{rule.Id}\" is not referenced by any AffixTemplate slot and is a circumfix (unsupported -- only a prefix or suffix rule is authored as a derivational affix)");
-				if (!stratumListed.Contains(rule.Id))
-					throw new GrammarAuthorException($"MorphologicalRule \"{rule.Id}\" is not referenced by any AffixTemplate slot and is not listed in the Stratum's morphologicalRules (unsupported -- FieldWorks applies every derivational affix, so a rule the stratum never lists cannot be authored)");
-				// HCLoader makes the Morphology stratum unordered (HCLoader.cs:240); an unslotted rule in a stratum of another order would author but apply differently.
-				var order = (string)stratum.Attribute("morphologicalRuleOrder");
+				var listing = Enumerable.Range(0, mainStrata.Count).Where(i => stratumListed[i].Contains(rule.Id)).ToList();
+				if (listing.Count == 0)
+					throw new GrammarAuthorException($"MorphologicalRule \"{rule.Id}\" is not referenced by any AffixTemplate slot and is not listed in {(mainStrata.Count == 1 ? "the" : "any")} Stratum's morphologicalRules (unsupported -- FieldWorks applies every derivational affix, so a rule no stratum lists cannot be authored)");
+				if (listing.Count > 1)
+					throw new GrammarAuthorException($"MorphologicalRule \"{rule.Id}\" is listed by {listing.Count} strata ({string.Join(", ", listing.Select(i => "\"" + (string)mainStrata[i].Element("Name") + "\""))}) and is in no template slot (unsupported -- FieldWorks holds a derivational affix in one stratum, so a rule applied in two strata cannot be authored)");
+				// HCLoader makes every stratum unordered (HCLoader.cs:240, 387); an unslotted rule in a stratum of another order would author but apply differently.
+				var listingStratum = mainStrata[listing[0]];
+				var order = (string)listingStratum.Attribute("morphologicalRuleOrder");
 				if (order != null && order != "unordered")
-					throw new GrammarAuthorException($"MorphologicalRule \"{rule.Id}\" is in no template slot, and Stratum \"{(string)stratum.Element("Name")}\" has morphologicalRuleOrder=\"{order}\" (unsupported -- FieldWorks' Morphology stratum is always unordered, HCLoader.cs:240, so the rule order cannot be authored)");
+					throw new GrammarAuthorException($"MorphologicalRule \"{rule.Id}\" is in no template slot, and Stratum \"{(string)listingStratum.Element("Name")}\" has morphologicalRuleOrder=\"{order}\" (unsupported -- FieldWorks' Morphology stratum is always unordered, HCLoader.cs:240, so the rule order cannot be authored)");
 				rule.IsDerivational = true;
+				derivationalByStratum[listing[0]].Add(rule.Id);
 			}
 
 			foreach (var rule in rules.Values.Where(r => !r.IsDerivational))
@@ -314,7 +328,8 @@ namespace XampleProjector
 				}
 			}
 
-			var lexicalEntries = ParseLexicalEntries(stratum, ctx);
+			var entriesByStratum = mainStrata.Select(st => ParseLexicalEntries(st, ctx)).ToList();
+			var lexicalEntries = entriesByStratum.SelectMany(e => e).ToList();
 			if (cliticStratum != null)
 				lexicalEntries = lexicalEntries.Concat(ParseLexicalEntries(cliticStratum, ctx, inClitics: true)).ToList();
 
@@ -353,6 +368,14 @@ namespace XampleProjector
 				FeatureNaturalClasses = featureClasses,
 				MprFeatures = mprFeatures,
 				PhonologicalRules = phonologicalRules,
+				Strata = mainStrata.Select((st, i) => new StratumModel
+				{
+					Name = (string)st.Element("Name"),
+					DerivationalRuleIds = derivationalByStratum[i],
+					PhonologicalRuleIds = SplitIds((string)st.Attribute("phonologicalRules")),
+					EntryIds = entriesByStratum[i].Select(e => e.Id).ToList(),
+					TemplateNames = templateNamesByStratum[i],
+				}).ToList(),
 				MorphologicalRules = rules,
 				AffixTemplates = templates,
 				LexicalEntries = lexicalEntries,
@@ -390,25 +413,39 @@ namespace XampleProjector
 		}
 
 		/// <summary>
-		/// Names the shape of a stratum list the tool cannot author. FieldWorks builds strata only from the three HCLoader makes (HCLoader.cs:240-246)
-		/// or from the ParserParameters HC/Strata string, which moves rules, stem entries, templates and phonological rules into named strata by the
-		/// name FieldWorks gives each (entry.ShortName, the rule name; HCLoader.cs:376-486, 497-505). The tool does not author that string: those
-		/// names are derived from the lexeme form and sense gloss and are not guaranteed to be one-to-one with the fixture's rules, so a
-		/// partition could silently differ. FieldWorks also gives every stratum the unordered morphological rule order and one table, so
-		/// per-stratum ordering, cyclicity and tables cannot be expressed at all.
+		/// Names a stratum list the tool cannot lay out: none, or one named Clitics that is not the last. HCLoader's Clitics stratum is created
+		/// last and every custom stratum is inserted before it (HCLoader.cs:243, 388-390), so a stratum named Clitics anywhere else would be
+		/// authored in a different place.
 		/// </summary>
 		private static string CustomStrataRefusal(List<XElement> strata, int totalCount)
 		{
 			var names = string.Join(", ", strata.Select(st => "\"" + (string)st.Element("Name") + "\""));
-			var tables = strata.Select(st => (string)st.Attribute("characterDefinitionTable")).Distinct().ToList();
-			var reason = tables.Count > 1
-				? $"the strata use {tables.Count} different character definition tables, but HCLoader gives every stratum the one table (HCLoader.cs:240-246)"
-				: strata.Any(st => (string)st.Attribute("cyclicity") == "cyclic")
-					? "a stratum is cyclic, which HCLoader never sets"
-					: strata.Skip(1).Any(st => !IsCliticsStratumName((string)st.Element("Name")))
-						? "a stratum other than the first and Clitics: its rule, entry, template and phonological-rule membership would need the ParserParameters HC/Strata string, which assigns by FieldWorks display name (HCLoader.cs:376-486) and which the tool does not author"
-						: "the first stratum is itself named Clitics, but HCLoader's Clitics stratum is always last (HCLoader.cs:243)";
-			return $"Strata: expected exactly 1 Stratum, or one plus a second named \"Clitics\" (or \"Clitics_<suffix>\"), optionally followed by an empty \"Surface\", found {totalCount} [{names}] (unsupported -- {reason})";
+			return $"Strata: expected one or more Strata then optionally one named \"Clitics\" (or \"Clitics_<suffix>\") and an empty \"Surface\", found {totalCount} [{names}] " +
+				"(unsupported -- a stratum named Clitics must be the last one besides Surface, because HCLoader's Clitics stratum is always last, HCLoader.cs:243, 388-390)";
+		}
+
+		/// <summary>
+		/// What every stratum must share to be authored through the HC/Strata string: HCLoader gives all of them the one character definition table
+		/// and the unordered morphological rule order, and sets cyclicity on none (HCLoader.cs:240-246, 387). A fixture that differs on any of them
+		/// asks for something FieldWorks cannot hold, so it is refused by name rather than approximated.
+		/// </summary>
+		private static void CheckStrataSharedShape(List<XElement> mainStrata)
+		{
+			var tables = mainStrata.Select(st => (string)st.Attribute("characterDefinitionTable")).Distinct().ToList();
+			if (tables.Count > 1)
+				throw new GrammarAuthorException($"Strata: the strata use {tables.Count} different character definition tables (unsupported -- HCLoader gives every stratum the one table, HCLoader.cs:240-246, so the segments, graphemes and boundary markers cannot differ per stratum)");
+			if (mainStrata.Count < 2)
+				return;
+			foreach (var st in mainStrata)
+			{
+				var name = (string)st.Element("Name");
+				RefuseIfInactive(st, $"Stratum \"{name}\"");
+				if ((string)st.Attribute("cyclicity") == "cyclic")
+					throw new GrammarAuthorException($"Stratum \"{name}\": cyclicity=\"cyclic\" is unsupported (HCLoader never sets it, so a cyclic stratum cannot be authored)");
+				var order = (string)st.Attribute("morphologicalRuleOrder");
+				if (order != null && order != "unordered")
+					throw new GrammarAuthorException($"Stratum \"{name}\": morphologicalRuleOrder=\"{order}\" is unsupported (HCLoader makes every stratum unordered, HCLoader.cs:240-243, 387, so a per-stratum rule order cannot be authored)");
+			}
 		}
 
 		/// <summary>"Clitics", or the conformance suite's merged-cell form "Clitics_&lt;suffix&gt;" (every name of a merged cell carries the suffix).</summary>

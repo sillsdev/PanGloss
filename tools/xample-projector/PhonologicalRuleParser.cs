@@ -29,10 +29,12 @@ namespace XampleProjector
 	/// </summary>
 	internal static class PhonologicalRuleParser
 	{
-		internal static List<PhonologicalRuleModel> Parse(XElement language, XElement stratum, RuleParseContext ctx)
+		internal static List<PhonologicalRuleModel> Parse(XElement language, IReadOnlyList<XElement> strata, RuleParseContext ctx)
 		{
 			var definitions = language.Element("PhonologicalRuleDefinitions");
-			var listed = SplitIds((string)stratum.Attribute("phonologicalRules"));
+			// The rules come back stratum by stratum in each stratum's listed order: author writes them in that order, and HCLoader hands each
+			// stratum its own rules in the order it finds them (MoveMatchingItems keeps source order, MoveMatchingItems).
+			var listed = strata.SelectMany(st => SplitIds((string)st.Attribute("phonologicalRules"))).ToList();
 			if (definitions == null)
 			{
 				if (listed.Count > 0)
@@ -52,9 +54,9 @@ namespace XampleProjector
 				byId[id] = el.Name == "PhonologicalRule" ? ParseRewriteRule(el, id, ctx) : ParseMetathesisRule(el, id, ctx);
 			}
 
-			// HCLoader loads every rule of the project into the one stratum it applies them in, in rule order (HCLoader.cs:315-346);
-			// XmlLanguageLoader applies a stratum only the rules it lists, in its listed order. The two agree only when the stratum lists
-			// each defined rule exactly once, and the listed order is the order author writes them in.
+			// HCLoader loads every rule of the project into the one stratum it applies them in, in rule order (HCLoader.cs:315-346), or, with
+			// the HC/Strata string, moves each into the stratum that names it; XmlLanguageLoader applies a stratum only the rules it lists, in
+			// its listed order. The two agree only when the strata list each defined rule exactly once, and the listed order is the order author writes them in.
 			var seen = new HashSet<string>();
 			foreach (var id in listed)
 			{
@@ -64,7 +66,7 @@ namespace XampleProjector
 					throw new GrammarAuthorException($"Stratum@phonologicalRules lists \"{id}\" twice (unsupported -- a FieldWorks rule applies once)");
 			}
 			foreach (var id in byId.Keys.Where(id => !seen.Contains(id)))
-				throw new GrammarAuthorException($"phonological rule \"{id}\" is defined but not listed in Stratum@phonologicalRules (unsupported -- HCLoader applies every rule of the project, so an unlisted rule would apply when the fixture's stratum never runs it)");
+				throw new GrammarAuthorException($"phonological rule \"{id}\" is defined but not listed in any Stratum@phonologicalRules (unsupported -- HCLoader applies every rule of the project, so an unlisted rule would apply when no fixture stratum runs it)");
 			return listed.Select(id => byId[id]).ToList();
 		}
 
