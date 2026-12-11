@@ -28,7 +28,7 @@ pub struct EngineSwitches {
     pub mpr_pair_gate: bool,
     /// The lookup-time stem-name and MPR replay; it never changes an analysis.
     pub lookup_replay: bool,
-    /// The grammar-derived final-template pruning of analysis; `always_enforce_final_templates` still forces it.
+    /// The grammar-derived final-template pruning of analysis, including the partial-aware refusal in a stratum with a partial rule that no word can reach; `always_enforce_final_templates` still forces the plain form.
     pub final_template_pruning: bool,
     /// The output size from which the last-analysed stratum drops the alternatives of a word no root matches; `None` never does.
     pub early_root_check_from: Option<usize>,

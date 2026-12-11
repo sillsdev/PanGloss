@@ -223,9 +223,15 @@ impl Morpher {
                 let enforce = self.always_enforce_final_templates
                     || (self.prune_final_templates
                         && self.final_template_facts.default_prune_enabled()[s]);
+                let partial_aware =
+                    self.prune_final_templates && !self.always_enforce_final_templates;
+                let reach_of = |s: usize| self.partial_aware_reach[s].filter(|_| partial_aware);
                 let policy = FinalTemplateAnalysisPolicy {
                     enforce,
                     all_templates_final: self.final_template_facts.all_templates_final()[s],
+                    refine: reach_of(s).is_some(),
+                    partial_pos_reach: reach_of(s).unwrap_or(0),
+                    clear_entry_state: s + 1 < n && reach_of(s + 1).is_some(),
                 };
                 let res = pg_rules::stratum::analyze_last_stratum(
                     g,

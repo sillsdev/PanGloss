@@ -20,6 +20,19 @@ pub(super) fn analysis_state_after_mrule(
 }
 
 impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
+    /// under `refine`, no partial rule of the stratum can still be undone from this word, so it is not partial when the rule after a final template runs in synthesis.
+    pub(super) fn refine_applies(&self, input: &Word) -> bool {
+        if !self.policy.refine {
+            return false;
+        }
+        let reach = self.policy.partial_pos_reach;
+        let reachable = match input.syn_fs.get(self.g.syn_features.pos) {
+            Some(pg_featstruct::FeatureValue::Symbolic(bits)) => bits.0 & reach != 0,
+            _ => reach != 0,
+        };
+        !reachable
+    }
+
     /// Name the template this path did not enter, so a route the grammar offers but the word cannot take is never silent.
     pub(super) fn record_template_ineligible(
         &self,
@@ -55,7 +68,7 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
             return false;
         }
         // In mixed strata, reject final templates before required-FS admission and slot walking.
-        if self.policy.enforce
+        if (self.policy.enforce || self.refine_applies(input))
             && input.flags.final_template_state == crate::word::FinalTemplateState::NonTemplate
             && tmpl.is_final
         {

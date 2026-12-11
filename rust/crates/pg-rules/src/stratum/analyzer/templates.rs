@@ -25,7 +25,7 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
         }
         let _depth = frontier_profile::enabled().then(frontier_profile::DepthGuard::enter);
         // Reject an all-final battery before any template work.
-        if self.policy.enforce
+        if (self.policy.enforce || self.refine_applies(input))
             && input.flags.final_template_state == crate::word::FinalTemplateState::NonTemplate
             && self.policy.all_templates_final
         {
