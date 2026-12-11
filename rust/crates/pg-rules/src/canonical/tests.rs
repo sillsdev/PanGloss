@@ -218,7 +218,7 @@ fn absorbing_returns_the_charge_of_every_word_it_drops() {
             .collect();
         (input(), words)
     };
-    let one = crate::word::retained_word_bytes(&batch().1[0].1);
+    let one = crate::word::bytes::retained_word_bytes(&batch().1[0].1);
     // Room for the held words and one more candidate's, not for each candidate's left behind.
     let cap = 4 * one + 10;
     let batches = [batch(), batch(), batch(), batch()];
@@ -242,7 +242,7 @@ fn absorbing_returns_the_charge_of_every_word_it_drops() {
     assert_eq!(set.len(), 2);
     let held: usize = set
         .words()
-        .map(|w| crate::word::retained_word_bytes(&w))
+        .map(|w| crate::word::bytes::retained_word_bytes(&w))
         .sum();
     assert_eq!(charged(), held);
     assert!(!budget.word_capped());

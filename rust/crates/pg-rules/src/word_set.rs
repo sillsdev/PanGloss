@@ -6,7 +6,8 @@ use hashbrown::HashTable;
 use rustc_hash::FxBuildHasher;
 use std::hash::BuildHasher;
 
-use crate::word::{Word, WordKey};
+use crate::word::key::WordKey;
+use crate::word::Word;
 
 /// Folds a key's 64-bit hash to the 32 bits an index entry keeps.
 #[inline]

@@ -81,13 +81,13 @@ impl AnalysisStateKey {
         syntactic_fs: &FeatureStruct,
         max_apps: &impl Fn(MRuleId) -> u32,
     ) -> bool {
-        self.matches_fields(&crate::word::KeyFields::of(w), syntactic_fs, max_apps)
+        self.matches_fields(&crate::word::key::KeyFields::of(w), syntactic_fs, max_apps)
     }
 
     /// `matches_word` against a word read in place.
     pub(crate) fn matches_fields(
         &self,
-        fields: &crate::word::KeyFields<'_>,
+        fields: &crate::word::key::KeyFields<'_>,
         syntactic_fs: &FeatureStruct,
         max_apps: &impl Fn(MRuleId) -> u32,
     ) -> bool {

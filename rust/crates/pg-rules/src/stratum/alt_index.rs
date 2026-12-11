@@ -2,7 +2,8 @@
 
 use crate::canonical::Canonicals;
 use crate::observations::Recorder;
-use crate::word::{Word, WordKey};
+use crate::word::key::WordKey;
+use crate::word::Word;
 use crate::word_set::fold_hash;
 use pg_featstruct::union;
 use rustc_hash::FxHashMap as HashMap;

@@ -74,7 +74,8 @@ use crate::trace::{
     EnvironmentResult, EnvironmentSide, FailureReason, NoopSink, RejectionEvidence, TraceHandle,
     TraceObject, TraceSink,
 };
-use crate::word::{MorphLayout, MorphRecord, Word, NO_APPLICATION};
+use crate::word::morph_layout::MorphLayout;
+use crate::word::{MorphRecord, Word, NO_APPLICATION};
 
 /// Every reference grammar resolves char-defs/patterns against table 0, matching `morph.rs`/`rewrite.rs`.
 const TABLE: TableId = TableId(0);

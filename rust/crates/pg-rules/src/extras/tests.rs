@@ -30,8 +30,8 @@ fn an_empty_box_and_no_box_are_indistinguishable() {
     assert!(plain.dedup_key().matches(&boxed));
     assert!(boxed.dedup_key().matches(&plain));
     assert_eq!(
-        crate::word::estimate_word_bytes(&plain),
-        crate::word::estimate_word_bytes(&boxed)
+        crate::word::bytes::estimate_word_bytes(&plain),
+        crate::word::bytes::estimate_word_bytes(&boxed)
     );
 }
 

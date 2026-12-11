@@ -5,7 +5,8 @@ use super::lanes::{
 };
 use crate::bridge::{BridgeError, PatternBridge, StrRepMatcher};
 use crate::trace::TraceHandle;
-use crate::word::{MorphGroup, MorphLayout, MorphRecord, MorphStatus, Word};
+use crate::word::morph_layout::{MorphGroup, MorphLayout};
+use crate::word::{MorphRecord, MorphStatus, Word};
 use pg_fst::{CompileInput, CompileNode, Direction, Fst, FstResult, Segment};
 use pg_grammar_model::chardef::CharDefId;
 use pg_grammar_model::model::{Grammar, Pattern, PatternNode, SimpleContext, TableId};

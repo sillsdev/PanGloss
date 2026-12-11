@@ -4,7 +4,7 @@ use super::required_slot_lookahead_tests::config;
 use super::required_slot_order_tests::fired;
 use super::*;
 use crate::required_slots;
-use crate::word::WordKey;
+use crate::word::key::WordKey;
 use pg_shape::Shape;
 
 fn rule(id: &str, input: &str, output: &str) -> String {

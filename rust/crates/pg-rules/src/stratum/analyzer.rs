@@ -16,7 +16,8 @@ use crate::stratum::{
     RuleInvocationRole, RuleRef, StoredStratumAnalysis, WordBudget,
 };
 use crate::trace::{TraceHandle, TraceSink};
-use crate::word::{estimate_word_bytes, Word};
+use crate::word::bytes::estimate_word_bytes;
+use crate::word::Word;
 use crate::word_set::{fold_hash, PositionIndex};
 use crate::{metathesis, morph, rewrite};
 use pg_grammar_model::model::{
@@ -464,7 +465,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         if frontier_profile::enabled() {
             frontier_profile::record_raw_cascade(
                 out.words.len(),
-                crate::word::estimate_words_bytes(&out.words),
+                crate::word::bytes::estimate_words_bytes(&out.words),
             );
         }
         out
