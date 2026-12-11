@@ -1,0 +1,23 @@
+[package]
+name = "pg-load"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = ["fieldworks"]
+# FieldWorks `.fwdata`/`.fwbackup` import. Off for builds that only ever load HC XML (wasm, ffi), which then do not link the importer or `zip`.
+fieldworks = ["dep:pg-fwdata"]
+
+[dependencies]
+pg-grammar.workspace = true
+pg-snapshot.workspace = true
+pg-fwdata = { workspace = true, optional = true }
+
+[dev-dependencies]
+pg-grammar = { workspace = true, features = ["test-support"] }
+
+# Opt in to [workspace.lints] (rustdoc::broken_intra_doc_links = deny).
+[lints]
+workspace = true

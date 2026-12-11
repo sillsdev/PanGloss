@@ -115,7 +115,7 @@ use std::time::{Duration, Instant};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use pg_grammar::compile::{CompileDetail, CompileOptions};
+use pg_grammar::compile::CompileDetail;
 use pg_grammar::model::{Grammar, LexEntryId, MRuleId, MorphRuleDef};
 use pg_parse::{
     hc_parse_batch,
@@ -553,9 +553,25 @@ pub(crate) struct ImportCapture {
     pub keep_compile: bool,
     /// The successful compile's results, kept only when the snapshot JSON parses back to an equal Snapshot.
     pub compiled: Option<pg_facts::CompiledParts>,
-    reuse_compile: bool,
     capture_diagnostic_slots: bool,
     diagnostic_slots: diagnostic::SlotBindings,
+}
+
+impl ImportCapture {
+    /// Keeps what the import produced: whether it is refused and, if not, its snapshot JSON. Returns whether the compile's results may be kept for facts, which they may only when that JSON parses back to an equal snapshot.
+    fn record_import(&mut self, snapshot: &pg_snapshot::Snapshot) -> bool {
+        self.import_refused = compile_failure::CompileFailure::import_has_fatal_issues(
+            &snapshot.conversion_provenance,
+        );
+        if self.import_refused {
+            return false;
+        }
+        let json = snapshot.to_json();
+        let reusable = self.keep_compile
+            && pg_snapshot::Snapshot::from_json(&json).is_ok_and(|parsed| &parsed == snapshot);
+        self.snapshot_json = Some(json);
+        reusable
+    }
 }
 
 fn load_grammar_impl(
@@ -591,235 +607,189 @@ fn load_grammar_unrecorded(
     stats_request: StatsIdentityRequest,
     mut capture: Option<&mut ImportCapture>,
 ) -> Result<LoadedGrammar, compile_failure::GrammarLoadError> {
-    let ext = std::path::Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("");
-    let t_phase = Instant::now();
-    match ext {
-        "json" => {
-            let json = if capture_metadata {
-                let bytes = fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
-                String::from_utf8(bytes).map_err(|e| format!("read {path}: {e}"))?
-            } else {
-                fs::read_to_string(path).map_err(|e| format!("read {path}: {e}"))?
-            };
-            // Release the fingerprint's generic JSON tree before allocating the typed Snapshot.
-            let frozen_hashes = (stats_request == StatsIdentityRequest::Frozen)
-                .then(|| stats_manifest::SnapshotSourceHashes::from_source(&json));
-            let snapshot = pg_snapshot::Snapshot::from_json(&json)
-                .map_err(|e| format!("parse snapshot {path}: {e}"))?;
-            drop(json);
-            serve::record_ms(&serve::IMPORT_MS, t_phase);
-            let stats_identity = match stats_request {
-                StatsIdentityRequest::None => LoadedStatsIdentity::None,
-                StatsIdentityRequest::Reusable => {
-                    LoadedStatsIdentity::Reusable(snapshot.grammar_hash())
-                }
-                StatsIdentityRequest::Frozen => LoadedStatsIdentity::Frozen(
-                    frozen_hashes
-                        .expect("frozen stats computed source hashes")?
-                        .with_snapshot(&snapshot),
-                ),
-            };
-            let t_compile = Instant::now();
-            let detail = if capture
-                .as_ref()
-                .is_some_and(|capture| capture.capture_diagnostic_slots)
-            {
-                CompileDetail::Full
-            } else {
-                CompileDetail::GrammarOnly
-            };
-            let output = pg_grammar::compile_project(
-                &snapshot,
-                &CompileOptions {
-                    detail,
-                    ..Default::default()
-                },
-            )
-            .map_err(|error| {
-                compile_failure::GrammarLoadError::Compile(Box::new(
-                    compile_failure::CompileFailure::new(path, error, Some(&snapshot)),
-                ))
-            })?;
-            serve::record_ms(&serve::COMPILE_MS, t_compile);
-            if let Some(capture) = capture.filter(|capture| capture.capture_diagnostic_slots) {
-                capture.diagnostic_slots =
-                    diagnostic::SlotBindings::from_decisions(&output.load_decisions);
-            }
-            let metadata =
-                capture_metadata.then(|| rich_trace::metadata_from_snapshot(snapshot, "snapshot"));
-            Ok(LoadedGrammar {
-                grammar: Arc::new(output.grammar),
-                warnings: output.warnings,
-                stored_analyses: Vec::new(),
-                wordform_spellings: Vec::new(),
-                metadata,
-                stats_identity,
-                substrate: output.substrate,
-            })
+    let kind = pg_load::SourceKind::sniff(std::path::Path::new(path));
+    let frozen = stats_request == StatsIdentityRequest::Frozen;
+    let diagnostic_slots = capture
+        .as_ref()
+        .is_some_and(|capture| capture.capture_diagnostic_slots);
+    // The facts export (a capture) and frozen stats fingerprint the full snapshot, provenance included, so only a plain load goes lean.
+    let import_capture = !diagnostic_slots && kind.is_fieldworks() && capture.is_some();
+    let keep_compile =
+        import_capture && capture.as_ref().is_some_and(|capture| capture.keep_compile);
+    let options = pg_load::LoadOptions {
+        detail: if diagnostic_slots || keep_compile {
+            CompileDetail::Full
+        } else {
+            CompileDetail::GrammarOnly
+        },
+        import: if import_capture || frozen {
+            pg_load::ImportDetail::Full
+        } else {
+            pg_load::ImportDetail::Lean
+        },
+        ..Default::default()
+    };
+    // What a stats identity hashes is read before the load, so the identity names the bytes that were loaded.
+    let mut json_text = None;
+    let mut frozen_json_hashes = None;
+    let mut source_bytes = None;
+    let mut xml = None;
+    let mut xml_hash = None;
+    match kind {
+        pg_load::SourceKind::SnapshotJson if frozen => {
+            let json = fs::read_to_string(path).map_err(|e| format!("read {path}: {e}"))?;
+            frozen_json_hashes = Some(stats_manifest::SnapshotSourceHashes::from_source(&json)?);
+            json_text = Some(json);
         }
-        _ if ext.eq_ignore_ascii_case("fwdata") || ext.eq_ignore_ascii_case("fwbackup") => {
-            let source_bytes = if stats_request == StatsIdentityRequest::Frozen {
-                Some(fs::read(path).map_err(|e| format!("read {path}: {e}"))?)
+        pg_load::SourceKind::FwData | pg_load::SourceKind::FwBackup if frozen => {
+            source_bytes = Some(fs::read(path).map_err(|e| format!("read {path}: {e}"))?);
+        }
+        pg_load::SourceKind::HcXml => {
+            if capture_metadata {
+                let bytes = fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
+                xml_hash = Some(stats_manifest::sha256_hex(&bytes));
+                xml = Some(String::from_utf8(bytes).map_err(|e| format!("read {path}: {e}"))?);
             } else {
-                None
-            };
-            // The facts export (a capture) and frozen stats fingerprint the full snapshot, provenance included, so only a plain load goes lean.
-            let imported = if capture
-                .as_ref()
-                .is_some_and(|capture| !capture.capture_diagnostic_slots)
-                || source_bytes.is_some()
-            {
-                pg_fwdata::import_file(std::path::Path::new(path))
-            } else {
-                pg_fwdata::import_file_lean(std::path::Path::new(path))
-            };
-            let (snapshot, report) = imported.map_err(|e| format!("import {path}: {e}"))?;
-            serve::record_ms(&serve::IMPORT_MS, t_phase);
-            if let Some(capture) = capture
-                .as_deref_mut()
-                .filter(|capture| !capture.capture_diagnostic_slots)
-            {
-                capture.import_refused = compile_failure::CompileFailure::import_has_fatal_issues(
-                    &snapshot.conversion_provenance,
-                );
-                if !capture.import_refused {
-                    let json = snapshot.to_json();
-                    capture.reuse_compile = capture.keep_compile
-                        && pg_snapshot::Snapshot::from_json(&json)
-                            .is_ok_and(|parsed| parsed == snapshot);
-                    capture.snapshot_json = Some(json);
-                }
+                xml = Some(fs::read_to_string(path).map_err(|e| format!("read {path}: {e}"))?);
             }
-            let stored_analyses = report.stored_analyses;
-            let wordform_spellings = report.wordform_spellings;
-            if let Some(source_bytes) = source_bytes.as_deref() {
-                let bytes_after_import =
-                    fs::read(path).map_err(|e| format!("read {path} after import: {e}"))?;
-                if bytes_after_import != source_bytes {
-                    return Err(format!(
-                        "source changed while importing {path}; refusing to identify a different input"
-                    )
-                    .into());
-                }
-            }
-            let stats_identity = match stats_request {
-                StatsIdentityRequest::None => LoadedStatsIdentity::None,
-                StatsIdentityRequest::Reusable if ext == "fwdata" => {
-                    LoadedStatsIdentity::Reusable(snapshot.grammar_hash())
-                }
-                StatsIdentityRequest::Reusable => {
-                    // Reusable archive and mixed-case project identities hash the original file.
-                    let bytes = fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
-                    LoadedStatsIdentity::Reusable(stats_manifest::sha256_hex(&bytes))
-                }
-                StatsIdentityRequest::Frozen => LoadedStatsIdentity::Frozen(
-                    stats_manifest::SourceIdentity::from_imported_snapshot(
-                        source_bytes
-                            .as_deref()
-                            .expect("frozen stats read source bytes"),
-                        &snapshot,
-                    )?,
-                ),
-            };
-            let mut import_warnings = report.warnings;
-            import_warnings.extend(snapshot.validate());
-            let t_compile = Instant::now();
-            let detail = if capture
-                .as_ref()
-                .is_some_and(|capture| capture.reuse_compile || capture.capture_diagnostic_slots)
+        }
+        _ => {}
+    }
+    let source = match (&json_text, &xml) {
+        (Some(json), _) => pg_load::Source::SnapshotJson(json),
+        (_, Some(xml)) => pg_load::Source::HcXml(xml),
+        _ => pg_load::Source::Path(std::path::Path::new(path)),
+    };
+    let loaded = match pg_load::load(source, &options) {
+        Ok(loaded) => loaded,
+        Err(pg_load::LoadRefusal::Input(message)) => return Err(message.into()),
+        Err(pg_load::LoadRefusal::SnapshotJson(error)) => {
+            return Err(format!("parse snapshot {path}: {error}").into())
+        }
+        Err(pg_load::LoadRefusal::Compile { error, snapshot }) => {
+            if let (true, Some(capture), Some(snapshot)) =
+                (import_capture, capture.as_deref_mut(), snapshot.as_deref())
             {
-                CompileDetail::Full
-            } else {
-                CompileDetail::GrammarOnly
-            };
-            let compiled = pg_grammar::compile_project(
-                &snapshot,
-                &CompileOptions {
-                    detail,
-                    import_warnings,
-                    ..Default::default()
-                },
-            );
-            let output = compiled.map_err(|error| {
-                compile_failure::GrammarLoadError::Compile(Box::new(
-                    compile_failure::CompileFailure::new(path, error, Some(&snapshot)),
-                ))
-            })?;
-            serve::record_ms(&serve::COMPILE_MS, t_compile);
-            if let Some(capture) = capture
-                .as_deref_mut()
-                .filter(|capture| capture.capture_diagnostic_slots)
-            {
-                capture.diagnostic_slots =
-                    diagnostic::SlotBindings::from_decisions(&output.load_decisions);
+                capture.record_import(snapshot);
             }
-            if let Some(capture) = capture.filter(|capture| capture.reuse_compile) {
+            return Err(compile_failure::GrammarLoadError::Compile(Box::new(
+                compile_failure::CompileFailure::new(path, error, snapshot.as_deref()),
+            )));
+        }
+    };
+    drop(json_text);
+    let pg_load::Loaded {
+        grammar,
+        diagnostics: warnings,
+        substrate,
+        snapshot,
+        stored_analyses,
+        wordform_spellings,
+        compile,
+        import_elapsed,
+        compile_elapsed,
+    } = loaded;
+    if snapshot.is_some() {
+        serve::record_ms(&serve::IMPORT_MS, import_elapsed);
+        serve::record_ms(&serve::COMPILE_MS, compile_elapsed);
+    }
+    if let (Some(capture), Some(snapshot), Some(compile)) = (capture, snapshot.as_ref(), compile) {
+        if diagnostic_slots {
+            capture.diagnostic_slots =
+                diagnostic::SlotBindings::from_decisions(&compile.load_decisions);
+        } else if import_capture {
+            let reusable = capture.record_import(snapshot);
+            if keep_compile && reusable {
                 capture.compiled = Some(pg_facts::CompiledParts {
-                    inventory: output.inventory,
-                    decisions: output.load_decisions,
-                    compile_issues: output.issues,
-                    environment_resolutions: output.environment_resolutions,
-                    compiled_outputs: output.compiled_outputs,
-                    compiled_mappings: output.compiled_mappings,
-                    compiled_allomorph_order: output.compiled_allomorph_order,
-                    allomorph_gates: output.allomorph_gates,
-                    allomorph_output_ids: output.allomorph_output_ids,
+                    inventory: compile.inventory,
+                    decisions: compile.load_decisions,
+                    compile_issues: compile.issues,
+                    environment_resolutions: compile.environment_resolutions,
+                    compiled_outputs: compile.compiled_outputs,
+                    compiled_mappings: compile.compiled_mappings,
+                    compiled_allomorph_order: compile.compiled_allomorph_order,
+                    allomorph_gates: compile.allomorph_gates,
+                    allomorph_output_ids: compile.allomorph_output_ids,
                 });
             }
-            let metadata =
-                capture_metadata.then(|| rich_trace::metadata_from_snapshot(snapshot, "fwdata"));
-            Ok(LoadedGrammar {
-                grammar: Arc::new(output.grammar),
-                warnings: output.warnings,
-                stored_analyses,
-                wordform_spellings,
-                metadata,
-                stats_identity,
-                substrate: output.substrate,
-            })
-        }
-        _ => {
-            let (xml, hash) = if capture_metadata {
-                let bytes = fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
-                let hash = stats_manifest::sha256_hex(&bytes);
-                let xml = String::from_utf8(bytes).map_err(|e| format!("read {path}: {e}"))?;
-                (xml, Some(hash))
-            } else {
-                (
-                    fs::read_to_string(path).map_err(|e| format!("read {path}: {e}"))?,
-                    None,
-                )
-            };
-            let stats_identity = match stats_request {
-                StatsIdentityRequest::None => LoadedStatsIdentity::None,
-                StatsIdentityRequest::Reusable => {
-                    LoadedStatsIdentity::Reusable(stats_manifest::sha256_hex(xml.as_bytes()))
-                }
-                StatsIdentityRequest::Frozen => {
-                    LoadedStatsIdentity::Frozen(stats_manifest::SourceIdentity::from_hc_xml(&xml)?)
-                }
-            };
-            let grammar = std::sync::Arc::new(pg_grammar::load(&xml).map_err(|error| {
-                compile_failure::GrammarLoadError::Compile(Box::new(
-                    compile_failure::CompileFailure::new(path, error, None),
-                ))
-            })?);
-            let metadata = hash.map(|hash| rich_trace::metadata_from_xml(&grammar, hash));
-            let warnings = pg_grammar::char_def_skip_warnings(&grammar);
-            Ok(LoadedGrammar {
-                grammar,
-                warnings,
-                stored_analyses: Vec::new(),
-                wordform_spellings: Vec::new(),
-                metadata,
-                stats_identity,
-                substrate: Default::default(),
-            })
         }
     }
+    if let Some(source_bytes) = source_bytes.as_deref() {
+        let bytes_after_import =
+            fs::read(path).map_err(|e| format!("read {path} after import: {e}"))?;
+        if bytes_after_import != source_bytes {
+            return Err(format!(
+                "source changed while importing {path}; refusing to identify a different input"
+            )
+            .into());
+        }
+    }
+    let stats_identity = match (stats_request, kind) {
+        (StatsIdentityRequest::None, _) => LoadedStatsIdentity::None,
+        (StatsIdentityRequest::Reusable, pg_load::SourceKind::HcXml) => {
+            LoadedStatsIdentity::Reusable(stats_manifest::sha256_hex(
+                xml.as_deref()
+                    .expect("an HC XML load read its text")
+                    .as_bytes(),
+            ))
+        }
+        (StatsIdentityRequest::Reusable, pg_load::SourceKind::FwBackup) => {
+            // A reusable archive identity hashes the original file.
+            let bytes = fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
+            LoadedStatsIdentity::Reusable(stats_manifest::sha256_hex(&bytes))
+        }
+        (StatsIdentityRequest::Reusable, _) => LoadedStatsIdentity::Reusable(
+            snapshot
+                .as_ref()
+                .expect("a snapshot load returns its snapshot")
+                .grammar_hash(),
+        ),
+        (StatsIdentityRequest::Frozen, pg_load::SourceKind::HcXml) => {
+            LoadedStatsIdentity::Frozen(stats_manifest::SourceIdentity::from_hc_xml(
+                xml.as_deref().expect("an HC XML load read its text"),
+            )?)
+        }
+        (StatsIdentityRequest::Frozen, pg_load::SourceKind::SnapshotJson) => {
+            LoadedStatsIdentity::Frozen(
+                frozen_json_hashes
+                    .expect("frozen stats computed source hashes")
+                    .with_snapshot(
+                        snapshot
+                            .as_ref()
+                            .expect("a snapshot load returns its snapshot"),
+                    ),
+            )
+        }
+        (StatsIdentityRequest::Frozen, _) => {
+            LoadedStatsIdentity::Frozen(stats_manifest::SourceIdentity::from_imported_snapshot(
+                source_bytes
+                    .as_deref()
+                    .expect("frozen stats read source bytes"),
+                snapshot
+                    .as_ref()
+                    .expect("a snapshot load returns its snapshot"),
+            )?)
+        }
+    };
+    let metadata = capture_metadata.then(|| match (snapshot, kind) {
+        (Some(snapshot), pg_load::SourceKind::SnapshotJson) => {
+            rich_trace::metadata_from_snapshot(snapshot, "snapshot")
+        }
+        (Some(snapshot), _) => rich_trace::metadata_from_snapshot(snapshot, "fwdata"),
+        (None, _) => rich_trace::metadata_from_xml(
+            &grammar,
+            xml_hash.expect("an HC XML load with metadata hashed its text"),
+        ),
+    });
+    Ok(LoadedGrammar {
+        grammar,
+        warnings,
+        stored_analyses,
+        wordform_spellings,
+        metadata,
+        stats_identity,
+        substrate,
+    })
 }
 
 pub(crate) fn load_grammar(
