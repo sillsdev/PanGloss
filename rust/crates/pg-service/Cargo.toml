@@ -42,6 +42,13 @@ unicode-script.workspace = true
 unicode-security.workspace = true
 schemars = { workspace = true, optional = true }
 
+# The screen build thread runs at a lower priority than request threads (`screen/builds.rs`).
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_System_Threading"] }
+
 [dev-dependencies]
 # Tests compile fixtures through the shared `compile::test_support` helpers.
 pg-grammar = { workspace = true, features = ["test-support"] }

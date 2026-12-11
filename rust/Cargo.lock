@@ -1191,6 +1191,7 @@ dependencies = [
 name = "pg-service"
 version = "0.39.31"
 dependencies = [
+ "libc",
  "pg-analyzer",
  "pg-cascade",
  "pg-conformance-fixtures",
@@ -1215,6 +1216,7 @@ dependencies = [
  "unicode-script",
  "unicode-security",
  "web-time",
+ "windows-sys",
 ]
 
 [[package]]

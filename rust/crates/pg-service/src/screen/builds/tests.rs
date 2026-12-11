@@ -285,7 +285,7 @@ fn a_prebuilt_refusal_is_reported_by_the_first_request_and_not_retried() {
 }
 
 #[test]
-fn a_prebuild_that_cannot_start_leaves_the_first_request_to_start_and_report_it() {
+fn a_prebuild_that_cannot_start_is_reported_once_by_the_first_request_then_retried() {
     let session = session(false, EngineConfig::cli());
     session
         .screen_builds()
@@ -297,11 +297,34 @@ fn a_prebuild_that_cannot_start_leaves_the_first_request_to_start_and_report_it(
         session.screen_builds().probe.started.load(Ordering::SeqCst),
         0
     );
+    match session.screen(&Interrupt::never()) {
+        Err(ScreenWaitError::BuildFailed(why)) => assert!(why.contains("test refusal"), "{why}"),
+        other => panic!("expected the kept failure, got {:?}", other.map(|_| ())),
+    }
     assert!(session
         .screen(&Interrupt::never())
         .unwrap()
         .refusal()
         .is_none());
+}
+
+#[test]
+fn a_prebuild_racing_first_requests_makes_one_build() {
+    let session = Arc::new(session(false, EngineConfig::cli()));
+    let askers: Vec<_> = (0..8)
+        .map(|_| {
+            let session = Arc::clone(&session);
+            std::thread::spawn(move || session.screen(&Interrupt::never()).is_ok())
+        })
+        .collect();
+    session.prebuild_screen();
+    for asker in askers {
+        assert!(asker.join().unwrap());
+    }
+    assert_eq!(
+        session.screen_builds().probe.started.load(Ordering::SeqCst),
+        1
+    );
 }
 
 #[test]
