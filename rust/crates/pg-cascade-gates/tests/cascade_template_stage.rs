@@ -204,6 +204,11 @@ fn feature_gated_templates_lose_no_hermitcrab_reading() {
             "<PartOfSpeech id=\"posV\"><Name>v</Name></PartOfSpeech><PartOfSpeech id=\"posN\"><Name>n</Name></PartOfSpeech>",
             1,
         );
+        let x = x.replacen(
+            "<AffixTemplate final=\"true\"><Name>t1</Name>",
+            "<AffixTemplate final=\"true\" requiredPartsOfSpeech=\"posN\"><Name>t1</Name>",
+            1,
+        );
         let x = typed(&x, 0, "posV", "posN");
         let x = typed(&x, 1, "posN", "posN");
         let x = typed(&x, 2, "posN", "posN");
