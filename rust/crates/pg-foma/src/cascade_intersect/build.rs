@@ -17,13 +17,17 @@ use pg_grammar::model::{Grammar, MRuleId, MorphRuleDef, MorphRuleOrder, PRuleId}
 
 use super::compound::classify_subrule;
 use super::lex::{build_lex, non_head_lexicon, non_head_sets, NonHeadSets};
+use super::pass_model::{pass_model, FlatReason};
 use super::phon::{self, OpCaps};
 use super::recipe::{recipe_t, RecipeCtx};
 use super::refusal::{check, construct, BuildError, Refusal, MAX_LAYERS};
 use super::repr::build_repr;
 use super::schedule::{build_h, HRule};
 use super::spell::{spell_table, Spelling};
-use super::zone::{build_zone, classify, AlloShape, Alt, NhBlock, Position, ZoneKind};
+use super::zone::{
+    build_pass_zone, build_zone, classify, AlloShape, Alt, NhBlock, PassSlot, PassTemplate,
+    Position, ZoneKind,
+};
 
 /// What was mapped to a layer, for the accounting check and the report.
 #[derive(Clone, Debug, Default)]
@@ -59,6 +63,21 @@ pub struct Accounting {
     pub private_member_sets: usize,
     /// Image and `InsertContext` rows that gained an epsilon spelling because HC may drop the node.
     pub epsilon_widened_rows: usize,
+    /// Zones built as template-stage pass zones.
+    pub pass_zones: usize,
+    /// Pass zones whose model tracks no feature structure, and why.
+    pub flat_pass_zones: Vec<(usize, FlatReason)>,
+    /// Rules the pass model proves no template can ever reach: they have no arc in any pass zone, by construction.
+    pub model_closed_rules: BTreeSet<MRuleId>,
+}
+
+/// The second, narrower cascade of the template stage: the Unordered strata whose template slots are all edge
+/// suffixes get a pass zone in place of the pool.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TemplateStage {
+    /// Enforce non-optional slots in a non-empty pass. Off until a reviewer clears partial roots and compounding
+    /// (`docs/design/screen-template-stage.md`).
+    pub required_slots: bool,
 }
 
 fn rule_parts(
@@ -282,6 +301,39 @@ pub fn build_cascade_capped(
     foma_units: u64,
     caps: OpCaps,
 ) -> Result<(CascadeLayers, Accounting), BuildError> {
+    build_cascade_staged(g, supplied_roots, meter, foma_units, caps, None)
+}
+
+/// Whether [`build_cascade_staged`] with a stage would build any pass zone: some Unordered stratum has templates and
+/// every slot rule of them is an edge suffix.
+pub fn template_stage_applies(g: &Grammar) -> bool {
+    let units: Arc<[u32]> = Arc::from(Vec::new());
+    let nh_sets = if g
+        .mrules
+        .iter()
+        .any(|r| matches!(r, MorphRuleDef::Compounding(_)))
+    {
+        non_head_sets(g, &non_head_lexicon(g))
+    } else {
+        NonHeadSets::new()
+    };
+    g.strata.iter().any(|st| {
+        st.mrule_order == MorphRuleOrder::Unordered
+            && !st.templates.is_empty()
+            && matches!(pass_templates_of(g, st, &units, &nh_sets), Ok(Some(_)))
+    })
+}
+
+/// [`build_cascade_capped`], with the template stage's pass zones when `stage` is set.
+#[doc(hidden)]
+pub fn build_cascade_staged(
+    g: &Grammar,
+    supplied_roots: bool,
+    meter: &mut BuildMeter,
+    foma_units: u64,
+    caps: OpCaps,
+    stage: Option<TemplateStage>,
+) -> Result<(CascadeLayers, Accounting), BuildError> {
     check(g, supplied_roots)?;
     let table = &g.char_tables[0];
     let nets = phon::compile_nets(g, foma_units, caps, meter.interrupt())?;
@@ -359,15 +411,15 @@ pub fn build_cascade_capped(
             names: &mut names,
             layers: &mut layers,
         };
-        let mut zone_no = 0usize;
-        let mut zone = |st: &mut Stratum,
-                        acct: &mut Accounting,
-                        kind: ZoneKind,
-                        positions: &[Position],
-                        meter: &mut BuildMeter|
+        let zone_no = std::cell::Cell::new(0usize);
+        let zone = |st: &mut Stratum,
+                    acct: &mut Accounting,
+                    kind: ZoneKind,
+                    positions: &[Position],
+                    meter: &mut BuildMeter|
          -> Result<(), BuildError> {
-            let name = format!("Zone {si}.{zone_no}");
-            zone_no += 1;
+            let name = format!("Zone {si}.{}", zone_no.get());
+            zone_no.set(zone_no.get() + 1);
             let z = build_zone(&name, universe, &boundaries, kind, positions, meter)?;
             if !z.layer.identity_test(meter)? {
                 return Err(BuildError::Accounting(format!(
@@ -478,7 +530,15 @@ pub fn build_cascade_capped(
                 let mut positions = Vec::new();
                 let mut interior: Vec<MRuleId> = Vec::new();
                 let mut roles: Vec<MRuleId> = stratum.mrules.clone();
-                roles.extend(slot_rules.iter().flatten().copied());
+                let pass_templates = match stage {
+                    Some(_) if !stratum.templates.is_empty() => {
+                        pass_templates_of(g, stratum, units, &nh_sets)?
+                    }
+                    _ => None,
+                };
+                if pass_templates.is_none() {
+                    roles.extend(slot_rules.iter().flatten().copied());
+                }
                 for &id in &roles {
                     let (alts, max_apps) = rule_alts(g, id, units, &nh_sets)?;
                     positions.push(Position::new(max_apps, alts));
@@ -490,7 +550,28 @@ pub fn build_cascade_capped(
                 for &id in &interior {
                     a_s += rule_bound(g, id)?;
                 }
-                zone(&mut st, &mut acct, ZoneKind::Pool, &positions, meter)?;
+                if let (Some(pt), Some(stage)) = (&pass_templates, stage) {
+                    let name = format!("Zone {si}.{}", zone_no.get());
+                    zone_no.set(zone_no.get() + 1);
+                    pass_zone(
+                        &mut st,
+                        &mut acct,
+                        PassZoneInput {
+                            g,
+                            si,
+                            name,
+                            universe,
+                            boundaries: &boundaries,
+                            pool: &stratum.mrules,
+                            positions: &positions,
+                            templates: pt,
+                            required: stage.required_slots,
+                        },
+                        meter,
+                    )?;
+                } else {
+                    zone(&mut st, &mut acct, ZoneKind::Pool, &positions, meter)?;
+                }
                 if a_s > 0 {
                     if over_layer_limit(st.layers.len() + 2 * a_s as usize) {
                         return Err(too_many_layers(st.layers.len() + 2 * a_s as usize + 1));
@@ -645,7 +726,7 @@ fn verify(g: &Grammar, acct: &Accounting) -> Result<(), BuildError> {
                     missing.push(format!("allomorph {k} of rule {i}"));
                 }
             }
-            if !acct.emitted_rules.contains(&id) {
+            if !acct.emitted_rules.contains(&id) && !acct.model_closed_rules.contains(&id) {
                 missing.push(format!("rule {i} has no tagged arc in any zone layer"));
             }
             if acct.unreached_rules.contains(&id) {
@@ -709,4 +790,110 @@ fn verify(g: &Grammar, acct: &Accounting) -> Result<(), BuildError> {
 /// Runs the accounting check against `acct`, for tests.
 pub fn verify_for_test(g: &Grammar, acct: &Accounting) -> Result<(), BuildError> {
     verify(g, acct)
+}
+
+/// The templates of `stratum` as passes, or `None` when any slot rule is not a plain edge suffix.
+fn pass_templates_of(
+    g: &Grammar,
+    stratum: &pg_grammar::model::StratumDef,
+    units: &Arc<[u32]>,
+    nh_sets: &NonHeadSets,
+) -> Result<Option<Vec<(PassTemplate, usize)>>, BuildError> {
+    let mut out = Vec::new();
+    for &tid in &stratum.templates {
+        let mut slots = Vec::new();
+        for slot in &g.templates[tid.0 as usize].slots {
+            let mut alts = Vec::new();
+            for &id in &slot.rules {
+                if rule_interior(g, id)?
+                    || matches!(g.mrules[id.0 as usize], MorphRuleDef::Compounding(_))
+                {
+                    return Ok(None);
+                }
+                let (a, _) = rule_alts(g, id, units, nh_sets)?;
+                if a.iter()
+                    .any(|x| x.redup.is_some() || x.nonhead.is_some() || !x.pre.is_empty())
+                {
+                    return Ok(None);
+                }
+                alts.extend(a);
+            }
+            slots.push(PassSlot {
+                optional: slot.optional,
+                alts,
+            });
+        }
+        out.push((PassTemplate { slots }, tid.0 as usize));
+    }
+    Ok(Some(out))
+}
+
+struct PassZoneInput<'a> {
+    g: &'a Grammar,
+    si: usize,
+    name: String,
+    universe: u32,
+    boundaries: &'a [u32],
+    pool: &'a [MRuleId],
+    positions: &'a [Position],
+    templates: &'a [(PassTemplate, usize)],
+    required: bool,
+}
+
+/// Builds and accounts one pass zone: the identity self-test, the rules it tags, and the rules the model closes.
+fn pass_zone(
+    st: &mut Stratum,
+    acct: &mut Accounting,
+    z: PassZoneInput,
+    meter: &mut BuildMeter,
+) -> Result<(), BuildError> {
+    let modelled = pass_model(z.g, z.si, z.pool, z.templates, z.required);
+    let templates: Vec<PassTemplate> = z.templates.iter().map(|(t, _)| t.clone()).collect();
+    let built = build_pass_zone(
+        &z.name,
+        z.universe,
+        z.boundaries,
+        z.positions,
+        &templates,
+        &modelled.model,
+        meter,
+    )?;
+    if !built.layer.identity_test(meter)? {
+        return Err(BuildError::Accounting(format!(
+            "{} does not contain the identity from its start state",
+            z.name
+        )));
+    }
+    let tags = rule_tags(&built.layer);
+    // A slot rule loses its arcs only when every template that lists it can never open.
+    let mut open_rules = BTreeSet::new();
+    let mut closed_rules = BTreeSet::new();
+    for (ti, (t, _)) in z.templates.iter().enumerate() {
+        let rules = t.slots.iter().flat_map(|s| s.alts.iter().map(|a| a.rule));
+        if modelled.model.open[ti].is_empty() {
+            closed_rules.extend(rules);
+        } else {
+            open_rules.extend(rules);
+        }
+    }
+    for id in &open_rules {
+        if !tags.contains(id) && !z.pool.contains(id) {
+            return Err(BuildError::Accounting(format!(
+                "{}: rule {} is on an open template and has no arc",
+                z.name, id.0
+            )));
+        }
+    }
+    acct.model_closed_rules.extend(
+        closed_rules
+            .into_iter()
+            .filter(|id| !tags.contains(id) && !open_rules.contains(id)),
+    );
+    acct.pass_zones += 1;
+    if let Some(why) = modelled.flat {
+        acct.flat_pass_zones.push((z.si, why));
+    }
+    acct.emitted_rules.extend(tags);
+    acct.zone_allomorphs.extend(built.placed.iter().copied());
+    st.push(z.name, built.layer)
 }

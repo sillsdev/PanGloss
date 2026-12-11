@@ -32,7 +32,10 @@ use pg_cascade::screen::{Screen, ScreenCaps};
 use pg_cascade::CascadeLayers;
 use pg_cascade::QueryCaps;
 use pg_cascade::{BuildMeter, Interrupt, InterruptReason};
-use pg_foma::cascade_intersect::{build_cascade, BuildError};
+use pg_foma::cascade_intersect::{
+    build_cascade, build_cascade_staged, template_stage_applies, BuildError, OpCaps, TemplateStage,
+    FOMA_BUILD_UNITS,
+};
 use pg_grammar::model::Grammar;
 use serde_json::{json, Value};
 
@@ -54,6 +57,8 @@ pub struct BuildLimits {
     pub bytes: u64,
     /// Asked between construction operations; the default never stops a build.
     pub interrupt: Interrupt,
+    /// The second stage run on the words the plain screen answers `yes`; `None` builds the plain screen alone.
+    pub template_stage: Option<TemplateStage>,
 }
 
 impl Default for BuildLimits {
@@ -61,6 +66,31 @@ impl Default for BuildLimits {
         BuildLimits {
             bytes: BuildMeter::default_limits().limits().0,
             interrupt: Interrupt::never(),
+            template_stage: Some(TemplateStage::default()),
+        }
+    }
+}
+
+/// How the template stage stands: the build's `templateStage` (`docs/formats/screen.md`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StageStatus {
+    /// Not asked for.
+    Off,
+    /// No stratum has suffix-only templates, so the stage would change nothing.
+    None,
+    Built,
+    /// The stage could not be built or read; the plain screen answers alone. The code says why.
+    Refused(String),
+}
+
+impl StageStatus {
+    /// The stable value of the summary's `build.templateStage`.
+    pub fn code(&self) -> &str {
+        match self {
+            StageStatus::Off => "off",
+            StageStatus::None => "none",
+            StageStatus::Built => "built",
+            StageStatus::Refused(code) => code,
         }
     }
 }
@@ -77,6 +107,7 @@ pub struct ScreenSession {
     grammar: Arc<Grammar>,
     analyzer: Option<CascadeLayers>,
     refusal: Option<BuildRefusal>,
+    stage: StageStatus,
     answerer: Answerer,
     build_limits: (u64, u64),
     caps: ScreenCaps,
@@ -146,6 +177,7 @@ impl ScreenSession {
             },
         };
         let mut screen_refusal = None;
+        let mut stage = StageStatus::Off;
         let answerer = match (&analyzer, &refusal) {
             (_, Some(refusal)) => Answerer::Refused(refusal.code.clone()),
             (Some(analyzer), None) => {
@@ -163,7 +195,16 @@ impl ScreenSession {
                         });
                         Answerer::Refused(reason.code().to_string())
                     }
-                    None => Answerer::Screen(Box::new(Mutex::new(screen))),
+                    None => {
+                        let (screen, status) = match limits.template_stage {
+                            Some(options) => {
+                                Self::with_template_stage(&grammar, screen, caps, options, &limits)?
+                            }
+                            None => (screen, StageStatus::Off),
+                        };
+                        stage = status;
+                        Answerer::Screen(Box::new(Mutex::new(screen)))
+                    }
                 }
             }
             (None, None) => unreachable!("a build either yields layers or a refusal"),
@@ -173,6 +214,7 @@ impl ScreenSession {
             grammar,
             analyzer,
             refusal,
+            stage,
             answerer,
             build_limits,
             caps,
@@ -180,14 +222,58 @@ impl ScreenSession {
         })
     }
 
+    /// `screen` with the template stage behind it, or alone with the reason the stage is absent.
+    fn with_template_stage(
+        grammar: &Grammar,
+        mut screen: Screen,
+        caps: ScreenCaps,
+        options: TemplateStage,
+        limits: &BuildLimits,
+    ) -> Result<(Screen, StageStatus), InterruptReason> {
+        if !template_stage_applies(grammar) {
+            return Ok((screen, StageStatus::None));
+        }
+        let steps = BuildMeter::default_limits().limits().1;
+        let mut meter =
+            BuildMeter::new(limits.bytes, steps).with_interrupt(limits.interrupt.clone());
+        let built = build_cascade_staged(
+            grammar,
+            false,
+            &mut meter,
+            FOMA_BUILD_UNITS,
+            OpCaps::SCREEN,
+            Some(options),
+        );
+        let layers = match built {
+            Ok((layers, _)) => layers,
+            Err(error) => {
+                return match error.interrupted() {
+                    Some(reason) => Err(reason),
+                    None => Ok((screen, StageStatus::Refused(refusal_of(&error).code))),
+                };
+            }
+        };
+        let reduced = layers.screen_layers_until(ReduceCaps::default(), &limits.interrupt)?;
+        let stage = Screen::new(&reduced.refs(), caps);
+        match screen.attach_template_stage(stage) {
+            Ok(()) => Ok((screen, StageStatus::Built)),
+            Err(reason) => Ok((screen, StageStatus::Refused(reason.code().to_string()))),
+        }
+    }
+
     /// The summary's `build` object: `refused` for a refused cascade or a refused screen.
     pub fn build_json(&self) -> Value {
         match &self.refusal {
-            None => json!({"status": "built"}),
+            None => json!({"status": "built", "templateStage": self.stage.code()}),
             Some(refusal) => {
                 json!({"status": "refused", "reason": refusal.code, "detail": refusal.detail})
             }
         }
+    }
+
+    /// How the template stage stands.
+    pub fn template_stage(&self) -> &StageStatus {
+        &self.stage
     }
 
     /// Why every word is undecided before it is read: the cascade was not built, or the screen refused its layers.
