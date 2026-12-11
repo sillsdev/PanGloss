@@ -1,5 +1,9 @@
 //! Ordered, atomic batch writes for fresh and populated stats caches.
-use super::{insert_run, validate_identity, Record, StatsCache, StatsRunBuffer, StatsRunWriter};
+use super::open::validate_identity;
+use super::run_buffer::StatsRunBuffer;
+use super::run_writer::{insert_run, StatsRunWriter};
+use super::spool::Record;
+use super::StatsCache;
 use crate::{
     FactRecord, GateRecord, RunMetadata, StatsError, StatsProfile, StructuralLocator, WordRecord,
 };

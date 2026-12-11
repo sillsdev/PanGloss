@@ -13,4 +13,3 @@ rust/crates/pg-grammar/src/compile/affixes.rs	1764
 rust/crates/pg-grammar/src/compile/tests.rs	8532
 rust/crates/pg-grammar/src/load.rs	2383
 rust/crates/pg-service/src/ops/effects.rs	1841
-rust/crates/pg-stats/src/cache.rs	1522
