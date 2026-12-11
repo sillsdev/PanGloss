@@ -64,9 +64,34 @@ pub(crate) struct ScreenBuilds {
     grammar: Arc<Grammar>,
     pub(crate) screen: Slot,
     closed: AtomicBool,
+    /// Why a prebuild could not start its thread; the first request reports it once.
+    prebuild_failure: Mutex<Option<String>>,
     #[cfg(test)]
     pub(crate) probe: tests::Probe,
 }
+
+/// Lowers the build thread below the request threads; Linux build workers inherit it.
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+fn lower_priority() {
+    // SAFETY: setpriority takes plain integers; who 0 means the calling thread on Linux (a thread is its own task).
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+    }
+}
+
+#[cfg(windows)]
+fn lower_priority() {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+    };
+    // SAFETY: the pseudo-handle of the calling thread is always valid.
+    unsafe {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn lower_priority() {}
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -78,6 +103,7 @@ impl ScreenBuilds {
             grammar,
             screen: Slot::new(screen_bytes),
             closed: AtomicBool::new(false),
+            prebuild_failure: Mutex::new(None),
             #[cfg(test)]
             probe: tests::Probe::default(),
         })
@@ -86,6 +112,29 @@ impl ScreenBuilds {
     /// Stops every build in progress at its next poll; nothing starts after.
     pub(crate) fn close(&self) {
         self.closed.store(true, Ordering::Relaxed);
+    }
+
+    /// Starts the build now if none has started, and does not wait for it. A host calls this when it opens a grammar so
+    /// the first request finds the screen built or building. It is the same build in the same slot as a request's, so a
+    /// request that follows waits on it and nothing is built twice. A refusal or panic of the build is kept and reported
+    /// to the first request that needs the screen, never here. A thread that cannot start is kept, and the first request
+    /// reports it as `BuildFailed` once; the slot stays idle, so the request after that starts the build again.
+    /// Targets without threads do nothing: building there would block the caller.
+    pub(crate) fn prebuild(self: &Arc<Self>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let slot = &self.screen;
+            let mut phase = lock(&slot.phase);
+            if !matches!(*phase, Phase::Idle) || self.closed.load(Ordering::Relaxed) {
+                return;
+            }
+            *phase = Phase::Building;
+            drop(phase);
+            if let Err(why) = self.start() {
+                *lock(&self.prebuild_failure) = Some(why);
+                *lock(&slot.phase) = Phase::Idle;
+            }
+        }
     }
 
     /// The screen, starting its build if none has started. Waits while it builds, until `interrupt` names a reason:
@@ -105,6 +154,9 @@ impl ScreenBuilds {
             }
             match phase.clone() {
                 Phase::Idle => {
+                    if let Some(why) = lock(&self.prebuild_failure).take() {
+                        return Err(ScreenWaitError::BuildFailed(why));
+                    }
                     *phase = Phase::Building;
                     drop(phase);
                     if let Err(why) = self.start() {
@@ -194,7 +246,10 @@ impl ScreenBuilds {
         std::thread::Builder::new()
             .name("pg-screen-build".into())
             .stack_size(crate::WORKER_STACK_BYTES)
-            .spawn(move || builds.build_slot())
+            .spawn(move || {
+                lower_priority();
+                builds.build_slot()
+            })
             .map(drop)
             .map_err(|e| format!("could not start the screen build thread: {e}"))
     }
