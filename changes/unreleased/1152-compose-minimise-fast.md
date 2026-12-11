@@ -1,1 +1,0 @@
-- `screen` setup minimises composed layers with Hopcroft refinement: composition costs 0.5 G fewer instructions on tam and 3.5 G fewer on sme per run, rows identical (#1152)

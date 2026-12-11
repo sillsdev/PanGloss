@@ -1,1 +1,0 @@
-- `check` accepts a word in any normalization (NFC, NFD or mixed) and keeps one verdict per NFD wordform, and `pangloss serve` on a FieldWorks project applies the project's `SpellingStatus` to `check` and `suggest`: a wordform marked correct is `accepted` and one marked incorrect is `misspelled`, each with `source: "fieldworks"` (#1057)
