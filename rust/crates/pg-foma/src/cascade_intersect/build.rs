@@ -311,9 +311,9 @@ pub fn build_cascade_capped(
 pub enum StageNeed {
     /// No Unordered stratum has templates whose slot rules are all edge suffixes.
     None,
-    /// Such strata exist, but each pass zone accepts every rule sequence its pooled zone does, so the stage rejects nothing.
+    /// Strata with a template of [`MIN_STAGE_SLOTS`] or more slots exist, but each pass zone accepts every rule sequence its pooled zone does, so the stage rejects nothing.
     Vacuous,
-    /// Such strata exist but no template has [`MIN_STAGE_SLOTS`] slots, so the stage is not worth its start-up (checked before vacuity).
+    /// Such strata exist but none has a template of [`MIN_STAGE_SLOTS`] or more slots, so the stage is not worth its start-up.
     Short,
     /// Some stratum has a template of [`MIN_STAGE_SLOTS`] or more slots and a pass zone stricter than its pooled zone.
     Binds,
@@ -339,7 +339,7 @@ pub fn template_stage_need(g: &Grammar) -> StageNeed {
     } else {
         NonHeadSets::new()
     };
-    let mut need = StageNeed::None;
+    let (mut short, mut long_vacuous) = (false, false);
     for (si, st) in g.strata.iter().enumerate() {
         if st.mrule_order != MorphRuleOrder::Unordered || st.templates.is_empty() {
             continue;
@@ -348,28 +348,18 @@ pub fn template_stage_need(g: &Grammar) -> StageNeed {
             continue;
         };
         if pt.iter().all(|(t, _)| t.slots.len() < MIN_STAGE_SLOTS) {
-            need = need.max_short();
+            short = true;
             continue;
         }
         match stage_is_vacuous_in(g, si, st, &pt, &units, &nh_sets, false) {
-            Ok(true) => need = need.max_vacuous(),
+            Ok(true) => long_vacuous = true,
             _ => return StageNeed::Binds,
         }
     }
-    need
-}
-
-impl StageNeed {
-    fn max_vacuous(self) -> StageNeed {
-        if self == StageNeed::None {
-            StageNeed::Vacuous
-        } else {
-            self
-        }
-    }
-
-    fn max_short(self) -> StageNeed {
-        self.max(StageNeed::Short)
+    match (long_vacuous, short) {
+        (true, _) => StageNeed::Vacuous,
+        (false, true) => StageNeed::Short,
+        (false, false) => StageNeed::None,
     }
 }
 

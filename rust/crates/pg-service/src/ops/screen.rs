@@ -110,7 +110,7 @@ pub struct ScreenBuild {
     pub reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
-    /// How the template stage stands on a built screen: `built`, `none` (no suffix-only template stratum), `none (vacuous)` (such strata exist but allow every rule sequence the plain screen does, so no stage is built), `none (short templates)` (no template has three slots, so the stage would cost more start-up than it saves), or the code that refused it, in which case the plain screen answers alone.
+    /// How the template stage stands on a built screen: `built`, `none` (no suffix-only template stratum), `none (vacuous)` (such strata exist but allow every rule sequence the plain screen does, so no stage is built), `none (short templates)` (no template has three or more slots, so the stage would cost more start-up than it saves), or the code that refused it, in which case the plain screen answers alone.
     #[serde(skip_serializing_if = "Option::is_none", rename = "templateStage")]
     pub template_stage: Option<Box<str>>,
 }

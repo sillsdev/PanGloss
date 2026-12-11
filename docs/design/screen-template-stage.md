@@ -31,7 +31,7 @@ may start", `R` is "a pass just ended, a pool token must come first".
   builds no second cascade (`template_stage_need`: `build.templateStage` `none (vacuous)`).
 - **Short templates are skipped (cost rule).** A grammar whose qualifying templates all have fewer than three slots
   (`MIN_STAGE_SLOTS`) builds no second cascade (`StageNeed::Short`, `build.templateStage` `none (short templates)`; checked before vacuity, so no rule alternatives are built for it). The
-  stage's start-up cost is about the same for any template (WSL, diagnostic: tam +0.38 s and +2.6 G instructions, sme
+  stage's start-up cost is about the same for any template (WSL, diagnostic, not the Windows instruction compare: tam +0.38 s and +2.6 G instructions, sme
   +1.25 s and +9.1 G), but its rejections grow with template length: sme (one 2-slot and seven 1-slot templates)
   gained 0 of 278 false `yes` for +1.25 s, tam (templates of up to 15 slots) went 857 to 374 and cost 2.72 s against
   3.37 s over 1000 words (-19%, break-even about 380 words). The rule gives up, for such grammars, only the stage's
