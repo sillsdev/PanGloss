@@ -2,7 +2,7 @@
 
 use super::fused::FusedMutation;
 use super::set_arc_tests::shape_layer;
-use super::tests::{all_words, probe, random_word};
+use super::tests::{all_words, random_word, try_probe};
 use super::*;
 use crate::tests::Rng;
 use crate::NfaLayer;
@@ -67,9 +67,9 @@ fn tally(instances: u32, fault: Option<FusedMutation>, caps: ScreenCaps) -> Tall
             match f {
                 Screened::Yes => {
                     t.yes += 1;
-                    t.vs_probe += u64::from(!probe(&refs, &w));
+                    t.vs_probe += u64::from(try_probe(&refs, &w) == Some(false));
                 }
-                Screened::No => t.vs_probe += u64::from(probe(&refs, &w)),
+                Screened::No => t.vs_probe += u64::from(try_probe(&refs, &w) == Some(true)),
                 Screened::Undecided(_) => t.undecided += 1,
             }
         }

@@ -7,13 +7,18 @@ use crate::product::{Outcome, Product, ProductScratch, Request};
 use crate::tests::{gen_instance, Lazy, RLayer, Rng};
 use crate::{LayerScratch, NfaLayer};
 
-pub(super) fn probe(refs: &[&dyn Layer], word: &[Token]) -> bool {
+/// The product's verdict, or `None` when the product itself hit a cap.
+pub(super) fn try_probe(refs: &[&dyn Layer], word: &[Token]) -> Option<bool> {
     let product = Product::new(refs).unwrap();
     let mut scratch = ProductScratch::new(refs.len());
     match product.run(&mut scratch, &Request::new(word, 0)) {
-        Outcome::Complete { graph, .. } => graph.start.is_some(),
-        Outcome::Incomplete { stop, .. } => panic!("probe incomplete: {stop:?}"),
+        Outcome::Complete { graph, .. } => Some(graph.start.is_some()),
+        Outcome::Incomplete { .. } => None,
     }
+}
+
+pub(super) fn probe(refs: &[&dyn Layer], word: &[Token]) -> bool {
+    try_probe(refs, word).expect("probe incomplete")
 }
 
 fn words(rng: &mut Rng, uni: u32) -> Vec<Vec<Token>> {

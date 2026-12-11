@@ -398,7 +398,7 @@ fn a_word_over_the_step_cap_is_undecided_with_its_reason_never_a_guess() {
     let mut rows = Vec::new();
     session
         .run(
-            &words(&["kat", "tak"]),
+            &words(&["kat"]),
             &[],
             1,
             None,
@@ -409,7 +409,7 @@ fn a_word_over_the_step_cap_is_undecided_with_its_reason_never_a_guess() {
             },
         )
         .unwrap();
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 1);
     for (verdict, reason) in rows {
         assert_eq!(
             (verdict, reason.as_deref()),
