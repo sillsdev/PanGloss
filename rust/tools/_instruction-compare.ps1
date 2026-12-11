@@ -311,8 +311,7 @@ function Read-ScreenSummary {
 }
 
 function Resolve-ScreenSet {
-    # Grammar names (or `gate`, `all`) -> the grammar, word-list and queries paths under $Root, from screen-grammars.json.
-    # A named grammar that is missing refuses; a gate grammar missing under `gate` or `all` refuses; any other missing one under `all` is skipped with a note.
+    # Missing named and gate grammars refuse; an optional one missing under `all` is skipped with a note.
     param([Parameter(Mandatory)]$Manifest, [Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string[]]$Names)
     $entries = @($Manifest.entries)
     $wanted = @()
