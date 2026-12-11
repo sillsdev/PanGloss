@@ -1,0 +1,1 @@
+- Releases also ship `pangloss-win-arm64.exe`, static musl `pangloss-alpine-x64` and `pangloss-alpine-arm64`, and `pangloss-linux-armhf`, each with a `.sha256` file

@@ -11,7 +11,7 @@ listed in [docs/divergences/](docs/divergences/README.md). Motif uses it as its 
 ## Quick start
 
 Download a release binary from the GitHub releases page (`pangloss-linux-x64`, `pangloss-linux-arm64`,
-`pangloss-osx-arm64`, `pangloss-osx-x64`, `pangloss-win-x64.exe`; see [releasing](docs/development/releasing.md)). The commands below show
+`pangloss-linux-armhf`, `pangloss-alpine-x64`, `pangloss-alpine-arm64`, `pangloss-osx-arm64`, `pangloss-osx-x64`, `pangloss-win-x64.exe`, `pangloss-win-arm64.exe`; see [releasing](docs/development/releasing.md)). The commands below show
 common options only; `pangloss --describe` is the complete list.
 
 ```

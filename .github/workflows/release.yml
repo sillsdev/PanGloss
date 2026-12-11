@@ -254,6 +254,37 @@ jobs:
             binary: pangloss
             asset: pangloss-osx-x64
             artifact: pangloss-osx-x64
+          # VS Code ships these too. Windows arm64 builds natively on GitHub's arm64 Windows runner.
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            binary: pangloss.exe
+            asset: pangloss-win-arm64.exe
+            artifact: pangloss-win-arm64
+          # Alpine (musl): fully static, so one file runs on any distribution. Built with musl-gcc for the C
+          # dependencies (bundled SQLite, mimalloc) and smoke-tested inside an alpine container.
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-musl
+            binary: pangloss
+            asset: pangloss-alpine-x64
+            artifact: pangloss-alpine-x64
+            apt: musl-tools
+            smoke: alpine
+          - runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-musl
+            binary: pangloss
+            asset: pangloss-alpine-arm64
+            artifact: pangloss-alpine-arm64
+            apt: musl-tools
+            smoke: alpine
+          # armv7 hard-float cross-compiled on the x64 runner (glibc 2.35 baseline, like linux-x64) and smoke-tested
+          # under qemu-user, because GitHub offers no 32-bit Arm runner.
+          - runner: ubuntu-22.04
+            target: armv7-unknown-linux-gnueabihf
+            binary: pangloss
+            asset: pangloss-linux-armhf
+            artifact: pangloss-linux-armhf
+            apt: gcc-arm-linux-gnueabihf libc6-dev-armhf-cross qemu-user
+            smoke: qemu-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
@@ -274,12 +305,34 @@ jobs:
           # A tag ref's cache is readable only by that tag, so a save is ~250 MB nothing restores and it evicts main's sets.
           save-if: false
 
+      - name: Install the C cross toolchain
+        if: matrix.apt != ''
+        shell: bash
+        env:
+          APT_PACKAGES: ${{ matrix.apt }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          # shellcheck disable=SC2086
+          sudo apt-get install -y --no-install-recommends $APT_PACKAGES
+
       - name: Build pg-cli
         working-directory: rust
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
-        run: cargo build --release -p pg-cli --locked --features foma-tools --target "$TARGET"
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            x86_64-unknown-linux-musl)
+              export CC_x86_64_unknown_linux_musl=musl-gcc CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc ;;
+            aarch64-unknown-linux-musl)
+              export CC_aarch64_unknown_linux_musl=musl-gcc CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc ;;
+            armv7-unknown-linux-gnueabihf)
+              export CC_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-gcc \
+                CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc ;;
+          esac
+          cargo build --release -p pg-cli --locked --features foma-tools --target "$TARGET"
 
       - name: Smoke-test the Windows binary
         if: runner.os == 'Windows'
@@ -310,6 +363,7 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           BINARY: ${{ matrix.binary }}
+          SMOKE: ${{ matrix.smoke }}
           RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           set -euo pipefail
@@ -320,13 +374,21 @@ jobs:
           smoke_binary="$RUNNER_TEMP/pangloss-smoke$suffix"
           cp "$source" "$smoke_binary"
 
-          actual="$("$smoke_binary" --version)"
+          # Binaries that cannot run directly on the runner: musl runs in a stock alpine container (no glibc, so a
+          # dynamic binary fails there), armv7 runs under qemu-user with the cross glibc.
+          run=()
+          case "${SMOKE:-}" in
+            alpine) run=(docker run --rm -v "$RUNNER_TEMP:$RUNNER_TEMP" -v "$PWD:$PWD" -w "$PWD" alpine:3.20) ;;
+            qemu-arm) run=(qemu-arm -L /usr/arm-linux-gnueabihf) ;;
+          esac
+
+          actual="$("${run[@]}" "$smoke_binary" --version)"
           expected="pangloss $RELEASE_VERSION"
           if [[ "$actual" != "$expected" ]]; then
             echo "::error::expected '$expected', got '$actual'"
             exit 1
           fi
-          parse="$("$smoke_binary" parse conformance-staging/edge-cases/adjacent-nullable-copies/grammar.xml ttp)"
+          parse="$("${run[@]}" "$smoke_binary" parse conformance-staging/edge-cases/adjacent-nullable-copies/grammar.xml ttp)"
           if [[ "$parse" != $'ttp\tROOT+SUFFIX|ttp' ]]; then
             echo "::error::tiny parse gave '$parse'"
             exit 1
@@ -347,8 +409,11 @@ jobs:
           $hash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
           $checksum = "$asset" + '.sha256'
           [System.IO.File]::WriteAllText($checksum, $hash)
-          Copy-Item -LiteralPath $asset -Destination (Join-Path $dist 'pangloss.exe')
-          Copy-Item -LiteralPath $checksum -Destination (Join-Path $dist 'pangloss.exe.sha256')
+          if ($env:ASSET_NAME -eq 'pangloss-win-x64.exe') {
+            # The legacy name is the x64 build only.
+            Copy-Item -LiteralPath $asset -Destination (Join-Path $dist 'pangloss.exe')
+            Copy-Item -LiteralPath $checksum -Destination (Join-Path $dist 'pangloss.exe.sha256')
+          }
 
       - name: Stage Linux and macOS assets
         if: runner.os != 'Windows'
@@ -410,6 +475,10 @@ jobs:
             pangloss-linux-arm64 pangloss-linux-arm64.sha256
             pangloss-osx-arm64 pangloss-osx-arm64.sha256
             pangloss-osx-x64 pangloss-osx-x64.sha256
+            pangloss-win-arm64.exe pangloss-win-arm64.exe.sha256
+            pangloss-alpine-x64 pangloss-alpine-x64.sha256
+            pangloss-alpine-arm64 pangloss-alpine-arm64.sha256
+            pangloss-linux-armhf pangloss-linux-armhf.sha256
             pangloss.exe pangloss.exe.sha256
             THIRD_PARTY_NOTICES.md THIRD_PARTY_NOTICES.md.sha256
           )
@@ -421,7 +490,7 @@ jobs:
             exit 1
           fi
 
-          for asset in pangloss-win-x64.exe pangloss-linux-x64 pangloss-linux-arm64 pangloss-osx-arm64 pangloss-osx-x64 pangloss.exe THIRD_PARTY_NOTICES.md; do
+          for asset in pangloss-win-x64.exe pangloss-linux-x64 pangloss-linux-arm64 pangloss-osx-arm64 pangloss-osx-x64 pangloss-win-arm64.exe pangloss-alpine-x64 pangloss-alpine-arm64 pangloss-linux-armhf pangloss.exe THIRD_PARTY_NOTICES.md; do
             actual_hash="$(sha256sum "release-assets/$asset" | cut -d ' ' -f 1)"
             recorded_hash="$(cat "release-assets/$asset.sha256")"
             if [[ ! "$recorded_hash" =~ ^[0-9a-f]{64}$ || "$recorded_hash" != "$actual_hash" ]]; then
@@ -448,7 +517,7 @@ jobs:
 
           cat >> release-notes.md <<'EOF'
 
-          Coverage: Rust CI (fmt, clippy, comment hygiene, rustdoc, cargo test), release gates (WordMaker parity, conformance: all-synthetic fixtures diffed against committed ground truth), and smoke-checked Windows x64, Linux x64, Linux arm64, macOS arm64 and macOS x64 builds.
+          Coverage: Rust CI (fmt, clippy, comment hygiene, rustdoc, cargo test), release gates (WordMaker parity, conformance: all-synthetic fixtures diffed against committed ground truth), and smoke-checked Windows x64, Windows arm64, Linux x64, Linux arm64, Linux armhf, Alpine x64, Alpine arm64, macOS arm64 and macOS x64 builds.
 
           Real-language corpora (Sena, Amharic, Aweti, Indonesian) are gitignored local files and are deliberately absent from release gates.
           EOF
@@ -493,6 +562,10 @@ jobs:
               "pangloss-linux-arm64", "pangloss-linux-arm64.sha256",
               "pangloss-osx-arm64", "pangloss-osx-arm64.sha256",
               "pangloss-osx-x64", "pangloss-osx-x64.sha256",
+              "pangloss-win-arm64.exe", "pangloss-win-arm64.exe.sha256",
+              "pangloss-alpine-x64", "pangloss-alpine-x64.sha256",
+              "pangloss-alpine-arm64", "pangloss-alpine-arm64.sha256",
+              "pangloss-linux-armhf", "pangloss-linux-armhf.sha256",
               "pangloss.exe", "pangloss.exe.sha256",
               "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md.sha256",
           }
