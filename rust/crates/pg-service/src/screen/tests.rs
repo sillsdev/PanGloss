@@ -777,3 +777,43 @@ fn query_answers_on_several_threads_equal_those_on_one_in_the_same_order() {
         assert_eq!(run(threads), one, "{threads} threads");
     }
 }
+
+#[test]
+fn a_stop_during_the_query_phase_on_several_threads_refuses_the_query_and_answers_no_word() {
+    let session = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)));
+    let specs = vec![QuerySpec {
+        name: "a".to_string(),
+        objects: vec![QueryObject {
+            kind: "root".to_string(),
+            id: Some("le1".to_string()),
+            may_be_absent: false,
+        }],
+    }];
+    // 1000 words are four blocks of the query phase, so any of the first four asks lands before it ends
+    let list = many_words(1000);
+    for threads in [2, 4, 8] {
+        for asks in 0..4 {
+            let mut rows = 0;
+            let run = session
+                .run_until(
+                    &list,
+                    &specs,
+                    threads,
+                    None,
+                    &after_asks(asks),
+                    |_| false,
+                    |_| {
+                        rows += 1;
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            let q = &run.queries.as_ref().unwrap()["a"];
+            assert_eq!(rows, 0, "{threads} threads, asks={asks}");
+            assert!(run.stopped, "{threads} threads, asks={asks}");
+            assert_eq!(q["code"], "stopped.cancelled", "{q}");
+            assert_eq!(q["counts"]["no"], 0);
+            assert_eq!(q["counts"]["maybe"], 0);
+        }
+    }
+}

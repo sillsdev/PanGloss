@@ -241,7 +241,7 @@ impl ScreenSession {
 }
 
 /// Words a worker takes at a time: small enough to balance a skewed list, large enough that the counter is not contended.
-pub(super) const BLOCK: usize = 32;
+const BLOCK: usize = 32;
 
 type Answer = (Verdict, Option<String>);
 
