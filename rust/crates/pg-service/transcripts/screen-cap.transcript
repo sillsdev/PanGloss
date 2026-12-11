@@ -4,5 +4,5 @@
 
 # requires: screen
 > {"id":"1","op":"screen","words":["$repeat(ta,200)"]}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"screen","build":{"status":"built","templateStage":"none"},"counts":{"yes":0,"no":1,"undecided":0},"rows":[{"type":"screen-row","index":0,"wordform":"$any","outcome":"no"}],"screen":"$any"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"screen","build":{"status":"built","templateStage":"none (short templates)"},"counts":{"yes":0,"no":1,"undecided":0},"rows":[{"type":"screen-row","index":0,"wordform":"$any","outcome":"no"}],"screen":"$any"}
 # end
