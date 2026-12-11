@@ -324,10 +324,12 @@ jobs:
         run: |
           set -euo pipefail
           case "$TARGET" in
+            # musl-gcc compiles the C code only; rustc links with its own bundled musl crt and libc.a. Linking with
+            # musl-gcc as well mixes two musl builds and segfaulted the x64 binary at startup.
             x86_64-unknown-linux-musl)
-              export CC_x86_64_unknown_linux_musl=musl-gcc CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc ;;
+              export CC_x86_64_unknown_linux_musl=musl-gcc ;;
             aarch64-unknown-linux-musl)
-              export CC_aarch64_unknown_linux_musl=musl-gcc CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc ;;
+              export CC_aarch64_unknown_linux_musl=musl-gcc ;;
             armv7-unknown-linux-gnueabihf)
               export CC_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-gcc \
                 CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc ;;
