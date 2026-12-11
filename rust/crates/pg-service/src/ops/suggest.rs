@@ -159,7 +159,7 @@ pub struct SuggestGroup {
     /// Why the search stopped early: `deadline`, `cancelled` or `max_suggestions`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<StopReason>,
-    /// What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`.
+    /// What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`; and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (the edit-1 ball overran its share of the time) or `ball_undecided`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limits: Vec<String>,
     /// Candidates the search reached, screened out or verified.
@@ -253,7 +253,15 @@ pub fn describe() -> Value {
 
 /// The letters edits draw from: the grammar's segment representations and the project's exemplar characters.
 pub(crate) fn alphabet_of(session: &Session) -> Alphabet {
-    Alphabet::new(crate::script::entries(session))
+    #[cfg(not(test))]
+    return Alphabet::new(crate::script::entries(session));
+    #[cfg(test)]
+    {
+        let extra = tests::EXTRA_LETTERS.with(|letters| letters.borrow().clone());
+        let mut entries = crate::script::entries(session);
+        entries.extend(extra.iter().map(String::as_str));
+        Alphabet::new(entries)
+    }
 }
 
 pub(crate) fn limit_code(reason: pg_analyzer::LimitReason) -> String {
@@ -261,6 +269,14 @@ pub(crate) fn limit_code(reason: pg_analyzer::LimitReason) -> String {
         .ok()
         .and_then(|v| v.as_str().map(str::to_string))
         .expect("a limit reason serializes to a string")
+}
+
+/// How the screen backs one search.
+#[derive(Clone, Copy)]
+struct Screening {
+    state: ScreenState,
+    /// Whether the edit tiers may use the ball screen; off, they are screened candidate by candidate.
+    ball: bool,
 }
 
 /// One language's search.
@@ -281,9 +297,46 @@ struct Search<'a> {
     more_after_full: bool,
     /// The word's wrong-script swaps, which every suggestion lists.
     swaps: Vec<ScriptChange>,
+    #[cfg(feature = "screen")]
+    use_ball: bool,
+    /// The ball screen's survivors for the edit tier now running; `None` screens candidate by candidate.
+    #[cfg(feature = "screen")]
+    ball: Option<crate::screen::BallFilter>,
 }
 
-impl Search<'_> {
+impl<'a> Search<'a> {
+    fn new(
+        session: &'a Session,
+        bounds: &'a Bounds,
+        screening: Screening,
+        started: Instant,
+        timeout: Duration,
+        max: usize,
+    ) -> Self {
+        #[cfg(not(feature = "screen"))]
+        let _ = screening.ball;
+        Self {
+            session,
+            bounds,
+            screen: screening.state,
+            started,
+            timeout,
+            max,
+            found: Vec::new(),
+            limits: Vec::new(),
+            tried: 0,
+            verified: 0,
+            screened_out: 0,
+            stop: None,
+            more_after_full: false,
+            swaps: Vec::new(),
+            #[cfg(feature = "screen")]
+            use_ball: screening.ball,
+            #[cfg(feature = "screen")]
+            ball: None,
+        }
+    }
+
     fn remaining(&self) -> Duration {
         self.timeout.saturating_sub(self.started.elapsed())
     }
@@ -304,6 +357,57 @@ impl Search<'_> {
         if !self.limits.contains(&limit) {
             self.limits.push(limit);
         }
+    }
+
+    /// Runs the ball screen, for at most `limit`, ahead of the edit tier that follows. A cancel or the request's own deadline latches the stop; a ball that overran only its `limit`, or cannot decide, leaves the tier on the per-candidate screen.
+    #[cfg(feature = "screen")]
+    fn ball_screen(&mut self, word: &str, alphabet: &Alphabet, edits: u8, limit: Duration) {
+        use crate::screen::Ball;
+        self.ball = None;
+        if !self.use_ball || self.screen != ScreenState::Used || self.stop_now() {
+            return;
+        }
+        // `screen_state` built it, so this only reads the kept one.
+        let Ok(screen) = self.session.screen(&pg_cascade::Interrupt::never()) else {
+            return;
+        };
+        let budget = limit.min(self.remaining());
+        match screen.ball_filter(word, edits, alphabet, self.bounds, budget) {
+            Ball::Filter(filter) => self.ball = Some(filter),
+            Ball::Undecided(why) => self.note(why.limit_code().to_string()),
+            Ball::Stopped => {
+                if self.bounds.is_cancelled() {
+                    self.stop = Some(StopReason::Cancelled);
+                } else if self.remaining().is_zero() {
+                    self.stop = Some(StopReason::Deadline);
+                } else {
+                    self.note("ball_stopped".to_string());
+                }
+            }
+        }
+    }
+
+    #[cfg(not(feature = "screen"))]
+    fn ball_screen(&mut self, _word: &str, _alphabet: &Alphabet, _edits: u8, _limit: Duration) {}
+
+    /// The candidates of an edit tier the ball excludes, by position; `None` without a ball.
+    #[cfg(feature = "screen")]
+    fn ball_rejects(&self, chunk: &[Candidate]) -> Option<Vec<bool>> {
+        let ball = self.ball.as_ref()?;
+        let Ok(screen) = self.session.screen(&pg_cascade::Interrupt::never()) else {
+            return None;
+        };
+        Some(
+            chunk
+                .iter()
+                .map(|c| screen.ball_excludes(ball, &c.word))
+                .collect(),
+        )
+    }
+
+    #[cfg(not(feature = "screen"))]
+    fn ball_rejects(&self, _chunk: &[Candidate]) -> Option<Vec<bool>> {
+        None
     }
 
     /// The candidates the screen proves unparsable, by position. Anything it cannot say, or does not reach, stays in.
@@ -419,10 +523,12 @@ impl Search<'_> {
             if self.stop_now() {
                 return false;
             }
-            let rejected = if self.screen == ScreenState::Used {
-                self.screen_rejects(&chunk)
-            } else {
+            let rejected = if self.screen != ScreenState::Used {
                 vec![false; chunk.len()]
+            } else if let Some(rejected) = self.ball_rejects(&chunk) {
+                rejected
+            } else {
+                self.screen_rejects(&chunk)
             };
             for (at, candidate) in chunk.iter().enumerate() {
                 if rejected[at] {
@@ -461,7 +567,7 @@ fn search_language(
     session: &Session,
     sent_request: &SuggestRequest,
     bounds: &Bounds,
-    screen: ScreenState,
+    screening: Screening,
     started: Instant,
     timeout: Duration,
     language: Option<String>,
@@ -469,7 +575,7 @@ fn search_language(
     // The search runs on NFD; the word as sent is kept for the positions a wrong-script fix reports.
     let sent = sent_request.word.as_str();
     let max_edits = sent_request.max_edits.unwrap_or(MAX_EDITS);
-    let max_edits = if screen == ScreenState::Used {
+    let max_edits = if screening.state == ScreenState::Used {
         max_edits
     } else {
         max_edits.min(MAX_EDITS_WITHOUT_SCREEN)
@@ -480,22 +586,7 @@ fn search_language(
         ..sent_request.clone()
     };
     let max = request.max_suggestions.unwrap_or(DEFAULT_SUGGESTIONS) as usize;
-    let mut search = Search {
-        session,
-        bounds,
-        screen,
-        started,
-        timeout,
-        max,
-        found: Vec::new(),
-        limits: Vec::new(),
-        tried: 0,
-        verified: 0,
-        screened_out: 0,
-        stop: None,
-        more_after_full: false,
-        swaps: Vec::new(),
-    };
+    let mut search = Search::new(session, bounds, screening, started, timeout, max);
     let group = |search: Search<'_>, status: SuggestStatus| {
         let complete = search.stop.is_none() && !search.more_after_full;
         let stop_reason = match search.stop {
@@ -587,6 +678,8 @@ fn search_language(
     if !search.run_tier(tier0.into_iter(), max_edits >= 1) || max_edits == 0 {
         return group(search, status);
     }
+    // Edit 1 is the guaranteed tier: its ball gets half the time left, so one that overruns leaves edit 1 to the per-candidate screen with the rest.
+    search.ball_screen(&word, &alphabet, 1, search.remaining() / 2);
     let edit1 = candidates::tier1(&word, &alphabet, &mut seen);
     let as_edit = |edits: u8| {
         move |word: String| Candidate {
@@ -598,6 +691,7 @@ fn search_language(
     if !search.run_tier(edit1.iter().cloned().map(as_edit(1)), max_edits >= 2) || max_edits == 1 {
         return group(search, status);
     }
+    search.ball_screen(&word, &alphabet, 2, Duration::MAX);
     search.run_tier(Tier2::new(&edit1, &alphabet, seen).map(as_edit(2)), false);
     group(search, status)
 }
@@ -680,6 +774,16 @@ pub(crate) fn run(
     request: &SuggestRequest,
     bounds: &Bounds,
 ) -> Result<SuggestAnswer, ErrorBody> {
+    run_with(session, request, bounds, true)
+}
+
+/// `run`, with the ball screen on or off; off is the candidate-at-a-time path a test compares it with.
+fn run_with(
+    session: &Session,
+    request: &SuggestRequest,
+    bounds: &Bounds,
+    use_ball: bool,
+) -> Result<SuggestAnswer, ErrorBody> {
     let started = Instant::now();
     let timeout = Duration::from_millis(request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
     let order: Vec<Option<&str>> = match &request.languages {
@@ -732,7 +836,10 @@ pub(crate) fn run(
                 session,
                 request,
                 bounds,
-                screen.unwrap_or(ScreenState::Unavailable),
+                Screening {
+                    state: screen.unwrap_or(ScreenState::Unavailable),
+                    ball: use_ball,
+                },
                 started,
                 timeout,
                 language,
@@ -762,6 +869,11 @@ pub(crate) fn run(
 
 #[cfg(test)]
 mod tests {
+    thread_local! {
+        /// Letters a test adds to the alphabet, as a project's exemplar characters would.
+        pub(super) static EXTRA_LETTERS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
     #[test]
     fn describe_lists_the_request_fields_the_schema_has() {
         super::super::tests_support::assert_request_fields::<super::SuggestRequest>(
@@ -800,6 +912,39 @@ mod tests {
         // One for the swapped word, one for each distinct variant of it, none twice.
         assert_eq!(group["candidatesTried"], 1 + distinct.len() as u64);
         assert_eq!(group["suggestions"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn no_candidate_word_is_reached_from_two_tiers() {
+        use std::collections::HashSet;
+
+        use unicode_normalization::UnicodeNormalization;
+
+        use crate::candidates::{self, Alphabet, Candidate, Kind, Tier2};
+        let alphabet = Alphabet::new(["a", "t", "k", "a\u{301}"]);
+        let word: String = "Kat".nfd().collect();
+        let (tier0, _) = candidates::tier0(&word, &alphabet);
+        let mut seen: HashSet<String> = tier0.iter().map(|c| c.word.clone()).collect();
+        seen.insert(word.nfd().collect());
+        let edit1 = candidates::tier1(&word, &alphabet, &mut seen);
+        let mut all: Vec<Candidate> = tier0;
+        all.extend(edit1.iter().cloned().map(|word| Candidate {
+            word,
+            kind: Kind::Edit,
+            edits: 1,
+        }));
+        all.extend(Tier2::new(&edit1, &alphabet, seen).map(|word| Candidate {
+            word,
+            kind: Kind::Edit,
+            edits: 2,
+        }));
+        let distinct: HashSet<&String> = all.iter().map(|c| &c.word).collect();
+        assert_eq!(
+            distinct.len(),
+            all.len(),
+            "a word is screened and parsed once per request"
+        );
+        assert!(!distinct.contains(&word));
     }
 
     #[cfg(feature = "screen")]
@@ -942,6 +1087,287 @@ mod tests {
                 .unwrap()
                 .refusal()
                 .is_none());
+        }
+
+        /// The answer as JSON, with the `ball_*` fallback notes, which only the ball side can carry, taken out.
+        fn without_ball_notes(answer: &super::super::SuggestAnswer) -> Value {
+            let mut value = serde_json::to_value(answer).unwrap();
+            for group in value["results"].as_array_mut().unwrap() {
+                if let Some(limits) = group.get_mut("limits").and_then(Value::as_array_mut) {
+                    limits.retain(|l| !l.as_str().unwrap().starts_with("ball_"));
+                }
+                if group["limits"].as_array().is_some_and(Vec::is_empty) {
+                    group.as_object_mut().unwrap().remove("limits");
+                }
+            }
+            value
+        }
+
+        fn request(word: &str, edits: u64) -> super::super::SuggestRequest {
+            serde_json::from_value(
+                json!({"word": word, "maxEdits": edits, "maxSuggestions": 50, "timeoutMs": 10000}),
+            )
+            .unwrap()
+        }
+
+        #[test]
+        fn the_ball_screen_answers_exactly_as_the_candidate_at_a_time_screen() {
+            let session = guessing(EngineConfig::cli());
+            let mut screened = 0;
+            let mut found = 0;
+            for word in ["kt", "tak", "akt", "kata", "kakat", "ak", "Kat", "tkta"] {
+                for edits in 1..=2u64 {
+                    let cancel = CancelToken::new();
+                    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+                    let req = request(word, edits);
+                    let ball = super::super::run_with(&session, &req, &bounds, true).unwrap();
+                    let each = super::super::run_with(&session, &req, &bounds, false).unwrap();
+                    assert_eq!(ball.screen, Some(ScreenState::Used));
+                    // suggestions, order, complete, stop reason and every counter
+                    assert_eq!(
+                        without_ball_notes(&ball),
+                        without_ball_notes(&each),
+                        "{word} E={edits}"
+                    );
+                    assert!(each.results[0].limits.is_empty(), "no ball, no ball notes");
+                    screened += ball.results[0].screened_out;
+                    found += ball.results[0].suggestions.len();
+                }
+            }
+            assert!(screened > 100, "the screen excluded nothing: {screened}");
+            assert!(found > 3, "nothing was suggested: {found}");
+        }
+
+        /// The fixture with an accented `a` (two code points in NFD), `ŋ`, and the digraph `ts`, whose lone `s` the character table cannot segment.
+        fn marked() -> Session {
+            let extra = "<SegmentDefinition id=\"segAcute\"><Representations><Representation>a\u{301}</Representation></Representations>\n          <FeatureValue feature=\"seg6\" symbolValues=\"idA\" /></SegmentDefinition>\n        <SegmentDefinition id=\"segEng\"><Representations><Representation>\u{14b}</Representation></Representations>\n          <FeatureValue feature=\"seg6\" symbolValues=\"idK\" /></SegmentDefinition>\n        <SegmentDefinition id=\"segTs\"><Representations><Representation>ts</Representation></Representations>\n          <FeatureValue feature=\"seg6\" symbolValues=\"idK\" /></SegmentDefinition>\n      </SegmentDefinitions>";
+            let xml = GRAMMAR.replacen("</SegmentDefinitions>", extra, 1);
+            Session::open_hc_xml(&xml, EngineConfig::cli().with_guess(Some(true))).unwrap()
+        }
+
+        #[test]
+        fn the_ball_screen_agrees_with_the_per_candidate_screen_on_each_fallback() {
+            // `z` is an alphabet letter the grammar has no tape symbol for, as an exemplar character can be.
+            super::super::tests::EXTRA_LETTERS.with(|l| *l.borrow_mut() = vec!["z".to_string()]);
+            let session = marked();
+            let mut screened = 0;
+            let mut found = 0;
+            let mut noted = 0;
+            let words = [
+                "k\u{e1}t",   // NFC accent
+                "ka\u{301}t", // NFD accent
+                "t\u{e1}k",
+                "k\u{14b}t", // eng
+                "qat",       // a word letter outside the alphabet
+                "tsak",      // a digraph; a lone `s` is an invalid shape
+                "Kat",
+                "ak",
+            ];
+            for word in words {
+                for edits in 1..=2u64 {
+                    let cancel = CancelToken::new();
+                    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+                    let req = request(word, edits);
+                    let ball = super::super::run_with(&session, &req, &bounds, true).unwrap();
+                    let each = super::super::run_with(&session, &req, &bounds, false).unwrap();
+                    assert_eq!(ball.screen, Some(ScreenState::Used));
+                    assert_eq!(
+                        without_ball_notes(&ball),
+                        without_ball_notes(&each),
+                        "{word:?} E={edits}"
+                    );
+                    let notes = &ball.results[0].limits;
+                    if ball.results[0].status == super::super::SuggestStatus::Accepted {
+                        continue;
+                    }
+                    if word == "qat" || edits == 2 {
+                        // an off-alphabet word at any edit; at two edits the untaped alphabet letter `z`
+                        assert!(
+                            notes.iter().any(|n| n == "ball_off_alphabet"),
+                            "{word:?} E={edits}: {notes:?}"
+                        );
+                        noted += 1;
+                    } else {
+                        assert!(
+                            !notes.iter().any(|n| n.starts_with("ball_")),
+                            "{word:?} E={edits}: {notes:?}"
+                        );
+                    }
+                    screened += ball.results[0].screened_out;
+                    found += ball.results[0].suggestions.len();
+                }
+            }
+            super::super::tests::EXTRA_LETTERS.with(|l| l.borrow_mut().clear());
+            assert!(screened > 100, "the screen excluded nothing: {screened}");
+            assert!(found > 3, "nothing was suggested: {found}");
+            assert!(noted >= 6, "the off-alphabet fallback ran {noted} times");
+        }
+
+        #[test]
+        fn a_wrong_exclusion_makes_the_comparison_go_red() {
+            let session = guessing(EngineConfig::cli());
+            let cancel = CancelToken::new();
+            let bounds = crate::bounds::Bounds::unbounded(&cancel);
+            let req = request("kt", 1);
+            let each = super::super::run_with(&session, &req, &bounds, false).unwrap();
+            let sound = super::super::run_with(&session, &req, &bounds, true).unwrap();
+            assert_eq!(without_ball_notes(&sound), without_ball_notes(&each));
+            assert_eq!(each.results[0].suggestions[0].word, "kat");
+            crate::screen::tests_support_wrong_drop(true);
+            let planted = super::super::run_with(&session, &req, &bounds, true).unwrap();
+            crate::screen::tests_support_wrong_drop(false);
+            assert_ne!(
+                without_ball_notes(&planted),
+                without_ball_notes(&each),
+                "a survivor wrongly excluded must change the answer the comparison reads"
+            );
+            assert!(planted.results[0].suggestions.is_empty());
+        }
+
+        #[test]
+        fn a_script_fix_plus_a_typo_is_screened_from_the_swapped_word() {
+            use std::collections::HashSet;
+
+            use crate::candidates::{self, Tier2};
+            let session = guessing(EngineConfig::cli());
+            // Cyrillic a, and a doubled t: the script tier swaps to `katt`, one edit reaches `kat`.
+            let sent = "k\u{430}tt";
+            let alphabet = alphabet(&session);
+            let (tier0, _) = candidates::tier0("katt", &alphabet);
+            let mut seen: HashSet<String> = tier0.iter().map(|c| c.word.clone()).collect();
+            seen.insert("katt".to_string());
+            let edit1 = candidates::tier1("katt", &alphabet, &mut seen);
+            let edit2: Vec<String> = Tier2::new(&edit1, &alphabet, seen).collect();
+            let mut found = 0;
+            for edits in 1..=2u64 {
+                let cancel = CancelToken::new();
+                let bounds = crate::bounds::Bounds::unbounded(&cancel);
+                let req = request(sent, edits);
+                let ball = super::super::run_with(&session, &req, &bounds, true).unwrap();
+                let each = super::super::run_with(&session, &req, &bounds, false).unwrap();
+                assert_eq!(ball.screen, Some(ScreenState::Used));
+                assert_eq!(
+                    without_ball_notes(&ball),
+                    without_ball_notes(&each),
+                    "E={edits}"
+                );
+                let group = &ball.results[0];
+                assert!(
+                    group.limits.iter().all(|l| !l.starts_with("ball_")),
+                    "the ball decided: {:?}",
+                    group.limits
+                );
+                assert!(group.complete);
+                let kat = group
+                    .suggestions
+                    .iter()
+                    .find(|s| s.word == "kat")
+                    .expect("kat is one edit from the swapped word");
+                assert_eq!(kat.edits, 1);
+                assert!(!kat.changes.is_empty(), "the swap is listed");
+                // The swapped word, every case and diacritic variant, and each edit candidate: one visit each.
+                let expected =
+                    1 + tier0.len() + edit1.len() + if edits == 2 { edit2.len() } else { 0 };
+                for run in [group, &each.results[0]] {
+                    assert_eq!(run.candidates_tried, expected as u64, "E={edits}");
+                    assert!(run.verified + run.screened_out <= run.candidates_tried);
+                }
+                assert!(group.screened_out > 0);
+                found += group.suggestions.len();
+            }
+            assert!(found > 1);
+        }
+
+        /// A search over the fixture, with the clock and cancel as given.
+        fn searching<'a>(
+            session: &'a Session,
+            bounds: &'a crate::bounds::Bounds,
+            timeout: std::time::Duration,
+        ) -> super::super::Search<'a> {
+            super::super::Search::new(
+                session,
+                bounds,
+                super::super::Screening {
+                    state: ScreenState::Used,
+                    ball: true,
+                },
+                web_time::Instant::now(),
+                timeout,
+                10,
+            )
+        }
+
+        fn alphabet(session: &Session) -> crate::candidates::Alphabet {
+            super::super::alphabet_of(session)
+        }
+
+        #[test]
+        fn a_ball_that_decides_filters_the_edit_tier() {
+            let session = guessing(EngineConfig::cli());
+            let cancel = CancelToken::new();
+            let bounds = crate::bounds::Bounds::unbounded(&cancel);
+            let mut search = searching(&session, &bounds, std::time::Duration::from_secs(60));
+            search.ball_screen("kt", &alphabet(&session), 2, std::time::Duration::MAX);
+            assert!(search.ball.is_some());
+            assert_eq!(search.stop, None);
+        }
+
+        #[test]
+        fn a_deadline_before_the_ball_keeps_what_was_found_and_stops() {
+            let session = guessing(EngineConfig::cli());
+            let cancel = CancelToken::new();
+            let bounds = crate::bounds::Bounds::unbounded(&cancel);
+            let mut search = searching(&session, &bounds, std::time::Duration::ZERO);
+            search.found.push(super::super::Suggestion {
+                word: "kat".into(),
+                kind: super::super::SuggestionKind::Case,
+                edits: 0,
+                changes: Vec::new(),
+            });
+            search.ball_screen("kt", &alphabet(&session), 2, std::time::Duration::MAX);
+            assert!(search.ball.is_none());
+            assert_eq!(search.stop, Some(crate::StopReason::Deadline));
+            assert_eq!(search.found.len(), 1);
+        }
+
+        #[test]
+        fn a_cancel_before_the_ball_stops_as_cancelled() {
+            let session = guessing(EngineConfig::cli());
+            let cancel = CancelToken::new();
+            cancel.cancel();
+            let bounds = crate::bounds::Bounds::unbounded(&cancel);
+            let mut search = searching(&session, &bounds, std::time::Duration::from_secs(60));
+            search.ball_screen("kt", &alphabet(&session), 1, std::time::Duration::MAX);
+            assert!(search.ball.is_none());
+            assert_eq!(search.stop, Some(crate::StopReason::Cancelled));
+        }
+
+        #[test]
+        fn an_edit_1_ball_that_overruns_its_share_leaves_the_tier_to_the_per_candidate_screen() {
+            let session = guessing(EngineConfig::cli());
+            let cancel = CancelToken::new();
+            let bounds = crate::bounds::Bounds::unbounded(&cancel);
+            let mut search = searching(&session, &bounds, std::time::Duration::from_secs(60));
+            search.ball_screen("kt", &alphabet(&session), 1, std::time::Duration::ZERO);
+            assert!(search.ball.is_none());
+            assert_eq!(search.stop, None, "the request still has time");
+        }
+
+        #[test]
+        fn a_stop_during_the_ball_run_is_a_deadline_not_a_filter() {
+            // The ball run itself sees a spent clock.
+            let session = guessing(EngineConfig::cli());
+            let cancel = CancelToken::new();
+            let bounds = crate::bounds::Bounds::unbounded(&cancel);
+            let screen = session.screen(&Interrupt::never()).unwrap();
+            let ball = screen.ball_filter(
+                "kt",
+                2,
+                &alphabet(&session),
+                &bounds,
+                std::time::Duration::ZERO,
+            );
+            assert!(matches!(ball, crate::screen::Ball::Stopped), "{ball:?}");
         }
 
         #[test]

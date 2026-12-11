@@ -4,9 +4,14 @@
 //! One module owns the outcome rules (ADR 0017): which build refusals, shape faults and caps make a word `undecided`
 //! or `no`, and the codes that say why. Adapters pass words in and write the rows out; none of them decides an outcome.
 
-// the seam has no caller until `suggest` switches to it
-#[allow(dead_code)]
 mod ball;
+pub(crate) use ball::{Ball, BallFilter};
+
+/// Plants or removes the wrong exclusion `ball_excludes` makes for the tests that prove the comparison catches one.
+#[cfg(test)]
+pub(crate) fn tests_support_wrong_drop(on: bool) {
+    ball::tests_support::WRONG_DROP.with(|w| w.set(on));
+}
 #[cfg(test)]
 mod ball_gate;
 #[cfg(test)]

@@ -9,7 +9,7 @@ use pg_cascade::QueryCaps;
 use pg_grammar::chardef::CharDefKind;
 use pg_grammar::model::Grammar;
 
-use super::ball::Survivors;
+use super::ball::{Ball, Survivors, Undecided};
 use super::{ScreenSession, Verdict, Word};
 use crate::bounds::{Bounds, CancelToken};
 use crate::candidates::{edit1, lower_nfd, units, Alphabet};
@@ -126,6 +126,14 @@ fn a_cap_is_undecided_for_the_whole_ball_and_a_refusal_carries_its_code() {
         Survivors::Undecided(code) => assert!(code.starts_with("budget.screen-"), "{code}"),
         other => panic!("a capped ball must be undecided: {other:?}"),
     }
+    assert!(matches!(
+        capped.ball_filter("kat", 2, &alphabet, &bounds, wait),
+        Ball::Undecided(Undecided::Capped)
+    ));
+    assert!(matches!(
+        capped.ball_filter("q", 1, &alphabet, &bounds, wait),
+        Ball::Undecided(Undecided::OffAlphabet)
+    ));
     // a grammar with a lexical-pattern root is refused by the build, never answered as a ball
     let pattern = pg_grammar::load(PATTERN_GRAMMAR).expect("the pattern fixture loads");
     let refused = ScreenSession::build(Arc::new(pattern));

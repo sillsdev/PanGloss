@@ -288,7 +288,6 @@ function Get-TestSourceCrateSpecs {
             'nonhead_resolution_gate.rs'
             'p7_segments_union_census.rs'
             'part1_checkpoint.rs'
-            'phonetic_pairs.rs'
             'redup_and_free_fluctuation_gate.rs'
             'rewrite_gate.rs'
             'rule_text_gate.rs'
@@ -439,7 +438,6 @@ function Get-TestSourceCrateSpecs {
             'lossless_conversion_gate.rs'
             'measure_only_confinement_gate.rs'
             'merge_msas.rs'
-            'named_strata_move_rule.rs'
             'p5_closure_property.rs'
             'process_allomorph_inflection_classes.rs'
         )

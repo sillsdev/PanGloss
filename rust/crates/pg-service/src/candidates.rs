@@ -68,7 +68,7 @@ pub(crate) struct Alphabet {
 
 impl Alphabet {
     /// The units in their fixed order.
-    #[allow(dead_code)] // only the ball seam reads it, and `suggest` has not switched to it yet
+    #[cfg(feature = "screen")]
     pub(crate) fn unit_list(&self) -> &[String] {
         &self.units
     }

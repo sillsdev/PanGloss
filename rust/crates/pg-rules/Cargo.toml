@@ -16,13 +16,10 @@ smallvec.workspace = true
 hashbrown.workspace = true
 rustc-hash.workspace = true
 web-time.workspace = true
-unicode-normalization.workspace = true
-unicode-segmentation.workspace = true
 
 [dev-dependencies]
 pg-conformance-fixtures.workspace = true
-pg-grammar = { workspace = true, features = ["test-support"] }
-pg-fwdata.workspace = true
+pg-grammar.workspace = true
 
 [[test]]
 name = "stratum_gate"
