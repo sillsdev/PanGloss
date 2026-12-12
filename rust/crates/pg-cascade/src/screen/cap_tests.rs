@@ -57,12 +57,14 @@ fn refinement_stops_at_the_step_cap() {
 
 #[test]
 fn a_long_word_stops_in_refinement_as_undecided() {
-    // the layer next to the top is searched, not refined, so a second layer below it is the one refined
+    // the layer next to the top is searched, not refined, so a second layer below it is the one refined; the early `Yes` would answer first, so it is off
     let layers = [identity(), identity(), identity()];
     let word = [0; 300];
     let mut full = Screen::new(&refs(&layers), ScreenCaps::default());
+    full.mutation = Some(Mutation::NoWitness);
     assert_eq!(full.screen(&word), Screened::Yes);
     let mut tiny = Screen::new(&refs(&layers), caps(u64::MAX, 5_000));
+    tiny.mutation = Some(Mutation::NoWitness);
     assert_eq!(
         tiny.screen(&word),
         Screened::Undecided(ScreenReason::StepCap)
@@ -75,14 +77,17 @@ fn a_long_word_stops_in_the_fused_search_as_undecided() {
     let layers = [identity(), identity()];
     let word = [0; 300];
     let mut full = Screen::new(&refs(&layers), ScreenCaps::default());
+    full.mutation = Some(Mutation::NoWitness);
     assert_eq!(full.screen(&word), Screened::Yes);
     assert_eq!(full.stats().preimages, 1, "{:?}", full.stats());
     let mut tiny = Screen::new(&refs(&layers), caps(u64::MAX, 200));
+    tiny.mutation = Some(Mutation::NoWitness);
     assert_eq!(
         tiny.screen(&word),
         Screened::Undecided(ScreenReason::StepCap)
     );
     let mut small = Screen::new(&refs(&layers), caps(1, u64::MAX));
+    small.mutation = Some(Mutation::NoWitness);
     assert_eq!(
         small.screen(&word),
         Screened::Undecided(ScreenReason::ByteCap)
@@ -268,4 +273,68 @@ fn a_cap_inside_a_block_on_set_labels_is_undecided_and_never_a_wrong_no() {
         }
     }
     assert!(hit > 0, "no byte cap was reached");
+}
+
+/// Two identity layers under an identity top and a 300-token word: the early `Yes` has a 301-state automaton to test.
+fn long_identity_word() -> (Vec<crate::NfaLayer>, Vec<u32>) {
+    (vec![identity(), identity()], vec![0; 300])
+}
+
+#[test]
+fn a_long_word_under_a_tiny_step_cap_is_yes_with_the_early_test_on_and_its_steps_count() {
+    let (layers, word) = long_identity_word();
+    let mut off = Screen::new(&refs(&layers), caps(u64::MAX, 200));
+    off.mutation = Some(Mutation::NoWitness);
+    assert_eq!(
+        off.screen(&word),
+        Screened::Undecided(ScreenReason::StepCap)
+    );
+    let mut on = Screen::new(&refs(&layers), caps(u64::MAX, 200));
+    assert_eq!(on.screen(&word), Screened::Yes);
+    assert_eq!(on.witness_hits, 1);
+    // the early test's steps are counted, and are not charged to the word's cap
+    assert!(on.stats().steps > 200, "{:?}", on.stats());
+}
+
+/// The top writes only `0`s and the word ends in `1`, so the early test misses and the full search fails late.
+fn top_misses_the_word() -> (Vec<crate::NfaLayer>, Vec<u32>) {
+    let top = nfa(2, &[true], &[(0, None, Some(0), 0)]);
+    let mut word = vec![0; 299];
+    word.push(1);
+    (vec![top, identity(), identity()], word)
+}
+
+#[test]
+fn an_early_test_that_misses_leaves_the_step_cap_undecided_never_no() {
+    let (layers, word) = top_misses_the_word();
+    let mut full = Screen::new(&refs(&layers), ScreenCaps::default());
+    full.witness_min = 0;
+    assert_eq!(full.screen(&word), Screened::No);
+    assert_eq!(full.witness_hits, 0);
+    for witness_max in [1, 300_000] {
+        let mut tiny = Screen::new(&refs(&layers), caps(u64::MAX, 200));
+        tiny.witness_min = 0;
+        tiny.witness_max = witness_max;
+        assert_eq!(
+            tiny.screen(&word),
+            Screened::Undecided(ScreenReason::StepCap),
+            "witness_max {witness_max}"
+        );
+        assert_eq!(tiny.witness_hits, 0);
+    }
+}
+
+#[test]
+fn an_exhausted_early_test_gives_the_answer_the_pipeline_gives_without_it() {
+    let (layers, word) = long_identity_word();
+    for cap in [200, u64::MAX] {
+        let mut off = Screen::new(&refs(&layers), caps(u64::MAX, cap));
+        off.mutation = Some(Mutation::NoWitness);
+        let expect = off.screen(&word);
+        let mut starved = Screen::new(&refs(&layers), caps(u64::MAX, cap));
+        starved.witness_min = 0;
+        starved.witness_max = 1;
+        assert_eq!(starved.screen(&word), expect, "cap {cap}");
+        assert_eq!(starved.witness_hits, 0, "cap {cap}");
+    }
 }

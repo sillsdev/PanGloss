@@ -100,6 +100,50 @@ impl Table {
         (arcs + self.finals.len() * 49) as u64 + self.labels.bytes()
     }
 
+    /// Whether the layer contains the identity on every string over `universe`, by the sufficient test in the `screen` module header.
+    pub(super) fn identity_complete(&self, universe: u32) -> bool {
+        let n = self.finals.len();
+        let mut in_f = self.finals.clone();
+        let ident: Vec<Vec<(u32, u32)>> = (0..n)
+            .map(|q| {
+                let mut v: Vec<(u32, u32)> = self.narrow[q]
+                    .iter()
+                    .filter(|&&(out, inp, _)| out == inp)
+                    .map(|&(out, _, to)| (out, to))
+                    .collect();
+                for a in &self.wide[q] {
+                    if matches!(a.out, SetOut::Same) && a.input != EPS {
+                        v.extend(self.labels.members(a.input).map(|x| (x, a.to)));
+                    }
+                }
+                v
+            })
+            .collect();
+        let mut covered = vec![false; universe as usize];
+        loop {
+            let mut changed = false;
+            for q in 0..n {
+                if !in_f[q] {
+                    continue;
+                }
+                covered.fill(false);
+                for &(t, to) in &ident[q] {
+                    if in_f[to as usize] && (t as usize) < covered.len() {
+                        covered[t as usize] = true;
+                    }
+                }
+                if covered.iter().any(|c| !c) {
+                    in_f[q] = false;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        in_f.get(self.start as usize).copied().unwrap_or(false)
+    }
+
     /// Calls `f(to)` once per quiet arc, whatever tokens it reads.
     pub(super) fn each_quiet_to(&self, q: u32, mut f: impl FnMut(u32)) {
         for &(_, to) in &self.quiet[q as usize] {
