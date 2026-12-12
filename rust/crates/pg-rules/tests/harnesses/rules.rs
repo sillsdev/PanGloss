@@ -25,6 +25,8 @@ mod nonhead_resolution_gate;
 mod p7_segments_union_census;
 #[path = "../part1_checkpoint.rs"]
 mod part1_checkpoint;
+#[path = "../phonetic_candidates.rs"]
+mod phonetic_candidates;
 #[path = "../phonetic_pairs.rs"]
 mod phonetic_pairs;
 #[path = "../redup_and_free_fluctuation_gate.rs"]

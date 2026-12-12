@@ -186,6 +186,35 @@ fn longest_match(
     None
 }
 
+/// One unit of a word's reading: the character definition the engine matched, or `None` for a character no definition covers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SegmentUnit {
+    pub id: Option<CharDefId>,
+    /// The unit's text in NFD, with the word's case.
+    pub text: String,
+}
+
+/// The units of `word` as [`segment`] reads it (NFD, case-sensitive greedy longest match, segments and boundaries in one lookup), except that a character no definition covers becomes a one-character unit with no id instead of an error. For callers that must read a misspelling the way the parser would, such as the spelling candidate generator. Unlike [`segment`] it allocates (the offsets table, one `String` per unit), so it is for candidate generation, not the load path.
+pub fn segment_units(table: &CharDefTable, word: &str) -> Vec<SegmentUnit> {
+    let normalized = nfd_cow(word);
+    let nchars = normalized.chars().count();
+    let offs = char_offsets(&normalized, nchars);
+    let mut units = Vec::new();
+    let mut i = 0;
+    while i < nchars {
+        let (id, len) = match longest_match(table, &normalized, &offs, i, false) {
+            Some((id, j)) => (Some(id), j),
+            None => (None, 1),
+        };
+        units.push(SegmentUnit {
+            id,
+            text: normalized[offs[i]..offs[i + len]].to_string(),
+        });
+        i += len;
+    }
+    units
+}
+
 /// Allocation-free, length-bounded `segment_reference`: same shapes and errors, no `String` per candidate.
 pub fn segment(table: &CharDefTable, word: &str) -> Result<Shape, InvalidShape> {
     segment_fast(table, word, false)

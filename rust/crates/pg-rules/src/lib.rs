@@ -22,6 +22,7 @@ pub mod pair_gate;
 pub mod partials;
 pub mod pattern_match;
 pub mod pattern_text;
+pub mod phonetic_candidates;
 pub mod phonetic_pairs;
 pub mod required_slots;
 pub mod rewrite;
