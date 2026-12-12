@@ -1,4 +1,6 @@
 // One test binary for the crate: each file below is a module.
+#[path = "../build_script_worktree.rs"]
+mod build_script_worktree;
 #[path = "../check.rs"]
 mod check;
 #[path = "../dependency_graph.rs"]

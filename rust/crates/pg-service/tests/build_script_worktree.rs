@@ -1,0 +1,171 @@
+//! The engine build id follows HEAD in a linked worktree whose target came from another worktree's build, as a restored build seed does (#1185).
+
+#![cfg(unix)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::{Duration, SystemTime};
+
+const BUILD_SCRIPT: &str = include_str!("../build.rs");
+const TOOLCHAIN: &str = include_str!("../../../rust-toolchain.toml");
+const MANIFEST: &str =
+    "[package]\nname = \"fake\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n";
+const MAIN: &str = "fn main() { println!(\"{}\", env!(\"PANGLOSS_BUILD_INFO\")); }\n";
+
+fn run(dir: &Path, program: &str, args: &[&str]) -> Output {
+    let mut command = Command::new(program);
+    command.current_dir(dir).args(args);
+    for (name, _) in std::env::vars_os() {
+        let name = name.to_string_lossy().into_owned();
+        let cargo_state = name.starts_with("CARGO_") && name != "CARGO_HOME";
+        if cargo_state || name.starts_with("GIT_") {
+            command.env_remove(&name);
+        }
+    }
+    command
+        .env("RUSTC_WRAPPER", "")
+        .env("RUSTC_WORKSPACE_WRAPPER", "")
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    let out = command.output().expect("the program starts");
+    assert!(
+        out.status.success(),
+        "{program} {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let mut full = vec![
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "-c",
+        "commit.gpgsign=false",
+    ];
+    full.extend_from_slice(args);
+    String::from_utf8(run(dir, "git", &full).stdout)
+        .unwrap()
+        .trim()
+        .to_string()
+}
+
+fn cargo(dir: &Path, args: &[&str]) -> Output {
+    let program = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    run(dir, &program, args)
+}
+
+fn build_id(crate_dir: &Path) -> String {
+    let out = cargo(crate_dir, &["run", "-q", "--offline"]);
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+/// Every file of the checkout except `.git` and the target gets an old mtime, as a seed restore stamps tracked files.
+fn stamp_old(dir: &Path, old: SystemTime) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if name == ".git" || name == "target" {
+            continue;
+        }
+        if path.is_dir() {
+            stamp_old(&path, old);
+        } else {
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+    }
+}
+
+fn expected(head: &str) -> String {
+    format!("pangloss/0.0.0+{head}")
+}
+
+#[test]
+fn the_build_id_follows_head_after_a_seeded_target_moves_into_a_new_worktree() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let crate_rel = Path::new("rust/crates/fake");
+    let crate_in_repo = repo.join(crate_rel);
+    std::fs::create_dir_all(crate_in_repo.join("src")).unwrap();
+    std::fs::write(repo.join("rust/rust-toolchain.toml"), TOOLCHAIN).unwrap();
+    std::fs::write(repo.join(".gitignore"), "target/\n").unwrap();
+    std::fs::write(crate_in_repo.join("Cargo.toml"), MANIFEST).unwrap();
+    std::fs::write(crate_in_repo.join("build.rs"), BUILD_SCRIPT).unwrap();
+    std::fs::write(crate_in_repo.join("src/main.rs"), MAIN).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "base"]);
+
+    // The seed worktree builds once; its target is then taken out and its worktree moved aside.
+    let work: PathBuf = tmp.path().join("wt/work");
+    std::fs::create_dir_all(work.parent().unwrap()).unwrap();
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "seed",
+            work.to_str().unwrap(),
+        ],
+    );
+    let seed_head = git(&work, &["rev-parse", "HEAD"]);
+    assert_eq!(build_id(&work.join(crate_rel)), expected(&seed_head));
+    let stash = tmp.path().join("stash");
+    std::fs::rename(work.join(crate_rel).join("target"), &stash).unwrap();
+    let old = tmp.path().join("wt/seed-old");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "move",
+            work.to_str().unwrap(),
+            old.to_str().unwrap(),
+        ],
+    );
+
+    // A new worktree at the same path, with a different gitdir, gets the seed's target and old source mtimes.
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feature",
+            work.to_str().unwrap(),
+        ],
+    );
+    let package = work.join(crate_rel);
+    std::fs::rename(&stash, package.join("target")).unwrap();
+    stamp_old(
+        &work,
+        SystemTime::now() - Duration::from_secs(10 * 24 * 3600),
+    );
+
+    git(&work, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    let head = git(&work, &["rev-parse", "HEAD"]);
+    assert_eq!(build_id(&package), expected(&head));
+
+    let noop = cargo(&package, &["build", "--offline", "-v"]);
+    let log = String::from_utf8_lossy(&noop.stderr);
+    assert!(
+        log.contains("Fresh fake"),
+        "a no-op rebuild is fresh: {log}"
+    );
+    assert!(
+        !log.contains("Compiling"),
+        "a no-op rebuild compiles nothing: {log}"
+    );
+
+    git(&work, &["commit", "-q", "--allow-empty", "-m", "two"]);
+    let head = git(&work, &["rev-parse", "HEAD"]);
+    assert_eq!(build_id(&package), expected(&head));
+}

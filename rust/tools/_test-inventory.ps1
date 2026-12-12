@@ -473,6 +473,7 @@ function Get-TestSourceCrateSpecs {
         MinTargets = 1
         MaxTargets = 1
         ExpectedSourceNames = @(
+            'build_script_worktree.rs'
             'check.rs'
             'dependency_graph.rs'
             'dictionaries.rs'
