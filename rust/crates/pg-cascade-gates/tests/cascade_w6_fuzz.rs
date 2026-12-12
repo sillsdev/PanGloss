@@ -1089,6 +1089,19 @@ fn a_vowel_harmony_grammar_decides_every_word_and_agrees_with_hc() {
     assert!(t.incomplete.is_empty(), "{:#?}", t.incomplete);
 }
 
+/// One operation of this fixture's closure was charged 1,029,937 units against the cap of 1,000,000 and the build was refused; it now builds under the screen's caps, and a refusal here (which the sweep's tally only lists) fails.
+#[test]
+fn the_overlap_fixture_builds_under_the_screen_caps_and_agrees_with_hc() {
+    let t = conformance_against_hc(
+        Some("edge-cases/simultaneous-subrule-genuine-overlap"),
+        None,
+        None,
+    );
+    assert_eq!(t.admitted, 1, "{t:?}");
+    assert!(t.named_refusals.is_empty(), "{:#?}", t.named_refusals);
+    assert_conformance_clean(&t, None, false);
+}
+
 /// A quantified alpha rule's closure used to pass the bound of the screen's caps and refuse the build; each rule now rewrites only the rows its focus accepts, so it builds under the caps and agrees with HC.
 #[test]
 fn a_quantified_alpha_rule_builds_under_the_screen_caps_and_agrees_with_hc() {
