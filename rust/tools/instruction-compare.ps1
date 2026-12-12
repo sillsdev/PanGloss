@@ -327,7 +327,7 @@ try {
             }
         }
         $problem = if (-not $screen) { Get-BatchRunProblem -Runs $runCounts } else { $null }
-        if (-not $problem) { $problem = Get-ComparabilityProblem -Words $cmp.Words -SkippedBefore (& $skipped $sigBefore) -SkippedAfter (& $skipped $sigAfter) -RowsBefore $sigBefore.Count -RowsAfter $sigAfter.Count -InputWords $side.before.Full[0].InputWords
+        if (-not $problem) { $problem = Get-ComparabilityProblem -Words $cmp.Words -SkippedBefore (& $skipped $sigBefore) -SkippedAfter (& $skipped $sigAfter) -RowsBefore $sigBefore.Count -RowsAfter $sigAfter.Count -InputWords $side.before.Full[0].InputWords }
         if (-not $problem -and -not $direct -and -not $screen) {
             foreach ($s in 'before', 'after') {
                 $problem = Get-LoadRatioProblem -Startup $side[$s].Startup -Parse (($side[$s].Net | Measure-Object -Average).Average) -MaxRatio $MaxLoadRatio
