@@ -23,6 +23,18 @@ pub(crate) struct Candidate {
     pub kind: Kind,
     /// Edit distance over base letters; 0 for case and diacritic variants.
     pub edits: u8,
+    /// Total cost in [`crate::cost_table::UNIT`]s: 0 for case and diacritic variants, `edits` whole units without a table.
+    pub cost: u64,
+}
+
+impl Candidate {
+    /// The tier a candidate belongs to; the table orders candidates only inside one. Case, diacritic and script variants are 0, edit-1 is 10, edit-2 is 20; the gaps leave room for later phonetic tiers (5 and 15).
+    pub(crate) fn tier(&self) -> u8 {
+        match self.kind {
+            Kind::Edit => 10 * self.edits,
+            _ => 0,
+        }
+    }
 }
 
 fn is_mark(c: char) -> bool {
@@ -114,6 +126,7 @@ pub(crate) fn tier0(word: &str, alphabet: &Alphabet) -> (Vec<Candidate>, bool) {
                 word: w,
                 kind,
                 edits: 0,
+                cost: 0,
             });
         }
     };
@@ -198,15 +211,37 @@ fn combine<'a>(
     true
 }
 
-/// Every word one edit from `row`: transpositions, deletions, substitutions, then insertions.
-pub(crate) fn edit1(row: &[&str], alphabet: &Alphabet) -> Vec<String> {
-    let mut out = Vec::new();
+/// One edit of a word, named for the cost table: a unit is an NFD letter with its marks.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum EditOp<'a> {
+    /// The typed `first` and `second` stood the other way round.
+    Transpose { first: &'a str, second: &'a str },
+    /// The typed unit is dropped.
+    Delete { unit: &'a str },
+    /// The typed unit is replaced.
+    Substitute { from: &'a str, to: &'a str },
+    /// A unit is added.
+    Insert { unit: &'a str },
+}
+
+/// Calls `emit` with every word one edit from `row` and the edit that makes it: transpositions, deletions, substitutions, then insertions.
+pub(crate) fn edit1_with<'a>(
+    row: &[&'a str],
+    alphabet: &'a Alphabet,
+    emit: &mut dyn FnMut(String, EditOp<'a>),
+) {
     let join = |parts: &[&str]| parts.concat();
     for i in 0..row.len().saturating_sub(1) {
         if row[i] != row[i + 1] {
             let mut swapped = row.to_vec();
             swapped.swap(i, i + 1);
-            out.push(join(&swapped));
+            emit(
+                join(&swapped),
+                EditOp::Transpose {
+                    first: row[i],
+                    second: row[i + 1],
+                },
+            );
         }
     }
     if row.len() > 1 {
@@ -217,7 +252,7 @@ pub(crate) fn edit1(row: &[&str], alphabet: &Alphabet) -> Vec<String> {
                 .filter(|(j, _)| *j != i)
                 .map(|(_, u)| *u)
                 .collect();
-            out.push(join(&kept));
+            emit(join(&kept), EditOp::Delete { unit: row[i] });
         }
     }
     for i in 0..row.len() {
@@ -226,7 +261,13 @@ pub(crate) fn edit1(row: &[&str], alphabet: &Alphabet) -> Vec<String> {
             if base_of(unit) != was {
                 let mut changed = row.to_vec();
                 changed[i] = unit;
-                out.push(join(&changed));
+                emit(
+                    join(&changed),
+                    EditOp::Substitute {
+                        from: row[i],
+                        to: unit,
+                    },
+                );
             }
         }
     }
@@ -234,11 +275,188 @@ pub(crate) fn edit1(row: &[&str], alphabet: &Alphabet) -> Vec<String> {
         for unit in &alphabet.units {
             let mut grown = row.to_vec();
             grown.insert(i, unit);
-            out.push(join(&grown));
+            emit(join(&grown), EditOp::Insert { unit });
         }
     }
+}
+
+/// Every word one edit from `row`: transpositions, deletions, substitutions, then insertions.
+pub(crate) fn edit1(row: &[&str], alphabet: &Alphabet) -> Vec<String> {
+    let mut out = Vec::new();
+    edit1_with(row, alphabet, &mut |word, _| out.push(word));
     out
 }
+
+/// What bounds a costed search: the cost ceiling, the raw edit count, and how many edit-2 candidates are kept.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CostLimits {
+    pub(crate) max_cost: Option<u64>,
+    pub(crate) max_edits: u8,
+    pub(crate) cap: usize,
+}
+
+/// A costed pool, edit-1 then edit-2 and cheapest first inside each, and why it may be short of every candidate.
+#[derive(Debug)]
+pub(crate) struct CostedPool {
+    pub(crate) candidates: Vec<Candidate>,
+    /// The edit-2 list was cut to the cheapest `cap`.
+    pub(crate) capped: bool,
+    /// `stop` ended edit-2 generation early; edit-1 is complete.
+    pub(crate) stopped: bool,
+}
+
+/// Keeps the `cap` cheapest edit-2 words by (cost, form), each at its lowest cost, whatever order they arrive in.
+struct Cheapest {
+    cap: usize,
+    cost: HashMap<String, u64>,
+    worst: std::collections::BinaryHeap<(u64, String)>,
+    cut: bool,
+}
+
+impl Cheapest {
+    fn new(cap: usize) -> Self {
+        Cheapest {
+            cap,
+            cost: HashMap::new(),
+            worst: Default::default(),
+            cut: false,
+        }
+    }
+
+    fn offer(&mut self, word: String, cost: u64) {
+        if let Some(held) = self.cost.get_mut(&word) {
+            if cost < *held {
+                *held = cost;
+                self.worst.push((cost, word));
+                self.trim_stale();
+            }
+            return;
+        }
+        if self.cost.len() >= self.cap {
+            self.cut = true;
+            self.drop_stale_tops();
+            match self.worst.peek() {
+                Some((c, w)) if (cost, &word) < (*c, w) => {
+                    let (_, gone) = self.worst.pop().expect("peeked");
+                    self.cost.remove(&gone);
+                }
+                _ => return,
+            }
+        }
+        self.cost.insert(word.clone(), cost);
+        self.worst.push((cost, word));
+    }
+
+    fn drop_stale_tops(&mut self) {
+        while let Some((c, w)) = self.worst.peek() {
+            if self.cost.get(w) == Some(c) {
+                break;
+            }
+            self.worst.pop();
+        }
+    }
+
+    fn trim_stale(&mut self) {
+        if self.worst.len() > 2 * self.cost.len() + 1024 {
+            self.worst = self.cost.iter().map(|(w, c)| (*c, w.clone())).collect();
+        }
+    }
+}
+
+/// Edit-1 and edit-2 candidates with costs, sorted by (tier, cost, form): edit-1 first, then edit-2. Edit-1 is always whole; edit-2 parents are expanded cheapest first until `stop` says so, and only the cheapest `cap` children are kept.
+pub(crate) fn costed(
+    word: &str,
+    alphabet: &Alphabet,
+    seen: &HashSet<String>,
+    table: &crate::cost_table::CostTable,
+    limits: CostLimits,
+    stop: &mut dyn FnMut() -> bool,
+) -> CostedPool {
+    let CostLimits {
+        max_cost,
+        max_edits,
+        cap,
+    } = limits;
+    let over = |cost: u64| max_cost.is_some_and(|m| cost > m);
+    let lower = lower_nfd(word);
+    let row = units(&lower);
+    let mut one: HashMap<String, u64> = HashMap::new();
+    edit1_with(&row, alphabet, &mut |w, op| {
+        if !seen.contains(&w) {
+            let cost = table.cost(op);
+            let best = one.entry(w).or_insert(cost);
+            *best = (*best).min(cost);
+        }
+    });
+    let mut two = Cheapest::new(cap);
+    let mut stopped = false;
+    if max_edits >= 2 {
+        let mut parents: Vec<(String, u64)> = one
+            .iter()
+            .filter(|(_, c)| !over(**c))
+            .map(|(w, c)| (w.clone(), *c))
+            .collect();
+        parents.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        let mut raised: Vec<(String, u64)> = Vec::new();
+        for (parent, base) in parents {
+            if stop() {
+                stopped = true;
+                break;
+            }
+            let parent_row = units(&parent);
+            edit1_with(&parent_row, alphabet, &mut |w, op| {
+                let cost = base + table.cost(op);
+                if over(cost) || seen.contains(&w) {
+                    return;
+                }
+                if one.contains_key(&w) {
+                    raised.push((w, cost));
+                } else {
+                    two.offer(w, cost);
+                }
+            });
+        }
+        for (w, cost) in raised {
+            if let Some(best) = one.get_mut(&w) {
+                *best = (*best).min(cost);
+            }
+        }
+    }
+    let Cheapest {
+        cost: two_cost,
+        worst,
+        cut,
+        ..
+    } = two;
+    drop(worst);
+    let mut candidates: Vec<Candidate> = Vec::with_capacity(one.len() + two_cost.len());
+    let mut push = |word: String, cost: u64, edits: u8| {
+        if !over(cost) {
+            candidates.push(Candidate {
+                word,
+                kind: Kind::Edit,
+                edits,
+                cost,
+            });
+        }
+    };
+    for (word, cost) in one {
+        push(word, cost, 1);
+    }
+    for (word, cost) in two_cost {
+        push(word, cost, 2);
+    }
+    // Strict tiers: every edit-1 candidate precedes every edit-2 one, and the table orders only inside a tier.
+    candidates.sort_by(|a, b| (a.tier(), a.cost, &a.word).cmp(&(b.tier(), b.cost, &b.word)));
+    CostedPool {
+        candidates,
+        capped: cut,
+        stopped,
+    }
+}
+
+/// The most edit-2 candidates a costed search keeps (the cheapest by cost, then form); the rest are cut and the answer says so.
+pub(crate) const MAX_COSTED_CANDIDATES: usize = 250_000;
 
 /// The edit-1 candidates of `word`, deduplicated against `seen` (which gains them), in generation order.
 pub(crate) fn tier1(word: &str, alphabet: &Alphabet, seen: &mut HashSet<String>) -> Vec<String> {

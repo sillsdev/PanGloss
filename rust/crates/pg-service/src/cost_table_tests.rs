@@ -1,0 +1,110 @@
+use serde_json::{json, Value};
+
+use super::*;
+
+fn doc(extra: Value) -> Value {
+    let mut base = json!({"schema": "pangloss.costTable", "schemaVersion": 1, "id": "t", "version": "1", "source": "user"});
+    base.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    base
+}
+
+fn wire(value: Value) -> Result<CostTableWire, String> {
+    serde_json::from_value(value).map_err(|e| e.to_string())
+}
+
+fn refusal(extra: Value) -> String {
+    wire(doc(extra))
+        .and_then(|w| w.validate())
+        .expect_err("the table is refused")
+}
+
+#[test]
+fn a_minimal_table_gets_the_documented_defaults() {
+    let table = CostTables::default()
+        .get(&wire(doc(json!({}))).unwrap())
+        .unwrap();
+    assert_eq!(
+        [
+            table.default_sub,
+            table.default_ins,
+            table.default_del,
+            table.default_trans
+        ],
+        [UNIT, UNIT, UNIT, UNIT * 8 / 10]
+    );
+}
+
+#[test]
+fn a_refusal_names_the_field() {
+    assert!(refusal(json!({"sub": {"e": {"w": -1.0}}})).contains("costTable.sub.e.w"));
+    assert!(refusal(json!({"ins": {"e": 101.0}})).contains("costTable.ins.e"));
+    assert!(refusal(json!({"defaultCosts": {"trans": 1000.0}}))
+        .contains("costTable.defaultCosts.trans"));
+    assert!(refusal(json!({"source": "qwerty"})).contains("costTable.source"));
+    assert!(refusal(json!({"source": "keyman:"})).contains("costTable.source"));
+    assert!(refusal(json!({"id": ""})).contains("costTable.id"));
+    assert!(refusal(json!({"schemaVersion": 2})).contains("costTable.schemaVersion"));
+    assert!(refusal(json!({"schema": "other"})).contains("costTable.schema"));
+    assert!(wire(doc(json!({"keyboard": "x"})))
+        .unwrap_err()
+        .contains("keyboard"));
+    assert!(wire(doc(json!({"sub": {"e": {"w": "high"}}}))).is_err());
+}
+
+#[test]
+fn keys_are_one_lowercase_nfc_grapheme() {
+    assert!(refusal(json!({"ins": {"ab": 0.5}})).contains("costTable.ins.ab"));
+    assert!(refusal(json!({"ins": {"E": 0.5}})).contains("lowercase"));
+    assert!(refusal(json!({"ins": {"e\u{301}": 0.5}})).contains("NFC"));
+    assert!(refusal(json!({"sub": {"": {"a": 0.5}}})).contains("costTable.sub"));
+    for key in ["\u{e9}", "k", "\u{1e3f}"] {
+        wire(doc(json!({"ins": {key: 0.5}})))
+            .unwrap()
+            .validate()
+            .unwrap_or_else(|e| panic!("{key:?}: {e}"));
+    }
+}
+
+#[test]
+fn a_table_lists_at_most_the_entry_cap() {
+    let mut subs = serde_json::Map::new();
+    for i in 0..=MAX_ENTRIES {
+        subs.insert(
+            format!("a{}", char::from_u32(0x4e00 + i as u32).unwrap()),
+            json!(0.5),
+        );
+    }
+    // Keys of two characters are refused as keys first; the cap is read before them.
+    assert!(refusal(json!({"ins": subs})).contains("at most"));
+}
+
+#[test]
+fn one_content_is_compiled_once_whatever_its_key_order() {
+    let mut tables = CostTables::default();
+    let a = wire(doc(json!({"ins": {"e": 0.5, "a": 0.4}}))).unwrap();
+    let b = serde_json::from_str::<CostTableWire>(
+        r#"{"ins":{"a":0.4,"e":0.5},"source":"user","version":"1","id":"t","schemaVersion":1,"schema":"pangloss.costTable"}"#,
+    )
+    .unwrap();
+    let first = tables.get(&a).unwrap();
+    let second = tables.get(&b).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&first, &second));
+    assert_eq!(tables.len(), 1);
+    tables
+        .get(&wire(doc(json!({"ins": {"e": 0.6}}))).unwrap())
+        .unwrap();
+    assert_eq!(tables.len(), 2);
+}
+
+#[test]
+fn the_cache_keeps_the_newest_few() {
+    let mut tables = CostTables::default();
+    for i in 0..(KEPT_TABLES + 3) {
+        tables
+            .get(&wire(doc(json!({"ins": {"e": 0.01 * (i as f64 + 1.0)}}))).unwrap())
+            .unwrap();
+    }
+    assert_eq!(tables.len(), KEPT_TABLES);
+}

@@ -676,6 +676,132 @@
       ],
       "type": "object"
     },
+    "CostTableWire": {
+      "additionalProperties": false,
+      "description": "A `pangloss.costTable/1` document, as it arrives in a request's `costTable`.\n\nKeys are graphemes: one NFC letter with its marks, lowercase. The typist's slip is described from the intended\ntext: `sub[intended][typed]`, `ins[typed]` (an extra grapheme), `del[intended]` (a missing one) and\n`trans[first intended][second intended]` (typed in the other order).",
+      "properties": {
+        "defaultCosts": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DefaultCosts"
+            }
+          ],
+          "default": {},
+          "description": "Costs for edits the lists below do not name."
+        },
+        "del": {
+          "additionalProperties": {
+            "format": "double",
+            "type": "number"
+          },
+          "default": {},
+          "description": "Missing-grapheme costs by intended grapheme.",
+          "type": "object"
+        },
+        "id": {
+          "description": "What the table is called, for logs and the producer's own bookkeeping; at most 128 characters.",
+          "type": "string"
+        },
+        "ins": {
+          "additionalProperties": {
+            "format": "double",
+            "type": "number"
+          },
+          "default": {},
+          "description": "Extra-grapheme costs by typed grapheme.",
+          "type": "object"
+        },
+        "schema": {
+          "description": "Always `pangloss.costTable`.",
+          "type": "string"
+        },
+        "schemaVersion": {
+          "description": "Always 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source": {
+          "description": "Where the costs came from: `cldr:<layout>`, `keyman:<id>@<version>` or `user`.",
+          "type": "string"
+        },
+        "sub": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": "object"
+          },
+          "default": {},
+          "description": "Substitution costs by intended grapheme, then typed grapheme.",
+          "type": "object"
+        },
+        "trans": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": "object"
+          },
+          "default": {},
+          "description": "Transposition costs by first, then second intended grapheme.",
+          "type": "object"
+        },
+        "version": {
+          "description": "The producer's version of this table; at most 128 characters.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema",
+        "schemaVersion",
+        "id",
+        "version",
+        "source"
+      ],
+      "type": "object"
+    },
+    "DefaultCosts": {
+      "additionalProperties": false,
+      "description": "The cost of an operation no entry lists; absent members are 1.0 (`trans` 0.8).",
+      "properties": {
+        "del": {
+          "description": "A grapheme meant and not typed; absent is 1.0.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "ins": {
+          "description": "A grapheme typed that was not meant; absent is 1.0.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "sub": {
+          "description": "Substituting one grapheme for another; absent is 1.0.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "trans": {
+          "description": "Two adjacent graphemes typed in the wrong order; absent is 0.8.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "DictionaryEntry": {
       "description": "One Hunspell pack a session holds, as its manifest names it.",
       "properties": {
@@ -2872,6 +2998,18 @@
           "additionalProperties": false,
           "description": "A `suggest` request.",
           "properties": {
+            "costTable": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/CostTableWire"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "A `pangloss.costTable/1` document (`docs/formats/cost-table.md`). With it, a grammar group's edit candidates are tried edit-1 first and then edit-2, cheapest first inside each, so the table never lifts an edit-2 word above an edit-1 word. A dictionary group ignores it. Absent means every edit costs 1.0. Every suggestion carries `cost` either way."
+            },
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
@@ -2884,6 +3022,15 @@
               },
               "type": [
                 "array",
+                "null"
+              ]
+            },
+            "maxCost": {
+              "default": null,
+              "description": "The most total cost an edit candidate may have, 0 to 200; candidates over it are never made. Needs `costTable`. `maxEdits` still counts raw edits.",
+              "format": "double",
+              "type": [
+                "number",
                 "null"
               ]
             },
@@ -4439,7 +4586,7 @@
           "description": "Why the search stopped early: `deadline`, `cancelled` or `max_suggestions`."
         },
         "suggestions": {
-          "description": "A grammar's: cheapest first (case, diacritic, edit; then fewest edits; then generation order). A dictionary's: the pack's order with candidates containing whitespace after every single-word candidate.",
+          "description": "A grammar's, by tier (case and diacritic, edit-1, edit-2), then `cost`, then word with a `costTable`, or generation order without one (every edit costs the same inside a tier). A dictionary's: the pack's order with candidates containing whitespace after every single-word candidate.",
           "items": {
             "$ref": "#/definitions/Suggestion"
           },
@@ -4499,6 +4646,11 @@
           },
           "type": "array"
         },
+        "cost": {
+          "description": "Total cost of the suggestion, always present; lower is better. Case and diacritic variants cost 0. An edit costs the sum of its edits' costs in the request's `costTable`, or 1.0 per edit without one. For a dictionary group `cost` is not a sort key: the pack's order stands.",
+          "format": "double",
+          "type": "number"
+        },
         "edits": {
           "description": "Damerau-Levenshtein distance over base letters from the word with its wrong-script letters replaced; case, diacritic and script variants are 0.",
           "format": "uint8",
@@ -4517,7 +4669,8 @@
       "required": [
         "word",
         "kind",
-        "edits"
+        "edits",
+        "cost"
       ],
       "type": "object"
     },

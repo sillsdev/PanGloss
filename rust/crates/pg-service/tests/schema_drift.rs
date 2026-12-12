@@ -28,6 +28,18 @@ mod checked_in_schema {
 }
 
 #[test]
+fn the_checked_in_cost_table_schema_is_what_the_types_generate() {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../docs/formats/cost-table.schema.json");
+    let on_disk =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    assert!(
+        on_disk == pg_service::schema::cost_table_schema_text(),
+        "docs/formats/cost-table.schema.json is stale: run `bash rust/tools/gen-service-types.sh`"
+    );
+}
+
+#[test]
 fn every_op_in_the_schema_is_a_capability_and_back() {
     let schema = service_schema();
     let mut tags: Vec<String> = schema["definitions"]["Request"]["oneOf"]

@@ -1,0 +1,42 @@
+# project: tests/data/suggest-diacritic.xml
+# suggest with a pangloss.costTable/1 (#1058): "vom" is one edit from vem (o typed for e) and from fom (v typed for f); both are words.
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":"$any"}
+
+# requires: suggest
+# with no table every edit costs 1.0, nothing carries cost and the generation order puts fom first
+> {"id":"1","op":"suggest","word":"vom","maxEdits":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"suggest","word":"vom","screen":"$any","maxEditsApplied":1,"results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"fom","kind":"edit","edits":1,"cost":1.0},{"word":"vem","kind":"edit","edits":1,"cost":1.0}],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
+
+# a table that makes o-for-e near puts vem first, and each suggestion carries its total cost
+> {"id":"2","op":"suggest","word":"vom","maxEdits":1,"costTable":{"schema":"pangloss.costTable","schemaVersion":1,"id":"near-e-o","version":"1","source":"user","sub":{"e":{"o":0.2}}}}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"suggest","word":"vom","screen":"$any","maxEditsApplied":1,"results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"vem","kind":"edit","edits":1,"cost":0.2},{"word":"fom","kind":"edit","edits":1,"cost":1.0}],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
+
+# maxCost drops the costlier candidate before it is screened or parsed
+> {"id":"3","op":"suggest","word":"vom","maxEdits":1,"maxCost":0.5,"costTable":{"schema":"pangloss.costTable","schemaVersion":1,"id":"near-e-o","version":"1","source":"user","sub":{"e":{"o":0.2}}}}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"3","op":"suggest","word":"vom","screen":"$any","maxEditsApplied":1,"results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"vem","kind":"edit","edits":1,"cost":0.2}],"complete":true,"candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
+
+# maxSuggestions 1 stops after the cheapest candidate
+> {"id":"4","op":"suggest","word":"vom","maxEdits":1,"maxSuggestions":1,"costTable":{"schema":"pangloss.costTable","schemaVersion":1,"id":"near-e-o","version":"1","source":"user","sub":{"e":{"o":0.2}}}}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"4","op":"suggest","word":"vom","screen":"$any","maxEditsApplied":1,"results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"vem","kind":"edit","edits":1,"cost":0.2}],"complete":false,"stopReason":"max_suggestions","candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
+
+# refusals name the field
+# a negative cost
+> {"id":"5","op":"suggest","word":"vom","costTable":{"schema":"pangloss.costTable","schemaVersion":1,"id":"t","version":"1","source":"user","sub":{"e":{"o":-1}}}}
+< {"type":"error","id":"5","code":"bad_request","message":"$any"}
+# an unknown field of the table
+> {"id":"6","op":"suggest","word":"vom","costTable":{"schema":"pangloss.costTable","schemaVersion":1,"id":"t","version":"1","source":"user","keyboard":"qwerty"}}
+< {"type":"error","id":"6","code":"bad_request","message":"$any"}
+# a source that is not cldr:, keyman: or user
+> {"id":"7","op":"suggest","word":"vom","costTable":{"schema":"pangloss.costTable","schemaVersion":1,"id":"t","version":"1","source":"qwerty"}}
+< {"type":"error","id":"7","code":"bad_request","message":"$any"}
+# a key that is not one lowercase NFC grapheme
+> {"id":"8","op":"suggest","word":"vom","costTable":{"schema":"pangloss.costTable","schemaVersion":1,"id":"t","version":"1","source":"user","ins":{"ab":0.5}}}
+< {"type":"error","id":"8","code":"bad_request","message":"$any"}
+# another schema version
+> {"id":"9","op":"suggest","word":"vom","costTable":{"schema":"pangloss.costTable","schemaVersion":2,"id":"t","version":"1","source":"user"}}
+< {"type":"error","id":"9","code":"bad_request","message":"$any"}
+# maxCost needs a table
+> {"id":"10","op":"suggest","word":"vom","maxCost":1}
+< {"type":"error","id":"10","code":"bad_request","message":"$any"}
+
+# end

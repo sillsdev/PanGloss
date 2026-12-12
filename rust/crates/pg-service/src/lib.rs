@@ -20,6 +20,7 @@ pub const BUILD_REVISION: &str = env!("PANGLOSS_BUILD_REVISION");
 
 pub mod bounds;
 mod candidates;
+pub mod cost_table;
 pub mod envelope;
 pub mod ops;
 pub mod readings;

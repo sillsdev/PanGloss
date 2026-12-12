@@ -29,12 +29,12 @@
 # requires: screen
 # the cascade screens out 20 candidates and verifies 1; the mark filters the rest
 > {"id":"6","op":"suggest","word":"t\u00e9","maxEdits":1,"timeoutMs":10000}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"suggest","word":"t\u00e9","screen":"used","maxEditsApplied":"$any","results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"d\u00e9","edits":1,"kind":"edit"}],"complete":true,"candidatesTried":21,"verified":1,"screenedOut":20,"language":"fx"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"suggest","word":"t\u00e9","screen":"used","maxEditsApplied":"$any","results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"d\u00e9","edits":1,"kind":"edit","cost":1.0}],"complete":true,"candidatesTried":21,"verified":1,"screenedOut":20,"language":"fx"}]}
 # end
 # requires: !screen
 # with no cascade each candidate is verified (20); the mark filters the rest
 > {"id":"6","op":"suggest","word":"t\u00e9","maxEdits":1}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"suggest","word":"t\u00e9","screen":"unavailable","maxEditsApplied":"$any","results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"d\u00e9","edits":1,"kind":"edit"}],"complete":true,"candidatesTried":21,"verified":20,"screenedOut":0,"language":"fx"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"suggest","word":"t\u00e9","screen":"unavailable","maxEditsApplied":"$any","results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"d\u00e9","edits":1,"kind":"edit","cost":1.0}],"complete":true,"candidatesTried":21,"verified":20,"screenedOut":0,"language":"fx"}]}
 # end
 # requires: check
 # t e-acute parses in the grammar, yet its incorrect mark makes it misspelled, source fieldworks
