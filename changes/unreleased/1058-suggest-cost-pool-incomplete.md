@@ -1,1 +1,0 @@
-- `suggest` with a `costTable` no longer answers `complete: true` when its candidate pool lost edit-2 candidates: `cost_candidates_capped` now gives `complete: false` with `stopReason` `work_limit`, and `cost_generation_stopped` gives `deadline` (or `cancelled`), as the lazy edit-2 tier does without a table; `describe` lists `work_limit` among `suggest`'s `stopReasons` (#1058)

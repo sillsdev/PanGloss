@@ -1,1 +1,0 @@
-- `check` reports a rejected word whose letters from another script look like the language's own as `wrong-script` with a verified `fix`, and `misspelled` words with foreign letters carry `foreignLetters`; `suggest` offers the fix first as kind `script` and searches edits from the swapped word (#1051)
