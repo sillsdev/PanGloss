@@ -1,5 +1,7 @@
 //! The engine build id follows HEAD in a linked worktree whose target came from another worktree's build, as a restored build seed does (#1185).
 
+#![cfg(unix)]
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, SystemTime};
@@ -84,7 +86,6 @@ fn expected(head: &str) -> String {
     format!("pangloss/0.0.0+{head}")
 }
 
-#[cfg(unix)]
 #[test]
 fn the_build_id_follows_head_after_a_seeded_target_moves_into_a_new_worktree() {
     let tmp = tempfile::tempdir().unwrap();
