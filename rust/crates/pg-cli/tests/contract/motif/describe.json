@@ -1976,7 +1976,8 @@
                 "stopReasons": [
                   "deadline",
                   "cancelled",
-                  "max_suggestions"
+                  "max_suggestions",
+                  "work_limit"
                 ],
                 "version": 1
               }

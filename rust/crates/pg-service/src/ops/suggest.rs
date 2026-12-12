@@ -187,10 +187,10 @@ pub struct SuggestGroup {
     pub suggestions: Vec<Suggestion>,
     /// True when every candidate the request allowed was tried.
     pub complete: bool,
-    /// Why the search stopped early: `deadline`, `cancelled` or `max_suggestions`.
+    /// Why the search stopped early: `deadline`, `cancelled`, `max_suggestions`, or `work_limit` (a `costTable` request's candidate pool reached its cap, `cost_candidates_capped`). A pool whose generation ran out of time (`cost_generation_stopped`) says `deadline`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<StopReason>,
-    /// What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`; and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (the edit-1 ball overran its share of the time) or `ball_undecided`.
+    /// What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`, `cost_candidates_capped` (the candidate pool of a `costTable` request reached its cap) and `cost_generation_stopped` (its generation ran out of its half of `timeoutMs`); and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (the edit-1 ball overran its share of the time) or `ball_undecided`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limits: Vec<String>,
     /// Candidates the search reached, screened out or verified.
@@ -268,7 +268,7 @@ pub fn describe() -> Value {
         "statuses": ["suggestions", "none", "accepted", "unknown-language"],
         "kinds": ["case", "diacritic", "edit", "script"],
         "errors": ERROR_CODES,
-        "stopReasons": StopReason::codes(&[StopReason::Deadline, StopReason::Cancelled, StopReason::MaxSuggestions]),
+        "stopReasons": StopReason::codes(&[StopReason::Deadline, StopReason::Cancelled, StopReason::MaxSuggestions, StopReason::WorkLimit]),
         "limits": {
             "maxSuggestions": MAX_SUGGESTIONS,
             "maxEdits": MAX_EDITS,
@@ -334,6 +334,8 @@ struct Search<'a> {
     verified: u64,
     screened_out: u64,
     stop: Option<StopReason>,
+    /// Why the cost pool lost candidates (its generation was cut, or it reached its cap), when it did: the answer is then incomplete, as the uncosted lazy edit-2 tier's is when its deadline passes.
+    pool_cut: Option<StopReason>,
     /// `max` was reached while candidates remained.
     more_after_full: bool,
     /// The word's wrong-script swaps, which every suggestion lists.
@@ -369,6 +371,7 @@ impl<'a> Search<'a> {
             verified: 0,
             screened_out: 0,
             stop: None,
+            pool_cut: None,
             more_after_full: false,
             swaps: Vec::new(),
             #[cfg(feature = "screen")]
@@ -611,6 +614,18 @@ impl<'a> Search<'a> {
 struct Costing {
     table: std::sync::Arc<CostTable>,
     max_cost: Option<u64>,
+    /// How many edit-2 candidates the pool keeps; a test shrinks it.
+    pool_cap: usize,
+}
+
+/// The reason an incomplete cost pool gives, if it is incomplete: cancel or the clock when generation was cut short, `work_limit` when the cap dropped edit-2 candidates.
+fn pool_cut_reason(capped: bool, stopped: bool, cancelled: bool) -> Option<StopReason> {
+    match (stopped, capped) {
+        (true, _) if cancelled => Some(StopReason::Cancelled),
+        (true, _) => Some(StopReason::Deadline),
+        (false, true) => Some(StopReason::WorkLimit),
+        (false, false) => None,
+    }
 }
 
 fn search_language(
@@ -638,12 +653,11 @@ fn search_language(
     let max = request.max_suggestions.unwrap_or(DEFAULT_SUGGESTIONS) as usize;
     let mut search = Search::new(session, bounds, screening, started, timeout, max);
     let group = |search: Search<'_>, status: SuggestStatus| {
-        let complete = search.stop.is_none() && !search.more_after_full;
-        let stop_reason = match search.stop {
-            Some(reason) => Some(reason),
-            None if search.more_after_full => Some(StopReason::MaxSuggestions),
-            None => None,
-        };
+        let stop_reason = search
+            .stop
+            .or(search.pool_cut)
+            .or(search.more_after_full.then_some(StopReason::MaxSuggestions));
+        let complete = stop_reason.is_none();
         let status = match status {
             SuggestStatus::Accepted => status,
             _ if search.found.is_empty() => SuggestStatus::None,
@@ -741,7 +755,7 @@ fn search_language(
             candidates::CostLimits {
                 max_cost: costing.max_cost,
                 max_edits: max_edits as u8,
-                cap: candidates::MAX_COSTED_CANDIDATES,
+                cap: costing.pool_cap,
             },
             &mut || bounds.is_cancelled() || Instant::now() >= generation_ends,
         );
@@ -751,6 +765,7 @@ fn search_language(
         if pool.stopped {
             search.note("cost_generation_stopped".to_string());
         }
+        search.pool_cut = pool_cut_reason(pool.capped, pool.stopped, bounds.is_cancelled());
         let (edit1, edit2): (Vec<Candidate>, Vec<Candidate>) =
             pool.candidates.into_iter().partition(|c| c.edits == 1);
         if !search.run_tier(edit1.into_iter(), !edit2.is_empty()) || edit2.is_empty() {
@@ -865,6 +880,23 @@ fn run_with(
     bounds: &Bounds,
     use_ball: bool,
 ) -> Result<SuggestAnswer, ErrorBody> {
+    run_pooled(
+        session,
+        request,
+        bounds,
+        use_ball,
+        candidates::MAX_COSTED_CANDIDATES,
+    )
+}
+
+/// `run_with`, with the cost pool's edit-2 cap named.
+fn run_pooled(
+    session: &Session,
+    request: &SuggestRequest,
+    bounds: &Bounds,
+    use_ball: bool,
+    pool_cap: usize,
+) -> Result<SuggestAnswer, ErrorBody> {
     let started = Instant::now();
     let timeout = Duration::from_millis(request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
     let order: Vec<Option<&str>> = match &request.languages {
@@ -903,6 +935,7 @@ fn run_with(
             Some(Costing {
                 table,
                 max_cost: request.max_cost.map(CostTable::units_of),
+                pool_cap,
             })
         }
         None => None,
@@ -963,6 +996,10 @@ fn run_with(
 #[cfg(test)]
 #[path = "suggest_cost_order_tests.rs"]
 mod cost_order_tests;
+
+#[cfg(all(test, feature = "screen"))]
+#[path = "suggest_ball_tests.rs"]
+mod ball_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1053,6 +1090,7 @@ mod tests {
         use pg_parse::EngineConfig;
         use serde_json::{json, Value};
 
+        use super::super::ball_tests::{request, without_ball_notes};
         use super::super::ScreenState;
         use crate::screen::{Verdict, Word};
         use crate::{CallCtx, CancelToken, Request, Session};
@@ -1187,141 +1225,6 @@ mod tests {
                 .unwrap()
                 .refusal()
                 .is_none());
-        }
-
-        /// The answer as JSON, with the `ball_*` fallback notes, which only the ball side can carry, taken out.
-        fn without_ball_notes(answer: &super::super::SuggestAnswer) -> Value {
-            let mut value = serde_json::to_value(answer).unwrap();
-            for group in value["results"].as_array_mut().unwrap() {
-                if let Some(limits) = group.get_mut("limits").and_then(Value::as_array_mut) {
-                    limits.retain(|l| !l.as_str().unwrap().starts_with("ball_"));
-                }
-                if group["limits"].as_array().is_some_and(Vec::is_empty) {
-                    group.as_object_mut().unwrap().remove("limits");
-                }
-            }
-            value
-        }
-
-        fn request(word: &str, edits: u64) -> super::super::SuggestRequest {
-            serde_json::from_value(
-                json!({"word": word, "maxEdits": edits, "maxSuggestions": 50, "timeoutMs": 10000}),
-            )
-            .unwrap()
-        }
-
-        #[test]
-        fn the_ball_screen_answers_exactly_as_the_candidate_at_a_time_screen() {
-            let session = guessing(EngineConfig::cli());
-            let mut screened = 0;
-            let mut found = 0;
-            for word in ["kt", "tak", "akt", "kata", "kakat", "ak", "Kat", "tkta"] {
-                for edits in 1..=2u64 {
-                    let cancel = CancelToken::new();
-                    let bounds = crate::bounds::Bounds::unbounded(&cancel);
-                    let req = request(word, edits);
-                    let ball = super::super::run_with(&session, &req, &bounds, true).unwrap();
-                    let each = super::super::run_with(&session, &req, &bounds, false).unwrap();
-                    assert_eq!(ball.screen, Some(ScreenState::Used));
-                    // suggestions, order, complete, stop reason and every counter
-                    assert_eq!(
-                        without_ball_notes(&ball),
-                        without_ball_notes(&each),
-                        "{word} E={edits}"
-                    );
-                    assert!(each.results[0].limits.is_empty(), "no ball, no ball notes");
-                    screened += ball.results[0].screened_out;
-                    found += ball.results[0].suggestions.len();
-                }
-            }
-            assert!(screened > 100, "the screen excluded nothing: {screened}");
-            assert!(found > 3, "nothing was suggested: {found}");
-        }
-
-        /// The fixture with an accented `a` (two code points in NFD), `ŋ`, and the digraph `ts`, whose lone `s` the character table cannot segment.
-        fn marked() -> Session {
-            let extra = "<SegmentDefinition id=\"segAcute\"><Representations><Representation>a\u{301}</Representation></Representations>\n          <FeatureValue feature=\"seg6\" symbolValues=\"idA\" /></SegmentDefinition>\n        <SegmentDefinition id=\"segEng\"><Representations><Representation>\u{14b}</Representation></Representations>\n          <FeatureValue feature=\"seg6\" symbolValues=\"idK\" /></SegmentDefinition>\n        <SegmentDefinition id=\"segTs\"><Representations><Representation>ts</Representation></Representations>\n          <FeatureValue feature=\"seg6\" symbolValues=\"idK\" /></SegmentDefinition>\n      </SegmentDefinitions>";
-            let xml = GRAMMAR.replacen("</SegmentDefinitions>", extra, 1);
-            Session::open_hc_xml(&xml, EngineConfig::cli().with_guess(Some(true))).unwrap()
-        }
-
-        #[test]
-        fn the_ball_screen_agrees_with_the_per_candidate_screen_on_each_fallback() {
-            // `z` is an alphabet letter the grammar has no tape symbol for, as an exemplar character can be.
-            super::super::tests::EXTRA_LETTERS.with(|l| *l.borrow_mut() = vec!["z".to_string()]);
-            let session = marked();
-            let mut screened = 0;
-            let mut found = 0;
-            let mut noted = 0;
-            let words = [
-                "k\u{e1}t",   // NFC accent
-                "ka\u{301}t", // NFD accent
-                "t\u{e1}k",
-                "k\u{14b}t", // eng
-                "qat",       // a word letter outside the alphabet
-                "tsak",      // a digraph; a lone `s` is an invalid shape
-                "Kat",
-                "ak",
-            ];
-            for word in words {
-                for edits in 1..=2u64 {
-                    let cancel = CancelToken::new();
-                    let bounds = crate::bounds::Bounds::unbounded(&cancel);
-                    let req = request(word, edits);
-                    let ball = super::super::run_with(&session, &req, &bounds, true).unwrap();
-                    let each = super::super::run_with(&session, &req, &bounds, false).unwrap();
-                    assert_eq!(ball.screen, Some(ScreenState::Used));
-                    assert_eq!(
-                        without_ball_notes(&ball),
-                        without_ball_notes(&each),
-                        "{word:?} E={edits}"
-                    );
-                    let notes = &ball.results[0].limits;
-                    if ball.results[0].status == super::super::SuggestStatus::Accepted {
-                        continue;
-                    }
-                    if word == "qat" || edits == 2 {
-                        // an off-alphabet word at any edit; at two edits the untaped alphabet letter `z`
-                        assert!(
-                            notes.iter().any(|n| n == "ball_off_alphabet"),
-                            "{word:?} E={edits}: {notes:?}"
-                        );
-                        noted += 1;
-                    } else {
-                        assert!(
-                            !notes.iter().any(|n| n.starts_with("ball_")),
-                            "{word:?} E={edits}: {notes:?}"
-                        );
-                    }
-                    screened += ball.results[0].screened_out;
-                    found += ball.results[0].suggestions.len();
-                }
-            }
-            super::super::tests::EXTRA_LETTERS.with(|l| l.borrow_mut().clear());
-            assert!(screened > 100, "the screen excluded nothing: {screened}");
-            assert!(found > 3, "nothing was suggested: {found}");
-            assert!(noted >= 6, "the off-alphabet fallback ran {noted} times");
-        }
-
-        #[test]
-        fn a_wrong_exclusion_makes_the_comparison_go_red() {
-            let session = guessing(EngineConfig::cli());
-            let cancel = CancelToken::new();
-            let bounds = crate::bounds::Bounds::unbounded(&cancel);
-            let req = request("kt", 1);
-            let each = super::super::run_with(&session, &req, &bounds, false).unwrap();
-            let sound = super::super::run_with(&session, &req, &bounds, true).unwrap();
-            assert_eq!(without_ball_notes(&sound), without_ball_notes(&each));
-            assert_eq!(each.results[0].suggestions[0].word, "kat");
-            crate::screen::tests_support_wrong_drop(true);
-            let planted = super::super::run_with(&session, &req, &bounds, true).unwrap();
-            crate::screen::tests_support_wrong_drop(false);
-            assert_ne!(
-                without_ball_notes(&planted),
-                without_ball_notes(&each),
-                "a survivor wrongly excluded must change the answer the comparison reads"
-            );
-            assert!(planted.results[0].suggestions.is_empty());
         }
 
         #[test]
