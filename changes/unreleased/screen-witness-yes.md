@@ -1,0 +1,1 @@
+- The screen answers `yes` early when every layer above a pass contains the identity and the top layer can write a string of that pass; answers and rows are unchanged, and a grammar with a large free affix pool (Amharic) screens a word with about 20x fewer steps (#1137)

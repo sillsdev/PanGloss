@@ -57,12 +57,14 @@ fn refinement_stops_at_the_step_cap() {
 
 #[test]
 fn a_long_word_stops_in_refinement_as_undecided() {
-    // the layer next to the top is searched, not refined, so a second layer below it is the one refined
+    // the layer next to the top is searched, not refined, so a second layer below it is the one refined; the early `Yes` would answer first, so it is off
     let layers = [identity(), identity(), identity()];
     let word = [0; 300];
     let mut full = Screen::new(&refs(&layers), ScreenCaps::default());
+    full.mutation = Some(Mutation::NoWitness);
     assert_eq!(full.screen(&word), Screened::Yes);
     let mut tiny = Screen::new(&refs(&layers), caps(u64::MAX, 5_000));
+    tiny.mutation = Some(Mutation::NoWitness);
     assert_eq!(
         tiny.screen(&word),
         Screened::Undecided(ScreenReason::StepCap)
@@ -75,14 +77,17 @@ fn a_long_word_stops_in_the_fused_search_as_undecided() {
     let layers = [identity(), identity()];
     let word = [0; 300];
     let mut full = Screen::new(&refs(&layers), ScreenCaps::default());
+    full.mutation = Some(Mutation::NoWitness);
     assert_eq!(full.screen(&word), Screened::Yes);
     assert_eq!(full.stats().preimages, 1, "{:?}", full.stats());
     let mut tiny = Screen::new(&refs(&layers), caps(u64::MAX, 200));
+    tiny.mutation = Some(Mutation::NoWitness);
     assert_eq!(
         tiny.screen(&word),
         Screened::Undecided(ScreenReason::StepCap)
     );
     let mut small = Screen::new(&refs(&layers), caps(1, u64::MAX));
+    small.mutation = Some(Mutation::NoWitness);
     assert_eq!(
         small.screen(&word),
         Screened::Undecided(ScreenReason::ByteCap)

@@ -47,6 +47,29 @@
 //! end, and are charged with the tables against `max_bytes`; passing it ends the word `Undecided`. Nothing carries
 //! across words.
 //!
+//! # The identity test
+//!
+//! `Table::identity_complete` decides whether `(x, x)` is in the layer for every string `x` over the alphabet. Let `F` be the greatest set
+//! of final states such that every state of `F`, for each token `t`, has an arc that reads `t` and writes `t` into a state of `F` (a narrow arc
+//! with equal input and output, or a `Same` arc whose input set holds `t`). If the start state is in `F`, any string is read and written
+//! unchanged along a path that stays in `F` and ends in a final state, so the layer contains the identity. `F` is found by removing states
+//! that fail the condition until none does. The test is sufficient, not necessary: identity written through an epsilon move or an image
+//! map is missed, which costs the early `Yes` and never makes a wrong one. Tests: `witness_tests` has the true and false cases.
+//!
+//! # The early `Yes`
+//!
+//! When every layer above a pass of the pipeline contains the identity (`Table::identity_complete`), a string the top layer writes into that
+//! pass's automaton `A_j` is a complete accepting path: the string goes unchanged through the layers above the pass, and `A_j` is the
+//! pre-image of the word through the layers below it. So after each pre-image of such a pass `witness` asks the same exact question as
+//! the end of the pipeline, `top_writes_into(top, A_j)`, and answers `Yes` on the first hit without building the passes that remain. A miss,
+//! or a test that runs out of its own 300 000 steps or of bytes, concludes nothing and the pipeline goes on as before, so the early test
+//! never produces a `No` or an `Undecided`, and a `Yes` it produces is exact. Its steps are counted in `ScreenStats::steps` but not against
+//! the word's step cap. The test is only tried on automata of 256 states or more: without that floor it added 2.4% steps on tam and
+//! answered nothing, while on Amharic 5247 of 5268 hits had 256 states or more. A grammar whose layers above a pass fail the identity
+//! test keeps the old path unchanged. Tests: `witness_tests` runs the screen with the test on every automaton against the product on
+//! stacks that mix identity-containing layers and permutations; the `IdentityAlways` mutation (every table passes the identity test) must
+//! turn it red.
+//!
 //! Tests: `tests` compares the screen with the product probe on random stacks with repeated blocks; `nfa_tests` compares set-labelled
 //! automata with their expansion; each mutation must turn its comparison red.
 
@@ -82,6 +105,8 @@ mod table_tests;
 #[cfg(test)]
 mod tests;
 pub mod trace;
+#[cfg(test)]
+mod witness_tests;
 
 use fused::FusedScratch;
 use table::{Table, EPS};
@@ -94,6 +119,12 @@ const PAIR_BYTES: u64 = 24;
 
 /// Accounted bytes of one pre-image node apart from its entries: the pair, two row headers and a final flag.
 const NODE_BYTES: u64 = 8 + 48 + 1;
+
+/// The fewest states an automaton has for an early `Yes` test; below it the test costs more than it saves (module header).
+const WITNESS_MIN_STATES: usize = 256;
+
+/// The steps one early-`Yes` test may take; a test that runs out is a miss, never an answer.
+const WITNESS_MAX_STEPS: u64 = 300_000;
 
 /// The longest run of layers tried as one repeating unit.
 pub(crate) const MAX_UNIT: usize = 4;
@@ -204,6 +235,10 @@ pub(crate) enum Mutation {
     BallForwardCapIsNo,
     /// The fused last-layer search has a planted fault.
     Fused(fused::FusedMutation),
+    /// Not a fault: no early `Yes` is tried, the pipeline it is compared with.
+    NoWitness,
+    /// Every plan block counts as holding only identity layers.
+    IdentityAlways,
     /// Not a fault: the last pre-image is built and reduced, the pipeline the fused search is compared with.
     Unfused,
 }
@@ -567,6 +602,19 @@ pub struct Screen {
     /// The byte cap the screen was built with; a run may lower `caps.max_bytes` but not raise it.
     ceiling: u64,
     stats: ScreenStats,
+    /// Per plan block, whether every layer of it and of every block above it contains the identity (an early `Yes` may be tried).
+    ok_above: Arc<Vec<bool>>,
+    /// The current word is known `Yes` by an early test.
+    found: bool,
+    /// The block being run has the identity above every one of its passes.
+    cur_ok: bool,
+    /// Steps the early tests of the current word took; counted in `stats.steps`, apart from the word's cap.
+    witness_steps: u64,
+    /// The fewest states an automaton has to be tested for an early `Yes`; [`WITNESS_MIN_STATES`] unless a test lowers it.
+    witness_min: usize,
+    /// Early `Yes` answers given (tests only).
+    #[cfg(test)]
+    witness_hits: u64,
     #[cfg(test)]
     pub(crate) mutation: Option<Mutation>,
 }
@@ -591,6 +639,13 @@ impl Screen {
             caps,
             ceiling: caps.max_bytes,
             stats: ScreenStats::default(),
+            ok_above: Arc::new(Vec::new()),
+            found: false,
+            cur_ok: false,
+            witness_steps: 0,
+            witness_min: WITNESS_MIN_STATES,
+            #[cfg(test)]
+            witness_hits: 0,
             #[cfg(test)]
             mutation: None,
         };
@@ -598,7 +653,25 @@ impl Screen {
             me.refusal = me.read(all).err();
         }
         me.plan = Arc::new(me.block_plan());
+        if me.refusal.is_none() {
+            me.ok_above = Arc::new(me.identity_above());
+        }
         me
+    }
+
+    /// Per plan block, whether the block and every block above it (nearer the top) hold only tables that contain the identity.
+    fn identity_above(&self) -> Vec<bool> {
+        let has: Vec<bool> = self
+            .tables
+            .iter()
+            .map(|t| t.identity_complete(self.universe as u32))
+            .collect();
+        let mut ok = vec![false; self.plan.len()];
+        for b in (0..self.plan.len()).rev() {
+            ok[b] = self.plan[b].unit.iter().all(|&id| has[id])
+                && (b + 1 == self.plan.len() || ok[b + 1]);
+        }
+        ok
     }
 
     fn admit(layers: &[&dyn Layer], universe: usize) -> Option<ScreenReason> {
@@ -668,6 +741,13 @@ impl Screen {
                 table_bytes: self.stats.table_bytes,
                 ..ScreenStats::default()
             },
+            ok_above: Arc::clone(&self.ok_above),
+            found: false,
+            cur_ok: false,
+            witness_steps: 0,
+            witness_min: self.witness_min,
+            #[cfg(test)]
+            witness_hits: 0,
             #[cfg(test)]
             mutation: self.mutation,
         }
@@ -718,7 +798,8 @@ impl Screen {
         }
         let mut steps = 0u64;
         let out = self.run(word, &mut steps);
-        self.stats.steps += steps;
+        self.stats.steps += steps + self.witness_steps;
+        self.witness_steps = 0;
         match out {
             Ok(true) => {
                 self.stats.yes += 1;
@@ -751,19 +832,35 @@ impl Screen {
         let fault = None;
         self.scratch.labels.begin_word(self.universe as u32, fault);
         let plan = Arc::clone(&self.plan);
+        self.found = false;
+        let mut tested = false;
         for (i, b) in plan.iter().enumerate() {
+            self.cur_ok = self.witness_allowed(i);
+            if self.cur_ok && !tested && self.witness(&a) {
+                return Ok(true);
+            }
+            tested = self.cur_ok;
             if i + 1 == plan.len() && self.fuses_last() {
                 // all but the layer next to the top are built; that layer is searched with the top
                 if b.reps > 1 {
                     a = self.block(&b.unit, a, b.reps - 1, steps)?;
+                    if self.found {
+                        return Ok(true);
+                    }
                 }
                 let (last, rest) = b.unit.split_last().expect("a block has a layer");
                 if !rest.is_empty() && !a.is_empty() {
                     a = self.unit_step(rest, &a, steps)?;
+                    if self.found {
+                        return Ok(true);
+                    }
                 }
                 return self.fused_last(*last, &a, steps);
             }
             a = self.block(&b.unit, a, b.reps, steps)?;
+            if self.found {
+                return Ok(true);
+            }
             if a.is_empty() {
                 return Ok(false);
             }
@@ -829,6 +926,48 @@ impl Screen {
         plan
     }
 
+    /// Whether an early `Yes` may be tried on the passes of plan block `i`.
+    fn witness_allowed(&self, i: usize) -> bool {
+        #[cfg(test)]
+        if self.mutation == Some(Mutation::NoWitness) {
+            return false;
+        }
+        #[cfg(test)]
+        if self.mutation == Some(Mutation::IdentityAlways) {
+            return true;
+        }
+        self.ok_above.get(i).copied().unwrap_or(false)
+    }
+
+    /// An early `Yes`: whether the top layer can write a string of `a`, a pass under identity layers only (see the module header).
+    fn witness(&mut self, a: &TokenNfa) -> bool {
+        if a.states() < self.witness_min {
+            return false;
+        }
+        let caps = ScreenCaps {
+            max_steps: WITNESS_MAX_STEPS,
+            ..self.caps
+        };
+        let mut spent = 0u64;
+        let hit = top_writes_into(
+            &self.tables[self.ids[0]],
+            a,
+            &self.scratch.labels,
+            caps,
+            self.stats.table_bytes,
+            &mut spent,
+        );
+        self.witness_steps += spent;
+        if matches!(hit, Ok(true)) {
+            self.found = true;
+            #[cfg(test)]
+            {
+                self.witness_hits += 1;
+            }
+        }
+        self.found
+    }
+
     fn unit_step(
         &mut self,
         unit: &[usize],
@@ -836,8 +975,14 @@ impl Screen {
         steps: &mut u64,
     ) -> Result<TokenNfa, Stop> {
         let mut out = self.step(unit[0], a, steps)?;
+        if self.cur_ok && self.witness(&out) {
+            return Ok(out);
+        }
         for &id in &unit[1..] {
             out = self.step(id, &out, steps)?;
+            if self.cur_ok && self.witness(&out) {
+                return Ok(out);
+            }
         }
         Ok(out)
     }
@@ -903,7 +1048,7 @@ impl Screen {
         loop {
             let t = seen.len();
             let next = self.unit_step(unit, &seen[t - 1], steps)?;
-            if next.is_empty() || t == len {
+            if self.found || next.is_empty() || t == len {
                 return Ok(next);
             }
             let h = key(&next);
