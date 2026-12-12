@@ -1080,6 +1080,15 @@ fn a_featureless_literal_target_rule_builds_and_matches_hc() {
     assert_conformance_clean(&t, None, false);
 }
 
+/// Its alpha-variable degemination rule laid its net over an alphabet of rows no segment can reach, and the product then ran past the step cap on every word; with the rows cut to the reachable ones all of them finish.
+#[test]
+fn a_vowel_harmony_grammar_decides_every_word_and_agrees_with_hc() {
+    let t = conformance_against_hc(Some("languages/suffixing-vowel-harmony"), None, None);
+    assert_eq!(t.admitted, 1, "{t:?}");
+    assert_conformance_clean(&t, None, false);
+    assert!(t.incomplete.is_empty(), "{:#?}", t.incomplete);
+}
+
 /// A quantified alpha rule's closure used to pass the bound of the screen's caps and refuse the build; each rule now rewrites only the rows its focus accepts, so it builds under the caps and agrees with HC.
 #[test]
 fn a_quantified_alpha_rule_builds_under_the_screen_caps_and_agrees_with_hc() {
