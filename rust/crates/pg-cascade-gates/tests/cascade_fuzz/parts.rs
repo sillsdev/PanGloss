@@ -6,7 +6,7 @@ use super::gate::{GateConfig, Report, FULL_SEEDS};
 /// The parts every sweep is split into, as `lo..hi` of the nominal seed range; seeds 53, 67, 85, 136 and 205 cost most of a full sweep, so no part holds much over a minute.
 pub const FUZZ_PARTS: [(u64, u64); 5] = [(0, 67), (67, 85), (85, 136), (136, 205), (205, 250)];
 
-/// The parts of the conformance-grammar sweep other than the heavy grammars, as `lo..hi` of the nominal range over the sorted remaining fixtures.
+/// The parts of the conformance-grammar sweep, as `lo..hi` of the nominal range over the sorted fixtures.
 pub const CONFORMANCE_REST_PARTS: [(u64, u64); 1] = [(0, 250)];
 
 /// The sweep's position of window index `i`, in the nominal `0..span` the parts' `[lo, hi)` are fractions of.
