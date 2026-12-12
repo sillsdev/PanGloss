@@ -483,9 +483,11 @@ function Get-ScreenOverallVerdict {
 
 function Get-PerWordShareProblem {
     # Per-word is a difference of two large runs. Below $MinPercent of the full run (the lower side), its noise decides the figure; $null when the share is enough or -WordRepeat raised it.
-    param([Parameter(Mandatory)][double]$SharePercent, [double]$MinPercent = 10, [switch]$Repeated)
+    param([Parameter(Mandatory)][double]$SharePercent, [double]$MinPercent = 10, [switch]$Repeated, [switch]$Requests)
     if ($SharePercent -ge $MinPercent) { return $null }
     $why = 'per-word is only {0:0.0}% of the full run (the one-word run is {1:0.0}%); below {2:0.#}% the build''s noise decides the per-word figure' -f $SharePercent, (100 - $SharePercent), $MinPercent
+    # suggest: -WordRepeat is refused (a repeated request hits the verdict cache), so the figure is raised with more typos.
+    if ($Requests) { return "$why. Rerun with a larger -TypoCount until per-word is at least $MinPercent% of the full run (-WordRepeat is not valid for suggest: a repeated request hits the verdict cache)" }
     if ($Repeated) { return "$why even with -WordRepeat; raise it" }
     return "$why. Rerun with -WordRepeat N (a word's cost does not depend on the words before it) until per-word is at least $MinPercent% of the full run"
 }
@@ -520,4 +522,269 @@ function Get-BatchRunProblem {
         if ($r.Counts.Parsed -ne $r.InputWords) { return "$($r.Label): batch parsed $($r.Counts.Parsed) word(s) but the list has $($r.InputWords)" }
     }
     return $null
+}
+
+# ---- -Command suggest: typo generation and answer comparison ----
+
+if (-not ('PgTypo' -as [type])) {
+    Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Text;
+
+public sealed class PgTypoRng {
+    private ulong s;
+    public PgTypoRng(ulong seed) { s = seed; }
+    public ulong Next() {
+        unchecked {
+            s += 0x9E3779B97F4A7C15UL;
+            ulong z = s;
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+            z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+            return z ^ (z >> 31);
+        }
+    }
+    public int Below(int n) { return (int)(Next() % (ulong)n); }
+}
+
+public static class PgTypo {
+    public static int[] CodePoints(string s) {
+        var l = new List<int>();
+        for (int i = 0; i < s.Length; i++) {
+            int cp = char.ConvertToUtf32(s, i);
+            if (char.IsHighSurrogate(s[i])) i++;
+            l.Add(cp);
+        }
+        return l.ToArray();
+    }
+    public static string FromCodePoints(int[] a) {
+        var sb = new StringBuilder();
+        foreach (int c in a) sb.Append(char.ConvertFromUtf32(c));
+        return sb.ToString();
+    }
+    public static int Osa(int[] a, int[] b) {
+        var d = new int[a.Length + 1, b.Length + 1];
+        for (int i = 0; i <= a.Length; i++) d[i, 0] = i;
+        for (int j = 0; j <= b.Length; j++) d[0, j] = j;
+        for (int i = 1; i <= a.Length; i++) {
+            for (int j = 1; j <= b.Length; j++) {
+                int cost = a[i - 1] != b[j - 1] ? 1 : 0;
+                d[i, j] = Math.Min(Math.Min(d[i - 1, j] + 1, d[i, j - 1] + 1), d[i - 1, j - 1] + cost);
+                if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) d[i, j] = Math.Min(d[i, j], d[i - 2, j - 2] + 1);
+            }
+        }
+        return d[a.Length, b.Length];
+    }
+    private static int Pick(PgTypoRng rng, int[] alphabet, int not) {
+        var pool = new List<int>();
+        foreach (int c in alphabet) if (c != not) pool.Add(c);
+        if (pool.Count == 0) throw new InvalidOperationException("the alphabet has no letter to draw");
+        return pool[(int)(rng.Next() % (ulong)pool.Count)];
+    }
+    // One edit as speller_measure.rs makes it: substitution, deletion, insertion, adjacent transposition, uniform over the alphabet.
+    public static int[] OneEdit(PgTypoRng rng, int[] word, int[] alphabet) {
+        var w = new List<int>(word);
+        switch (rng.Below(4)) {
+            case 0: { int i = rng.Below(w.Count); w[i] = Pick(rng, alphabet, w[i]); break; }
+            case 1: { w.RemoveAt(rng.Below(w.Count)); break; }
+            case 2: { int i = rng.Below(w.Count + 1); w.Insert(i, Pick(rng, alphabet, -1)); break; }
+            default: { int i = rng.Below(w.Count - 1); int t = w[i]; w[i] = w[i + 1]; w[i + 1] = t; break; }
+        }
+        return w.ToArray();
+    }
+    // Up to `tries` draws for one original; those at exactly `edits` OSA distance, distinct, in draw order.
+    public static string[] Candidates(PgTypoRng rng, string original, int[] alphabet, int edits, int tries) {
+        var chars = CodePoints(original);
+        var seen = new HashSet<string>();
+        var found = new List<string>();
+        for (int k = 0; k < tries; k++) {
+            var t = OneEdit(rng, chars, alphabet);
+            if (edits == 2) t = OneEdit(rng, t, alphabet);
+            if (t.Length > 0 && Osa(chars, t) == edits) {
+                string s = FromCodePoints(t);
+                if (seen.Add(s)) found.Add(s);
+            }
+        }
+        return found.ToArray();
+    }
+    public static string[] Shuffle(string[] items, PgTypoRng rng) {
+        var a = (string[])items.Clone();
+        for (int i = a.Length - 1; i >= 1; i--) { int j = rng.Below(i + 1); string t = a[i]; a[i] = a[j]; a[j] = t; }
+        return a;
+    }
+}
+'@
+}
+
+function Get-SuggestSourceWords {
+    # First column of a word<TAB>count list in NFC, 4 to 14 letters or combining marks, distinct, in a seeded shuffle: the originals a typo is drawn from (the speller_measure.rs rules). The words stay in memory and the temp directory.
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][uint64]$Seed, [int]$MinLength = 4, [int]$MaxLength = 14)
+    $seen = [System.Collections.Generic.HashSet[string]]::new()
+    $words = [System.Collections.Generic.List[string]]::new()
+    foreach ($line in [IO.File]::ReadLines($Path)) {
+        $w = $line.Split("`t")[0].Trim().Normalize([Text.NormalizationForm]::FormC)
+        if ($w -eq '' -or $w -eq 'form') { continue }
+        $cps = [PgTypo]::CodePoints($w)
+        if ($cps.Length -lt $MinLength -or $cps.Length -gt $MaxLength) { continue }
+        if (@($w.EnumerateRunes() | Where-Object { -not ([System.Text.Rune]::IsLetter($_) -or [System.Text.Rune]::GetUnicodeCategory($_) -in 'NonSpacingMark', 'SpacingCombiningMark') }).Count -gt 0) { continue }
+        if ($seen.Add($w)) { $words.Add($w) }
+    }
+    return [PgTypo]::Shuffle($words.ToArray(), [PgTypoRng]::new($Seed))
+}
+
+function New-ServeCheckLines {
+    # `check` request lines (casePolicy exact), 64 words to a line, for `pangloss serve`.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Words)
+    $lines = @()
+    for ($i = 0; $i -lt $Words.Count; $i += 64) {
+        $chunk = @($Words[$i..([Math]::Min($i + 63, $Words.Count - 1))])
+        $lines += (@{ op = 'check'; id = "c$($i / 64)"; casePolicy = 'exact'; checks = @($chunk | ForEach-Object { @{ word = $_ } }) } | ConvertTo-Json -Compress -Depth 5)
+    }
+    return $lines
+}
+
+function Read-ServeAccepted {
+    # One bool per checked word, in order, from the response lines of New-ServeCheckLines requests; an error line is a refusal.
+    param([Parameter(Mandatory)][string]$Path)
+    $accepted = [System.Collections.Generic.List[bool]]::new()
+    foreach ($line in [IO.File]::ReadAllLines($Path)) {
+        if ($line.Trim() -eq '') { continue }
+        $row = $line | ConvertFrom-Json
+        if ($row.type -eq 'ready') { continue }
+        if ($row.type -eq 'error' -or $row.type -eq 'fatal') { throw "serve answered a check with $($row.type) $($row.code)" }
+        foreach ($r in @($row.results)) { $accepted.Add($r.status -eq 'accepted') }
+    }
+    return , $accepted.ToArray()
+}
+
+function New-SuggestRequestLines {
+    param([Parameter(Mandatory)][string[]]$Typos, [Parameter(Mandatory)][int]$Edits, [int]$TimeoutMs = 10000, [int]$MaxSuggestions = 10)
+    $i = 0
+    return @($Typos | ForEach-Object { $i++; @{ op = 'suggest'; id = "s$i"; word = $_; maxEdits = $Edits; timeoutMs = $TimeoutMs; maxSuggestions = $MaxSuggestions } | ConvertTo-Json -Compress })
+}
+
+function Remove-SuggestUnstableFields {
+    # Drops what differs between two correct answers without being the answer: at the top the request's own word and id and the version-valued hashes, anywhere a time-valued field (camelCase name ending Ms, Elapsed or Time). A suggestion's own word is the answer and stays.
+    param($Node, [switch]$Top)
+    foreach ($p in @($Node.PSObject.Properties)) {
+        if (($Top -and $p.Name -in @('id', 'word', 'configHash', 'grammarId')) -or $p.Name -cmatch '(Ms|Elapsed|Time)$') { $Node.PSObject.Properties.Remove($p.Name); continue }
+        $v = $p.Value
+        if ($v -is [System.Management.Automation.PSCustomObject]) { Remove-SuggestUnstableFields $v }
+        elseif ($v -is [System.Collections.IEnumerable] -and $v -isnot [string]) { foreach ($e in $v) { if ($e -is [System.Management.Automation.PSCustomObject]) { Remove-SuggestUnstableFields $e } } }
+    }
+}
+
+function Read-SuggestAnswers {
+    # The result lines of a serve run, parsed in order; an error or other non-result line is a refusal. The count against the request count is not checked here: the probe run and Get-ComparabilityProblem do. Never printed.
+    param([Parameter(Mandatory)][string]$Path)
+    $answers = @()
+    foreach ($line in [IO.File]::ReadAllLines($Path)) {
+        if ($line.Trim() -eq '') { continue }
+        $row = $line | ConvertFrom-Json
+        if ($row.type -eq 'ready') { continue }
+        if ($row.type -ne 'result') { throw "a suggest request was answered with type '$($row.type)'$(if ($row.code) { " ($($row.code))" }), not 'result'; that is not a measurement" }
+        $answers += $row
+    }
+    return $answers
+}
+
+function Read-SuggestSignatures {
+    # index (order of the result lines) -> the answer without its word, id, hash and time fields, as compact JSON. The answer's suggestions are kept; the word never is printed.
+    param([Parameter(Mandatory)][string]$Path)
+    $rows = @{}
+    $i = 0
+    foreach ($a in (Read-SuggestAnswers $Path)) {
+        Remove-SuggestUnstableFields $a -Top
+        $rows[$i++] = ($a | ConvertTo-Json -Compress -Depth 10)
+    }
+    return $rows
+}
+
+function Test-SuggestDeadlineStop {
+    # True when any group of the answer stopped on its deadline or timed out a verification: its cost is that of the clock.
+    param([Parameter(Mandatory)]$Answer)
+    foreach ($g in @($Answer.results)) {
+        if ("$($g.stopReason)" -eq 'deadline' -or @($g.limits) -contains 'timed_out') { return $true }
+    }
+    return $false
+}
+
+function Get-SuggestRunProblem {
+    # $null when every answer of the run is a measurement; otherwise why not. A screen that was not `used` makes suggest a different, slower search; a deadline or timed-out stop makes the counts those of a clock. A `max_suggestions` stop (complete false) is a normal answer.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Answers, [Parameter(Mandatory)][string]$Label)
+    $i = 0
+    foreach ($a in $Answers) {
+        $i++
+        if ("$($a.screen)" -ne 'used') { return "$Label, request ${i}: screen is '$($a.screen)', not 'used'" }
+        if (Test-SuggestDeadlineStop $a) { return "$Label, request ${i}: the search stopped on its deadline, so its cost is that of the clock (10000 ms is the protocol's maximum); rerun, or lower -TypoCount or pick a smaller grammar" }
+    }
+    return $null
+}
+
+function Select-ProbedTypos {
+    # The typos whose probe answer (same order) finished inside its deadline, in order. A screen that was not `used` in the probe is not dropped quietly: it names the request and refuses, since a slow screen build would otherwise thin the typo list unseen.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Typos, [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Answers, [Parameter(Mandatory)][string]$Label)
+    if ($Answers.Count -ne $Typos.Count) { throw "${Label}: the probe run answered $($Answers.Count) of $($Typos.Count) request(s)" }
+    $kept = @()
+    for ($k = 0; $k -lt $Typos.Count; $k++) {
+        if ("$($Answers[$k].screen)" -ne 'used') { throw "$Label, probe request $($k + 1): screen is '$($Answers[$k].screen)', not 'used'; rerun, or pick a smaller grammar if the screen build is too slow" }
+        if (-not (Test-SuggestDeadlineStop $Answers[$k])) { $kept += $Typos[$k] }
+    }
+    return , $kept
+}
+
+function ConvertTo-MaxEditsList {
+    # `pwsh -File` hands `-MaxEdits 1,2` over as one string: split, cast, drop duplicates (one unit per distance), keep the order. Only 1 and 2 are measured; anything else throws.
+    param([AllowEmptyCollection()][string[]]$Values)
+    $out = @()
+    foreach ($v in @($Values | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+        $n = 0
+        if (-not [int]::TryParse($v, [ref]$n) -or ($n -ne 1 -and $n -ne 2)) { throw "-MaxEdits are 1 and/or 2, not '$v'" }
+        if ($out -notcontains $n) { $out += $n }
+    }
+    if ($out.Count -eq 0) { throw '-MaxEdits names no edit distance (1 and/or 2)' }
+    return , [int[]]$out
+}
+
+function Get-SuggestTotals {
+    # Counters summed over every answer of a run: candidatesTried, verified, screenedOut (numbers only).
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Answers)
+    $t = [ordered]@{ Tried = [int64]0; Verified = [int64]0; ScreenedOut = [int64]0 }
+    foreach ($a in $Answers) { foreach ($g in @($a.results)) { $t.Tried += [int64]$g.candidatesTried; $t.Verified += [int64]$g.verified; $t.ScreenedOut += [int64]$g.screenedOut } }
+    return [PSCustomObject]$t
+}
+
+function Get-SuggestDiffNote {
+    # Names the fields that differ for the first few requests whose answers differ. Suggestions are counted, never printed.
+    param([Parameter(Mandatory)][hashtable]$Before, [Parameter(Mandatory)][hashtable]$After, [int]$Max = 3)
+    $lines = @()
+    foreach ($k in (@($Before.Keys) + @($After.Keys) | Sort-Object -Unique)) {
+        if ($lines.Count -ge $Max) { break }
+        if (-not $Before.ContainsKey($k)) { $lines += "request $($k): only after"; continue }
+        if (-not $After.ContainsKey($k)) { $lines += "request $($k): only before"; continue }
+        if ($Before[$k] -eq $After[$k]) { continue }
+        $b = $Before[$k] | ConvertFrom-Json; $a = $After[$k] | ConvertFrom-Json
+        $parts = @()
+        foreach ($n in (@($b.PSObject.Properties.Name) + @($a.PSObject.Properties.Name) | Sort-Object -Unique)) {
+            if ($n -eq 'results') {
+                $br = @($b.results); $ar = @($a.results)
+                if ($br.Count -ne $ar.Count) { $parts += "results count $($br.Count) -> $($ar.Count)"; continue }
+                for ($j = 0; $j -lt $br.Count; $j++) {
+                    foreach ($f in (@($br[$j].PSObject.Properties.Name) + @($ar[$j].PSObject.Properties.Name) | Sort-Object -Unique)) {
+                        $bv = if ($br[$j].PSObject.Properties[$f]) { $br[$j].$f } else { '(absent)' }
+                        $av = if ($ar[$j].PSObject.Properties[$f]) { $ar[$j].$f } else { '(absent)' }
+                        if (($bv | ConvertTo-Json -Compress -Depth 10) -eq ($av | ConvertTo-Json -Compress -Depth 10)) { continue }
+                        if ($f -eq 'suggestions') { $parts += "results[$j].suggestions $(@($bv).Count) -> $(@($av).Count) item(s)" }
+                        else { $parts += "results[$j].$f $($bv | ConvertTo-Json -Compress -Depth 10) -> $($av | ConvertTo-Json -Compress -Depth 10)" }
+                    }
+                }
+                continue
+            }
+            $bv = if ($b.PSObject.Properties[$n]) { $b.$n | ConvertTo-Json -Compress -Depth 10 } else { '(absent)' }
+            $av = if ($a.PSObject.Properties[$n]) { $a.$n | ConvertTo-Json -Compress -Depth 10 } else { '(absent)' }
+            if ($bv -ne $av) { $parts += "$n $bv -> $av" }
+        }
+        $lines += "request ${k}: $($parts -join '; ')"
+    }
+    return $lines
 }
