@@ -1,8 +1,7 @@
 //! Stats-off MPR gates borrow wide candidates without allocating observation sets.
 
-use pg_grammar_model::model::{
-    mpr_excluded_ok, mpr_required_ok, MprGroup, MprGroupMatchType, MprGroupOutput, MprId, MprSet,
-};
+use pg_grammar_model::model::mpr_group::{mpr_excluded_ok, mpr_required_ok};
+use pg_grammar_model::model::{MprGroup, MprGroupMatchType, MprGroupOutput, MprId, MprSet};
 
 #[global_allocator]
 static ALLOCATOR: pg_cost::CountingAllocator = pg_cost::CountingAllocator::SYSTEM;

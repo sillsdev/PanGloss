@@ -21,7 +21,7 @@ project's synthetic-only documentation rule — no language names below).
 
 ## 1. Semantics, restated precisely
 
-`pg_grammar::model::mpr_add_output` (`model.rs:934-946`), porting C# `MprFeatureSet.AddOutput`
+`pg_grammar::model::mpr_group::mpr_add_output` (`model.rs:934-946`), porting C# `MprFeatureSet.AddOutput`
 (`MprFeatureSet.cs:29-44`):
 
 ```rust

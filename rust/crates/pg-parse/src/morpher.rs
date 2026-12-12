@@ -46,7 +46,7 @@ pub const DEFAULT_WORD_MEM_CAP_BYTES: usize = 100 * 1024 * 1024;
 /// tries (C# `Morpher`, built once, parses many words).
 pub struct Morpher {
     g: Arc<Grammar>,
-    final_template_facts: pg_grammar_model::model::FinalTemplatePruneFacts,
+    final_template_facts: pg_grammar_model::model::partial_facts::FinalTemplatePruneFacts,
     always_enforce_final_templates: bool,
     prune_final_templates: bool,
     /// Per stratum: the part-of-speech reach of its partial rules (`pg_rules::stratum::partial_rule_pos_reach`) when the partial-aware final-template refusal applies there, else `None`. Built once with the parser and read only under `prune_final_templates`.
@@ -89,7 +89,7 @@ pub struct Morpher {
 /// Per stratum, the part-of-speech reach of its partial rules where the partial-aware final-template refusal applies, else `None`. It applies to the first stratum with a partial rule when default pruning is off only for that reason: the stratum's rules are unordered, no slot rule is an ordinary rule, and no lexical entry is partial.
 fn partial_aware_reach(
     g: &Grammar,
-    facts: &pg_grammar_model::model::FinalTemplatePruneFacts,
+    facts: &pg_grammar_model::model::partial_facts::FinalTemplatePruneFacts,
 ) -> Vec<Option<u64>> {
     let partial_below = facts.partial_rule_at_or_below();
     let eligible =

@@ -782,7 +782,7 @@ impl CapabilityPredicate for MprGroupAppendNonNarrowingPredicate {
 /// # Why this can never be promoted to `Admit`
 /// A monotone-accumulation admission-filter argument — the basis for `mpr-group.append-output`'s
 /// own eventual `Admit` candidacy — is UNSOUND BY CONSTRUCTION here.
-/// `pg_grammar::model::mpr_add_output`'s own doc: a later rule application can retract exactly
+/// `pg_grammar::model::mpr_group::mpr_add_output`'s own doc: a later rule application can retract exactly
 /// the feature an earlier one added, so the accumulated set at any derivation point depends on the
 /// SEQUENCE, not just the multiset, of prior outputs. An FST filter sees a single transition and
 /// cannot reconstruct that history, so it would silently omit history-dependent analyses. Never add

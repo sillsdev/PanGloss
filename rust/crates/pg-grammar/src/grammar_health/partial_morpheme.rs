@@ -4,7 +4,8 @@ use super::code::GrammarHealthCode;
 use super::diagnostic::GrammarHealthDiagnostic;
 use super::subject::GrammarHealthSubject;
 use super::subject_builders::{affix_kind_label, morph_rule_subject, partial_stem_subject};
-use crate::model::{Grammar, PartialMorphemeFacts, PartialMorphemeIdentity, PartialMorphemeReason};
+use crate::model::partial_facts::PartialMorphemeFacts;
+use crate::model::{Grammar, PartialMorphemeIdentity, PartialMorphemeReason};
 
 /// Consume the canonical typed inventory; this error path does not inspect rule definitions.
 pub(super) fn check(

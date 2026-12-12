@@ -289,7 +289,7 @@ technique in the whole catalogue, because it targets a named, permanent architec
 directly. MPR feature sets/groups are represented as plain `Vec<bool>` bitset keys
 (`GateGroupSpec::key`, `plan.rs:230-233`), and `MprGroup::Overwrite` is a genuinely **non-monotone**
 update (a later rule's output *replaces* rather than unions the accumulated feature state,
-`pg_grammar::model::mpr_add_output`'s own doc) — this is why `MprGroupOverwrite` is a **permanent,
+`pg_grammar::model::mpr_group::mpr_add_output`'s own doc) — this is why `MprGroupOverwrite` is a **permanent,
 unconditional `Refuse`** for a monotone-accumulation admission filter, confirmed in every reference
 grammar (`docs/benchmark-matrix.md`: "structurally unsound for a monotone admission filter... the
 ADR 0005 override is the only on-ramp"). A BDD/ZDD-backed representation of the *reachable

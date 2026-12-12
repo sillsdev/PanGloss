@@ -57,7 +57,7 @@ capability enforcement.** Each for a different, specific reason:
 **So no reference grammar can EVER clear the `--engine=foma` capability gate**, at any point in the
 future, without `--allow-unproven`. All three carry `MprGroupOverwrite`, whose refusal is not an
 unfinished construction but a structural impossibility for a monotone-accumulation admission filter
-(`pg_grammar::model::mpr_add_output`'s own doc; ADR 0001's worked confirm-only trap). Closing 4.5 and
+(`pg_grammar::model::mpr_group::mpr_add_output`'s own doc; ADR 0001's worked confirm-only trap). Closing 4.5 and
 4.1 reduces each grammar's refusal set but cannot empty any of them.
 
 That is a designed-in property of the honest-boundary architecture, not a defect and not a roadmap
