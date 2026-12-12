@@ -108,11 +108,7 @@ enum Engine {
     Screen(&'static CascadeAnalyzer, Box<Screen>, Box<Screen>),
 }
 
-/// The grammars the screen's per-operation caps refuse by name (a 2,335-row alphabet folded into it; `cascade_w6_fuzz`), so this gate builds them with the caps off to keep checking their screens.
-const UNCAPPED_LABELS: [&str; 1] = ["machine:edge-cases/nullable-disagree-bounded-ltr-left"];
-
 fn engine(
-    label: &str,
     grammar: &'static std::sync::Arc<Grammar>,
     refused: &mut BTreeMap<String, u64>,
     kinds: &mut [u64; 3],
@@ -125,12 +121,7 @@ fn engine(
         return Engine::Refused(construct_reason(first.construct));
     }
     let mut meter = BuildMeter::default_limits();
-    let caps = if UNCAPPED_LABELS.contains(&label) {
-        OpCaps::NONE
-    } else {
-        OpCaps::SCREEN
-    };
-    match build_cascade_capped(grammar, false, &mut meter, FOMA_BUILD_UNITS, caps) {
+    match build_cascade_capped(grammar, false, &mut meter, FOMA_BUILD_UNITS, OpCaps::SCREEN) {
         Ok((layers, _)) => {
             // leaked: the screen borrows the layers for the run, and a test process is short
             let analyzer: &'static CascadeAnalyzer =
@@ -188,12 +179,7 @@ fn the_screen_loses_no_conformance_reading() {
             let grammar: &'static std::sync::Arc<Grammar> =
                 Box::leak(Box::new(std::sync::Arc::new(loaded)));
             let explicit_guess = settings.guess_roots.is_some();
-            let mut engine = engine(
-                &fixture.label(),
-                grammar,
-                &mut refused_by_construct,
-                &mut kinds,
-            );
+            let mut engine = engine(grammar, &mut refused_by_construct, &mut kinds);
             runs += 1;
             any_run = true;
             match &engine {
@@ -360,7 +346,7 @@ fn a_deleting_rule_beside_partial_rules_never_loses_a_reading_on_plain_screen() 
         let named = fixture.label() == "machine:edge-cases/partial-rule-deleted-material";
         let mut ignored = (BTreeMap::new(), [0u64; 3]);
         let Engine::Screen(analyzer, mut screen, _) =
-            engine(&fixture.label(), grammar, &mut ignored.0, &mut ignored.1)
+            engine(grammar, &mut ignored.0, &mut ignored.1)
         else {
             assert!(!named, "the deleted-material fixture must be admitted");
             continue;
