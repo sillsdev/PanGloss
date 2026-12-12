@@ -123,6 +123,232 @@ fn osa(a: &[char], b: &[char]) -> usize {
     d[a.len()][b.len()]
 }
 
+/// How typos are made. `Uniform` is the control; `OwnPairs` swaps by the grammar's own phonetic pairs, so it is a coverage ceiling, not an independent test; `Phonetic` swaps by a test-only table of sound neighbours; `Mixed` is a phonetic swap, half of the time followed by a uniform edit; `Real` replays GiellaLT's recorded misspellings.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+enum Stream {
+    Uniform,
+    OwnPairs,
+    Phonetic,
+    Mixed,
+    Real,
+}
+
+impl Stream {
+    const ALL: [Stream; 5] = [
+        Stream::Uniform,
+        Stream::OwnPairs,
+        Stream::Phonetic,
+        Stream::Mixed,
+        Stream::Real,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Stream::Uniform => "uniform",
+            Stream::OwnPairs => "own-pairs",
+            Stream::Phonetic => "phonetic",
+            Stream::Mixed => "mixed",
+            Stream::Real => "real",
+        }
+    }
+
+    /// Streams from a comma list such as `uniform,phonetic`; `all` is every stream.
+    fn parse_list(list: &str) -> Vec<Stream> {
+        if list.trim() == "all" {
+            return Stream::ALL.to_vec();
+        }
+        list.split(',')
+            .map(|n| {
+                Stream::ALL
+                    .into_iter()
+                    .find(|s| s.name() == n.trim())
+                    .unwrap_or_else(|| panic!("unknown typo stream {n:?}"))
+            })
+            .collect()
+    }
+
+    fn from_env() -> Vec<Stream> {
+        Stream::parse_list(
+            &std::env::var("SPELLER_MEASURE_STREAMS").unwrap_or_else(|_| "uniform".into()),
+        )
+    }
+}
+
+/// Test-only sound neighbours for the `phonetic` stream, each pair both ways; sources in `SOUND_NEIGHBOUR_SOURCES`.
+const SOUND_NEIGHBOURS: &[(&str, &str)] = &[
+    ("p", "b"),
+    ("t", "d"),
+    ("k", "g"),
+    ("f", "v"),
+    ("s", "z"),
+    ("c", "k"),
+    ("c", "s"),
+    ("i", "y"),
+    ("e", "i"),
+    ("o", "u"),
+    ("a", "e"),
+    ("sh", "s"),
+    ("ch", "c"),
+    ("ph", "f"),
+    ("th", "t"),
+    ("kh", "k"),
+    ("ng", "n"),
+    ("aa", "a"),
+    ("ee", "e"),
+    ("oo", "o"),
+];
+
+/// Published descriptions each row group was written from, printed in the report header.
+const SOUND_NEIGHBOUR_SOURCES: &str = "voicing, place and affricate rows (p/b to c/s) and vowel height and rounding rows (i/y to a/e): the IPA chart (Handbook of the International Phonetic Association, 1999); digraph rows (sh/s to ng/n): Wikipedia, Digraph (orthography); doubled-vowel rows (aa/a to oo/o): Wikipedia, Vowel length";
+
+/// Rows of `SOUND_NEIGHBOURS` that overlap the corrector's multigraph and geminate pair sources.
+const OVERLAPS_OWN_SOURCES: &[&str] = &["sh", "ch", "ph", "th", "kh", "ng", "aa", "ee", "oo"];
+
+/// Every `(from, to)` swap the grammar's phonetic pairs state, both ways for a bidirectional pair.
+fn own_swaps(project: &Path) -> Vec<(String, String)> {
+    let ext = project.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let grammar = match ext {
+        "json" | "fwdata" => {
+            let snapshot = if ext == "json" {
+                let json = std::fs::read_to_string(project).expect("read snapshot");
+                pg_snapshot::Snapshot::from_json(&json).expect("parse snapshot")
+            } else {
+                pg_fwdata::import_file(project).expect("import fwdata").0
+            };
+            pg_grammar::compile::test_support::compile_grammar(&snapshot)
+                .expect("compile grammar")
+                .0
+        }
+        _ => pg_grammar::load(&std::fs::read_to_string(project).expect("read grammar"))
+            .expect("load grammar"),
+    };
+    let mut swaps = Vec::new();
+    for p in pg_rules::phonetic_pairs::derive_phonetic_pairs(&grammar).pairs {
+        swaps.push((p.from.clone(), p.to.clone()));
+        if p.bidirectional {
+            swaps.push((p.to, p.from));
+        }
+    }
+    swaps.sort();
+    swaps.dedup();
+    swaps
+}
+
+fn sound_neighbour_swaps() -> Vec<(String, String)> {
+    SOUND_NEIGHBOURS
+        .iter()
+        .flat_map(|(a, b)| {
+            [
+                (a.to_string(), b.to_string()),
+                (b.to_string(), a.to_string()),
+            ]
+        })
+        .collect()
+}
+
+/// One swap applied at a random place the word has `from`, as a segment-level change: a multigraph for a letter is two character edits. The word and swaps are compared in NFD, where the pair codes live; the result is NFC. `None` when no swap applies.
+fn segment_typo(rng: &mut Rng, word: &str, swaps: &[(String, String)]) -> Option<String> {
+    let nfd: Vec<char> = word.nfd().collect();
+    let mut sites: Vec<(usize, usize)> = Vec::new();
+    for (k, (from, _)) in swaps.iter().enumerate() {
+        let from: Vec<char> = from.chars().collect();
+        if from.is_empty() || from.len() > nfd.len() {
+            continue;
+        }
+        for i in 0..=(nfd.len() - from.len()) {
+            if nfd[i..i + from.len()] == from[..] {
+                sites.push((k, i));
+            }
+        }
+    }
+    if sites.is_empty() {
+        return None;
+    }
+    let (k, i) = sites[rng.below(sites.len())];
+    let (from, to) = &swaps[k];
+    let mut out: String = nfd[..i].iter().collect();
+    out += to;
+    out.extend(&nfd[i + from.chars().count()..]);
+    Some(out.nfc().collect())
+}
+
+/// One recorded misspelling from the GiellaLT North Sami list.
+struct RealTypo {
+    typo: String,
+    correct: String,
+    tag: String,
+}
+
+/// Rows of `typo<TAB>correct<TAB>tag`; comment lines and rows without a tag column are dropped.
+fn parse_real_typos(text: &str) -> Vec<RealTypo> {
+    text.lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let mut f = l.split('\t');
+            let (typo, correct) = (f.next()?, f.next()?);
+            let tag = f.find(|t| t.starts_with('#'))?;
+            (!typo.is_empty() && !correct.is_empty()).then(|| RealTypo {
+                typo: typo.nfc().collect(),
+                correct: correct.nfc().collect(),
+                tag: tag.trim_start_matches('#').to_string(),
+            })
+        })
+        .collect()
+}
+
+fn real_typos_from_env() -> Option<Vec<RealTypo>> {
+    let path = std::env::var("SPELLER_MEASURE_REAL_TYPOS").ok()?;
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path}: {e}"));
+    Some(parse_real_typos(&text))
+}
+
+/// The language the recorded typo list is in; the `real` stream runs only on a grammar with this language tag.
+const REAL_TYPO_LANG: &str = "sme";
+
+/// What a stream needs to make a typo for the grammar being measured.
+struct Typist {
+    own: Vec<(String, String)>,
+    neighbours: Vec<(String, String)>,
+}
+
+impl Typist {
+    /// The typo for `word` on a generated stream, or `None` when the stream has no change for it.
+    fn typo(
+        &self,
+        stream: Stream,
+        rng: &mut Rng,
+        word: &[char],
+        edits: u64,
+        alphabet: &[char],
+        pool: SubstitutionPool,
+    ) -> Option<Vec<char>> {
+        let text: String = word.iter().collect();
+        let swapped = |swaps: &[(String, String)], rng: &mut Rng| {
+            segment_typo(rng, &text, swaps).map(|t| t.chars().collect::<Vec<char>>())
+        };
+        match stream {
+            Stream::Uniform => {
+                let mut t = one_edit(rng, word, alphabet, pool);
+                if edits == 2 {
+                    t = one_edit(rng, &t, alphabet, pool);
+                }
+                Some(t)
+            }
+            Stream::OwnPairs => swapped(&self.own, rng),
+            Stream::Phonetic => swapped(&self.neighbours, rng),
+            Stream::Mixed => {
+                let t = swapped(&self.neighbours, rng)?;
+                Some(if rng.below(2) == 0 {
+                    t
+                } else {
+                    one_edit(rng, &t, alphabet, pool)
+                })
+            }
+            Stream::Real => None,
+        }
+    }
+}
+
 fn unescape(s: &str) -> Option<String> {
     let s = s
         .replace("&lt;", "<")
@@ -277,6 +503,10 @@ struct Tier {
     screen_refused: usize,
     unavailable_at: Vec<usize>,
     edits_applied_min: u64,
+    /// Words the stream had no applicable change for, so no typo was made.
+    no_swap: usize,
+    /// Per error tag: requests, top-1 and top-5 hits (real stream only).
+    by_tag: std::collections::BTreeMap<String, [usize; 3]>,
 }
 
 fn percentile(sorted: &[f64], p: f64) -> f64 {
@@ -288,6 +518,7 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
 
 struct GrammarRow {
     name: String,
+    stream: Stream,
     accepted_corpus: usize,
     accepted_stem: usize,
     e1: Tier,
@@ -296,9 +527,18 @@ struct GrammarRow {
     load_end: String,
 }
 
+/// One request's source: the correct word, a recorded misspelling when the stream replays one, and its error tag.
+struct Case {
+    original: String,
+    recorded: Option<(String, String)>,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn run_tier(
     serve: &mut Serve,
-    originals: &[String],
+    cases: &[Case],
+    stream: Stream,
+    typist: &Typist,
     edits: u64,
     cfg: &Config,
     rng: &mut Rng,
@@ -309,19 +549,30 @@ fn run_tier(
         edits_applied_min: u64::MAX,
         ..Default::default()
     };
-    for original in originals {
+    for case in cases {
+        let original = &case.original;
         let chars: Vec<char> = original.chars().collect();
         let mut typo = None;
+        let tag = case.recorded.as_ref().map(|(_, t)| t.clone());
         for _ in 0..20 {
-            let mut t = one_edit(rng, &chars, alphabet, pool);
-            if edits == 2 {
-                t = one_edit(rng, &t, alphabet, pool);
-            }
+            let t: Vec<char> = match &case.recorded {
+                Some((t, _)) => t.chars().collect(),
+                None => match typist.typo(stream, rng, &chars, edits, alphabet, pool) {
+                    Some(t) => t,
+                    None => {
+                        tier.no_swap += 1;
+                        break;
+                    }
+                },
+            };
             if !t.is_empty()
                 && osa(&chars, &t) as u64 == edits
                 && !serve.accepted(&[t.iter().collect()])[0]
             {
                 typo = Some(t.iter().collect::<String>());
+                break;
+            }
+            if case.recorded.is_some() {
                 break;
             }
         }
@@ -360,18 +611,28 @@ fn run_tier(
         let at = ranked.iter().position(|w| w.nfc().eq(original.nfc()));
         tier.top1 += usize::from(at == Some(0));
         tier.top5 += usize::from(at.is_some_and(|i| i < 5));
+        if let Some(tag) = tag {
+            let c = tier.by_tag.entry(tag).or_default();
+            c[0] += 1;
+            c[1] += usize::from(at == Some(0));
+            c[2] += usize::from(at.is_some_and(|i| i < 5));
+        }
     }
     tier.latencies_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
     tier
 }
 
+#[allow(clippy::too_many_arguments)]
 fn measure(
     name: &str,
     project: &Path,
     words_path: Option<&Path>,
     cfg: &Config,
     pool: SubstitutionPool,
-) -> GrammarRow {
+    streams: &[Stream],
+    real: Option<&[RealTypo]>,
+    lang: &str,
+) -> Vec<GrammarRow> {
     let (mut corpus, mut stems) = match words_path {
         Some(p) => (words_file(p), Vec::new()),
         None => project_words(project),
@@ -418,29 +679,102 @@ fn measure(
             serve.ask(json!({"op":"suggest","word":originals[0],"maxEdits":1,"timeoutMs":10000}));
         println!("{name}: warm-up screen state {}", warm["screen"]);
     }
-    let e1 = run_tier(&mut serve, &originals, 1, cfg, &mut rng, &alphabet, pool);
-    let e2 = run_tier(&mut serve, &originals, 2, cfg, &mut rng, &alphabet, pool);
-    for (label, t) in [("E1", &e1), ("E2", &e2)] {
-        println!(
-            "{name} {label}: screen unavailable {} of {} at request positions {:?}",
-            t.unavailable_at.len(),
-            t.n,
-            t.unavailable_at
+    // The recorded list is North Sami: it makes no sense against another language's lexicon.
+    let streams: Vec<Stream> = streams
+        .iter()
+        .copied()
+        .filter(|s| *s != Stream::Real || lang == REAL_TYPO_LANG)
+        .collect();
+    let streams = &streams[..];
+    let typist = Typist {
+        own: if streams.contains(&Stream::OwnPairs) {
+            own_swaps(project)
+        } else {
+            Vec::new()
+        },
+        neighbours: sound_neighbour_swaps(),
+    };
+    let generated: Vec<Case> = originals
+        .iter()
+        .map(|o| Case {
+            original: o.clone(),
+            recorded: None,
+        })
+        .collect();
+    let recorded: Vec<Case> = match (streams.contains(&Stream::Real), real) {
+        (true, Some(list)) => {
+            let mut seen_pairs = HashSet::new();
+            let mut pairs: Vec<&RealTypo> = list
                 .iter()
-                .take(5)
-                .chain(t.unavailable_at.iter().rev().take(2))
-                .collect::<Vec<_>>()
+                .filter(|r| (cfg.min_len..=cfg.max_len).contains(&r.correct.chars().count()))
+                .filter(|r| seen_pairs.insert((r.typo.clone(), r.correct.clone())))
+                .collect();
+            for i in (1..pairs.len()).rev() {
+                pairs.swap(i, rng.below(i + 1));
+            }
+            let mut cases = Vec::new();
+            for batch in pairs.chunks(64) {
+                if cases.len() >= cfg.accepted_words {
+                    break;
+                }
+                let words: Vec<String> = batch.iter().map(|r| r.correct.clone()).collect();
+                for (r, ok) in batch.iter().zip(serve.accepted(&words)) {
+                    if ok && cases.len() < cfg.accepted_words {
+                        cases.push(Case {
+                            original: r.correct.clone(),
+                            recorded: Some((r.typo.clone(), r.tag.clone())),
+                        });
+                    }
+                }
+            }
+            cases
+        }
+        (true, None) => panic!(
+            "the real stream needs SPELLER_MEASURE_REAL_TYPOS (rust/tools/fetch-sme-typos.ps1)"
+        ),
+        _ => Vec::new(),
+    };
+    let load_end_at = |_: ()| load_one_minute();
+    let mut rows = Vec::new();
+    for (index, &stream) in streams.iter().enumerate() {
+        // Reseeded per stream so a stream's typos do not depend on which streams ran before it.
+        rng = Rng(cfg.seed ^ (index as u64 + 1).wrapping_mul(0x9E37_79B9));
+        let cases = if stream == Stream::Real {
+            &recorded
+        } else {
+            &generated
+        };
+        let e1 = run_tier(
+            &mut serve, cases, stream, &typist, 1, cfg, &mut rng, &alphabet, pool,
         );
+        let e2 = run_tier(
+            &mut serve, cases, stream, &typist, 2, cfg, &mut rng, &alphabet, pool,
+        );
+        for (label, t) in [("E1", &e1), ("E2", &e2)] {
+            println!(
+                "{name} {} {label}: screen unavailable {} of {} at request positions {:?}",
+                stream.name(),
+                t.unavailable_at.len(),
+                t.n,
+                t.unavailable_at
+                    .iter()
+                    .take(5)
+                    .chain(t.unavailable_at.iter().rev().take(2))
+                    .collect::<Vec<_>>()
+            );
+        }
+        rows.push(GrammarRow {
+            name: name.to_string(),
+            stream,
+            accepted_corpus: accepted.iter().filter(|(_, c)| *c).count(),
+            accepted_stem: accepted.iter().filter(|(_, c)| !*c).count(),
+            e1,
+            e2,
+            load_start: load_start.clone(),
+            load_end: load_end_at(()),
+        });
     }
-    GrammarRow {
-        name: name.to_string(),
-        accepted_corpus: accepted.iter().filter(|(_, c)| *c).count(),
-        accepted_stem: accepted.iter().filter(|(_, c)| !*c).count(),
-        e1,
-        e2,
-        load_start,
-        load_end: load_one_minute(),
-    }
+    rows
 }
 
 fn load_one_minute() -> String {
@@ -479,21 +813,33 @@ fn main_commit() -> String {
 fn render(rows: &[GrammarRow], cfg: &Config) -> String {
     let cores = std::thread::available_parallelism().map_or(0, |n| n.get());
     let mut out = format!(
-        "# Speller measurement (#1059)\n\nCounts and timings only; no word forms. Measured on the PanGloss main commit `{}` (this branch's merge base). Grammars are measured one at a time against `pangloss serve` defaults, on a {cores}-core host that was not idle: the `load` column is the 1-minute load average when that grammar started and finished, and absolute ms are inflated by it. Seed {}, request timeout {} ms, at most {MAX_SUGGESTIONS} suggestions, one warm-up request per grammar so the screen is built, uniform typo weights (keyboard weighting is the `SubstitutionPool` hook, #1058).\n\n- `deadline`: the search stopped on the request timeout. `more behind`: it stopped incomplete for another reason, in practice a full suggestion list with more candidates behind it. A search that neither stopped is complete.\n- `screen rejection` is screened-out over candidates reached before the search stopped, including case and diacritic candidates; on a search the deadline cut short it describes the cheap prefix of the candidate order.\n- `budget p50` compares the p50 with the #919 budget (E1 0.3 s, E2 1 s); with the timeout above the budget, a deadline-bound search is distinguishable from a slow one.\n\n",
+        "# Speller measurement (#1059)\n\nCounts and timings only; no word forms. Measured on the PanGloss main commit `{}` (this branch's merge base). Grammars are measured one at a time against `pangloss serve` defaults, on a {cores}-core host that was not idle: the `load` column is the 1-minute load average when that grammar started and finished, and absolute ms are inflated by it. Seed {}, request timeout {} ms, at most {MAX_SUGGESTIONS} suggestions, one warm-up request per grammar so the screen is built, uniform typo weights (keyboard weighting is the `SubstitutionPool` hook, #1058).\n\n- Streams: `uniform` is the control; `own-pairs` swaps by the grammar's own phonetic pairs (a coverage ceiling); `phonetic` swaps by a test-only table of sound neighbours whose digraph and doubled-vowel rows (sh, ch, ph, th, kh, ng, aa, ee, oo) overlap the grammar's multigraph and geminate pair sources and whose sources are: {SOUND_NEIGHBOUR_SOURCES}; `mixed` is a phonetic swap, half the time plus a uniform edit; `real` replays recorded North Sami misspellings and runs only on a grammar tagged `sme`. A multigraph swap is two character edits, so at edits 1 the `phonetic`, `own-pairs` and `mixed` rows hold only single-character swaps. `no swap` counts words the stream had no applicable change for (no typo made); it is the part of the sample that did not shrink silently.\n- `deadline`: the search stopped on the request timeout. `more behind`: it stopped incomplete for another reason, in practice a full suggestion list with more candidates behind it. A search that neither stopped is complete.\n- `screen rejection` is screened-out over candidates reached before the search stopped, including case and diacritic candidates; on a search the deadline cut short it describes the cheap prefix of the candidate order.\n- `budget p50` compares the p50 with the #919 budget (E1 0.3 s, E2 1 s); with the timeout above the budget, a deadline-bound search is distinguishable from a slow one.\n\n",
         main_commit(), cfg.seed, cfg.timeout_ms
     );
-    out += "| grammar | edits | accepted words (corpus/stem) | typos | top-1 | top-5 | p50 ms | p99 ms | deadline | more behind | skipped | screen used | screen unavailable | screen refused | screen rejection | budget p50 | load |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n";
+    out += "| grammar | stream | edits | accepted words (corpus/stem) | typos | no swap | top-1 | top-5 | p50 ms | p99 ms | deadline | more behind | skipped | screen used | screen unavailable | screen refused | screen rejection | budget p50 | load |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n";
     for r in rows {
         for (label, t, budget) in [("1", &r.e1, BUDGET_E1_MS), ("2", &r.e2, BUDGET_E2_MS)] {
             let p50 = percentile(&t.latencies_ms, 0.5);
             out += &format!(
-                "| {} | {} | {} ({}/{}) | {} | {} | {} | {:.0} | {:.0} | {} | {} | {} | {}/{} | {} | {} | {} | {} (<= {:.0}) | {} to {} |\n",
-                r.name, label, r.accepted_corpus + r.accepted_stem, r.accepted_corpus, r.accepted_stem, t.n,
+                "| {} | {} | {} | {} ({}/{}) | {} | {} | {} | {} | {:.0} | {:.0} | {} | {} | {} | {}/{} | {} | {} | {} | {} (<= {:.0}) | {} to {} |\n",
+                r.name, r.stream.name(), label, r.accepted_corpus + r.accepted_stem, r.accepted_corpus, r.accepted_stem, t.n, t.no_swap,
                 pct(t.top1, t.n), pct(t.top5, t.n), p50, percentile(&t.latencies_ms, 0.99),
                 pct(t.deadline, t.n), pct(t.more_behind, t.n), t.skipped, t.screen_used, t.n, t.unavailable_at.len(), t.screen_refused,
                 pct(t.screened_out as usize, t.tried as usize),
                 if p50 <= budget { "pass" } else { "miss" }, budget, r.load_start, r.load_end
             );
+        }
+    }
+    for r in rows.iter().filter(|r| r.stream == Stream::Real) {
+        out += &format!("\n## Real misspellings by error tag: {}\n\n| edits | tag | typos | top-1 | top-5 |\n|---|---|---|---|---|\n", r.name);
+        for (label, t) in [("1", &r.e1), ("2", &r.e2)] {
+            for (tag, [n, top1, top5]) in &t.by_tag {
+                out += &format!(
+                    "| {label} | {tag} | {n} | {} | {} |\n",
+                    pct(*top1, *n),
+                    pct(*top5, *n)
+                );
+            }
         }
     }
     out
@@ -509,6 +855,9 @@ fn out_dir() -> PathBuf {
 
 /// The gate: after the warm-up request the screen backed every request of the grammar, no request went unanswered, and the screen rejected candidates at both edit distances.
 fn screen_works(r: &GrammarRow) -> bool {
+    if r.stream != Stream::Uniform {
+        return true;
+    }
     [&r.e1, &r.e2].iter().all(|t| {
         t.n > 0
             && t.skipped == 0
@@ -531,31 +880,128 @@ fn speller_measure_harness_runs_on_the_fixture_grammar() {
         timeout_ms: 5000,
         seed: 7,
     };
-    let row = measure("fixture", &grammar, Some(&words), &cfg, uniform_pool);
+    let real = parse_real_typos(
+        "# comment\nkt\tkat\t#_del1\nkaat\tkat\t#_add1\ntkaa\ttaka\t#_trans\nnone\ttaka\n",
+    );
+    assert_eq!(real.len(), 3, "rows without a tag are dropped");
+    let rows = measure(
+        "fixture",
+        &grammar,
+        Some(&words),
+        &cfg,
+        uniform_pool,
+        &[
+            Stream::Uniform,
+            Stream::OwnPairs,
+            Stream::Phonetic,
+            Stream::Mixed,
+            Stream::Real,
+        ],
+        Some(&real),
+        "sme",
+    );
+    let by = |s: Stream| rows.iter().find(|r| r.stream == s).unwrap();
+    let row = by(Stream::Uniform);
     assert_eq!(row.accepted_corpus, 6, "every fixture word is accepted");
     assert!(row.e1.n > 0 && row.e2.n > 0);
-    assert!(screen_works(&row), "the screen backs every E1 answer");
-    assert!(render(&[row], &cfg).contains("| fixture | 1 |"));
+    assert!(screen_works(row), "the screen backs every E1 answer");
+    assert!(by(Stream::Real).e1.n > 0, "recorded typos are replayed");
+    assert!(by(Stream::Real).e1.by_tag.contains_key("_del1"));
+    // The fixture alphabet is a, t, k: only the independent table swaps (t/d, k/g, aa/a make words outside it, so are not rejected by the grammar).
+    assert!(by(Stream::Phonetic).e1.n + by(Stream::Phonetic).e2.n > 0);
+    assert!(render(&rows, &cfg).contains("| fixture | uniform | 1 |"));
 }
 
 #[test]
-#[ignore = "lane measurement of local grammars; runner: SPELLER_MEASURE=tam=<fwdata>,swh=<fwdata>,sme=<fwdata>:<words.tsv> rust/tools/pg.ps1 -Mode test -Package pg-cli -Filter speller_measure_rig --features pg-cli/foma-tools -- --ignored"]
+fn segment_typo_swaps_a_multigraph_as_one_segment() {
+    let swaps = vec![("ch".to_string(), "k".to_string())];
+    let mut rng = Rng(1);
+    let t = segment_typo(&mut rng, "mache", &swaps).unwrap();
+    assert_eq!(t, "make");
+    assert_eq!(
+        osa(
+            &"mache".chars().collect::<Vec<_>>(),
+            &t.chars().collect::<Vec<_>>()
+        ),
+        2
+    );
+    assert!(segment_typo(&mut rng, "mate", &swaps).is_none());
+}
+
+#[test]
+fn own_swaps_come_from_the_grammar_pairs() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // The fixture grammar has no phonological rules or multigraphs, so it states no pairs.
+    assert!(own_swaps(&data.join("tests/data/speller_measure_fixture.xml")).is_empty());
+}
+
+#[test]
+fn overlap_rows_are_in_the_table() {
+    for o in OVERLAPS_OWN_SOURCES {
+        assert!(SOUND_NEIGHBOURS.iter().any(|(a, _)| a == o), "{o}");
+    }
+}
+
+#[test]
+fn real_stream_runs_only_on_the_sme_tag() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let grammar = data.join("tests/data/speller_measure_fixture.xml");
+    let words = data.join("tests/data/speller_measure_fixture_words.txt");
+    let cfg = Config {
+        accepted_words: 6,
+        min_len: 3,
+        max_len: 14,
+        timeout_ms: 5000,
+        seed: 7,
+    };
+    let real = parse_real_typos("kt\tkat\t#_del1\n");
+    let rows = measure(
+        "other",
+        &grammar,
+        Some(&words),
+        &cfg,
+        uniform_pool,
+        &[Stream::Uniform, Stream::Real],
+        Some(&real),
+        "swh",
+    );
+    assert_eq!(rows.len(), 1, "no real row for another language");
+}
+
+#[test]
+fn stream_names_parse() {
+    assert_eq!(Stream::parse_list("all").len(), 5);
+    assert_eq!(
+        Stream::parse_list("uniform, real"),
+        vec![Stream::Uniform, Stream::Real]
+    );
+}
+
+#[test]
+#[ignore = "lane measurement of local grammars; streams: SPELLER_MEASURE_STREAMS=uniform,own-pairs,phonetic,mixed,real (real needs SPELLER_MEASURE_REAL_TYPOS from rust/tools/fetch-sme-typos.ps1); real runs only on a grammar whose language tag is sme, as name or name@lang; runner: SPELLER_MEASURE=tam=<fwdata>,swh=<fwdata>,sme=<fwdata>:<words.tsv> rust/tools/pg.ps1 -Mode test -Package pg-cli -Filter speller_measure_rig --features pg-cli/foma-tools -- --ignored"]
 fn speller_measure_rig() {
     let spec = std::env::var("SPELLER_MEASURE").expect("SPELLER_MEASURE=name=path[:words.tsv],...");
     let cfg = Config::from_env();
+    let streams = Stream::from_env();
+    let real = real_typos_from_env();
     let mut rows = Vec::new();
     for item in spec.split(',') {
-        let (name, rest) = item.split_once('=').expect("name=path");
+        let (label, rest) = item.split_once('=').expect("name=path");
+        // `name@lang` tags the grammar's language; without a tag the name is the language.
+        let (name, lang) = label.split_once('@').unwrap_or((label, label));
         let (path, words) = match rest.split_once(':') {
             Some((p, w)) => (p, Some(PathBuf::from(w))),
             None => (rest, None),
         };
-        rows.push(measure(
+        rows.extend(measure(
             name,
             Path::new(path),
             words.as_deref(),
             &cfg,
             uniform_pool,
+            &streams,
+            real.as_deref(),
+            lang,
         ));
     }
     let table = render(&rows, &cfg);
