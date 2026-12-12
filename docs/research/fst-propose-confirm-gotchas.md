@@ -96,7 +96,7 @@ despite confirmation
 | 6 | Blanket null-morph boundary-marker erasure | `rust/crates/pg-foma/src/build.rs` at `2671bb41`, `finish_controllable_net` / `boundary_cleanup_net` (fixed by `9cb569f`) | Composing away every occurrence of a semantically load-bearing null/zero-morph char-def the same way as an ordinary separator turns required transitions into free branches — up to 516× candidate explosion on the affected words |
 | 7 | Fusion-class composite enumeration blow-up | [docs/fst-plan/morphotactic-composite-pruning.md](../fst-plan/morphotactic-composite-pruning.md#morphotactic-pruning-for-composite-pre-expansion-aweti-scale-fix) | A grammar with many optional, loose (non-template-slot) rules on an `Unordered` stratum against a large root set makes flat composite pre-expansion combinatorially explode; pruning bounds the *search*, not the *emitted network size* |
 | 8 | Deep-chain multiplicative tag-choice blowup | [docs/fst-plan/p6-deep-truncation-chain-report.md](../fst-plan/p6-deep-truncation-chain-report.md#1-chain-restriction--shipped-verified-no-regression) | A shared derivation-chain automaton that offers every rule at every level lets one rule's tag be chosen redundantly at up to N levels, multiplying path count 22–48× along a single derivation |
-| 9 | MPR `Overwrite` groups (non-monotone feature update) | `pg_grammar::model::mpr_add_output`; `rust/crates/pg-foma/src/capability.rs`, `MprGroupOverwritePredicate` | A later rule's feature-group output *replaces* rather than unions the accumulated state — historically treated as a refusal; now ConfirmOnly, enforced by HC |
+| 9 | MPR `Overwrite` groups (non-monotone feature update) | `pg_grammar::model::mpr_group::mpr_add_output`; `rust/crates/pg-foma/src/capability.rs`, `MprGroupOverwritePredicate` | A later rule's feature-group output *replaces* rather than unions the accumulated state — historically treated as a refusal; now ConfirmOnly, enforced by HC |
 | 10 | Flags used for adjacency, or inside a `->` replace rule | `rust/crates/pg-foma/src/gate.rs`, module documentation | Persistent flag diacritics cannot encode a left/right environment, and a flag literal inside a replace rule's own context corrupts or silently empties the composed network |
 | 11 | Gated-subrule cross-product / checkpoint-free composition blowup | `rust/crates/pg-foma/src/gate.rs`; `rust/crates/pg-foma-runtime/src/compose_budget.rs` | Independent gated MPR/POS keys can produce many realized groups, and no vendored compose/minimize call can be checkpointed mid-operation — a blowup inside one call is invisible until it has already happened |
 
@@ -513,8 +513,8 @@ requirement.
 `mpr-group.overwrite-output`), narrowable per-grammar by a reachability proof
 ([docs/fst-plan/mpr-overwrite-encoding-research.md](../fst-plan/mpr-overwrite-encoding-research.md#can-mprgroupoverwrite-be-compiled-under---enginefoma-four-constructions-evaluated)).**
 
-**Mechanism.** `pg_grammar::model::mpr_add_output` (defined in
-`rust/crates/pg-grammar-model/src/model.rs`, re-exported by `pg-grammar`) implements HermitCrab's
+**Mechanism.** `pg_grammar::model::mpr_group::mpr_add_output` (defined in
+`rust/crates/pg-grammar-model/src/model/mpr_group.rs`, re-exported by `pg-grammar`) implements HermitCrab's
 `MprFeatureSet.AddOutput` semantics precisely: for every `Overwrite`-policy feature group a rule's
 output *touches*, every member of that group **not** restated by the new output is dropped from the
 word's accumulated feature state before the new output is unioned in

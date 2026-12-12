@@ -1,6 +1,6 @@
 # `mpr_group_buckets`: partitioning MPR features the way C#'s `GroupBy` does
 
-`pg-grammar-model::model::mpr_group_buckets` is the shared partitioning step behind `mpr_required_ok`
+`pg-grammar-model::model::mpr_group::mpr_group_buckets` is the shared partitioning step behind `mpr_required_ok`
 and `mpr_excluded_ok` — the group-aware replacements for every
 `requiredMPRFeatures`/`excludedMPRFeatures` check. It is a free function over `&[MprGroup]` rather
 than a `Grammar` method so it is unit-testable without standing up a full loaded `Grammar`;

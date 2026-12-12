@@ -3,7 +3,10 @@
 use super::*;
 
 impl Grammar {
-    /// A deterministic structural inventory of the grammar, stable across re-loads.
+    /// A normalized, deterministic, human-readable structural inventory of the grammar, for the
+    /// plan §8 layer-1 loader gate (diffed against counts derived independently from the XML).
+    /// Mirrors the style of `pg_grammar::GrammarPhonology::dump_char_defs`; iterates only `Vec`
+    /// order and interner id order (never a `HashMap`), so it is stable across re-loads.
     pub fn dump_grammar(&self) -> String {
         let mut out = String::new();
 

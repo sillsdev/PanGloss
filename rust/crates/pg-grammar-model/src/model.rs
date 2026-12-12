@@ -116,7 +116,7 @@ pub struct MprFeatureDef {
 }
 
 mod display_name;
-mod dump;
+pub(crate) mod dump;
 pub mod mpr_group;
 #[cfg(test)]
 mod mpr_set_tests;
