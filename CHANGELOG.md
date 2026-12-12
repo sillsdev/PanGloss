@@ -5,6 +5,28 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.39.32
+
+Released 2026-12-11.
+
+- `check` reports a rejected word whose letters from another script look like the language's own as `wrong-script` with a verified `fix`, and `misspelled` words with foreign letters carry `foreignLetters`; `suggest` offers the fix first as kind `script` and searches edits from the swapped word (#1051)
+- `suggest` with a `costTable` no longer answers `complete: true` when its candidate pool lost edit-2 candidates: `cost_candidates_capped` now gives `complete: false` with `stopReason` `work_limit`, and `cost_generation_stopped` gives `deadline` (or `cancelled`), as the lazy edit-2 tier does without a table; `describe` lists `work_limit` among `suggest`'s `stopReasons`. Clients that treated a costed `suggest` answer as always complete (Motif, Vern) should read `complete` and `stopReason` (#1058, #1224)
+- `suggest` suggestions now all carry a required `cost` (lower is better; 0 for case and diacritic variants, 1.0 per edit without a table), so a client validating against the 0.39.x schema must accept the new field; there is no serve schemaVersion bump and no shim. `costTable` (`pangloss.costTable/1`, `docs/formats/cost-table.md`) and `maxCost` are new optional request fields. Candidates are ordered by (tier, cost, word): edit-1 always before edit-2, the table orders only inside a tier, and without a table the order is unchanged (#1058)
+- the `stems` op proposes from one wildcard root per class instead of from authored lexical patterns, so it answers for grammars with no `[Any]*` entry (tam, swh, sme, ejg); `status` `unavailable` is gone, an `accepted` answer carries `reason: already_parses`, a bounded search says `stopReason` `classes_capped` with `classesNotTried`, and an answer whose stems left out deletion-reinserted segments says `hidden_segments_left_out` in `limits` (#1080)
+- **Breaking, against v0.39.28 (`stems` batch, #1122):**
+  - `--describe` limits `stemsTried` (8) and `classesPerStem` (64) are removed; `wildcardSynthesis` (512 (analysis word, class) pairs per word) replaces them.
+  - the `stems_capped` limit code is removed; `stems_unwritable` and `hidden_segments_left_out` are new.
+  - `limit: 5` can now give 5 choices with `stopReason: max_choices` and `complete: false`, where it gave 4 with `complete: true`.
+  - `max_choices` now also means the search settled early: `limit` choices could no longer be outranked, so more may exist.
+  - a word's single `stopReason` follows a fixed order: a parse bound, then `classes_capped`, then `max_choices`.
+- `pangloss serve` starts building the cascade screen in the background when the grammar is opened, so the first `screen` or `suggest` request finds it built or in flight; one-shot CLI calls stay cold, there is no new flag, and a refused or failed build is reported by the first request exactly as before (#1179)
+- A grammar path is sniffed by extension case-insensitively for every kind, so `grammar.JSON` loads as a snapshot instead of failing as HC XML, and a reusable stats identity for `X.FWDATA` hashes the imported grammar as it does for `x.fwdata` (it hashed the file bytes). A snapshot `.json` load now reports the dangling-reference warnings a `.fwdata` load already did, in the same order. Parses are unchanged (#972)
+- Retired English realization (#974). Gone with no replacement: `pangloss parse --natural-gloss` and `--realize-map` (an unknown-flag usage error, exit 2); the browser binding's per-analysis `gloss`, `complete` and `residue` fields and the `realize_toml` constructor argument (`new PanGlossGrammar(xml)`, `withoutWorkLimits(xml)`, `withWordMemCapMib(xml, mib)` (renamed so an old `withWordMemCap(xml, toml, mib)` call fails as not-a-function instead of reading the toml as the cap)); the `*-realize.toml` sidecars. Unchanged: `parse --gloss`, the binding's `leipzig` and `morphemeIds`, and each morpheme's `gloss`.
+- The screen answers `yes` early when every layer above a pass contains the identity and the top layer can write a string of that pass; a grammar with a large free affix pool (Amharic) screens a word with about 20x fewer steps (#1137, #1223). A `yes` or `no` is never changed, but a word left `undecided` at `budget.screen-steps` may now be `yes`: the early tests' steps (at most 300 000 per pass) count in `steps` but not against `maxSteps`
+- `suggest` screens the edit-1 and edit-2 candidates with one ball run per tier instead of one screen call per candidate; suggestions and their order are unchanged, and a tier that cannot use the ball says why in `limits` (#1104)
+- The rules crate derives phonetic confusion pairs from the grammar at load (rule, geminate, ruleDeletion and multigraph pairs, each skipped subrule with its reason) and generates phonetic candidate words over grapheme codes read with the engine's segmentation: one-change (capped at 64), two-change (capped at 256) and lazily mixed words. This is library groundwork for phonetic `suggest` tiers: no CLI or serve output changes (#1186, #1187, #1205, #1209)
+- `speller-measure` can build phonetic, own-pairs, mixed and real-misspelling typo streams per language, with no-swap counts, alongside the uniform one. This is a measuring tool; the shipped binaries do not change (#1211)
+
 ## 0.39.31
 
 Released 2026-12-11.
