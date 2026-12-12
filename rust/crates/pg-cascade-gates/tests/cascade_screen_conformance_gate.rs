@@ -108,11 +108,8 @@ enum Engine {
     Screen(&'static CascadeAnalyzer, Box<Screen>, Box<Screen>),
 }
 
-/// The grammars the screen's per-operation caps refuse by name (a 2,335-row alphabet folded into the first; one operation of 1,029,937 units in the second; `cascade_w6_fuzz`), so this gate builds them with the caps off to keep checking their screens.
-const UNCAPPED_LABELS: [&str; 2] = [
-    "machine:edge-cases/nullable-disagree-bounded-ltr-left",
-    "machine:edge-cases/simultaneous-subrule-genuine-overlap",
-];
+/// The grammars the screen's per-operation caps refuse by name (a 2,335-row alphabet folded into it; `cascade_w6_fuzz`), so this gate builds them with the caps off to keep checking their screens.
+const UNCAPPED_LABELS: [&str; 1] = ["machine:edge-cases/nullable-disagree-bounded-ltr-left"];
 
 fn engine(
     label: &str,

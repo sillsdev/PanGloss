@@ -881,11 +881,8 @@ struct ConformanceTally {
     incomplete: Vec<String>,
 }
 
-/// Grammars built with the screen's caps off in a part of their own, by label: the first holds the 2,335-row `ad` cell, the second charges one operation 1,029,937 units against the cap of 1,000,000; the suite test fails if one is renamed or removed.
-const HEAVY_CONFORMANCE: [&str; 2] = [
-    "machine:edge-cases/nullable-disagree-bounded-ltr-left",
-    "machine:edge-cases/simultaneous-subrule-genuine-overlap",
-];
+/// Grammars built with the screen's caps off in a part of their own, by label: it holds the 2,335-row `ad` cell; the suite test fails if one is renamed or removed.
+const HEAVY_CONFORMANCE: [&str; 1] = ["machine:edge-cases/nullable-disagree-bounded-ltr-left"];
 
 /// Which grammars of the sorted suite a conformance test runs: the heavy ones alone, or a `lo..hi` slice of nominal `0..250` over the rest.
 #[derive(Clone, Copy)]
