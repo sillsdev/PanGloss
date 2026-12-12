@@ -156,6 +156,8 @@ pub struct Session {
     inflight: crate::bounds::Inflight,
     /// The language's letters for wrong-script detection, built on the first rejected word.
     script_inventory: OnceLock<crate::script::Inventory>,
+    /// The grammar's sound-alike letter pairs, derived once like a compiled table: a pure function of the grammar, not a per-word memo, at most a few hundred short pairs (rules, geminates, multigraphs).
+    phonetic_pairs: OnceLock<pg_rules::phonetic_pairs::PhoneticPairs>,
     /// Built on the first `ruleCosts` request, then kept for the life of the session.
     identities: OnceLock<StatsIdentityCatalog>,
     grammar_id_parts: GrammarIdParts,
@@ -261,6 +263,7 @@ impl Session {
             ceilings,
             inflight: crate::bounds::Inflight::default(),
             script_inventory: OnceLock::new(),
+            phonetic_pairs: OnceLock::new(),
             identities: OnceLock::new(),
             grammar_id: grammar_id_parts.id(),
             grammar_id_parts,
@@ -386,6 +389,12 @@ impl Session {
     pub(crate) fn script_inventory(&self) -> &crate::script::Inventory {
         self.script_inventory
             .get_or_init(|| crate::script::Inventory::of(self))
+    }
+
+    /// The phonetic pairs of the grammar (PanGloss #1186), derived on first use.
+    pub(crate) fn phonetic_pairs(&self) -> &pg_rules::phonetic_pairs::PhoneticPairs {
+        self.phonetic_pairs
+            .get_or_init(|| pg_rules::phonetic_pairs::derive_phonetic_pairs(&self.grammar))
     }
 
     /// The Hunspell packs this session holds.

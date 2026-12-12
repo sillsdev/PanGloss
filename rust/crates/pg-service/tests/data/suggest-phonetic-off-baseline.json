@@ -1,0 +1,1880 @@
+[
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 0,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 1,
+     "complete": true,
+     "maxEditsApplied": 0,
+     "screenedOut": 1,
+     "source": "grammar",
+     "status": "none",
+     "suggestions": [],
+     "verified": 0
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "cat"
+  },
+  "request": {
+   "maxEdits": 0,
+   "word": "cat"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 0,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 1,
+     "complete": true,
+     "maxEditsApplied": 0,
+     "screenedOut": 1,
+     "source": "grammar",
+     "status": "none",
+     "suggestions": [],
+     "verified": 0
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "cat"
+  },
+  "request": {
+   "costTable": {
+    "defaultCosts": {
+     "del": 0.4,
+     "ins": 0.9,
+     "sub": 0.7,
+     "trans": 0.5
+    },
+    "id": "t",
+    "schema": "pangloss.costTable",
+    "schemaVersion": 1,
+    "source": "user",
+    "sub": {
+     "c": {
+      "k": 0.0
+     }
+    },
+    "version": "1"
+   },
+   "maxEdits": 0,
+   "word": "cat"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 1,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 35,
+     "complete": true,
+     "maxEditsApplied": 1,
+     "screenedOut": 33,
+     "source": "grammar",
+     "status": "suggestions",
+     "suggestions": [
+      {
+       "cost": 1.0,
+       "edits": 1,
+       "kind": "edit",
+       "word": "kat"
+      },
+      {
+       "cost": 1.0,
+       "edits": 1,
+       "kind": "edit",
+       "word": "chat"
+      }
+     ],
+     "verified": 2
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "cat"
+  },
+  "request": {
+   "maxEdits": 1,
+   "word": "cat"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 1,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 35,
+     "complete": true,
+     "maxEditsApplied": 1,
+     "screenedOut": 33,
+     "source": "grammar",
+     "status": "suggestions",
+     "suggestions": [
+      {
+       "cost": 0.4,
+       "edits": 1,
+       "kind": "edit",
+       "word": "chat"
+      },
+      {
+       "cost": 0.7,
+       "edits": 1,
+       "kind": "edit",
+       "word": "kat"
+      }
+     ],
+     "verified": 2
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "cat"
+  },
+  "request": {
+   "costTable": {
+    "defaultCosts": {
+     "del": 0.4,
+     "ins": 0.9,
+     "sub": 0.7,
+     "trans": 0.5
+    },
+    "id": "t",
+    "schema": "pangloss.costTable",
+    "schemaVersion": 1,
+    "source": "user",
+    "sub": {
+     "c": {
+      "k": 0.0
+     }
+    },
+    "version": "1"
+   },
+   "maxEdits": 1,
+   "word": "cat"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 2,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 450,
+     "complete": true,
+     "maxEditsApplied": 2,
+     "screenedOut": 448,
+     "source": "grammar",
+     "status": "suggestions",
+     "suggestions": [
+      {
+       "cost": 1.0,
+       "edits": 1,
+       "kind": "edit",
+       "word": "kat"
+      },
+      {
+       "cost": 1.0,
+       "edits": 1,
+       "kind": "edit",
+       "word": "chat"
+      }
+     ],
+     "verified": 2
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "cat"
+  },
+  "request": {
+   "maxEdits": 2,
+   "word": "cat"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 2,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 450,
+     "complete": true,
+     "maxEditsApplied": 2,
+     "screenedOut": 448,
+     "source": "grammar",
+     "status": "suggestions",
+     "suggestions": [
+      {
+       "cost": 0.4,
+       "edits": 1,
+       "kind": "edit",
+       "word": "chat"
+      },
+      {
+       "cost": 0.7,
+       "edits": 1,
+       "kind": "edit",
+       "word": "kat"
+      }
+     ],
+     "verified": 2
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "cat"
+  },
+  "request": {
+   "costTable": {
+    "defaultCosts": {
+     "del": 0.4,
+     "ins": 0.9,
+     "sub": 0.7,
+     "trans": 0.5
+    },
+    "id": "t",
+    "schema": "pangloss.costTable",
+    "schemaVersion": 1,
+    "source": "user",
+    "sub": {
+     "c": {
+      "k": 0.0
+     }
+    },
+    "version": "1"
+   },
+   "maxEdits": 2,
+   "word": "cat"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 0,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 1,
+     "complete": true,
+     "maxEditsApplied": 0,
+     "screenedOut": 1,
+     "source": "grammar",
+     "status": "none",
+     "suggestions": [],
+     "verified": 0
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "cak"
+  },
+  "request": {
+   "maxEdits": 0,
+   "word": "cak"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 0,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 1,
+     "complete": true,
+     "maxEditsApplied": 0,
+     "screenedOut": 1,
+     "source": "grammar",
+     "status": "none",
+     "suggestions": [],
+     "verified": 0
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "cak"
+  },
+  "request": {
+   "costTable": {
+    "defaultCosts": {
+     "del": 0.4,
+     "ins": 0.9,
+     "sub": 0.7,
+     "trans": 0.5
+    },
+    "id": "t",
+    "schema": "pangloss.costTable",
+    "schemaVersion": 1,
+    "source": "user",
+    "sub": {
+     "c": {
+      "k": 0.0
+     }
+    },
+    "version": "1"
+   },
+   "maxEdits": 0,
+   "word": "cak"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 1,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 35,
+     "complete": true,
+     "maxEditsApplied": 1,
+     "screenedOut": 35,
+     "source": "grammar",
+     "status": "none",
+     "suggestions": [],
+     "verified": 0
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "cak"
+  },
+  "request": {
+   "maxEdits": 1,
+   "word": "cak"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 1,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 35,
+     "complete": true,
+     "maxEditsApplied": 1,
+     "screenedOut": 35,
+     "source": "grammar",
+     "status": "none",
+     "suggestions": [],
+     "verified": 0
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "cak"
+  },
+  "request": {
+   "costTable": {
+    "defaultCosts": {
+     "del": 0.4,
+     "ins": 0.9,
+     "sub": 0.7,
+     "trans": 0.5
+    },
+    "id": "t",
+    "schema": "pangloss.costTable",
+    "schemaVersion": 1,
+    "source": "user",
+    "sub": {
+     "c": {
+      "k": 0.0
+     }
+    },
+    "version": "1"
+   },
+   "maxEdits": 1,
+   "word": "cak"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 2,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 450,
+     "complete": true,
+     "maxEditsApplied": 2,
+     "screenedOut": 447,
+     "source": "grammar",
+     "status": "suggestions",
+     "suggestions": [
+      {
+       "cost": 2.0,
+       "edits": 2,
+       "kind": "edit",
+       "word": "kat"
+      },
+      {
+       "cost": 2.0,
+       "edits": 2,
+       "kind": "edit",
+       "word": "takh"
+      },
+      {
+       "cost": 2.0,
+       "edits": 2,
+       "kind": "edit",
+       "word": "chat"
+      }
+     ],
+     "verified": 3
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "cak"
+  },
+  "request": {
+   "maxEdits": 2,
+   "word": "cak"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 2,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 450,
+     "complete": true,
+     "maxEditsApplied": 2,
+     "screenedOut": 447,
+     "source": "grammar",
+     "status": "suggestions",
+     "suggestions": [
+      {
+       "cost": 1.1,
+       "edits": 2,
+       "kind": "edit",
+       "word": "chat"
+      },
+      {
+       "cost": 1.1,
+       "edits": 2,
+       "kind": "edit",
+       "word": "takh"
+      },
+      {
+       "cost": 1.4,
+       "edits": 2,
+       "kind": "edit",
+       "word": "kat"
+      }
+     ],
+     "verified": 3
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "cak"
+  },
+  "request": {
+   "costTable": {
+    "defaultCosts": {
+     "del": 0.4,
+     "ins": 0.9,
+     "sub": 0.7,
+     "trans": 0.5
+    },
+    "id": "t",
+    "schema": "pangloss.costTable",
+    "schemaVersion": 1,
+    "source": "user",
+    "sub": {
+     "c": {
+      "k": 0.0
+     }
+    },
+    "version": "1"
+   },
+   "maxEdits": 2,
+   "word": "cak"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 0,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 1,
+     "complete": true,
+     "maxEditsApplied": 0,
+     "screenedOut": 1,
+     "source": "grammar",
+     "status": "none",
+     "suggestions": [],
+     "verified": 0
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "cac"
+  },
+  "request": {
+   "maxEdits": 0,
+   "word": "cac"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 0,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 1,
+     "complete": true,
+     "maxEditsApplied": 0,
+     "screenedOut": 1,
+     "source": "grammar",
+     "status": "none",
+     "suggestions": [],
+     "verified": 0
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "cac"
+  },
+  "request": {
+   "costTable": {
+    "defaultCosts": {
+     "del": 0.4,
+     "ins": 0.9,
+     "sub": 0.7,
+     "trans": 0.5
+    },
+    "id": "t",
+    "schema": "pangloss.costTable",
+    "schemaVersion": 1,
+    "source": "user",
+    "sub": {
+     "c": {
+      "k": 0.0
+     }
+    },
+    "version": "1"
+   },
+   "maxEdits": 0,
+   "word": "cac"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 1,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 35,
+     "complete": true,
+     "maxEditsApplied": 1,
+     "screenedOut": 35,
+     "source": "grammar",
+     "status": "none",
+     "suggestions": [],
+     "verified": 0
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "cac"
+  },
+  "request": {
+   "maxEdits": 1,
+   "word": "cac"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 1,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 35,
+     "complete": true,
+     "maxEditsApplied": 1,
+     "screenedOut": 35,
+     "source": "grammar",
+     "status": "none",
+     "suggestions": [],
+     "verified": 0
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "cac"
+  },
+  "request": {
+   "costTable": {
+    "defaultCosts": {
+     "del": 0.4,
+     "ins": 0.9,
+     "sub": 0.7,
+     "trans": 0.5
+    },
+    "id": "t",
+    "schema": "pangloss.costTable",
+    "schemaVersion": 1,
+    "source": "user",
+    "sub": {
+     "c": {
+      "k": 0.0
+     }
+    },
+    "version": "1"
+   },
+   "maxEdits": 1,
+   "word": "cac"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 2,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 441,
+     "complete": true,
+     "maxEditsApplied": 2,
+     "screenedOut": 437,
+     "source": "grammar",
+     "status": "suggestions",
+     "suggestions": [
+      {
+       "cost": 2.0,
+       "edits": 2,
+       "kind": "edit",
+       "word": "kat"
+      },
+      {
+       "cost": 2.0,
+       "edits": 2,
+       "kind": "edit",
+       "word": "kach"
+      },
+      {
+       "cost": 2.0,
+       "edits": 2,
+       "kind": "edit",
+       "word": "chat"
+      },
+      {
+       "cost": 2.0,
+       "edits": 2,
+       "kind": "edit",
+       "word": "chach"
+      }
+     ],
+     "verified": 4
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "cac"
+  },
+  "request": {
+   "maxEdits": 2,
+   "word": "cac"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 2,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 441,
+     "complete": true,
+     "maxEditsApplied": 2,
+     "screenedOut": 437,
+     "source": "grammar",
+     "status": "suggestions",
+     "suggestions": [
+      {
+       "cost": 0.8,
+       "edits": 2,
+       "kind": "edit",
+       "word": "chach"
+      },
+      {
+       "cost": 1.1,
+       "edits": 2,
+       "kind": "edit",
+       "word": "chat"
+      },
+      {
+       "cost": 1.1,
+       "edits": 2,
+       "kind": "edit",
+       "word": "kach"
+      },
+      {
+       "cost": 1.4,
+       "edits": 2,
+       "kind": "edit",
+       "word": "kat"
+      }
+     ],
+     "verified": 4
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "cac"
+  },
+  "request": {
+   "costTable": {
+    "defaultCosts": {
+     "del": 0.4,
+     "ins": 0.9,
+     "sub": 0.7,
+     "trans": 0.5
+    },
+    "id": "t",
+    "schema": "pangloss.costTable",
+    "schemaVersion": 1,
+    "source": "user",
+    "sub": {
+     "c": {
+      "k": 0.0
+     }
+    },
+    "version": "1"
+   },
+   "maxEdits": 2,
+   "word": "cac"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 0,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 1,
+     "complete": true,
+     "maxEditsApplied": 0,
+     "screenedOut": 1,
+     "source": "grammar",
+     "status": "none",
+     "suggestions": [],
+     "verified": 0
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "hat"
+  },
+  "request": {
+   "maxEdits": 0,
+   "word": "hat"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 0,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 1,
+     "complete": true,
+     "maxEditsApplied": 0,
+     "screenedOut": 1,
+     "source": "grammar",
+     "status": "none",
+     "suggestions": [],
+     "verified": 0
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "hat"
+  },
+  "request": {
+   "costTable": {
+    "defaultCosts": {
+     "del": 0.4,
+     "ins": 0.9,
+     "sub": 0.7,
+     "trans": 0.5
+    },
+    "id": "t",
+    "schema": "pangloss.costTable",
+    "schemaVersion": 1,
+    "source": "user",
+    "sub": {
+     "c": {
+      "k": 0.0
+     }
+    },
+    "version": "1"
+   },
+   "maxEdits": 0,
+   "word": "hat"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 1,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 35,
+     "complete": true,
+     "maxEditsApplied": 1,
+     "screenedOut": 33,
+     "source": "grammar",
+     "status": "suggestions",
+     "suggestions": [
+      {
+       "cost": 1.0,
+       "edits": 1,
+       "kind": "edit",
+       "word": "kat"
+      },
+      {
+       "cost": 1.0,
+       "edits": 1,
+       "kind": "edit",
+       "word": "chat"
+      }
+     ],
+     "verified": 2
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "hat"
+  },
+  "request": {
+   "maxEdits": 1,
+   "word": "hat"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 1,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 35,
+     "complete": true,
+     "maxEditsApplied": 1,
+     "screenedOut": 33,
+     "source": "grammar",
+     "status": "suggestions",
+     "suggestions": [
+      {
+       "cost": 0.4,
+       "edits": 1,
+       "kind": "edit",
+       "word": "chat"
+      },
+      {
+       "cost": 0.7,
+       "edits": 1,
+       "kind": "edit",
+       "word": "kat"
+      }
+     ],
+     "verified": 2
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "hat"
+  },
+  "request": {
+   "costTable": {
+    "defaultCosts": {
+     "del": 0.4,
+     "ins": 0.9,
+     "sub": 0.7,
+     "trans": 0.5
+    },
+    "id": "t",
+    "schema": "pangloss.costTable",
+    "schemaVersion": 1,
+    "source": "user",
+    "sub": {
+     "c": {
+      "k": 0.0
+     }
+    },
+    "version": "1"
+   },
+   "maxEdits": 1,
+   "word": "hat"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 2,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 450,
+     "complete": true,
+     "maxEditsApplied": 2,
+     "screenedOut": 448,
+     "source": "grammar",
+     "status": "suggestions",
+     "suggestions": [
+      {
+       "cost": 1.0,
+       "edits": 1,
+       "kind": "edit",
+       "word": "kat"
+      },
+      {
+       "cost": 1.0,
+       "edits": 1,
+       "kind": "edit",
+       "word": "chat"
+      }
+     ],
+     "verified": 2
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "hat"
+  },
+  "request": {
+   "maxEdits": 2,
+   "word": "hat"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 2,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 450,
+     "complete": true,
+     "maxEditsApplied": 2,
+     "screenedOut": 448,
+     "source": "grammar",
+     "status": "suggestions",
+     "suggestions": [
+      {
+       "cost": 0.4,
+       "edits": 1,
+       "kind": "edit",
+       "word": "chat"
+      },
+      {
+       "cost": 0.7,
+       "edits": 1,
+       "kind": "edit",
+       "word": "kat"
+      }
+     ],
+     "verified": 2
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "hat"
+  },
+  "request": {
+   "costTable": {
+    "defaultCosts": {
+     "del": 0.4,
+     "ins": 0.9,
+     "sub": 0.7,
+     "trans": 0.5
+    },
+    "id": "t",
+    "schema": "pangloss.costTable",
+    "schemaVersion": 1,
+    "source": "user",
+    "sub": {
+     "c": {
+      "k": 0.0
+     }
+    },
+    "version": "1"
+   },
+   "maxEdits": 2,
+   "word": "hat"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 0,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 1,
+     "complete": true,
+     "maxEditsApplied": 0,
+     "screenedOut": 1,
+     "source": "grammar",
+     "status": "none",
+     "suggestions": [],
+     "verified": 0
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "kac"
+  },
+  "request": {
+   "maxEdits": 0,
+   "word": "kac"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 0,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 1,
+     "complete": true,
+     "maxEditsApplied": 0,
+     "screenedOut": 1,
+     "source": "grammar",
+     "status": "none",
+     "suggestions": [],
+     "verified": 0
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "kac"
+  },
+  "request": {
+   "costTable": {
+    "defaultCosts": {
+     "del": 0.4,
+     "ins": 0.9,
+     "sub": 0.7,
+     "trans": 0.5
+    },
+    "id": "t",
+    "schema": "pangloss.costTable",
+    "schemaVersion": 1,
+    "source": "user",
+    "sub": {
+     "c": {
+      "k": 0.0
+     }
+    },
+    "version": "1"
+   },
+   "maxEdits": 0,
+   "word": "kac"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 1,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 35,
+     "complete": true,
+     "maxEditsApplied": 1,
+     "screenedOut": 33,
+     "source": "grammar",
+     "status": "suggestions",
+     "suggestions": [
+      {
+       "cost": 1.0,
+       "edits": 1,
+       "kind": "edit",
+       "word": "kat"
+      },
+      {
+       "cost": 1.0,
+       "edits": 1,
+       "kind": "edit",
+       "word": "kach"
+      }
+     ],
+     "verified": 2
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "kac"
+  },
+  "request": {
+   "maxEdits": 1,
+   "word": "kac"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 1,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 35,
+     "complete": true,
+     "maxEditsApplied": 1,
+     "screenedOut": 33,
+     "source": "grammar",
+     "status": "suggestions",
+     "suggestions": [
+      {
+       "cost": 0.4,
+       "edits": 1,
+       "kind": "edit",
+       "word": "kach"
+      },
+      {
+       "cost": 0.7,
+       "edits": 1,
+       "kind": "edit",
+       "word": "kat"
+      }
+     ],
+     "verified": 2
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "kac"
+  },
+  "request": {
+   "costTable": {
+    "defaultCosts": {
+     "del": 0.4,
+     "ins": 0.9,
+     "sub": 0.7,
+     "trans": 0.5
+    },
+    "id": "t",
+    "schema": "pangloss.costTable",
+    "schemaVersion": 1,
+    "source": "user",
+    "sub": {
+     "c": {
+      "k": 0.0
+     }
+    },
+    "version": "1"
+   },
+   "maxEdits": 1,
+   "word": "kac"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 2,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 450,
+     "complete": true,
+     "maxEditsApplied": 2,
+     "screenedOut": 448,
+     "source": "grammar",
+     "status": "suggestions",
+     "suggestions": [
+      {
+       "cost": 1.0,
+       "edits": 1,
+       "kind": "edit",
+       "word": "kat"
+      },
+      {
+       "cost": 1.0,
+       "edits": 1,
+       "kind": "edit",
+       "word": "kach"
+      }
+     ],
+     "verified": 2
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "kac"
+  },
+  "request": {
+   "maxEdits": 2,
+   "word": "kac"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 2,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 450,
+     "complete": true,
+     "maxEditsApplied": 2,
+     "screenedOut": 448,
+     "source": "grammar",
+     "status": "suggestions",
+     "suggestions": [
+      {
+       "cost": 0.4,
+       "edits": 1,
+       "kind": "edit",
+       "word": "kach"
+      },
+      {
+       "cost": 0.7,
+       "edits": 1,
+       "kind": "edit",
+       "word": "kat"
+      }
+     ],
+     "verified": 2
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "kac"
+  },
+  "request": {
+   "costTable": {
+    "defaultCosts": {
+     "del": 0.4,
+     "ins": 0.9,
+     "sub": 0.7,
+     "trans": 0.5
+    },
+    "id": "t",
+    "schema": "pangloss.costTable",
+    "schemaVersion": 1,
+    "source": "user",
+    "sub": {
+     "c": {
+      "k": 0.0
+     }
+    },
+    "version": "1"
+   },
+   "maxEdits": 2,
+   "word": "kac"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 0,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 1,
+     "complete": true,
+     "maxEditsApplied": 0,
+     "screenedOut": 1,
+     "source": "grammar",
+     "status": "none",
+     "suggestions": [],
+     "verified": 0
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "Cat"
+  },
+  "request": {
+   "maxEdits": 0,
+   "word": "Cat"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 0,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 1,
+     "complete": true,
+     "maxEditsApplied": 0,
+     "screenedOut": 1,
+     "source": "grammar",
+     "status": "none",
+     "suggestions": [],
+     "verified": 0
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "Cat"
+  },
+  "request": {
+   "costTable": {
+    "defaultCosts": {
+     "del": 0.4,
+     "ins": 0.9,
+     "sub": 0.7,
+     "trans": 0.5
+    },
+    "id": "t",
+    "schema": "pangloss.costTable",
+    "schemaVersion": 1,
+    "source": "user",
+    "sub": {
+     "c": {
+      "k": 0.0
+     }
+    },
+    "version": "1"
+   },
+   "maxEdits": 0,
+   "word": "Cat"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 1,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 35,
+     "complete": true,
+     "maxEditsApplied": 1,
+     "screenedOut": 33,
+     "source": "grammar",
+     "status": "suggestions",
+     "suggestions": [
+      {
+       "cost": 1.0,
+       "edits": 1,
+       "kind": "edit",
+       "word": "kat"
+      },
+      {
+       "cost": 1.0,
+       "edits": 1,
+       "kind": "edit",
+       "word": "chat"
+      }
+     ],
+     "verified": 2
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "Cat"
+  },
+  "request": {
+   "maxEdits": 1,
+   "word": "Cat"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 1,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 35,
+     "complete": true,
+     "maxEditsApplied": 1,
+     "screenedOut": 33,
+     "source": "grammar",
+     "status": "suggestions",
+     "suggestions": [
+      {
+       "cost": 0.4,
+       "edits": 1,
+       "kind": "edit",
+       "word": "chat"
+      },
+      {
+       "cost": 0.7,
+       "edits": 1,
+       "kind": "edit",
+       "word": "kat"
+      }
+     ],
+     "verified": 2
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "Cat"
+  },
+  "request": {
+   "costTable": {
+    "defaultCosts": {
+     "del": 0.4,
+     "ins": 0.9,
+     "sub": 0.7,
+     "trans": 0.5
+    },
+    "id": "t",
+    "schema": "pangloss.costTable",
+    "schemaVersion": 1,
+    "source": "user",
+    "sub": {
+     "c": {
+      "k": 0.0
+     }
+    },
+    "version": "1"
+   },
+   "maxEdits": 1,
+   "word": "Cat"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 2,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 450,
+     "complete": true,
+     "maxEditsApplied": 2,
+     "screenedOut": 448,
+     "source": "grammar",
+     "status": "suggestions",
+     "suggestions": [
+      {
+       "cost": 1.0,
+       "edits": 1,
+       "kind": "edit",
+       "word": "kat"
+      },
+      {
+       "cost": 1.0,
+       "edits": 1,
+       "kind": "edit",
+       "word": "chat"
+      }
+     ],
+     "verified": 2
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "Cat"
+  },
+  "request": {
+   "maxEdits": 2,
+   "word": "Cat"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 2,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 450,
+     "complete": true,
+     "maxEditsApplied": 2,
+     "screenedOut": 448,
+     "source": "grammar",
+     "status": "suggestions",
+     "suggestions": [
+      {
+       "cost": 0.4,
+       "edits": 1,
+       "kind": "edit",
+       "word": "chat"
+      },
+      {
+       "cost": 0.7,
+       "edits": 1,
+       "kind": "edit",
+       "word": "kat"
+      }
+     ],
+     "verified": 2
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "Cat"
+  },
+  "request": {
+   "costTable": {
+    "defaultCosts": {
+     "del": 0.4,
+     "ins": 0.9,
+     "sub": 0.7,
+     "trans": 0.5
+    },
+    "id": "t",
+    "schema": "pangloss.costTable",
+    "schemaVersion": 1,
+    "source": "user",
+    "sub": {
+     "c": {
+      "k": 0.0
+     }
+    },
+    "version": "1"
+   },
+   "maxEdits": 2,
+   "word": "Cat"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 0,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 1,
+     "complete": true,
+     "maxEditsApplied": 0,
+     "screenedOut": 1,
+     "source": "grammar",
+     "status": "none",
+     "suggestions": [],
+     "verified": 0
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "ktt"
+  },
+  "request": {
+   "maxEdits": 0,
+   "word": "ktt"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 0,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 1,
+     "complete": true,
+     "maxEditsApplied": 0,
+     "screenedOut": 1,
+     "source": "grammar",
+     "status": "none",
+     "suggestions": [],
+     "verified": 0
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "ktt"
+  },
+  "request": {
+   "costTable": {
+    "defaultCosts": {
+     "del": 0.4,
+     "ins": 0.9,
+     "sub": 0.7,
+     "trans": 0.5
+    },
+    "id": "t",
+    "schema": "pangloss.costTable",
+    "schemaVersion": 1,
+    "source": "user",
+    "sub": {
+     "c": {
+      "k": 0.0
+     }
+    },
+    "version": "1"
+   },
+   "maxEdits": 0,
+   "word": "ktt"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 1,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 33,
+     "complete": true,
+     "maxEditsApplied": 1,
+     "screenedOut": 32,
+     "source": "grammar",
+     "status": "suggestions",
+     "suggestions": [
+      {
+       "cost": 1.0,
+       "edits": 1,
+       "kind": "edit",
+       "word": "kat"
+      }
+     ],
+     "verified": 1
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "ktt"
+  },
+  "request": {
+   "maxEdits": 1,
+   "word": "ktt"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 1,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 33,
+     "complete": true,
+     "maxEditsApplied": 1,
+     "screenedOut": 32,
+     "source": "grammar",
+     "status": "suggestions",
+     "suggestions": [
+      {
+       "cost": 0.7,
+       "edits": 1,
+       "kind": "edit",
+       "word": "kat"
+      }
+     ],
+     "verified": 1
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "ktt"
+  },
+  "request": {
+   "costTable": {
+    "defaultCosts": {
+     "del": 0.4,
+     "ins": 0.9,
+     "sub": 0.7,
+     "trans": 0.5
+    },
+    "id": "t",
+    "schema": "pangloss.costTable",
+    "schemaVersion": 1,
+    "source": "user",
+    "sub": {
+     "c": {
+      "k": 0.0
+     }
+    },
+    "version": "1"
+   },
+   "maxEdits": 1,
+   "word": "ktt"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 2,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 409,
+     "complete": true,
+     "maxEditsApplied": 2,
+     "screenedOut": 408,
+     "source": "grammar",
+     "status": "suggestions",
+     "suggestions": [
+      {
+       "cost": 1.0,
+       "edits": 1,
+       "kind": "edit",
+       "word": "kat"
+      }
+     ],
+     "verified": 1
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "ktt"
+  },
+  "request": {
+   "maxEdits": 2,
+   "word": "ktt"
+  }
+ },
+ {
+  "answer": {
+   "configHash": "47b8db8cecdacc59",
+   "grammarId": "pg1:6484479b28d969f636b34d2d278a0645:none:0.39.31+46293561ec26",
+   "id": "s",
+   "maxEditsApplied": 2,
+   "op": "suggest",
+   "results": [
+    {
+     "candidatesTried": 409,
+     "complete": true,
+     "maxEditsApplied": 2,
+     "screenedOut": 408,
+     "source": "grammar",
+     "status": "suggestions",
+     "suggestions": [
+      {
+       "cost": 0.7,
+       "edits": 1,
+       "kind": "edit",
+       "word": "kat"
+      }
+     ],
+     "verified": 1
+    }
+   ],
+   "screen": "used",
+   "type": "result",
+   "word": "ktt"
+  },
+  "request": {
+   "costTable": {
+    "defaultCosts": {
+     "del": 0.4,
+     "ins": 0.9,
+     "sub": 0.7,
+     "trans": 0.5
+    },
+    "id": "t",
+    "schema": "pangloss.costTable",
+    "schemaVersion": 1,
+    "source": "user",
+    "sub": {
+     "c": {
+      "k": 0.0
+     }
+    },
+    "version": "1"
+   },
+   "maxEdits": 2,
+   "word": "ktt"
+  }
+ }
+]

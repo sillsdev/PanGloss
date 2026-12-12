@@ -149,6 +149,7 @@ fn a_deadline_that_cuts_the_pool_loses_only_the_costliest() {
         pool_cut: None,
         more_after_full: false,
         swaps: Vec::new(),
+        prior: Default::default(),
         #[cfg(feature = "screen")]
         use_ball: false,
         #[cfg(feature = "screen")]

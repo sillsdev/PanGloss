@@ -148,6 +148,8 @@ impl Session {
     /// [`check_word`](Self::check_word) under a request's own per-word bounds and cancel. A verdict computed under a
     /// bound the request named is kept only when no limit stopped it, since a larger bound could have finished it.
     pub fn check_word_bounded(&self, word: &str, bounds: &Bounds) -> Arc<WordVerdict> {
+        #[cfg(test)]
+        asked::checked(word);
         let (revision, morpher, overridden) = self.parse_view();
         // The cache holds one verdict per NFD wordform; the engine matches in NFD, so the form asked changes nothing.
         let word: std::borrow::Cow<'_, str> = if unicode_normalization::is_nfd(word) {
@@ -302,5 +304,43 @@ impl WordChecker for Session {
             analyses: verdict.structured.len(),
             limits: verdict.limits(),
         }
+    }
+}
+
+/// What one request asked of the word verdict and of the screen, kept by the tests that count asks (#1188).
+#[cfg(test)]
+pub(crate) mod asked {
+    use std::cell::RefCell;
+
+    use crate::candidates::Candidate;
+
+    thread_local! {
+        static LOG: RefCell<Option<(Vec<String>, Vec<String>)>> = const { RefCell::new(None) };
+    }
+
+    /// Starts counting on this thread: the words asked of the verdict, then the words asked of the screen.
+    pub(crate) fn record() {
+        LOG.with(|log| *log.borrow_mut() = Some((Vec::new(), Vec::new())));
+    }
+
+    /// Stops counting and returns `(verdict asks, screen asks)`.
+    pub(crate) fn take() -> (Vec<String>, Vec<String>) {
+        LOG.with(|log| log.borrow_mut().take().expect("recording was started"))
+    }
+
+    pub(crate) fn checked(word: &str) {
+        LOG.with(|log| {
+            if let Some((verdicts, _)) = log.borrow_mut().as_mut() {
+                verdicts.push(word.to_string());
+            }
+        });
+    }
+
+    pub(crate) fn screened(chunk: &[Candidate]) {
+        LOG.with(|log| {
+            if let Some((_, screen)) = log.borrow_mut().as_mut() {
+                screen.extend(chunk.iter().map(|c| c.word.clone()));
+            }
+        });
     }
 }
