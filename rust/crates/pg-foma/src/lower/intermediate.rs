@@ -38,12 +38,33 @@ struct RhsUpdate {
     pins: Vec<(usize, u64)>,
     alpha_lanes: Vec<usize>,
     fresh: Vec<u64>,
+    source: UpdateSource,
+}
+
+/// Which base rows an output node rewrites: those compatible with the focus node it rewrites, or none for a created segment; its own `fresh` row is always an output.
+/// The rows stay a superset of what synthesis reaches; `docs/design/joint-closure-focus.md` has the proof and `a_rule_rewrites_only_rows_of_its_focus_class` pins it.
+enum UpdateSource {
+    /// The node rewrites the segment focus node `k` matched: only rows compatible with that node (its lanes here) are bases.
+    Focus(Vec<u64>),
+    /// The node is built from nothing: the `fresh` row is the whole output and no base row feeds it.
+    Created,
+    /// The focus has no node-by-node correspondence to the output (a quantified or multi-segment focus, or a grammar without features, where rows match by spelling), so every row is a base.
+    Unrestricted,
 }
 
 /// A `Modify`: its pin lanes and the lanes it copies from.
 type ModifyAction = (Vec<(usize, u64)>, Vec<usize>);
 
 impl RhsUpdate {
+    /// Whether a row is a base this update rewrites.
+    fn takes(&self, base: &[u64]) -> bool {
+        match &self.source {
+            UpdateSource::Focus(focus) => compatible(base, &focus[..base.len().min(focus.len())]),
+            UpdateSource::Created => false,
+            UpdateSource::Unrestricted => true,
+        }
+    }
+
     fn apply(&self, base: &[u64], type_lane: usize) -> Vec<u64> {
         let mut row = base.to_vec();
         for &(lane, bits) in &self.pins {
@@ -200,7 +221,7 @@ impl IntermediateBundles {
             while next < result.rows.len() {
                 let base = result.rows[next].1.clone();
                 next += 1;
-                for (rule, update) in &updates {
+                for (rule, update) in updates.iter().filter(|(_, update)| update.takes(&base)) {
                     result.evidence.transfer_visits += 1;
                     result.intern(update.apply(&base, type_lane), rule)?;
                 }
@@ -417,8 +438,15 @@ impl IntermediateBundles {
         rule: &RewriteRuleDef,
     ) -> Result<Vec<RhsUpdate>, PhonologyLoweringError> {
         let mut updates = Vec::new();
+        let focus_is_positional = !g.phon_features.is_empty()
+            && rule
+                .lhs
+                .nodes
+                .iter()
+                .all(|node| matches!(node, PatternNode::CharDef(_) | PatternNode::Context(_)));
         for subrule in &rule.subrules {
-            for node in &subrule.rhs.nodes {
+            let rewrites_focus = rule.lhs.nodes.len() == subrule.rhs.nodes.len();
+            for (position, node) in subrule.rhs.nodes.iter().enumerate() {
                 let alpha_lanes = match node {
                     PatternNode::CharDef(id) if table.get(*id).kind() == CharDefKind::Boundary => {
                         continue
@@ -435,12 +463,20 @@ impl IntermediateBundles {
                         ))
                     }
                 };
+                let source = if rule.lhs.nodes.is_empty() || !rewrites_focus {
+                    UpdateSource::Created
+                } else if focus_is_positional {
+                    UpdateSource::Focus(focus_lanes(g, table, &rule.lhs.nodes[position]))
+                } else {
+                    UpdateSource::Unrestricted
+                };
                 updates.push(RhsUpdate {
                     pins: pg_rules::rewrite::mut_shape::node_pins(g, table, node),
                     alpha_lanes,
                     fresh: pg_rules::rewrite::mut_shape::node_full_lanes(g, table, node)
                         [..g.phon_features.len()]
                         .to_vec(),
+                    source,
                 });
             }
         }
@@ -549,12 +585,7 @@ impl IntermediateBundles {
         if let Some(rows) = self.spelled_rows(g, source, node, limit) {
             return rows;
         }
-        let mut lanes = pg_rules::rewrite::mut_shape::node_full_lanes(g, source, node);
-        if let PatternNode::Context(context) = node {
-            for var in &context.vars {
-                lanes[var.feature.0 as usize] = g.phon_features.mask(var.feature);
-            }
-        }
+        let lanes = focus_lanes(g, source, node);
         (0..limit)
             .filter(|&row| compatible(&self.rows[row].1, &lanes[..self.rows[row].1.len()]))
             .collect()
@@ -788,6 +819,17 @@ impl JointClosure {
             token_cap: 0x1900,
         }
     }
+}
+
+/// The lanes a focus or environment node matches a row on: its pins, with every alpha lane unconstrained.
+fn focus_lanes(g: &Grammar, source: &CharDefTable, node: &PatternNode) -> Vec<u64> {
+    let mut lanes = pg_rules::rewrite::mut_shape::node_full_lanes(g, source, node);
+    if let PatternNode::Context(context) = node {
+        for var in &context.vars {
+            lanes[var.feature.0 as usize] = g.phon_features.mask(var.feature);
+        }
+    }
+    lanes
 }
 
 // Zero-bit alpha intermediates are widened, since no concrete matching claim is made for them.
