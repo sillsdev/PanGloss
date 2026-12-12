@@ -44,6 +44,14 @@ fn emit_git_watch(root: &Path, path: &str, is_ref: bool) {
     }
 }
 
+// A new worktree's `.git` file postdates a restored seed's output, so this reruns once and re-records this worktree's own git watches.
+fn emit_gitfile_watch(root: &Path) {
+    let gitfile = root.join(".git");
+    if gitfile.is_file() {
+        println!("cargo:rerun-if-changed={}", gitfile.display());
+    }
+}
+
 fn repository_root(manifest: &Path) -> Option<PathBuf> {
     let candidate = manifest.ancestors().nth(3)?.canonicalize().ok()?;
     if !candidate.join(".git").exists() {
@@ -75,6 +83,7 @@ fn main() {
     let root = repository_root(&manifest);
     let build_revision = match root.as_deref() {
         Some(root) => {
+            emit_gitfile_watch(root);
             emit_git_watch(root, "HEAD", false);
             emit_git_watch(root, "index", false);
             emit_git_watch(root, "packed-refs", false);
