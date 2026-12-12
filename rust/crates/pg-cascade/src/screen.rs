@@ -612,6 +612,8 @@ pub struct Screen {
     witness_steps: u64,
     /// The fewest states an automaton has to be tested for an early `Yes`; [`WITNESS_MIN_STATES`] unless a test lowers it.
     witness_min: usize,
+    /// The steps one early-`Yes` test may take; [`WITNESS_MAX_STEPS`] unless a test lowers it.
+    witness_max: u64,
     /// Early `Yes` answers given (tests only).
     #[cfg(test)]
     witness_hits: u64,
@@ -644,6 +646,7 @@ impl Screen {
             cur_ok: false,
             witness_steps: 0,
             witness_min: WITNESS_MIN_STATES,
+            witness_max: WITNESS_MAX_STEPS,
             #[cfg(test)]
             witness_hits: 0,
             #[cfg(test)]
@@ -746,6 +749,7 @@ impl Screen {
             cur_ok: false,
             witness_steps: 0,
             witness_min: self.witness_min,
+            witness_max: self.witness_max,
             #[cfg(test)]
             witness_hits: 0,
             #[cfg(test)]
@@ -945,7 +949,7 @@ impl Screen {
             return false;
         }
         let caps = ScreenCaps {
-            max_steps: WITNESS_MAX_STEPS,
+            max_steps: self.witness_max,
             ..self.caps
         };
         let mut spent = 0u64;
