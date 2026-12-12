@@ -344,16 +344,43 @@ fn a_tight_foma_budget_refuses_the_build_by_naming_the_rule_and_never_returns_fe
     assert!(built > 0, "no grammar built");
 }
 
-/// A grammar whose alphabet has blown up (2,335 rows, 16 attested; the build takes 17 s and 566 MB uncapped) is refused by the per-operation caps before the net grows past a few million arcs, with the rule, the cause and the alphabet in the detail.
+/// Twelve independent binary features, each set by its own rule on any segment, close to every subset of them: 4,096 rows over 2 attested, a blown-up alphabet no focus class can cut down.
+fn independent_features_xml(features: usize) -> String {
+    let feature_defs: String = (0..features)
+        .map(|i| format!("<SymbolicFeature id=\"f{i}\"><Name>f{i}</Name><Symbols><Symbol id=\"f{i}s0\">0</Symbol><Symbol id=\"f{i}s1\">1</Symbol></Symbols></SymbolicFeature>"))
+        .collect();
+    let segment = |name: &str, glyph: char, value: &str| {
+        let values: String = (0..features)
+            .map(|i| format!("<FeatureValue feature=\"f{i}\" symbolValues=\"f{i}{value}\"/>"))
+            .collect();
+        format!("<SegmentDefinition id=\"{name}\"><Representations><Representation>{glyph}</Representation></Representations>{values}</SegmentDefinition>")
+    };
+    let segments = segment("cA", 'a', "s0") + &segment("cB", 'b', "s1");
+    let classes: String = (0..features)
+        .map(|i| format!("<FeatureNaturalClass id=\"ncSet{i}\"><Name>set{i}</Name><FeatureValue feature=\"f{i}\" symbolValues=\"f{i}s1\"/></FeatureNaturalClass>"))
+        .collect::<String>()
+        + "<FeatureNaturalClass id=\"ncAny\"><Name>any</Name><FeatureValue feature=\"f0\" symbolValues=\"f0s0 f0s1\"/></FeatureNaturalClass>";
+    let rules: String = (0..features)
+        .map(|i| format!("<PhonologicalRule id=\"pr{i}\" multipleApplicationOrder=\"simultaneous\"><Name>pr{i}</Name><PhoneticInput><PhoneticSequence><SimpleContext naturalClass=\"ncAny\" /></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><SimpleContext naturalClass=\"ncSet{i}\" /></PhoneticSequence></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>"))
+        .collect();
+    let ids: Vec<String> = (0..features).map(|i| format!("pr{i}")).collect();
+    format!(
+        r#"<HermitCrabInput><Language><Name>Independent</Name>
+      <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+      <PhonologicalFeatureSystem>{feature_defs}</PhonologicalFeatureSystem>
+      <CharacterDefinitionTable id="t1"><Name>Main</Name><SegmentDefinitions>{segments}</SegmentDefinitions></CharacterDefinitionTable>
+      <NaturalClasses>{classes}</NaturalClasses>
+      <PhonologicalRuleDefinitions>{rules}</PhonologicalRuleDefinitions>
+      <Strata><Stratum characterDefinitionTable="t1" phonologicalRules="{}"><Name>Main</Name></Stratum></Strata>
+    </Language></HermitCrabInput>"#,
+        ids.join(" ")
+    )
+}
+
+/// A grammar whose alphabet really has blown up (4,096 rows, 2 attested) is refused by the per-operation caps before the operation runs, with the rule, the cause and the alphabet in the detail.
 #[test]
 fn a_blown_up_alphabet_is_refused_fast_naming_the_rule_the_cause_and_the_alphabet() {
-    // The blown-up grammar is now the `ad` cell of this merged case.
-    let cell = pg_conformance_fixtures::SuiteCell {
-        case: "nullable-disagree-bounded-ltr-left",
-        suffix: "ad",
-        letters: &[],
-    };
-    let grammar = cell.load_grammar();
+    let grammar = pg_grammar::load(&independent_features_xml(12)).expect("loads");
     let mut meter = BuildMeter::default_limits();
     let refused = match build_cascade(&grammar, false, &mut meter) {
         Err(BuildError::Budget(b)) => b,
@@ -361,30 +388,28 @@ fn a_blown_up_alphabet_is_refused_fast_naming_the_rule_the_cause_and_the_alphabe
         Ok(_) => panic!("built"),
     };
     assert!(
-        refused
-            .what
-            .starts_with("foma phase of phonology rule prDoubleAlpha"),
+        refused.what.starts_with("foma phase of phonology rule pr"),
         "{refused:?}"
     );
     assert!(
-        refused.what.contains("2335 alphabet rows (16 attested)"),
+        refused.what.contains("4096 alphabet rows (2 attested)"),
         "{refused:?}"
     );
     assert!(
-        refused.what.contains("over the cap of"),
+        refused.what.contains("over the per-operation cap of"),
         "the cap, not the unit budget, stopped it: {refused:?}"
     );
-    // The work bound: the net that tripped the cap is far smaller than the uncapped build (17 s, 566 MB), whatever the load.
-    let made: u64 = refused
+    // The work bound: the operation is refused on its charge, before any net is built, so the charge is all it costs.
+    let charged: u64 = refused
         .what
-        .split("a net of ")
+        .split("is charged ")
         .nth(1)
         .and_then(|t| t.split(' ').next())
         .and_then(|n| n.parse().ok())
-        .unwrap_or_else(|| panic!("the refusal names the net size: {refused:?}"));
+        .unwrap_or_else(|| panic!("the refusal names the charge: {refused:?}"));
     assert!(
-        made < 5_000_000,
-        "the refused net had {made} arcs: {refused:?}"
+        charged < 10_000_000,
+        "the refused operation was charged {charged} units: {refused:?}"
     );
 }
 
@@ -881,33 +906,16 @@ struct ConformanceTally {
     incomplete: Vec<String>,
 }
 
-/// Grammars built with the screen's caps off in a part of their own, by label: it holds the 2,335-row `ad` cell; the suite test fails if one is renamed or removed.
-const HEAVY_CONFORMANCE: [&str; 1] = ["machine:edge-cases/nullable-disagree-bounded-ltr-left"];
-
-/// Which grammars of the sorted suite a conformance test runs: the heavy ones alone, or a `lo..hi` slice of nominal `0..250` over the rest.
-#[derive(Clone, Copy)]
-enum ConformancePart {
-    Heavy,
-    Rest(u64, u64),
-}
-
-/// The positions in `labels` the part runs; the heavy part and the rest parts together hold every position exactly once.
-fn conformance_part_indices(labels: &[String], part: ConformancePart) -> Vec<usize> {
-    let heavy = |l: &String| HEAVY_CONFORMANCE.contains(&l.as_str());
-    match part {
-        ConformancePart::Heavy => (0..labels.len()).filter(|&i| heavy(&labels[i])).collect(),
-        ConformancePart::Rest(lo, hi) => {
-            let rest: Vec<usize> = (0..labels.len()).filter(|&i| !heavy(&labels[i])).collect();
-            rest[parts::index_range(rest.len() as u64, lo, hi)].to_vec()
-        }
-    }
+/// The positions in `labels` the part `lo..hi` of the nominal `0..250` runs; the parts together hold every position exactly once.
+fn conformance_part_indices(labels: &[String], (lo, hi): (u64, u64)) -> Vec<usize> {
+    parts::index_range(labels.len() as u64, lo, hi).collect()
 }
 
 /// Grammars whose label contains `filter` against HC on the words HC finishes, `word_cap` words each.
 fn conformance_against_hc(
     filter: Option<&str>,
     word_cap: Option<usize>,
-    part: Option<ConformancePart>,
+    part: Option<(u64, u64)>,
 ) -> ConformanceTally {
     let mut t = ConformanceTally::default();
     let fixtures =
@@ -936,24 +944,23 @@ fn conformance_against_hc(
             continue;
         }
         let mut meter = BuildMeter::default_limits();
-        // A heavy grammar's build is over the screen's per-operation caps (see `HEAVY_CONFORMANCE`), so the agreement with HC is measured with them off.
-        let caps = if HEAVY_CONFORMANCE.contains(&label.as_str()) {
-            OpCaps::NONE
-        } else {
-            OpCaps::SCREEN
+        let (layers, acct) = match build_cascade_capped(
+            grammar,
+            false,
+            &mut meter,
+            FOMA_BUILD_UNITS,
+            OpCaps::SCREEN,
+        ) {
+            Ok(x) => x,
+            Err(e @ BuildError::Refused(_)) => {
+                t.named_refusals.push(format!("{label}: {}", e.text()));
+                continue;
+            }
+            Err(e) => {
+                t.build_errors.push(format!("{label}: {}", e.text()));
+                continue;
+            }
         };
-        let (layers, acct) =
-            match build_cascade_capped(grammar, false, &mut meter, FOMA_BUILD_UNITS, caps) {
-                Ok(x) => x,
-                Err(e @ BuildError::Refused(_)) => {
-                    t.named_refusals.push(format!("{label}: {}", e.text()));
-                    continue;
-                }
-                Err(e) => {
-                    t.build_errors.push(format!("{label}: {}", e.text()));
-                    continue;
-                }
-            };
         t.admitted += 1;
         t.admitted_labels.push(label.clone());
         t.with_rules += usize::from(!acct.placed_prules.is_empty());
@@ -1010,7 +1017,7 @@ struct IncompleteAllowance {
 }
 
 /// The analyzer's product budget is spent on these fixtures, which answer undecided and never wrong (#685, #1171, #1172, #1173).
-const ALLOWED_INCOMPLETE: [IncompleteAllowance; 4] = [
+const ALLOWED_INCOMPLETE: [IncompleteAllowance; 3] = [
     IncompleteAllowance {
         label: "machine:edge-cases/truncate-morphotactic-copy-u",
         count: 13,
@@ -1020,11 +1027,6 @@ const ALLOWED_INCOMPLETE: [IncompleteAllowance; 4] = [
         label: "machine:edge-cases/deletion-cells-infix-compound",
         count: 6,
         reason: "ProductBytes",
-    },
-    IncompleteAllowance {
-        label: "machine:languages/suffixing-vowel-harmony",
-        count: 6,
-        reason: "ProductSteps",
     },
     IncompleteAllowance {
         label: "machine:languages/templatic-root-modification",
@@ -1078,28 +1080,23 @@ fn a_featureless_literal_target_rule_builds_and_matches_hc() {
     assert_conformance_clean(&t, None, false);
 }
 
-/// `check_all` admits it, since the bundle closure is only counted during the build, which then refuses by name.
+/// A quantified alpha rule's closure used to pass the bound of the screen's caps and refuse the build; each rule now rewrites only the rows its focus accepts, so it builds under the caps and agrees with HC.
 #[test]
-fn a_quantified_alpha_rule_whose_closure_is_over_the_bound_is_refused_by_name() {
+fn a_quantified_alpha_rule_builds_under_the_screen_caps_and_agrees_with_hc() {
     let t = conformance_against_hc(
         Some("edge-cases/nullable-disagree-bounded-ltr-left"),
-        None,
+        Some(6),
         None,
     );
-    assert_eq!(t.admitted, 0, "{t:?}");
-    assert!(t.build_errors.is_empty(), "{:#?}", t.build_errors);
-    match (t.refused, t.named_refusals.as_slice()) {
-        (1, []) => {}
-        (0, [one]) => assert!(one.contains("phonology rule shape"), "{one}"),
-        _ => panic!("{t:?}"),
-    }
+    assert_eq!(t.admitted, 1, "{t:?}");
+    assert_conformance_clean(&t, Some(6), false);
 }
 
-/// One part of the conformance grammars, six words per admitted grammar; set `PG_W6_CONFORMANCE_FULL=1` for every word. The suite-wide floors on admitted grammars are checked over all parts by `rust/tools/fuzz-part-floors.py`; the heavy part reports the empty range `0..0`, so the tiling it checks is of the rest.
-fn run_conformance_part(part: ConformancePart, range: (u64, u64)) {
+/// One part of the conformance grammars, six words per admitted grammar; set `PG_W6_CONFORMANCE_FULL=1` for every word. The suite-wide floors on admitted grammars are checked over all parts by `rust/tools/fuzz-part-floors.py`; the parts tile the sorted suite.
+fn run_conformance_part(range: (u64, u64)) {
     let full = std::env::var_os("PG_W6_CONFORMANCE_FULL").is_some();
     let word_cap = if full { None } else { Some(6) };
-    let t = conformance_against_hc(None, word_cap, Some(part));
+    let t = conformance_against_hc(None, word_cap, Some(range));
     println!(
         "admitted={} with_rules={} refused={} named_refusals={:?} words={}",
         t.admitted, t.with_rules, t.refused, t.named_refusals, t.words
@@ -1128,32 +1125,12 @@ fn run_conformance_part(part: ConformancePart, range: (u64, u64)) {
 }
 
 fn run_conformance_rest(lo: u64, hi: u64) {
-    run_conformance_part(ConformancePart::Rest(lo, hi), (lo, hi));
-}
-
-#[test]
-fn the_cascade_agrees_with_plain_hc_on_the_conformance_grammars_heavy() {
-    run_conformance_part(ConformancePart::Heavy, (0, 0));
+    run_conformance_part((lo, hi));
 }
 
 parts::fuzz_part_tests! {
     run_conformance_rest, parts::CONFORMANCE_REST_PARTS, "rest";
     the_cascade_agrees_with_plain_hc_on_the_conformance_grammars_rest_000_249: 0..250;
-}
-
-#[test]
-fn the_heavy_conformance_grammars_are_in_the_suite() {
-    let labels: Vec<String> =
-        pg_conformance_fixtures::discover_scoped(pg_conformance_fixtures::ConformanceScope::All)
-            .iter()
-            .map(|f| f.label())
-            .collect();
-    for name in HEAVY_CONFORMANCE {
-        assert!(
-            labels.iter().any(|l| l == name),
-            "{name} is not in the suite: renamed or removed?"
-        );
-    }
 }
 
 /// The parts run `without_allowed_incomplete` per part, which cannot see a stale entry of a grammar the suite no longer holds (a pin bump); this does.
@@ -1174,18 +1151,15 @@ fn every_allowed_incomplete_grammar_is_in_the_suite() {
 }
 
 #[test]
-fn the_heavy_and_rest_conformance_parts_cover_every_grammar_once() {
+fn the_conformance_parts_cover_every_grammar_once() {
     let labels: Vec<String> =
         pg_conformance_fixtures::discover_scoped(pg_conformance_fixtures::ConformanceScope::All)
             .iter()
             .map(|f| f.label())
             .collect();
     let mut seen = vec![0u32; labels.len()];
-    for i in conformance_part_indices(&labels, ConformancePart::Heavy) {
-        seen[i] += 1;
-    }
-    for (lo, hi) in parts::CONFORMANCE_REST_PARTS {
-        for i in conformance_part_indices(&labels, ConformancePart::Rest(lo, hi)) {
+    for part in parts::CONFORMANCE_REST_PARTS {
+        for i in conformance_part_indices(&labels, part) {
             seen[i] += 1;
         }
     }
