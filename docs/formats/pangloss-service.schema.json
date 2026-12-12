@@ -3076,6 +3076,14 @@
               "const": "suggest",
               "type": "string"
             },
+            "phonetic": {
+              "default": null,
+              "description": "Whether a grammar group tries the sound-alike tiers: one phonetic change before edit-1, two changes or one plus an ordinary edit before edit-2. Absent is true; `false` skips both and answers as before they existed. A grammar that states no sound-alike pair has no such tiers either way. A dictionary group ignores it.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "schemaVersion": {
               "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
               "format": "uint32",
@@ -4545,7 +4553,7 @@
           ]
         },
         "limits": {
-          "description": "What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`, `cost_candidates_capped` (the candidate pool of a `costTable` request reached its cap) and `cost_generation_stopped` (its generation ran out of its half of `timeoutMs`); and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (the edit-1 ball overran its share of the time) or `ball_undecided`.",
+          "description": "What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`, `phonetic_one_change_capped` and `phonetic_two_changes_capped` (a phonetic tier's list was cut to its best candidates), `cost_candidates_capped` (the candidate pool of a `costTable` request reached its cap) and `cost_generation_stopped` (its generation ran out of its half of `timeoutMs`); and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (the edit-1 ball overran its share of the time) or `ball_undecided`.",
           "items": {
             "type": "string"
           },
@@ -4586,7 +4594,7 @@
           "description": "Why the search stopped early: `deadline`, `cancelled`, `max_suggestions`, or `work_limit` (a `costTable` request's candidate pool reached its cap, `cost_candidates_capped`). A pool whose generation ran out of time (`cost_generation_stopped`) says `deadline`."
         },
         "suggestions": {
-          "description": "A grammar's, by tier (case and diacritic, edit-1, edit-2), then `cost`, then word with a `costTable`, or generation order without one (every edit costs the same inside a tier). A dictionary's: the pack's order with candidates containing whitespace after every single-word candidate.",
+          "description": "A grammar's, by tier (case and diacritic, phonetic one change, edit-1, phonetic two changes, edit-2), then `cost`, then word with a `costTable`, or generation order without one (every edit costs the same inside a tier). A dictionary's: the pack's order with candidates containing whitespace after every single-word candidate.",
           "items": {
             "$ref": "#/definitions/Suggestion"
           },
@@ -4647,7 +4655,7 @@
           "type": "array"
         },
         "cost": {
-          "description": "Total cost of the suggestion, always present; lower is better. Case and diacritic variants cost 0. An edit costs the sum of its edits' costs in the request's `costTable`, or 1.0 per edit without one. For a dictionary group `cost` is not a sort key: the pack's order stands.",
+          "description": "Total cost of the suggestion, always present; lower is better. Case and diacritic variants cost 0. A phonetic change costs 0.5 whatever the table says, and a phonetic suggestion that also has an ordinary edit adds that edit's cost. An edit costs the sum of its edits' costs in the request's `costTable`, or 1.0 per edit without one. For a dictionary group `cost` is not a sort key: the pack's order stands.",
           "format": "double",
           "type": "number"
         },
@@ -4690,6 +4698,11 @@
         {
           "const": "diacritic",
           "description": "The word with other diacritics.",
+          "type": "string"
+        },
+        {
+          "const": "phonetic",
+          "description": "A sound-alike change the grammar states: `edits` is 1 for one change and 2 for two changes or one plus an ordinary edit.",
           "type": "string"
         },
         {

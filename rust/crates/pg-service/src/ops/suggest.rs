@@ -4,8 +4,10 @@
 //! screen proves unparsable is skipped without a parse. This module owns the request, the language order, the
 //! total deadline and what the answer says about how far the search got.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::iter::Peekable;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -14,16 +16,17 @@ use web_time::{Duration, Instant};
 
 use super::check::{judge, judge_dictionary, validate_languages, CasePolicy, Verdicts};
 use super::suggest_dictionary;
+use super::suggest_phonetic::{self, Asked, Phonetic};
 use crate::bounds::Bounds;
 use crate::candidates::{self, Alphabet, Candidate, Kind, Tier2};
 use crate::cost_table::{self, CostTable, CostTableWire};
 use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
 use crate::session::{Session, SpellingSource};
-use crate::verdict::Status;
+use crate::verdict::{Status, WordVerdict};
 use crate::{ScriptChange, Source, SpellingMark, StopReason};
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 7] = [
+const REQUEST_FIELDS: [&str; 8] = [
     "word",
     "languages",
     "maxSuggestions",
@@ -31,6 +34,7 @@ const REQUEST_FIELDS: [&str; 7] = [
     "timeoutMs",
     "costTable",
     "maxCost",
+    "phonetic",
 ];
 const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
 /// Longest word, in characters, a request may name; edit candidates grow with its length.
@@ -75,6 +79,9 @@ pub struct SuggestRequest {
     /// The most total cost an edit candidate may have, 0 to 200; candidates over it are never made. Needs `costTable`. `maxEdits` still counts raw edits.
     #[serde(default)]
     pub max_cost: Option<f64>,
+    /// Whether a grammar group tries the sound-alike tiers: one phonetic change before edit-1, two changes or one plus an ordinary edit before edit-2. Absent is true; `false` skips both and answers as before they existed. A grammar that states no sound-alike pair has no such tiers either way. A dictionary group ignores it.
+    #[serde(default)]
+    pub phonetic: Option<bool>,
 }
 
 fn out_of_range(field: &str, least: u64, most: u64) -> String {
@@ -129,6 +136,8 @@ pub enum SuggestionKind {
     Case,
     /// The word with other diacritics.
     Diacritic,
+    /// A sound-alike change the grammar states: `edits` is 1 for one change and 2 for two changes or one plus an ordinary edit.
+    Phonetic,
     /// One to two base-letter edits.
     Edit,
 }
@@ -145,7 +154,7 @@ pub struct Suggestion {
     /// The wrong-script letters of the word as sent that this suggestion replaces, which cost nothing. Absent when the word has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<ScriptChange>,
-    /// Total cost of the suggestion, always present; lower is better. Case and diacritic variants cost 0. An edit costs the sum of its edits' costs in the request's `costTable`, or 1.0 per edit without one. For a dictionary group `cost` is not a sort key: the pack's order stands.
+    /// Total cost of the suggestion, always present; lower is better. Case and diacritic variants cost 0. A phonetic change costs 0.5 whatever the table says, and a phonetic suggestion that also has an ordinary edit adds that edit's cost. An edit costs the sum of its edits' costs in the request's `costTable`, or 1.0 per edit without one. For a dictionary group `cost` is not a sort key: the pack's order stands.
     #[serde(rename = "cost", serialize_with = "serialize_cost")]
     #[cfg_attr(feature = "schema", schemars(with = "f64"))]
     pub cost_units: u64,
@@ -183,14 +192,14 @@ pub struct SuggestGroup {
     pub status: SuggestStatus,
     /// The most edits this group's search made: for a grammar `maxEdits` (at most 1 without the screen), for a dictionary `maxEdits` capped by the pack manifest's `max_edit_distance`.
     pub max_edits_applied: u64,
-    /// A grammar's, by tier (case and diacritic, edit-1, edit-2), then `cost`, then word with a `costTable`, or generation order without one (every edit costs the same inside a tier). A dictionary's: the pack's order with candidates containing whitespace after every single-word candidate.
+    /// A grammar's, by tier (case and diacritic, phonetic one change, edit-1, phonetic two changes, edit-2), then `cost`, then word with a `costTable`, or generation order without one (every edit costs the same inside a tier). A dictionary's: the pack's order with candidates containing whitespace after every single-word candidate.
     pub suggestions: Vec<Suggestion>,
     /// True when every candidate the request allowed was tried.
     pub complete: bool,
     /// Why the search stopped early: `deadline`, `cancelled`, `max_suggestions`, or `work_limit` (a `costTable` request's candidate pool reached its cap, `cost_candidates_capped`). A pool whose generation ran out of time (`cost_generation_stopped`) says `deadline`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<StopReason>,
-    /// What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`, `cost_candidates_capped` (the candidate pool of a `costTable` request reached its cap) and `cost_generation_stopped` (its generation ran out of its half of `timeoutMs`); and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (the edit-1 ball overran its share of the time) or `ball_undecided`.
+    /// What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`, `phonetic_one_change_capped` and `phonetic_two_changes_capped` (a phonetic tier's list was cut to its best candidates), `cost_candidates_capped` (the candidate pool of a `costTable` request reached its cap) and `cost_generation_stopped` (its generation ran out of its half of `timeoutMs`); and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (the edit-1 ball overran its share of the time) or `ball_undecided`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limits: Vec<String>,
     /// Candidates the search reached, screened out or verified.
@@ -266,7 +275,7 @@ pub fn describe() -> Value {
         "request": REQUEST_FIELDS,
         "sources": ["grammar", "dictionary", "fieldworks"],
         "statuses": ["suggestions", "none", "accepted", "unknown-language"],
-        "kinds": ["case", "diacritic", "edit", "script"],
+        "kinds": ["case", "diacritic", "phonetic", "edit", "script"],
         "errors": ERROR_CODES,
         "stopReasons": StopReason::codes(&[StopReason::Deadline, StopReason::Cancelled, StopReason::MaxSuggestions, StopReason::WorkLimit]),
         "limits": {
@@ -340,6 +349,8 @@ struct Search<'a> {
     more_after_full: bool,
     /// The word's wrong-script swaps, which every suggestion lists.
     swaps: Vec<ScriptChange>,
+    /// Verdicts the accepted pre-check already has, by wordform: a candidate it judged `misspelled` (the lowercase of the word, which the case candidate is) is not asked again.
+    prior: HashMap<String, Arc<WordVerdict>>,
     #[cfg(feature = "screen")]
     use_ball: bool,
     /// The ball screen's survivors for the edit tier now running; `None` screens candidate by candidate.
@@ -374,6 +385,7 @@ impl<'a> Search<'a> {
             pool_cut: None,
             more_after_full: false,
             swaps: Vec::new(),
+            prior: HashMap::new(),
             #[cfg(feature = "screen")]
             use_ball: screening.ball,
             #[cfg(feature = "screen")]
@@ -434,6 +446,14 @@ impl<'a> Search<'a> {
     #[cfg(not(feature = "screen"))]
     fn ball_screen(&mut self, _word: &str, _alphabet: &Alphabet, _edits: u8, _limit: Duration) {}
 
+    /// Ends the ball for the tiers that follow: a phonetic word need not lie within the ball's edit distance, and the ball excludes whatever it does not hold.
+    fn drop_ball(&mut self) {
+        #[cfg(feature = "screen")]
+        {
+            self.ball = None;
+        }
+    }
+
     /// The candidates of an edit tier the ball excludes, by position; `None` without a ball.
     #[cfg(feature = "screen")]
     fn ball_rejects(&self, chunk: &[Candidate]) -> Option<Vec<bool>> {
@@ -441,6 +461,8 @@ impl<'a> Search<'a> {
         let Ok(screen) = self.session.screen(&pg_cascade::Interrupt::never()) else {
             return None;
         };
+        #[cfg(test)]
+        crate::verdict::asked::screened(chunk);
         Some(
             chunk
                 .iter()
@@ -472,6 +494,8 @@ impl<'a> Search<'a> {
         let Ok(screen) = self.session.screen(&pg_cascade::Interrupt::never()) else {
             return rejected;
         };
+        #[cfg(test)]
+        crate::verdict::asked::screened(chunk);
         let ran = screen.run(
             &words,
             &[],
@@ -510,7 +534,10 @@ impl<'a> Search<'a> {
             return Some(false);
         }
         let bounds = self.bounds.within(self.remaining());
-        let verdict = self.session.check_word_bounded(&candidate.word, &bounds);
+        let verdict = match self.prior.get(&candidate.word) {
+            Some(known) if known.status == Status::Misspelled => Arc::clone(known),
+            _ => self.session.check_word_bounded(&candidate.word, &bounds),
+        };
         self.verified += 1;
         if verdict.cancelled {
             self.stop = Some(StopReason::Cancelled);
@@ -594,6 +621,7 @@ impl<'a> Search<'a> {
                     kind: match candidate.kind {
                         Kind::Case => SuggestionKind::Case,
                         Kind::Diacritic => SuggestionKind::Diacritic,
+                        Kind::Phonetic => SuggestionKind::Phonetic,
                         Kind::Edit => SuggestionKind::Edit,
                     },
                     edits: candidate.edits,
@@ -716,6 +744,7 @@ fn search_language(
         search.stop = Some(StopReason::Cancelled);
         return group(search, SuggestStatus::None);
     }
+    search.prior = std::mem::take(&mut verdicts.seen);
 
     // Wrong-script letters are swapped first; every later tier searches from the swapped word.
     let analysis = session.script_inventory().analyse(sent);
@@ -742,6 +771,28 @@ fn search_language(
     if !search.run_tier(tier0.into_iter(), max_edits >= 1) || max_edits == 0 {
         return group(search, status);
     }
+    // The phonetic tiers (#1188): a grammar that states no sound-alike pair, or a request with `phonetic: false`, has none, and every line below that mentions them is then inert.
+    let mut phonetic = if request.phonetic.unwrap_or(true) {
+        Phonetic::new(session)
+    } else {
+        None
+    };
+    let max_cost = costing.and_then(|c| c.max_cost);
+    // The request's one seen-set: every word a tier has taken, so the edit tiers never ask again what a phonetic tier asked.
+    let asked: Asked = RefCell::new(if phonetic.is_some() {
+        seen.clone()
+    } else {
+        HashSet::new()
+    });
+    if let Some(p) = phonetic.as_mut() {
+        let (first, cut) = p.first_tier(&word, &asked, max_cost);
+        if cut {
+            search.note(suggest_phonetic::ONE_CHANGE_CAPPED.to_string());
+        }
+        if !search.run_tier(first.into_iter(), true) {
+            return group(search, status);
+        }
+    }
     // Edit 1 is the guaranteed tier: its ball gets half the time left, so one that overruns leaves edit 1 to the per-candidate screen with the rest.
     search.ball_screen(&word, &alphabet, 1, search.remaining() / 2);
     if let Some(costing) = costing {
@@ -766,9 +817,36 @@ fn search_language(
             search.note("cost_generation_stopped".to_string());
         }
         search.pool_cut = pool_cut_reason(pool.capped, pool.stopped, bounds.is_cancelled());
-        let (edit1, edit2): (Vec<Candidate>, Vec<Candidate>) =
+        let (mut edit1, mut edit2): (Vec<Candidate>, Vec<Candidate>) =
             pool.candidates.into_iter().partition(|c| c.edits == 1);
-        if !search.run_tier(edit1.into_iter(), !edit2.is_empty()) || edit2.is_empty() {
+        let second_tier = phonetic
+            .as_ref()
+            .is_some_and(|p| max_edits >= 2 && p.has_second_tier());
+        if phonetic.is_some() {
+            // The pool was made from the tier-0 words alone, so a phonetic word's own edits are in it. Edit-1 drops the words tier 0.5 took and takes the rest.
+            let mut taken = asked.borrow_mut();
+            edit1.retain(|c| taken.insert(c.word.clone()));
+        }
+        if !search.run_tier(edit1.into_iter(), !edit2.is_empty() || second_tier) {
+            return group(search, status);
+        }
+        if let (Some(p), true) = (&phonetic, max_edits >= 2) {
+            // Tier 1.5: two phonetic changes, then one plus an ordinary edit, cheapest first. Its words are no longer edit-2 words.
+            search.drop_ball();
+            let (mut tier, cut) = p.two_changes(&word, &asked, max_cost);
+            if cut {
+                search.note(suggest_phonetic::TWO_CHANGES_CAPPED.to_string());
+            }
+            tier.extend(p.mixed_costed(&alphabet, &asked, &costing.table, max_cost));
+            tier.sort_by_key(|c| c.cost);
+            edit2.retain(|c| !asked.borrow().contains(&c.word));
+            if !search.run_tier(tier.into_iter(), !edit2.is_empty()) {
+                return group(search, status);
+            }
+        } else if phonetic.is_some() {
+            edit2.retain(|c| !asked.borrow().contains(&c.word));
+        }
+        if edit2.is_empty() {
             return group(search, status);
         }
         search.ball_screen(&word, &alphabet, 2, Duration::MAX);
@@ -784,11 +862,32 @@ fn search_language(
             cost: u64::from(edits) * cost_table::UNIT,
         }
     };
-    if !search.run_tier(edit1.iter().cloned().map(as_edit(1)), max_edits >= 2) || max_edits == 1 {
+    // Without phonetic tiers the lists are as they always were; with them, edit-1 skips what tier 0.5 took and claims the rest as it is read.
+    let on = phonetic.is_some();
+    let edit1_tier = edit1
+        .iter()
+        .filter(|w| !on || asked.borrow_mut().insert((*w).clone()))
+        .cloned()
+        .map(as_edit(1));
+    if !search.run_tier(edit1_tier, max_edits >= 2) || max_edits == 1 {
         return group(search, status);
     }
+    if let Some(p) = &phonetic {
+        search.drop_ball();
+        let (two, cut) = p.two_changes(&word, &asked, None);
+        if cut {
+            search.note(suggest_phonetic::TWO_CHANGES_CAPPED.to_string());
+        }
+        let tier = two.into_iter().chain(p.mixed_lazy(&alphabet, &asked));
+        if !search.run_tier(tier, true) {
+            return group(search, status);
+        }
+    }
     search.ball_screen(&word, &alphabet, 2, Duration::MAX);
-    search.run_tier(Tier2::new(&edit1, &alphabet, seen).map(as_edit(2)), false);
+    let edit2_tier = Tier2::new(&edit1, &alphabet, seen)
+        .filter(|w| !on || !asked.borrow().contains(w))
+        .map(as_edit(2));
+    search.run_tier(edit2_tier, false);
     group(search, status)
 }
 
@@ -996,6 +1095,10 @@ fn run_pooled(
 #[cfg(test)]
 #[path = "suggest_cost_order_tests.rs"]
 mod cost_order_tests;
+
+#[cfg(test)]
+#[path = "suggest_phonetic_tests.rs"]
+mod phonetic_tests;
 
 #[cfg(all(test, feature = "screen"))]
 #[path = "suggest_ball_tests.rs"]

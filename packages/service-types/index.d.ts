@@ -345,6 +345,10 @@ export type Request =
       maxWork?: number | null;
       op: "suggest";
       /**
+       * Whether a grammar group tries the sound-alike tiers: one phonetic change before edit-1, two changes or one plus an ordinary edit before edit-2. Absent is true; `false` skips both and answers as before they existed. A grammar that states no sound-alike pair has no such tiers either way. A dictionary group ignores it.
+       */
+      phonetic?: boolean | null;
+      /**
        * The contract version the caller was written against. Absent means current; greater than the server's is
        * `unsupported_version`.
        */
@@ -669,7 +673,7 @@ export type SuggestStatus = "suggestions" | "none" | "accepted" | "unknown-langu
 /**
  * What kind of change a suggestion is.
  */
-export type SuggestionKind = "script" | "case" | "diacritic" | "edit";
+export type SuggestionKind = "script" | "case" | "diacritic" | "phonetic" | "edit";
 /**
  * Whether the candidate screen backed the search.
  */
@@ -1689,7 +1693,7 @@ export interface SuggestGroup {
    */
   language?: string | null;
   /**
-   * What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`, `cost_candidates_capped` (the candidate pool of a `costTable` request reached its cap) and `cost_generation_stopped` (its generation ran out of its half of `timeoutMs`); and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (the edit-1 ball overran its share of the time) or `ball_undecided`.
+   * What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`, `phonetic_one_change_capped` and `phonetic_two_changes_capped` (a phonetic tier's list was cut to its best candidates), `cost_candidates_capped` (the candidate pool of a `costTable` request reached its cap) and `cost_generation_stopped` (its generation ran out of its half of `timeoutMs`); and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (the edit-1 ball overran its share of the time) or `ball_undecided`.
    */
   limits?: string[];
   /**
@@ -1710,7 +1714,7 @@ export interface SuggestGroup {
    */
   stopReason?: StopReason | null;
   /**
-   * A grammar's, by tier (case and diacritic, edit-1, edit-2), then `cost`, then word with a `costTable`, or generation order without one (every edit costs the same inside a tier). A dictionary's: the pack's order with candidates containing whitespace after every single-word candidate.
+   * A grammar's, by tier (case and diacritic, phonetic one change, edit-1, phonetic two changes, edit-2), then `cost`, then word with a `costTable`, or generation order without one (every edit costs the same inside a tier). A dictionary's: the pack's order with candidates containing whitespace after every single-word candidate.
    */
   suggestions: Suggestion[];
   /**
@@ -1727,7 +1731,7 @@ export interface Suggestion {
    */
   changes?: ScriptChange[];
   /**
-   * Total cost of the suggestion, always present; lower is better. Case and diacritic variants cost 0. An edit costs the sum of its edits' costs in the request's `costTable`, or 1.0 per edit without one. For a dictionary group `cost` is not a sort key: the pack's order stands.
+   * Total cost of the suggestion, always present; lower is better. Case and diacritic variants cost 0. A phonetic change costs 0.5 whatever the table says, and a phonetic suggestion that also has an ordinary edit adds that edit's cost. An edit costs the sum of its edits' costs in the request's `costTable`, or 1.0 per edit without one. For a dictionary group `cost` is not a sort key: the pack's order stands.
    */
   cost: number;
   /**
