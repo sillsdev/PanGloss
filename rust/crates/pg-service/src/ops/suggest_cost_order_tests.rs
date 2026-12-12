@@ -35,6 +35,7 @@ fn costing() -> Costing {
     Costing {
         table: wire.compiled().unwrap(),
         max_cost: None,
+        pool_cap: candidates::MAX_COSTED_CANDIDATES,
     }
 }
 
@@ -145,6 +146,7 @@ fn a_deadline_that_cuts_the_pool_loses_only_the_costliest() {
         verified: 0,
         screened_out: 0,
         stop: None,
+        pool_cut: None,
         more_after_full: false,
         swaps: Vec::new(),
         #[cfg(feature = "screen")]
@@ -213,4 +215,15 @@ fn a_cost_table_on_a_wrong_script_word_searches_from_the_swapped_word() {
     let plain = ask(None);
     assert!(plain.iter().any(|(word, _, _)| word == "tay"), "{plain:?}");
     assert_eq!(ask(Some(table)), plain);
+}
+
+#[test]
+fn a_cut_pool_names_why_it_is_incomplete() {
+    use super::pool_cut_reason as why;
+    assert_eq!(why(false, false, false), None);
+    assert_eq!(why(true, false, false), Some(StopReason::WorkLimit));
+    assert_eq!(why(false, true, false), Some(StopReason::Deadline));
+    assert_eq!(why(false, true, true), Some(StopReason::Cancelled));
+    // the clock outranks the cap: it is the reason more candidates were never made
+    assert_eq!(why(true, true, false), Some(StopReason::Deadline));
 }
