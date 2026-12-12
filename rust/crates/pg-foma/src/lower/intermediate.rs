@@ -41,14 +41,14 @@ struct RhsUpdate {
     source: UpdateSource,
 }
 
-/// Which rows an output node is made from: those compatible with the focus node it rewrites, or none for a created segment, which is its `fresh` row alone.
+/// Which base rows an output node rewrites: those compatible with the focus node it rewrites, or none for a created segment; its own `fresh` row is always an output.
 /// The rows stay a superset of what synthesis reaches; `docs/design/joint-closure-focus.md` has the proof and `a_rule_rewrites_only_rows_of_its_focus_class` pins it.
 enum UpdateSource {
-    /// The node rewrites the segment focus node `k` matched: only rows compatible with that node (its lanes here) are bases, and the node's `fresh` row is not an output.
+    /// The node rewrites the segment focus node `k` matched: only rows compatible with that node (its lanes here) are bases.
     Focus(Vec<u64>),
     /// The node is built from nothing: the `fresh` row is the whole output and no base row feeds it.
     Created,
-    /// The focus has no node-by-node correspondence to the output (a quantified or multi-segment focus, or a grammar without features, where rows match by spelling), so every row is a base and the fresh row an output.
+    /// The focus has no node-by-node correspondence to the output (a quantified or multi-segment focus, or a grammar without features, where rows match by spelling), so every row is a base.
     Unrestricted,
 }
 
@@ -63,11 +63,6 @@ impl RhsUpdate {
             UpdateSource::Created => false,
             UpdateSource::Unrestricted => true,
         }
-    }
-
-    /// Whether the node's `fresh` row is one of its outputs.
-    fn creates(&self) -> bool {
-        !matches!(self.source, UpdateSource::Focus(_))
     }
 
     fn apply(&self, base: &[u64], type_lane: usize) -> Vec<u64> {
@@ -214,7 +209,7 @@ impl IntermediateBundles {
             }
         }
         let (modifies, inserts) = Self::morphology_actions(g, table_id, width, type_lane);
-        for (rule, update) in updates.iter().filter(|(_, update)| update.creates()) {
+        for (rule, update) in &updates {
             result.evidence.transfer_visits += 1;
             result.intern(update.apply(&update.fresh, type_lane), rule)?;
         }
