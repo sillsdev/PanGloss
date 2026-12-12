@@ -1,7 +1,8 @@
 <#
   .DESCRIPTION
   Covers: the pure logic in rust/tools/_instruction-compare.ps1 behind instruction-compare.ps1 -- verdicts (Welch interval,
-  critical t, verdict classes), per-round startup subtraction, signature comparison, and the refusals. Starts no process and reads no trace.
+  critical t, verdict classes), per-round startup subtraction, signature comparison, and the refusals. Reads no trace; its one process is a child pwsh
+  that must refuse a bad -Command suggest option before touching a binary.
 #>
 . "$PSScriptRoot\_test-harness.ps1"
 . "$PSScriptRoot\..\_instruction-compare.ps1"
@@ -750,6 +751,131 @@ Test-Case 'the PMC run is wrapped by Invoke-PmcCollection and checks for a live 
     $src = Get-Content -Raw "$PSScriptRoot\..\instruction-compare.ps1"
     Assert-True ($src -match 'Invoke-PmcCollection') 'instruction-compare.ps1 must call Invoke-PmcCollection'
     Assert-True ($src.IndexOf('Assert-NoActiveWprSession') -lt $src.IndexOf('Invoke-PmcCollection')) 'session check must precede start'
+}
+
+Test-Case 'typo generator: splitmix64 matches its reference stream, OSA counts a transposition as one, candidates sit at the asked distance and repeat for a seed' {
+    $r = [PgTypoRng]::new(0)
+    Assert-Equal ([uint64]16294208416658607535) $r.Next()
+    Assert-Equal 1 ([PgTypo]::Osa([PgTypo]::CodePoints('abcd'), [PgTypo]::CodePoints('abdc')))
+    Assert-Equal 2 ([PgTypo]::Osa([PgTypo]::CodePoints('abcd'), [PgTypo]::CodePoints('bcda')))
+    $alphabet = [int[]][char[]]'abcdefg'
+    foreach ($e in 1, 2) {
+        $a = [PgTypo]::Candidates([PgTypoRng]::new(1059), 'abcdef', $alphabet, $e, 20)
+        $b = [PgTypo]::Candidates([PgTypoRng]::new(1059), 'abcdef', $alphabet, $e, 20)
+        Assert-True ($a.Count -gt 0) "no candidate at edit $e"
+        Assert-Equal ($a -join ',') ($b -join ',') 'same seed, same candidates'
+        foreach ($c in $a) { Assert-Equal $e ([PgTypo]::Osa([PgTypo]::CodePoints('abcdef'), [PgTypo]::CodePoints($c))) "candidate at edit $e" }
+    }
+    $shuf = [PgTypo]::Shuffle([string[]]@('a', 'b', 'c', 'd', 'e'), [PgTypoRng]::new(1059))
+    Assert-Equal 'a,b,c,d,e' (($shuf | Sort-Object) -join ',') 'a shuffle is a permutation'
+}
+
+Test-Case 'suggest source words: NFC, 4 to 14 letters, distinct, from the first column only' {
+    $dir = New-TestTempDir
+    try {
+        $f = Write-Batch $dir 'w.tsv' @("abcd`t9", "abcd`t1", "ab`t3", "abc1`t2", "abcdefghijklmnop`t1", "form`tcount", "efgh`t4")
+        $w = @(Get-SuggestSourceWords -Path $f -Seed 1059)
+        Assert-Equal 'abcd,efgh' (($w | Sort-Object) -join ',')
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
+}
+
+Test-Case 'serve check lines chunk at 64 words and read back one flag per word' {
+    $words = [string[]]@(1..130 | ForEach-Object { "w$_" })
+    $lines = @(New-ServeCheckLines -Words $words)
+    Assert-Equal 3 $lines.Count
+    Assert-Equal 64 @(($lines[0] | ConvertFrom-Json).checks).Count
+    Assert-Equal 2 @(($lines[2] | ConvertFrom-Json).checks).Count
+    $dir = New-TestTempDir
+    try {
+        $f = Write-Batch $dir 'r.jsonl' @('{"type":"ready"}', '{"type":"result","results":[{"status":"accepted"},{"status":"unknown"}]}', '{"type":"result","results":[{"status":"accepted"}]}')
+        Assert-Equal 'True,False,True' ((Read-ServeAccepted $f) -join ',')
+        $e = Write-Batch $dir 'e.jsonl' @('{"type":"error","code":"bad_request"}')
+        $threw = $false; try { Read-ServeAccepted $e | Out-Null } catch { $threw = $true }
+        Assert-True $threw 'an error line must refuse'
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
+}
+
+Test-Case 'suggest signatures drop the request word, id, hashes and times but keep the suggestions; a differing one is named without its words' {
+    $dir = New-TestTempDir
+    try {
+        $mk = { param($sug, $ms, $hash) '{"configHash":"' + $hash + '","grammarId":"g' + $hash + '","id":"s1","maxEditsApplied":1,"op":"suggest","results":[{"candidatesTried":10,"complete":true,"elapsedMs":' + $ms + ',"screenedOut":7,"status":"suggestions","suggestions":' + $sug + ',"verified":3}],"screen":"used","type":"result","word":"typo"}' }
+        $a = Write-Batch $dir 'a.jsonl' @('{"type":"ready","loadMs":5}', (& $mk '[{"edits":1,"kind":"edit","word":"secretone"}]' 12 'aa'))
+        $b = Write-Batch $dir 'b.jsonl' @('{"type":"ready","loadMs":9}', (& $mk '[{"edits":1,"kind":"edit","word":"secretone"}]' 99 'bb'))
+        $c = Write-Batch $dir 'c.jsonl' @('{"type":"ready"}', (& $mk '[{"edits":1,"kind":"edit","word":"secrettwo"},{"edits":1,"kind":"edit","word":"x"}]' 12 'aa'))
+        $sa = Read-SuggestSignatures $a; $sb = Read-SuggestSignatures $b; $sc = Read-SuggestSignatures $c
+        Assert-Equal 0 (Compare-BatchSignatures -Before $sa -After $sb).Differ
+        Assert-Equal 1 (Compare-BatchSignatures -Before $sa -After $sc).Differ
+        Assert-True ($sa[0] -match 'secretone' -and $sa[0] -notmatch 'typo' -and $sa[0] -notmatch 'elapsedMs')
+        $note = (Get-SuggestDiffNote -Before $sa -After $sc) -join "`n"
+        Assert-True ($note -match 'results\[0\]\.suggestions 1 -> 2' -and $note -notmatch 'secret') $note
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
+}
+
+Test-Case 'a suggest run is a measurement only with the screen used and no deadline stop' {
+    $ok = [PSCustomObject]@{ screen = 'used'; results = @([PSCustomObject]@{ candidatesTried = 4; verified = 1; screenedOut = 3; limits = @() }) }
+    Assert-True ($null -eq (Get-SuggestRunProblem -Answers @($ok) -Label 'x'))
+    $t = Get-SuggestTotals -Answers @($ok, $ok)
+    Assert-Equal 8 $t.Tried; Assert-Equal 6 $t.ScreenedOut
+    $noScreen = [PSCustomObject]@{ screen = 'unavailable'; results = @() }
+    Assert-True ((Get-SuggestRunProblem -Answers @($ok, $noScreen) -Label 'full run') -match "full run, request 2: screen is 'unavailable'")
+    $late = [PSCustomObject]@{ screen = 'used'; results = @([PSCustomObject]@{ stopReason = 'deadline' }) }
+    Assert-True ((Get-SuggestRunProblem -Answers @($late) -Label 'x') -match 'deadline')
+}
+
+Test-Case '-MaxEdits: a comma string or a list parses to the distinct distances 1 and 2, in order; anything else throws' {
+    Assert-Equal '1,2' ((ConvertTo-MaxEditsList -Values @('1,2')) -join ',')
+    Assert-Equal '2,1' ((ConvertTo-MaxEditsList -Values @('2', '1')) -join ',')
+    Assert-Equal '1' ((ConvertTo-MaxEditsList -Values @('1')) -join ',')
+    Assert-Equal '1,2' ((ConvertTo-MaxEditsList -Values @('1,1', '2,1')) -join ',') 'duplicates make one unit'
+    foreach ($bad in @('3', 'x', '0', '1,3')) {
+        $threw = $false; try { ConvertTo-MaxEditsList -Values @($bad) | Out-Null } catch { $threw = $true }
+        Assert-True $threw "-MaxEdits '$bad' must throw"
+    }
+    $threw = $false; try { ConvertTo-MaxEditsList -Values @() | Out-Null } catch { $threw = $true }
+    Assert-True $threw 'no distance must throw'
+}
+
+Test-Case 'a suggest run stopped on timed_out is refused, and a max_suggestions stop is a normal answer' {
+    $timed = [PSCustomObject]@{ screen = 'used'; results = @([PSCustomObject]@{ stopReason = 'none'; limits = @('timed_out') }) }
+    Assert-True ((Get-SuggestRunProblem -Answers @($timed) -Label 'x') -match 'deadline')
+    $capped = [PSCustomObject]@{ screen = 'used'; results = @([PSCustomObject]@{ complete = $false; stopReason = 'max_suggestions'; limits = @('ball_capped'); candidatesTried = 9; verified = 2; screenedOut = 7 }) }
+    Assert-True ($null -eq (Get-SuggestRunProblem -Answers @($capped) -Label 'x')) 'max_suggestions with complete false and a ball_capped note is not a refusal'
+}
+
+Test-Case 'the probe keeps typos that finish inside their deadline, drops deadline stops, and refuses a screen that was not used' {
+    $ok = [PSCustomObject]@{ screen = 'used'; results = @([PSCustomObject]@{ stopReason = 'none'; limits = @() }) }
+    $late = [PSCustomObject]@{ screen = 'used'; results = @([PSCustomObject]@{ stopReason = 'deadline'; limits = @() }) }
+    $kept = @(Select-ProbedTypos -Typos @('a', 'b', 'c', 'd') -Answers @($ok, $late, $ok, $late) -Label 'g E1')
+    Assert-Equal 'a,c' ($kept -join ',')
+    $none = @(Select-ProbedTypos -Typos @('a') -Answers @($late) -Label 'g E1')
+    Assert-Equal 0 $none.Count
+    $unavailable = [PSCustomObject]@{ screen = 'unavailable'; results = @() }
+    $msg = $null; try { Select-ProbedTypos -Typos @('a', 'b') -Answers @($ok, $unavailable) -Label 'g E1' | Out-Null } catch { $msg = $_.Exception.Message }
+    Assert-True ($msg -match 'probe request 2' -and $msg -match "screen is 'unavailable'") "got: $msg"
+    $msg = $null; try { Select-ProbedTypos -Typos @('a', 'b') -Answers @($ok) -Label 'g E1' | Out-Null } catch { $msg = $_.Exception.Message }
+    Assert-True ($msg -match 'answered 1 of 2') "got: $msg"
+}
+
+Test-Case 'a low per-word share for suggest says to raise -TypoCount, not -WordRepeat' {
+    $p = Get-PerWordShareProblem -SharePercent 2.3 -MinPercent 10 -Requests
+    Assert-True ($p -match '-TypoCount' -and $p -match 'not valid for suggest') $p
+    Assert-True ($null -eq (Get-PerWordShareProblem -SharePercent 40 -MinPercent 10 -Requests))
+}
+
+Test-Case 'suggest refuses -WordRepeat above 1, a -MaxEdits other than 1 and 2, and a -TypoCount under 2, before measuring anything' {
+    $dir = New-TestTempDir
+    try {
+        $f = Write-Batch $dir 'x.txt' @('x')
+        $script = Join-Path $PSScriptRoot '..\instruction-compare.ps1'
+        $pwsh = (Get-Process -Id $PID).Path
+        $run = { param($more) $out = & $pwsh -NoProfile -File $script -Before $f -After $f -Command suggest -Grammars $f -Words $f @more 2>&1; [PSCustomObject]@{ Code = $LASTEXITCODE; Text = ($out -join "`n") } }
+        $r = & $run @('-WordRepeat', '2')
+        Assert-True ($r.Code -eq 2 -and $r.Text -match 'REFUSED: -WordRepeat is not valid for -Command suggest') $r.Text
+        $r = & $run @('-MaxEdits', '3')
+        Assert-True ($r.Code -eq 2 -and $r.Text -match "-MaxEdits are 1 and/or 2, not '3'") $r.Text
+        $r = & $run @('-TypoCount', '1')
+        Assert-True ($r.Code -eq 2 -and $r.Text -match '-TypoCount is at least 2') $r.Text
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
 }
 
 Write-TestSummary

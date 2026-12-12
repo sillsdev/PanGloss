@@ -199,6 +199,24 @@ not optimizing grammars, we are optimizing the FST creation." Every screen PR is
   `SCCACHE_SERVER_PORT=4326` and `SCCACHE_DIR=H:\cargo-build-cache\sccache`, run `sccache --show-stats`, and confirm the cache location is the H:\ path
   before building; `pg.ps1` currently ignores the port, so build with direct cargo under those variables or use release binaries. Never stop the WSL server.
 
+## Suggest (`pangloss serve`, `suggest` requests)
+
+The speller's edit-tier search, measured the way screen is: Windows PMC only, one-word runs subtracted, the three component verdicts as information and the amortised verdict as OVERALL.
+`instruction-compare.ps1 -Command suggest -Before <exe> -After <exe> -Set tam,sme -Root <private root> -MaxEdits 1,2 -TypoCount 30`.
+
+- Each run is one `serve --project <grammar>` fed suggest requests on stdin; the "one-word" run is the first request alone, so build+load is
+  grammar load + screen build + one search. Each grammar x edit distance is a unit with its own verdicts.
+- Typos are generated from the grammar's word list (seed 1059, the `speller_measure.rs` rules) and kept only if `check` on the Before binary
+  rejects them; text goes to the temp directory only, never the output.
+- Compared between sides and repeats: the whole answer minus the word, id, version hashes and times. A screen not `used`, a deadline stop, a
+  non-result answer, or fewer than `-TypoCount` typos is a refusal. Both binaries need `serve` and `screen` in `--describe`.
+- The amortised OVERALL counts requests: `-AmortiseWords N` (default 1000) judges cost(N) = build+load + N x per-request, per-request being the full run
+  minus the first request alone over the list's other requests. 1000 requests is a long speller session; lower it to the session length that matters.
+- `-WordRepeat` is refused for suggest: requests in one run share the session's verdict cache, so a repeated request is cheap and says nothing about the
+  change. Raise `-TypoCount` to lift a per-word share under `-MinPerWordShare`. The shared cache is the same on both sides, so the comparison is valid,
+  but per-request cost depends on the requests before it.
+- The exit codes are as for screen. `candidatesTried`, `verified` and `screenedOut` are printed per side.
+
 ## Expected wall per grammar (one side, 1 thread, loaded box)
 
 | grammar | wall |
