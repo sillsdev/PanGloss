@@ -44,7 +44,7 @@ fn emit_git_watch(root: &Path, path: &str, is_ref: bool) {
     }
 }
 
-// A new worktree's `.git` file postdates a restored seed's output, so this reruns once and re-records this worktree's own git watches.
+// Assumes a new worktree's `.git` file postdates the restored seed's output, so this reruns once and re-records its own git watches; a worktree made before a newer seed was restored into it keeps the seed's watches.
 fn emit_gitfile_watch(root: &Path) {
     let gitfile = root.join(".git");
     if gitfile.is_file() {
