@@ -162,6 +162,23 @@ impl Morpher {
             .collect()
     }
 
+    /// The fewest morphemes any reading synthesised from the analysis word `aw` can have, the stems ranking key: its root, one morpheme for each distinct affix or realizational rule it unapplied, and one for the compounding non-heads (every non-head root may be the same morpheme). A rule applied twice gives one morpheme, since a reading lists each allomorph once, so this is the distinct rules, not `mrule_app_index`, which counts every application, and a compounding rule has no morpheme of its own.
+    pub(super) fn morpheme_floor(&self, aw: &Word) -> usize {
+        let mut rules: Vec<MRuleId> = aw
+            .trail
+            .counted_rules()
+            .filter(|id| {
+                !matches!(
+                    self.g.mrules[id.0 as usize],
+                    pg_grammar_model::model::MorphRuleDef::Compounding(_)
+                )
+            })
+            .collect();
+        rules.sort_unstable();
+        rules.dedup();
+        1 + rules.len() + usize::from(!aw.non_heads().is_empty())
+    }
+
     /// The signature's morpheme half, `+`-joined; `MorphemeId::GUESSED` has no `Grammar::morphemes` row, so it resolves from the runtime root's own text instead.
     pub(super) fn morpheme_join(&self, w: &Word) -> String {
         let g = self.g.as_ref();

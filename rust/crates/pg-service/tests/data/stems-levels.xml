@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Repeated, realizational and compounding rules in one stratum, so that the number of rules a reading unapplied and the number of morphemes it has differ: `-c` applies up to three times and is one morpheme however often, `-s` is realizational, `cr` compounds the root `n` after the head, and `-b` is required, in the final template. -->
+<HermitCrabInput>
+  <Language>
+    <Name>StemsLevels</Name>
+    <PartsOfSpeech><PartOfSpeech id="n"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t">
+      <Name>T</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="x"><Representations><Representation>x</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="b"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="c"><Representations><Representation>c</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s"><Representations><Representation>s</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="n"><Representations><Representation>n</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses><SegmentNaturalClass id="nc"><Name>Any</Name><Segment segment="x" /><Segment segment="b" /><Segment segment="c" /><Segment segment="s" /><Segment segment="n" /></SegmentNaturalClass></NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="mrC rrS cr">
+        <Name>S</Name>
+        <MorphologicalRuleDefinitions>
+    <MorphologicalRule id="mrB">
+      <Name>mrB</Name>
+      <MorphologicalSubrules>
+        <MorphologicalSubrule>
+          <MorphologicalInput><PhoneticSequence id="stem"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="nc" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><CopyFromInput index="stem" /><InsertSegments><PhoneticShape>b</PhoneticShape></InsertSegments></MorphologicalOutput>
+        </MorphologicalSubrule>
+      </MorphologicalSubrules>
+      <MorphemeId>mrB</MorphemeId>
+    </MorphologicalRule>
+    <MorphologicalRule id="mrC" multipleApplication="3">
+      <Name>mrC</Name>
+      <MorphologicalSubrules>
+        <MorphologicalSubrule>
+          <MorphologicalInput><PhoneticSequence id="stem"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="nc" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><CopyFromInput index="stem" /><InsertSegments><PhoneticShape>c</PhoneticShape></InsertSegments></MorphologicalOutput>
+        </MorphologicalSubrule>
+      </MorphologicalSubrules>
+      <MorphemeId>mrC</MorphemeId>
+    </MorphologicalRule>
+    <RealizationalRule id="rrS">
+      <Name>s</Name>
+      <MorphologicalSubrules>
+        <MorphologicalSubrule>
+          <MorphologicalInput><PhoneticSequence id="stem"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="nc" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+          <MorphologicalOutput><CopyFromInput index="stem" /><InsertSegments><PhoneticShape>s</PhoneticShape></InsertSegments></MorphologicalOutput>
+        </MorphologicalSubrule>
+      </MorphologicalSubrules>
+      <MorphemeId>S</MorphemeId>
+    </RealizationalRule>
+    <CompoundingRule id="cr">
+      <Name>cr</Name>
+      <CompoundingSubrules>
+        <CompoundingSubrule>
+          <HeadMorphologicalInput><PhoneticSequence id="h"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="nc" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+          <NonHeadMorphologicalInput><PhoneticSequence id="n"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="nc" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+          <MorphologicalOutput><CopyFromInput index="h" /><CopyFromInput index="n" /></MorphologicalOutput>
+        </CompoundingSubrule>
+      </CompoundingSubrules>
+    </CompoundingRule>
+        </MorphologicalRuleDefinitions>
+        <AffixTemplates>
+          <AffixTemplate id="tpl" final="true"><Name>Tpl</Name><Slot morphologicalRules="mrB" optional="false" /></AffixTemplate>
+        </AffixTemplates>
+        <LexicalEntries>
+        <LexicalEntry id="e" partOfSpeech="n"><Gloss>e</Gloss><Allomorphs><Allomorph id="ae"><PhoneticShape>xx</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>
+        <LexicalEntry id="en" partOfSpeech="n"><Gloss>en</Gloss><Allomorphs><Allomorph id="aen"><PhoneticShape>n</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>

@@ -272,12 +272,14 @@ impl SuppliedLexiconRuntime {
     /// this word have" questions: a guessing parse reads each analysis word's whole shape as an unknown stem of every
     /// class. Wildcards live only on the returned parser's overlay, so the lexicon, its revision, `configHash` and every
     /// cached verdict are untouched. Classes are ordered most entries first, then by id, and at most `max_synthesis`
-    /// (analysis word, class) syntheses are tried per parse. Each reading's root carries [`PREVIEW_ENTRY_ID`], and
+    /// (analysis word, class) syntheses are tried per parse. The parse stops early once `settle` stems that `offers` accepts
+    /// can no longer be outranked. Each reading's root carries [`PREVIEW_ENTRY_ID`], and
     /// [`preview_root`] names its class.
     pub fn wildcard_morpher(
         &self,
         max_synthesis: usize,
         settle: usize,
+        offers: impl Fn(&str) -> bool + Send + Sync + 'static,
     ) -> Result<Morpher, StructuredError> {
         let roots: Vec<SuppliedRoot> = self.snapshot().roots.values().cloned().collect();
         let mut classes: Vec<&crate::signature::ResolvedSignature> =
@@ -303,7 +305,7 @@ impl SuppliedLexiconRuntime {
             .collect();
         let overlay = SuppliedRootOverlay::build(&self.grammar, roots)
             .and_then(|overlay| overlay.with_wildcards(&self.grammar, wildcards, max_synthesis))
-            .map(|overlay| overlay.settling(settle))
+            .map(|overlay| overlay.settling(settle).offering(offers))
             .map_err(|message| error("invalid_overlay", message))?;
         Ok(self
             .engine_config

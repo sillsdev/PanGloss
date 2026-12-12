@@ -470,19 +470,18 @@ impl Morpher {
                 .as_deref()
                 .map(SuppliedRootOverlay::wildcards)
                 .filter(|w| !w.roots.is_empty());
-            // With wildcards, the analysis words with the fewest affixes come first, so a cap leaves the likeliest readings tried.
+            // With wildcards, the analysis words that can give the fewest morphemes come first, so a cap leaves the likeliest readings tried.
             let mut analysis_words: Box<dyn Iterator<Item = Word> + '_> = if wildcards.is_some() {
                 let mut all: Vec<Word> = results.iter().flat_map(Canonicals::words).collect();
-                all.sort_by_key(|w| w.mrule_app_index);
+                all.sort_by_cached_key(|w| self.morpheme_floor(w));
                 Box::new(all.into_iter())
             } else {
                 Box::new(results.iter().flat_map(Canonicals::words))
             };
-            // Distinct (stem, class) wildcard choices from words with fewer affixes than the current one are settled: nothing later outranks them. The search stops only at the start of a new affix level, once every word of the levels before it was tried, so a better-ranked class of a later word in the same level is never skipped.
+            // A (stem, class) wildcard choice is settled once its reading has fewer morphemes than the fewest any analysis word still to be tried can give: `stems` ranks by morpheme count, so nothing later outranks it, and a tie is never settled, so a better-ranked class of a later word with as many morphemes is never skipped. `found` holds the fewest morphemes seen per choice the caller offers.
             let settle = wildcards.map_or(0, |w| w.settle);
-            let mut settled: std::collections::HashSet<(String, String)> = Default::default();
-            let mut pending: std::collections::HashSet<(String, String)> = Default::default();
-            let mut pending_level = -1i32;
+            let stem_filter = wildcards.and_then(|w| w.stem_filter.as_ref());
+            let mut found: std::collections::HashMap<(String, String), usize> = Default::default();
             let mut settled_early = false;
             let mut wildcard_tried = 0usize;
             let mut wildcard_not_tried = 0usize;
@@ -491,11 +490,13 @@ impl Morpher {
             'words: while let Some(aw) = analysis_words.next() {
                 let aw = &aw;
                 if settle > 0 {
-                    if aw.mrule_app_index > pending_level {
-                        settled.extend(pending.drain());
-                    }
-                    pending_level = aw.mrule_app_index;
-                    if settled.len() >= settle {
+                    let floor = self.morpheme_floor(aw);
+                    if found
+                        .values()
+                        .filter(|&&morphemes| morphemes < floor)
+                        .count()
+                        >= settle
+                    {
                         settled_early = true;
                         break;
                     }
@@ -640,10 +641,18 @@ impl Morpher {
                                     break;
                                 }
                                 // No dedup here, unlike the normal path: a plain `Vec`, not a `WordKey`-deduped `WordSet`.
-                                guess_matches.push(vw);
-                                if let Some(key) = current_key.clone() {
-                                    pending.insert(key);
+                                if settle > 0 {
+                                    if let Some(key) = current_key.clone().filter(|(stem, _)| {
+                                        stem_filter.is_none_or(|f| f.offers(stem))
+                                    }) {
+                                        let morphemes = self.allomorphs_in_morph_order(&vw).len();
+                                        found
+                                            .entry(key)
+                                            .and_modify(|fewest| *fewest = (*fewest).min(morphemes))
+                                            .or_insert(morphemes);
+                                    }
                                 }
+                                guess_matches.push(vw);
                             } else if pg_fst::work::stopped() {
                                 record_cut(recorder, budget, &vw);
                             }

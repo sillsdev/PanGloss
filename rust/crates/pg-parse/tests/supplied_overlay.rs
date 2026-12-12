@@ -774,3 +774,141 @@ fn a_wildcard_stem_leaves_out_segments_a_deletion_rule_may_have_hidden() {
         );
     }
 }
+
+/// One stratum, unordered, five kinds of rule: `-b` in a required final-template slot, `-c` that applies up to three times, a realizational `-s`, a compounding rule that joins the root `n` after the head, and the entry `xx`. No bare word parses, and no word of the tests below does.
+fn level_grammar() -> pg_grammar_model::model::Grammar {
+    let affix = |id: &str, tag: &str, extra: &str| {
+        format!(
+            r#"<MorphologicalRule id="{id}"{extra}><Name>{id}</Name><MorphologicalSubrules><MorphologicalSubrule><MorphologicalInput><PhoneticSequence id="stem"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="nc" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="stem" /><InsertSegments><PhoneticShape>{tag}</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><MorphemeId>{id}</MorphemeId></MorphologicalRule>"#
+        )
+    };
+    let realizational = r#"<RealizationalRule id="rrS"><Name>s</Name><MorphologicalSubrules><MorphologicalSubrule><MorphologicalInput><PhoneticSequence id="stem"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="nc" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="stem" /><InsertSegments><PhoneticShape>s</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><MorphemeId>S</MorphemeId></RealizationalRule>"#;
+    let compound = r#"<CompoundingRule id="cr"><Name>cr</Name><CompoundingSubrules><CompoundingSubrule><HeadMorphologicalInput><PhoneticSequence id="h"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="nc" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput><NonHeadMorphologicalInput><PhoneticSequence id="n"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="nc" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput><MorphologicalOutput><CopyFromInput index="h" /><CopyFromInput index="n" /></MorphologicalOutput></CompoundingSubrule></CompoundingSubrules></CompoundingRule>"#;
+    let segments: String = ["x", "b", "c", "s", "n"]
+        .iter()
+        .map(|c| {
+            format!(
+                r#"<SegmentDefinition id="{c}"><Representations><Representation>{c}</Representation></Representations></SegmentDefinition>"#
+            )
+        })
+        .collect();
+    let class: String = ["x", "b", "c", "s", "n"]
+        .iter()
+        .map(|c| format!(r#"<Segment segment="{c}" />"#))
+        .collect();
+    let entry = |id: &str, shape: &str| {
+        format!(
+            r#"<LexicalEntry id="{id}" partOfSpeech="n"><Gloss>{id}</Gloss><Allomorphs><Allomorph id="a{id}"><PhoneticShape>{shape}</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>"#
+        )
+    };
+    let xml = format!(
+        r#"<HermitCrabInput><Language><Name>T</Name><PartsOfSpeech><PartOfSpeech id="n"><Name>n</Name></PartOfSpeech></PartsOfSpeech><CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions>{segments}</SegmentDefinitions></CharacterDefinitionTable><NaturalClasses><SegmentNaturalClass id="nc"><Name>Any</Name>{class}</SegmentNaturalClass></NaturalClasses><Strata><Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" morphologicalRules="mrC rrS cr"><Name>S</Name><MorphologicalRuleDefinitions>{}{}{realizational}{compound}</MorphologicalRuleDefinitions><AffixTemplates><AffixTemplate id="tpl" final="true"><Name>Tpl</Name><Slot morphologicalRules="mrB" optional="false" /></AffixTemplate></AffixTemplates><LexicalEntries>{}{}</LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#,
+        affix("mrB", "b", ""),
+        affix("mrC", "c", r#" multipleApplication="3""#),
+        entry("e", "xx"),
+        entry("en", "n"),
+    );
+    pg_grammar::load(&xml).expect("level grammar loads")
+}
+
+/// What `stems` would offer from a wildcard parse: the fewest morphemes per (stem, class), then the class order given, then the stem.
+fn ranked(out: &pg_parse::ParseOutcome) -> Vec<(usize, String, String)> {
+    let mut best: std::collections::BTreeMap<(String, String), usize> = Default::default();
+    for a in &out.structured {
+        let root = a.supplied_root.as_ref().unwrap();
+        let key = (root.lexical_spelling.clone(), root.realization_id.clone());
+        let fewest = best.entry(key).or_insert(usize::MAX);
+        *fewest = (*fewest).min(a.morpheme_ids.len());
+    }
+    let mut all: Vec<_> = best
+        .into_iter()
+        .map(|((stem, class), morphemes)| (morphemes, class, stem))
+        .collect();
+    all.sort();
+    all
+}
+
+/// `xcccb` is `x` + `-c` three times + `-b`. The readings `xcc`, `xc` and `x` have three, four and five rule applications and three morphemes each (a reading lists `-c` once), so they tie with the stem as the last word of the ranking: `x` ranks second after `xccc`. Keying on the applications stopped before `xc` and `x` and offered `xcc`.
+#[test]
+fn settling_counts_morphemes_not_rule_applications() {
+    let g = std::sync::Arc::new(level_grammar());
+    let guess = ParseOptions::default().with_guess_root(true);
+    let all = settling_morpher(&g, 1, 0).parse_word_opts("xcccb", &guess);
+    let wanted: Vec<_> = ranked(&all).into_iter().take(2).collect();
+    assert_eq!(
+        wanted
+            .iter()
+            .map(|(m, _, s)| (*m, s.as_str()))
+            .collect::<Vec<_>>(),
+        [(2, "xccc"), (3, "x")]
+    );
+    let out = settling_morpher(&g, 1, 2).parse_word_opts("xcccb", &guess);
+    let got: Vec<_> = ranked(&out).into_iter().take(2).collect();
+    assert_eq!(got, wanted, "{:?}", out.wildcard);
+}
+
+/// The stop never changes what the first `settle` choices are: over words with repeated, realizational and compounding rules and every choice count, the settled parse ranks the same top choices as the unbounded one.
+#[test]
+fn settling_offers_the_choices_an_unbounded_parse_ranks_first() {
+    let g = std::sync::Arc::new(level_grammar());
+    let guess = ParseOptions::default().with_guess_root(true);
+    for word in [
+        "xcccb", "xccb", "xsb", "xscb", "xcsb", "xcscb", "xnb", "xnsb", "xncb", "xnnb", "xnnsb",
+    ] {
+        for classes in [1, 3] {
+            let all = ranked(&settling_morpher(&g, classes, 0).parse_word_opts(word, &guess));
+            for settle in 1..=5 {
+                let out = settling_morpher(&g, classes, settle).parse_word_opts(word, &guess);
+                let got = ranked(&out);
+                let take = |v: &[(usize, String, String)]| {
+                    v.iter().take(settle).cloned().collect::<Vec<_>>()
+                };
+                assert_eq!(
+                    take(&got),
+                    take(&all),
+                    "{word} classes={classes} settle={settle} {:?}",
+                    out.wildcard
+                );
+            }
+        }
+    }
+}
+
+/// A stem the caller refuses does not count toward the stop: with `xccc` refused, which would settle the one choice wanted at once, the stop waits for a choice that will be offered.
+#[test]
+fn settling_ignores_stems_the_caller_does_not_offer() {
+    let g = std::sync::Arc::new(level_grammar());
+    let guess = ParseOptions::default().with_guess_root(true);
+    let morpher = |offers: bool| {
+        let overlay = SuppliedRootOverlay::empty(&g)
+            .with_wildcards(&g, vec![wildcard("sig0")], 100)
+            .unwrap()
+            .settling(1);
+        let overlay = if offers {
+            overlay.offering(|stem| stem != "xccc")
+        } else {
+            overlay
+        };
+        Morpher::new_with_overlay(g.clone(), 100_000, std::sync::Arc::new(overlay))
+    };
+    let counted = morpher(false).parse_word_opts("xcccb", &guess);
+    assert!(counted.wildcard.settled_early, "{:?}", counted.wildcard);
+    let filtered = morpher(true).parse_word_opts("xcccb", &guess);
+    assert!(
+        filtered.wildcard.tried > counted.wildcard.tried,
+        "{:?} then {:?}",
+        counted.wildcard,
+        filtered.wildcard
+    );
+    let offered: Vec<_> = ranked(&filtered)
+        .into_iter()
+        .filter(|(_, _, stem)| stem != "xccc")
+        .take(1)
+        .collect();
+    let all: Vec<_> = ranked(&settling_morpher(&g, 1, 0).parse_word_opts("xcccb", &guess))
+        .into_iter()
+        .filter(|(_, _, stem)| stem != "xccc")
+        .take(1)
+        .collect();
+    assert_eq!(offered, all);
+}

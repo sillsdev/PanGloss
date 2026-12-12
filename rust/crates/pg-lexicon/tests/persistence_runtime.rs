@@ -496,7 +496,7 @@ fn a_wildcard_morpher_guesses_every_class_and_leaves_the_lexicon_alone() {
     let rt = runtime(XML);
     let before = rt.snapshot();
     let shared_before = rt.morpher(&before);
-    let wild = rt.wildcard_morpher(10, 0).unwrap();
+    let wild = rt.wildcard_morpher(10, 0, |_| true).unwrap();
     assert!(wild.has_supplied_roots());
     let guess = pg_parse::ParseOptions::default().with_guess_root(true);
     let out = wild.parse_word_opts("bb", &guess);
