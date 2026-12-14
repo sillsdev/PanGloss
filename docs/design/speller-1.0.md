@@ -145,14 +145,25 @@ keep a plain word-list add. Decisions of 2026-12-09 (owner rounds 3 and R4).
 - **Names are not special.** A name is an Added stem in a proper-noun class. If the grammar has none, PanGloss
   offers the grammar's noun classes, ranked by which make the word parse. When Motif imports the file it asks
   whether to create a proper-noun class.
-- **Stem proposals.** For a word the grammar does not recognize, PanGloss proposes up to 3 ways to store it:
-  a stem and a word-class signature taken from the grammar, each with the parse it yields. It strips
-  inflection and guesses roots, then ranks the choices by which make the word parse.
+- **Stem proposals.** For a word the grammar does not recognize, PanGloss returns as many choices as it can
+  find, ranked, within the deadline (`complete: false` when cut off; stable order). A choice is one stem
+  carrying the ranked list of word classes that fit it, each choice with the parse it yields; it is not one
+  row per stem and class. The whole word is just a stem whose classes are the ones that parse it whole.
+  It strips inflection and guesses roots, then ranks the choices by which make the word parse. `limit` is
+  optional and defaults to unlimited. Clients (vern) show 5 by default and let the person expand. Saving
+  writes one class per stem (a FieldWorks MSA holds one inflection class), so the host picks from the list.
+  Owner decisions of 2026-12-15 ([#1256](https://github.com/sillsdev/PanGloss/issues/1256)).
+- **Class detail (part B, [#1262](https://github.com/sillsdev/PanGloss/issues/1262)).** Not built yet. Each
+  candidate class can carry what it would look like: examples built with `generate`, chosen where the
+  candidate classes differ, not a full paradigm. Detail is scoped to the top 5 choices by default, and
+  follow-up queries fetch it for more. Per class: name and abbreviation, description, example roots already
+  in the class, and example derivations that differ from the other candidates. Static class info goes on
+  the existing `stemClasses` surface; per-choice derivations come from `stems` with an opt-in detail field.
 - **Lazy, same deadline.** Proposals are computed when the menu opens, with the Suggestions, under the same
   deadline and cancel. A stopped computation is never cached.
 - **Placement is decided: the `stems` serve op,** separate from `suggest`, with two modes. Mode 1 is proposals:
-  given a list of words (a single word is a list of one, at most 500), it returns up to `limit` (1 to 5, default 3)
-  stem, word-class and parse choices per word, in input order; a deadline or cancel returns the finished prefix
+  given a list of words (a single word is a list of one, at most 500), it returns the stem choices per word
+  (each with its ranked classes and a parse; at most `limit` when named, default every one found), in input order; a deadline or cancel returns the finished prefix
   ([#1084](https://github.com/sillsdev/PanGloss/issues/1084)). Mode 2 is the "Other..." preview: given a
   word, a stem and a class, it shows whether the word parses with that one root added, and with which affixes.
   ([#1080](https://github.com/sillsdev/PanGloss/issues/1080) tracks it.)
@@ -162,7 +173,7 @@ keep a plain word-list add. Decisions of 2026-12-09 (owner rounds 3 and R4).
 - **One file.** Added stems live in one file per grammar: the existing PanGloss `LexiconDocument` (`pg-lexicon`
   schema 2, the roots file vern reads, [vern #119](https://github.com/johnml1135/vern/issues/119)). That file is what is handed to Motif. It holds Added stems
   only: Fix-to changes the text, and Ignore stays per document.
-- **Client menu order** (vern): Fix to... (up to 5), Add stem... (up to 3), Other..., Ignore word, Edit added
+- **Client menu order** (vern): Fix to... (up to 5), Add stem... (5 shown, expandable), Other..., Ignore word, Edit added
   words... (opens the file).
 
 ## Build order

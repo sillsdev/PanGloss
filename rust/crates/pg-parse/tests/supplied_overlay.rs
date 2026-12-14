@@ -679,17 +679,19 @@ fn two_suffix_grammar(required: bool) -> pg_grammar_model::model::Grammar {
     pg_grammar::load(&xml).expect("two-suffix grammar loads")
 }
 
-fn settling_morpher(
+/// A guessing parse of `word` over `classes` wildcard classes that settles at `settle` distinct stems.
+fn settled_parse(
     g: &std::sync::Arc<pg_grammar_model::model::Grammar>,
     classes: usize,
     settle: usize,
-) -> Morpher {
-    let roots = (0..classes).map(|i| wildcard(&format!("sig{i}"))).collect();
-    let overlay = SuppliedRootOverlay::empty(g)
-        .with_wildcards(g, roots, 100)
-        .unwrap()
-        .settling(settle);
-    Morpher::new_with_overlay(g.clone(), 100_000, std::sync::Arc::new(overlay))
+    word: &str,
+) -> pg_parse::ParseOutcome {
+    wildcard_morpher(g, classes, 100).parse_word_opts(
+        word,
+        &ParseOptions::default()
+            .with_guess_root(true)
+            .with_settle(settle),
+    )
 }
 
 fn stem_classes(out: &pg_parse::ParseOutcome) -> Vec<(String, String)> {
@@ -707,25 +709,36 @@ fn stem_classes(out: &pg_parse::ParseOutcome) -> Vec<(String, String)> {
 #[test]
 fn settling_stops_once_enough_choices_cannot_be_outranked() {
     let g = std::sync::Arc::new(two_suffix_grammar(false));
-    let guess = ParseOptions::default().with_guess_root(true);
-    // The bare word fills five classes, more than two, so the words with an affix are never tried.
-    let out = settling_morpher(&g, 5, 2).parse_word_opts("xbb", &guess);
+    // The bare word fills five classes but is one stem, so one settled stem ends the search before any word with an affix is tried.
+    let out = settled_parse(&g, 5, 1, "xbb");
     assert!(out.wildcard.settled_early, "{:?}", out.wildcard);
     assert_eq!(out.wildcard.tried, 5);
     assert_eq!(out.wildcard.not_tried, 0);
     assert!(stem_classes(&out).iter().all(|(stem, _)| stem == "xbb"));
     // With no settle count every analysis word is tried.
-    let all = settling_morpher(&g, 5, 0).parse_word_opts("xbb", &guess);
+    let all = settled_parse(&g, 5, 0, "xbb");
     assert!(!all.wildcard.settled_early);
     assert!(all.wildcard.tried > 5, "{:?}", all.wildcard);
+}
+
+/// The count is of stems, not (stem, class) pairs (#1256): the bare word in five classes is one choice, so a settle count of two goes on to the stems with an affix.
+#[test]
+fn settling_counts_a_stem_once_however_many_classes_parse_it() {
+    let g = std::sync::Arc::new(two_suffix_grammar(false));
+    let out = settled_parse(&g, 5, 2, "xbb");
+    let stems: std::collections::BTreeSet<_> = stem_classes(&out)
+        .into_iter()
+        .map(|(stem, _)| stem)
+        .collect();
+    assert!(stems.len() >= 2, "{stems:?} {:?}", out.wildcard);
+    assert!(stems.contains("xbb"), "{stems:?}");
 }
 
 /// Two analysis words share one affix level (`xb` + `-b`, `x` + `-bb`). The best class of the second word must be tried even though the first word alone gives more readings than the settle count: the search stops only between levels.
 #[test]
 fn settling_tries_every_word_of_an_affix_level() {
     let g = std::sync::Arc::new(two_suffix_grammar(true));
-    let out = settling_morpher(&g, 5, 3)
-        .parse_word_opts("xbb", &ParseOptions::default().with_guess_root(true));
+    let out = settled_parse(&g, 5, 3, "xbb");
     let found = stem_classes(&out);
     for stem in ["x", "xb"] {
         assert!(
@@ -865,8 +878,7 @@ fn no_two_rules_share_an_allomorph_or_a_morpheme() {
 #[test]
 fn settling_counts_morphemes_not_rule_applications() {
     let g = std::sync::Arc::new(level_grammar());
-    let guess = ParseOptions::default().with_guess_root(true);
-    let all = settling_morpher(&g, 1, 0).parse_word_opts("xcccb", &guess);
+    let all = settled_parse(&g, 1, 0, "xcccb");
     let wanted: Vec<_> = ranked(&all).into_iter().take(2).collect();
     assert_eq!(
         wanted
@@ -875,7 +887,7 @@ fn settling_counts_morphemes_not_rule_applications() {
             .collect::<Vec<_>>(),
         [(2, "xccc"), (3, "x")]
     );
-    let out = settling_morpher(&g, 1, 2).parse_word_opts("xcccb", &guess);
+    let out = settled_parse(&g, 1, 2, "xcccb");
     let got: Vec<_> = ranked(&out).into_iter().take(2).collect();
     assert_eq!(got, wanted, "{:?}", out.wildcard);
 }
@@ -884,14 +896,13 @@ fn settling_counts_morphemes_not_rule_applications() {
 #[test]
 fn settling_offers_the_choices_an_unbounded_parse_ranks_first() {
     let g = std::sync::Arc::new(level_grammar());
-    let guess = ParseOptions::default().with_guess_root(true);
     for word in [
         "xcccb", "xccb", "xsb", "xscb", "xcsb", "xcscb", "xnb", "xnsb", "xncb", "xnnb", "xnnsb",
     ] {
         for classes in [1, 3] {
-            let all = ranked(&settling_morpher(&g, classes, 0).parse_word_opts(word, &guess));
+            let all = ranked(&settled_parse(&g, classes, 0, word));
             for settle in 1..=5 {
-                let out = settling_morpher(&g, classes, settle).parse_word_opts(word, &guess);
+                let out = settled_parse(&g, classes, settle, word);
                 let got = ranked(&out);
                 let take = |v: &[(usize, String, String)]| {
                     v.iter().take(settle).cloned().collect::<Vec<_>>()
@@ -911,12 +922,10 @@ fn settling_offers_the_choices_an_unbounded_parse_ranks_first() {
 #[test]
 fn settling_ignores_stems_the_caller_does_not_offer() {
     let g = std::sync::Arc::new(level_grammar());
-    let guess = ParseOptions::default().with_guess_root(true);
     let morpher = |offers: bool| {
         let overlay = SuppliedRootOverlay::empty(&g)
             .with_wildcards(&g, vec![wildcard("sig0")], 100)
-            .unwrap()
-            .settling(1);
+            .unwrap();
         let overlay = if offers {
             overlay.offering(|stem| stem != "xccc")
         } else {
@@ -924,6 +933,7 @@ fn settling_ignores_stems_the_caller_does_not_offer() {
         };
         Morpher::new_with_overlay(g.clone(), 100_000, std::sync::Arc::new(overlay))
     };
+    let guess = ParseOptions::default().with_guess_root(true).with_settle(1);
     let counted = morpher(false).parse_word_opts("xcccb", &guess);
     assert!(counted.wildcard.settled_early, "{:?}", counted.wildcard);
     let filtered = morpher(true).parse_word_opts("xcccb", &guess);
@@ -938,7 +948,7 @@ fn settling_ignores_stems_the_caller_does_not_offer() {
         .filter(|(_, _, stem)| stem != "xccc")
         .take(1)
         .collect();
-    let all: Vec<_> = ranked(&settling_morpher(&g, 1, 0).parse_word_opts("xcccb", &guess))
+    let all: Vec<_> = ranked(&settled_parse(&g, 1, 0, "xcccb"))
         .into_iter()
         .filter(|(_, _, stem)| stem != "xccc")
         .take(1)

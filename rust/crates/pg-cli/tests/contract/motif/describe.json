@@ -1884,7 +1884,7 @@
                   ],
                   "fields": [
                     "stem",
-                    "class",
+                    "classes",
                     "parse"
                   ],
                   "parse": [
@@ -1893,7 +1893,6 @@
                   ]
                 },
                 "defaults": {
-                  "limit": 3,
                   "timeoutMs": 1000
                 },
                 "errors": [
@@ -1902,7 +1901,6 @@
                   "internal"
                 ],
                 "limits": {
-                  "choices": 5,
                   "timeoutMs": 10000,
                   "wildcardSynthesis": 512,
                   "wordChars": 64,

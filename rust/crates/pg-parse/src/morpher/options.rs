@@ -27,6 +27,8 @@ pub struct ParseOptions {
     pub morph_spans: bool,
     /// Record each rule synthesis applies so `Morpher::parse_word_run` can name them per reading, in firing order.
     pub rules_fired: bool,
+    /// A wildcard guessing parse stops once this many distinct stems can no longer be outranked: each has fewer morphemes than the fewest any analysis word still to be tried can give, so none of those words can rank above it. A tie is never settled. Only a stem the overlay's `offering` filter accepts counts. 0 never stops early. A per-call setting, so one wildcard parser serves every `limit`.
+    pub settle: usize,
 }
 
 /// The opt-in per-reading reports of `Morpher::parse_word_run`; a report not asked for is an empty vector, and one asked for is parallel to `ParseOutcome::structured`.
@@ -60,6 +62,11 @@ impl ParseOptions {
 
     pub fn with_rules_fired(mut self, rules_fired: bool) -> Self {
         self.rules_fired = rules_fired;
+        self
+    }
+
+    pub fn with_settle(mut self, settle: usize) -> Self {
+        self.settle = settle;
         self
     }
 
