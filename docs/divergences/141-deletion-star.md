@@ -40,7 +40,9 @@ These are recorded in `rust/tools/oracle-conformance-known-divergences.json` (`p
 
 ## Not covered
 
-- Deletion rules whose target is two or more segments (for example `ae -> 0`, or a haplology `ta -> 0 / ta _`): they still put back one copy per place per pass, `DelReapps` still decides, and the pruning does not run for them. They need a star over a group, a new matcher feature in both engines. Row `οξρξ` of suite fixture `deletion-cells-infix-compound` at DelReapps 0 (BATATA, BATATATA and BATATA+SUFTA) is the one intended row this leaves unreached; it is found at DelReapps 1 to 3.
+- Deletion rules whose target is two or more segments and cannot delete a run (for example a haplology `ta -> 0 / ta _`): they still put back one copy per place per pass, and `DelReapps` decides. A two-or-more-segment deletion that can run gets a star over the group (`group_star`), and row `οξρξ` of suite fixture `deletion-cells-infix-compound` is found at DelReapps 0.
+- Morphological rules that read a part through a zero-width capture (`get_offsets` in `morph/transfer.rs`, `analysis_affix.rs`, `analysis_compound.rs`, `analysis_non_head.rs`): only the rewrite side names a re-read star segment by its end (`read_position`). The affix case where two one-segment parts are satisfied by one star is pinned by `affix_parts_read_only_from_a_star_are_kept`; the other sites are untested (PanGloss#1247).
+- Reduplication (`CopyFromInput` of a stem segment) in an outer stratum when an inner stratum's phonology changed that segment: `StarFacts::modifies` counts only `Modify` and `InsertContext`, so the pre-image pin may be too narrow there. No grammar or fixture reaches it (PanGloss#1248).
 - Narrowing rules (for example `ie -> i`): the lost segment is still put back as zero or one per pass and `DelReapps` applies.
 
 ## C# site
@@ -67,4 +69,4 @@ The nightly phon-rule edit differential (`pg-cascade-gates` `cascade_phon_edit_d
 
 ## Cost
 
-Work against main on the same words, readings and statuses identical (`docs/research/optimization/deletion-star-bounds.md`). Costs the star adds on grammars with a deletion rule are in that file; Mbugwe is cheaper than main because the final-template refusal (#1155) came first.
+Work against main on the same words, readings and statuses identical (`docs/research/optimization/deletion-star-bounds.md`): Mbugwe 1.22x (870.0M to 1,060.4M steps on 1,500 words), Indonesian 1.28x, Cebuano 1.04x, Northern Sami 1.03x, the other grammars within 2%. Mbugwe's worst word doubles (49.8M to 98.9M steps), which crosses the 50M native-ABI cap for three words (PR #1108 body).

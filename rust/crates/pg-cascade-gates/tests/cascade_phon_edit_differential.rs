@@ -673,7 +673,11 @@ fn check(source: Source, floors: &[Floor], edits: &[&str], min_units: u64) {
         misses.is_empty(),
         "{} misses: {:?}",
         misses.len(),
-        misses.iter().take(10).map(|m| m.to_string()).collect::<Vec<_>>()
+        misses
+            .iter()
+            .take(10)
+            .map(|m| m.to_string())
+            .collect::<Vec<_>>()
     );
     assert!(
         t.units_built >= min_units,

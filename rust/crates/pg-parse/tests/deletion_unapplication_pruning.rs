@@ -100,6 +100,8 @@ const ELSEWHERE_WITH_DELP: &str = include_str!("data/deletion-star/elsewhere-wit
 const RESTORED_COPY_NEW_SITE: &str = include_str!("data/deletion-star/restored-copy-new-site.xml");
 const AFFIX_TWO_COPIES: &str = include_str!("data/deletion-star/affix-two-copies.xml");
 const SUFFIX_SLOTS: &str = include_str!("data/deletion-star/suffix-slots.xml");
+const TRUNCATION_TWO_STAR_PARTS: &str =
+    include_str!("data/deletion-star/truncation-two-star-parts.xml");
 const MODIFY_TWO_COPIES: &str = include_str!("data/deletion-star/modify-two-copies.xml");
 const COMPOUND_THREE_ROOTS: &str = include_str!("data/deletion-star/compound-three-roots.xml");
 
@@ -208,6 +210,14 @@ fn every_combination_of_roots_and_suffix_runs_surface_as_the_bare_stem() {
         let expected = if default { 18 } else { 4 };
         assert_eq!(found.len(), expected, "{found:?}");
     }
+}
+
+/// An affix that reads `any+ t t` and gives back the first and last part: `PATT+TRUNC` is `pat` and surfaces as `pa`. Its two one-segment parts are both read from the one star after `a`, and the zero-width part between them must still be captured, or the reading is lost.
+#[test]
+fn affix_parts_read_only_from_a_star_are_kept() {
+    let grammar = std::sync::Arc::new(pg_grammar::load(TRUNCATION_TWO_STAR_PARTS).unwrap());
+    let found = root_ids(&grammar, "pa", true);
+    assert!(found.contains(&"PATT+TRUNC".to_owned()), "{found:?}");
 }
 
 /// A modified part takes one star node per segment: `DEV` turns the `dd` of `padd` into `tt` and both `t` delete, so `PADD+DEV` surfaces as `pa` beside `PA`.

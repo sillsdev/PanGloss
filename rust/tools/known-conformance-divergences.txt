@@ -131,6 +131,6 @@ edge-cases/simultaneous-partial-segment-focus
 
 # edge-cases/nullable-copy-partition-ltr and -rtl -- the word `kkb`: the single deletion star reads ROOT_reject+SUFFIX_reject, which `pangloss generate` produces in both directions
 # (mk + mkmkb, then delete m); the fixture says the reference is right. PanGloss#1036, docs/divergences/141-deletion-star.md; the cargo gate records it as a `pangloss_expectations`
-# entry pending the conformance lead's ruling, which the C# driver cannot read.
+# entry, which the C# driver cannot read. The fixture's kkb rows with the owner ruling (sillsdev/machine#679) are on fpc main; drop these entries at the pin bump past them.
 edge-cases/nullable-copy-partition-ltr
 edge-cases/nullable-copy-partition-rtl

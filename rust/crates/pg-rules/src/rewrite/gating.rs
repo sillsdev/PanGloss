@@ -120,7 +120,7 @@ pub(super) fn star_deletion(rule: &RewriteRuleDef, sr: &RewriteSubruleDef, prune
     prune && sr.rhs.nodes.is_empty() && rule.lhs.nodes.len() == 1
 }
 
-/// C# `ReapplyType.Deletion`: one pass, then up to `reapplications` more while the previous pass matched. A star deletion whose restored copies can be part of its own environment (`StarBound::feeds_itself`) repeats until a pass adds nothing: each round adds at most one copy per subrule per place, so the loop ends.
+/// C# `ReapplyType.Deletion`: one pass, then up to `reapplications` more while the previous pass matched. A star deletion whose restored copies can be part of its own environment (`StarBound::feeds_itself`) repeats until a pass adds nothing: each round adds at most one copy per subrule per place, so the loop ends; the work budget is the backstop if that argument ever fails.
 pub(super) fn reapply_deletion(
     reapplications: u32,
     to_fixpoint: bool,

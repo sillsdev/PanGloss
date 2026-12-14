@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<!-- Synthetic. Every t after a or t deletes. The affix TRUNC reads a stem as any+, t, t (three parts, the last two one segment each) and gives back the first and the last, so PATT+TRUNC is "pat" and surfaces as "pa". Both one-segment parts can be satisfied only by one deletion star. -->
+<HermitCrabInput>
+  <Language>
+    <Name>DeletionStar</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+    <PhonologicalFeatureSystem>
+      <SymbolicFeature id="featCons"><Name>cons</Name><Symbols><Symbol id="consPlus">+cons</Symbol><Symbol id="consMinus">-cons</Symbol></Symbols></SymbolicFeature>
+      <SymbolicFeature id="featHigh"><Name>high</Name><Symbols><Symbol id="highPlus">+high</Symbol><Symbol id="highMinus">-high</Symbol></Symbols></SymbolicFeature>
+      <SymbolicFeature id="featFront"><Name>front</Name><Symbols><Symbol id="frontPlus">+front</Symbol><Symbol id="frontMinus">-front</Symbol></Symbols></SymbolicFeature>
+    </PhonologicalFeatureSystem>
+    <CharacterDefinitionTable id="tbl">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cT"><Representations><Representation>t</Representation></Representations><FeatureValue feature="featCons" symbolValues="consPlus" /><FeatureValue feature="featHigh" symbolValues="highMinus" /><FeatureValue feature="featFront" symbolValues="frontPlus" /></SegmentDefinition>
+        <SegmentDefinition id="cD"><Representations><Representation>d</Representation></Representations><FeatureValue feature="featCons" symbolValues="consPlus" /><FeatureValue feature="featHigh" symbolValues="highPlus" /><FeatureValue feature="featFront" symbolValues="frontPlus" /></SegmentDefinition>
+        <SegmentDefinition id="cP"><Representations><Representation>p</Representation></Representations><FeatureValue feature="featCons" symbolValues="consPlus" /><FeatureValue feature="featHigh" symbolValues="highMinus" /><FeatureValue feature="featFront" symbolValues="frontMinus" /></SegmentDefinition>
+        <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations><FeatureValue feature="featCons" symbolValues="consMinus" /><FeatureValue feature="featHigh" symbolValues="highMinus" /><FeatureValue feature="featFront" symbolValues="frontMinus" /></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass>
+      <SegmentNaturalClass id="ncT"><Name>T</Name><Segment segment="cT" /></SegmentNaturalClass>
+      <SegmentNaturalClass id="ncD"><Name>D</Name><Segment segment="cD" /></SegmentNaturalClass>
+      <SegmentNaturalClass id="ncAT"><Name>AT</Name><Segment segment="cA" /><Segment segment="cT" /></SegmentNaturalClass>
+    </NaturalClasses>
+    <PhonologicalRuleDefinitions>
+      <PhonologicalRule id="delT" multipleApplicationOrder="leftToRightIterative">
+        <Name>delT</Name>
+        <PhoneticInput><PhoneticSequence><Segment segment="cT" /></PhoneticSequence></PhoneticInput>
+        <PhonologicalSubrules>
+          <PhonologicalSubrule>
+            <PhoneticOutput />
+            <Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncAT" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment>
+          </PhonologicalSubrule>
+        </PhonologicalSubrules>
+      </PhonologicalRule>
+    </PhonologicalRuleDefinitions>
+    <Strata>
+      <Stratum characterDefinitionTable="tbl" morphologicalRuleOrder="unordered" phonologicalRules="delT">
+        <Name>Main</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="trunc" requiredPartsOfSpeech="posN"><Name>trunc</Name><MorphologicalSubrules><MorphologicalSubrule id="s_trunc"><MorphologicalInput><PhoneticSequence id="in_a"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence><PhoneticSequence id="in_t1"><SimpleContext naturalClass="ncT" /></PhoneticSequence><PhoneticSequence id="in_t2"><SimpleContext naturalClass="ncT" /></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="in_a" /><CopyFromInput index="in_t2" /></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules><MorphemeId>TRUNC</MorphemeId><Gloss>TRUNC</Gloss></MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <AffixTemplates><AffixTemplate requiredPartsOfSpeech="posN" final="true"><Name>t</Name><Slot optional="true" morphologicalRules="trunc"><Name>s1</Name></Slot></AffixTemplate></AffixTemplates>
+        <LexicalEntries>
+          <LexicalEntry id="ePA" partOfSpeech="posN"><Allomorphs><Allomorph id="aPA"><PhoneticShape>pa</PhoneticShape></Allomorph></Allomorphs><MorphemeId>PA</MorphemeId><Gloss>PA</Gloss></LexicalEntry>
+          <LexicalEntry id="ePATT" partOfSpeech="posN"><Allomorphs><Allomorph id="aPATT"><PhoneticShape>patt</PhoneticShape></Allomorph></Allomorphs><MorphemeId>PATT</MorphemeId><Gloss>PATT</Gloss></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>
