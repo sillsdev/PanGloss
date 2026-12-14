@@ -13,6 +13,8 @@ pub(crate) const DIACRITIC_CAP: usize = 512;
 pub(crate) enum Kind {
     Case,
     Diacritic,
+    /// A sound-alike change the grammar states (PanGloss #1188): one change is tier 0.5, two changes or one plus an ordinary edit is tier 1.5.
+    Phonetic,
     Edit,
 }
 
@@ -28,10 +30,11 @@ pub(crate) struct Candidate {
 }
 
 impl Candidate {
-    /// The tier a candidate belongs to; the table orders candidates only inside one. Case, diacritic and script variants are 0, edit-1 is 10, edit-2 is 20; the gaps leave room for later phonetic tiers (5 and 15).
+    /// The tier a candidate belongs to; the table orders candidates only inside one. Case, diacritic and script variants are 0, phonetic one-change 5, edit-1 10, phonetic two-change 15, edit-2 20.
     pub(crate) fn tier(&self) -> u8 {
         match self.kind {
             Kind::Edit => 10 * self.edits,
+            Kind::Phonetic => 10 * self.edits - 5,
             _ => 0,
         }
     }

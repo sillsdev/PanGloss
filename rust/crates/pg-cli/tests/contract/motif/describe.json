@@ -1936,6 +1936,7 @@
                 "kinds": [
                   "case",
                   "diacritic",
+                  "phonetic",
                   "edit",
                   "script"
                 ],
@@ -1959,7 +1960,8 @@
                   "maxEdits",
                   "timeoutMs",
                   "costTable",
-                  "maxCost"
+                  "maxCost",
+                  "phonetic"
                 ],
                 "screenPrefilter": true,
                 "sources": [
