@@ -19,6 +19,16 @@ two ways:
    unchanged (every gate still returns empty/no-match on failure; `synth_syn_fs` is a pure function
    of `(g, req, out, word)` with no interaction with the other gates' inputs).
 
+This argument covers the four **rule-level** gates only. They are filters: each one either rejects
+the whole rule or lets it run. The **allomorph-level** MPR gates inside the loop that follows
+(`SynthesisAffixProcessRule.Apply`, the `for` loop over `_rule.Allomorphs`) are not filters. A
+closed gate skips its allomorph, and the first allomorph that matches after that ends the loop
+unless it has environments, a required syntactic FS or a free-fluctuation partner. So opening an
+allomorph's gate can make an earlier allomorph win and remove the output of a later one. Moving,
+relaxing or batching those gates is not trace-only. A probe that relaxed them changed the answers
+on three grammars (PanGloss #1271; `docs/research/spellcheck/28-stems-guessing-and-shared-synthesis.md`,
+section 3).
+
 ## `build_fixture`: a candidate both gates reject
 
 A rule that is not a template rule, not partial, requires a syntactic FS that will not unify with

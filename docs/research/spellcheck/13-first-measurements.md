@@ -371,6 +371,10 @@ here (with the strong caveat in the next section that this is not the certified 
    `zero_analyses` bucket converts to a guessed-but-informative analysis. My harness already
    tracks a `guessed` counter and threads `AnalysisProvenance` through, so this needs a one-line
    change, not new plumbing.
+   **Update 2026-12-14:** the follow-up was not cheap. The guess branch was first exercised by
+   the `stems` operation, and report 28 (`28-stems-guessing-and-shared-synthesis.md`) records
+   the result: about 129 M instructions per unknown word on one grammar, 81% of it synthesis
+   repeated per inflection class. This report's own runs still never exercised it.
 
 7. **Sena's step-capped words (12.42%) carry a censored ambiguity count.** The step cap stops
    search early; it never discards an already-confirmed analysis, so the true ambiguity for those

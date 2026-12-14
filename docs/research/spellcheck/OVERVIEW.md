@@ -297,6 +297,7 @@ swap rather than a rewrite. Keep it that way.
 | The review reports themselves | `19`-`24` |
 | **Can we predict words nobody has typed? — measured** | **`27-prefix-constrained-fst-prediction.md`**, and `PLAN.md` § "Research round 3" for what it changed |
 | Why the *other* constrained-generation idea is parked | `17-constrained-generation.md`, then `parked-constrained-generation-plan.md`. **A different mechanism from report 27** — read the banner on each before assuming either supersedes the other |
+| What was tried for unknown stems in the shipped engine, and what failed | `28-stems-guessing-and-shared-synthesis.md` |
 | How other systems do it | `systems/` — hunspell, aspell, symspell, divvun, neural |
 | The research harness | `research/README.md` (Python), plus `rust/crates/pg-foma/examples/predict_census.rs` (report 27's measurement binary — dev-only, not a production surface) |
 

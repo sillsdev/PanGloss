@@ -67,6 +67,9 @@ Rust. Design the right algorithm first; implementation cost is not a design cons
     Grammar, free confusion sets.
   - `05-gaps-and-transformers.md` — detection, evaluation, normalization, host
     integration, and the small-transformer question.
+- `28-stems-guessing-and-shared-synthesis.md` (2026-12-14) — the record of what was tried for
+  unknown words in the shipped engine: stem guessing and its cost, two shortcuts that failed and
+  why, the phonetic suggest tiers, and prior art on synthesising one stem under many classes.
 
 ## The challenge to the original plan (summary)
 
@@ -337,6 +340,9 @@ broader and firmer than what was first written here, so read D1 rather than this
   unknown-root signal, already computed per analysis.** Divvun needs a separate executable
   (`divvun-cgspell`) for that discrimination. Bears directly on the precision-under-
   overgeneration open question.
+  **Update 2026-12-14:** the signal exists only when root guessing is requested. It is off by
+  default, and report 28 (`28-stems-guessing-and-shared-synthesis.md`) measures what it costs:
+  about 2.4x a request that does not guess, on one grammar.
 - **`07-systems-comparison.md` needs re-cutting** — its "Semantic category" row and
   differentiator #3 ("semantic-category / selectional detection") oversell us. The honest
   differentiator vs. Divvun is **feature-structure richness** (their tags *are* the data
@@ -442,6 +448,8 @@ be read, depended on, or ported from):
    even when the base model is better.
 6. `divvun-cgspell`'s separation — unknown words route through a *different* path than
    known-word checking. Directly addresses our overgeneration/precision open question.
+   **Update 2026-12-14:** PanGloss now has this separation: `check` and `suggest` never guess a
+   root, and the `stems` operation does (report 28).
 7. `divvunspell -A` analyze mode — the acceptor can be a full analyzing transducer so
    corrections return **with analyses**. We want that as the default, not an option: it is
    what feeds the class-backoff LM.
