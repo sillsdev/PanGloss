@@ -148,7 +148,7 @@ impl Session {
     /// [`check_word`](Self::check_word) under a request's own per-word bounds and cancel. A verdict computed under a
     /// bound the request named is kept only when no limit stopped it, since a larger bound could have finished it.
     pub fn check_word_bounded(&self, word: &str, bounds: &Bounds) -> Arc<WordVerdict> {
-        #[cfg(test)]
+        #[cfg(all(test, feature = "screen"))]
         asked::checked(word);
         let (revision, morpher, overridden) = self.parse_view();
         // The cache holds one verdict per NFD wordform; the engine matches in NFD, so the form asked changes nothing.
@@ -308,7 +308,7 @@ impl WordChecker for Session {
 }
 
 /// What one request asked of the word verdict and of the screen, kept by the tests that count asks (#1188).
-#[cfg(test)]
+#[cfg(all(test, feature = "screen"))]
 pub(crate) mod asked {
     use std::cell::RefCell;
 

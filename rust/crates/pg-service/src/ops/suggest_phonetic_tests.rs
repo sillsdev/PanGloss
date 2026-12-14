@@ -1,5 +1,6 @@
 //! `suggest`'s phonetic tiers 0.5 and 1.5 (#1188): order, one seen-set, the off switch and the caps.
 
+#[cfg(feature = "screen")]
 use std::collections::HashSet;
 
 use pg_parse::EngineConfig;
@@ -15,8 +16,10 @@ const GRAMMAR: &str = include_str!("../../tests/data/suggest-phonetic.xml");
 const BASELINE: &str = include_str!("../../tests/data/suggest-phonetic-off-baseline.json");
 
 /// The same letters plus the multigraph `th` (so `h` has two changes: `ch` and `th`), and roots `ccch`, `chchch` and `kat`. From `chcc` the two-change words `chchch` and `ccch` cost the same, and the generator ranks `chchch` first.
+#[cfg(feature = "screen")]
 const TIES: &str = include_str!("../../tests/data/suggest-phonetic-ties.xml");
 
+#[cfg(feature = "screen")]
 fn ties_session() -> Session {
     Session::open_hc_xml(TIES, EngineConfig::cli().with_guess(Some(true))).unwrap()
 }
