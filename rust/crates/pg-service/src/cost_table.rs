@@ -45,7 +45,8 @@ pub struct DefaultCosts {
 
 /// A `pangloss.costTable/1` document, as it arrives in a request's `costTable`.
 ///
-/// Keys are graphemes: one NFC letter with its marks, lowercase. The typist's slip is described from the intended
+/// Keys are one grapheme (a base character and its combining marks; letters, apostrophes and tone letters included), NFC,
+/// lowercase, because the search runs on lowercased text. Turkish İ is written as its lowercase, `i` + U+0307. The typist's slip is described from the intended
 /// text: `sub[intended][typed]`, `ins[typed]` (an extra grapheme), `del[intended]` (a missing one) and
 /// `trans[first intended][second intended]` (typed in the other order).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -90,14 +91,21 @@ fn check_cost(path: impl Fn() -> String, value: f64) -> Result<u64, String> {
     Ok((value * UNIT as f64).round() as u64)
 }
 
-/// The key as NFD, when it is one lowercase NFC grapheme.
+/// The key as NFD, when it is one NFC lowercase grapheme.
 fn grapheme(path: &str, key: &str) -> Result<String, String> {
     let nfd: String = key.nfd().collect();
     let one = candidates::units(&nfd).len() == 1;
     let nfc: String = key.nfc().collect();
-    if !one || nfc != key || key.to_lowercase() != key {
+    let lower = key.to_lowercase();
+    if one && nfc == key && lower != key {
+        let lower_nfc: String = lower.nfc().collect();
         return Err(format!(
-            "\"{path}\" key {key:?} must be one lowercase grapheme in NFC (a letter and its marks)"
+            "\"{path}\" key {key:?} must be lowercase: use {lower_nfc:?}"
+        ));
+    }
+    if !one || nfc != key || lower != key {
+        return Err(format!(
+            "\"{path}\" key {key:?} must be one lowercase grapheme in NFC (a base character and its combining marks)"
         ));
     }
     Ok(nfd)

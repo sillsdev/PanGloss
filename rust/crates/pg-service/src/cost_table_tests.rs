@@ -68,6 +68,28 @@ fn keys_are_one_lowercase_nfc_grapheme() {
 }
 
 #[test]
+fn an_uppercase_key_is_refused_with_its_lowercase() {
+    let message = refusal(json!({"ins": {"Q": 0.5}}));
+    assert!(message.contains("costTable.ins.Q"), "{message}");
+    assert!(
+        message.contains("must be lowercase: use \"q\""),
+        "{message}"
+    );
+    let sub = refusal(json!({"sub": {"a": {"\u{c9}": 0.5}}}));
+    assert!(sub.contains("use \"\u{e9}\""), "{sub}");
+}
+
+#[test]
+fn symbols_apostrophes_and_tone_letters_are_valid_keys() {
+    for key in ["'", "\u{2bb}", "\u{2bc}", "!", "\u{2e5}"] {
+        wire(doc(json!({"ins": {key: 0.5}})))
+            .unwrap()
+            .validate()
+            .unwrap_or_else(|e| panic!("{key:?}: {e}"));
+    }
+}
+
+#[test]
 fn a_table_lists_at_most_the_entry_cap() {
     let mut subs = serde_json::Map::new();
     for i in 0..=MAX_ENTRIES {
