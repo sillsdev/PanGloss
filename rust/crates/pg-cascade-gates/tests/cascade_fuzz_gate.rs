@@ -443,3 +443,25 @@ fn more_budget_stops_than_the_ceiling_fail_the_gate() {
         report.failures
     );
 }
+
+#[test]
+fn a_rootless_analysis_is_counted_and_shown_in_the_summary_not_failed() {
+    let cfg = GateConfig {
+        start: 403_090,
+        seeds: 1,
+        only_words: Some(vec!["aspa".to_owned()]),
+        ..GateConfig::from_env()
+    };
+    let report = run(&cfg, PlainHc::build);
+    assert!(
+        report.failures.iter().all(|f| !f.contains("lost an analysis")),
+        "{:?}",
+        report.failures
+    );
+    assert!(report
+        .rootless_seen
+        .contains(&(403_090, "aspa".to_owned())));
+    assert!(report
+        .summary()
+        .contains("T2 words skipped for the #1242 root-less analysis"));
+}

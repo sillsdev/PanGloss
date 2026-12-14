@@ -196,6 +196,10 @@ pub struct Report {
     pub shape_words: usize,
     /// The undecided words the allowance let through.
     pub allowed: Vec<Allowed>,
+    /// #1242: the T2 words whose picked analysis lost the head root's morph record, so no pins could be derived from it (seed, word).
+    pub rootless_picked: Vec<(u64, String)>,
+    /// #1242: the T2 words for which any analysis lost the head root's record, whether or not it was the picked one (seed, word).
+    pub rootless_seen: Vec<(u64, String)>,
 }
 
 impl Report {
@@ -227,6 +231,11 @@ impl Report {
             s,
             "allowance: {} of {} in-bound grammars have the covered shape, {} analysed words asked of them",
             self.shape_grammars, self.inbound, self.shape_words
+        );
+        let _ = writeln!(
+            s,
+            "allowance: {} T2 words skipped for the #1242 root-less analysis (no head root in the pins)",
+            self.rootless_picked.len()
         );
         for issue in ISSUES {
             let _ = writeln!(
@@ -568,6 +577,15 @@ fn check_t2<C: Candidate>(
         return;
     }
     let pick = rng.below(plain.structured.len());
+    // #1242: the pins are read from the analysis's morpheme ids. When the engine's morph attribution lost the head root's record (`root_morpheme_index` is -1, the root appears in no id), they name no head root and a restricted parse cannot find the analysis whatever it does. The reference gives the same analysis, so the gate counts the skip and the nightly stale check (`the_rootless_analysis_is_still_there`) fails once the engine stops returning it.
+    let seed = generated.plan.seed;
+    if plain.structured.iter().any(|a| a.root_morpheme_index < 0) {
+        report.rootless_seen.push((seed, word.to_owned()));
+    }
+    if plain.structured[pick].root_morpheme_index < 0 {
+        report.rootless_picked.push((seed, word.to_owned()));
+        return;
+    }
     let (mut roots, mut rules) = hc::analysis_parts(grammar, &plain.structured[pick]);
     for _ in 0..rng.below(3) {
         roots.insert(rng.below(hc::entry_count(grammar).max(1)) as u32);
