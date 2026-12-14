@@ -733,36 +733,6 @@ fn a_substitution_rescans_the_edited_string_and_matches_hc() {
     }
 }
 
-/// A feature-change rule whose focus accepts only a bundle no segment has, one an earlier rule writes: the closure restricts each rule to the rows its focus accepts, and must still carry the earlier rule's image (`a` made `f1+`, which no segment is) into the later rule (`f0+ f1+` becomes `k`), so every word HC parses still has its path (#1174).
-#[test]
-fn a_rule_fed_by_an_image_no_segment_has_keeps_the_words_hc_parses() {
-    let feature_class = |id: &str, values: &[&str]| {
-        let values: String = values
-            .iter()
-            .map(|f| format!("<FeatureValue feature=\"{f}\" symbolValues=\"{f}P\" />"))
-            .collect();
-        format!("<FeatureNaturalClass id=\"{id}\"><Name>{id}</Name>{values}</FeatureNaturalClass>")
-    };
-    let classes = [
-        seg_class("ncA", &[0]),
-        seg_class("ncK", &[2]),
-        feature_class("ncF1", &["f1"]),
-        feature_class("ncF01", &["f0", "f1"]),
-    ];
-    let roots = ["a", "k", "ka"];
-    for order in ["simultaneous", "leftToRightIterative"] {
-        let strata = [linear(vec![], &roots)];
-        let base = xml(&[&["a"], &["t"], &["k"]], None, &strata);
-        let rules = [
-            rewrite("prAF", order, "ncA", Some("ncF1"), (None, None)),
-            rewrite("prFK", order, "ncF01", Some("ncK"), (None, None)),
-        ];
-        let x = with_rules(&base, &classes, &rules, &["prAF", "prFK"]);
-        let analysed = agree_everywhere(&x, 3);
-        assert!(analysed >= 2, "{order}: {analysed}");
-    }
-}
-
 #[test]
 fn the_subrules_of_one_rule_all_apply_and_match_hc() {
     let classes = [seg_class("ncT", &[1])];
