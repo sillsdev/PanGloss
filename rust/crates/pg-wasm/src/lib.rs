@@ -10,7 +10,7 @@ use pg_grammar::model::Grammar;
 use pg_parse::EngineConfig;
 use pg_parse::WordAnalysis;
 use pg_realize::{gloss_bundle, leipzig};
-use pg_service::{CallCtx, CancelToken, Session, WordVerdict};
+use pg_service::{CallCtx, CancelToken, Session, Sources, SpellingMarks, WordVerdict};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 use web_time::Instant;
@@ -86,6 +86,8 @@ fn glosses_of(grammar: &Grammar, lower: &str, analyses: &[WordAnalysis]) -> Vec<
 #[wasm_bindgen]
 pub struct PanGlossGrammar {
     session: Session,
+    /// The spelling marks given by `withSources`; they ride every `call` and stay out of the session, as on the C ABI's service handle.
+    marks: SpellingMarks,
 }
 
 #[wasm_bindgen]
@@ -126,7 +128,10 @@ impl PanGlossGrammar {
         session
             .lexicon()
             .map_err(|e| js_err("initialize supplied lexicon", &e))?;
-        Ok(PanGlossGrammar { session })
+        Ok(PanGlossGrammar {
+            session,
+            marks: SpellingMarks::default(),
+        })
     }
 
     /// Tokenizes `text` and checks every word token through the session's word verdict, returning
@@ -328,9 +333,45 @@ impl PanGlossGrammar {
             },
         )))
     }
+
+    /// Holds the sources this grammar answers with, `{"spellingMarks":[<pangloss-spelling-marks/v1 document>, ...]}`: the `sources_json` of the C ABI's `hc_service_open`, read by the same code. Marks stay out of `grammarId` and `configHash`; `ready()` lists each document's `sourceSha256`. A source that is malformed, or binds to a language no spelling source holds, is an error and nothing is held. Empty text means none. Replaces any sources given before.
+    #[wasm_bindgen(js_name = withSources)]
+    pub fn with_sources(self, sources_json: &str) -> Result<PanGlossGrammar, JsValue> {
+        self.held_sources(sources_json)
+            .map_err(|refused| JsValue::from_str(&format!("withSources: {}", refused.message)))
+    }
+
+    /// The `ready` record as JSON, byte for byte the one `pangloss serve` and `hc_service_open` write for the same grammar and sources, `spellingMarks` included.
+    pub fn ready(&self) -> String {
+        serde_json::to_string(&self.session.ready().with_spelling_marks(&self.marks))
+            .expect("the ready record serializes")
+    }
+
+    /// Answers one request, a JSON object as `pangloss serve` reads per line, with one response JSON object: the same ops, answers and refusals as serve and `hc_service_call`, through the same dispatcher. Every refusal and failure is a response (`"type":"error"`); this never throws.
+    pub fn call(&self, request_json: &str) -> String {
+        let cancel = CancelToken::new();
+        let response = pg_service::handle_line(
+            &self.session,
+            request_json,
+            &CallCtx {
+                cancel: &cancel,
+                marks: Some(&self.marks),
+            },
+        );
+        serde_json::to_string(&response).expect("a response serializes")
+    }
 }
 
 impl PanGlossGrammar {
+    /// `with_sources` below the bindgen shim, so native tests reach its refusals.
+    pub fn held_sources(
+        mut self,
+        sources_json: &str,
+    ) -> Result<PanGlossGrammar, pg_service::ErrorBody> {
+        self.marks = Sources::from_json(sources_json)?.bind_marks(&self.session)?;
+        Ok(self)
+    }
+
     /// The owned session every service op runs on, for the Rust tests that replay the shared transcripts below the bindgen shim.
     pub fn session(&self) -> &Session {
         &self.session

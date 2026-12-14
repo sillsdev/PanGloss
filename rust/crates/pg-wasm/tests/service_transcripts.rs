@@ -16,8 +16,15 @@ struct Wasm {
 
 impl Wasm {
     fn open(xml: &str) -> Self {
+        Self::open_with(xml, "")
+    }
+
+    fn open_with(xml: &str, sources: &str) -> Self {
         let grammar = PanGlossGrammar::new(xml).unwrap_or_else(|_| panic!("grammar loads"));
-        let ready = serde_json::to_string(&grammar.session().ready()).unwrap();
+        let grammar = grammar
+            .held_sources(sources)
+            .unwrap_or_else(|refused| panic!("sources hold: {}", refused.message));
+        let ready = grammar.ready();
         Wasm {
             grammar,
             ready: Some(ready),
@@ -31,27 +38,16 @@ impl transcript::Adapter for Wasm {
     }
 
     fn send(&mut self, line: &str) -> String {
-        let cancel = CancelToken::new();
-        let response = pg_service::handle_line(
-            self.grammar.session(),
-            line,
-            &CallCtx {
-                cancel: &cancel,
-                marks: None,
-            },
-        );
-        serde_json::to_string(&response).unwrap()
+        self.grammar.call(line)
     }
 }
 
 #[allow(clippy::print_stderr)]
 fn grammar_xml(text: &str) -> Option<String> {
     let service = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-service");
-    // These hosts hold one grammar, no packs and no marks (`pangloss serve` and the C ABI are the hosts that do; the browser follows in its own change).
-    if !transcript::dictionaries_of(text).is_empty() || !transcript::marks_of(text).is_empty() {
-        eprintln!(
-            "skipped: the transcript loads packs or marks, and this host has no startup flag for them"
-        );
+    // This host holds one grammar and marks, no packs (`pangloss serve --dictionary` is the host that holds them).
+    if !transcript::dictionaries_of(text).is_empty() {
+        eprintln!("skipped: the transcript loads packs, and this host has no way to load them");
         return None;
     }
     let path = match transcript::project_of(text) {
@@ -60,6 +56,20 @@ fn grammar_xml(text: &str) -> Option<String> {
         None => service.join("../pg-parse/tests/data/trace-family.xml"),
     };
     Some(std::fs::read_to_string(path).expect("the transcript's grammar"))
+}
+
+/// The `sources_json` a transcript's `# marks:` headers make: `{"spellingMarks":[<document>, ...]}`, or empty for none.
+fn sources_of(text: &str) -> String {
+    let service = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-service");
+    let documents: Vec<String> = transcript::marks_of(text)
+        .iter()
+        .map(|(_, path)| std::fs::read_to_string(service.join(path)).expect("the marks document"))
+        .collect();
+    if documents.is_empty() {
+        String::new()
+    } else {
+        format!("{{\"spellingMarks\":[{}]}}", documents.join(","))
+    }
 }
 
 #[test]
@@ -78,7 +88,7 @@ fn every_service_transcript_replays_through_the_browser_grammar() {
         let Some(xml) = grammar_xml(&text) else {
             continue;
         };
-        let mut wasm = Wasm::open(&xml);
+        let mut wasm = Wasm::open_with(&xml, &sources_of(&text));
         if let Err(failure) = transcript::run_transcript(&mut wasm, &name, &text) {
             panic!("{failure}");
         }
@@ -127,4 +137,58 @@ fn a_screen_build_lists_the_screen_op_so_its_transcripts_are_replayed() {
         .unwrap()
         .iter()
         .any(|c| c == "screen"));
+}
+
+const MARKS: &str = r#"{"format":"pangloss-spelling-marks/v1","language":"qaa","correct":["zzzz"],"incorrect":["vem"]}"#;
+
+#[test]
+fn marks_stay_out_of_the_identity_and_change_the_check_answer() {
+    let xml = grammar_xml("").unwrap();
+    let plain = Wasm::open(&xml);
+    let marked = Wasm::open_with(&xml, &format!("{{\"spellingMarks\":[{MARKS}]}}"));
+    let ready =
+        |wasm: &Wasm| serde_json::from_str::<serde_json::Value>(&wasm.grammar.ready()).unwrap();
+    let (plain_ready, marked_ready) = (ready(&plain), ready(&marked));
+    assert!(plain_ready.get("spellingMarks").is_none());
+    assert_eq!(marked_ready["spellingMarks"][0]["language"], "qaa");
+    assert_eq!(plain_ready["grammarId"], marked_ready["grammarId"]);
+    assert_eq!(plain_ready["configHash"], marked_ready["configHash"]);
+    assert_eq!(plain.grammar.grammar_id(), marked.grammar.grammar_id());
+    let request = r#"{"id":"1","op":"check","checks":[{"word":"vem"}]}"#;
+    let answer = |wasm: &Wasm| {
+        serde_json::from_str::<serde_json::Value>(&wasm.grammar.call(request)).unwrap()
+    };
+    assert_eq!(answer(&plain)["results"][0]["status"], "accepted");
+    assert_eq!(answer(&marked)["results"][0]["status"], "misspelled");
+}
+
+#[test]
+fn sources_that_cannot_be_held_are_refused_and_a_bad_call_is_a_response() {
+    let xml = grammar_xml("").unwrap();
+    let open = |sources: &str| {
+        PanGlossGrammar::new(&xml)
+            .unwrap_or_else(|_| panic!("grammar loads"))
+            .held_sources(sources)
+    };
+    assert!(open(r#"{"packs":[]}"#)
+        .err()
+        .expect("refused")
+        .message
+        .contains("packs"));
+    let v9 = MARKS.replace("v1", "v9");
+    assert!(open(&format!("{{\"spellingMarks\":[{v9}]}}"))
+        .err()
+        .expect("refused")
+        .message
+        .contains("v9"));
+    let twice = format!("{{\"spellingMarks\":[{MARKS},{MARKS}]}}");
+    assert!(open(&twice)
+        .err()
+        .expect("refused")
+        .message
+        .contains("twice"));
+    let wasm = Wasm::open(&xml);
+    let response: serde_json::Value = serde_json::from_str(&wasm.grammar.call("{")).unwrap();
+    assert_eq!(response["type"], "error");
+    assert_eq!(response["code"], "malformed_json");
 }

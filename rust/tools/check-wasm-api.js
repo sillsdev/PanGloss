@@ -15,6 +15,7 @@ const EXPECTED = {
     addSuppliedEntry: "addSuppliedEntry\\(request: any\\): any;",
     analyzeText: "analyzeText\\(text: string, profile: any\\): any;",
     analyzeWord: "analyzeWord\\(word: string\\): any;",
+    call: "call\\(request_json: string\\): string;",
     classCatalog: "classCatalog\\(\\): any;",
     classificationMatrix: "classificationMatrix\\(request: any\\): any;",
     clearSuppliedEntries: "clearSuppliedEntries\\(request: any\\): any;",
@@ -22,11 +23,13 @@ const EXPECTED = {
     getSuppliedEntry: "getSuppliedEntry\\(id: string\\): any;",
     importSuppliedLexicon: "importSuppliedLexicon\\(request: any\\): any;",
     listSuppliedEntries: "listSuppliedEntries\\(\\): any;",
+    ready: "ready\\(\\): string;",
     removeSuppliedEntry: "removeSuppliedEntry\\(request: any\\): any;",
     searchSuppliedEntries: "searchSuppliedEntries\\(request: any\\): any;",
     setEntryAuthority: "setEntryAuthority\\(request: any\\): any;",
     setGlossLanguage: "setGlossLanguage\\(request: any\\): any;",
     updateSuppliedEntry: "updateSuppliedEntry\\(request: any\\): any;",
+    withSources: "withSources\\(sources_json: string\\): PanGlossGrammar;",
   },
 };
 const LEGACY = ["candidateClasses", "disambiguatingForms", "applyUserLexicon"];

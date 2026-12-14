@@ -372,6 +372,7 @@ function Get-TestSourceCrateSpecs {
             'serve_protocol.rs'
             'serve_ready_diagnostics.rs'
             'serve_transcripts.rs'
+            'service_parity.rs'
             'skills_never_instruct_bare_cargo.rs'
             'slotted_suffix_left_environment.rs'
             'speller_measure.rs'
