@@ -41,7 +41,7 @@ struct RhsUpdate {
     source: UpdateSource,
 }
 
-/// Which base rows an output node rewrites: those compatible with the focus node it rewrites, or none for a created segment; its own `fresh` row is always an output.
+/// Which base rows an output node rewrites: those compatible with the focus node it rewrites, or none for a created segment, whose `fresh` row is its whole output.
 /// The rows stay a superset of what synthesis reaches; `docs/design/joint-closure-focus.md` has the proof and `a_rule_rewrites_only_rows_of_its_focus_class` pins it.
 enum UpdateSource {
     /// The node rewrites the segment focus node `k` matched: only rows compatible with that node (its lanes here) are bases.
@@ -63,6 +63,11 @@ impl RhsUpdate {
             UpdateSource::Created => false,
             UpdateSource::Unrestricted => true,
         }
+    }
+
+    /// Whether the node's `fresh` row is one of its outputs: a created node's whole output, never a feature change's.
+    fn creates(&self) -> bool {
+        !matches!(self.source, UpdateSource::Focus(_))
     }
 
     fn apply(&self, base: &[u64], type_lane: usize) -> Vec<u64> {
@@ -209,7 +214,7 @@ impl IntermediateBundles {
             }
         }
         let (modifies, inserts) = Self::morphology_actions(g, table_id, width, type_lane);
-        for (rule, update) in &updates {
+        for (rule, update) in updates.iter().filter(|(_, update)| update.creates()) {
             result.evidence.transfer_visits += 1;
             result.intern(update.apply(&update.fresh, type_lane), rule)?;
         }
