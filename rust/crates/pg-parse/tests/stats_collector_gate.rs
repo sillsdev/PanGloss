@@ -1093,6 +1093,7 @@ fn fact_work_is_segments_examined_not_the_word_work_steps_total() {
             ("katibɯd", 794, 336),
             ("katibɯt", 558, 238),
             ("pur", 315, 148),
+            // `om` (cell `identity` of truncate-morphotactic-copy-u at fpc c21f442) measured by this test itself: its failure message printed work_steps 1104 and fact work 689.
             ("om", 1104, 689),
         ],
         "(word, work_steps, SUM(fact.work))"

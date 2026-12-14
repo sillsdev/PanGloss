@@ -730,9 +730,12 @@ fn w91_affix_shapes_covered_by_upstream_fixtures() {
 
     let g2 = std::sync::Arc::new(pg_grammar::load(&truncate.load_grammar_xml()).unwrap());
     let morpher2 = Morpher::new(g2.clone(), usize::MAX);
-    // xp = sag + mruleTruncTrail and pv = sag + mruleTruncLead, the two truncations of the `tm` cell.
-    assert_eq!(morpher2.parse_word("xp").signature(), "+|xp");
-    assert_eq!(morpher2.parse_word("pv").signature(), "+|pv");
+    // `vpx` is the old `gas` (fpc renames.tsv:212): two derivations in cell `tm`, the direct one and the chained one.
+    assert_eq!(
+        morpher2.parse_word("vpx").signature(),
+        "++|vpx;+|vpx",
+        "vpx must yield both the direct and chained analyses"
+    );
 }
 
 const ORACLE_KINDS: &[&str] = &[
