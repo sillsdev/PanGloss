@@ -450,6 +450,7 @@ foreach ($g in $grammarList) {
         New-Item -ItemType Directory -Force (Split-Path $hcXml) | Out-Null
         if (-not (Test-Path $hcXml)) {
             if ($HcProjectDll -and -not $onWindows) {
+                $env:DOTNET_ROLL_FORWARD = 'Major'  # hc-project targets net8; this lets a newer runtime run it
                 & dotnet $HcProjectDll project $g.Project $hcXml --name $g.Name
                 if ($LASTEXITCODE -ne 0) { $skipNote = "hc-project failed (exit $LASTEXITCODE) on $($g.Project)"; $hcXml = $null }
             } elseif ($XampleProjector -and $onWindows) {
@@ -526,7 +527,7 @@ foreach ($g in $grammarList) {
     [void](Invoke-PanGloss $g $pgGrammar $wordsFile 'all' 'all-words' $cmpKind $words.Count)
 
     # Matched row: only when the comparator stopped at the limit, on exactly the words it attempted.
-    if ($cmpRow -and $cmpRow.stopped_at_limit -eq $true -and $matchedWords -gt 0 -and $matchedWords -lt $words.Count) {
+    if ($cmpRow -and $cmpRow.stopped_at_limit -eq $true -and $matchedWords -gt 0) {
         $mw = Join-Path $dir 'words-matched.txt'
         [IO.File]::WriteAllText($mw, ((@($words | Select-Object -First $matchedWords) -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
         $mrow = Invoke-PanGloss $g $pgGrammar $mw 'matched' 'matched' $cmpKind $matchedWords
