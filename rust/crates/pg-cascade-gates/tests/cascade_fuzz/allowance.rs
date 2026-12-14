@@ -1,5 +1,6 @@
 //! The gate lets through undecided `ProductSteps` (#685) and `ProductBytes` (#1171, #1173) on one grammar shape; pinned by `the_known_budget_stops_are_still_budget_stops`.
 
+use super::features::Feature;
 use super::gen::{Generated, RuleKind};
 
 /// A word the gate let through, and what it rests on.
