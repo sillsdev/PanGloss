@@ -434,7 +434,7 @@ function Format-Results {
     [void]$md.AppendLine()
     [void]$md.AppendLine("Machine: $machine")
     [void]$md.AppendLine("Run: $([datetime]::UtcNow.ToString('u')), time limit $TimeLimit per engine run, $script:CpusEffective CPUs, memory cap $MemoryCapGB GB ($script:CapMethod), HermitCrab NuGet $MachineVersion, PanGloss $PanGlossVersion.")
-    [void]$md.AppendLine('Wall time includes grammar load; parse ms = wall minus load (for XAmple the load includes opening the FieldWorks project). Speed-ups use parse ms; the time limit applies to wall. Load before/after is how many cores other processes kept busy; contested = it rose by more than ' + $ContestedCores.ToString($inv) + ' during the row. Errored = words whose parse threw; they are never finished.')
+    [void]$md.AppendLine('Wall time includes grammar load; parse ms = wall minus load (for XAmple the load includes opening the FieldWorks project), so it includes process start, output writing and teardown. Speed-ups use parse ms; the time limit applies to wall. Load before/after is how many cores other processes kept busy; contested = it rose by more than ' + $ContestedCores.ToString($inv) + ' during the row. Errored = words whose parse threw; they are never finished.')
     [void]$md.AppendLine()
     [void]$md.AppendLine('| grammar | engine | version | row | comparator | cpus | words total | words attempted | words finished | words errored | wall ms | load ms | parse ms | exit | stopped at limit | avg MB | peak MB | hit memory cap | GC ms | parses | load before | load after | contested |')
     [void]$md.AppendLine('|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---|---:|---:|---:|---:|---|')
@@ -445,7 +445,7 @@ function Format-Results {
     [void]$md.AppendLine()
     [void]$md.AppendLine('## Speed-up')
     [void]$md.AppendLine()
-    [void]$md.AppendLine('A figure appears only when both rows ran the same word set, both exited 0 with the runner''s final flag, PanGloss finished every word it attempted and PanGloss hit no cap; otherwise "no claim" and the reason (claim.ps1).')
+    [void]$md.AppendLine('A figure appears only when both rows ran the same word set, both exited 0 with the runner''s final flag, PanGloss finished every word it attempted, PanGloss hit no cap and both parse times are at least 100 ms; otherwise "no claim" and the reason (claim.ps1).')
     [void]$md.AppendLine()
     foreach ($g in $grammarList) {
         $mine = @($rows | Where-Object { $_.grammar -eq $g.Name })

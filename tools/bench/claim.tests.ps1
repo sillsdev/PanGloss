@@ -69,4 +69,18 @@ Test-Case 'a row with a wall time but no parse time: no claim' {
     $c = Get-SpeedClaim (Row @{}) (Row @{ wall_ms = 2000; parse_ms = '' }) $null
     Assert-False $c.Claim; Assert-True ($c.Reason -match 'no parse time')
 }
+Test-Case 'PanGloss parse under 100 ms (0 when load is not below wall): no claim' {
+    foreach ($ms in 99, 0) {
+        $c = Get-SpeedClaim (Row @{}) (Row @{ parse_ms = $ms }) $null
+        Assert-False $c.Claim; Assert-True ($c.Reason -match 'PanGloss parse under 100 ms')
+    }
+}
+Test-Case 'a comparator parse under 100 ms: no claim' {
+    $c = Get-SpeedClaim (Row @{ parse_ms = 40 }) (Row @{ parse_ms = 2000 }) $null
+    Assert-False $c.Claim; Assert-True ($c.Reason -match 'comparator parse under 100 ms')
+}
+Test-Case 'an XampleProjector that reports no load time: no claim, and says to rebuild' {
+    $c = Get-SpeedClaim (Row @{ engine = 'XAmple'; parse_ms = '' }) (Row @{ parse_ms = 2000 }) $null
+    Assert-False $c.Claim; Assert-True ($c.Reason -match 'rebuild XampleProjector: no load time')
+}
 Write-TestSummary

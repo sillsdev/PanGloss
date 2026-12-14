@@ -36,6 +36,7 @@ A `.fwdata` listed as HermitCrab needs `-HcProjectDll` or `-XampleProjector`; th
 5. PanGloss runs on all words (`batch --threads`, per-word timeout above the limit) and is stopped at the same limit.
 6. If the comparator stopped at the limit: a **matched** row, PanGloss on exactly the words the comparator attempted. Only that row feeds "at least N x" (floored to 0.1). If the comparator hit the memory cap, the matched row still runs, on the words it attempted, and is labelled "cap hit: no speed claim": it shows what PanGloss did on the same words within the cap.
 7. Each row has `wall_ms`, `load_ms` and `parse_ms` (wall minus grammar/project load; for XAmple the load includes opening the FieldWorks project): speed-ups use `parse_ms`, the time limit applies to total wall.
+`parse_ms` is wall minus load, so for every engine it includes process start, output writing and teardown. A XAmple claim needs a `XampleProjector` built from this checkout (an older one reports no load time).
 
 Each row is written to `results.csv` and `results.md` as it completes, so a run killed overnight keeps the finished grammars. A grammar that throws gets an `error` row and the run goes on; the script exits 1 at the end if any grammar errored or a Windows Job Object or affinity call failed (these are also row notes).
 
@@ -46,8 +47,9 @@ Each row is written to `results.csv` and `results.md` as it completes, so a run 
 - Both exited 0 with the runner's final flag set (`final` in the HermitCrab result; for PanGloss, exit 0 and not stopped by the limit).
 - PanGloss finished every word it attempted.
 - PanGloss hit no cap, and the comparator hit none and errored on no word.
+- Both rows have a `parse_ms` of at least 100; below that, use more words.
 
-Self-test: `pwsh -NoProfile -File tools/bench/claim.tests.ps1` (a good pair, a failed load, a crash, errored words, PanGloss killed, a PanGloss cap hit, a comparator cap hit, a mismatched word set). `pg.ps1 -Mode check` is cargo clippy and does not run tool tests, so run it by hand after changing `claim.ps1`.
+Self-test: `pwsh -NoProfile -File tools/bench/claim.tests.ps1` (a good pair, a failed load, a crash, errored words, PanGloss killed, a PanGloss cap hit, a comparator cap hit, a mismatched word set, parse time against wall time, a missing or under-100 ms parse time). `pg.ps1 -Mode check` is cargo clippy and does not run tool tests, so run it by hand after changing `claim.ps1`.
 
 Row fields: grammar, engine, version, row (comparator, all-words, matched), comparator, cpus, words total, words attempted, words finished, words errored (the parse threw; never finished), wall ms, load ms, parse ms, exit code, final, stopped at limit, avg MB, peak MB, hit memory cap, GC ms (HermitCrab), parses, load before, load after, contested, note. Parses are readings found (PanGloss: `;`-separated readings of `ok` rows; HermitCrab: analyses).
 

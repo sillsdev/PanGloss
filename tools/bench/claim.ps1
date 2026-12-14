@@ -13,11 +13,17 @@ function Get-SpeedClaim {
     function Num($v) { if ($null -eq $v -or "$v" -eq '') { $null } else { [double]$v } }
     function IsTrue($v) { $v -is [bool] -and $v }
 
-    if ($null -eq $Cmp -or "$(Get $Cmp 'parse_ms')" -eq '') { return No 'the comparator has no parse time' }
+    if ($null -eq $Cmp -or ("$(Get $Cmp 'parse_ms')" -eq '' -and "$(Get $Cmp 'exit_code')" -eq '')) { return No 'the comparator has no time' }
     if (IsTrue (Get $Cmp 'hit_memory_cap')) { return No 'the comparator hit the memory cap' }
     if ((Num (Get $Cmp 'exit_code')) -ne 0) { return No "the comparator exited $(Get $Cmp 'exit_code'), not 0" }
     if (-not (IsTrue (Get $Cmp 'final'))) { return No 'the comparator did not write a final result' }
     if ((Num (Get $Cmp 'words_errored')) -gt 0) { return No "the comparator errored on $(Get $Cmp 'words_errored') words" }
+
+    if ("$(Get $Cmp 'parse_ms')" -eq '') {
+        # Only XampleProjector can be an older build that prints no load time.
+        if ((Get $Cmp 'engine') -eq 'XAmple') { return No 'rebuild XampleProjector: no load time' }
+        return No 'the comparator has no parse time'
+    }
 
     $stopped = IsTrue (Get $Cmp 'stopped_at_limit')
     if ($stopped) {
@@ -42,7 +48,10 @@ function Get-SpeedClaim {
     if ((Num (Get $pg 'words_finished')) -ne (Num (Get $pg 'words_attempted')) -or (Num (Get $pg 'words_finished')) -ne $expected) {
         return No "PanGloss finished $(Get $pg 'words_finished') of $(Get $pg 'words_attempted') attempted words (of $expected)"
     }
-    $x = [double](Get $Cmp 'parse_ms') / [math]::Max(1, [double](Get $pg 'parse_ms'))
+    # Below this, process start and teardown dominate parse_ms and the ratio says nothing about parsing.
+    if ((Num (Get $pg 'parse_ms')) -lt 100) { return No 'PanGloss parse under 100 ms: use more words' }
+    if ((Num (Get $Cmp 'parse_ms')) -lt 100) { return No 'comparator parse under 100 ms: use more words' }
+    $x = [double](Get $Cmp 'parse_ms') / [double](Get $pg 'parse_ms')
     if ($kind -eq 'at-least') { $x = [math]::Floor(10 * $x) / 10 }
     [pscustomobject]@{ Claim = $true; Kind = $kind; Factor = $x; Reason = '' }
 }
