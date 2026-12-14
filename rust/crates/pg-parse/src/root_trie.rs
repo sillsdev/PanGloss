@@ -242,12 +242,8 @@ impl RootAllomorphTrie {
     pub fn search(&self, grammar: &Grammar, shape: &Shape) -> Vec<(AllomorphId, LexEntryId)> {
         let table_ref = &grammar.char_tables[self.table.0 as usize];
         let segs = shape_search_segments(shape, table_ref, self.feat_width);
-        // Only a featureless segment has a StrRep in C# (`CharacterDefinitionTable.cs`), so only there does a node's char-def set constrain unification.
-        let idents = if self.featureless {
-            Some(shape_query_identities(shape))
-        } else {
-            shape_pinned_identities(shape)
-        };
+        // Only a featureless segment has a StrRep in C# (`CharacterDefinitionTable.cs`), so only there does a node's char-def set constrain unification; a pinned deletion copy (ours, not C#'s) is limited to its pin on a featured grammar too.
+        let idents = self.query_identities(shape);
         let iterative = shape_iterative_flags(shape);
         self.search_segs_ident(
             &segs,
@@ -255,6 +251,15 @@ impl RootAllomorphTrie {
             idents.as_deref(),
             Some(&iterative),
         )
+    }
+
+    /// The spellings each query node is limited to: every char-def-less node on a featureless grammar, only a pinned deletion copy on a featured one. `None`: no node is limited.
+    fn query_identities(&self, shape: &Shape) -> Option<Vec<Option<CdBits>>> {
+        if self.featureless {
+            Some(shape_query_identities(shape))
+        } else {
+            shape_pinned_identities(shape)
+        }
     }
 
     /// Test-only entry point: all segments mandatory, delegates to `Self::search_segs_opt` with `closure = None`.
@@ -275,6 +280,16 @@ impl RootAllomorphTrie {
         let with_opt: Vec<(u32, Vec<u64>, bool)> =
             segs.iter().map(|(cd, l)| (*cd, l.clone(), false)).collect();
         self.search_segs_opt(&with_opt, closure)
+    }
+
+    /// Whether edge `e` lies outside the spellings a pinned deletion copy is limited to, on a featured grammar. Such an edge is skipped before it is charged or matched: the copy could not take it, and a featureless grammar keeps C#'s order of checks.
+    fn pin_refuses(
+        &self,
+        e: &TrieEdge,
+        ident: Option<&CdBits>,
+        closure: Option<&[CdBits]>,
+    ) -> bool {
+        !self.featureless && ident.is_some_and(|q| !Self::edge_in_identity(e, q, closure))
     }
 
     /// Does this edge accept a query segment `(cd, lanes)`? Concrete edges match by `char_def` equality or build-time closure
@@ -338,6 +353,9 @@ impl RootAllomorphTrie {
                 let mut reached: Vec<usize> = Vec::new();
                 for &node in &frontier {
                     for e in &self.nodes[node].edges {
+                        if self.pin_refuses(e, ident, closure) {
+                            continue;
+                        }
                         if !pg_fst::work::consume() {
                             return Vec::new();
                         }
@@ -445,7 +463,7 @@ impl RootAllomorphTrie {
     ) -> Option<Vec<bool>> {
         let table_ref = &grammar.char_tables[self.table.0 as usize];
         let segs = shape_search_segments(shape, table_ref, self.feat_width);
-        let idents = self.featureless.then(|| shape_query_identities(shape));
+        let idents = self.query_identities(shape);
         let iterative = shape_iterative_flags(shape);
         self.eligible_prefix_ends_segs(
             &segs,
@@ -484,6 +502,9 @@ impl RootAllomorphTrie {
                 let mut reached: Vec<usize> = Vec::new();
                 for &node in &frontier {
                     for e in &self.nodes[node].edges {
+                        if self.pin_refuses(e, ident, closure) {
+                            continue;
+                        }
                         if !pg_fst::work::consume() {
                             return None;
                         }
@@ -631,6 +652,9 @@ impl PrefixRootWalk<'_> {
             let mut reached: Vec<usize> = Vec::new();
             for &node in &frontier {
                 for e in &self.trie.nodes[node].edges {
+                    if self.trie.pin_refuses(e, ident, self.closure) {
+                        continue;
+                    }
                     work += 1;
                     if !pg_fst::work::consume() {
                         return None;
@@ -684,9 +708,7 @@ impl RootAllomorphTrie {
             trie: self,
             closure: table_ref.unif_closure_rows(),
             segs: shape_search_segments(shape, table_ref, self.feat_width).into(),
-            idents: self
-                .featureless
-                .then(|| shape_query_identities(shape).into()),
+            idents: self.query_identities(shape).map(Into::into),
             iterative: shape_iterative_flags(shape).into(),
             walks: Vec::new(),
         }
