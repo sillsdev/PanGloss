@@ -31,6 +31,7 @@ pub mod schema;
 pub mod screen;
 mod script;
 pub mod session;
+mod spelling_marks;
 mod spelling_overlay;
 pub mod stop;
 pub mod trace_render;
@@ -47,7 +48,10 @@ pub use session::{
     DictionaryEntry, Direction, Engine, GrammarIdParts, GrammarSource, LoadReport, LoadTiming,
     Ready, Session, Source, WritingSystemEntry, WritingSystems,
 };
-pub use spelling_overlay::{SpellingMark, SpellingOverlay};
+pub use spelling_marks::{
+    MarksDocument, MarksProvenance, Sources, SpellingMarks, SpellingMarksEntry, MARKS_FORMAT,
+};
+pub use spelling_overlay::SpellingMark;
 pub use stop::StopReason;
 pub use verdict::{OfficialOutcome, Status, WordVerdict};
 
@@ -171,7 +175,8 @@ fn bounded<T>(
             format!("a request with id {id:?} is already running"),
         ));
     };
-    let bounds = Bounds::of_session(session, limits, work_ceiling, ctx.cancel)?;
+    let bounds =
+        Bounds::of_session(session, limits, work_ceiling, ctx.cancel)?.with_marks(ctx.marks);
     match catch_unwind(AssertUnwindSafe(|| op(&bounds))) {
         Ok(result) => result,
         Err(_) => Err(ErrorBody::new(ErrorCode::Internal, panicked)),

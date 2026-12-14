@@ -54,7 +54,14 @@ fn ask(session: &Session, line: &str) -> Value {
 
 fn ask_with(session: &Session, line: &str, cancel: &CancelToken) -> Value {
     let response = match Request::from_line(line) {
-        Ok(request) => pg_service::handle(session, request, &CallCtx { cancel }),
+        Ok(request) => pg_service::handle(
+            session,
+            request,
+            &CallCtx {
+                cancel,
+                marks: None,
+            },
+        ),
         Err(refused) => *refused,
     };
     serde_json::to_value(response).expect("a response serializes")

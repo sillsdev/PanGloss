@@ -1,0 +1,13 @@
+{
+  "format": "pangloss-spelling-marks/v1",
+  "language": "qaa",
+  "provenance": {
+    "kind": "fieldworks"
+  },
+  "correct": [
+    "zzzz"
+  ],
+  "incorrect": [
+    "vem"
+  ]
+}

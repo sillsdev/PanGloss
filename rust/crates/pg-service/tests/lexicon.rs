@@ -25,6 +25,7 @@ fn ask(session: &Session, op: &str, fields: Value) -> Value {
             request,
             &CallCtx {
                 cancel: &CancelToken::new(),
+                marks: None,
             },
         ),
         Err(refused) => *refused,
@@ -240,6 +241,7 @@ fn a_check_during_a_replace_sees_the_old_lexicon_or_the_new_one_never_a_mix() {
                             "lumi",
                             &CallCtx {
                                 cancel: &CancelToken::new(),
+                                marks: None,
                             },
                         );
                         seen.push((format!("{:?}", verdict.revision), verdict.status));
@@ -262,6 +264,7 @@ fn a_check_during_a_replace_sees_the_old_lexicon_or_the_new_one_never_a_mix() {
                     "lumi",
                     &CallCtx {
                         cancel: &CancelToken::new(),
+                        marks: None,
                     },
                 );
                 seen.push((format!("{:?}", verdict.revision), verdict.status));

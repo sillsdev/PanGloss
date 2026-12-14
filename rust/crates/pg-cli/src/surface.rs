@@ -99,6 +99,14 @@ fn dispatch_serve(args: &[String]) -> ExitCode {
 fn dispatch_import(args: &[String]) -> ExitCode {
     dispatch("import", args, crate::run_import)
 }
+fn dispatch_export_spelling_marks(args: &[String]) -> ExitCode {
+    dispatch(
+        "export-spelling-marks",
+        args,
+        crate::serve::spelling_marks::export,
+    )
+}
+
 fn dispatch_export_hc_xml(args: &[String]) -> ExitCode {
     crate::export_hc_xml_cmd::run_export_hc_xml(args)
 }
@@ -502,6 +510,11 @@ const GENERATE_FLAGS: &[FlagSpec] = &[
 
 const SERVE_FLAGS: &[FlagSpec] = &[
     FlagSpec {
+        name: "--spelling-marks",
+        takes_value: true,
+        summary: "<language>=<path>: a pangloss-spelling-marks/v1 document (from export-spelling-marks) whose correct and incorrect wordforms decide check and suggest for that language, whatever its source, a grammar or a dictionary; repeatable. A language with no spelling source, or two documents for one language (a FieldWorks project's own marks count as one), refuses the start (bad_request naming the language)",
+    },
+    FlagSpec {
         name: "--dictionary",
         takes_value: true,
         summary: "<language>=<prefix>: a Hunspell Dictionary pack (<prefix>.aff, .dic and .pgdict.json) the session checks that language with; repeatable. A language has one spelling source: a second pack for it, or one for the grammar's language, refuses the start (bad_request naming the language)",
@@ -625,6 +638,20 @@ const EXPORT_HC_XML_FLAGS: &[FlagSpec] = &[
         takes_value: false,
         summary: "write one pangloss.export-hc-xml result object to stdout (needs --out); refusals are listed in it",
     },
+];
+
+const EXPORT_SPELLING_MARKS_FLAGS: &[FlagSpec] = &[
+    FlagSpec {
+        name: "--out",
+        takes_value: true,
+        summary: "the new file to write the pangloss-spelling-marks/v1 document to (required); an existing file is never replaced",
+    },
+    FlagSpec {
+        name: "--language",
+        takes_value: true,
+        summary: "the language tag the marks bind to (default: the project's default vernacular writing system)",
+    },
+    crate::cli_error::FAILURE_JSON_FLAG,
 ];
 
 const FACTS_FLAGS: &[FlagSpec] = &[
@@ -1329,6 +1356,14 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         positionals: &["snapshot.json"],
         flags: EXPORT_HC_XML_FLAGS,
         handler: dispatch_export_hc_xml,
+    },
+    CommandSpec {
+        name: "export-spelling-marks",
+        summary: "Write a FieldWorks project's correct and incorrect wordforms as a pangloss-spelling-marks/v1 document that serve --spelling-marks and the C ABI read.",
+        hidden: false,
+        positionals: &["project.fwdata"],
+        flags: EXPORT_SPELLING_MARKS_FLAGS,
+        handler: dispatch_export_spelling_marks,
     },
     CommandSpec {
         name: "facts",

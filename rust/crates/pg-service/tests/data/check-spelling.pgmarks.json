@@ -1,0 +1,16 @@
+{
+  "format": "pangloss-spelling-marks/v1",
+  "language": "fx",
+  "provenance": {
+    "kind": "fieldworks",
+    "projectGuid": "00000000-0000-0000-0000-000000000001"
+  },
+  "correct": [
+    "édé"
+  ],
+  "incorrect": [
+    "qq",
+    "tadé",
+    "té"
+  ]
+}

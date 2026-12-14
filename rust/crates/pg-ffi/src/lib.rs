@@ -64,7 +64,9 @@ pub use service::{hc_service_call, hc_service_free, hc_service_open, HcServiceHa
 /// - `5`: the binary parse ABI is gone. `hc_parse_word`, `hc_parse_batch`, their `_opts` siblings,
 ///   `hc_generate_words` and `HcStr` are removed; `hc_service_open`, `hc_service_call` and `hc_service_free` replace
 ///   them, speaking the `pangloss.service` JSON contract.
-pub const HC_ABI_VERSION: i32 = 5;
+/// - `6`: `hc_service_open` takes `sources_json` and `sources_len` after the grammar handle: one JSON object of sources,
+///   `{"spellingMarks":[...]}`, held by the service. There is no other open call.
+pub const HC_ABI_VERSION: i32 = 6;
 
 /// `hc_abi_version()` — the managed loader checks this before trusting the DLL.
 #[no_mangle]

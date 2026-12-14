@@ -52,6 +52,8 @@ impl CancelToken {
 #[derive(Debug, Clone, Copy)]
 pub struct CallCtx<'a> {
     pub cancel: &'a CancelToken,
+    /// The spelling marks of the service the call arrives on; `None` for a service that holds none. They live with the service, not the session, so services that share one grammar can hold different marks.
+    pub marks: Option<&'a crate::SpellingMarks>,
 }
 
 /// What became of a `cancel`.
@@ -155,6 +157,8 @@ pub struct Bounds {
     server_time: Option<Duration>,
     cancel: CancelToken,
     started: web_time::Instant,
+    /// The marks of the service this request arrived on, empty when it holds none.
+    marks: crate::SpellingMarks,
 }
 
 fn out_of_range(field: &str, least: u64, hard: Option<u64>) -> ErrorBody {
@@ -200,7 +204,21 @@ impl Bounds {
             server_time: ceilings.time_ms.map(Duration::from_millis),
             cancel: cancel.clone(),
             started: web_time::Instant::now(),
+            marks: crate::SpellingMarks::default(),
         })
+    }
+
+    /// These bounds, carrying the marks of the service the request arrived on.
+    pub(crate) fn with_marks(mut self, marks: Option<&crate::SpellingMarks>) -> Self {
+        if let Some(marks) = marks {
+            self.marks = marks.clone();
+        }
+        self
+    }
+
+    /// The spelling marks the request's service holds.
+    pub(crate) fn marks(&self) -> &crate::SpellingMarks {
+        &self.marks
     }
 
     /// The bounds of a request that names none, under no ceilings.

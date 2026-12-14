@@ -27,7 +27,14 @@ fn ask_with(session: &Session, op: &str, fields: Value, cancel: &CancelToken) ->
     line["id"] = json!("s");
     line["op"] = json!(op);
     let response = match Request::from_value(line) {
-        Ok(request) => pg_service::handle(session, request, &CallCtx { cancel }),
+        Ok(request) => pg_service::handle(
+            session,
+            request,
+            &CallCtx {
+                cancel,
+                marks: None,
+            },
+        ),
         Err(refused) => *refused,
     };
     serde_json::to_value(response).unwrap()

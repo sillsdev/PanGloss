@@ -32,8 +32,14 @@ impl transcript::Adapter for Wasm {
 
     fn send(&mut self, line: &str) -> String {
         let cancel = CancelToken::new();
-        let response =
-            pg_service::handle_line(self.grammar.session(), line, &CallCtx { cancel: &cancel });
+        let response = pg_service::handle_line(
+            self.grammar.session(),
+            line,
+            &CallCtx {
+                cancel: &cancel,
+                marks: None,
+            },
+        );
         serde_json::to_string(&response).unwrap()
     }
 }
@@ -41,10 +47,10 @@ impl transcript::Adapter for Wasm {
 #[allow(clippy::print_stderr)]
 fn grammar_xml(text: &str) -> Option<String> {
     let service = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-service");
-    // These hosts hold one grammar and no packs (`pangloss serve --dictionary` is the host that does).
-    if !transcript::dictionaries_of(text).is_empty() {
+    // These hosts hold one grammar, no packs and no marks (`pangloss serve` and the C ABI are the hosts that do; the browser follows in its own change).
+    if !transcript::dictionaries_of(text).is_empty() || !transcript::marks_of(text).is_empty() {
         eprintln!(
-            "skipped: the transcript loads packs, and this host has no startup flag for them"
+            "skipped: the transcript loads packs or marks, and this host has no startup flag for them"
         );
         return None;
     }
@@ -89,7 +95,10 @@ fn the_browser_grammar_has_the_identity_and_parse_the_session_gives_the_same_gra
     assert_eq!(wasm.grammar.grammar_id(), reference.grammar_id());
     assert_eq!(wasm.grammar.config_hash(), reference.config_hash());
     let cancel = CancelToken::new();
-    let ctx = CallCtx { cancel: &cancel };
+    let ctx = CallCtx {
+        cancel: &cancel,
+        marks: None,
+    };
     let line = r#"{"id":"1","op":"parse","word":"vem"}"#;
     assert_eq!(
         serde_json::to_string(&pg_service::handle_line(wasm.grammar.session(), line, &ctx))

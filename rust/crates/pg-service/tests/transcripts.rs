@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use pg_parse::EngineConfig;
-use pg_service::{GrammarSource, LoadReport, Session, SpellingMark, SpellingOverlay};
+use pg_service::{GrammarSource, LoadReport, MarksDocument, Session, SpellingMark, SpellingMarks};
 
 #[path = "support/in_process.rs"]
 mod in_process;
@@ -14,11 +14,14 @@ mod transcript;
 
 use in_process::InProcess;
 
-/// Opens `project` as `pangloss serve` does: HC XML by text, else `pg_load`; `LoadReport` diagnostics and timing stay empty (transcripts pin `$any`; serve's builder is private to pg-cli).
-fn open_project(name: &str, project: &std::path::Path) -> Session {
+/// Opens `project` as `pangloss serve` does: HC XML by text, else `pg_load`; `LoadReport` diagnostics and timing stay empty (transcripts pin `$any`; serve's builder is private to pg-cli). The second value is the document a FieldWorks project's own marks make, which `serve` derives the same way.
+fn open_project(name: &str, project: &std::path::Path) -> (Session, Option<MarksDocument>) {
     if pg_load::SourceKind::sniff(project) == pg_load::SourceKind::HcXml {
         let xml = std::fs::read_to_string(project).expect("the transcript's grammar");
-        return Session::open_hc_xml(&xml, EngineConfig::cli()).unwrap();
+        return (
+            Session::open_hc_xml(&xml, EngineConfig::cli()).unwrap(),
+            None,
+        );
     }
     let loaded = pg_load::load(
         pg_load::Source::Path(project),
@@ -37,14 +40,24 @@ fn open_project(name: &str, project: &std::path::Path) -> Session {
         semantic_hash: metadata.grammar_hash.clone().expect("a snapshot hashes"),
         writing_system_digest: metadata.writing_system_digest.clone(),
     };
-    let overlay = SpellingOverlay::new(loaded.wordform_spellings.iter().map(|spelling| {
-        let mark = match spelling.status {
-            pg_fwdata::SpellingStatus::Correct => SpellingMark::Approved,
-            pg_fwdata::SpellingStatus::Incorrect => SpellingMark::Rejected,
-        };
-        (spelling.form.as_str(), mark)
-    }));
-    Session::open(
+    let project_marks = metadata
+        .vernacular_writing_systems
+        .first()
+        .filter(|_| !loaded.wordform_spellings.is_empty())
+        .map(|language| {
+            MarksDocument::from_marks(
+                language,
+                None,
+                loaded.wordform_spellings.iter().map(|spelling| {
+                    let mark = match spelling.status {
+                        pg_fwdata::SpellingStatus::Correct => SpellingMark::Approved,
+                        pg_fwdata::SpellingStatus::Incorrect => SpellingMark::Rejected,
+                    };
+                    (spelling.form.as_str(), mark)
+                }),
+            )
+        });
+    let session = Session::open(
         loaded.grammar,
         source,
         EngineConfig::cli(),
@@ -52,8 +65,8 @@ fn open_project(name: &str, project: &std::path::Path) -> Session {
             metadata,
             ..LoadReport::default()
         },
-    )
-    .with_spelling_overlay(overlay)
+    );
+    (session, project_marks)
 }
 
 #[test]
@@ -74,7 +87,7 @@ fn every_service_transcript_replays_in_process() {
             Some(named) => crate_dir.join(named),
             None => crate_dir.join("../pg-parse/tests/data/trace-family.xml"),
         };
-        let mut session = open_project(&name, &project);
+        let (mut session, project_marks) = open_project(&name, &project);
         let packs: Vec<_> = transcript::dictionaries_of(&text)
             .iter()
             .map(|(language, prefix)| packs::load_pack(&crate_dir, language, prefix))
@@ -82,7 +95,17 @@ fn every_service_transcript_replays_in_process() {
         if !packs.is_empty() {
             session = session.with_dictionaries(packs).unwrap();
         }
-        if let Err(failure) = transcript::run_transcript(&mut InProcess(&session), &name, &text) {
+        let mut documents: Vec<MarksDocument> = project_marks.into_iter().collect();
+        for (language, path) in transcript::marks_of(&text) {
+            let text = std::fs::read_to_string(crate_dir.join(&path)).expect("the marks document");
+            let document = MarksDocument::from_json(&text).expect("the marks document is v1");
+            assert_eq!(document.language, language, "{name}: {path}");
+            documents.push(document);
+        }
+        let marks = SpellingMarks::bind(&session, documents).expect("the marks bind");
+        if let Err(failure) =
+            transcript::run_transcript(&mut InProcess(&session, marks), &name, &text)
+        {
             panic!("{failure}");
         }
         replayed += 1;

@@ -28,7 +28,7 @@ pub struct Loaded {
     pub stored_analyses: Vec<pg_fwdata::StoredAnalysis>,
     /// The wordforms a person marked correct or incorrect in a FieldWorks project; empty for any other source.
     #[cfg(feature = "fieldworks")]
-    pub wordform_spellings: Vec<pg_fwdata::WordformSpelling>,
+    pub wordform_spellings: pg_fwdata::WordformSpellings,
     /// The compile's facts-only outputs, empty unless the load asked for [`CompileDetail::Full`](pg_grammar::compile::CompileDetail::Full); `None` for HC XML, which is not compiled from a snapshot.
     pub compile: Option<CompileRecord>,
     /// How long the read-and-import and the compile took. A host that reports timings does so from these.
@@ -101,7 +101,7 @@ struct Extras {
     #[cfg(feature = "fieldworks")]
     stored_analyses: Vec<pg_fwdata::StoredAnalysis>,
     #[cfg(feature = "fieldworks")]
-    wordform_spellings: Vec<pg_fwdata::WordformSpelling>,
+    wordform_spellings: pg_fwdata::WordformSpellings,
 }
 
 fn load_hc_xml(xml: &str, started: web_time::Instant) -> Result<Loaded, LoadRefusal> {
@@ -118,7 +118,7 @@ fn load_hc_xml(xml: &str, started: web_time::Instant) -> Result<Loaded, LoadRefu
         #[cfg(feature = "fieldworks")]
         stored_analyses: Vec::new(),
         #[cfg(feature = "fieldworks")]
-        wordform_spellings: Vec::new(),
+        wordform_spellings: Default::default(),
         compile: None,
         import_elapsed: started.elapsed(),
         compile_elapsed: Duration::ZERO,
@@ -256,7 +256,7 @@ fn compile(
         #[cfg(feature = "fieldworks")]
         stored_analyses: Vec::new(),
         #[cfg(feature = "fieldworks")]
-        wordform_spellings: Vec::new(),
+        wordform_spellings: Default::default(),
         compile: Some(CompileRecord {
             inventory: output.inventory,
             load_decisions: output.load_decisions,

@@ -522,7 +522,7 @@ struct LoadedGrammar {
     warnings: Vec<pg_snapshot::Warning>,
     stored_analyses: Vec<pg_fwdata::StoredAnalysis>,
     /// The wordforms a person marked correct or incorrect in a FieldWorks project; empty for any other input.
-    wordform_spellings: Vec<pg_fwdata::WordformSpelling>,
+    wordform_spellings: pg_fwdata::WordformSpellings,
     metadata: Option<rich_trace::TraceMetadata>,
     stats_identity: LoadedStatsIdentity,
     substrate: pg_grammar::compile::issues::SubstrateReport,
@@ -1440,7 +1440,7 @@ fn run_batch_impl(
             grammar,
             warnings,
             stored_analyses: Vec::new(),
-            wordform_spellings: Vec::new(),
+            wordform_spellings: Default::default(),
             metadata: None,
             stats_identity: LoadedStatsIdentity::None,
             substrate: Default::default(),

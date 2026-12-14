@@ -29,6 +29,7 @@ fn ask(session: &Session, fields: Value) -> Value {
             request,
             &CallCtx {
                 cancel: &CancelToken::new(),
+                marks: None,
             },
         ),
         Err(refused) => *refused,
@@ -255,6 +256,7 @@ fn check_reads_an_nfc_and_an_nfd_word_alike() {
             request,
             &CallCtx {
                 cancel: &CancelToken::new(),
+                marks: None,
             },
         );
         serde_json::to_value(response).unwrap()["results"][0]["status"].clone()

@@ -53,6 +53,7 @@ fn check(session: &Session, word: &str) -> Arc<WordVerdict> {
         word,
         &CallCtx {
             cancel: &CancelToken::new(),
+            marks: None,
         },
     )
 }
@@ -335,7 +336,13 @@ fn a_cancelled_word_is_incomplete_and_never_cached() {
     let session = open();
     let cancel = CancelToken::new();
     cancel.cancel();
-    let stopped = session.check_word("milusi", &CallCtx { cancel: &cancel });
+    let stopped = session.check_word(
+        "milusi",
+        &CallCtx {
+            cancel: &cancel,
+            marks: None,
+        },
+    );
     assert!(stopped.cancelled);
     assert_eq!(stopped.status, Status::Incomplete);
     let after = check(&session, "milusi");

@@ -54,7 +54,14 @@ fn ask_with(session: &Session, token: &CancelToken, fields: Value) -> Value {
     line["id"] = json!("c");
     line["op"] = json!("check");
     let response = match Request::from_value(line) {
-        Ok(request) => pg_service::handle(session, request, &CallCtx { cancel: token }),
+        Ok(request) => pg_service::handle(
+            session,
+            request,
+            &CallCtx {
+                cancel: token,
+                marks: None,
+            },
+        ),
         Err(refused) => *refused,
     };
     serde_json::to_value(response).unwrap()
@@ -308,6 +315,7 @@ fn suggest_for_a_language_nothing_holds_is_a_grammar_group_that_keeps_screen() {
         request,
         &CallCtx {
             cancel: &CancelToken::new(),
+            marks: None,
         },
     ))
     .unwrap();
@@ -317,4 +325,152 @@ fn suggest_for_a_language_nothing_holds_is_a_grammar_group_that_keeps_screen() {
     );
     assert_eq!(answer["results"][0]["source"], "grammar", "{answer}");
     assert!(answer.get("screen").is_some(), "{answer}");
+}
+
+fn marks_for(
+    session: &Session,
+    language: &str,
+    correct: &[&str],
+    incorrect: &[&str],
+) -> pg_service::SpellingMarks {
+    let both = correct
+        .iter()
+        .map(|f| (*f, pg_service::SpellingMark::Approved))
+        .chain(
+            incorrect
+                .iter()
+                .map(|f| (*f, pg_service::SpellingMark::Rejected)),
+        );
+    let document = pg_service::MarksDocument::from_marks(language, None, both);
+    pg_service::SpellingMarks::bind(session, vec![document]).expect("the language has a source")
+}
+
+fn ask_op(session: &Session, marks: &pg_service::SpellingMarks, fields: Value) -> Value {
+    let request = Request::from_value(fields).expect("a valid request");
+    let response = pg_service::handle(
+        session,
+        request,
+        &CallCtx {
+            cancel: &CancelToken::new(),
+            marks: Some(marks),
+        },
+    );
+    serde_json::to_value(response).unwrap()
+}
+
+#[test]
+fn marks_decide_a_dictionary_language_both_ways_and_name_fieldworks() {
+    let session = open(&["qaa"])
+        .with_dictionaries(vec![pack("xx", XX_DIC)])
+        .unwrap();
+    let marks = marks_for(&session, "xx", &["zzaqz"], &["zzaq"]);
+    let answer = ask_op(
+        &session,
+        &marks,
+        json!({"id": "c", "op": "check", "checks": [
+            {"word": "zzaqz", "languages": ["xx"]},
+            {"word": "zzaq", "languages": ["xx"]},
+            {"word": "word", "languages": ["xx"]},
+            {"word": "zzaqs", "languages": ["xx"]},
+        ]}),
+    );
+    let rows: Vec<(&str, &str)> = answer["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["status"].as_str().unwrap(), r["source"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("accepted", "fieldworks"),
+            ("misspelled", "fieldworks"),
+            ("accepted", "dictionary"),
+            ("accepted", "dictionary"),
+        ],
+        "{answer}"
+    );
+}
+
+#[test]
+fn marks_on_a_dictionary_language_steer_suggest() {
+    let session = open(&["qaa"])
+        .with_dictionaries(vec![pack("xx", XX_DIC)])
+        .unwrap();
+    let marks = marks_for(&session, "xx", &["zzaqz"], &["zzaq"]);
+    let suggest = |word: &str| {
+        ask_op(
+            &session,
+            &marks,
+            json!({"id": "s", "op": "suggest", "word": word, "languages": ["xx"]}),
+        )
+    };
+    let approved = suggest("zzaqz");
+    assert_eq!(approved["results"][0]["status"], "accepted", "{approved}");
+    assert_eq!(approved["results"][0]["source"], "fieldworks");
+    // The pack accepts `zzaq`, a person rejected it: it gets corrections, and never itself.
+    let rejected = suggest("zzaq");
+    let group = &rejected["results"][0];
+    assert_eq!(group["status"], "suggestions", "{rejected}");
+    let words: Vec<&str> = group["suggestions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["word"].as_str().unwrap())
+        .collect();
+    assert!(!words.contains(&"zzaq"), "{words:?}");
+    // The same pack with no marks calls `zzaq` correct.
+    let plain = ask_op(
+        &session,
+        &pg_service::SpellingMarks::default(),
+        json!({"id": "s", "op": "suggest", "word": "zzaq", "languages": ["xx"]}),
+    );
+    assert_eq!(plain["results"][0]["status"], "accepted", "{plain}");
+}
+
+#[test]
+fn marks_are_no_part_of_the_identity_and_ready_lists_them() {
+    let session = open(&["qaa"])
+        .with_dictionaries(vec![pack("xx", XX_DIC)])
+        .unwrap();
+    let marks = marks_for(&session, "xx", &["zzaqz"], &["zzaq"]);
+    let without = serde_json::to_value(session.ready()).unwrap();
+    let with = serde_json::to_value(session.ready().with_spelling_marks(&marks)).unwrap();
+    assert_eq!(without["grammarId"], with["grammarId"]);
+    assert_eq!(without["configHash"], with["configHash"]);
+    assert!(without.get("spellingMarks").is_none(), "{without}");
+    assert!(with["capabilities"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("spellingMarks")));
+    let entry = &with["spellingMarks"][0];
+    assert_eq!(entry["language"], "xx");
+    assert_eq!(
+        (entry["correct"].as_u64(), entry["incorrect"].as_u64()),
+        (Some(1), Some(1))
+    );
+    assert_eq!(entry["sourceSha256"].as_str().unwrap().len(), 64);
+    // The answers carry the same identity with and without marks.
+    let id = |marks: &pg_service::SpellingMarks| {
+        let answer = ask_op(
+            &session,
+            marks,
+            json!({"id": "c", "op": "check", "checks": [{"word": "zzaq", "languages": ["xx"]}]}),
+        );
+        (answer["grammarId"].clone(), answer["configHash"].clone())
+    };
+    assert_eq!(id(&marks), id(&pg_service::SpellingMarks::default()));
+}
+
+#[test]
+fn marks_for_a_language_with_no_source_are_refused_naming_it() {
+    let session = open(&["qaa"])
+        .with_dictionaries(vec![pack("xx", XX_DIC)])
+        .unwrap();
+    let document = pg_service::MarksDocument::from_marks("yy", None, []);
+    let refused = pg_service::SpellingMarks::bind(&session, vec![document]).unwrap_err();
+    assert_eq!(refused.fields["language"], "yy");
+    // A grammar that checks `qaa` takes marks for `qaa`, and a dictionary takes marks for its own language only.
+    let grammar_marks = pg_service::MarksDocument::from_marks("QAA", None, []);
+    assert!(pg_service::SpellingMarks::bind(&session, vec![grammar_marks]).is_ok());
 }

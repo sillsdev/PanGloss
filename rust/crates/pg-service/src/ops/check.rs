@@ -344,51 +344,61 @@ fn result(status: Status) -> CheckResult {
     }
 }
 
-/// The person's FieldWorks decision on the word and the form it was found on: the written form's mark first, then the lowercase form's when the policy asks it. `word` is NFD.
+/// The person's decision on the word in `language` and the form it was found on: the written form's mark first, then the lowercase form's when the policy asks it. `word` is NFD.
 pub(crate) fn spelling_mark(
-    session: &Session,
+    marks: &crate::SpellingMarks,
+    language: Option<&str>,
     word: &str,
     policy: CasePolicy,
 ) -> Option<(SpellingMark, CaseForm)> {
-    let overlay = session.spelling_overlay();
-    if overlay.is_empty() {
+    if marks.is_empty() {
         return None;
     }
-    if let Some(mark) = overlay.mark_of(word) {
-        return Some((mark, CaseForm::Written));
-    }
-    let lower = word.to_lowercase();
-    if policy == CasePolicy::WrittenThenLower && lower != word {
-        return overlay
-            .mark_of(&lower)
-            .map(|mark| (mark, CaseForm::Lowercase));
-    }
-    None
+    marks
+        .mark_of(language, word, policy == CasePolicy::WrittenThenLower)
+        .map(|(mark, lower)| {
+            (
+                mark,
+                if lower {
+                    CaseForm::Lowercase
+                } else {
+                    CaseForm::Written
+                },
+            )
+        })
 }
 
-/// The grammar's verdict on a word with a person's FieldWorks mark over it. A marked word is decided by the mark alone, so it is looked up first and the grammar is never searched for it; the verdict cache holds no mark, so a changed overlay is read on the next request. `marked` collects the NFD words decided this way, which `wordforms` still counts.
+/// What a person's mark makes of a word: a marked word is decided by the mark alone, whatever source the language has, so it is looked up first and the source is never asked. `marked` collects the NFD words decided this way, which `wordforms` still counts.
+pub(crate) fn judge_marked(
+    marks: &crate::SpellingMarks,
+    language: Option<&str>,
+    marked: &mut HashSet<String>,
+    word: &str,
+    policy: CasePolicy,
+) -> Option<Judged> {
+    let (mark, form) = spelling_mark(marks, language, word, policy)?;
+    marked.insert(word.to_string());
+    Some(Judged {
+        status: match mark {
+            SpellingMark::Approved => Status::Accepted,
+            SpellingMark::Rejected => Status::Misspelled,
+        },
+        form: Some(form),
+        limits: Vec::new(),
+        fieldworks: true,
+    })
+}
+
+/// The grammar's verdict on a word with a person's mark over it; the verdict cache holds no mark, so changed marks are read on the next request.
 fn judge_with_marks(
-    session: &Session,
     verdicts: &mut Verdicts<'_>,
+    language: Option<&str>,
     marked: &mut HashSet<String>,
     word: &str,
     policy: CasePolicy,
 ) -> Judged {
-    match spelling_mark(session, word, policy) {
-        Some((mark, form)) => {
-            marked.insert(word.to_string());
-            Judged {
-                status: match mark {
-                    SpellingMark::Approved => Status::Accepted,
-                    SpellingMark::Rejected => Status::Misspelled,
-                },
-                form: Some(form),
-                limits: Vec::new(),
-                fieldworks: true,
-            }
-        }
-        None => judge(verdicts, word, policy),
-    }
+    judge_marked(verdicts.bounds.marks(), language, marked, word, policy)
+        .unwrap_or_else(|| judge(verdicts, word, policy))
 }
 
 /// One dictionary's verdict on a word under the case policy; a dictionary never stops short.
@@ -493,7 +503,13 @@ fn check_one(
     for (language, spelling_source) in held {
         let (source, judged) = match spelling_source {
             SpellingSource::Grammar => {
-                let judged = judge_with_marks(session, verdicts, marked, word, request.case_policy);
+                let judged = judge_with_marks(
+                    verdicts,
+                    language.as_deref(),
+                    marked,
+                    word,
+                    request.case_policy,
+                );
                 let source = if judged.fieldworks {
                     Source::Fieldworks
                 } else {
@@ -501,10 +517,21 @@ fn check_one(
                 };
                 (source, judged)
             }
-            SpellingSource::Dictionary(pack) => (
-                Source::Dictionary,
-                judge_dictionary(pack, word, request.case_policy),
-            ),
+            SpellingSource::Dictionary(pack) => {
+                match judge_marked(
+                    verdicts.bounds.marks(),
+                    language.as_deref(),
+                    marked,
+                    word,
+                    request.case_policy,
+                ) {
+                    Some(judged) => (Source::Fieldworks, judged),
+                    None => (
+                        Source::Dictionary,
+                        judge_dictionary(pack, word, request.case_policy),
+                    ),
+                }
+            }
         };
         if judged.status == Status::Accepted {
             return CheckResult {
@@ -576,7 +603,7 @@ fn flag_script(
     let analysis = session.script_inventory().analyse(sent);
     if analysis.has_candidate_fix() {
         let mapped: String = analysis.mapped.nfd().collect();
-        let judged = judge_with_marks(session, verdicts, marked, &mapped, policy);
+        let judged = judge_with_marks(verdicts, language.as_deref(), marked, &mapped, policy);
         if judged.status == Status::Accepted {
             *answer = CheckResult {
                 status: Status::WrongScript,

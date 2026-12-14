@@ -127,6 +127,7 @@ impl GrammarHandle {
             word,
             &CallCtx {
                 cancel: &CancelToken::new(),
+                marks: None,
             },
         )
     }
@@ -153,6 +154,7 @@ impl GrammarHandle {
                     word,
                     &CallCtx {
                         cancel: &CancelToken::new(),
+                        marks: None,
                     },
                 );
             }

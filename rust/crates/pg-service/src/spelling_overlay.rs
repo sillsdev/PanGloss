@@ -32,10 +32,6 @@ impl SpellingOverlay {
         overlay
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.approved.is_empty() && self.rejected.is_empty()
-    }
-
     /// The decision on an NFD `form`, if a person made one.
     pub(crate) fn mark_of(&self, form: &str) -> Option<SpellingMark> {
         if self.rejected.contains(form) {
@@ -62,6 +58,5 @@ mod tests {
         assert_eq!(overlay.mark_of("cafe\u{301}"), Some(SpellingMark::Approved));
         assert_eq!(overlay.mark_of("bad"), Some(SpellingMark::Rejected));
         assert_eq!(overlay.mark_of("good"), None);
-        assert!(SpellingOverlay::default().is_empty());
     }
 }
