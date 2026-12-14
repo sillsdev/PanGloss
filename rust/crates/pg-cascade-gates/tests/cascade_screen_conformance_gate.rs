@@ -115,6 +115,7 @@ enum Engine {
 }
 
 fn engine(
+    label: &str,
     grammar: &'static std::sync::Arc<Grammar>,
     refused: &mut BTreeMap<String, u64>,
     kinds: &mut [u64; 3],
@@ -129,7 +130,8 @@ fn engine(
         return Engine::Refused(construct_reason(first.construct));
     }
     let mut meter = BuildMeter::default_limits();
-    match build_cascade_capped(grammar, false, &mut meter, FOMA_BUILD_UNITS, OpCaps::SCREEN) {
+    let caps = OpCaps::SCREEN;
+    match build_cascade_capped(grammar, false, &mut meter, FOMA_BUILD_UNITS, caps) {
         Ok((layers, _)) => {
             // leaked: the screen borrows the layers for the run, and a test process is short
             let analyzer: &'static CascadeAnalyzer =
