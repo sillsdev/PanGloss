@@ -365,7 +365,9 @@ impl RootAllomorphTrie {
                         if !Self::edge_matches(e, *cd, lanes, closure) {
                             continue;
                         }
-                        if self.featureless && ident.is_some_and(|q| !Self::edge_in_identity(e, q, closure)) {
+                        if self.featureless
+                            && ident.is_some_and(|q| !Self::edge_in_identity(e, q, closure))
+                        {
                             IDENTITY_REFUSALS.with(|c| c.set(c.get() + 1));
                             continue;
                         }
@@ -514,7 +516,9 @@ impl RootAllomorphTrie {
                         if !Self::edge_matches(e, *cd, lanes, closure) {
                             continue;
                         }
-                        if self.featureless && ident.is_some_and(|q| !Self::edge_in_identity(e, q, closure)) {
+                        if self.featureless
+                            && ident.is_some_and(|q| !Self::edge_in_identity(e, q, closure))
+                        {
                             continue;
                         }
                         if eligible.bits[e.target] & ELIGIBLE_BELOW != 0

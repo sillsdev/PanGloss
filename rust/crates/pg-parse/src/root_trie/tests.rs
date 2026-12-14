@@ -515,11 +515,7 @@ fn a_pinned_copy_on_a_featured_trie_still_takes_a_natural_class_edge() {
         allomorph_count: 0,
     };
     t.add_path(
-        &[(
-            NO_CHAR_DEF,
-            vec![1],
-            CdSet::Members(CdBits::from_ids([2])),
-        )],
+        &[(NO_CHAR_DEF, vec![1], CdSet::Members(CdBits::from_ids([2])))],
         AllomorphId(1),
         LexEntryId(0),
     );
