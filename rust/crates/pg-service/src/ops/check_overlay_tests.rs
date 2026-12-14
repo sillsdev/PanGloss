@@ -83,5 +83,6 @@ fn the_lowercase_mark_of_a_capitalised_word_decides_without_a_search() {
     let answer = check(&session, &["Vem"]);
     assert_eq!(answer["results"][0]["status"], "misspelled", "{answer}");
     assert_eq!(answer["results"][0]["form"], "lowercase");
+    assert_eq!(answer["wordforms"], 1, "the written form counts once, the lowercase form not at all");
     assert_eq!(session.cached_verdicts(), 0);
 }
