@@ -210,14 +210,38 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pg-marks-unit2-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("xx.pgmarks.json");
-        std::fs::write(&path, document("xx").to_file_text()).unwrap();
+        let explicit = MarksDocument::from_marks(
+            "xx",
+            None,
+            [
+                ("tadé", SpellingMark::Rejected),
+                ("bala", SpellingMark::Approved),
+            ],
+        );
+        let derived = MarksDocument::from_marks(
+            "xx",
+            Some(pg_service::MarksProvenance {
+                kind: "fieldworks".to_string(),
+                project_guid: Some("project-guid".to_string()),
+            }),
+            [("tadé", SpellingMark::Rejected)],
+        );
+        assert_ne!(explicit.sha256(), derived.sha256());
+        std::fs::write(&path, explicit.to_file_text()).unwrap();
         let marks = hold_spelling_marks(
             &session("xx"),
-            Some(document("xx")),
+            Some(derived),
             &[("xx".to_string(), path.display().to_string())],
         )
         .expect("the explicit document replaces the derived one");
-        assert_eq!(marks.entries().len(), 1);
+        let entries = marks.entries();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].source_sha256, explicit.sha256());
+        assert_eq!((entries[0].correct, entries[0].incorrect), (1, 1));
+        assert_eq!(
+            entries[0].project_guid, None,
+            "a file source, not the project"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 }
