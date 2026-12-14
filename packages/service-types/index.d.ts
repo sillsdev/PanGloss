@@ -1289,6 +1289,10 @@ export interface InventoryAnswer {
   complete: boolean;
   features: FeatureEntry[];
   /**
+   * The sound-alike pairs the grammar states, for `suggest`'s phonetic tiers. Always present.
+   */
+  phonetic: PhoneticReport;
+  /**
    * The classes an added stem can be stored in, the `class` of a `stems` choice, by the same ids. Absent when the grammar cannot hold added stems (`stems` answers `lexicon_unavailable` for it).
    */
   stemClasses?: StemClass[] | null;
@@ -1315,6 +1319,53 @@ export interface FeatureEntry {
   id: string;
   name: string;
   values: string[];
+}
+/**
+ * What the loaded grammar states for `suggest`'s phonetic tiers. A grammar with no pair has zero counts and an empty list, never an absent block.
+ */
+export interface PhoneticReport {
+  /**
+   * Pairs per source.
+   */
+  pairs: PhoneticPairCounts;
+  /**
+   * Compiled rules (or subrules) that gave no pair, with the reason, in grammar order, at most 200.
+   */
+  skipped: PhoneticSkippedRule[];
+  /**
+   * True when more than 200 skipped rules exist; the full list is in the facts file (`phonetic_skipped_rule`).
+   */
+  skippedTruncated: boolean;
+}
+/**
+ * How many pairs of each source the grammar states. Every source is always present, 0 included.
+ */
+export interface PhoneticPairCounts {
+  geminate: number;
+  multigraph: number;
+  rule: number;
+  ruleDeletion: number;
+}
+/**
+ * A rewrite rule or subrule that gave no sound-alike pair.
+ */
+export interface PhoneticSkippedRule {
+  /**
+   * What the reason leaves out, as text; absent when the reason says it all.
+   */
+  detail?: string | null;
+  /**
+   * One of `describe` `suggest.phonetic.skipReasons`.
+   */
+  reason: string;
+  /**
+   * The authored rule name, else its id.
+   */
+  rule: string;
+  /**
+   * The subrule's index; absent when the whole rule is skipped.
+   */
+  subrule?: number | null;
 }
 /**
  * A class as the roots file holds it, plus what the grammar knows about its part of speech.

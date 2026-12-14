@@ -5,7 +5,7 @@ Motif is the one pinned consumer. It lives in a separate repository; paths below
 ## Where Motif pins
 
 - `src/SIL.Motif.Host/PanGloss/PanGlossInterfaceVersions.cs`: `SourceTag` (a PanGloss tag; `pangloss-release.json` `interfaces.sourceTag` is the other place; read the current value there),
-  `TraceDetailsSchemaId` (`pangloss.trace-details`, schemaVersion 7), grammar-health schemaVersion 6, facts schema 10, batch-TSV column positions.
+  `TraceDetailsSchemaId` (`pangloss.trace-details`, schemaVersion 7), grammar-health schemaVersion 6, facts schema 11, batch-TSV column positions.
 - `PanGlossRequest.cs` and `WarmPanGlossPool.cs`: the argv and serve requests it sends (serve `parse` only, with `traceDetails`).
 - `PanGlossSurface` probes `--describe`; a missing key means the op is absent.
 - `FakePanGloss`: a test double "matching the pinned binary" (Motif ADR 0019), with its own surface test. A third copy of

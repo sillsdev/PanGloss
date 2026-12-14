@@ -24,13 +24,13 @@ fn exports_environment_resolution_feature_extensions_and_rewrite_patterns() {
     let output = temp.path().join("grammar-facts.sqlite");
     let result = build(&output, authored.to_json().as_bytes(), context()).unwrap();
     assert_eq!(result.compile_status, "completed");
-    assert_eq!(result.schema_version, 10);
+    assert_eq!(result.schema_version, 11);
     let db = Connection::open(output).unwrap();
 
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .unwrap(),
-        10
+        11
     );
     assert_eq!(
         db.query_row(

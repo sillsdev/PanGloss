@@ -27,7 +27,7 @@ CREATE TABLE artifact_meta (
 );
 
 CREATE TABLE artifact_section (
-    section TEXT PRIMARY KEY COLLATE BINARY CHECK (section IN ('project', 'source_census', 'conversion_inventory', 'categories', 'entries', 'msas', 'adhoc_prohibitions', 'load_accounting', 'effective_grammar', 'templates', 'allomorphs', 'environments', 'features', 'phonology', 'patterns', 'compound_rules', 'affix_processes', 'adhoc_groups', 'compiled_mappings', 'parser_config', 'stats')),
+    section TEXT PRIMARY KEY COLLATE BINARY CHECK (section IN ('project', 'source_census', 'conversion_inventory', 'categories', 'entries', 'msas', 'adhoc_prohibitions', 'load_accounting', 'effective_grammar', 'templates', 'allomorphs', 'environments', 'features', 'phonology', 'patterns', 'compound_rules', 'affix_processes', 'adhoc_groups', 'compiled_mappings', 'phonetic_pairs', 'parser_config', 'stats')),
     status TEXT NOT NULL CHECK (status IN ('complete', 'partial', 'unavailable', 'not_requested')),
     source_scope TEXT NOT NULL COLLATE BINARY,
     reason_code TEXT COLLATE BINARY
@@ -427,6 +427,31 @@ CREATE TABLE compiled_mapping (
     identity_quality TEXT NOT NULL CHECK (identity_quality IN ('authored', 'structural', 'synthetic')),
     PRIMARY KEY (source_kind, source_key, output_id, relation_role, source_ordinal)
 ) WITHOUT ROWID;
+
+-- Sound-alike letter pairs `suggest` tries (pangloss.serve suggest kind `phonetic`), derived from the compiled grammar, in the
+-- derivation's own order (ordinal). from_code and to_code are case-folded grapheme codes; to_code is '' for a deletion.
+-- bidirectional is 1 when the pair is also applied from to_code to from_code. rule_name is NULL for a multigraph pair.
+-- table_ordinal is the grammar's character table the codes are segmented against.
+CREATE TABLE phonetic_pair (
+    ordinal INTEGER PRIMARY KEY CHECK (ordinal >= 0),
+    source TEXT NOT NULL COLLATE BINARY CHECK (source IN ('rule', 'geminate', 'ruleDeletion', 'multigraph')),
+    from_code TEXT NOT NULL COLLATE BINARY,
+    to_code TEXT NOT NULL COLLATE BINARY,
+    bidirectional INTEGER NOT NULL CHECK (bidirectional IN (0, 1)),
+    rule_name TEXT COLLATE BINARY,
+    table_ordinal INTEGER NOT NULL CHECK (table_ordinal >= 0),
+    CHECK ((source = 'multigraph') = (rule_name IS NULL))
+);
+
+-- A compiled rewrite rule, or one subrule of it, that gave no pair; reason_code is one of the codes of `--describe`
+-- interfaces.serveOps.suggest.phonetic.skipReasons, detail the text that code leaves out. subrule_ordinal is NULL for a whole rule.
+CREATE TABLE phonetic_skipped_rule (
+    ordinal INTEGER PRIMARY KEY CHECK (ordinal >= 0),
+    rule_name TEXT NOT NULL COLLATE BINARY,
+    subrule_ordinal INTEGER CHECK (subrule_ordinal >= 0),
+    reason_code TEXT NOT NULL COLLATE BINARY,
+    detail TEXT COLLATE BINARY
+);
 
 CREATE TABLE compiled_allomorph_order (
     owner_output_id INTEGER REFERENCES compiled_output(output_id),

@@ -121,6 +121,37 @@ impl SkipReason {
     }
 }
 
+impl SkipReason {
+    /// Every code [`SkipReason::code`] returns, for a contract that lists them.
+    pub const CODES: [&'static str; 11] = [
+        "metathesis",
+        "noStratum",
+        "unlistableNode",
+        "classOfMany",
+        "unsupportedShape",
+        "boundary",
+        "caseOnly",
+        "modifierLetterOnly",
+        "noLetterCode",
+        "featureChange",
+        "idOutsideTable",
+    ];
+
+    /// What the code leaves out, as short text (`side input, 3 members`), or `None` when the code says it all.
+    pub fn detail(&self) -> Option<String> {
+        match self {
+            SkipReason::UnlistableNode { side } => Some(format!("side {side}")),
+            SkipReason::ClassOfMany { side, members } => {
+                Some(format!("side {side}, {members} members"))
+            }
+            SkipReason::UnsupportedShape { input, output } => {
+                Some(format!("{input} input, {output} output"))
+            }
+            _ => None,
+        }
+    }
+}
+
 /// A rewrite subrule, or a whole rule, that yielded no pair, with the reason.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SkippedRule {

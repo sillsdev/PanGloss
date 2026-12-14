@@ -18,6 +18,21 @@ pub(super) const ONE_CHANGE_CAPPED: &str = "phonetic_one_change_capped";
 /// `limits` code: the grammar had more two-change words than the cap, and the best ones were kept.
 pub(super) const TWO_CHANGES_CAPPED: &str = "phonetic_two_changes_capped";
 
+/// `limits`: the longest one-change list kept.
+pub(super) use pg_rules::phonetic_candidates::ONE_CHANGE_CAP;
+/// `limits`: the longest two-change list kept.
+pub(super) use pg_rules::phonetic_candidates::TWO_CHANGE_CAP;
+
+/// The static part of the phonetic contract: the pair sources, the skip reasons and the `limits` codes. What one grammar derived is in the `inventory` answer's `phonetic` block.
+pub(super) fn describe() -> serde_json::Value {
+    serde_json::json!({
+        "pairSources": pg_rules::phonetic_pairs::PairSource::ALL.map(|s| s.as_str()),
+        "skipReasons": pg_rules::phonetic_pairs::SkipReason::CODES,
+        "limitCodes": [ONE_CHANGE_CAPPED, TWO_CHANGES_CAPPED],
+        "perGrammar": "inventory",
+    })
+}
+
 /// The seen-set of one request and language group: every word a tier has taken, shared by handle so a lazy tier can claim words between items.
 pub(super) type Asked = RefCell<HashSet<String>>;
 

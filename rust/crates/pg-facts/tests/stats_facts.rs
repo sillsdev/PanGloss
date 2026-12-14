@@ -467,7 +467,7 @@ fn write_exported_stats_run_mode(compact: bool) -> ExportedStatsRun {
         pg_facts::StatsInput::new(&cache_path, &manifest_path),
     )
     .unwrap();
-    assert_eq!(result.schema_version, 10);
+    assert_eq!(result.schema_version, 11);
     assert_eq!(
         result
             .sections

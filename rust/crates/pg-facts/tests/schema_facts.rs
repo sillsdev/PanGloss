@@ -11,16 +11,16 @@ use common::reference::*;
 use common::t2::*;
 
 #[test]
-fn facts_schema_version_is_10() {
+fn facts_schema_version_is_11() {
     let temp = tempfile::tempdir().unwrap();
     let output = temp.path().join("grammar-facts.sqlite");
     let result = build(&output, snapshot().to_json().as_bytes(), context()).unwrap();
-    assert_eq!(result.schema_version, 10);
+    assert_eq!(result.schema_version, 11);
     let db = Connection::open(output).unwrap();
     let user_version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(user_version, 10);
+    assert_eq!(user_version, 11);
     let meta_version: i64 = db
         .query_row(
             "SELECT schema_version FROM artifact_meta WHERE singleton=1",
@@ -28,7 +28,7 @@ fn facts_schema_version_is_10() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(meta_version, 10);
+    assert_eq!(meta_version, 11);
 }
 
 #[test]

@@ -9,6 +9,8 @@ mod dictionaries;
 mod handle;
 #[path = "../lexicon.rs"]
 mod lexicon;
+#[path = "../phonetic_contract.rs"]
+mod phonetic_contract;
 #[path = "../schema_drift.rs"]
 mod schema_drift;
 #[cfg(feature = "screen")]

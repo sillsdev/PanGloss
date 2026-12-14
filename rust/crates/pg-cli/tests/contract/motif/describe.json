@@ -1571,7 +1571,8 @@
                   "stopReason",
                   "classes",
                   "features",
-                  "stemClasses"
+                  "stemClasses",
+                  "phonetic"
                 ],
                 "classFields": [
                   "token",
@@ -1594,6 +1595,12 @@
                   "id",
                   "values"
                 ],
+                "phoneticFields": [
+                  "pairs",
+                  "skipped",
+                  "skippedTruncated"
+                ],
+                "phoneticMaxSkipped": 200,
                 "readOnly": true,
                 "request": [
                   "maxWork",
@@ -1949,8 +1956,36 @@
                   "maxEdits": 2,
                   "maxEditsWithoutScreen": 1,
                   "maxSuggestions": 50,
+                  "phoneticOneChangeCap": 64,
+                  "phoneticTwoChangesCap": 256,
                   "timeoutMs": 10000,
                   "wordChars": 64
+                },
+                "phonetic": {
+                  "limitCodes": [
+                    "phonetic_one_change_capped",
+                    "phonetic_two_changes_capped"
+                  ],
+                  "pairSources": [
+                    "rule",
+                    "geminate",
+                    "ruleDeletion",
+                    "multigraph"
+                  ],
+                  "perGrammar": "inventory",
+                  "skipReasons": [
+                    "metathesis",
+                    "noStratum",
+                    "unlistableNode",
+                    "classOfMany",
+                    "unsupportedShape",
+                    "boundary",
+                    "caseOnly",
+                    "modifierLetterOnly",
+                    "noLetterCode",
+                    "featureChange",
+                    "idOutsideTable"
+                  ]
                 },
                 "readOnly": true,
                 "request": [

@@ -1,7 +1,7 @@
 use serde::Serialize;
 
 pub const APPLICATION_ID: i64 = 1_346_848_321;
-pub const FACT_SCHEMA_VERSION: u32 = 10;
+pub const FACT_SCHEMA_VERSION: u32 = 11;
 pub const FACT_FORMAT: &str = "pangloss-grammar-facts";
 pub const FACTS_CONTEXT_SCHEMA: &str = "pangloss.facts-context";
 pub const FACTS_CONTEXT_SCHEMA_VERSION: u32 = 1;
@@ -184,6 +184,16 @@ pub(crate) fn fixed_sections(
             status: if compile_completed { "complete" } else { "unavailable" }.into(),
             source_scope: if compile_completed {
                 "compiler-published final source-to-output mappings and contextual allomorph order after compaction".into()
+            } else {
+                "the compiler refused before publishing a final grammar".into()
+            },
+            reason_code: if compile_completed { None } else { Some("compile_refused".into()) },
+        },
+        SectionStatus {
+            section: "phonetic_pairs".into(),
+            status: if compile_completed { "complete" } else { "unavailable" }.into(),
+            source_scope: if compile_completed {
+                "the sound-alike letter pairs `suggest` derives from the compiled grammar, and the compiled rules that gave none".into()
             } else {
                 "the compiler refused before publishing a final grammar".into()
             },

@@ -16,7 +16,7 @@ use web_time::{Duration, Instant};
 
 use super::check::{judge, judge_dictionary, validate_languages, CasePolicy, Verdicts};
 use super::suggest_dictionary;
-use super::suggest_phonetic::{self, Asked, Phonetic};
+use super::suggest_phonetic::{self, Asked, Phonetic, ONE_CHANGE_CAP, TWO_CHANGE_CAP};
 use crate::bounds::Bounds;
 use crate::candidates::{self, Alphabet, Candidate, Kind, Tier2};
 use crate::cost_table::{self, CostTable, CostTableWire};
@@ -284,6 +284,8 @@ pub fn describe() -> Value {
             "timeoutMs": MAX_TIMEOUT_MS,
             "wordChars": MAX_WORD_CHARS,
             "diacriticVariants": candidates::DIACRITIC_CAP,
+            "phoneticOneChangeCap": ONE_CHANGE_CAP,
+            "phoneticTwoChangesCap": TWO_CHANGE_CAP,
             "maxEditsWithoutScreen": MAX_EDITS_WITHOUT_SCREEN,
             "maxCost": MAX_MAX_COST,
             "costTableEntries": cost_table::MAX_ENTRIES,
@@ -298,6 +300,7 @@ pub fn describe() -> Value {
         },
         "defaults": {"maxSuggestions": DEFAULT_SUGGESTIONS, "maxEdits": MAX_EDITS, "timeoutMs": DEFAULT_TIMEOUT_MS},
         "screenPrefilter": cfg!(feature = "screen"),
+        "phonetic": suggest_phonetic::describe(),
     })
 }
 
