@@ -1,0 +1,85 @@
+<#
+.SYNOPSIS
+  Builds PanGloss in Brief (pitch-short.md) into dist/ as PDF, HTML or PPTX.
+.EXAMPLE
+  ./build.ps1                # PDF and HTML
+  ./build.ps1 -Format pdf    # one format: pdf, html or pptx
+.NOTES
+  The release version and the divergence count are read at build time and replace {{VERSION}} and
+  {{DIVERGENCES}} in the deck, so the deck cannot drift from them.
+#>
+param(
+    [ValidateSet('all', 'pdf', 'html', 'pptx')] [string] $Format = 'all',
+    [string] $Source = 'pitch-short.md'
+)
+$ErrorActionPreference = 'Stop'
+Set-Location $PSScriptRoot
+
+# The output is named after the deck's title; a deck not listed here keeps its file name.
+$names = @{ 'pitch-short.md' = 'PanGloss-in-Brief' }
+if (-not (Test-Path $Source)) { throw "no such deck: $Source" }
+$leaf = Split-Path -Leaf $Source
+$name = if ($names.ContainsKey($leaf)) { $names[$leaf] } else { [IO.Path]::GetFileNameWithoutExtension($leaf) }
+
+# Latest released version: the highest v* tag. A shallow clone with no tags falls back to the newest CHANGELOG section.
+$repoRoot = (git -C $PSScriptRoot rev-parse --show-toplevel).Trim()
+$tag = git -C $repoRoot tag --list 'v*' --sort=-version:refname | Select-Object -First 1
+if ($tag) { $version = $tag.TrimStart('v') }
+else {
+    $heading = Select-String -Path (Join-Path $repoRoot 'CHANGELOG.md') -Pattern '^## (\d+\.\d+\.\d+)' | Select-Object -First 1
+    if (-not $heading) { throw 'no release tag and no CHANGELOG version heading' }
+    $version = $heading.Matches[0].Groups[1].Value
+}
+# Active divergences: the numbered entry files in docs/divergences (the README lists them, and retired ones only in history).
+$divergences = @(Get-ChildItem -Path (Join-Path $repoRoot 'docs/divergences') -File -Filter '*.md' |
+        Where-Object { $_.Name -match '^\d{3}-' }).Count
+if ($divergences -lt 1) { throw 'no divergence entries found' }
+Write-Host "release $version, $divergences divergences"
+
+$marpBase = @('--yes', '@marp-team/marp-cli@4')
+$marpOptions = @('--theme', 'theme/pitch.css', '--html', '--allow-local-files', '--no-stdin')
+# On Windows Marp finds Edge or Chrome itself. On Linux there is usually neither, so use CHROME_PATH, or the
+# chrome-headless-shell that README.md's one-time setup puts under ~/.cache/pangloss-pitch.
+$onWindows = $PSVersionTable.PSVersion.Major -lt 6 -or $IsWindows
+if (-not $onWindows) {
+    $browser = $env:CHROME_PATH
+    if (-not $browser) {
+        $cache = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.cache/pangloss-pitch/chrome-headless-shell'
+        $browser = Get-ChildItem -Path $cache -Recurse -File -Filter 'chrome-headless-shell' -ErrorAction SilentlyContinue |
+            Sort-Object FullName | Select-Object -Last 1 -ExpandProperty FullName
+    }
+    if ($browser) { $marpOptions += @('--browser-path', $browser) }
+}
+New-Item -ItemType Directory -Force dist | Out-Null
+
+# An artboard is a Claude Design file, kept verbatim: only the markup between its <helmet> and the end of
+# <x-dc> is drawing, and it is drawn at its slot's exact size, so it goes in unscaled.
+$figure = '(?m)^!\[(?<class>[^\]]*)\]\((?<path>figures/[^)]+\.dc\.html)\)[ \t]*\r?$'
+function Expand-Deck([string] $text) {
+    $text = $text.Replace('{{VERSION}}', $version).Replace('{{DIVERGENCES}}', "$divergences")
+    [regex]::Replace($text, $figure, {
+            param($m)
+            $page = Get-Content -Raw -Encoding utf8 $m.Groups['path'].Value
+            $body = [regex]::Match($page, '(?s)</helmet>(?<body>.*)</x-dc>')
+            if (-not $body.Success) { throw "not an artboard: $($m.Groups['path'].Value)" }
+            "<figure class=`"frame $($m.Groups['class'].Value)`">$($body.Groups['body'].Value.Trim())</figure>"
+        })
+}
+
+# One intermediate file, so two builds in this folder never overwrite each other's.
+$build = ".$([IO.Path]::GetFileNameWithoutExtension($leaf)).build.md"
+Set-Content -NoNewline -Encoding utf8 $build (Expand-Deck (Get-Content -Raw -Encoding utf8 $Source))
+try {
+    $formats = if ($Format -eq 'all') { @('pdf', 'html') } else { @($Format) }
+    foreach ($f in $formats) {
+        $out = "dist/$name.$f"
+        $flag = if ($f -eq 'html') { @() } else { @("--$f") }
+        $cmd = $marpBase + @($build) + $marpOptions + $flag + @('-o', $out)
+        npx @cmd
+        if ($LASTEXITCODE -ne 0) { throw "marp failed for $Source ($f)" }
+        Write-Host "wrote $out"
+    }
+}
+finally {
+    Remove-Item $build -ErrorAction SilentlyContinue
+}
