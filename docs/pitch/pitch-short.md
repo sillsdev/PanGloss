@@ -58,7 +58,7 @@ Under all four is a fast, memory-light HermitCrab, or XAmple, run from the FLEx 
 
 # Fast and light
 
-> **Placeholder** Numbers from the overnight benchmark ([#1254](https://github.com/sillsdev/PanGloss/issues/1254)). This page waits for the first full run, and quotes nothing until then.
+> **Placeholder** Numbers from the overnight benchmark ([#1255](https://github.com/sillsdev/PanGloss/issues/1254)). This page waits for the first full run, and quotes nothing until then.
 
 <div class="trio">
 
@@ -86,8 +86,6 @@ A grammar does not have to be finished. A project with no phonological features,
 ### Equivalent*
 
 > **The asterisk** PanGloss is equivalent to HermitCrab, with {{DIVERGENCES}} documented divergences. Most are HermitCrab bugs that PanGloss does not copy. The rest are work limits, a few deletion cases and a few incomplete-phonology cases. [Read the list](https://github.com/sillsdev/PanGloss/blob/main/docs/divergences/README.md).
-
-The conformance suite holds HermitCrab answers and no XAmple answers. XAmple projects run on the same engine, and the three divergences that concern XAmple are in the list.
 
 ---
 
@@ -121,7 +119,7 @@ A sample Tamil project, one `generate` request, one surface and one derivation.
 
 # A better regex for complex languages
 
-A regex finds letters, so a person who wants every inflected verb, or every noun with a plural suffix, has to guess at the letters. **Find-a-morpheme** takes the entry or the affix itself: pick it, hand over a word list, and PanGloss says which words could use it, without parsing each one.
+A regex finds letters, so a person who wants every inflected verb, or every noun with a plural suffix, has to guess at the letters. **Find-a-morpheme** takes the entry or the affix itself: pick it, hand over a word list, and PanGloss rules out the words that cannot use it. A parse confirms the rest.
 
 It is `pangloss screen --query`, also the `screen` op in `serve`. A query can name a root, an affix, a rule, a natural class or a feature.
 
@@ -131,14 +129,16 @@ It is `pangloss screen --query`, also the `screen` op in `serve`. A query can na
 
 The plural affix **-கள்** (gloss PL) against four Tamil words:
 
-| word | uses PL? |
-|---|---|
-| வீடுகள் | maybe |
-| வீடு | no |
-| மரங்கள் | maybe |
-| பசுக்கள் | maybe |
+| word | screen | parse | uses PL? |
+|---|---|---|---|
+| வீடுகள் | maybe | house-PL | yes |
+| வீடு | no | not needed | no |
+| மரங்கள் | maybe | tree-PL | yes |
+| பசுக்கள் | maybe | cow-PL | yes |
 
-**no** means HermitCrab has no analysis of that word that uses the affix. The screen never says no to a word the parser would analyse with it. **maybe** means it could, so a parse can confirm.
+The screen rules out words that cannot use it without parsing them; a parse confirms the rest.
+
+**no** means HermitCrab has no analysis of that word that uses the affix, so the screen never drops a word the parser would find.
 
 > **Coming soon** Pick a morpheme by its form or its gloss, not only by id ([#1253](https://github.com/sillsdev/PanGloss/issues/1253)).
 
@@ -162,7 +162,7 @@ A word list marks a word it has not seen as wrong. With the grammar behind it, P
 
 > **Coming soon** Suggestions by sound-alike letters, from the grammar's own phonology.
 
-> **Not yet** Ranking by how common a word is. Suggestions come in order of edit cost.
+> **Coming soon** Ranking by how common a word is. Today suggestions come in order of edit cost.
 
 ---
 
@@ -252,7 +252,7 @@ A real session on {{VERSION}}, Tamil sample project; `…` marks cut fields. Ful
 | **Pieces** | Find-a-morpheme, spelling, build-a-word, back translation | Sound-alike suggestions; find-a-morpheme by form or gloss |
 | **Reach** | Native binaries, `pangloss serve`, C library, WebAssembly; Vern (VS Code extension) | Find-a-morpheme and build-a-word in Vern |
 
-Motif already uses PanGloss as its parser. Vern is the testbed for putting it into editors and web pages. PanGloss reads the project file directly and does not launch FieldWorks.
+Vern is the testbed for putting it into editors and web pages. PanGloss reads the project file directly and does not launch FieldWorks.
 
 ---
 
