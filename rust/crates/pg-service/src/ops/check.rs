@@ -2,7 +2,7 @@
 //! rules: `docs/formats/serve-protocol.md`, "Op `check`". The verdict on a word is [`Session::check_word_bounded`];
 //! this module owns the request's shape, the dedupe, the language order and the case policy.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -366,24 +366,28 @@ pub(crate) fn spelling_mark(
     None
 }
 
-/// The person's decision over the source's verdict, when there is one.
-fn apply_spelling_overlay(
+/// The grammar's verdict on a word with a person's FieldWorks mark over it. A marked word is decided by the mark alone, so it is looked up first and the grammar is never searched for it; the verdict cache holds no mark, so a changed overlay is read on the next request. `marked` collects the NFD words decided this way, which `wordforms` still counts.
+fn judge_with_marks(
     session: &Session,
+    verdicts: &mut Verdicts<'_>,
+    marked: &mut HashSet<String>,
     word: &str,
     policy: CasePolicy,
-    judged: Judged,
 ) -> Judged {
     match spelling_mark(session, word, policy) {
-        Some((mark, form)) => Judged {
-            status: match mark {
-                SpellingMark::Approved => Status::Accepted,
-                SpellingMark::Rejected => Status::Misspelled,
-            },
-            form: Some(form),
-            limits: Vec::new(),
-            fieldworks: true,
-        },
-        None => judged,
+        Some((mark, form)) => {
+            marked.insert(word.to_string());
+            Judged {
+                status: match mark {
+                    SpellingMark::Approved => Status::Accepted,
+                    SpellingMark::Rejected => Status::Misspelled,
+                },
+                form: Some(form),
+                limits: Vec::new(),
+                fieldworks: true,
+            }
+        }
+        None => judge(verdicts, word, policy),
     }
 }
 
@@ -440,6 +444,7 @@ fn check_one(
     request: &CheckRequest,
     check: &CheckItem,
     verdicts: &mut Verdicts<'_>,
+    marked: &mut HashSet<String>,
 ) -> CheckResult {
     let mut run_language: Option<&str> = None;
     let joined;
@@ -488,8 +493,7 @@ fn check_one(
     for (language, spelling_source) in held {
         let (source, judged) = match spelling_source {
             SpellingSource::Grammar => {
-                let judged = judge(verdicts, word, request.case_policy);
-                let judged = apply_spelling_overlay(session, word, request.case_policy, judged);
+                let judged = judge_with_marks(session, verdicts, marked, word, request.case_policy);
                 let source = if judged.fieldworks {
                     Source::Fieldworks
                 } else {
@@ -542,6 +546,7 @@ fn check_one(
             session,
             request.case_policy,
             verdicts,
+            marked,
             sent,
             language,
             &mut answer,
@@ -563,6 +568,7 @@ fn flag_script(
     session: &Session,
     policy: CasePolicy,
     verdicts: &mut Verdicts<'_>,
+    marked: &mut HashSet<String>,
     sent: &str,
     language: Option<String>,
     answer: &mut CheckResult,
@@ -570,8 +576,7 @@ fn flag_script(
     let analysis = session.script_inventory().analyse(sent);
     if analysis.has_candidate_fix() {
         let mapped: String = analysis.mapped.nfd().collect();
-        let judged = judge(verdicts, &mapped, policy);
-        let judged = apply_spelling_overlay(session, &mapped, policy, judged);
+        let judged = judge_with_marks(session, verdicts, marked, &mapped, policy);
         if judged.status == Status::Accepted {
             *answer = CheckResult {
                 status: Status::WrongScript,
@@ -610,6 +615,7 @@ pub(crate) fn run(
         seen: HashMap::new(),
         cancelled: false,
     };
+    let mut marked: HashSet<String> = HashSet::new();
     let mut results = Vec::with_capacity(request.checks.len());
     let mut stop_reason = None;
     for check in &request.checks {
@@ -618,7 +624,7 @@ pub(crate) fn run(
             results.push(result(Status::Skipped));
             continue;
         }
-        let one = check_one(session, request, check, &mut verdicts);
+        let one = check_one(session, request, check, &mut verdicts, &mut marked);
         // A cancel that cut this word short makes its answer undecided, which `incomplete` already says.
         results.push(one);
     }
@@ -630,7 +636,11 @@ pub(crate) fn run(
     }
     Ok(CheckAnswer {
         results,
-        wordforms: verdicts.seen.len(),
+        wordforms: verdicts.seen.len()
+            + marked
+                .iter()
+                .filter(|word| !verdicts.seen.contains_key(*word))
+                .count(),
         stop_reason,
     })
 }
@@ -669,3 +679,7 @@ mod tests {
         assert_eq!(declared, emitted);
     }
 }
+
+#[cfg(test)]
+#[path = "check_overlay_tests.rs"]
+mod overlay_tests;
