@@ -828,6 +828,39 @@ fn ranked(out: &pg_parse::ParseOutcome) -> Vec<(usize, String, String)> {
     all
 }
 
+/// `morpheme_floor` counts distinct rules where a reading counts distinct allomorphs; that is one unit only while no two rules share an allomorph or a morpheme. Pin it on the level grammar: each allomorph has one owning rule, and each affix or realizational rule has its own morpheme.
+#[test]
+fn no_two_rules_share_an_allomorph_or_a_morpheme() {
+    use pg_grammar_model::model::{AllomorphOwner, MRuleId, MorphRuleDef};
+    let g = level_grammar();
+    let mut morphemes = std::collections::HashSet::new();
+    let mut allomorphs = std::collections::HashSet::new();
+    for (index, rule) in g.mrules.iter().enumerate() {
+        let (morpheme, own) = match rule {
+            MorphRuleDef::AffixProcess(r) => {
+                (r.morpheme, r.allomorphs.iter().map(|a| a.id).collect())
+            }
+            MorphRuleDef::Realizational(r) => {
+                (r.morpheme, r.allomorphs.iter().map(|a| a.id).collect())
+            }
+            MorphRuleDef::Compounding(_) => continue,
+        };
+        assert!(morphemes.insert(morpheme), "rule {index} shares a morpheme");
+        let own: Vec<_> = own;
+        for id in own {
+            assert!(allomorphs.insert(id), "rule {index} shares an allomorph");
+            assert!(matches!(
+                g.allomorph_owners[id.0 as usize],
+                AllomorphOwner::Affix(MRuleId(owner), _) if owner as usize == index
+            ));
+        }
+    }
+    assert!(
+        morphemes.len() >= 3,
+        "the grammar has affix and realizational rules"
+    );
+}
+
 /// `xcccb` is `x` + `-c` three times + `-b`. The readings `xcc`, `xc` and `x` have three, four and five rule applications and three morphemes each (a reading lists `-c` once), so they tie with the stem as the last word of the ranking: `x` ranks second after `xccc`. Keying on the applications stopped before `xc` and `x` and offered `xcc`.
 #[test]
 fn settling_counts_morphemes_not_rule_applications() {

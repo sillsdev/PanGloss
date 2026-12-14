@@ -162,7 +162,11 @@ impl Morpher {
             .collect()
     }
 
-    /// The fewest morphemes any reading synthesised from the analysis word `aw` can have, the stems ranking key: its root, one morpheme for each distinct affix or realizational rule it unapplied, and one for the compounding non-heads (every non-head root may be the same morpheme). A rule applied twice gives one morpheme, since a reading lists each allomorph once, so this is the distinct rules, not `mrule_app_index`, which counts every application, and a compounding rule has no morpheme of its own.
+    /// The fewest morphemes any reading synthesised from the analysis word `aw` can have, the stems ranking key.
+    ///
+    /// It is the root, one morpheme for each distinct affix or realizational rule `aw` unapplied, and one for the compounding non-heads (every non-head root may be the same morpheme).
+    ///
+    /// Counting distinct rules is the same unit as the readings' morphemes (distinct allomorph ids): an allomorph has exactly one owning rule (`AllomorphOwner::Affix` holds one `MRuleId`, minted per rule at load), so two rules never contribute the same allomorph or morpheme, and every unapplication a step counts, a count-only realizational step included, leaves a morph record in the synthesised word (`morph::transfer` always adds one). A rule applied twice gives one morpheme, since a reading lists each allomorph once, so this is not `mrule_app_index`, which counts every application; if the repeats pick different allomorphs the reading has more morphemes than the floor, which is still a lower bound. A compounding rule has no morpheme of its own.
     pub(super) fn morpheme_floor(&self, aw: &Word) -> usize {
         let mut rules: Vec<MRuleId> = aw
             .trail
