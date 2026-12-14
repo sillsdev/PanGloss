@@ -18,6 +18,17 @@ namespace XampleProjector
 			return false;
 		}
 
+		/// <summary>True when the bare flag (no value) is present after the subcommand.</summary>
+		internal static bool HasFlag(string[] args, string name)
+		{
+			for (int i = 1; i < args.Length; i++)
+			{
+				if (args[i] == name)
+					return true;
+			}
+			return false;
+		}
+
 		/// <summary>Every value passed for a repeatable flag (e.g. <c>--expect a --expect b</c>), in order.</summary>
 		internal static List<string> GetOptions(string[] args, string name)
 		{

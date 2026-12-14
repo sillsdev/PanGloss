@@ -25,6 +25,8 @@ namespace XampleProjector
 	{
 		internal static int Run(string[] args, string fieldWorksDir)
 		{
+			if (ArgParser.HasFlag(args, EngineParity.Flag))
+				return EngineParity.RunEngineOnly(args);
 			if (!ArgParser.TryGetOption(args, "--grammar", out var grammarPath) ||
 				!ArgParser.TryGetOption(args, "--hc-xml", out var hcXmlPath) ||
 				!ArgParser.TryGetOption(args, "--guid-map", out var guidMapPath))
@@ -33,34 +35,8 @@ namespace XampleProjector
 				return ExitCodes.Usage;
 			}
 
-			// The HC-engine check has nothing to check without at least one expectation --
-			// silently running it with zero words would look like a pass while proving nothing.
-			var expectations = new List<(string Word, int Count)>();
-			foreach (var raw in ArgParser.GetOptions(args, "--expect"))
-			{
-				var eq = raw.IndexOf('=');
-				var count = 0;
-				if (eq <= 0 || eq == raw.Length - 1 || !(raw.Substring(eq + 1) == EngineWordCheck.SkippedCount || raw.Substring(eq + 1) == EngineWordCheck.ResourceLimitCount || raw.Substring(eq + 1) == EngineWordCheck.InfiniteLoopCount || (int.TryParse(raw.Substring(eq + 1), out count) && count >= 0)))
-				{
-					Console.Error.WriteLine("verify-parity: --expect \"{0}\" is not shaped WORD=COUNT (not negative), WORD=skip, WORD=resource-limit or WORD=infinite-loop.", raw);
-					return ExitCodes.Usage;
-				}
-				expectations.Add((raw.Substring(0, eq),
-					raw.Substring(eq + 1) == EngineWordCheck.SkippedCount ? EngineWordCheck.SkippedExpected : raw.Substring(eq + 1) == EngineWordCheck.ResourceLimitCount ? EngineWordCheck.ResourceLimitExpected : raw.Substring(eq + 1) == EngineWordCheck.InfiniteLoopCount ? EngineWordCheck.InfiniteLoopMarker : count));
-			}
-			if (!TryGetPositiveInt(args, "--word-timeout-seconds", out var wordTimeoutSeconds) || !TryGetPositiveInt(args, "--max-memory-mb", out var maxMemoryMb))
+			if (!EngineParity.TryParseOptions(args, "verify-parity", out var expectations, out var wordTimeoutSeconds, out var maxMemoryMb))
 				return ExitCodes.Usage;
-			if (expectations.Any(e => e.Count == EngineWordCheck.ResourceLimitExpected) && wordTimeoutSeconds == null && maxMemoryMb == null)
-			{
-				Console.Error.WriteLine("verify-parity: --expect WORD=resource-limit needs --word-timeout-seconds or --max-memory-mb (without a limit the word could never hit one).");
-				return ExitCodes.Usage;
-			}
-			if (expectations.Count == 0)
-			{
-				Console.Error.WriteLine("verify-parity: at least one --expect WORD=COUNT is required (the HC-engine check has no oracle-independent way to know a correct analysis count).");
-				Program.WriteUsage();
-				return ExitCodes.Usage;
-			}
 
 			GrammarModel grammar;
 			var fixtureDoc = LoadXml(grammarPath);
@@ -110,7 +86,7 @@ namespace XampleProjector
 				foreach (var kv in structure)
 					report[kv.Key] = JToken.FromObject(kv.Value);
 				CheckXampleFiles(hcXmlPath, report);
-				CheckHcEngine(hcXmlPath, expectations, wordTimeoutSeconds, maxMemoryMb, report);
+				EngineParity.Check(hcXmlPath, expectations, wordTimeoutSeconds, maxMemoryMb, report);
 
 				// The structural checks above read only grammar.xml and the HC-XML/XAMPLE files
 				// `project` wrote; the guid map is only meaningful against the live authored
@@ -212,68 +188,6 @@ namespace XampleProjector
 			foreach (var form in entry.AlternateFormsOS)
 				yield return form;
 		}
-
-		/// <summary>An absent option is "no limit"; a present one must be a positive whole number.</summary>
-		private static bool TryGetPositiveInt(string[] args, string name, out int? value)
-		{
-			value = null;
-			if (!ArgParser.TryGetOption(args, name, out var text))
-				return true;
-			if (int.TryParse(text, out var parsed) && parsed > 0)
-			{
-				value = parsed;
-				return true;
-			}
-			Console.Error.WriteLine("verify-parity: {0} \"{1}\" is not a positive whole number.", name, text);
-			return false;
-		}
-
-		private static void CheckHcEngine(string hcXmlPath, IReadOnlyList<(string Word, int Count)> expectations, int? wordTimeoutSeconds, int? maxMemoryMb, JObject report)
-		{
-			var language = XmlLanguageLoader.Load(hcXmlPath);
-			// Never assign any Morpher property beyond the constructor -- every expected.tsv in
-			// conformance was generated the same way (conformance/PROTOCOL.md section 8).
-			var morpher = new Morpher(new TraceManager(), language);
-			// Only the segmenting step ParseWord starts with (Morpher.ParseWord) may throw InvalidShapeException; a throw from anywhere else fails the run.
-			bool OutsideTable(string word)
-			{
-				try
-				{
-					language.SurfaceStratum.CharacterDefinitionTable.Segment(word);
-					return false;
-				}
-				catch (InvalidShapeException)
-				{
-					return true;
-				}
-			}
-			// Machine throws InfiniteLoopException when an epenthesis rule feeds itself (EpenthesisSynthesisRewriteSubruleSpec.cs:33); ParseWord's
-			// parallel search may wrap it in an AggregateException. Left uncaught on the worker it ends the process, so it is a per-word outcome.
-			int ParseOrLoop(string word)
-			{
-				try
-				{
-					return morpher.ParseWord(word).Count();
-				}
-				catch (Exception ex) when (IsInfiniteLoop(ex))
-				{
-					return EngineWordCheck.InfiniteLoopMarker;
-				}
-			}
-			var outcome = EngineWordCheck.Run(expectations, OutsideTable, ParseOrLoop, wordTimeoutSeconds, maxMemoryMb);
-			var counts = new JObject();
-			foreach (var word in outcome.Words)
-			{
-				if (int.TryParse(word.Value, out var count))
-					counts[word.Key] = count;
-				else
-					counts[word.Key] = word.Value;
-			}
-			report["engineAnalysisCounts"] = counts;
-			report["engineSummary"] = outcome.Summary;
-		}
-
-		private static bool IsInfiniteLoop(Exception ex) => EngineWordCheck.IsOnly(ex, inner => inner is InfiniteLoopException);
 
 		/// <summary>The authored feature struct holds exactly the fixture's (feature, symbol) pairs, mapped through guidMap.</summary>
 		private static void CheckFeatureValues(string label, IFsFeatStruc authored, IReadOnlyList<FeatureValueModel> expected, Dictionary<string, Guid> guidMap)

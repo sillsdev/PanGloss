@@ -111,6 +111,17 @@ run's own `guidMap` guids are replaced by their fixture id and every remaining g
 blanked (LibLCM assigns every real guid randomly, and each object's `DateCreated`/`DateModified`
 naturally differ by run) -- verified in `build.ps1 -Mode test`.
 
+`verify-parity --engine-only --hc-xml <projected.hc.xml> --expect WORD=COUNT [--expect ...]` (#1234) is the HC-engine
+check alone, for a witness that did not come from `author` (flexicon authors head features, stem names and multi-part affix
+processes that `GrammarParser` refuses, and a `MoAffixProcess` where the guid check expects a `MoAffixAllomorph`). It reads
+no `grammar.xml`, runs no `ParityStructure` check, opens no LCM project and takes no `--guid-map`; it loads the HC XML with
+`XmlLanguageLoader`, builds `new Morpher(new TraceManager(), language)` and checks every `--expect`, with the same `WORD=skip`,
+`resource-limit`, `infinite-loop` outcomes and budget flags as above. `--grammar` and `--guid-map` are refused (exit 2, naming the flag)
+rather than ignored, a missing `--hc-xml` file exits 2, a wrong count or an HC XML Machine cannot load exits 8, and the report's
+`mode` is `verify-parity-engine-only` with `engineAnalysisCounts` and `engineSummary` only. Plain `verify-parity` is unchanged.
+Run it on Windows against the 9.3.10 pins; `parser-tests/EngineOnlyVerifyTests.cs` runs it on Linux against Machine 3.8.2 on the checked-in witness
+`testdata/engine-only-witness/` (fpc `edge-cases/stem-name-restricted-root-allomorph`, projected from flexicon; plain `verify-parity` refuses its grammar.xml).
+
 `verify-parity --grammar <grammar.xml> --hc-xml <projected.hc.xml> --guid-map <author-response.json>
 --expect WORD=COUNT [--expect WORD=COUNT ...]` re-parses `grammar.xml`, loads the HC XML `project`
 produced from the authored project (the SAME `HermitCrabInput`-shaped schema `XmlLanguageWriter`

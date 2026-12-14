@@ -1,0 +1,511 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput>
+  <Language>
+    <Name>StemNameRestrictedRootAllomorph</Name>
+    <PartsOfSpeech>
+      <PartOfSpeech id="posV">
+        <Name>v</Name>
+      </PartOfSpeech>
+      <PartOfSpeech id="posV_elsewhere">
+        <Name>v_elsewhere</Name>
+      </PartOfSpeech>
+      <PartOfSpeech id="posN_multifeature">
+        <Name>n_multifeature</Name>
+      </PartOfSpeech>
+    </PartsOfSpeech>
+    <!-- requires: [] - pure morphotactics, zero PhonologicalRule/MetathesisRule elements. StemName
+         gating operates on the word's accumulated syntactic feature structure (featPers below), not
+         on phonological segments, so no PhonologicalFeatureSystem is needed either. -->
+    <HeadFeatures>
+      <SymbolicFeature id="featPers">
+        <Name>pers</Name>
+        <Symbols>
+          <Symbol id="symP1">1</Symbol>
+          <Symbol id="symP2">2</Symbol>
+        </Symbols>
+      </SymbolicFeature>
+      <SymbolicFeature id="featNum">
+        <Name>num</Name>
+        <Symbols>
+          <Symbol id="symPl">pl</Symbol>
+        </Symbols>
+      </SymbolicFeature>
+      <SymbolicFeature id="featPers_elsewhere">
+        <Name>pers_elsewhere</Name>
+        <Symbols>
+          <Symbol id="symP1_elsewhere">1</Symbol>
+          <Symbol id="symP2_elsewhere">2</Symbol>
+        </Symbols>
+      </SymbolicFeature>
+      <SymbolicFeature id="featCase_multifeature">
+        <Name>case_multifeature</Name>
+        <Symbols>
+          <Symbol id="symGen_multifeature">gen</Symbol>
+        </Symbols>
+      </SymbolicFeature>
+      <SymbolicFeature id="featNum_multifeature">
+        <Name>num_multifeature</Name>
+        <Symbols>
+          <Symbol id="symPl_multifeature">pl</Symbol>
+        </Symbols>
+      </SymbolicFeature>
+    </HeadFeatures>
+    <!-- ONE StemName region, covering only featPers=1 - the smallest grammar that can distinguish
+         RootAllomorphDef::stem_name's two halves (C# StemName.IsRequiredMatch/IsExcludedMatch):
+         an allomorph carrying stemName="snP1" is a REQUIRED match (valid only when the word's FS
+         falls inside snP1's region); an allomorph with no stemName at all is an EXCLUDED match
+         (valid only when the word's FS falls OUTSIDE every declared StemName's region). -->
+    <StemNames>
+      <StemName id="snP1" partsOfSpeech="posV">
+        <Name>PrincipalPartP1</Name>
+        <Regions>
+          <Region>
+            <AssignedHeadFeatures>
+              <FeatureValue feature="featPers" symbolValues="symP1"/>
+            </AssignedHeadFeatures>
+          </Region>
+          <!-- A second region (HCLoader.cs loads every non-empty region): num=pl. A word is inside the stem name when it is inside either region. -->
+          <Region>
+            <AssignedHeadFeatures>
+              <FeatureValue feature="featNum" symbolValues="symPl"/>
+            </AssignedHeadFeatures>
+          </Region>
+        </Regions>
+      </StemName>
+      <!-- snP2 has one region, pers=1, the same as snP1's first. The default allomorph is already excluded there, so adding it changes no earlier word. -->
+      <StemName id="snP2" partsOfSpeech="posV">
+        <Name>PrincipalPartP1Other</Name>
+        <Regions>
+          <Region>
+            <AssignedHeadFeatures>
+              <FeatureValue feature="featPers" symbolValues="symP1"/>
+            </AssignedHeadFeatures>
+          </Region>
+        </Regions>
+      </StemName>
+      <StemName id="snP1_elsewhere" partsOfSpeech="posV_elsewhere">
+        <Name>PrincipalPart1_elsewhere</Name>
+        <Regions>
+          <Region>
+            <AssignedHeadFeatures>
+              <FeatureValue feature="featPers_elsewhere" symbolValues="symP1_elsewhere"/>
+            </AssignedHeadFeatures>
+          </Region>
+        </Regions>
+      </StemName>
+      <StemName id="snP2_elsewhere" partsOfSpeech="posV_elsewhere">
+        <Name>PrincipalPart2_elsewhere</Name>
+        <Regions>
+          <Region>
+            <AssignedHeadFeatures>
+              <FeatureValue feature="featPers_elsewhere" symbolValues="symP2_elsewhere"/>
+            </AssignedHeadFeatures>
+          </Region>
+        </Regions>
+      </StemName>
+      <StemName id="snGenPl_multifeature" partsOfSpeech="posN_multifeature">
+        <Name>genPl_multifeature</Name>
+        <Regions>
+          <Region>
+            <AssignedHeadFeatures>
+              <FeatureValue feature="featCase_multifeature" symbolValues="symGen_multifeature"/>
+              <FeatureValue feature="featNum_multifeature" symbolValues="symPl_multifeature"/>
+            </AssignedHeadFeatures>
+          </Region>
+        </Regions>
+      </StemName>
+    </StemNames>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="ct">
+          <Representations>
+            <Representation>t</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="ca">
+          <Representations>
+            <Representation>a</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="cm">
+          <Representations>
+            <Representation>m</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="ck">
+          <Representations>
+            <Representation>k</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="cp">
+          <Representations>
+            <Representation>p</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="co">
+          <Representations>
+            <Representation>o</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="cu">
+          <Representations>
+            <Representation>u</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="cr">
+          <Representations>
+            <Representation>r</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="ct_elsewhere">
+          <Representations>
+            <Representation>s</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="ca_elsewhere">
+          <Representations>
+            <Representation>d</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="cm_elsewhere">
+          <Representations>
+            <Representation>h</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="ci_elsewhere">
+          <Representations>
+            <Representation>f</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="ck_elsewhere">
+          <Representations>
+            <Representation>g</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="cp_elsewhere">
+          <Representations>
+            <Representation>l</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="co_elsewhere">
+          <Representations>
+            <Representation>j</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="cu_elsewhere">
+          <Representations>
+            <Representation>v</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="cr_elsewhere">
+          <Representations>
+            <Representation>q</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="ck_multifeature">
+          <Representations>
+            <Representation>z</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="ca_multifeature">
+          <Representations>
+            <Representation>w</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="co_multifeature">
+          <Representations>
+            <Representation>â</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="cb_multifeature">
+          <Representations>
+            <Representation>x</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="cm_multifeature">
+          <Representations>
+            <Representation>à</Representation>
+          </Representations>
+        </SegmentDefinition>
+        <SegmentDefinition id="cn_multifeature">
+          <Representations>
+            <Representation>á</Representation>
+          </Representations>
+        </SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <FeatureNaturalClass id="ncAny">
+        <Name>Any</Name>
+      </FeatureNaturalClass>
+      <FeatureNaturalClass id="ncAny_elsewhere">
+        <Name>Any_elsewhere</Name>
+      </FeatureNaturalClass>
+      <FeatureNaturalClass id="ncAny_multifeature">
+        <Name>Any_multifeature</Name>
+      </FeatureNaturalClass>
+    </NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="mrPers1 mrPers2 mrPlural mrNeedsP mrPers1_elsewhere mrPers2_elsewhere mrGen_multifeature mrPl_multifeature">
+        <Name>S</Name>
+        <MorphologicalRuleDefinitions>
+          <!-- Assigns featPers=1 - puts the word's FS inside snP1's region, so the stemName="snP1"
+               allomorph becomes the ONLY valid one and the unrestricted default becomes invalid. -->
+          <MorphologicalRule id="mrPers1" requiredPartsOfSpeech="posV" outputPartOfSpeech="posV">
+            <Name>pers1</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subPers1">
+                <MorphologicalInput>
+                  <PhoneticSequence id="p1stem">
+                    <OptionalSegmentSequence min="1" max="-1">
+                      <SimpleContext naturalClass="ncAny"/>
+                    </OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="p1stem"/>
+                  <InsertSegments>
+                    <PhoneticShape>om</PhoneticShape>
+                  </InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <OutputHeadFeatures>
+              <FeatureValue feature="featPers" symbolValues="symP1"/>
+            </OutputHeadFeatures>
+            <MorphemeId>PERS1</MorphemeId>
+          </MorphologicalRule>
+          <!-- Assigns featPers=2 - outside snP1's region, so the default (unrestricted) allomorph
+               is the valid one and the stemName="snP1" allomorph is excluded. -->
+          <MorphologicalRule id="mrPers2" requiredPartsOfSpeech="posV" outputPartOfSpeech="posV">
+            <Name>pers2</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subPers2">
+                <MorphologicalInput>
+                  <PhoneticSequence id="p2stem">
+                    <OptionalSegmentSequence min="1" max="-1">
+                      <SimpleContext naturalClass="ncAny"/>
+                    </OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="p2stem"/>
+                  <InsertSegments>
+                    <PhoneticShape>ur</PhoneticShape>
+                  </InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <OutputHeadFeatures>
+              <FeatureValue feature="featPers" symbolValues="symP2"/>
+            </OutputHeadFeatures>
+            <MorphemeId>PERS2</MorphemeId>
+          </MorphologicalRule>
+          <!-- Added with the second region: mrPlural assigns num=pl; mrNeedsP requires stem name snP1 (HCLoader.cs LoadDerivAffixProcessRule) and assigns pers=1. -->
+          <MorphologicalRule id="mrPlural" requiredPartsOfSpeech="posV" outputPartOfSpeech="posV">
+            <Name>plural</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subPlural">
+                <MorphologicalInput>
+                  <PhoneticSequence id="stemPlural">
+                    <OptionalSegmentSequence min="1" max="-1">
+                      <SimpleContext naturalClass="ncAny"/>
+                    </OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="stemPlural"/>
+                  <InsertSegments>
+                    <PhoneticShape>at</PhoneticShape>
+                  </InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <OutputHeadFeatures>
+              <FeatureValue feature="featNum" symbolValues="symPl"/>
+            </OutputHeadFeatures>
+            <MorphemeId>PLURAL</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrNeedsP" requiredPartsOfSpeech="posV" outputPartOfSpeech="posV" requiredStemName="snP1">
+            <Name>needsP</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subNeedsP">
+                <MorphologicalInput>
+                  <PhoneticSequence id="stemNeedsP">
+                    <OptionalSegmentSequence min="1" max="-1">
+                      <SimpleContext naturalClass="ncAny"/>
+                    </OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="stemNeedsP"/>
+                  <InsertSegments>
+                    <PhoneticShape>ak</PhoneticShape>
+                  </InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <OutputHeadFeatures>
+              <FeatureValue feature="featPers" symbolValues="symP1"/>
+            </OutputHeadFeatures>
+            <MorphemeId>NEEDSP</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrPers1_elsewhere" requiredPartsOfSpeech="posV_elsewhere" outputPartOfSpeech="posV_elsewhere">
+            <Name>pers1_elsewhere</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subpers1_elsewhere">
+                <MorphologicalInput>
+                  <PhoneticSequence id="stempers1_elsewhere">
+                    <OptionalSegmentSequence min="1" max="-1">
+                      <SimpleContext naturalClass="ncAny_elsewhere"/>
+                    </OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="stempers1_elsewhere"/>
+                  <InsertSegments>
+                    <PhoneticShape>jh</PhoneticShape>
+                  </InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <OutputHeadFeatures>
+              <FeatureValue feature="featPers_elsewhere" symbolValues="symP1_elsewhere"/>
+            </OutputHeadFeatures>
+            <MorphemeId>PERS1_elsewhere</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrPers2_elsewhere" requiredPartsOfSpeech="posV_elsewhere" outputPartOfSpeech="posV_elsewhere">
+            <Name>pers2_elsewhere</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subpers2_elsewhere">
+                <MorphologicalInput>
+                  <PhoneticSequence id="stempers2_elsewhere">
+                    <OptionalSegmentSequence min="1" max="-1">
+                      <SimpleContext naturalClass="ncAny_elsewhere"/>
+                    </OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="stempers2_elsewhere"/>
+                  <InsertSegments>
+                    <PhoneticShape>vq</PhoneticShape>
+                  </InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <OutputHeadFeatures>
+              <FeatureValue feature="featPers_elsewhere" symbolValues="symP2_elsewhere"/>
+            </OutputHeadFeatures>
+            <MorphemeId>PERS2_elsewhere</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrGen_multifeature" requiredPartsOfSpeech="posN_multifeature" outputPartOfSpeech="posN_multifeature">
+            <Name>gen_multifeature</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="sub_mrGen_multifeature">
+                <MorphologicalInput>
+                  <PhoneticSequence id="stem_mrGen_multifeature">
+                    <OptionalSegmentSequence min="1" max="-1">
+                      <SimpleContext naturalClass="ncAny_multifeature"/>
+                    </OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="stem_mrGen_multifeature"/>
+                  <InsertSegments>
+                    <PhoneticShape>à</PhoneticShape>
+                  </InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <OutputHeadFeatures>
+              <FeatureValue feature="featCase_multifeature" symbolValues="symGen_multifeature"/>
+            </OutputHeadFeatures>
+            <MorphemeId>GEN_multifeature</MorphemeId>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrPl_multifeature" requiredPartsOfSpeech="posN_multifeature" outputPartOfSpeech="posN_multifeature">
+            <Name>pl_multifeature</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="sub_mrPl_multifeature">
+                <MorphologicalInput>
+                  <PhoneticSequence id="stem_mrPl_multifeature">
+                    <OptionalSegmentSequence min="1" max="-1">
+                      <SimpleContext naturalClass="ncAny_multifeature"/>
+                    </OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="stem_mrPl_multifeature"/>
+                  <InsertSegments>
+                    <PhoneticShape>á</PhoneticShape>
+                  </InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+            <OutputHeadFeatures>
+              <FeatureValue feature="featNum_multifeature" symbolValues="symPl_multifeature"/>
+            </OutputHeadFeatures>
+            <MorphemeId>PL_multifeature</MorphemeId>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <!-- One morpheme, two root allomorphs: "tam" unrestricted (valid only OUTSIDE snP1's
+               region), "kap" restricted to snP1 (valid only INSIDE it). Neither rule is required, so
+               the bare root itself is also a word: bare FS has no featPers assigned at all, which is
+               outside snP1's region, so only "tam" is valid bare. -->
+          <LexicalEntry id="eRoot" partOfSpeech="posV">
+            <Allomorphs>
+              <Allomorph id="aDefault">
+                <PhoneticShape>tam</PhoneticShape>
+              </Allomorph>
+              <Allomorph id="aRestricted" stemName="snP1">
+                <PhoneticShape>kap</PhoneticShape>
+              </Allomorph>
+            </Allomorphs>
+            <MorphemeId>ROOT</MorphemeId>
+            <Gloss>root</Gloss>
+          </LexicalEntry>
+          <!-- mop carries snP2, not snP1: mrNeedsP (requiredStemName snP1) refuses it even though the word is inside snP2's region. -->
+          <LexicalEntry id="eMop" partOfSpeech="posV">
+            <Allomorphs>
+              <Allomorph id="aMop" stemName="snP2">
+                <PhoneticShape>mop</PhoneticShape>
+              </Allomorph>
+            </Allomorphs>
+            <MorphemeId>MOP</MorphemeId>
+            <Gloss>mop</Gloss>
+          </LexicalEntry>
+          <LexicalEntry id="eRoot_elsewhere" partOfSpeech="posV_elsewhere">
+            <Allomorphs>
+              <Allomorph id="aKap_elsewhere" stemName="snP1_elsewhere">
+                <PhoneticShape>gdl</PhoneticShape>
+              </Allomorph>
+              <Allomorph id="aTam_elsewhere">
+                <PhoneticShape>sdh</PhoneticShape>
+              </Allomorph>
+              <Allomorph id="aTim_elsewhere" stemName="snP2_elsewhere">
+                <PhoneticShape>sfh</PhoneticShape>
+              </Allomorph>
+            </Allomorphs>
+            <MorphemeId>ROOT_elsewhere</MorphemeId>
+            <Gloss>root</Gloss>
+          </LexicalEntry>
+          <!-- One entry, two root allomorphs: ka is unrestricted (valid only outside the region) and kob names snGenPl (valid only inside it). -->
+          <LexicalEntry id="eKa_multifeature" partOfSpeech="posN_multifeature">
+            <Allomorphs>
+              <Allomorph id="aKa_multifeature">
+                <PhoneticShape>zw</PhoneticShape>
+              </Allomorph>
+              <Allomorph id="aKob_multifeature" stemName="snGenPl_multifeature">
+                <PhoneticShape>zâx</PhoneticShape>
+              </Allomorph>
+            </Allomorphs>
+            <MorphemeId>KA_multifeature</MorphemeId>
+            <Gloss>ka</Gloss>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>
