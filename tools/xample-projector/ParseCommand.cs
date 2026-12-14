@@ -96,6 +96,7 @@ namespace XampleProjector
 			if (ArgParser.TryGetOption(args, "--max-analyses", out var maxAnalysesText))
 				maxAnalysesOverride = int.Parse(maxAnalysesText, CultureInfo.InvariantCulture);
 
+			var loadClock = Stopwatch.StartNew();
 			return FieldWorksSession.Run(fieldWorksDir, projectPath, (cache, logger) =>
 			{
 				string dynamicFilesDir;
@@ -140,6 +141,8 @@ namespace XampleProjector
 								FieldWorksPins.VerifyXampleLoaded(fieldWorksDir);
 							xample.SetParameter("MaxAnalysesToReturn", maxAnalysesToReturn.ToString(CultureInfo.InvariantCulture));
 							xample.LoadWithLog(fixedFilesDir, dynamicFilesDir, database, Path.GetFullPath(outPath + ".xample.log"));
+							// Project open plus XAmple load; tools/bench subtracts this from the wall time.
+							Console.Error.WriteLine("LOADTIME\tengine=xample\ttotal_ms={0}", loadClock.ElapsedMilliseconds);
 						}
 						catch (Exception ex)
 						{

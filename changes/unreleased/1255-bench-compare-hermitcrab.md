@@ -1,1 +1,1 @@
-- `tools/bench/compare-hermitcrab.ps1` times a published SIL.Machine HermitCrab (NuGet) or XAmple against a published PanGloss release on a list of grammars, in wall-clock time with a time limit and a memory cap, and writes CSV and a Markdown table (#1255)
+- `tools/bench/compare-hermitcrab.ps1` times a published SIL.Machine HermitCrab (NuGet) or XAmple against a published PanGloss release on a list of grammars, in wall-clock time with a time limit and a memory cap, writes CSV and a Markdown table, and computes speed-ups from parse time (wall time minus grammar load) (#1255)
