@@ -196,8 +196,10 @@ pub struct Report {
     pub shape_words: usize,
     /// The undecided words the allowance let through.
     pub allowed: Vec<Allowed>,
-    /// #1242: the T2 words whose picked analysis lost the head root's morph record, so no pins could be derived from it (seed, word).
-    pub rootless_picked: Vec<(u64, String)>,
+    /// #1242: the T2 words whose picked analysis lost the head root's morph record, so a rooted analysis of the same word was picked instead (seed, word).
+    pub rootless_repicked: Vec<(u64, String)>,
+    /// #1242: the T2 words with no rooted analysis at all, so nothing could be checked (seed, word).
+    pub rootless_skipped: Vec<(u64, String)>,
     /// #1242: the T2 words for which any analysis lost the head root's record, whether or not it was the picked one (seed, word).
     pub rootless_seen: Vec<(u64, String)>,
 }
@@ -234,8 +236,11 @@ impl Report {
         );
         let _ = writeln!(
             s,
-            "allowance: {} T2 words skipped for the #1242 root-less analysis (no head root in the pins)",
-            self.rootless_picked.len()
+            "allowance: #1242 root-less analysis: {} T2 words re-picked, {} skipped for want of a rooted analysis, {} words with one in all (ceiling {} per grammar)",
+            self.rootless_repicked.len(),
+            self.rootless_skipped.len(),
+            self.rootless_seen.len(),
+            allowance::ROOTLESS_CEILING_PER_GRAMMAR
         );
         for issue in ISSUES {
             let _ = writeln!(
@@ -576,15 +581,33 @@ fn check_t2<C: Candidate>(
     if plain.structured.is_empty() {
         return;
     }
-    let pick = rng.below(plain.structured.len());
-    // #1242: the pins are read from the analysis's morpheme ids. When the engine's morph attribution lost the head root's record (`root_morpheme_index` is -1, the root appears in no id), they name no head root and a restricted parse cannot find the analysis whatever it does. The reference gives the same analysis, so the gate counts the skip and the nightly stale check (`the_rootless_analysis_is_still_there`) fails once the engine stops returning it.
+    let mut pick = rng.below(plain.structured.len());
+    // #1242: the pins are read from the analysis's morpheme ids. When the engine's morph attribution lost the head root's record (`root_morpheme_index` is -1, the root appears in no id), they name no head root and a restricted parse cannot find the analysis whatever it does. The reference gives the same analysis, so the gate checks a rooted analysis of the word instead, counts it, and the nightly stale check (`the_rootless_analysis_is_still_there`) fails once the engine stops returning it.
     let seed = generated.plan.seed;
     if plain.structured.iter().any(|a| a.root_morpheme_index < 0) {
         report.rootless_seen.push((seed, word.to_owned()));
+        let in_grammar = report
+            .rootless_seen
+            .iter()
+            .filter(|(s, _)| *s == seed)
+            .count();
+        if in_grammar == allowance::ROOTLESS_CEILING_PER_GRAMMAR + 1 {
+            report.failures.push(format!(
+                "seed {seed}: more than {} words with a root-less analysis (#1242)\n  {replay}",
+                allowance::ROOTLESS_CEILING_PER_GRAMMAR
+            ));
+        }
     }
     if plain.structured[pick].root_morpheme_index < 0 {
-        report.rootless_picked.push((seed, word.to_owned()));
-        return;
+        let rooted: Vec<usize> = (0..plain.structured.len())
+            .filter(|&i| plain.structured[i].root_morpheme_index >= 0)
+            .collect();
+        if rooted.is_empty() {
+            report.rootless_skipped.push((seed, word.to_owned()));
+            return;
+        }
+        pick = rooted[rng.below(rooted.len())];
+        report.rootless_repicked.push((seed, word.to_owned()));
     }
     let (mut roots, mut rules) = hc::analysis_parts(grammar, &plain.structured[pick]);
     for _ in 0..rng.below(3) {
