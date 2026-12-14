@@ -33,7 +33,7 @@ pub(super) fn fit_into(g: &Grammar, lanes: &[u64], out: &mut Vec<u64>) {
 }
 
 /// Driver lanes for a char-def, `full_mask` for unmentioned/boundary lanes; `table` is the rule's own owning table, never an implicit default.
-pub(super) fn cd_lanes(g: &Grammar, table: TableId, cd_raw: u32) -> Vec<u64> {
+pub(crate) fn cd_lanes(g: &Grammar, table: TableId, cd_raw: u32) -> Vec<u64> {
     if cd_raw == NO_CHAR_DEF {
         return full_lanes(g);
     }
@@ -71,7 +71,7 @@ pub fn ctx_pins(g: &Grammar, table: TableId, ctx: &SimpleContext) -> Vec<(usize,
 }
 
 /// Driver lanes for a `SimpleContext` (width `W`).
-pub(super) fn ctx_lanes(g: &Grammar, table: TableId, ctx: &SimpleContext) -> Vec<u64> {
+pub(crate) fn ctx_lanes(g: &Grammar, table: TableId, ctx: &SimpleContext) -> Vec<u64> {
     let mut lanes = full_lanes(g);
     for (f, bits) in ctx_pins(g, table, ctx) {
         lanes[f] = bits;

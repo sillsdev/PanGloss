@@ -1895,6 +1895,15 @@ fn t_optional_d_shape(g: &Grammar, with_boundary: bool) -> Shape {
     b.finish()
 }
 
+/// The probe grammar with `after_t_deletion_rule` among its rules: the deletion star reads the grammar's own rules.
+fn probe_grammar_with_t_deletion() -> Grammar {
+    let mut g = load_probe_grammar();
+    let rule = after_t_deletion_rule(&g);
+    g.prules
+        .push(pg_grammar_model::model::PhonRuleDef::Rewrite(rule));
+    g
+}
+
 fn reinserted_a_count(g: &Grammar, prune: bool, with_boundary: bool) -> usize {
     let a = char_def(g, "char_a").0;
     let out = pg_rules::rewrite::analysis::analyze_with(
@@ -1912,18 +1921,54 @@ fn reinserted_a_count(g: &Grammar, prune: bool, with_boundary: bool) -> usize {
 
 #[test]
 fn pruning_drops_the_gap_after_an_optional_neighbour_that_breaks_the_left_environment() {
-    let g = load_probe_grammar();
+    let g = probe_grammar_with_t_deletion();
     assert_eq!(reinserted_a_count(&g, false, false), 2);
     assert_eq!(reinserted_a_count(&g, true, false), 1);
 }
 
 #[test]
 fn pruning_keeps_the_gap_when_a_boundary_sits_between_the_optional_segment_and_the_gap() {
-    let g = load_probe_grammar();
+    let g = probe_grammar_with_t_deletion();
     assert_eq!(reinserted_a_count(&g, false, true), 2);
     assert_eq!(
         reinserted_a_count(&g, true, true),
         2,
         "C# takes the raw previous node, a boundary, as the left neighbour; PanGloss must not prune more than that"
+    );
+}
+
+/// The restored nodes of undoing the first rewrite rule of `xml` over `word`, as (optional, iterative) pairs; the nodes the word spells are not optional.
+fn restored_nodes(xml: &str, word: &str) -> Vec<(bool, bool)> {
+    let g = pg_grammar::load(xml).unwrap();
+    let Some(pg_grammar_model::model::PhonRuleDef::Rewrite(rule)) = g.prules.first() else {
+        panic!("a rewrite rule")
+    };
+    let shape = seg(&g, word);
+    let out = pg_rules::rewrite::analysis::analyze_with(&g, rule, &shape, None, true);
+    let s = &out[0];
+    (0..s.len())
+        .filter(|&i| s.kind(i) == NodeKind::Segment && s.flags(i).is_optional())
+        .map(|i| (true, s.flags(i).is_iterative()))
+        .collect()
+}
+
+/// A deletion that cannot delete two adjacent copies in one application restores a plain optional node at a place, and one that can restores a star that holds any number of copies (divergence 141, run gating): `t` deleted anywhere can take a run, `i` deleted only before `t i` or `k i` cannot, since its right neighbour is not an `i`.
+#[test]
+fn a_deletion_that_cannot_delete_a_run_restores_a_plain_optional_copy() {
+    let anywhere = restored_nodes(
+        include_str!("../../pg-parse/tests/data/deletion-star/affix-two-copies.xml"),
+        "ka",
+    );
+    assert!(
+        !anywhere.is_empty() && anywhere.iter().all(|n| n.1),
+        "{anywhere:?}"
+    );
+    let before_ti = restored_nodes(
+        include_str!("../../pg-parse/tests/data/deletion-star/restored-copy-new-site.xml"),
+        "atki",
+    );
+    assert!(
+        !before_ti.is_empty() && before_ti.iter().all(|n| !n.1),
+        "{before_ti:?}"
     );
 }

@@ -1,4 +1,5 @@
 use super::analysis_narrowing::{ana_epenthesis_target_lanes, ana_feature_target_lanes};
+use super::deletion_star::{star_bound, StarBound, StarFacts};
 use super::env::{
     compile_env, compile_env_analysis, compile_lane_fst, compile_lane_fst_grouped, EnvFst,
 };
@@ -27,6 +28,8 @@ pub(crate) struct SubruleCache {
     /// non-deletion `Kind::Narrow` subrule (narrowing and expansion); see `compile_lane_fst_grouped`'s
     /// doc and their per-position capture paths. `None` for epenthesis and deletion.
     pub(crate) ana_target_names: Option<Vec<String>>,
+    /// The deletion star this subrule re-inserts when it deletes one segment, whether or not the pruning is on (`star_bound` filters on that); `None` otherwise.
+    pub(crate) star: Option<StarBound>,
 }
 
 /// Per-phonological-rule precompiled matchers. `syn_target` is the rule-level synthesis LHS target
@@ -46,6 +49,7 @@ pub(crate) fn build_prule_cache(
     g: &Grammar,
     table_id: TableId,
     rule: &RewriteRuleDef,
+    star_facts: Option<&StarFacts>,
 ) -> PruleCache {
     let table = &g.char_tables[table_id.0 as usize];
     let syn_target =
@@ -88,6 +92,7 @@ pub(crate) fn build_prule_cache(
                 ana_right: compile_env_analysis(g, table_id, sr.right_env.as_ref()),
                 ana_target,
                 ana_target_names,
+                star: star_bound(star_facts, g, table, rule, sr, true),
             }
         })
         .collect();

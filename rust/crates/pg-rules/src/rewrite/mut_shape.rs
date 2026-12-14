@@ -29,6 +29,10 @@ pub(crate) struct MutNode {
     pub(crate) dirty: bool,
     /// Where the node sat in the rule's input, for re-anchoring morphs after synthesis: twice its input index for an input node or a node that replaced one, `None` for an inserted node.
     pub(crate) input_key: Option<u32>,
+    /// The deletion subrule (by address) that restored this node in the current rule application; 0 for every other node.
+    pub(crate) restored_by: usize,
+    /// `NodeFlags::PINNED`: a restored deletion copy whose `cd_set` no featured rewrite widens until its stratum's phonological rules are undone.
+    pub(crate) pinned: bool,
 }
 
 impl MutNode {
@@ -94,7 +98,9 @@ impl MutNode {
         } else {
             // Featured: the node's features changed, so what it was no longer says what it is.
             self.char_def = pg_shape::NO_CHAR_DEF;
-            self.cd_set = CdSet::Unrestricted;
+            if !self.pinned {
+                self.cd_set = CdSet::Unrestricted;
+            }
         }
     }
 }
@@ -145,6 +151,8 @@ impl MutShape {
                 deleted: false,
                 dirty: false,
                 input_key: Some(2 * i as u32),
+                restored_by: 0,
+                pinned: s.flags(i).is_pinned(),
             })
             .collect();
         MutShape {
@@ -240,7 +248,9 @@ impl MutShape {
             for idx in optional_positions {
                 let n = interior[idx - 1];
                 let flags = NodeFlags(
-                    NodeFlags::OPTIONAL | if n.iterative { NodeFlags::ITERATIVE } else { 0 },
+                    NodeFlags::OPTIONAL
+                        | if n.iterative { NodeFlags::ITERATIVE } else { 0 }
+                        | if n.pinned { NodeFlags::PINNED } else { 0 },
                 );
                 m.delete(idx);
                 if n.char_def == pg_shape::NO_CHAR_DEF {
@@ -300,7 +310,7 @@ impl MutShape {
 // Feature-constraint helpers (the "which features does this node pin, and to what" resolution).
 
 /// The features a char-def authors with every symbol; empty for a node without char-def identity.
-fn explicit_full_of(table: &CharDefTable, char_def: u32) -> Vec<u32> {
+pub(super) fn explicit_full_of(table: &CharDefTable, char_def: u32) -> Vec<u32> {
     if char_def == pg_shape::NO_CHAR_DEF {
         return Vec::new();
     }
@@ -531,6 +541,8 @@ pub(super) fn new_seg_node_dirty(
         deleted: false,
         dirty,
         input_key: None,
+        restored_by: 0,
+        pinned: false,
     }
 }
 

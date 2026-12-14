@@ -82,10 +82,20 @@ pub(crate) fn segs_of(
     for i in 0..shape.len() {
         match shape.kind(i) {
             NodeKind::Segment => {
-                let lanes = with_id(i, row(i));
-                // A star is matched at most once here, like any optional node (machine#670): affix, realizational and compounding analysis never share one star between the stem and the affix.
+                let mut lanes = with_id(i, row(i));
+                // A pinned copy's spellings also go in the lane after the identity lane, which only a featured grammar's inserted segment constrains (`pin_lane`).
+                if let (Some(w), true, pg_shape::EffectiveCdSet::Members(b)) =
+                    (id_width, shape.flags(i).is_pinned(), shape.node_cd_set(i))
+                {
+                    if let Some(bits) = b.as_u64() {
+                        lanes.resize(w + 1, crate::bridge::UNCONSTRAINED);
+                        lanes.push(bits);
+                    }
+                }
+                // A star repeats in analysis matching too, so an affix can take any number of copies from one star; the stem keeps the star (`absorb_stars`).
                 segs.push(if shape.flags(i).is_optional() {
                     Segment::optional(lanes)
+                        .with_iterative(!include_boundaries && shape.flags(i).is_iterative())
                 } else {
                     Segment::new(lanes)
                 });
@@ -121,11 +131,30 @@ pub(super) struct OutNode<'a> {
     /// Width-`W` lane row: borrowed from the source shape when it already has that width, so a copied node costs no allocation.
     pub(super) lanes: std::borrow::Cow<'a, [u64]>,
     pub(super) optional: bool,
+    /// A Kleene star (`NodeFlags::ITERATIVE`): the deleted copies at a place, which a later match may consume any number of times.
+    pub(super) iterative: bool,
+    /// `NodeFlags::PINNED`, carried with the node.
+    pub(super) pinned: bool,
     pub(super) origin: Origin,
     /// Char-def-set identity, consulted only when `char_def == NO_CHAR_DEF`; a real `char_def` leaves this `Unrestricted` and unread.
     pub(super) cd_set: CdSet,
     pub(super) generated_full: Vec<u32>,
     pub(super) unresolved_variables: Vec<u32>,
+}
+
+/// The flags a frozen optional node carries: a star keeps `ITERATIVE`.
+fn star_flags(n: &OutNode<'_>) -> pg_shape::NodeFlags {
+    let star = if n.iterative {
+        pg_shape::NodeFlags::ITERATIVE
+    } else {
+        0
+    };
+    let pin = if n.pinned {
+        pg_shape::NodeFlags::PINNED
+    } else {
+        0
+    };
+    pg_shape::NodeFlags(pg_shape::NodeFlags::OPTIONAL | star | pin)
 }
 
 /// Freezes interior `OutNode`s into a bracketed `Shape`; optional segments use a delete-then-reinsert workaround since `ShapeBuilder` has no set-flags-in-place.
@@ -152,7 +181,7 @@ pub(super) fn freeze_out(g: &Grammar, nodes: &[OutNode<'_>]) -> Shape {
     let optional_positions: Vec<usize> = nodes
         .iter()
         .enumerate()
-        .filter(|(_, n)| n.optional && n.kind == NodeKind::Segment)
+        .filter(|(_, n)| (n.optional || n.iterative) && n.kind == NodeKind::Segment)
         .map(|(i, _)| i + 1) // +1 for the left anchor
         .collect();
     if !optional_positions.is_empty() {
@@ -162,20 +191,9 @@ pub(super) fn freeze_out(g: &Grammar, nodes: &[OutNode<'_>]) -> Shape {
             fit_into(g, &n.lanes, &mut lanes);
             m.delete(idx);
             if n.char_def == NO_CHAR_DEF {
-                m.insert_with_set(
-                    idx,
-                    pg_shape::NodeFlags(pg_shape::NodeFlags::OPTIONAL),
-                    &lanes,
-                    n.cd_set.clone(),
-                );
+                m.insert_with_set(idx, star_flags(n), &lanes, n.cd_set.clone());
             } else {
-                m.insert(
-                    idx,
-                    NodeKind::Segment,
-                    n.char_def,
-                    pg_shape::NodeFlags(pg_shape::NodeFlags::OPTIONAL),
-                    &lanes,
-                );
+                m.insert(idx, NodeKind::Segment, n.char_def, star_flags(n), &lanes);
             }
             m.set_generated_full(idx, &n.generated_full);
             m.set_unresolved_variables(idx, &n.unresolved_variables);
@@ -647,6 +665,8 @@ pub(super) fn copy_part(
             char_def,
             lanes,
             optional: src.shape.flags(p).is_optional(),
+            iterative: src.shape.flags(p).is_iterative(),
+            pinned: src.shape.flags(p).is_pinned(),
             origin,
             cd_set,
             unresolved_variables: src
@@ -679,6 +699,8 @@ pub(super) fn insert_segments(
             char_def,
             lanes: cd_lanes(g, table, char_def).into(),
             optional: false,
+            iterative: false,
+            pinned: false,
             origin,
             cd_set: CdSet::Unrestricted,
             unresolved_variables: Vec::new(),
@@ -759,6 +781,7 @@ pub(super) fn generate_shape<'a, N: AsRef<str>>(
 ) -> Vec<OutNode<'a>> {
     let mut out = Vec::new();
     let mut group = String::new();
+    let claimed = claimed_nodes(lhs, fst, result, node_of.len());
     for (name, part) in lhs_parts {
         let name = name.as_ref();
         if lhs
@@ -770,12 +793,18 @@ pub(super) fn generate_shape<'a, N: AsRef<str>>(
         }
         if let Some(run) = lhs.merged.get(name) {
             if let Some((s, e)) = fst.get_offsets(&run.group, &result.registers) {
+                let (s, e) = absorb_stars(shape, node_of, &claimed, s, e);
                 for &p in &node_of[s as usize..e as usize] {
+                    if star_already_out(&out, shape, p) {
+                        continue;
+                    }
                     out.push(OutNode {
                         kind: shape.kind(p),
                         char_def: shape.char_def(p),
                         lanes: fit_cow(g, shape.node_lanes(p)),
                         optional: shape.flags(p).is_optional(),
+                        iterative: shape.flags(p).is_iterative(),
+                        pinned: shape.flags(p).is_pinned(),
                         origin: Origin::Head(p - 1),
                         cd_set: cd_set_of(shape, p),
                         unresolved_variables: shape.unresolved_variable_features(p).collect(),
@@ -810,7 +839,12 @@ pub(super) fn generate_shape<'a, N: AsRef<str>>(
             if let Some((s, e)) =
                 fst.get_offsets(group_name_into(&mut group, name, idx), &result.registers)
             {
+                let (s, e) = absorb_stars(shape, node_of, &claimed, s, e);
                 for &p in &node_of[s as usize..e as usize] {
+                    // A modified part emits its own copy of a star a copied part kept, since the underlying copies there may be either.
+                    if modify_pins.is_none() && star_already_out(&out, shape, p) {
+                        continue;
+                    }
                     let mut lanes = fit_cow(g, shape.node_lanes(p));
                     let mut char_def = shape.char_def(p);
                     if shape.kind(p) == NodeKind::Segment {
@@ -827,6 +861,8 @@ pub(super) fn generate_shape<'a, N: AsRef<str>>(
                         char_def,
                         lanes,
                         optional: shape.flags(p).is_optional(),
+                        iterative: shape.flags(p).is_iterative(),
+                        pinned: shape.flags(p).is_pinned(),
                         origin: Origin::Head(p - 1),
                         cd_set: cd_set_of(shape, p),
                         unresolved_variables: shape
@@ -858,6 +894,65 @@ pub(super) fn generate_shape<'a, N: AsRef<str>>(
     out
 }
 
+/// A copied part keeps every deletion star next to its span: a star minus the copies an affix or a neighbouring part took is still a star, so the stem may hold copies too (generation truth: any split of the copies between the morphemes that meet there). A star a reduplicant's second copy read (`claimed_nodes`) is that copy's, and taking it too would give back the input shape.
+fn absorb_stars(
+    shape: &Shape,
+    node_of: &[usize],
+    claimed: &[bool],
+    mut s: i32,
+    mut e: i32,
+) -> (i32, i32) {
+    let star = |i: usize| {
+        !claimed.get(i).copied().unwrap_or(false)
+            && shape.flags(node_of[i]).is_iterative()
+            && shape.flags(node_of[i]).is_optional()
+    };
+    while s > 0 && star(s as usize - 1) {
+        s -= 1;
+    }
+    while (e as usize) < node_of.len() && star(e as usize) {
+        e += 1;
+    }
+    (s, e)
+}
+
+/// The segment positions a copy part's later occurrence (a reduplicant's second copy) matched: `generate_shape` emits only the first, so a star such an occurrence read is accounted for and no other part may take it too.
+fn claimed_nodes(lhs: &AnalysisLhs, fst: &Fst, result: &FstResult, len: usize) -> Vec<bool> {
+    if lhs.captured.values().all(|&count| count < 2) {
+        return Vec::new();
+    }
+    let mut claimed = vec![false; len];
+    let mut group = String::new();
+    for (name, &count) in &lhs.captured {
+        let mut emitted = false;
+        for idx in 0..count {
+            let Some((s, e)) =
+                fst.get_offsets(group_name_into(&mut group, name, idx), &result.registers)
+            else {
+                continue;
+            };
+            if emitted {
+                for c in &mut claimed[s.max(0) as usize..(e.max(0) as usize).min(len)] {
+                    *c = true;
+                }
+            }
+            emitted = true;
+        }
+    }
+    claimed
+}
+
+/// Whether the star at shape node `p` is already in the output: parts that meet at a run of stars each absorb the whole run, and the run goes out once.
+fn star_already_out(out: &[OutNode<'_>], shape: &Shape, p: usize) -> bool {
+    // A modified part's copy (its spelling cleared) does not stand for the star's unmodified copies.
+    shape.flags(p).is_iterative()
+        && out.iter().any(|n| {
+            n.iterative
+                && n.char_def == shape.char_def(p)
+                && matches!(n.origin, Origin::Head(q) if q + 1 == p)
+        })
+}
+
 /// Materializes a part's constraints as output nodes (C# `Untruncate`); an **unbounded** quantifier emits NOTHING (infinity is encoded as -1), never a fabricated `max(min, 1)` phantom wildcard.
 fn untruncate(g: &Grammar, table: TableId, out: &mut Vec<OutNode<'_>>, part: &Pattern) {
     fn emit(
@@ -877,6 +972,8 @@ fn untruncate(g: &Grammar, table: TableId, out: &mut Vec<OutNode<'_>>, part: &Pa
                     char_def: NO_CHAR_DEF,
                     lanes: ctx_lanes(g, table, sc).into(),
                     optional,
+                    iterative: false,
+                    pinned: false,
                     origin: Origin::Affix,
                     cd_set: ctx_cd_set(g, table, sc),
                     unresolved_variables: Vec::new(),
@@ -892,6 +989,8 @@ fn untruncate(g: &Grammar, table: TableId, out: &mut Vec<OutNode<'_>>, part: &Pa
                             char_def: cd.0,
                             lanes: cd_lanes(g, table, cd.0).into(),
                             optional,
+                            iterative: false,
+                            pinned: false,
                             origin: Origin::Affix,
                             cd_set: CdSet::Unrestricted,
                             unresolved_variables: Vec::new(),

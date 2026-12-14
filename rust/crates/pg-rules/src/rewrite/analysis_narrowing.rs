@@ -2,11 +2,11 @@ use super::agreement::{
     apply_variable_bindings, bind_or_check, environment_bindings, pattern_defaults_ok,
     resolve_bindings, rewrite_variable_bits, Bindings,
 };
+use super::deletion_star::StarBound;
 use super::env::{
     all_spans, grouped_target_positions, left_env_match_for_binding, right_env_match_for_binding,
     width_matches, EnvFst,
 };
-use super::gating::star_deletion;
 use super::mut_shape::{
     count_class_identity, full_mask, new_seg_node, new_seg_node_dirty, node_full_lanes, node_pins,
     segment_class_members, with_class_identity, MutNode, MutShape,
@@ -143,10 +143,9 @@ pub(super) fn ana_feature(
 
     // Which tag half is trustworthy is DIRECTION-DEPENDENT: LTR keeps a row's START fresh, RTL's `get_offsets` swap makes the END fresh instead — and the LTR branch has no full-pipeline coverage (this target always compiles reversed from the rule's own direction), pinned only by `group_probe_diag`'s unit test.
     let rtl = target.direction() == Direction::RightToLeft;
+    // `read_position` also names the segment of a star read again, whose capture has no width.
     let recover_pos = |name: &str, regs: &[pg_fst::Register]| -> Option<usize> {
-        target
-            .get_offsets(name, regs)
-            .map(|(a, b)| if rtl { (b - 1) as usize } else { a as usize })
+        super::env::read_position(target, name, regs, rtl).and_then(|p| usize::try_from(p).ok())
     };
 
     let mut applied = false;
@@ -265,7 +264,9 @@ pub(super) fn ana_feature(
                     }
                 } else if ms.strrep.is_none() {
                     ms.nodes[node].char_def = pg_shape::NO_CHAR_DEF;
-                    ms.nodes[node].cd_set = CdSet::Unrestricted;
+                    if !ms.nodes[node].pinned {
+                        ms.nodes[node].cd_set = CdSet::Unrestricted;
+                    }
                 }
             }
             applied = true;
@@ -335,29 +336,48 @@ pub(super) fn ana_narrow_deletion(
     ms: &mut MutShape,
     left: &Option<EnvFst>,
     right: &Option<EnvFst>,
-    prune: bool,
+    bound: Option<StarBound>,
 ) -> bool {
     debug_assert!(
         sr.rhs.nodes.is_empty(),
         "ana_narrow_deletion is the IsTargetEmpty branch only"
     );
-    let star = star_deletion(rule, sr, prune);
+    let star = bound.is_some();
+    let group = bound.is_some_and(|b| b.group);
+    let run = bound.is_some_and(|b| b.run);
+    let pin = bound
+        .filter(|b| !b.group)
+        .and_then(|b| b.ids)
+        .map(|m| pg_shape::CdBits::from_ids((0..64u32).filter(|i| m >> i & 1 != 0)));
     let lhs_nodes: Vec<MutNode> = rule
         .lhs
         .nodes
         .iter()
         .map(|n| with_class_identity(g, table, n, new_seg_node(g, table, n, true))) // re-inserted deleted segment is OPTIONAL
         .map(|mut n| {
-            n.iterative = star; // a one-segment deletion re-inserts any number of copies
+            n.iterative = star && run; // a one-segment deletion re-inserts any number of copies
+            n.restored_by = std::ptr::from_ref(sr) as usize;
+            // The copy stands for a segment that entered the stratum with one of these spellings.
+            if let Some(ids) = &pin {
+                n.char_def = pg_shape::NO_CHAR_DEF;
+                n.cd_set = CdSet::Members(ids.clone());
+                n.pinned = true;
+            }
             n
         })
         .collect();
+    // A run-capable group deletion puts back one star over the group's segments.
+    let lhs_nodes = if group {
+        vec![super::deletion_star::group_star_node(table, &lhs_nodes)]
+    } else {
+        lhs_nodes
+    };
 
     // Sites: gaps after each segment node where the (deleted) LHS could sit and both environments hold; insertion goes after the site node.
     let lhs_vars = pattern_var_occurrences(&rule.lhs);
     let (mut segs, node_of) = ms.segs(false);
     let mut sites: Vec<(usize, Bindings)> = Vec::new(); // shape node index after which to insert
-    let prune = star;
+    let prune = star && !group;
     // Whether a live boundary node lies strictly between shape nodes `a` and `b`.
     let boundary_between = |a: usize, b: usize| {
         ms.nodes[a + 1..b]
@@ -418,14 +438,15 @@ pub(super) fn ana_narrow_deletion(
         let at = (site_node + 1..ms.nodes.len())
             .find(|&j| ms.nodes[j].kind != NodeKind::Boundary)
             .unwrap_or(ms.nodes.len());
-        // "Any number" next to the same "any number" is still that star: a gap already holding an identical star beside the insertion point gains nothing, and a second node would only repeat every match around it.
-        if star
-            && lhs_vars.iter().all(Vec::is_empty)
-            && [at.checked_sub(1), Some(at)]
-                .into_iter()
-                .flatten()
-                .filter_map(|j| ms.nodes.get(j))
-                .any(|n| same_star(n, &inserted[0]))
+        // A place holds one star; a morphological rule matching it repeats it where it needs to (`star_segs`).
+        if bound.is_some() && lhs_vars.iter().all(Vec::is_empty) {
+            if star_run(&ms.nodes, at, &inserted[0]) > 0 {
+                continue;
+            }
+            inserted.truncate(1);
+        } else if bound.is_some()
+            && inserted.len() == 1
+            && restored_next_to(&ms.nodes, at, &inserted[0])
         {
             continue;
         }
@@ -435,8 +456,51 @@ pub(super) fn ana_narrow_deletion(
     changed
 }
 
+/// How many stars equal to `star` sit side by side across the insertion point `at`.
+fn star_run(nodes: &[MutNode], at: usize, star: &MutNode) -> usize {
+    if !star.iterative {
+        // A deletion that cannot run deletes at most one copy per subrule at a place, so a plain copy counts only against one this subrule restored there.
+        let mut s = star.clone();
+        s.iterative = true;
+        let like = |n: &MutNode| {
+            let mut m = n.clone();
+            m.iterative = true;
+            !n.iterative && same_star(&m, &s)
+        };
+        return usize::from(own_copy_at(nodes, at, star.restored_by, like));
+    }
+    let before = nodes[..at]
+        .iter()
+        .rev()
+        .take_while(|n| same_star(n, star))
+        .count();
+    let after = nodes[at..]
+        .iter()
+        .take_while(|n| same_star(n, star))
+        .count();
+    before + after
+}
+
+/// Whether this subrule already restored a copy like `copy` at the place `at` names, whatever its variable bindings; one copy per subrule (a star when the deletion can run) is all a place needs, so a deletion that feeds itself stops once every place holds one.
+fn restored_next_to(nodes: &[MutNode], at: usize, copy: &MutNode) -> bool {
+    let like = |n: &MutNode| {
+        n.iterative == copy.iterative && n.char_def == copy.char_def && n.cd_set == copy.cd_set
+    };
+    own_copy_at(nodes, at, copy.restored_by, like)
+}
+
+/// Whether the copies this rule application restored around `at` (one place of its input) hold one that subrule `by` restored and `like` accepts.
+fn own_copy_at(nodes: &[MutNode], at: usize, by: usize, like: impl Fn(&MutNode) -> bool) -> bool {
+    let restored = |n: &&MutNode| {
+        n.deleted || (n.kind == NodeKind::Segment && n.optional && n.restored_by != 0)
+    };
+    let mine = |n: &MutNode| !n.deleted && n.restored_by == by && like(n);
+    nodes[..at].iter().rev().take_while(restored).any(mine)
+        || nodes[at..].iter().take_while(restored).any(mine)
+}
+
 /// Whether `a` is the same Kleene star as `b`: both optional and iterative segments with the same spelling and features.
-fn same_star(a: &MutNode, b: &MutNode) -> bool {
+pub(super) fn same_star(a: &MutNode, b: &MutNode) -> bool {
     !a.deleted
         && a.kind == NodeKind::Segment
         && b.kind == NodeKind::Segment
@@ -610,7 +674,9 @@ fn union_narrowing_node(g: &Grammar, table: &CharDefTable, target: &mut MutNode,
         target.add_strrep(g, table, lhs.char_def);
     } else {
         target.char_def = pg_shape::NO_CHAR_DEF;
-        target.cd_set = CdSet::Unrestricted;
+        if !target.pinned {
+            target.cd_set = CdSet::Unrestricted;
+        }
     }
 }
 

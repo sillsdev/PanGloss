@@ -535,6 +535,8 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         input.source = Some(source.clone());
         input.alternatives.clear();
 
+        // A pinned copy's spellings hold only in the stratum that restored it; an inner stratum's rules widen it as usual.
+        input.shape = input.shape.unpinned();
         // A linear cascade over the prules reversed, applied in place with no per-prule cursor advance (a deliberately coarser trace depth).
         for &pid in self.stratum.prules.iter().rev() {
             if !self.budget.analysis_unit() {
