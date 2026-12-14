@@ -107,13 +107,8 @@ pub(super) fn subrule_gate_reason(
 }
 
 /// The reapplications a deletion subrule gets. With the deletion pruning on, a one-segment deletion re-inserts a Kleene star (any number of copies) in one pass, so it gets none (`docs/divergences/141-deletion-star.md`).
-pub(super) fn del_reapps(
-    g: &Grammar,
-    rule: &RewriteRuleDef,
-    sr: &RewriteSubruleDef,
-    prune: bool,
-) -> u32 {
-    if star_deletion(rule, sr, prune) {
+pub(super) fn del_reapps(g: &Grammar, star: Option<super::deletion_star::StarBound>) -> u32 {
+    if star.is_some() {
         0
     } else {
         g.deletion_reapplications
@@ -125,9 +120,18 @@ pub(super) fn star_deletion(rule: &RewriteRuleDef, sr: &RewriteSubruleDef, prune
     prune && sr.rhs.nodes.is_empty() && rule.lhs.nodes.len() == 1
 }
 
-/// C# `ReapplyType.Deletion`: one pass, then up to `reapplications` more while the previous pass matched.
-pub(super) fn reapply_deletion(reapplications: u32, mut pass: impl FnMut() -> bool) -> bool {
+/// C# `ReapplyType.Deletion`: one pass, then up to `reapplications` more while the previous pass matched. A star deletion whose restored copies can be part of its own environment (`StarBound::feeds_itself`) repeats until a pass adds nothing: each round adds at most one copy per subrule per place, so the loop ends.
+pub(super) fn reapply_deletion(
+    reapplications: u32,
+    to_fixpoint: bool,
+    mut pass: impl FnMut() -> bool,
+) -> bool {
     let mut applied = false;
+    let reapplications = if to_fixpoint {
+        u32::MAX
+    } else {
+        reapplications
+    };
     for _ in 0..=reapplications {
         if !pass() {
             break;

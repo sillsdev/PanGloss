@@ -178,6 +178,8 @@ impl NodeFlags {
     pub const EMPTY: NodeFlags = NodeFlags(0);
     pub const OPTIONAL: u8 = 0b0000_0001;
     pub const ITERATIVE: u8 = 0b0000_0010;
+    /// A restored deletion copy whose spelling set stays fixed while its stratum's phonological rules are undone (`Shape::without_flag` clears it when they are done).
+    pub const PINNED: u8 = 0b0000_0100;
 
     #[inline]
     pub const fn is_optional(self) -> bool {
@@ -186,6 +188,10 @@ impl NodeFlags {
     #[inline]
     pub const fn is_iterative(self) -> bool {
         self.0 & Self::ITERATIVE != 0
+    }
+    #[inline]
+    pub const fn is_pinned(self) -> bool {
+        self.0 & Self::PINNED != 0
     }
     #[inline]
     pub fn set(&mut self, bit: u8) {
@@ -436,6 +442,21 @@ impl Shape {
     #[inline]
     pub fn flags(&self, i: usize) -> NodeFlags {
         self.flags[i]
+    }
+
+    /// The same shape with every `PINNED` node released, its spelling set dropped so it matches by features alone; a clone when no node is pinned.
+    pub fn unpinned(&self) -> Shape {
+        if !self.flags.iter().any(|f| f.is_pinned()) {
+            return self.clone();
+        }
+        let mut b = ShapeBuilder::from_shape(self);
+        for i in 0..b.flags.len() {
+            if b.flags[i].is_pinned() {
+                b.flags[i].0 &= !NodeFlags::PINNED;
+                b.set_cd_set(i, CdSet::Unrestricted);
+            }
+        }
+        b.freeze()
     }
 
     /// Lanes-per-node (`W`). Zero for a shape built without a feature matrix.

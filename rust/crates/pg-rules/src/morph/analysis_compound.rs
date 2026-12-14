@@ -360,6 +360,8 @@ pub(super) fn ana_compound_subrule(
     prod_rejected_sink: Option<&mut Vec<Word>>,
     observe: Option<&CompoundObserver<'_>>,
 ) -> Vec<Word> {
+    let mut plain = Vec::new();
+    let segs = super::analysis_affix::star_segs(segs, lhs, &mut plain);
     let replay = prefix.and_then(NonHeadPrefix::report_view);
     let recorded = prod_rejected_sink.is_some() || observe.is_some();
     let Some(replay) = replay.filter(|_| recorded) else {

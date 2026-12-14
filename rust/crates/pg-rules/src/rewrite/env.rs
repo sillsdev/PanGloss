@@ -105,10 +105,8 @@ pub(super) fn grouped_target_positions(
             names
                 .iter()
                 .map(|name| {
-                    let (a, b) = target
-                        .get_offsets(name, &r.registers)
+                    let pos = read_position(target, name, &r.registers, rtl)
                         .unwrap_or_else(|| panic!("target capture {name} was not resolved"));
-                    let pos = if rtl { b - 1 } else { a };
                     let pos = usize::try_from(pos)
                         .expect("target capture must identify a nonnegative node");
                     assert!(
@@ -123,6 +121,28 @@ pub(super) fn grouped_target_positions(
     rows.sort_unstable();
     rows.dedup();
     rows
+}
+
+/// The segment a one-segment target capture read. A capture opens at the start of the annotation after the previous read and closes at the end of its own read, so it spans one segment, or two when the read skipped an optional segment after it (the segment is the first); when the read is a star read again, it opens after the star and has no width, and its closing end names the segment.
+pub(super) fn read_position(
+    target: &Fst,
+    name: &str,
+    registers: &[pg_fst::Register],
+    rtl: bool,
+) -> Option<i32> {
+    let tag = target.group_tag(name)? as usize;
+    let open = registers[tag * 2];
+    let close = registers[(tag + 1) * 2 + 1];
+    if !(open.has && close.has) {
+        return None;
+    }
+    let (a, b) = if rtl {
+        (close.offset, open.offset)
+    } else {
+        (open.offset, close.offset)
+    };
+    // A read with width names its segment by its start, one without by its end.
+    Some(if (b > a) != rtl { a } else { b - 1 })
 }
 
 /// `all_spans`, reordered to the direction-side-first scan order an Iterative pick-one-then-rescan loop needs; keyed off `target.direction()` so synthesis (compiled in the rule's direction) and analysis (compiled reversed) both scan correctly through one function.

@@ -568,6 +568,11 @@ impl<'f> Transduce<'f> {
             seen.reset();
             let traversed = &mut *seen;
             let min_hops = self.fst.min_hops_to_accept();
+            // A star can be read again, so from the last one back the arcs still takeable have no bound.
+            let last_star = (0..n).rev().find(|&j| {
+                let seg = self.seg(j);
+                seg.optional && seg.iterative
+            });
             // Under an end anchor every required segment still ahead costs one more arc.
             let max_hops = self.fst.max_hops_to_accept();
             let required_after = (self.end_anchor
@@ -615,7 +620,11 @@ impl<'f> Transduce<'f> {
                     if self.check_input_match(arc, inst.ann_index) {
                         // Min-hops-to-accept pruning: `remaining` upper-bounds arcs still takeable, and if even that many hops cannot reach an accepting state from `arc.target`, no thread through this arc can ever produce a result.
                         // See `docs/research/pg-fst-traverse-design-notes.md` for why `remaining` is a true upper bound in both traversal directions.
-                        let remaining = (n - inst.ann_index - 1) as u32;
+                        let remaining = if last_star.is_some_and(|j| j >= inst.ann_index) {
+                            u32::MAX
+                        } else {
+                            (n - inst.ann_index - 1) as u32
+                        };
                         if min_hops[arc.target as usize] > remaining {
                             continue;
                         }

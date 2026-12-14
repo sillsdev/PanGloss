@@ -203,6 +203,7 @@ impl RuleCache {
     /// the Rust analog of C#'s `Morpher`/`XmlLanguageLoader` compile pass. See the module doc for
     /// the full per-site rationale.
     pub fn build(g: &Grammar) -> RuleCache {
+        let star_facts = rewrite::deletion_star::StarFacts::of(g);
         let prules = g
             .prules
             .iter()
@@ -213,7 +214,7 @@ impl RuleCache {
                 let table = owning_table_for_prule(g, pid).unwrap_or(TableId(0));
                 match rule {
                     PhonRuleDef::Rewrite(r) => PruleCacheEntry::Rewrite(
-                        rewrite::prule_cache::build_prule_cache(g, table, r),
+                        rewrite::prule_cache::build_prule_cache(g, table, r, star_facts.as_ref()),
                     ),
                     PhonRuleDef::Metathesis(r) => PruleCacheEntry::Metathesis(Box::new(
                         metathesis::build_meta_cache(g, table, r),

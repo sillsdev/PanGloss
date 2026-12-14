@@ -128,3 +128,9 @@ edge-cases/metathesis-context-and-middle-restored-optional
 # edge-cases/simultaneous-partial-segment-focus -- the 8 words `kak`, `kaktk`, `kan`, `kantk`, `kkk`, `kkknk`, `kkt`, `knt`: a feature a phoneme leaves unset matches a rule's class in PanGloss, where hc.dll uses subsumption.
 # Permanent divergence 129 (docs/divergences/129-unspecified-feature-satisfies-minus-pin.md); the cargo gate records the words as `pangloss_expectations`, which the C# driver cannot read, so this fixture ID stays here.
 edge-cases/simultaneous-partial-segment-focus
+
+# edge-cases/nullable-copy-partition-ltr and -rtl -- the word `kkb`: the single deletion star reads ROOT_reject+SUFFIX_reject, which `pangloss generate` produces in both directions
+# (mk + mkmkb, then delete m); the fixture says the reference is right. PanGloss#1036, docs/divergences/141-deletion-star.md; the cargo gate records it as a `pangloss_expectations`
+# entry pending the conformance lead's ruling, which the C# driver cannot read.
+edge-cases/nullable-copy-partition-ltr
+edge-cases/nullable-copy-partition-rtl

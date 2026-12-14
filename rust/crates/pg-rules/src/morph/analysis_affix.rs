@@ -177,6 +177,98 @@ impl AnalysisLhs {
         }
         material
     }
+
+    /// Whether some path through the pattern takes two one-segment constraints in a row that both unify with `star`, so one deletion star must be read twice; an unbounded run (a copied stem) never needs to, since it keeps whatever copies its neighbour leaves (`transfer::absorb_stars`).
+    pub(crate) fn star_repeats(&self, star: &[u64]) -> bool {
+        star_repeats_in(&self.nodes, star, &mut false)
+    }
+}
+
+/// `star_repeats` over `nodes`; `last` says whether a path may have just consumed a constraint that unifies with `star`, and is left as it stands after `nodes`.
+fn star_repeats_in(nodes: &[CompileNode], star: &[u64], last: &mut bool) -> bool {
+    for node in nodes {
+        match node {
+            CompileNode::Constraint(lanes) => {
+                let ok = flat_unifiable(star, lanes);
+                if ok && *last {
+                    return true;
+                }
+                *last = ok;
+            }
+            CompileNode::Group { children, .. } | CompileNode::UnnamedGroup { children } => {
+                if star_repeats_in(children, star, last) {
+                    return true;
+                }
+            }
+            CompileNode::Alternation(alts) => {
+                let before = *last;
+                let mut after = false;
+                for alt in alts {
+                    let mut l = before;
+                    if star_repeats_in(alt, star, &mut l) {
+                        return true;
+                    }
+                    after |= l;
+                }
+                *last = after;
+            }
+            CompileNode::Quantifier {
+                min,
+                max: None,
+                children,
+            } => {
+                // An unbounded run is a copied part's: whatever it leaves of a star next to it, the part keeps (`transfer::absorb_stars`).
+                if *min != 0 && !nullable(children) {
+                    *last = false;
+                }
+            }
+            CompileNode::Quantifier {
+                min,
+                max: Some(max),
+                children,
+            } => {
+                let before = *last;
+                let mut end = before;
+                // The state after one pass is the state after any number, so a third pass meets nothing a second did not.
+                for _ in 0..(*max).min(2) {
+                    if star_repeats_in(children, star, &mut end) {
+                        return true;
+                    }
+                }
+                *last = end || (*min == 0 && before);
+            }
+        }
+    }
+    false
+}
+
+/// Whether `nodes` can match nothing.
+fn nullable(nodes: &[CompileNode]) -> bool {
+    nodes.iter().all(|node| match node {
+        CompileNode::Constraint(_) => false,
+        CompileNode::Group { children, .. } | CompileNode::UnnamedGroup { children } => {
+            nullable(children)
+        }
+        CompileNode::Alternation(alts) => alts.iter().any(|alt| nullable(alt)),
+        CompileNode::Quantifier { min, children, .. } => *min == 0 || nullable(children),
+    })
+}
+
+/// `segs` with a star left repeating only where `lhs` can read it twice in a row (`star_repeats`); `buf` holds the copy when one is needed.
+pub(super) fn star_segs<'a>(
+    segs: &'a [Segment],
+    lhs: &AnalysisLhs,
+    buf: &'a mut Vec<Segment>,
+) -> &'a [Segment] {
+    let keep = |s: &Segment| lhs.star_repeats(&s.lanes);
+    if !segs.iter().any(|s| s.iterative && !keep(s)) {
+        return segs;
+    }
+    buf.extend(segs.iter().cloned().map(|mut s| {
+        s.iterative = s.iterative && keep(&s);
+        s
+    }));
+    buf
 }
 
 /// The analysis LHS of one affix allomorph without compiling its FST (the required-slot look-ahead reads only the inserted constraints).
@@ -267,10 +359,20 @@ pub(super) fn build_analysis_lhs(
                 let name = part_name(pr);
                 let part = strip_boundaries(g, table, lookup[name.as_str()]);
                 let mut children = bridge.compile_pattern(&part)?.input.nodes;
-                let pins: Vec<(usize, u64)> = ctx_pins(g, table, ctx)
+                let mut pins: Vec<(usize, u64)> = ctx_pins(g, table, ctx)
                     .into_iter()
                     .map(|(f, b)| (f, to_fst_lane(g, f, b)))
                     .collect();
+                // The matched nodes are the modification's output: they carry the context's identity, not the input class's.
+                if let Some(w) = id_width {
+                    let bits = match &g.natural_classes[ctx.nat_class.0 as usize].kind {
+                        NaturalClassKind::Segments(segs) => {
+                            segs.iter().fold(0u64, |acc, cd| acc | (1u64 << cd.0))
+                        }
+                        _ => u64::MAX,
+                    };
+                    pins.push((w, bits));
+                }
                 apply_ctx_to_nodes(&mut children, &pins);
                 let count = *lhs.captured.get(&name).unwrap_or(&0);
                 lhs.nodes.push(CompileNode::Group {
@@ -296,6 +398,12 @@ pub(super) fn build_analysis_lhs(
                                 crate::bridge::push_id_lane(&mut lanes, w, 1u64 << char_def);
                             } else if let Some(strrep) = wide_strrep {
                                 strrep.constrain(&mut lanes, char_def);
+                            }
+                        } else if char_def != NO_CHAR_DEF && !g.phon_features.is_empty() {
+                            // A featured grammar matches by features, except that a pinned deletion copy takes only a segment spelled as one of its pinned spellings (`segs_of`).
+                            if let Some(w) = id_width {
+                                lanes.resize(w + 1, crate::bridge::UNCONSTRAINED);
+                                lanes.push(1u64 << char_def);
                             }
                         }
                         lhs.nodes.push(CompileNode::Constraint(lanes));
@@ -687,6 +795,8 @@ pub(super) fn ana_allomorph_matches(
     prune_disagreeing_copies: bool,
     recorder: Option<&dyn Recorder>,
 ) -> Vec<Word> {
+    let mut plain = Vec::new();
+    let segs = star_segs(segs, lhs, &mut plain);
     // Named once, and only for an allomorph that matches at all: most never do.
     let mut parts: Option<Vec<(std::borrow::Cow<'static, str>, &Pattern)>> = None;
     let mut allo_out: Vec<Word> = Vec::new();

@@ -46,7 +46,7 @@ fn a_shortened_morph_keeps_its_place() {
         (
             include_str!("data/metathesis-after-deletion/deleted-circumfix-segment.xml"),
             "ppppa",
-            &["CI1+R0"][..],
+            &["CI1+PR0+R0", "CI1+R0", "CI1+R0+PR0"][..],
         ),
         (
             include_str!("data/metathesis-after-deletion/deleted-before-root.xml"),
@@ -56,7 +56,8 @@ fn a_shortened_morph_keeps_its_place() {
         (
             include_str!("data/metathesis-after-deletion/deleted-before-suffix.xml"),
             "ptpa",
-            &["PR0+R1+SU2"][..],
+            // `SU1` is `+ss` with every `s` deleted, so it adds no visible segment: the suffix of two deleted copies the star finds (divergence 141).
+            &["PR0+R1+SU2", "PR0+R1+SU2+SU1"][..],
         ),
         // The root's deleted `a` stays put, but the swap moves its `t` in front of the prefix.
         (
