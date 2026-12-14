@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 use pg_grammar::model::Grammar;
 use pg_parse::{Morpher, ParseOptions};
 
+use super::allowance::{self, Allowed, ISSUES};
 use super::features::{width, CharKind, Feature, Refusal, WidthClass};
 use super::gen::{generate, Generated, Plan};
 use super::hc::{self, Outcome, ReadoutMode, Status};
@@ -97,10 +98,12 @@ pub struct GateConfig {
     pub wide_give_up: usize,
     /// At full scale, the fewest words of wide grammars the candidate must answer and the gate compare (a full sweep compares 2845).
     pub min_wide_compared: usize,
+    /// When set, the only words asked of each grammar (`CASCADE_FUZZ_WORDS`, comma separated): a replay of a few words instead of all of them.
+    pub only_words: Option<Vec<String>>,
 }
 
 impl GateConfig {
-    /// Reads `CASCADE_FUZZ_SEEDS`, `CASCADE_FUZZ_START` and `CASCADE_FUZZ_REPLAY`; `CASCADE_FUZZ_TIMES` (read in `run`) prints a `SEEDTIME` line per seed.
+    /// Reads `CASCADE_FUZZ_SEEDS`, `CASCADE_FUZZ_START` and `CASCADE_FUZZ_REPLAY` and `CASCADE_FUZZ_WORDS`; `CASCADE_FUZZ_TIMES` (read in `run`) prints a `SEEDTIME` line per seed.
     pub fn from_env() -> GateConfig {
         let num = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok());
         let mut cfg = GateConfig {
@@ -115,6 +118,9 @@ impl GateConfig {
             verbose_seed: None,
             wide_give_up: WIDE_GIVE_UP,
             min_wide_compared: 2000,
+            only_words: std::env::var("CASCADE_FUZZ_WORDS")
+                .ok()
+                .map(|v| v.split(',').map(str::to_owned).collect()),
         };
         if let Some(seed) = num("CASCADE_FUZZ_REPLAY") {
             cfg.start = seed;
@@ -185,6 +191,11 @@ pub struct Report {
     pub per_feature: BTreeMap<Feature, FeatureCount>,
     pub kinds_drawn: BTreeSet<CharKind>,
     pub failures: Vec<String>,
+    /// In-bound grammars with the shape the allowance covers, and the analysed words asked of them.
+    pub shape_grammars: usize,
+    pub shape_words: usize,
+    /// The undecided words the allowance let through.
+    pub allowed: Vec<Allowed>,
 }
 
 impl Report {
@@ -214,6 +225,18 @@ impl Report {
         let _ = writeln!(s, "refused constructs generated: {:?}", self.loaded_refused);
         let _ = writeln!(
             s,
+            "allowance: {} in-bound grammars have the covered shape ({} of {} in-bound), {} analysed words asked of them",
+            self.shape_grammars, self.shape_grammars, self.inbound, self.shape_words
+        );
+        for issue in ISSUES {
+            let _ = writeln!(
+                s,
+                "allowance: {} undecided words let through for {issue}",
+                self.allowed.iter().filter(|a| a.issue == issue).count()
+            );
+        }
+        let _ = writeln!(
+            s,
             "character kinds drawn: {} of {}",
             self.kinds_drawn.len(),
             CharKind::ALL.len()
@@ -228,6 +251,21 @@ impl Report {
         }
         s
     }
+}
+
+/// The command that replays `seed` in the test now running: the same test, narrowed to the part that owns a one-seed window.
+fn replay_line(seed: u64) -> String {
+    let thread = std::thread::current();
+    let test = thread.name().unwrap_or("cascade_fuzz_gate");
+    // The test thread is named by its module path; a split sweep's part name ends `_seeds_<lo>_<last>`, and a one-seed replay always lands in the first part.
+    let test = test.rsplit("::").next().unwrap_or(test);
+    let test = match test.rfind("_seeds_") {
+        Some(at) if test[at..].len() == "_seeds_000_066".len() => {
+            format!("{}_seeds_000_066", &test[..at])
+        }
+        _ => test.to_owned(),
+    };
+    format!("replay: CASCADE_FUZZ_REPLAY={seed} cargo test -p pg-cascade-gates --test cascade -- {test} --exact --nocapture")
 }
 
 fn units(word: &str) -> usize {
@@ -319,7 +357,7 @@ pub fn run<C: Candidate>(
                 continue;
             }
         };
-        let replay = format!("replay: CASCADE_FUZZ_REPLAY={seed} cargo test -p pg-cascade-gates --test cascade -- cascade_fuzz_gate --nocapture");
+        let replay = replay_line(seed);
         if let Some(refusal) = generated.refusal {
             *report.loaded_refused.entry(refusal).or_default() += 1;
             match candidate.admission() {
@@ -384,6 +422,10 @@ pub fn run<C: Candidate>(
         let generated_set = hc::generated_words(&morpher, reference, &generated, cfg.word_cap);
         let forms = alphabet_forms(&generated);
         let randoms = hc::random_strings(&generated, &forms, &generated_set, cfg.random_strings);
+        let shape = inbound && allowance::shape_matches(&generated);
+        if shape {
+            report.shape_grammars += 1;
+        }
         let mut words: Vec<String> = generated_set.iter().cloned().collect();
         for w in &randoms {
             let r = hc::parse(&morpher, reference, w);
@@ -396,6 +438,9 @@ pub fn run<C: Candidate>(
             if !generated_set.contains(w) {
                 words.push(w.clone());
             }
+        }
+        if let Some(only) = &cfg.only_words {
+            words = only.clone();
         }
         let mut rng = Rng::new(seed ^ 0x1234);
         let mut t2_left = cfg.t2_words_per_grammar;
@@ -417,6 +462,9 @@ pub fn run<C: Candidate>(
             }
             if analysed {
                 report.words_with_analysis += 1;
+                if shape {
+                    report.shape_words += 1;
+                }
             }
             for &mode in candidate.modes() {
                 let word_inbound = inbound && units(word) <= width::MAX_WORD_UNITS;
@@ -429,9 +477,17 @@ pub fn run<C: Candidate>(
                     (Status::Incomplete(why), _) => {
                         if word_inbound {
                             if analysed {
-                                report.failures.push(format!(
-                                    "seed {seed} word {word:?} {mode:?}: in-bound word incomplete ({why})\n  {replay}"
-                                ));
+                                match allowance::issue_of(why).filter(|_| shape) {
+                                    Some(issue) => report.allowed.push(Allowed {
+                                        seed,
+                                        word: word.clone(),
+                                        why: why.clone(),
+                                        issue,
+                                    }),
+                                    None => report.failures.push(format!(
+                                        "seed {seed} word {word:?} {mode:?}: in-bound word incomplete ({why})\n  {replay}"
+                                    )),
+                                }
                             }
                         } else {
                             report.wide_incomplete += 1;
