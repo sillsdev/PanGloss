@@ -314,6 +314,7 @@ struct SourceMorphs<'a> {
     pub(super) head_source: bool,
     pub(super) first_fallback: bool,
     pub(super) transfer_descendants: bool,
+    pub(super) remark_zero_width: bool,
     pub(super) occurrence_offset: u16,
     pub(super) application_offset: u8,
 }
@@ -333,7 +334,27 @@ fn append_source_groups(
                 .map(|child| child.allomorph),
         );
         let input = &source.word.morphs[group.host];
-        let positions = copied_group_positions(out, source.layout, group_index, source.head_source);
+        let mut positions =
+            copied_group_positions(out, source.layout, group_index, source.head_source);
+        // A top-level childless morph whose only node a zero-width rule took has no owned node now, so it is re-marked over its old range, as C# `SynthesisCompoundingRule` does (Machine #500, PanGloss#1242).
+        if positions.is_empty()
+            && source.head_source
+            && source.remark_zero_width
+            && input.status == MorphStatus::Real
+            && group.children.is_empty()
+        {
+            let range = source.layout.groups[group_index].range;
+            positions = out
+                .iter()
+                .enumerate()
+                .filter_map(|(position, node)| match node.origin {
+                    Origin::Head(old) if (range.0..=range.1).contains(&(old as u32)) => {
+                        Some(position as u32)
+                    }
+                    _ => None,
+                })
+                .collect();
+        }
         let runs = morph_runs(&positions);
         if !runs.is_empty() {
             let mut primary = 0;
@@ -462,6 +483,7 @@ pub(super) fn attribute_morphs(
             head_source: true,
             first_fallback: affix.is_some() && affix_primary.is_none(),
             transfer_descendants: affix.is_some(),
+            remark_zero_width: non_head.is_some(),
             occurrence_offset: 0,
             application_offset: 0,
         },
@@ -478,6 +500,7 @@ pub(super) fn attribute_morphs(
                 head_source: false,
                 first_fallback: false,
                 transfer_descendants: false,
+                remark_zero_width: false,
                 occurrence_offset: next_occurrence,
                 application_offset: next_application,
             },

@@ -17,8 +17,17 @@ fn every_analysis_of_aspa_keeps_the_head_root() {
     for a in &outcome.structured {
         assert!(a.root_morpheme_index >= 0, "root-less analysis {a:?}");
     }
-    assert_eq!(
-        outcome.signature(),
-        "Mmr16+Re3+Mmr10+Re2|as+?pa;Mmr16+Re3+Re2+Mmr10|a+?spa;Re3+Mmr10+Re2|as+?pa;Re3+Re2+Mmr10|a+?spa"
-    );
+    // `Mmr16+Re3+Re2+Mmr10` comes from two derivations, as in C# (Machine #500): five analyses, four signatures.
+    assert_eq!(outcome.structured.len(), 5);
+    let signatures: std::collections::BTreeSet<String> =
+        outcome.signature().split(';').map(str::to_string).collect();
+    let intended: std::collections::BTreeSet<String> = [
+        "Mmr16+Re3+Mmr10+Re2|as+?pa",
+        "Mmr16+Re3+Re2+Mmr10|a+?spa",
+        "Re3+Mmr10+Re2|as+?pa",
+        "Re3+Re2+Mmr10|a+?spa",
+    ]
+    .map(str::to_string)
+    .into();
+    assert_eq!(signatures, intended);
 }
