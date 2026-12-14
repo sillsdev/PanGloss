@@ -1,0 +1,3 @@
+- A restored deletion copy takes a root only when the root's segment is one the deletion can delete, so featured grammars no longer look up and synthesise roots the copy could never stand for (#1250)
+  - Mbugwe `tewaanjiyɛ`, `teyaanjiyɛ` and `chaanjiyɛ` are back under the 50M native-ABI (FFI) step cap; readings are unchanged
+  - Root-trie edges outside the copy's pinned spellings are skipped before they are charged, which also lowers the Indonesian cost of the nasal-deletion star

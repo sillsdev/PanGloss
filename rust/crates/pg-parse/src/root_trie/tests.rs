@@ -485,13 +485,23 @@ fn a_pinned_copy_on_a_featured_trie_takes_only_pinned_edges_and_charges_no_other
         2,
         "without a pin the features alone take both roots"
     );
-    let work = |idents: Option<&[Option<CdBits>]>| {
+    let work = |t: &RootAllomorphTrie, idents: Option<&[Option<CdBits>]>| {
         let budget = pg_fst::work::WorkBudget::new(1_000);
         let _scope = budget.enter();
         t.search_segs_ident(&query, None, idents, None);
         budget.used()
     };
-    assert!(work(Some(&pin)) < work(None));
+    // The refused edge costs nothing: the search charges exactly what a trie without that edge charges.
+    let mut only_pinned = RootAllomorphTrie {
+        nodes: vec![TrieNode::default()],
+        table: TableId(0),
+        feat_width: 1,
+        featureless: false,
+        allomorph_count: 0,
+    };
+    only_pinned.add_path(&concrete(&[(1, vec![1])]), AllomorphId(1), LexEntryId(0));
+    assert_eq!(work(&t, Some(&pin)), work(&only_pinned, None));
+    assert!(work(&t, Some(&pin)) < work(&t, None));
 }
 
 /// Every prefix answer equals "searching that prefix returns an eligible entry", for several eligibility sets and queries with optional segments.

@@ -246,3 +246,18 @@ fn a_compound_of_three_roots_finds_every_junction_reading() {
     ids.dedup();
     assert_eq!(ids.len(), 57);
 }
+
+/// `a -> 0 / t _ V` on a featured grammar (`ti-one-rule.xml`): the star that undoes it is pinned to `a`, though by features alone it would take any root segment, `p` of `tpi` included. The root trie leaves the out-of-pin `p` edge out (counted as an identity refusal) and every reading stays: `tpi` can never be `ti` with `a`-copies put back, and `tpi` itself still reads as `RTPI`. The same readings come out on the tree before the bound.
+#[test]
+fn a_pinned_star_on_a_featured_grammar_finds_the_same_readings_and_refuses_out_of_pin_roots() {
+    let grammar = std::sync::Arc::new(pg_grammar::load(ONE_RULE).unwrap());
+    assert!(
+        !grammar.phon_features.is_empty(),
+        "the fixture is featured"
+    );
+    pg_parse::root_trie::take_identity_refusals();
+    assert_eq!(root_ids(&grammar, "ti", true), ["RTAAI", "RTI"]);
+    let refused = pg_parse::root_trie::take_identity_refusals();
+    assert!(refused > 0, "no out-of-pin root edge was refused");
+    assert_eq!(root_ids(&grammar, "tpi", true), ["RTPI"]);
+}

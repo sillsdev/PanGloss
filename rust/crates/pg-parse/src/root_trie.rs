@@ -354,6 +354,7 @@ impl RootAllomorphTrie {
                 for &node in &frontier {
                     for e in &self.nodes[node].edges {
                         if self.pin_refuses(e, ident, closure) {
+                            IDENTITY_REFUSALS.with(|c| c.set(c.get() + 1));
                             continue;
                         }
                         if !pg_fst::work::consume() {
@@ -813,7 +814,7 @@ thread_local! {
     static IDENTITY_REFUSALS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// Trie edges a query node's char-def set refused that its features alone would have taken, on this thread since the last call; resets the count.
+/// Trie edges a query node's char-def set refused that its features alone would have taken (on a featured grammar: edges outside a pinned deletion copy's pin, counted when skipped), on this thread since the last call; resets the count.
 /// Counts actual trie searches: cache hits do not traverse edges or increment this diagnostic.
 pub fn take_identity_refusals() -> u64 {
     IDENTITY_REFUSALS.with(|c| c.replace(0))
