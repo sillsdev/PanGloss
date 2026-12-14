@@ -233,7 +233,8 @@ impl EngineConfig {
         base: &Morpher,
         overlay: Arc<crate::SuppliedRootOverlay>,
     ) -> Morpher {
-        Morpher::new_with_overlay_sharing(base, self.work_cap, overlay).configure_sharing_cache(self)
+        Morpher::new_with_overlay_sharing(base, self.work_cap, overlay)
+            .configure_sharing_cache(self)
     }
 }
 
