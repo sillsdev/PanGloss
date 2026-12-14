@@ -140,3 +140,11 @@ edge-cases/nullable-copy-partition-rtl
 # as intended; the C# driver grades words.yaml and cannot read `intended`. docs/divergences/144-reference-defects-awaiting-machine-fixes.md.
 edge-cases/compound-metathesis-root-drop
 edge-cases/simultaneous-rule-deleted-node-shift
+
+# edge-cases/partial-inherited-output-target -- the words `Hdvd`, `ndvd`, `ww` and `w` of its minus-env and minus-target cells (fpc#181): a segment with no nasal value satisfies a [nasal:-] pin in PanGloss, where hc.dll uses subsumption.
+# Permanent divergence 129 (docs/divergences/129-unspecified-feature-satisfies-minus-pin.md); the cargo gate records the words as `pangloss_expectations`, which the C# driver cannot read.
+edge-cases/partial-inherited-output-target
+
+# edge-cases/underspecified-phoneme-cells-featureless -- the words `non`, `noq`, `kity` and `gkity`: PanGloss does not yet give the suite's `intended` answer for featureless letters (PanGloss#1260,
+# sillsdev/machine#687); the cargo gate lists them in `PENDING_REFERENCE_DEFECT_ROWS`. docs/divergences/144-reference-defects-awaiting-machine-fixes.md.
+edge-cases/underspecified-phoneme-cells-featureless
