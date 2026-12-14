@@ -111,7 +111,6 @@ fn the_core_reaches_no_loader_compiler_or_store() {
     let reachable = reachable_package_names(&metadata, "pg-service");
     for forbidden in [
         "pg-cli",
-        "pg-fwdata",
         "pg-foma",
         "pg-foma-runtime",
         "pg-foma-backend",
@@ -124,4 +123,24 @@ fn the_core_reaches_no_loader_compiler_or_store() {
             "pg-service's wasm32 dependency graph must never reach `{forbidden}`: {reachable:?}"
         );
     }
+}
+
+/// `cargo metadata` unifies features across the workspace, so the graph above shows `pg-fwdata` behind `pg-load` whenever any member (the CLI) turns the importer on. What keeps the importer out of the wasm build is that the core asks for `pg-load` without it, so that declaration is what this checks.
+#[test]
+fn the_core_asks_for_the_loader_without_the_fieldworks_importer() {
+    let metadata = wasm32_metadata();
+    let service = metadata["packages"]
+        .as_array()
+        .expect("metadata.packages must be an array")
+        .iter()
+        .find(|package| package["name"].as_str() == Some("pg-service"))
+        .expect("pg-service is a workspace package");
+    let loader = service["dependencies"]
+        .as_array()
+        .expect("package.dependencies must be an array")
+        .iter()
+        .find(|dep| dep["name"].as_str() == Some("pg-load") && dep["kind"].is_null())
+        .expect("pg-service depends on pg-load");
+    assert_eq!(loader["uses_default_features"], Value::Bool(false));
+    assert_eq!(loader["features"].as_array().map(Vec::len), Some(0));
 }

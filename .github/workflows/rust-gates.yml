@@ -256,6 +256,20 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: rust
         run: cargo clippy -p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cascade-gates -p pg-cli -p pg-service -p pg-ffi -p pg-wasm --all-targets --features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen,pg-foma/examples --locked -- -D warnings
+      # wasm and ffi load through pg-load without its FieldWorks importer; the workspace build always has the importer on, so this is the only build that sees that configuration (#972).
+      - name: clippy (pg-load without the importer)
+        if: ${{ !cancelled() }}
+        working-directory: rust
+        run: cargo clippy -p pg-load --no-default-features --all-targets --locked -- -D warnings
+      # `cargo metadata` unifies features, so no test can see that the wasm build alone avoids the importer; `cargo tree` resolves per package. It must find no pg-fwdata and say so.
+      - name: pg-wasm graph has no FieldWorks importer
+        if: ${{ !cancelled() }}
+        working-directory: rust
+        run: |
+          if out=$(cargo tree -p pg-wasm --target wasm32-unknown-unknown -e normal -i pg-fwdata --locked 2>&1); then
+            echo "pg-fwdata is in the pg-wasm graph:"; echo "$out"; exit 1
+          fi
+          echo "$out" | grep -q "did not match any packages" || { echo "unexpected cargo tree failure:"; echo "$out"; exit 1; }
       # Every PR and every release. Cheap: no test binaries, only a doc build. One script defines it.
       - name: comment hygiene + rustdoc (-D warnings)
         if: ${{ !cancelled() }}

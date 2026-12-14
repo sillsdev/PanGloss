@@ -13,6 +13,8 @@ fieldworks = ["dep:pg-fwdata"]
 [dependencies]
 pg-grammar.workspace = true
 pg-snapshot.workspace = true
+# `Instant::now` panics on wasm32-unknown-unknown; web-time is the drop-in (see the workspace manifest).
+web-time.workspace = true
 pg-fwdata = { workspace = true, optional = true }
 
 [dev-dependencies]

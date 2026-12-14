@@ -314,9 +314,10 @@ fn load_retired(path: &str, ids: &[String]) -> Result<Retired, String> {
                 other => other.to_string(),
             }
         })?;
-    let mut snapshot = baseline
-        .snapshot
-        .expect("a load of a snapshot-bearing file keeps its snapshot");
+    // `require_snapshot_source` excluded HC XML, the only source a load returns no snapshot for; a missing one is refused, not a panic.
+    let mut snapshot = baseline.snapshot.ok_or_else(|| {
+        format!("{path} loaded without a snapshot, so --retire has nothing to edit")
+    })?;
     let form_owner: BTreeMap<String, String> = snapshot
         .lexicon
         .entries

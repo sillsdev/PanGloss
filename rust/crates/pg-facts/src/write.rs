@@ -1,7 +1,9 @@
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
-use pg_grammar::compile::{compile_project, CompileOptions};
+use pg_grammar::compile::{CompileDetail, CompileOptions};
+use pg_load::{CompileRecord, LoadOptions, LoadRefusal};
 use pg_snapshot::{ConversionIssue, InventoryDelta, LoadDecision, Snapshot};
 use rusqlite::{params, Connection, TransactionBehavior};
 use tempfile::NamedTempFile;
@@ -132,19 +134,6 @@ where
     )
 }
 
-/// A successful default-options compile's results, apart from the grammar.
-pub struct CompiledParts {
-    pub inventory: InventoryDelta,
-    pub decisions: Vec<LoadDecision>,
-    pub compile_issues: Vec<ConversionIssue>,
-    pub environment_resolutions: Vec<pg_grammar::compile::EnvironmentResolution>,
-    pub compiled_outputs: Vec<pg_grammar::compile::CompiledOutput>,
-    pub compiled_mappings: Vec<pg_grammar::compile::CompiledMapping>,
-    pub compiled_allomorph_order: Vec<pg_grammar::compile::CompiledAllomorphOrder>,
-    pub allomorph_gates: Vec<pg_grammar::compile::AllomorphGateOutcome>,
-    pub allomorph_output_ids: Vec<Option<u32>>,
-}
-
 /// Like [`write_facts_with_options`] but records the caller's compile of the same Snapshot.
 pub fn write_facts_with_compiled(
     source_bytes: &[u8],
@@ -152,7 +141,7 @@ pub fn write_facts_with_compiled(
     output_path: impl AsRef<Path>,
     producer: ProducerIdentity<'_>,
     options: FactsOptions<'_>,
-    compiled: (&CompiledParts, &pg_grammar::model::Grammar),
+    compiled: (&CompileRecord, &pg_grammar::model::Grammar),
 ) -> Result<FactsResult, FactsError> {
     write_facts_core(
         source_bytes,
@@ -166,46 +155,28 @@ pub fn write_facts_with_compiled(
 }
 
 type FreshCompile = (
-    CompiledParts,
-    Option<pg_grammar::model::Grammar>,
+    CompileRecord,
+    Option<Arc<pg_grammar::model::Grammar>>,
     &'static str,
 );
 
-fn compile_fresh(
-    snapshot: &Snapshot,
-    options: &CompileOptions,
-) -> Result<FreshCompile, FactsError> {
-    match compile_project(snapshot, options) {
-        Ok(output) => Ok((
-            CompiledParts {
-                inventory: output.inventory,
-                decisions: output.load_decisions,
-                compile_issues: output.issues,
-                environment_resolutions: output.environment_resolutions,
-                compiled_outputs: output.compiled_outputs,
-                compiled_mappings: output.compiled_mappings,
-                compiled_allomorph_order: output.compiled_allomorph_order,
-                allomorph_gates: output.allomorph_gates,
-                allomorph_output_ids: output.allomorph_output_ids,
-            },
-            Some(output.grammar),
-            "completed",
-        )),
-        Err(pg_grammar::GrammarError::Conversion(error)) => Ok((
-            CompiledParts {
-                inventory: error.inventory,
-                decisions: error.load_decisions,
-                compile_issues: error.issues,
-                environment_resolutions: error.environment_resolutions,
-                compiled_outputs: error.compiled_outputs,
-                compiled_mappings: error.compiled_mappings,
-                compiled_allomorph_order: error.compiled_allomorph_order,
-                allomorph_gates: error.allomorph_gates,
-                allomorph_output_ids: Vec::new(),
-            },
-            None,
-            "refused",
-        )),
+/// Compile `snapshot` at full detail through `pg_load`; a refusal keeps what the compiler published before it refused, which a facts file records.
+fn compile_fresh(snapshot: &Snapshot) -> Result<FreshCompile, FactsError> {
+    let options = LoadOptions {
+        detail: CompileDetail::Full,
+        ..Default::default()
+    };
+    match pg_load::compile_snapshot(snapshot, Vec::new(), &options) {
+        Ok(loaded) => {
+            let record = loaded.compile.ok_or_else(|| {
+                FactsError::Compile("a snapshot compile returned no record".to_string())
+            })?;
+            Ok((record, Some(loaded.grammar), "completed"))
+        }
+        Err(LoadRefusal::Compile {
+            error: pg_grammar::GrammarError::Conversion(error),
+            ..
+        }) => Ok((CompileRecord::from(*error), None, "refused")),
         Err(error) => Err(FactsError::Compile(error.to_string())),
     }
 }
@@ -216,7 +187,7 @@ fn write_facts_core<F>(
     output_path: impl AsRef<Path>,
     producer: ProducerIdentity<'_>,
     facts_options: FactsOptions<'_>,
-    precompiled: Option<(&CompiledParts, &pg_grammar::model::Grammar)>,
+    precompiled: Option<(&CompileRecord, &pg_grammar::model::Grammar)>,
     before_schema: F,
 ) -> Result<FactsResult, FactsError>
 where
@@ -271,14 +242,14 @@ where
     let (parts, grammar, compile_status) = match precompiled {
         Some((parts, grammar)) => (parts, Some(grammar), "completed"),
         None => {
-            fresh = compile_fresh(&snapshot, &options)?;
-            (&fresh.0, fresh.1.as_ref(), fresh.2)
+            fresh = compile_fresh(&snapshot)?;
+            (&fresh.0, fresh.1.as_deref(), fresh.2)
         }
     };
-    let CompiledParts {
+    let CompileRecord {
         inventory,
-        decisions,
-        compile_issues,
+        load_decisions: decisions,
+        issues: compile_issues,
         environment_resolutions,
         compiled_outputs,
         compiled_mappings,
@@ -736,9 +707,7 @@ mod tests {
     fn precompiled_facts_equal_the_facts_that_compile_and_use_the_given_results() {
         let source = fixture_source();
         let snapshot = Snapshot::from_json(std::str::from_utf8(&source).unwrap()).unwrap();
-        let (parts, grammar, _) =
-            super::compile_fresh(&snapshot, &pg_grammar::compile::CompileOptions::default())
-                .unwrap();
+        let (parts, grammar, _) = super::compile_fresh(&snapshot).unwrap();
         let grammar = grammar.expect("fixture compiles");
         let temporary = tempdir().unwrap();
         let fresh = temporary.path().join("fresh.sqlite");
@@ -769,7 +738,7 @@ mod tests {
 
         // The given results are what is recorded: a changed result changes the file.
         let mut altered = parts;
-        altered.compile_issues.push(pg_snapshot::ConversionIssue {
+        altered.issues.push(pg_snapshot::ConversionIssue {
             code: pg_snapshot::ImportWarningCode::SourceProvenanceUnknown,
             class: pg_snapshot::IssueClass::AmbiguousSource,
             source: None,

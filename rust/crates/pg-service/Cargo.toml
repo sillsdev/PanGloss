@@ -28,6 +28,8 @@ pg-foma = { workspace = true, optional = true }
 pg-cascade = { workspace = true, optional = true }
 pg-fst.workspace = true
 pg-grammar.workspace = true
+# The one source-to-Grammar entry; no FieldWorks importer here, so the wasm graph stays free of it (#972).
+pg-load.workspace = true
 pg-lexicon.workspace = true
 pg-parse.workspace = true
 pg-rules.workspace = true
@@ -56,7 +58,7 @@ pg-grammar = { workspace = true, features = ["test-support"] }
 pg-service = { path = ".", features = ["schema"] }
 # The moved trace-details tests read FieldWorks fixtures and the conformance suite.
 pg-fwdata.workspace = true
-pg-load.workspace = true
+pg-load = { workspace = true, features = ["fieldworks"] }
 pg-conformance-fixtures.workspace = true
 tempfile.workspace = true
 

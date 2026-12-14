@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use pg_grammar::compile::issues::SubstrateReport;
 use pg_grammar::compile::{
@@ -50,9 +50,26 @@ pub struct CompileRecord {
     pub allomorph_output_ids: Vec<Option<u32>>,
 }
 
+/// What a refused compile still published: the facts export records a refusal from it. `allomorph_output_ids` is empty, as the refusal never assigned them.
+impl From<pg_grammar::compile::issues::ConversionError> for CompileRecord {
+    fn from(error: pg_grammar::compile::issues::ConversionError) -> Self {
+        Self {
+            inventory: error.inventory,
+            load_decisions: error.load_decisions,
+            issues: error.issues,
+            environment_resolutions: error.environment_resolutions,
+            compiled_outputs: error.compiled_outputs,
+            compiled_mappings: error.compiled_mappings,
+            compiled_allomorph_order: error.compiled_allomorph_order,
+            allomorph_gates: error.allomorph_gates,
+            allomorph_output_ids: Vec::new(),
+        }
+    }
+}
+
 /// Load a grammar source: read it, import it when it is a FieldWorks project, then [`compile_snapshot`].
 pub fn load(source: Source<'_>, options: &LoadOptions) -> Result<Loaded, LoadRefusal> {
-    let started = Instant::now();
+    let started = web_time::Instant::now();
     match source {
         Source::HcXml(xml) => load_hc_xml(xml, started),
         Source::SnapshotJson(json) => {
@@ -69,7 +86,7 @@ pub fn compile_snapshot(
     import_warnings: Vec<Warning>,
     options: &LoadOptions,
 ) -> Result<Loaded, LoadRefusal> {
-    let started = Instant::now();
+    let started = web_time::Instant::now();
     compile(snapshot, import_warnings, options, Duration::ZERO, started).map_err(|error| {
         LoadRefusal::Compile {
             error,
@@ -87,7 +104,7 @@ struct Extras {
     wordform_spellings: Vec<pg_fwdata::WordformSpelling>,
 }
 
-fn load_hc_xml(xml: &str, started: Instant) -> Result<Loaded, LoadRefusal> {
+fn load_hc_xml(xml: &str, started: web_time::Instant) -> Result<Loaded, LoadRefusal> {
     let grammar = pg_grammar::load(xml).map_err(|error| LoadRefusal::Compile {
         error,
         snapshot: None,
@@ -117,7 +134,11 @@ pub fn read_snapshot(
     Ok((snapshot, warnings))
 }
 
-fn load_path(path: &Path, options: &LoadOptions, started: Instant) -> Result<Loaded, LoadRefusal> {
+fn load_path(
+    path: &Path,
+    options: &LoadOptions,
+    started: web_time::Instant,
+) -> Result<Loaded, LoadRefusal> {
     if SourceKind::sniff(path) == SourceKind::HcXml {
         let xml = fs::read_to_string(path)
             .map_err(|error| LoadRefusal::Input(format!("read {}: {error}", path.display())))?;
@@ -183,7 +204,7 @@ fn compile_owned(
     import_warnings: Vec<Warning>,
     extras: Extras,
     options: &LoadOptions,
-    started: Instant,
+    started: web_time::Instant,
 ) -> Result<Loaded, LoadRefusal> {
     let import_elapsed = started.elapsed();
     match compile(
@@ -191,7 +212,7 @@ fn compile_owned(
         import_warnings,
         options,
         import_elapsed,
-        Instant::now(),
+        web_time::Instant::now(),
     ) {
         Ok(mut loaded) => {
             loaded.snapshot = Some(snapshot);
@@ -216,7 +237,7 @@ fn compile(
     mut import_warnings: Vec<Warning>,
     options: &LoadOptions,
     import_elapsed: Duration,
-    started: Instant,
+    started: web_time::Instant,
 ) -> Result<Loaded, pg_grammar::GrammarError> {
     import_warnings.extend(snapshot.validate());
     let output = pg_grammar::compile_project(

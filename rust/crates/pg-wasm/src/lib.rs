@@ -121,7 +121,8 @@ impl PanGlossGrammar {
     }
 
     fn with_policy(xml: &str, config: EngineConfig) -> Result<PanGlossGrammar, JsValue> {
-        let session = Session::open_hc_xml(xml, config).map_err(|e| js_err("load grammar", &e))?;
+        let session = Session::open_hc_xml(xml, config)
+            .map_err(|e| JsValue::from_str(&format!("load grammar: {e}")))?;
         session
             .lexicon()
             .map_err(|e| js_err("initialize supplied lexicon", &e))?;
