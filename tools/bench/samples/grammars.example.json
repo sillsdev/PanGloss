@@ -1,0 +1,4 @@
+[
+  { "name": "mbugwe", "project": "mbugwe.xml", "words": "mbugwe-words.txt", "comparator": "hermitcrab" },
+  { "name": "tam", "project": "tam/tam.fwdata", "words": "tam-words.txt", "comparator": "auto" }
+]

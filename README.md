@@ -88,6 +88,16 @@ about +-25%. The word lists are corpus types, most without an analysis, so absol
 Later changes are recorded in the [changelog](CHANGELOG.md) in their own units, such as work steps
 and instruction counts. The per-corpus matrix is in [`docs/benchmark-matrix.md`](docs/benchmark-matrix.md).
 
+### Benchmark it yourself
+
+`tools/bench/compare-hermitcrab.ps1` (PowerShell 7, Windows and Linux) times a published SIL.Machine HermitCrab NuGet, or XAmple, against a published PanGloss release on your grammars, in wall-clock time under one memory cap and one CPU set. Only a row where PanGloss parses exactly the words the comparator attempted supports an "at least N times" claim.
+
+```
+pwsh tools/bench/compare-hermitcrab.ps1 -Grammars grammars.json -PanGlossVersion v0.39.32 -MachineVersion latest -TimeLimit 20m -MemoryCapGB 4 -OutDir bench-out
+```
+
+Grammar list format, inputs, row fields and what is untested on which OS: [`tools/bench/README.md`](tools/bench/README.md). A published table names its machine (CPU, cores, RAM, OS).
+
 ## Where it runs
 
 - Inference: browser/WASM, word processors and native C hosts load a precompiled analysis package.
