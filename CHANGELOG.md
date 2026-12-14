@@ -9,6 +9,12 @@ version with neither fragments, a `## Unreleased` section nor a version section.
 
 Released 2026-12-14.
 
+### Breaking and format changes
+
+- `stems` answers `classes` (a ranked list of the stem classes that fit each choice) in place of `class`, one choice per stem; `limit` is optional and unlimited by default (#1269, #1256)
+- the browser binding's `analyzeText` and `analyzeWord` exports are removed; use `call(requestJson)` (#1264, #1265)
+- the C ABI is version 6: `hc_service_open` takes `sources_json` (#1244)
+
 ### Parse results may change
 
 - A one-segment deletion rule is undone as one star per place, so any number of copies of the deleted segment come back (#1036)
