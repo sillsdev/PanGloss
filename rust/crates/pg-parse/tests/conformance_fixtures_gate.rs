@@ -730,8 +730,7 @@ fn w91_affix_shapes_covered_by_upstream_fixtures() {
 
     let g2 = std::sync::Arc::new(pg_grammar::load(&truncate.load_grammar_xml()).unwrap());
     let morpher2 = Morpher::new(g2.clone(), usize::MAX);
-    // The suite folded the old `truncate-morphotactic` into this fixture; its `tm` cell keeps the two truncations.
-    // xp = sag + mruleTruncTrail (the trailing g is truncated); pv = sag + mruleTruncLead (the leading fricative is truncated).
+    // xp = sag + mruleTruncTrail and pv = sag + mruleTruncLead, the two truncations of the `tm` cell.
     assert_eq!(morpher2.parse_word("xp").signature(), "+|xp");
     assert_eq!(morpher2.parse_word("pv").signature(), "+|pv");
 }
