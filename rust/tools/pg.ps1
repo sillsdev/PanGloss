@@ -1400,9 +1400,9 @@ try {
                 Write-Host '[pg] -CompileOnly: compiled; nothing was run.' -ForegroundColor Green
             } elseif ($code -eq 0) {
                 Save-PgWarmStamp -ExitCodes @($lintCode, $code)
+                Exit-ResourceSlot -Slot $sem
                 # The test phase runs TestThreads processes, not the build's job count: hold only that.
                 $null = Set-StileLeaseJobs -Jobs ([Math]::Min($TestThreads, $script:AdmitGrantedJobs))
-                Exit-ResourceSlot -Slot $sem
                 $sem = Enter-ResourceSlot -Pool 'run' -MaxConcurrent $runSlots -TimeoutSeconds $BuildSlotTimeoutSeconds
                 if (-not $sem) {
                     Write-Host "[pg] compiled, but timed out after ${BuildSlotTimeoutSeconds}s waiting for a run slot (max $runSlots concurrent across all worktrees); the tests did not run. Rerun: nothing recompiles." -ForegroundColor Red
