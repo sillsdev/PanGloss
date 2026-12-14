@@ -218,3 +218,143 @@ fn the_overlap_fixture_closes_to_its_attested_rows() {
     assert_eq!(report.private_rows, 0, "{report:?}");
     assert_eq!(report.epsilon_rows, 0, "{report:?}");
 }
+
+/// `two_cell_xml` with the classes of the chain rules added.
+fn with_classes(xml: String) -> String {
+    let class = |id: &str, values: &[(&str, &str)]| {
+        let values: String = values
+            .iter()
+            .map(|(feature, symbol)| format!("<FeatureValue feature=\"{feature}\" symbolValues=\"{symbol}\"/>"))
+            .collect();
+        format!("<FeatureNaturalClass id=\"{id}\"><Name>{id}</Name>{values}</FeatureNaturalClass>")
+    };
+    let added = [
+        class("ncC1VlOral", &[("featCell", "symC1"), ("featVoice", "symVl"), ("featNasal", "symOral")]),
+        class("ncC1VdOral", &[("featCell", "symC1"), ("featVoice", "symVd"), ("featNasal", "symOral")]),
+        class("ncC1VlNasal", &[("featCell", "symC1"), ("featVoice", "symVl"), ("featNasal", "symNasal")]),
+        class("ncC1VdNasal", &[("featCell", "symC1"), ("featVoice", "symVd"), ("featNasal", "symNasal")]),
+        class("ncC2Vd", &[("featCell", "symC2"), ("featVoice", "symVd")]),
+    ]
+    .concat();
+    xml.replace("</NaturalClasses>", &format!("{added}</NaturalClasses>"))
+}
+
+/// A simultaneous two-node rule: `focus.0 focus.1` become `output.0 output.1`, so each output node must be rewritten from its own focus node.
+fn rewrite_pair_rule(id: &str, focus: (&str, &str), output: (&str, &str)) -> String {
+    format!(
+        r#"<PhonologicalRule id="{id}" multipleApplicationOrder="simultaneous"><Name>{id}</Name>
+          <PhoneticInput><PhoneticSequence><SimpleContext naturalClass="{}" /><SimpleContext naturalClass="{}" /></PhoneticSequence></PhoneticInput>
+          <PhonologicalSubrules><PhonologicalSubrule>
+            <PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="{}" /><SimpleContext naturalClass="{}" /></PhoneticSequence></PhoneticOutput>
+          </PhonologicalSubrule></PhonologicalSubrules>
+        </PhonologicalRule>"#,
+        focus.0, focus.1, output.0, output.1
+    )
+}
+
+/// Every string of one to `max_len` attested segments, as the parser hands it to synthesis.
+fn segment_strings(g: &pg_grammar::model::Grammar, max_len: usize) -> Vec<pg_shape::Shape> {
+    use pg_grammar::chardef::{CharDefId, CharDefKind};
+    let table = &g.char_tables[0];
+    let segments: Vec<CharDefId> = table
+        .iter()
+        .filter(|(_, definition)| definition.kind() == CharDefKind::Segment)
+        .map(|(id, _)| id)
+        .collect();
+    let width = g.phon_features.len() as u32 + 1;
+    let mut strings: Vec<Vec<CharDefId>> = vec![Vec::new()];
+    let mut shapes = Vec::new();
+    for _ in 0..max_len {
+        strings = strings
+            .iter()
+            .flat_map(|prefix| {
+                segments.iter().map(move |&id| {
+                    let mut next = prefix.clone();
+                    next.push(id);
+                    next
+                })
+            })
+            .collect();
+        for string in &strings {
+            let mut builder = pg_shape::ShapeBuilder::with_features_capacity(width, string.len());
+            for id in string {
+                builder.push_segment_with_lanes(id.0, &table.get(*id).matching_lanes());
+            }
+            shapes.push(builder.finish());
+        }
+    }
+    shapes
+}
+
+/// Runs every rewrite rule of `g` in order over every short string and counts the segment bundles synthesis writes that no closure row covers (a row covers a bundle when each of its lanes equals the bundle's or is zero, the alpha wildcard; a wider row does not, because the row's own spelling and slots would then stand in for a bundle the net has no token for). Returns (bundles checked, uncovered).
+fn uncovered_bundles(g: &pg_grammar::model::Grammar, max_len: usize) -> (usize, Vec<Vec<u64>>) {
+    let closure = joint_closure(g);
+    let width = g.phon_features.len();
+    let covered = |lanes: &[u64]| closure.covers(&lanes[..width]);
+    let (mut checked, mut uncovered) = (0, Vec::new());
+    let mut shapes = segment_strings(g, max_len);
+    for rule in &g.prules {
+        let PhonRuleDef::Rewrite(rule) = rule else {
+            continue;
+        };
+        let mut next = Vec::new();
+        for shape in shapes {
+            let outputs = pg_rules::rewrite::synthesis::synthesize(g, rule, &shape);
+            if outputs.is_empty() {
+                next.push(shape);
+            }
+            next.extend(outputs);
+        }
+        for shape in &next {
+            for (index, kind, _, _) in shape.interior() {
+                if kind == pg_shape::NodeKind::Segment {
+                    checked += 1;
+                    let lanes = shape.node_lanes(index).to_vec();
+                    if !covered(&lanes) && !uncovered.contains(&lanes) {
+                        uncovered.push(lanes);
+                    }
+                }
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        next.retain(|shape| {
+            let key: Vec<(u32, Vec<u64>)> = shape
+                .interior()
+                .map(|(index, _, cd, _)| (cd, shape.node_lanes(index).to_vec()))
+                .collect();
+            seen.insert(key)
+        });
+        shapes = next;
+    }
+    (checked, uncovered)
+}
+
+/// The closure's invariant, stated directly: every bundle HC-Rust synthesis writes, over every short string of attested segments run through the rules in order, is covered by a closure row. A focus read from the wrong node, or images that are not fed to later rules, leave a bundle uncovered.
+#[test]
+fn every_bundle_synthesis_writes_is_covered_by_a_closure_row() {
+    // `prA` nasalises a voiceless then a voiced c1 segment (a two-node focus, so the closure's worklist and not the pair-rule exact images decide the rows), which makes two bundles no segment has; `prB` takes only those two bundles and moves them to the other cell and voices them, a third bundle no segment has.
+    let chain = [
+        rewrite_pair_rule("prA", ("ncC1VlOral", "ncC1VdOral"), ("ncNasal", "ncNasal")),
+        rewrite_pair_rule("prB", ("ncC1VlNasal", "ncC1VdNasal"), ("ncC2Vd", "ncC2Vd")),
+    ]
+    .concat();
+    let pair = [
+        rewrite_pair_rule("prPair", ("ncC2Oral", "ncC1Oral"), ("ncVd", "ncNasal")),
+        rewrite_rule("prVoice", "ncC1Vl", "ncVd"),
+    ]
+    .concat();
+    let grammars = [
+        ("chain", with_classes(two_cell_xml(&chain, "prA prB")), 3),
+        ("two-node focus", two_cell_xml(&pair, "prPair prVoice"), 3),
+    ];
+    for (name, xml, len) in grammars {
+        let g = pg_grammar::load(&xml).expect("loads");
+        let (checked, uncovered) = uncovered_bundles(&g, len);
+        assert!(checked > 100, "{name}: only {checked} bundles checked");
+        assert!(uncovered.is_empty(), "{name}: {} of {checked} bundles uncovered: {uncovered:?}", uncovered.len());
+    }
+    let overlap = pg_conformance_fixtures::require_fixture("edge-cases", "simultaneous-subrule-genuine-overlap").load_grammar();
+    let (checked, uncovered) = uncovered_bundles(&overlap, 2);
+    assert!(checked > 100, "overlap fixture: only {checked} bundles checked");
+    assert!(uncovered.is_empty(), "overlap fixture: {} of {checked} bundles uncovered: {uncovered:?}", uncovered.len());
+}
