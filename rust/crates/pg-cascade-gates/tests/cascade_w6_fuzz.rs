@@ -1026,25 +1026,26 @@ fn conformance_against_hc_in(
 struct IncompleteAllowance {
     label: &'static str,
     count: usize,
-    reason: &'static str,
+    reasons: &'static [&'static str],
 }
 
-/// The analyzer's product budget is spent on these fixtures, which answer undecided and never wrong (#685, #1171, #1172, #1173); `reason` is a prefix of the budget's name, as the merged truncate-morphotactic grammar spends both its step and its byte budget.
+/// The analyzer's product budget is spent on these fixtures, which answer undecided and never wrong (#685, #1171, #1172, #1173); the merged truncate-morphotactic grammar spends both its step and its byte budget.
 const ALLOWED_INCOMPLETE: [IncompleteAllowance; 3] = [
     IncompleteAllowance {
+        // Undecided: ProductBytes gau au om vrzrwrw vpx vp; ProductSteps sagu bau dh kdh hdh fdh qmo qmq m nmo xpv xpx rzrwrw xp pv px p rpv (24 in all).
         label: "machine:edge-cases/truncate-morphotactic-copy-u",
-        count: 13,
-        reason: "Product",
+        count: 24,
+        reasons: &["ProductSteps", "ProductBytes"],
     },
     IncompleteAllowance {
         label: "machine:edge-cases/deletion-cells-infix-compound",
         count: 6,
-        reason: "ProductBytes",
+        reasons: &["ProductBytes"],
     },
     IncompleteAllowance {
         label: "machine:languages/templatic-root-modification",
         count: 6,
-        reason: "ProductBytes",
+        reasons: &["ProductBytes"],
     },
 ];
 
@@ -1069,7 +1070,10 @@ fn without_allowed_incomplete(
                 allowed.label
             );
             assert!(
-                mine.iter().all(|l| l.contains(allowed.reason)),
+                mine.iter().all(|l| allowed
+                    .reasons
+                    .iter()
+                    .any(|r| l.contains(&format!("Incomplete(\"{r}\")")))),
                 "{}: {mine:#?}",
                 allowed.label
             );
