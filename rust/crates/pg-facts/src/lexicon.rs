@@ -11,7 +11,7 @@ use rusqlite::{params, Transaction};
 
 use crate::features::FeatureStructureIds;
 use crate::morphology::checked_guid;
-use crate::phonology::{insert_context, insert_pattern_root};
+use crate::phonology::patterns::{insert_context, insert_pattern_root};
 use crate::FactsError;
 
 pub(crate) fn insert_allomorphs(

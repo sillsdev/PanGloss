@@ -18,10 +18,11 @@ use crate::lexicon::{form_class, reads_positions, GateEffects, MS_ENV_PART_OF_SP
 use crate::light::Profile;
 use crate::morphology::all_parts_of_speech;
 use crate::owner_loads::OwnerLoads;
-use crate::phonology::{
-    environment_literals, feature_class_phonemes, natural_class_guid, rule_feature_target_kind,
-    EnvironmentEdges,
-};
+use crate::phonology::classes::feature_class_phonemes;
+use crate::phonology::environment_sides::environment_literals;
+use crate::phonology::environments::EnvironmentEdges;
+use crate::phonology::guids::natural_class_guid;
+use crate::phonology::rules::rule_feature_target_kind;
 use crate::FactsError;
 
 /// What the compiler produced and how much of the references to write.
