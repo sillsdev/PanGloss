@@ -249,7 +249,7 @@ where
         .validate()
         .map_err(|error| FactsError::InvalidSnapshot(error.to_string()))?;
     crate::morphology::validate_authored_guids(&snapshot)?;
-    crate::phonology::validate_authored_guids(&snapshot)?;
+    crate::phonology::guids::validate_authored_guids(&snapshot)?;
 
     let source_sha256 = pg_assess::source_sha256(source_bytes);
     let grammar_hash = snapshot.grammar_hash();

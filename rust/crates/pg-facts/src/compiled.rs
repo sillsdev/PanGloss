@@ -10,7 +10,7 @@ use pg_snapshot::Snapshot;
 use rusqlite::{params, Transaction};
 
 use crate::light::Profile;
-use crate::phonology::{canonical_key, segment_identity, SourceGuids};
+use crate::phonology::inventory::{canonical_key, segment_identity, SourceGuids};
 use crate::FactsError;
 
 pub(crate) fn insert(
