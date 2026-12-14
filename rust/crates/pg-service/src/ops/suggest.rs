@@ -324,6 +324,8 @@ struct Screening {
 struct Search<'a> {
     session: &'a Session,
     bounds: &'a Bounds,
+    /// The language this group searches, whose marks a candidate is checked against.
+    language: Option<String>,
     screen: ScreenState,
     started: Instant,
     timeout: Duration,
@@ -361,6 +363,7 @@ impl<'a> Search<'a> {
         Self {
             session,
             bounds,
+            language: None,
             screen: screening.state,
             started,
             timeout,
@@ -503,7 +506,8 @@ impl<'a> Search<'a> {
         // A wordform a person marked incorrect is never a correction.
         let nfd: String = candidate.word.nfd().collect();
         if let Some((SpellingMark::Rejected, _)) = super::check::spelling_mark(
-            self.session,
+            self.bounds.marks(),
+            self.language.as_deref(),
             &nfd,
             super::check::CasePolicy::WrittenThenLower,
         ) {
@@ -652,6 +656,7 @@ fn search_language(
     };
     let max = request.max_suggestions.unwrap_or(DEFAULT_SUGGESTIONS) as usize;
     let mut search = Search::new(session, bounds, screening, started, timeout, max);
+    search.language.clone_from(&language);
     let group = |search: Search<'_>, status: SuggestStatus| {
         let stop_reason = search
             .stop
@@ -689,7 +694,8 @@ fn search_language(
     // A person's FieldWorks mark decides as `check` does: approved needs no fix, rejected gets fixes even if it parses.
     let nfd_word: String = request.word.nfd().collect();
     let mark = super::check::spelling_mark(
-        session,
+        bounds.marks(),
+        language.as_deref(),
         &nfd_word,
         super::check::CasePolicy::WrittenThenLower,
     );
@@ -820,10 +826,26 @@ fn search_dictionary(
         verified: 0,
         screened_out: 0,
     };
-    let accepted =
-        judge_dictionary(pack, &word, CasePolicy::WrittenThenLower).status == Status::Accepted;
+    // A person's mark decides as `check` does: approved needs no fix, rejected gets fixes even if the pack accepts it.
+    let nfd_word: String = request.word.nfd().collect();
+    let mark = super::check::spelling_mark(
+        bounds.marks(),
+        Some(&language),
+        &nfd_word,
+        CasePolicy::WrittenThenLower,
+    );
+    let accepted = match mark {
+        Some((mark, _)) => mark == SpellingMark::Approved,
+        None => {
+            judge_dictionary(pack, &word, CasePolicy::WrittenThenLower).status == Status::Accepted
+        }
+    };
     if accepted {
-        return Ok(group(SuggestStatus::Accepted, Vec::new(), None, 0));
+        let mut accepted = group(SuggestStatus::Accepted, Vec::new(), None, 0);
+        if mark.is_some() {
+            accepted.source = Source::Fieldworks;
+        }
+        return Ok(accepted);
     }
     // Spellbook's search cannot be interrupted: a stop is only honest before it starts.
     let stop = if bounds.is_cancelled() {
@@ -851,6 +873,20 @@ fn search_dictionary(
     } else {
         found.more_after_full.then_some(StopReason::MaxSuggestions)
     };
+    // A wordform a person marked incorrect is never a correction.
+    let mut found = found;
+    found.suggestions.retain(|s| {
+        let nfd: String = s.word.nfd().collect();
+        !matches!(
+            super::check::spelling_mark(
+                bounds.marks(),
+                Some(&language),
+                &nfd,
+                CasePolicy::WrittenThenLower
+            ),
+            Some((SpellingMark::Rejected, _))
+        )
+    });
     let status = if found.suggestions.is_empty() {
         SuggestStatus::None
     } else {
@@ -1032,6 +1068,7 @@ mod tests {
             Request::from_value(line).unwrap(),
             &CallCtx {
                 cancel: &CancelToken::new(),
+                marks: None,
             },
         );
         let answer: Value = serde_json::to_value(response).unwrap();
@@ -1111,6 +1148,7 @@ mod tests {
                 Request::from_value(line).unwrap(),
                 &CallCtx {
                     cancel: &CancelToken::new(),
+                    marks: None,
                 },
             );
             serde_json::to_value(response).unwrap()
@@ -1167,6 +1205,7 @@ mod tests {
                     form,
                     &CallCtx {
                         cancel: &CancelToken::new(),
+                        marks: None,
                     },
                 );
                 if verdict.status == crate::Status::Accepted {

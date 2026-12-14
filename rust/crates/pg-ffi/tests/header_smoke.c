@@ -17,7 +17,7 @@ void pangloss_header_c_smoke(void) {
 
     HcServiceHandle service = NULL;
     HcResultBuf ready = {0};
-    (void)hc_service_open(NULL, &service, &ready, &error);
+    (void)hc_service_open(NULL, NULL, 0, &service, &ready, &error);
     hc_buf_free(&ready);
     hc_service_free(service);
     (void)&hc_service_call;

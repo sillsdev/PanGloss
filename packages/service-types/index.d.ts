@@ -780,6 +780,10 @@ export interface Ready {
   loadMs: number;
   schema: string;
   schemaVersion: number;
+  /**
+   * The spelling-marks documents the service holds, one per language, in the order given; absent when it holds none. They are no part of `grammarId` or `configHash`, so a host that caches final `check` answers keys on each `sourceSha256`.
+   */
+  spellingMarks?: SpellingMarksEntry[];
   timing?: LoadTiming | null;
   type: ReadyType;
   /**
@@ -854,6 +858,31 @@ export interface Limits {
    * Work steps per word.
    */
   workSteps?: number | null;
+}
+/**
+ * What `ready.spellingMarks` shows for one document.
+ */
+export interface SpellingMarksEntry {
+  /**
+   * How many forms are marked correct.
+   */
+  correct: number;
+  /**
+   * How many forms are marked incorrect.
+   */
+  incorrect: number;
+  /**
+   * The language the marks bind to, as the session writes it.
+   */
+  language: string;
+  /**
+   * The FieldWorks project's guid, when the document names it.
+   */
+  projectGuid?: string | null;
+  /**
+   * SHA-256 hex of the document's canonical bytes. A host that caches final `check` answers keys on it, since the marks are no part of `grammarId` or `configHash`.
+   */
+  sourceSha256: string;
 }
 /**
  * Wall-clock milliseconds the loader spent, shown in `ready` and per answer only under `--timing`.

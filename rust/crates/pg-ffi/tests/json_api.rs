@@ -35,7 +35,7 @@ unsafe fn call(
 
 #[test]
 fn abi_version_is_5_and_the_json_api_exposes_structured_errors() {
-    assert_eq!(hc_abi_version(), 5);
+    assert_eq!(hc_abi_version(), 6);
     let handle = load();
 
     let mut out = HcResultBuf::EMPTY;

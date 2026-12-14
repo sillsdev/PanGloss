@@ -2,7 +2,7 @@
 # The project also gives a stem t e-acute that the grammar parses and a person marks incorrect, one edit from d e-acute.
 # The project marks e-acute d e-acute correct (the grammar rejects it), t a d e-acute incorrect (the grammar parses it) and d e-acute undecided.
 # project: tests/data/check-spelling.fwdata
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","writingSystems":"$any","capabilities":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","writingSystems":"$any","capabilities":"$any","spellingMarks":"$any"}
 
 # requires: check
 # NFC, NFD and a mix of one word give one answer, and the cache holds one wordform for the three

@@ -22,6 +22,10 @@ fn take(buf: &mut HcResultBuf) -> String {
 
 impl Ffi {
     fn open(xml: &str) -> Self {
+        Self::open_with(xml, "")
+    }
+
+    fn open_with(xml: &str, sources: &str) -> Self {
         let mut grammar = std::ptr::null_mut();
         let mut error = HcError::EMPTY;
         assert_eq!(
@@ -31,7 +35,16 @@ impl Ffi {
         let mut service = std::ptr::null_mut();
         let mut ready = HcResultBuf::EMPTY;
         assert_eq!(
-            unsafe { hc_service_open(grammar, &mut service, &mut ready, &mut error) },
+            unsafe {
+                hc_service_open(
+                    grammar,
+                    sources.as_ptr(),
+                    sources.len(),
+                    &mut service,
+                    &mut ready,
+                    &mut error,
+                )
+            },
             HC_OK
         );
         Ffi {
@@ -100,6 +113,20 @@ fn grammar_xml(text: &str) -> Option<String> {
     Some(std::fs::read_to_string(path).expect("the transcript's grammar"))
 }
 
+/// The `sources_json` a transcript's `# marks:` headers make: `{"spellingMarks":[<document>, ...]}`, or empty for none.
+fn sources_of(text: &str) -> String {
+    let service = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-service");
+    let documents: Vec<String> = transcript::marks_of(text)
+        .iter()
+        .map(|(_, path)| std::fs::read_to_string(service.join(path)).expect("the marks document"))
+        .collect();
+    if documents.is_empty() {
+        String::new()
+    } else {
+        format!("{{\"spellingMarks\":[{}]}}", documents.join(","))
+    }
+}
+
 #[test]
 fn every_service_transcript_replays_through_the_c_abi() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-service/transcripts");
@@ -117,7 +144,7 @@ fn every_service_transcript_replays_through_the_c_abi() {
         let Some(xml) = grammar_xml(&text) else {
             continue;
         };
-        let mut ffi = Ffi::open(&xml);
+        let mut ffi = Ffi::open_with(&xml, &sources_of(&text));
         if let Err(failure) = transcript::run_transcript(&mut ffi, &name, &text) {
             panic!("{failure}");
         }
@@ -163,6 +190,8 @@ fn a_null_grammar_or_out_is_refused_by_open() {
         unsafe {
             hc_service_open(
                 std::ptr::null_mut(),
+                std::ptr::null(),
+                0,
                 &mut service,
                 std::ptr::null_mut(),
                 &mut error,
@@ -214,7 +243,14 @@ fn the_c_abi_has_the_identity_parse_and_caps_the_session_gives_the_same_grammar(
     );
     let line = r#"{"id":"1","op":"parse","word":"vem"}"#;
     let cancel = CancelToken::new();
-    let expected = pg_service::handle_line(&reference, line, &CallCtx { cancel: &cancel });
+    let expected = pg_service::handle_line(
+        &reference,
+        line,
+        &CallCtx {
+            cancel: &cancel,
+            marks: None,
+        },
+    );
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&ffi.send(line)).unwrap(),
         serde_json::to_value(&expected).unwrap()
@@ -274,4 +310,126 @@ fn a_screen_build_lists_the_screen_op_so_its_transcripts_are_replayed() {
         .unwrap()
         .iter()
         .any(|c| c == "screen"));
+}
+
+const MARKS: &str = r#"{"format":"pangloss-spelling-marks/v1","language":"qaa","correct":["zzzz"],"incorrect":["vem"]}"#;
+
+fn check_vem(ffi: &Ffi) -> serde_json::Value {
+    call(
+        ffi.service as usize,
+        r#"{"id":"1","op":"check","checks":[{"word":"vem"}]}"#,
+    )
+}
+
+#[test]
+fn marks_belong_to_the_service_so_two_services_on_one_grammar_differ() {
+    let xml = grammar_xml("").unwrap();
+    let marked = Ffi::open_with(&xml, &format!("{{\"spellingMarks\":[{MARKS}]}}"));
+    let mut grammar = std::ptr::null_mut();
+    let mut error = HcError::EMPTY;
+    assert_eq!(
+        unsafe { hc_grammar_load(xml.as_ptr(), xml.len(), &mut grammar, &mut error) },
+        HC_OK
+    );
+    let open = |sources: &str| {
+        let mut service = std::ptr::null_mut();
+        let mut ready = HcResultBuf::EMPTY;
+        let mut error = HcError::EMPTY;
+        let code = unsafe {
+            hc_service_open(
+                grammar,
+                sources.as_ptr(),
+                sources.len(),
+                &mut service,
+                &mut ready,
+                &mut error,
+            )
+        };
+        assert_eq!(code, HC_OK);
+        (service as usize, take(&mut ready))
+    };
+    let (plain, plain_ready) = open("");
+    let (with_marks, marks_ready) = open(&format!("{{\"spellingMarks\":[{MARKS}]}}"));
+    let ready = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+    let (plain_ready, marks_ready) = (ready(&plain_ready), ready(&marks_ready));
+    assert!(plain_ready.get("spellingMarks").is_none());
+    assert_eq!(marks_ready["spellingMarks"][0]["language"], "qaa");
+    assert!(marks_ready["capabilities"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("spellingMarks")));
+    assert_eq!(plain_ready["grammarId"], marks_ready["grammarId"]);
+    assert_eq!(plain_ready["configHash"], marks_ready["configHash"]);
+    let request = r#"{"id":"1","op":"check","checks":[{"word":"vem"}]}"#;
+    assert_eq!(call(plain, request)["results"][0]["status"], "accepted");
+    let marked_answer = call(with_marks, request);
+    assert_eq!(marked_answer["results"][0]["status"], "misspelled");
+    assert_eq!(marked_answer["results"][0]["source"], "fieldworks");
+    assert_eq!(check_vem(&marked)["results"][0]["source"], "fieldworks");
+    unsafe {
+        hc_service_free(plain as HcServiceHandle);
+        hc_service_free(with_marks as HcServiceHandle);
+        hc_grammar_free(grammar);
+    }
+}
+
+#[test]
+fn sources_that_cannot_be_held_fail_the_open_and_say_why() {
+    let xml = grammar_xml("").unwrap();
+    let mut grammar = std::ptr::null_mut();
+    let mut error = HcError::EMPTY;
+    assert_eq!(
+        unsafe { hc_grammar_load(xml.as_ptr(), xml.len(), &mut grammar, &mut error) },
+        HC_OK
+    );
+    let refused = |sources: &str| {
+        let mut service = std::ptr::null_mut();
+        let mut error = HcError::EMPTY;
+        let code = unsafe {
+            hc_service_open(
+                grammar,
+                sources.as_ptr(),
+                sources.len(),
+                &mut service,
+                std::ptr::null_mut(),
+                &mut error,
+            )
+        };
+        assert!(service.is_null(), "{sources}");
+        (code, take(&mut error.message))
+    };
+    let (code, message) = refused(r#"{"packs":[]}"#);
+    assert_eq!(code, HC_ERR_INVALID_ARG);
+    assert!(message.contains("packs"), "{message}");
+    let (_, message) = refused(&format!(
+        "{{\"spellingMarks\":[{}]}}",
+        MARKS.replace("v1", "v9")
+    ));
+    assert!(message.contains("v9"), "{message}");
+    let both = MARKS.replace("\"incorrect\":[\"vem\"]", "\"incorrect\":[\"zzzz\"]");
+    let (_, message) = refused(&format!("{{\"spellingMarks\":[{both}]}}"));
+    assert!(message.contains("both"), "{message}");
+    let (_, message) = refused(&format!("{{\"spellingMarks\":[{MARKS},{MARKS}]}}"));
+    assert!(message.contains("twice"), "{message}");
+    let (_, message) = refused("not json");
+    assert!(message.contains("not JSON"), "{message}");
+    let mut service = std::ptr::null_mut();
+    let mut error = HcError::EMPTY;
+    assert_eq!(
+        unsafe {
+            hc_service_open(
+                grammar,
+                std::ptr::null(),
+                3,
+                &mut service,
+                std::ptr::null_mut(),
+                &mut error,
+            )
+        },
+        HC_ERR_NULL_ARG
+    );
+    unsafe {
+        hc_buf_free(&mut error.message);
+        hc_grammar_free(grammar);
+    }
 }

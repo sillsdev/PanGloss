@@ -29,6 +29,7 @@ fn ask(session: &Session, fields: Value) -> Value {
             request,
             &CallCtx {
                 cancel: &CancelToken::new(),
+                marks: None,
             },
         ),
         Err(refused) => *refused,

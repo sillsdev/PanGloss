@@ -18,12 +18,21 @@ struct Serve {
 
 impl Serve {
     fn start(project: &str) -> Self {
-        Self::start_with(project, &[])
+        Self::start_with(project, &[], &[])
     }
 
-    fn start_with(project: &str, dictionaries: &[(String, String)]) -> Self {
+    fn start_with(
+        project: &str,
+        dictionaries: &[(String, String)],
+        marks: &[(String, String)],
+    ) -> Self {
         let mut command = Command::new(BIN);
         command.args(["serve", "--project", project]);
+        for (language, path) in marks {
+            command
+                .arg("--spelling-marks")
+                .arg(format!("{language}={path}"));
+        }
         for (language, prefix) in dictionaries {
             command
                 .arg("--dictionary")
@@ -91,7 +100,11 @@ fn replay(name: &str, text: &str) {
             )
         })
         .collect();
-    let mut serve = Serve::start_with(&project.to_string_lossy(), &packs);
+    let marks: Vec<(String, String)> = transcript::marks_of(text)
+        .into_iter()
+        .map(|(language, path)| (language, service.join(path).to_string_lossy().into_owned()))
+        .collect();
+    let mut serve = Serve::start_with(&project.to_string_lossy(), &packs, &marks);
     if let Err(failure) = transcript::run_transcript(&mut serve, name, text) {
         panic!("{failure}");
     }
@@ -127,7 +140,14 @@ fn serve_has_the_identity_parse_and_caps_the_session_gives_the_same_grammar() {
     assert_eq!(ready["configHash"], reference.config_hash());
     let line = r#"{"id":"1","op":"parse","word":"vem"}"#;
     let cancel = CancelToken::new();
-    let expected = pg_service::handle_line(&reference, line, &CallCtx { cancel: &cancel });
+    let expected = pg_service::handle_line(
+        &reference,
+        line,
+        &CallCtx {
+            cancel: &cancel,
+            marks: None,
+        },
+    );
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&serve.send(line)).unwrap(),
         serde_json::to_value(&expected).unwrap()

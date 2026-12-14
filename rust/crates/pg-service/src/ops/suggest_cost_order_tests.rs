@@ -101,6 +101,7 @@ fn a_cost_table_reorders_but_never_drops_a_suggestion() {
             Request::from_value(line).unwrap(),
             &CallCtx {
                 cancel: &CancelToken::new(),
+                marks: None,
             },
         );
         let answer: Value = serde_json::to_value(response).unwrap();
@@ -136,6 +137,7 @@ fn a_deadline_that_cuts_the_pool_loses_only_the_costliest() {
     let mut search = Search {
         session: &session,
         bounds: &bounds,
+        language: None,
         screen: ScreenState::Unavailable,
         started: Instant::now(),
         timeout: Duration::from_millis(300),
@@ -190,6 +192,7 @@ fn a_cost_table_on_a_wrong_script_word_searches_from_the_swapped_word() {
             Request::from_value(line).unwrap(),
             &CallCtx {
                 cancel: &CancelToken::new(),
+                marks: None,
             },
         );
         let answer: Value = serde_json::to_value(response).unwrap();

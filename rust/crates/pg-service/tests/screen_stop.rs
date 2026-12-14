@@ -31,7 +31,14 @@ fn screen_line() -> String {
 
 fn ask(session: &Session, cancel: &CancelToken) -> Value {
     let response = match Request::from_line(&screen_line()) {
-        Ok(request) => pg_service::handle(session, request, &CallCtx { cancel }),
+        Ok(request) => pg_service::handle(
+            session,
+            request,
+            &CallCtx {
+                cancel,
+                marks: None,
+            },
+        ),
         Err(refused) => *refused,
     };
     serde_json::to_value(response).expect("a response serializes")
@@ -93,7 +100,14 @@ fn a_suggest_whose_first_screen_build_is_cancelled_runs_without_the_screen_and_t
     let ask = |cancel: &CancelToken| {
         let line = json!({"op": "suggest", "id": "g", "word": "abc"}).to_string();
         let request = Request::from_line(&line).expect("a suggest request parses");
-        let response = pg_service::handle(&session, request, &CallCtx { cancel });
+        let response = pg_service::handle(
+            &session,
+            request,
+            &CallCtx {
+                cancel,
+                marks: None,
+            },
+        );
         serde_json::to_value(response).expect("a response serializes")
     };
     let cancel = CancelToken::new();

@@ -1,7 +1,7 @@
 use pg_snapshot::{FwClass, FwObjectRef, Warning};
 
 use crate::xml::RawGraph;
-use crate::{SpellingStatus, WordformSpelling};
+use crate::{SpellingStatus, WordformSpelling, WordformSpellings};
 
 /// FieldWorks' `SpellingStatus` values: 0 undecided, 1 incorrect, 2 correct. `Ok(None)` is undecided; `Err` is a value this crate has no meaning for.
 fn status_of(value: i64) -> Result<Option<SpellingStatus>, i64> {
@@ -24,7 +24,7 @@ fn wordform_subject(wordform: &crate::xml::Record) -> FwObjectRef {
 pub(crate) fn extract(
     graph: &RawGraph,
     vernacular_writing_systems: &[String],
-) -> (Vec<WordformSpelling>, Vec<Warning>) {
+) -> (WordformSpellings, Vec<Warning>) {
     let mut warnings = Vec::new();
     let Some(default_ws) = vernacular_writing_systems.first() else {
         if graph
@@ -36,7 +36,13 @@ pub(crate) fn extract(
                 "spelling: the project lists no vernacular writing system, so no wordform spelling mark was read.",
             ));
         }
-        return (Vec::new(), warnings);
+        return (
+            WordformSpellings {
+                project_guid: project_guid(graph),
+                marks: Vec::new(),
+            },
+            warnings,
+        );
     };
     let mut marked: Vec<WordformSpelling> = Vec::new();
     for wordform in graph.by_class("WfiWordform") {
@@ -85,7 +91,21 @@ pub(crate) fn extract(
     }
     marked.sort_by(|a, b| a.form.cmp(&b.form));
     warn_on_conflicting_marks(&marked, &mut warnings);
-    (marked, warnings)
+    (
+        WordformSpellings {
+            project_guid: project_guid(graph),
+            marks: marked,
+        },
+        warnings,
+    )
+}
+
+/// The guid of the project's `LangProject` record, lowercase as the file writes it.
+fn project_guid(graph: &RawGraph) -> Option<String> {
+    graph
+        .by_class("LangProject")
+        .next()
+        .map(|record| record.guid.to_string())
 }
 
 /// One warning per form marked both correct and incorrect, comparing the written form and its lowercase in NFD. The check still resolves such a form to incorrect.

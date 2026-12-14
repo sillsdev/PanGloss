@@ -249,7 +249,10 @@ fn ask(session: &Session, request: ParseRequest) -> Result<ParseParts, String> {
         "parse",
         request,
         None,
-        &CallCtx { cancel: &cancel },
+        &CallCtx {
+            cancel: &cancel,
+            marks: None,
+        },
     )
     .map_err(|error| error.message)
 }
@@ -404,7 +407,10 @@ mod tests {
                     max_mem_mib: None,
                     op: pg_service::Op::Parse(request("kat", mode)),
                 },
-                &CallCtx { cancel: &cancel },
+                &CallCtx {
+                    cancel: &cancel,
+                    marks: None,
+                },
             );
             let pg_service::Response::Result(pg_service::Answer {
                 body: pg_service::AnswerBody::Parse(served),

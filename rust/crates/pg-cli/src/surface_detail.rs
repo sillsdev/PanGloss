@@ -117,6 +117,7 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
         ("batch", "--stats-profile") => with_default(choice(&["full", "word-only"]), "full"),
         ("batch", "--capture-cap-mib") => with_default(INT_OR_UNBOUNDED, "256"),
         ("analyze-text", "--pack") => repeated(TEXT),
+        ("export-spelling-marks", "--language") => TEXT,
         ("generate", "--out" | "--append" | "--max-rows" | "--start-line" | "--trace-all") => {
             at(by_name(flag)?, Level::Experimental)
         }
@@ -183,6 +184,7 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         "--expect" | "--expect-guid" | "--allomorphs" => repeated(TEXT),
         "--fw-project" | "--kind" | "--object" | "--stratum" | "--word" => TEXT,
         "--dictionary" => repeated(TEXT),
+        "--spelling-marks" => at(repeated(TEXT), Experimental),
         "--fst-auto-order" => TEXT,
         // Enums
         "--morphemes" => with_default(choice(&["none", "sets"]), "none"),
@@ -266,7 +268,7 @@ pub(crate) fn command_level(command: &str) -> Option<Level> {
     Some(match command {
         "batch" | "parse" | "serve" | "import" | "facts" | "grammar-health" | "stats"
         | "stats-cache" | "phonology-examples" | "generate" | "why-not" => Stable,
-        "export-hc-xml" => Experimental,
+        "export-hc-xml" | "export-spelling-marks" => Experimental,
         "analyze-text"
         | "cost-compare"
         | "readings-histogram"
@@ -400,6 +402,17 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
                 Some("pangloss export-hc-xml snapshot.json --out grammar.xml --json"),
             )
         },
+        "export-spelling-marks" => row(
+            &[f::SPELLING_MARKS],
+            OK_OR_FAIL,
+            &[
+                "usage",
+                "bad_request",
+                "snapshot_unreadable",
+                "output_unwritable",
+            ],
+            Some("pangloss export-spelling-marks project.fwdata --out swh.pgmarks.json"),
+        ),
         "facts" => row(
             &[f::FACTS_RESULT, f::FACTS],
             OK_FAIL_PREREQUISITE,

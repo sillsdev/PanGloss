@@ -164,8 +164,6 @@ pub struct Session {
     segmentation: Segmentation,
     /// The Hunspell packs this session holds, one per language, none for the grammar's language. See [`Session::with_dictionaries`].
     dictionaries: Vec<DictionaryPack>,
-    /// What a person decided about wordforms of the grammar's language; see [`Session::with_spelling_overlay`].
-    spelling: crate::SpellingOverlay,
     /// The cascade the `screen` op and `suggest` read, built in the background on first use and kept.
     #[cfg(feature = "screen")]
     screens: Arc<crate::screen::builds::ScreenBuilds>,
@@ -267,7 +265,6 @@ impl Session {
             config_hash,
             segmentation,
             dictionaries: Vec::new(),
-            spelling: crate::SpellingOverlay::default(),
             #[cfg(feature = "screen")]
             screens,
         }
@@ -370,16 +367,6 @@ impl Session {
         };
         self.config_hash = hash_config(&identity);
         Ok(self)
-    }
-
-    /// Gives the session the spelling decisions a person made in the project. They bind the grammar's language only and are no part of the grammar's or the configuration's identity: they change what `check` answers, never what parses.
-    pub fn with_spelling_overlay(mut self, overlay: crate::SpellingOverlay) -> Self {
-        self.spelling = overlay;
-        self
-    }
-
-    pub(crate) fn spelling_overlay(&self) -> &crate::SpellingOverlay {
-        &self.spelling
     }
 
     /// The language's letters, for telling a wrong-script letter from a right one.
@@ -567,6 +554,7 @@ impl Session {
                     }
                 })
                 .collect(),
+            spelling_marks: Vec::new(),
             timing: self.report.timing,
         }
     }
@@ -677,8 +665,22 @@ pub struct Ready {
     /// The Hunspell packs this session holds, one per language, in load order; absent when it holds none. A language here has no grammar: each language has one spelling source.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dictionaries: Vec<DictionaryEntry>,
+    /// The spelling-marks documents the service holds, one per language, in the order given; absent when it holds none. They are no part of `grammarId` or `configHash`, so a host that caches final `check` answers keys on each `sourceSha256`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spelling_marks: Vec<crate::SpellingMarksEntry>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timing: Option<LoadTiming>,
+}
+
+impl Ready {
+    /// This record for a service that holds `marks`: it lists them and adds the `spellingMarks` capability.
+    pub fn with_spelling_marks(mut self, marks: &crate::SpellingMarks) -> Self {
+        if !marks.is_empty() {
+            self.capabilities.push("spellingMarks".to_string());
+            self.spelling_marks = marks.entries();
+        }
+        self
+    }
 }
 
 /// One Hunspell pack a session holds, as its manifest names it.

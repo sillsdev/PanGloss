@@ -2293,6 +2293,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "spellingMarks": {
+          "description": "The spelling-marks documents the service holds, one per language, in the order given; absent when it holds none. They are no part of `grammarId` or `configHash`, so a host that caches final `check` answers keys on each `sourceSha256`.",
+          "items": {
+            "$ref": "#/definitions/SpellingMarksEntry"
+          },
+          "type": "array"
+        },
         "timing": {
           "anyOf": [
             {
@@ -4091,6 +4098,45 @@
       "required": [
         "start",
         "end"
+      ],
+      "type": "object"
+    },
+    "SpellingMarksEntry": {
+      "description": "What `ready.spellingMarks` shows for one document.",
+      "properties": {
+        "correct": {
+          "description": "How many forms are marked correct.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "incorrect": {
+          "description": "How many forms are marked incorrect.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "language": {
+          "description": "The language the marks bind to, as the session writes it.",
+          "type": "string"
+        },
+        "projectGuid": {
+          "description": "The FieldWorks project's guid, when the document names it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sourceSha256": {
+          "description": "SHA-256 hex of the document's canonical bytes. A host that caches final `check` answers keys on it, since the marks are no part of `grammarId` or `configHash`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "language",
+        "sourceSha256",
+        "correct",
+        "incorrect"
       ],
       "type": "object"
     },

@@ -108,6 +108,7 @@ fn wide_mpr_browser_payload_round_trips_supplied_generation() {
         "palasaaaaaai",
         &pg_service::CallCtx {
             cancel: &pg_service::CancelToken::new(),
+            marks: None,
         },
     );
     let analysis = parsed
@@ -209,7 +210,8 @@ fn every_service_transcript_replays_on_the_browser_session() {
     for path in paths {
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();
         let text = std::fs::read_to_string(&path).unwrap();
-        if !transcript::dictionaries_of(&text).is_empty() {
+        if !transcript::dictionaries_of(&text).is_empty() || !transcript::marks_of(&text).is_empty()
+        {
             skipped.push(name);
             continue;
         }
@@ -220,9 +222,11 @@ fn every_service_transcript_replays_on_the_browser_session() {
         };
         let xml = std::fs::read_to_string(project).unwrap();
         let host = PanGlossGrammar::new(&xml).expect("the transcript's grammar loads");
-        if let Err(failure) =
-            transcript::run_transcript(&mut in_process::InProcess(host.session()), &name, &text)
-        {
+        if let Err(failure) = transcript::run_transcript(
+            &mut in_process::InProcess(host.session(), Default::default()),
+            &name,
+            &text,
+        ) {
             panic!("{failure}");
         }
         replayed += 1;
@@ -230,7 +234,7 @@ fn every_service_transcript_replays_on_the_browser_session() {
     assert!(replayed >= 8, "only {replayed} transcripts replayed");
     assert_eq!(
         skipped,
-        ["dictionaries", "suggest-dictionary"],
-        "transcripts that load packs are skipped here: this host has no startup flag for them"
+        ["check-marks-document", "dictionaries", "suggest-dictionary"],
+        "transcripts that load packs or marks are skipped here: this host has no startup flag for them"
     );
 }

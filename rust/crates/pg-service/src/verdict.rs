@@ -302,7 +302,13 @@ fn push_unique(
 impl WordChecker for Session {
     fn check(&self, word: &str) -> WordCheck {
         let cancel = crate::CancelToken::new();
-        let verdict = self.check_word(word, &CallCtx { cancel: &cancel });
+        let verdict = self.check_word(
+            word,
+            &CallCtx {
+                cancel: &cancel,
+                marks: None,
+            },
+        );
         WordCheck {
             status: match verdict.status {
                 Status::Accepted => CheckStatus::Valid,

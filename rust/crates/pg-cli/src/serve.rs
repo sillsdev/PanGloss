@@ -14,6 +14,8 @@ use pg_service::{
 use pg_stats::WorkCap;
 use serde_json::{json, Value};
 
+pub(crate) mod spelling_marks;
+
 /// Wall-clock milliseconds of the snapshot read (json) or fwdata import, recorded by the grammar loader for `--timing`.
 pub(crate) static IMPORT_MS: AtomicU64 = AtomicU64::new(0);
 /// Wall-clock milliseconds of grammar compilation, recorded by the grammar loader for `--timing`.
@@ -34,6 +36,8 @@ pub(crate) struct ServeArgs {
     timing: bool,
     /// `(language, prefix)` of each `--dictionary`, in order given.
     dictionaries: Vec<(String, String)>,
+    /// `(language, path)` of each `--spelling-marks`, in order given.
+    spelling_marks: Vec<(String, String)>,
 }
 
 pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
@@ -46,6 +50,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
     let mut redundant_deletions_arg = None;
     let mut timing = false;
     let mut dictionaries = Vec::new();
+    let mut spelling_marks = Vec::new();
     for flag in cli.flags() {
         let value = flag.value.as_deref().unwrap_or_default();
         match flag.name {
@@ -57,6 +62,9 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
             "--timing" => timing = true,
             "--dictionary" => {
                 dictionaries.push(crate::analyze_text_cmd::parse_dictionary_arg(value)?)
+            }
+            "--spelling-marks" => {
+                spelling_marks.push(crate::serve::spelling_marks::parse_marks_arg(value)?)
             }
             "--work-cap" => work_cap = crate::parse_work_cap(value)?,
             "--word-mem-cap-mib" => word_mem_cap = crate::parse_word_mem_cap(value)?,
@@ -77,15 +85,16 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
         guess_arg,
         timing,
         dictionaries,
+        spelling_marks,
     })
 }
 
-/// What `serve` takes from a project load: the grammar, its load warnings, the trace metadata and the project's spelling decisions (empty for a snapshot or grammar XML).
+/// What `serve` takes from a project load: the grammar, its load warnings, the trace metadata and the spelling marks a FieldWorks project holds, as the document the loader reads (`None` for a snapshot, grammar XML, or a project with no marks).
 pub(crate) struct ServeLoad {
     pub grammar: Arc<pg_grammar::model::Grammar>,
     pub warnings: Vec<pg_snapshot::Warning>,
     pub metadata: pg_service::rich_trace::TraceMetadata,
-    pub spellings: Vec<pg_fwdata::WordformSpelling>,
+    pub marks: Option<pg_service::MarksDocument>,
 }
 
 pub(crate) fn load_grammar_for_serve(path: &str) -> Result<ServeLoad, String> {
@@ -95,11 +104,18 @@ pub(crate) fn load_grammar_for_serve(path: &str) -> Result<ServeLoad, String> {
         .metadata
         .ok_or_else(|| "rich trace metadata was not captured".to_string())?;
     crate::grammar_health::echo_substrate_report(&loaded.substrate);
+    let marks = crate::serve::spelling_marks::document_of_project(
+        &loaded.wordform_spellings,
+        metadata
+            .vernacular_writing_systems
+            .first()
+            .map(String::as_str),
+    );
     Ok(ServeLoad {
         grammar: loaded.grammar,
         warnings: loaded.warnings,
         metadata,
-        spellings: loaded.wordform_spellings,
+        marks,
     })
 }
 
@@ -131,7 +147,7 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
         grammar,
         warnings,
         metadata,
-        spellings,
+        marks: project_marks,
     } = match load_grammar_for_serve(&parsed.project) {
         Ok(loaded) => loaded,
         Err(e) => {
@@ -165,8 +181,7 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             }),
             metadata,
         },
-    )
-    .with_spelling_overlay(spelling_overlay(&spellings));
+    );
     let session = match hold_dictionaries(session, &parsed.dictionaries) {
         Ok(session) => Arc::new(session),
         Err(refused) => {
@@ -178,7 +193,14 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
         eprintln!("pangloss serve: {message}");
         return fatal(crate::cli_error::GRAMMAR_LOAD_FAILED, &message);
     }
-    if emit(&session.ready()).is_err() {
+    let marks = match hold_spelling_marks(&session, project_marks, &parsed.spelling_marks) {
+        Ok(marks) => marks,
+        Err(refused) => {
+            eprintln!("pangloss serve: {}", refused.message);
+            return fatal_refusal(&refused);
+        }
+    };
+    if emit(&session.ready().with_spelling_marks(&marks)).is_err() {
         return ExitCode::FAILURE;
     }
 
@@ -194,7 +216,7 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
         let (response, stop) = match item {
             Framed::Line(buf) => match std::str::from_utf8(&buf) {
                 Ok(line) if line.trim().is_empty() => continue,
-                Ok(line) => handle_line(&session, line.trim()),
+                Ok(line) => handle_line(&session, &marks, line.trim()),
                 Err(_) => (
                     refusal(ErrorCode::MalformedJson, "request line is not valid UTF-8"),
                     false,
@@ -217,15 +239,41 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
     }
 }
 
-/// The project's spelling decisions as the service holds them.
-fn spelling_overlay(spellings: &[pg_fwdata::WordformSpelling]) -> pg_service::SpellingOverlay {
-    pg_service::SpellingOverlay::new(spellings.iter().map(|s| {
-        let mark = match s.status {
-            pg_fwdata::SpellingStatus::Correct => pg_service::SpellingMark::Approved,
-            pg_fwdata::SpellingStatus::Incorrect => pg_service::SpellingMark::Rejected,
-        };
-        (s.form.as_str(), mark)
-    }))
+/// Binds the marks a FieldWorks project holds and each `--spelling-marks` document to the session's spelling sources. The project's marks are derived, not asked for: marks no source holds, or that a `--spelling-marks` document for the same language replaces, are dropped with a stderr warning and `serve` still starts. An explicit document for a language no source holds, or two for one language, is a refusal naming it.
+fn hold_spelling_marks(
+    session: &Session,
+    project: Option<pg_service::MarksDocument>,
+    files: &[(String, String)],
+) -> Result<pg_service::SpellingMarks, ErrorBody> {
+    let mut documents: Vec<pg_service::MarksDocument> = Vec::new();
+    for (language, path) in files {
+        documents.push(
+            crate::serve::spelling_marks::read_marks_file(language, path).map_err(|message| {
+                ErrorBody::new(ErrorCode::BadRequest, message)
+                    .with_field("language", language.as_str())
+            })?,
+        );
+    }
+    if let Some(derived) = project {
+        let replaced = documents
+            .iter()
+            .any(|d| d.language.eq_ignore_ascii_case(&derived.language));
+        let language = derived.language.clone();
+        if replaced {
+            eprintln!(
+                "pangloss serve: the project's spelling marks for {language:?} are replaced by the --spelling-marks document for it"
+            );
+        } else if let Err(refused) = pg_service::SpellingMarks::bind(session, vec![derived.clone()])
+        {
+            eprintln!(
+                "pangloss serve: the project's spelling marks are not used: {}",
+                refused.message
+            );
+        } else {
+            documents.insert(0, derived);
+        }
+    }
+    pg_service::SpellingMarks::bind(session, documents)
 }
 
 /// Loads each `--dictionary` pack and gives them to `session`; a pack that does not load, or a second source for a language, is a refusal that names it.
@@ -329,7 +377,14 @@ fn answer_cancel(session: &Session, line: &[u8]) -> Option<Value> {
     }
     let request = Request::from_line(text).ok()?;
     let token = CancelToken::new();
-    let response = pg_service::handle(session, request, &CallCtx { cancel: &token });
+    let response = pg_service::handle(
+        session,
+        request,
+        &CallCtx {
+            cancel: &token,
+            marks: None,
+        },
+    );
     Some(to_json(&response))
 }
 
@@ -353,7 +408,7 @@ fn peek_op(line: &str) -> Option<String> {
 const SHUTDOWN: &str = "shutdown";
 
 /// Returns the response line and whether the process should exit after writing it.
-fn handle_line(session: &Session, line: &str) -> (Value, bool) {
+fn handle_line(session: &Session, marks: &pg_service::SpellingMarks, line: &str) -> (Value, bool) {
     if peek_op(line).as_deref() == Some(SHUTDOWN) {
         return match Request::id_of_line(line) {
             Ok(id) => (to_json(&Response::Bye(Bye { id })), true),
@@ -362,7 +417,14 @@ fn handle_line(session: &Session, line: &str) -> (Value, bool) {
     }
     let cancel = CancelToken::new();
     let response = match Request::from_line(line) {
-        Ok(request) => pg_service::handle(session, request, &CallCtx { cancel: &cancel }),
+        Ok(request) => pg_service::handle(
+            session,
+            request,
+            &CallCtx {
+                cancel: &cancel,
+                marks: Some(marks),
+            },
+        ),
         Err(refused) => *refused,
     };
     (to_json(&response), false)

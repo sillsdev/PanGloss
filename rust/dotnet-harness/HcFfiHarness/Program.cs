@@ -4,7 +4,7 @@
 // why this stands in for the (unreachable on this machine) net48 FieldWorks-style host.
 //
 // Usage: HcFfiHarness <path-to-pangloss_ffi.dll> <indonesian-hc.xml> <indonesian-words.txt>
-// (ABI 5: parses go through hc_service_call, the one JSON entry point.)
+// (ABI 6: hc_service_open takes a sources JSON object; parses go through hc_service_call, the one JSON entry point.)
 
 using System.Runtime.InteropServices;
 using System.Text;
@@ -79,7 +79,7 @@ IntPtr service;
 Native.HcResultBuf readyBuf;
 unsafe
 {
-    int openCode = Native.hc_service_open(handle, out service, out readyBuf, out Native.HcError openErr);
+    int openCode = Native.hc_service_open(handle, null, UIntPtr.Zero, out service, out readyBuf, out Native.HcError openErr);
     if (openCode != 0)
     {
         Console.Error.WriteLine($"[harness] hc_service_open FAILED: code={openCode}, message={Native.ReadMessage(openErr.Message)}");
@@ -158,7 +158,7 @@ internal static class Native
     public static extern void hc_grammar_free(IntPtr handle);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
-    public static unsafe extern int hc_service_open(IntPtr grammar, out IntPtr service, out HcResultBuf ready, out HcError err);
+    public static unsafe extern int hc_service_open(IntPtr grammar, byte* sourcesJson, UIntPtr sourcesLen, out IntPtr service, out HcResultBuf ready, out HcError err);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
     public static unsafe extern int hc_service_call(IntPtr service, byte* requestUtf8, UIntPtr len, out HcResultBuf outBuf);

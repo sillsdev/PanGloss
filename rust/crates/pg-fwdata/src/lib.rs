@@ -67,7 +67,7 @@ pub struct ImportReport {
     /// Analyses retained in FieldWorks wordforms; grammar compilation does not consume them.
     pub stored_analyses: Vec<StoredAnalysis>,
     /// The wordforms a person marked correct or incorrect; see [`WordformSpelling`].
-    pub wordform_spellings: Vec<WordformSpelling>,
+    pub wordform_spellings: WordformSpellings,
 }
 
 /// What a person decided about a wordform's spelling in FieldWorks; a wordform left undecided is not listed.
@@ -75,6 +75,21 @@ pub struct ImportReport {
 pub enum SpellingStatus {
     Correct,
     Incorrect,
+}
+
+/// The marks of a project and the guid of its `LangProject`, which a marks document names as its provenance. Reads as the slice of marks.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WordformSpellings {
+    /// The `LangProject` guid; absent when the project has no language project record.
+    pub project_guid: Option<String>,
+    pub marks: Vec<WordformSpelling>,
+}
+
+impl std::ops::Deref for WordformSpellings {
+    type Target = [WordformSpelling];
+    fn deref(&self) -> &[WordformSpelling] {
+        &self.marks
+    }
 }
 
 /// One FieldWorks wordform with a decided `SpellingStatus`, by its form in the default vernacular writing system.

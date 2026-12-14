@@ -9,7 +9,7 @@ use std::ffi::c_void;
 
 use std::sync::Arc;
 
-use pg_service::{CallCtx, CancelToken, Response, Session};
+use pg_service::{CallCtx, CancelToken, Response, Session, Sources, SpellingMarks};
 
 use crate::error::{
     clear_error, panic_message, set_error, write_buf, write_empty_buf, HcError, HcResultBuf,
@@ -23,6 +23,8 @@ pub type HcServiceHandle = *mut c_void;
 struct ServiceHandle {
     /// Shares the session of the `HcGrammarHandle` it was opened on, so it needs nothing from that handle afterwards.
     session: Arc<Session>,
+    /// The spelling marks given at open. They live here, not in the session, so services on one grammar can hold different marks while sharing its verdict cache and lexicon.
+    marks: SpellingMarks,
 }
 
 // Compile-time proof the handle is Send + Sync, so concurrent `hc_service_call`s are sound.
@@ -40,16 +42,21 @@ fn bytes_of<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
     }
 }
 
-/// `hc_service_open(HcGrammarHandle grammar, HcServiceHandle* out, HcResultBuf* ready, HcError* err)`.
-/// Opens a service on a loaded grammar. On success `*out` is the service and `*ready` the UTF-8 `ready` JSON record
-/// (free it with `hc_buf_free`); the host reads `capabilities` and `schemaVersion` from it before sending anything.
+/// `hc_service_open(HcGrammarHandle grammar, const uint8_t* sources_json, size_t sources_len, HcServiceHandle* out, HcResultBuf* ready, HcError* err)`.
+/// Opens a service on a loaded grammar. `sources_json` is one UTF-8 JSON object of sources, `{"spellingMarks":[<pangloss-spelling-marks/v1 document>, ...]}`
+/// (null or length 0 means none); a source that is malformed, or binds to a language no spelling source holds, fails the open with
+/// `HC_ERR_INVALID_ARG` and the reason in `err`. On success `*out` is the service and `*ready` the UTF-8 `ready` JSON record
+/// (free it with `hc_buf_free`); the host reads `capabilities` and `schemaVersion` from it before sending anything, and `spellingMarks` lists each document's `sourceSha256`.
 ///
 /// # Safety
-/// `grammar` must be a live handle from `hc_grammar_load`; it may be freed once this call returns. `out`, `ready` and `err` must
+/// `grammar` must be a live handle from `hc_grammar_load`; it may be freed once this call returns. `sources_json` must address
+/// `sources_len` readable bytes (null only if the length is 0). `out`, `ready` and `err` must
 /// be valid writable storage (`ready` and `err` may be null if the host does not want them).
 #[no_mangle]
 pub unsafe extern "C" fn hc_service_open(
     grammar: HcGrammarHandle,
+    sources_json: *const u8,
+    sources_len: usize,
     out: *mut HcServiceHandle,
     ready: *mut HcResultBuf,
     err: *mut HcError,
@@ -71,10 +78,30 @@ pub unsafe extern "C" fn hc_service_open(
                     "hc_service_open: grammar handle is null".to_string(),
                 ));
             };
+            if sources_len > 0 && sources_json.is_null() {
+                return Err((
+                    HC_ERR_NULL_ARG,
+                    "hc_service_open: sources_json is null but its length is not 0".to_string(),
+                ));
+            }
+            let text = std::str::from_utf8(bytes_of(sources_json, sources_len)).map_err(|_| {
+                (
+                    HC_ERR_UTF8,
+                    "hc_service_open: sources_json is not UTF-8".to_string(),
+                )
+            })?;
             let session = Arc::clone(&handle.session);
-            let ready_json =
-                serde_json::to_vec(&session.ready()).expect("the ready record serializes");
-            Ok((Box::new(ServiceHandle { session }), ready_json))
+            let marks = Sources::from_json(text)
+                .and_then(|sources| sources.bind_marks(&session))
+                .map_err(|refused| {
+                    (
+                        HC_ERR_INVALID_ARG,
+                        format!("hc_service_open: {}", refused.message),
+                    )
+                })?;
+            let ready_json = serde_json::to_vec(&session.ready().with_spelling_marks(&marks))
+                .expect("the ready record serializes");
+            Ok((Box::new(ServiceHandle { session, marks }), ready_json))
         });
     match result {
         Ok(Ok((service, ready_json))) => {
@@ -123,8 +150,14 @@ pub unsafe extern "C" fn hc_service_call(
         // SAFETY: `handle` is a live service (documented precondition).
         let service = unsafe { &*(handle as *const ServiceHandle) };
         let cancel = CancelToken::new();
-        let response =
-            pg_service::handle_line(&service.session, text, &CallCtx { cancel: &cancel });
+        let response = pg_service::handle_line(
+            &service.session,
+            text,
+            &CallCtx {
+                cancel: &cancel,
+                marks: Some(&service.marks),
+            },
+        );
         Ok(response_bytes(&response))
     });
     match result {

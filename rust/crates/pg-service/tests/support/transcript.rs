@@ -42,6 +42,19 @@ pub fn dictionaries_of(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The marks documents a transcript names in its header, one `# marks: <language>=<path>` per document, the path relative to the `pg-service` crate. An adapter that cannot hold marks skips the transcript.
+pub fn marks_of(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .map_while(|line| {
+            let line = line.trim();
+            (line.is_empty() || line.starts_with('#')).then_some(line)
+        })
+        .filter_map(|line| line.strip_prefix("# marks:"))
+        .filter_map(|spec| spec.trim().split_once('='))
+        .map(|(language, path)| (language.to_string(), path.to_string()))
+        .collect()
+}
+
 /// What `# requires:` may name: the serve ops (`screen` only in a build that has it) and `lexicon-calls`. A typo would otherwise skip its block silently.
 const KNOWN_TAGS: &[&str] = &[
     "parse",
@@ -57,6 +70,7 @@ const KNOWN_TAGS: &[&str] = &[
     "cancel",
     "screen",
     "lexicon-calls",
+    "spellingMarks",
 ];
 
 /// Replays `text` against `adapter`. `Err` names the file line and both sides of the first mismatch.

@@ -168,6 +168,7 @@ impl PanGlossGrammar {
                         word,
                         &CallCtx {
                             cancel: &CancelToken::new(),
+                            marks: None,
                         },
                     );
                     let check_ms = start.elapsed().as_secs_f64() * 1000.0;
@@ -323,6 +324,7 @@ impl PanGlossGrammar {
             word,
             &CallCtx {
                 cancel: &CancelToken::new(),
+                marks: None,
             },
         )))
     }
