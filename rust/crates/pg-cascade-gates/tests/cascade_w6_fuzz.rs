@@ -733,6 +733,28 @@ fn a_substitution_rescans_the_edited_string_and_matches_hc() {
     }
 }
 
+/// A feature-change rule whose focus accepts only what an earlier rule wrote: the closure restricts each rule to the rows its focus accepts, and must still carry the earlier rule's image into the later one, so the screen answers `yes` for every word HC parses (#1174).
+#[test]
+fn a_rule_fed_by_the_image_of_an_earlier_rule_keeps_the_words_hc_parses() {
+    let classes = [
+        seg_class("ncA", &[0]),
+        seg_class("ncT", &[1]),
+        seg_class("ncK", &[2]),
+    ];
+    let roots = ["ata", "aaa", "tat", "kat"];
+    for order in ["simultaneous", "leftToRightIterative"] {
+        let strata = [linear(vec![], &roots)];
+        let base = xml(&[&["a"], &["t"], &["k"]], None, &strata);
+        let rules = [
+            rewrite("prAT", order, "ncA", Some("ncT"), (None, None)),
+            rewrite("prTK", order, "ncT", Some("ncK"), (None, None)),
+        ];
+        let x = with_rules(&base, &classes, &rules, &["prAT", "prTK"]);
+        let analysed = agree_everywhere(&x, 4);
+        assert!(analysed >= 3, "{order}: {analysed}");
+    }
+}
+
 #[test]
 fn the_subrules_of_one_rule_all_apply_and_match_hc() {
     let classes = [seg_class("ncT", &[1])];
