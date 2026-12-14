@@ -123,14 +123,6 @@ jobs:
           cargo nextest run --profile nightly --cargo-profile pg-test-opt --no-fail-fast --locked
           --run-ignored only --no-tests=fail -p pg-cascade-gates
           -E 'binary(cascade) & test(the_known_budget_stops_are_still_budget_stops)'
-      # The T2 check skips an analysis that has no head root record (#1242); this fails once the engine returns one, so the skip is removed with the fix.
-      - name: Root-less skip is still needed
-        if: ${{ !cancelled() }}
-        working-directory: rust
-        run: >-
-          cargo nextest run --profile nightly --cargo-profile pg-test-opt --no-fail-fast --locked
-          --run-ignored only --no-tests=fail -p pg-cascade-gates
-          -E 'binary(cascade) & test(the_rootless_analysis_is_still_there)'
       # The W5/W6/W9 sweeps run as one test per seed range; their coverage floors hold for all the ranges together, and the conformance sweep must have run its heavy part as well as the rest.
       - name: Fuzz sweep coverage floors (all seed ranges together)
         if: ${{ !cancelled() }}

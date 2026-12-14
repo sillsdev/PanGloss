@@ -142,3 +142,5 @@ mod work_cap_getter;
 mod xample_migration_differential_gate;
 #[path = "../zero_width_morph_identity.rs"]
 mod zero_width_morph_identity;
+#[path = "../zero_width_root_morph.rs"]
+mod zero_width_root_morph;
