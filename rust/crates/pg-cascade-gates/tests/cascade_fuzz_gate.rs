@@ -371,19 +371,3 @@ fn the_fuzz_parts_run_every_seed_of_a_window_exactly_once() {
         );
     }
 }
-
-#[test]
-#[ignore = "TEMP measurement"]
-fn temp_measure_shape() {
-    use cascade_fuzz::features::WidthClass;
-    let (mut n, mut inb, mut shape, mut shape_refused) = (0u64, 0u64, 0u64, 0u64);
-    for seed in 382_000u64..397_000 {
-        let g = cascade_fuzz::gen::generate(&cascade_fuzz::gen::Plan::for_seed(seed));
-        n += 1;
-        let m = cascade_fuzz::allowance::shape_matches(&g);
-        if g.refusal.is_some() { if m { shape_refused += 1; } continue; }
-        if g.width == WidthClass::InBound { inb += 1; if m { shape += 1; if matches!(seed, 394931 | 395403) { println!("known seed {seed} matches"); } } }
-        else if m { println!("wide match {seed}"); }
-    }
-    println!("MEASURE seeds {n} inbound {inb} shape {shape} shape_refused {shape_refused}");
-}
