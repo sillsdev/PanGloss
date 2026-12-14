@@ -40,6 +40,50 @@ fn inventory_counts_the_pairs_per_source_and_lists_the_skipped_rules() {
     assert_eq!(block["skippedTruncated"], false, "{answer}");
 }
 
+/// `WITH_PAIRS` plus one rule `k to t` on the stratum and `orphans` rules on no stratum.
+fn with_rules(orphans: usize) -> String {
+    let rule = |id: &str| {
+        format!("<PhonologicalRule id=\"{id}\"><Name>{id}</Name><PhoneticInput><PhoneticSequence><Segment segment=\"segK\" /></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment=\"segT\" /></PhoneticSequence></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>")
+    };
+    let mut rules = rule("k-to-t");
+    for i in 0..orphans {
+        rules.push_str(&rule(&format!("orphan{i}")));
+    }
+    WITH_PAIRS
+        .replace(
+            "<NaturalClasses></NaturalClasses>",
+            &format!("<NaturalClasses></NaturalClasses><PhonologicalRuleDefinitions>{rules}</PhonologicalRuleDefinitions>"),
+        )
+        .replace(
+            "<Stratum characterDefinitionTable=\"table1\">",
+            "<Stratum characterDefinitionTable=\"table1\" phonologicalRules=\"k-to-t\">",
+        )
+}
+
+#[test]
+fn inventory_pins_a_rule_pair_and_a_skip_reason() {
+    let answer = ask(&session(&with_rules(1)), json!({"op": "inventory"}));
+    let block = &answer["phonetic"];
+    assert_eq!(block["pairs"]["rule"], 1, "{answer}");
+    assert_eq!(block["pairs"]["multigraph"], 2, "{answer}");
+    assert_eq!(
+        block["skipped"],
+        json!([{"rule": "orphan0", "reason": "noStratum"}]),
+        "{answer}"
+    );
+    assert_eq!(block["skippedTruncated"], false, "{answer}");
+}
+
+#[test]
+fn inventory_lists_at_most_200_skipped_rules_and_says_when_it_cut() {
+    let at_cap = ask(&session(&with_rules(200)), json!({"op": "inventory"}));
+    assert_eq!(at_cap["phonetic"]["skipped"].as_array().unwrap().len(), 200);
+    assert_eq!(at_cap["phonetic"]["skippedTruncated"], false);
+    let over = ask(&session(&with_rules(201)), json!({"op": "inventory"}));
+    assert_eq!(over["phonetic"]["skipped"].as_array().unwrap().len(), 200);
+    assert_eq!(over["phonetic"]["skippedTruncated"], true);
+}
+
 #[test]
 fn a_grammar_with_no_pairs_has_zero_counts_and_the_block_is_present() {
     let answer = ask(&session(NO_PAIRS), json!({"op": "inventory"}));

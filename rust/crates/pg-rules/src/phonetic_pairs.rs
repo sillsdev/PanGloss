@@ -119,9 +119,7 @@ impl SkipReason {
             SkipReason::IdOutsideTable => "idOutsideTable",
         }
     }
-}
 
-impl SkipReason {
     /// Every code [`SkipReason::code`] returns, for a contract that lists them.
     pub const CODES: [&'static str; 11] = [
         "metathesis",
