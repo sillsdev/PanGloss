@@ -130,7 +130,13 @@ edge-cases/metathesis-context-and-middle-restored-optional
 edge-cases/simultaneous-partial-segment-focus
 
 # edge-cases/nullable-copy-partition-ltr and -rtl -- the word `kkb`: the single deletion star reads ROOT_reject+SUFFIX_reject, which `pangloss generate` produces in both directions
-# (mk + mkmkb, then delete m); the fixture says the reference is right. PanGloss#1036, docs/divergences/141-deletion-star.md; the cargo gate records it as a `pangloss_expectations`
-# entry, which the C# driver cannot read. The fixture's kkb rows with the owner ruling (sillsdev/machine#679) are on fpc main; drop these entries at the pin bump past them.
+# (mk + mkmkb, then delete m). The suite now grades it as a `reference-defect` row (sillsdev/machine#679) with that `intended` answer; the C# driver
+# grades words.yaml and cannot read `intended`. PanGloss#1036, docs/divergences/141-deletion-star.md.
 edge-cases/nullable-copy-partition-ltr
 edge-cases/nullable-copy-partition-rtl
+
+# edge-cases/compound-metathesis-root-drop (word `aspa`) and edge-cases/simultaneous-rule-deleted-node-shift (word `bmn`) -- `reference-defect` rows
+# whose `intended` answer comes from an unmerged Machine fix (sillsdev/machine#500, PanGloss#1242; sillsdev/machine#691 and #692, PanGloss#1245). PanGloss answers
+# as intended; the C# driver grades words.yaml and cannot read `intended`. docs/divergences/144-reference-defects-awaiting-machine-fixes.md.
+edge-cases/compound-metathesis-root-drop
+edge-cases/simultaneous-rule-deleted-node-shift

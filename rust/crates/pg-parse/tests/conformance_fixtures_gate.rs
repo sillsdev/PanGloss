@@ -14,12 +14,39 @@ use pg_parse::Morpher;
 type PendingRow = (&'static str, &'static str, &'static str);
 
 /// Known gaps. The gate tolerates a listed row's mismatch only while PanGloss gives exactly the pinned wrong answer, so a regression to a different wrong answer fails, and an entry fails once PanGloss answers the row. The fixing PR removes its entry and, because PanGloss then differs from `words.yaml`, adds the fixture to `known-conformance-divergences.txt`.
-// The `infix-split-root-allomorph-environment` row waits for PanGloss#1141 (a circumfix's merged environment over the whole span). The row leaves when its issue lands.
-const PENDING_REFERENCE_DEFECT_ROWS: &[PendingRow] = &[(
-    "edge-cases/infix-split-root-allomorph-environment ðíóééïòêòëîì",
-    "[]",
-    "PanGloss#1141",
-)];
+// The `infix-split-root-allomorph-environment` row waits for PanGloss#1141 (a circumfix's merged environment over the whole span). The `xsub` row of `convergent-deletion-optional-reduplication` waits for PanGloss#1135 (two subrules that each need the other's restored copy). The four `underspecified-phoneme-cells-featureless` rows wait for PanGloss#1260 (featureless letters). A row leaves when its issue lands.
+const PENDING_REFERENCE_DEFECT_ROWS: &[PendingRow] = &[
+    (
+        "edge-cases/infix-split-root-allomorph-environment ðíóééïòêòëîì",
+        "[]",
+        "PanGloss#1141",
+    ),
+    (
+        "edge-cases/convergent-deletion-optional-reduplication êé",
+        "[]",
+        "PanGloss#1135",
+    ),
+    (
+        "edge-cases/underspecified-phoneme-cells-featureless non",
+        "[\"R2_featureless|[gnqz][egoq][gnqz]\"]",
+        "PanGloss#1260",
+    ),
+    (
+        "edge-cases/underspecified-phoneme-cells-featureless noq",
+        "[\"R3_featureless|[gnqz][egoq][egiknoqtyz]\"]",
+        "PanGloss#1260",
+    ),
+    (
+        "edge-cases/underspecified-phoneme-cells-featureless kity",
+        "[\"R1_rulemembership|[gkq][giqy][gqt][giqy]\"]",
+        "PanGloss#1260",
+    ),
+    (
+        "edge-cases/underspecified-phoneme-cells-featureless gkity",
+        "[\"R2_rulemembership|[egiknoqtyz][gkq][giqy][gqt][giqy]\"]",
+        "PanGloss#1260",
+    ),
+];
 
 /// Whether the pending list tolerates `got` as the wrong answer of the row `key`.
 fn pending_tolerates(pending: &[PendingRow], key: &str, got: &str) -> bool {
@@ -678,7 +705,7 @@ fn a_right_to_left_boundary_after_the_middle_node_stays_out_of_the_later_switch_
 fn w91_affix_shapes_covered_by_upstream_fixtures() {
     // Named pins search both roots whatever the run's claimed scope: docs/design/fixture-pins.md
     let austronesian = require_fixture("languages", "metathesis-phase-isolation");
-    let truncate = require_fixture("edge-cases", "truncate-morphotactic");
+    let truncate = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
 
     let g = std::sync::Arc::new(pg_grammar::load(&austronesian.load_grammar_xml()).unwrap());
     let morpher = Morpher::new(g.clone(), usize::MAX);
@@ -703,12 +730,10 @@ fn w91_affix_shapes_covered_by_upstream_fixtures() {
 
     let g2 = std::sync::Arc::new(pg_grammar::load(&truncate.load_grammar_xml()).unwrap());
     let morpher2 = Morpher::new(g2.clone(), usize::MAX);
-    // "gas" has two distinct analyses (direct + chained), per that fixture's words.yaml note.
-    let gas = morpher2.parse_word("gas").signature();
-    assert_eq!(
-        gas, "++|gas;+|gas",
-        "gas must yield both the direct and chained analyses"
-    );
+    // The suite folded the old `truncate-morphotactic` into this fixture; its `tm` cell keeps the two truncations.
+    // xp = sag + mruleTruncTrail (the trailing g is truncated); pv = sag + mruleTruncLead (the leading fricative is truncated).
+    assert_eq!(morpher2.parse_word("xp").signature(), "+|xp");
+    assert_eq!(morpher2.parse_word("pv").signature(), "+|pv");
 }
 
 const ORACLE_KINDS: &[&str] = &[

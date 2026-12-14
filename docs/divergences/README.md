@@ -21,7 +21,7 @@ defect. A row is confirmed when a `sillsdev/machine` issue names the defect and 
 suite's `status.yaml` carries a `reference-defect` row for the word. Every such difference is a
 **temporary** entry here (status "remove when machine#N lands and the oracle pin moves"), its fixture
 pins the intended answer, and the harness grades those words against the intended answer instead of
-`hc.dll`'s row. Entries 132, 137, 138, 139 and 142 are of this kind.
+`hc.dll`'s row. Entries 132, 137, 138, 139, 142 and 144 are of this kind.
 
 ## What counts as an entry
 
@@ -94,6 +94,7 @@ hc.dll was built for the fully featured end. Where its behaviour on a featureles
 | 141 | [PanGloss undoes a one-segment deletion as "any number of copies"; hc.dll puts back at most one per place and pass](141-deletion-star.md) | behavioural (finds readings hc.dll misses) | temporary: remove when the Machine change giving deletion unapplication `Annotation.Iterative` lands and the oracle pin moves | `NarrowAnalysisRewriteRuleSpec.Unapply`, `AnalysisRewriteRule`, `TraversalMethodBase.Advance` | `pg-rules/src/rewrite.rs` (`star_deletion`, `del_reapps`, `same_star`), `pg-fst/src/traverse.rs`, `pg-parse/src/root_trie.rs`, `overlay.rs` | `pg-parse/tests/deletion_unapplication_pruning.rs`; `pg-conformance-fixtures` `kana`, `t`, `deletion-dead-trigger-stack` |
 | 142 | [hc.dll checks a compound non-head root's stem name against the whole word's features; PanGloss checks it against the features of the member the root sits in](142-compound-nonhead-stem-name.md) | behavioural (C# defect, machine#663) | temporary: remove when machine#663 lands and the oracle pin moves | `RootAllomorph.CheckAllomorphConstraints` (`RootAllomorph.cs`) | `pg-rules/src/validity.rs` (`stem_name_scope`) | suite `edge-cases/compound-nonhead-stem-name`; `compound_nonhead_stem_name.rs`; `compound_member_features.rs` |
 | 143 | [A compound rule can let its non-head carry affixes (FieldWorks LT-22721 options); hc.dll takes only a bare root](143-compound-non-head-before-compounding.md) | behavioural (opt-in extension, finds readings hc.dll cannot) | permanent unless Machine adds the option | `AnalysisCompoundingRule.Apply` (`AnalysisCompoundingRule.cs:61-66`), `SynthesisCompoundingRule.Apply` | `pg-grammar/src/compile/compounding.rs`, `pg-grammar/src/load.rs`; engine in `pg-rules/src/morph.rs` follows | `pg-grammar` `load::tests`; `pg-snapshot` `morphology::tests` |
+| 144 | [Three suite reference-defect cases where the reference gives a wrong or missing answer and the Machine fix is not merged](144-reference-defects-awaiting-machine-fixes.md) | behavioural (C# defects) | temporary: remove each case when its Machine fix lands and the oracle pin moves |
 
 ## Retired entries
 
