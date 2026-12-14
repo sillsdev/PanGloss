@@ -26,10 +26,6 @@ use crate::StopReason;
 const VERSION: u32 = 1;
 const REQUEST_FIELDS: [&str; 6] = ["words", "limit", "word", "stem", "class", "timeoutMs"];
 const ERROR_CODES: [&str; 3] = ["bad_request", "lexicon_unavailable", "internal"];
-/// Choices per word when the request names no `limit`.
-pub const DEFAULT_LIMIT: usize = 3;
-/// Most choices per word a request may ask for.
-pub const MAX_LIMIT: usize = 5;
 /// Most words one proposals request carries; a server bound, not a request field.
 pub const MAX_WORDS: usize = 500;
 /// Most (analysis word, class) syntheses one word's proposal tries; the rest are counted in `classesNotTried`.
@@ -43,7 +39,7 @@ pub struct StemsRequest {
     /// Proposals: the unknown words, each in NFC, NFD or a mix, not empty, at most 64 characters, no whitespace; 1 to 500 of them. A single word is a list of one. Not with `word`, `stem` or `class`.
     #[serde(default)]
     pub words: Option<Vec<String>>,
-    /// Proposals: most choices per word, 1 to 5; absent is 3.
+    /// Proposals: most choices per word, at least 1; absent is every choice found, within the deadline.
     #[serde(default)]
     pub limit: Option<usize>,
     /// Preview: the word, with `stem` and `class`.
@@ -85,10 +81,8 @@ impl OpRequest for StemsRequest {
                 for (at, word) in words.iter().enumerate() {
                     one_word(&format!("words[{at}]"), word)?;
                 }
-                if let Some(limit) = self.limit.filter(|n| !(1..=MAX_LIMIT).contains(n)) {
-                    return Err(format!(
-                        "\"limit\" must be an integer from 1 to {MAX_LIMIT}; it is {limit}"
-                    ));
+                if self.limit == Some(0) {
+                    return Err("\"limit\" must be an integer of at least 1; leave it out for every choice found".to_string());
                 }
             }
             (Some(_), _, _, _) => {
@@ -170,14 +164,15 @@ pub struct StemParse {
     pub root_index: Option<u32>,
 }
 
-/// One way to store the word: a stem, its class and the parse the word gets with it.
+/// One way to store the word: a stem, the classes that fit it, best first, and the parse the word gets with the best of them.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct StemChoice {
     /// The stem, in NFC.
     pub stem: String,
-    /// The class, as the roots file (`LexiconDocument.signatures`) holds it, so the entry can be written as it is.
-    pub class: StemClass,
+    /// The classes under which the word parses with this stem, best first (fewest morphemes, then the class most entries have, then the class id), as the roots file (`LexiconDocument.signatures`) holds each so the entry can be written as it is. Saving writes one of them; the host picks. Never empty. A proposal stopped early by `limit` may list fewer classes for its stem than a full search finds.
+    pub classes: Vec<StemClass>,
+    /// The parse with the first class.
     pub parse: StemParse,
 }
 
@@ -242,7 +237,7 @@ pub struct StemsAnswer {
     /// Why there is nothing to add, when `status` is `accepted`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<StemsReason>,
-    /// A proposal: at most `limit` (default 3), best first: fewest morphemes, then the class most entries have, then the class id; one per stem and class. A preview: the one stem and class when the word parses with them, else empty.
+    /// A proposal: one choice per stem, every one found (at most `limit` when the request names it), best first: fewest morphemes, then the most entries in its best class, then the class id, then the stem. A preview: the one stem, with the one class, when the word parses with them, else empty.
     pub choices: Vec<StemChoice>,
     /// True when the search finished.
     pub complete: bool,
@@ -257,7 +252,7 @@ pub struct StemsAnswer {
     pub classes_not_tried: Option<usize>,
 }
 
-const CHOICE_FIELDS: [&str; 3] = ["stem", "class", "parse"];
+const CHOICE_FIELDS: [&str; 3] = ["stem", "classes", "parse"];
 const CLASS_FIELDS: [&str; 7] = [
     "id",
     "pos",
@@ -290,13 +285,12 @@ pub fn describe() -> Value {
             StopReason::ClassesCapped,
         ]),
         "limits": {
-            "choices": MAX_LIMIT,
             "words": MAX_WORDS,
             "timeoutMs": MAX_TIMEOUT_MS,
             "wordChars": MAX_WORD_CHARS,
             "wildcardSynthesis": MAX_WILDCARD_SYNTH,
         },
-        "defaults": {"timeoutMs": DEFAULT_TIMEOUT_MS, "limit": DEFAULT_LIMIT},
+        "defaults": {"timeoutMs": DEFAULT_TIMEOUT_MS},
     })
 }
 
@@ -454,9 +448,11 @@ fn writable(grammar: &pg_grammar::model::Grammar, stem: &str) -> bool {
     pg_lexicon::validate_shape(grammar, &nfd).is_ok()
 }
 
-/// A choice before the best are picked.
+/// A stem in one class, before the classes of a stem are gathered.
 struct Ranked {
-    choice: StemChoice,
+    stem: String,
+    class: StemClass,
+    parse: StemParse,
 }
 
 /// A reading's stem and class: a wildcard root's stem and class, or an authored lexical pattern's guess in the exact class of the pattern's entry when the catalog holds that class. A guess from a pattern whose class the catalog lacks gives none: every wildcard of its part of speech covers the stem.
@@ -489,7 +485,7 @@ fn propose(
     run: &mut Run<'_>,
     word: &str,
     form: CaseForm,
-    limit: usize,
+    limit: Option<usize>,
     morpher: &Morpher,
 ) -> Result<StemsAnswer, ErrorBody> {
     let answer = |run: &Run<'_>,
@@ -508,7 +504,9 @@ fn propose(
         limits: run.limits.clone(),
         classes_not_tried: (not_tried > 0).then_some(not_tried),
     };
-    let guess = ParseOptions::default().with_guess_root(true);
+    let guess = ParseOptions::default()
+        .with_guess_root(true)
+        .with_settle(limit.unwrap_or(0));
     let Some(outcome) = run.parse(morpher, word, &guess) else {
         return Ok(answer(run, StemsStatus::None, None, Vec::new(), false, 0));
     };
@@ -548,55 +546,54 @@ fn propose(
         let key = (stem.clone(), class.id.clone());
         if best
             .get(&key)
-            .is_some_and(|kept| kept.choice.parse.morphemes.len() <= parse.morphemes.len())
+            .is_some_and(|kept| kept.parse.morphemes.len() <= parse.morphemes.len())
         {
             continue;
         }
         best.insert(
             key,
             Ranked {
-                choice: StemChoice {
-                    stem: stem.nfc().collect(),
-                    class: StemClass::new(session.grammar(), class.clone()),
-                    parse,
-                },
+                stem: stem.nfc().collect(),
+                class: StemClass::new(session.grammar(), class.clone()),
+                parse,
             },
         );
     }
-    let mut ranked: Vec<Ranked> = best.into_values().collect();
-    ranked.sort_by(|a, b| {
-        a.choice
-            .parse
+    // One choice per stem: its classes ranked best first (fewest morphemes, then the class most entries have, then the class id), the parse of the best. The whole word as the stem is just a stem whose classes are those that parse it whole (#1256). `best` already holds one entry per (stem, class), so two patterns offering the same pair were merged.
+    let mut pairs: Vec<Ranked> = best.into_values().collect();
+    pairs.sort_by(|a, b| {
+        a.parse
             .morphemes
             .len()
-            .cmp(&b.choice.parse.morphemes.len())
+            .cmp(&b.parse.morphemes.len())
             .then(
-                b.choice
-                    .class
+                b.class
                     .signature
                     .entry_count
-                    .cmp(&a.choice.class.signature.entry_count),
+                    .cmp(&a.class.signature.entry_count),
             )
-            .then(
-                a.choice
-                    .class
-                    .signature
-                    .id
-                    .cmp(&b.choice.class.signature.id),
-            )
-            .then(a.choice.stem.cmp(&b.choice.stem))
+            .then(a.class.signature.id.cmp(&b.class.signature.id))
+            .then(a.stem.cmp(&b.stem))
     });
-    // Two patterns can offer the same stem and class; the better-ranked one stays.
-    let mut seen: Vec<(String, SignatureId)> = Vec::new();
-    ranked.retain(|r| {
-        let key = (r.choice.stem.clone(), r.choice.class.signature.id.clone());
-        let fresh = !seen.contains(&key);
-        seen.push(key);
-        fresh
-    });
-    let unoffered = ranked.len() > limit;
-    ranked.truncate(limit);
-    let choices: Vec<StemChoice> = ranked.into_iter().map(|r| r.choice).collect();
+    let mut choices: Vec<StemChoice> = Vec::new();
+    let mut at: HashMap<String, usize> = HashMap::new();
+    for pair in pairs {
+        match at.get(&pair.stem) {
+            Some(&index) => choices[index].classes.push(pair.class),
+            None => {
+                at.insert(pair.stem.clone(), choices.len());
+                choices.push(StemChoice {
+                    stem: pair.stem,
+                    classes: vec![pair.class],
+                    parse: pair.parse,
+                });
+            }
+        }
+    }
+    let unoffered = limit.is_some_and(|limit| choices.len() > limit);
+    if let Some(limit) = limit {
+        choices.truncate(limit);
+    }
     // One stopReason per word: a parse bound first, then the cap, then `max_choices` (the cap still shows in `limits` and `classesNotTried`).
     if not_tried > 0 {
         run.stop.get_or_insert(StopReason::ClassesCapped);
@@ -664,7 +661,10 @@ fn preview(
             .into_iter()
             .map(|parse| StemChoice {
                 stem: stem.nfc().collect(),
-                class: StemClass::new(session.grammar(), resolved.signature.clone()),
+                classes: vec![StemClass::new(
+                    session.grammar(),
+                    resolved.signature.clone(),
+                )],
                 parse,
             })
             .collect(),
@@ -728,13 +728,10 @@ pub(crate) fn run(
             .map(StemsBody::Preview);
     }
     let words = request.words.as_deref().unwrap_or_default();
-    let limit = request.limit.unwrap_or(DEFAULT_LIMIT);
-    // One wildcard parser serves every word of the request (the classes and `limit` are request-wide); a stem counts toward its early stop only when `propose` keeps it.
-    let grammar = std::sync::Arc::clone(session.grammar_arc());
+    let limit = request.limit;
+    // One wildcard parser per lexicon revision serves every word of every request: the runtime builds it once and holds it (a compiled artifact, not a memo). `limit` is a per-parse option, not part of the parser.
     let wildcards = lexicon
-        .wildcard_morpher(MAX_WILDCARD_SYNTH, limit, move |stem| {
-            writable(&grammar, stem)
-        })
+        .wildcard_morpher(MAX_WILDCARD_SYNTH)
         .map_err(lexicon_error)?;
     let mut results = Vec::with_capacity(words.len());
     let mut stop = None;

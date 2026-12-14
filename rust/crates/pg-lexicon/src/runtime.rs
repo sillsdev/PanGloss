@@ -112,6 +112,11 @@ pub struct SuppliedLexiconRuntime {
     state: RwLock<Arc<LexiconSnapshot>>,
     /// The parser over the overlay of one revision, built on first use and replaced when the revision moves.
     engine: Mutex<Option<(Revision, Arc<Morpher>)>>,
+    /// The wildcard parser: a compiled artifact, one per open grammar and revision, not a memo (#1256).
+    wildcard_engine: Mutex<Option<(Revision, Arc<Morpher>)>>,
+    /// How many wildcard parsers were built, for the test that one serves many requests.
+    #[cfg(any(test, feature = "test-hooks"))]
+    wildcard_builds: std::sync::atomic::AtomicUsize,
     #[cfg(any(test, feature = "test-hooks"))]
     force_next_mutation_panic: AtomicBool,
 }
@@ -188,6 +193,9 @@ impl SuppliedLexiconRuntime {
             clock: Mutex::new(Box::new(clock)),
             state: RwLock::new(Arc::new(snapshot)),
             engine: Mutex::new(None),
+            wildcard_engine: Mutex::new(None),
+            #[cfg(any(test, feature = "test-hooks"))]
+            wildcard_builds: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(any(test, feature = "test-hooks"))]
             force_next_mutation_panic: AtomicBool::new(false),
         })
@@ -273,15 +281,23 @@ impl SuppliedLexiconRuntime {
     /// class. Wildcards live only on the returned parser's overlay, so the lexicon, its revision, `configHash` and every
     /// cached verdict are untouched. Classes are ordered most entries first, then by id, and at most `max_synthesis`
     /// (analysis word, class) syntheses are tried per parse. The parse stops early once `settle` stems that `offers` accepts
-    /// can no longer be outranked. Each reading's root carries [`PREVIEW_ENTRY_ID`], and
-    /// [`preview_root`] names its class.
-    pub fn wildcard_morpher(
-        &self,
-        max_synthesis: usize,
-        settle: usize,
-        offers: impl Fn(&str) -> bool + Send + Sync + 'static,
-    ) -> Result<Morpher, StructuredError> {
-        let roots: Vec<SuppliedRoot> = self.snapshot().roots.values().cloned().collect();
+    /// can no longer be outranked (`ParseOptions::settle`, set per parse) and an unwritable stem never counts toward that
+    /// stop. Each reading's root carries [`PREVIEW_ENTRY_ID`], and [`preview_root`] names its class.
+    ///
+    /// The parser is built once per lexicon revision and shared: a later call at the same revision gets the same
+    /// parser, and a call after the revision moved builds a new one and drops the old.
+    pub fn wildcard_morpher(&self, max_synthesis: usize) -> Result<Arc<Morpher>, StructuredError> {
+        let snapshot = self.snapshot();
+        let mut cached = self
+            .wildcard_engine
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((revision, morpher)) = cached.as_ref() {
+            if revision == snapshot.revision() {
+                return Ok(Arc::clone(morpher));
+            }
+        }
+        let roots: Vec<SuppliedRoot> = snapshot.roots.values().cloned().collect();
         let mut classes: Vec<&crate::signature::ResolvedSignature> =
             self.catalog.resolved_all().iter().collect();
         classes.sort_by(|a, b| {
@@ -305,11 +321,28 @@ impl SuppliedLexiconRuntime {
             .collect();
         let overlay = SuppliedRootOverlay::build(&self.grammar, roots)
             .and_then(|overlay| overlay.with_wildcards(&self.grammar, wildcards, max_synthesis))
-            .map(|overlay| overlay.settling(settle).offering(offers))
+            .map(|overlay| {
+                let grammar = Arc::clone(&self.grammar);
+                // A reading's stem is the engine's own segments, already NFD.
+                overlay.offering(move |stem| crate::validate_shape(&grammar, stem).is_ok())
+            })
             .map_err(|message| error("invalid_overlay", message))?;
-        Ok(self
-            .engine_config
-            .build_with_overlay(Arc::clone(&self.grammar), Arc::new(overlay)))
+        let morpher = Arc::new(
+            self.engine_config
+                .build_with_overlay(Arc::clone(&self.grammar), Arc::new(overlay)),
+        );
+        #[cfg(any(test, feature = "test-hooks"))]
+        self.wildcard_builds
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        *cached = Some((snapshot.revision().clone(), Arc::clone(&morpher)));
+        Ok(morpher)
+    }
+
+    /// How many wildcard parsers this runtime has built.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn wildcard_builds(&self) -> usize {
+        self.wildcard_builds
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn snapshot(&self) -> Arc<LexiconSnapshot> {

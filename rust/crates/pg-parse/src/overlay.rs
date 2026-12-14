@@ -66,8 +66,6 @@ pub(crate) struct Wildcards {
     pub(crate) roots: Vec<SuppliedRootData>,
     /// Most (analysis word, class) syntheses one parse tries; the rest are counted, not tried.
     pub(crate) max_synthesis: usize,
-    /// Stop once this many distinct (stem, class) choices can no longer be outranked; 0 never stops early.
-    pub(crate) settle: usize,
     /// The stems the caller can offer; a reading of any other stem never counts toward `settle`.
     pub(crate) stem_filter: Option<StemFilter>,
 }
@@ -121,21 +119,12 @@ impl SuppliedRootOverlay {
         self.wildcards = Wildcards {
             roots: roots.iter().map(SuppliedRoot::to_data).collect(),
             max_synthesis,
-            settle: 0,
             stem_filter: None,
         };
         Ok(self)
     }
 
-    /// The parse stops once `choices` distinct (stem, class) wildcard choices are settled: each has fewer morphemes than
-    /// the fewest any analysis word still to be tried can give, so none of those words can rank above it. 0 never stops early.
-    #[must_use]
-    pub fn settling(mut self, choices: usize) -> Self {
-        self.wildcards.settle = choices;
-        self
-    }
-
-    /// Only a stem `offers` accepts counts toward the early stop (see [`Self::settling`]), so the stop never rests on
+    /// Only a stem `offers` accepts counts toward the early stop (see `ParseOptions::settle`), so the stop never rests on
     /// choices the caller then drops. Without it every stem counts.
     #[must_use]
     pub fn offering(mut self, offers: impl Fn(&str) -> bool + Send + Sync + 'static) -> Self {

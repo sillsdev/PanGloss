@@ -59,7 +59,22 @@ fn limits(answer: &Value) -> Vec<&str> {
         .unwrap_or_default()
 }
 
-fn choices(answer: &Value) -> &Vec<Value> {
+/// The answer's choices as one row per stem and class (`stem`, `class`, `parse`), the shape a client that writes one class per entry works with; `proposals` is the wire shape.
+fn choices(answer: &Value) -> Vec<Value> {
+    proposals(answer)
+        .iter()
+        .flat_map(|choice| {
+            choice["classes"]
+                .as_array()
+                .unwrap_or_else(|| panic!("no classes: {choice}"))
+                .iter()
+                .map(|class| json!({"stem": choice["stem"], "class": class, "parse": choice["parse"]}))
+        })
+        .collect()
+}
+
+/// The answer's choices as the wire carries them: one per stem, with its ranked `classes`.
+fn proposals(answer: &Value) -> &Vec<Value> {
     answer["choices"]
         .as_array()
         .unwrap_or_else(|| panic!("no choices: {answer}"))
@@ -70,7 +85,7 @@ fn an_unknown_word_gets_ranked_stem_choices_in_the_grammars_classes() {
     let session = session(GUESSING);
     let answer = one(&session, "dad");
     assert_eq!(answer["status"], "choices", "{answer}");
-    // Two classes and one suffixed reading make three readings in all, no more than the default limit, so the search ends of itself.
+    // The whole word once and one suffixed reading make two choices, under the default limit, so the search ends of itself.
     assert_eq!(answer["complete"], true, "{answer}");
     assert!(answer.get("stopReason").is_none(), "{answer}");
     let list = choices(&answer);
@@ -86,15 +101,20 @@ fn an_unknown_word_gets_ranked_stem_choices_in_the_grammars_classes() {
         let id = choice["class"]["id"].as_str().unwrap();
         assert!(id.starts_with("sig_"), "{answer}");
     }
-    // Every class of the grammar is offered, so the verb class is a choice for the whole word too.
+    // Every class of the grammar fits the whole word: one choice, with the noun and the verb class in its list (#1256).
+    let whole: Vec<_> = proposals(&answer)
+        .iter()
+        .filter(|c| c["stem"] == "dad")
+        .collect();
+    assert_eq!(whole.len(), 1, "{answer}");
+    let labels: Vec<_> = whole[0]["classes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["pos"]["label"].as_str().unwrap().to_string())
+        .collect();
     assert!(
-        list.iter()
-            .any(|c| c["stem"] == "dad" && c["class"]["pos"]["label"] == "V"),
-        "{answer}"
-    );
-    assert!(
-        list.iter()
-            .any(|c| c["stem"] == "dad" && c["class"]["pos"]["label"] == "N"),
+        labels.contains(&"N".to_string()) && labels.contains(&"V".to_string()),
         "{answer}"
     );
 }
@@ -179,7 +199,8 @@ fn a_word_that_parses_says_why_nothing_is_offered() {
 fn the_preview_says_whether_the_word_parses_with_one_stem_in_one_class() {
     let session = session(GUESSING);
     let proposal = one(&session, "dad");
-    let first = choices(&proposal)
+    let rows = choices(&proposal);
+    let first = rows
         .iter()
         .find(|c| c["class"]["pos"]["label"] == "N")
         .expect("a noun choice");
@@ -301,28 +322,36 @@ fn a_batch_answers_every_word_in_input_order() {
 }
 
 #[test]
-fn limit_sets_the_choices_per_word() {
-    let session = session(&grown(1, 0));
-    let default = ask(&session, "stems", json!({"words": ["dad"]}));
-    assert_eq!(choices(&default["results"][0]).len(), 3, "{default}");
-    let five = ask(&session, "stems", json!({"words": ["dad"], "limit": 5}));
-    // Five readings exist in all, so a limit of five loses none and the search ends of itself.
-    assert_eq!(choices(&five["results"][0]).len(), 5, "{five}");
+fn limit_is_optional_and_counts_stems() {
+    // `dadd` is the stem `dadd`, `dad` plus `-d` and `da` plus `-dd`: three stems.
+    let session = session(&grown(1, 2));
+    let all = ask(&session, "stems", json!({"words": ["dadd"]}));
+    assert_eq!(proposals(&all["results"][0]).len(), 3, "{all}");
+    assert!(all["results"][0].get("stopReason").is_none(), "{all}");
+    assert_eq!(all["results"][0]["complete"], true, "{all}");
+    let five = ask(&session, "stems", json!({"words": ["dadd"], "limit": 5}));
+    assert_eq!(proposals(&five["results"][0]).len(), 3, "{five}");
     assert!(five["results"][0].get("stopReason").is_none(), "{five}");
-    let four = ask(&session, "stems", json!({"words": ["dad"], "limit": 4}));
-    assert_eq!(choices(&four["results"][0]).len(), 4, "{four}");
-    assert_eq!(four["results"][0]["stopReason"], "max_choices", "{four}");
-    let one = ask(&session, "stems", json!({"words": ["dad"], "limit": 1}));
-    assert_eq!(choices(&one["results"][0]).len(), 1, "{one}");
+    let two = ask(&session, "stems", json!({"words": ["dadd"], "limit": 2}));
+    assert_eq!(proposals(&two["results"][0]).len(), 2, "{two}");
+    assert_eq!(two["results"][0]["stopReason"], "max_choices", "{two}");
+    let one = ask(&session, "stems", json!({"words": ["dadd"], "limit": 1}));
+    assert_eq!(proposals(&one["results"][0]).len(), 1, "{one}");
     assert_eq!(one["results"][0]["stopReason"], "max_choices", "{one}");
     assert_eq!(
         one["complete"], true,
         "a word's cap does not stop the batch: {one}"
     );
-    for bad in [json!(0), json!(6)] {
-        let refused = ask(&session, "stems", json!({"words": ["dad"], "limit": bad}));
-        assert_eq!(refused["code"], "bad_request", "{refused}");
-    }
+    // The limited answers are the head of the unlimited one.
+    let stems = |a: &Value| -> Vec<Value> {
+        proposals(&a["results"][0])
+            .iter()
+            .map(|c| c["stem"].clone())
+            .collect()
+    };
+    assert_eq!(stems(&two), stems(&all)[..2].to_vec());
+    let refused = ask(&session, "stems", json!({"words": ["dad"], "limit": 0}));
+    assert_eq!(refused["code"], "bad_request", "{refused}");
     let preview_limit = ask(
         &session,
         "stems",
@@ -478,21 +507,29 @@ fn the_choice_class_and_parse_keys_equal_what_describe_lists() {
     let session = flagged_session(&["posN"]);
     let proposal = one(&session, "dad");
     // The flagged class (posN) carries every key, `properNoun` included.
-    let first = choices(&proposal)
+    let first = proposals(&proposal)
         .iter()
-        .find(|choice| choice["class"]["properNoun"] == true)
+        .find(|choice| choice["classes"][0]["properNoun"] == true)
         .expect("a proper-noun class choice");
     assert_eq!(keys(first), listed(&describe, "fields"), "{first}");
-    assert_eq!(keys(&first["class"]), listed(&describe, "class"), "{first}");
+    assert_eq!(
+        keys(&first["classes"][0]),
+        listed(&describe, "class"),
+        "{first}"
+    );
     assert_eq!(keys(&first["parse"]), listed(&describe, "parse"), "{first}");
     let preview = ask(
         &session,
         "stems",
-        json!({"word": "dad", "stem": "da", "class": first["class"]["id"]}),
+        json!({"word": "dad", "stem": "da", "class": first["classes"][0]["id"]}),
     );
-    let one = &choices(&preview)[0];
+    let one = &proposals(&preview)[0];
     assert_eq!(keys(one), listed(&describe, "fields"), "{one}");
-    assert_eq!(keys(&one["class"]), listed(&describe, "class"), "{one}");
+    assert_eq!(
+        keys(&one["classes"][0]),
+        listed(&describe, "class"),
+        "{one}"
+    );
     assert_eq!(keys(&one["parse"]), listed(&describe, "parse"), "{one}");
     assert_eq!(describe["serveOnly"], true);
 }
@@ -512,7 +549,8 @@ fn the_root_of_a_parse_is_the_proposed_stem() {
             "stems",
             json!({"word": "dad", "stem": choice["stem"], "class": choice["class"]["id"]}),
         );
-        let one = &choices(&preview)[0];
+        let rows = choices(&preview);
+        let one = &rows[0];
         let at = one["parse"]["rootIndex"].as_u64().unwrap() as usize;
         assert_eq!(one["parse"]["morphemes"][at], choice["stem"], "{one}");
     }
@@ -529,7 +567,8 @@ fn the_preview_picks_the_same_reading_a_proposal_does() {
             "stems",
             json!({"word": "dad", "stem": choice["stem"], "class": choice["class"]["id"]}),
         );
-        assert_eq!(choices(&preview)[0], *choice, "{preview}");
+        assert_eq!(choices(&preview)[0]["stem"], choice["stem"], "{preview}");
+        assert_eq!(choices(&preview)[0]["class"], choice["class"], "{preview}");
     }
 }
 
@@ -598,10 +637,11 @@ fn grown(classes: usize, suffixes: usize) -> String {
 }
 
 #[test]
-fn more_qualifying_choices_than_three_say_max_choices() {
-    let session = session(&grown(1, 0));
-    let answer = one(&session, "dad");
-    assert_eq!(choices(&answer).len(), 3, "{answer}");
+fn more_qualifying_choices_than_the_limit_say_max_choices() {
+    let session = session(&grown(2, 0));
+    let answer = ask(&session, "stems", json!({"words": ["dad"], "limit": 1}));
+    let answer = answer["results"][0].clone();
+    assert_eq!(proposals(&answer).len(), 1, "{answer}");
     assert_eq!(answer["complete"], false, "{answer}");
     assert_eq!(answer["stopReason"], "max_choices", "{answer}");
 }
@@ -815,8 +855,9 @@ fn more_classes_than_the_cap_gives_an_incomplete_answer_with_a_count_and_never_h
     // Each analysis word meets the classes it can unify with: what was tried (512) and what was not cover more than one word's classes.
     let not_tried = answer["classesNotTried"].as_u64().unwrap() as usize;
     assert!(512 + not_tried > classes, "{answer}");
-    // More than `limit` choices qualified too, and the cap still wins: one stopReason per word, a bound before the cap before `max_choices`.
-    assert_eq!(choices(&answer).len(), 3, "{answer}");
+    // The whole word meets every class the cap lets through and is one choice (#1256), so nothing else was reached; the cap wins over `max_choices`: one stopReason per word.
+    assert_eq!(proposals(&answer).len(), 1, "{answer}");
+    assert!(choices(&answer).len() > 100, "{answer}");
 }
 
 /// A shape-constrained authored pattern guesses alongside the wildcards, and its (stem, class) is not offered twice.
@@ -1017,7 +1058,7 @@ fn a_proposed_stem_uses_the_vowel_sign_the_word_was_typed_with() {
 }
 
 fn stems_of(answer: &Value) -> Vec<&str> {
-    choices(&answer["results"][0])
+    proposals(&answer["results"][0])
         .iter()
         .map(|c| c["stem"].as_str().unwrap())
         .collect()
@@ -1051,4 +1092,98 @@ fn realizational_and_compounding_words_keep_their_top_choices_at_every_limit() {
             assert_eq!(stems_of(&bounded), want, "{word} limit {limit}: {bounded}");
         }
     }
+}
+
+/// #1256: a word that five classes parse whole is one choice with the five classes ranked, and the choices that strip an affix follow it, whatever the limit.
+#[test]
+fn a_stem_parsed_whole_in_five_classes_is_one_choice_with_five_ranked_classes() {
+    let session = session(&grown(4, 0));
+    let answer = ask(&session, "stems", json!({"words": ["dad"]}));
+    let result = &answer["results"][0];
+    let list = proposals(result);
+    let whole: Vec<_> = list.iter().filter(|c| c["stem"] == "dad").collect();
+    assert_eq!(whole.len(), 1, "one choice for the whole word: {result}");
+    let classes = whole[0]["classes"].as_array().unwrap();
+    assert!(classes.len() >= 5, "its classes: {result}");
+    let counts: Vec<u64> = classes
+        .iter()
+        .map(|c| c["entryCount"].as_u64().unwrap())
+        .collect();
+    assert!(
+        counts.windows(2).all(|w| w[0] >= w[1]),
+        "best class first: {counts:?}"
+    );
+    assert_eq!(
+        list[0]["stem"], "dad",
+        "no affix, fewest morphemes, first: {result}"
+    );
+    let segmenting: Vec<_> = list.iter().filter(|c| c["stem"] == "da").collect();
+    assert_eq!(
+        segmenting.len(),
+        1,
+        "the suffixed reading follows: {result}"
+    );
+    assert!(
+        segmenting[0]["parse"]["morphemes"]
+            .as_array()
+            .unwrap()
+            .len()
+            > 1
+    );
+    // With a limit of two the same two stems are within it.
+    let two = ask(&session, "stems", json!({"words": ["dad"], "limit": 2}));
+    assert_eq!(proposals(&two["results"][0]).len(), 2, "{two}");
+}
+
+/// A request with no limit that runs out of time is cut and says so: `complete` false with a deadline, never a silent short list.
+#[test]
+fn an_unlimited_request_that_runs_out_of_time_is_incomplete() {
+    let session = session(&grown(4, 0));
+    let words: Vec<String> = (0..200)
+        .map(|n| format!("d{}", "ad".repeat(1 + n % 6)))
+        .collect();
+    let answer = ask(&session, "stems", json!({"words": words, "timeoutMs": 1}));
+    assert_eq!(answer["complete"], false, "{answer}");
+    assert_eq!(answer["stopReason"], "deadline", "{answer}");
+    assert!(
+        !answer["results"].as_array().unwrap().is_empty(),
+        "word 0 always answers: {answer}"
+    );
+}
+
+/// The wildcard parser is a compiled artifact held per lexicon revision: many requests, words and limits build it once.
+#[test]
+fn the_wildcard_parser_is_built_once_across_requests() {
+    let session = session(&grown(2, 0));
+    let lexicon = session.lexicon().unwrap();
+    assert_eq!(lexicon.wildcard_builds(), 0);
+    for (word, limit) in [("dad", 1), ("dad", 3), ("did", 5), ("dod", 2), ("dad", 4)] {
+        let answer = ask(&session, "stems", json!({"words": [word], "limit": limit}));
+        assert_eq!(answer["type"], "result", "{answer}");
+    }
+    assert_eq!(lexicon.wildcard_builds(), 1);
+}
+
+/// A lexicon revision change replaces the parser (a stem added now parses, so the wildcard parser must see it).
+#[test]
+fn a_lexicon_revision_change_rebuilds_the_wildcard_parser() {
+    let session = session(&grown(2, 0));
+    let lexicon = session.lexicon().unwrap();
+    let before = one(&session, "dad");
+    assert_eq!(before["status"], "choices", "{before}");
+    assert_eq!(lexicon.wildcard_builds(), 1);
+    one(&session, "dod");
+    assert_eq!(lexicon.wildcard_builds(), 1, "same revision, same parser");
+    let class = lexicon.catalog().signatures()[0].id.clone();
+    lexicon
+        .add(pg_lexicon::AddRequest {
+            stem: "dad".into(),
+            gloss: String::new(),
+            signatures: vec![class],
+            expected_revision: None,
+        })
+        .unwrap();
+    let after = one(&session, "dad");
+    assert_eq!(after["status"], "accepted", "{after}");
+    assert_eq!(lexicon.wildcard_builds(), 2, "the revision moved");
 }

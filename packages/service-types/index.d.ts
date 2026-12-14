@@ -372,7 +372,7 @@ export type Request =
        */
       id: string;
       /**
-       * Proposals: most choices per word, 1 to 5; absent is 3.
+       * Proposals: most choices per word, at least 1; absent is every choice found, within the deadline.
        */
       limit?: number | null;
       /**
@@ -1791,7 +1791,7 @@ export interface StemsBatch {
  */
 export interface StemsAnswer {
   /**
-   * A proposal: at most `limit` (default 3), best first: fewest morphemes, then the class most entries have, then the class id; one per stem and class. A preview: the one stem and class when the word parses with them, else empty.
+   * A proposal: one choice per stem, every one found (at most `limit` when the request names it), best first: fewest morphemes, then the most entries in its best class, then the class id, then the stem. A preview: the one stem, with the one class, when the word parses with them, else empty.
    */
   choices: StemChoice[];
   /**
@@ -1825,13 +1825,16 @@ export interface StemsAnswer {
   word: string;
 }
 /**
- * One way to store the word: a stem, its class and the parse the word gets with it.
+ * One way to store the word: a stem, the classes that fit it, best first, and the parse the word gets with the best of them.
  */
 export interface StemChoice {
   /**
-   * The class, as the roots file (`LexiconDocument.signatures`) holds it, so the entry can be written as it is.
+   * The classes under which the word parses with this stem, best first (fewest morphemes, then the class most entries have, then the class id), as the roots file (`LexiconDocument.signatures`) holds each so the entry can be written as it is. Saving writes one of them; the host picks. Never empty. A proposal stopped early by `limit` may list fewer classes for its stem than a full search finds.
    */
-  class: StemClass;
+  classes: StemClass[];
+  /**
+   * The parse with the first class.
+   */
   parse: StemParse;
   /**
    * The stem, in NFC.

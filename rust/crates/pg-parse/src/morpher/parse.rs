@@ -483,10 +483,10 @@ impl Morpher {
                 } else {
                     Box::new(results.iter().flat_map(Canonicals::words).map(|w| (0, w)))
                 };
-            // A (stem, class) wildcard choice is settled once its reading has fewer morphemes than the fewest any analysis word still to be tried can give: `stems` ranks by morpheme count, so nothing later outranks it, and a tie is never settled, so a better-ranked class of a later word with as many morphemes is never skipped. `found` holds the fewest morphemes seen per choice the caller offers.
-            let settle = wildcards.map_or(0, |w| w.settle);
+            // A wildcard stem is settled once its reading has fewer morphemes than the fewest any analysis word still to be tried can give: `stems` ranks by morpheme count, so nothing later outranks it, and a tie is never settled, so a better-ranked stem of a later word with as many morphemes is never skipped. `found` holds the fewest morphemes seen per stem the caller offers. It counts stems, not (stem, class) pairs: one stem in five classes is one choice to offer, and counting it five times stopped the search before any segmenting stem was tried (#1256). Every class of one analysis word is tried before the stop is checked, so the classes of a settled stem are all found.
+            let settle = opts.settle;
             let stem_filter = wildcards.and_then(|w| w.stem_filter.as_ref());
-            let mut found: std::collections::HashMap<(String, String), usize> = Default::default();
+            let mut found: std::collections::HashMap<String, usize> = Default::default();
             let mut settled_early = false;
             // `found` changed or the floor rose since the settled count was last taken.
             let mut settled_stale = true;
@@ -653,9 +653,11 @@ impl Morpher {
                                 }
                                 // No dedup here, unlike the normal path: a plain `Vec`, not a `WordKey`-deduped `WordSet`.
                                 if settle > 0 {
-                                    if let Some(key) = current_key.clone().filter(|(stem, _)| {
-                                        stem_filter.is_none_or(|f| f.offers(stem))
-                                    }) {
+                                    if let Some(key) = current_key
+                                        .as_ref()
+                                        .map(|(stem, _)| stem.clone())
+                                        .filter(|stem| stem_filter.is_none_or(|f| f.offers(stem)))
+                                    {
                                         let morphemes = self.allomorphs_in_morph_order(&vw).len();
                                         debug_assert!(
                                             morphemes >= floor,
