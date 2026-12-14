@@ -1,16 +1,6 @@
-//! The one allowance the cascade fuzz gate makes for an in-bound word the analyzer could not decide.
-//!
-//! The analyzer answers `Incomplete(ProductSteps)` or `Incomplete(ProductBytes)` on grammars whose unordered stratum holds
-//! two stem-editing (`ModifyFromInput`) rules and a copying or repeating family (reduplication or compounding). That is
-//! an undecided answer, never a wrong one, and it is open work: `ProductSteps` is #685 (the repeat bound is built per
-//! layer, not per POS-connected rule group) and `ProductBytes` is #1171 and #1173 (a `ModifyFromInput` slot rule is not
-//! in the repeat bound). The gate lets exactly that shape through, counts each word it lets through per issue, and
-//! `the_known_budget_stops_are_still_budget_stops` in `cascade_w5_fuzz.rs` replays two known seeds and fails once
-//! their words complete, so fixing the issues forces this module's removal.
-//!
-//! Every other reason, every other shape and every wrong or missing analysis still fails the gate.
+//! The fuzz gate lets through an undecided `ProductSteps` (#685) or `ProductBytes` (#1171, #1173) on grammars with two `ModifyFromInput` rules and a reduplication or compounding rule in one unordered stratum; each word is counted per issue.
+//! `the_known_budget_stops_are_still_budget_stops` fails once the known seeds decide, which removes this module.
 
-use super::features::Feature;
 use super::gen::{Generated, RuleKind};
 
 /// A word the gate let through, and what it rests on.
