@@ -47,6 +47,7 @@ fn selected_payload_exactly_at_limit_is_completed() {
         selected_build(sha256_hex(&payload)),
         payload.clone(),
         payload.len() as u64,
+        Vec::new(),
     );
 
     assert!(matches!(
@@ -62,7 +63,8 @@ fn selected_payload_exactly_at_limit_is_completed() {
 fn selected_payload_one_byte_over_limit_emits_no_raw_frame() {
     let payload = b"four".to_vec();
 
-    let output = finish_selected_payload(selected_build(sha256_hex(&payload)), payload, 3);
+    let output =
+        finish_selected_payload(selected_build(sha256_hex(&payload)), payload, 3, Vec::new());
 
     assert!(matches!(
         output,
@@ -259,7 +261,7 @@ fn run_worker_child_reports_protocol_violation_for_malformed_request_json() {
 
 #[test]
 fn run_worker_child_reports_protocol_violation_for_wrong_protocol_version() {
-    let mut request = CompileWorkerRequest::new("does-not-matter.xml", GrammarFormat::Xml);
+    let mut request = CompileWorkerRequest::new("does-not-matter.xml");
     request.protocol_version = WORKER_PROTOCOL_VERSION + 1;
     let json = serde_json::to_vec(&request).unwrap();
     let mut buf = Vec::new();
@@ -276,8 +278,7 @@ fn run_worker_child_reports_protocol_violation_for_wrong_protocol_version() {
 
 #[test]
 fn run_worker_child_reports_grammar_load_failed_for_missing_file() {
-    let request =
-        CompileWorkerRequest::new("this-file-does-not-exist-synthetic.xml", GrammarFormat::Xml);
+    let request = CompileWorkerRequest::new("this-file-does-not-exist-synthetic.xml");
     let json = serde_json::to_vec(&request).unwrap();
     let mut buf = Vec::new();
     buf.extend_from_slice(&(json.len() as u64).to_le_bytes());
@@ -331,8 +332,7 @@ fn run_worker_child_reports_success_for_a_clean_small_grammar() {
 </HermitCrabInput>
 "#;
     let path = scratch_grammar_file("success", CLEAN_XML);
-    let request =
-        CompileWorkerRequest::new(path.to_string_lossy().into_owned(), GrammarFormat::Xml);
+    let request = CompileWorkerRequest::new(path.to_string_lossy().into_owned());
     let json = serde_json::to_vec(&request).unwrap();
     let mut buf = Vec::new();
     buf.extend_from_slice(&(json.len() as u64).to_le_bytes());
@@ -351,11 +351,11 @@ fn run_worker_child_reports_success_for_a_clean_small_grammar() {
 #[test]
 fn compile_worker_honors_construction_switch_and_publishes_attempts() {
     let fixture = pg_conformance_fixtures::require_fixture("languages", "suffixing-vowel-harmony");
-    let request =
-        CompileWorkerRequest::new(fixture.grammar_path().to_string_lossy(), GrammarFormat::Xml)
-            .with_config(pg_foma::construction::FstCompileConfig::for_strategy(
-                pg_foma::construction::ConstructionStrategy::Factored,
-            ));
+    let request = CompileWorkerRequest::new(fixture.grammar_path().to_string_lossy()).with_config(
+        pg_foma::construction::FstCompileConfig::for_strategy(
+            pg_foma::construction::ConstructionStrategy::Factored,
+        ),
+    );
     let serialized = serde_json::to_vec(&request).unwrap();
     let replayed: CompileWorkerRequest = serde_json::from_slice(&serialized).unwrap();
     match compile_grammar_from_request(&replayed) {
@@ -368,5 +368,37 @@ fn compile_worker_honors_construction_switch_and_publishes_attempts() {
             assert_eq!(construction.selected, None);
         }
         outcome => panic!("factored must refuse in the worker: {outcome:?}"),
+    }
+}
+
+#[test]
+fn a_worker_load_returns_the_warnings_the_cli_load_raises() {
+    let mut snapshot = pg_snapshot::Snapshot::from_json(include_str!(
+        "../../../../../docs/formats/examples/trace-details-v2-sample.snapshot.json"
+    ))
+    .expect("the sample snapshot parses");
+    snapshot
+        .phonology
+        .natural_classes
+        .push(pg_snapshot::NaturalClass::Segments {
+            guid: "00000000-0000-0000-0000-0000000000aa".into(),
+            name: "dangling".into(),
+            display_name: None,
+            phonemes: vec!["00000000-0000-0000-0000-0000000000bb".into()],
+        });
+    let expected = snapshot.validate();
+    assert!(!expected.is_empty(), "the fixture must dangle");
+    let dir = std::env::temp_dir().join(format!("pg-worker-warn-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("dangling.json");
+    std::fs::write(&path, snapshot.to_json()).unwrap();
+
+    let loaded = load_grammar_for_worker(&path.to_string_lossy());
+    std::fs::remove_dir_all(&dir).unwrap();
+    let loaded = loaded.expect("loads");
+
+    let codes: Vec<&str> = loaded.warnings.iter().map(|w| w.code.as_str()).collect();
+    for warning in &expected {
+        assert!(codes.contains(&warning.code.as_str()), "{codes:?}");
     }
 }

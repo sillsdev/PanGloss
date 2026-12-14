@@ -412,19 +412,32 @@ impl Session {
             .map(|own| (own, SpellingSource::Grammar))
     }
 
-    /// Opens a session on HermitCrab XML: the loader for hosts that hand over the document's text. A load that fails
-    /// returns the loader's error.
-    pub fn open_hc_xml(xml: &str, config: EngineConfig) -> Result<Self, pg_grammar::GrammarError> {
-        let grammar = pg_grammar::load(xml)?;
+    /// Opens a session on HermitCrab XML: the loader for hosts that hand over the document's text. The load goes through
+    /// `pg_load`, so the session carries the load's diagnostics (`ready.diagnostics`) as the command line's does. A load that
+    /// fails returns the loader's refusal.
+    pub fn open_hc_xml(xml: &str, config: EngineConfig) -> Result<Self, pg_load::LoadRefusal> {
+        let loaded = pg_load::load(
+            pg_load::Source::HcXml(xml),
+            &pg_load::LoadOptions::default(),
+        )?;
+        let diagnostics: Vec<_> = loaded
+            .diagnostics
+            .iter()
+            .map(pg_grammar::grammar_health::diagnostic::GrammarHealthDiagnostic::from_import_warning)
+            .collect();
         let source = GrammarSource {
             semantic_hash: sha256_hex(xml.as_bytes()),
             writing_system_digest: None,
         };
         Ok(Self::open(
-            Arc::new(grammar),
+            loaded.grammar,
             source,
             config,
-            LoadReport::default(),
+            LoadReport {
+                load_ms: (loaded.import_elapsed + loaded.compile_elapsed).as_millis() as u64,
+                diagnostics: serde_json::to_value(&diagnostics).expect("diagnostics serialize"),
+                ..LoadReport::default()
+            },
         ))
     }
 

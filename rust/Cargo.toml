@@ -186,7 +186,7 @@ pg-lexicon = { path = "crates/pg-lexicon" }
 pg-snapshot = { path = "crates/pg-snapshot" }
 pg-fwdata = { path = "crates/pg-fwdata" }
 # One source-to-Grammar entry (#972): sniff, import, validate, compile, in ADR 0008 warning order.
-pg-load = { path = "crates/pg-load" }
+pg-load = { path = "crates/pg-load", default-features = false }
 pg-assess = { path = "crates/pg-assess" }
 pg-stats = { path = "crates/pg-stats" }
 pg-facts = { path = "crates/pg-facts" }

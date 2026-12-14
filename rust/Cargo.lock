@@ -901,6 +901,7 @@ dependencies = [
  "pg-assess",
  "pg-fwdata",
  "pg-grammar",
+ "pg-load",
  "pg-parse",
  "pg-rules",
  "pg-shape",
@@ -987,6 +988,7 @@ dependencies = [
  "pg-grammar",
  "pg-grammar-gen",
  "pg-health",
+ "pg-load",
  "pg-parse",
  "pg-rules",
  "pg-shape",
@@ -1121,6 +1123,7 @@ dependencies = [
  "pg-fwdata",
  "pg-grammar",
  "pg-snapshot",
+ "web-time",
 ]
 
 [[package]]

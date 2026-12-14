@@ -38,6 +38,7 @@ sha2.workspace = true
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pg-snapshot.workspace = true
 pg-fwdata.workspace = true
+pg-load = { workspace = true, features = ["fieldworks"] }
 pg-worker-containment.workspace = true
 
 [dev-dependencies]

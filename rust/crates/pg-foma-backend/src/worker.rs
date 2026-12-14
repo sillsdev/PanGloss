@@ -14,16 +14,14 @@
 //! protocol violations remain distinct from grammar-content failures. The health vocabulary is
 //! shared with the rest of the crate; this module does not add a parallel report shape.
 //!
-//! # Documented gap: grammar-format dispatch duplicates `pg-cli::load_grammar`
-//! `load_grammar_for_worker` re-implements the same `.xml`/`.json`/`.fwdata` three-way extension
-//! dispatch `pg-cli/src/main.rs::load_grammar` already has, rather than sharing it, since
-//! `pg-cli` depends on `pg-foma` (not the reverse) and this module needs to be able to load a
-//! grammar entirely inside the spawned child process, independent of any `pg-cli`-specific code.
-//! The two dispatch functions must be kept in sync by hand if a fourth format is ever added; flagged
-//! here rather than hidden.
+//! # Grammar loading
+//! The child loads the named grammar through `pg_load::load`, the same entry the CLI uses, so the
+//! file kind is sniffed once, in one place, and the load's warnings exist here too. They are not
+//! printed: they ride the result frame as `load_warnings` (#642).
 
 use std::io::{self, Read, Write};
 use std::path::Path;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -45,7 +43,6 @@ use crate::health_evaluator::{evaluate, AttemptedPhases, CompileMeasurements};
 /// wire-incompatible change to either type.
 pub const WORKER_PROTOCOL_VERSION: u32 = crate::worker_contract::PROTOCOL_VERSION;
 
-use pg_grammar::compile::CompileOptions;
 use pg_worker_containment::ExecutionLimits;
 
 /// Versioned, hard-coded ceilings for this protocol (design discipline shared with
@@ -173,17 +170,6 @@ fn decode_frame_body<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<T, Fra
 
 // Request
 
-/// Which of `pg-cli`'s three supported grammar-path shapes `CompileWorkerRequest::grammar_path`
-/// names (mirrors `pg-cli/src/main.rs::load_grammar`'s own extension dispatch; see this module's
-/// top doc "Documented gap").
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GrammarFormat {
-    Xml,
-    Json,
-    Fwdata,
-}
-
 /// One versioned, bounded compile request (the platform-parity contract's "ONE versioned
 /// request/result protocol"). Carries a
 /// grammar-file PATH rather than embedded grammar bytes -- the worker child runs on the same host
@@ -197,7 +183,6 @@ pub struct CompileWorkerRequest {
     pub construction: pg_foma::construction::FstCompileConfig,
     pub protocol_version: u32,
     pub grammar_path: String,
-    pub grammar_format: GrammarFormat,
     /// Additive selected-backend payload request. `None` preserves the original worker behavior.
     #[serde(default)]
     pub(crate) selected: Option<SelectedCompileRequest>,
@@ -209,19 +194,18 @@ impl CompileWorkerRequest {
         self
     }
 
-    /// A request for `grammar_path`/`grammar_format` and the remaining compile-time safety caps.
+    /// A request for `grammar_path` (its kind is sniffed from the extension) and the remaining compile-time safety caps.
     ///
     /// Carried a `chain_depth_cap` until it was found to reach nothing: it became a `ComposeBudget`
     /// that the compile path dropped one layer down, because that type bounds PROPOSE-time peeling
     /// (`crate::composite::FomaAnalyzer`'s `peel_budget`) and a worker builds a proposer, which does
     /// not peel. No sender ever set it. This struct has no `deny_unknown_fields`, so an older
     /// sender's frame still deserializes with the field ignored.
-    pub fn new(grammar_path: impl Into<String>, grammar_format: GrammarFormat) -> Self {
+    pub fn new(grammar_path: impl Into<String>) -> Self {
         CompileWorkerRequest {
             construction: Default::default(),
             protocol_version: WORKER_PROTOCOL_VERSION,
             grammar_path: grammar_path.into(),
-            grammar_format,
             selected: None,
         }
     }
@@ -249,6 +233,8 @@ pub enum CompileWorkerOutcome {
         final_arc_count: Option<i64>,
         uncovered_count: usize,
         health: HealthReport,
+        /// What loading the grammar warned about.
+        load_warnings: Vec<WorkerLoadWarning>,
     },
     /// Emission was unsupported/incomplete, or its lexc source failed to compile; never a usable artifact.
     CompileFailed {
@@ -267,6 +253,8 @@ pub enum CompileWorkerOutcome {
         build: CompletedBackendBuildWire,
         payload_byte_len: u64,
         payload_sha256: String,
+        /// What loading the grammar warned about.
+        load_warnings: Vec<WorkerLoadWarning>,
     },
     /// The selected backend produced a finalized payload larger than the configured serialized
     /// FST execution limit; no raw payload frame is published.
@@ -288,38 +276,47 @@ pub(crate) struct SelectedCompileRequest {
     pub(crate) max_serialized_fst_bytes: u64,
 }
 
-/// Loads and compiles `grammar_path` into a `pg_grammar::model::Grammar`, mirroring `pg-cli::load_grammar`'s extension dispatch and `Result<_, String>` error shape.
-fn load_grammar_for_worker(
-    path: &str,
-    format: GrammarFormat,
-) -> Result<pg_grammar::model::Grammar, String> {
-    match format {
-        GrammarFormat::Xml => {
-            let xml = std::fs::read_to_string(path).map_err(|e| format!("read {path}: {e}"))?;
-            pg_grammar::load(&xml).map_err(|e| format!("load {path}: {e:?}"))
-        }
-        GrammarFormat::Json => {
-            let json = std::fs::read_to_string(path).map_err(|e| format!("read {path}: {e}"))?;
-            let snapshot = pg_snapshot::Snapshot::from_json(&json)
-                .map_err(|e| format!("parse snapshot {path}: {e}"))?;
-            let output = pg_grammar::compile_project(&snapshot, &CompileOptions::default())
-                .map_err(|e| format!("compile {path}: {e:?}"))?;
-            Ok(output.grammar)
-        }
-        GrammarFormat::Fwdata => {
-            let (snapshot, _report) = pg_fwdata::import_file(Path::new(path))
-                .map_err(|e| format!("import {path}: {e}"))?;
-            let output = pg_grammar::compile_project(&snapshot, &CompileOptions::default())
-                .map_err(|e| format!("compile {path}: {e:?}"))?;
-            Ok(output.grammar)
-        }
-    }
+/// One warning from loading the worker's grammar, as the result frame carries it: the stable code and the prose, the same pair `--diagnostics-out` records for the same load.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerLoadWarning {
+    pub code: String,
+    pub message: String,
+}
+
+/// A grammar the worker loaded and the warnings the load raised, in `pg_load` order.
+struct WorkerGrammar {
+    grammar: Arc<pg_grammar::model::Grammar>,
+    warnings: Vec<WorkerLoadWarning>,
+}
+
+/// Loads and compiles `grammar_path` through `pg_load::load`. A grammar-only compile over a lean import: the proposer reads the grammar, not the facts record.
+fn load_grammar_for_worker(path: &str) -> Result<WorkerGrammar, String> {
+    let loaded = pg_load::load(
+        pg_load::Source::Path(Path::new(path)),
+        &pg_load::LoadOptions::default(),
+    )
+    .map_err(|refusal| format!("load {path}: {refusal}"))?;
+    let warnings = loaded
+        .diagnostics
+        .into_iter()
+        .map(|warning| WorkerLoadWarning {
+            code: warning.code,
+            message: warning.message,
+        })
+        .collect();
+    Ok(WorkerGrammar {
+        grammar: loaded.grammar,
+        warnings,
+    })
 }
 
 /// Loads `request`'s grammar and runs it through `FomaProposer::new_proposer_with_profile` -- the same production path, wrapped in `catch_unwind` as best-effort panic containment only (does not protect against stack overflow or allocator OOM).
 fn compile_grammar_from_request(request: &CompileWorkerRequest) -> CompileWorkerOutcome {
-    let grammar = match load_grammar_for_worker(&request.grammar_path, request.grammar_format) {
-        Ok(g) => std::sync::Arc::new(g),
+    let WorkerGrammar {
+        grammar,
+        warnings: load_warnings,
+    } = match load_grammar_for_worker(&request.grammar_path) {
+        Ok(loaded) => loaded,
         Err(detail) => return CompileWorkerOutcome::GrammarLoadFailed { detail },
     };
 
@@ -363,6 +360,7 @@ fn compile_grammar_from_request(request: &CompileWorkerRequest) -> CompileWorker
                 final_arc_count: profile.final_arc_count,
                 uncovered_count: report.uncovered.len(),
                 health,
+                load_warnings,
             }
         }
         Err(
@@ -400,6 +398,7 @@ fn finish_selected_payload(
     build: CompletedBackendBuildWire,
     payload: Vec<u8>,
     limit_bytes: u64,
+    load_warnings: Vec<WorkerLoadWarning>,
 ) -> WorkerChildOutput {
     let actual_bytes = payload.len() as u64;
     if actual_bytes > limit_bytes {
@@ -418,6 +417,7 @@ fn finish_selected_payload(
             build,
             payload_byte_len: actual_bytes,
             payload_sha256,
+            load_warnings,
         },
         selected_payload: Some(payload),
     }
@@ -447,8 +447,11 @@ fn compile_selected_from_request(
                 }
             }
         };
-        let grammar = match load_grammar_for_worker(&request.grammar_path, request.grammar_format) {
-            Ok(grammar) => std::sync::Arc::new(grammar),
+        let WorkerGrammar {
+            grammar,
+            warnings: load_warnings,
+        } = match load_grammar_for_worker(&request.grammar_path) {
+            Ok(loaded) => loaded,
             Err(detail) => {
                 return WorkerChildOutput {
                     outcome: CompileWorkerOutcome::SelectedCompileFailed { detail },
@@ -486,7 +489,12 @@ fn compile_selected_from_request(
             }
         };
         let (wire, payload_bytes) = completed.into_wire_and_payload();
-        finish_selected_payload(wire, payload_bytes, limits.max_serialized_fst_bytes())
+        finish_selected_payload(
+            wire,
+            payload_bytes,
+            limits.max_serialized_fst_bytes(),
+            load_warnings,
+        )
     })()
 }
 

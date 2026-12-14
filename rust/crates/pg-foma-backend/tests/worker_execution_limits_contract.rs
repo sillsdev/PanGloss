@@ -1,8 +1,6 @@
 use std::time::Duration;
 
-use pg_foma_backend::worker::{
-    run_worker_child, CompileWorkerOutcome, CompileWorkerRequest, GrammarFormat,
-};
+use pg_foma_backend::worker::{run_worker_child, CompileWorkerOutcome, CompileWorkerRequest};
 use pg_worker_containment::{ExecutionLimitError, ExecutionLimits, DEFAULT_EXECUTION_LIMITS};
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -44,7 +42,7 @@ fn execution_limits_are_configurable_but_cannot_be_disabled() {
 
 #[test]
 fn protocol_nine_request_frames_are_rejected_before_compile() {
-    let mut request = CompileWorkerRequest::new("stale.xml", GrammarFormat::Xml);
+    let mut request = CompileWorkerRequest::new("stale.xml");
     request.protocol_version = 9;
     let body = serde_json::to_vec(&request).expect("serialize stale request");
     let mut input = Vec::new();

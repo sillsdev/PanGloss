@@ -552,7 +552,7 @@ pub(crate) struct ImportCapture {
     /// Set by the caller that will write facts: keep the compile's results for it, when reusing them is safe.
     pub keep_compile: bool,
     /// The successful compile's results, kept only when the snapshot JSON parses back to an equal Snapshot.
-    pub compiled: Option<pg_facts::CompiledParts>,
+    pub compiled: Option<pg_load::CompileRecord>,
     capture_diagnostic_slots: bool,
     diagnostic_slots: diagnostic::SlotBindings,
 }
@@ -700,17 +700,7 @@ fn load_grammar_unrecorded(
         } else if import_capture {
             let reusable = capture.record_import(snapshot);
             if keep_compile && reusable {
-                capture.compiled = Some(pg_facts::CompiledParts {
-                    inventory: compile.inventory,
-                    decisions: compile.load_decisions,
-                    compile_issues: compile.issues,
-                    environment_resolutions: compile.environment_resolutions,
-                    compiled_outputs: compile.compiled_outputs,
-                    compiled_mappings: compile.compiled_mappings,
-                    compiled_allomorph_order: compile.compiled_allomorph_order,
-                    allomorph_gates: compile.allomorph_gates,
-                    allomorph_output_ids: compile.allomorph_output_ids,
-                });
+                capture.compiled = Some(compile);
             }
         }
     }
