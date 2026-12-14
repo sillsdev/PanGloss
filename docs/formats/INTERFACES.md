@@ -83,7 +83,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `lexicon` (`document` or `path`, a LexiconDocument schema 2; replaces the session's added stems; unreleased; answered by `pg-service`; same import rules and report as `hc_lexicon_import_json`; error codes `lexicon_unreadable`, `lexicon_schema_unsupported`, `lexicon_invalid`, `lexicon_grammar_mismatch`) | unreleased | none | V (added stems, #1085) | experimental |
 | `shutdown` | 0.3.1 | n/a | none; keep | stable |
 
-The `ready` line also carries optional `dictionaries` (unreleased, #914; the Hunspell packs a session holds, with licences) and the `dictionaries` capability, present only when a pack is loaded; no schemaVersion bump. It also carries optional `writingSystems` (next release, #898; vernacular and analysis writing systems with direction and default font; no schemaVersion bump), caller L (vern), stable.
+The `ready` line also carries optional `spellingMarks` (unreleased, #1114; one entry per spelling-marks document the service holds, `{language, sourceSha256, correct, incorrect, projectGuid?}`) and the `spellingMarks` capability, present only when marks are held, caller V (vern), experimental; no schemaVersion bump. It also carries optional `dictionaries` (unreleased, #914; the Hunspell packs a session holds, with licences) and the `dictionaries` capability, present only when a pack is loaded; no schemaVersion bump. It also carries optional `writingSystems` (next release, #898; vernacular and analysis writing systems with direction and default font; no schemaVersion bump), caller L (vern), stable.
 
 ## Formats and schemas alive
 

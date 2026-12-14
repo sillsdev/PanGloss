@@ -134,3 +134,90 @@ fn write_new(path: &Path, text: &str) -> Result<(), String> {
             crate::cli_error::typed("output_unwritable", format!("{}: {e}", path.display()))
         })
 }
+
+#[cfg(test)]
+mod tests {
+    use pg_parse::EngineConfig;
+    use pg_service::{
+        rich_trace::TraceMetadata, GrammarSource, LoadReport, MarksDocument, Session, SpellingMark,
+    };
+
+    use super::super::hold_spelling_marks;
+
+    fn session(vernacular: &str) -> Session {
+        let grammar = std::sync::Arc::new(
+            pg_grammar::load(include_str!(
+                "../../../pg-parse/tests/data/trace-family.xml"
+            ))
+            .expect("fixture grammar loads"),
+        );
+        Session::open(
+            grammar,
+            GrammarSource {
+                semantic_hash: "ab".repeat(32),
+                writing_system_digest: None,
+            },
+            EngineConfig::cli(),
+            LoadReport {
+                metadata: TraceMetadata {
+                    vernacular_writing_systems: vec![vernacular.to_string()],
+                    ..TraceMetadata::default()
+                },
+                ..LoadReport::default()
+            },
+        )
+    }
+
+    fn document(language: &str) -> MarksDocument {
+        MarksDocument::from_marks(language, None, [("tadé", SpellingMark::Rejected)])
+    }
+
+    #[test]
+    fn marks_the_project_derived_for_a_language_no_source_holds_are_dropped_and_serve_starts() {
+        let marks = hold_spelling_marks(&session("xx"), Some(document("yy")), &[])
+            .expect("derived marks that bind to nothing do not refuse");
+        assert!(marks.is_empty());
+    }
+
+    #[test]
+    fn marks_the_project_derived_for_the_session_language_are_held() {
+        let marks =
+            hold_spelling_marks(&session("xx"), Some(document("XX")), &[]).expect("they bind");
+        assert_eq!(marks.entries().len(), 1);
+    }
+
+    #[test]
+    fn marks_an_explicit_document_for_a_language_no_source_holds_is_still_a_refusal() {
+        let dir = std::env::temp_dir().join(format!("pg-marks-unit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("yy.pgmarks.json");
+        std::fs::write(&path, document("yy").to_file_text()).unwrap();
+        let refused = hold_spelling_marks(
+            &session("xx"),
+            None,
+            &[("yy".to_string(), path.display().to_string())],
+        )
+        .expect_err("an explicit document must bind");
+        assert_eq!(
+            refused.fields.get("language").and_then(|v| v.as_str()),
+            Some("yy")
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn marks_an_explicit_document_replaces_the_project_derived_one_for_its_language() {
+        let dir = std::env::temp_dir().join(format!("pg-marks-unit2-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("xx.pgmarks.json");
+        std::fs::write(&path, document("xx").to_file_text()).unwrap();
+        let marks = hold_spelling_marks(
+            &session("xx"),
+            Some(document("xx")),
+            &[("xx".to_string(), path.display().to_string())],
+        )
+        .expect("the explicit document replaces the derived one");
+        assert_eq!(marks.entries().len(), 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

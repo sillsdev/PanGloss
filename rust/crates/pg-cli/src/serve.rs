@@ -239,13 +239,13 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
     }
 }
 
-/// Binds the marks a FieldWorks project holds and each `--spelling-marks` document to the session's spelling sources. A language with two documents, or one no source holds, is a refusal naming it.
+/// Binds the marks a FieldWorks project holds and each `--spelling-marks` document to the session's spelling sources. The project's marks are derived, not asked for: marks no source holds, or that a `--spelling-marks` document for the same language replaces, are dropped with a stderr warning and `serve` still starts. An explicit document for a language no source holds, or two for one language, is a refusal naming it.
 fn hold_spelling_marks(
     session: &Session,
     project: Option<pg_service::MarksDocument>,
     files: &[(String, String)],
 ) -> Result<pg_service::SpellingMarks, ErrorBody> {
-    let mut documents: Vec<pg_service::MarksDocument> = project.into_iter().collect();
+    let mut documents: Vec<pg_service::MarksDocument> = Vec::new();
     for (language, path) in files {
         documents.push(
             crate::serve::spelling_marks::read_marks_file(language, path).map_err(|message| {
@@ -253,6 +253,25 @@ fn hold_spelling_marks(
                     .with_field("language", language.as_str())
             })?,
         );
+    }
+    if let Some(derived) = project {
+        let replaced = documents
+            .iter()
+            .any(|d| d.language.eq_ignore_ascii_case(&derived.language));
+        let language = derived.language.clone();
+        if replaced {
+            eprintln!(
+                "pangloss serve: the project's spelling marks for {language:?} are replaced by the --spelling-marks document for it"
+            );
+        } else if let Err(refused) = pg_service::SpellingMarks::bind(session, vec![derived.clone()])
+        {
+            eprintln!(
+                "pangloss serve: the project's spelling marks are not used: {}",
+                refused.message
+            );
+        } else {
+            documents.insert(0, derived);
+        }
     }
     pg_service::SpellingMarks::bind(session, documents)
 }

@@ -457,6 +457,10 @@
             {
               "flags": [
                 {
+                  "name": "--spelling-marks",
+                  "takes_value": true
+                },
+                {
                   "name": "--dictionary",
                   "takes_value": true
                 },
@@ -529,6 +533,27 @@
               "name": "export-hc-xml",
               "positionals": [
                 "snapshot.json"
+              ]
+            },
+            {
+              "flags": [
+                {
+                  "name": "--out",
+                  "takes_value": true
+                },
+                {
+                  "name": "--language",
+                  "takes_value": true
+                },
+                {
+                  "name": "--json",
+                  "takes_value": false
+                }
+              ],
+              "hidden": false,
+              "name": "export-spelling-marks",
+              "positionals": [
+                "project.fwdata"
               ]
             },
             {

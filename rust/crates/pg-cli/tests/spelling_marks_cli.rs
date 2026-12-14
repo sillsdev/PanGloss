@@ -137,12 +137,10 @@ fn marks_the_start_cannot_hold_refuse_it_naming_the_language() {
     let dir = tempfile::tempdir().unwrap();
     let marks = dir.path().join("fx.pgmarks.json");
     assert!(export(&project(), &marks).status.success());
-    // The project already brings its own marks for fx: a second document for the language is refused.
-    let (twice, code) = serve(&project(), &[format!("fx={}", marks.display())]);
-    assert_eq!(twice["type"], "fatal", "{twice}");
-    assert_eq!(twice["code"], "bad_request");
-    assert_eq!(twice["language"], "fx");
-    assert_eq!(code, Some(1));
+    // The project already brings its own marks for fx: the explicit document replaces them, and serve starts.
+    let (replaced, _) = serve(&project(), &[format!("fx={}", marks.display())]);
+    assert_eq!(replaced["type"], "ready", "{replaced}");
+    assert_eq!(replaced["spellingMarks"].as_array().unwrap().len(), 1);
     // A flag whose language is not the document's.
     let (wrong, _) = serve(
         &data("pg-parse/tests/data/trace-family.xml"),

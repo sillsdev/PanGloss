@@ -20,7 +20,7 @@ The words a person decided are correct or incorrect, as a file a host hands to `
 - `provenance` is optional, informational and never read for behaviour. `projectGuid` is the FieldWorks `LangProject` guid, never the project name, which may be private.
 - Undecided wordforms (`SpellingStatus` 0) are not listed. A form FieldWorks marks both ways is listed as incorrect and the export warns (`fwdata.conflicting-spelling-marks`).
 
-The file is a pure function of the marks: the same project gives the same bytes, so a checked-in export can be compared byte for byte. Identity is `sourceSha256`, the SHA-256 of the document's canonical bytes (compact JSON of the normalized document), so one document has one hash whether it came from a file, the C ABI or a project.
+The file is a pure function of the marks: the same project gives the same bytes, so a checked-in export can be compared byte for byte. Identity is `sourceSha256`, the SHA-256 of the document's canonical bytes (compact JSON of the normalized document), so one document has one hash whether it came from a file, the C ABI or a project. `provenance` is part of the document, so a changed `projectGuid` with identical marks is a new `sourceSha256` and a new cache key; that over-invalidates and is harmless.
 
 ## Getting one
 
@@ -35,8 +35,10 @@ Marks bind to the language's one spelling source, a grammar or a dictionary (ADR
 
 ## What the host sees
 
-`ready.capabilities` gains `spellingMarks`, and `ready.spellingMarks` lists each document: `{language, sourceSha256, correct, incorrect, projectGuid?}`. Both are absent when the service holds none.
+`ready.capabilities` gains `spellingMarks`, and `ready.spellingMarks` lists each document: `{language, sourceSha256, correct, incorrect, projectGuid?}`. Both are absent when the service holds none, so a client that feature-detects reads absent as no marks.
 
 A host that caches final `check` answers keys on `(grammarId, configHash)` plus the sorted set of `ready.spellingMarks[].sourceSha256`: new marks on the same grammar change what `check` answers and nothing else. PanGloss's own verdict cache needs nothing, because marks are applied after it and never enter it.
 
-A result decided by a mark carries `source: "fieldworks"`. `suggest` follows the same marks for a grammar and for a dictionary: an approved word answers `accepted` with no suggestions, a rejected word gets suggestions even when its source accepts it, and a rejected word is never offered as a suggestion.
+A result decided by a mark carries `source: "fieldworks"`, whatever produced the document: the marks document is FieldWorks spelling status in a portable form, and a hand-written one is treated the same way (a host that shows where a verdict came from shows FieldWorks). `suggest` follows the same marks for a grammar and for a dictionary: an approved word answers `accepted` with no suggestions, a rejected word gets suggestions even when its source accepts it, and a rejected word is never offered as a suggestion.
+
+On `serve --project <project>.fwdata`, the document derived from the project is not asked for: if no spelling source holds its language, or a `--spelling-marks` document for the same language replaces it, `serve` drops it with a stderr warning and still starts. An explicit `--spelling-marks` document for a language no source holds stops `serve` with a `bad_request` naming the language.
