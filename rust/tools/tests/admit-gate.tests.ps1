@@ -203,4 +203,94 @@ Test-Case 'pg.ps1 asks for the job count it computed, and preland no longer asks
     Assert-Equal 2 ([regex]::Matches($pg, 'Get-PgDefaultJobs').Count) 'one helper derives the default job count for both'
 }
 
+# Fake stile that grants only asks of at most $Fit jobs and refuses (exit 10) larger ones; records every --jobs asked.
+function New-FitStile {
+    param([int]$Fit)
+    $state = @{ Asked = [System.Collections.Generic.List[int]]::new() }
+    $state.Runner = {
+        param($StileArgs)
+        $n = [int]$StileArgs[([array]::IndexOf($StileArgs, '--jobs') + 1)]
+        $state.Asked.Add($n)
+        if ($n -le $Fit) { [PSCustomObject]@{ Code = 0; Out = 'start: ok' } }
+        else { [PSCustomObject]@{ Code = 10; Out = "waiting: build jobs $($n + 30)/40" } }
+    }.GetNewClosure()
+    $state
+}
+
+Test-Case 'the ladder halves from -Jobs down to the floor' {
+    Assert-Equal '14,7,3,2' ((Get-AdmitLadder -Jobs 14 -MinJobs 2) -join ',')
+    Assert-Equal '4' ((Get-AdmitLadder -Jobs 4 -MinJobs 4) -join ',')
+    Assert-Equal '1' ((Get-AdmitLadder -Jobs 1 -MinJobs 2) -join ',')
+}
+
+Test-Case 'a refused full ask falls down the ladder in the same round and leases the granted count' {
+    $f = New-FitStile 5
+    $slept = [System.Collections.Generic.List[int]]::new()
+    $env:PANGLOSS_ADMITTED = $null; $env:PANGLOSS_SKIP_ADMIT = $null
+    $out = & { Wait-StileAdmission -Jobs 14 -MinJobs 2 -Mode check -Runner $f.Runner -Sleeper { param($s) $slept.Add($s) } } 6>&1
+    Assert-Equal 0 (@($out | Where-Object { $_ -is [int] })[-1])
+    Assert-Equal '14,7,3' ($f.Asked -join ',') 'asks 14, 7, then 3 and stops at the first grant'
+    Assert-Equal 3 $script:AdmitGrantedJobs
+    Assert-Equal 0 $slept.Count
+    Assert-True ((($out | Where-Object { $_ -isnot [int] }) -join "`n") -match 'with 3 of 14 jobs') 'the admit line says granted of asked'
+    Clear-StileAdmissionMarker -Runner { param($x) }
+    $env:PANGLOSS_ADMITTED = $null
+}
+
+Test-Case 'nothing fits: every recheck asks the whole ladder, then times out holding no lease' {
+    $f = New-FitStile 0
+    $env:PANGLOSS_ADMITTED = $null; $env:PANGLOSS_SKIP_ADMIT = $null
+    $out = & { Wait-StileAdmission -Jobs 8 -MinJobs 2 -Mode check -MaxWaitSeconds 0 -Runner $f.Runner -Sleeper { param($s) } } 6>&1
+    Assert-Equal $script:ExitCodeAdmitTimeout (@($out | Where-Object { $_ -is [int] })[-1])
+    Assert-Equal '8,4,2' ($f.Asked -join ',')
+    Assert-True (-not $script:AdmitLeaseHeld) 'no lease after a timeout'
+}
+
+Test-Case 'without -MinJobs the ask is exactly -Jobs' {
+    $f = New-FitStile 0
+    $env:PANGLOSS_ADMITTED = $null; $env:PANGLOSS_SKIP_ADMIT = $null
+    $null = & { Wait-StileAdmission -Jobs 6 -Mode build -MaxWaitSeconds 0 -Runner $f.Runner -Sleeper { param($s) } } 6>&1
+    Assert-Equal '6' ($f.Asked -join ',')
+}
+
+Test-Case 'the test phase re-takes the lease at the thread count; a refused shrink keeps the larger lease' {
+    $f = New-FitStile 14
+    $env:PANGLOSS_ADMITTED = $null; $env:PANGLOSS_SKIP_ADMIT = $null
+    $null = & { Wait-StileAdmission -Jobs 14 -MinJobs 2 -Mode test -Runner $f.Runner -Sleeper { param($s) } } 6>&1
+    Assert-Equal 14 $script:AdmitGrantedJobs
+    Assert-Equal 6 (& { Set-StileLeaseJobs -Jobs 6 -Runner $f.Runner } 6>&1 | Where-Object { $_ -is [int] })
+    Assert-Equal '14,6' ($f.Asked -join ',')
+    Assert-Equal 6 $script:AdmitGrantedJobs
+    Assert-Equal '14,6' ($script:AdmitPhaseJobs -join ',') 'receipt lists granted count per phase'
+    $refuse = { param($a) [PSCustomObject]@{ Code = 10; Out = 'waiting: load' } }
+    Assert-Equal 6 (& { Set-StileLeaseJobs -Jobs 2 -Runner $refuse } 6>&1 | Where-Object { $_ -is [int] }) 'a refused shrink keeps the lease'
+    Assert-Equal 6 $script:AdmitGrantedJobs
+    Clear-StileAdmissionMarker -Runner { param($x) }
+    $env:PANGLOSS_ADMITTED = $null
+}
+
+Test-Case 'a lock-busy exit 10 retries the same rung next round instead of walking the ladder' {
+    $calls = [System.Collections.Generic.List[int]]::new()
+    $runner = { param($a) $calls.Add([int]$a[([array]::IndexOf($a, '--jobs') + 1)]); if ($calls.Count -le 1) { [PSCustomObject]@{ Code = 10; Out = 'waiting: another admit holds the lease lock; wait' } } else { [PSCustomObject]@{ Code = 0; Out = 'start: ok' } } }.GetNewClosure()
+    $env:PANGLOSS_ADMITTED = $null; $env:PANGLOSS_SKIP_ADMIT = $null
+    $null = & { Wait-StileAdmission -Jobs 14 -MinJobs 2 -Mode check -Runner $runner -Sleeper { param($s) } } 6>&1
+    Assert-Equal '14,14' ($calls -join ',')
+    Clear-StileAdmissionMarker -Runner { param($x) }
+    $env:PANGLOSS_ADMITTED = $null
+}
+
+Test-Case 'a lease of another holder pid can be grown and shrunk' {
+    $f = New-FitStile 14
+    Assert-Equal 6 (& { Set-StileLeaseJobs -Jobs 6 -HoldPid 4242 -Current 14 -Runner $f.Runner } 6>&1 | Where-Object { $_ -is [int] })
+    Assert-Equal 14 (& { Set-StileLeaseJobs -Jobs 14 -HoldPid 4242 -Current 6 -Runner $f.Runner } 6>&1 | Where-Object { $_ -is [int] })
+}
+
+Test-Case 'pg.ps1 wires fit-down, CARGO_BUILD_JOBS from the grant, the test-phase shrink and the receipt' {
+    $pg = Get-Content -Raw "$PSScriptRoot\..\pg.ps1"
+    Assert-True ($pg -match 'Wait-StileAdmission -Jobs \$admitJobs -MinJobs') 'fit-down floor passed'
+    Assert-True ($pg -match '\$env:CARGO_BUILD_JOBS = "\$Jobs"\s*\}') 'CARGO_BUILD_JOBS reset from the grant'
+    Assert-True ($pg -match 'Set-StileLeaseJobs -Jobs') 'test phase shrinks to TestThreads'
+    Assert-True ($pg -match '-AdmitJobs') 'receipt carries per-phase granted jobs'
+}
+
 Write-TestSummary

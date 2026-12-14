@@ -3565,6 +3565,47 @@ function Clear-StileAdmissionMarker {
     }
 }
 
+function Get-AdmitLadder {
+    <#
+      .DESCRIPTION
+      The job counts one admit round asks for, largest first: -Jobs, half of it, a quarter, ... down to -MinJobs
+      (always last, never below 1). stile has no "how many fit now" answer, so each recheck walks this list.
+    #>
+    param([int]$Jobs, [int]$MinJobs)
+    $floor = [Math]::Max(1, [Math]::Min($MinJobs, $Jobs))
+    $ladder = [System.Collections.Generic.List[int]]::new()
+    $n = [Math]::Max(1, $Jobs)
+    while ($n -gt $floor) { $ladder.Add($n); $n = [int][Math]::Floor($n / 2) }
+    $ladder.Add($floor)
+    return ,@($ladder)
+}
+
+function Set-StileLeaseJobs {
+    <#
+      .DESCRIPTION
+      Re-takes the admit lease of -HoldPid (default: this process) at -Jobs, shrinking or growing it from -Current (default:
+      what this process was granted). stile keeps one lease per holder and leaves the holder's own lease out of the count,
+      so a re-ask replaces it. Returns the job count now leased: -Jobs on a grant, -Current when nothing changed, the ask
+      was refused (it goes through the load gate, so a shrink can be refused under load) or no lease is held.
+    #>
+    param([int]$Jobs, [int]$HoldPid = $PID, [int]$Current = -1, [scriptblock]$Runner = $null)
+    $own = ($HoldPid -eq $PID)
+    if ($own -and -not $script:AdmitLeaseHeld) { return $Current }
+    if ($Current -lt 0) { $Current = $script:AdmitGrantedJobs }
+    $Jobs = [Math]::Max(1, $Jobs)
+    if ($Jobs -eq $Current) { return $Current }
+    if (-not $Runner) { $Runner = { param($StileArgs) $o = & stile @StileArgs 2>&1; [PSCustomObject]@{ Code = $LASTEXITCODE; Out = (($o | Out-String).Trim()) } } }
+    $place = if ($IsWindows) { 'windows' } else { 'wsl' }
+    $r = & $Runner @('admit', '--jobs', "$Jobs", '--placement', $place, '--lease', '--hold-pid', "$HoldPid")
+    if ($r.Code -eq 0) {
+        Write-Host "[pg] admit: lease re-taken $Current -> $Jobs jobs"
+        if ($own) { $script:AdmitGrantedJobs = $Jobs; $script:AdmitPhaseJobs.Add($Jobs) }
+        return $Jobs
+    }
+    Write-Host "[pg] admit: could not re-take the lease at $Jobs (exit $($r.Code)); keeping $Current" -ForegroundColor Yellow
+    return $Current
+}
+
 function Wait-StileAdmission {
     <#
       .DESCRIPTION
@@ -3587,6 +3628,7 @@ function Wait-StileAdmission {
         [string]$Mode = '',
         [int]$MaxWaitSeconds = 3600,
         [string]$ReleaseBlocker = '',
+        [int]$MinJobs = 0,
         [scriptblock]$Runner = $null,
         [scriptblock]$Sleeper = { param($Seconds) Start-Sleep -Seconds $Seconds },
         [scriptblock]$DiskRelief = {
@@ -3601,22 +3643,40 @@ function Wait-StileAdmission {
         $Runner = { param($StileArgs) $o = & stile @StileArgs 2>&1; [PSCustomObject]@{ Code = $LASTEXITCODE; Out = (($o | Out-String).Trim()) } }
     }
     $place = if ($IsWindows) { 'windows' } else { 'wsl' }
-    # --lease: the reservation lasts as long as this process (or until Clear-StileAdmissionMarker releases it), so later admits count these jobs.
-    $stileArgs = @('admit', '--jobs', "$([Math]::Max(1, $Jobs))", '--placement', $place, '--lease', '--hold-pid', "$PID")
-    if ($ReleaseBlocker) { $stileArgs += @('--release-blocker', $ReleaseBlocker) }
+    # Fit-down: -Jobs is the maximum; each recheck leases the most that fits (Get-AdmitLadder), held until this process exits or is released.
+    $ladder = Get-AdmitLadder -Jobs $Jobs -MinJobs $(if ($MinJobs -gt 0) { $MinJobs } else { $Jobs })
+    $script:AdmitGrantedJobs = 0
+    $script:AdmitPhaseJobs = [System.Collections.Generic.List[int]]::new()
+    $stileArgsFor = {
+        param($n)
+        $a = @('admit', '--jobs', "$n", '--placement', $place, '--lease', '--hold-pid', "$PID")
+        if ($ReleaseBlocker) { $a += @('--release-blocker', $ReleaseBlocker) }
+        $a
+    }
+    $askLadder = {
+        $res = $null
+        foreach ($n in $ladder) {
+            $res = & $Runner (& $stileArgsFor $n)
+            if ($res.Code -ne 10 -or $res.Out -match '^waiting: disk\b' -or $res.Out -match 'another admit holds the lease lock') { $res | Add-Member -NotePropertyName Asked -NotePropertyValue $n -Force; return $res }
+        }
+        $res | Add-Member -NotePropertyName Asked -NotePropertyValue $ladder[-1] -Force
+        $res
+    }
     $started = Get-Date
     $script:AdmitWaitSeconds = 0
     $delay = 15
     $reliefTried = $false
     $stillNoted = $false
     while ($true) {
-        $r = & $Runner $stileArgs
+        $r = & $askLadder
         if ($r.Code -eq 0) {
             $env:PANGLOSS_ADMITTED = '1'
             $script:AdmitMarkerOwned = $true
             $script:AdmitLeaseHeld = $true
+            $script:AdmitGrantedJobs = $r.Asked
+            $script:AdmitPhaseJobs.Add($r.Asked)
             $script:AdmitWaitSeconds = [int]((Get-Date) - $started).TotalSeconds
-            Write-Host "[pg] admit: admitted for -Mode $Mode ($($r.Out))"
+            Write-Host "[pg] admit: admitted for -Mode $Mode with $($r.Asked) of $Jobs jobs ($($r.Out))"
             return 0
         }
         if ($r.Code -ne 10) {
@@ -3633,13 +3693,15 @@ function Wait-StileAdmission {
                 foreach ($line in $summary) { Write-Host "[pg] admit: $line" }
                 if ($summary.Count -eq 0) { Write-Host "[pg] admit: gc printed no result line (exit $($relief.Code)); it freed nothing that it reported" -ForegroundColor Yellow }
                 elseif ($relief.Code -ne 0) { Write-Host "[pg] admit: gc exited $($relief.Code)" -ForegroundColor Yellow }
-                $r = & $Runner $stileArgs
+                $r = & $askLadder
                 if ($r.Code -eq 0) {
                     $env:PANGLOSS_ADMITTED = '1'
                     $script:AdmitMarkerOwned = $true
                     $script:AdmitLeaseHeld = $true
+                    $script:AdmitGrantedJobs = $r.Asked
+                    $script:AdmitPhaseJobs.Add($r.Asked)
                     $script:AdmitWaitSeconds = [int]((Get-Date) - $started).TotalSeconds
-                    Write-Host "[pg] admit: admitted for -Mode $Mode after gc ($($r.Out))"
+                    Write-Host "[pg] admit: admitted for -Mode $Mode after gc with $($r.Asked) of $Jobs jobs ($($r.Out))"
                     return 0
                 }
                 if ($r.Code -ne 10) {

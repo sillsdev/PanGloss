@@ -801,4 +801,29 @@ Test-Case 'a conformance pangloss build that times out for a slot is a TIMEOUT, 
     Assert-Equal 'PASS' (Get-PrelandBuildOutcome -ExitCode 0 -Lines @()).Status
 }
 
+Test-Case 'the preland parent re-takes its own lease: test children at the thread count, compile children at the grant' {
+    $asked = [System.Collections.Generic.List[string]]::new()
+    $runner = { param($a) $asked.Add("$($a[([array]::IndexOf($a, '--jobs') + 1)])@$($a[([array]::IndexOf($a, '--hold-pid') + 1)])"); [PSCustomObject]@{ Code = 0; Out = 'start: ok' } }.GetNewClosure()
+    $env:PANGLOSS_ADMIT_HOLDER = '777'; $env:PANGLOSS_ADMIT_GRANTED = '12'; $env:PANGLOSS_ADMIT_TEST_THREADS = '6'
+    $script:PrelandLeased = $null
+    try {
+        $r = @()
+        $r += & { Set-PrelandPhaseLease -PgArgs @('-Mode', 'check') -Runner $runner } 6>&1 | Where-Object { $_ -is [int] }
+        $r += & { Set-PrelandPhaseLease -PgArgs @('-Mode', 'test', '--package=pg-cli') -Runner $runner } 6>&1 | Where-Object { $_ -is [int] }
+        $r += & { Set-PrelandPhaseLease -PgArgs @('-Mode', 'test', '-Package', 'pg-parse') -Runner $runner } 6>&1 | Where-Object { $_ -is [int] }
+        $r += & { Set-PrelandPhaseLease -PgArgs @('-Mode', 'build', '-Package', 'pg-cli') -Runner $runner } 6>&1 | Where-Object { $_ -is [int] }
+        Assert-Equal '12,6,6,12' ($r -join ',') 'child -Jobs per phase'
+        Assert-Equal '6@777,12@777' ($asked -join ',') 'two re-takes of the parent pid: shrink for tests, grow back for the build'
+    } finally { $env:PANGLOSS_ADMIT_HOLDER = $null; $env:PANGLOSS_ADMIT_GRANTED = $null; $env:PANGLOSS_ADMIT_TEST_THREADS = $null; $script:PrelandLeased = $null }
+}
+
+Test-Case 'a refused re-take keeps the lease and the child compiles with what is leased; no lease means no override' {
+    $refuse = { param($a) [PSCustomObject]@{ Code = 10; Out = 'waiting: load' } }
+    $env:PANGLOSS_ADMIT_HOLDER = '777'; $env:PANGLOSS_ADMIT_GRANTED = '12'; $env:PANGLOSS_ADMIT_TEST_THREADS = '6'
+    $script:PrelandLeased = $null
+    try { Assert-Equal 12 (& { Set-PrelandPhaseLease -PgArgs @('-Mode', 'test') -Runner $refuse } 6>&1 | Where-Object { $_ -is [int] }) }
+    finally { $env:PANGLOSS_ADMIT_HOLDER = $null; $env:PANGLOSS_ADMIT_GRANTED = $null; $env:PANGLOSS_ADMIT_TEST_THREADS = $null; $script:PrelandLeased = $null }
+    Assert-Equal 0 (Set-PrelandPhaseLease -PgArgs @('-Mode', 'check'))
+}
+
 Write-TestSummary
