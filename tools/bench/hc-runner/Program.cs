@@ -60,7 +60,13 @@ namespace HcRunner
             try
             {
                 var language = XmlLanguageLoader.Load(grammar);
+#if HC_38
+                // 3.8.x: per-word parallelism cannot be capped (--cpus sets the word workers only; CPU affinity still
+                // limits the process). RetainWords only affects traces, and tracing is off.
+                morpher = new Morpher(new TraceManager(), language);
+#else
                 morpher = new Morpher(new TraceManager { RetainWords = false }, language, cpus);
+#endif
             }
             catch (OutOfMemoryException)
             {
