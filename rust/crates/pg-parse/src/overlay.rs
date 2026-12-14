@@ -68,6 +68,24 @@ pub(crate) struct Wildcards {
     pub(crate) max_synthesis: usize,
     /// Stop once this many distinct (stem, class) choices can no longer be outranked; 0 never stops early.
     pub(crate) settle: usize,
+    /// The stems the caller can offer; a reading of any other stem never counts toward `settle`.
+    pub(crate) stem_filter: Option<StemFilter>,
+}
+
+/// Which wildcard stems the caller offers, as spelled in the reading's root.
+#[derive(Clone)]
+pub(crate) struct StemFilter(std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>);
+
+impl StemFilter {
+    pub(crate) fn offers(&self, stem: &str) -> bool {
+        (self.0)(stem)
+    }
+}
+
+impl std::fmt::Debug for StemFilter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("StemFilter")
+    }
 }
 
 impl SuppliedRootOverlay {
@@ -104,15 +122,24 @@ impl SuppliedRootOverlay {
             roots: roots.iter().map(SuppliedRoot::to_data).collect(),
             max_synthesis,
             settle: 0,
+            stem_filter: None,
         };
         Ok(self)
     }
 
-    /// The parse stops once `choices` distinct (stem, class) wildcard choices are settled: found by analysis words with
-    /// fewer affixes than any word still to be tried, so no later word can rank above them. 0 never stops early.
+    /// The parse stops once `choices` distinct (stem, class) wildcard choices are settled: each has fewer morphemes than
+    /// the fewest any analysis word still to be tried can give, so none of those words can rank above it. 0 never stops early.
     #[must_use]
     pub fn settling(mut self, choices: usize) -> Self {
         self.wildcards.settle = choices;
+        self
+    }
+
+    /// Only a stem `offers` accepts counts toward the early stop (see [`Self::settling`]), so the stop never rests on
+    /// choices the caller then drops. Without it every stem counts.
+    #[must_use]
+    pub fn offering(mut self, offers: impl Fn(&str) -> bool + Send + Sync + 'static) -> Self {
+        self.wildcards.stem_filter = Some(StemFilter(std::sync::Arc::new(offers)));
         self
     }
 

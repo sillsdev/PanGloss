@@ -448,6 +448,12 @@ fn searched_form(run: &mut Run<'_>, morpher: &Morpher, word: &str) -> (String, C
     }
 }
 
+/// Whether the orthography can write the stem: the preview takes it as NFD text.
+fn writable(grammar: &pg_grammar::model::Grammar, stem: &str) -> bool {
+    let nfd: String = stem.nfd().collect();
+    pg_lexicon::validate_shape(grammar, &nfd).is_ok()
+}
+
 /// A choice before the best are picked.
 struct Ranked {
     choice: StemChoice,
@@ -535,9 +541,7 @@ fn propose(
         let Some((stem, class)) = stem_and_class(session, lexicon, analysis) else {
             continue;
         };
-        // The preview takes the stem as NFD text, which the orthography must be able to write.
-        let nfd: String = stem.nfd().collect();
-        if pg_lexicon::validate_shape(session.grammar(), &nfd).is_err() {
+        if !writable(session.grammar(), &stem) {
             continue;
         }
         let parse = stem_parse(session, &stem, analysis);
@@ -725,9 +729,12 @@ pub(crate) fn run(
     }
     let words = request.words.as_deref().unwrap_or_default();
     let limit = request.limit.unwrap_or(DEFAULT_LIMIT);
-    // One wildcard parser serves every word of the request: the classes and `limit` are request-wide.
+    // One wildcard parser serves every word of the request (the classes and `limit` are request-wide); a stem counts toward its early stop only when `propose` keeps it.
+    let grammar = std::sync::Arc::clone(session.grammar_arc());
     let wildcards = lexicon
-        .wildcard_morpher(MAX_WILDCARD_SYNTH, limit)
+        .wildcard_morpher(MAX_WILDCARD_SYNTH, limit, move |stem| {
+            writable(&grammar, stem)
+        })
         .map_err(lexicon_error)?;
     let mut results = Vec::with_capacity(words.len());
     let mut stop = None;

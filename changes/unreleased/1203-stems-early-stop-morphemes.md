@@ -1,0 +1,1 @@
+- the `stems` early stop keys on the morphemes a reading will have, the key `stems` ranks by, not on how many rules the analysis word unapplied, and counts only stems it will offer: a rule applied more than once is one morpheme, so `limit` choices are now the best `limit` the search would find unbounded (#1203)

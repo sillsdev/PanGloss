@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 const GUESSING: &str = include_str!("data/stems-guess.xml");
 const TWO_STRATA: &str = include_str!("data/stems-two-strata.xml");
 const DELETION: &str = include_str!("data/stems-deletion.xml");
+const LEVELS: &str = include_str!("data/stems-levels.xml");
 
 fn session(xml: &str) -> Session {
     let grammar = std::sync::Arc::new(pg_grammar::load(xml).expect("fixture grammar loads"));
@@ -1005,5 +1006,42 @@ fn a_proposed_stem_uses_the_vowel_sign_the_word_was_typed_with() {
             "independent vowel offered: {answer}"
         );
         assert!(stem.contains('\u{0BC8}'), "{answer}");
+    }
+}
+
+fn stems_of(answer: &Value) -> Vec<&str> {
+    choices(&answer["results"][0])
+        .iter()
+        .map(|c| c["stem"].as_str().unwrap())
+        .collect()
+}
+
+/// `xcccb` is `x` + `-c` up to three times + `-b`. `-c` is one morpheme however often it applies, so `xcc`, `xc` and `x` all have three morphemes and the stem breaks the tie: with two choices wanted the answer is `xccc` then `x`, the same as when no early stop is possible. Stopping at the first word with more rule applications offered `xcc`.
+#[test]
+fn the_early_stop_ranks_by_morphemes_not_by_rule_applications() {
+    let session = session(LEVELS);
+    let unbounded = ask(&session, "stems", json!({"words": ["xcccb"], "limit": 5}));
+    assert_eq!(
+        stems_of(&unbounded),
+        ["xccc", "x", "xc", "xcc"],
+        "{unbounded}"
+    );
+    let two = ask(&session, "stems", json!({"words": ["xcccb"], "limit": 2}));
+    assert_eq!(stems_of(&two), ["xccc", "x"], "{two}");
+    assert_eq!(two["results"][0]["stopReason"], "max_choices", "{two}");
+}
+
+/// A realizational rule and a compounding rule each add a morpheme at the level the early stop keys on, so the top choices match an unbounded search at every limit.
+#[test]
+fn realizational_and_compounding_words_keep_their_top_choices_at_every_limit() {
+    let session = session(LEVELS);
+    for word in ["xsb", "xscb", "xcsb", "xnb", "xnsb", "xncb"] {
+        let unbounded = ask(&session, "stems", json!({"words": [word], "limit": 5}));
+        let all = stems_of(&unbounded);
+        for limit in 1..=5 {
+            let bounded = ask(&session, "stems", json!({"words": [word], "limit": limit}));
+            let want: Vec<&str> = all.iter().take(limit).copied().collect();
+            assert_eq!(stems_of(&bounded), want, "{word} limit {limit}: {bounded}");
+        }
     }
 }
