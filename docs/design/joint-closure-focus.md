@@ -17,8 +17,8 @@ Synthesis (`apply_synthesis_site` in `pg-rules`, by `Kind`) fixes what output no
 **Feature change** (the focus and the subrule's output have the same length). Output node `k` is the
 segment that focus node `k` matched, with the node's pins written over its lanes and the alpha
 lanes bound from the match. That segment is a real node, whose lanes are already a row of the
-closure, and the match needs it to be compatible with focus node `k` (`compatible` reads an unset lane
-as matching any focus value). So the rows an output can be are exactly `apply(update_k, base)` for a
+closure, and the match needs it to be compatible with focus node `k`. A real unset lane is the full
+mask and passes by intersection; a zero lane in a closure row is only the alpha wildcard. So the rows an output can be are exactly `apply(update_k, base)` for a
 closure row `base` compatible with focus node `k`. A row that is not compatible has no site, so
 the rule makes nothing of it. The node's own `fresh` row (the output node's lanes over an
 unconstrained segment) is not an output: no synthesis step writes it.
@@ -63,7 +63,19 @@ A focus with no node-by-node correspondence to the output (a quantified or multi
 where site positions do not line up with the output nodes) and a grammar with no phonological
 features (rows match by spelling) are left unrestricted, the closure as before.
 
+A simultaneous feature-change rule whose focus has three or more nodes takes the output nodes as a
+contiguous range, so a node a probe deleted can shift `rhs[k]` onto the node `focus[k-1]` matched
+(pg-rules `synthesis.rs`, simultaneous Feature mode). The closure, like the block net, does not model the shift. Before
+this change the unrestricted update happened to cover the shifted image; now it is covered only when
+the base is also compatible with `focus[k+1]`. That is HC-Rust drift, not something this closure can
+fix, and it is tracked as #1245.
+
 ## Pinned by
 
-`a_rule_rewrites_only_rows_of_its_focus_class`, `an_inserted_segment_adds_its_own_row_and_what_later_rules_make_of_it`
-and `the_overlap_fixture_closes_to_its_attested_rows` in `joint_close_tests.rs`.
+In `joint_close_tests.rs`: `a_rule_rewrites_only_rows_of_its_focus_class`,
+`an_inserted_segment_adds_its_own_row_and_what_later_rules_make_of_it`,
+`the_overlap_fixture_closes_to_its_attested_rows`, and
+`every_bundle_synthesis_writes_is_covered_by_a_closure_row`, which runs HC-Rust synthesis over every
+short string and checks each bundle it writes against the closure rows. That last test goes red when
+a focus is read from the wrong node (`rule.lhs.nodes[0]` for every output position) and when images
+are not fed back as bases.
