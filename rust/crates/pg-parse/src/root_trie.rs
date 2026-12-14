@@ -282,14 +282,16 @@ impl RootAllomorphTrie {
         self.search_segs_opt(&with_opt, closure)
     }
 
-    /// Whether edge `e` lies outside the spellings a pinned deletion copy is limited to, on a featured grammar. Such an edge is skipped before it is charged or matched: the copy could not take it, and a featureless grammar keeps C#'s order of checks.
+    /// Whether concrete edge `e` lies outside the spellings a pinned deletion copy is limited to, on a featured grammar. A pattern edge (a natural class, `NO_CHAR_DEF`) is never refused: it can unify with the copy by features although no table spelling lies in both its class and the pin. Such an edge is skipped before it is charged or matched: the copy could not take it, and a featureless grammar keeps C#'s order of checks.
     fn pin_refuses(
         &self,
         e: &TrieEdge,
         ident: Option<&CdBits>,
         closure: Option<&[CdBits]>,
     ) -> bool {
-        !self.featureless && ident.is_some_and(|q| !Self::edge_in_identity(e, q, closure))
+        !self.featureless
+            && e.char_def != NO_CHAR_DEF
+            && ident.is_some_and(|q| !Self::edge_in_identity(e, q, closure))
     }
 
     /// Does this edge accept a query segment `(cd, lanes)`? Concrete edges match by `char_def` equality or build-time closure
@@ -363,7 +365,7 @@ impl RootAllomorphTrie {
                         if !Self::edge_matches(e, *cd, lanes, closure) {
                             continue;
                         }
-                        if ident.is_some_and(|q| !Self::edge_in_identity(e, q, closure)) {
+                        if self.featureless && ident.is_some_and(|q| !Self::edge_in_identity(e, q, closure)) {
                             IDENTITY_REFUSALS.with(|c| c.set(c.get() + 1));
                             continue;
                         }
@@ -512,7 +514,7 @@ impl RootAllomorphTrie {
                         if !Self::edge_matches(e, *cd, lanes, closure) {
                             continue;
                         }
-                        if ident.is_some_and(|q| !Self::edge_in_identity(e, q, closure)) {
+                        if self.featureless && ident.is_some_and(|q| !Self::edge_in_identity(e, q, closure)) {
                             continue;
                         }
                         if eligible.bits[e.target] & ELIGIBLE_BELOW != 0
@@ -663,8 +665,10 @@ impl PrefixRootWalk<'_> {
                     if !RootAllomorphTrie::edge_matches(e, *cd, lanes, self.closure) {
                         continue;
                     }
-                    if ident
-                        .is_some_and(|q| !RootAllomorphTrie::edge_in_identity(e, q, self.closure))
+                    if self.trie.featureless
+                        && ident.is_some_and(|q| {
+                            !RootAllomorphTrie::edge_in_identity(e, q, self.closure)
+                        })
                     {
                         continue;
                     }
