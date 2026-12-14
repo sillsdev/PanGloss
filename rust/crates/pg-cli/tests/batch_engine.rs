@@ -575,7 +575,14 @@ fn parse_without_refuses_unknown_and_unsupported_guids() {
     assert!(!unknown.status.success());
     assert!(String::from_utf8_lossy(&unknown.stderr).contains("no-such-guid is neither"));
     let snapshot = pg_fwdata::import_file_lean(Path::new(project)).unwrap().0;
-    let msa = snapshot.lexicon.entries[0].msas[0].guid().to_string();
+    let msa = snapshot
+        .lexicon
+        .entries
+        .iter()
+        .find_map(|entry| entry.msas.first())
+        .expect("an entry with an MSA")
+        .guid()
+        .to_string();
     let unsupported = parse_stdout(&[project, "da", "--without", &msa]);
     assert!(!unsupported.status.success());
     let stderr = String::from_utf8_lossy(&unsupported.stderr);
