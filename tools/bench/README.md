@@ -6,7 +6,7 @@
 
 ```
 pwsh tools/bench/compare-hermitcrab.ps1 -Grammars tools/bench/samples/grammars.example.json `
-  -PanGlossVersion v0.39.32 -MachineVersion latest -TimeLimit 20m -Cpus 8 -MemoryCapGB 4 -OutDir bench-out
+  -PanGlossVersion v0.39.32 -TimeLimit 20m -Cpus 8 -MemoryCapGB 4 -OutDir bench-out
 ```
 
 It first prints the predicted maximum total time (every grammar hitting its limit, comparator and PanGloss), waits until the machine is unloaded, then runs. Output: `results.csv`, `results.md` (table, speed-up lines, notes), and per grammar the raw files (`words.txt`, engine stdout/stderr, PanGloss TSV, HermitCrab per-word counts).
