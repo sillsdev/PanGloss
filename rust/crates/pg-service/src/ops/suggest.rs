@@ -199,7 +199,7 @@ pub struct SuggestGroup {
     /// Why the search stopped early: `deadline`, `cancelled`, `max_suggestions`, or `work_limit` (a `costTable` request's candidate pool reached its cap, `cost_candidates_capped`). A pool whose generation ran out of time (`cost_generation_stopped`) says `deadline`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<StopReason>,
-    /// What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`, `phonetic_one_change_capped` and `phonetic_two_changes_capped` (a phonetic tier's list was cut to its best candidates), `cost_candidates_capped` (the candidate pool of a `costTable` request reached its cap) and `cost_generation_stopped` (its generation ran out of its half of `timeoutMs`); and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (the edit-1 ball overran its share of the time) or `ball_undecided`.
+    /// What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`, `phonetic_one_change_capped` and `phonetic_two_changes_capped` (a phonetic tier's list was cut to its best candidates), `cost_candidates_capped` (the candidate pool of a `costTable` request reached its cap) and `cost_generation_stopped` (its edit-2 generation ran out of its half of the time left when edit 2 began); and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (the edit-1 ball overran its share of the time) or `ball_undecided`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limits: Vec<String>,
     /// Candidates the search reached, screened out or verified.
@@ -524,6 +524,10 @@ impl<'a> Search<'a> {
         if self.stop_now() {
             return None;
         }
+        if out_of_ticks() {
+            self.stop = Some(StopReason::Deadline);
+            return None;
+        }
         // A wordform a person marked incorrect is never a correction.
         let nfd: String = candidate.word.nfd().collect();
         if let Some((SpellingMark::Rejected, _)) = super::check::spelling_mark(
@@ -796,61 +800,15 @@ fn search_language(
     // Edit 1 is the guaranteed tier: its ball gets half the time left, so one that overruns leaves edit 1 to the per-candidate screen with the rest.
     search.ball_screen(&word, &alphabet, 1, search.remaining() / 2);
     if let Some(costing) = costing {
-        // One list, edit-1 before edit-2 and cheapest first inside each tier, so a deadline or `maxSuggestions` cut loses only the last; generation may use half the time so the rest parses.
-        let (bounds, generation_ends) = (search.bounds, search.started + search.timeout / 2);
-        let pool = candidates::costed(
-            &word,
-            &alphabet,
-            &seen,
-            &costing.table,
-            candidates::CostLimits {
-                max_cost: costing.max_cost,
-                max_edits: max_edits as u8,
-                cap: costing.pool_cap,
-            },
-            &mut || bounds.is_cancelled() || Instant::now() >= generation_ends,
-        );
-        if pool.capped {
-            search.note("cost_candidates_capped".to_string());
-        }
-        if pool.stopped {
-            search.note("cost_generation_stopped".to_string());
-        }
-        search.pool_cut = pool_cut_reason(pool.capped, pool.stopped, bounds.is_cancelled());
-        let (mut edit1, mut edit2): (Vec<Candidate>, Vec<Candidate>) =
-            pool.candidates.into_iter().partition(|c| c.edits == 1);
-        let second_tier = phonetic
-            .as_ref()
-            .is_some_and(|p| max_edits >= 2 && p.has_second_tier());
-        if phonetic.is_some() {
-            // The pool was made from the tier-0 words alone, so a phonetic word's own edits are in it. Edit-1 drops the words tier 0.5 took and takes the rest.
-            let mut taken = asked.borrow_mut();
-            edit1.retain(|c| taken.insert(c.word.clone()));
-        }
-        if !search.run_tier(edit1.into_iter(), !edit2.is_empty() || second_tier) {
-            return group(search, status);
-        }
-        if let (Some(p), true) = (&phonetic, max_edits >= 2) {
-            // Tier 1.5: two phonetic changes, then one plus an ordinary edit, cheapest first. Its words are no longer edit-2 words.
-            search.drop_ball();
-            let (mut tier, cut) = p.two_changes(&word, &asked, max_cost);
-            if cut {
-                search.note(suggest_phonetic::TWO_CHANGES_CAPPED.to_string());
-            }
-            tier.extend(p.mixed_costed(&alphabet, &asked, &costing.table, max_cost));
-            tier.sort_by(|a, b| (a.cost, &a.word).cmp(&(b.cost, &b.word)));
-            edit2.retain(|c| !asked.borrow().contains(&c.word));
-            if !search.run_tier(tier.into_iter(), !edit2.is_empty()) {
-                return group(search, status);
-            }
-        } else if phonetic.is_some() {
-            edit2.retain(|c| !asked.borrow().contains(&c.word));
-        }
-        if edit2.is_empty() {
-            return group(search, status);
-        }
-        search.ball_screen(&word, &alphabet, 2, Duration::MAX);
-        search.run_tier(edit2.into_iter(), false);
+        let tiers = suggest_costed::Tiers {
+            word: &word,
+            alphabet: &alphabet,
+            seen: &seen,
+            max_edits,
+            max_cost,
+            asked: &asked,
+        };
+        suggest_costed::run(&mut search, costing, &tiers, phonetic.as_ref());
         return group(search, status);
     }
     let edit1 = candidates::tier1(&word, &alphabet, &mut seen);
@@ -1091,6 +1049,10 @@ fn run_pooled(
         results,
     })
 }
+
+#[path = "suggest_costed.rs"]
+mod suggest_costed;
+use suggest_costed::out_of_ticks;
 
 #[cfg(test)]
 #[path = "suggest_cost_order_tests.rs"]

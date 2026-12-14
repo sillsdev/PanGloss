@@ -47,11 +47,6 @@ impl<'s> Phonetic<'s> {
         })
     }
 
-    /// Whether tier 1.5 has anything to start from.
-    pub(super) fn has_second_tier(&self) -> bool {
-        !self.parents.is_empty()
-    }
-
     /// Tier 0.5: every one-change word the seen-set has not taken, in generator order, and whether the cap cut the list. Call once, first.
     pub(super) fn first_tier(
         &mut self,

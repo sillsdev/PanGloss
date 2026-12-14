@@ -31,6 +31,7 @@ pub(crate) struct Candidate {
 
 impl Candidate {
     /// The tier a candidate belongs to; the table orders candidates only inside one. Case, diacritic and script variants are 0, phonetic one-change 5, edit-1 10, phonetic two-change 15, edit-2 20.
+    #[cfg(test)]
     pub(crate) fn tier(&self) -> u8 {
         match self.kind {
             Kind::Edit => 10 * self.edits,
@@ -298,13 +299,13 @@ pub(crate) struct CostLimits {
     pub(crate) cap: usize,
 }
 
-/// A costed pool, edit-1 then edit-2 and cheapest first inside each, and why it may be short of every candidate.
+/// A costed edit-2 pool, cheapest first, and why it may be short of candidates.
 #[derive(Debug)]
 pub(crate) struct CostedPool {
     pub(crate) candidates: Vec<Candidate>,
     /// The edit-2 list was cut to the cheapest `cap`.
     pub(crate) capped: bool,
-    /// `stop` ended edit-2 generation early; edit-1 is complete.
+    /// `stop` ended edit-2 generation early.
     pub(crate) stopped: bool,
 }
 
@@ -366,12 +367,53 @@ impl Cheapest {
     }
 }
 
-/// Edit-1 and edit-2 candidates with costs, sorted by (tier, cost, form): edit-1 first, then edit-2. Edit-1 is always whole; edit-2 parents are expanded cheapest first until `stop` says so, and only the cheapest `cap` children are kept.
-pub(crate) fn costed(
+/// The edit-1 candidates of a costed search, and every edit-1 word's cost for the edit-2 pass that follows.
+#[derive(Debug)]
+pub(crate) struct CostedEdit1 {
+    /// Sorted by (cost, word), those over `max_cost` left out.
+    pub(crate) candidates: Vec<Candidate>,
+    /// Every edit-1 word with its cheapest single-edit cost, over-cost words too: they are edit-2 parents' siblings, never edit-2 candidates.
+    costs: HashMap<String, u64>,
+}
+
+/// Edit-1 candidates with costs, cheapest first. Cheap: one pass over the word's own edits, no deadline.
+pub(crate) fn costed_edit1(
     word: &str,
     alphabet: &Alphabet,
     seen: &HashSet<String>,
     table: &crate::cost_table::CostTable,
+    max_cost: Option<u64>,
+) -> CostedEdit1 {
+    let lower = lower_nfd(word);
+    let row = units(&lower);
+    let mut costs: HashMap<String, u64> = HashMap::new();
+    edit1_with(&row, alphabet, &mut |w, op| {
+        if !seen.contains(&w) {
+            let cost = table.cost(op);
+            let best = costs.entry(w).or_insert(cost);
+            *best = (*best).min(cost);
+        }
+    });
+    let mut candidates: Vec<Candidate> = costs
+        .iter()
+        .filter(|(_, cost)| !max_cost.is_some_and(|m| **cost > m))
+        .map(|(word, cost)| Candidate {
+            word: word.clone(),
+            kind: Kind::Edit,
+            edits: 1,
+            cost: *cost,
+        })
+        .collect();
+    candidates.sort_by(|a, b| (a.cost, &a.word).cmp(&(b.cost, &b.word)));
+    CostedEdit1 { candidates, costs }
+}
+
+/// Edit-2 candidates with costs, sorted by (cost, form). Parents are the edit-1 words, expanded cheapest first until `stop` says so, and only the cheapest `cap` children are kept. A word an edit-1 word already is, or `seen` has, is not a child.
+pub(crate) fn costed_edit2(
+    alphabet: &Alphabet,
+    seen: &HashSet<String>,
+    table: &crate::cost_table::CostTable,
+    edit1: &CostedEdit1,
     limits: CostLimits,
     stop: &mut dyn FnMut() -> bool,
 ) -> CostedPool {
@@ -381,49 +423,27 @@ pub(crate) fn costed(
         cap,
     } = limits;
     let over = |cost: u64| max_cost.is_some_and(|m| cost > m);
-    let lower = lower_nfd(word);
-    let row = units(&lower);
-    let mut one: HashMap<String, u64> = HashMap::new();
-    edit1_with(&row, alphabet, &mut |w, op| {
-        if !seen.contains(&w) {
-            let cost = table.cost(op);
-            let best = one.entry(w).or_insert(cost);
-            *best = (*best).min(cost);
-        }
-    });
     let mut two = Cheapest::new(cap);
     let mut stopped = false;
-    if max_edits >= 2 {
-        let mut parents: Vec<(String, u64)> = one
-            .iter()
-            .filter(|(_, c)| !over(**c))
-            .map(|(w, c)| (w.clone(), *c))
-            .collect();
-        parents.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-        let mut raised: Vec<(String, u64)> = Vec::new();
-        for (parent, base) in parents {
-            if stop() {
-                stopped = true;
-                break;
-            }
-            let parent_row = units(&parent);
-            edit1_with(&parent_row, alphabet, &mut |w, op| {
-                let cost = base + table.cost(op);
-                if over(cost) || seen.contains(&w) {
-                    return;
-                }
-                if one.contains_key(&w) {
-                    raised.push((w, cost));
-                } else {
-                    two.offer(w, cost);
-                }
-            });
+    // `candidates` is already sorted cheapest first and holds exactly the parents not over the ceiling.
+    let parents = if max_edits >= 2 {
+        &edit1.candidates[..]
+    } else {
+        &[]
+    };
+    for parent in parents {
+        if stop() {
+            stopped = true;
+            break;
         }
-        for (w, cost) in raised {
-            if let Some(best) = one.get_mut(&w) {
-                *best = (*best).min(cost);
+        let parent_row = units(&parent.word);
+        edit1_with(&parent_row, alphabet, &mut |w, op| {
+            let cost = parent.cost + table.cost(op);
+            if over(cost) || seen.contains(&w) || edit1.costs.contains_key(&w) {
+                return;
             }
-        }
+            two.offer(w, cost);
+        });
     }
     let Cheapest {
         cost: two_cost,
@@ -432,30 +452,39 @@ pub(crate) fn costed(
         ..
     } = two;
     drop(worst);
-    let mut candidates: Vec<Candidate> = Vec::with_capacity(one.len() + two_cost.len());
-    let mut push = |word: String, cost: u64, edits: u8| {
-        if !over(cost) {
-            candidates.push(Candidate {
-                word,
-                kind: Kind::Edit,
-                edits,
-                cost,
-            });
-        }
-    };
-    for (word, cost) in one {
-        push(word, cost, 1);
-    }
-    for (word, cost) in two_cost {
-        push(word, cost, 2);
-    }
-    // Strict tiers: every edit-1 candidate precedes every edit-2 one, and the table orders only inside a tier.
-    candidates.sort_by(|a, b| (a.tier(), a.cost, &a.word).cmp(&(b.tier(), b.cost, &b.word)));
+    let mut candidates: Vec<Candidate> = two_cost
+        .into_iter()
+        .map(|(word, cost)| Candidate {
+            word,
+            kind: Kind::Edit,
+            edits: 2,
+            cost,
+        })
+        .collect();
+    candidates.sort_by(|a, b| (a.cost, &a.word).cmp(&(b.cost, &b.word)));
     CostedPool {
         candidates,
         capped: cut,
         stopped,
     }
+}
+
+/// Both costed tiers at once, edit-1 then edit-2: the pool the tests read.
+#[cfg(test)]
+pub(crate) fn costed(
+    word: &str,
+    alphabet: &Alphabet,
+    seen: &HashSet<String>,
+    table: &crate::cost_table::CostTable,
+    limits: CostLimits,
+    stop: &mut dyn FnMut() -> bool,
+) -> CostedPool {
+    let one = costed_edit1(word, alphabet, seen, table, limits.max_cost);
+    let mut pool = costed_edit2(alphabet, seen, table, &one, limits, stop);
+    let mut all = one.candidates;
+    all.append(&mut pool.candidates);
+    pool.candidates = all;
+    pool
 }
 
 /// The most edit-2 candidates a costed search keeps (the cheapest by cost, then form); the rest are cut and the answer says so.

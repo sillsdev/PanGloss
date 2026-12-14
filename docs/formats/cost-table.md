@@ -58,8 +58,7 @@ The lists are asymmetric: `sub.e.w` and `sub.w.e` are separate entries.
 - `maxEdits` counts raw edits as before. `maxCost` (0 to 200, only with a table) drops every edit candidate whose
   total cost is over it, before the screen or the parser see it. The pool keeps the 250,000 cheapest
   edit-2 candidates (by cost, then form; edit-1 is always whole); past that the group's `limits` has
-  `cost_candidates_capped` and the group is `complete: false` with `stopReason` `work_limit`. Edit-2 parents are expanded cheapest first, and generation stops after half of
-  `timeoutMs` (`cost_generation_stopped`; the group is `complete: false` with `stopReason` `deadline`, or `cancelled`) so the rest is spent parsing the cheapest candidates found. `describe`
+  `cost_candidates_capped` and the group is `complete: false` with `stopReason` `work_limit`. The tiers are made one at a time: edit-1 candidates are priced and parsed before any edit-2 word exists, so a table never costs the first answers any time. Edit-2 parents are then expanded cheapest first, and generation stops after half of the time left when edit 2 begins (`cost_generation_stopped`; the group is `complete: false` with `stopReason` `deadline`, or `cancelled`) so the rest is spent parsing the cheapest candidates found. An edit-1 word is priced by its own single edit, not by a cheaper two-edit path to it. `describe`
   lists the numbers as `costCandidates` and `costTablesKept`.
 - **Dictionary languages ignore the table.** A group whose spelling source is a Language Pack dictionary keeps
   Spellbook's own order, ignores `maxCost`. Its suggestions still carry `cost` (0 for case and diacritic variants, 1.0 per edit). The table is still validated.

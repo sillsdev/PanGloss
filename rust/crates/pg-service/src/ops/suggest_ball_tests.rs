@@ -258,3 +258,72 @@ fn a_wrong_exclusion_makes_the_comparison_go_red() {
     );
     assert!(planted.results[0].suggestions.is_empty());
 }
+
+/// Asks `word` for `max_edits` on `session` with a deterministic tick budget: one tick per verification or edit-2 parent expanded.
+fn answer_in_ticks(
+    session: &Session,
+    word: &str,
+    ticks: u64,
+    table: Option<&Value>,
+    max_edits: u64,
+) -> super::SuggestAnswer {
+    let cancel = CancelToken::new();
+    let bounds = crate::bounds::Bounds::unbounded(&cancel);
+    let request = request_with(word, max_edits, table);
+    super::suggest_costed::TICKS.with(|t| t.set(Some(ticks)));
+    let answer = super::run_with(session, &request, &bounds, true).unwrap();
+    super::suggest_costed::TICKS.with(|t| t.set(None));
+    answer
+}
+
+/// #1259: a table is built tier by tier, so a budget that ends before edit 2 is made still gets every edit-1 answer.
+#[test]
+fn a_table_never_answers_fewer_suggestions_than_no_table_for_the_same_budget() {
+    let session = guessing(EngineConfig::cli());
+    for table in [unit_table(), skewed_table()] {
+        let mut compared = 0;
+        for word in ["kt", "tak", "akt", "ak", "kata"] {
+            // The budget that exactly covers the edit-1 tier: its verifications.
+            let one = answer_in_ticks(&session, word, u64::MAX, None, 1);
+            let ticks = one.results[0].verified;
+            if one.results[0].suggestions.is_empty() {
+                continue;
+            }
+            let plain = answer_in_ticks(&session, word, ticks, None, 2);
+            let costed = answer_in_ticks(&session, word, ticks, Some(&table), 2);
+            let (plain, costed) = (&plain.results[0], &costed.results[0]);
+            assert!(
+                costed.suggestions.len() >= plain.suggestions.len(),
+                "{word}: table {} vs none {}",
+                costed.suggestions.len(),
+                plain.suggestions.len()
+            );
+            compared += 1;
+        }
+        assert!(
+            compared >= 2,
+            "too few words had edit-1 answers: {compared}"
+        );
+    }
+}
+
+/// The answer, edit-1 words then edit-2 words, is in (tier, cost, word) order, and cost orders inside a tier.
+#[test]
+fn the_answer_is_in_tier_then_cost_then_word_order() {
+    let session = guessing(EngineConfig::cli());
+    let table = skewed_table();
+    let mut two = 0;
+    for word in ["kt", "tak", "akt", "ak", "kata"] {
+        let answer = answer_in_ticks(&session, word, u64::MAX, Some(&table), 2);
+        let order: Vec<_> = answer.results[0]
+            .suggestions
+            .iter()
+            .map(|s| (s.edits, s.cost_units, s.word.clone()))
+            .collect();
+        let mut sorted = order.clone();
+        sorted.sort();
+        assert_eq!(order, sorted, "{word}");
+        two += order.iter().filter(|(edits, _, _)| *edits == 2).count();
+    }
+    assert!(two > 0, "edit 2 was never reached");
+}

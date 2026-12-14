@@ -327,18 +327,18 @@ mod costed_pool {
     }
 
     #[test]
-    fn a_word_two_cheap_edits_reach_keeps_one_edit_and_the_lower_cost() {
+    fn a_word_two_cheap_edits_reach_keeps_one_edit_and_its_single_edit_cost() {
         let mut json = base();
         json["ins"] = serde_json::json!({"c": 0.1});
         json["del"] = serde_json::json!({"d": 0.1});
         json["defaultCosts"] = serde_json::json!({"sub": 5.0});
         let t = table(json);
-        // "ad" is one substitution from "ac" (5.0), or an extra c dropped and a missing d added (0.2).
+        // "ad" is one substitution from "ac" (5.0), or an extra c dropped and a missing d added (0.2); edit 2 is made after edit 1 is answered, so edit 1 is priced by its own edit.
         let ad = pool("ac", &t, None, 2)
             .into_iter()
             .find(|c| c.word == "ad")
             .unwrap();
-        assert_eq!((ad.edits, ad.cost), (1, 200_000));
+        assert_eq!((ad.edits, ad.cost), (1, 5_000_000));
     }
 
     #[test]
