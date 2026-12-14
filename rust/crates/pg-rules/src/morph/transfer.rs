@@ -327,6 +327,11 @@ fn append_source_groups(
     output_owners: &mut [Option<usize>],
 ) {
     let mut marked_allomorphs: HashSet<pg_grammar_model::model::AllomorphId> = HashSet::default();
+    // C# re-marks only when some head morph kept a node (`existingMorphNodes.Count > 0`).
+    let some_group_kept_a_node = source.remark_zero_width
+        && (0..source.layout.groups.len()).any(|index| {
+            !copied_group_positions(out, source.layout, index, source.head_source).is_empty()
+        });
     for (group_index, group) in source.layout.groups.iter().enumerate() {
         marked_allomorphs.extend(
             source.word.morphs[group.children.clone()]
@@ -339,7 +344,7 @@ fn append_source_groups(
         // A top-level childless morph whose only node a zero-width rule took has no owned node now, so it is re-marked over its old range, as C# `SynthesisCompoundingRule` does (Machine #500, PanGloss#1242).
         if positions.is_empty()
             && source.head_source
-            && source.remark_zero_width
+            && some_group_kept_a_node
             && input.status == MorphStatus::Real
             && group.children.is_empty()
         {
