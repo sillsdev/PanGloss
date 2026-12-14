@@ -25,12 +25,10 @@ function loadGrammar(xmlName) {
   if (!fs.existsSync(xmlPath)) return null;
   return new pkg.PanGlossGrammar(fs.readFileSync(xmlPath, "utf8"));
 }
-function analysesOf(token) {
-  return (token.glosses || []).map((g, i) => ({...g, guessed: token.structured[i].guessed, provenance: token.structured[i].provenance}));
-}
-function glossesFor(result, word) {
-  const tok = result.tokens.find((t) => (t.text || "").toLowerCase() === word.toLowerCase());
-  return tok ? analysesOf(tok).map((a) => a.leipzig).filter(Boolean) : [];
+// One word's `check` answer through the browser's `call`, the same op `pangloss serve` answers.
+function checkWord(runtime, word) {
+  const response = JSON.parse(runtime.call(JSON.stringify({id: "1", op: "check", checks: [{word}]})));
+  return response.type === "result" ? response.results[0] : response;
 }
 
 let failures = 0;
@@ -69,106 +67,48 @@ function canonical(value) {
   return JSON.stringify(value);
 }
 
-const profile = {version: 1, source_id: "smoke", source_sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", word_forming: ["!", "'"]};
-
-function checkWasmTokenization() {
+function checkWasmAuthoredText() {
   const charsXml = BINDING_FIXTURE.grammarXml.replace(
     "</SegmentDefinitions>",
     '<SegmentDefinition id="e-acute"><Representations><Representation>é</Representation></Representations></SegmentDefinition>' +
       '<SegmentDefinition id="bang"><Representations><Representation>!</Representation></Representations></SegmentDefinition>' +
       "</SegmentDefinitions>",
   );
-  const boundaryXml = charsXml.replace(
-    "</CharacterDefinitionTable>",
-    '<BoundaryDefinitions><BoundaryDefinition id="space"><Representations><Representation>&#x20;</Representation></Representations></BoundaryDefinition></BoundaryDefinitions></CharacterDefinitionTable>',
-  );
-  const grammarXml = boundaryXml.replace(
+  const grammarXml = charsXml.replace(
     "</LexicalEntries>",
     '<LexicalEntry id="authored-e-acute" partOfSpeech="posN"><Allomorphs><Allomorph id="e-acute-root"><PhoneticShape>é</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>' +
       '<LexicalEntry id="authored-bang" partOfSpeech="posN"><Allomorphs><Allomorph id="bang-root"><PhoneticShape>!</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>' +
       "</LexicalEntries>",
   );
   const runtime = new pkg.PanGlossGrammar(grammarXml);
-  const wordTexts = ["é", "e\u0301", "!", "e\u0300", "b'b"];
-  const whitespaceMark = " \u0301";
-  const text = wordTexts.join(" ") + whitespaceMark;
-  let missingProfileError = "";
-  try { runtime.analyzeText("b'b !"); } catch (e) { missingProfileError = String(e); }
-  check("WASM analyzeText without a profile is refused", missingProfileError.includes("requires a segmentation profile"), missingProfileError);
-  const first = runtime.analyzeText(text, profile);
-  const wordTokens = first.tokens.filter((token) => token.kind === "word");
-  const tokenByText = new Map(wordTokens.map((token) => [token.text, token]));
-  const owner = new Map(wordTexts.map((word) => [word, runtime.analyzeWord(word)]));
-  const NFC = "é";
-  const NFD = "e\u0301";
-  const nfcOwner = owner.get(NFC);
-  const nfdOwner = owner.get(NFD);
-  const nfcToken = tokenByText.get(NFC);
-  const nfdToken = tokenByText.get(NFD);
-  const identity = (analysis) => ({
-    guessed: analysis.guessed,
-    provenance: analysis.provenance,
-    posId: analysis.posId,
-    rootMorphemeIndex: analysis.rootMorphemeIndex,
-    suppliedRoot: analysis.suppliedRoot,
-    synFs: analysis.synFs,
-  });
-  const ownerStructured = (outcome) => (outcome.structured || []).map(identity);
-  const tokenStructured = (token) => analysesOf(token).map(({guessed, provenance}) => ({guessed, provenance}));
-  const tokenMatchesOwner = (token, outcome) => !!token &&
-    token.structured.length === outcome.structured.length &&
-    canonical(tokenStructured(token)) === canonical(outcome.structured.map(({guessed, provenance}) => ({guessed, provenance}))) &&
-    token.invalidShape === outcome.invalidShape &&
-    token.capped === outcome.capped &&
-    token.candidatesGenerated === outcome.candidatesGenerated &&
-    token.status === outcome.status;
+  const nfc = checkWord(runtime, "é");
+  const nfd = checkWord(runtime, "e\u0301");
+  const bang = checkWord(runtime, "!");
+  check("WASM authored NFC/NFD roots and punctuation are accepted through call",
+    nfc.status === "accepted" && nfd.status === "accepted" && bang.status === "accepted",
+    JSON.stringify({nfc, nfd, bang}));
+  check("WASM NFC and NFD spellings get the same verdict", canonical(nfc) === canonical(nfd), JSON.stringify({nfc, nfd}));
+  const unknownCombining = checkWord(runtime, "e\u0300");
+  check("WASM unknown combining mark rejects the whole word",
+    unknownCombining.status !== "accepted" && JSON.stringify(unknownCombining).includes("invalid_shape"),
+    JSON.stringify(unknownCombining));
+}
 
-  check("WASM authored NFC/NFD roots and punctuation parse through real bindings",
-    wordTokens.length === wordTexts.length + 1 &&
-      wordTexts.every((word, index) => wordTokens[index].text === word) &&
-      ["é", "e\u0301", "!"].every((word) => owner.get(word).structured.length > 0 &&
-        !owner.get(word).invalidShape && tokenByText.get(word)?.structured.length > 0),
-    JSON.stringify(wordTokens.map(({text, structured, invalidShape}) => ({text, analyses: structured.length, invalidShape}))));
-
-  check("WASM NFC/NFD owner identities and token analyses agree",
-    !!nfcOwner && !!nfdOwner &&
-      canonical(ownerStructured(nfcOwner)) === canonical(ownerStructured(nfdOwner)) &&
-      tokenMatchesOwner(nfcToken, nfcOwner) &&
-      tokenMatchesOwner(nfdToken, nfdOwner),
-    JSON.stringify({nfcOwner, nfdOwner, nfcToken, nfdToken}));
-
-  const nfcDisplay = analysesOf(nfcToken).map(({leipzig, guessed, provenance, morphemeIds}) =>
-    ({leipzig, guessed, provenance, morphemeIds}));
-  const nfdDisplay = analysesOf(nfdToken).map(({leipzig, guessed, provenance, morphemeIds}) =>
-    ({leipzig, guessed, provenance, morphemeIds}));
-  check("WASM NFC/NFD displayed analyses preserve multiplicity",
-    !!nfcDisplay && canonical(nfcDisplay) === canonical(nfdDisplay),
-    JSON.stringify({nfcDisplay, nfdDisplay}));
-
-  const unknownCombining = tokenByText.get("e\u0300");
-  check("WASM unknown combining mark stays attached and rejects the whole word",
-    !!unknownCombining && unknownCombining.invalidShape === true &&
-      unknownCombining.structured.length === 0 && owner.get("e\u0300").invalidShape === true &&
-      owner.get("e\u0300").structured.length === 0,
-    JSON.stringify({token: unknownCombining, owner: owner.get("e\u0300")}));
-
-  check("WASM legacy ASCII apostrophe remains word material",
-    tokenByText.has("b'b") && tokenByText.get("b'b").invalidShape === true &&
-      tokenByText.get("b'b").structured.length === 0,
-    JSON.stringify(wordTokens.map(({text, kind, invalidShape}) => ({text, kind, invalidShape}))));
-
-  check("WASM standalone combining mark remains word material",
-    first.tokens.some((token) => token.kind === "word" && token.text === "\u0301"),
-    JSON.stringify(first.tokens.map(({kind, text}) => ({kind, text}))));
-
-  const rebuiltText = first.tokens.map((token) => token.text).join("");
-  const replay = runtime.analyzeText(text, profile);
-  const replayWords = replay.tokens.filter((token) => token.kind === "word");
-  check("WASM authored text and exact surface identity are preserved",
-    rebuiltText === text &&
-      replayWords.length === wordTexts.length + 1 &&
-      replayWords.every((token, index) => token.text === [...wordTexts, "\u0301"][index]),
-    JSON.stringify({rebuiltText, replayWords: replayWords.map(({text}) => text)}));
+function checkWasmSpellingMarks() {
+  const xml = fs.readFileSync(path.join(ROOT, "crates/pg-parse/tests/data/trace-family.xml"), "utf8");
+  const marks = fs.readFileSync(path.join(ROOT, "crates/pg-service/tests/data/marks-trace-family.pgmarks.json"), "utf8");
+  const request = JSON.stringify({id: "1", op: "check", checks: [{word: "vem"}]});
+  const plain = JSON.parse(new pkg.PanGlossGrammar(xml).call(request));
+  const marked = new pkg.PanGlossGrammar(xml).withSources(`{"spellingMarks":[${marks}]}`);
+  const ready = JSON.parse(marked.ready());
+  check("withSources: ready.spellingMarks[0].sourceSha256 present",
+    Array.isArray(ready.spellingMarks) && typeof ready.spellingMarks[0].sourceSha256 === "string" && ready.spellingMarks[0].sourceSha256.length > 0);
+  const answer = JSON.parse(marked.call(request));
+  check("call honours the mark (accepted without marks, misspelled with)",
+    plain.results[0].status === "accepted" && answer.results[0].status === "misspelled",
+    `${plain.results[0].status} -> ${answer.results[0].status}`);
+  const refused = captureError(() => new pkg.PanGlossGrammar(xml).withSources('{"packs":[]}'));
+  check("withSources refusal is a typed error", refused && typeof refused.code === "string" && /withSources/.test(refused.message), JSON.stringify(refused));
 }
 
 try {
@@ -178,7 +118,8 @@ try {
   }
   pkg.start();
   console.log("start() ok (module loaded, panic hook installed)");
-  checkWasmTokenization();
+  checkWasmAuthoredText();
+  checkWasmSpellingMarks();
 
   const runtime = new pkg.PanGlossGrammar(BINDING_FIXTURE.grammarXml);
   const catalog = runtime.classCatalog();
@@ -207,8 +148,8 @@ try {
   guideResult.afterAnswer = guide.remainingSignatures();
   guideResult.undo = guide.undo();
   guideResult.invalidAnswer = captureError(() => guide.answer("missing", "yes"));
-  const suppliedAnalysis = runtime.analyzeWord(BINDING_FIXTURE.stem);
-  const grammarAnalysis = runtime.analyzeWord("a");
+  const suppliedVerdict = checkWord(runtime, BINDING_FIXTURE.stem);
+  const grammarVerdict = checkWord(runtime, "a");
   const removed = runtime.removeSuppliedEntry({id: added.value.id, expectedRevision: authority.revision});
   const imported = runtime.importSuppliedLexicon({document: exported});
   const afterImport = runtime.listSuppliedEntries();
@@ -224,46 +165,36 @@ try {
   const caseList = caseRuntime.listSuppliedEntries();
   const caseSearch = caseRuntime.searchSuppliedEntries({query: "B"});
   const caseExport = caseRuntime.exportSuppliedLexicon();
-  const caseAnalysis = caseRuntime.analyzeWord("B");
   const transcript = {catalog, invalidAdd, setGlossLanguage: gloss, add: added, get, list, search,
     revisionConflict, update: updated, setAuthority: authority, export: exported,
     classificationMatrix: matrix, guide: guideResult,
-    analysis: {supplied: suppliedAnalysis, grammar: grammarAnalysis}, remove: removed, import: imported, afterImport,
+    remove: removed, import: imported, afterImport,
     clear: cleared, afterClear, restore: restored, afterRestore,
-    authoredCase: {add: caseAdded, get: caseGet, list: caseList, search: caseSearch, export: caseExport, analysis: caseAnalysis}};
+    authoredCase: {add: caseAdded, get: caseGet, list: caseList, search: caseSearch, export: caseExport}};
   const normalized = normalizeBinding(transcript, signature);
   const expected = expandRefs(BINDING_FIXTURE.expectedTranscript, BINDING_FIXTURE.fragments);
+  // The fixture's word verdicts are the C ABI's `hc_analyze_word_json` answers; the browser answers words through `call`, checked below.
+  delete expected.analysis;
+  delete expected.authoredCase.analysis;
+  check("WASM check answers the supplied stem and a grammar word",
+    suppliedVerdict.status === "accepted" && grammarVerdict.status === "accepted", JSON.stringify({suppliedVerdict, grammarVerdict}));
   const transcriptMatches = canonical(normalized) === canonical(expected);
   check("WASM/native full normalized JSON transcript", transcriptMatches,
     transcriptMatches ? undefined : JSON.stringify({normalized, expected}));
 
-  const originalCaseText = caseRuntime.analyzeText("B", profile);
   const caseGloss = caseRuntime.setGlossLanguage({glossLanguage: "en", expectedRevision: caseAdded.revision});
   const caseUpdated = caseRuntime.updateSuppliedEntry({id: caseAdded.value.id, stem: "B", gloss: "updated capital bee",
     signatures: [caseSignature], expectedRevision: caseGloss.revision});
-  const refreshedCaseText = caseRuntime.analyzeText("B", profile);
-  const refreshed = refreshedCaseText.tokens[0];
-  const refreshedAfterEdit = originalCaseText.tokens[0].revision === caseAdded.revision
-      && refreshed.revision === caseUpdated.revision
-      && refreshed.structured.some(a => a.provenance.kind === "supplied" && a.provenance.entryId === caseAdded.value.id);
-  check("WASM verdict follows the lexicon revision after a gloss-only edit", refreshedAfterEdit,
-    refreshedAfterEdit ? undefined : JSON.stringify({originalCaseText, refreshedCaseText, caseUpdated}));
-  check("WASM authored-case identity is exact", refreshed.text === "B" && refreshed.analyses.every(([surface]) => surface === "B"));
+  check("WASM check follows the lexicon after a gloss-only edit", checkWord(caseRuntime, "B").status === "accepted" &&
+    caseUpdated.revision !== caseAdded.revision);
 
-  const ind = loadGrammar("indonesian-hc.xml");
-  if (ind) {
-    const g = glossesFor(ind.analyzeText("ajar", profile), "ajar");
-    console.log("  ajar ->", JSON.stringify(g));
-    check("indonesian 'ajar' analyses (expect instruct/teach)",
-      g.includes("instruct") && g.includes("teach"), `${g.length} analyses`);
-  } else console.log("SKIP  indonesian (sample data absent)");
-
-  const sena = loadGrammar("sena-hc.xml");
-  if (sena) {
-    const g = glossesFor(sena.analyzeText("mbali", profile), "mbali");
-    console.log("  mbali ->", JSON.stringify(g));
-    check("sena 'mbali' produced analyses", g.length > 0, `${g.length} analyses`);
-  } else console.log("SKIP  sena (sample data absent)");
+  for (const [file, word] of [["indonesian-hc.xml", "ajar"], ["sena-hc.xml", "mbali"]]) {
+    const sample = loadGrammar(file);
+    if (sample) {
+      const verdict = checkWord(sample, word);
+      check(`${file} '${word}' is accepted through call`, verdict.status === "accepted", JSON.stringify(verdict));
+    } else console.log(`SKIP  ${file} (sample data absent)`);
+  }
 
   console.log(failures === 0 ? "\nF4 SMOKE: ALL PASS" : `\nF4 SMOKE: ${failures} FAILURE(S)`);
   process.exit(failures === 0 ? 0 : 1);

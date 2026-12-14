@@ -154,7 +154,7 @@ The `--describe` `facts` block is `{format: "pangloss-grammar-facts", schemaVers
 
 ## WASM / JS (`pg-wasm`)
 
-`PanGlossGrammar` (constructor, `withoutWorkLimits`, `withWordMemCapMib`, the read-only `grammarId` and `configHash` getters (the `ready` values of `serve` and the C ABI), `analyzeText(text, profile)` and `analyzeWord(word)`, which answer with the session's word verdict (no caller cache), `classCatalog`,
+`PanGlossGrammar` (constructor, `withoutWorkLimits`, `withWordMemCapMib`, the read-only `grammarId` and `configHash` getters (the `ready` values of `serve` and the C ABI), `call(requestJson)` (the service dispatcher: the ops and answers of `serve` and `hc_service_call`, one JSON response, errors as responses), `withSources(sourcesJson)` (the C ABI's `sources_json`: spelling-marks documents, read by the same code), `ready()` (the `ready` record, `spellingMarks` included), `classCatalog`,
 `classificationMatrix`, and the supplied-entry, lexicon, gloss-language and authority methods) and `PgPack` (`grammarId`,
 `signatureState`, and others). Analysis-only, on an XML grammar (`openspec/changes/make-wasm-analysis-only`). Callers: none confirmed.
 

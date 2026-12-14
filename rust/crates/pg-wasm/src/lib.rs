@@ -1,19 +1,14 @@
 //! Browser entry point for the PanGloss demo (`PanGloss-demo`, a sibling repo): a thin
-//! `wasm-bindgen` wrapper over the existing `pg-grammar` / `pg-parse` / `pg-realize` pipeline.
-//! Mirrors `pg-cli`'s `parse --gloss` glue (`pg-cli/src/parse_cmd.rs` `print_gloss_lines`) but for a
-//! whole run of text at once, tokenized here rather than one
-//! word at a time on a command line.
+//! `wasm-bindgen` wrapper over the shared service session. `call` answers every service request through
+//! the same dispatcher as `pangloss serve` and the C ABI; the other methods are the supplied-lexicon and
+//! class-catalog surface.
 //!
 #![forbid(unsafe_code)]
 
-use pg_grammar::model::Grammar;
 use pg_parse::EngineConfig;
-use pg_parse::WordAnalysis;
-use pg_realize::{gloss_bundle, leipzig};
-use pg_service::{CallCtx, CancelToken, Session, WordVerdict};
+use pg_service::{CallCtx, CancelToken, Session, Sources, SpellingMarks};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
-use web_time::Instant;
 
 /// `.pgpack` load-time compatibility (ADR 0004 `required ⊆ provided` containment) -- see `pack`'s
 /// own module doc. `PgPack` below is this module's wasm-bindgen-facing wrapper.
@@ -26,66 +21,13 @@ pub fn start() {
     console_error_panic_hook::set_once();
 }
 
-/// The display data of one analysis, in the order of the verdict's `structured`.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Gloss {
-    /// Leipzig-style gloss, e.g. `1-child` (`pg_realize::leipzig`).
-    leipzig: String,
-    /// One entry per surface morpheme, same order as `pg_realize::GlossBundle.tokens`: each morpheme's `<Property name="ID">` value if it has one, `None` otherwise; for a FieldWorks-converted grammar this is the LCM Hvo the `LexicalDataDump` sidecar is keyed by.
-    morpheme_ids: Vec<Option<String>>,
-}
-
-/// One piece of the text: a word with the session's verdict on it, or whitespace and punctuation passed through.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TokenOut {
-    /// `"word"` for a token that was checked, `"other"` for whitespace/punctuation/digits passed through verbatim.
-    kind: &'static str,
-    /// Original surface text, unchanged; concatenating every token's `text` in order reconstructs the input exactly.
-    text: String,
-    #[serde(flatten)]
-    verdict: Option<WordVerdict>,
-    /// One per analysis of `verdict`; empty for `"other"` tokens.
-    glosses: Vec<Gloss>,
-    /// Wall-clock milliseconds this call spent checking the word; `0.0` for an `"other"` token.
-    check_ms: f64,
-}
-
-#[derive(Serialize)]
-struct AnalyzeTextResult {
-    tokens: Vec<TokenOut>,
-}
-
-fn glosses_of(grammar: &Grammar, lower: &str, analyses: &[WordAnalysis]) -> Vec<Gloss> {
-    analyses
-        .iter()
-        .map(|wa| {
-            let bundle = gloss_bundle(grammar, wa);
-            let leipzig_tag = leipzig(&bundle, lower);
-            let morpheme_ids = bundle
-                .tokens
-                .iter()
-                .map(|t| {
-                    t.properties
-                        .iter()
-                        .find(|(k, _)| k == "ID")
-                        .map(|(_, v)| v.clone())
-                })
-                .collect();
-            Gloss {
-                leipzig: leipzig_tag,
-                morpheme_ids,
-            }
-        })
-        .collect()
-}
-
 /// A loaded grammar session, so
-/// JS makes one object per grammar and calls `PanGlossGrammar::analyze_text` on it repeatedly.
+/// JS makes one object per grammar and calls `PanGlossGrammar::call` on it repeatedly.
 #[wasm_bindgen]
 pub struct PanGlossGrammar {
     session: Session,
+    /// The spelling marks given by `withSources`; they ride every `call` and stay out of the session, as on the C ABI's service handle.
+    marks: SpellingMarks,
 }
 
 #[wasm_bindgen]
@@ -126,65 +68,10 @@ impl PanGlossGrammar {
         session
             .lexicon()
             .map_err(|e| js_err("initialize supplied lexicon", &e))?;
-        Ok(PanGlossGrammar { session })
-    }
-
-    /// Tokenizes `text` and checks every word token through the session's word verdict, returning
-    /// `{ tokens }` (see `AnalyzeTextResult`): each word carries its `status`, analyses and stop flags, and the
-    /// Leipzig gloss and morpheme ids of each analysis. A word the grammar has no analysis for has none, never a
-    /// guessed one: a guessed root is not evidence that a word is valid.
-    ///
-    /// The session keeps the verdicts of the current lexicon revision, so re-analyzing text that shares vocabulary
-    /// only pays for new words, and a root added through any adapter changes the next answer.
-    ///
-    /// `profile` is a serialized `pg-analyzer` segmentation profile and is required: null or undefined
-    /// is an error, because an empty profile would split words at apostrophes, U+2019, ZWJ and ZWNJ.
-    #[wasm_bindgen(js_name = analyzeText)]
-    pub fn analyze_text(&self, text: &str, profile: JsValue) -> Result<JsValue, JsValue> {
-        let supplied_profile: Option<pg_analyzer::SegmentationProfile> =
-            if profile.is_null() || profile.is_undefined() {
-                None
-            } else {
-                Some(
-                    serde_wasm_bindgen::from_value(profile)
-                        .map_err(|e| JsValue::from_str(&e.to_string()))?,
-                )
-            };
-        let pieces =
-            segment_text(text, supplied_profile.as_ref()).map_err(|e| JsValue::from_str(&e))?;
-        let mut tokens: Vec<TokenOut> = Vec::new();
-        for piece in pieces {
-            tokens.push(match piece {
-                Piece::Other(s) => TokenOut {
-                    kind: "other",
-                    text: s.to_string(),
-                    verdict: None,
-                    glosses: Vec::new(),
-                    check_ms: 0.0,
-                },
-                Piece::Word(word) => {
-                    let start = Instant::now();
-                    let verdict = self.session.check_word(
-                        word,
-                        &CallCtx {
-                            cancel: &CancelToken::new(),
-                            marks: None,
-                        },
-                    );
-                    let check_ms = start.elapsed().as_secs_f64() * 1000.0;
-                    let glosses = glosses_of(self.session.grammar(), word, &verdict.structured);
-                    TokenOut {
-                        kind: "word",
-                        text: word.to_string(),
-                        verdict: Some(WordVerdict::clone(&verdict)),
-                        glosses,
-                        check_ms,
-                    }
-                }
-            });
-        }
-        // `serde-wasm-bindgen`'s default turns a Rust map into a JS `Map`; json-compatible keeps objects plain.
-        to_js(&AnalyzeTextResult { tokens })
+        Ok(PanGlossGrammar {
+            session,
+            marks: SpellingMarks::default(),
+        })
     }
 
     #[wasm_bindgen(js_name = classCatalog)]
@@ -317,20 +204,48 @@ impl PanGlossGrammar {
         to_js(&matrix)
     }
 
-    /// The session's verdict on one word, as `analyzeText` reports it for a word token, without the glosses.
-    #[wasm_bindgen(js_name = analyzeWord)]
-    pub fn analyze_word(&self, word: &str) -> Result<JsValue, JsValue> {
-        to_js(&WordVerdict::clone(&self.session.check_word(
-            word,
+    /// Holds the sources this grammar answers with, `{"spellingMarks":[<pangloss-spelling-marks/v1 document>, ...]}`: the `sources_json` of the C ABI's `hc_service_open`, read by the same code. Marks stay out of `grammarId` and `configHash`; `ready()` lists each document's `sourceSha256`. A source that is malformed, or binds to a language no spelling source holds, is an error and nothing is held. Empty text means none. Replaces any sources given before.
+    #[wasm_bindgen(js_name = withSources)]
+    pub fn with_sources(self, sources_json: &str) -> Result<PanGlossGrammar, JsValue> {
+        self.held_sources(sources_json)
+            .map_err(|refused| structured_js(refusal_error(refused)))
+    }
+
+    /// The `ready` record as JSON, byte for byte the one `pangloss serve` and `hc_service_open` write for the same grammar and sources, `spellingMarks` included.
+    pub fn ready(&self) -> String {
+        serde_json::to_string(&self.session.ready().with_spelling_marks(&self.marks))
+            .expect("the ready record serializes")
+    }
+
+    /// Answers one request, a JSON object as `pangloss serve` reads per line, with one response JSON object: the same ops, answers and refusals as serve and `hc_service_call`, through the same dispatcher. Every refusal and failure is a response (`"type":"error"`); this never throws.
+    pub fn call(&self, request_json: &str) -> String {
+        let cancel = CancelToken::new();
+        let response = pg_service::handle_line(
+            &self.session,
+            request_json,
             &CallCtx {
-                cancel: &CancelToken::new(),
-                marks: None,
+                cancel: &cancel,
+                marks: Some(&self.marks),
             },
-        )))
+        );
+        serde_json::to_string(&response).expect("a response serializes")
     }
 }
 
 impl PanGlossGrammar {
+    /// `with_sources` below the bindgen shim, so native tests reach its refusals; `refusal_error` shapes them for JS.
+    pub fn held_sources_error(refused: pg_service::ErrorBody) -> pg_lexicon::StructuredError {
+        refusal_error(refused)
+    }
+
+    pub fn held_sources(
+        mut self,
+        sources_json: &str,
+    ) -> Result<PanGlossGrammar, pg_service::ErrorBody> {
+        self.marks = Sources::from_json(sources_json)?.bind_marks(&self.session)?;
+        Ok(self)
+    }
+
     /// The owned session every service op runs on, for the Rust tests that replay the shared transcripts below the bindgen shim.
     pub fn session(&self) -> &Session {
         &self.session
@@ -366,6 +281,23 @@ fn to_js<T: Serialize + ?Sized>(value: &T) -> Result<JsValue, JsValue> {
 
 fn structured_js(error: pg_lexicon::StructuredError) -> JsValue {
     to_js(&error).unwrap_or_else(|serialization| serialization)
+}
+
+/// A refused `withSources` as the `{code, message, details}` error of the other methods; `details` carries the refusal's own members (`hint`, per-code fields).
+fn refusal_error(refused: pg_service::ErrorBody) -> pg_lexicon::StructuredError {
+    let code = match serde_json::to_value(refused.code) {
+        Ok(serde_json::Value::String(code)) => code,
+        _ => "invalid_sources".to_string(),
+    };
+    let mut details = refused.fields;
+    if let Some(hint) = refused.hint {
+        details.insert("hint".into(), serde_json::Value::String(hint));
+    }
+    pg_lexicon::StructuredError {
+        code,
+        message: format!("withSources: {}", refused.message),
+        details: serde_json::Value::Object(details),
+    }
 }
 
 fn api_error(code: &str, message: &str) -> pg_lexicon::StructuredError {
@@ -543,38 +475,6 @@ impl ClassificationGuide {
 
 fn js_err(action: &str, e: &dyn std::fmt::Debug) -> JsValue {
     JsValue::from_str(&format!("{action}: {e:?}"))
-}
-
-enum Piece<'a> {
-    Word(&'a str),
-    Other(&'a str),
-}
-
-/// Split `text` into word and other pieces with `pg_analyzer::analyze`. A missing profile is an error: an empty one would split at apostrophes, U+2019, ZWJ and ZWNJ that the writing system may configure as word-forming (ADR 0011).
-fn segment_text<'a>(
-    text: &'a str,
-    profile: Option<&pg_analyzer::SegmentationProfile>,
-) -> Result<Vec<Piece<'a>>, String> {
-    let Some(profile) = profile else {
-        return Err(
-            "analyzeText requires a segmentation profile derived from the writing system (as `pangloss analyze-text --profile`); there is no default"
-                .into(),
-        );
-    };
-    let result = pg_analyzer::analyze(text, pg_analyzer::ProfileInput::Profile(profile), &[])?;
-    let mut pieces = Vec::new();
-    let mut previous = 0;
-    for word in &result.occurrences {
-        if previous < word.utf8[0] {
-            pieces.push(Piece::Other(&text[previous..word.utf8[0]]));
-        }
-        pieces.push(Piece::Word(&text[word.utf8[0]..word.utf8[1]]));
-        previous = word.utf8[1];
-    }
-    if previous < text.len() {
-        pieces.push(Piece::Other(&text[previous..]));
-    }
-    Ok(pieces)
 }
 
 #[cfg(test)]

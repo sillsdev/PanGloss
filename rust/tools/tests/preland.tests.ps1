@@ -217,8 +217,8 @@ Test-Case 'the focused set is the changed crates plus reverse dependencies, with
     Assert-False ($sel.Focused -contains 'pg-foma') 'FST crates are not in the focused set'
     Assert-Contains $sel.QueueOwned 'pg-foma' 'the FST crate is reported as queue-owned'
     Assert-False $sel.FocusedAll 'a crate change is not global'
-    $leaf = Get-TestSelection -Paths @('rust/crates/pg-wasm/src/lib.rs')
-    Assert-Equal 'pg-wasm' ($leaf.Focused -join ',') 'a crate nothing depends on tests only itself'
+    $leaf = Get-TestSelection -Paths @('rust/crates/pg-comment-hygiene/src/lib.rs')
+    Assert-Equal 'pg-comment-hygiene' ($leaf.Focused -join ',') 'a crate nothing depends on tests only itself'
     $rdep = Get-TestSelection -Paths @('rust/crates/pg-grammar/src/lib.rs')
     foreach ($c in 'pg-grammar', 'pg-analyzer', 'pg-cli') { Assert-Contains $rdep.Focused $c "a pg-grammar change must test $c" }
     Assert-Equal '-Mode test --package=pg-shape --package=pg-cli' ((Get-PrelandFocusedArgs -Packages @('pg-shape', 'pg-cli')) -join ' ')

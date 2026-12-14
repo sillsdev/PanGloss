@@ -839,6 +839,7 @@ dependencies = [
  "pg-cost",
  "pg-facts",
  "pg-featstruct",
+ "pg-ffi",
  "pg-foma",
  "pg-foma-backend",
  "pg-fst",
@@ -852,6 +853,7 @@ dependencies = [
  "pg-service",
  "pg-snapshot",
  "pg-stats",
+ "pg-wasm",
  "pg-worker-containment",
  "rayon",
  "rusqlite",
@@ -1264,21 +1266,18 @@ name = "pg-wasm"
 version = "0.39.32"
 dependencies = [
  "console_error_panic_hook",
- "pg-analyzer",
  "pg-conformance-fixtures",
  "pg-grammar",
  "pg-health",
  "pg-lexicon",
  "pg-pack",
  "pg-parse",
- "pg-realize",
  "pg-service",
  "serde",
  "serde-wasm-bindgen",
  "serde_json",
  "thiserror",
  "wasm-bindgen",
- "web-time",
 ]
 
 [[package]]
