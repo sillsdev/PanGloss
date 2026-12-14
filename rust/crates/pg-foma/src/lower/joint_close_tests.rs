@@ -205,14 +205,19 @@ fn an_inserted_segment_adds_its_own_row_and_what_later_rules_make_of_it() {
     );
 }
 
+/// The case without the `feeding` cells the suite folded into it.
+fn overlap_cell() -> pg_conformance_fixtures::SuiteCell {
+    pg_conformance_fixtures::SuiteCell {
+        case: "simultaneous-subrule-genuine-overlap",
+        suffix: "opaque|insert|features|expansion",
+        letters: &[],
+    }
+}
+
 /// The conformance fixture whose closure was 3,792 rows over 19 attested segments (every cell's feature variants multiplied together, one operation charged 1,029,937 units against the cap of 1,000,000): its subrules write only segments the grammar already attests, so the closure is the 19 rows and spells nothing as empty.
 #[test]
 fn the_overlap_fixture_closes_to_its_attested_rows() {
-    let g = pg_conformance_fixtures::require_fixture(
-        "edge-cases",
-        "simultaneous-subrule-genuine-overlap",
-    )
-    .load_grammar();
+    let g = overlap_cell().load_grammar();
     let report = joint_closure(&g).report(&g);
     assert_eq!(report.attested_rows, 19);
     assert_eq!(report.private_rows, 0, "{report:?}");
@@ -353,7 +358,7 @@ fn every_bundle_synthesis_writes_is_covered_by_a_closure_row() {
         assert!(checked > 100, "{name}: only {checked} bundles checked");
         assert!(uncovered.is_empty(), "{name}: {} of {checked} bundles uncovered: {uncovered:?}", uncovered.len());
     }
-    let overlap = pg_conformance_fixtures::require_fixture("edge-cases", "simultaneous-subrule-genuine-overlap").load_grammar();
+    let overlap = overlap_cell().load_grammar();
     let (checked, uncovered) = uncovered_bundles(&overlap, 2);
     assert!(checked > 100, "overlap fixture: only {checked} bundles checked");
     assert!(uncovered.is_empty(), "overlap fixture: {} of {checked} bundles uncovered: {uncovered:?}", uncovered.len());

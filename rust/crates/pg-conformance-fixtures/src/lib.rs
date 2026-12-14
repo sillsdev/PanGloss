@@ -342,7 +342,7 @@ pub fn discover_scoped(scope: ConformanceScope) -> Vec<FixtureRef> {
 pub struct SuiteCell {
     /// The `edge-cases/` case that holds the cell.
     pub case: &'static str,
-    /// The id suffix of every element of the cell, without the leading underscore.
+    /// The id suffix of every element of the cell, without the leading underscore; `a|b` keeps both cells.
     pub suffix: &'static str,
     /// `(original, cell)` representations for the letters the cell does not keep.
     pub letters: &'static [(&'static str, &'static str)],
@@ -486,11 +486,11 @@ fn isolate_cell(xml: &str, keep: &str) -> String {
     }
     let others: Vec<String> = counts
         .into_iter()
-        .filter(|(suffix, count)| *count >= 4 && suffix != keep)
+        .filter(|(suffix, count)| *count >= 4 && !keep.split('|').any(|k| k == suffix))
         .map(|(suffix, _)| suffix)
         .collect();
     let of_other = |name: &str| {
-        !name.ends_with(&format!("_{keep}"))
+        !keep.split('|').any(|k| name.ends_with(&format!("_{k}")))
             && others.iter().any(|o| name.ends_with(&format!("_{o}")))
     };
 

@@ -498,11 +498,13 @@ fn batch_without_refuses_unknown_unsupported_and_incompatible_requests() {
     let words = vec!["da".to_string()];
     let err = without_readings("without-unknown", &project, &words, "no-such-guid").unwrap_err();
     assert!(err.contains("--without: no-such-guid is neither"), "{err}");
-    let entry = &pg_fwdata::import_file_lean(&project)
-        .unwrap()
-        .0
+    let snapshot = pg_fwdata::import_file_lean(&project).unwrap().0;
+    let entry = snapshot
         .lexicon
-        .entries[0];
+        .entries
+        .iter()
+        .find(|entry| !entry.msas.is_empty())
+        .expect("an entry with an MSA");
     let msa = entry.msas[0].guid().to_string();
     let err = without_readings("without-msa", &project, &words, &msa).unwrap_err();
     assert!(

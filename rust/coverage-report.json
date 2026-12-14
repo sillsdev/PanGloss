@@ -7,9 +7,7 @@
   "producibility": {
     "producible": [
       "machine:edge-cases/alpha-variable-name-collision",
-      "machine:edge-cases/boundary-first-in-narrowing-lhs",
       "machine:edge-cases/boundary-first-in-narrowing-lhs-strrep",
-      "machine:edge-cases/boundary-mid-in-narrowing-lhs-strrep",
       "machine:edge-cases/compounding-breadth",
       "machine:edge-cases/deep-optional-affix-nesting",
       "machine:edge-cases/deletion-cells-affix",
@@ -33,10 +31,8 @@
       "machine:edge-cases/optional-template-composite",
       "machine:edge-cases/simultaneous-epenthesis-cascade",
       "machine:edge-cases/simultaneous-subrule-genuine-overlap",
-      "machine:edge-cases/simultaneous-feeding",
       "machine:edge-cases/stem-name-restricted-root-allomorph",
       "machine:edge-cases/strrep-identity",
-      "machine:edge-cases/truncate-morphotactic",
       "machine:edge-cases/two-merges-cascade-env",
       "machine:languages/metathesis-phase-isolation",
       "machine:languages/polysynthetic-stratal-derivation-chain",

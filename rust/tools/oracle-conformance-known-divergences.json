@@ -311,22 +311,6 @@
       "note": "Deletion-star family (PanGloss#1036, docs/divergences/141-deletion-star.md): PanGloss undoes a one-segment deletion as any number of copies at every DelReapps setting, so it finds readings the grammar generates beyond hc.dll's cap at this setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
     },
     {
-      "fixture": "edge-cases/nullable-copy-partition-ltr",
-      "word": "kkb",
-      "upstream": "[]",
-      "pangloss": "[\"ROOT_reject+SUFFIX_reject|kkb\"]",
-      "divergence": "141",
-      "note": "PanGloss#1036 (divergence 141): the single deletion star reads `kkb` from ROOT_reject+SUFFIX_reject; `pangloss generate` produces kkb from it in both directions (mk + mkmkb, then delete m), so the reading is generation-true while the fixture's README says the reference is right. Awaiting the conformance lead's ruling (reference-defect row in the machine#679 family or a corrected fixture note)."
-    },
-    {
-      "fixture": "edge-cases/nullable-copy-partition-rtl",
-      "word": "kkb",
-      "upstream": "[]",
-      "pangloss": "[\"ROOT_reject+SUFFIX_reject|kkb\"]",
-      "divergence": "141",
-      "note": "PanGloss#1036 (divergence 141): the single deletion star reads `kkb` from ROOT_reject+SUFFIX_reject; `pangloss generate` produces kkb from it in both directions (mk + mkmkb, then delete m), so the reading is generation-true while the fixture's README says the reference is right. Awaiting the conformance lead's ruling (reference-defect row in the machine#679 family or a corrected fixture note)."
-    },
-    {
       "fixture": "edge-cases/deletion-cells-affix",
       "word": "ãá",
       "upstream": "[\"PATT_bou5|ãá\", \"PAT_bou5|ãá\", \"PA_bou5|ãá\"]",
@@ -357,6 +341,38 @@
       "pangloss": "[\"PATTT_i1|éå\", \"PATT_i1|éå\", \"PAT_i1|éå\", \"PA_i1|éå\"]",
       "divergence": "141",
       "note": "Deletion-star family (PanGloss#1036, docs/divergences/141-deletion-star.md): PanGloss undoes a one-segment deletion as any number of copies at every DelReapps setting, so it finds readings the grammar generates beyond hc.dll's cap at this setting; the suite has no reference-defect row for this word at this setting, so the settings run is graded on hc.dll's answer."
+    },
+    {
+      "fixture": "edge-cases/partial-inherited-output-target",
+      "word": "Hdvd",
+      "upstream": "[\"NPFX_minus-env+ATA_minus-env|H+?d[rv]d\"]",
+      "pangloss": "[]",
+      "divergence": "129",
+      "note": "Permanent divergence 129 (owner ruling 2026-11-05, ADR 0009), traced word by word to its mechanism. Letters H d v d spell `Nata` of cell minus-env (the suite row notes 'a has no nasal value, so [nasal:-] is not satisfied'): hc.dll leaves N unchanged and parses it; PanGloss lets the unset a satisfy [nasal:-], so the rule fires and `Nata` has no analysis. Divergence 129 states exactly this word in its decision."
+    },
+    {
+      "fixture": "edge-cases/partial-inherited-output-target",
+      "word": "ndvd",
+      "upstream": "[]",
+      "pangloss": "[\"NPFX_minus-env+ATA_minus-env|n+?d[rv]d\"]",
+      "divergence": "129",
+      "note": "Permanent divergence 129 (owner ruling 2026-11-05, ADR 0009), traced word by word to its mechanism. Spells `mata` of cell minus-env (the unspecified-feature witness; the suite row says hc.dll does not parse it): PanGloss lets the unset a satisfy [nasal:-], so N becomes m before a and the word parses. Divergence 129 states this word."
+    },
+    {
+      "fixture": "edge-cases/partial-inherited-output-target",
+      "word": "ww",
+      "upstream": "[\"ATA_minus-target|ww\"]",
+      "pangloss": "[]",
+      "divergence": "129",
+      "note": "Permanent divergence 129 (owner ruling 2026-11-05, ADR 0009), traced word by word to its mechanism. Spells `aa` of cell minus-target: hc.dll does not delete an a with no nasal value, so ata loses its t and gives aa; PanGloss deletes the unspecified a under the [nasal:-] target, so `aa` has no analysis. Divergence 129 states this word."
+    },
+    {
+      "fixture": "edge-cases/partial-inherited-output-target",
+      "word": "w",
+      "upstream": "[\"PA_minus-target|w\"]",
+      "pangloss": "[]",
+      "divergence": "129",
+      "note": "Permanent divergence 129 (owner ruling 2026-11-05, ADR 0009), traced word by word to its mechanism. Spells `a` of cell minus-target: same mechanism as `aa`; PanGloss deletes the unspecified a under the [nasal:-] target, so the reading hc.dll gives for `a` is not found. Divergence 129 lists `a` among the differing words."
     }
   ]
 }

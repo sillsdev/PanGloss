@@ -17,9 +17,7 @@ machine:edge-cases/bad-data-allomorph-environment-skipped-segment	TunedSurfacePr
 machine:edge-cases/bad-data-class-skipped-member	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/bad-data-metathesis-skipped-switch	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/bad-data-rule-node-skipped-segment	TunedSurfaceProbed	oracle_exact
-machine:edge-cases/boundary-first-in-narrowing-lhs	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/boundary-first-in-narrowing-lhs-strrep	TunedSurfaceProbed	refused
-machine:edge-cases/boundary-mid-in-narrowing-lhs-strrep	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/boundary-narrowing-probe	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/category-limited-phonological-rule	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/chained-output-feature-override-loss	TunedSurfaceProbed	oracle_exact
@@ -32,7 +30,6 @@ machine:edge-cases/class-conditioned-allomorph-does-not-block	TunedSurfaceProbed
 machine:edge-cases/class-deletion-reinsertion-strrep	TunedSurfaceProbed	refused
 machine:edge-cases/clitic-enclitic-and-proclitic	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/clitic-flex-layout-blocking-morphology	TunedSurfaceProbed	oracle_exact
-machine:edge-cases/clitic-proclitic-after-final-template	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/clitic-rule-designation	TunedSurfaceProbed	refused
 machine:edge-cases/clitic-stem-entry	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/compound-after-an-insertion-keeps-the-bare-node	TunedSurfaceProbed	refused
@@ -43,7 +40,6 @@ machine:edge-cases/compound-output-inflection-class	TunedSurfaceProbed	oracle_ex
 machine:edge-cases/compounding-breadth	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/compounding-non-recursive	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/convergent-affix-multiple-application	TunedSurfaceProbed	oracle_exact
-machine:edge-cases/convergent-alpha-assimilation-homophonous	TunedSurfaceProbed	refused
 machine:edge-cases/convergent-clitic-stratum-homophonous	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/convergent-compound-homophonous-suffixes	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/convergent-deletion-optional-reduplication	TunedSurfaceProbed	refused
@@ -68,7 +64,6 @@ machine:edge-cases/epenthesis-beside-prefix-then-prefix-deletion	TunedSurfacePro
 machine:edge-cases/epenthesis-fed-merge	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/epenthesis-then-swap-with-root-keeps-its-edge	TunedSurfaceProbed	refused
 machine:edge-cases/excluded-classes-any-of	TunedSurfaceProbed	oracle_exact
-machine:edge-cases/expansion-interposed-optional	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/expansion-overlapping-targets	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/feature-gating-breadth	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/feature-rule-before-merge	TunedSurfaceProbed	refused
@@ -84,12 +79,10 @@ machine:edge-cases/geminate-under-merge	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/guess-roots-settings	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/guesser-pattern-root-fallback	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/head-ambiguous-compounding	TunedSurfaceProbed	oracle_exact
-machine:edge-cases/infix-ambiguous-site	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/infix-interdigitation	TunedSurfaceProbed	refused
 machine:edge-cases/infix-split-root-allomorph-environment	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/infix-split-root-allomorph-environment-compound	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/infix-split-root-allomorph-word-boundary-environment	TunedSurfaceProbed	oracle_exact
-machine:edge-cases/interposed-optional-multi-rhs	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/iterative-epenthesis-cascade	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/lexical-lookup-sibling-allomorphs	TunedSurfaceProbed	refused
 machine:edge-cases/literal-hash-affix-context	TunedSurfaceProbed	oracle_exact
@@ -116,8 +109,6 @@ machine:edge-cases/morphotactic-attribute-breadth	TunedSurfaceProbed	refused
 machine:edge-cases/mpr-gated-exception	TunedSurfaceProbed	refused
 machine:edge-cases/mpr-wide-inflection-classes	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/multisymbol-environment-containment	TunedSurfaceProbed	refused
-machine:edge-cases/narrowing-boundary-first-alpha-lhs	TunedSurfaceProbed	refused
-machine:edge-cases/narrowing-boundary-order-alpha-lhs	TunedSurfaceProbed	refused
 machine:edge-cases/nfa-literal-allomorph-environment	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/non-clitic-after-final-template-layout	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/null-prefix-root-initial-deletion-later-suffix	TunedSurfaceProbed	refused
@@ -135,7 +126,6 @@ machine:edge-cases/partial-rule-infixed-material	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/partial-rule-truncated-material	TunedSurfaceProbed	refused
 machine:edge-cases/partial-rule-wrapped-material	TunedSurfaceProbed	refused
 machine:edge-cases/pattern-root-required-environment	TunedSurfaceProbed	refused
-machine:edge-cases/pos-scoped-deletion-blocks-metathesis	TunedSurfaceProbed	refused
 machine:edge-cases/prefix-required-environment-after-epenthesis	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/prefix-required-environment-after-epenthesis-later-compound	TunedSurfaceProbed	refused
 machine:edge-cases/prefix-required-environment-after-epenthesis-later-suffix	TunedSurfaceProbed	oracle_exact
@@ -150,10 +140,9 @@ machine:edge-cases/same-form-allomorphs-by-class	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/same-form-allomorphs-by-environment	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/shared-template-unconstrained-suffix	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/simultaneous-expansion-terminates	TunedSurfaceProbed	oracle_exact
-machine:edge-cases/simultaneous-feeding	TunedSurfaceProbed	refused
 machine:edge-cases/simultaneous-feeding-control-iterative	TunedSurfaceProbed	refused
 machine:edge-cases/simultaneous-insertion-subrules-at-one-gap	TunedSurfaceProbed	refused
-machine:edge-cases/simultaneous-subrule-genuine-overlap	TunedSurfaceProbed	oracle_exact
+machine:edge-cases/simultaneous-subrule-genuine-overlap	TunedSurfaceProbed	refused
 machine:edge-cases/simultaneous-subrules-changing-different-features	TunedSurfaceProbed	refused
 machine:edge-cases/spelling-coverage-compound-affix-feeds	TunedSurfaceProbed	oracle_exact
 machine:edge-cases/spelling-coverage-compound-allomorphs	TunedSurfaceProbed	oracle_exact
@@ -186,7 +175,6 @@ machine:edge-cases/swap-across-a-deleted-node-keeps-the-gap-before-suffix	TunedS
 machine:edge-cases/swap-leaves-a-deleted-node-in-place-before-suffix	TunedSurfaceProbed	refused
 machine:edge-cases/syncope-redup-optional-vowel-lattice	TunedSurfaceProbed	refused
 machine:edge-cases/template-category-sharing	TunedSurfaceProbed	oracle_exact
-machine:edge-cases/truncate-morphotactic	TunedSurfaceProbed	refused
 machine:edge-cases/truncate-morphotactic-copy-u	TunedSurfaceProbed	refused
 machine:edge-cases/two-merges-cascade-env	TunedSurfaceProbed	refused
 machine:edge-cases/unbounded-iterative-quantifier-expansion	TunedSurfaceProbed	oracle_exact

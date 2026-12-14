@@ -103,14 +103,14 @@ fn asking_for_the_rules_changes_no_reading_and_no_work_counter() {
 
 #[test]
 fn each_reading_of_an_ambiguous_word_lists_only_its_own_rules() {
-    // `kanmo` reads as the -mo suffix alone, or as the -bo suffix with the post-nasal rule: the lists differ in length and content, so a log shared between the readings fails here.
-    let mut readings = fired_in("edge-cases", "boundary-first-in-narrowing-lhs", "kanmo");
+    // `hdljq` (kanmo in the cell `first`) reads as the -mo suffix alone, or as the -bo suffix with the post-nasal rule: the lists differ in length and content, so a log shared between the readings fails here.
+    let mut readings = fired_in("edge-cases", "boundary-narrowing-probe", "hdljq");
     readings.sort();
     assert_eq!(
         readings,
         vec![
-            vec![pair("mrSfxBo", None), pair("prPostNasal", None)],
-            vec![pair("mrSfxMo", None)],
+            vec![pair("mrSfxBo_first", None), pair("prPostNasal_first", None)],
+            vec![pair("mrSfxMo_first", None)],
         ]
     );
 }

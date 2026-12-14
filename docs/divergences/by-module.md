@@ -13,6 +13,7 @@ See `README.md` for the full status table and the kind definitions.
 | `AnalysisRewriteRule.cs`, `RewriteRuleSpec.cs` (`MatchSubrule`, `RedundantMatch`) | 140 |
 | `NarrowAnalysisRewriteRuleSpec.cs` (`Unapply`), `TraversalMethodBase.cs` (`Advance`) | 141 |
 | `RootAllomorph.cs` (`CheckAllomorphConstraints`) | 142 |
+| `FeatureSynthesisRewriteSubruleSpec.cs`, `HCLoader.cs` (featureless letters) | 144 |
 | `AnalysisScope.cs` | 024, 045 |
 | `AnalysisStateKey.cs` | 024, 045 |
 | `FeatureValue.cs` / `SimpleFeatureValue.cs` (shared variable/negation machinery) | 026 |

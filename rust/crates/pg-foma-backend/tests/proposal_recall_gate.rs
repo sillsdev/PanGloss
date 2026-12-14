@@ -139,7 +139,7 @@ const COLLATERAL_REFUSALS: &[(&str, ProposalRecallGap)] = &[
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/simultaneous-feeding",
+        "machine:edge-cases/simultaneous-subrule-genuine-overlap",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
@@ -171,11 +171,7 @@ const COLLATERAL_REFUSALS: &[(&str, ProposalRecallGap)] = &[
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
-        "machine:edge-cases/narrowing-boundary-first-alpha-lhs",
-        ProposalRecallGap::AmbiguousSegmentSpelling,
-    ),
-    (
-        "machine:edge-cases/narrowing-boundary-order-alpha-lhs",
+        "machine:edge-cases/boundary-narrowing-probe",
         ProposalRecallGap::AmbiguousSegmentSpelling,
     ),
     (
@@ -225,10 +221,6 @@ const COLLATERAL_REFUSALS: &[(&str, ProposalRecallGap)] = &[
     (
         "machine:edge-cases/morphotactic-attribute-breadth",
         ProposalRecallGap::TemplateReentry,
-    ),
-    (
-        "machine:edge-cases/truncate-morphotactic",
-        ProposalRecallGap::TruncationComposition,
     ),
     (
         "machine:edge-cases/truncate-morphotactic-copy-u",
