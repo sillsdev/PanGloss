@@ -364,6 +364,34 @@ function Get-ConformanceDriverVerdict {
     return [PSCustomObject]@{ Ok = $true; Detail = "$($evidence.Attempted) runs across $($evidence.FixtureCount) fixtures, $($failed.Count) known divergence(s)" }
 }
 
+function Get-PrelandPhaseJobs {
+    <#
+      .DESCRIPTION
+      Pure: the lease size a child pg.ps1 phase needs. A `-Mode test` child runs at most the test thread count; every other
+      child (check, build) compiles and needs the full grant.
+    #>
+    param([string[]]$PgArgs, [int]$Granted, [int]$TestThreads)
+    $isTest = ($PgArgs.Count -ge 2 -and $PgArgs[0] -eq '-Mode' -and $PgArgs[1] -eq 'test')
+    if ($isTest -and $TestThreads -gt 0) { return [Math]::Min($Granted, $TestThreads) }
+    return $Granted
+}
+
+function Set-PrelandPhaseLease {
+    <#
+      .DESCRIPTION
+      Before a child pg.ps1 starts, re-takes the lease the parent `pg.ps1 -Mode preland` holds (its pid in
+      PANGLOSS_ADMIT_HOLDER) at the size that phase needs. Returns the job count the child should compile with, or 0 when
+      preland holds no lease. A refused re-take keeps the current lease and the child gets that count.
+    #>
+    param([string[]]$PgArgs, [scriptblock]$Runner = $null)
+    if (-not $env:PANGLOSS_ADMIT_HOLDER) { return 0 }
+    $granted = [int]$env:PANGLOSS_ADMIT_GRANTED
+    if ($null -eq $script:PrelandLeased) { $script:PrelandLeased = $granted }
+    $want = Get-PrelandPhaseJobs -PgArgs $PgArgs -Granted $granted -TestThreads ([int]$env:PANGLOSS_ADMIT_TEST_THREADS)
+    $script:PrelandLeased = Set-StileLeaseJobs -Jobs $want -HoldPid ([int]$env:PANGLOSS_ADMIT_HOLDER) -Current $script:PrelandLeased -Runner $Runner
+    return $script:PrelandLeased
+}
+
 function Invoke-PrelandPg {
     <#
       .DESCRIPTION
@@ -371,7 +399,9 @@ function Invoke-PrelandPg {
       exit code with the captured lines.
     #>
     param([Parameter(Mandatory)][string[]]$PgArgs)
-    if ($Jobs -gt 0) { $PgArgs += @('-Jobs', "$Jobs") }
+    $leased = Set-PrelandPhaseLease -PgArgs $PgArgs
+    if ($leased -gt 0) { $PgArgs += @('-Jobs', "$leased") }
+    elseif ($Jobs -gt 0) { $PgArgs += @('-Jobs', "$Jobs") }
     $pg = Join-Path $PSScriptRoot 'pg.ps1'
     Write-Host "[preland] pg.ps1 $($PgArgs -join ' ')" -ForegroundColor Cyan
     $lines = [System.Collections.Generic.List[string]]::new()

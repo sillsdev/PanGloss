@@ -339,16 +339,24 @@ if ($Mode -eq 'preland') {
     }
     # The children derive their own job count the same way (see below); ask for that, not a constant 1, so the lease reserves what they use.
     $prelandJobs = if ($Jobs -gt 0) { $Jobs } else { Get-PgDefaultJobs -AvailableMemGB (Get-AvailableMemoryGB) -PerJobMemGB (Get-MemoryPerProcessGB) }
-    $admitCode = Wait-StileAdmission -Jobs ([Math]::Max(1, $prelandJobs)) -Mode $Mode -MaxWaitSeconds $AdmitTimeoutSeconds -ReleaseBlocker $ReleaseBlocker
+    $admitCode = Wait-StileAdmission -Jobs ([Math]::Max(1, $prelandJobs)) -MinJobs ([Math]::Min([Math]::Max(1, $prelandJobs), 2)) -Mode $Mode -MaxWaitSeconds $AdmitTimeoutSeconds -ReleaseBlocker $ReleaseBlocker
     if ($admitCode -ne 0) { Save-PgRunReceipt -ExitCode $admitCode; exit $admitCode }
+    # preland.ps1 re-takes this process's lease per child phase (Set-PrelandPhaseLease): compile steps at the grant, test steps at the test thread count.
+    $prelandGranted = $script:AdmitGrantedJobs
+    if ($prelandGranted -gt 0) {
+        $prelandTestThreads = if ($TestThreads -gt 0) { $TestThreads } else {
+            [Math]::Min($script:MaxTestThreads, (Resolve-ConcurrencyBudget -CpuBudget (Get-CargoJobBudget -MaxConcurrent 1 -RunSlots 0) `
+                -MemoryBudget (Get-MemoryProcessBudget -AvailableGB (Get-AvailableMemoryGB) -PerProcessGB $script:MemoryPerTestProcessGB -MaxConcurrent 1) -Explicit:$false).Value) }
+        $env:PANGLOSS_ADMIT_HOLDER = "$PID"; $env:PANGLOSS_ADMIT_GRANTED = "$prelandGranted"; $env:PANGLOSS_ADMIT_TEST_THREADS = "$prelandTestThreads"
+    }
     $script:PgTryClock = [Diagnostics.Stopwatch]::StartNew()
     $prelandArgs = @()
-    if ($Jobs -gt 0) { $prelandArgs += @('-Jobs', "$Jobs") }
+    if ($Jobs -gt 0 -or ($script:AdmitGrantedJobs -gt 0 -and $script:AdmitGrantedJobs -lt $prelandJobs)) { $prelandArgs += @('-Jobs', "$(if ($script:AdmitGrantedJobs -gt 0) { [Math]::Min($script:AdmitGrantedJobs, 12) } else { $Jobs })") }
     if ($Base) { $prelandArgs += @('-Base', $Base) }
     if ($Full) { $prelandArgs += '-Full' }
     if ($All) { $prelandArgs += '-All' }
     try { & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'preland.ps1') @prelandArgs; $prelandCode = $LASTEXITCODE }
-    finally { Clear-StileAdmissionMarker }
+    finally { $env:PANGLOSS_ADMIT_HOLDER = $null; $env:PANGLOSS_ADMIT_GRANTED = $null; $env:PANGLOSS_ADMIT_TEST_THREADS = $null; Clear-StileAdmissionMarker }
     Save-PgRunReceipt -ExitCode $prelandCode
     exit $prelandCode
 }
@@ -1393,7 +1401,7 @@ try {
             } elseif ($code -eq 0) {
                 Save-PgWarmStamp -ExitCodes @($lintCode, $code)
                 # The test phase runs TestThreads processes, not the build's job count: hold only that.
-                $null = Set-StileLeaseJobs -Jobs $TestThreads
+                $null = Set-StileLeaseJobs -Jobs ([Math]::Min($TestThreads, $script:AdmitGrantedJobs))
                 Exit-ResourceSlot -Slot $sem
                 $sem = Enter-ResourceSlot -Pool 'run' -MaxConcurrent $runSlots -TimeoutSeconds $BuildSlotTimeoutSeconds
                 if (-not $sem) {

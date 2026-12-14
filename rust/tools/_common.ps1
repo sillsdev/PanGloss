@@ -3583,25 +3583,27 @@ function Get-AdmitLadder {
 function Set-StileLeaseJobs {
     <#
       .DESCRIPTION
-      Re-takes this process's admit lease at -Jobs (stile keeps one lease per holder, so asking again replaces it).
-      Used after the build phase so the test phase reserves only the threads it runs. A refused or failed ask keeps the
-      larger lease already held and returns $false. No-op ($false) when no lease is held.
+      Re-takes the admit lease of -HoldPid (default: this process) at -Jobs, shrinking or growing it from -Current (default:
+      what this process was granted). stile keeps one lease per holder and leaves the holder's own lease out of the count,
+      so a re-ask replaces it. Returns the job count now leased: -Jobs on a grant, -Current when nothing changed, the ask
+      was refused (it goes through the load gate, so a shrink can be refused under load) or no lease is held.
     #>
-    param([int]$Jobs, [scriptblock]$Runner = $null)
-    if (-not $script:AdmitLeaseHeld) { return $false }
+    param([int]$Jobs, [int]$HoldPid = $PID, [int]$Current = -1, [scriptblock]$Runner = $null)
+    $own = ($HoldPid -eq $PID)
+    if ($own -and -not $script:AdmitLeaseHeld) { return $Current }
+    if ($Current -lt 0) { $Current = $script:AdmitGrantedJobs }
     $Jobs = [Math]::Max(1, $Jobs)
-    if ($Jobs -ge $script:AdmitGrantedJobs) { return $false }
+    if ($Jobs -eq $Current) { return $Current }
     if (-not $Runner) { $Runner = { param($StileArgs) $o = & stile @StileArgs 2>&1; [PSCustomObject]@{ Code = $LASTEXITCODE; Out = (($o | Out-String).Trim()) } } }
     $place = if ($IsWindows) { 'windows' } else { 'wsl' }
-    $r = & $Runner @('admit', '--jobs', "$Jobs", '--placement', $place, '--lease', '--hold-pid', "$PID")
+    $r = & $Runner @('admit', '--jobs', "$Jobs", '--placement', $place, '--lease', '--hold-pid', "$HoldPid")
     if ($r.Code -eq 0) {
-        Write-Host "[pg] admit: lease shrunk $($script:AdmitGrantedJobs) -> $Jobs jobs for the test phase"
-        $script:AdmitGrantedJobs = $Jobs
-        $script:AdmitPhaseJobs.Add($Jobs)
-        return $true
+        Write-Host "[pg] admit: lease re-taken $Current -> $Jobs jobs"
+        if ($own) { $script:AdmitGrantedJobs = $Jobs; $script:AdmitPhaseJobs.Add($Jobs) }
+        return $Jobs
     }
-    Write-Host "[pg] admit: could not shrink the lease to $Jobs (exit $($r.Code)); keeping $($script:AdmitGrantedJobs)" -ForegroundColor Yellow
-    return $false
+    Write-Host "[pg] admit: could not re-take the lease at $Jobs (exit $($r.Code)); keeping $Current" -ForegroundColor Yellow
+    return $Current
 }
 
 function Wait-StileAdmission {
@@ -3655,7 +3657,7 @@ function Wait-StileAdmission {
         $res = $null
         foreach ($n in $ladder) {
             $res = & $Runner (& $stileArgsFor $n)
-            if ($res.Code -ne 10 -or $res.Out -match '^waiting: disk\b') { $res | Add-Member -NotePropertyName Asked -NotePropertyValue $n -Force; return $res }
+            if ($res.Code -ne 10 -or $res.Out -match '^waiting: disk\b' -or $res.Out -match 'another admit holds the lease lock') { $res | Add-Member -NotePropertyName Asked -NotePropertyValue $n -Force; return $res }
         }
         $res | Add-Member -NotePropertyName Asked -NotePropertyValue $ladder[-1] -Force
         $res
