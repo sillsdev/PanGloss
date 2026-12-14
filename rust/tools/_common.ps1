@@ -3641,8 +3641,7 @@ function Wait-StileAdmission {
         $Runner = { param($StileArgs) $o = & stile @StileArgs 2>&1; [PSCustomObject]@{ Code = $LASTEXITCODE; Out = (($o | Out-String).Trim()) } }
     }
     $place = if ($IsWindows) { 'windows' } else { 'wsl' }
-    # --lease: the reservation lasts as long as this process (or until Clear-StileAdmissionMarker releases it), so later admits count these jobs.
-    # Fit-down: -Jobs is the maximum; each recheck asks for the most that fits (Get-AdmitLadder) and leases what it is granted. -MinJobs 0 asks for -Jobs only.
+    # Fit-down: -Jobs is the maximum; each recheck leases the most that fits (Get-AdmitLadder), held until this process exits or is released.
     $ladder = Get-AdmitLadder -Jobs $Jobs -MinJobs $(if ($MinJobs -gt 0) { $MinJobs } else { $Jobs })
     $script:AdmitGrantedJobs = 0
     $script:AdmitPhaseJobs = [System.Collections.Generic.List[int]]::new()
