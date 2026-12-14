@@ -3,11 +3,14 @@
 // Natural parallel mode: the Morpher gets maxDegreeOfParallelism = N and N workers take words in file order, so the
 // words attempted are always a prefix of the list. HermitCrab has no per-word or per-run time limit: at --limit-ms the
 // runner stops taking words, writes its result and exits, abandoning words still in flight (counted as attempted, not
-// finished). The result file is rewritten every second so a process killed at a memory cap leaves its last counts.
+// finished). The result file is rewritten at most every 100 ms, when the counts changed, so a process killed at a memory cap leaves its last counts.
 // A word counts as finished only if its parse returned before the deadline; a word still running at the deadline, or one
 // that returns after it, is attempted but not finished. A word that throws OutOfMemoryException is not finished either:
 // the run stops, the result says "oom":true and the exit code is 3 (the memory cap, read as .NET's GC heap limit).
-// Exit 0: wrote a result. 1: usage. 2: the grammar did not load. 3: out of memory (result written, "oom":true).
+// A word whose parse throws is counted as errored (its own field), never as finished, and the run goes on; the run is
+// complete when finished + errored covers the list. An exception outside a parse stops the run ("crashed":true, exit 4).
+// Exit 0: wrote a final result. 1: usage. 2: the grammar did not load. 3: out of memory (result written, "oom":true).
+// 4: crashed. A result is final only with "final":true; a missing or non-final result is a run that did not end cleanly.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -63,7 +66,7 @@ namespace HcRunner
             {
                 Console.Error.WriteLine("out of memory while loading the grammar");
                 File.WriteAllText(result, "{\"hermitcrab_version\":\"" + informational + "\",\"cpus\":" + cpus + ",\"words_total\":" + list.Length
-                    + ",\"words_attempted\":0,\"words_finished\":0,\"words_with_parse\":0,\"parses\":0,\"load_ms\":" + wall.ElapsedMilliseconds
+                    + ",\"words_attempted\":0,\"words_finished\":0,\"words_errored\":0,\"words_with_parse\":0,\"parses\":0,\"load_ms\":" + wall.ElapsedMilliseconds
                     + ",\"parse_ms\":0,\"stopped_at_limit\":false,\"oom\":true,\"oom_phase\":\"load\",\"gc_pause_ms\":" + (long)GC.GetTotalPauseDuration().TotalMilliseconds
                     + ",\"gc_gen0\":" + GC.CollectionCount(0) + ",\"gc_gen1\":" + GC.CollectionCount(1) + ",\"gc_gen2\":" + GC.CollectionCount(2) + ",\"final\":true}");
                 return 3;
@@ -75,11 +78,11 @@ namespace HcRunner
             }
             long loadMs = wall.ElapsedMilliseconds;
 
-            int next = -1, started = 0, finished = 0, withParse = 0;
+            int next = -1, started = 0, finished = 0, errored = 0, withParse = 0;
             long parses = 0;
             var counts = new int[list.Length];
             var ms = new int[list.Length];
-            bool stopped = false, oom = false;
+            bool stopped = false, oom = false, crashed = false;
             var parseClock = Stopwatch.StartNew();
             long deadline = Math.Max(0, limitMs - loadMs); // the limit covers the whole process, load included
 
@@ -87,11 +90,12 @@ namespace HcRunner
             {
                 int s = Volatile.Read(ref started), f = Volatile.Read(ref finished);
                 return "{\"hermitcrab_version\":\"" + informational + "\",\"cpus\":" + cpus
-                    + ",\"words_total\":" + list.Length + ",\"words_attempted\":" + s + ",\"words_finished\":" + f
+                    + ",\"words_total\":" + list.Length + ",\"words_attempted\":" + s + ",\"words_finished\":" + f + ",\"words_errored\":" + Volatile.Read(ref errored)
                     + ",\"words_with_parse\":" + Volatile.Read(ref withParse) + ",\"parses\":" + Interlocked.Read(ref parses)
                     + ",\"load_ms\":" + loadMs + ",\"parse_ms\":" + parseClock.ElapsedMilliseconds
                     + ",\"stopped_at_limit\":" + (Volatile.Read(ref stopped) ? "true" : "false")
                     + ",\"oom\":" + (Volatile.Read(ref oom) ? "true" : "false")
+                    + ",\"crashed\":" + (Volatile.Read(ref crashed) ? "true" : "false")
                     + ",\"gc_pause_ms\":" + (long)GC.GetTotalPauseDuration().TotalMilliseconds
                     + ",\"gc_gen0\":" + GC.CollectionCount(0) + ",\"gc_gen1\":" + GC.CollectionCount(1) + ",\"gc_gen2\":" + GC.CollectionCount(2)
                     + ",\"final\":" + (final ? "true" : "false") + "}";
@@ -108,6 +112,8 @@ namespace HcRunner
             {
                 var t = new Thread(() =>
                 {
+                  try
+                  {
                     while (!Volatile.Read(ref stopped))
                     {
                         int i = Interlocked.Increment(ref next);
@@ -118,7 +124,12 @@ namespace HcRunner
                         int n = 0;
                         try { n = morpher.ParseWord(list[i], out _, false).Count(); }
                         catch (OutOfMemoryException) { Volatile.Write(ref oom, true); Volatile.Write(ref stopped, true); return; }
-                        catch (Exception) { n = 0; }
+                        catch (Exception)
+                        {
+                            Interlocked.Increment(ref errored);
+                            if (parseClock.ElapsedMilliseconds > deadline) { Volatile.Write(ref stopped, true); return; }
+                            continue;
+                        }
                         if (parseClock.ElapsedMilliseconds > deadline) { Volatile.Write(ref stopped, true); return; }
                         counts[i] = n;
                         ms[i] = (int)sw.ElapsedMilliseconds;
@@ -126,11 +137,16 @@ namespace HcRunner
                         if (n > 0) Interlocked.Increment(ref withParse);
                         Interlocked.Increment(ref finished);
                     }
+                  }
+                  catch (OutOfMemoryException) { Volatile.Write(ref oom, true); Volatile.Write(ref stopped, true); }
+                  catch (Exception) { Volatile.Write(ref crashed, true); Volatile.Write(ref stopped, true); }
                 }) { IsBackground = true };
                 workers.Add(t);
                 t.Start();
             }
 
+            int lastStarted = -1, lastDone = -1;
+            long lastWrite = -1000;
             while (true)
             {
                 bool allDone = workers.All(t => !t.IsAlive);
@@ -141,11 +157,16 @@ namespace HcRunner
                     Volatile.Write(ref stopped, true);
                     break;
                 }
-                Thread.Sleep(200);
-                if (parseClock.ElapsedMilliseconds / 1000 != (parseClock.ElapsedMilliseconds - 200) / 1000) Write(false);
+                Thread.Sleep(50);
+                int s2 = Volatile.Read(ref started), f2 = Volatile.Read(ref finished) + Volatile.Read(ref errored);
+                if ((s2 != lastStarted || f2 != lastDone) && parseClock.ElapsedMilliseconds - lastWrite >= 100)
+                {
+                    Write(false);
+                    lastStarted = s2; lastDone = f2; lastWrite = parseClock.ElapsedMilliseconds;
+                }
             }
             // Stopped at the limit means not every word finished before the deadline (and the cause was not memory).
-            Volatile.Write(ref stopped, !Volatile.Read(ref oom) && Volatile.Read(ref finished) < list.Length);
+            Volatile.Write(ref stopped, !Volatile.Read(ref oom) && !Volatile.Read(ref crashed) && Volatile.Read(ref finished) + Volatile.Read(ref errored) < list.Length);
             parseClock.Stop();
             Write(true);
             if (wordsOut != null)
@@ -155,7 +176,7 @@ namespace HcRunner
                 for (int i = 0; i < Math.Min(s, list.Length); i++) sb.Append(list[i]).Append('\t').Append(counts[i]).Append('\t').Append(ms[i]).Append('\n');
                 File.WriteAllText(wordsOut, sb.ToString(), new UTF8Encoding(false));
             }
-            int code = Volatile.Read(ref oom) ? 3 : 0;
+            int code = Volatile.Read(ref oom) ? 3 : Volatile.Read(ref crashed) ? 4 : 0;
             Environment.Exit(code);
             return code;
         }
