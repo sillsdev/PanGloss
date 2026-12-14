@@ -9,7 +9,7 @@
 . "$PSScriptRoot\..\_timings.ps1"
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) "pg-late-seed-test-$PID"
-function New-Root { $r = Join-Path $tmp ([Guid]::NewGuid().ToString('N').Substring(0, 6)); New-Item -ItemType Directory -Force -Path (Join-Path $r 'rust') | Out-Null; $r }
+function New-Root { $r = Join-Path $tmp ([Guid]::NewGuid().ToString('N').Substring(0, 6)); New-Item -ItemType Directory -Force -Path (Join-Path $r 'rust') | Out-Null; & git -C $r init -q 2>&1 | Out-Null; $r }
 $script:calls = 0
 $hit = { param($Root) $script:calls++; 'build seed: hit exact 0123456789ab in 1.0 s (stamped 3 files, 0 changed since the seed)' }
 $env:PANGLOSS_BUILD_SEED = $null
@@ -57,6 +57,31 @@ Test-Case 'a miss or a failing restore says so in one line and never throws' -Li
     Assert-Equal 'restore-missing-target-failed' $script:PgLateSeedReceipt
     $bad = Invoke-LateSeedRestore -RepoRoot (New-Root) -Restorer { param($Root) throw 'build seed: restore FAILED (boom)' }
     Assert-True ($bad -match 'restore failed.*boom.*building cold') 'failure line'
+}
+
+Test-Case 'a run that finds the target populated after taking the lock does not restore' -LinuxOnly 'seeds are Linux-only' {
+    $script:calls = 0
+    $root = New-Root
+    # Another run restored (or cargo started) between the first check and the lock: the Restorer is never reached.
+    $null = Invoke-LateSeedRestore -RepoRoot $root -Restorer { param($Root) $script:calls++ ; 'x' } -LockTimeoutSeconds 5
+    Assert-Equal 1 $script:calls
+    $script:calls = 0
+    $held = Open-LateSeedLock -RepoRoot $root -TimeoutSeconds 5
+    $target = Join-Path $root 'rust/target/debug'
+    $gate = Start-ThreadJob { Start-Sleep -Milliseconds 800; New-Item -ItemType Directory -Force -Path $using:target | Out-Null; $h = $using:held; $h.Dispose() }
+    $msg = Invoke-LateSeedRestore -RepoRoot $root -Restorer $hit -LockTimeoutSeconds 20
+    $null = Receive-Job $gate -Wait -AutoRemoveJob
+    Assert-Equal 0 $script:calls
+    Assert-True ($null -eq $msg) 'quiet'
+}
+
+Test-Case 'a lock that stays held past the timeout skips quietly' -LinuxOnly 'seeds are Linux-only' {
+    $script:calls = 0
+    $root = New-Root
+    $held = Open-LateSeedLock -RepoRoot $root -TimeoutSeconds 5
+    try { $msg = Invoke-LateSeedRestore -RepoRoot $root -Restorer $hit -LockTimeoutSeconds 1 } finally { $held.Dispose() }
+    Assert-Equal 0 $script:calls
+    Assert-True ($null -eq $msg) 'quiet'
 }
 
 Test-Case 'pg.ps1 calls the late restore before cargo work, in compile modes only' {
