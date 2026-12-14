@@ -24,12 +24,13 @@ fn data(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(name)
 }
 
-/// The `ready` record without what no two loads share (`loadMs`) or what each host sets for itself: its caps (`limits`).
+/// The `ready` record without the three values that cannot match, each for its own reason: `loadMs` is the wall time of this load; `configHash` hashes the host's own caps, which differ per adapter; `limits.workSteps` is the browser's deliberate lower cap (`EngineConfig::browser()`). Everything else, `limits.memMib` and `diagnostics` included, is compared.
 fn ready_without_host_fields(text: &str) -> serde_json::Value {
     let mut ready: serde_json::Value = serde_json::from_str(text).unwrap();
-    for field in ["loadMs", "limits", "diagnostics", "configHash"] {
+    for field in ["loadMs", "configHash"] {
         ready.as_object_mut().unwrap().remove(field);
     }
+    ready["limits"].as_object_mut().unwrap().remove("workSteps");
     ready
 }
 

@@ -187,6 +187,11 @@ fn sources_that_cannot_be_held_are_refused_and_a_bad_call_is_a_response() {
         .expect("refused")
         .message
         .contains("twice"));
+    let typed =
+        PanGlossGrammar::held_sources_error(open(r#"{"packs":[]}"#).err().expect("refused"));
+    assert!(!typed.code.is_empty(), "a code to branch on");
+    assert!(typed.message.starts_with("withSources: "));
+    assert!(typed.details.is_object());
     let wasm = Wasm::open(&xml);
     let response: serde_json::Value = serde_json::from_str(&wasm.grammar.call("{")).unwrap();
     assert_eq!(response["type"], "error");

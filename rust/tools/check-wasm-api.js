@@ -13,8 +13,6 @@ const EXPECTED = {
   },
   PanGlossGrammar: {
     addSuppliedEntry: "addSuppliedEntry\\(request: any\\): any;",
-    analyzeText: "analyzeText\\(text: string, profile: any\\): any;",
-    analyzeWord: "analyzeWord\\(word: string\\): any;",
     call: "call\\(request_json: string\\): string;",
     classCatalog: "classCatalog\\(\\): any;",
     classificationMatrix: "classificationMatrix\\(request: any\\): any;",
