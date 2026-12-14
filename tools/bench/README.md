@@ -32,10 +32,15 @@ A `.fwdata` listed as HermitCrab needs `-HcProjectDll` or `-XampleProjector`; th
 2. Per run, waits until the 1-minute load average (Linux, first run only) and the cores other processes keep busy are below the thresholds; records the busy cores before and after as `load_before` and `load_after`. A row is **contested** when other processes' busy cores rose by more than `-ContestedCores` over the run's mean or any 5 s window.
 3. Runs the comparator under `taskset` (Linux) or processor affinity (Windows) and the memory cap (`systemd-run --user --scope -p MemoryMax -p MemorySwapMax=0`; a Windows Job Object commit limit). Working set is sampled every 250 ms for average and peak. A run killed by the cap is `hit_memory_cap`.
 4. HermitCrab has no time limit of its own: `hc-runner` stops taking words at the limit, reports words attempted (always a prefix of the list), words finished and the runner's `GC.GetTotalPauseDuration` and collection counts, and exits.
+   Counting rule: a word is finished only if its parse returned before the deadline (limit minus grammar load). A word still running at the deadline, or returning after it, is attempted but not finished; a word that throws `OutOfMemoryException` is neither finished nor retried. Attempted is always a prefix of the list. Any comparator whose wall time exceeds the limit counts as stopped at the limit, and gets a matched row.
 5. PanGloss runs on all words (`batch --threads`, per-word timeout above the limit) and is stopped at the same limit.
 6. If the comparator stopped at the limit: a **matched** row, PanGloss on exactly the words the comparator attempted. Only that row feeds "at least N x" (floored to 0.1).
 
 Row fields: grammar, engine, version, row (comparator, all-words, matched), comparator, cpus, words attempted, words finished, wall ms, stopped at limit, avg MB, peak MB, hit memory cap, GC ms (HermitCrab), parses, load before, load after, contested, note. Parses are readings found (PanGloss: `;`-separated readings of `ok` rows; HermitCrab: analyses).
+
+## Memory-cap detection
+
+A run `hit_memory_cap` when any of these holds, and the row's note says which: (Linux) the kernel OOM-killed it (exit 137, or `oom_kill` above 0 in the scope's cgroup `memory.events`, sampled every 250 ms), or the HermitCrab runner reports `OutOfMemoryException` (exit 3; .NET sets its GC heap limit from the cgroup cap, so a cap often shows up as that exception before any kill). A cap hit during grammar load is recorded the same way, with words finished = 0, never as a generic exit 2. (Windows, untested) the Job Object commit limit: a failing exit with a peak working set within 15% of the cap, or the runner's `OutOfMemoryException` report. The row is marked and the speed-up section prints "hit the cap" instead of a claim.
 
 ## Publishing numbers
 

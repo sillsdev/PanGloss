@@ -235,6 +235,8 @@ function Invoke-Measured {
     $samples = [System.Collections.Generic.List[double]]::new()
     $foreignSamples = [System.Collections.Generic.List[double]]::new()
     $peakKb = 0.0
+    $oomKills = 0
+    $cgEvents = $null
     $stoppedByUs = $false
     $lastSys = Get-SystemBusySeconds; $lastOurs = 0.0; $lastTick = $clock.Elapsed.TotalSeconds
     while (-not $p.HasExited) {
@@ -242,6 +244,14 @@ function Invoke-Measured {
         try {
             if ($onWindows) { $p.Refresh(); $kb = $p.WorkingSet64 / 1KB; $peakKb = [math]::Max($peakKb, $p.PeakWorkingSet64 / 1KB) }
             else {
+                if (-not $cgEvents) {
+                    $cg = (Get-Content "/proc/$($p.Id)/cgroup" -ErrorAction SilentlyContinue | Select-Object -First 1) -replace '^0::', ''
+                    if ($cg -like '*.scope') { $cgEvents = "/sys/fs/cgroup$cg/memory.events" }
+                }
+                if ($cgEvents -and (Test-Path $cgEvents)) {
+                    $ev = Get-Content $cgEvents -ErrorAction SilentlyContinue | Where-Object { $_ -like 'oom_kill *' }
+                    if ($ev) { $oomKills = [math]::Max($oomKills, [int]($ev -replace '\D', '')) }
+                }
                 $status = Get-Content "/proc/$($p.Id)/status" -ErrorAction Stop
                 $rss = $status | Where-Object { $_ -like 'VmRSS:*' }; $hwm = $status | Where-Object { $_ -like 'VmHWM:*' }
                 $kb = if ($rss) { [double]($rss -replace '[^\d]', '') } else { 0.0 }
@@ -271,7 +281,7 @@ function Invoke-Measured {
     $hitCap = $false
     if (-not $stoppedByUs) {
         if ($onWindows) { $hitCap = ($exit -ne 0) -and ($peakMb -ge 0.85 * $MemoryCapGB * 1024) }
-        else { $hitCap = ($exit -eq 137) -or ($exit -eq -9) }
+        else { $hitCap = ($exit -eq 137) -or ($exit -eq -9) -or ($oomKills -gt 0) }
     }
     # Contested: other processes' busy cores rose by more than -ContestedCores, in the run's mean or in any 5 s window.
     $loadAfter = if ($foreignSamples.Count) { ($foreignSamples | Select-Object -Last 5 | Measure-Object -Average).Average } else { $loadBefore }
@@ -281,7 +291,7 @@ function Invoke-Measured {
         if ($m -gt $worst) { $worst = $m }
     }
     [pscustomobject]@{
-        WallMs = $wallMs; ExitCode = $exit; StoppedAtLimit = $stoppedByUs; AvgMb = $avgMb; PeakMb = $peakMb; HitCap = $hitCap
+        WallMs = $wallMs; ExitCode = $exit; StoppedAtLimit = $stoppedByUs; OomKills = $oomKills; AvgMb = $avgMb; PeakMb = $peakMb; HitCap = $hitCap
         LoadBefore = $loadBefore; LoadAfter = $loadAfter; Contested = ($worst -gt $loadBefore + $ContestedCores)
     }
 }
@@ -485,10 +495,20 @@ foreach ($g in $grammarList) {
                 $row.words_attempted = $r.words_attempted; $row.words_finished = $r.words_finished; $row.parses = $r.parses
                 $row.gc_ms = $r.gc_pause_ms
                 $row.note = "GC collections gen0/1/2: $($r.gc_gen0)/$($r.gc_gen1)/$($r.gc_gen2); load $($r.load_ms) ms"
-                $row.stopped_at_limit = [bool]($r.stopped_at_limit -or $m.StoppedAtLimit -or ($r.words_finished -lt $r.words_total -and -not $m.HitCap))
-                if ($m.HitCap) { $row.stopped_at_limit = $false }
+                $oomReported = ($r.PSObject.Properties['oom'] -and $r.oom)
+                if ($oomReported -and -not $m.HitCap) { $m.HitCap = $true; $row.hit_memory_cap = $true }
+                $row.stopped_at_limit = (-not $m.HitCap) -and ([bool]$r.stopped_at_limit -or $m.StoppedAtLimit -or ([int64]$m.WallMs -gt $limitMs))
                 $matchedWords = [int]$r.words_attempted
-            } else { $row.note = "hc-runner wrote no result (exit $($m.ExitCode)): see $($g.Name)/hc.stderr" }
+            } else {
+                $row.note = "hc-runner wrote no result (exit $($m.ExitCode)): see $($g.Name)/hc.stderr"
+                if ($m.HitCap) { $row.words_attempted = 0; $row.words_finished = 0 }
+                $row.stopped_at_limit = (-not $m.HitCap) -and ([int64]$m.WallMs -gt $limitMs)
+            }
+            if ($m.HitCap) {
+                $why = if ($m.OomKills -gt 0) { 'the kernel OOM-killed the process (cgroup oom_kill)' } elseif ($m.ExitCode -eq 3) { 'HermitCrab threw OutOfMemoryException (the .NET heap limit follows the cgroup cap)' } else { "exit $($m.ExitCode)" }
+                $row.note = "MEMORY CAP HIT ($MemoryCapGB GB): $why; " + $row.note
+                if (-not (Test-Path $resultJson) -or [int]$row.words_finished -eq 0) { $row.words_finished = 0 }
+            }
             $rows.Add([pscustomobject]$row); $cmpRow = $row
         }
     } else {

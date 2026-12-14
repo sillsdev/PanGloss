@@ -4,7 +4,10 @@
 // words attempted are always a prefix of the list. HermitCrab has no per-word or per-run time limit: at --limit-ms the
 // runner stops taking words, writes its result and exits, abandoning words still in flight (counted as attempted, not
 // finished). The result file is rewritten every second so a process killed at a memory cap leaves its last counts.
-// Exit 0: wrote a result. 1: usage. 2: the grammar did not load.
+// A word counts as finished only if its parse returned before the deadline; a word still running at the deadline, or one
+// that returns after it, is attempted but not finished. A word that throws OutOfMemoryException is not finished either:
+// the run stops, the result says "oom":true and the exit code is 3 (the memory cap, read as .NET's GC heap limit).
+// Exit 0: wrote a result. 1: usage. 2: the grammar did not load. 3: out of memory (result written, "oom":true).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -56,6 +59,15 @@ namespace HcRunner
                 var language = XmlLanguageLoader.Load(grammar);
                 morpher = new Morpher(new TraceManager { RetainWords = false }, language, cpus);
             }
+            catch (OutOfMemoryException)
+            {
+                Console.Error.WriteLine("out of memory while loading the grammar");
+                File.WriteAllText(result, "{\"hermitcrab_version\":\"" + informational + "\",\"cpus\":" + cpus + ",\"words_total\":" + list.Length
+                    + ",\"words_attempted\":0,\"words_finished\":0,\"words_with_parse\":0,\"parses\":0,\"load_ms\":" + wall.ElapsedMilliseconds
+                    + ",\"parse_ms\":0,\"stopped_at_limit\":false,\"oom\":true,\"oom_phase\":\"load\",\"gc_pause_ms\":" + (long)GC.GetTotalPauseDuration().TotalMilliseconds
+                    + ",\"gc_gen0\":" + GC.CollectionCount(0) + ",\"gc_gen1\":" + GC.CollectionCount(1) + ",\"gc_gen2\":" + GC.CollectionCount(2) + ",\"final\":true}");
+                return 3;
+            }
             catch (Exception e)
             {
                 Console.Error.WriteLine("grammar load failed: " + e.Message);
@@ -67,7 +79,7 @@ namespace HcRunner
             long parses = 0;
             var counts = new int[list.Length];
             var ms = new int[list.Length];
-            bool stopped = false;
+            bool stopped = false, oom = false;
             var parseClock = Stopwatch.StartNew();
             long deadline = Math.Max(0, limitMs - loadMs); // the limit covers the whole process, load included
 
@@ -79,6 +91,7 @@ namespace HcRunner
                     + ",\"words_with_parse\":" + Volatile.Read(ref withParse) + ",\"parses\":" + Interlocked.Read(ref parses)
                     + ",\"load_ms\":" + loadMs + ",\"parse_ms\":" + parseClock.ElapsedMilliseconds
                     + ",\"stopped_at_limit\":" + (Volatile.Read(ref stopped) ? "true" : "false")
+                    + ",\"oom\":" + (Volatile.Read(ref oom) ? "true" : "false")
                     + ",\"gc_pause_ms\":" + (long)GC.GetTotalPauseDuration().TotalMilliseconds
                     + ",\"gc_gen0\":" + GC.CollectionCount(0) + ",\"gc_gen1\":" + GC.CollectionCount(1) + ",\"gc_gen2\":" + GC.CollectionCount(2)
                     + ",\"final\":" + (final ? "true" : "false") + "}";
@@ -104,7 +117,9 @@ namespace HcRunner
                         var sw = Stopwatch.StartNew();
                         int n = 0;
                         try { n = morpher.ParseWord(list[i], out _, false).Count(); }
+                        catch (OutOfMemoryException) { Volatile.Write(ref oom, true); Volatile.Write(ref stopped, true); return; }
                         catch (Exception) { n = 0; }
+                        if (parseClock.ElapsedMilliseconds > deadline) { Volatile.Write(ref stopped, true); return; }
                         counts[i] = n;
                         ms[i] = (int)sw.ElapsedMilliseconds;
                         Interlocked.Add(ref parses, n);
@@ -129,8 +144,8 @@ namespace HcRunner
                 Thread.Sleep(200);
                 if (parseClock.ElapsedMilliseconds / 1000 != (parseClock.ElapsedMilliseconds - 200) / 1000) Write(false);
             }
-            // A run that took every word is not stopped at the limit even if the flag raced.
-            if (Volatile.Read(ref finished) == list.Length) Volatile.Write(ref stopped, false);
+            // Stopped at the limit means not every word finished before the deadline (and the cause was not memory).
+            Volatile.Write(ref stopped, !Volatile.Read(ref oom) && Volatile.Read(ref finished) < list.Length);
             parseClock.Stop();
             Write(true);
             if (wordsOut != null)
@@ -140,8 +155,9 @@ namespace HcRunner
                 for (int i = 0; i < Math.Min(s, list.Length); i++) sb.Append(list[i]).Append('\t').Append(counts[i]).Append('\t').Append(ms[i]).Append('\n');
                 File.WriteAllText(wordsOut, sb.ToString(), new UTF8Encoding(false));
             }
-            Environment.Exit(0);
-            return 0;
+            int code = Volatile.Read(ref oom) ? 3 : 0;
+            Environment.Exit(code);
+            return code;
         }
     }
 }
