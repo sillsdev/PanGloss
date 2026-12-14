@@ -4553,7 +4553,7 @@
           ]
         },
         "limits": {
-          "description": "What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`, `phonetic_one_change_capped` and `phonetic_two_changes_capped` (a phonetic tier's list was cut to its best candidates), `cost_candidates_capped` (the candidate pool of a `costTable` request reached its cap) and `cost_generation_stopped` (its generation ran out of its half of `timeoutMs`); and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (the edit-1 ball overran its share of the time) or `ball_undecided`.",
+          "description": "What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`, `phonetic_one_change_capped` and `phonetic_two_changes_capped` (a phonetic tier's list was cut to its best candidates), `cost_candidates_capped` (the candidate pool of a `costTable` request reached its cap) and `cost_generation_stopped` (its edit-2 generation ran out of its half of the time left when edit 2 began); and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (the edit-1 ball overran its share of the time) or `ball_undecided`.",
           "items": {
             "type": "string"
           },
