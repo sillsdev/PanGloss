@@ -29,13 +29,26 @@ The committed PDF is `dist/PanGloss-in-Brief.pdf`; HTML and PPTX stay ignored. T
 
 ## Rechecking the worked examples
 
-Pages 6, 7, 9 and 10 show output from the Tamil sample grammar (`tam-v0.1.0.zip`, CC BY-SA 4.0, from the Vern
-sample release). Unzip it, then run
-`pangloss serve --project tam/project/tam.fwdata < example/requests.jsonl`, and `pangloss parse <project> <word> --gloss`
-for page 9. Rerun them when the pinned release changes.
+Pages 6, 7, 9 and 10 show output from `pangloss` 0.39.32 on the Tamil sample grammar, pinned by Vern in
+`vern-sample.pin.json`:
+
+- Repository and tag: `johnml1135/motif-sample-grammars`, `tam-v0.1.0` (CC BY-SA 4.0)
+- Asset: `https://github.com/johnml1135/motif-sample-grammars/releases/download/tam-v0.1.0/tam-v0.1.0.zip`
+- sha256: `90d18a711bbb6680b7144d356175d056a47ae3b0ecffceb6da197ffa37623fd2` (1,429,955 bytes)
+- PanGloss: the `pangloss-linux-x64` asset of release v0.39.32 (any platform asset of that release works)
+
+```bash
+sha256sum tam-v0.1.0.zip            # must match the line above
+unzip tam-v0.1.0.zip                # makes tam/project/tam.fwdata
+pangloss serve --project tam/project/tam.fwdata < example/requests.jsonl > responses.jsonl
+for w in வீடுகள் வீடு மரங்கள் பசுக்கள்; do pangloss parse tam/project/tam.fwdata $w --gloss; done
+```
+
+`example/responses.jsonl` is the raw output of that `serve` run (the first line is `ready`). Rerun both when the
+pinned release changes.
 
 ## Facts that change
 
 - Phonetic similarity is "coming soon" until the pull request for #1229 is in a release; then move it to "Now" on page 8 and 12.
 - Vern is named "Vern (VS Code extension)" until a Marketplace release exists.
-- Page 4 stays a placeholder until the overnight benchmark (#1254) has run.
+- Page 4 stays a placeholder until the overnight benchmark (#1255) has run.

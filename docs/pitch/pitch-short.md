@@ -43,7 +43,7 @@ A **grammar** says how the words of a language are built. A FieldWorks project c
 **PanGloss** reads a FieldWorks project and runs its grammar. Your app picks the pieces it needs; each is a request to the same process.
 
 - **Find-a-morpheme.** A better regex for a complex language. Pick an entry or an affix, and PanGloss finds every inflected form that could use it.
-- **Spelling.** Check a word, get suggestions the grammar has verified, add a word or a root. It handles several languages at once.
+- **Spelling.** Check a word, get suggestions the grammar has verified, add roots, and words a person marked correct in FieldWorks are accepted. It handles several languages at once.
 - **Build-a-word.** Give the morphemes, get the properly inflected word.
 - **Back translation.** Gloss every morpheme of a text, with the same answer every time.
 
@@ -58,7 +58,7 @@ Under all four is a fast, memory-light HermitCrab, or XAmple, run from the FLEx 
 
 # Fast and light
 
-> **Placeholder** Numbers from the overnight benchmark ([#1255](https://github.com/sillsdev/PanGloss/issues/1254)). This page waits for the first full run, and quotes nothing until then.
+> **Placeholder** Numbers from the overnight benchmark ([#1255](https://github.com/sillsdev/PanGloss/issues/1255)). This page waits for the first full run, and quotes nothing until then.
 
 <div class="trio">
 
@@ -157,11 +157,12 @@ A word list marks a word it has not seen as wrong. With the grammar behind it, P
 
 <div class="break"></div>
 
-- **Add words and roots.** A word a person marked correct in FieldWorks is accepted. A root can be added to the session with the `lexicon` op, with no restart.
+- **Add roots.** Words a person marked correct in FieldWorks are accepted. A root can be added to the session with the `lexicon` op, with no restart.
 - **Several languages at once.** One session holds a grammar and any number of Hunspell dictionaries, one spelling source per language, and reports `mixed` text apart.
 
 > **Coming soon** Suggestions by sound-alike letters, from the grammar's own phonology.
 
+<!-- Source for "ranking by how common a word is": PanGloss #923 (later: real-word errors via a POS-aware n-gram model) and docs/design/speller-1.0.md ("pre-n-gram"). -->
 > **Coming soon** Ranking by how common a word is. Today suggestions come in order of edit cost.
 
 ---
@@ -179,7 +180,7 @@ A morpheme-by-morpheme back translation helps a reviewer who does not read the l
 
 <div class="word"><span class="root"><b>வீடுகள்</b><i>house-PL</i></span><span class="root"><b>மரங்கள்</b><i>tree-PL</i></span><span class="root"><b>பசுக்கள்</b><i>cow-PL</i></span><span class="root"><b>பையன்</b><i>boy</i></span></div>
 
-That is `pangloss parse --gloss` on a sample Tamil project, one word at a time. `analyze-text` reports the same evidence per word across whole text files.
+That is `pangloss parse --gloss` on a sample Tamil project, one word at a time.
 
 ---
 
