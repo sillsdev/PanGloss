@@ -5,6 +5,31 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.40.0
+
+Released 2026-12-14.
+
+### Parse results may change
+
+- A one-segment deletion rule is undone as one star per place, so any number of copies of the deleted segment come back (#1036)
+  - Readings the grammar generates with two or more copies of a deleted segment are now found at every `DelReapps` setting; no reading is lost
+  - A deletion that cannot delete adjacent copies puts back one plain optional copy, so grammars whose deletions never run (Mbugwe) stay cheap
+  - Three Mbugwe words (`tewaanjiyɛ`, `teyaanjiyɛ`, `chaanjiyɛ`) roughly double in analyzer work and now stop at the 50M native-ABI (FFI) step cap; their readings are unchanged at the CLI cap
+- The screen's feature-bundle closure applies a feature-change rule only to rows its focus class accepts, so a grammar that folds independent cells no longer multiplies their feature variants: the `simultaneous-subrule-genuine-overlap` fixture closes to its 19 attested rows instead of 3,792 and its words are decided instead of refused for `budget.construction`, and `nullable-disagree-bounded-ltr-left` and the `suffixing-vowel-harmony` words the product stopped on are decided; screen rows on tam, sme, swh, etu, sena and amharic are unchanged (#1174)
+- a compounding rule keeps the head root's morph record when an earlier zero-width rule (such as a Modify rule that changes nothing) took the root's only node: the analysis has its root morpheme instead of `root_morpheme_index` -1, and such an analysis now also appears as its own signature set, matching the fixed Machine HermitCrab (#1242)
+- `stems` answers one choice per stem with the `classes` that fit it, ranked best first, instead of one row per stem and class; `limit` is optional and defaults to every choice found within the deadline, and counts stems (a word that five classes parse whole is one choice, so the choices that strip an affix are reached); the wildcard parser is built once per lexicon revision, not on every request (#1256)
+
+### Changes
+
+- spelling marks (the wordforms a person decided are correct or incorrect) are a source document, `pangloss-spelling-marks/v1` ([spelling-marks.md](docs/formats/spelling-marks.md)): `pangloss export-spelling-marks <project> --out <file>` writes it, `serve --spelling-marks <language>=<path>` reads it (a `.fwdata` still derives the same document in process), `ready.spellingMarks` lists each with its `sourceSha256`, and they apply to a dictionary language as well as a grammar (#1114)
+  - the C ABI takes them at open: `hc_service_open` gains `sources_json` and `sources_len`, and `hc_abi_version()` is 6; hosts rebuild against the new header, there is no old open call
+  - clients: `serve --project <fwdata>` is unchanged (it still derives the marks, `source: "fieldworks"`); a host that caches final `check` answers keys on `(grammarId, configHash)` plus the sorted `ready.spellingMarks[].sourceSha256` (Vern does this); FFI callers pass `NULL, 0` as `sources_json` to `hc_service_open` for no sources and accept ABI 6; the Rust `Session::with_spelling_overlay` and the `SpellingOverlay` export are gone, which matters only to in-tree users
+  - an explicit `--spelling-marks` for the project's own language replaces the document derived from the project; `ready.spellingMarks` then lists only the explicit document's `sourceSha256`
+- the `stems` early stop keys on the morphemes a reading will have, the key `stems` ranks by, not on how many rules the analysis word unapplied, and counts only stems it will offer: a rule applied more than once is one morpheme, so `limit` choices are now the best `limit` the search would find unbounded (#1203)
+- the browser binding answers service requests and holds spelling marks (#1251, part 2 of #1114): `PanGlossGrammar.call(requestJson)` returns one response JSON through the same dispatcher as `serve` and `hc_service_call` (same ops and errors), `withSources(sourcesJson)` takes the C ABI's `sources_json` (`{"spellingMarks":[...]}`), and `ready()` returns the same `ready` record, `spellingMarks[].sourceSha256` included; marks stay out of `grammarId` and `configHash`
+  - clients: a host that held the browser grammar and wanted marks calls `new PanGlossGrammar(xml).withSources(json)` and `call(...)`; `withSources` consumes the grammar object it is called on and returns the new one; `analyzeText` and `analyzeWord` are removed (Closes #1265): a host tokenizes its own text and asks `call` with `check` (one verdict per word, marks applied) or `parse`; the supplied-entry methods are unchanged
+- `tools/bench/compare-hermitcrab.ps1` times a published SIL.Machine HermitCrab (NuGet) or XAmple against a published PanGloss release on a list of grammars, in wall-clock time with a time limit and a memory cap, writes CSV and a Markdown table, and computes speed-ups from parse time (wall time minus grammar load) (#1255)
+
 ## 0.39.32
 
 Released 2026-12-11.
