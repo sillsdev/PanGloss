@@ -145,6 +145,7 @@ function Get-TestSourceCrateSpecs {
             'root_trie_gate.rs'
             'rules_fired.rs'
             'shadowed_allomorphs_gate.rs'
+            'slot_clitic_multiple_application.rs'
             'stats_collector_gate.rs'
             'supplied_overlay.rs'
             'template_analysis_conformance.rs'
