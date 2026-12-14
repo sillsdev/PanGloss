@@ -130,7 +130,7 @@ struct Case {
 /// The two fixtures this gate replays, each with its own word list.
 fn fixture_cases() -> Vec<(std::sync::Arc<pg_grammar_model::model::Grammar>, Vec<Case>)> {
     let austronesian = require_fixture("languages", "metathesis-phase-isolation");
-    let truncate = require_fixture("edge-cases", "truncate-morphotactic");
+    let truncate = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
 
     vec![
         (
@@ -161,8 +161,8 @@ fn fixture_cases() -> Vec<(std::sync::Arc<pg_grammar_model::model::Grammar>, Vec
         (
             std::sync::Arc::new(pg_grammar::load(&truncate.load_grammar_xml()).unwrap()),
             vec![Case {
-                label: "gas",
-                word: "gas",
+                label: "om",
+                word: "om",
             }],
         ),
     ]
@@ -1093,7 +1093,7 @@ fn fact_work_is_segments_examined_not_the_word_work_steps_total() {
             ("katibɯd", 794, 336),
             ("katibɯt", 558, 238),
             ("pur", 315, 148),
-            ("gas", 506, 95),
+            ("om", 1104, 689),
         ],
         "(word, work_steps, SUM(fact.work))"
     );

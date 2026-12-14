@@ -249,53 +249,65 @@ fn root_right_boundary_grammar() -> Grammar {
 }
 
 #[test]
-fn pinned_empty_id_grammar_has_two_a_and_five_ga_derivations() {
-    let fixture = require_fixture("edge-cases", "truncate-morphotactic");
+fn pinned_identity_cell_has_two_m_and_five_om_derivations() {
+    let fixture = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
     let grammar = std::sync::Arc::new(fixture.load_grammar());
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
 
-    let sag = morpher.parse_word("sag");
-    assert!(!sag.invalid_shape && !sag.capped);
-    assert_eq!(result_multiset(&sag.analyses), ["|sag"]);
-    let sas = morpher.parse_word("sas");
-    assert!(!sas.invalid_shape && !sas.capped);
-    assert_eq!(result_multiset(&sas.analyses), ["|sas"]);
+    let qmo = morpher.parse_word("qmo");
+    assert!(!qmo.invalid_shape && !qmo.capped);
+    assert_eq!(result_multiset(&qmo.analyses), ["ROOT_identity|qmo"]);
+    let qmq = morpher.parse_word("qmq");
+    assert!(!qmq.invalid_shape && !qmq.capped);
+    assert_eq!(result_multiset(&qmq.analyses), ["ROOT33_identity|qmq"]);
 
-    let a = morpher.parse_word("a");
-    assert!(!a.invalid_shape && !a.capped);
-    assert_eq!(result_multiset(&a.analyses), ["++|a", "++|a"]);
-    let a_owners = owner_occurrence_rows(&grammar, "a");
-
-    let ga = morpher.parse_word("ga");
-    assert!(!ga.invalid_shape && !ga.capped);
+    let m = morpher.parse_word("m");
+    assert!(!m.invalid_shape && !m.capped);
     assert_eq!(
-        result_multiset(&ga.analyses),
-        ["+++|ga", "+++|ga", "+++|ga", "++|ga", "++|ga"]
+        result_multiset(&m.analyses),
+        [
+            "ROOT_identity+A_identity+B_identity|m",
+            "ROOT_identity+B_identity+A_identity|m"
+        ]
     );
-    let ga_owners = owner_occurrence_rows(&grammar, "ga");
+    let m_owners = owner_occurrence_rows(&grammar, "m");
+
+    let om = morpher.parse_word("om");
+    assert!(!om.invalid_shape && !om.capped);
     assert_eq!(
-        (a_owners, ga_owners),
+        result_multiset(&om.analyses),
+        [
+            "C_identity+B_identity+ROOT_identity+A_identity|om",
+            "C_identity+ROOT_identity+A_identity|om",
+            "ROOT_identity+A_identity+C_identity+B_identity|om",
+            "ROOT_identity+B_identity+C_identity+A_identity|om",
+            "ROOT_identity+C_identity+A_identity|om"
+        ]
+    );
+    let om_owners = owner_occurrence_rows(&grammar, "om");
+    assert_eq!(
+        (m_owners, om_owners),
         (
             vec![
-                vec![(3, "root"), (0, "affix"), (1, "affix")],
-                vec![(3, "root"), (1, "affix"), (0, "affix")],
+                vec![(15, "root"), (7, "affix"), (8, "affix")],
+                vec![(15, "root"), (8, "affix"), (7, "affix")],
             ],
             vec![
-                vec![(2, "affix"), (1, "affix"), (3, "root"), (0, "affix")],
-                vec![(2, "affix"), (3, "root"), (0, "affix")],
-                vec![(3, "root"), (0, "affix"), (2, "affix"), (1, "affix")],
-                vec![(3, "root"), (1, "affix"), (2, "affix"), (0, "affix")],
-                vec![(3, "root"), (2, "affix"), (0, "affix")],
+                vec![(9, "affix"), (8, "affix"), (15, "root"), (7, "affix")],
+                vec![(9, "affix"), (15, "root"), (7, "affix")],
+                vec![(15, "root"), (7, "affix"), (9, "affix"), (8, "affix")],
+                vec![(15, "root"), (8, "affix"), (9, "affix"), (7, "affix")],
+                vec![(15, "root"), (9, "affix"), (7, "affix")],
             ],
         ),
-        "pinned #480 grammar: complete a/ga allomorph-owner occurrence rows must match"
+        "pinned identity cell: complete m/om allomorph-owner occurrence rows must match"
     );
 
-    let impossible = morpher.parse_word("bag");
+    let impossible = morpher.parse_word("nmo");
     assert!(!impossible.capped);
     assert!(
         impossible.analyses.is_empty(),
-        "bag is not derivable from sag, sas, or bubibi"
+        "nmo is not derivable from the identity cell's roots"
     );
 }
 

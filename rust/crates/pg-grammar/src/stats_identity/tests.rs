@@ -21,7 +21,7 @@ fn allomorph_identity(grammar: &crate::model::Grammar, id: AllomorphId) -> Allom
 /// Two structurally different fixtures already used by `pg-parse`'s own conformance gate.
 fn two_sample_grammars() -> [crate::model::Grammar; 2] {
     let a = require_fixture("languages", "metathesis-phase-isolation");
-    let b = require_fixture("edge-cases", "truncate-morphotactic");
+    let b = require_fixture("edge-cases", "truncate-morphotactic-copy-u");
     [
         crate::load(&a.load_grammar_xml()).expect("fixture a must load"),
         crate::load(&b.load_grammar_xml()).expect("fixture b must load"),
@@ -171,7 +171,7 @@ fn assert_all_non_empty_and_expected_quality(grammar: &crate::model::Grammar, la
 fn every_object_in_two_fixtures_resolves_non_empty_with_expected_quality() {
     let [a, b] = two_sample_grammars();
     assert_all_non_empty_and_expected_quality(&a, "metathesis-phase-isolation");
-    assert_all_non_empty_and_expected_quality(&b, "truncate-morphotactic");
+    assert_all_non_empty_and_expected_quality(&b, "truncate-morphotactic-copy-u");
 }
 
 #[test]

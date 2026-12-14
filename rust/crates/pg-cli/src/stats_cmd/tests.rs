@@ -455,7 +455,7 @@ fn final_template_policies_accept_separate_caches() {
 
 /// A second, structurally different fixture, for the grammar-change/wipe test.
 fn secondary_fixture() -> (String, String) {
-    fixture_grammar_and_word("edge-cases", "truncate-morphotactic")
+    fixture_grammar_and_word("edge-cases", "truncate-morphotactic-copy-u")
 }
 
 fn run_batch_args(
