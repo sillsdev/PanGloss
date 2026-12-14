@@ -14,7 +14,7 @@ use pg_parse::Morpher;
 type PendingRow = (&'static str, &'static str, &'static str);
 
 /// Known gaps. The gate tolerates a listed row's mismatch only while PanGloss gives exactly the pinned wrong answer, so a regression to a different wrong answer fails, and an entry fails once PanGloss answers the row. The fixing PR removes its entry and, because PanGloss then differs from `words.yaml`, adds the fixture to `known-conformance-divergences.txt`.
-// The `infix-split-root-allomorph-environment` row waits for PanGloss#1141 (a circumfix's merged environment over the whole span). The `xsub` row of `convergent-deletion-optional-reduplication` waits for PanGloss#1135 (two subrules that each need the other's restored copy). The four `underspecified-phoneme-cells-featureless` rows wait for PanGloss#1260 (featureless letters). A row leaves when its issue lands.
+// Each row waits for the PanGloss issue in its last field and leaves with it.
 const PENDING_REFERENCE_DEFECT_ROWS: &[PendingRow] = &[
     (
         "edge-cases/infix-split-root-allomorph-environment ðíóééïòêòëîì",

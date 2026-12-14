@@ -348,7 +348,7 @@
       "upstream": "[\"NPFX_minus-env+ATA_minus-env|H+?d[rv]d\"]",
       "pangloss": "[]",
       "divergence": "129",
-      "note": "Divergence 129 family (permanent, owner ruling 2026-11-05, ADR 0009): the fixture's minus-env and minus-target cells (fpc#181) pin that a segment with no nasal value neither satisfies a [nasal:-] environment nor is deleted by a [nasal:-] target, as hc.dll's subsumption reads it; PanGloss lets an unset feature match the class. Read from the cell descriptions, not traced word by word."
+      "note": "Permanent divergence 129 (owner ruling 2026-11-05, ADR 0009), traced word by word to its mechanism. Letters H d v d spell `Nata` of cell minus-env (the suite row notes 'a has no nasal value, so [nasal:-] is not satisfied'): hc.dll leaves N unchanged and parses it; PanGloss lets the unset a satisfy [nasal:-], so the rule fires and `Nata` has no analysis. Divergence 129 states exactly this word in its decision."
     },
     {
       "fixture": "edge-cases/partial-inherited-output-target",
@@ -356,7 +356,7 @@
       "upstream": "[]",
       "pangloss": "[\"NPFX_minus-env+ATA_minus-env|n+?d[rv]d\"]",
       "divergence": "129",
-      "note": "Divergence 129 family (permanent, owner ruling 2026-11-05, ADR 0009): the fixture's minus-env and minus-target cells (fpc#181) pin that a segment with no nasal value neither satisfies a [nasal:-] environment nor is deleted by a [nasal:-] target, as hc.dll's subsumption reads it; PanGloss lets an unset feature match the class. Read from the cell descriptions, not traced word by word."
+      "note": "Permanent divergence 129 (owner ruling 2026-11-05, ADR 0009), traced word by word to its mechanism. Spells `mata` of cell minus-env (the unspecified-feature witness; the suite row says hc.dll does not parse it): PanGloss lets the unset a satisfy [nasal:-], so N becomes m before a and the word parses. Divergence 129 states this word."
     },
     {
       "fixture": "edge-cases/partial-inherited-output-target",
@@ -364,7 +364,7 @@
       "upstream": "[\"ATA_minus-target|ww\"]",
       "pangloss": "[]",
       "divergence": "129",
-      "note": "Divergence 129 family (permanent, owner ruling 2026-11-05, ADR 0009): the fixture's minus-env and minus-target cells (fpc#181) pin that a segment with no nasal value neither satisfies a [nasal:-] environment nor is deleted by a [nasal:-] target, as hc.dll's subsumption reads it; PanGloss lets an unset feature match the class. Read from the cell descriptions, not traced word by word."
+      "note": "Permanent divergence 129 (owner ruling 2026-11-05, ADR 0009), traced word by word to its mechanism. Spells `aa` of cell minus-target: hc.dll does not delete an a with no nasal value, so ata loses its t and gives aa; PanGloss deletes the unspecified a under the [nasal:-] target, so `aa` has no analysis. Divergence 129 states this word."
     },
     {
       "fixture": "edge-cases/partial-inherited-output-target",
@@ -372,7 +372,7 @@
       "upstream": "[\"PA_minus-target|w\"]",
       "pangloss": "[]",
       "divergence": "129",
-      "note": "Divergence 129 family (permanent, owner ruling 2026-11-05, ADR 0009): the fixture's minus-env and minus-target cells (fpc#181) pin that a segment with no nasal value neither satisfies a [nasal:-] environment nor is deleted by a [nasal:-] target, as hc.dll's subsumption reads it; PanGloss lets an unset feature match the class. Read from the cell descriptions, not traced word by word."
+      "note": "Permanent divergence 129 (owner ruling 2026-11-05, ADR 0009), traced word by word to its mechanism. Spells `a` of cell minus-target: same mechanism as `aa`; PanGloss deletes the unspecified a under the [nasal:-] target, so the reading hc.dll gives for `a` is not found. Divergence 129 lists `a` among the differing words."
     }
   ]
 }
