@@ -464,6 +464,36 @@ fn a_char_def_less_query_node_with_an_identity_takes_only_member_edges() {
     );
 }
 
+/// On a featured grammar a pinned deletion copy takes only roots spelled as one of its pinned spellings, though the features of every root unify with its own; an edge outside the pin is not charged.
+#[test]
+fn a_pinned_copy_on_a_featured_trie_takes_only_pinned_edges_and_charges_no_other() {
+    let mut t = RootAllomorphTrie {
+        nodes: vec![TrieNode::default()],
+        table: TableId(0),
+        feat_width: 1,
+        featureless: false,
+        allomorph_count: 0,
+    };
+    t.add_path(&concrete(&[(1, vec![1])]), AllomorphId(1), LexEntryId(0));
+    t.add_path(&concrete(&[(2, vec![1])]), AllomorphId(2), LexEntryId(1));
+    let query = [(NO_CHAR_DEF, vec![1u64], false)];
+    let pin = [Some(CdBits::from_ids([1]))];
+    let found = t.search_segs_ident(&query, None, Some(&pin), None);
+    assert_eq!(found, vec![(AllomorphId(1), LexEntryId(0))]);
+    assert_eq!(
+        t.search_segs_ident(&query, None, None, None).len(),
+        2,
+        "without a pin the features alone take both roots"
+    );
+    let work = |idents: Option<&[Option<CdBits>]>| {
+        let budget = pg_fst::work::WorkBudget::new(1_000);
+        let _scope = budget.enter();
+        t.search_segs_ident(&query, None, idents, None);
+        budget.used()
+    };
+    assert!(work(Some(&pin)) < work(None));
+}
+
 /// Every prefix answer equals "searching that prefix returns an eligible entry", for several eligibility sets and queries with optional segments.
 #[test]
 fn prefix_ends_agree_with_searching_each_prefix() {
