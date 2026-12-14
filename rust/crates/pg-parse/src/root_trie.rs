@@ -243,7 +243,11 @@ impl RootAllomorphTrie {
         let table_ref = &grammar.char_tables[self.table.0 as usize];
         let segs = shape_search_segments(shape, table_ref, self.feat_width);
         // Only a featureless segment has a StrRep in C# (`CharacterDefinitionTable.cs`), so only there does a node's char-def set constrain unification.
-        let idents = self.featureless.then(|| shape_query_identities(shape));
+        let idents = if self.featureless {
+            Some(shape_query_identities(shape))
+        } else {
+            shape_pinned_identities(shape)
+        };
         let iterative = shape_iterative_flags(shape);
         self.search_segs_ident(
             &segs,
@@ -799,6 +803,26 @@ fn shape_iterative_flags(shape: &Shape) -> Vec<bool> {
         .filter(|&i| shape.kind(i) == NodeKind::Segment)
         .map(|i| shape.flags(i).is_iterative())
         .collect()
+}
+
+/// On a featured grammar, per query segment, the spellings a restored deletion copy is pinned to (`NodeFlags::PINNED`: a segment that entered the stratum and was deleted there is one of them, and a root segment enters with its own spelling); `None` when no node is pinned. Aligned with `shape_search_segments`.
+fn shape_pinned_identities(shape: &Shape) -> Option<Vec<Option<CdBits>>> {
+    let segs = || (0..shape.len()).filter(|&i| shape.kind(i) == NodeKind::Segment);
+    if !segs().any(|i| shape.flags(i).is_pinned()) {
+        return None;
+    }
+    Some(
+        segs()
+            .map(|i| match shape.node_cd_set(i) {
+                EffectiveCdSet::Members(b)
+                    if shape.flags(i).is_pinned() && shape.char_def(i) == NO_CHAR_DEF =>
+                {
+                    Some(b.clone())
+                }
+                _ => None,
+            })
+            .collect(),
+    )
 }
 
 /// Per query segment, the char-defs a char-def-less node is limited to, aligned with `shape_search_segments`.
