@@ -69,7 +69,7 @@ pub struct Morpher {
     pub(crate) capture_cap: Option<usize>,
     pub(crate) word_mem_cap: Option<usize>,
     /// Every matcher this grammar's rules need, compiled once and shared read-only across `--threads=N` workers.
-    cache: RuleCache,
+    cache: Arc<RuleCache>,
     /// Drops lexical-lookup alternatives whose trail cannot pass a stem-name or MPR gate; `None` runs every alternative through synthesis.
     lookup_replay: Option<crate::lookup_replay::LookupReplay>,
     /// C#'s settable `Morpher.MaxStemCount`, starting from `Grammar::max_stem_count`; raising it stays bounded by the shared work cap and timeout.
@@ -112,6 +112,12 @@ fn partial_aware_reach(
 impl Morpher {
     /// Build the parser: one root-allomorph trie per stratum (C# `Morpher` ctor, Morpher.cs:35-48).
     pub fn new(grammar: Arc<Grammar>, work_cap: usize) -> Self {
+        let cache = Arc::new(RuleCache::build(&grammar));
+        Self::with_rule_cache(grammar, work_cap, cache)
+    }
+
+    /// [`new`](Self::new) over a rule cache already built from this same grammar, so a second parser over it pays no compile.
+    fn with_rule_cache(grammar: Arc<Grammar>, work_cap: usize, cache: Arc<RuleCache>) -> Self {
         let g: &Grammar = &grammar;
         let final_template_facts = g
             .final_template_prune_facts()
@@ -135,7 +141,7 @@ impl Morpher {
             word_timeout: None,
             capture_cap: Some(pg_fst::work::DEFAULT_RETAINED_CAP_BYTES),
             word_mem_cap: Some(DEFAULT_WORD_MEM_CAP_BYTES),
-            cache: RuleCache::build(g),
+            cache,
             lookup_replay: Some(crate::lookup_replay::LookupReplay::build(g)),
             max_stem_count: g.max_stem_count,
             prune_disagreeing_copies: true,
@@ -156,6 +162,25 @@ impl Morpher {
 
     pub(crate) fn rule_cache(&self) -> &RuleCache {
         &self.cache
+    }
+
+    /// A parser over `base`'s grammar that sees `overlay` and shares `base`'s compiled rule cache. The cache reads only
+    /// the grammar, so the share is exact; `base` fixes the cache's switches, so build the result with the same
+    /// [`EngineConfig`] (see [`EngineConfig::build_with_overlay_sharing`]).
+    pub(crate) fn new_with_overlay_sharing(
+        base: &Morpher,
+        work_cap: usize,
+        overlay: Arc<SuppliedRootOverlay>,
+    ) -> Self {
+        let mut morpher =
+            Self::with_rule_cache(Arc::clone(&base.g), work_cap, Arc::clone(&base.cache));
+        morpher.overlay = Some(overlay);
+        morpher
+    }
+
+    /// Whether both parsers read the very same compiled rule cache.
+    pub fn shares_rule_cache_with(&self, other: &Morpher) -> bool {
+        Arc::ptr_eq(&self.cache, &other.cache)
     }
 
     pub fn new_with_overlay(

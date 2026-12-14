@@ -327,9 +327,11 @@ impl SuppliedLexiconRuntime {
                 overlay.offering(move |stem| crate::validate_shape(&grammar, stem).is_ok())
             })
             .map_err(|message| error("invalid_overlay", message))?;
+        // The base parser of this revision compiled the rule cache; the wildcard parser reads the same one.
+        let base = self.morpher(&snapshot);
         let morpher = Arc::new(
             self.engine_config
-                .build_with_overlay(Arc::clone(&self.grammar), Arc::new(overlay)),
+                .build_with_overlay_sharing(&base, Arc::new(overlay)),
         );
         #[cfg(any(test, feature = "test-hooks"))]
         self.wildcard_builds

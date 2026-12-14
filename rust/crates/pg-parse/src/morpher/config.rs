@@ -1,5 +1,6 @@
 //! Applying an [`EngineConfig`] to a built parser, and reading back what the parser applies.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use pg_grammar_model::model::{AllomorphId, LexEntryId};
@@ -10,7 +11,25 @@ use crate::morpher::options::ParseOptions;
 
 impl Morpher {
     /// Applies `config` over the grammar's own settings and the constructor's defaults. The one place a parser's caps and switches are set: [`EngineConfig::build`] is its only caller.
-    pub(crate) fn configure(mut self, config: &EngineConfig) -> Self {
+    pub(crate) fn configure(self, config: &EngineConfig) -> Self {
+        let mut morpher = self.configure_without_cache(config);
+        let switches = &config.switches;
+        morpher.cache = Arc::new(
+            Arc::try_unwrap(morpher.cache)
+                .unwrap_or_else(|_| unreachable!("a freshly built parser owns its cache"))
+                .with_edge_prefilter(switches.edge_prefilter)
+                .with_edge_index(switches.edge_index)
+                .with_mpr_pair_gate(switches.mpr_pair_gate),
+        );
+        morpher
+    }
+
+    /// [`configure`](Self::configure) for a parser whose rule cache is another parser's, already switched by the same `config`.
+    pub(crate) fn configure_sharing_cache(self, config: &EngineConfig) -> Self {
+        self.configure_without_cache(config)
+    }
+
+    fn configure_without_cache(mut self, config: &EngineConfig) -> Self {
         self.generation_cap = config.generation_cap;
         self.word_mem_cap = config.word_mem_cap;
         self.word_timeout = config.word_timeout;
@@ -31,11 +50,6 @@ impl Morpher {
         if let Some(mode) = switches.required_slot_lookahead {
             self.required_slot_lookahead = mode;
         }
-        self.cache = self
-            .cache
-            .with_edge_prefilter(switches.edge_prefilter)
-            .with_edge_index(switches.edge_index)
-            .with_mpr_pair_gate(switches.mpr_pair_gate);
         if !switches.lookup_replay {
             self.lookup_replay = None;
         }

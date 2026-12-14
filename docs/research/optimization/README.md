@@ -809,3 +809,13 @@ Not a dead end, listed so nobody re-proposes it: shape graph, shape and feature-
 - **Prior art:** compound-first-member-search (#437, #631, #673, #691).
 - **Issues:** sillsdev/PanGloss#890. No Machine port: `AnalysisCompoundingRule.Apply` already tests the non-head MPR features per split before head analysis (sillsdev/machine#675, closed as not planned); the late check was PanGloss-only.
 - **Next step:** the remaining cost of a permitted first member is the head traversal (about 3.1k steps per attempt, 18 matches against 6 eligible ends on the tam word): stop expanding the first-member loop past the last eligible end.
+
+### wildcard-shares-rule-cache
+- **Status:** landing (2026-12-14; PanGloss #1271, lever 2 of `design-1271`). Not a memo or cache of answers.
+- **Blowup it targets:** `SuppliedLexiconRuntime::wildcard_morpher` built a second `Morpher`, and `Morpher::new` runs `RuleCache::build`, compiling every matcher FST again. Every lexicon revision paid it twice, so the first `stems` after each added stem carried the extra build.
+- **Mechanism:** the wildcard parser is built from the revision's base parser (`EngineConfig::build_with_overlay_sharing`) and holds the same `Arc<RuleCache>`. The cache is a function of the grammar and the config's switches only, and both parsers get the same `Arc<Grammar>` and config. Nothing is keyed on a word or outlives the revision: a revision change builds a new base parser, so a new cache, and the old one drops with its parser.
+- **Where in PanGloss:** `rust/crates/pg-lexicon/src/runtime.rs` (`wildcard_morpher`), `rust/crates/pg-parse/src/morpher.rs` (`new_with_overlay_sharing`), `rust/crates/pg-parse/src/engine_config.rs`.
+- **Expected gain:** 1.11 G instructions (about 0.3 s native) per lexicon revision on tam; no per-word change.
+- **Parity risk:** none by argument; identity run of `stems` on tam (2,000 words) and swh (435 unknown words) at limit 5 and unlimited: see the PR.
+- **Memo/cache?** a build-once artifact per revision, shared; no cross-request memo.
+- **Next step:** lever 3 (one-pass wildcard synthesis), owner call.
