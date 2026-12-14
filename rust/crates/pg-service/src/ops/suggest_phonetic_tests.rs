@@ -14,6 +14,13 @@ const GRAMMAR: &str = include_str!("../../tests/data/suggest-phonetic.xml");
 #[cfg(feature = "screen")]
 const BASELINE: &str = include_str!("../../tests/data/suggest-phonetic-off-baseline.json");
 
+/// The same letters plus the multigraph `th` (so `h` has two changes: `ch` and `th`), and roots `ccch`, `chchch` and `kat`. From `chcc` the two-change words `chchch` and `ccch` cost the same, and the generator ranks `chchch` first.
+const TIES: &str = include_str!("../../tests/data/suggest-phonetic-ties.xml");
+
+fn ties_session() -> Session {
+    Session::open_hc_xml(TIES, EngineConfig::cli().with_guess(Some(true))).unwrap()
+}
+
 fn session() -> Session {
     Session::open_hc_xml(GRAMMAR, EngineConfig::cli().with_guess(Some(true))).unwrap()
 }
@@ -326,4 +333,45 @@ fn a_grammar_with_no_pairs_has_no_phonetic_tiers() {
     );
     assert_eq!(on, off);
     assert_eq!(rows(&on)[0].1, "edit");
+}
+
+#[cfg(feature = "screen")]
+#[test]
+fn tier_1_5_words_of_equal_cost_come_in_word_order_with_a_table() {
+    let session = ties_session();
+    let unit_table = json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "u", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 1.0}
+    });
+    let answer = ask(
+        &session,
+        json!({"word": "chcc", "maxEdits": 2, "costTable": unit_table}),
+    );
+    let two: Vec<(String, f64)> = rows(&answer)
+        .into_iter()
+        .filter(|r| r.1 == "phonetic" && r.2 == 2)
+        .map(|r| (r.0, r.3))
+        .collect();
+    assert_eq!(
+        two,
+        vec![("ccch".to_string(), 1.0), ("chchch".to_string(), 1.0)],
+        "{answer}"
+    );
+}
+
+#[cfg(feature = "screen")]
+#[test]
+fn a_one_change_list_past_its_cap_says_so_in_limits() {
+    let session = ties_session();
+    // 64 places each have two changes (`h` to `ch` or to `th`), so 128 words, over the cap of 64.
+    let word = "h".repeat(64);
+    for table in [None, Some(free_slip())] {
+        let mut request = json!({"word": word, "maxEdits": 1, "timeoutMs": 3000});
+        if let Some(table) = table {
+            request["costTable"] = table;
+        }
+        let answer = ask(&session, request);
+        let limits = answer["results"][0]["limits"].to_string();
+        assert!(limits.contains("phonetic_one_change_capped"), "{answer}");
+    }
 }

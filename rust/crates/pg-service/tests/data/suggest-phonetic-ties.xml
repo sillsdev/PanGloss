@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>SuggestPhonetic</Name>
+    <PartsOfSpeech><PartOfSpeech id="n"><Name>Noun</Name></PartOfSpeech></PartsOfSpeech>
+    <PhonologicalFeatureSystem>
+      <SymbolicFeature id="seg6"><Name>SegId</Name>
+        <Symbols><Symbol id="idA">a</Symbol><Symbol id="idT">t</Symbol><Symbol id="idK">k</Symbol><Symbol id="idC">c</Symbol><Symbol id="idH">h</Symbol><Symbol id="idCh">ch</Symbol><Symbol id="idTh">th</Symbol></Symbols>
+      </SymbolicFeature>
+    </PhonologicalFeatureSystem>
+    <CharacterDefinitionTable id="table1">
+      <Name>Orthography</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="seg1"><Representations><Representation>a</Representation></Representations>
+          <FeatureValue feature="seg6" symbolValues="idA" /></SegmentDefinition>
+        <SegmentDefinition id="segT"><Representations><Representation>t</Representation></Representations>
+          <FeatureValue feature="seg6" symbolValues="idT" /></SegmentDefinition>
+        <SegmentDefinition id="segK"><Representations><Representation>k</Representation></Representations>
+          <FeatureValue feature="seg6" symbolValues="idK" /></SegmentDefinition>
+        <SegmentDefinition id="segC"><Representations><Representation>c</Representation></Representations>
+          <FeatureValue feature="seg6" symbolValues="idC" /></SegmentDefinition>
+        <SegmentDefinition id="segH"><Representations><Representation>h</Representation></Representations>
+          <FeatureValue feature="seg6" symbolValues="idH" /></SegmentDefinition>
+        <SegmentDefinition id="segTh"><Representations><Representation>th</Representation></Representations>
+          <FeatureValue feature="seg6" symbolValues="idTh" /></SegmentDefinition>
+        <SegmentDefinition id="segCh"><Representations><Representation>ch</Representation></Representations>
+          <FeatureValue feature="seg6" symbolValues="idCh" /></SegmentDefinition>
+      </SegmentDefinitions>
+      <BoundaryDefinitions>
+        <BoundaryDefinition id="bdry1"><Representations><Representation>+</Representation></Representations></BoundaryDefinition>
+      </BoundaryDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses></NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="table1">
+        <Name>main</Name>
+        <LexicalEntries>
+          <LexicalEntry id="le1" partOfSpeech="n">
+            <Allomorphs><Allomorph id="le1-1"><PhoneticShape>ccch</PhoneticShape></Allomorph></Allomorphs>
+            <Gloss>ccch</Gloss>
+          </LexicalEntry>
+          <LexicalEntry id="le2" partOfSpeech="n">
+            <Allomorphs><Allomorph id="le2-1"><PhoneticShape>chchch</PhoneticShape></Allomorph></Allomorphs>
+            <Gloss>chchch</Gloss>
+          </LexicalEntry>
+          <LexicalEntry id="le3" partOfSpeech="n">
+            <Allomorphs><Allomorph id="le3-1"><PhoneticShape>kat</PhoneticShape></Allomorph></Allomorphs>
+            <Gloss>kat</Gloss>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>

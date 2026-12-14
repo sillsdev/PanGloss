@@ -838,7 +838,7 @@ fn search_language(
                 search.note(suggest_phonetic::TWO_CHANGES_CAPPED.to_string());
             }
             tier.extend(p.mixed_costed(&alphabet, &asked, &costing.table, max_cost));
-            tier.sort_by_key(|c| c.cost);
+            tier.sort_by(|a, b| (a.cost, &a.word).cmp(&(b.cost, &b.word)));
             edit2.retain(|c| !asked.borrow().contains(&c.word));
             if !search.run_tier(tier.into_iter(), !edit2.is_empty()) {
                 return group(search, status);
