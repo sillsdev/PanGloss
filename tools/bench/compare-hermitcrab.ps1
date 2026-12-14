@@ -151,6 +151,19 @@ function Read-WordsFile([string]$path) {
     @([IO.File]::ReadAllLines($path, [Text.UTF8Encoding]::new($false)) | ForEach-Object { $_.Trim() } | Where-Object { $_.Length -gt 0 })
 }
 
+function Set-ParseTime($row, $loadMs) {
+    # parse_ms is the wall time minus grammar/project load; it stays empty when the engine reported no load time.
+    if ($null -eq $loadMs) { return }
+    $row.load_ms = [int64][math]::Round([double]$loadMs)
+    $row.parse_ms = [math]::Max(0, [int64]$row.wall_ms - $row.load_ms)
+}
+
+function Read-LoadTime([string]$stderrFile) {
+    # PanGloss and XampleProjector print 'LOADTIME ... total_ms=N' on stderr once the grammar is loaded.
+    $hit = Select-String -LiteralPath $stderrFile -Pattern '^LOADTIME\t.*\btotal_ms=([\d.]+)' | Select-Object -First 1
+    if ($hit) { [double]::Parse($hit.Matches[0].Groups[1].Value, $inv) }
+}
+
 function Get-ActiveParser([string]$fwdata) {
     # FieldWorks stores ParserParameters as escaped XML; an absent <ActiveParser> means XAmple (as PanGloss reads it).
     $take = $false
@@ -421,12 +434,12 @@ function Format-Results {
     [void]$md.AppendLine()
     [void]$md.AppendLine("Machine: $machine")
     [void]$md.AppendLine("Run: $([datetime]::UtcNow.ToString('u')), time limit $TimeLimit per engine run, $script:CpusEffective CPUs, memory cap $MemoryCapGB GB ($script:CapMethod), HermitCrab NuGet $MachineVersion, PanGloss $PanGlossVersion.")
-    [void]$md.AppendLine('Wall time includes grammar load. Load before/after is how many cores other processes kept busy; contested = it rose by more than ' + $ContestedCores.ToString($inv) + ' during the row. Errored = words whose parse threw; they are never finished.')
+    [void]$md.AppendLine('Wall time includes grammar load; parse ms = wall minus load (for XAmple the load includes opening the FieldWorks project). Speed-ups use parse ms; the time limit applies to wall. Load before/after is how many cores other processes kept busy; contested = it rose by more than ' + $ContestedCores.ToString($inv) + ' during the row. Errored = words whose parse threw; they are never finished.')
     [void]$md.AppendLine()
-    [void]$md.AppendLine('| grammar | engine | version | row | comparator | cpus | words total | words attempted | words finished | words errored | wall ms | exit | stopped at limit | avg MB | peak MB | hit memory cap | GC ms | parses | load before | load after | contested |')
-    [void]$md.AppendLine('|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---|---:|---:|---:|---:|---|')
+    [void]$md.AppendLine('| grammar | engine | version | row | comparator | cpus | words total | words attempted | words finished | words errored | wall ms | load ms | parse ms | exit | stopped at limit | avg MB | peak MB | hit memory cap | GC ms | parses | load before | load after | contested |')
+    [void]$md.AppendLine('|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---|---:|---:|---:|---:|---|')
     foreach ($r in $rows) {
-        $cells = 'grammar', 'engine', 'version', 'row', 'comparator', 'cpus', 'words_total', 'words_attempted', 'words_finished', 'words_errored', 'wall_ms', 'exit_code', 'stopped_at_limit', 'avg_mb', 'peak_mb', 'hit_memory_cap', 'gc_ms', 'parses', 'load_before', 'load_after', 'contested' | ForEach-Object { "$($r.$_)" }
+        $cells = 'grammar', 'engine', 'version', 'row', 'comparator', 'cpus', 'words_total', 'words_attempted', 'words_finished', 'words_errored', 'wall_ms', 'load_ms', 'parse_ms', 'exit_code', 'stopped_at_limit', 'avg_mb', 'peak_mb', 'hit_memory_cap', 'gc_ms', 'parses', 'load_before', 'load_after', 'contested' | ForEach-Object { "$($r.$_)" }
         [void]$md.AppendLine('| ' + ($cells -join ' | ') + ' |')
     }
     [void]$md.AppendLine()
@@ -445,9 +458,9 @@ function Format-Results {
         $c = Get-SpeedClaim $cmp $all $matched
         if (-not $c.Claim) { [void]$md.AppendLine("- $($g.Name): no claim ($($c.Reason))$flag"); continue }
         if ($c.Kind -eq 'at-least') {
-            [void]$md.AppendLine("- $($g.Name): $($cmp.engine) did not finish in $TimeLimit; on the same $($cmp.words_attempted) words PanGloss is **at least $($c.Factor.ToString('0.0', $inv))x** faster ($($cmp.wall_ms) ms vs $($matched.wall_ms) ms)$flag")
+            [void]$md.AppendLine("- $($g.Name): $($cmp.engine) did not finish in $TimeLimit; on the same $($cmp.words_attempted) words PanGloss is **at least $($c.Factor.ToString('0.0', $inv))x** faster ($($cmp.parse_ms) ms vs $($matched.parse_ms) ms parse time)$flag")
         } else {
-            [void]$md.AppendLine("- $($g.Name): both finished all words; PanGloss is $($c.Factor.ToString('0.0', $inv))x faster ($($cmp.wall_ms) ms vs $($all.wall_ms) ms)$flag")
+            [void]$md.AppendLine("- $($g.Name): both finished all words; PanGloss is $($c.Factor.ToString('0.0', $inv))x faster ($($cmp.parse_ms) ms vs $($all.parse_ms) ms parse time)$flag")
         }
     }
     $notes = @($rows | Where-Object { $_.note })
@@ -471,7 +484,7 @@ function New-Row($g, $engine, $version, $kind, $comparatorKind) {
     [ordered]@{
         grammar = $g.Name; engine = $engine; version = $version; row = $kind; comparator = $comparatorKind
         cpus = $script:CpusEffective; words_total = ''; words_attempted = ''; words_finished = ''; words_errored = ''
-        wall_ms = ''; exit_code = ''; final = ''; stopped_at_limit = ''
+        wall_ms = ''; load_ms = ''; parse_ms = ''; exit_code = ''; final = ''; stopped_at_limit = ''
         avg_mb = ''; peak_mb = ''; hit_memory_cap = ''; gc_ms = ''; parses = ''
         load_before = ''; load_after = ''; contested = ''; note = ''
     }
@@ -506,6 +519,7 @@ function Invoke-PanGloss($g, [string]$grammarFile, [string]$wordsFile, [string]$
     $m = Invoke-Measured -Exe $pgExe -Arguments @('batch', $grammarFile, $wordsFile, '--out', $tsv, '--threads', "$script:CpusEffective", '--word-timeout-ms', "$perWord") `
         -StdoutFile (Join-Path $dir "pangloss-$tag.stdout") -StderrFile (Join-Path $dir "pangloss-$tag.stderr") -KillAfterMs $limitMs
     Set-Measured $row $m
+    Set-ParseTime $row (Read-LoadTime (Join-Path $dir "pangloss-$tag.stderr"))
     $attempted = 0; $finished = 0; $errored = 0; $parses = 0L
     if (Test-Path $tsv) {
         foreach ($line in [IO.File]::ReadLines($tsv)) {
@@ -581,8 +595,10 @@ function Invoke-Grammar($g) {
                 $row.words_total = $r.words_total; $row.words_attempted = $r.words_attempted; $row.words_finished = $r.words_finished; $row.parses = $r.parses
                 $row.words_errored = $r.words_errored
                 $row.gc_ms = $r.gc_pause_ms
+                # A cap hit during load never reached parsing, so it has no parse time.
+                if (-not ($r.PSObject.Properties['oom_phase'] -and $r.oom_phase -eq 'load')) { Set-ParseTime $row $r.load_ms }
                 $row.final = ($m.ExitCode -eq 0) -and ($r.final -eq $true) -and -not $m.StoppedAtLimit -and -not $m.HitCap
-                Add-Note $row "GC collections gen0/1/2: $($r.gc_gen0)/$($r.gc_gen1)/$($r.gc_gen2); load $($r.load_ms) ms"
+                Add-Note $row "GC collections gen0/1/2: $($r.gc_gen0)/$($r.gc_gen1)/$($r.gc_gen2)"
                 if ($r.final -ne $true) { Add-Note $row 'result is a non-final snapshot: the runner did not end cleanly' }
                 if ($r.PSObject.Properties['crashed'] -and $r.crashed) { Add-Note $row 'the runner crashed outside a parse (exit 4)' }
                 if ([int]$r.words_errored -gt 0) { Add-Note $row "$($r.words_errored) words errored (the parse threw); they are not finished" }
@@ -622,7 +638,9 @@ function Invoke-Grammar($g) {
                 $m = Invoke-Measured -Exe $XampleProjector -Arguments @('parse', '--project', $g.Project, '--project-dir', $pdir, '--database', $g.Name, '--words', $wordsFile, '--out', $outJson) `
                     -StdoutFile (Join-Path $dir 'xample.stdout') -StderrFile (Join-Path $dir 'xample.stderr') -KillAfterMs $limitMs
                 Set-Measured $row $m
+                Set-ParseTime $row (Read-LoadTime (Join-Path $dir 'xample.stderr'))
                 $row.cpus = 1
+                if ($row.parse_ms -eq '') { Add-Note $row 'no load time reported: rebuild XampleProjector from this checkout; no speed claim' }
                 if ((Test-Path $outJson) -and -not $m.StoppedAtLimit -and $m.ExitCode -eq 0) {
                     $j = Get-Content -Raw $outJson | ConvertFrom-Json
                     $row.words_attempted = @($j.words).Count; $row.words_finished = @($j.words).Count; $row.words_errored = 0

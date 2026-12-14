@@ -4,7 +4,8 @@
 
 function Get-SpeedClaim {
     # $Cmp: the comparator row. $All: PanGloss on all words. $Matched: PanGloss on the words the comparator attempted.
-    # Rows are hashtables or objects with: wall_ms exit_code final words_total words_attempted words_finished
+    # The figure is the ratio of parse_ms (wall time minus grammar/project load).
+    # Rows are hashtables or objects with: parse_ms exit_code final words_total words_attempted words_finished
     # words_errored stopped_at_limit hit_memory_cap. Returns Claim (bool), Kind ('exact' or 'at-least'), Factor, Reason.
     param($Cmp, $All, $Matched)
     function No([string]$why) { [pscustomobject]@{ Claim = $false; Kind = ''; Factor = $null; Reason = $why } }
@@ -12,7 +13,7 @@ function Get-SpeedClaim {
     function Num($v) { if ($null -eq $v -or "$v" -eq '') { $null } else { [double]$v } }
     function IsTrue($v) { $v -is [bool] -and $v }
 
-    if ($null -eq $Cmp -or "$(Get $Cmp 'wall_ms')" -eq '') { return No 'the comparator has no time' }
+    if ($null -eq $Cmp -or "$(Get $Cmp 'parse_ms')" -eq '') { return No 'the comparator has no parse time' }
     if (IsTrue (Get $Cmp 'hit_memory_cap')) { return No 'the comparator hit the memory cap' }
     if ((Num (Get $Cmp 'exit_code')) -ne 0) { return No "the comparator exited $(Get $Cmp 'exit_code'), not 0" }
     if (-not (IsTrue (Get $Cmp 'final'))) { return No 'the comparator did not write a final result' }
@@ -32,7 +33,7 @@ function Get-SpeedClaim {
         $expected = Num (Get $Cmp 'words_total')
         $what = 'all words'
     }
-    if ("$(Get $pg 'wall_ms')" -eq '') { return No 'the PanGloss row has no time' }
+    if ("$(Get $pg 'parse_ms')" -eq '') { return No 'the PanGloss row has no parse time' }
     if (IsTrue (Get $pg 'hit_memory_cap')) { return No 'PanGloss hit the memory cap' }
     if ((Num (Get $pg 'exit_code')) -ne 0) { return No "PanGloss exited $(Get $pg 'exit_code'), not 0 (killed or crashed)" }
     if (-not (IsTrue (Get $pg 'final'))) { return No 'PanGloss did not end cleanly' }
@@ -41,7 +42,7 @@ function Get-SpeedClaim {
     if ((Num (Get $pg 'words_finished')) -ne (Num (Get $pg 'words_attempted')) -or (Num (Get $pg 'words_finished')) -ne $expected) {
         return No "PanGloss finished $(Get $pg 'words_finished') of $(Get $pg 'words_attempted') attempted words (of $expected)"
     }
-    $x = [double](Get $Cmp 'wall_ms') / [math]::Max(1, [double](Get $pg 'wall_ms'))
+    $x = [double](Get $Cmp 'parse_ms') / [math]::Max(1, [double](Get $pg 'parse_ms'))
     if ($kind -eq 'at-least') { $x = [math]::Floor(10 * $x) / 10 }
     [pscustomobject]@{ Claim = $true; Kind = $kind; Factor = $x; Reason = '' }
 }
