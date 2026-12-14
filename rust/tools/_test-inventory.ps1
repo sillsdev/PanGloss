@@ -267,6 +267,7 @@ function Get-TestSourceCrateSpecs {
             'work_cap_getter.rs'
             'xample_migration_differential_gate.rs'
             'zero_width_morph_identity.rs'
+            'zero_width_root_morph.rs'
         )
     }
     @{
