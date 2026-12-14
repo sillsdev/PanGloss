@@ -512,6 +512,31 @@ fn a_wildcard_morpher_guesses_every_class_and_leaves_the_lexicon_alone() {
     assert!(rt.parse_word("bb").structured.is_empty());
 }
 
+/// The wildcard parser reads the base parser's rule cache, and a revision change builds a new one for both.
+#[test]
+fn the_wildcard_morpher_shares_the_base_rule_cache_once_per_revision() {
+    let rt = runtime(XML);
+    let first = rt.snapshot();
+    let base = rt.morpher(&first);
+    let wild = rt.wildcard_morpher(10).unwrap();
+    assert!(wild.shares_rule_cache_with(&base));
+    assert!(rt
+        .wildcard_morpher(3)
+        .unwrap()
+        .shares_rule_cache_with(&base));
+
+    add_b(&rt).unwrap();
+    let second = rt.snapshot();
+    let new_base = rt.morpher(&second);
+    assert!(
+        !new_base.shares_rule_cache_with(&base),
+        "a revision change rebuilds the cache"
+    );
+    let new_wild = rt.wildcard_morpher(10).unwrap();
+    assert!(new_wild.shares_rule_cache_with(&new_base));
+    assert!(!new_wild.shares_rule_cache_with(&wild));
+}
+
 fn preview_root_of(analysis: &pg_parse::WordAnalysis) -> SignatureId {
     preview_root(analysis.supplied_root.as_ref().unwrap())
         .unwrap()

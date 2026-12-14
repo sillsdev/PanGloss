@@ -225,6 +225,17 @@ impl EngineConfig {
     ) -> Morpher {
         Morpher::new_with_overlay(grammar, self.work_cap, overlay).configure(self)
     }
+
+    /// [`build_with_overlay`](Self::build_with_overlay) for a parser that shares `base`'s grammar and compiled rule
+    /// cache. `base` must have been built by this configuration.
+    pub fn build_with_overlay_sharing(
+        &self,
+        base: &Morpher,
+        overlay: Arc<crate::SuppliedRootOverlay>,
+    ) -> Morpher {
+        Morpher::new_with_overlay_sharing(base, self.work_cap, overlay)
+            .configure_sharing_cache(self)
+    }
 }
 
 /// The work and generation bound of the service's `generate` op.

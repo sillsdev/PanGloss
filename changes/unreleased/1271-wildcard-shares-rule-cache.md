@@ -1,0 +1,1 @@
+- `stems` no longer compiles the rule cache a second time for the wildcard parser: it reads the base parser's, built once per lexicon revision, so the first `stems` after an added stem costs about 1.1 G instructions less on a Tamil grammar and answers are unchanged (part of #1271)

@@ -14,6 +14,7 @@ Sections: [owner policy on memos](#owner-policy-on-memos-2026-11-27), [2026-11-2
 
 | Idea | Status | Target blowup | Issues | Entry |
 |---|---|---|---|---|
+| wildcard-shares-rule-cache (the stems wildcard morpher reuses the base morpher's rule cache) | in-progress (#1280, part of #1271) | a second RuleCache::build per lexicon revision for the wildcard morpher (~1.1 G instructions on tam) | PanGloss #1271 | [entry](#wildcard-shares-rule-cache) |
 | partial-aware-final-template-refusal (keep the analysis-side final-template check for words that cannot reach a partial rule) | landed (#1155, part of #1036) | chains of template, rule, template that synthesis refuses, once any rule is partial and HermitCrab turns the check off grammar-wide (AnalysisAffixTemplateRule.cs:74) | PanGloss #1036; machine#643 | [entry](#partial-aware-final-template-refusal) |
 | multi-msa-pair-gate (dead adjacent affix pairs) | landed (PR #587) | sibling MSAs of one affix multiplying analysis candidates that synthesis rejects at the outer rule's feature gate | PanGloss #584 | [entry](#multi-msa-pair-gate) |
 | shape-table (per-word shape graph) | landed | same rule re-matched on the same shape across parent paths | PanGloss #481, PR #488; machine#653 | [entry](#shape-table) |
@@ -809,3 +810,13 @@ Not a dead end, listed so nobody re-proposes it: shape graph, shape and feature-
 - **Prior art:** compound-first-member-search (#437, #631, #673, #691).
 - **Issues:** sillsdev/PanGloss#890. No Machine port: `AnalysisCompoundingRule.Apply` already tests the non-head MPR features per split before head analysis (sillsdev/machine#675, closed as not planned); the late check was PanGloss-only.
 - **Next step:** the remaining cost of a permitted first member is the head traversal (about 3.1k steps per attempt, 18 matches against 6 eligible ends on the tam word): stop expanding the first-member loop past the last eligible end.
+
+### wildcard-shares-rule-cache
+- **Status:** in-progress (2026-12-14; PanGloss #1271, lever 2 of `design-1271`). Not a memo or cache of answers.
+- **Blowup it targets:** `SuppliedLexiconRuntime::wildcard_morpher` built a second `Morpher`, and `Morpher::new` runs `RuleCache::build`, compiling every matcher FST again. Every lexicon revision paid it twice, so the first `stems` after each added stem carried the extra build.
+- **Mechanism:** the wildcard parser is built from the revision's base parser (`EngineConfig::build_with_overlay_sharing`) and holds the same `Arc<RuleCache>`. The cache is a function of the grammar and the config's switches only, and both parsers get the same `Arc<Grammar>` and config. Nothing is keyed on a word or outlives the revision: a revision change builds a new base parser, so a new cache, and the old one drops with its parser.
+- **Where in PanGloss:** `rust/crates/pg-lexicon/src/runtime.rs` (`wildcard_morpher`), `rust/crates/pg-parse/src/morpher.rs` (`new_with_overlay_sharing`), `rust/crates/pg-parse/src/engine_config.rs`.
+- **Expected gain:** 1.11 G instructions (about 0.3 s native) per lexicon revision on tam; no per-word change.
+- **Parity risk:** none by argument; identity run of `stems` on tam (2,000 words) and swh (435 unknown words) at limit 5 and unlimited: see the PR.
+- **Memo/cache?** a build-once artifact per revision, shared; no cross-request memo.
+- **Next step:** lever 3 (one-pass wildcard synthesis), owner call.
