@@ -139,6 +139,16 @@ impl VerdictCache {
 }
 
 impl Session {
+    /// How many verdicts the cache holds, for tests that prove a word was never searched.
+    #[cfg(test)]
+    pub(crate) fn cached_verdicts(&self) -> usize {
+        self.verdicts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entries
+            .len()
+    }
+
     /// The verdict on `word`, exact as written (the engine is case-exact and writing-system aware), computed once per
     /// lexicon revision under the call's cancel. A word that stopped on its deadline or a cancel is recomputed each time.
     pub fn check_word(&self, word: &str, ctx: &CallCtx) -> Arc<WordVerdict> {
