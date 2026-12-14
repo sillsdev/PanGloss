@@ -248,6 +248,7 @@ param(
 . "$PSScriptRoot\_common.ps1"
 . "$PSScriptRoot\_warm.ps1"
 . "$PSScriptRoot\_timings.ps1"
+. "$PSScriptRoot\_late-seed.ps1"
 . "$PSScriptRoot\_test-inventory.ps1"
 
 # Run receipt (rust/tools/_timings.ps1): one JSON line per run; never changes the run's result.
@@ -262,7 +263,8 @@ function Save-PgRunReceipt {
         $work = if ($script:PgTryClock) { $script:PgTryClock.Elapsed.TotalSeconds } else { 0.0 }
         $build = if ($null -ne $script:PgBuildMark) { $script:PgBuildMark } else { $work }
         $rec = New-PgTimingRecord -Mode $Mode -RepoRoot (Get-RepoRoot) -ExitCode $ExitCode -AdmitSeconds $script:AdmitWaitSeconds `
-            -SlotSeconds $script:PgSlotSeconds -BuildSeconds $build -TestSeconds ($work - $build) -TotalSeconds $total
+            -SlotSeconds $script:PgSlotSeconds -BuildSeconds $build -TestSeconds ($work - $build) -TotalSeconds $total `
+            -SeedOverride $script:PgLateSeedReceipt
         $null = Write-PgTimingRecord -Record $rec
     } catch { }
 }
@@ -510,6 +512,12 @@ if ($HygieneBootstrap) {
     $targetDir = Resolve-TargetDir -RustRoot $rustRoot
 }
 if ($targetDir) { $env:CARGO_TARGET_DIR = $targetDir }
+
+# A target removed after worktree creation would build cold; restore it from the build seed first (rust/tools/_late-seed.ps1).
+if (-not $HygieneBootstrap -and -not $WhatIf -and $Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release')) {
+    $lateSeedLine = Invoke-LateSeedRestore -RepoRoot $repoRoot -CustomTarget:([bool]$targetDir)
+    if ($lateSeedLine) { Write-Host $lateSeedLine -ForegroundColor Yellow }
+}
 
 $repoId = Get-RepoIdentity -RepoRoot $repoRoot
 
