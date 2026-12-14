@@ -285,6 +285,17 @@ An FST-only pass over a list of wordforms that gives each one a screen outcome, 
 confirm. It keeps no results between runs; the caller stores, compares and queries them.
 _Avoid_: Parse, scan, propose (for the command)
 
+**Find-a-morpheme**:
+The user-facing name for a screen with marked queries: the person picks an entry or an affix, and the
+screen reports which wordforms in a list can use it, without parsing them. The engine terms are
+`screen --query` and marked query.
+_Avoid_: Search (for the feature), regex
+
+**Build-a-word**:
+The user-facing name for generation: the person gives a root and morphemes, and gets back the inflected
+wordforms the grammar builds from them. The engine term is `generate`.
+_Avoid_: Synthesis (for the feature), inflector
+
 **Cascade runtime**:
 The live half of the lazy cascade: layers, the lazy product, the screen and the marked query screen,
 in the `pg-cascade` crate. It runs a layer stack; it never builds one, so it depends on no compiler

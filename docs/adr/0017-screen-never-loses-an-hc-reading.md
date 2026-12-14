@@ -5,7 +5,7 @@ status: accepted
 # `pangloss screen` never loses an HermitCrab reading, and the conformance grammars are its gate
 
 Owner decision, 2026-12-01. Refs #635 (Motif's consumer contract for `pangloss screen`) and #200.
-This is a target contract, not a claim that it is implemented.
+`pangloss screen` shipped in v0.37.0 and `screen --query` in v0.39.0; this is the contract they follow.
 
 ## Context
 
