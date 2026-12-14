@@ -246,3 +246,32 @@ fn a_compound_of_three_roots_finds_every_junction_reading() {
     ids.dedup();
     assert_eq!(ids.len(), 57);
 }
+
+/// `a -> 0 / t _ V` on a featured grammar (`ti-one-rule.xml`): the star that undoes it is pinned to `a`, though by features alone it would take any root segment, `p` of `tpi` included. The root trie leaves the out-of-pin `p` edge out (counted as an identity refusal) and every reading stays: `tpi` can never be `ti` with `a`-copies put back, and `tpi` itself still reads as `RTPI`. The same readings come out on the tree before the bound.
+#[test]
+fn a_pinned_star_on_a_featured_grammar_finds_the_same_readings_and_refuses_out_of_pin_roots() {
+    let grammar = std::sync::Arc::new(pg_grammar::load(ONE_RULE).unwrap());
+    assert!(!grammar.phon_features.is_empty(), "the fixture is featured");
+    pg_parse::root_trie::take_identity_refusals();
+    assert_eq!(root_ids(&grammar, "ti", true), ["RTAAI", "RTI"]);
+    let refused = pg_parse::root_trie::take_identity_refusals();
+    assert!(refused > 0, "no out-of-pin root edge was refused");
+    assert_eq!(root_ids(&grammar, "tpi", true), ["RTPI"]);
+}
+
+const PINNED_CLOSURE: &str = include_str!("data/pinned-roots/closure.xml");
+const PINNED_OUTER_STRATUM: &str = include_str!("data/pinned-roots/outer-stratum.xml");
+
+/// `t -> d` then `d -> 0`, all between vowels: `ata` and `ada` both surface as `aa`. The deletion's pin is `d` grown backwards through the earlier rule, so it holds `t`; a pin of `d` alone would refuse the `t` of `ata` and lose `ATA` (review of #1274, P2-1).
+#[test]
+fn a_root_the_deleted_segment_comes_from_through_an_earlier_rule_is_found() {
+    let grammar = std::sync::Arc::new(pg_grammar::load(PINNED_CLOSURE).unwrap());
+    assert_eq!(root_ids(&grammar, "aa", true), ["ADA", "ATA"]);
+}
+
+/// `p -> b` in the root's stratum, `b -> 0` in the next: `apa` surfaces as `aa` and `aba` too. The pin of the outer deletion (`b`) is dropped when the inner stratum is analysed, so the root `apa` is looked up unpinned (review of #1274, P2-1).
+#[test]
+fn a_root_of_an_inner_stratum_is_not_limited_by_the_outer_stratums_pin() {
+    let grammar = std::sync::Arc::new(pg_grammar::load(PINNED_OUTER_STRATUM).unwrap());
+    assert_eq!(root_ids(&grammar, "aa", true), ["ABA", "APA"]);
+}

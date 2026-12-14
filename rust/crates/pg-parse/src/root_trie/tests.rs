@@ -464,6 +464,69 @@ fn a_char_def_less_query_node_with_an_identity_takes_only_member_edges() {
     );
 }
 
+/// On a featured grammar a pinned deletion copy takes only roots spelled as one of its pinned spellings, though the features of every root unify with its own; an edge outside the pin is not charged.
+#[test]
+fn a_pinned_copy_on_a_featured_trie_takes_only_pinned_edges_and_charges_no_other() {
+    let mut t = RootAllomorphTrie {
+        nodes: vec![TrieNode::default()],
+        table: TableId(0),
+        feat_width: 1,
+        featureless: false,
+        allomorph_count: 0,
+    };
+    t.add_path(&concrete(&[(1, vec![1])]), AllomorphId(1), LexEntryId(0));
+    t.add_path(&concrete(&[(2, vec![1])]), AllomorphId(2), LexEntryId(1));
+    let query = [(NO_CHAR_DEF, vec![1u64], false)];
+    let pin = [Some(CdBits::from_ids([1]))];
+    let found = t.search_segs_ident(&query, None, Some(&pin), None);
+    assert_eq!(found, vec![(AllomorphId(1), LexEntryId(0))]);
+    assert_eq!(
+        t.search_segs_ident(&query, None, None, None).len(),
+        2,
+        "without a pin the features alone take both roots"
+    );
+    let work = |t: &RootAllomorphTrie, idents: Option<&[Option<CdBits>]>| {
+        let budget = pg_fst::work::WorkBudget::new(1_000);
+        let _scope = budget.enter();
+        t.search_segs_ident(&query, None, idents, None);
+        budget.used()
+    };
+    // The refused edge costs nothing: the search charges exactly what a trie without that edge charges.
+    let mut only_pinned = RootAllomorphTrie {
+        nodes: vec![TrieNode::default()],
+        table: TableId(0),
+        feat_width: 1,
+        featureless: false,
+        allomorph_count: 0,
+    };
+    only_pinned.add_path(&concrete(&[(1, vec![1])]), AllomorphId(1), LexEntryId(0));
+    assert_eq!(work(&t, Some(&pin)), work(&only_pinned, None));
+    assert!(work(&t, Some(&pin)) < work(&t, None));
+}
+
+/// A pattern (natural-class) root edge is never refused by a pin on a featured grammar: its class can unify with the copy by features although no table spelling lies in both the class and the pin (review of #1274, P3-1: class {2}, pin {1}).
+#[test]
+fn a_pinned_copy_on_a_featured_trie_still_takes_a_natural_class_edge() {
+    let mut t = RootAllomorphTrie {
+        nodes: vec![TrieNode::default()],
+        table: TableId(0),
+        feat_width: 1,
+        featureless: false,
+        allomorph_count: 0,
+    };
+    t.add_path(
+        &[(NO_CHAR_DEF, vec![1], CdSet::Members(CdBits::from_ids([2])))],
+        AllomorphId(1),
+        LexEntryId(0),
+    );
+    let query = [(NO_CHAR_DEF, vec![1u64], false)];
+    let pin = [Some(CdBits::from_ids([1]))];
+    assert_eq!(
+        t.search_segs_ident(&query, None, Some(&pin), None),
+        vec![(AllomorphId(1), LexEntryId(0))]
+    );
+}
+
 /// Every prefix answer equals "searching that prefix returns an eligible entry", for several eligibility sets and queries with optional segments.
 #[test]
 fn prefix_ends_agree_with_searching_each_prefix() {
