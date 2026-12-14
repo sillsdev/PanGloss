@@ -18,6 +18,8 @@
 
   <ItemGroup>
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+    <!-- The engine-only verify-parity runs the real Machine on a checked-in witness; 3.8.2 is the build FieldWorks 9.3.10 ships. -->
+    <PackageReference Include="SIL.Machine.Morphology.HermitCrab" Version="3.8.2" />
   </ItemGroup>
 
   <ItemGroup>
@@ -34,6 +36,8 @@
     <Compile Include="..\GuessingMarker.cs" />
     <Compile Include="..\WordBudget.cs" />
     <Compile Include="..\EngineWordCheck.cs" />
+    <Compile Include="..\EngineParity.cs" />
+    <Compile Include="..\ArgParser.cs" />
     <Compile Include="..\EncliticPairing.cs" />
     <Compile Include="..\FieldWorksEnvironmentSyntax.cs" />
     <Compile Include="..\PinSet.cs" />
