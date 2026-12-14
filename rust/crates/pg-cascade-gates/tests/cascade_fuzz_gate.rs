@@ -454,13 +454,14 @@ fn a_rootless_analysis_is_counted_and_shown_in_the_summary_not_failed() {
     };
     let report = run(&cfg, PlainHc::build);
     assert!(
-        report.failures.iter().all(|f| !f.contains("lost an analysis")),
+        report
+            .failures
+            .iter()
+            .all(|f| !f.contains("lost an analysis")),
         "{:?}",
         report.failures
     );
-    assert!(report
-        .rootless_seen
-        .contains(&(403_090, "aspa".to_owned())));
+    assert!(report.rootless_seen.contains(&(403_090, "aspa".to_owned())));
     assert!(report
         .summary()
         .contains("T2 words skipped for the #1242 root-less analysis"));
