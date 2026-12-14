@@ -369,9 +369,23 @@ fn word_anchors_survive_widening_in_both_directions() {
 
 #[test]
 fn morpheme_boundary_targets_keep_identity_at_other_sites() {
-    let mut g = fixture("boundary-first-in-narrowing-lhs");
+    // The old `boundary-first-in-narrowing-lhs` is cell `first` of `boundary-narrowing-probe`, in its own letters.
+    let cell = pg_conformance_fixtures::SuiteCell {
+        case: "boundary-narrowing-probe",
+        suffix: "first",
+        letters: &[
+            ("a", "d"),
+            ("b", "g"),
+            ("k", "h"),
+            ("m", "j"),
+            ("n", "l"),
+            ("o", "q"),
+            ("t", "r"),
+        ],
+    };
+    let mut g = cell.load_grammar();
     let boundary = g.char_tables[0].lookup_nfd("+").unwrap();
-    let m = g.char_tables[0].lookup_nfd("m").unwrap();
+    let m = g.char_tables[0].lookup_nfd(&cell.word("m")).unwrap();
     let rule = rewrite(&mut g, 0);
     rule.lhs.nodes = vec![PatternNode::CharDef(boundary)];
     rule.subrules.truncate(1);
@@ -379,7 +393,7 @@ fn morpheme_boundary_targets_keep_identity_at_other_sites() {
     rule.subrules[0].left_env = None;
     rule.subrules[0].right_env = None;
     let net = relation(&g, &[0]).unwrap();
-    let actual = outputs(&g, &net, "kan+ban+bo");
+    let actual = outputs(&g, &net, &cell.word("kan+ban+bo"));
     for expected in [
         "kan+ban+bo",
         "kanmban+bo",
@@ -388,7 +402,7 @@ fn morpheme_boundary_targets_keep_identity_at_other_sites() {
         "kanbanbo",
     ] {
         assert!(
-            actual.contains(&encoded(&g, expected)),
+            actual.contains(&encoded(&g, &cell.word(expected))),
             "missing {expected}"
         );
     }
