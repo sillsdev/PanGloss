@@ -248,6 +248,34 @@ fn the_known_budget_stops_are_still_budget_stops() {
     );
 }
 
+/// #1242: seed 403090 word "aspa" has an analysis whose head root has no morph record. Fails once the engine returns a head root for it, so the gate's skip of such analyses is removed with the fix.
+#[test]
+#[ignore = "nightly: replays one seed, a minute; runner: cargo nextest run --run-ignored only -E 'test(the_rootless_analysis_is_still_there)'"]
+fn the_rootless_analysis_is_still_there() {
+    let report = rootless_report();
+    assert!(
+        report
+            .rootless_seen
+            .iter()
+            .any(|(seed, word)| *seed == 403_090 && word == "aspa"),
+        "the engine now returns a head root for every analysis of \"aspa\" (seed 403090): delete the root-less skip in cascade_fuzz/gate.rs check_t2 and this test"
+    );
+}
+
+fn rootless_report() -> Report {
+    let cfg = GateConfig {
+        start: 403_090,
+        seeds: 1,
+        stride: 1,
+        min_inbound_grammars_per_feature: 0,
+        min_applied_words_per_feature: 0,
+        min_wide_compared: 0,
+        only_words: Some(vec!["aspa".to_owned()]),
+        ..GateConfig::from_env()
+    };
+    run(&cfg, CascadeCandidate::build)
+}
+
 #[test]
 fn every_admitted_grammar_has_a_complete_accounting() {
     let cfg = GateConfig {

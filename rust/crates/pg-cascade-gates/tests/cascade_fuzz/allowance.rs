@@ -29,6 +29,9 @@ pub fn ceiling(shape_grammars: usize) -> usize {
     CEILING_PER_GRAMMAR * shape_grammars
 }
 
+/// The most T2 words of one grammar that may have a root-less analysis (#1242): the one known seed (403090) measures 3 of them, with a margin of 2, so a regression that spreads the defect fails.
+pub const ROOTLESS_CEILING_PER_GRAMMAR: usize = 5;
+
 /// The issues the allowance names, in the order the summary prints them.
 pub const ISSUES: [&str; 2] = ["#685", "#1171/#1173"];
 
