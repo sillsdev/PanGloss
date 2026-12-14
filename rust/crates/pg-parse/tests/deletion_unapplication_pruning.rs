@@ -251,10 +251,7 @@ fn a_compound_of_three_roots_finds_every_junction_reading() {
 #[test]
 fn a_pinned_star_on_a_featured_grammar_finds_the_same_readings_and_refuses_out_of_pin_roots() {
     let grammar = std::sync::Arc::new(pg_grammar::load(ONE_RULE).unwrap());
-    assert!(
-        !grammar.phon_features.is_empty(),
-        "the fixture is featured"
-    );
+    assert!(!grammar.phon_features.is_empty(), "the fixture is featured");
     pg_parse::root_trie::take_identity_refusals();
     assert_eq!(root_ids(&grammar, "ti", true), ["RTAAI", "RTI"]);
     let refused = pg_parse::root_trie::take_identity_refusals();
