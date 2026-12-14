@@ -51,7 +51,7 @@ Row fields: grammar, engine, version, row (comparator, all-words, matched), comp
 
 ## Memory-cap detection
 
-A run `hit_memory_cap` when any of these holds, and the row's note says which: (Linux) the kernel OOM-killed it (exit 137, or `oom_kill` above 0 in the scope's cgroup `memory.events`, sampled every 250 ms), or the HermitCrab runner reports `OutOfMemoryException` (exit 3; .NET sets its GC heap limit from the cgroup cap, so a cap often shows up as that exception before any kill). A cap hit during grammar load is recorded the same way, with words finished = 0, never as a generic exit 2. (Windows, untested) the Job Object commit limit: a failing exit with a peak working set within 15% of the cap, or the runner's `OutOfMemoryException` report. The row is marked and the speed-up section prints "hit the cap" instead of a claim.
+A run `hit_memory_cap` when any of these holds, and the row's note says which: (Linux) the kernel OOM-killed it (exit 137, or `oom_kill` above 0 in the scope's cgroup `memory.events`, sampled every 250 ms), or the HermitCrab runner reports `OutOfMemoryException` (exit 3; .NET sets its GC heap limit from the cgroup cap, so a cap often shows up as that exception before any kill). A cap hit during grammar load is recorded the same way, with words finished = 0, never as a generic exit 2. (Windows) the Job Object commit limit: a failing exit with a peak working set within 15% of the cap, or the runner's `OutOfMemoryException` report. The row is marked and the speed-up section prints "hit the cap" instead of a claim.
 
 ## Publishing numbers
 
@@ -61,5 +61,6 @@ A published table states the machine (CPU, cores, RAM, OS; `results.md` prints i
 
 - XAmple runs only on Windows, is single-threaded and writes results only at the end, so at the limit its words attempted are unknown and there is no matched row.
 - `pangloss batch --threads N` with N above 1 writes its TSV once, when every word is done (`main.rs`, "`--threads` and the two TSV-writing modes"). Only `--threads 1` writes and flushes per word. A PanGloss run stopped at the limit therefore shows words attempted, finished and parses as 0 (the row says so), and a matched row is only claimable when PanGloss completes. Per-word streaming for batch: sillsdev/PanGloss#1263.
-- The Windows paths (affinity, Job Object, CPU sampling, XampleProjector) are written but untested. A Job Object limit is on commit, so a .NET process may throw out-of-memory instead of dying; `hit_memory_cap` is then inferred from a failing exit and a peak near the cap.
+- A Windows Job Object limit is on commit, so a capped .NET process may throw out-of-memory or crash (access violation, stack overflow) instead of being killed; `hit_memory_cap` comes from the runner's report, or from a failing exit with a peak near the cap.
+- A XAmple row's wall time includes `XampleProjector parse` opening the FieldWorks project through LibLCM, not only XAmple's own load and parse, so it overstates XAmple's time, most on short word lists.
 - HermitCrab runs workstation GC with TieredPGO on; `DOTNET_gcServer` is a one-line change in the script.

@@ -178,6 +178,10 @@ public static class BenchNative {
     [StructLayout(LayoutKind.Sequential)] struct BASIC { public long PerProcessUserTimeLimit, PerJobUserTimeLimit; public uint LimitFlags; public UIntPtr MinWs, MaxWs; public uint ActiveProcessLimit; public UIntPtr Affinity; public uint PriorityClass, SchedulingClass; }
     [StructLayout(LayoutKind.Sequential)] struct IOC { public ulong a, b, c, d, e, f; }
     [StructLayout(LayoutKind.Sequential)] struct EXTENDED { public BASIC Basic; public IOC Io; public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed; }
+    [StructLayout(LayoutKind.Sequential)] struct PMC { public uint cb, PageFaultCount; public UIntPtr PeakWorkingSetSize, WorkingSetSize, a, b, c, d, e, f; }
+    [DllImport("psapi.dll")] static extern bool GetProcessMemoryInfo(IntPtr process, out PMC counters, uint cb);
+    // Peak working set of a process, still readable through its handle after it exited; 0 when the call fails.
+    public static ulong PeakWorkingSet(IntPtr processHandle) { PMC c; return GetProcessMemoryInfo(processHandle, out c, (uint)Marshal.SizeOf(typeof(PMC))) ? c.PeakWorkingSetSize.ToUInt64() : 0UL; }
     // JOB_OBJECT_LIMIT_JOB_MEMORY (0x200): a commit limit for the whole job; the process dies or fails allocations at the cap.
     // Returns null on success, else a description of the failing call with its Win32 error.
     public static string Cap(IntPtr processHandle, ulong bytes) {
@@ -280,6 +284,8 @@ function Invoke-Measured {
     $p.WaitForExit()
     $wallMs = $clock.ElapsedMilliseconds
     $exit = $p.ExitCode
+    # A process shorter than the 250 ms sampling interval leaves no sample; Windows still reports its peak.
+    if ($onWindows) { $peakKb = [math]::Max($peakKb, [BenchNative]::PeakWorkingSet($p.Handle) / 1KB) }
     $copyOut.Wait(); $copyErr.Wait(); $outStream.Dispose(); $errStream.Dispose()
 
     $avgMb = if ($samples.Count) { ($samples | Measure-Object -Average).Average / 1024 } else { 0 }
@@ -480,7 +486,8 @@ function Add-Row($row) {
 function Set-Measured($row, $m) {
     $row.wall_ms = $m.WallMs; $row.stopped_at_limit = $m.StoppedAtLimit; $row.exit_code = $m.ExitCode
     $row.final = ($m.ExitCode -eq 0) -and -not $m.StoppedAtLimit -and -not $m.HitCap
-    $row.avg_mb = [math]::Round($m.AvgMb, 1); $row.peak_mb = [math]::Round($m.PeakMb, 1); $row.hit_memory_cap = $m.HitCap
+    # Zero means never sampled: leave the cell empty, not a measured 0.
+    $row.avg_mb = if ($m.AvgMb -gt 0) { [math]::Round($m.AvgMb, 1) } else { '' }; $row.peak_mb = if ($m.PeakMb -gt 0) { [math]::Round($m.PeakMb, 1) } else { '' }; $row.hit_memory_cap = $m.HitCap
     $row.load_before = [math]::Round($m.LoadBefore, 2); $row.load_after = [math]::Round($m.LoadAfter, 2); $row.contested = $m.Contested
     foreach ($e in $m.SetupErrors) {
         Add-Note $row "SETUP ERROR: $e"
@@ -591,7 +598,7 @@ function Invoke-Grammar($g) {
                 $row.final = $false
             }
             if ($m.HitCap) {
-                $why = if ($m.OomKills -gt 0) { 'the kernel OOM-killed the process (cgroup oom_kill)' } elseif ($m.ExitCode -eq 3) { 'HermitCrab threw OutOfMemoryException (the .NET heap limit follows the cgroup cap)' } else { "exit $($m.ExitCode)" }
+                $why = if ($m.OomKills -gt 0) { 'the kernel OOM-killed the process (cgroup oom_kill)' } elseif ($m.ExitCode -eq 3) { 'HermitCrab threw OutOfMemoryException (the .NET heap limit follows the memory cap)' } else { "exit $($m.ExitCode)" }
                 $row.note = "MEMORY CAP HIT ($MemoryCapGB GB): $why; " + $row.note
                 if (-not (Test-Path $resultJson) -or [int]$row.words_finished -eq 0) { $row.words_finished = 0 }
             }
