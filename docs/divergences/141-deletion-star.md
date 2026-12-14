@@ -63,9 +63,7 @@ These are recorded in `rust/tools/oracle-conformance-known-divergences.json` (`p
 
 ## Rule edits and the deletion cells
 
-The nightly phon-rule edit differential (`pg-cascade-gates` `cascade_phon_edit_differential`) grades an edit to one rewrite rule by equal hc.dll parses of every word the rule's query does not mark. On the pinned `edge-cases/deletion-cells-affix` it finds six misses, all for the cell-`sta13` word `θζ`: `delD_sta12` reordered, and `prHiatusI_rea14` narrowed or widened (`DropLeft`, `DropBoth`), each read in both directions. The grammar before gives `θζ` {PAD, PA}; after the edit hc.dll gives {PAD, PATT, PA}. The rule's query answers `no` for `θζ` both times, which is right, because its letters belong to another cell. The reference's reading set for a word depends on the placeholders that other deletion rules leave (the fixture README, "Interaction"; sillsdev/machine#679, #670; PanGloss#1036, #1102), so hc.dll's parse equality is not a sound oracle for these words.
-
-The sweep therefore lists exactly these six misses (`KNOWN_MISSES` in `cascade_phon_edit_differential.rs`) and fails on any other miss and on a listed miss that stops happening. Delete the entries when the pinned hc.dll gives `θζ` the same readings whatever other cells' deletion rules do. The other three `deletion-cells-*` fixtures of the pinned suite show no miss.
+The nightly phon-rule edit differential (`pg-cascade-gates` `cascade_phon_edit_differential`) grades an edit to one rewrite rule by equal hc.dll parses of every word the rule's query does not mark. Before the star it found six misses on the pinned `edge-cases/deletion-cells-affix`, all for the cell-`sta13` word `θζ`: the grammar gave {PAD, PA} while hc.dll after a `delD_sta12` reorder or a `prHiatusI_rea14` edit gave {PAD, PATT, PA}. The star reads `PATT` from the unedited grammar too, so the sets agree and the sweep lists no known miss. It fails on any miss.
 
 ## Cost
 

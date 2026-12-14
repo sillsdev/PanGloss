@@ -644,88 +644,6 @@ const CONFORMANCE_FLOORS: &[Floor] = &[
     },
 ];
 
-/// A miss the sweep expects, one reference defect's worth, so the sweep stays exact instead of quarantining a grammar.
-struct KnownMiss {
-    fixture: &'static str,
-    rule: &'static str,
-    edit: &'static str,
-    read_as: &'static str,
-    word: &'static str,
-}
-
-/// The conformance sweep misses that come from the hc.dll reference defect in `docs/divergences/141-deletion-star.md` ("Rule edits and the deletion cells"), exact in both directions.
-const KNOWN_MISSES: &[KnownMiss] = &[
-    KnownMiss {
-        fixture: "machine:edge-cases/deletion-cells-affix",
-        rule: "delD_sta12",
-        edit: "Reorder",
-        read_as: "reorder",
-        word: "θζ",
-    },
-    KnownMiss {
-        fixture: "machine:edge-cases/deletion-cells-affix",
-        rule: "delD_sta12",
-        edit: "Reorder",
-        read_as: "reorder",
-        word: "θζ",
-    },
-    KnownMiss {
-        fixture: "machine:edge-cases/deletion-cells-affix",
-        rule: "prHiatusI_rea14",
-        edit: "DropLeft",
-        read_as: "narrow",
-        word: "θζ",
-    },
-    KnownMiss {
-        fixture: "machine:edge-cases/deletion-cells-affix",
-        rule: "prHiatusI_rea14",
-        edit: "DropLeft",
-        read_as: "widen",
-        word: "θζ",
-    },
-    KnownMiss {
-        fixture: "machine:edge-cases/deletion-cells-affix",
-        rule: "prHiatusI_rea14",
-        edit: "DropBoth",
-        read_as: "narrow",
-        word: "θζ",
-    },
-    KnownMiss {
-        fixture: "machine:edge-cases/deletion-cells-affix",
-        rule: "prHiatusI_rea14",
-        edit: "DropBoth",
-        read_as: "widen",
-        word: "θζ",
-    },
-];
-
-/// The misses that `known` does not cover, and the entries of `known` that no miss matched (each entry covers one miss).
-fn split_known(misses: &[&Miss], known: &[KnownMiss]) -> (Vec<String>, Vec<String>) {
-    let mut left: Vec<&Miss> = misses.to_vec();
-    let mut stale = Vec::new();
-    for k in known {
-        let at = left.iter().position(|m| {
-            (
-                m.fixture.as_str(),
-                m.rule.as_str(),
-                m.edit.as_str(),
-                m.read_as,
-                m.word.as_str(),
-            ) == (k.fixture, k.rule, k.edit, k.read_as, k.word)
-        });
-        match at {
-            Some(i) => {
-                left.remove(i);
-            }
-            None => stale.push(format!(
-                "{} rule {} edit {} read as {}: word {:?}",
-                k.fixture, k.rule, k.edit, k.read_as, k.word
-            )),
-        }
-    }
-    (left.iter().map(|m| m.to_string()).collect(), stale)
-}
-
 /// What the run may skip, as a fraction of what it could have compared (in thousandths), so a run that skips everything goes red.
 const MAX_UNLOADABLE_PER_MILLE: u64 = 20;
 const MAX_INCOMPLETE_PER_MILLE: u64 = 20;
@@ -745,22 +663,17 @@ fn report(t: &Tally) {
     }
 }
 
-fn check(source: Source, floors: &[Floor], edits: &[&str], min_units: u64, known: &[KnownMiss]) {
+fn check(source: Source, floors: &[Floor], edits: &[&str], min_units: u64) {
     let start = std::time::Instant::now();
     let t = run_all(source, NO_FAULTS, false);
     report(&t);
     println!("wall {:?}", start.elapsed());
     let misses = t.misses();
-    let (unexpected, stale) = split_known(&misses, known);
     assert!(
-        unexpected.is_empty(),
-        "{} misses outside KNOWN_MISSES: {:?}",
-        unexpected.len(),
-        &unexpected[..unexpected.len().min(10)]
-    );
-    assert!(
-        stale.is_empty(),
-        "KNOWN_MISSES entries that no longer miss (delete them): {stale:?}"
+        misses.is_empty(),
+        "{} misses: {:?}",
+        misses.len(),
+        misses.iter().take(10).map(|m| m.to_string()).collect::<Vec<_>>()
     );
     assert!(
         t.units_built >= min_units,
@@ -809,13 +722,7 @@ fn check(source: Source, floors: &[Floor], edits: &[&str], min_units: u64, known
 
 #[test]
 fn editing_a_fuzz_grammars_rule_changes_only_words_marked_before_or_after() {
-    check(
-        Source::Fuzz,
-        FUZZ_FLOORS,
-        &["delete", "widen", "rhs"],
-        20,
-        &[],
-    );
+    check(Source::Fuzz, FUZZ_FLOORS, &["delete", "widen", "rhs"], 20);
 }
 
 /// The conformance sweep costs about a minute, so it runs in the nightly workflow (`--run-ignored only`), not in the merge queue.
@@ -827,39 +734,7 @@ fn editing_a_conformance_grammars_rule_changes_only_words_marked_before_or_after
         CONFORMANCE_FLOORS,
         &["delete", "widen", "rhs", "reorder"],
         60,
-        KNOWN_MISSES,
     );
-}
-
-fn miss(rule: &str, word: &str) -> Miss {
-    Miss {
-        fixture: "f".to_owned(),
-        rule: rule.to_owned(),
-        edit: "Reorder".to_owned(),
-        read_as: "reorder",
-        word: word.to_owned(),
-    }
-}
-
-const KNOWN_ONE: KnownMiss = KnownMiss {
-    fixture: "f",
-    rule: "r",
-    edit: "Reorder",
-    read_as: "reorder",
-    word: "w",
-};
-
-/// The known-miss list is exact: an unlisted miss and a listed miss that did not happen are both reported.
-#[test]
-fn the_known_miss_list_reports_an_extra_miss_and_a_stale_entry() {
-    let (m1, m2) = (miss("r", "w"), miss("r", "other"));
-    assert_eq!(split_known(&[&m1], &[KNOWN_ONE]), (vec![], vec![]));
-    let (unexpected, stale) = split_known(&[&m1, &m2], &[KNOWN_ONE]);
-    assert_eq!((unexpected.len(), stale.len()), (1, 0));
-    let (unexpected, stale) = split_known(&[], &[KNOWN_ONE]);
-    assert_eq!((unexpected.len(), stale.len()), (0, 1));
-    let (unexpected, stale) = split_known(&[&m1], &[KNOWN_ONE, KNOWN_ONE]);
-    assert_eq!((unexpected.len(), stale.len()), (0, 1));
 }
 
 /// Planted: the skip track dropped from the grammar after only.
