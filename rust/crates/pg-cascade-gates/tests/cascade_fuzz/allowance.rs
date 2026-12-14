@@ -21,6 +21,14 @@ pub fn issue_of(why: &str) -> Option<&'static str> {
     }
 }
 
+/// The most undecided answers one covered grammar may cost an issue: the known seeds cost 15, 15 and 11, so a regression that widens the budget stops fails.
+pub const CEILING_PER_GRAMMAR: usize = 20;
+
+/// The most answers a run may let through for one issue, given how many covered grammars it drew.
+pub fn ceiling(shape_grammars: usize) -> usize {
+    CEILING_PER_GRAMMAR * shape_grammars
+}
+
 /// The issues the allowance names, in the order the summary prints them.
 pub const ISSUES: [&str; 2] = ["#685", "#1171/#1173"];
 

@@ -225,14 +225,15 @@ impl Report {
         let _ = writeln!(s, "refused constructs generated: {:?}", self.loaded_refused);
         let _ = writeln!(
             s,
-            "allowance: {} in-bound grammars have the covered shape ({} of {} in-bound), {} analysed words asked of them",
-            self.shape_grammars, self.shape_grammars, self.inbound, self.shape_words
+            "allowance: {} of {} in-bound grammars have the covered shape, {} analysed words asked of them",
+            self.shape_grammars, self.inbound, self.shape_words
         );
         for issue in ISSUES {
             let _ = writeln!(
                 s,
-                "allowance: {} undecided words let through for {issue}",
-                self.allowed.iter().filter(|a| a.issue == issue).count()
+                "allowance: {} undecided answers let through for {issue} (ceiling {})",
+                self.allowed.iter().filter(|a| a.issue == issue).count(),
+                allowance::ceiling(self.shape_grammars)
             );
         }
         let _ = writeln!(
@@ -536,6 +537,16 @@ pub fn run<C: Candidate>(
     }
     if let Some((p, t, f)) = lap.take() {
         println!("SEEDTIME {p} {} {f}", t.elapsed().as_millis());
+    }
+    for issue in ISSUES {
+        let count = report.allowed.iter().filter(|a| a.issue == issue).count();
+        let ceiling = allowance::ceiling(report.shape_grammars);
+        if count > ceiling {
+            report.failures.push(format!(
+                "allowance: {count} undecided answers for {issue} exceed the ceiling {ceiling} for {} covered grammars",
+                report.shape_grammars
+            ));
+        }
     }
     check_minimums(cfg, &mut report);
     report

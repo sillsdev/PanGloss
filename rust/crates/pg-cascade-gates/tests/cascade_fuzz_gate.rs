@@ -72,6 +72,7 @@ enum Defect {
     None,
     DropAnalysis,
     InBoundIncomplete,
+    Incomplete(&'static str),
     RestrictedDropsAnalysis,
     RestrictedInventsAnalysis,
 }
@@ -100,6 +101,7 @@ impl Candidate for Defective {
                 out.multiset.pop();
             }
             Defect::InBoundIncomplete => out.status = Status::Incomplete("injected".into()),
+            Defect::Incomplete(why) => out.status = Status::Incomplete(why.into()),
             _ => {}
         }
         out
@@ -370,4 +372,74 @@ fn the_fuzz_parts_run_every_seed_of_a_window_exactly_once() {
             (lo..hi).collect::<Vec<_>>()
         );
     }
+}
+
+/// Seed 394931 has the covered shape; `words` are asked of it with `defect` injected.
+fn on_the_covered_shape(defect: Defect, words: &[&str]) -> Report {
+    let cfg = GateConfig {
+        start: 394_931,
+        seeds: 1,
+        only_words: Some(words.iter().map(|w| w.to_string()).collect()),
+        ..GateConfig::from_env()
+    };
+    run(&cfg, |g| {
+        Ok(Defective {
+            inner: PlainHc::build(g)?,
+            defect,
+            refusal_text: None,
+        })
+    })
+}
+
+#[test]
+fn a_budget_stop_on_the_covered_shape_is_counted_per_issue_not_failed() {
+    let steps = on_the_covered_shape(Defect::Incomplete("ProductSteps"), &["aa", "sa"]);
+    assert_eq!(steps.failures, Vec::<String>::new());
+    assert!(steps.allowed.iter().all(|a| a.issue == "#685") && steps.allowed.len() == 2);
+    let bytes = on_the_covered_shape(Defect::Incomplete("ProductBytes"), &["aa"]);
+    assert_eq!(bytes.failures, Vec::<String>::new());
+    assert!(bytes.allowed.iter().all(|a| a.issue == "#1171/#1173") && bytes.allowed.len() == 1);
+}
+
+#[test]
+fn another_reason_or_a_lost_analysis_on_the_covered_shape_still_fails() {
+    let other = on_the_covered_shape(Defect::Incomplete("ProductDeadline"), &["aa"]);
+    assert!(
+        other.allowed.is_empty() && !other.failures.is_empty(),
+        "{:?}",
+        other.failures
+    );
+    let lost = on_the_covered_shape(Defect::DropAnalysis, &["aa", "sa"]);
+    assert!(
+        lost.allowed.is_empty() && !lost.failures.is_empty(),
+        "{:?}",
+        lost.failures
+    );
+}
+
+#[test]
+fn a_budget_stop_off_the_covered_shape_still_fails() {
+    let report = run(&small_config(), |g| {
+        Ok(Defective {
+            inner: PlainHc::build(g)?,
+            defect: Defect::Incomplete("ProductSteps"),
+            refusal_text: None,
+        })
+    });
+    assert!(report.allowed.is_empty() && !report.failures.is_empty());
+}
+
+#[test]
+fn more_budget_stops_than_the_ceiling_fail_the_gate() {
+    let words = ["aa"; 25];
+    let report = on_the_covered_shape(Defect::Incomplete("ProductSteps"), &words);
+    assert_eq!(report.allowed.len(), 25);
+    assert!(
+        report
+            .failures
+            .iter()
+            .any(|f| f.contains("exceed the ceiling 20")),
+        "{:?}",
+        report.failures
+    );
 }
