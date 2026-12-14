@@ -1,5 +1,6 @@
-//! The fuzz gate lets through an undecided `ProductSteps` (#685) or `ProductBytes` (#1171, #1173) on grammars with two `ModifyFromInput` rules and a reduplication or compounding rule in one unordered stratum; each word is counted per issue.
-//! `the_known_budget_stops_are_still_budget_stops` fails once the known seeds decide, which removes this module.
+//! The fuzz gate lets through an undecided `ProductSteps` (#685) or `ProductBytes` (#1171, #1173) on grammars with two
+//! `ModifyFromInput` rules and a reduplication or compounding rule in one unordered stratum, and counts each answer per issue.
+//! This is pinned by `the_known_budget_stops_are_still_budget_stops`, which fails once the known seeds decide, and then this module goes.
 
 use super::gen::{Generated, RuleKind};
 
