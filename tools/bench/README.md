@@ -13,7 +13,7 @@ It first prints the predicted maximum total time (every grammar hitting its limi
 
 | Input | Meaning |
 |---|---|
-| `-Grammars` | CSV or JSON list with `name`, `project`, `words`, `comparator` (`auto`, `hermitcrab`, `xample`; default `auto` = the project's selected parser, XAmple when `ActiveParser` is absent). `project` is a `.fwdata` or HermitCrab XML (`.xml`). Relative paths resolve against the list. |
+| `-Grammars` | CSV or JSON list with `name`, `project`, `words`, `comparator` (`auto`, `hermitcrab`, `xample`; default `auto` = the project's selected parser; XAmple when `ActiveParser` is absent or the parameters are malformed, as FieldWorks does: liblcm `src/SIL.LCModel/DomainImpl/OverridesLing_MoClasses.cs:4198-4217` (`MoMorphData.ActiveParser` returns "XAmple" by default), read by FieldWorks `Src/LexText/ParserCore/ParserWorker.cs:63`). `project` is a `.fwdata` or HermitCrab XML (`.xml`). Relative paths resolve against the list. |
 | `-MachineVersion` | NuGet `SIL.Machine.Morphology.HermitCrab`, default `latest` stable (3.9.8 at the time of writing; FieldWorks 9.3.10 ships 3.8.2). |
 | `-PanGlossVersion` | Release tag; the asset for this OS and CPU is downloaded and its sha256 checked. |
 | `-TimeLimit` | Per engine run, whole process including grammar load. Default 20m. |
