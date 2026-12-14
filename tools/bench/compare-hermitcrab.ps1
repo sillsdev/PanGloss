@@ -434,7 +434,7 @@ function Format-Results {
         $cmp = $mine | Where-Object { $_.row -eq 'comparator' } | Select-Object -First 1
         $all = $mine | Where-Object { $_.row -eq 'all-words' } | Select-Object -First 1
         $matched = $mine | Where-Object { $_.row -eq 'matched' } | Select-Object -First 1
-        $contested = ($mine | Where-Object { $_.contested -eq $true }).Count -gt 0
+        $contested = @($mine | Where-Object { $_.contested -eq $true }).Count -gt 0
         $flag = if ($contested) { ' (contested: the machine was not quiet)' } else { '' }
         $c = Get-SpeedClaim $cmp $all $matched
         if (-not $c.Claim) { [void]$md.AppendLine("- $($g.Name): no claim ($($c.Reason))$flag"); continue }
