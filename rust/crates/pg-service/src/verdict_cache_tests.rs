@@ -1,0 +1,112 @@
+use super::*;
+use crate::verdict::Status;
+
+fn verdict(status: Status, analyses: usize, revision: &Revision) -> Arc<WordVerdict> {
+    let mut verdict = not_word(7, revision.clone());
+    verdict.status = status;
+    verdict.analyses = (0..analyses)
+        .map(|index| (format!("m{index}"), "g".repeat(2000)))
+        .collect();
+    Arc::new(verdict)
+}
+
+fn not_word_verdict(revision: &Revision) -> Arc<WordVerdict> {
+    verdict(Status::Misspelled, 0, revision)
+}
+
+#[test]
+fn a_not_word_comes_back_equal_and_costs_little() {
+    let revision = Revision::initial();
+    let original = not_word_verdict(&revision);
+    let mut cache = VerdictCache::default();
+    cache.insert("xyz", Arc::clone(&original));
+    assert_eq!(cache.get(&revision, "xyz").as_deref(), Some(&*original));
+    assert!(cache.bytes() < 160, "a not-word costs {}", cache.bytes());
+}
+
+#[test]
+fn a_stopped_or_accepted_verdict_is_kept_whole() {
+    let revision = Revision::initial();
+    let mut stopped = (*verdict(Status::Incomplete, 0, &revision)).clone();
+    stopped.capped = true;
+    let stopped = Arc::new(stopped);
+    let accepted = verdict(Status::Accepted, 2, &revision);
+    let mut cache = VerdictCache::default();
+    cache.insert("a", Arc::clone(&stopped));
+    cache.insert("b", Arc::clone(&accepted));
+    assert_eq!(cache.get(&revision, "a").as_deref(), Some(&*stopped));
+    assert_eq!(cache.get(&revision, "b").as_deref(), Some(&*accepted));
+}
+
+#[test]
+fn a_hundred_thousand_not_words_all_stay() {
+    let revision = Revision::initial();
+    let mut cache = VerdictCache::default();
+    for index in 0..100_000 {
+        cache.insert(&format!("word{index}"), not_word_verdict(&revision));
+    }
+    assert_eq!(cache.len(), 100_000);
+    assert!(cache.get(&revision, "word0").is_some());
+    assert!(cache.bytes() <= MAX_BYTES);
+}
+
+#[test]
+fn the_entry_cap_holds() {
+    let revision = Revision::initial();
+    let mut cache = VerdictCache::default();
+    for index in 0..MAX_ENTRIES + 500 {
+        cache.insert(&format!("w{index}"), not_word_verdict(&revision));
+    }
+    assert_eq!(cache.len(), MAX_ENTRIES);
+    assert!(cache.get(&revision, "w0").is_none(), "the oldest went");
+    assert!(cache
+        .get(&revision, &format!("w{}", MAX_ENTRIES + 499))
+        .is_some());
+}
+
+#[test]
+fn the_byte_cap_holds_when_verdicts_are_big() {
+    let revision = Revision::initial();
+    let mut cache = VerdictCache::default();
+    for index in 0..20_000 {
+        cache.insert(
+            &format!("w{index}"),
+            verdict(Status::Accepted, 3, &revision),
+        );
+        assert!(cache.bytes() <= MAX_BYTES);
+    }
+    assert!(cache.len() < MAX_ENTRIES, "bytes, not entries, bound it");
+    assert!(cache.get(&revision, "w19999").is_some());
+}
+
+#[test]
+fn a_word_hit_since_it_was_passed_over_outlives_its_neighbours() {
+    let revision = Revision::initial();
+    let mut cache = VerdictCache::default();
+    cache.insert("kept", not_word_verdict(&revision));
+    for index in 0..MAX_ENTRIES - 1 {
+        cache.insert(&format!("w{index}"), not_word_verdict(&revision));
+    }
+    assert!(cache.get(&revision, "kept").is_some());
+    for index in 0..1000 {
+        cache.insert(&format!("late{index}"), not_word_verdict(&revision));
+    }
+    assert!(cache.get(&revision, "kept").is_some(), "recency saved it");
+    assert!(
+        cache.get(&revision, "w0").is_none(),
+        "an untouched word went"
+    );
+    assert_eq!(cache.len(), MAX_ENTRIES);
+}
+
+#[test]
+fn a_new_revision_drops_every_old_verdict() {
+    let old = Revision::initial();
+    let mut cache = VerdictCache::default();
+    cache.insert("a", not_word_verdict(&old));
+    let new: Revision = serde_json::from_str("\"rev_1\"").expect("a revision");
+    cache.insert("b", not_word_verdict(&new));
+    assert_eq!(cache.len(), 1);
+    assert!(cache.get(&old, "a").is_none());
+    assert!(cache.get(&new, "b").is_some());
+}

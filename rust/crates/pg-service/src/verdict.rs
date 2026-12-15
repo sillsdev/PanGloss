@@ -3,9 +3,8 @@
 //!
 //! The policy is fixed, not per adapter: a root the grammar guesses is never evidence that a word is valid, so the
 //! check never guesses. The answer depends on the grammar, the engine configuration and the supplied lexicon at one
-//! revision, and the cache says so in its key.
+//! revision.
 
-use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use pg_analyzer::{CheckStatus, LimitReason, WordCheck, WordChecker};
@@ -14,6 +13,7 @@ use pg_parse::{AnalysisProvenance, ParseOptions, StopReasons, WordAnalysis};
 use serde::Serialize;
 use unicode_normalization::UnicodeNormalization;
 
+pub use crate::verdict_cache::VerdictCache;
 use crate::{Bounds, CallCtx, Session};
 
 /// What a check concludes. The vocabulary is the resident `check` op's (#911): a word verdict produces `accepted`,
@@ -99,45 +99,6 @@ pub struct OfficialOutcome {
     pub confirmation_stop: StopReasons,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct VerdictKey {
-    grammar_id: String,
-    config_hash: String,
-    revision: Revision,
-    word: String,
-}
-
-/// The most verdicts a session keeps; the oldest goes first.
-const CACHE_CAPACITY: usize = 8192;
-
-/// Verdicts for one lexicon revision. A new revision drops the old ones: a root added changes any word's answer.
-#[derive(Default)]
-pub struct VerdictCache {
-    entries: HashMap<VerdictKey, Arc<WordVerdict>>,
-    order: VecDeque<VerdictKey>,
-}
-
-impl VerdictCache {
-    fn insert(&mut self, key: VerdictKey, verdict: Arc<WordVerdict>) {
-        if self
-            .order
-            .front()
-            .is_some_and(|oldest| oldest.revision != key.revision)
-        {
-            self.entries.clear();
-            self.order.clear();
-        }
-        if self.order.len() >= CACHE_CAPACITY {
-            if let Some(oldest) = self.order.pop_front() {
-                self.entries.remove(&oldest);
-            }
-        }
-        if self.entries.insert(key.clone(), verdict).is_none() {
-            self.order.push_back(key);
-        }
-    }
-}
-
 impl Session {
     /// How many verdicts the cache holds, for tests that prove a word was never searched.
     #[cfg(test)]
@@ -145,7 +106,6 @@ impl Session {
         self.verdicts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .entries
             .len()
     }
 
@@ -166,24 +126,18 @@ impl Session {
             word.nfd().collect::<String>().into()
         };
         let word: &str = &word;
-        let key = VerdictKey {
-            grammar_id: self.grammar_id().to_string(),
-            config_hash: self.config_hash().to_string(),
-            revision,
-            word: word.to_string(),
-        };
-        let cache = self
+        let hit = self
             .verdicts
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(hit) = cache.entries.get(&key) {
-            return Arc::clone(hit);
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&revision, word);
+        if let Some(hit) = hit {
+            return hit;
         }
-        drop(cache);
         let budget = morpher.bounded_word_budget(&bounds.run_bounds());
         let run = pg_parse::ParseRun::default().budget(&budget);
         let (normal, _) = morpher.parse_word_run(word, &ParseOptions::default(), &run);
-        let mut verdict = self.union(normal, None, &overridden, key.revision.clone());
+        let mut verdict = self.union(normal, None, &overridden, revision);
         if budget.cancelled() {
             verdict.cancelled = true;
             verdict.status = Status::Incomplete;
@@ -194,7 +148,7 @@ impl Session {
             self.verdicts
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(key, Arc::clone(&verdict));
+                .insert(word, Arc::clone(&verdict));
         }
         verdict
     }
