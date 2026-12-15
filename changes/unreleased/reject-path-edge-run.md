@@ -1,0 +1,1 @@
+- A tam spelling check spends 5% fewer instructions in total on vern's 2,842-word replay, with readings and order unchanged; words whose analysis edge is optional spend fewer work steps, so a word near a step cap can now finish (#1305)

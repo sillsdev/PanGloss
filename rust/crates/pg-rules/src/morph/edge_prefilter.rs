@@ -46,10 +46,36 @@ impl AnalysisLhs {
         matches!(node, Some(CompileNode::Constraint(_))) && self.edge_rejects_at(Some(edge), first)
     }
 
-    /// True when the matcher provably finds no match because a mandatory word edge cannot unify with the pattern's mandatory edge.
+    /// True when the matcher provably finds no match because the segments that can be the word's first (last) consumed one, an edge run of optional segments plus the first mandatory segment after it, all fail the pattern's mandatory edge.
     pub(crate) fn edge_rejects(&self, segs: &[Segment]) -> bool {
-        self.edge_rejects_at(segs.first(), true) || self.edge_rejects_at(segs.last(), false)
+        self.edge_run_rejects(segs, true) || self.edge_run_rejects(segs, false)
     }
+
+    fn edge_run_rejects(&self, segs: &[Segment], first: bool) -> bool {
+        let Some(lanes) = edge_constraint(&self.nodes, first) else {
+            return false;
+        };
+        if first {
+            run_rejects(segs.iter(), lanes)
+        } else {
+            run_rejects(segs.iter().rev(), lanes)
+        }
+    }
+}
+
+/// Walks from the word edge through optional segments to the first mandatory one; true when none of them unifies.
+fn run_rejects<'a>(mut edge_in: impl Iterator<Item = &'a Segment>, lanes: &[u64]) -> bool {
+    let mut seen = false;
+    for seg in edge_in.by_ref() {
+        seen = true;
+        if flat_unifiable(&seg.lanes, lanes) {
+            return false;
+        }
+        if !seg.optional {
+            return true;
+        }
+    }
+    seen
 }
 
 #[cfg(test)]
@@ -101,11 +127,83 @@ mod tests {
     }
 
     #[test]
-    fn an_optional_word_edge_never_rejects() {
+    fn an_optional_word_edge_rejects_only_when_its_whole_run_fails() {
         let suffix = suffix(B);
         let mut segs = word(&[A, A]);
         segs[1].optional = true;
-        assert!(!suffix.edge_rejects(&segs));
+        assert!(suffix.edge_rejects(&segs));
+        segs[0].optional = true;
+        assert!(suffix.edge_rejects(&segs));
+        let mut hit = word(&[B, A]);
+        hit[1].optional = true;
+        assert!(!suffix.edge_rejects(&hit));
+        let mut deeper = word(&[A, B, A, A]);
+        deeper[2].optional = true;
+        deeper[3].optional = true;
+        assert!(!suffix.edge_rejects(&deeper));
+    }
+
+    /// The extended test only ever refuses what the matcher-free reading also refuses: every optional/mandatory pattern of a small word agrees with a brute-force "some consumable last segment unifies".
+    #[test]
+    fn the_edge_run_matches_a_brute_force_reading() {
+        let patterns = [prefix_then(A), suffix(B), suffix(A)];
+        for pattern in &patterns {
+            for len in 0..=4usize {
+                for bits in 0..(3u32.pow(len as u32)) {
+                    for mask in 0..(1u32 << len) {
+                        let mut segs: Vec<Segment> = (0..len)
+                            .map(|i| {
+                                Segment::new(vec![
+                                    if (bits / 3u32.pow(i as u32)).is_multiple_of(3) {
+                                        A
+                                    } else {
+                                        B
+                                    },
+                                ])
+                            })
+                            .collect();
+                        for (i, s) in segs.iter_mut().enumerate() {
+                            s.optional = mask >> i & 1 == 1;
+                        }
+                        if pattern.edge_rejects(&segs) {
+                            assert!(brute(pattern, &segs));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn prefix_then(bits: u64) -> AnalysisLhs {
+        lhs(vec![c(bits), group(vec![c(u64::MAX)])])
+    }
+
+    /// A consumed prefix and suffix choice: skip any subset of optional segments; the first and last consumed must unify.
+    fn brute(pattern: &AnalysisLhs, segs: &[Segment]) -> bool {
+        if segs.is_empty() {
+            return false;
+        }
+        let n = segs.len();
+        let mut any_choice = false;
+        for keep in 1..(1u32 << n) {
+            if (0..n).any(|i| keep >> i & 1 == 0 && !segs[i].optional) {
+                continue;
+            }
+            let first = (0..n).find(|i| keep >> i & 1 == 1).unwrap();
+            let last = (0..n).rev().find(|i| keep >> i & 1 == 1).unwrap();
+            let f = edge_constraint(&pattern.nodes, true)
+                .map(|l| flat_unifiable(&segs[first].lanes, l))
+                .unwrap_or(true);
+            let l = edge_constraint(&pattern.nodes, false)
+                .map(|l| flat_unifiable(&segs[last].lanes, l))
+                .unwrap_or(true);
+            if f && l {
+                any_choice = true;
+            }
+        }
+        !any_choice
+            && (edge_constraint(&pattern.nodes, true).is_some()
+                || edge_constraint(&pattern.nodes, false).is_some())
     }
 
     #[test]
