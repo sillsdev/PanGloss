@@ -99,6 +99,8 @@ function ConvertTo-BaselineRow {
     param([Parameter(Mandatory)]$Entry)
     $row = [ordered]@{}
     foreach ($f in $script:BaselineRowFields) { $row[$f] = if ($Entry.row.PSObject.Properties[$f]) { $Entry.row.$f } else { '' } }
+    # The stored row came from a CSV, where booleans are text; the claim rule wants real booleans.
+    foreach ($f in 'final', 'stopped_at_limit', 'hit_memory_cap', 'contested') { if ("$($row[$f])" -in 'True', 'False') { $row[$f] = "$($row[$f])" -eq 'True' } }
     $note = "stored Machine baseline ($($Entry.harness), measured $($Entry.date)), not re-measured"
     $row.note = if ($row.note) { "$($row.note); $note" } else { $note }
     $row

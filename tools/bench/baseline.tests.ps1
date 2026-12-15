@@ -10,7 +10,7 @@ $words = @('aa', 'bb', 'cc', 'dd')
 $entry = [pscustomobject]@{
     machineVersion = '3.9.8'; grammar = 'g'; grammarSha256 = 'abc'; wordsSha256 = (Get-WordsHash $words); wordsTotal = 4; wordsAttempted = 3
     harness = 'h'; date = '2026-12-14'; file = '3.9.8/g.tsv'
-    row = [pscustomobject]@{ grammar = 'g'; engine = 'HermitCrab'; version = '3.9.8'; row = 'comparator'; note = 'n' }
+    row = [pscustomobject]@{ grammar = 'g'; engine = 'HermitCrab'; version = '3.9.8'; row = 'comparator'; note = 'n'; final = 'True'; contested = 'False' }
 }
 $baseline = [pscustomobject]@{ entries = @($entry) }
 
@@ -54,7 +54,7 @@ Test-Case 'the join compares parse counts by index and counts words only one eng
 }
 Test-Case 'the stored result row comes back as a labelled baseline row' {
     $r = ConvertTo-BaselineRow $entry
-    Assert-Equal 'comparator' $r.row; Assert-True ($r.note -match 'stored Machine baseline' -and $r.note.StartsWith('n; '))
+    Assert-Equal 'comparator' $r.row; Assert-True ($r.final -is [bool] -and $r.final); Assert-True ($r.contested -is [bool] -and -not $r.contested); Assert-True ($r.note -match 'stored Machine baseline' -and $r.note.StartsWith('n; '))
 }
 Test-Case 'compare-hermitcrab -PanGlossOnly refuses a changed grammar before it runs anything' {
     $dir = Join-Path ([IO.Path]::GetTempPath()) "bench-bl-$([guid]::NewGuid().ToString('N'))"
