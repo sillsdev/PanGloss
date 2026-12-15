@@ -11,12 +11,8 @@
 
 use pg_grammar::model::Grammar;
 use pg_parse::EngineConfig;
-#[cfg(feature = "old-fst")]
-use pg_parse::Morpher;
 use pg_service::{CallCtx, CancelToken, Session, WordVerdict};
 use std::sync::Arc;
-#[cfg(feature = "old-fst")]
-use std::sync::Mutex;
 
 use crate::error::{
     clear_error, set_error, HcError, HC_ERR_GRAMMAR_LOAD, HC_ERR_NULL_ARG, HC_ERR_UTF8, HC_OK,
@@ -33,50 +29,12 @@ pub type HcGrammarHandle = *mut std::ffi::c_void;
 pub const ENGINE_CONFIG: EngineConfig = EngineConfig::native_abi();
 pub const DEFAULT_WORK_CAP: usize = ENGINE_CONFIG.work_cap;
 
-#[cfg(feature = "old-fst")]
-struct FomaState {
-    proposer: pg_foma_runtime::analyzer::FomaProposer,
-    peeler: pg_foma_runtime::peel::ReduplicationPeeler,
-    owners: Vec<Option<pg_foma_runtime::confirm::MorphemeOwner>>,
-    /// Carried across every analyzer round trip rather than rebuilt, so nothing silently resets it.
-    filter: pg_foma_runtime::candidate_filter::CandidateFilterSettings,
-}
-
-#[cfg(feature = "old-fst")]
-enum OfficialBackend {
-    Foma(Box<FomaState>),
-    MorpherFallback { diagnostic: String },
-}
-
-#[cfg(feature = "old-fst")]
-impl FomaState {
-    fn new(grammar: &Arc<Grammar>) -> Result<Self, String> {
-        Ok(Self {
-            proposer: pg_foma::analyzer::compile_proposer(grammar).map_err(|e| e.to_string())?,
-            peeler: pg_foma_runtime::peel::ReduplicationPeeler::new(grammar),
-            owners: pg_foma_runtime::confirm::build_morpheme_owners(grammar),
-            filter: pg_foma_runtime::candidate_filter::CandidateFilterSettings::off(),
-        })
-    }
-}
-
 /// The boxed handle: one shared session (grammar, parser, identity and supplied lexicon).
 ///
 /// The handle is immutable and `Send + Sync`; a service opened on it holds its own `Arc` of the session, so the grammar
 /// may be freed while a service is still open.
 pub(crate) struct GrammarHandle {
     pub(crate) session: Arc<Session>,
-    /// The foma runtime needs mutable access while proposing, so calls briefly check the pieces out under a lock.
-    #[cfg(feature = "old-fst")]
-    official_backend: Mutex<OfficialBackend>,
-    #[cfg(all(test, feature = "old-fst"))]
-    force_next_foma_panic: std::sync::atomic::AtomicBool,
-    /// Nonzero arms the confirming parser's per-word memory cap in tests, so a stopped confirmation is reachable on a tiny grammar.
-    #[cfg(all(test, feature = "old-fst"))]
-    test_confirm_word_mem_cap: std::sync::atomic::AtomicUsize,
-    /// Nonzero arms the confirming parser's work cap in tests, so a capped confirmation is reachable on a tiny grammar.
-    #[cfg(all(test, feature = "old-fst"))]
-    test_confirm_work_cap: std::sync::atomic::AtomicUsize,
 }
 
 impl GrammarHandle {
@@ -87,41 +45,14 @@ impl GrammarHandle {
         session
             .lexicon()
             .map_err(|e| format!("initialize supplied lexicon: {}", e.message))?;
-        #[cfg(feature = "old-fst")]
-        let official_backend = match FomaState::new(session.grammar_arc()) {
-            Ok(state) => OfficialBackend::Foma(Box::new(state)),
-            Err(diagnostic) => OfficialBackend::MorpherFallback { diagnostic },
-        };
-        Ok(Box::new(GrammarHandle {
-            session,
-            #[cfg(feature = "old-fst")]
-            official_backend: Mutex::new(official_backend),
-            #[cfg(all(test, feature = "old-fst"))]
-            force_next_foma_panic: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(all(test, feature = "old-fst"))]
-            test_confirm_word_mem_cap: std::sync::atomic::AtomicUsize::new(0),
-            #[cfg(all(test, feature = "old-fst"))]
-            test_confirm_work_cap: std::sync::atomic::AtomicUsize::new(0),
-        }))
+        Ok(Box::new(GrammarHandle { session }))
     }
 
     pub(crate) fn grammar(&self) -> &Arc<Grammar> {
         self.session.grammar_arc()
     }
 
-    #[cfg(all(test, feature = "old-fst"))]
-    fn new_with_foma_result(xml: &str, foma: Result<FomaState, String>) -> Box<GrammarHandle> {
-        let mut handle = Self::new(xml).expect("the test grammar loads");
-        let official_backend = match foma {
-            Ok(state) => OfficialBackend::Foma(Box::new(state)),
-            Err(diagnostic) => OfficialBackend::MorpherFallback { diagnostic },
-        };
-        handle.official_backend = Mutex::new(official_backend);
-        handle
-    }
-
-    /// The session's verdict on `word`; with a proposer in front of the parser, the proposer answers for the grammar's own roots.
-    #[cfg(not(feature = "old-fst"))]
+    /// The session's verdict on `word`.
     pub(crate) fn analyze_word(&self, word: &str) -> Arc<WordVerdict> {
         self.session.check_word(
             word,
@@ -130,169 +61,6 @@ impl GrammarHandle {
                 marks: None,
             },
         )
-    }
-
-    #[cfg(feature = "old-fst")]
-    pub(crate) fn analyze_word(&self, word: &str) -> Arc<WordVerdict> {
-        let mut backend = self
-            .official_backend
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let checked_out = std::mem::replace(
-            &mut *backend,
-            OfficialBackend::MorpherFallback {
-                diagnostic: "foma state temporarily checked out".into(),
-            },
-        );
-        let state = match checked_out {
-            OfficialBackend::Foma(state) => *state,
-            OfficialBackend::MorpherFallback { diagnostic } => {
-                *backend = OfficialBackend::MorpherFallback { diagnostic };
-                drop(backend);
-                // The session's own parser answers for the grammar's roots when no proposer is available.
-                return self.session.check_word(
-                    word,
-                    &CallCtx {
-                        cancel: &CancelToken::new(),
-                        marks: None,
-                    },
-                );
-            }
-        };
-        let attempted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.test_panic_if_requested();
-            let mut analyzer = pg_foma_runtime::composite::FomaAnalyzer::from_cached_with_morpher(
-                self.grammar(),
-                state.proposer,
-                state.peeler,
-                state.owners,
-                self.confirming_morpher(),
-                state.filter,
-            );
-            let outcome = analyzer.analyze_word_budgeted(
-                word,
-                &pg_foma_runtime::compose_budget::ApplyBudget::unbounded(),
-            );
-            let (proposer, peeler, owners, filter) = analyzer.into_parts();
-            let official = match outcome {
-                pg_foma_runtime::composite::FomaApplyOutcome::Complete(outcome) => {
-                    pg_service::OfficialOutcome {
-                        analyses: outcome.analyses,
-                        structured: outcome.structured,
-                        candidates_generated: outcome.candidates_generated,
-                        confirmation_stop: outcome.confirmation_stop,
-                    }
-                }
-                pg_foma_runtime::composite::FomaApplyOutcome::Incomplete { dimension, .. } => {
-                    pg_service::OfficialOutcome {
-                        analyses: Vec::new(),
-                        structured: Vec::new(),
-                        candidates_generated: 0,
-                        confirmation_stop: match dimension {
-                            pg_foma_runtime::compose_budget::ApplyDimension::Confirmation(stop) => {
-                                stop
-                            }
-                            // An unbounded budget trips only the stem bound; the host sees it as the generic cap.
-                            _ => pg_parse::StopReasons {
-                                capped: true,
-                                ..Default::default()
-                            },
-                        },
-                    }
-                }
-            };
-            (
-                official,
-                FomaState {
-                    proposer,
-                    peeler,
-                    owners,
-                    filter,
-                },
-            )
-        }));
-        match attempted {
-            Ok((official, state)) => {
-                *backend = OfficialBackend::Foma(Box::new(state));
-                drop(backend);
-                Arc::new(self.session.check_word_proposed(word, official))
-            }
-            Err(payload) => {
-                *backend = match FomaState::new(self.grammar()) {
-                    Ok(state) => OfficialBackend::Foma(Box::new(state)),
-                    Err(diagnostic) => OfficialBackend::MorpherFallback { diagnostic },
-                };
-                drop(backend);
-                std::panic::resume_unwind(payload)
-            }
-        }
-    }
-
-    #[cfg(all(test, feature = "old-fst"))]
-    fn backend_kind(&self) -> &'static str {
-        match &*self
-            .official_backend
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-        {
-            OfficialBackend::Foma(_) => "foma",
-            OfficialBackend::MorpherFallback { diagnostic } => {
-                assert!(!diagnostic.is_empty());
-                "morpherFallback"
-            }
-        }
-    }
-
-    #[cfg(all(test, feature = "old-fst"))]
-    fn force_next_foma_panic(&self) {
-        self.force_next_foma_panic
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    /// The grammar-wide confirming parser every official analysis uses, bounded by the native ABI's work and memory caps; tests may arm tighter ones.
-    #[cfg(feature = "old-fst")]
-    fn confirming_morpher(&self) -> Morpher {
-        #[allow(unused_mut)]
-        let mut config = ENGINE_CONFIG;
-        #[cfg(test)]
-        {
-            let armed = self
-                .test_confirm_work_cap
-                .load(std::sync::atomic::Ordering::SeqCst);
-            if armed != 0 {
-                config = config.with_work_cap(armed);
-            }
-            let armed = self
-                .test_confirm_word_mem_cap
-                .load(std::sync::atomic::Ordering::SeqCst);
-            if armed != 0 {
-                config = config.with_word_mem_cap(Some(armed));
-            }
-        }
-        config.build(Arc::clone(self.grammar()))
-    }
-
-    #[cfg(all(test, feature = "old-fst"))]
-    fn arm_confirm_work_cap(&self, cap: usize) {
-        self.test_confirm_work_cap
-            .store(cap, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    #[cfg(all(test, feature = "old-fst"))]
-    fn arm_confirm_word_mem_cap(&self, cap: usize) {
-        self.test_confirm_word_mem_cap
-            .store(cap, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    #[cfg(feature = "old-fst")]
-    fn test_panic_if_requested(&self) {
-        #[cfg(test)]
-        if self
-            .force_next_foma_panic
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
-        {
-            panic!("forced native foma analyzer panic");
-        }
     }
 }
 

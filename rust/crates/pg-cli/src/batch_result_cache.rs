@@ -22,7 +22,6 @@ const REFUSED: &[&str] = &[
     "--cache",
     "--partials",
     "--start",
-    "--prefilter",
     "--engine",
     "--cost-column",
     "--phase-marks",

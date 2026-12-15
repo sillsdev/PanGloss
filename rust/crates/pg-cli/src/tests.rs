@@ -498,8 +498,6 @@ fn morph_spans_are_refused_where_they_cannot_run() {
         [&with_analyses[..], &["--stats"]].concat(),
         [&with_analyses[..], &["--partials", "1"]].concat(),
         [&with_analyses[..], &["--trace-rejections"]].concat(),
-        [&with_analyses[..], &["--prefilter", "on"]].concat(),
-        [&with_analyses[..], &["--engine", "fst"]].concat(),
     ];
     for extra in cases {
         let error = run_batch(&base(&extra)).expect_err(&format!("{extra:?} is refused"));
@@ -2086,12 +2084,7 @@ fn result_cache_is_refused_where_rows_cannot_be_replayed_and_is_size_bounded() {
         args.extend(extra.iter().map(|s| s.to_string()));
         args
     };
-    for extra in [
-        ["--stats"],
-        ["--partials=1"],
-        ["--cost-column"],
-        ["--prefilter=on"],
-    ] {
+    for extra in [["--stats"], ["--partials=1"], ["--cost-column"]] {
         assert!(run_batch(&base(&extra)).is_err(), "{extra:?}");
     }
     // A least recently used grammar's directory goes once the bound is passed.

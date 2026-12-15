@@ -32,10 +32,9 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `analyze-text` | segment text, Language Pack evidence (`--dictionary`, `--max-suggestion-chars`) | 0.17.0 | `pangloss.text-analysis` 3 (`docs/text-analysis-format.md`) | none | experimental |
 | `cost-compare`, `readings-histogram` | compare batch TSVs | 0.13.0 | `pangloss.cost-compare` 1, `pangloss.readings-histogram` 1 | D | experimental |
 | `screen` | FST-only yes/no/undecided per wordform | 0.37.0 | `pangloss.screen` 2, `pangloss.screen-row` 2 ([screen.md](screen.md)); main output `--out <path>`; `--summary-out` | M | experimental |
-| `fst-health`, `fst-verify`, `coverage`, `plan-diagram`, `make-report`, `recipe-optimize` | foma-tools build commands | 0.5.0 to 0.24.0 | `pangloss.fst-health` 11; `pangloss.fst-verify`; main output `--out <path>`; fst-verify `--report-out`; `pangloss.coverage` 4; `pangloss.plan-diagram` 2; `pangloss.backend-report` 7; `pangloss.recipe-optimize-status` 2; fst-verify ([fst-verify.md](fst-verify.md)) | D | experimental |
 | `--describe` | machine-readable surface (the `describe` subcommand was removed) | 0.3.0 | `pangloss.describe` 2 | M (capability gate) | stable |
 | `--version`, `-V` | version | 0.1.0 | text | M | stable |
-| `cost-calibrate`, `__recipe-optimize-child`, `__compile-worker-child` | hidden, internal | | | D | experimental |
+| `cost-calibrate`, `__compile-worker-child` | hidden, internal | | | D | experimental |
 
 ### Flag groups worth knowing
 
@@ -46,9 +45,9 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | batch stats | `--stats`, `--cache`, `--stats-manifest`, `--stats-profile`, `--stats-compact`, `--cache-pack` | 0.14.0+ | M (first three) | stable |
 | batch retire | `--retire`, `--retire-out` (`pangloss.retire` 2), `--without` | 0.35.0, 0.35.3 | none; supported (stable, future capability) | stable |
 | batch result cache | `--result-cache` (a folder marked `.pangloss-result-cache`; refused when not empty and unmarked, or when an `HC_*` diagnostic or `HC_RSL` is set), `--result-cache-max-mib` | 0.35.0 | none | stable |
-| batch parser setting | `--always-enforce-final-templates` (also `fst-verify`) | | none | stable |
-| parser setting (`batch`, `parse`, `serve`) | `--remove-redundant-deletion-unapplications[=true\|false]`, default on (Machine `RemoveRedundantDeletionUnapplications`, sillsdev/machine#655); `=false` is refused with `--stats` and `--engine=fst` | next release | L (lane grammars, Mbugwe first); `=false` for exact-Machine comparison | experimental |
-| batch engine | `--engine hc` (the fst engine and the prefilter exist only in an old-fst build, ADR 0019), `--partials`, `--start` | 0.18 to 0.24 | L, D | experimental |
+| batch parser setting | `--always-enforce-final-templates` | | none | stable |
+| parser setting (`batch`, `parse`, `serve`) | `--remove-redundant-deletion-unapplications[=true\|false]`, default on (Machine `RemoveRedundantDeletionUnapplications`, sillsdev/machine#655); `=false` is refused with `--stats` | next release | L (lane grammars, Mbugwe first); `=false` for exact-Machine comparison | experimental |
+| batch engine | `--engine hc` (the fst engine and the prefilter were removed, ADR 0019), `--partials`, `--start` | 0.18 to 0.24 | L, D | experimental |
 | batch diagnostics | `--cost-column`, `--no-flush`, `--phase-marks`, `--word-phase-marks` | 0.13+ | D, L | experimental |
 | rejection trace (`parse`, `batch`) | `--trace-rejections`, `--trace-options`, `--trace-max-paths`, `--trace-max-events`, `--trace-max-bytes`, `--trace-max-depth` | 0.3.0 | M (parse) | stable |
 | parse | `--trace[=file]`, `--json`, `--trace-details`, `--rule-costs[=N]` (0.35.4), `--gloss`, `--guess`, `--without` | | M for the trace trio; `--rule-costs`: frozen; `--without`: supported; rest none | stable (`--rule-costs` frozen) |
@@ -56,7 +55,6 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | grammar-health | `--fw-project`, `--stored-analyses`, `--snapshot-out`, `--facts-out`, `--facts-context`, `--facts-light`, `--shadowed`, `--include-selectable` (0.35.1), `--log-guids` | | M for the first group; `--shadowed` planned (motif#438); `--include-selectable`: frozen | stable (`--include-selectable` frozen) |
 | generate | `--request`, `--requests`, `--attested`, `--out`, `--append`, `--max-rows`, `--start-line`, `--trace-all` | 0.29.0 to 0.35.3 | M | stable; `--out`, `--append`, `--max-rows`, `--start-line`, `--trace-all` experimental |
 | analyze-text | `--profile`, `--pack`, `--dictionary`, `--max-suggestion-chars`, `--max-checked-occurrences`, `--max-alternatives`, `--all-readings` | 0.17.0 | none | experimental |
-| dev tooling flags (old-fst builds, ADR 0019) | for `fst-verify`: `--report-out`, `--fst-strategy`, `--fst-auto-order`, `--fst-closure-work`, `--fst-structural-work`, `--fst-structural-bytes`, `--fst-closure-depth`, `--fst-derivation-depth`, `--fst-compound-depth`, `--apply-path-cap`, `--apply-candidate-cap`; `--grammar` (`coverage`); `--threshold`, `--full` (`plan-diagram`); `--policy`, `--allow-unproven` (`make-report`); `--words`, `--targets`, `--counts-out`, `--fit-counts`, `--parse-only`, `--keep-capped` (`cost-calibrate`); `recipe-optimize` (and its hidden child): `--seed`, `--candidates`, `--evaluations`, `--elapsed-ns`, `--build-ns`, `--memory-bytes`, `--confirmation-work`, `--reserve-ns`, `--oracle-work-cap`, `--oracle-liveness-net-ms`, `--oracle-memory-ceiling-bytes`, `--search-all-families` | 0.5.0 to 0.24.0 | D | experimental |
 | screen (foma-tools builds) | `--summary-out`, `--morphemes`, `--query`, `--deadline-ms` | 0.37.0 | M | experimental |
 | why-not | `--expect`, `--expect-guid`, `--expect-json`, `--allomorphs`, `--json` | 0.28.0 | M | stable |
 | stats | `--group`, `--kind`, `--object`, `--stratum`, `--direction`, `--word`, `--top`, `--sort`, `--exclude-censored`, `--wide`, `--by-kind`, `--json`, `--cache`, `--out` | 0.14.0 | M (`--group`, `--json`, `--cache`, `--out`) | stable |
@@ -119,7 +117,6 @@ Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaV
 | error document | `pangloss.error` | 1 | json | [error.md](error.md) |
 | describe | `pangloss.describe` | 2 | json | this file |
 | screen | `pangloss.screen`, rows `pangloss.screen-row` | 2, 2 | json, jsonl | [screen.md](screen.md) |
-| fst-health, fst-verify, coverage, plan-diagram, backend-report, recipe-optimize-status | `pangloss.<name>` | see `--describe` | json | [fst-verify.md](fst-verify.md) |
 
 ## Exit codes and error codes
 
@@ -136,7 +133,6 @@ Every command exits by the table in [error.md](error.md): 0 ran (honest non-answ
 | `cost-compare` | 0, 1, 2, 3 | `usage`, `missing_prerequisite`, `internal` |
 | `readings-histogram` | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `internal` |
 | `screen` (foma-tools builds) | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `not_implemented`, `output_unwritable`, `internal`; the document is also written to `--summary-out` |
-| `coverage`, `plan-diagram`, `make-report`, `fst-health`, `fst-verify`, `recipe-optimize` (foma-tools builds) | 0, 1, 2 | `coverage`, `plan-diagram`: the shared codes; others none |
 
 A `parse` stopped at a work cap, timeout or invalid word shape exits 0; its verdict is in the data (`--trace --json` document, serve response, batch status column) or, in plain text, the `parse incomplete` note on stderr.
 

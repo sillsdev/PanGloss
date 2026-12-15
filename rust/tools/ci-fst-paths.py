@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Print the crate directories whose change can alter an FST-job test, one per line.
 
-The FST job (`rust-gates.yml`, `-p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cascade-gates -p pg-cli`) tests those
+The FST job (`rust-gates.yml`, `-p pg-foma -p pg-foma-runtime -p pg-cascade-gates -p pg-cli`) tests those
 five crates, and a test of one of them can fail because of any crate it depends on. This prints the
 five roots plus their transitive workspace dependencies (normal, dev, build and target-specific), as
 repo-relative `rust/crates/<name>/` prefixes, read from the Cargo manifests. `rust-ci.yml`'s `changes`
@@ -14,7 +14,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-ROOTS = ("pg-foma", "pg-foma-runtime", "pg-foma-backend", "pg-cascade-gates", "pg-cli")
+ROOTS = ("pg-foma", "pg-foma-runtime", "pg-cascade-gates", "pg-cli")
 SECTIONS = ("dependencies", "dev-dependencies", "build-dependencies")
 
 

@@ -8,8 +8,7 @@
 //! - `conformance/**` — a clone of `sillsdev/fieldworks-parser-conformance` at the commit
 //!   `conformance.commit` names (gitignored; `pwsh rust/tools/conformance.ps1` fetches it), or the
 //!   directory `HC_CONFORMANCE_SUITE` points at, the permanent home for every fixture. ([`Root::Machine`] keeps its name from when this was
-//!   `machine/conformance`: its `machine:` label is baked into fixture keys elsewhere, such as
-//!   `pg-foma-backend`'s `fixture_coverage.rs`.)
+//!   `machine/conformance`: its `machine:` label is baked into fixture keys elsewhere.)
 //! - `conformance-staging/**` — this repo, committed, for fixtures that pin a bug/pathology
 //!   immediately, ahead of upstream acceptance. See `docs/conformance-staging-plan.md`.
 //!

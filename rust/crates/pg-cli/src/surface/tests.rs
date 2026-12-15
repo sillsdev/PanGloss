@@ -1,21 +1,7 @@
 use super::*;
 
 /// The dispatch names `main.rs::run` matched before this table existed, pinned here.
-const HISTORICAL_DISPATCH_LITERALS: &[&str] = &[
-    "batch",
-    "generate",
-    "parse",
-    "import",
-    "fst-health",
-    "fst-verify",
-    "coverage",
-    "plan-diagram",
-    "make-report",
-    "stats",
-    "recipe-optimize",
-    "__recipe-optimize-child",
-    "__compile-worker-child",
-];
+const HISTORICAL_DISPATCH_LITERALS: &[&str] = &["batch", "generate", "parse", "import", "stats"];
 
 #[test]
 fn assessment_library_operations_are_not_cli_commands() {
@@ -30,21 +16,9 @@ fn assessment_library_operations_are_not_cli_commands() {
 #[test]
 fn table_covers_every_historical_dispatch_literal() {
     for name in HISTORICAL_DISPATCH_LITERALS {
-        let foma_only = matches!(
-            *name,
-            "fst-health"
-                | "fst-verify"
-                | "coverage"
-                | "plan-diagram"
-                | "make-report"
-                | "recipe-optimize"
-                | "__recipe-optimize-child"
-                | "__compile-worker-child"
-        );
-        assert_eq!(
+        assert!(
             find_command(name).is_some(),
-            !foma_only || cfg!(feature = "old-fst"),
-            "unexpected COMMANDS presence for {name}"
+            "unexpected COMMANDS absence for {name}"
         );
     }
 }
@@ -204,18 +178,6 @@ fn every_command_flag_starts_with_double_dash() {
             );
         }
     }
-}
-
-#[cfg(feature = "old-fst")]
-#[test]
-fn make_report_allow_unproven_flag_is_cfg_gated_the_same_way_as_the_parser() {
-    let spec = find_command("make-report").expect("make-report must be in COMMANDS");
-    let declared = spec.flag("--allow-unproven").is_some();
-    let compiled_in = cfg!(feature = "developer-tools");
-    assert_eq!(
-        declared, compiled_in,
-        "--allow-unproven must be declared in the spec exactly when developer-tools is enabled"
-    );
 }
 
 #[test]

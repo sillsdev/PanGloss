@@ -73,7 +73,7 @@ fn default_workspace_dependency_closure_keeps_pg_fst_without_whole_grammar_foma(
         closure_names.contains("pg-fst"),
         "pg-fst left the native runtime graph"
     );
-    for forbidden in ["pg-foma", "pg-foma-runtime", "pg-foma-backend", "foma"] {
+    for forbidden in ["pg-foma", "pg-foma-runtime", "foma"] {
         assert!(
             !closure_names.contains(forbidden),
             "whole-grammar Foma package {forbidden} remains in the default workspace closure"

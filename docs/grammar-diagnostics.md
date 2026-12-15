@@ -1,7 +1,7 @@
 # Grammar diagnostics
 
 `pangloss grammar-health <grammar> [--out <out.json>] [--fw-project <project>] [--log-guids]
-[--stored-analyses bounded|all|off] [--shadowed [--include-selectable]] [--fst] [--snapshot-out <snapshot.json>]
+[--stored-analyses bounded|all|off] [--shadowed [--include-selectable]] [--snapshot-out <snapshot.json>]
 [--facts-out <facts.sqlite> --facts-context <context.json> [--facts-light]]` reports problems in a grammar that its author should fix in
 FieldWorks. This document explains how each
 diagnostic's level is chosen and what the report looks like. For every code, with its level and
@@ -12,7 +12,6 @@ The diagnostics come from grammar checks, import findings, and optional FST insp
 - **Checks** (`hc-*` codes) inspect the compiled grammar. They are ported from HermitCrab's
   `GrammarHealthChecker` (sillsdev/machine PR 475). The one change is that C#'s single
   `hc-partial-morpheme` is split into one code per reason.
-- **FST findings** (`fst.*`) with `--fst` in a `foma-tools` build reuse the compiler's typed refusals and emission decisions. They perform finite emission inspection without compiling an FST artifact.
 - **Import codes** (`fwdata.*`, `grammar.*`, `conversion.*`, and so on) are raised while a FieldWorks
   project is converted into a grammar.
 
@@ -121,11 +120,8 @@ metathesis do not acquire blanket labels when the current backend has a proposal
 construction work, byte or depth budget is a compiler/containment finding, not a grammar-author
 finding. A finished grammar may legitimately need those constructs.
 
-`--fst` is explicit because the compiler crates are outside the default dependency set. Without
-it, the five existing labels are still reported, but `fst_checked` is false. If finite FST
-inspection cannot complete, the report retains all findings, sets `fst_checked: false` and
-records `fst_check_error`; the command exits nonzero after writing it. No labelled findings
-is an admission answer only after a complete FST inspection and a completed compiler result.
+The five labels are reported; `fst_checked` is always false because the FST inspection (`--fst`) was removed (ADR 0019).
+No labelled finding is not an admission answer.
 A labelled grammar can still be measured under containment; the labels prevent publication,
 not a contained construction attempt. The compiler's PGF0018 aggregate consumes grammar-health's
 labels after completion, replacing the separate PGF0016 partial-morpheme detector.
@@ -360,7 +356,7 @@ pangloss grammar-health <project.fwdata> --out <report.json> --snapshot-out <sna
 - The two files are written after the import and before the checks run, so they exist even when
   the report has errors and the command exits non-zero. All output paths, the context and the input
   must be different files; `--facts-out` never replaces an existing file, as with `facts`.
-- The report's JSON and the `--fst` and `--stored-analyses` behaviour are unchanged; no schema
+- The report's JSON and the `--stored-analyses` behaviour are unchanged; no schema
   version changes (health report 5, facts 9, snapshot as before).
 
 ## Changing a level

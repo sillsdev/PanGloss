@@ -14,7 +14,6 @@ members = [
     "crates/pg-cascade-gates",
     "crates/pg-foma-runtime",
     "crates/pg-foma",
-    "crates/pg-foma-backend",
     "crates/pg-fst",
     "crates/pg-rules",
     "crates/pg-parse",
@@ -176,7 +175,6 @@ pg-health = { path = "crates/pg-health" }
 pg-cascade = { path = "crates/pg-cascade" }
 pg-foma-runtime = { path = "crates/pg-foma-runtime" }
 pg-foma = { path = "crates/pg-foma" }
-pg-foma-backend = { path = "crates/pg-foma-backend" }
 pg-fst = { path = "crates/pg-fst" }
 pg-rules = { path = "crates/pg-rules" }
 pg-parse = { path = "crates/pg-parse" }

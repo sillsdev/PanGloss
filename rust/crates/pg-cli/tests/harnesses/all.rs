@@ -19,11 +19,6 @@ mod cost_measurement;
 mod deletion_pruning_cli;
 #[path = "../describe_inventory_gate.rs"]
 mod describe_inventory_gate;
-#[path = "../developer_flags_contract.rs"]
-mod developer_flags_contract;
-#[cfg(feature = "old-fst")]
-#[path = "../four_grammar_recipe_evidence.rs"]
-mod four_grammar_recipe_evidence;
 #[cfg(any(unix, windows))]
 #[path = "../frozen_batch_hard_links.rs"]
 mod frozen_batch_hard_links;
@@ -45,9 +40,6 @@ mod guesser_conformance_gate;
 mod inferred_segment_engine_parity_gate;
 #[path = "../motif_contract.rs"]
 mod motif_contract;
-#[cfg(feature = "old-fst")]
-#[path = "../recipe_optimize_continuation.rs"]
-mod recipe_optimize_continuation;
 #[cfg(any(unix, windows))]
 #[path = "../result_cache_cli.rs"]
 mod result_cache_cli;

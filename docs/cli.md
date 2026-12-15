@@ -87,10 +87,8 @@ emitter turns the grammar's lexicon, morphotactics and pre-expanded phonology in
 and compiles it in-process with a pure-Rust foma, so there are no external binaries and no
 artifacts to manage. Compile time is interactive-scale: milliseconds to a few seconds on the
 reference grammars. The compiled FST (`batch --engine=fst`, `batch --prefilter`, `fst-verify`,
-`fst-health`, `make-report`, `recipe-optimize`, `grammar-health --fst`) is quarantined behind the
-off-by-default `old-fst` cargo feature (ADR 0019). Default and release builds do not carry it: the
-flags and commands do not exist, and `--engine` accepts only `hc`. Build with
-`--features pg-cli/old-fst` to use it; it is not built or tested by CI. `pangloss screen` (the backward
+`fst-health`, `make-report`, `recipe-optimize`, `grammar-health --fst`) was removed (ADR 0019): the
+flags and commands do not exist, and `--engine` accepts only `hc`. `pangloss screen` (the backward
 cascade screen) is unaffected.
 
 ## Generate a surface form

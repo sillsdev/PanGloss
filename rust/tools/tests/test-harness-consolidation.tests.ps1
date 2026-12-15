@@ -39,16 +39,15 @@ foreach ($spec in $crateSpecs) {
 }
 
 . "$PSScriptRoot\..\_common.ps1"
-$backendTestsRoot = Join-Path $repoRoot 'rust\crates\pg-foma-backend\tests'
-$fomaTestsRoot = Join-Path $repoRoot 'rust\crates\pg-foma\tests'
-Test-Case 'an absorbed backend test-file stem resolves to its harness and module' {
-    $r = Resolve-HarnessTestTarget -TestsDir $backendTestsRoot -TestTarget 'cover_subrule_morphosyntactic_gating'
+$parseTestsRoot = Join-Path $repoRoot 'rust\crates\pg-parse\tests'
+Test-Case 'an absorbed test-file stem resolves to its harness and module' {
+    $r = Resolve-HarnessTestTarget -TestsDir $parseTestsRoot -TestTarget 'csharp_port_affix_process'
     Assert-True ($null -ne $r) 'an absorbed stem must resolve'
-    Assert-Equal 'cover_subrule_morphosyntactic_gating' $r.Module
-    Assert-True (Test-Path (Join-Path $backendTestsRoot "harnesses\$($r.Target).rs")) 'the resolved target must be a harness'
+    Assert-Equal 'csharp_port_affix_process' $r.Module
+    Assert-True (Test-Path (Join-Path $parseTestsRoot "harnesses\$($r.Target).rs")) 'the resolved target must be a harness'
 }
-Test-Case 'a standalone compiler target still resolves to itself' {
-    Assert-Equal $null (Resolve-HarnessTestTarget -TestsDir $backendTestsRoot -TestTarget 'typology_speedup') 'a standalone target stays itself'
+Test-Case 'a standalone target still resolves to itself' {
+    Assert-Equal $null (Resolve-HarnessTestTarget -TestsDir $parseTestsRoot -TestTarget 'cascade_hc_characterisation') 'a standalone target stays itself'
 }
 
 Test-Case 'an unlisted root-level test source is reported with the exact ExpectedSourceNames edit' {

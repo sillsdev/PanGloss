@@ -520,15 +520,12 @@ fn batch_without_refuses_unknown_unsupported_and_incompatible_requests() {
     assert!(err.contains("at least one guid"), "{err}");
     let dir = scratch_dir("without-combos");
     fs::write(dir.join("words.txt"), "da").unwrap();
-    #[cfg_attr(not(feature = "old-fst"), allow(unused_mut))]
-    let mut combos = vec![
+    let combos = vec![
         vec!["--retire", "x", "--retire-out", "r.jsonl"],
         vec!["--stats"],
         vec!["--partials", "1"],
         vec!["--engine", "hc"],
     ];
-    #[cfg(feature = "old-fst")]
-    combos.push(vec!["--prefilter", "on"]);
     for extra in combos {
         let mut args = vec![
             project.to_str().unwrap().to_string(),

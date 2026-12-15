@@ -52,23 +52,12 @@
 //! refuses publication because the resulting snapshot omitted required source data; nonfatal
 //! warnings remain visible while import can complete.
 //!
-//! ## `fst-health` (see `fst_health.rs`'s own doc for the full contract)
-//! `fst-health <grammar> [--out <out.json>]` runs the cheap, grammar-only
-//! `pg_foma::characterization::characterization_findings` pass and writes one canonical
-//! `pg_foma_backend::health::HealthReport`. It never compiles a backend or evaluates a corpus; corpus
-//! measurements belong to a separate post-build operation over an explicitly completed artifact.
-//! `--out` omitted prints the JSON to stdout.
-//!
-//! `fst-verify <grammar> <words> [--out <tsv>] [--report-out <path>]` compares complete
-//! FST-plus-confirmation and plain HC-Rust analysis sets. See `docs/formats/fst-verify.md`.
-//!
 //! ## `grammar-health` (see `grammar_health.rs`'s own doc for the full contract)
 //! `grammar-health <grammar> [--out <out.json>] [--fw-project <project>] [--log-guids]
 //! [--stored-analyses bounded|all|off] [--shadowed [--include-selectable]]` runs the ported
 //! `hc-*` HermitCrab grammar-authoring checks
 //! (`pg_grammar::grammar_health::check_grammar_health`) and prints/writes a versioned JSON
-//! report. A separate report from `fst-health`: this one asks whether the grammar is
-//! well-formed for its author, not whether a compiled FST is production-ready.
+//! report that asks whether the grammar is well-formed for its author.
 //!
 //! Every other subcommand that takes a grammar path (`parse`, `batch`, `generate`)
 //! now dispatches on the path's extension via `load_grammar`: `.xml` (or anything else) is the
@@ -86,8 +75,6 @@
 #[cfg(feature = "alloc-trace")]
 mod alloc_trace;
 mod analyze_text_cmd;
-#[cfg(feature = "old-fst")]
-mod batch_prefilter;
 mod batch_query;
 mod batch_result_cache;
 mod batch_rules;
@@ -145,49 +132,24 @@ impl BatchParseCounter {
 }
 
 pub(crate) mod build_info;
+mod cli_args;
+mod cli_error;
 mod compile_failure;
 #[cfg(feature = "cost-calibration")]
 mod cost_calibrate;
 mod cost_compare;
+mod diagnostic;
 mod engine;
 mod export_hc_xml_cmd;
 mod facts_cmd;
-#[cfg(feature = "old-fst")]
-mod fst_batch;
-#[cfg(feature = "old-fst")]
-mod fst_engine;
-mod readings_histogram;
-#[cfg(feature = "foma-tools")]
-mod screen_cmd;
-// `pub` changes nothing for a binary crate; it marks these moved library modules' long docs as interface for comment-hygiene.
-#[cfg(feature = "old-fst")]
-pub mod backend_report;
-#[cfg(feature = "old-fst")]
-mod coverage;
-#[cfg(feature = "old-fst")]
-mod fst_health;
-#[cfg(feature = "old-fst")]
-mod fst_verify;
-// `pub`: see `backend_report`'s note above -- marks this bin module's long docs as interface for comment-hygiene.
-mod cli_args;
-mod cli_error;
-mod diagnostic;
 mod generate_batch;
 mod generate_target;
 pub mod grammar_health;
-#[cfg(feature = "old-fst")]
-mod make_report;
-mod pack;
 mod parse_cmd;
 mod phonology_examples;
-#[cfg(feature = "old-fst")]
-mod plan_diagram;
-#[cfg(feature = "old-fst")]
-pub mod readiness_policy;
-#[cfg(feature = "old-fst")]
-pub mod readiness_verdict;
-#[cfg(feature = "old-fst")]
-mod recipe_optimize;
+mod readings_histogram;
+#[cfg(feature = "foma-tools")]
+mod screen_cmd;
 mod serve;
 mod serve_shadowed;
 mod stats_cmd;
@@ -304,8 +266,8 @@ fn projected_analyses(
     (analyses, unavailable)
 }
 
-// Only the fst batch and tests write rows without spans.
-#[cfg_attr(not(any(test, feature = "old-fst")), allow(dead_code))]
+// Only tests write rows without spans.
+#[cfg(test)]
 fn write_parse_analysis_row<W: Write>(
     w: &mut W,
     index: usize,
@@ -1027,7 +989,7 @@ fn parse_batch_with_stats(
     Ok(results)
 }
 
-/// The per-word diagnostic environment variables; `--prefilter` and `--result-cache` both refuse a run where one is set. `HC_ALLOC_STATS` counts only in an `alloc-trace` build.
+/// The per-word diagnostic environment variables. `HC_ALLOC_STATS` counts only in an `alloc-trace` build.
 const DIAGNOSTIC_ENV: &[&str] = &[
     "HC_STEP_STATS",
     "HC_FST_PROFILE",
@@ -1166,8 +1128,6 @@ fn run_batch_impl(
     let mut always_enforce_final_templates_arg: Option<bool> = None;
     let mut cache_path_arg: Option<String> = None;
     let mut stats_manifest_path_arg: Option<String> = None;
-    #[cfg(feature = "old-fst")]
-    let mut prefilter_mode = batch_prefilter::PrefilterMode::Off;
     for flag in parsed.flags() {
         let value = || flag.arg();
         let number = |what: &str| -> Result<usize, String> {
@@ -1214,8 +1174,6 @@ fn run_batch_impl(
             "--stats-profile" => stats_profile = Some(parse_stats_profile(value())?),
             "--stats-compact" => stats_compact = true,
             "--cache-pack" => cache_pack = true,
-            #[cfg(feature = "old-fst")]
-            "--prefilter" => prefilter_mode = batch_prefilter::PrefilterMode::parse(value())?,
             "--always-enforce-final-templates" => {
                 always_enforce_final_templates_arg =
                     parsed.boolean("--always-enforce-final-templates");
@@ -1229,21 +1187,16 @@ fn run_batch_impl(
     if threads == 0 {
         return Err(crate::cli_error::usage("--threads must be >= 1"));
     }
-    #[cfg(feature = "old-fst")]
-    let prefilter_requested = prefilter_mode != batch_prefilter::PrefilterMode::Off;
-    #[cfg(not(feature = "old-fst"))]
-    let prefilter_requested = false;
     if without_arg.is_some()
         && (retire_arg.is_some()
             || stats_requested
             || partials != 0
             || engine.is_some()
             || diagnostic.is_some()
-            || prefilter_requested
             || cache_path_arg.is_some()
             || stats_manifest_path_arg.is_some())
     {
-        return Err(crate::cli_error::usage("--without cannot be combined with --retire, --stats, --partials, --engine, --prefilter, --cache, --stats-manifest or a diagnostic run"));
+        return Err(crate::cli_error::usage("--without cannot be combined with --retire, --stats, --partials, --engine, --cache, --stats-manifest or a diagnostic run"));
     }
     let per_word_diagnostics = per_word_diagnostics_requested();
     if per_word_diagnostics && threads != 1 {
@@ -1261,15 +1214,14 @@ fn run_batch_impl(
         ));
     }
     if let Some(options) = &diagnostic {
-        if prefilter_requested
-            || stats_requested
+        if stats_requested
             || stats_profile.is_some()
             || cache_path_arg.is_some()
             || stats_manifest_path_arg.is_some()
         {
             return Err(diagnostic::error(
                 "unsupported",
-                "rejection trace requires prefilter off and no stats or cache",
+                "rejection trace requires no stats or cache",
             ));
         }
         options.distinct_from(
@@ -1280,53 +1232,11 @@ fn run_batch_impl(
                 .chain(analyses_path_arg.as_deref()),
         )?;
     }
-    if redundant_deletions_arg.is_some() && engine::is_fst(engine) {
-        return Err(crate::cli_error::usage(
-            "--remove-redundant-deletion-unapplications applies to the HC parser only; drop it or use --engine=hc",
-        ));
-    }
     if redundant_deletions_arg == Some(false) && stats_requested {
         return Err(crate::cli_error::usage(
             "--remove-redundant-deletion-unapplications=false cannot be combined with --stats: the stats cache does not record it, so the cache could not be told from a default run",
         ));
     }
-    if engine::is_fst(engine) {
-        #[cfg(feature = "old-fst")]
-        {
-            fst_batch::validate(parsed, work_cap, word_mem_cap, capture_cap, threads)?;
-            if prefilter_requested {
-                return Err(crate::cli_error::usage(
-                    "--engine=fst requires --prefilter off",
-                ));
-            }
-            if guess_arg == Some(true) {
-                return Err(crate::cli_error::usage(
-                    "--engine=fst cannot honour --guess; pass --guess=false",
-                ));
-            }
-            return fst_batch::run(fst_batch::Args {
-                grammar_path,
-                words_path,
-                out_path,
-                analyses_path: analyses_path_arg.as_deref(),
-                start_idx,
-                flush_each_word,
-                phase_marks,
-                guess_arg,
-            });
-        }
-        #[cfg(not(feature = "old-fst"))]
-        unreachable!("engine parsing rejects feature-off FST requests");
-    }
-    #[cfg(feature = "old-fst")]
-    batch_prefilter::check(
-        prefilter_mode,
-        &batch_prefilter::SearchDependent {
-            stats: stats_requested,
-            word_timeout: word_timeout_ms.is_some(),
-            per_word_diagnostics,
-        },
-    )?;
     if stats_profile.is_some() && !stats_requested {
         return Err(crate::cli_error::usage("--stats-profile requires --stats"));
     }
@@ -1361,23 +1271,12 @@ fn run_batch_impl(
         ));
     }
     if morph_spans
-        && (analyses_path_arg.is_none()
-            || stats_requested
-            || partials != 0
-            || engine::is_fst(engine)
-            || diagnostic.is_some()
-            || prefilter_requested)
+        && (analyses_path_arg.is_none() || stats_requested || partials != 0 || diagnostic.is_some())
     {
-        return Err(crate::cli_error::usage("--morph-spans requires --analyses and cannot be combined with --stats, --partials, --engine fst, a diagnostic run or --prefilter"));
+        return Err(crate::cli_error::usage("--morph-spans requires --analyses and cannot be combined with --stats, --partials or a diagnostic run"));
     }
-    if rules_fired
-        && (analyses_path_arg.is_none()
-            || partials != 0
-            || engine::is_fst(engine)
-            || diagnostic.is_some()
-            || prefilter_requested)
-    {
-        return Err(crate::cli_error::usage("--rules-fired requires --analyses and cannot be combined with --partials, --engine fst, a diagnostic run or --prefilter"));
+    if rules_fired && (analyses_path_arg.is_none() || partials != 0 || diagnostic.is_some()) {
+        return Err(crate::cli_error::usage("--rules-fired requires --analyses and cannot be combined with --partials or a diagnostic run"));
     }
     if retire_arg.is_some() != retire_out_arg.is_some() {
         return Err(crate::cli_error::usage(
@@ -1390,7 +1289,6 @@ fn run_batch_impl(
             || partials != 0
             || engine.is_some()
             || diagnostic.is_some()
-            || prefilter_requested
             || start_idx != 0
             || work_columns
             || cost_column
@@ -1398,11 +1296,11 @@ fn run_batch_impl(
             || phase_marks
             || cache_path_arg.is_some())
     {
-        return Err(crate::cli_error::usage("--retire cannot be combined with --analyses, --stats, --partials, --engine, --start, --prefilter, --work-columns, --cost-column, --no-flush, --phase-marks, --cache or a diagnostic run"));
+        return Err(crate::cli_error::usage("--retire cannot be combined with --analyses, --stats, --partials, --engine, --start, --work-columns, --cost-column, --no-flush, --phase-marks, --cache or a diagnostic run"));
     }
-    if query_fields_flag && (analyses_path_arg.is_none() || engine::is_fst(engine)) {
+    if query_fields_flag && analyses_path_arg.is_none() {
         return Err(crate::cli_error::usage(
-            "--query-fields requires --analyses and cannot be combined with --engine fst",
+            "--query-fields requires --analyses",
         ));
     }
     let query_fields = query_fields_flag.then(|| batch_query::QueryFields::new(&work_cap));
@@ -1411,20 +1309,8 @@ fn run_batch_impl(
             "--cost-column cannot be combined with --stats, whose collector would be counted as parse cost"
                 ));
     }
-    if partials != 0 && prefilter_requested {
-        return Err(crate::cli_error::usage("--partials requires --prefilter off: prefilter rejection skips the parser's diagnostic gates"));
-    }
-    // The gate prices parses in full parser work, so `--prefilter auto` and `on` meter the batch with or without the column.
-    if (cost_column && diagnostic.is_none()) || prefilter_requested {
-        #[cfg(feature = "old-fst")]
-        let enabled = pg_cost::enable().map_err(|e| match prefilter_mode {
-            batch_prefilter::PrefilterMode::Off => e.to_string(),
-            mode if !cost_column => format!("--prefilter {} cannot run: {e}", mode.name()),
-            _ => e.to_string(),
-        });
-        #[cfg(not(feature = "old-fst"))]
-        let enabled = pg_cost::enable().map_err(|e| e.to_string());
-        enabled?;
+    if cost_column && diagnostic.is_none() {
+        pg_cost::enable().map_err(|e| e.to_string())?;
     }
 
     // LOADTIME always prints unconditionally, since one line per invocation costs nothing.
@@ -1706,23 +1592,6 @@ fn run_batch_impl(
 
     // Printed unconditionally (not just under --stats) so `--stats`'s own overhead is measurable: without this, disabling --stats leaves no elapsed figure to compare against.
     let t_parse = Instant::now();
-    #[cfg(feature = "old-fst")]
-    let mut prefilter = match prefilter_mode {
-        batch_prefilter::PrefilterMode::Off => None,
-        mode => Some(batch_prefilter::BatchPrefilter::prepare(
-            mode,
-            &grammar,
-            &morpher,
-            &opts,
-            &words,
-            start_idx.min(words.len()),
-        )?),
-    };
-    // Under `auto` the meter priced the calibration parses only; the batch itself needs it just for the cost column.
-    #[cfg(feature = "old-fst")]
-    if prefilter_mode == batch_prefilter::PrefilterMode::Auto && !cost_column {
-        pg_cost::disable();
-    }
     if phase_marks && threads != 1 {
         return Err(crate::cli_error::usage("--phase-marks needs --threads 1"));
     }
@@ -1780,28 +1649,16 @@ fn run_batch_impl(
                 if word_phase_marks {
                     phase_mark();
                 }
-                #[cfg(feature = "old-fst")]
-                let prefiltered = prefilter
-                    .as_mut()
-                    .map(|prefilter| prefilter.parse(i, &morpher, word, &opts));
-                #[cfg(not(feature = "old-fst"))]
-                let prefiltered: Option<pg_parse::ParseOutcome> = None;
-                let outcome = match prefiltered {
-                    Some(outcome) => outcome,
-                    None if reports_requested => {
-                        let (outcome, reports) = morpher.parse_word_run(word, &opts, &Default::default());
-                        row_reports = reports;
-                        outcome
-                    }
-                    None => {
-                        if let Some(trace) = diagnostic_run.as_mut() {
-                            let (outcome, row) = trace.parse(&morpher, &opts, i, word);
-                            trace.write_row(row)?;
-                            outcome
-                        } else {
-                            morpher.parse_word_opts(word, &opts)
-                        }
-                    }
+                let outcome = if reports_requested {
+                    let (outcome, reports) = morpher.parse_word_run(word, &opts, &Default::default());
+                    row_reports = reports;
+                    outcome
+                } else if let Some(trace) = diagnostic_run.as_mut() {
+                    let (outcome, row) = trace.parse(&morpher, &opts, i, word);
+                    trace.write_row(row)?;
+                    outcome
+                } else {
+                    morpher.parse_word_opts(word, &opts)
                 };
                 if word_phase_marks {
                     phase_mark();
@@ -2085,15 +1942,7 @@ fn run_batch_impl(
             (stats_results, 0)
         } else {
             // Without a lexical pattern the guess branch never runs, so `hc_parse_batch` returns the same rows.
-            #[cfg(feature = "old-fst")]
-            let prefiltered = prefilter.as_mut().map(|prefilter| {
-                prefilter.parse_batch(&morpher, remaining, threads, &opts, parse_counter)
-            });
-            #[cfg(not(feature = "old-fst"))]
-            let prefiltered: Option<Vec<pg_parse::BatchWordOutcome>> = None;
-            let results = if let Some(results) = prefiltered {
-                results
-            } else if let Some(trace) = &diagnostic_run {
+            let results = if let Some(trace) = &diagnostic_run {
                 let (results, rows): (Vec<_>, Vec<_>) =
                     parse_batch_in_order(remaining, threads, |index, word| {
                         let started = Instant::now();
@@ -2218,10 +2067,6 @@ fn run_batch_impl(
         trace.finish()?;
     }
     eprintln!("PARSEELAPSED\tengine={timing_engine}\telapsed_ms={parse_elapsed_ms:.3}");
-    #[cfg(feature = "old-fst")]
-    if let Some(prefilter) = &prefilter {
-        eprintln!("PREFILTER-TOTAL\t{}", prefilter.total_line());
-    }
     eprintln!(
         "batch complete: {} words parsed ({} skipped), {} hit a search cap, {} timed out [threads={}]",
         parsed,

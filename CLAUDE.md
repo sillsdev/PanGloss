@@ -144,8 +144,8 @@ Nothing enforces these. They are here because they change what a careful agent d
 ## Managed builds, in one place
 
 `rust/tools/pg.ps1` (or `build.ps1`/`test.ps1`). Reach for `check` first, `test` last: the cost of a
-round trip is compiling and linking test binaries (pg-foma has 11 integration targets and
-pg-foma-backend has 9, plus examples), not running tests.
+round trip is compiling and linking test binaries (a crate can have
+many integration targets, plus examples), not running tests.
 
 `-Mode check` is `cargo clippy --all-targets -- -D warnings` with CI's exact flags: it type-checks
 everything including test code and lints it as CI does. `-Mode quick` adds unit tests.
@@ -179,10 +179,6 @@ preland to its child checks and the driver publish (four jobs by default for the
 `-Package`/`-TestTarget` narrow compilation; `-Filter` narrows execution only and still links
 everything. `--no-fail-fast` is the default. *Scar: one trailing-newline mismatch once stopped 838
 tests from running, and a ledger recorded that run's failure count as fact — wrong by 18x.*
-
-**A feature-gated test is compiled out, not skipped, and reports as nothing at all.** Anything
-touching a `developer-tools`-gated flag must be verified twice: rerun with
-`$env:PANGLOSS_EXTRA_ARGS = '--features developer-tools'` and read the printed cargo line back.
 
 `conformance/` is the suite (`sillsdev/fieldworks-parser-conformance`), a gitignored filtered clone at the
 commit `conformance.commit` names; it is not a submodule. `pg.ps1` fetches it and moves it to the pin
@@ -235,7 +231,6 @@ to commit if rustfmt or another check leaves changes outside `rust/Cargo.toml` a
 `fst-limits` — changing an FST threshold, refusal, retry or budget.
 `module-seams` — adding a check another module already makes; building the measurement first.
 `fix-a-grammar` — a slow, refused, oversized or incomplete grammar.
-`dead-end-census` — the standing first lever for "language X is too slow".
 `code-comments` — comment and doc-comment policy.
 `land-an-optimization` — a memo, cache, speedup or work reduction: Machine issue, breakage analysis, every grammar, recalibrate.
 `pangloss-api-design` — adding or changing a command, flag, serve op, output field, format version, env var or error code, or reviewing such a PR: principles, placement, versioning, "Surface" checklist, Motif contract.

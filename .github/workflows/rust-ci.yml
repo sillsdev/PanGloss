@@ -142,7 +142,7 @@ jobs:
           if [[ "$code" == true && -n "$files" && ( "$EVENT" == pull_request || "$EVENT" == merge_group ) ]]; then
             windows=false
             fst=false
-            # The FST job tests pg-foma, pg-foma-runtime, pg-foma-backend, pg-cascade-gates and pg-cli, so a change to any crate
+            # The FST job tests pg-foma, pg-foma-runtime, pg-cascade-gates and pg-cli, so a change to any crate
             # they depend on can break it. The closure is read from the manifests, never listed by hand; if it
             # cannot be read, the pull request runs FST.
             if ! fst_crates=$(python3 -I rust/tools/ci-fst-paths.py) || [[ -z "$fst_crates" ]]; then

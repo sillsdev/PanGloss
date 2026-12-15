@@ -99,10 +99,9 @@ fn reachable_package_names(metadata: &Value, root_package_name: &str) -> HashSet
         .collect()
 }
 
-const BUILD_HALF: [&str; 9] = [
+const BUILD_HALF: [&str; 8] = [
     "pg-foma",
     "pg-foma-runtime",
-    "pg-foma-backend",
     "pg-cascade-gates",
     "pg-parse",
     "pg-rules",

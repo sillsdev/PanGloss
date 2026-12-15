@@ -1,6 +1,5 @@
 //! `pangloss cost-calibrate`, built only with the `cost-calibration` feature: suggests new fixed weights.
 
-use crate::batch_prefilter::{BatchPrefilter, PrefilterMode};
 use crate::{load_grammar, parse_work_cap, DEFAULT_WORK_CAP};
 use pg_cost::calibrate::{current_weights, fit, solve, Fit, Sample, Solution, Weights};
 use pg_cost::Counts;
@@ -12,18 +11,10 @@ use std::time::Instant;
 
 const DEFAULT_WORDS: usize = 40;
 
-/// Kept out of line so `valgrind --toggle-collect='*cost_calibrate::parse_one'` brackets one word; `--prefilter on` parses through the batch gate.
+/// Kept out of line so `valgrind --toggle-collect='*cost_calibrate::parse_one'` brackets one word.
 #[inline(never)]
-fn parse_one(
-    morpher: &Morpher,
-    word: &str,
-    opts: &ParseOptions,
-    (idx, prefilter): (usize, &mut Option<BatchPrefilter>),
-) -> ParseOutcome {
-    match prefilter {
-        Some(gate) => gate.parse(idx, morpher, word, opts),
-        None => morpher.parse_word_opts(word, opts),
-    }
+fn parse_one(morpher: &Morpher, word: &str, opts: &ParseOptions) -> ParseOutcome {
+    morpher.parse_word_opts(word, opts)
 }
 
 /// Reads `idx<TAB>instructions` rows, as written by the instruction measurement tools.
@@ -157,7 +148,6 @@ pub(crate) fn run_cost_calibrate(args: &[String]) -> Result<(), String> {
     let mut targets_path = None;
     let mut counts_out = None;
     let mut work_cap = DEFAULT_WORK_CAP;
-    let mut prefilter_mode = PrefilterMode::Off;
     let mut sample = DEFAULT_WORDS;
     let fit_counts = cli.has("--fit-counts");
     let parse_only = cli.has("--parse-only");
@@ -168,12 +158,6 @@ pub(crate) fn run_cost_calibrate(args: &[String]) -> Result<(), String> {
             "--targets" => targets_path = Some(value),
             "--counts-out" => counts_out = Some(value),
             "--work-cap" => work_cap = parse_work_cap(value)?,
-            "--prefilter" => {
-                prefilter_mode = PrefilterMode::parse(value)?;
-                if prefilter_mode == PrefilterMode::Auto {
-                    return Err(crate::cli_error::usage("--prefilter auto lets a gate decide per batch, so one word's cost would depend on the list; use on or off"));
-                }
-            }
             "--words" => {
                 sample =
                     value.parse().ok().filter(|n| *n > 0).ok_or_else(|| {
@@ -198,7 +182,7 @@ pub(crate) fn run_cost_calibrate(args: &[String]) -> Result<(), String> {
     }
     let [grammar_path, words_path] = positional.as_slice() else {
         return Err(
-            "usage: cost-calibrate <grammar> <words.txt> [--words N] [--work-cap N] [--keep-capped] [--prefilter on] [--targets <idx-instructions.tsv> [--counts-out <counts.tsv>]] | --parse-only"
+            "usage: cost-calibrate <grammar> <words.txt> [--words N] [--work-cap N] [--keep-capped] [--targets <idx-instructions.tsv> [--counts-out <counts.tsv>]] | --parse-only"
                 .into(),
         );
     };
@@ -232,22 +216,12 @@ pub(crate) fn run_cost_calibrate(args: &[String]) -> Result<(), String> {
         .with_guess(Some(grammar.guess_roots))
         .build(grammar.clone());
     let opts = morpher.project_parse_options();
-    let mut gate = match prefilter_mode {
-        PrefilterMode::Off => None,
-        mode => {
-            let all: Vec<String> = words.iter().map(|w| w.to_string()).collect();
-            Some(BatchPrefilter::prepare(
-                mode, &grammar, &morpher, &opts, &all, 0,
-            )?)
-        }
-    };
-
     if parse_only {
         // Counting stays off, so the instructions of each parse are those of a plain `batch` run.
         for (idx, word) in words.iter().enumerate() {
             println!(
                 "{idx}\t{}",
-                ParseStatus::of(&parse_one(&morpher, word, &opts, (idx, &mut gate))).as_str()
+                ParseStatus::of(&parse_one(&morpher, word, &opts)).as_str()
             );
         }
         return Ok(());
@@ -259,7 +233,7 @@ pub(crate) fn run_cost_calibrate(args: &[String]) -> Result<(), String> {
     for idx in sample_indices(words.len(), sample) {
         let word = words[idx];
         let started = Instant::now();
-        let outcome = parse_one(&morpher, word, &opts, (idx, &mut gate));
+        let outcome = parse_one(&morpher, word, &opts);
         let elapsed = started.elapsed().as_secs_f64();
         // A capped word stops at a fixed count of steps, so its counts and instructions are as repeatable as any other word's.
         if (outcome.capped && !keep_capped) || outcome.timed_out || outcome.invalid_shape {

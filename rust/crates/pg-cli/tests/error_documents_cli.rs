@@ -220,7 +220,6 @@ fn batch_flag_conflicts_and_a_start_past_the_words_exit_2() {
         &["--engine", "fst", "--stats"],
         &["--engine", "bogus"],
         &["--start", "99"],
-        &["--threads", "2", "--prefilter", "bogus"],
     ];
     for flags in conflicts {
         let mut argv = vec!["batch", &grammar, &words, "--out", &out_path];
@@ -436,17 +435,6 @@ fn generate_with_a_bad_flag_or_no_request_exits_2() {
 }
 
 #[test]
-fn make_report_with_a_bad_flag_or_no_pack_exits_2() {
-    for args in [
-        &["make-report", "--no-such-flag-zz"][..],
-        &["make-report"][..],
-    ] {
-        let out = run(args);
-        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", stderr(&out));
-    }
-}
-
-#[test]
 fn readings_histogram_usage_errors_are_error_documents() {
     let out = run(&[
         "readings-histogram",
@@ -461,8 +449,8 @@ fn readings_histogram_usage_errors_are_error_documents() {
     assert_eq!(error_document(&out, "readings-histogram")["code"], "usage");
 }
 
-/// The commands whose failures have another structured channel: `serve` reports a `fatal` line, and `fst-verify` spells `--json` as `--report-out`.
-const OWN_FAILURE_CHANNEL: &[&str] = &["serve", "fst-verify"];
+/// The commands whose failures have another structured channel: `serve` reports a `fatal` line.
+const OWN_FAILURE_CHANNEL: &[&str] = &["serve"];
 
 #[test]
 fn every_command_declares_a_bare_json_flag_for_its_failures() {

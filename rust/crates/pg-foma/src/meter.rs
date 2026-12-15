@@ -2,12 +2,11 @@
 
 use crate::replace::PhonologyLoweringError;
 use foma::constructions::{
-    fsm_compose, fsm_count, fsm_cross_product, fsm_equivalent, fsm_ignore, fsm_intersect,
-    fsm_kleene_plus, fsm_kleene_star, fsm_optionality, fsm_quotient_left, fsm_quotient_right,
-    fsm_symbol, fsm_union,
+    fsm_compose, fsm_count, fsm_ignore, fsm_intersect, fsm_symbol, fsm_union,
 };
+#[cfg(test)]
+use foma::constructions::{fsm_equivalent, fsm_kleene_star};
 use foma::determinize::fsm_determinize;
-use foma::extract::fsm_lower;
 use foma::minimize::fsm_minimize;
 use foma::options::FomaOptions;
 use foma::regex::fsm_parse_regex;
@@ -71,10 +70,6 @@ impl AdmissionRefusal {
         }
     }
 }
-
-const WARN_BOUND: usize = 1_000_000;
-const REFUSE_BOUND: usize = 50_000_000;
-const ITEMS_SHOWN: usize = 12;
 
 /// Bytes foma holds per construction unit an operation is charged, measured on the largest Mbugwe rule (527 MB for 2.9M units).
 pub const BYTES_PER_UNIT: u64 = 185;
@@ -144,7 +139,6 @@ fn weight(net: &Fsm) -> u64 {
 
 /// Counts construction units (states plus arcs a foma operation reads or makes), checks bounds, and refuses an operation that would pass the budget before it runs.
 pub(crate) struct Meter {
-    pub warnings: Vec<String>,
     units: AtomicU64,
     budget: u64,
     /// Most arcs one net a counted operation makes may hold; a bigger net refuses the build.
@@ -169,7 +163,6 @@ impl Default for Meter {
 impl Meter {
     pub(crate) fn within(budget: u64) -> Self {
         Self {
-            warnings: Vec::new(),
             units: AtomicU64::new(0),
             budget,
             arc_cap: u64::MAX,
@@ -255,6 +248,7 @@ impl Meter {
         self.refused.load(Relaxed)
     }
 
+    #[cfg(test)]
     pub(crate) fn units(&self) -> u64 {
         self.units.load(Relaxed)
     }
@@ -333,41 +327,17 @@ impl Meter {
         self.binary(left, right, |l, r| fsm_union(opts, l, r))
     }
 
-    /// Concatenation, minimal without foma's determinized net of the two joined.
-    pub(crate) fn concat(&self, opts: &FomaOptions, left: Fsm, right: Fsm) -> Fsm {
-        self.binary(left, right, |l, r| subset::concat(self, opts, l, r))
-    }
-
     pub(crate) fn intersect(&self, opts: &FomaOptions, left: Fsm, right: Fsm) -> Fsm {
         self.binary(left, right, |l, r| fsm_intersect(opts, l, r))
-    }
-
-    pub(crate) fn cross(&self, opts: &FomaOptions, upper: Fsm, lower: Fsm) -> Fsm {
-        self.binary(upper, lower, |u, l| fsm_cross_product(opts, u, l))
     }
 
     pub(crate) fn compose(&self, opts: &FomaOptions, left: Fsm, right: Fsm) -> Fsm {
         self.binary(left, right, |l, r| fsm_compose(opts, l, r))
     }
 
-    pub(crate) fn quotient_left(&self, opts: &FomaOptions, divisor: Fsm, net: Fsm) -> Fsm {
-        self.binary(divisor, net, |d, n| fsm_quotient_left(opts, d, n))
-    }
-
-    pub(crate) fn quotient_right(&self, opts: &FomaOptions, net: Fsm, divisor: Fsm) -> Fsm {
-        self.binary(net, divisor, |n, d| fsm_quotient_right(opts, n, d))
-    }
-
+    #[cfg(test)]
     pub(crate) fn star(&self, opts: &FomaOptions, net: Fsm) -> Fsm {
         self.unary(net, |n| fsm_kleene_star(opts, n))
-    }
-
-    pub(crate) fn plus(&self, opts: &FomaOptions, net: Fsm) -> Fsm {
-        self.unary(net, |n| fsm_kleene_plus(opts, n))
-    }
-
-    pub(crate) fn optional(&self, opts: &FomaOptions, net: Fsm) -> Fsm {
-        self.unary(net, |n| fsm_optionality(opts, n))
     }
 
     pub(crate) fn reverse(&self, net: Fsm) -> Fsm {
@@ -377,10 +347,6 @@ impl Meter {
     /// `net` with `ignored` allowed between any two of its symbols.
     pub(crate) fn ignore(&self, opts: &FomaOptions, net: Fsm, ignored: Fsm) -> Fsm {
         self.binary(net, ignored, |n, i| fsm_ignore(opts, n, i, OP_IGNORE_ALL))
-    }
-
-    pub(crate) fn lower(&self, net: Fsm) -> Fsm {
-        self.unary(net, fsm_lower)
     }
 
     /// Minimization, counting the determinized net it works on, which can be far larger than the net it starts from or ends with.
@@ -409,40 +375,12 @@ impl Meter {
     }
 
     /// Whether two nets accept the same strings; false once the build is refused.
+    #[cfg(test)]
     pub(crate) fn equivalent(&self, opts: &FomaOptions, left: &Fsm, right: &Fsm) -> bool {
         if !self.allows(weight(left) + weight(right)) {
             return false;
         }
         self.spend(weight(left) + weight(right));
         fsm_equivalent(opts, left.clone(), right.clone())
-    }
-
-    pub(crate) fn observe(
-        &mut self,
-        structure: &str,
-        size: Size,
-        items: &[String],
-    ) -> Result<(), AdmissionRefusal> {
-        let total = size.states + size.arcs;
-        if total > REFUSE_BOUND {
-            return Err(AdmissionRefusal::Containment {
-                structure: structure.to_owned(),
-                size: total,
-            });
-        }
-        if total > WARN_BOUND {
-            let shown: Vec<&str> = items.iter().take(ITEMS_SHOWN).map(String::as_str).collect();
-            let more = items.len().saturating_sub(ITEMS_SHOWN);
-            let suffix = if more > 0 {
-                format!(" and {more} more")
-            } else {
-                String::new()
-            };
-            self.warnings.push(format!(
-                "{structure}: observed {total} states + arcs, bound {WARN_BOUND}; grammar items: {}{suffix}. This is a sign that there may be a better representation, such as widening, factoring or filtering. Action: the build continued and used the structure as built.",
-                shown.join(", ")
-            ));
-        }
-        Ok(())
     }
 }

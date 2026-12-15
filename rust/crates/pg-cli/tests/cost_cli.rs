@@ -505,23 +505,6 @@ mod calibrate {
         assert!(kept.len() >= plain.len(), "{kept:?}");
         assert!(kept.len() > dropped.len(), "{kept:?} against {dropped:?}");
     }
-
-    #[test]
-    fn prefilter_auto_is_refused_because_one_words_cost_would_depend_on_the_list() {
-        let (output, rows) = counts_rows(&["--prefilter", "auto"]);
-        assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("--prefilter auto"));
-        assert!(rows.is_empty());
-    }
-
-    #[cfg(not(feature = "old-fst"))]
-    #[test]
-    fn prefilter_on_needs_the_foma_tools_build() {
-        let (output, rows) = counts_rows(&["--prefilter", "on"]);
-        assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("foma-tools"));
-        assert!(rows.is_empty());
-    }
 }
 
 // `readings-histogram` (#396).

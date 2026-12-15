@@ -348,12 +348,8 @@ pub(crate) fn with_options<T>(
     ]
     .iter()
     .any(|name| parsed.has(name))
-        || matches!(parsed.value("--prefilter"), Some("on" | "auto"))
     {
-        return Err(error(
-            "unsupported",
-            "rejection trace requires cold HC with prefilter off",
-        ));
+        return Err(error("unsupported", "rejection trace requires cold HC"));
     }
     let published = AtomicBool::new(false);
     run(
