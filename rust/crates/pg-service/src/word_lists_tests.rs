@@ -77,3 +77,36 @@ fn the_file_text_reads_back_to_the_same_document() {
 fn an_empty_document_is_valid() {
     assert!(doc(&[], &[]).unwrap().accepted.is_empty());
 }
+
+#[test]
+fn another_version_with_another_shape_names_both_versions() {
+    let e =
+        WordListsDocument::from_text(r#"{"format":"pangloss-word-lists/v2","lists":{"swh":[]}}"#)
+            .unwrap_err();
+    assert!(
+        e.message.contains("v2") && e.message.contains("v1"),
+        "{}",
+        e.message
+    );
+    let e = WordListsDocument::from_text(r#"{"language":"swh"}"#).unwrap_err();
+    assert!(e.message.contains("\"format\""), "{}", e.message);
+}
+
+#[test]
+fn a_byte_order_mark_is_accepted() {
+    let text = format!("\u{feff}{}", doc(&["kitabu"], &[]).unwrap().to_file_text());
+    assert_eq!(
+        WordListsDocument::from_text(&text).unwrap().accepted,
+        ["kitabu"]
+    );
+}
+
+#[test]
+fn a_language_with_surrounding_white_space_is_refused() {
+    assert!(WordListsDocument::from_lists(" swh", [], []).is_err());
+}
+
+#[test]
+fn a_word_twice_in_one_list_is_kept_once() {
+    assert_eq!(doc(&["a", "a"], &[]).unwrap().accepted, ["a"]);
+}

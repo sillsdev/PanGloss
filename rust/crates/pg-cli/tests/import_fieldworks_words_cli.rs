@@ -178,3 +178,30 @@ fn json_failure_is_one_error_document() {
     let doc: Value = serde_json::from_slice(&o.stdout).expect("one pangloss.error");
     assert_eq!(doc["code"], "dictionary_malformed");
 }
+
+#[test]
+fn json_result_names_each_left_out_entry_by_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let dic = dir.path().join("swh.dic");
+    std::fs::write(&dic, "2\nXXPatternWordDoNotDeleteXX\nkitabu\na\\ b\n").unwrap();
+    let out = dir.path().join("o.json");
+    let o = import(
+        &[
+            "--language",
+            "swh",
+            "--dic",
+            dic.to_str().unwrap(),
+            "--json",
+        ],
+        &out,
+    );
+    assert!(o.status.success(), "{}", stderr(&o));
+    let doc: Value = serde_json::from_slice(&o.stdout).expect("one result document");
+    assert_eq!(doc["schema"], "pangloss.import-fieldworks-words");
+    assert_eq!(doc["accepted"], 1);
+    assert_eq!(
+        doc["skipped"],
+        serde_json::json!([{"line": 4, "entry": "a b", "reason": "whitespace"}])
+    );
+    assert!(stderr(&o).contains("line 4"), "{}", stderr(&o));
+}

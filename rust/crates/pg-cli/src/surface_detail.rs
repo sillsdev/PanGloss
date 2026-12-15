@@ -378,7 +378,7 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
             Some("pangloss export-spelling-marks project.fwdata --out swh.pgmarks.json"),
         ),
         "import-fieldworks-words" => row(
-            &[f::WORD_LISTS],
+            &[f::WORD_LISTS, f::IMPORT_WORDS_RESULT],
             OK_OR_FAIL,
             &[
                 "usage",

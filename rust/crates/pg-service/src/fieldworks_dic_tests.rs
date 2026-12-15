@@ -44,7 +44,11 @@ fn an_escaped_slash_is_part_of_the_word() {
 fn an_escaped_space_entry_is_skipped_and_counted() {
     let got = parse_dic("2\nXXPatternWordDoNotDeleteXX\na\\ b\nplain\n").unwrap();
     assert_eq!(got.words, ["plain"]);
-    assert_eq!(got.skipped_whitespace, 1);
+    assert_eq!(got.skipped.len(), 1);
+    assert_eq!(
+        (got.skipped[0].line, got.skipped[0].reason),
+        (3, "whitespace")
+    );
 }
 
 #[test]
@@ -58,7 +62,11 @@ fn u0085_ends_no_word_but_is_not_a_word_character_either() {
     // vern kept `a\u{85}b`; an entry holds no white space (U+0085 counts), so it is left out and counted.
     let got = parse_dic("1\nXXPatternWordDoNotDeleteXX\na\u{85}b\nok\n").unwrap();
     assert_eq!(got.words, ["ok"]);
-    assert_eq!(got.skipped_whitespace, 1);
+    assert_eq!(got.skipped.len(), 1);
+    assert_eq!(
+        (got.skipped[0].line, got.skipped[0].reason),
+        (3, "whitespace")
+    );
 }
 
 #[test]
@@ -115,4 +123,25 @@ fn finds_appdata_hunspell_only_on_windows() {
     );
     assert_eq!(default_dictionary_dir(false, Some("x")), None);
     assert_eq!(default_dictionary_dir(true, None), None);
+}
+
+#[test]
+fn a_skipped_entry_names_its_line_and_text() {
+    let got = parse_dic("2\nXXPatternWordDoNotDeleteXX\n\nok\na\\ b\n").unwrap();
+    assert_eq!(
+        got.skipped,
+        [SkippedEntry {
+            line: 5,
+            entry: "a b".to_string(),
+            reason: "whitespace"
+        }]
+    );
+}
+
+#[test]
+fn two_files_with_one_tag_pick_the_later_name() {
+    assert_eq!(
+        dictionary_file_for("fil", &["FIL.dic", "fil.dic"]),
+        Some("fil.dic")
+    );
 }

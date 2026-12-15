@@ -114,6 +114,7 @@ Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaV
 | export-hc-xml | `pangloss.export-hc-xml` | 1 | json | [export-hc-xml.md](export-hc-xml.md) |
 | export-spelling-marks | `pangloss-spelling-marks` | 1 | json | [spelling-marks.md](spelling-marks.md) |
 | import-fieldworks-words | `pangloss-word-lists` | 1 | json | [word-lists.md](word-lists.md) |
+| import-fieldworks-words result | `pangloss.import-fieldworks-words` | 1 | json | [word-lists.md](word-lists.md) |
 | snapshot | `pangloss.snapshot` | 4 | json | `docs/snapshot-format.md` |
 | text analysis | `pangloss.text-analysis` | 3 | json | `docs/text-analysis-format.md` |
 | phonology examples | `pangloss.phonology-examples` | 3 | json | |

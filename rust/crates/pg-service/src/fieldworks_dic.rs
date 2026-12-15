@@ -36,8 +36,19 @@ impl std::fmt::Display for DicError {
 pub struct DicWords {
     /// The words, NFD, sorted, deduplicated.
     pub words: Vec<String>,
-    /// Entries left out because they hold whitespace (a Hunspell escape such as `a\ b`), which no wordform does; vern kept them as dead entries.
-    pub skipped_whitespace: usize,
+    /// Entries left out because they hold white space (a Hunspell escape such as `a\ b`), which no wordform does; vern kept them as dead entries.
+    pub skipped: Vec<SkippedEntry>,
+}
+
+/// One entry of a `.dic` that was read and left out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedEntry {
+    /// The 1-based line of the file.
+    pub line: usize,
+    /// The entry as read, NFD.
+    pub entry: String,
+    /// Why it was left out: `whitespace`.
+    pub reason: &'static str,
 }
 
 /// JavaScript's `\s` and `trim()`: the Unicode space separators, the line terminators and U+FEFF, but not U+0085, which Rust counts as white space.
@@ -86,7 +97,7 @@ pub fn parse_dic(text: &str) -> Result<DicWords, DicError> {
         return Err(DicError::Binary);
     }
     let mut words = BTreeSet::new();
-    let mut skipped_whitespace = 0;
+    let mut skipped = Vec::new();
     let mut recognised = false;
     for (index, raw) in text.split('\n').enumerate() {
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
@@ -107,7 +118,11 @@ pub fn parse_dic(text: &str) -> Result<DicWords, DicError> {
             continue;
         }
         if word.chars().any(char::is_whitespace) {
-            skipped_whitespace += 1;
+            skipped.push(SkippedEntry {
+                line: index + 1,
+                entry: word,
+                reason: "whitespace",
+            });
             continue;
         }
         words.insert(word);
@@ -117,7 +132,7 @@ pub fn parse_dic(text: &str) -> Result<DicWords, DicError> {
     }
     Ok(DicWords {
         words: words.into_iter().collect(),
-        skipped_whitespace,
+        skipped,
     })
 }
 

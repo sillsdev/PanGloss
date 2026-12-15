@@ -70,6 +70,7 @@ impl WordListsDocument {
 
     /// The one reader of document text. Every host path (a file, an inline document, an import) comes through here, so a second text form is added in this function and nowhere else.
     pub fn from_text(text: &str) -> Result<Self, ErrorBody> {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let value: serde_json::Value =
             serde_json::from_str(text).map_err(|e| refuse(format!("word lists: not JSON: {e}")))?;
         Self::from_value(value)
@@ -77,16 +78,30 @@ impl WordListsDocument {
 
     /// [`Self::from_text`] for a document already parsed. Strict: an unknown member or format, an empty `language`, a bad entry or a word in both lists is a `bad_request` naming it.
     pub fn from_value(value: serde_json::Value) -> Result<Self, ErrorBody> {
+        match value.get("format").and_then(serde_json::Value::as_str) {
+            Some(WORD_LISTS_FORMAT) => {}
+            Some(other) => {
+                return Err(refuse(format!(
+                    "word lists: format {other:?} is not the supported {WORD_LISTS_FORMAT:?}"
+                )))
+            }
+            None => {
+                return Err(refuse(format!(
+                "word lists: \"format\" is missing or not a string; expected {WORD_LISTS_FORMAT:?}"
+            )))
+            }
+        }
         let mut document: Self = serde_path_to_error::deserialize(value)
             .map_err(|e| refuse(format!("word lists: {e}")))?;
-        if document.format != WORD_LISTS_FORMAT {
-            return Err(refuse(format!(
-                "word lists: format {:?} is not {WORD_LISTS_FORMAT:?}",
-                document.format
-            )));
-        }
         if document.language.trim().is_empty() {
             return Err(refuse("word lists: \"language\" is empty").with_field("language", ""));
+        }
+        if document.language != document.language.trim() {
+            return Err(refuse(format!(
+                "word lists: \"language\" {:?} has leading or trailing white space",
+                document.language
+            ))
+            .with_field("language", document.language.as_str()));
         }
         let language = document.language.clone();
         let accepted = normalize_list(&language, "accepted", &document.accepted)?;

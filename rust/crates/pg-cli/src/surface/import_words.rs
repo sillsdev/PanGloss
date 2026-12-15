@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use pg_service::fieldworks_dic::{default_dictionary_dir, dictionary_file_for, parse_dic};
 use pg_service::WordListsDocument;
 
+/// The `schema` of the `--json` result.
+const RESULT_SCHEMA: &str = "pangloss.import-fieldworks-words";
+
 /// `pangloss import-fieldworks-words --language <tag> (--dic <file> | --dir <folder>) --out <file>`: the dictionary's words as the `accepted` list of a new document. With neither `--dic` nor `--dir`, Windows reads `%APPDATA%\hunspell`; elsewhere one of them is required.
 pub(crate) fn run_import_words(args: &[String]) -> Result<(), String> {
     let parsed = crate::cli_args::parse("import-fieldworks-words", args)?;
@@ -36,16 +39,41 @@ pub(crate) fn run_import_words(args: &[String]) -> Result<(), String> {
     )
     .map_err(|e| crate::cli_error::typed("bad_request", e.message))?;
     write_new(&out, &document.to_file_text())?;
+    // stdout carries the result under `--json`; stderr is only the echo of what that result says.
+    if parsed.has("--json") {
+        let skipped: Vec<_> = words
+            .skipped
+            .iter()
+            .map(|s| serde_json::json!({"line": s.line, "entry": s.entry, "reason": s.reason}))
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "schema": RESULT_SCHEMA,
+                "schemaVersion": 1,
+                "language": language,
+                "source": dic.display().to_string(),
+                "out": out.display().to_string(),
+                "sourceSha256": document.sha256(),
+                "accepted": document.accepted.len(),
+                "skipped": skipped,
+            }))
+            .expect("a JSON value serializes")
+        );
+    }
     eprintln!(
         "wrote {} ({} accepted words from {}, language {language})",
         out.display(),
         document.accepted.len(),
         dic.display()
     );
-    if words.skipped_whitespace > 0 {
+    for s in &words.skipped {
         eprintln!(
-            "left out {} entries that hold whitespace",
-            words.skipped_whitespace
+            "{}: line {}: entry {:?} left out: it holds {}",
+            dic.display(),
+            s.line,
+            s.entry,
+            s.reason
         );
     }
     Ok(())
@@ -97,14 +125,18 @@ fn read_text(path: &Path) -> Result<String, String> {
     })
 }
 
-/// Writes `text` to a path that does not exist yet.
+/// Writes `text` to a path that does not exist yet; a write that fails after the file was created removes it, so a rerun is not refused over a partial file.
 fn write_new(path: &Path, text: &str) -> Result<(), String> {
-    std::fs::OpenOptions::new()
+    let unwritable = |e: std::io::Error| {
+        crate::cli_error::typed("output_unwritable", format!("{}: {e}", path.display()))
+    };
+    let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)
-        .and_then(|mut f| f.write_all(text.as_bytes()))
-        .map_err(|e| {
-            crate::cli_error::typed("output_unwritable", format!("{}: {e}", path.display()))
-        })
+        .map_err(unwritable)?;
+    file.write_all(text.as_bytes()).map_err(|e| {
+        let _ = std::fs::remove_file(path);
+        unwritable(e)
+    })
 }

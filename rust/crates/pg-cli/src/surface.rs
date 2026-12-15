@@ -629,7 +629,11 @@ const IMPORT_FIELDWORKS_WORDS_FLAGS: &[FlagSpec] = &[
         takes_value: true,
         summary: "the new file to write the pangloss-word-lists/v1 document to (required); an existing file is never replaced",
     },
-    crate::cli_error::FAILURE_JSON_FLAG,
+    FlagSpec {
+        name: "--json",
+        takes_value: false,
+        summary: "write one pangloss.import-fieldworks-words result object to stdout (the words written, the entries left out with their line numbers); a failure is one pangloss.error document",
+    },
 ];
 
 const FACTS_FLAGS: &[FlagSpec] = &[
