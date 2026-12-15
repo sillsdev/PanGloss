@@ -54,7 +54,7 @@ pub struct WordVerdict {
     pub invalid_shape: bool,
     pub timed_out: bool,
     /// A cancel stopped the search; the verdict is incomplete and is never cached.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cancelled: bool,
     /// True when an analysis carries the guess mark; the check never asks the parser to guess, so it is false.
     pub guessed: bool,

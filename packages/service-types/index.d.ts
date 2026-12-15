@@ -1395,7 +1395,7 @@ export interface ClassPart {
  */
 export interface MatchAnswer {
   boundaryMarker?: string | null;
-  boundaryMarkers: string[];
+  boundaryMarkers?: string[];
   complete: boolean;
   stopReason?: StopReason | null;
   words: WordMatches[];
@@ -1849,7 +1849,7 @@ export interface StemsAnswer {
   /**
    * What cut a parse short or the search list: `capped`, `capture_capped`, `timed_out`, `invalid_shape`, `classes_capped`, `stems_unwritable`, `hidden_segments_left_out`.
    */
-  limits: string[];
+  limits?: string[];
   /**
    * Why there is nothing to add, when `status` is `accepted`.
    */
@@ -1938,7 +1938,7 @@ export interface StemsPreview {
   /**
    * What cut a parse short or the search list: `capped`, `capture_capped`, `timed_out`, `invalid_shape`, `classes_capped`, `stems_unwritable`, `hidden_segments_left_out`.
    */
-  limits: string[];
+  limits?: string[];
   /**
    * Why there is nothing to add, when `status` is `accepted`.
    */
@@ -1978,7 +1978,7 @@ export interface LexiconAnswer {
   /**
    * True when `inactive` lists fewer entries than `inactiveEntries` has.
    */
-  truncated: boolean;
+  truncated?: boolean;
 }
 /**
  * An entry the document carries that the grammar cannot use: it stays in the lexicon and adds no root.
@@ -2081,7 +2081,7 @@ export interface ScreenRow {
   /**
    * The queries this word may use.
    */
-  uses: string[];
+  uses?: string[];
   wordform: string;
 }
 /**
