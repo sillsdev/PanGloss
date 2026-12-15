@@ -28,12 +28,19 @@ impl BatchCounts {
     }
 }
 
-/// Rows finished out of order wait here until the next row in input order arrives; the buffer holds one formatted row per finished word behind the first unfinished one.
+/// Rows finished out of order wait here until the next row in input order arrives. Words start in input order, so the buffer holds about the thread count of rows plus whatever finished behind a slow word.
 pub(super) struct OrderedRows<'a> {
-    w: &'a mut BufWriter<Box<dyn Write + Send>>,
+    state: Mutex<State>,
+    w: Mutex<&'a mut BufWriter<Box<dyn Write + Send>>>,
+    flush_each_batch: bool,
+}
+
+struct State {
     next: usize,
     pending: BTreeMap<usize, Vec<u8>>,
-    flush_each_row: bool,
+    /// A thread is writing ready rows; others only add theirs to `pending`.
+    writing: bool,
+    peak_pending: usize,
     error: Option<String>,
     counts: BatchCounts,
 }
@@ -43,53 +50,97 @@ impl<'a> OrderedRows<'a> {
     pub(super) fn new(
         w: &'a mut BufWriter<Box<dyn Write + Send>>,
         first: usize,
-        flush_each_row: bool,
-    ) -> Mutex<Self> {
-        Mutex::new(Self {
-            w,
-            next: first,
-            pending: BTreeMap::new(),
-            flush_each_row,
-            error: None,
-            counts: BatchCounts::default(),
-        })
+        flush_each_batch: bool,
+    ) -> Self {
+        Self {
+            state: Mutex::new(State {
+                next: first,
+                pending: BTreeMap::new(),
+                writing: false,
+                peak_pending: 0,
+                error: None,
+                counts: BatchCounts::default(),
+            }),
+            w: Mutex::new(w),
+            flush_each_batch,
+        }
     }
 
-    fn insert(&mut self, index: usize, row: Vec<u8>) {
-        self.pending.insert(index, row);
-        while self.error.is_none() {
-            let Some(row) = self.pending.remove(&self.next) else {
-                break;
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    /// Adds row `index`. The thread that finds no writer takes over: it writes every ready row, one flush per batch, with the state lock released, and stops when nothing is ready.
+    fn insert(&self, index: usize, row: Vec<u8>) {
+        let mut state = self.state();
+        state.pending.insert(index, row);
+        state.peak_pending = state.peak_pending.max(state.pending.len());
+        if state.writing || state.error.is_some() {
+            return;
+        }
+        state.writing = true;
+        loop {
+            let mut ready = Vec::new();
+            loop {
+                let next = state.next;
+                let Some(row) = state.pending.remove(&next) else {
+                    break;
+                };
+                state.next += 1;
+                ready.push(row);
+            }
+            if ready.is_empty() {
+                state.writing = false;
+                return;
+            }
+            drop(state);
+            let wrote = {
+                let mut w = self.w.lock().unwrap_or_else(|poison| poison.into_inner());
+                ready
+                    .iter()
+                    .try_for_each(|row| w.write_all(row))
+                    .and_then(|()| {
+                        if self.flush_each_batch {
+                            w.flush()
+                        } else {
+                            Ok(())
+                        }
+                    })
             };
-            self.next += 1;
-            let wrote = self.w.write_all(&row).and_then(|()| {
-                if self.flush_each_row && !self.pending.contains_key(&self.next) {
-                    self.w.flush()
-                } else {
-                    Ok(())
-                }
-            });
+            state = self.state();
             if let Err(e) = wrote {
-                self.error = Some(e.to_string());
+                state.error = Some(e.to_string());
+                state.writing = false;
+                return;
             }
         }
     }
 
+    /// The most rows the buffer held at once.
+    #[cfg(test)]
+    fn peak_pending(&self) -> usize {
+        self.state().peak_pending
+    }
+
     /// The counts, or the first write error.
-    pub(super) fn finish(this: Mutex<Self>) -> Result<BatchCounts, String> {
-        let this = this
+    pub(super) fn finish(self) -> Result<BatchCounts, String> {
+        let state = self
+            .state
             .into_inner()
             .unwrap_or_else(|poison| poison.into_inner());
-        match this.error {
+        debug_assert!(state.pending.is_empty(), "a row never arrived");
+        match state.error {
             Some(e) => Err(e),
-            None => Ok(this.counts),
+            None => Ok(state.counts),
         }
     }
 }
 
 /// Formats word `index`'s row and hands it to the writer; returns the stderr line a timeout or cap earns, for the caller to print.
 pub(super) fn record(
-    rows: &Mutex<OrderedRows<'_>>,
+    rows: &OrderedRows<'_>,
     index: usize,
     word: &str,
     r: &BatchWordOutcome,
@@ -108,8 +159,7 @@ pub(super) fn record(
         BatchRowTail::new(flags, &r.outcome),
     )
     .expect("a row formats into memory");
-    let mut rows = rows.lock().unwrap_or_else(|poison| poison.into_inner());
-    rows.counts.add(&tally);
+    rows.state().counts.add(&tally);
     rows.insert(index, row);
     note
 }
@@ -145,4 +195,28 @@ pub(super) fn classify(
         }
     };
     (status, signature, note)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// With words started one ticket at a time the reorder buffer stays near the thread count; a split index range left about half the rows waiting.
+    #[test]
+    fn the_reorder_buffer_stays_near_the_thread_count() {
+        let total = 4_000;
+        let mut sink: BufWriter<Box<dyn Write + Send>> = BufWriter::new(Box::new(std::io::sink()));
+        let rows = OrderedRows::new(&mut sink, 0, true);
+        let order: Vec<usize> = (0..total).collect();
+        pg_parse::run_in_ticket_order(&order, 4, |index| {
+            // Uneven word times, so completion order differs from start order.
+            std::thread::sleep(std::time::Duration::from_micros(
+                50 + (index as u64 * 37) % 200,
+            ));
+            rows.insert(index, format!("{index}\n").into_bytes());
+        });
+        let peak = rows.peak_pending();
+        OrderedRows::finish(rows).unwrap();
+        assert!(peak < total / 4, "peak {peak} of {total}");
+    }
 }

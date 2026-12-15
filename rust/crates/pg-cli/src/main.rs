@@ -39,7 +39,7 @@
 //! `--threads N` here maps onto that split by **value**, not by flag presence: `--threads 1`
 //! (the default-shaped case) keeps the exact legacy per-line/`STARTED`/flush loop — preserving
 //! crash-resumability for exactly this kind of long-running resumable batch. `--threads N` for
-//! `N > 1` routes through `pg_parse::hc_parse_batch` with no `STARTED` lines. Unlike
+//! `N > 1` routes through `pg_parse::hc_parse_batch_notify` with no `STARTED` lines. Unlike
 //! `RunParallel`, each row is written (and flushed) as soon as every earlier row has been, so a
 //! killed run leaves an in-order prefix (`batch_stream.rs`, #1263); `--stats`
 //! still writes after the last word. This is a deliberate Rust-side
@@ -916,28 +916,11 @@ fn parse_batch_in_order<T: Send>(
     parse: impl Fn(usize, &str) -> T + Sync,
     done: &(dyn Fn(usize, &T) + Sync),
 ) -> Vec<T> {
-    use rayon::prelude::*;
-
-    if words.is_empty() {
-        return Vec::new();
-    }
-    let mut pool_builder = rayon::ThreadPoolBuilder::new().stack_size(1 << 30);
-    if max_threads > 0 {
-        pool_builder = pool_builder.num_threads(max_threads);
-    }
-    let pool = pool_builder
-        .build()
-        .expect("build rayon pool for ordered batch dispatch");
-    pool.install(|| {
-        words
-            .par_iter()
-            .enumerate()
-            .map(|(index, word)| {
-                let result = parse(index, word);
-                done(index, &result);
-                result
-            })
-            .collect()
+    let order: Vec<usize> = (0..words.len()).collect();
+    pg_parse::run_in_ticket_order(&order, max_threads, |index| {
+        let result = parse(index, &words[index]);
+        done(index, &result);
+        result
     })
 }
 

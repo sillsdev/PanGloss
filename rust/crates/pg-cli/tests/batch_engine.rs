@@ -352,7 +352,7 @@ fn rows_are_in_input_order_whatever_the_thread_count() {
 #[test]
 fn a_killed_multi_thread_run_leaves_its_finished_rows_on_disk() {
     let dir = tempfile::tempdir().unwrap();
-    let total = 3_000_000;
+    let total = 300_000;
     fs::write(dir.path().join("words.txt"), stream_words(total)).unwrap();
     let out = dir.path().join("out.tsv");
     let mut child = stream_command(dir.path(), "4").spawn().unwrap();
