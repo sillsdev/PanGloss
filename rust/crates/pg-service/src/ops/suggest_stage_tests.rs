@@ -18,6 +18,9 @@ const WORDS: [&str; 10] = [
 /// A session whose screen, and for `staged` its template stage, is built.
 fn session(staged: bool) -> Session {
     let session = Session::open_hc_xml(GRAMMAR, EngineConfig::cli()).unwrap();
+    if staged {
+        session.prebuild_screen();
+    }
     session
         .screen(&pg_cascade::Interrupt::never())
         .expect("the screen builds");
@@ -110,9 +113,24 @@ fn the_stage_is_left_out_when_the_plain_screen_is_the_stage() {
 fn a_session_with_no_stage_that_binds_has_none() {
     let plain = include_str!("../../tests/data/screen-guess-roots-grammar.xml");
     let session = Session::open_hc_xml(plain, EngineConfig::cli()).unwrap();
+    session.prebuild_screen();
     session.screen(&pg_cascade::Interrupt::never()).unwrap();
-    // asking starts the build; with no template to stage it never reports a stage
+    // with no template to stage the prebuilt stage is never reported
     for _ in 0..200 {
+        assert!(session.stage_screen().is_none());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn only_a_prebuild_builds_the_stage_and_the_screen_op_never_sees_it() {
+    let session = Session::open_hc_xml(GRAMMAR, EngineConfig::cli()).unwrap();
+    let plain = session
+        .screen(&pg_cascade::Interrupt::never())
+        .expect("the screen builds");
+    // `--template-stage` is off: the shared plain screen carries no stage, and asking for the stage starts nothing
+    assert!(*plain.template_stage() != crate::screen::StageStatus::Built);
+    for _ in 0..100 {
         assert!(session.stage_screen().is_none());
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
