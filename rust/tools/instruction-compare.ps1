@@ -348,8 +348,8 @@ try {
         if ($Words.Count -eq 1) { $Words = @($Words[0]) * $Grammars.Count }
         for ($g = 0; $g -lt $Grammars.Count; $g++) {
             $wl = $Words[$g]
-            $first = @([IO.File]::ReadLines($wl) | Where-Object { $_.Trim() -ne '' } | Select-Object -First 1)
-            if ($first.Count -eq 0) { throw "word list has no word: $wl" }
+            $first = Find-FileLine -Path $wl -Predicate { param($l) $l.Trim() -ne '' }
+            if (-not $first) { throw "word list has no word: $wl" }
             if ($WordRepeat -gt 1) {
                 $lines = @([IO.File]::ReadLines($wl) | Where-Object { $_.Trim() -ne '' })
                 $wl = Join-Path $work "words-g$g.tsv"

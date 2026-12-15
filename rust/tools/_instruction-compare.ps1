@@ -492,14 +492,25 @@ function Get-PerWordShareProblem {
     return "$why. Rerun with -WordRepeat N (a word's cost does not depend on the words before it) until per-word is at least $MinPercent% of the full run"
 }
 
+function Find-FileLine {
+    # The first line of a file for which -Predicate (given $_ as the line text) is true, as @{ Number; Text }, else $null. The reader is closed on the way out: a foreach over ReadLines that returns early leaves the handle to the finalizer, and Windows then refuses to delete or rewrite the file.
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][scriptblock]$Predicate)
+    $e = [IO.File]::ReadLines($Path).GetEnumerator()
+    try {
+        $n = 0
+        while ($e.MoveNext()) {
+            $n++
+            if (@(& $Predicate $e.Current)[0]) { return [PSCustomObject]@{ Number = $n; Text = $e.Current } }
+        }
+    } finally { $e.Dispose() }
+    return $null
+}
+
 function Get-TabbedWordLine {
     # `pangloss batch` reads one word per line and does not split on TAB; a line holding one is skipped unparsed. Returns "line N" text for the first such line, else $null.
     param([Parameter(Mandatory)][string]$Path)
-    $n = 0
-    foreach ($line in [IO.File]::ReadLines($Path)) {
-        $n++
-        if ($line.Contains("`t")) { return "line $n" }
-    }
+    $hit = Find-FileLine -Path $Path -Predicate { param($l) $l.Contains("`t") }
+    if ($hit) { return "line $($hit.Number)" }
     return $null
 }
 
@@ -507,10 +518,10 @@ function Read-BatchCompleteLine {
     # The counts `batch` prints on stderr: "batch complete: N words parsed (M skipped), ...". $null when the line is absent.
     param([Parameter(Mandatory)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
-    foreach ($line in [IO.File]::ReadLines($Path)) {
-        if ($line -match 'batch complete: (\d+) words parsed \((\d+) skipped\)') { return [PSCustomObject]@{ Parsed = [int]$Matches[1]; Skipped = [int]$Matches[2] } }
-    }
-    return $null
+    $hit = Find-FileLine -Path $Path -Predicate { param($l) $l -match 'batch complete: (\d+) words parsed \((\d+) skipped\)' }
+    if (-not $hit) { return $null }
+    $null = $hit.Text -match 'batch complete: (\d+) words parsed \((\d+) skipped\)'
+    return [PSCustomObject]@{ Parsed = [int]$Matches[1]; Skipped = [int]$Matches[2] }
 }
 
 function Get-BatchRunProblem {

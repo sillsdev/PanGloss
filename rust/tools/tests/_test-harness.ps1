@@ -101,6 +101,8 @@ function Remove-TestTempRoot {
 }
 
 function Write-TestSummary {
+    # -DeclaredCases: a platform-gated file that stops after this many top-level cases on this platform declares that count instead of counting every Test-Case line.
+    param([int]$DeclaredCases = -1)
     Remove-TestTempRoot
     $failed = @($script:TestResults | Where-Object { -not $_.Pass })
     $skipped = @($script:TestResults | Where-Object { $_.Skipped })
@@ -108,6 +110,7 @@ function Write-TestSummary {
     $color = if ($failed.Count -eq 0) { 'Green' } else { 'Red' }
     Write-Host "$($script:TestResults.Count) test(s), $($failed.Count) failed, $($skipped.Count) skipped" -ForegroundColor $color
     $declared = if ($script:TestScriptPath -and (Test-Path -LiteralPath $script:TestScriptPath)) { @(Select-String -LiteralPath $script:TestScriptPath -Pattern '^Test-Case\b').Count } else { 0 }
+    if ($DeclaredCases -ge 0) { $declared = $DeclaredCases }
     if ($script:TestResults.Count -lt $declared) {
         Write-Host "Only $($script:TestResults.Count) of $declared declared case(s) ran: something stopped the script early." -ForegroundColor Red
         exit 1
