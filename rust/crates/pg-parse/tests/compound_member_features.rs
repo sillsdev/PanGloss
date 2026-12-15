@@ -487,26 +487,28 @@ fn generation_keeps_rules_that_state_different_forms_apart() {
     }
 }
 
-/// Two rules that state the same member form and differ only in the case they output: a suffix that needs the genitive is reachable only through the second, however the rules are ordered (PanGloss#1142).
-fn generate_with_gen_suffix(order: &str, non_heads: &[&str]) -> Vec<String> {
-    let out_rule = |id: &str, case: &str| {
+/// Two rules that state the same member form and differ only in the part of speech they output: a suffix that needs the second is reachable only through the second rule, however the rules are ordered (PanGloss#1142).
+fn generate_with_pos_suffix(order: &str, non_heads: &[&str]) -> Vec<String> {
+    let out_rule = |id: &str, pos: &str| {
         rule(id, true, "", "", 2).replace(
-            &format!("<Name>{id}</Name>"),
-            &format!(
-                "<Name>{id}</Name><OutputHeadFeatures><FeatureValue feature=\"featCase\" symbolValues=\"{case}\" /></OutputHeadFeatures>"
-            ),
+            r#"nonHeadPartsOfSpeech="posN""#,
+            &format!(r#"nonHeadPartsOfSpeech="posN" outputPartOfSpeech="{pos}""#),
         )
     };
-    let suf = suffix("sufGenOnly", "uu", "").replace(
-        "<OutputHeadFeatures></OutputHeadFeatures>",
-        &format!("<RequiredHeadFeatures>{}</RequiredHeadFeatures>", gen()),
+    let suf = suffix("sufPosOnly", "uu", "").replace(
+        r#"requiredPartsOfSpeech="posN""#,
+        r#"requiredPartsOfSpeech="posM""#,
     );
-    let xml = grammar_xml(&[out_rule("rA", "symNom"), out_rule("rB", "symGen")], order)
+    let xml = grammar_xml(&[out_rule("rA", "posN"), out_rule("rB", "posM")], order)
         .replace(
             "</MorphologicalRuleDefinitions>",
             &format!("{suf}</MorphologicalRuleDefinitions>"),
         )
-        .replace(" sufIll sufPl\"", " sufIll sufPl sufGenOnly\"");
+        .replace(
+            r#"<PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech>"#,
+            r#"<PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech><PartOfSpeech id="posM"><Name>m</Name></PartOfSpeech>"#,
+        )
+        .replace(" sufIll sufPl\"", " sufIll sufPl sufPosOnly\"");
     let grammar = std::sync::Arc::new(load(&xml).expect("load grammar"));
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let entry = |id: &str| {
@@ -526,17 +528,15 @@ fn generate_with_gen_suffix(order: &str, non_heads: &[&str]) -> Vec<String> {
                 grammar.morphemes[m.0 as usize]
                     .xml_key
                     .to_lowercase()
-                    .contains("sufgenonly")
+                    .contains("sufposonly")
             })
         })
         .expect("suffix rule");
-    let mut seed: Vec<GenMorpheme> = non_heads
-        .iter()
-        .map(|id| GenMorpheme::NonHead(entry(id)))
-        .collect();
-    seed.push(GenMorpheme::Rule(pg_grammar_model::model::MRuleId(
+    // The seed lists unapplications outermost first: the suffix is applied last, after the compounds.
+    let mut seed = vec![GenMorpheme::Rule(pg_grammar_model::model::MRuleId(
         suf_rule as u32,
-    )));
+    ))];
+    seed.extend(non_heads.iter().map(|id| GenMorpheme::NonHead(entry(id))));
     let mut words = morpher.generate_words(entry("ePet"), &seed, FeatureStruct::EMPTY);
     words.sort();
     words
@@ -544,8 +544,13 @@ fn generate_with_gen_suffix(order: &str, non_heads: &[&str]) -> Vec<String> {
 
 #[test]
 fn generation_keeps_rules_that_differ_only_in_output() {
+    assert!(
+        generate_with_pos_suffix("rA", &["eNo"]).is_empty(),
+        "the rule that outputs the first part of speech cannot take the second's suffix"
+    );
+    assert_eq!(generate_with_pos_suffix("rB", &["eNo"]), ["monpetuu"]);
     for order in ["rA rB", "rB rA"] {
-        let words = generate_with_gen_suffix(order, &["eNo"]);
+        let words = generate_with_pos_suffix(order, &["eNo"]);
         assert_eq!(words, ["monpetuu"], "order {order}");
     }
 }
@@ -553,7 +558,7 @@ fn generation_keeps_rules_that_differ_only_in_output() {
 #[test]
 fn generation_keeps_nested_rules_that_differ_only_in_output() {
     for order in ["rA rB", "rB rA"] {
-        let words = generate_with_gen_suffix(order, &["eNo", "eSop"]);
+        let words = generate_with_pos_suffix(order, &["eNo", "eSop"]);
         assert!(
             words.iter().any(|w| w.ends_with("petuu")),
             "order {order}: {words:?}"
