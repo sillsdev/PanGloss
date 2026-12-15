@@ -580,6 +580,19 @@
                   }
                 ],
                 "id": "string",
+                "info": {
+                  "name": "string",
+                  "parts": [
+                    {
+                      "id": "string",
+                      "kind": "string",
+                      "name": "string"
+                    }
+                  ],
+                  "sampleRoots": [
+                    "string"
+                  ]
+                },
                 "mpr": [],
                 "pos": {
                   "id": "string",

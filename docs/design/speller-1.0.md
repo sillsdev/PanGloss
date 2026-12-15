@@ -153,7 +153,7 @@ keep a plain word-list add. Decisions of 2026-12-09 (owner rounds 3 and R4).
   optional and defaults to unlimited. Clients (vern) show 5 by default and let the person expand. Saving
   writes one class per stem (a FieldWorks MSA holds one inflection class), so the host picks from the list.
   Owner decisions of 2026-12-15 ([#1256](https://github.com/sillsdev/PanGloss/issues/1256)).
-- **Class detail (part B, [#1262](https://github.com/sillsdev/PanGloss/issues/1262)).** Not built yet. Each
+- **Class detail (part B, [#1262](https://github.com/sillsdev/PanGloss/issues/1262)).** Static class info is built (PR 1a): `info` (name, parts, sample roots) on every `inventory.stemClasses` item and, once per class and keyed by the `id` the choices carry, in the `stems` reply's `classInfo`; abbreviation and description are not built yet. Per-choice detail is not built yet. Each
   candidate class can carry what it would look like: examples built with `generate`, chosen where the
   candidate classes differ, not a full paradigm. Detail is scoped to the top 5 choices by default, and
   follow-up queries fetch it for more. Per class: name and abbreviation, description, example roots already

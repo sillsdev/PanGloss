@@ -89,6 +89,42 @@ pub struct ClassSignature {
     pub entry_count: usize,
 }
 
+/// What a user needs to name a class: its name, the parts the name is made of, and a few roots to recognise it by.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ClassInfo {
+    /// The inflection-class name users know (`class 9/10`); with no inflection class, the part of speech, else the project's rule features, else `unnamed class`.
+    pub name: String,
+    /// The part of speech, then each inflection class and rule feature of the class, in the order of `mpr`.
+    pub parts: Vec<ClassPart>,
+    /// At most three citation forms (NFC, distinct) of roots in this class: the grammar's own first, in grammar order, then added stems in spelling order.
+    pub sample_roots: Vec<String>,
+}
+
+/// One authored part of a class name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ClassPart {
+    pub kind: ClassPartKind,
+    pub id: String,
+    pub name: String,
+}
+
+/// What a [`ClassPart`] is: the part of speech, a FieldWorks inflection class, or any other MPR feature of the class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum ClassPartKind {
+    Pos,
+    InflectionClass,
+    RuleFeature,
+}
+
+/// Most roots a class shows as examples.
+pub const MAX_SAMPLE_ROOTS: usize = 3;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedSignature {
     pub signature: ClassSignature,
@@ -101,6 +137,8 @@ pub struct ResolvedSignature {
 pub struct ClassCatalog {
     signatures: Vec<ClassSignature>,
     resolved: Vec<ResolvedSignature>,
+    /// The info of each signature with the grammar's own sample roots only, aligned with `signatures`.
+    infos: Vec<ClassInfo>,
 }
 
 #[derive(Serialize)]
@@ -134,6 +172,7 @@ impl ClassCatalog {
         digest: impl Fn(&str) -> SignatureId,
     ) -> Result<Self, String> {
         let mut resolved: Vec<ResolvedSignature> = Vec::new();
+        let mut roots: Vec<Vec<String>> = Vec::new();
         for entry in &grammar.entries {
             if entry.is_partial()
                 || entry.family.is_some()
@@ -152,11 +191,13 @@ impl ClassCatalog {
             }
             let (pos, features, mpr, canonical_encoding) = entry_identity(grammar, entry)?;
             let id = digest(&canonical_encoding);
-            if let Some(existing) = resolved
-                .iter_mut()
-                .find(|r| r.signature.canonical_encoding == canonical_encoding)
+            let citation = citation_form(entry);
+            if let Some(at) = resolved
+                .iter()
+                .position(|r| r.signature.canonical_encoding == canonical_encoding)
             {
-                existing.signature.entry_count += 1;
+                resolved[at].signature.entry_count += 1;
+                push_sample(&mut roots[at], citation);
                 continue;
             }
             if resolved.iter().any(|r| r.signature.id == id) {
@@ -172,6 +213,9 @@ impl ClassCatalog {
                 canonical_encoding,
                 entry_count: 1,
             };
+            let mut sample = Vec::new();
+            push_sample(&mut sample, citation);
+            roots.push(sample);
             resolved.push(ResolvedSignature {
                 signature,
                 syn_fs: entry.syn_fs,
@@ -179,12 +223,47 @@ impl ClassCatalog {
                 stratum: grammar.morphemes[entry.morpheme.0 as usize].stratum,
             });
         }
-        resolved.sort_by(|a, b| a.signature.id.cmp(&b.signature.id));
+        let mut paired: Vec<(ResolvedSignature, Vec<String>)> =
+            resolved.into_iter().zip(roots).collect();
+        paired.sort_by(|a, b| a.0.signature.id.cmp(&b.0.signature.id));
+        let inflection_classes = inflection_class_ids(grammar);
+        let infos = paired
+            .iter()
+            .map(|(r, sample)| class_info(&r.signature, &inflection_classes, sample.clone()))
+            .collect();
+        let resolved: Vec<ResolvedSignature> = paired.into_iter().map(|(r, _)| r).collect();
         let signatures = resolved.iter().map(|r| r.signature.clone()).collect();
         Ok(Self {
             signatures,
             resolved,
+            infos,
         })
+    }
+
+    /// The info of every class, in signature id order, with `added` stems (NFC or NFD, any order) of a class filling the sample roots the grammar's own roots leave free. The grammar's roots come first, then added stems by spelling; a form shows once.
+    pub fn infos_with<'a>(
+        &self,
+        added: impl IntoIterator<Item = (&'a SignatureId, &'a str)>,
+    ) -> Vec<(SignatureId, ClassInfo)> {
+        let mut by_class: std::collections::BTreeMap<&SignatureId, Vec<String>> =
+            std::collections::BTreeMap::new();
+        for (id, stem) in added {
+            by_class.entry(id).or_default().push(nfc(stem));
+        }
+        self.signatures
+            .iter()
+            .zip(&self.infos)
+            .map(|(signature, info)| {
+                let mut info = info.clone();
+                if let Some(mut stems) = by_class.remove(&signature.id) {
+                    stems.sort();
+                    for stem in stems {
+                        push_sample(&mut info.sample_roots, stem);
+                    }
+                }
+                (signature.id.clone(), info)
+            })
+            .collect()
     }
 
     /// The signatures a root guessed from the lexical-pattern `entry` may be stored under, the exact class of the
@@ -241,6 +320,101 @@ impl ClassCatalog {
 
     pub fn resolved(&self, id: &SignatureId) -> Option<&ResolvedSignature> {
         self.resolved.iter().find(|r| &r.signature.id == id)
+    }
+}
+
+fn nfc(text: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    text.nfc().collect()
+}
+
+/// The text of the entry's first plain root allomorph, the form a user would look it up by; the catalog only keeps entries that have one.
+fn citation_form(entry: &pg_grammar::model::LexEntryDef) -> String {
+    entry
+        .allomorphs
+        .iter()
+        .find(|a| {
+            !a.is_bound
+                && !a.is_pattern
+                && a.environments.is_empty()
+                && a.stem_name.is_none()
+                && a.co_occurrence.is_empty()
+        })
+        .map(|a| nfc(&a.shape.text))
+        .unwrap_or_default()
+}
+
+/// Adds `form` to `sample` unless it is empty, already there or the list is full.
+fn push_sample(sample: &mut Vec<String>, form: String) {
+    if !form.is_empty() && sample.len() < MAX_SAMPLE_ROOTS && !sample.contains(&form) {
+        sample.push(form);
+    }
+}
+
+/// The ids of the MPR features that are FieldWorks inflection classes: the members of the compiled `inflClasses` group.
+fn inflection_class_ids(grammar: &Grammar) -> std::collections::BTreeSet<String> {
+    let mut ids = std::collections::BTreeSet::new();
+    for group in grammar
+        .mpr_groups
+        .iter()
+        .filter(|g| g.name.as_deref() == Some("inflClasses"))
+    {
+        for (index, def) in grammar.mpr_features.iter().enumerate() {
+            let in_group = pg_grammar::model::MprId::try_from(index)
+                .is_ok_and(|id| group.members.contains(id));
+            if in_group {
+                ids.insert(def.xml_id.clone());
+            }
+        }
+    }
+    ids
+}
+
+fn class_info(
+    signature: &ClassSignature,
+    inflection_classes: &std::collections::BTreeSet<String>,
+    sample_roots: Vec<String>,
+) -> ClassInfo {
+    let mut parts = Vec::new();
+    if let Some(pos) = &signature.pos {
+        parts.push(ClassPart {
+            kind: ClassPartKind::Pos,
+            id: pos.id.clone(),
+            name: pos.label.clone(),
+        });
+    }
+    for m in &signature.mpr {
+        parts.push(ClassPart {
+            kind: if inflection_classes.contains(&m.id) {
+                ClassPartKind::InflectionClass
+            } else {
+                ClassPartKind::RuleFeature
+            },
+            id: m.id.clone(),
+            name: m.label.clone(),
+        });
+    }
+    let joined = |kind: ClassPartKind| {
+        parts
+            .iter()
+            .filter(|p| p.kind == kind)
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let name = [
+        ClassPartKind::InflectionClass,
+        ClassPartKind::Pos,
+        ClassPartKind::RuleFeature,
+    ]
+    .into_iter()
+    .map(joined)
+    .find(|name| !name.is_empty())
+    .unwrap_or_else(|| "unnamed class".to_string());
+    ClassInfo {
+        name,
+        parts,
+        sample_roots,
     }
 }
 

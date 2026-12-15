@@ -937,7 +937,15 @@ fn stem_classes(answer: &Value) -> &Vec<Value> {
 fn every_stems_choice_class_is_in_the_inventory_stem_classes() {
     for session in [session(GUESSING), flagged_session(&["posN"])] {
         let inventory = ask(&session, "inventory", json!({}));
-        let listed = stem_classes(&inventory);
+        // A choice's class has no `info`: the inventory item minus `info` is the class.
+        let listed: Vec<Value> = stem_classes(&inventory)
+            .iter()
+            .map(|class| {
+                let mut class = class.clone();
+                class.as_object_mut().unwrap().remove("info");
+                class
+            })
+            .collect();
         assert!(!listed.is_empty(), "{inventory}");
         let proposal = one(&session, "dad");
         assert!(!choices(&proposal).is_empty(), "{proposal}");
@@ -1186,4 +1194,118 @@ fn a_lexicon_revision_change_rebuilds_the_wildcard_parser() {
     let after = one(&session, "dad");
     assert_eq!(after["status"], "accepted", "{after}");
     assert_eq!(lexicon.wildcard_builds(), 2, "the revision moved");
+}
+
+/// Every class carries static `info`, the same on `inventory` and on every `stems` choice; `sampleRoots` hold at most three citation forms.
+#[test]
+fn class_info_is_on_every_class_and_the_same_in_inventory_and_stems() {
+    let session = session(GUESSING);
+    let inventory = ask(&session, "inventory", json!({}));
+    let listed = stem_classes(&inventory);
+    assert!(!listed.is_empty(), "{inventory}");
+    for class in listed {
+        let info = &class["info"];
+        assert!(
+            info["name"].as_str().is_some_and(|name| !name.is_empty()),
+            "{class}"
+        );
+        assert!(
+            info["parts"].as_array().is_some_and(|p| !p.is_empty()),
+            "{class}"
+        );
+        let roots = info["sampleRoots"].as_array().unwrap();
+        assert!(roots.len() <= 3, "{class}");
+        let distinct: std::collections::BTreeSet<&str> =
+            roots.iter().filter_map(Value::as_str).collect();
+        assert_eq!(distinct.len(), roots.len(), "{class}");
+    }
+    // A `stems` reply names each class once in `classInfo`, equal to the inventory's, and its choices carry no `info`.
+    let reply = ask(&session, "stems", json!({"words": ["dad"]}));
+    let proposal = &reply["results"][0];
+    assert!(!proposals(proposal).is_empty(), "{reply}");
+    let by_id = |id: &Value| {
+        listed
+            .iter()
+            .find(|class| &class["id"] == id)
+            .unwrap_or_else(|| panic!("{id} is not in {inventory}"))
+    };
+    for choice in proposals(proposal) {
+        for class in choice["classes"].as_array().unwrap() {
+            assert!(class.get("info").is_none(), "{class}");
+            assert_eq!(
+                reply["classInfo"][class["id"].as_str().unwrap()],
+                by_id(&class["id"])["info"],
+                "{reply}"
+            );
+        }
+    }
+}
+
+/// A reply whose choices share classes carries each class's info once, however many choices and words name it.
+#[test]
+fn a_stems_reply_carries_each_classes_info_once() {
+    let session = session(&grown(4, 0));
+    let reply = ask(
+        &session,
+        "stems",
+        json!({"words": ["dad", "did", "dod", "dadad"]}),
+    );
+    let mut named = Vec::new();
+    for result in reply["results"].as_array().unwrap() {
+        for choice in proposals(result) {
+            for class in choice["classes"].as_array().unwrap() {
+                named.push(class["id"].as_str().unwrap().to_string());
+            }
+        }
+    }
+    let distinct: std::collections::BTreeSet<&String> = named.iter().collect();
+    assert!(
+        named.len() > distinct.len(),
+        "the fixture must name a class more than once: {reply}"
+    );
+    let info = reply["classInfo"].as_object().unwrap();
+    assert_eq!(
+        info.len(),
+        distinct.len(),
+        "one entry per distinct class: {reply}"
+    );
+    for id in &distinct {
+        assert!(info.contains_key(id.as_str()), "{id} has no info: {reply}");
+    }
+    assert!(!reply
+        .to_string()
+        .replace(&reply["classInfo"].to_string(), "")
+        .contains("\"sampleRoots\""));
+}
+
+/// A preview carries `classInfo` for the class of its one choice, keyed by that class's id; a reply without choices carries `{}`.
+#[test]
+fn a_preview_carries_class_info_and_a_reply_without_choices_carries_an_empty_map() {
+    let session = session(GUESSING);
+    let proposal = one(&session, "dad");
+    let class = choices(&proposal)
+        .iter()
+        .find(|c| c["class"]["pos"]["label"] == "N")
+        .expect("a noun choice")["class"]["id"]
+        .clone();
+    let yes = ask(
+        &session,
+        "stems",
+        json!({"word": "dad", "stem": "da", "class": class}),
+    );
+    let info = yes["classInfo"].as_object().expect("classInfo is present");
+    let key = class.as_str().unwrap();
+    assert!(info.contains_key(key), "{yes}");
+    assert_eq!(info.len(), 1, "{yes}");
+    assert!(info[key]["name"].is_string() && info[key]["sampleRoots"].is_array());
+
+    let none = ask(
+        &session,
+        "stems",
+        json!({"word": "dad", "stem": "gg", "class": class}),
+    );
+    assert_eq!(none["classInfo"], json!({}), "{none}");
+    let accepted = ask(&session, "stems", json!({"words": ["ga"]}));
+    assert!(choices(&accepted["results"][0]).is_empty(), "{accepted}");
+    assert_eq!(accepted["classInfo"], json!({}), "{accepted}");
 }

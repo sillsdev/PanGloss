@@ -39,8 +39,10 @@
 //! `--threads N` here maps onto that split by **value**, not by flag presence: `--threads 1`
 //! (the default-shaped case) keeps the exact legacy per-line/`STARTED`/flush loop — preserving
 //! crash-resumability for exactly this kind of long-running resumable batch. `--threads N` for
-//! `N > 1` routes through `pg_parse::hc_parse_batch` and writes the buffered result in original
-//! order with no `STARTED` lines, mirroring `RunParallel` exactly. This is a deliberate Rust-side
+//! `N > 1` routes through `pg_parse::hc_parse_batch_notify` with no `STARTED` lines. Unlike
+//! `RunParallel`, each row is written (and flushed) as soon as every earlier row has been, so a
+//! killed run leaves an in-order prefix (`batch_stream.rs`, #1263); `--stats`
+//! still writes after the last word. This is a deliberate Rust-side
 //! choice (C# keys the split on flag presence; we key it on thread count).
 //!
 //! ## `import` and `.json`/`.fwdata`/`.fwbackup` grammar dispatch
@@ -78,6 +80,7 @@ mod analyze_text_cmd;
 mod batch_query;
 mod batch_result_cache;
 mod batch_rules;
+mod batch_stream;
 mod diagnostics_out;
 mod formats;
 mod output_paths;
@@ -105,11 +108,9 @@ use std::sync::Arc;
 use pg_grammar::compile::CompileDetail;
 use pg_grammar::model::{Grammar, LexEntryId, MRuleId, MorphRuleDef};
 use pg_parse::{
-    hc_parse_batch,
     parse_morph::{project_parse_analysis, PARSE_ANALYSIS_PROFILE, PARSE_ANALYSIS_SCHEMA_VERSION},
     GenMorpheme, Morpher,
 };
-use pg_service::ops::parse::ParseStatus;
 use pg_service::rich_trace;
 use pg_stats::{StatsProfile, WorkCap};
 
@@ -892,39 +893,34 @@ fn parse_batch_with_opts(
     max_threads: usize,
     opts: &pg_parse::ParseOptions,
     parse_counter: &BatchParseCounter,
+    done: &(dyn Fn(usize, &pg_parse::BatchWordOutcome) + Sync),
 ) -> Vec<pg_parse::BatchWordOutcome> {
-    parse_batch_in_order(words, max_threads, |_, word| {
-        let start = Instant::now();
-        parse_counter.record();
-        let outcome = morpher.parse_word_opts(word, opts);
-        let elapsed = start.elapsed();
-        pg_parse::BatchWordOutcome { outcome, elapsed }
-    })
+    parse_batch_in_order(
+        words,
+        max_threads,
+        |_, word| {
+            let start = Instant::now();
+            parse_counter.record();
+            let outcome = morpher.parse_word_opts(word, opts);
+            let elapsed = start.elapsed();
+            pg_parse::BatchWordOutcome { outcome, elapsed }
+        },
+        done,
+    )
 }
 
+/// `done` runs on the worker that parsed word `index`, as soon as its result exists.
 fn parse_batch_in_order<T: Send>(
     words: &[String],
     max_threads: usize,
     parse: impl Fn(usize, &str) -> T + Sync,
+    done: &(dyn Fn(usize, &T) + Sync),
 ) -> Vec<T> {
-    use rayon::prelude::*;
-
-    if words.is_empty() {
-        return Vec::new();
-    }
-    let mut pool_builder = rayon::ThreadPoolBuilder::new().stack_size(1 << 30);
-    if max_threads > 0 {
-        pool_builder = pool_builder.num_threads(max_threads);
-    }
-    let pool = pool_builder
-        .build()
-        .expect("build rayon pool for ordered batch dispatch");
-    pool.install(|| {
-        words
-            .par_iter()
-            .enumerate()
-            .map(|(index, word)| parse(index, word))
-            .collect()
+    let order: Vec<usize> = (0..words.len()).collect();
+    pg_parse::run_in_ticket_order(&order, max_threads, |index| {
+        let result = parse(index, &words[index]);
+        done(index, &result);
+        result
     })
 }
 
@@ -1552,10 +1548,7 @@ fn run_batch_impl(
         })
         .transpose()?;
 
-    let mut parsed = 0u64;
-    let mut skipped = 0u64;
-    let mut capped_words = 0u64;
-    let mut timed_out_words = 0u64;
+    let mut counts = batch_stream::BatchCounts::default();
 
     let t_morpher = Instant::now();
     let morpher = engine_config(
@@ -1676,28 +1669,10 @@ fn run_batch_impl(
             }
             let outcome = result.outcome;
             let elapsed_ms = result.elapsed.as_millis();
-            let status = ParseStatus::of(&outcome).as_str();
-            let signature = match status {
-                "SKIPPED" => {
-                    skipped += 1;
-                    "-".to_string()
-                }
-                "TIMEOUT" => {
-                    timed_out_words += 1;
-                    eprintln!("TIMEOUT\t{i}\t{word}");
-                    "-".to_string()
-                }
-                "CAP" | "MEMCAP" => {
-                    parsed += 1;
-                    capped_words += 1;
-                    eprintln!("{status}\t{i}\t{word}");
-                    outcome.signature()
-                }
-                _ => {
-                    parsed += 1;
-                    outcome.signature()
-                }
-            };
+            let (status, signature, note) = batch_stream::classify(&outcome, i, word, &mut counts);
+            if let Some(note) = note {
+                eprintln!("{note}");
+            }
             // Diagnostic only: raw work total for this word, regardless of whether the cap fired.
             if std::env::var("HC_STEP_STATS").is_ok() {
                 eprintln!("WORK_STEPS\t{i}\t{word}\t{}", outcome.work_steps);
@@ -1909,6 +1884,16 @@ fn run_batch_impl(
             start_idx
         };
         let remaining = &words[start..];
+        let ordered = batch_stream::OrderedRows::new(&mut w, start, flush_each_word);
+        // The parse paths below that take this hook write each row as its word finishes; `--stats` finish all words first and write in the loop after.
+        let stream = |index: usize, r: &pg_parse::BatchWordOutcome| {
+            if let Some(note) =
+                batch_stream::record(&ordered, start + index, &words[start + index], r, row_flags)
+            {
+                eprintln!("{note}");
+            }
+        };
+        let mut streamed = false;
         let mut diagnostic_rows = None;
         let mut batch_reports_rows = None;
         let (results, result_start) = if let Some(collector) = &stats_collector {
@@ -1943,8 +1928,10 @@ fn run_batch_impl(
         } else {
             // Without a lexical pattern the guess branch never runs, so `hc_parse_batch` returns the same rows.
             let results = if let Some(trace) = &diagnostic_run {
-                let (results, rows): (Vec<_>, Vec<_>) =
-                    parse_batch_in_order(remaining, threads, |index, word| {
+                let (results, rows): (Vec<_>, Vec<_>) = parse_batch_in_order(
+                    remaining,
+                    threads,
+                    |index, word| {
                         let started = Instant::now();
                         parse_counter.record();
                         let (outcome, row) = trace.parse(&morpher, &opts, start + index, word);
@@ -1955,14 +1942,19 @@ fn run_batch_impl(
                             },
                             row,
                         )
-                    })
-                    .into_iter()
-                    .unzip();
+                    },
+                    &|index, (r, _)| stream(index, r),
+                )
+                .into_iter()
+                .unzip();
+                streamed = true;
                 diagnostic_rows = Some(rows.into_iter());
                 results
             } else if reports_requested {
-                let (results, spans): (Vec<_>, Vec<_>) =
-                    parse_batch_in_order(remaining, threads, |_, word| {
+                let (results, spans): (Vec<_>, Vec<_>) = parse_batch_in_order(
+                    remaining,
+                    threads,
+                    |_, word| {
                         let started = Instant::now();
                         parse_counter.record();
                         let (outcome, spans) =
@@ -1974,17 +1966,22 @@ fn run_batch_impl(
                             },
                             spans,
                         )
-                    })
-                    .into_iter()
-                    .unzip();
+                    },
+                    &|index, (r, _)| stream(index, r),
+                )
+                .into_iter()
+                .unzip();
+                streamed = true;
                 batch_reports_rows = Some(spans.into_iter());
                 results
             } else if opts.partials != 0
                 || (opts.guess_root && !morpher.lexical_patterns().is_empty())
             {
-                parse_batch_with_opts(&morpher, remaining, threads, &opts, parse_counter)
+                streamed = true;
+                parse_batch_with_opts(&morpher, remaining, threads, &opts, parse_counter, &stream)
             } else {
-                hc_parse_batch(&morpher, remaining, threads)
+                streamed = true;
+                pg_parse::hc_parse_batch_notify(&morpher, remaining, threads, false, &stream)
             };
             (results.into_iter().map(Some).collect(), start)
         };
@@ -2001,38 +1998,9 @@ fn run_batch_impl(
             }
             let word = &words[i];
             let elapsed_ms = r.elapsed.as_millis();
-            let status = ParseStatus::of(&r.outcome).as_str();
-            let signature = match status {
-                "SKIPPED" => {
-                    skipped += 1;
-                    "-".to_string()
-                }
-                "TIMEOUT" => {
-                    timed_out_words += 1;
-                    eprintln!("TIMEOUT\t{i}\t{word}");
-                    "-".to_string()
-                }
-                "CAP" | "MEMCAP" => {
-                    parsed += 1;
-                    capped_words += 1;
-                    eprintln!("{status}\t{i}\t{word}");
-                    r.outcome.signature()
-                }
-                _ => {
-                    parsed += 1;
-                    r.outcome.signature()
-                }
-            };
-            write_batch_row(
-                &mut w,
-                i,
-                word,
-                elapsed_ms,
-                status,
-                &signature,
-                BatchRowTail::new(row_flags, &r.outcome),
-            )
-            .map_err(|e| e.to_string())?;
+            if !streamed {
+                stream(i - start, &r);
+            }
             if let Some(analyses_w) = analyses_w.as_mut() {
                 let word_reports = batch_reports_rows.as_mut().and_then(|rows| rows.next());
                 write_parse_analysis_row_spans(
@@ -2056,6 +2024,7 @@ fn run_batch_impl(
                 .map_err(|e| e.to_string())?;
             }
         }
+        counts.add(&batch_stream::OrderedRows::finish(ordered)?);
     }
     let parse_elapsed_ms = t_parse.elapsed().as_secs_f64() * 1e3;
     w.flush().map_err(|e| e.to_string())?;
@@ -2069,10 +2038,10 @@ fn run_batch_impl(
     eprintln!("PARSEELAPSED\tengine={timing_engine}\telapsed_ms={parse_elapsed_ms:.3}");
     eprintln!(
         "batch complete: {} words parsed ({} skipped), {} hit a search cap, {} timed out [threads={}]",
-        parsed,
-        skipped,
-        capped_words,
-        timed_out_words,
+        counts.parsed,
+        counts.skipped,
+        counts.capped,
+        counts.timed_out,
         threads,
     );
     if let Some((stats_cache, manifest_path)) = stats_cache {

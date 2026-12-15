@@ -22,16 +22,9 @@
 //! (plan §7, §8 layer 3; enforced by `pg-parse/tests/batch_determinism.rs`).
 //!
 //! ## Scheduling
-//! Words are dispatched **longest-surface-first** into rayon's work-stealing queue (plan §7,
-//! Phase 8a: cut packing slack 2.9× → 1.36× in the C# work) — a scheduling optimization (start
-//! the slow/heavy words first so they don't straggle at the tail), not a correctness requirement.
-//! Results are written into a pre-sized `Vec<Option<_>>` — each slot touched by exactly one
-//! parallel task, no locking — then reindexed to original position in a final sequential pass, so
-//! output order is independent of both completion order and thread count.
+//! Words are handed out one at a time from a shared ticket counter (`run_in_ticket_order`), longest-surface-first for `hc_parse_batch` (plan §7, Phase 8a: cut packing slack 2.9× → 1.36× in the C# work — a scheduling optimization, not a correctness requirement) or in input order for `hc_parse_batch_notify` without `longest_first`. Each result goes into its own slot, then the result vector is indexed by original position, so output order is independent of both completion order and thread count.
 
 use std::time::{Duration, Instant};
-
-use rayon::prelude::*;
 
 use crate::morpher::Morpher;
 use crate::ParseOutcome;
@@ -39,7 +32,7 @@ use crate::ParseOutcome;
 /// Stack size for each rayon pool worker thread; matches `pg-cli::main`'s main-thread worker stack, since the same recursion-depth risk applies to pool threads.
 const WORKER_STACK_SIZE: usize = 1 << 30; // 1 GiB
 
-/// A magic sentinel word that panics only when this crate is built with the `test-panic-hook` feature (off by default). Its sole consumer is `pg-ffi`'s abort-safety test, which needs a real panic raised inside a rayon worker thread on this exact production call path to prove `catch_unwind` at the FFI boundary actually catches an unwind crossing a `par_iter` join point. Embedded NUL bytes make it un-typeable by accident and impossible to collide with any real corpus word.
+/// A magic sentinel word that panics only when this crate is built with the `test-panic-hook` feature (off by default). Its sole consumer is `pg-ffi`'s abort-safety test, which needs a real panic raised inside a rayon worker thread on this exact production call path to prove `catch_unwind` at the FFI boundary actually catches an unwind crossing a rayon scope. Embedded NUL bytes make it un-typeable by accident and impossible to collide with any real corpus word.
 #[cfg(feature = "test-panic-hook")]
 pub const TEST_PANIC_WORD: &str = "\u{0}__hc_test_panic_hook__\u{0}";
 
@@ -75,6 +68,17 @@ pub fn hc_parse_batch(
     words: &[String],
     max_threads: usize,
 ) -> Vec<BatchWordOutcome> {
+    hc_parse_batch_notify(morpher, words, max_threads, true, &|_, _| {})
+}
+
+/// `hc_parse_batch`, with `done(index, outcome)` called on the worker thread as soon as word `index` of `words` has its outcome, in completion order. `longest_first` keeps the longest-surface-first dispatch; without it words start in input order (one ticket at a time), so early results arrive early for a caller that writes rows in order.
+pub fn hc_parse_batch_notify(
+    morpher: &Morpher,
+    words: &[String],
+    max_threads: usize,
+    longest_first: bool,
+    done: &(dyn Fn(usize, &BatchWordOutcome) + Sync),
+) -> Vec<BatchWordOutcome> {
     let n = words.len();
     if n == 0 {
         return Vec::new();
@@ -82,38 +86,62 @@ pub fn hc_parse_batch(
 
     // Longest-surface-first dispatch order; sorting indices (not the words themselves) is what lets the result carry original position independent of this order.
     let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by_key(|&i| std::cmp::Reverse(words[i].chars().count()));
+    if longest_first {
+        order.sort_by_key(|&i| std::cmp::Reverse(words[i].chars().count()));
+    }
 
+    run_in_ticket_order(&order, max_threads, |orig_idx| {
+        test_panic_if_requested(&words[orig_idx]);
+        let start = Instant::now();
+        let outcome = morpher.parse_word(&words[orig_idx]);
+        let elapsed = start.elapsed();
+        let finished = BatchWordOutcome { outcome, elapsed };
+        done(orig_idx, &finished);
+        finished
+    })
+}
+
+/// Runs `work(i)` for every `i` in `order` (a permutation of `0..order.len()`) on a pool of `max_threads` (`0` = rayon's default) and returns the results by `i`. Each worker takes the next ticket from a shared counter, so items start in `order` and at most the thread count of them are ahead of the earliest unfinished one.
+pub fn run_in_ticket_order<T: Send>(
+    order: &[usize],
+    max_threads: usize,
+    work: impl Fn(usize) -> T + Sync,
+) -> Vec<T> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+
+    let n = order.len();
+    if n == 0 {
+        return Vec::new();
+    }
     let mut pool_builder = rayon::ThreadPoolBuilder::new().stack_size(WORKER_STACK_SIZE);
     if max_threads > 0 {
         pool_builder = pool_builder.num_threads(max_threads);
     }
     let pool = pool_builder
         .build()
-        .expect("build rayon pool for hc_parse_batch");
-
-    // Phase 1 (parallel): each task writes exactly one slot of `scratch` via a disjoint mutable borrow (`zip`), no unsafe, no locking.
-    let mut scratch: Vec<Option<BatchWordOutcome>> = (0..n).map(|_| None).collect();
-    pool.install(|| {
-        order
-            .par_iter()
-            .zip(scratch.par_iter_mut())
-            .for_each(|(&orig_idx, slot)| {
-                test_panic_if_requested(&words[orig_idx]);
-                let start = Instant::now();
-                let outcome = morpher.parse_word(&words[orig_idx]);
-                let elapsed = start.elapsed();
-                *slot = Some(BatchWordOutcome { outcome, elapsed });
+        .expect("build rayon pool for ordered batch dispatch");
+    let slots: Vec<Mutex<Option<T>>> = (0..n).map(|_| Mutex::new(None)).collect();
+    let next = AtomicUsize::new(0);
+    pool.scope(|scope| {
+        for _ in 0..pool.current_num_threads() {
+            scope.spawn(|_| loop {
+                let ticket = next.fetch_add(1, Ordering::Relaxed);
+                let Some(&index) = order.get(ticket) else {
+                    break;
+                };
+                let result = work(index);
+                *slots[index].lock().unwrap_or_else(|p| p.into_inner()) = Some(result);
             });
+        }
     });
-
-    // Phase 2 (sequential, cheap): reindex rank-order scratch back to original word order.
-    let mut out: Vec<Option<BatchWordOutcome>> = (0..n).map(|_| None).collect();
-    for (rank, &orig_idx) in order.iter().enumerate() {
-        out[orig_idx] = scratch[rank].take();
-    }
-    out.into_iter()
+    slots
+        .into_iter()
         .enumerate()
-        .map(|(i, s)| s.unwrap_or_else(|| panic!("hc_parse_batch: index {i} produced no result")))
+        .map(|(i, slot)| {
+            slot.into_inner()
+                .unwrap_or_else(|p| p.into_inner())
+                .unwrap_or_else(|| panic!("run_in_ticket_order: index {i} produced no result"))
+        })
         .collect()
 }

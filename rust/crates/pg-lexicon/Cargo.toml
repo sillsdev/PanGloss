@@ -28,6 +28,7 @@ pg-featstruct.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 sha2 = "0.10"
+unicode-normalization.workspace = true
 schemars = { workspace = true, optional = true }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 getrandom = { version = "0.3", features = ["wasm_js"] }

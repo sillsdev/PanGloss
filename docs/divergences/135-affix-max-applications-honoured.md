@@ -19,7 +19,7 @@ A project that sets the key to N > 1 (up to 10) parses words that stack that aff
 
 Both match what the C# loader will do once it reads the key, and are pinned by tests in `pg-grammar/tests/affix_max_applications.rs`.
 
-- **A template-slot rule ignores the count.** A slot rule is visited once per slot, so a count on an affix that fills a template slot is a no-op.
+- **A template-slot rule and a Clitics-stratum rule take the count like any rule.** A template walk fills each slot once, so a slot rule reaches count 2 only when a stratum rule applies between its two uses and the unordered stratum re-walks the template (`katmuishmu` parses, `katmumu` and `katmuishmuishmu` do not). A clitic rule on the Clitics stratum caps the same way (`kattiti` parses, `kattititi` does not). This is the reference's result (fpc `affix-multiple-application`, 884c92f), pinned by `pg-parse/tests/slot_clitic_multiple_application.rs` (#1277).
 - **A merged MSA takes the count of its representative only.** With `MergeMSAs` on (the default), a group of equal MSAs loads as one rule keyed by the representative MSA (`HCLoader.RepresentativeMSA`), so a count authored on a non-representative member is dropped. With `MergeMSAs` off, each equal MSA applies its own count. Authors of the key should key on the representative.
 
 ## The clamp (mirrors FieldWorks #1263)

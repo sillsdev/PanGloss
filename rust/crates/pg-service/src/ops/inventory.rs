@@ -9,7 +9,7 @@ use web_time::Instant;
 
 use crate::bounds::{Bounds, DEFAULT_MAX_WORK, DEFAULT_WORD_TIMEOUT_MS};
 use crate::envelope::{ErrorBody, OpRequest};
-use crate::ops::stems::StemClass;
+use crate::ops::stems::{StemClass, StemClassEntry};
 use crate::session::Session;
 use crate::stop::StopReason;
 
@@ -78,7 +78,7 @@ pub struct InventoryAnswer {
     pub features: Vec<FeatureEntry>,
     /// The classes an added stem can be stored in, the `class` of a `stems` choice, by the same ids. Absent when the grammar cannot hold added stems (`stems` answers `lexicon_unavailable` for it).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stem_classes: Option<Vec<StemClass>>,
+    pub stem_classes: Option<Vec<StemClassEntry>>,
 }
 
 /// The `interfaces.serveOps.inventory` capability object; derived from the same constants the handler uses.
@@ -93,7 +93,7 @@ pub fn describe() -> Value {
         "classFields": ["token", "name", "fullName", "id", "kind"],
         "featureFields": ["name", "id", "values"],
         "answer": ["complete", "stopReason", "classes", "features", "stemClasses"],
-        "stemClassFields": ["id", "pos", "features", "mpr", "canonicalEncoding", "entryCount", "properNoun"],
+        "stemClassFields": ["id", "pos", "features", "mpr", "canonicalEncoding", "entryCount", "properNoun", "info"],
         "classToken": "the text between the brackets of [token] in a match pattern: the class name, else its XML id when the name is empty, repeated by an earlier class, or not writable in brackets; null when neither spelling reaches the class",
         "work": "one unit per class, per feature value and per stem class listed",
     })
@@ -182,12 +182,18 @@ pub(crate) fn run(
 
     // The same catalog `stems` reads, so a choice's class id is always listed here.
     let stem_classes = session.lexicon().ok().map(|lexicon| {
+        let infos = lexicon.class_infos();
         let mut listed = Vec::new();
         for signature in lexicon.catalog().signatures() {
             if !meter.spend(1) {
                 break;
             }
-            listed.push(StemClass::new(g, signature.clone()));
+            let class = StemClass::new(g, signature.clone());
+            // The table is built from the same catalog, so every listed class has an entry.
+            let info = infos.get(&signature.id).cloned();
+            debug_assert!(info.is_some(), "a catalog class has no info");
+            let info = info.unwrap_or_default();
+            listed.push(StemClassEntry { class, info });
         }
         listed
     });

@@ -637,6 +637,10 @@ export type StopReason =
  */
 export type ClassKind = "segment" | "feature";
 /**
+ * What a [`ClassPart`] is: the part of speech, a FieldWorks inflection class, or any other MPR feature of the class.
+ */
+export type ClassPartKind = "pos" | "inflectionClass" | "ruleFeature";
+/**
  * Why a word has no segmentation.
  */
 export type WordReason = "no_character_definition" | "boundary_in_unmarked_word" | "unexpected_boundary";
@@ -677,7 +681,7 @@ export type ScreenState = "used" | "unavailable" | "refused";
 /**
  * The answer to `stems`: a proposals batch, or the one preview.
  */
-export type StemsBody = StemsBatch | StemsAnswer;
+export type StemsBody = StemsBatch | StemsPreview;
 /**
  * Why a proposal has no choices when `status` alone does not say.
  */
@@ -1317,7 +1321,7 @@ export interface InventoryAnswer {
   /**
    * The classes an added stem can be stored in, the `class` of a `stems` choice, by the same ids. Absent when the grammar cannot hold added stems (`stems` answers `lexicon_unavailable` for it).
    */
-  stemClasses?: StemClass[] | null;
+  stemClasses?: StemClassEntry[] | null;
   stopReason?: StopReason | null;
 }
 /**
@@ -1343,19 +1347,48 @@ export interface FeatureEntry {
   values: string[];
 }
 /**
- * A class as the roots file holds it, plus what the grammar knows about its part of speech.
+ * A class of `inventory.stemClasses`: the class and its static info.
  */
-export interface StemClass {
+export interface StemClassEntry {
   canonicalEncoding: string;
   entryCount: number;
   features: CanonicalFeature[];
   id: string;
+  /**
+   * What names the class for a user: its name, the parts of it, and example roots. `stems` answers carry the same object once per class in `classInfo`.
+   */
+  info: ClassInfo;
   mpr: AuthoredRef[];
   pos?: AuthoredRef | null;
   /**
    * True when the class's part of speech, or one above it, is GOLD ProperNoun in the project. Absent means unknown or not a proper noun.
    */
   properNoun?: boolean | null;
+}
+/**
+ * What a user needs to name a class: its name, the parts the name is made of, and a few roots to recognise it by.
+ */
+export interface ClassInfo {
+  /**
+   * The inflection-class name users know (`class 9/10`); with no inflection class, the part of speech, else the project's rule features, else `unnamed class`.
+   */
+  name: string;
+  /**
+   * The part of speech, then each inflection class and rule feature of the class, in the order of `mpr`.
+   */
+  parts: ClassPart[];
+  /**
+   * At most three citation forms (NFC, distinct) of roots in this class: the grammar's own first, in grammar order, then added stems in spelling order.
+   */
+  sampleRoots: string[];
+}
+/**
+ * One authored part of a class name.
+ */
+export interface ClassPart {
+  id: string;
+  kind: ClassPartKind;
+  name: string;
 }
 /**
  * The answer to `match`.
@@ -1775,6 +1808,12 @@ export interface Suggestion {
  */
 export interface StemsBatch {
   /**
+   * The info of every class a choice in `results` names, once each, by `class.id`; `{}` when there are no choices.
+   */
+  classInfo: {
+    [k: string]: ClassInfo;
+  };
+  /**
    * False when a deadline or cancel ended the request before every word was answered; a word whose own search stopped on a work or memory bound is still a result, with its own `complete`.
    */
   complete: boolean;
@@ -1843,6 +1882,21 @@ export interface StemChoice {
   stem: string;
 }
 /**
+ * A class as the roots file holds it, plus what the grammar knows about its part of speech.
+ */
+export interface StemClass {
+  canonicalEncoding: string;
+  entryCount: number;
+  features: CanonicalFeature[];
+  id: string;
+  mpr: AuthoredRef[];
+  pos?: AuthoredRef | null;
+  /**
+   * True when the class's part of speech, or one above it, is GOLD ProperNoun in the project. Absent means unknown or not a proper noun.
+   */
+  properNoun?: boolean | null;
+}
+/**
  * The parse a stem yields, in surface order.
  */
 export interface StemParse {
@@ -1854,6 +1908,50 @@ export interface StemParse {
    * The position of the added stem in `morphemes`; absent when the parser names none.
    */
   rootIndex?: number | null;
+}
+/**
+ * The answer to a preview: the word's answer and the info of its class.
+ */
+export interface StemsPreview {
+  /**
+   * A proposal: one choice per stem, every one found (at most `limit` when the request names it), best first: fewest morphemes, then the most entries in its best class, then the class id, then the stem. A preview: the one stem, with the one class, when the word parses with them, else empty.
+   */
+  choices: StemChoice[];
+  /**
+   * The info of each class a choice names, by `class.id`; `{}` when there are no choices.
+   */
+  classInfo: {
+    [k: string]: ClassInfo;
+  };
+  /**
+   * With `stopReason` `classes_capped`: how many (analysis word, class) pairs were not tried.
+   */
+  classesNotTried?: number | null;
+  /**
+   * True when the search finished.
+   */
+  complete: boolean;
+  /**
+   * The form of the word that was searched: as written, or its lowercase when the written form is outside the orthography.
+   */
+  form: CaseForm;
+  /**
+   * What cut a parse short or the search list: `capped`, `capture_capped`, `timed_out`, `invalid_shape`, `classes_capped`, `stems_unwritable`, `hidden_segments_left_out`.
+   */
+  limits: string[];
+  /**
+   * Why there is nothing to add, when `status` is `accepted`.
+   */
+  reason?: StemsReason | null;
+  status: StemsStatus;
+  /**
+   * Why the search stopped early: `deadline`, `cancelled`, `work_limit`, `memory_limit`, `max_choices` or `classes_capped`.
+   */
+  stopReason?: StopReason | null;
+  /**
+   * The word in NFC.
+   */
+  word: string;
 }
 /**
  * The answer to `lexicon`: the lexicon's own import report, then what a client needs to show the result.
@@ -1946,6 +2044,10 @@ export interface ScreenBuild {
    * `built`; `refused` (the cascade was not built, or the screen refused its layer tables), in which case every word is `undecided` with `reason`; or `stopped` (the request was cancelled or ran out of time while the cascade built), in which case `reason` is the stop reason and no row is returned; the build goes on in the background, so a later request finds it done.
    */
   status: string;
+  /**
+   * How the template stage stands on a built screen: `built`, `none` (no suffix-only template stratum), `none (vacuous)` (such strata exist but allow every rule sequence the plain screen does, so no stage is built), `none (short templates)` (no template has three or more slots, so the stage would cost more start-up than it saves), or the code that refused it, in which case the plain screen answers alone.
+   */
+  templateStage?: string | null;
 }
 /**
  * Rows per outcome.

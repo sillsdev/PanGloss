@@ -612,6 +612,10 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--template-stage",
+                  "takes_value": true
+                },
+                {
                   "name": "--query",
                   "takes_value": true
                 },
@@ -1632,7 +1636,8 @@
                   "mpr",
                   "canonicalEncoding",
                   "entryCount",
-                  "properNoun"
+                  "properNoun",
+                  "info"
                 ],
                 "stopReasons": [
                   "work_limit",
@@ -1891,6 +1896,14 @@
                     "morphemes",
                     "rootIndex"
                   ]
+                },
+                "classInfo": {
+                  "fields": [
+                    "name",
+                    "parts",
+                    "sampleRoots"
+                  ],
+                  "keyedBy": "classes[].id, byte for byte"
                 },
                 "defaults": {
                   "timeoutMs": 1000
