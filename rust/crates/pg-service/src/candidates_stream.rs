@@ -6,9 +6,7 @@ use std::collections::{BinaryHeap, HashMap, HashSet};
 use super::{edit1_with, units, Alphabet, Candidate, Kind};
 use crate::cost_table::CostTable;
 
-/// Edit-2 candidates by (cost, form), cheapest first, each at its lowest cost.
-///
-/// Parents (the edit-1 words) are expanded cheapest first. A child costs its parent's cost plus one edit, which is at least the cheapest edit, so once the next parent to expand could not make a child as cheap, every pending child below that is final and is handed out. The order is exactly the sorted pool's.
+/// Edit-2 candidates in the sorted pool's (cost, form) order, made one cheapest parent at a time.
 pub(crate) struct CostedStream<'a, F: FnMut() -> bool> {
     alphabet: &'a Alphabet,
     seen: &'a HashSet<String>,
