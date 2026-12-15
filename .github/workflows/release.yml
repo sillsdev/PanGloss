@@ -438,12 +438,54 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+  # The browser wasm: the same package script, smoke and size budget as rust-ci's wasm-js-smoke job (docs/development/wasm-size-budget.md).
+  wasm:
+    name: pangloss-wasm
+    needs: [resolve, gates, windows-check, windows]
+    if: ${{ !failure() && !cancelled() && (inputs.assets_only || (needs.windows-check.result == 'success' && (needs.windows.result == 'success' || needs.windows.result == 'skipped'))) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.source_sha }}
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.126
+          fallback: none
+      - name: Install wasm-opt
+        run: npm install --prefix "$RUNNER_TEMP/binaryen" binaryen@132.0.0 && echo "$RUNNER_TEMP/binaryen/node_modules/binaryen/bin" >> "$GITHUB_PATH"
+      - name: Build, smoke and size-check the wasm package
+        working-directory: rust
+        run: bash tools/wasm-size-budget.sh check
+      - name: Stage the wasm asset
+        run: |
+          set -euo pipefail
+          dist="$RUNNER_TEMP/release-assets"
+          mkdir -p "$dist"
+          tar -czf "$dist/pangloss-wasm.tgz" -C rust/target/wasm-size/web .
+          sha256sum "$dist/pangloss-wasm.tgz" | awk '{print $1}' > "$dist/pangloss-wasm.tgz.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pangloss-wasm
+          path: ${{ runner.temp }}/release-assets/*
+          if-no-files-found: error
+          overwrite: true
+
   publish:
     name: verify and publish release
-    needs: [resolve, gates, build]
+    needs: [resolve, gates, build, wasm]
     # build is downstream of the possibly skipped windows job; without a status function GitHub
     # propagates that skip to publish and the run reports success with nothing published.
-    if: ${{ !failure() && !cancelled() && needs.resolve.result == 'success' && (inputs.assets_only || needs.gates.result == 'success') && needs.build.result == 'success' }}
+    if: ${{ !failure() && !cancelled() && needs.resolve.result == 'success' && (inputs.assets_only || needs.gates.result == 'success') && needs.build.result == 'success' && needs.wasm.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -483,6 +525,7 @@ jobs:
             pangloss-alpine-arm64 pangloss-alpine-arm64.sha256
             pangloss-linux-armhf pangloss-linux-armhf.sha256
             pangloss.exe pangloss.exe.sha256
+            pangloss-wasm.tgz pangloss-wasm.tgz.sha256
             THIRD_PARTY_NOTICES.md THIRD_PARTY_NOTICES.md.sha256
           )
           mapfile -t expected < <(printf '%s\n' "${expected_files[@]}" | sort)
@@ -493,7 +536,7 @@ jobs:
             exit 1
           fi
 
-          for asset in pangloss-win-x64.exe pangloss-linux-x64 pangloss-linux-arm64 pangloss-osx-arm64 pangloss-osx-x64 pangloss-win-arm64.exe pangloss-alpine-x64 pangloss-alpine-arm64 pangloss-linux-armhf pangloss.exe THIRD_PARTY_NOTICES.md; do
+          for asset in pangloss-win-x64.exe pangloss-linux-x64 pangloss-linux-arm64 pangloss-osx-arm64 pangloss-osx-x64 pangloss-win-arm64.exe pangloss-alpine-x64 pangloss-alpine-arm64 pangloss-linux-armhf pangloss.exe pangloss-wasm.tgz THIRD_PARTY_NOTICES.md; do
             actual_hash="$(sha256sum "release-assets/$asset" | cut -d ' ' -f 1)"
             recorded_hash="$(cat "release-assets/$asset.sha256")"
             if [[ ! "$recorded_hash" =~ ^[0-9a-f]{64}$ || "$recorded_hash" != "$actual_hash" ]]; then
@@ -570,6 +613,7 @@ jobs:
               "pangloss-alpine-arm64", "pangloss-alpine-arm64.sha256",
               "pangloss-linux-armhf", "pangloss-linux-armhf.sha256",
               "pangloss.exe", "pangloss.exe.sha256",
+              "pangloss-wasm.tgz", "pangloss-wasm.tgz.sha256",
               "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md.sha256",
           }
           assets = release.get("assets", [])

@@ -288,6 +288,12 @@ jobs:
         env:
           # pg.ps1 requires sccache on Linux; these jobs do not install it, so they opt out in plain sight (pg.ps1 prints a warning line).
           PANGLOSS_SCCACHE: 'off'
+      # The release wasm a host ships, after wasm-bindgen and wasm-opt, must stay within rust/tools/wasm-size-budget.json (#1267). To raise it on purpose, see rust/tools/wasm-size-budget.js.
+      - name: Install wasm-opt
+        run: npm install --prefix "$RUNNER_TEMP/binaryen" binaryen@132.0.0 && echo "$RUNNER_TEMP/binaryen/node_modules/binaryen/bin" >> "$GITHUB_PATH"
+      - name: Shipped wasm passes the smoke and stays within its brotli size budget
+        working-directory: rust
+        run: bash tools/wasm-size-budget.sh check
       # The live cascade runtime must build for the browser without the compiler (ADR 0019).
       - name: Cascade runtime builds for wasm32
         working-directory: rust

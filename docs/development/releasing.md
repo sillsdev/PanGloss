@@ -74,7 +74,7 @@ starts `.github/workflows/release.yml`, which requires that run to be green (a `
 that bypassed the queue) and polls only while it is still going. Release does not re-run lint, build + test or FST on that commit. Before building, release preflight confirms the tag commit is reachable
 from `origin/main`, the tag is annotated and matches the workspace version, `Cargo.lock` passes
 locked metadata validation, and the changelog has the version section. The workflow then runs
-`rust-gates.yml` with release gates only (version, WordMaker parity and conformance), builds and smoke-checks nine platform binaries (each runs `--version` and a tiny parse of a committed grammar; the Alpine ones inside an alpine container and the armhf one under qemu-user, see below), checks the release files and their values, and publishes a GitHub release on the existing tag. The release has these files, each with a `.sha256` file holding the bare lowercase hex digest:
+`rust-gates.yml` with release gates only (version, WordMaker parity and conformance), builds and smoke-checks nine platform binaries and the browser wasm package (each runs `--version` and a tiny parse of a committed grammar; the Alpine ones inside an alpine container and the armhf one under qemu-user, see below), checks the release files and their values, and publishes a GitHub release on the existing tag. The release has these files, each with a `.sha256` file holding the bare lowercase hex digest:
 
 | File | Target | GitHub-hosted runner |
 |---|---|---|
@@ -87,6 +87,7 @@ locked metadata validation, and the changelog has the version section. The workf
 | `pangloss-alpine-x64` | `x86_64-unknown-linux-musl` (static) | `ubuntu-22.04` with `musl-tools` |
 | `pangloss-alpine-arm64` | `aarch64-unknown-linux-musl` (static) | `ubuntu-22.04-arm` with `musl-tools` |
 | `pangloss-linux-armhf` | `armv7-unknown-linux-gnueabihf` | `ubuntu-22.04`, cross-compiled with `gcc-arm-linux-gnueabihf` |
+| `pangloss-wasm.tgz` | `wasm32-unknown-unknown` | `ubuntu-24.04`; browser package from `rust/tools/wasm-package.sh`, smoke-tested and size-budgeted, see [wasm size budget](wasm-size-budget.md) |
 
 These match the platforms VS Code ships for. The Alpine files are fully static (musl, with the bundled SQLite and mimalloc built by
 `musl-gcc`), so they run on any Linux, not only Alpine; the smoke test runs them in `alpine:3.20`, which has no glibc. The armhf file is a
