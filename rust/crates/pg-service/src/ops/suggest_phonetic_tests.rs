@@ -19,6 +19,10 @@ const BASELINE: &str = include_str!("../../tests/data/suggest-phonetic-off-basel
 #[cfg(feature = "screen")]
 const TIES: &str = include_str!("../../tests/data/suggest-phonetic-ties.xml");
 
+/// Roots `tak`, `kat`, `kad`, `dat` and `cad`, and the rules t-to-d and k-to-c: every pair side is one letter.
+#[cfg(feature = "screen")]
+const SINGLE: &str = include_str!("../../tests/data/suggest-phonetic-single.xml");
+
 #[cfg(feature = "screen")]
 fn ties_session() -> Session {
     Session::open_hc_xml(TIES, EngineConfig::cli().with_guess(Some(true))).unwrap()
@@ -376,5 +380,90 @@ fn a_one_change_list_past_its_cap_says_so_in_limits() {
         let answer = ask(&session, request);
         let limits = answer["results"][0]["limits"].to_string();
         assert!(limits.contains("phonetic_one_change_capped"), "{answer}");
+    }
+}
+
+/// How many words tier 1.5 and edit 2 put to the per-candidate screen: the whole request's less the maxEdits 1 request's, which has no such tier.
+#[cfg(feature = "screen")]
+fn tier_1_5_per_candidate_asks(session: &Session, word: &str, table: Option<&Value>) -> usize {
+    use crate::verdict::asked;
+    let mut counts = [0usize; 2];
+    for (at, edits) in [1u64, 2].into_iter().enumerate() {
+        let mut request = json!({"word": word, "maxEdits": edits});
+        if let Some(table) = table {
+            request["costTable"] = table.clone();
+        }
+        asked::record();
+        ask(session, request);
+        counts[at] = asked::per_candidate_count();
+        let _ = asked::take();
+    }
+    counts[1] - counts[0]
+}
+
+#[cfg(feature = "screen")]
+#[test]
+fn one_letter_pairs_keep_the_edit_2_ball_through_tier_1_5() {
+    let single = Session::open_hc_xml(SINGLE, EngineConfig::cli().with_guess(Some(true))).unwrap();
+    let table = free_slip();
+    let mut phonetic_two = 0;
+    for word in ["tac", "dak", "cat", "kcd", "ttc"] {
+        for table in [None, Some(&table)] {
+            assert_eq!(
+                tier_1_5_per_candidate_asks(&single, word, table),
+                0,
+                "{word}: tier 1.5 and edit 2 are the ball's"
+            );
+            let mut request = json!({"word": word, "maxEdits": 2});
+            if let Some(table) = table {
+                request["costTable"] = table.clone();
+            }
+            phonetic_two += rows(&ask(&single, request))
+                .iter()
+                .filter(|r| r.1 == "phonetic" && r.2 == 2)
+                .count();
+        }
+    }
+    assert!(
+        phonetic_two > 0,
+        "tier 1.5 found words, so the test reads it"
+    );
+}
+
+#[cfg(feature = "screen")]
+#[test]
+fn a_multigraph_pair_screens_tier_1_5_candidate_by_candidate() {
+    // `ch` against `c` and `h`: a word of that tier may lie past the ball, so the ball ends before it.
+    let session = session();
+    for table in [None, Some(&free_slip())] {
+        assert!(tier_1_5_per_candidate_asks(&session, "cac", table) > 0);
+    }
+}
+
+#[cfg(feature = "screen")]
+#[test]
+fn the_ball_kept_for_tier_1_5_answers_as_the_candidate_by_candidate_screen_does() {
+    let single = Session::open_hc_xml(SINGLE, EngineConfig::cli().with_guess(Some(true))).unwrap();
+    let table = free_slip();
+    for word in ["tac", "dak", "cat", "kcd", "ttc", "dd"] {
+        for with_table in [false, true] {
+            let mut line = json!({"word": word, "maxEdits": 2, "maxSuggestions": 50});
+            if with_table {
+                line["costTable"] = table.clone();
+            }
+            let request: super::SuggestRequest = serde_json::from_value(line).unwrap();
+            let cancel = CancelToken::new();
+            let bounds = crate::bounds::Bounds::unbounded(&cancel);
+            let ball = super::run_with(&single, &request, &bounds, true).unwrap();
+            let each = super::run_with(&single, &request, &bounds, false).unwrap();
+            let strip = |answer: &super::SuggestAnswer| {
+                let mut value = serde_json::to_value(answer).unwrap();
+                let group = &mut value["results"][0];
+                group.as_object_mut().unwrap().remove("limits");
+                group.as_object_mut().unwrap().remove("screenedOut");
+                value
+            };
+            assert_eq!(strip(&ball), strip(&each), "{word} table={with_table}");
+        }
     }
 }

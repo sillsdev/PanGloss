@@ -356,6 +356,15 @@ struct Search<'a> {
     /// The ball screen's survivors for the edit tier now running; `None` screens candidate by candidate.
     #[cfg(feature = "screen")]
     ball: Option<crate::screen::BallFilter>,
+    /// Tier 1.5 built the edit-2 ball ahead of edit 2 and kept it for both tiers.
+    #[cfg(feature = "screen")]
+    ball_two: bool,
+    /// While set, a ball that cannot decide keeps its `limits` code in `held_notes` instead of reporting it.
+    #[cfg(feature = "screen")]
+    hold_notes: bool,
+    /// The codes an early edit-2 ball held back until edit 2 is reached, where a late ball would have reported them.
+    #[cfg(feature = "screen")]
+    held_notes: Vec<String>,
 }
 
 impl<'a> Search<'a> {
@@ -390,6 +399,12 @@ impl<'a> Search<'a> {
             use_ball: screening.ball,
             #[cfg(feature = "screen")]
             ball: None,
+            #[cfg(feature = "screen")]
+            ball_two: false,
+            #[cfg(feature = "screen")]
+            hold_notes: false,
+            #[cfg(feature = "screen")]
+            held_notes: Vec::new(),
         }
     }
 
@@ -415,67 +430,6 @@ impl<'a> Search<'a> {
         }
     }
 
-    /// Runs the ball screen, for at most `limit`, ahead of the edit tier that follows. A cancel or the request's own deadline latches the stop; a ball that overran only its `limit`, or cannot decide, leaves the tier on the per-candidate screen.
-    #[cfg(feature = "screen")]
-    fn ball_screen(&mut self, word: &str, alphabet: &Alphabet, edits: u8, limit: Duration) {
-        use crate::screen::Ball;
-        self.ball = None;
-        if !self.use_ball || self.screen != ScreenState::Used || self.stop_now() {
-            return;
-        }
-        // `screen_state` built it, so this only reads the kept one.
-        let Ok(screen) = self.session.screen(&pg_cascade::Interrupt::never()) else {
-            return;
-        };
-        let budget = limit.min(self.remaining());
-        match screen.ball_filter(word, edits, alphabet, self.bounds, budget) {
-            Ball::Filter(filter) => self.ball = Some(filter),
-            Ball::Undecided(why) => self.note(why.limit_code().to_string()),
-            Ball::Stopped => {
-                if self.bounds.is_cancelled() {
-                    self.stop = Some(StopReason::Cancelled);
-                } else if self.remaining().is_zero() {
-                    self.stop = Some(StopReason::Deadline);
-                } else {
-                    self.note("ball_stopped".to_string());
-                }
-            }
-        }
-    }
-
-    #[cfg(not(feature = "screen"))]
-    fn ball_screen(&mut self, _word: &str, _alphabet: &Alphabet, _edits: u8, _limit: Duration) {}
-
-    /// Ends the ball for the tiers that follow: a phonetic word need not lie within the ball's edit distance, and the ball excludes whatever it does not hold.
-    fn drop_ball(&mut self) {
-        #[cfg(feature = "screen")]
-        {
-            self.ball = None;
-        }
-    }
-
-    /// The candidates of an edit tier the ball excludes, by position; `None` without a ball.
-    #[cfg(feature = "screen")]
-    fn ball_rejects(&self, chunk: &[Candidate]) -> Option<Vec<bool>> {
-        let ball = self.ball.as_ref()?;
-        let Ok(screen) = self.session.screen(&pg_cascade::Interrupt::never()) else {
-            return None;
-        };
-        #[cfg(test)]
-        crate::verdict::asked::screened(chunk);
-        Some(
-            chunk
-                .iter()
-                .map(|c| screen.ball_excludes(ball, &c.word))
-                .collect(),
-        )
-    }
-
-    #[cfg(not(feature = "screen"))]
-    fn ball_rejects(&self, _chunk: &[Candidate]) -> Option<Vec<bool>> {
-        None
-    }
-
     /// The candidates the screen proves unparsable, by position. Anything it cannot say, or does not reach, stays in.
     #[cfg(feature = "screen")]
     fn screen_rejects(&self, chunk: &[Candidate]) -> Vec<bool> {
@@ -495,7 +449,10 @@ impl<'a> Search<'a> {
             return rejected;
         };
         #[cfg(test)]
-        crate::verdict::asked::screened(chunk);
+        {
+            crate::verdict::asked::screened(chunk);
+            crate::verdict::asked::per_candidate(chunk);
+        }
         let ran = screen.run(
             &words,
             &[],
@@ -586,7 +543,11 @@ impl<'a> Search<'a> {
     }
 
     /// One tier of candidates in order. `false` means the search is over (a stop, or `max` suggestions found).
-    fn run_tier<I: Iterator<Item = Candidate>>(&mut self, tier: I, later_tiers: bool) -> bool {
+    fn run_tier<I: Iterator<Item = Candidate>>(
+        &mut self,
+        tier: I,
+        later_tiers: impl Fn() -> bool,
+    ) -> bool {
         let mut tier: Peekable<I> = tier.peekable();
         loop {
             let chunk: Vec<Candidate> = tier.by_ref().take(CHUNK).collect();
@@ -630,7 +591,7 @@ impl<'a> Search<'a> {
                 });
                 if self.found.len() >= self.max {
                     self.more_after_full =
-                        at + 1 < chunk.len() || tier.peek().is_some() || later_tiers;
+                        at + 1 < chunk.len() || tier.peek().is_some() || later_tiers();
                     return false;
                 }
             }
@@ -768,7 +729,7 @@ fn search_language(
     }
     let mut seen: HashSet<String> = tier0.iter().map(|c| c.word.clone()).collect();
     seen.insert(word.nfd().collect());
-    if !search.run_tier(tier0.into_iter(), max_edits >= 1) || max_edits == 0 {
+    if !search.run_tier(tier0.into_iter(), || max_edits >= 1) || max_edits == 0 {
         return group(search, status);
     }
     // The phonetic tiers (#1188): a grammar that states no sound-alike pair, or a request with `phonetic: false`, has none, and every line below that mentions them is then inert.
@@ -789,7 +750,7 @@ fn search_language(
         if cut {
             search.note(suggest_phonetic::ONE_CHANGE_CAPPED.to_string());
         }
-        if !search.run_tier(first.into_iter(), true) {
+        if !search.run_tier(first.into_iter(), || true) {
             return group(search, status);
         }
     }
@@ -827,30 +788,31 @@ fn search_language(
             let mut taken = asked.borrow_mut();
             edit1.retain(|c| taken.insert(c.word.clone()));
         }
-        if !search.run_tier(edit1.into_iter(), !edit2.is_empty() || second_tier) {
+        if !search.run_tier(edit1.into_iter(), || !edit2.is_empty() || second_tier) {
             return group(search, status);
         }
         if let (Some(p), true) = (&phonetic, max_edits >= 2) {
             // Tier 1.5: two phonetic changes, then one plus an ordinary edit, cheapest first. Its words are no longer edit-2 words.
-            search.drop_ball();
-            let (mut tier, cut) = p.two_changes(&word, &asked, max_cost);
+            search.tier_1_5_ball(p.ball_decides(&alphabet), &word, &alphabet);
+            let (two, cut) = p.two_changes(&word, &asked, max_cost);
             if cut {
                 search.note(suggest_phonetic::TWO_CHANGES_CAPPED.to_string());
             }
-            tier.extend(p.mixed_costed(&alphabet, &asked, &costing.table, max_cost));
-            tier.sort_by(|a, b| (a.cost, &a.word).cmp(&(b.cost, &b.word)));
-            edit2.retain(|c| !asked.borrow().contains(&c.word));
-            if !search.run_tier(tier.into_iter(), !edit2.is_empty()) {
+            let tier = p.costed_lazy(&alphabet, &asked, &costing.table, max_cost, two);
+            // The tier claims its words as it is read; the edit-2 words it takes are cut after.
+            let later = || edit2.iter().any(|c| !asked.borrow().contains(&c.word));
+            if !search.run_tier(tier, later) {
                 return group(search, status);
             }
+            edit2.retain(|c| !asked.borrow().contains(&c.word));
         } else if phonetic.is_some() {
             edit2.retain(|c| !asked.borrow().contains(&c.word));
         }
         if edit2.is_empty() {
             return group(search, status);
         }
-        search.ball_screen(&word, &alphabet, 2, Duration::MAX);
-        search.run_tier(edit2.into_iter(), false);
+        search.edit_2_ball(&word, &alphabet);
+        search.run_tier(edit2.into_iter(), || false);
         return group(search, status);
     }
     let edit1 = candidates::tier1(&word, &alphabet, &mut seen);
@@ -869,25 +831,25 @@ fn search_language(
         .filter(|w| !on || asked.borrow_mut().insert((*w).clone()))
         .cloned()
         .map(as_edit(1));
-    if !search.run_tier(edit1_tier, max_edits >= 2) || max_edits == 1 {
+    if !search.run_tier(edit1_tier, || max_edits >= 2) || max_edits == 1 {
         return group(search, status);
     }
     if let Some(p) = &phonetic {
-        search.drop_ball();
+        search.tier_1_5_ball(p.ball_decides(&alphabet), &word, &alphabet);
         let (two, cut) = p.two_changes(&word, &asked, None);
         if cut {
             search.note(suggest_phonetic::TWO_CHANGES_CAPPED.to_string());
         }
         let tier = two.into_iter().chain(p.mixed_lazy(&alphabet, &asked));
-        if !search.run_tier(tier, true) {
+        if !search.run_tier(tier, || true) {
             return group(search, status);
         }
     }
-    search.ball_screen(&word, &alphabet, 2, Duration::MAX);
+    search.edit_2_ball(&word, &alphabet);
     let edit2_tier = Tier2::new(&edit1, &alphabet, seen)
         .filter(|w| !on || !asked.borrow().contains(w))
         .map(as_edit(2));
-    search.run_tier(edit2_tier, false);
+    search.run_tier(edit2_tier, || false);
     group(search, status)
 }
 
@@ -1095,6 +1057,9 @@ fn run_pooled(
 #[cfg(test)]
 #[path = "suggest_cost_order_tests.rs"]
 mod cost_order_tests;
+
+#[path = "suggest_ball.rs"]
+mod ball;
 
 #[cfg(test)]
 #[path = "suggest_phonetic_tests.rs"]

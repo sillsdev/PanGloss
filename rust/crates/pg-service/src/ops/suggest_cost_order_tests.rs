@@ -154,6 +154,12 @@ fn a_deadline_that_cuts_the_pool_loses_only_the_costliest() {
         use_ball: false,
         #[cfg(feature = "screen")]
         ball: None,
+        #[cfg(feature = "screen")]
+        ball_two: false,
+        #[cfg(feature = "screen")]
+        hold_notes: false,
+        #[cfg(feature = "screen")]
+        held_notes: Vec::new(),
     };
     // The wall clock runs out as the second batch is read; the first batch is the 64 cheapest.
     let mut pulled = 0;
@@ -163,7 +169,7 @@ fn a_deadline_that_cuts_the_pool_loses_only_the_costliest() {
             std::thread::sleep(Duration::from_millis(400));
         }
     });
-    assert!(!search.run_tier(tier, false));
+    assert!(!search.run_tier(tier, || false));
     assert_eq!(search.stop, Some(StopReason::Deadline));
     assert_eq!(search.verified, 64);
     let words: Vec<&str> = search.found.iter().map(|s| s.word.as_str()).collect();

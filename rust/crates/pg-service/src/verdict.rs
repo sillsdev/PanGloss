@@ -316,10 +316,21 @@ pub(crate) mod asked {
 
     thread_local! {
         static LOG: RefCell<Option<(Vec<String>, Vec<String>)>> = const { RefCell::new(None) };
+        static PER_CANDIDATE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// How many words the per-candidate screen (not the ball) was asked since `record`.
+    pub(crate) fn per_candidate_count() -> usize {
+        PER_CANDIDATE.with(std::cell::Cell::get)
+    }
+
+    pub(crate) fn per_candidate(chunk: &[Candidate]) {
+        PER_CANDIDATE.with(|n| n.set(n.get() + chunk.len()));
     }
 
     /// Starts counting on this thread: the words asked of the verdict, then the words asked of the screen.
     pub(crate) fn record() {
+        PER_CANDIDATE.with(|n| n.set(0));
         LOG.with(|log| *log.borrow_mut() = Some((Vec::new(), Vec::new())));
     }
 
