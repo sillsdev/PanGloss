@@ -92,6 +92,7 @@ mod ball_tests;
 #[cfg(test)]
 mod cap_tests;
 pub mod chain;
+mod coreach;
 mod fused;
 #[cfg(test)]
 mod fused_tests;
@@ -604,6 +605,8 @@ pub struct Screen {
     stats: ScreenStats,
     /// Per plan block, whether every layer of it and of every block above it contains the identity (an early `Yes` may be tried).
     ok_above: Arc<Vec<bool>>,
+    /// Which (top, last-layer) pairs of the fused search can reach acceptance whatever the word; built once with the tables.
+    coreach: Arc<Option<coreach::CoReach>>,
     /// The current word is known `Yes` by an early test.
     found: bool,
     /// The block being run has the identity above every one of its passes.
@@ -642,6 +645,7 @@ impl Screen {
             ceiling: caps.max_bytes,
             stats: ScreenStats::default(),
             ok_above: Arc::new(Vec::new()),
+            coreach: Arc::new(None),
             found: false,
             cur_ok: false,
             witness_steps: 0,
@@ -658,6 +662,29 @@ impl Screen {
         me.plan = Arc::new(me.block_plan());
         if me.refusal.is_none() {
             me.ok_above = Arc::new(me.identity_above());
+            if let Some(b) = me.plan.last() {
+                if let (Some(&last), true) = (b.unit.last(), me.fuses_last()) {
+                    if std::env::var_os("PG_NOCOREACH").is_none() && me.ids.len() >= 2 {
+                        let t0 = std::time::Instant::now();
+                        let c = coreach::CoReach::build(&me.tables[me.ids[0]], &me.tables[last]);
+                        if std::env::var_os("PG_TR").is_some() {
+                            if let Some(c) = &c {
+                                eprintln!(
+                                    "COREACH n0={} n1={} live={} bytes={} ms={}",
+                                    me.tables[me.ids[0]].finals.len(),
+                                    me.tables[last].finals.len(),
+                                    c.live_count,
+                                    c.bytes(),
+                                    t0.elapsed().as_millis()
+                                );
+                            } else {
+                                eprintln!("COREACH none");
+                            }
+                        }
+                        me.coreach = Arc::new(c);
+                    }
+                }
+            }
         }
         me
     }
@@ -745,6 +772,7 @@ impl Screen {
                 ..ScreenStats::default()
             },
             ok_above: Arc::clone(&self.ok_above),
+            coreach: Arc::clone(&self.coreach),
             found: false,
             cur_ok: false,
             witness_steps: 0,
@@ -907,6 +935,7 @@ impl Screen {
             steps,
             fault,
             &mut self.scratch,
+            (*self.coreach).as_ref(),
         )?;
         self.stats.preimages += 1;
         Ok(found)

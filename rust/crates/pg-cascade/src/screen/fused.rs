@@ -55,6 +55,7 @@ pub(super) fn search(
     steps: &mut u64,
     fault: Fault,
     scratch: &mut Scratch,
+    live: Option<&super::coreach::CoReach>,
 ) -> Result<bool, Stop> {
     if a.is_empty() {
         return Ok(false);
@@ -73,6 +74,9 @@ pub(super) fn search(
     let held = held + a.bytes();
     seen.clear();
     stack.clear();
+    if live.is_some_and(|c| !c.is_live(top.start, last.start)) {
+        return Ok(false);
+    }
     let start = (top.start, last.start, 0);
     seen.insert(start);
     stack.push(start);
@@ -175,6 +179,9 @@ pub(super) fn search(
         }
         *steps += next.len() as u64 + 1;
         for &n in next.iter() {
+            if live.is_some_and(|c| !c.is_live(n.0, n.1)) {
+                continue;
+            }
             let key = if planted(fault, FusedMutation::SeenIgnoresTop) {
                 (0, n.1, n.2)
             } else {
