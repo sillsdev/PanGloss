@@ -423,13 +423,13 @@ fn a_truncation_leaves_a_typed_null_not_a_span_on_the_roots_segment() {
 fn a_digraph_segment_is_one_index_and_cuts_where_match_cuts() {
     let case = Case::of(
         ("languages", "suffixing-evidential-adjacency-chain"),
-        "walakchikni",
-        "WALAK+1SG+PL|walaknichik",
+        "walaknichik",
+        "WALAK+PL+1SG|walaknichik",
     );
     assert_eq!(case.spans.segment_count, 10);
     assert_eq!(case.got("WALAK"), runs(&[(0, 5)]));
-    assert_eq!(case.got("PL"), runs(&[(5, 8)]));
-    assert_eq!(case.got("1SG"), runs(&[(8, 10)]));
+    assert_eq!(case.got("1SG"), runs(&[(5, 7)]));
+    assert_eq!(case.got("PL"), runs(&[(7, 10)]));
     let offsets: Vec<_> = case
         .spans
         .morphemes
@@ -437,7 +437,7 @@ fn a_digraph_segment_is_one_index_and_cuts_where_match_cuts() {
         .flat_map(|m| m.spans.iter().flatten())
         .map(|s| s.offsets)
         .collect();
-    assert_eq!(offsets, [Some((0, 5)), Some((9, 11)), Some((5, 9))]);
+    assert_eq!(offsets, [Some((0, 5)), Some((7, 11)), Some((5, 7))]);
 }
 
 #[test]
