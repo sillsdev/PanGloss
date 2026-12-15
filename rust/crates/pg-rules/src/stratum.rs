@@ -280,6 +280,11 @@ impl WordBudget {
         self.work.retained_capped()
     }
 
+    /// A parse begins on this allowance: the compound-split table, which reads the parse's lexicon lookup, starts empty.
+    pub fn begin_parse(&self) {
+        self.shape_graph.compounds().clear();
+    }
+
     /// The word's shape graph.
     pub(crate) fn shape_graph(&self) -> &crate::shape_graph::ShapeGraph {
         &self.shape_graph

@@ -94,6 +94,7 @@ impl Morpher {
 
         let values = pg_rules::shared_values::SharedValues::default();
         let _work_scope = budget.enter();
+        budget.begin_parse();
         for _ in word.chars() {
             if !budget.analysis_unit() {
                 // The word is not yet segmented, so no path exists to hang the cut on; the row itself is cut.

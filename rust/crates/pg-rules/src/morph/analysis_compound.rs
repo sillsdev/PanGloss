@@ -11,6 +11,7 @@ use super::{
     record_mrule_none_residual,
 };
 use crate::bridge::BridgeError;
+use crate::compound_table::{run_without_table, CompoundTable, Consult};
 use crate::observations::{Decision, Recorder};
 use crate::stats::MRuleStatsCtx;
 use crate::stratum::NonHeadRootFilter;
@@ -34,6 +35,7 @@ pub(super) fn ana_compound_cached_traced<const COLLECT_STATS: bool>(
     mstats: Option<MRuleStatsCtx>,
     trace: &dyn TraceSink,
     parent: TraceHandle,
+    table: Option<&CompoundTable>,
 ) -> Vec<Word> {
     let mstats = if COLLECT_STATS { mstats } else { None };
     let new_syn = ana_syn_fs(g, rule.head_required_syn_fs, rule.out_syn_fs, word, mstats);
@@ -47,6 +49,12 @@ pub(super) fn ana_compound_cached_traced<const COLLECT_STATS: bool>(
         );
         record_mrule_none_residual(mstats, word.shape.len() as u64);
         return Vec::new();
+    };
+    // A tree trace sees every event of the real search, so it always runs it, after paying a stored entry's charge.
+    let run = match consult_table(table, mrid, word, &new_syn, root_filter, true) {
+        Consult::Replay(_) => unreachable!("an observed application is never replayed"),
+        Consult::Stopped => return Vec::new(),
+        Consult::Run(run) => run,
     };
     let table = crate::cache::owning_table_for_mrule(g, mrid).unwrap_or(TableId(0));
     let (segs, node_of) = segs_of(g, table, &word.shape, false);
@@ -111,7 +119,30 @@ pub(super) fn ana_compound_cached_traced<const COLLECT_STATS: bool>(
         }
     }
     record_mrule_invocation_end(mstats, reached, output.len() as u64, segs.len() as u64);
+    run.finish(&output);
     output
+}
+
+/// Consult the compound-split table for this input, when there is a table and a non-head lookup; `observed` is a run that must see every event of the real search.
+fn consult_table<'t>(
+    table: Option<&'t CompoundTable>,
+    mrid: MRuleId,
+    word: &Word,
+    new_syn: &FeatureStruct,
+    root_filter: Option<NonHeadRootFilter>,
+    observed: bool,
+) -> Consult<'t> {
+    match (table, root_filter) {
+        (Some(table), Some(filter)) => table.consult(
+            mrid,
+            word.stratum,
+            (filter as *const dyn crate::stratum::NonHeadLookup).cast::<()>() as usize,
+            &word.shape,
+            new_syn,
+            observed,
+        ),
+        _ => run_without_table(),
+    }
 }
 
 // Lexical-family blocking — `Word.CheckBlocking` / the `ChooseInflectionalStem` seed helper.
@@ -206,12 +237,19 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
     root_filter: Option<NonHeadRootFilter>,
     mstats: Option<MRuleStatsCtx>,
     recorder: Option<&dyn Recorder>,
+    table: Option<&CompoundTable>,
 ) -> Vec<Word> {
     let mstats = if COLLECT_STATS { mstats } else { None };
     let new_syn = ana_syn_fs(g, rule.head_required_syn_fs, rule.out_syn_fs, word, mstats);
     let Some(new_syn) = new_syn else {
         record_mrule_none_residual(mstats, word.shape.len() as u64);
         return Vec::new();
+    };
+    let observed = mstats.is_some() || recorder.is_some_and(|r| r.wants_compound_stops());
+    let run = match consult_table(table, mrid, word, &new_syn, root_filter, observed) {
+        Consult::Replay(replay) => return replay.words(word, &new_syn),
+        Consult::Stopped => return Vec::new(),
+        Consult::Run(run) => run,
     };
     let table = crate::cache::owning_table_for_mrule(g, mrid).unwrap_or(TableId(0));
     let (segs, node_of) = segs_of(g, table, &word.shape, false);
@@ -269,6 +307,7 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
         record_analysis_reach(mstats, i as u32, segs.len() as u64, n, &mut reached);
     }
     record_mrule_invocation_end(mstats, reached, output.len() as u64, segs.len() as u64);
+    run.finish(&output);
     output
 }
 

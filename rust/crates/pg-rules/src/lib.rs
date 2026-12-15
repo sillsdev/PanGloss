@@ -12,6 +12,7 @@ pub mod bridge;
 pub mod cache;
 pub mod canonical;
 pub mod cascade;
+pub mod compound_table;
 pub mod dead;
 pub mod extras;
 mod gates;
