@@ -1,0 +1,1 @@
+- `generate` keeps two compounding rules that state different forms for one member apart, so a member whose stem name needs the stated plural now generates its plural stem as well as the default one; and a parse that records rejections (`--trace-rejections`, a serve observer) spends the same work steps as one that does not (#1142).
