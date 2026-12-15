@@ -41,8 +41,8 @@
 //! crash-resumability for exactly this kind of long-running resumable batch. `--threads N` for
 //! `N > 1` routes through `pg_parse::hc_parse_batch` with no `STARTED` lines. Unlike
 //! `RunParallel`, each row is written (and flushed) as soon as every earlier row has been, so a
-//! killed run leaves an in-order prefix (`batch_stream.rs`, #1263); `--stats` and `--prefilter`
-//! still write after the last word. This is a deliberate Rust-side
+//! killed run leaves an in-order prefix (`batch_stream.rs`, #1263); `--stats`
+//! still writes after the last word. This is a deliberate Rust-side
 //! choice (C# keys the split on flag presence; we key it on thread count).
 //!
 //! ## `import` and `.json`/`.fwdata`/`.fwbackup` grammar dispatch
@@ -1902,7 +1902,7 @@ fn run_batch_impl(
         };
         let remaining = &words[start..];
         let ordered = batch_stream::OrderedRows::new(&mut w, start, flush_each_word);
-        // The parse paths below that take this hook write each row as its word finishes; `--stats` and `--prefilter` finish all words first and write in the loop after.
+        // The parse paths below that take this hook write each row as its word finishes; `--stats` finish all words first and write in the loop after.
         let stream = |index: usize, r: &pg_parse::BatchWordOutcome| {
             if let Some(note) =
                 batch_stream::record(&ordered, start + index, &words[start + index], r, row_flags)
