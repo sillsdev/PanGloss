@@ -75,6 +75,8 @@ It refuses, before downloading or running anything, with a message that names bo
 - `-MachineVersion` is not a version the baseline holds for that grammar (the message lists the versions it holds),
 - the comparator is XAmple, or `-MaxWords` is given.
 
+A refusal for any one grammar in the list stops the whole run; nothing is written.
+
 To replace the baseline after a new Machine run: `pwsh tools/bench/export-baseline.ps1 -RunDir <OutDir of the run> -Grammars <its grammar list> -Date <date> -Harness <tag> [-Only a,b]`; entries for the same Machine version and grammar are replaced, the others are kept. Tests: `pwsh -NoProfile -File tools/bench/baseline.tests.ps1`.
 
 ## Publishing numbers

@@ -72,6 +72,33 @@ Test-Case 'compare-hermitcrab -PanGlossOnly refuses a changed grammar before it 
         Assert-True ($LASTEXITCODE -ne 0); Assert-True ($out -match 'holds Machine 3\.9\.8')
     } finally { Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue }
 }
+Test-Case 'compare-hermitcrab -PanGlossOnly refuses -MaxWords, an XAmple comparator and a missing baseline' {
+    $dir = Join-Path ([IO.Path]::GetTempPath()) "bench-bl-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory "$dir\bl" | Out-Null
+    try {
+        Set-Content "$dir\g.xml" '<changed/>'; Set-Content "$dir\w.txt" "aa`nbb`ncc`ndd"
+        ConvertTo-Json -Depth 6 @{ entries = @($entry) } | Set-Content "$dir\bl\baseline.json"
+        ConvertTo-Json @(@{ name = 'g'; project = 'g.xml'; words = 'w.txt'; comparator = 'hermitcrab' }) | Set-Content "$dir\list.json"
+        ConvertTo-Json @(@{ name = 'g'; project = 'g.xml'; words = 'w.txt'; comparator = 'xample' }) | Set-Content "$dir\xample.json"
+        $script = Join-Path $PSScriptRoot 'compare-hermitcrab.ps1'
+        $common = @('-PanGlossOnly', '-MachineVersion', '3.9.8', '-PanGlossVersion', 'v0.0.0', '-TimeLimit', '1m', '-OutDir', "$dir\out")
+        $out = & pwsh -NoProfile -File $script -Grammars "$dir\list.json" -Baseline "$dir\bl" -MaxWords 2 @common *>&1 | Out-String
+        Assert-True ($LASTEXITCODE -ne 0 -and $out -match 'MaxWords')
+        $out = & pwsh -NoProfile -File $script -Grammars "$dir\xample.json" -Baseline "$dir\bl" @common *>&1 | Out-String
+        Assert-True ($LASTEXITCODE -ne 0 -and $out -match 'compared with xample')
+        $out = & pwsh -NoProfile -File $script -Grammars "$dir\list.json" -Baseline "$dir\nowhere" @common *>&1 | Out-String
+        Assert-True ($LASTEXITCODE -ne 0 -and $out -match 'No Machine baseline')
+        Assert-False (Test-Path "$dir\out\results.csv")
+    } finally { Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue }
+}
+Test-Case 'swh 3.8.1: an entry killed at the memory cap has no per-word file, keeps its cap-hit row, and is read as no words' {
+    $b = Read-Baseline (Join-Path $PSScriptRoot 'baseline')
+    $e = Find-BaselineEntry $b '3.8.1' 'swh'
+    Assert-True (-not $e.file); Assert-Equal 178 ([int]$e.wordsAttempted)
+    Assert-Equal 0 @(Read-BaselineWords (Join-Path $PSScriptRoot 'baseline') $e).Count
+    $r = ConvertTo-BaselineRow $e
+    Assert-True ($r.hit_memory_cap -is [bool] -and $r.hit_memory_cap -and $r.note -match 'stored Machine baseline')
+}
 Test-Case 'the committed baseline: every per-word file matches its entry and reproduces the published Machine rows' {
     $dir = Join-Path $PSScriptRoot 'baseline'
     $b = Read-Baseline $dir
