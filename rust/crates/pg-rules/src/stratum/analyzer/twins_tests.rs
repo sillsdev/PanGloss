@@ -75,6 +75,18 @@ fn run(
     work_cap: usize,
     word_cap: Option<usize>,
 ) -> Run {
+    run_observed(g, cache, text, twins, work_cap, word_cap, None)
+}
+
+fn run_observed(
+    g: &Grammar,
+    cache: &RuleCache,
+    text: &str,
+    twins: bool,
+    work_cap: usize,
+    word_cap: Option<usize>,
+    stats: Option<&crate::stats::StatsCollector>,
+) -> Run {
     test_disable(!twins);
     let shape = pg_grammar_model::segment::segment(&g.char_tables[0], text).expect("word segments");
     let budget = WordBudget::new(work_cap).with_word_cap(word_cap);
@@ -89,7 +101,7 @@ fn run(
         &budget,
         &SharedValues::default(),
         FinalTemplateAnalysisPolicy::default(),
-        None,
+        stats,
         &crate::trace::NoopSink,
         TraceHandle::DUMMY,
         None,
@@ -193,5 +205,20 @@ fn a_log_never_puts_a_word_over_its_memory_cap_the_search_stays_under() {
         if !off.capped {
             assert_eq!(on.words, off.words, "word cap {cap}");
         }
+    }
+}
+
+/// An observed run (a stats collector is installed) re-runs a twin for real, so it reports the same analyses and the same work steps as the ordinary replay, and the real run stays bounded.
+#[test]
+fn an_observed_run_reports_the_same_analyses_and_work_as_the_ordinary_replay() {
+    let (g, cache) = fixture();
+    for text in WORDS {
+        let ordinary = run(&g, &cache, text, true, usize::MAX, None);
+        let stats = crate::stats::StatsCollector::new(&g);
+        let observed = run_observed(&g, &cache, text, true, usize::MAX, None, Some(&stats));
+        let off = run(&g, &cache, text, false, usize::MAX, None);
+        assert_eq!(observed.words, off.words, "{text}");
+        assert_eq!(observed.work, ordinary.work, "{text}");
+        assert!(!observed.capped, "{text}");
     }
 }
