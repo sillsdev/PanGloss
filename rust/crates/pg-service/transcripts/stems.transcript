@@ -5,11 +5,11 @@
 # requires: stems
 # an unknown word gets stem and class choices from wildcard roots, the whole word first, as one choice listing every class that parses it, since it needs no affix
 > {"id":"1","op":"stems","words":["dad"]}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"stems","results":[{"word":"dad","form":"written","status":"choices","choices":[{"stem":"dad","classes":"$any","parse":{"morphemes":"$any","rootIndex":"$any"}},{"stem":"da","classes":"$any","parse":{"morphemes":"$any","rootIndex":"$any"}}],"complete":true}],"complete":true}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"stems","results":[{"word":"dad","form":"written","status":"choices","choices":[{"stem":"dad","classes":"$any","parse":{"morphemes":"$any","rootIndex":"$any"}},{"stem":"da","classes":"$any","parse":{"morphemes":"$any","rootIndex":"$any"}}],"complete":true}],"complete":true,"classInfo":"$any"}
 
 # a batch answers every word in input order; a word the grammar accepts needs no stem and says why
 > {"id":"2","op":"stems","words":["ga","dad"],"limit":1}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"stems","results":[{"word":"ga","form":"written","status":"accepted","reason":"already_parses","choices":[],"complete":true},{"word":"dad","form":"written","status":"choices","choices":[{"stem":"dad","classes":"$any","parse":{"morphemes":"$any","rootIndex":"$any"}}],"complete":false,"stopReason":"max_choices"}],"complete":true}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"stems","results":[{"word":"ga","form":"written","status":"accepted","reason":"already_parses","choices":[],"complete":true},{"word":"dad","form":"written","status":"choices","choices":[{"stem":"dad","classes":"$any","parse":{"morphemes":"$any","rootIndex":"$any"}}],"complete":false,"stopReason":"max_choices"}],"complete":true,"classInfo":"$any"}
 
 # word alone, an empty list and a bad limit are refused (the 501-word cap is a Rust test)
 > {"id":"w1","op":"stems","word":"dad"}
@@ -35,8 +35,8 @@
 > {"id":"c1","op":"cancel","target":"8"}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"c1","op":"cancel","target":"8","state":"pending"}
 > {"id":"8","op":"stems","words":["dad","ga"]}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"8","op":"stems","results":[],"complete":false,"stopReason":"cancelled"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"8","op":"stems","results":[],"complete":false,"stopReason":"cancelled","classInfo":{}}
 # inventory lists the classes a stem can be stored in, the same ones a stems choice names; a hand-written grammar flags no proper noun
 > {"id":"9","op":"inventory"}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"9","op":"inventory","complete":true,"stopReason":null,"classes":"$any","features":"$any","stemClasses":[{"id":"$str","pos":"$any","features":"$any","mpr":"$any","canonicalEncoding":"$str","entryCount":"$any"},{"id":"$str","pos":"$any","features":"$any","mpr":"$any","canonicalEncoding":"$str","entryCount":"$any"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"9","op":"inventory","complete":true,"stopReason":null,"classes":"$any","features":"$any","stemClasses":[{"id":"$str","pos":"$any","features":"$any","mpr":"$any","canonicalEncoding":"$str","entryCount":"$any","info":"$any"},{"id":"$str","pos":"$any","features":"$any","mpr":"$any","canonicalEncoding":"$str","entryCount":"$any","info":"$any"}]}
 # end

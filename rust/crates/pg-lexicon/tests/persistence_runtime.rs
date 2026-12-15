@@ -542,3 +542,43 @@ fn preview_root_of(analysis: &pg_parse::WordAnalysis) -> SignatureId {
         .unwrap()
         .1
 }
+
+#[test]
+fn class_info_sample_roots_follow_the_lexicon_revision_and_hold_within_one() {
+    let rt = runtime(XML);
+    let id = rt.catalog().signatures()[0].id.clone();
+    let before = rt.class_infos();
+    assert_eq!(
+        before[&id].sample_roots,
+        vec!["a"],
+        "the grammar's own root"
+    );
+    assert_eq!(before[&id].name, "Noun");
+    assert!(
+        Arc::ptr_eq(&before, &rt.class_infos()),
+        "one table per revision"
+    );
+    rt.import_document(document(&rt, "b")).unwrap();
+    let after = rt.class_infos();
+    assert_eq!(
+        after[&id].sample_roots,
+        vec!["a", "b"],
+        "grammar roots first, then the added stem of the class"
+    );
+    assert_eq!(after[&id].parts.len(), 1);
+    assert!(
+        Arc::ptr_eq(&after, &rt.class_infos()),
+        "stable within the revision"
+    );
+    assert_eq!(
+        before[&id].sample_roots,
+        vec!["a"],
+        "the earlier revision's table is untouched"
+    );
+    rt.import_document(document(&rt, "a")).unwrap();
+    assert_eq!(
+        rt.class_infos()[&id].sample_roots,
+        vec!["a"],
+        "a form shows once"
+    );
+}

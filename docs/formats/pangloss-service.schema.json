@@ -622,11 +622,71 @@
       ],
       "type": "object"
     },
+    "ClassInfo": {
+      "additionalProperties": false,
+      "description": "What a user needs to name a class: its name, the parts the name is made of, and a few roots to recognise it by.",
+      "properties": {
+        "name": {
+          "description": "The inflection-class name users know (`class 9/10`); with no inflection class, the part of speech, else the project's rule features, else `unnamed class`.",
+          "type": "string"
+        },
+        "parts": {
+          "description": "The part of speech, then each inflection class and rule feature of the class, in the order of `mpr`.",
+          "items": {
+            "$ref": "#/definitions/ClassPart"
+          },
+          "type": "array"
+        },
+        "sampleRoots": {
+          "description": "At most three citation forms (NFC, distinct) of roots in this class: the grammar's own first, in grammar order, then added stems in spelling order.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "parts",
+        "sampleRoots"
+      ],
+      "type": "object"
+    },
     "ClassKind": {
       "description": "What a natural class lists.",
       "enum": [
         "segment",
         "feature"
+      ],
+      "type": "string"
+    },
+    "ClassPart": {
+      "additionalProperties": false,
+      "description": "One authored part of a class name.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/ClassPartKind"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "ClassPartKind": {
+      "description": "What a [`ClassPart`] is: the part of speech, a FieldWorks inflection class, or any other MPR feature of the class.",
+      "enum": [
+        "pos",
+        "inflectionClass",
+        "ruleFeature"
       ],
       "type": "string"
     },
@@ -1506,7 +1566,7 @@
         "stemClasses": {
           "description": "The classes an added stem can be stored in, the `class` of a `stems` choice, by the same ids. Absent when the grammar cannot hold added stems (`stems` answers `lexicon_unavailable` for it).",
           "items": {
-            "$ref": "#/definitions/StemClass"
+            "$ref": "#/definitions/StemClassEntry"
           },
           "type": [
             "array",
@@ -4270,6 +4330,68 @@
       ],
       "type": "object"
     },
+    "StemClassEntry": {
+      "description": "A class of `inventory.stemClasses`: the class and its static info.",
+      "properties": {
+        "canonicalEncoding": {
+          "type": "string"
+        },
+        "entryCount": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "features": {
+          "items": {
+            "$ref": "#/definitions/CanonicalFeature"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "info": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ClassInfo"
+            }
+          ],
+          "description": "What names the class for a user: its name, the parts of it, and example roots. `stems` answers carry the same object once per class in `classInfo`."
+        },
+        "mpr": {
+          "items": {
+            "$ref": "#/definitions/AuthoredRef"
+          },
+          "type": "array"
+        },
+        "pos": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuthoredRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "properNoun": {
+          "description": "True when the class's part of speech, or one above it, is GOLD ProperNoun in the project. Absent means unknown or not a proper noun.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "features",
+        "mpr",
+        "canonicalEncoding",
+        "entryCount",
+        "info"
+      ],
+      "type": "object"
+    },
     "StemParse": {
       "description": "The parse a stem yields, in surface order.",
       "properties": {
@@ -4376,6 +4498,13 @@
     "StemsBatch": {
       "description": "The answer to proposals: one result per word asked, in input order.",
       "properties": {
+        "classInfo": {
+          "additionalProperties": {
+            "$ref": "#/definitions/ClassInfo"
+          },
+          "description": "The info of every class a choice in `results` names, once each, by `class.id`; `{}` when there are no choices.",
+          "type": "object"
+        },
         "complete": {
           "description": "False when a deadline or cancel ended the request before every word was answered; a word whose own search stopped on a work or memory bound is still a result, with its own `complete`.",
           "type": "boolean"
@@ -4401,7 +4530,8 @@
       },
       "required": [
         "results",
-        "complete"
+        "complete",
+        "classInfo"
       ],
       "type": "object"
     },
@@ -4411,10 +4541,96 @@
           "$ref": "#/definitions/StemsBatch"
         },
         {
-          "$ref": "#/definitions/StemsAnswer"
+          "$ref": "#/definitions/StemsPreview"
         }
       ],
       "description": "The answer to `stems`: a proposals batch, or the one preview."
+    },
+    "StemsPreview": {
+      "description": "The answer to a preview: the word's answer and the info of its class.",
+      "properties": {
+        "choices": {
+          "description": "A proposal: one choice per stem, every one found (at most `limit` when the request names it), best first: fewest morphemes, then the most entries in its best class, then the class id, then the stem. A preview: the one stem, with the one class, when the word parses with them, else empty.",
+          "items": {
+            "$ref": "#/definitions/StemChoice"
+          },
+          "type": "array"
+        },
+        "classInfo": {
+          "additionalProperties": {
+            "$ref": "#/definitions/ClassInfo"
+          },
+          "description": "The info of each class a choice names, by `class.id`; `{}` when there are no choices.",
+          "type": "object"
+        },
+        "classesNotTried": {
+          "description": "With `stopReason` `classes_capped`: how many (analysis word, class) pairs were not tried.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "complete": {
+          "description": "True when the search finished.",
+          "type": "boolean"
+        },
+        "form": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/CaseForm"
+            }
+          ],
+          "description": "The form of the word that was searched: as written, or its lowercase when the written form is outside the orthography."
+        },
+        "limits": {
+          "description": "What cut a parse short or the search list: `capped`, `capture_capped`, `timed_out`, `invalid_shape`, `classes_capped`, `stems_unwritable`, `hidden_segments_left_out`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StemsReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why there is nothing to add, when `status` is `accepted`."
+        },
+        "status": {
+          "$ref": "#/definitions/StemsStatus"
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StopReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the search stopped early: `deadline`, `cancelled`, `work_limit`, `memory_limit`, `max_choices` or `classes_capped`."
+        },
+        "word": {
+          "description": "The word in NFC.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "word",
+        "form",
+        "status",
+        "choices",
+        "complete",
+        "limits",
+        "classInfo"
+      ],
+      "type": "object"
     },
     "StemsReason": {
       "description": "Why a proposal has no choices when `status` alone does not say.",
