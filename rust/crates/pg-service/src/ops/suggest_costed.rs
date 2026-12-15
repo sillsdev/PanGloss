@@ -22,13 +22,20 @@ impl Search<'_> {
             cap: costing.pool_cap,
         };
         let split = max_edits >= 2 && costing.max_cost.is_none();
+        let (bounds, started_ends) = (self.bounds, self.started + self.timeout / 2);
         let first = candidates::costed(
             word,
             alphabet,
             seen,
             &costing.table,
             limits(if split { 1 } else { max_edits as u8 }),
-            &mut || false,
+            // Edit-1 alone is cheap and whole; with edit-2 in the same pool, its generation keeps the request's deadline and cancel.
+            &mut || {
+                !split
+                    && (bounds.is_cancelled()
+                        || Instant::now() >= started_ends
+                        || generation_cut(0))
+            },
         );
         let (edit1, edit2): (Vec<Candidate>, Vec<Candidate>) = if split {
             (first.candidates, Vec::new())

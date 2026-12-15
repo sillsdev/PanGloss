@@ -379,3 +379,45 @@ fn edit_1_is_verified_before_edit_2_is_made() {
         .limits
         .contains(&"cost_generation_stopped".to_string()));
 }
+
+/// With `maxCost` the pool is not split, and its edit-2 generation still obeys the clock: it stops, says so, and keeps the edit-1 answers.
+#[test]
+fn a_max_cost_request_cuts_edit_2_generation_and_keeps_edit_1() {
+    let session = session();
+    let mut costing = costing();
+    costing.max_cost = Some(crate::cost_table::UNIT * 10);
+    let token = CancelToken::new();
+    let bounds = Bounds::unbounded(&token);
+    let mut search = search(&session, &bounds, 50);
+    let alphabet = super::alphabet_of(&session);
+    let seen = std::collections::HashSet::from(["vom".to_string()]);
+    search.run_costed(("vom", &alphabet, &seen), (&costing, 2), &mut |_| true);
+    let words: Vec<&str> = search.found.iter().map(|s| s.word.as_str()).collect();
+    assert!(words.contains(&"vem"), "{words:?}");
+    assert!(search
+        .limits
+        .contains(&"cost_generation_stopped".to_string()));
+    assert_eq!(search.pool_cut, Some(StopReason::Deadline));
+}
+
+/// A timeout already spent stops a `maxCost` request's generation without the hook.
+#[test]
+fn a_max_cost_request_with_a_spent_timeout_returns_at_once() {
+    let session = session();
+    let mut costing = costing();
+    costing.max_cost = Some(crate::cost_table::UNIT * 10);
+    let token = CancelToken::new();
+    let bounds = Bounds::unbounded(&token);
+    let mut search = search(&session, &bounds, 50);
+    search.timeout = Duration::from_millis(1);
+    std::thread::sleep(Duration::from_millis(5));
+    let alphabet = super::alphabet_of(&session);
+    let seen = std::collections::HashSet::from(["vom".to_string()]);
+    let at = Instant::now();
+    search.run_costed(("vom", &alphabet, &seen), (&costing, 2), &mut |_| false);
+    assert!(at.elapsed() < Duration::from_secs(2));
+    assert!(search
+        .limits
+        .contains(&"cost_generation_stopped".to_string()));
+    assert_eq!(search.stop, Some(StopReason::Deadline));
+}
