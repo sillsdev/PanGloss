@@ -78,30 +78,6 @@ pub(crate) const PHONOLOGY_EXAMPLES: Format = doc("pangloss.phonology-examples",
 pub(crate) const SCREEN: Format = doc("pangloss.screen", 2);
 #[cfg(feature = "foma-tools")]
 pub(crate) const SCREEN_ROWS: Format = lines("pangloss.screen-row", 2);
-#[cfg(feature = "old-fst")]
-pub(crate) const FST_VERIFY: Format = doc("pangloss.fst-verify", 2);
-#[cfg(feature = "old-fst")]
-pub(crate) const FST_HEALTH: Format = doc(
-    pg_foma_backend::health::HEALTH_SCHEMA,
-    pg_foma_backend::health::HEALTH_SCHEMA_VERSION,
-);
-#[cfg(feature = "old-fst")]
-pub(crate) const COVERAGE: Format = doc(
-    "pangloss.coverage",
-    crate::coverage::COVERAGE_CLI_SCHEMA_VERSION,
-);
-#[cfg(feature = "old-fst")]
-pub(crate) const PLAN_DIAGRAM: Format = doc(
-    pg_foma_backend::plan_diagram::PLAN_DIAGRAM_SCHEMA,
-    pg_foma_backend::plan_diagram::PLAN_DIAGRAM_SCHEMA_VERSION,
-);
-#[cfg(feature = "old-fst")]
-pub(crate) const BACKEND_REPORT: Format = doc(
-    "pangloss.backend-report",
-    crate::backend_report::BACKEND_REPORT_SCHEMA_VERSION,
-);
-#[cfg(feature = "old-fst")]
-pub(crate) const RECIPE_STATUS: Format = doc("pangloss.recipe-optimize-status", 2);
 
 pub(crate) const SERVE: Format = lines(pg_service::SCHEMA, pg_service::SCHEMA_VERSION);
 pub(crate) const DIAGNOSTIC: Format =

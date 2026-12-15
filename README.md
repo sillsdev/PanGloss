@@ -27,7 +27,6 @@ pangloss serve --project project.fwdata               # resident parser, JSONL o
 - Trace a parse, or ask why a word does not parse as given morphs: [trace format](docs/formats/trace-format.md), [`why-not`](docs/formats/why-not.md).
 - Find slow or dead grammar rules from word-list statistics: [optimize with stats](docs/optimize-grammar-with-stats.md).
 - Check a grammar for authoring problems, and keep the results in a facts database: [grammar diagnostics](docs/grammar-diagnostics.md), [facts format](docs/grammar-facts-format.md).
-- Compare the FST path with HermitCrab on every word (`fst-verify`): [FST verification](docs/formats/fst-verify.md).
 - Parse as if entries or rules were deleted (`--without`, `--retire`): [retire format](docs/retire-format.md).
 - List every command, flag and serve operation as JSON (`pangloss --describe`): [INTERFACES.md](docs/formats/INTERFACES.md).
 
@@ -43,11 +42,7 @@ HermitCrab is the default engine. It is a port of the C# parser, line for line, 
 reference the rest is checked against. `parse`, `batch`, `serve` and `generate` use it, and
 `--trace` works only here.
 
-The compiled FST path (`batch --engine=fst`) is quarantined behind the off-by-default `old-fst` cargo feature (ADR 0019); no release build has it. A
-[foma](https://fomafst.github.io/) network compiled from the grammar proposes candidate analyses,
-and HermitCrab confirms each one. The proposer can cost speed and not correctness: an over-proposed
-candidate is rejected by the confirmer, and every analysis the full engine finds is proposed. The
-compiler refuses a grammar it cannot admit, and the run exits without falling back.
+The compiled FST path (`batch --engine=fst`) was removed (ADR 0019). The lazy cascade behind `pangloss screen` is the FST work that ships.
 
 ## Grammar inputs
 

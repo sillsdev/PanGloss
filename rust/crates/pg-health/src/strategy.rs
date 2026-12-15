@@ -1,10 +1,7 @@
 //! Which compiler backend realizes a candidate — plain data the pack format and the Runtime also
-//! read (a compiled pack names the backend it came from). `pg_foma::enumerate` re-exports this
-//! type at its historical path; that module's own doc covers why this is a separate axis from a
-//! `Plan`'s assembly shape.
+//! read (a compiled pack names the backend it came from).
 //!
-//! Only one backend ships. The enum stays an enum, with its label table and `crate::backend` trait
-//! in `pg-foma-backend`, so another backend can be added back or compared by adding a variant.
+//! Only one backend ships. The enum stays an enum, so another backend can be added by adding a variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum EmissionStrategy {
     /// `emit::emit` (surface-probed) + rules: whole-grammar, every construct covered, ignoring `plan` entirely since this compiler derives its own topology.

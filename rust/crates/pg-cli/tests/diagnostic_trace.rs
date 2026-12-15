@@ -906,18 +906,6 @@ fn unsupported_and_publish_errors_leave_existing_destinations_intact() {
     let artifact = temp.path().join("trace.jsonl");
     fs::write(&grammar, GRAMMAR).unwrap();
     fs::write(&artifact, "previous artifact").unwrap();
-    let aux = tempfile::tempdir().unwrap();
-    let (words, tsv) = (aux.path().join("words.txt"), aux.path().join("out.tsv"));
-    fs::write(&words, "kib\n").unwrap();
-    let batch = [
-        "batch",
-        grammar.to_str().unwrap(),
-        words.to_str().unwrap(),
-        "--out",
-        tsv.to_str().unwrap(),
-        "--trace-rejections",
-        artifact.to_str().unwrap(),
-    ];
     let args = [
         "parse",
         grammar.to_str().unwrap(),
@@ -925,26 +913,6 @@ fn unsupported_and_publish_errors_leave_existing_destinations_intact() {
         "--trace-rejections",
         artifact.to_str().unwrap(),
     ];
-    // The fst engine and the prefilter exist only in an old-fst build (ADR 0019).
-    let unsupported: &[(&str, &str)] = if cfg!(feature = "old-fst") {
-        &[("--engine", "fst"), ("--prefilter", "auto")]
-    } else {
-        &[]
-    };
-    for &(flag, value) in unsupported {
-        let out = run(&[batch.as_slice(), &[flag, value]].concat());
-        assert!(!out.status.success());
-        let stderr = String::from_utf8(out.stderr).unwrap();
-        let error: Value = serde_json::from_str(
-            stderr
-                .trim()
-                .strip_prefix("PANGLOSS_DIAGNOSTIC_ERROR ")
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(error["code"], "unsupported");
-        assert_eq!(fs::read_to_string(&artifact).unwrap(), "previous artifact");
-    }
     let mut args = args;
     args[4] = temp.path().to_str().unwrap();
     let out = run(&args);

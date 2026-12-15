@@ -30,8 +30,7 @@ Use this workflow when one of these is true:
 - recall/parity is missing for a grammar feature;
 - a new grammar needs an evidence-backed FST plan rather than the default construction.
 
-For a slow propose+confirm grammar, run `dead-end-census` first. Its attribution is input to this
-workflow, not a replacement for it. Read
+Read
 `docs/fst-plan/grammar-optimization-techniques.md` and this skill's `NOTES-research.md` before
 choosing candidates. For recipe search, also read `docs/fst-plan/fst-recipe-space-search.md` and
 `recipes/README.md`. When baseline recall is incomplete, read

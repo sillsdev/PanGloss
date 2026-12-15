@@ -789,9 +789,6 @@ dependencies = [
 name = "pg-assess"
 version = "0.40.0"
 dependencies = [
- "pg-conformance-fixtures",
- "pg-foma",
- "pg-foma-runtime",
  "pg-grammar",
  "pg-grammar-model",
  "pg-parse",
@@ -841,12 +838,10 @@ dependencies = [
  "pg-featstruct",
  "pg-ffi",
  "pg-foma",
- "pg-foma-backend",
  "pg-fst",
  "pg-fwdata",
  "pg-grammar",
  "pg-load",
- "pg-pack",
  "pg-parse",
  "pg-realize",
  "pg-rules",
@@ -933,15 +928,12 @@ version = "0.40.0"
 dependencies = [
  "cc",
  "pg-conformance-fixtures",
- "pg-foma",
- "pg-foma-runtime",
  "pg-grammar",
  "pg-lexicon",
  "pg-parse",
  "pg-service",
  "serde",
  "serde_json",
- "sha2",
 ]
 
 [[package]]
@@ -952,71 +944,31 @@ dependencies = [
  "getrandom 0.3.4",
  "pg-cascade",
  "pg-conformance-fixtures",
- "pg-cost",
  "pg-featstruct",
  "pg-foma",
  "pg-foma-runtime",
- "pg-fst",
  "pg-fwdata",
  "pg-grammar",
- "pg-grammar-gen",
  "pg-health",
  "pg-parse",
  "pg-rules",
  "pg-shape",
  "pg-snapshot",
- "pg-worker-containment",
- "rayon",
  "rustc-hash",
  "serde",
  "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "pg-foma-backend"
-version = "0.40.0"
-dependencies = [
- "foma",
- "getrandom 0.3.4",
- "pg-conformance-fixtures",
- "pg-cost",
- "pg-featstruct",
- "pg-foma",
- "pg-foma-backend",
- "pg-foma-runtime",
- "pg-fst",
- "pg-fwdata",
- "pg-grammar",
- "pg-grammar-gen",
- "pg-health",
- "pg-load",
- "pg-parse",
- "pg-rules",
- "pg-shape",
- "pg-snapshot",
- "pg-worker-containment",
- "rayon",
- "rustc-hash",
- "serde",
- "serde_json",
- "sha2",
 ]
 
 [[package]]
 name = "pg-foma-runtime"
 version = "0.40.0"
 dependencies = [
- "foma",
  "pg-cascade",
- "pg-featstruct",
  "pg-foma-runtime",
  "pg-grammar",
  "pg-health",
  "pg-parse",
  "pg-rules",
- "pg-shape",
- "rayon",
  "rustc-hash",
  "serde",
 ]
@@ -1133,7 +1085,6 @@ name = "pg-pack"
 version = "0.40.0"
 dependencies = [
  "ed25519-dalek",
- "foma",
  "pg-health",
  "serde",
  "serde_json",

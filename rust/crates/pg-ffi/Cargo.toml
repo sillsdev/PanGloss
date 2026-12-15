@@ -18,19 +18,14 @@ path = "tests/harnesses/all.rs"
 [features]
 # The `screen` service op (the FST-only yes/no/undecided answer); off by default, since it carries the foma compiler.
 screen = ["pg-service/screen"]
-# The FomaProposer path (ADR 0019): off by default. FieldWorks does not use PanGloss, so nothing ships it.
-old-fst = ["dep:pg-foma", "dep:pg-foma-runtime", "pg-foma/old-fst", "pg-foma-runtime/old-fst", "pg-foma/test-concurrency-hook", "pg-foma-runtime/test-concurrency-hook"]
 
 [dependencies]
 pg-parse.workspace = true
 pg-grammar.workspace = true
 pg-lexicon.workspace = true
-pg-foma = { workspace = true, optional = true }
-pg-foma-runtime = { workspace = true, optional = true }
 pg-service.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 
 [dev-dependencies]
 pg-conformance-fixtures.workspace = true

@@ -238,6 +238,7 @@ impl Nfa {
     }
 
     /// Reads two counted nets over one alphabet as the first followed by the second.
+    #[cfg(test)]
     pub(super) fn chain(first: &Fsm, second: &Fsm) -> (Self, Vec<(i16, i16)>) {
         let mut parts = Parts::default();
         let (starts, ends) = parts.add(first);

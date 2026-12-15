@@ -1,8 +1,0 @@
-{
-  "b": [{"identity":{"morphemes":["x_singleton"],"rootIndex":0,"category":"v_singleton"},"count":1}],
-  "bdfg": [{"identity":{"morphemes":["x_singleton","y_singleton","SUF_singleton","z_singleton"],"rootIndex":1,"category":"v_singleton"},"count":3}],
-  "bdg": [{"identity":{"morphemes":["x_singleton","y_singleton","z_singleton"],"rootIndex":1,"category":"v_singleton"},"count":2}],
-  "bdgf": [{"identity":{"morphemes":["x_singleton","y_singleton","z_singleton","SUF_singleton"],"rootIndex":1,"category":"v_singleton"},"count":3}],
-  "bf": [{"identity":{"morphemes":["x_singleton","SUF_singleton"],"rootIndex":0,"category":"v_singleton"},"count":1}],
-  "bfdg": []
-}

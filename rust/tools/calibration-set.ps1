@@ -8,7 +8,7 @@
   (collected inside the per-word parse, the same bracket retune-parser-work.ps1 uses), and writes into rust/tools/calibration/:
     <set>.counts.tsv   idx, work, bytes, registers, allocations, instructions: no word text
     manifest.json      the conformance and PanGloss commits, the binary hash, each set's flags and a rung for every word index
-  `cal-work-cap` runs at --work-cap 200000 (its cap words are kept, they stop at a fixed step count); `cal-prefilter-scale` runs with --prefilter on.
+  `cal-work-cap` runs at --work-cap 200000 (its cap words are kept, they stop at a fixed step count).
   The binary needs `--features cost-calibration,foma-tools`. The calibration words are slow on purpose and are never part of a normal parse or test run.
 
   -MeasurePmc adds report-only Windows instructions to the existing manifest, without changing the callgrind files or gates.
@@ -20,7 +20,7 @@
   -Score scores a weight set on the stored counts (arithmetic only, no measurement): per-family mean error and a per-rung linearity report that flags a
   gating family whose cost-to-instruction ratio drifts more than -DriftPercent along its ladder; report-only drift remains visible. It also scores the real-grammar guard from real-grammar-totals.json.
 
-  -MeasurePair measures the same families (not cal-prefilter-scale) through a before and an after and stores per-family totals of both sides,
+  -MeasurePair measures the same families through a before and an after and stores per-family totals of both sides,
   counters and instructions inside the parse, as rust/tools/calibration/pairs/<name>.json, listed in the manifest's `pairs`. The two sides are two
   binaries (a real code change), or one binary with different environments (-BeforeEnv/-AfterEnv take NAME=value, as HC_RSL=off). Both builds must write the
   allocations column. -ReuseSaved takes the rows an interrupted run left under -SaveDir. -ReportOnly <reason> stores a pair that is shown but gates nothing
@@ -175,13 +175,11 @@ $shim = Join-Path $work 'libfixedrandom.so'
 & rustc -O --crate-type cdylib -C panic=abort "$PSScriptRoot/instruction-compare/fixed_random.rs" -o $shim 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'could not build the hash-key pinning shim' }
 
-# The sets: one per family and the cap words of cal-work-cap; a pair leaves out cal-prefilter-scale (its filter walks are not counted by cost).
+# The sets: one per family and the cap words of cal-work-cap.
 $sets = @()
 foreach ($d in (Get-ChildItem -LiteralPath (Join-Path $Suite 'calibration') -Directory -Filter 'cal-*' | Sort-Object Name)) {
     if ($Only -and $d.Name -notin $Only) { continue }
-    if ($MeasurePair -and $d.Name -eq 'cal-prefilter-scale') { continue }
     $flags = @()
-    if ($d.Name -eq 'cal-prefilter-scale') { $flags = @('--prefilter', 'on') }
     $lists = @([PSCustomObject]@{ Name = $d.Name; Words = Join-Path $d.FullName 'words.txt'; Flags = $flags })
     if ($d.Name -eq 'cal-work-cap') {
         $lists[0].Flags = @('--work-cap', '200000')
@@ -333,10 +331,6 @@ foreach ($s in $sets) {
         name = $s.Name; family = $(if ($constant) { 'cal-lexsize' } else { $s.Family }); wordsFile = ($s.Words.Substring($Suite.TrimEnd('/').Length + 1)); words = $n; rows = $m.Rows.Count
         wordsSha256 = (Get-FileHash -LiteralPath $s.Words -Algorithm SHA256).Hash.ToLowerInvariant(); grammarSha256 = $g.Sha; flags = @($s.Flags); rungs = $rungs
     }
-    if ($s.Name -eq 'cal-prefilter-scale') {
-        $entry['excludeFromMean'] = $true
-        $entry['modellingGap'] = 'its instructions include the admission and tiled-filter walks, which cost does not count, so its error is a modelling gap and no weight closes it'
-    }
     if ($priorSets.ContainsKey($s.Name)) { Copy-DriftGatePolicy -Prior $priorSets[$s.Name] -Entry $entry }
     $manifestSets += $entry
 }
@@ -349,7 +343,6 @@ $doc = [ordered]@{
     pangloss = [ordered]@{ commit = $pgHead; binarySha256 = (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash.ToLowerInvariant(); features = 'cost-calibration,foma-tools' }
     backend = [ordered]@{ tool = $valgrind; collect = 'inside cost_calibrate::parse_one (the per-word parse, callees included), std hash keys pinned, one thread' }
     weightsAtMeasure = (Get-CurrentWeights)
-    note = 'Instructions of a prefilter-scale word include the admission and tiled-filter walks, which cost does not count; rejected words enter the bracket with the filter walk only and fall under the 1000-work floor.'
     sets = $manifestSets
 }
 # Keep the pairs a re-measure does not redo.

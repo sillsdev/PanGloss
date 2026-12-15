@@ -113,17 +113,9 @@ fn dispatch_export_hc_xml(args: &[String]) -> ExitCode {
 fn dispatch_facts(args: &[String]) -> ExitCode {
     crate::facts_cmd::run_facts(args)
 }
-#[cfg(feature = "old-fst")]
-fn dispatch_fst_health(args: &[String]) -> ExitCode {
-    dispatch("fst-health", args, crate::fst_health::run_fst_health)
-}
 #[cfg(feature = "foma-tools")]
 fn dispatch_screen(args: &[String]) -> ExitCode {
     dispatch("screen", args, crate::screen_cmd::run_screen)
-}
-#[cfg(feature = "old-fst")]
-fn dispatch_fst_verify(args: &[String]) -> ExitCode {
-    dispatch("fst-verify", args, crate::fst_verify::run_fst_verify)
 }
 fn dispatch_grammar_health(args: &[String]) -> ExitCode {
     dispatch(
@@ -131,18 +123,6 @@ fn dispatch_grammar_health(args: &[String]) -> ExitCode {
         args,
         crate::grammar_health::run_grammar_health,
     )
-}
-#[cfg(feature = "old-fst")]
-fn dispatch_coverage(args: &[String]) -> ExitCode {
-    dispatch("coverage", args, crate::coverage::run_coverage)
-}
-#[cfg(feature = "old-fst")]
-fn dispatch_plan_diagram(args: &[String]) -> ExitCode {
-    dispatch("plan-diagram", args, crate::plan_diagram::run_plan_diagram)
-}
-#[cfg(feature = "old-fst")]
-fn dispatch_make_report(args: &[String]) -> ExitCode {
-    dispatch("make-report", args, crate::make_report::run_make_report)
 }
 fn dispatch_stats_cache(args: &[String]) -> ExitCode {
     dispatch("stats-cache", args, crate::stats_cmd::run_stats_cache)
@@ -165,28 +145,6 @@ fn dispatch_phonology_examples(args: &[String]) -> ExitCode {
         args,
         crate::phonology_examples::run_phonology_examples,
     )
-}
-#[cfg(feature = "old-fst")]
-fn dispatch_recipe_optimize(args: &[String]) -> ExitCode {
-    dispatch("recipe-optimize", args, |args| {
-        crate::recipe_optimize::run_recipe_optimize(args).map_err(String::from)
-    })
-}
-#[cfg(feature = "old-fst")]
-fn dispatch_recipe_optimize_child(args: &[String]) -> ExitCode {
-    dispatch("__recipe-optimize-child", args, |args| {
-        crate::recipe_optimize::run_recipe_optimize(args).map_err(String::from)
-    })
-}
-#[cfg(feature = "old-fst")]
-fn dispatch_compile_worker_child(args: &[String]) -> ExitCode {
-    dispatch("__compile-worker-child", args, |args| {
-        crate::cli_args::parse("__compile-worker-child", args)?;
-        let stdin = std::io::stdin();
-        let stdout = std::io::stdout();
-        pg_foma_backend::worker::run_worker_child(stdin.lock(), stdout.lock())
-            .map_err(|e| e.to_string())
-    })
 }
 
 /// Prints `COMMANDS` as JSON, hidden rows marked `"hidden": true` rather than omitted.
@@ -266,14 +224,6 @@ const BATCH_FLAGS: &[FlagSpec] = &[
     crate::diagnostic::FLAGS[3],
     crate::diagnostic::FLAGS[4],
     crate::diagnostic::FLAGS[5],
-
-    #[cfg(feature = "old-fst")]
-    FlagSpec {
-        name: "--engine",
-        takes_value: true,
-        summary: "hc|fst (default hc); adds JSON completion metadata; fst needs foma-tools, --threads 1, --work-cap unbounded, --word-mem-cap-mib 0 and --capture-cap-mib unbounded; no fallback; FST has no per-word deadline or process RSS bound: use an external watchdog with a deadline and memory ceiling",
-    },
-    #[cfg(not(feature = "old-fst"))]
     FlagSpec {
         name: "--engine",
         takes_value: true,
@@ -313,12 +263,12 @@ const BATCH_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--morph-spans",
         takes_value: false,
-        summary: "add per-morph surface spans (morphSpans) to each --analyses reading; requires --analyses, off the prefilter and fst paths; combines with --stats",
+        summary: "add per-morph surface spans (morphSpans) to each --analyses reading; requires --analyses; combines with --stats",
     },
     FlagSpec {
         name: "--rules-fired",
         takes_value: false,
-        summary: "add the rules each --analyses reading's derivation applied (rulesFired), in firing order with the template slot each affix filled; requires --analyses, off the prefilter and fst paths; combines with --stats",
+        summary: "add the rules each --analyses reading's derivation applied (rulesFired), in firing order with the template slot each affix filled; requires --analyses; combines with --stats",
     },
     FlagSpec {
         name: "--retire",
@@ -343,7 +293,7 @@ const BATCH_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--result-cache",
         takes_value: true,
-        summary: "<dir>|auto: replay rows of an unchanged grammar, options and word from a size-capped cache; requires --analyses, refuses --stats, --cache, --partials, --start, --prefilter, --engine, --cost-column, --phase-marks and --trace-*; refuses an <out.tsv> or --analyses path that is the grammar or word list; keyed by the grammar bytes and the running executable's bytes",
+        summary: "<dir>|auto: replay rows of an unchanged grammar, options and word from a size-capped cache; requires --analyses, refuses --stats, --cache, --partials, --start, --engine, --cost-column, --phase-marks and --trace-*; refuses an <out.tsv> or --analyses path that is the grammar or word list; keyed by the grammar bytes and the running executable's bytes",
     },
     FlagSpec {
         name: "--result-cache-max-mib",
@@ -363,7 +313,7 @@ const BATCH_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--partials",
         takes_value: true,
-        summary: "append up to K same-pass rejection summaries as JSON (K=1..3); requires --prefilter off",
+        summary: "append up to K same-pass rejection summaries as JSON (K=1..3)",
     },
     FlagSpec {
         name: "--work-columns",
@@ -389,7 +339,7 @@ const BATCH_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--word-phase-marks",
         takes_value: false,
-        summary: "with --phase-marks, mark each parse/prefilter call instead of the whole batch; needs --threads 1, --start 0 and no --stats; report-only calibration PMC counts",
+        summary: "with --phase-marks, mark each parse call instead of the whole batch; needs --threads 1, --start 0 and no --stats; report-only calibration PMC counts",
     },
     FlagSpec {
         name: "--stats",
@@ -413,12 +363,6 @@ const BATCH_FLAGS: &[FlagSpec] = &[
         name: "--always-enforce-final-templates",
         takes_value: true,
         summary: "enforce template order even where partial-rule rescue would allow interleaving; =false turns it off; overrides the project's <HC><MakePartialsFinal>, which applies when the flag is absent",
-    },
-    #[cfg(feature = "old-fst")]
-    FlagSpec {
-        name: "--prefilter",
-        takes_value: true,
-        summary: "auto|on|off (default off); on is a verification and measurement mode: no warm-up, calibration, budget or minimum batch length, every stage that is valid for the grammar runs on every word (a stage that is not valid is off with its reason) and the whole construction is paid whatever the batch length; auto lets a load-time calibration decide whether a rule-admission filter and a tiled whole-word test, built from the grammar, narrow each word's parse; needs the foma-tools build feature (auto and on); refused with --stats and --word-timeout-ms; --work-columns and --cost-column give the work the selected pipeline spent; prints PREFILTER and PREFILTER-TOTAL lines on stderr; the gate prices parses in full parser work (auto and on turn the cost meter on, with or without --cost-column, so the decision line is the same either way; auto turns it off again after the calibration unless --cost-column is given); analyses equal off on every word whose parse completes in both modes, and a word that is incomplete in either mode (work cap, capture cap) can have a different partial list; batches under 512 words stay plain",
     },
     crate::diagnostics_out::FLAG,
 ];
@@ -721,200 +665,10 @@ const SCREEN_FLAGS: &[FlagSpec] = &[
         summary: "on failure also print one pangloss.error document on stdout (it is always written to --summary-out once the paths are valid)",
     },
 ];
-#[cfg(feature = "old-fst")]
-const FST_HEALTH_FLAGS: &[FlagSpec] = &[
-    crate::cli_error::FAILURE_JSON_FLAG,
-    out("write the health JSON to this path (default stdout)"),
-    FlagSpec {
-        name: "--fst-strategy",
-        takes_value: true,
-        summary: "surface-enum, factored or auto",
-    },
-    FlagSpec {
-        name: "--fst-auto-order",
-        takes_value: true,
-        summary: "ordered comma-separated construction strategies",
-    },
-    FlagSpec {
-        name: "--fst-closure-work",
-        takes_value: true,
-        summary: "construction closure work allowance",
-    },
-    FlagSpec {
-        name: "--fst-structural-work",
-        takes_value: true,
-        summary: "structural closure work allowance",
-    },
-    FlagSpec {
-        name: "--fst-structural-bytes",
-        takes_value: true,
-        summary: "structural closure retained-byte allowance",
-    },
-    FlagSpec {
-        name: "--fst-closure-depth",
-        takes_value: true,
-        summary: "construction closure depth allowance",
-    },
-    FlagSpec {
-        name: "--fst-derivation-depth",
-        takes_value: true,
-        summary: "construction derivation depth allowance",
-    },
-    FlagSpec {
-        name: "--fst-compound-depth",
-        takes_value: true,
-        summary: "construction compound depth allowance",
-    },
-    crate::diagnostics_out::FLAG,
-];
-
-#[cfg(feature = "old-fst")]
-const FST_VERIFY_FLAGS: &[FlagSpec] = &[
-    FlagSpec {
-        name: "--out",
-        takes_value: true,
-        summary: "per-word TSV output (default stdout)",
-    },
-    FlagSpec {
-        name: "--report-out",
-        takes_value: true,
-        summary: "write the JSON report (totals, identities and per-word verdicts) to this path",
-    },
-    FlagSpec {
-        name: "--work-cap",
-        takes_value: true,
-        summary: "same per-word parser work allowance as batch",
-    },
-    FlagSpec {
-        name: "--word-timeout-ms",
-        takes_value: true,
-        summary: "per-word deadline; stopped words are incomparable",
-    },
-    FlagSpec {
-        name: "--word-mem-cap-mib",
-        takes_value: true,
-        summary: "parser retained-state allowance, 0 disables",
-    },
-    FlagSpec {
-        name: "--capture-cap-mib",
-        takes_value: true,
-        summary: "matcher capture allowance, or unbounded",
-    },
-    FlagSpec {
-        name: "--apply-path-cap",
-        takes_value: true,
-        summary: "FST proposal path allowance (default 1000000)",
-    },
-    FlagSpec {
-        name: "--apply-candidate-cap",
-        takes_value: true,
-        summary: "FST candidate allowance (default 1000000)",
-    },
-    FlagSpec {
-        name: "--always-enforce-final-templates",
-        takes_value: true,
-        summary: "enforce final templates on both parsers; optional =true|false",
-    },
-    FlagSpec {
-        name: "--fst-strategy",
-        takes_value: true,
-        summary: "surface-enum, factored or auto",
-    },
-    FlagSpec {
-        name: "--fst-auto-order",
-        takes_value: true,
-        summary: "ordered comma-separated construction strategies",
-    },
-    FlagSpec {
-        name: "--fst-closure-work",
-        takes_value: true,
-        summary: "construction closure work allowance",
-    },
-    FlagSpec {
-        name: "--fst-structural-work",
-        takes_value: true,
-        summary: "structural closure work allowance",
-    },
-    FlagSpec {
-        name: "--fst-structural-bytes",
-        takes_value: true,
-        summary: "structural closure retained-byte allowance",
-    },
-    FlagSpec {
-        name: "--fst-closure-depth",
-        takes_value: true,
-        summary: "construction closure depth allowance",
-    },
-    FlagSpec {
-        name: "--fst-derivation-depth",
-        takes_value: true,
-        summary: "construction derivation depth allowance",
-    },
-    FlagSpec {
-        name: "--fst-compound-depth",
-        takes_value: true,
-        summary: "construction compound depth allowance",
-    },
-    crate::diagnostics_out::FLAG,
-];
 
 const GRAMMAR_HEALTH_FLAGS: &[FlagSpec] = &[
     crate::cli_error::FAILURE_JSON_FLAG,
     out("write the health JSON to this path (default stdout)"),
-    #[cfg(feature = "old-fst")]
-    FlagSpec {
-        name: "--fst-strategy",
-        takes_value: true,
-        summary: "surface-enum, factored or auto",
-    },
-    #[cfg(feature = "old-fst")]
-    FlagSpec {
-        name: "--fst-auto-order",
-        takes_value: true,
-        summary: "ordered comma-separated construction strategies",
-    },
-    #[cfg(feature = "old-fst")]
-    FlagSpec {
-        name: "--fst-closure-work",
-        takes_value: true,
-        summary: "construction closure work allowance",
-    },
-    #[cfg(feature = "old-fst")]
-    FlagSpec {
-        name: "--fst-structural-work",
-        takes_value: true,
-        summary: "structural closure work allowance",
-    },
-    #[cfg(feature = "old-fst")]
-    FlagSpec {
-        name: "--fst-structural-bytes",
-        takes_value: true,
-        summary: "structural closure retained-byte allowance",
-    },
-    #[cfg(feature = "old-fst")]
-    FlagSpec {
-        name: "--fst-closure-depth",
-        takes_value: true,
-        summary: "construction closure depth allowance",
-    },
-    #[cfg(feature = "old-fst")]
-    FlagSpec {
-        name: "--fst-derivation-depth",
-        takes_value: true,
-        summary: "construction derivation depth allowance",
-    },
-    #[cfg(feature = "old-fst")]
-    FlagSpec {
-        name: "--fst-compound-depth",
-        takes_value: true,
-        summary: "construction compound depth allowance",
-    },
-    #[cfg(feature = "old-fst")]
-    FlagSpec {
-        name: "--fst",
-        takes_value: false,
-        summary: "include FST-blocking grammar findings; finite inspection reports incomplete checks explicitly.",
-    },
     FlagSpec {
         name: "--fw-project",
         takes_value: true,
@@ -960,82 +714,6 @@ const GRAMMAR_HEALTH_FLAGS: &[FlagSpec] = &[
         takes_value: false,
         summary: "write a light facts database, as `facts --light`; needs --facts-out.",
     },
-];
-
-#[cfg(feature = "old-fst")]
-const COVERAGE_FLAGS: &[FlagSpec] = &[
-    out("write the canonical JSON to this path (default: the human-readable summary on stdout, or JSON with --json)"),
-    FlagSpec {
-        name: "--json",
-        takes_value: false,
-        summary: "print canonical JSON to stdout instead of the human-readable summary",
-    },
-    FlagSpec {
-        name: "--grammar",
-        takes_value: true,
-        summary: "also compute plan-node interaction coverage for this grammar",
-    },
-    crate::diagnostics_out::FLAG,
-];
-
-#[cfg(feature = "old-fst")]
-const PLAN_DIAGRAM_FLAGS: &[FlagSpec] = &[
-    out("write the diagram or JSON to this path (default stdout)"),
-    FlagSpec {
-        name: "--json",
-        takes_value: false,
-        summary: "print the plan document JSON instead of a mermaid diagram",
-    },
-    FlagSpec {
-        name: "--full",
-        takes_value: false,
-        summary:
-            "render every node, no sibling-leaf collapsing (mutually exclusive with --threshold)",
-    },
-    FlagSpec {
-        name: "--threshold",
-        takes_value: true,
-        summary: "sibling-leaf collapse threshold (mutually exclusive with --full)",
-    },
-    crate::diagnostics_out::FLAG,
-];
-
-#[cfg(all(feature = "old-fst", feature = "developer-tools"))]
-const MAKE_REPORT_FLAGS: &[FlagSpec] = &[
-    crate::cli_error::FAILURE_JSON_FLAG,
-    out("write the markdown report to this path (default stdout)"),
-    FlagSpec {
-        name: "--pack",
-        takes_value: true,
-        summary: "the built .pgpack artifact to report on",
-    },
-    FlagSpec {
-        name: "--policy",
-        takes_value: true,
-        summary: "readiness threshold policy JSON override (default: policy_v1)",
-    },
-    FlagSpec {
-        name: "--allow-unproven",
-        takes_value: false,
-        summary: "developer-tools only; force-compile and measure a capability-refused grammar",
-    },
-    crate::diagnostics_out::FLAG,
-];
-#[cfg(all(feature = "old-fst", not(feature = "developer-tools")))]
-const MAKE_REPORT_FLAGS: &[FlagSpec] = &[
-    crate::cli_error::FAILURE_JSON_FLAG,
-    out("write the markdown report to this path (default stdout)"),
-    FlagSpec {
-        name: "--pack",
-        takes_value: true,
-        summary: "the built .pgpack artifact to report on",
-    },
-    FlagSpec {
-        name: "--policy",
-        takes_value: true,
-        summary: "readiness threshold policy JSON override (default: policy_v1)",
-    },
-    crate::diagnostics_out::FLAG,
 ];
 
 const STATS_CACHE_FLAGS: &[FlagSpec] = &[
@@ -1130,73 +808,6 @@ const STATS_FLAGS: &[FlagSpec] = &[
     },
 ];
 
-#[cfg(feature = "old-fst")]
-const RECIPE_OPTIMIZE_FLAGS: &[FlagSpec] = &[
-    crate::cli_error::FAILURE_JSON_FLAG,
-    out("the directory the search writes its report and artifacts to (required)"),
-    FlagSpec {
-        name: "--seed",
-        takes_value: true,
-        summary: "deterministic search seed",
-    },
-    FlagSpec {
-        name: "--candidates",
-        takes_value: true,
-        summary: "Budget::candidates",
-    },
-    FlagSpec {
-        name: "--evaluations",
-        takes_value: true,
-        summary: "Budget::evaluations",
-    },
-    FlagSpec {
-        name: "--elapsed-ns",
-        takes_value: true,
-        summary: "Budget::elapsed",
-    },
-    FlagSpec {
-        name: "--build-ns",
-        takes_value: true,
-        summary: "Budget::build",
-    },
-    FlagSpec {
-        name: "--memory-bytes",
-        takes_value: true,
-        summary: "Budget::memory; also the supervisor's kill threshold",
-    },
-    FlagSpec {
-        name: "--confirmation-work",
-        takes_value: true,
-        summary: "Budget::confirmation; a call count, not nanoseconds",
-    },
-    FlagSpec {
-        name: "--reserve-ns",
-        takes_value: true,
-        summary: "Budget::reserve; must not exceed --elapsed-ns",
-    },
-    FlagSpec {
-        name: "--oracle-work-cap",
-        takes_value: true,
-        summary: "RuntimeBudget::oracle_work_cap override (default: RuntimeBudget's own default)",
-    },
-    FlagSpec {
-        name: "--oracle-liveness-net-ms",
-        takes_value: true,
-        summary: "aborts the run (never excludes a word) if a word runs past this deadline",
-    },
-    FlagSpec {
-        name: "--oracle-memory-ceiling-bytes",
-        takes_value: true,
-        summary: "aborts the run if exceeded; never classifies a word",
-    },
-    FlagSpec {
-        name: "--search-all-families",
-        takes_value: false,
-        summary: "search every backend family regardless of the compositional-topology heuristic",
-    },
-    crate::diagnostics_out::FLAG,
-];
-
 const READINGS_HISTOGRAM_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--json",
@@ -1259,11 +870,6 @@ const COST_CALIBRATE_FLAGS: &[FlagSpec] = &[
         name: "--work-cap",
         takes_value: true,
         summary: "N or \"unbounded\"; the work steps one word may spend",
-    },
-    FlagSpec {
-        name: "--prefilter",
-        takes_value: true,
-        summary: "on or off; auto is refused because one word's cost would depend on the list",
     },
 ];
 
@@ -1373,15 +979,6 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         flags: FACTS_FLAGS,
         handler: dispatch_facts,
     },
-    #[cfg(feature = "old-fst")]
-    CommandSpec {
-        name: "fst-health",
-        summary: "Run grammar-only FST characterization and write a HealthReport.",
-        hidden: false,
-        positionals: &["grammar"],
-        flags: FST_HEALTH_FLAGS,
-        handler: dispatch_fst_health,
-    },
     #[cfg(feature = "foma-tools")]
     CommandSpec {
         name: "screen",
@@ -1391,15 +988,6 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         flags: SCREEN_FLAGS,
         handler: dispatch_screen,
     },
-    #[cfg(feature = "old-fst")]
-    CommandSpec {
-        name: "fst-verify",
-        summary: "Compare each word's complete FST and plain HC-Rust analysis sets.",
-        hidden: false,
-        positionals: &["grammar", "words"],
-        flags: FST_VERIFY_FLAGS,
-        handler: dispatch_fst_verify,
-    },
     CommandSpec {
         name: "grammar-health",
         summary: "Run the ported hc-* HermitCrab grammar-authoring checks and print the findings.",
@@ -1407,34 +995,6 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         positionals: &["grammar"],
         flags: GRAMMAR_HEALTH_FLAGS,
         handler: dispatch_grammar_health,
-    },
-    #[cfg(feature = "old-fst")]
-    CommandSpec {
-        name: "coverage",
-        summary:
-            "Report capability/conformance coverage over the registered characteristic ledger.",
-        hidden: false,
-        positionals: &[],
-        flags: COVERAGE_FLAGS,
-        handler: dispatch_coverage,
-    },
-    #[cfg(feature = "old-fst")]
-    CommandSpec {
-        name: "plan-diagram",
-        summary: "Render a grammar's compiled Plan as JSON or a mermaid diagram.",
-        hidden: false,
-        positionals: &["grammar"],
-        flags: PLAN_DIAGRAM_FLAGS,
-        handler: dispatch_plan_diagram,
-    },
-    #[cfg(feature = "old-fst")]
-    CommandSpec {
-        name: "make-report",
-        summary: "Compose a markdown readiness report from an already-built artifact.",
-        hidden: false,
-        positionals: &["grammar"],
-        flags: MAKE_REPORT_FLAGS,
-        handler: dispatch_make_report,
     },
     CommandSpec {
         name: "stats-cache",
@@ -1460,33 +1020,6 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         positionals: &["grammar", "request.json"],
         flags: PHONOLOGY_EXAMPLES_FLAGS,
         handler: dispatch_phonology_examples,
-    },
-    #[cfg(feature = "old-fst")]
-    CommandSpec {
-        name: "recipe-optimize",
-        summary: "Search backend recipe candidates for a grammar under a fixed evidence budget.",
-        hidden: false,
-        positionals: &["grammar", "words.txt"],
-        flags: RECIPE_OPTIMIZE_FLAGS,
-        handler: dispatch_recipe_optimize,
-    },
-    #[cfg(feature = "old-fst")]
-    CommandSpec {
-        name: "__recipe-optimize-child",
-        summary: "Internal recipe-optimize worker process; not for direct use.",
-        hidden: true,
-        positionals: &["grammar", "words.txt"],
-        flags: RECIPE_OPTIMIZE_FLAGS,
-        handler: dispatch_recipe_optimize_child,
-    },
-    #[cfg(feature = "old-fst")]
-    CommandSpec {
-        name: "__compile-worker-child",
-        summary: "Internal out-of-process foma compile worker; not for direct use.",
-        hidden: true,
-        positionals: &[],
-        flags: &[],
-        handler: dispatch_compile_worker_child,
     },
 ];
 

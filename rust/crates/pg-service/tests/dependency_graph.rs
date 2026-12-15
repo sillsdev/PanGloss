@@ -113,7 +113,6 @@ fn the_core_reaches_no_loader_compiler_or_store() {
         "pg-cli",
         "pg-foma",
         "pg-foma-runtime",
-        "pg-foma-backend",
         "foma",
         "pg-stats",
         "rusqlite",

@@ -248,33 +248,6 @@ fn a_stopped_confirmation_sets_the_stop_flag() {
     assert!(pinned.analyses.is_empty());
 }
 
-/// The pin-group entry and the proposer's `confirm_batch_checked` agree on every stop flag.
-#[cfg(feature = "old-fst")]
-#[test]
-fn a_stopped_confirmation_agrees_with_confirm_batch_checked() {
-    use crate::confirm::confirm_batch_checked;
-    use crate::tags::Candidate;
-    let g = std::sync::Arc::new(fixture());
-    let owners = build_morpheme_owners(&g);
-    let k1 = g.entries[0].morpheme;
-    let candidate = Candidate {
-        morphemes: vec![k1],
-        root_index: 0,
-    };
-    let groups = [group(&all_roots(&g), &all_rules(&g))];
-    let ok = stopping_morpher(&g, "none");
-    for stop in ["work", "time", "memory"] {
-        let morpher = stopping_morpher(&g, stop);
-        let pinned = confirm_pin_groups(&g, &morpher, "k", &groups, &fresh(&morpher));
-        let (_, batch_stop) =
-            confirm_batch_checked(&g, &owners, &morpher, std::slice::from_ref(&candidate), "k");
-        assert_eq!(pinned.stop, batch_stop, "stop={stop}: entries disagree");
-    }
-    let (_, batch_stop) = confirm_batch_checked(&g, &owners, &ok, &[candidate], "k\u{1F600}");
-    let pinned = confirm_pin_groups(&g, &ok, "k\u{1F600}", &groups, &fresh(&ok));
-    assert_eq!(pinned.stop, batch_stop);
-}
-
 /// A shared allowance that latches in one group stops the next reparse too.
 #[test]
 fn a_latched_shared_allowance_stops_later_groups() {

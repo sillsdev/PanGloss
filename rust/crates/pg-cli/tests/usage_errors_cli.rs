@@ -173,16 +173,6 @@ fn no_declared_subcommand_bypasses_the_shared_parser() {
     }
 }
 
-/// Whether this build has the command; the foma-tools commands are absent from a default build.
-fn has_command(name: &str) -> bool {
-    let doc: Value = serde_json::from_slice(&run(&["--describe"]).stdout).unwrap();
-    doc["commands"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|c| c["name"] == name)
-}
-
 #[test]
 fn an_output_that_was_positional_is_refused_naming_out() {
     for args in [
@@ -191,15 +181,7 @@ fn an_output_that_was_positional_is_refused_naming_out() {
         &["grammar-health", "g.xml", "o.json"],
         &["why-not", "g.xml", "queries.jsonl", "o.jsonl"],
         &["phonology-examples", "g.xml", "request.json", "o.json"],
-        &["fst-health", "g.xml", "o.json"],
-        &["coverage", "g.xml", "o.json"],
-        &["plan-diagram", "g.xml", "o.json"],
-        &["make-report", "g.xml", "o.md"],
-        &["recipe-optimize", "g.xml", "w.txt", "outdir"],
     ] {
-        if !has_command(args[0]) {
-            continue;
-        }
         assert_usage_error(args, "pass --out <path>");
     }
 }
@@ -214,12 +196,6 @@ fn removed_format_flags_are_refused_naming_their_replacement() {
         &["parse", "g.xml", "w", "--trace", "--trace-format", "json"],
         "--json writes the trace as JSON",
     );
-    if has_command("fst-verify") {
-        assert_usage_error(
-            &["fst-verify", "g.xml", "w.txt", "--json", "report.json"],
-            "renamed --report-out",
-        );
-    }
 }
 
 #[test]

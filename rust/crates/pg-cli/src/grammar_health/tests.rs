@@ -78,28 +78,6 @@ fn grammar(xml: &str) -> Grammar {
     pg_grammar::load(xml).unwrap_or_else(|e| panic!("fixture grammar failed to load: {e}"))
 }
 
-#[cfg(feature = "old-fst")]
-#[test]
-fn command_fst_analysis_is_explicit() {
-    let dir = tempfile::tempdir().unwrap();
-    let input = dir.path().join("grammar.xml");
-    let output = dir.path().join("health.json");
-    fs::write(&input, CLEAN_GRAMMAR_XML).unwrap();
-    let args = [
-        input.display().to_string(),
-        "--out".to_string(),
-        output.display().to_string(),
-        "--fst".to_string(),
-        "--stored-analyses=off".to_string(),
-    ];
-    let result = run_grammar_health(&args);
-    result.unwrap();
-    let value: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(output).unwrap()).unwrap();
-    assert_eq!(value["fst_checked"], true);
-    assert_eq!(value["diagnostics"], serde_json::json!([]));
-}
-
 #[test]
 fn clean_grammar_serializes_to_an_empty_versioned_report() {
     let g = grammar(CLEAN_GRAMMAR_XML);
@@ -1372,37 +1350,6 @@ fn invalid_xml_is_reported_before_grammar_health_returns_failure() {
         serde_json::from_str(&fs::read_to_string(output).unwrap()).unwrap();
     assert_eq!(wire["diagnostics"][0]["code"], "grammar.compile.failed");
     assert_eq!(wire["diagnostics"][0]["level"], "error");
-}
-
-#[cfg(feature = "old-fst")]
-#[test]
-fn fst_switch_and_auto_order_are_reachable_from_grammar_health() {
-    let scratch = tempfile::tempdir().unwrap();
-    let input = scratch.path().join("grammar.xml");
-    let output = scratch.path().join("report.json");
-    fs::write(
-        &input,
-        CLEAN_GRAMMAR_XML.replace(
-            "<LexicalEntry id=\"e1\">",
-            "<LexicalEntry id=\"e1\" partOfSpeech=\"posV\"> ",
-        ),
-    )
-    .unwrap();
-    run_grammar_health(&[
-        input.to_string_lossy().into_owned(),
-        "--out".to_string(),
-        output.to_string_lossy().into_owned(),
-        "--fst".into(),
-        "--fst-strategy=auto".into(),
-        "--fst-auto-order=factored,surface-enum".into(),
-    ])
-    .unwrap();
-    let value: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(output).unwrap()).unwrap();
-    let report = &value["fst"]["profile"]["construction"];
-    assert_eq!(report["selected"], "surface-enum");
-    assert_eq!(report["attempts"][0]["strategy"], "factored");
-    assert_eq!(report["attempts"][1]["strategy"], "surface-enum");
 }
 
 #[test]

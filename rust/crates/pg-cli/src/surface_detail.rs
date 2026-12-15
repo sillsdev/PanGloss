@@ -132,9 +132,9 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         // Paths
         "--out" | "--summary-out" | "--analyses" | "--retire-out" | "--cache"
         | "--stats-manifest" | "--context" | "--stats" | "--snapshot-out" | "--facts-out"
-        | "--facts-context" | "--profile" | "--grammar" | "--pack" | "--policy" | "--request"
-        | "--requests" | "--attested" | "--targets" | "--counts-out" | "--trace-rejections"
-        | "--query" | "--project" | "--report-out" => PATH,
+        | "--facts-context" | "--profile" | "--grammar" | "--pack" | "--request" | "--requests"
+        | "--attested" | "--targets" | "--counts-out" | "--trace-rejections" | "--query"
+        | "--project" => PATH,
         "--diagnostics-out" => at(PATH, Experimental),
         "--expect-json" => repeated(PATH),
         "--result-cache" => TEXT,
@@ -146,35 +146,16 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         | "--partials"
         | "--top"
         | "--limit"
-        | "--threshold"
         | "--max-checked-occurrences"
-        | "--seed"
-        | "--candidates"
-        | "--evaluations"
-        | "--elapsed-ns"
-        | "--build-ns"
-        | "--memory-bytes"
-        | "--confirmation-work"
-        | "--reserve-ns"
-        | "--oracle-liveness-net-ms"
-        | "--oracle-memory-ceiling-bytes"
         | "--word-timeout-ms"
-        | "--deadline-ms"
-        | "--fst-closure-work"
-        | "--fst-structural-work"
-        | "--fst-structural-bytes"
-        | "--fst-closure-depth"
-        | "--fst-derivation-depth"
-        | "--fst-compound-depth" => INT,
+        | "--deadline-ms" => INT,
         "--trace-options" => TEXT,
-        "--oracle-work-cap" => INT,
         "--word-mem-cap-mib" => INT_OR_UNBOUNDED,
         "--work-cap" | "--capture-cap-mib" => INT_OR_UNBOUNDED,
         "--max-suggestion-chars" => with_default(INT, "64"),
         "--max-alternatives" => with_default(INT, "16"),
         "--result-cache-max-mib" => with_default(INT, "256"),
         "--words" => with_default(INT, "40"),
-        "--apply-path-cap" | "--apply-candidate-cap" => with_default(INT, "1000000"),
         "--trace-max-paths" => with_default(INT, "16"),
         "--trace-max-depth" => with_default(INT, "32"),
         "--trace-max-events" => with_default(INT, "128"),
@@ -185,11 +166,9 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         "--fw-project" | "--kind" | "--object" | "--stratum" | "--word" => TEXT,
         "--dictionary" => repeated(TEXT),
         "--spelling-marks" => at(repeated(TEXT), Experimental),
-        "--fst-auto-order" => TEXT,
         // Enums
         "--morphemes" => with_default(choice(&["none", "sets"]), "none"),
-        "--engine" => with_default(choice(&["hc", "fst"]), "hc"),
-        "--prefilter" => with_default(choice(&["auto", "on", "off"]), "off"),
+        "--engine" => with_default(choice(&["hc"]), "hc"),
         "--stats-profile" => choice(&["full", "word-only"]),
         "--stored-analyses" => with_default(choice(&["bounded", "all", "off"]), "bounded"),
         "--direction" => choice(&["analysis", "synthesis"]),
@@ -206,7 +185,6 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
             "object",
         ),
         "--sort" => choice(&["time", "no-root", "amp", "uses", "attempts"]),
-        "--fst-strategy" => choice(&["surface-enum", "factored", "auto"]),
         // Booleans written bare
         "--all-readings"
         | "--morph-spans"
@@ -224,7 +202,6 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         | "--json"
         | "--trace-details"
         | "--gloss"
-        | "--fst"
         | "--log-guids"
         | "--shadowed"
         | "--include-selectable"
@@ -234,12 +211,9 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         | "--wide"
         | "--exclude-censored"
         | "--by-kind"
-        | "--full"
-        | "--allow-unproven"
         | "--fit-counts"
         | "--parse-only"
-        | "--keep-capped"
-        | "--search-all-families" => NONE,
+        | "--keep-capped" => NONE,
         "--guess"
         | "--always-enforce-final-templates"
         | "--remove-redundant-deletion-unapplications" => BOOL,
@@ -250,11 +224,9 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
     // Levels as recorded in docs/formats/INTERFACES.md.
     Some(match flag {
         "--query-fields" | "--include-selectable" => at(d, Frozen),
-        "--engine"
-        | "--prefilter"
-        | "--partials"
-        | "--start"
-        | "--remove-redundant-deletion-unapplications" => at(d, Experimental),
+        "--engine" | "--partials" | "--start" | "--remove-redundant-deletion-unapplications" => {
+            at(d, Experimental)
+        }
         "--no-flush" | "--phase-marks" | "--word-phase-marks" | "--cost-column" => {
             at(d, Experimental)
         }
@@ -269,19 +241,9 @@ pub(crate) fn command_level(command: &str) -> Option<Level> {
         "batch" | "parse" | "serve" | "import" | "facts" | "grammar-health" | "stats"
         | "stats-cache" | "phonology-examples" | "generate" | "why-not" => Stable,
         "export-hc-xml" | "export-spelling-marks" => Experimental,
-        "analyze-text"
-        | "cost-compare"
-        | "readings-histogram"
-        | "fst-health"
-        | "screen"
-        | "fst-verify"
-        | "coverage"
-        | "plan-diagram"
-        | "make-report"
-        | "recipe-optimize"
-        | "cost-calibrate"
-        | "__recipe-optimize-child"
-        | "__compile-worker-child" => Experimental,
+        "analyze-text" | "cost-compare" | "readings-histogram" | "screen" | "cost-calibrate" => {
+            Experimental
+        }
         _ => return None,
     })
 }
@@ -447,21 +409,9 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
         ),
         "cost-compare" => row(&[f::COST_COMPARE], OK_FAIL_PREREQUISITE, &["usage", "missing_prerequisite", "internal"], None),
         "readings-histogram" => row(&[f::READINGS_HISTOGRAM, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
-        #[cfg(feature = "old-fst")]
-        "coverage" => row(&[f::COVERAGE, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
-        #[cfg(feature = "old-fst")]
-        "plan-diagram" => row(&[f::PLAN_DIAGRAM, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
-        #[cfg(feature = "old-fst")]
-        "fst-health" => row(&[f::FST_HEALTH, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         "analyze-text" => row(&[f::TEXT_ANALYSIS, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         "phonology-examples" => row(&[f::PHONOLOGY_EXAMPLES, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
-        #[cfg(feature = "old-fst")]
-        "recipe-optimize" | "__recipe-optimize-child" => row(&[f::BACKEND_REPORT, f::RECIPE_STATUS, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         "generate" => row(&[f::GENERATE_ROWS, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
-        #[cfg(feature = "old-fst")]
-        "fst-verify" => row(&[f::FST_VERIFY, f::DIAGNOSTICS], OK_OR_FAIL, &[], None),
-        #[cfg(feature = "old-fst")]
-        "make-report" => row(&[f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         #[cfg(feature = "foma-tools")]
         "screen" => row(
             &[f::SCREEN_ROWS, f::SCREEN],
@@ -504,27 +454,27 @@ pub(crate) const ENVIRONMENT: &[EnvVar] = &[
     },
     knob(
         "HC_STEP_STATS",
-        "per-word step counters; refused by --prefilter and --result-cache",
+        "per-word step counters; refused by --result-cache",
     ),
     knob(
         "HC_FST_PROFILE",
-        "per-word FST profile; refused by --prefilter and --result-cache",
+        "per-word FST profile; refused by --result-cache",
     ),
     knob(
         "HC_FRONTIER_STATS",
-        "per-word frontier counters; refused by --prefilter and --result-cache",
+        "per-word frontier counters; refused by --result-cache",
     ),
     knob(
         "HC_WORD_STATS",
-        "per-word statistics; refused by --prefilter and --result-cache",
+        "per-word statistics; refused by --result-cache",
     ),
     knob(
         "HC_ALT_YIELD",
-        "alternative-yield counters; refused by --prefilter and --result-cache",
+        "alternative-yield counters; refused by --result-cache",
     ),
     knob(
         "HC_BRANCH_CENSUS",
-        "branch census counters; refused by --prefilter and --result-cache",
+        "branch census counters; refused by --result-cache",
     ),
     knob(
         "HC_ALLOC_STATS",
@@ -544,10 +494,6 @@ pub(crate) const ENVIRONMENT: &[EnvVar] = &[
     knob(
         "PANGLOSS_CGROUP_DELEGATED_ROOT",
         "delegated cgroup root for worker containment (Linux)",
-    ),
-    knob(
-        "PANGLOSS_RECIPE_OPTIMIZE_CHILD",
-        "set by recipe-optimize for its child process; internal",
     ),
     knob("XDG_CACHE_HOME", "cache root on Linux"),
     knob("XDG_DATA_HOME", "data root on Linux"),

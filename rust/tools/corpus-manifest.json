@@ -39,7 +39,7 @@
         }
       ],
       "requiring_tests": [
-        "pg-foma-backend --test five_language_backend_reports_gate indonesian_backend_reports_are_complete"
+        "pg-parse --test edge_prefilter_gate the_prefilter_keeps_reference_corpus_analyses_and_reports_work_steps"
       ]
     },
     {
@@ -60,8 +60,7 @@
         { "path": "sena-worst-words.txt", "role": "pinned-worst-case", "required": false }
       ],
       "requiring_tests": [
-        "pg-foma --test f1_large_lexicon_gate",
-        "pg-foma-backend --test five_language_backend_reports_gate sena_backend_reports_are_complete"
+        "pg-parse --test edge_prefilter_gate the_prefilter_keeps_reference_corpus_analyses_and_reports_work_steps"
       ]
     },
     {
@@ -82,8 +81,7 @@
         { "path": "amharic-worst-words.txt", "role": "pinned-worst-case", "required": false }
       ],
       "requiring_tests": [
-        "pg-foma --test f3_interdigitation_gate",
-        "pg-foma-backend --test five_language_backend_reports_gate amharic_backend_reports_are_complete"
+        "pg-parse --test edge_prefilter_gate the_prefilter_keeps_reference_corpus_analyses_and_reports_work_steps"
       ]
     },
     {
@@ -104,7 +102,7 @@
         { "path": "aweti.fwdata", "role": "grammar-fwdata", "required": true }
       ],
       "requiring_tests": [
-        "pg-foma-backend --test five_language_backend_reports_gate aweti_backend_reports_are_complete"
+        "pg-parse --test edge_prefilter_gate the_prefilter_keeps_reference_corpus_analyses_and_reports_work_steps"
       ]
     },
     {
@@ -124,8 +122,7 @@
         }
       ],
       "requiring_tests": [
-        "pg-foma --test mbugwe_corpus_smoke_gate mbugwe_grammar_compiles_and_oracle_parses_a_sample",
-        "pg-foma-backend --test five_language_backend_reports_gate mbugwe_backend_reports_are_complete"
+        "pg-parse --test edge_prefilter_gate the_prefilter_keeps_reference_corpus_analyses_and_reports_work_steps"
       ]
     }
   ]

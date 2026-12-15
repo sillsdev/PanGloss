@@ -82,26 +82,7 @@ pub(crate) struct RefusedAt {
     /// Rows attested in the table, before the closure added its own.
     pub attested: usize,
 }
-
-/// The parts of a cascade that the admission and tiled stages read, shared so one gate decision builds the cascade once.
-#[derive(Debug, Clone)]
-pub struct CascadeShare {
-    pub rules: Vec<RulePart>,
-    pub spelling: Fsm,
-    pub tokens: UpperTokens,
-}
-
 impl CascadeParts {
-    /// The rule relations, spelling relation and tokens, without the bundle state that only composing and token lookup read.
-    #[cfg(feature = "old-fst")]
-    pub(crate) fn into_share(self) -> CascadeShare {
-        CascadeShare {
-            rules: self.rules,
-            spelling: self.spelling,
-            tokens: self.tokens,
-        }
-    }
-
     /// The one-pass relation of `rule` with its environments kept; its changing paths read the inputs with a first site. `None` when it does not compile or `meter` runs out.
     pub(crate) fn site_net(
         &self,

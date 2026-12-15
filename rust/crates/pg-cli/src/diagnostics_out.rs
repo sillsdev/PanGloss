@@ -109,9 +109,3 @@ pub(crate) fn finish() -> Result<(), String> {
 pub(crate) fn fail() {
     let _ = write("failed");
 }
-
-/// Closes the session without writing; the supervisor of a child process that writes the file uses it.
-#[cfg(feature = "old-fst")]
-pub(crate) fn hand_over_to_child() {
-    session().take();
-}

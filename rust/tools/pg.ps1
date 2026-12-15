@@ -25,7 +25,7 @@
     check         cargo clippy --all-targets -- -D warnings, then (un-narrowed only) CI's second clippy over the foma/cascade/screen crates, read from rust-gates.yml. The fast inner loop: it type-checks TEST
                   and EXAMPLE code, which `build` never touches, lints it exactly as CI does, and stops
                   before codegen and linking. That matters because linking is where the time is --
-                  pg-foma has 12 integration test targets and pg-foma-backend has 7, and a green
+                  a crate can have many integration test targets, and a green
                   `build` has twice hidden broken test code that only a full `test` round-trip
                   revealed. Uses the same profile as `test`.
     quick         check's question plus unit tests: `nextest run --lib --bins`. Deliberately does
@@ -98,8 +98,8 @@
                   build is bounded by disk and memory while a run is bounded by CPU, and queueing a
                   0.3s `pangloss parse` behind a three-minute build served no resource purpose. A
                   light runs use the run pool. `-Heavy` takes a BUILD slot for a probe that really is
-                  build-sized (predict_census and friends). A light run that keeps consuming resources
-                  is telling you something about the grammar -- see the dead-end-census skill.
+                  build-sized (a large example). A light run that keeps consuming resources
+                  is telling you something about the grammar.
     preland       required before landing on main. Light by default: fmt, clippy, source guards, the
                   changed crates' tests, the rust/tools tool tests, and conformance when an analysis
                   crate changed. `-Full` adds the heavy gates the merge queue reruns (FST test set,
@@ -121,17 +121,17 @@
     rust\tools\pg.ps1 -Mode gc            # dry run, reports only
     rust\tools\pg.ps1 -Mode gc -WhatIf    # explicit dry run
     rust\tools\pg.ps1 -Mode gc -Apply     # reaps verified orphans and deletes disposable targets
-    rust\tools\pg.ps1 -Mode run -Package pg-foma-backend -Example predict_census -- --grammar foo.xml
+    rust\tools\pg.ps1 -Mode run -Package pg-foma -Example phonology_probe -- --grammar foo.xml
     rust\tools\pg.ps1 -Mode run -Bin pangloss -- batch --threads 1 --word-timeout-ms 5000
     rust\tools\pg.ps1 -Mode run -Exe C:\path\to\already-built.exe -- --some-flag
-    rust\tools\pg.ps1 -Mode run -Exe .\predict_census.exe -Heavy            # build slot + build-sized ceilings
+    rust\tools\pg.ps1 -Mode run -Exe .\phonology_probe.exe -Heavy            # build slot + build-sized ceilings
 
   -Filter vs -TestTarget (documented here because getting this backwards cost seven wrong invocations
   in one session): -Filter narrows EXECUTION ONLY -- appended as a bare positional to the test runner,
   it matches TEST NAMES as a substring, never file names or test-target names, and cargo still
   compiles and links every test target in the package regardless. -TestTarget narrows COMPILATION --
   it maps to cargo's `--test <name>`, building and linking ONE test binary instead of every target in
-  the package (12 explicit targets in pg-foma, 7 in pg-foma-backend) and the difference between a ~10s warm run
+  the package (pg-parse has several) and the difference between a ~10s warm run
   and a ~996s cold one. A zero-match -Filter fails loudly ("no tests to run", exit 4); a PARTIAL match
   is silent -- it runs some tests, exits 0, and omits the ones you meant.
 
@@ -569,39 +569,6 @@ function Save-PgWarmStamp {
     if (@($ExitCodes | Where-Object { $_ -ne 0 }).Count -eq 0 -and -not (Test-ContentKeyUnchanged -Key $contentKey)) { return }
     $w = Get-WarmWitness -TargetDir $warmTargetDir -Profile $warmProfile
     if ($w) { Write-WarmStampIfPassed -Key $warmKey -Witness $w -ExitCodes $ExitCodes }
-}
-
-function Test-BackendCardRegenerationScope {
-    param(
-        [string]$BuildMode,
-        [string]$BuildPackage
-    )
-    return ($BuildMode -in @('build', 'release')) -and
-        ([string]::IsNullOrWhiteSpace($BuildPackage) -or $BuildPackage -eq 'pg-foma-backend')
-}
-
-function Invoke-BackendCardRegeneration {
-    param(
-        [string]$RustRoot,
-        [bool]$ReleaseBuild,
-        [ValidateSet('Idle', 'BelowNormal', 'Normal')][string]$BuildPriority,
-        $HostCgroupProof = $null
-    )
-    $generatorArgs = @('run', '-p', 'pg-foma-backend', '--example', 'regenerate_backend_cards', '--features', 'examples,old-fst')
-    if ($ReleaseBuild) { $generatorArgs += '--release' }
-    Write-Host "[pg] regenerating backend capability cards ($($generatorArgs -join ' '))" -ForegroundColor Cyan
-    $invokeArgs = @{
-        Exe = 'cargo'; CmdArgs = $generatorArgs; WorkingDirectory = $RustRoot
-        Priority = $BuildPriority
-    }
-    if ($null -ne $HostCgroupProof) { $invokeArgs['HostCgroupProof'] = $HostCgroupProof }
-    $generatorCode = Invoke-ManagedProcess @invokeArgs
-    if ($generatorCode -ne 0) {
-        Write-Host "[pg] backend capability card regeneration failed with exit code $generatorCode" -ForegroundColor Red
-        return $generatorCode
-    }
-    Write-Host 'backend capability cards regenerated' -ForegroundColor Green
-    return 0
 }
 
 if ($targetDir) {
@@ -1450,11 +1417,6 @@ try {
                 $docInvoke['CmdArgs'] = $docArgs
                 $code = Invoke-ManagedProcess @docInvoke
             }
-        }
-        if ($code -eq 0 -and (Test-BackendCardRegenerationScope -BuildMode $Mode -BuildPackage $Package)) {
-            $releaseBuild = ($Mode -eq 'release') -or (($Mode -eq 'build') -and (-not $DebugProfile) -and (-not $TestOptBuild))
-            $code = Invoke-BackendCardRegeneration -RustRoot $rustRoot -ReleaseBuild:$releaseBuild `
-                -BuildPriority $Priority -HostCgroupProof $linuxHostProof
         }
     }
 } finally {

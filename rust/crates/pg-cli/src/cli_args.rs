@@ -73,7 +73,6 @@ fn retired_flag(command: &str, flag: &str) -> Option<&'static str> {
         ("parse", "--trace-format") => {
             "--trace-format was removed: --json writes the trace as JSON; text is the default"
         }
-        ("fst-verify", "--json") => "--json <path> was renamed --report-out <path>",
         _ => return None,
     })
 }
@@ -83,11 +82,6 @@ const OUTPUT_WAS_POSITIONAL: &[&str] = &[
     "batch",
     "import",
     "grammar-health",
-    "fst-health",
-    "coverage",
-    "plan-diagram",
-    "make-report",
-    "recipe-optimize",
     "why-not",
     "phonology-examples",
 ];

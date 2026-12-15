@@ -1,4 +1,4 @@
-//! Meter budgets and the cascade build they bound; shared by the cascade, so these run without `old-fst`.
+//! Meter budgets and the cascade build they bound.
 
 use super::*;
 use crate::cascade_parts::CascadeParts;

@@ -6,10 +6,15 @@ mod refine;
 mod tests;
 
 use super::Meter;
+#[cfg(test)]
 use foma::constructions::{fsm_concat, fsm_count, fsm_merge_sigma};
+#[cfg(test)]
 use foma::options::FomaOptions;
+#[cfg(test)]
 use foma::sigma::{sigma_add_special, sigma_find_number};
-use foma::types::{Fsm, EPSILON};
+#[cfg(test)]
+use foma::types::EPSILON;
+use foma::types::Fsm;
 use nets::{Dfa, Nfa, Rows};
 use rustc_hash::FxHasher;
 use std::hash::Hasher;
@@ -311,6 +316,7 @@ pub(super) fn minimize(meter: &Meter, net: Fsm, plain: impl FnOnce(Fsm) -> Fsm) 
 }
 
 /// The minimal net of `left` followed by `right`, charging what the subset constructions made, or an empty net past the budget.
+#[cfg(test)]
 pub(super) fn concat(meter: &Meter, opts: &FomaOptions, mut left: Fsm, mut right: Fsm) -> Fsm {
     fsm_count(&mut left);
     fsm_count(&mut right);

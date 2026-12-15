@@ -2,8 +2,6 @@
 # Every test the cascade/screen feature set builds must run in the default job or the FST job (`--profile ci-fst`).
 # The ci-fst profile drops the pg-cli tests the default job already runs by name pattern, so a new
 # foma-tools-only pg-cli test that matches no pattern would run nowhere. The guard fails and names each such test.
-# The quarantined proposer (`old-fst`, ADR 0019) is not in this feature set; the guard also fails if one of its test
-# binaries shows up, which would mean CI started compiling it again.
 # Listing needs only compiled test binaries, so CI lists inside the jobs that already built them:
 #   default-ids <out-dir>   in the build + test job: writes default.ids
 #   fst-ids <out-dir>       in the FST build job: writes full.ids (all FST-feature tests) and fst.ids (the ci-fst set);
@@ -17,7 +15,7 @@
 #   all                     all three in order (a local run builds both feature sets)
 # Run from rust/.
 set -euo pipefail
-pkgs=(-p pg-foma -p pg-foma-runtime -p pg-foma-backend -p pg-cascade-gates -p pg-cli -p pg-service -p pg-ffi -p pg-wasm --features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen)
+pkgs=(-p pg-foma -p pg-foma-runtime -p pg-cascade-gates -p pg-cli -p pg-service -p pg-ffi -p pg-wasm --features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen)
 common=(--cargo-profile pg-test-opt --locked --message-format json)
 
 ids() { # <only matching: 0|1> reads nextest list JSON on stdin, prints "binary test" lines
@@ -49,12 +47,6 @@ compare() {
     n="$(wc -l <"$1/$f.ids")"
     [ "$n" -ge "$floor" ] || { echo "::error::coverage guard: $1/$f.ids has $n lines, fewer than the floor of $floor; the listing step is broken"; exit 1; }
   done
-  quarantined="$(grep -E '^(pg-foma::foma|pg-foma::process_global|pg-foma-backend::typology_speedup|pg-cli::recipe_optimize_timeout|pg-foma-backend::example/predict_census) ' "$1/full.ids" || true)"
-  if [ -n "$quarantined" ]; then
-    echo "::error::the cascade/screen feature set contains $(echo "$quarantined" | wc -l) test(s) of the quarantined proposer (the old-fst feature must stay off):"
-    echo "$quarantined" | head -20 | sed 's/^/  /'
-    exit 1
-  fi
   orphans="$(sort "$1/full.ids" | comm -23 - <(sort "$1/default.ids") | comm -23 - <(sort "$1/fst.ids"))"
   echo "default $(wc -l <"$1/default.ids"), full FST feature set $(wc -l <"$1/full.ids"), ci-fst $(wc -l <"$1/fst.ids")"
   if [ -n "$orphans" ]; then

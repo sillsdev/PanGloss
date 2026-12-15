@@ -9,10 +9,6 @@ autoexamples = false
 
 [features]
 examples = []
-# The compiled foma proposer (propose, then confirm with HC), quarantined by ADR 0019: off by default, so
-# default, CI and release builds do not compile it. The cascade and `pangloss screen` do not need it.
-old-fst = ["pg-foma-runtime/old-fst"]
-developer-tools = []
 test-concurrency-hook = ["pg-foma-runtime/test-concurrency-hook"]
 # `candidate_filter::test_support` hands a caller the authority to construct a filter, and a filter
 # deletes candidates: a caller who can build one can pair a pass that rejects every witness with a
@@ -65,14 +61,6 @@ rustc-hash.workspace = true
 # `pg-snapshot`'s own Cargo.toml for the same two-line pattern).
 serde.workspace = true
 serde_json.workspace = true
-# Stable evidence hashes for backend-optimizer corpus certification.
-sha2.workspace = true
-# junctions.rs's alphabet probe loops (compute_variants/compute_deletion_junctions): parallelized
-# across CPU cores on non-wasm32 targets via a dedicated large-stack pool (see
-# `PhonologyProbe::new`'s doc) -- NOT used on wasm32-unknown-unknown, where `thread::spawn` (which
-# a rayon pool needs to build) aborts at runtime; that path stays the original sequential loop
-# (`#[cfg(target_arch = "wasm32")]`), mirroring `pg-parse/src/batch.rs`'s own scoped-pool pattern.
-rayon.workspace = true
 # P2 (docs/fst-plan/foma-fst-plan.md): confirm (`src/confirm.rs`) pins `Morpher::parse_word_run`
 # to a proposed candidate's root(s)/rules — this crate's whole propose->CONFIRM point — so pg-parse
 # is now a normal (not dev-only) dependency. Not a new wasm32 risk: pg-wasm already links pg-parse
@@ -80,8 +68,6 @@ rayon.workspace = true
 # no new transitive dependency to that build. `cargo check -p pg-foma --target wasm32-unknown-unknown`
 # and the same for pg-wasm both stay part of this crate's gate.
 pg-parse.workspace = true
-# The gate reads a parse's cost and the work weight through pg-cost's public API.
-pg-cost.workspace = true
 
 # Native-only dependencies for FST construction and the supervised compile-worker protocol are
 # absent from the analysis-only wasm dependency graph.
@@ -91,7 +77,6 @@ pg-cost.workspace = true
 # worker protocol can name any of the three grammar-path shapes the CLI already accepts). Promoted
 # from dev-only (below) to a real, non-wasm dependency by this change.
 pg-fwdata.workspace = true
-pg-worker-containment.workspace = true
 
 [dev-dependencies]
 # Tests compile fixtures through the shared `compile::test_support` helpers.
@@ -99,35 +84,12 @@ pg-grammar = { workspace = true, features = ["test-support"] }
 # Enables this crate's own `test-support` feature for its test targets without offering it to any
 # other crate. A package dev-depending on itself is cargo's supported way to scope a feature to a
 # crate's own tests; the resolver keeps a dev-only feature out of an ordinary build.
-pg-foma = { path = ".", features = ["test-support", "developer-tools"] }
-# Phase C (docs/fst-plan/phase-c-generator-design.md): the synthetic-grammar generator + its
-# Morpher-as-generator oracle, used by tests/phase_c_*.rs (and tests/common/gate_template.rs).
-# `features = ["oracle"]` because `pg-grammar-gen`'s own `pg-parse` dependency is feature-gated
-# (see that crate's Cargo.toml) -- its default features alone don't build the oracle module.
-pg-grammar-gen = { workspace = true, features = ["oracle"] }
+pg-foma = { path = ".", features = ["test-support"] }
 # tests/backend_scoreboard_gate.rs and examples/conf_matrix.rs: dual-root fixture discovery +
 # `words.yaml` parsing (including the `expect_crash` field both callers filter on). Dev-dependency
 # only: `src/scoreboard.rs` measures an already-loaded `(grammar, words)` pair and names no
 # fixture-loading type, so the Compiler itself never depends on how a caller finds grammars.
 pg-conformance-fixtures.workspace = true
-# tests/segment_natural_class_table_binding_discriminates.rs: inspects the `CompileNode` shape
-# `pg_rules::bridge::PatternBridge::compile_pattern` returns, to compare a natural class's compiled
-# constraint lanes under a correct-table vs. wrong-table resolution directly (rather than editing
-# any crate's `src/`). Already a transitive dependency (via `pg-rules`/`pg-parse`) -- this only makes
-# it nameable from this crate's own tests, same rationale as the other dev-only entries above.
-pg-fst.workspace = true
-
-# One integration-test binary (`foma`) imports every original test file once as a child module (tests/harnesses/foma.rs);
-# the two files that swap the process-wide panic hook stay together in `process_global`.
-[[test]]
-name = "foma"
-path = "tests/harnesses/foma.rs"
-required-features = ["old-fst"]
-
-[[test]]
-name = "process_global"
-path = "tests/harnesses/process_global.rs"
-required-features = ["old-fst"]
 
 # Opt in to [workspace.lints] (rustdoc::broken_intra_doc_links = deny).
 [lints]
@@ -136,51 +98,12 @@ workspace = true
 # Examples are developer probes, not tests: gated on the `examples` feature so the FST test archive does not
 # compile and link them (CI's clippy step turns the feature on, so they stay linted).
 [[example]]
-name = "admission_conformance"
-path = "examples/admission_conformance.rs"
-required-features = ["examples", "old-fst"]
-
-[[example]]
-name = "admission_measure"
-path = "examples/admission_measure.rs"
-required-features = ["examples", "old-fst"]
-
-[[example]]
 name = "cascade_admission"
 path = "examples/cascade_admission.rs"
 required-features = ["examples"]
-
-[[example]]
-name = "construction_budget"
-path = "examples/construction_budget.rs"
-required-features = ["examples", "old-fst"]
-
-[[example]]
-name = "filter_ceiling"
-path = "examples/filter_ceiling.rs"
-required-features = ["examples", "old-fst"]
-
-[[example]]
-name = "grammar_pass"
-path = "examples/grammar_pass.rs"
-required-features = ["examples", "old-fst"]
 
 [[example]]
 name = "phonology_probe"
 path = "examples/phonology_probe.rs"
 required-features = ["examples"]
 
-[[example]]
-name = "rule_oracles"
-path = "examples/rule_oracles.rs"
-required-features = ["examples", "old-fst"]
-
-[[example]]
-name = "strategy_scoreboard"
-path = "examples/strategy_scoreboard.rs"
-required-features = ["examples", "old-fst"]
-
-[[example]]
-name = "propose_parity"
-path = "examples/propose_parity.rs"
-required-features = ["examples", "old-fst"]

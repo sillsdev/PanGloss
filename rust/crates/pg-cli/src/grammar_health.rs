@@ -1,6 +1,6 @@
 #![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! `pangloss grammar-health <grammar> [<out.json>] [--fw-project <project>] [--log-guids]
-//! [--stored-analyses bounded|all|off] [--fst] [--shadowed [--include-selectable]]`: run the ported `hc-*` HermitCrab grammar-authoring checks
+//! [--stored-analyses bounded|all|off] [--shadowed [--include-selectable]]`: run the ported `hc-*` HermitCrab grammar-authoring checks
 //! (`pg_grammar::grammar_health`) and print/serialize the diagnostics.
 //!
 //! `--shadowed` adds the shadowed-alternates report
@@ -43,7 +43,7 @@ use pg_snapshot::DiagnosticLevel;
 use crate::stored_analysis_health::{Coverage, Limits};
 
 /// `pangloss grammar-health <grammar> [--out <out.json>] [--fw-project <project>] [--log-guids]
-/// [--stored-analyses bounded|all|off] [--fst] [--shadowed [--include-selectable]]`; `--out` omitted prints the versioned report to stdout
+/// [--stored-analyses bounded|all|off] [--shadowed [--include-selectable]]`; `--out` omitted prints the versioned report to stdout
 /// instead of a file. Diagnostics are also logged one per line on stderr.
 pub fn run_grammar_health(args: &[String]) -> Result<(), String> {
     run_grammar_health_with_limits(args, Limits::DEFAULT)
@@ -54,32 +54,18 @@ pub(crate) fn run_grammar_health_with_limits(
     args: &[String],
     limits: Limits,
 ) -> Result<(), String> {
-    #[cfg(feature = "old-fst")]
-    let mut fst_config = pg_foma::construction::FstCompileConfig::default();
-    let mut fst_report: Option<serde_json::Value> = None;
     let cli = crate::cli_args::parse("grammar-health", args)?;
     let mut fieldworks_project = None;
     let mut log_guids = false;
-    #[cfg_attr(not(feature = "old-fst"), allow(unused_mut))]
-    let mut fst = false;
     let mut shadowed = false;
     let mut include_selectable = false;
     let mut shadowed_report: Option<serde_json::Map<String, serde_json::Value>> = None;
     let mut stored_words = Vec::new();
-    let mut fst_check_error = None;
     let mut coverage = Coverage::Budget(limits.work_budget);
     let mut artifacts = ArtifactArgs::default();
     for flag in cli.flags() {
         let value = flag.value.as_deref().unwrap_or_default();
-        #[cfg(feature = "old-fst")]
-        if pg_foma::construction::FstCompileConfig::is_option(flag.name) {
-            fst_config.apply_option(flag.name, value)?;
-            fst = true;
-            continue;
-        }
         match flag.name {
-            #[cfg(feature = "old-fst")]
-            "--fst" => fst = true,
             "--shadowed" => shadowed = true,
             "--include-selectable" => include_selectable = true,
             "--log-guids" => log_guids = true,
@@ -127,13 +113,6 @@ pub(crate) fn run_grammar_health_with_limits(
         Ok(loaded) => {
             artifact_error = artifacts.write(&capture, Some(&loaded.grammar));
             crate::grammar_health::echo_substrate_report(&loaded.substrate);
-            #[cfg(feature = "old-fst")]
-            if fst {
-                fst_report = Some(crate::fst_health::compile_report(
-                    &loaded.grammar,
-                    &fst_config,
-                )?);
-            }
             let checks = Checks {
                 shadowed,
                 include_selectable,
@@ -145,14 +124,6 @@ pub(crate) fn run_grammar_health_with_limits(
                 &loaded.stored_analyses,
                 &loaded.warnings,
                 checks,
-                |diagnostics| {
-                    #[cfg(feature = "old-fst")]
-                    if fst {
-                        fst_check_error = extend_fst_diagnostics(&loaded.grammar, diagnostics);
-                    }
-                    #[cfg(not(feature = "old-fst"))]
-                    let _ = diagnostics;
-                },
             )?;
             shadowed_report = run.shadowed_report;
             stored_words = run.stored_words;
@@ -160,12 +131,6 @@ pub(crate) fn run_grammar_health_with_limits(
         }
         Err(crate::compile_failure::GrammarLoadError::Compile(failure)) => {
             artifact_error = artifacts.write(&capture, None);
-            if fst {
-                fst_check_error = Some(
-                    "FST inspection requires a converted Grammar; grammar compilation failed."
-                        .to_string(),
-                );
-            }
             failure.diagnostics
         }
         Err(error) => {
@@ -173,17 +138,7 @@ pub(crate) fn run_grammar_health_with_limits(
             return Err(error.to_string());
         }
     };
-    let (report, json) = render_report(
-        diagnostics,
-        shadowed_report,
-        stored_words,
-        project,
-        FstSection {
-            requested: fst,
-            report: fst_report.take(),
-            check_error: fst_check_error.clone(),
-        },
-    )?;
+    let (report, json) = render_report(diagnostics, shadowed_report, stored_words, project)?;
 
     match out_path {
         Some(path) => {
@@ -202,20 +157,6 @@ pub(crate) fn run_grammar_health_with_limits(
         report.len(),
         render_level_counts(report.diagnostics()),
     );
-    eprintln!(
-        "FST: blocked by {} labelled finding(s); capability inspection {}",
-        report.fst_blocking_count(),
-        if report.fst_checked() {
-            "complete"
-        } else {
-            "not complete (see fst_check_error; use --fst when not requested)"
-        }
-    );
-    if let Some(reason) = fst_check_error {
-        return Err(format!(
-            "FST grammar-health inspection incomplete: {reason}"
-        ));
-    }
     if let Some(error) = artifact_error {
         return Err(error);
     }
@@ -242,17 +183,15 @@ pub(crate) struct CheckRun {
     pub(crate) stored_words: Vec<crate::stored_analysis_health::WordRow>,
 }
 
-/// Runs the grammar checks on a compiled grammar; `extend` adds the FST findings after the base checks, where the command puts them.
+/// Runs the grammar checks on a compiled grammar.
 pub(crate) fn run_checks(
     grammar: &std::sync::Arc<pg_grammar::model::Grammar>,
     stored_analyses: &[pg_fwdata::StoredAnalysis],
     warnings: &[pg_snapshot::Warning],
     checks: Checks,
-    extend: impl FnOnce(&mut Vec<GrammarHealthDiagnostic>),
 ) -> Result<CheckRun, String> {
     let mut diagnostics = check_grammar_health_diagnostics(grammar)
         .map_err(|error| format!("run grammar health checks: {error}"))?;
-    extend(&mut diagnostics);
     let mut shadowed_report = None;
     if checks.shadowed {
         let report = crate::serve_shadowed::report(grammar, checks.include_selectable);
@@ -331,37 +270,21 @@ pub(crate) fn load_diagnostics(warnings: &[pg_snapshot::Warning]) -> Vec<Grammar
         .collect()
 }
 
-/// The `--fst` part of a report: whether it was asked for, its compile report, and why it could not finish.
-pub(crate) struct FstSection {
-    pub(crate) requested: bool,
-    pub(crate) report: Option<serde_json::Value>,
-    pub(crate) check_error: Option<String>,
-}
-
 /// Builds the versioned report and its JSON text, the one place both callers do it.
 pub(crate) fn render_report(
     diagnostics: Vec<GrammarHealthDiagnostic>,
     shadowed_report: Option<serde_json::Map<String, serde_json::Value>>,
     stored_words: Vec<crate::stored_analysis_health::WordRow>,
     project: FieldWorksProject,
-    fst: FstSection,
 ) -> Result<(GrammarHealthReport, String), String> {
-    let mut report = GrammarHealthReport::new(diagnostics)
+    let report = GrammarHealthReport::new(diagnostics)
         .map_err(|error| format!("assemble grammar health report: {error}"))?
         .with_fieldworks_project(project);
-    if let Some(reason) = &fst.check_error {
-        report = report.with_fst_check_error(reason.clone());
-    } else if fst.requested {
-        report = report.with_fst_checked();
-    }
     let mut json =
         render_json(&report).map_err(|e| format!("serialize grammar health diagnostics: {e}"))?;
-    if fst.report.is_some() || shadowed_report.is_some() || !stored_words.is_empty() {
+    if shadowed_report.is_some() || !stored_words.is_empty() {
         let mut value: serde_json::Value =
             serde_json::from_str(&json).map_err(|error| error.to_string())?;
-        if let Some(fst) = fst.report {
-            value["fst"] = fst;
-        }
         if !stored_words.is_empty() {
             value["stored_analysis_words"] =
                 serde_json::to_value(&stored_words).map_err(|error| error.to_string())?;
@@ -502,17 +425,6 @@ impl ArtifactArgs<'_> {
             }
             Err(error) => Some(format!("facts {}: {error}", error.code())),
         }
-    }
-}
-
-#[cfg(feature = "old-fst")]
-fn extend_fst_diagnostics(
-    grammar: &pg_grammar::model::Grammar,
-    diagnostics: &mut Vec<GrammarHealthDiagnostic>,
-) -> Option<String> {
-    match pg_foma::grammar_health::extend_diagnostics(grammar, diagnostics) {
-        Ok(reason) => reason,
-        Err(error) => Some(error.to_string()),
     }
 }
 
