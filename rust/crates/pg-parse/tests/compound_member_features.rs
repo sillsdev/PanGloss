@@ -463,6 +463,30 @@ fn generation_follows_the_stated_form() {
     );
 }
 
+/// Two rules that state different forms and join the members the same way give the same shape; generation keeps both, so each stem has its form (PanGloss#1142).
+#[test]
+fn generation_keeps_rules_that_state_different_forms_apart() {
+    let find = |g: &Grammar, id: &str| {
+        LexEntryId(g.entries.iter().position(|e| e.authored_id == id).unwrap() as u32)
+    };
+    let xml = grammar_xml(
+        &[rule("rA", true, sg(), "", 1), rule("rB", true, pl(), "", 1)],
+        "rA rB",
+    );
+    let grammar = std::sync::Arc::new(load(&xml).expect("load grammar"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
+    let mut generated = morpher.generate_words(
+        find(&grammar, "ePet"),
+        &[GenMorpheme::NonHead(find(&grammar, "eTum"))],
+        FeatureStruct::EMPTY,
+    );
+    generated.sort();
+    assert_eq!(generated, ["timpet", "tumpet"]);
+    for word in ["timpet", "tumpet"] {
+        assert_eq!(readings(&morpher, word), 1, "{word}");
+    }
+}
+
 /// Controls: a root with no stem names is unaffected by any stated form, and a head root is judged by the whole word exactly as before (a head's `tim` needs a plural word, its `tum` is ruled out by one).
 #[test]
 fn controls_head_and_unnamed_roots_are_unchanged() {

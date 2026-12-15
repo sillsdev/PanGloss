@@ -82,7 +82,8 @@ impl RootSearchCache {
             return;
         }
         let charge = shape.key_work().saturating_add(results.len()).max(1);
-        if search_work <= charge || pg_fst::work::stopped() {
+        // An entry made while work is suspended would let a later lookup pay its small charge for a search the word never paid for, so a recorded parse would spend less than an unrecorded one.
+        if search_work <= charge || pg_fst::work::stopped() || pg_fst::work::suspended() {
             return;
         }
         let entry_bytes = shape.heap_bytes_upper_bound().saturating_add(
