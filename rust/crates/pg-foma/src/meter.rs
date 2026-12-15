@@ -1,7 +1,9 @@
 //! Counts construction units while a net is built, enforces the containment bounds and stops a build that outgrows its budget.
 
 use crate::replace::PhonologyLoweringError;
-use foma::constructions::{fsm_compose, fsm_count, fsm_ignore, fsm_intersect, fsm_symbol, fsm_union};
+use foma::constructions::{
+    fsm_compose, fsm_count, fsm_ignore, fsm_intersect, fsm_symbol, fsm_union,
+};
 #[cfg(test)]
 use foma::constructions::{fsm_equivalent, fsm_kleene_star};
 use foma::determinize::fsm_determinize;
@@ -68,7 +70,6 @@ impl AdmissionRefusal {
         }
     }
 }
-
 
 /// Bytes foma holds per construction unit an operation is charged, measured on the largest Mbugwe rule (527 MB for 2.9M units).
 pub const BYTES_PER_UNIT: u64 = 185;
@@ -382,5 +383,4 @@ impl Meter {
         self.spend(weight(left) + weight(right));
         fsm_equivalent(opts, left.clone(), right.clone())
     }
-
 }

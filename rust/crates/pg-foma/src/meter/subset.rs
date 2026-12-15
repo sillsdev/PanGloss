@@ -12,9 +12,9 @@ use foma::constructions::{fsm_concat, fsm_count, fsm_merge_sigma};
 use foma::options::FomaOptions;
 #[cfg(test)]
 use foma::sigma::{sigma_add_special, sigma_find_number};
+use foma::types::Fsm;
 #[cfg(test)]
 use foma::types::EPSILON;
-use foma::types::Fsm;
 use nets::{Dfa, Nfa, Rows};
 use rustc_hash::FxHasher;
 use std::hash::Hasher;
