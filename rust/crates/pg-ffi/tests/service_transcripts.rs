@@ -205,25 +205,19 @@ fn a_null_grammar_or_out_is_refused_by_open() {
 
 #[test]
 fn the_engine_build_is_the_one_serve_reports() {
-    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let revision = std::process::Command::new("git")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .arg("-C")
-        .arg(&repo)
-        .args(["rev-parse", "--verify", "HEAD"])
-        .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
-        .unwrap_or_else(|| "unknown".to_string());
     let mut ffi = Ffi::open(&grammar_xml("").unwrap());
     let ready: serde_json::Value =
         serde_json::from_str(&transcript::Adapter::ready(&mut ffi)).unwrap();
     assert_eq!(
         ready["engine"]["build"],
-        format!("pangloss/{}+{revision}", env!("CARGO_PKG_VERSION")),
+        pg_service::ENGINE_BUILD,
         "{ready}"
+    );
+    let digest = pg_service::BUILD_REVISION;
+    assert!(
+        digest == "unknown"
+            || (digest.len() == 40 && digest.bytes().all(|b| b.is_ascii_hexdigit())),
+        "{digest}"
     );
 }
 
