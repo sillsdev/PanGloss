@@ -820,8 +820,7 @@ function New-StemsRequestLines {
 }
 
 function Get-StemsStopKinds {
-    # The ways one stems answer was cut by a clock, a work cap or a memory cap, as 'deadline', 'cancelled', 'work_limit', 'memory_limit' or 'timed_out' (empty when none).
-    # The request ending early is the top-level stopReason; a word's own stopReason or limits are per result. `max_choices` and `classes_capped` are deterministic caps (the same on both sides when the answers are identical) and are not stops here.
+    # The ways one stems answer was cut by a clock, a work cap or a memory cap, as 'deadline', 'cancelled', 'work_limit', 'memory_limit' or 'timed_out' (empty when none). The request ending early is the top-level stopReason; a word's own stopReason or limits are per result. `max_choices` and `classes_capped` are deterministic caps (the same on both sides when the answers are identical) and are not stops here.
     param([Parameter(Mandatory)]$Answer)
     $kinds = @()
     $top = "$($Answer.stopReason)"
