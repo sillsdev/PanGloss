@@ -45,8 +45,6 @@ pub(super) fn ana_realizational_cached_traced<const COLLECT_STATS: bool>(
     let table = crate::cache::owning_table_for_morpheme(g, rule.morpheme).unwrap_or(TableId(0));
     let (segs, node_of) = segs_of(g, table, &word.shape, false);
     record_analysis_segs_of(mstats);
-    // One scratch table per invocation: the rule's allomorphs share these segments and so repeat each constraint test.
-    let mtab = (rule.allomorphs.len() > 1).then(|| cache.match_table(segs.len()));
     let mut output = Vec::new();
     let mut reached: u32 = 0;
     for (i, allo) in rule.allomorphs.iter().enumerate() {
@@ -68,8 +66,6 @@ pub(super) fn ana_realizational_cached_traced<const COLLECT_STATS: bool>(
                 fst,
                 &segs,
                 &node_of,
-                mtab.as_ref()
-                    .map(|t| (t, &*cache.allomorph(allo.id).ana_constraint_ids)),
                 &real_fs,
                 prune_disagreeing_copies,
             )
@@ -152,7 +148,6 @@ pub(super) fn ana_realizational<const COLLECT_STATS: bool>(
             &fst,
             &segs,
             &node_of,
-            None,
             &real_fs,
             prune_disagreeing_copies,
         ));
@@ -196,8 +191,6 @@ pub(super) fn ana_realizational_cached<const COLLECT_STATS: bool>(
     let table = crate::cache::owning_table_for_morpheme(g, rule.morpheme).unwrap_or(TableId(0));
     let (segs, node_of) = segs_of(g, table, &word.shape, false);
     record_analysis_segs_of(mstats);
-    // One scratch table per invocation: the rule's allomorphs share these segments and so repeat each constraint test.
-    let mtab = (rule.allomorphs.len() > 1).then(|| cache.match_table(segs.len()));
     let mut output = Vec::new();
     let mut reached: u32 = 0;
     for (i, allo) in rule.allomorphs.iter().enumerate() {
@@ -219,8 +212,6 @@ pub(super) fn ana_realizational_cached<const COLLECT_STATS: bool>(
             fst,
             &segs,
             &node_of,
-            mtab.as_ref()
-                .map(|t| (t, &*cache.allomorph(allo.id).ana_constraint_ids)),
             &real_fs,
             prune_disagreeing_copies,
         ));
@@ -244,7 +235,6 @@ fn ana_realizational_allomorph(
     fst: &Fst,
     segs: &[Segment],
     node_of: &[usize],
-    constraint_table: Option<(&pg_fst::MatchTable, &[u32])>,
     real_fs: &FeatureStruct,
     prune_disagreeing_copies: bool,
 ) -> Vec<Word> {
@@ -257,7 +247,6 @@ fn ana_realizational_allomorph(
         fst,
         segs,
         node_of,
-        constraint_table,
         |w| w.real_fs = real_fs.clone(),
         prune_disagreeing_copies,
         None,

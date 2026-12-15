@@ -5,7 +5,7 @@ use crate::{AcceptInfo, Cmd, ConstraintId, Direction};
 use pg_featstruct::flat_unifiable;
 
 /// A determinized/epsilon-removed arc input: a positive constraint plus a set of negated constraints (C# `Input`).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MatchInput {
     /// Canonical positive constraint lanes (an empty slice matches any segment).
     pub pos: Vec<u64>,
@@ -108,10 +108,6 @@ impl Fst {
     }
     pub fn arcs(&self) -> &[Arc] {
         &self.arcs
-    }
-    /// The interned arc constraints, indexed by `ConstraintId`.
-    pub fn constraints(&self) -> &[MatchInput] {
-        &self.constraints
     }
     pub(crate) fn constraint(&self, id: ConstraintId) -> &MatchInput {
         &self.constraints[id.0 as usize]
