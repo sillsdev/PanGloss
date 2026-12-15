@@ -227,8 +227,9 @@ function Measure-Set($ExePath, $s, $g, [System.Collections.IDictionary]$EnvVars,
         if ($rows.Count -gt 0 -and $null -eq $rows[0].Allocations) { throw "$($s.Name): the binary's counts have no allocations column" }
         $base = Join-Path $work "$Tag.cg"
         $cgArgs = @('--tool=callgrind', '--collect-atstart=no', '--toggle-collect=*cost_calibrate::parse_one', '--dump-after=*cost_calibrate::parse_one', '--dump-instr=no', "--callgrind-out-file=$base.%p.out", $ExePath, 'cost-calibrate', $g.Path, $s.Words, '--parse-only') + $s.Flags
-        $env:LD_PRELOAD = $shim
-        try { $ec = Invoke-Tool 'valgrind' $cgArgs (Join-Path $work "$Tag.cg.err") (Join-Path $work "$Tag.status.tsv") } finally { Remove-Item Env:LD_PRELOAD -ErrorAction SilentlyContinue }
+        $pin = Get-CallgrindPinEnvironment -Shim $shim
+        foreach ($k in $pin.Keys) { [Environment]::SetEnvironmentVariable($k, $pin[$k]) }
+        try { $ec = Invoke-Tool 'valgrind' $cgArgs (Join-Path $work "$Tag.cg.err") (Join-Path $work "$Tag.status.tsv") } finally { foreach ($k in $pin.Keys) { [Environment]::SetEnvironmentVariable($k, $null) } }
         if ($ec -ne 0) { throw "$($s.Name): valgrind exited $ec" }
     } finally { foreach ($k in $EnvVars.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) } }
     $dumps = Get-DumpPaths -Paths @(Get-ChildItem -Path "$base.*" | ForEach-Object FullName) -Words $n

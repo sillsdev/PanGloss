@@ -448,6 +448,12 @@ Test-Case 'callgrind counts the parse by collecting only inside parse_word_run' 
     Assert-Contains $a '--toggle-collect=*parse_word_run*'
 }
 
+Test-Case 'callgrind pins the hash shim and turns mimalloc time-based purging off' {
+    $e = Get-CallgrindPinEnvironment -Shim '/x/libfixedrandom.so'
+    Assert-True ($e['LD_PRELOAD'] -eq '/x/libfixedrandom.so') 'shim preloaded'
+    Assert-True ($e['MIMALLOC_PURGE_DELAY'] -eq '-1') 'purge never runs, so counts do not follow wall time'
+}
+
 Test-Case 'describe probe: only a batch command that lists the flag counts' {
     $with = '{"commands":[{"name":"batch","flags":[{"name":"--threads"},{"name":"--no-flush"}]},{"name":"parse","flags":[]}]}'
     $other = '{"commands":[{"name":"batch","flags":[{"name":"--threads"}]},{"name":"parse","flags":[{"name":"--no-flush"}]}]}'

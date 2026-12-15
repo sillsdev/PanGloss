@@ -246,6 +246,12 @@ function Get-CallgrindParseArguments {
     return @('--collect-atstart=no', '--toggle-collect=*parse_word_run*')
 }
 
+function Get-CallgrindPinEnvironment {
+    # Instruction counts must not depend on wall time: mimalloc purges freed arenas once a clock delay passes, and callgrind's slowdown moves that point (bin/after varied 0.006% between identical runs; -1 never purges).
+    param([Parameter(Mandatory)][string]$Shim)
+    return [ordered]@{ LD_PRELOAD = $Shim; MIMALLOC_PURGE_DELAY = '-1' }
+}
+
 function Get-CallgrindTotal {
     param([Parameter(Mandatory)][AllowEmptyString()][string[]]$Lines)
     $summary = $null

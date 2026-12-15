@@ -16,7 +16,7 @@
   Windows: every run happens inside one PMC trace taken through the PanGloss PMC Start/Stop scheduled tasks (no
   elevation); each run's process is pinned to one CPU and its instructions are totalled from the trace, counting only
   the last process to hold its pid. Rows are buffered (batch --no-flush) when both binaries have the flag.
-  Linux/WSL: each run is `valgrind --tool=callgrind` with std HashMap keys pinned by an LD_PRELOAD shim.
+  Linux/WSL: each run is `valgrind --tool=callgrind` with std HashMap keys pinned by an LD_PRELOAD shim and mimalloc's time-based purge off (MIMALLOC_PURGE_DELAY=-1).
 
   Refuses, naming why, when the PMC tasks are absent, the trace lost events, missed a process or a phase mark, a run exited
   nonzero, callgrind collected nothing inside the parse function, the subtracted load dwarfs the parse, or any word's status or signature differs between the binaries (reported as a count; no verdict).
@@ -414,7 +414,8 @@ try {
         $shim = Join-Path $work 'libfixedrandom.so'
         & rustc -O --crate-type cdylib -C panic=abort "$PSScriptRoot/instruction-compare/fixed_random.rs" -o $shim 2>&1 | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'could not build the hash-key pinning shim' }
-        $env:LD_PRELOAD = $shim
+        $pin = Get-CallgrindPinEnvironment -Shim $shim
+        foreach ($k in $pin.Keys) { [Environment]::SetEnvironmentVariable($k, $pin[$k]) }
         try {
             foreach ($job in $jobs) {
                 $cg = Join-Path $work "$($job.Tag).cg"
@@ -423,7 +424,7 @@ try {
                 $job.Instructions = Get-CallgrindTotal -Lines (Get-Content -LiteralPath $cg)
                 if ($job.Instructions -le 0) { throw "callgrind collected no instructions inside Morpher::parse_word_run for $($job.Tag); the binary is stripped of that symbol or never parsed" }
             }
-        } finally { Remove-Item Env:LD_PRELOAD -ErrorAction SilentlyContinue }
+        } finally { foreach ($k in $pin.Keys) { [Environment]::SetEnvironmentVariable($k, $null) } }
         foreach ($g in 0..($Grammars.Count - 1)) {
             foreach ($s in 'before', 'after') {
                 $vals = [double[]]@($jobs | Where-Object { $_.Grammar -eq $g -and $_.Side -eq $s -and $_.Kind -eq 'full' } | ForEach-Object Instructions)

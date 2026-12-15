@@ -85,8 +85,9 @@ function Invoke-Tool([string]$File, [string[]]$Arguments, [string]$Err, [string]
 }
 
 function Invoke-Pinned([scriptblock]$Body) {
-    $env:LD_PRELOAD = $script:Shim
-    try { & $Body } finally { Remove-Item Env:LD_PRELOAD -ErrorAction SilentlyContinue }
+    $pin = Get-CallgrindPinEnvironment -Shim $script:Shim
+    foreach ($k in $pin.Keys) { [Environment]::SetEnvironmentVariable($k, $pin[$k]) }
+    try { & $Body } finally { foreach ($k in $pin.Keys) { [Environment]::SetEnvironmentVariable($k, $null) } }
 }
 
 # The standing calibration set and the real-grammar totals, scored from stored counts: arithmetic only, report-only, never in the decision.
