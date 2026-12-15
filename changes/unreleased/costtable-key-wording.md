@@ -1,1 +1,0 @@
-- cost-table keys are documented as what they are, one grapheme (letters, apostrophes, tone letters and symbols) in NFC and lowercase, and the refusal for an uppercase key names the lowercase form to use; valid tables behave as before
