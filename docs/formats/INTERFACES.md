@@ -1,5 +1,7 @@
 # PanGloss interfaces: one inventory
 
+> This table is a v0.36.0 snapshot. For the surface of the release you run, read `pangloss --describe`; it wins where the two disagree.
+
 Every command, serve op, output format, environment variable and WASM item PanGloss exposes, with its version and known callers.
 `pangloss --describe` is the machine twin and wins where the two disagree; fix this table in the same PR that changes surface. `pangloss --help` and `pangloss <command> --help` print the same rows as text to stdout (exit 0).
 Every command reads its argv through one parser driven by the flag rows `--describe` prints: an unknown flag, a missing or empty value, a value of the wrong type or outside its enum, a repeated flag (unless `repeatable`) and a wrong argument count are usage errors, written to stderr with exit 2. `--` ends flags; everything after it is positional, and `-h`/`--help` count only before it. Flags may sit among positionals; `--flag=value` and `--flag value` both work for a flag that needs a value, and an optional-value flag takes `=value` only. The grammar positional is spelled `<grammar>` everywhere. The exit-code table and the `pangloss.error` document are in [error.md](error.md): 0 ran (honest non-answers included), 1 ran and failed, 2 usage, 3 missing prerequisite; under `--json` a failure prints one error document on stdout. Each command declares its `exitCodes`, and a `--json` command its `errorCodes`, in `--describe` (`interfaces.error` names the schema and the shared codes).

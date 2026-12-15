@@ -1,0 +1,4 @@
+{"id":"1","op":"check","checks":[{"word":"வீடுகள்"},{"word":"வீடுகல்"}]}
+{"id":"2","op":"generate","request":{"schemaVersion":1,"root":{"entryGuid":"01a13a61-5bfe-6f3a-a955-40f1d7213ebc","msaGuid":"01a13a61-5bfe-aa72-13e1-39eb6478ae6d","msaClass":"MoStemMsa"},"morphemes":[{"entryGuid":"01a1383d-f0d4-ea1d-9615-50d1a5ef40c3","msaGuid":"01a1383d-f0e1-3246-e4e8-9924e3562642","msaClass":"MoInflAffMsa"}]}}
+{"id":"3","op":"screen","words":["வீடுகள்","வீடு","மரங்கள்","பசுக்கள்"],"queries":[{"name":"plural","objects":[{"kind":"affix","id":"01a1383d-f0e1-3246-e4e8-9924e3562642"}]}]}
+{"id":"4","op":"shutdown"}
