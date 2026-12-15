@@ -1,0 +1,1 @@
+- A `serve` session now keeps up to 131,072 word verdicts (was 8,192) or 32 MiB of them, whichever comes first, so `check` and `suggest` work done while a person types is not lost; a not-word costs about 130 bytes, and a word that was asked again recently stays longer than one that was not.
