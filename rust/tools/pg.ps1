@@ -152,12 +152,11 @@
   reported rather than blocking every other worktree's build silently forever.
 
   Host admission: every heavy mode (check quick build test corpus-test conformance-test release doc
-  preland, and `run -Heavy`) first waits for `stile admit` to exit 0, BEFORE taking a slot,
-  so a queued build holds nothing while the host is loaded. Exit 29: stile failed with anything but
-  0 or 10 (fail closed). Exit 30: still told to wait after -AdmitTimeoutSeconds (default 3600).
-  -ReleaseBlocker '<reason>' is passed to `stile admit --release-blocker`. Skipped, with one visible
-  line, when stile is not on PATH (CI) or PANGLOSS_SKIP_ADMIT=1; PANGLOSS_ADMITTED=1 (set after
-  admission) stops preland's child pg.ps1 runs from waiting again.
+  preland, and `run -Heavy`) re-runs itself as `stile run --class <class> -- pwsh -NoProfile -File pg.ps1 <same
+  arguments>` before taking a slot, so a queued build holds nothing while the host is loaded; stile's exit code is
+  this run's. -Class urgent|normal|background (default normal; urgent for work that blocks the release queue)
+  picks the class. Skipped, with one visible line, when stile is not on PATH (CI) or PANGLOSS_SKIP_ADMIT=1;
+  PANGLOSS_ADMITTED=1 (set in the re-run) stops preland's child pg.ps1 runs from wrapping themselves again.
 
   Run receipts: each run that reaches admission, a slot or the end appends one JSON line (mode,
   worktree, HEAD, seed result, admit/slot/build/test/total seconds, exit) to
@@ -224,10 +223,8 @@ param(
     [ValidateSet('Idle', 'BelowNormal', 'Normal')][string]$Priority = 'BelowNormal',
     # 30 minutes: long enough not to trip on a normal queue, short enough to report a genuinely wedged holder.
     [int]$BuildSlotTimeoutSeconds = 1800,
-    # Heavy modes wait for `stile admit` (host load gate) before any slot or cargo; exit 30 when this many seconds pass still told to wait. See Wait-StileAdmission.
-    [int]$AdmitTimeoutSeconds = 3600,
-    # Passed to `stile admit --release-blocker`: for work that blocks the release queue.
-    [string]$ReleaseBlocker = '',
+    # The stile run priority class heavy modes run under (urgent: work that blocks the release queue).
+    [ValidateSet('urgent', 'normal', 'background')][string]$Class = 'normal',
     [switch]$NoSccache,
     [ValidateSet('strict', 'development', 'off')][string]$BaseMode = 'development',
     [switch]$Apply,
@@ -260,7 +257,7 @@ function Save-PgRunReceipt {
         $total = $script:PgRunClock.Elapsed.TotalSeconds
         $work = if ($script:PgTryClock) { $script:PgTryClock.Elapsed.TotalSeconds } else { 0.0 }
         $build = if ($null -ne $script:PgBuildMark) { $script:PgBuildMark } else { $work }
-        $rec = New-PgTimingRecord -Mode $Mode -RepoRoot (Get-RepoRoot) -ExitCode $ExitCode -AdmitSeconds $script:AdmitWaitSeconds `
+        $rec = New-PgTimingRecord -Mode $Mode -RepoRoot (Get-RepoRoot) -ExitCode $ExitCode `
             -SlotSeconds $script:PgSlotSeconds -BuildSeconds $build -TestSeconds ($work - $build) -TotalSeconds $total `
             -SeedOverride $script:PgLateSeedReceipt
         $null = Write-PgTimingRecord -Record $rec
@@ -333,16 +330,15 @@ if ($Mode -eq 'preland') {
         Write-Host "[pg] -Mode preland takes only -Base, -Full, -All and -Jobs; it would ignore: $($ExtraArgs -join ' ')" -ForegroundColor Red
         exit 2
     }
-    $admitCode = Wait-StileAdmission -Mode $Mode -MaxWaitSeconds $AdmitTimeoutSeconds -ReleaseBlocker $ReleaseBlocker
-    if ($admitCode -ne 0) { Save-PgRunReceipt -ExitCode $admitCode; exit $admitCode }
+    $wrapped = Invoke-PgUnderStileRun -Bound $PSBoundParameters -Mode $Mode -Class $Class
+    if ($null -ne $wrapped) { exit $wrapped }
     $script:PgTryClock = [Diagnostics.Stopwatch]::StartNew()
     $prelandArgs = @()
     if ($Jobs -gt 0) { $prelandArgs += @('-Jobs', "$Jobs") }
     if ($Base) { $prelandArgs += @('-Base', $Base) }
     if ($Full) { $prelandArgs += '-Full' }
     if ($All) { $prelandArgs += '-All' }
-    try { & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'preland.ps1') @prelandArgs; $prelandCode = $LASTEXITCODE }
-    finally { Clear-StileAdmissionMarker }
+    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'preland.ps1') @prelandArgs; $prelandCode = $LASTEXITCODE
     Save-PgRunReceipt -ExitCode $prelandCode
     exit $prelandCode
 }
@@ -1197,17 +1193,16 @@ if ($warmHit) {
 $slotPool = if ($Mode -eq 'run' -and -not $Heavy) { 'run' } else { 'build' }
 $slotLimit = if ($slotPool -eq 'run') { $runSlots } else { $MaxConcurrent }
 $script:CurrentPgMode = $Mode
-# Heavy modes wait for host admission before taking a slot, after every refusal above so a refused run never waits.
+# Heavy modes re-run themselves under `stile run` before taking a slot, after every refusal above so a refused run never waits.
 if (-not $freshTree -and ($Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc') -or ($Mode -eq 'run' -and $Heavy))) {
-    $admitCode = Wait-StileAdmission -Mode $Mode -MaxWaitSeconds $AdmitTimeoutSeconds -ReleaseBlocker $ReleaseBlocker
-    if ($admitCode -ne 0) { Save-PgRunReceipt -ExitCode $admitCode; exit $admitCode }
+    $wrapped = Invoke-PgUnderStileRun -Bound $PSBoundParameters -Mode $Mode -Class $Class
+    if ($null -ne $wrapped) { exit $wrapped }
 }
 if ($freshTree) { $slotPool = 'run'; $slotLimit = $runSlots }
 $slotClock = [Diagnostics.Stopwatch]::StartNew()
 $sem = if ($freshTree -and $Mode -eq 'check') { $null } else { Enter-ResourceSlot -Pool $slotPool -MaxConcurrent $slotLimit -TimeoutSeconds $BuildSlotTimeoutSeconds }
 $script:PgSlotSeconds = [Math]::Round($slotClock.Elapsed.TotalSeconds, 1)
 if (-not $sem -and -not ($freshTree -and $Mode -eq 'check')) {
-    Clear-StileAdmissionMarker
     Write-Host "[pg] timed out after ${BuildSlotTimeoutSeconds}s waiting for a $slotPool slot (max $slotLimit concurrent across all worktrees) -- another worktree is holding them all." -ForegroundColor Red
     Save-PgRunReceipt -ExitCode $script:ExitCodeBuildSlotTimeout
     exit $script:ExitCodeBuildSlotTimeout
@@ -1217,7 +1212,6 @@ if (-not $sem -and -not ($freshTree -and $Mode -eq 'check')) {
 $memCheckNow = Test-MemoryReserve -AvailableGB (Get-AvailableMemoryGB)
 if (-not $memCheckNow.Ok) {
     Exit-ResourceSlot -Slot $sem
-    Clear-StileAdmissionMarker
     Write-Host "[pg] memory dropped below the reserve while waiting for a $slotPool slot: $($memCheckNow.Detail)" -ForegroundColor Red
     Write-Host '[pg] nothing was started. Re-run when the build that was ahead of this one has finished.' -ForegroundColor Yellow
     Save-PgRunReceipt -ExitCode $script:ExitCodeLowMemory
@@ -1397,7 +1391,6 @@ try {
     }
 } finally {
     Remove-PgRunTempRoot -Root $runTempRoot -PreviousTmpDir $previousTmpDir
-    Clear-StileAdmissionMarker
     if ($HygieneBootstrap) { $env:PANGLOSS_HYGIENE_BUILD_FINGERPRINT = $hygienePreviousStamp }
     Exit-ResourceSlot -Slot $sem
     # Post-run disk check: preflight runs BEFORE cargo and cannot see space consumed during the build itself.

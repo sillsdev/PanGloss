@@ -409,18 +409,18 @@ function Complete-PrelandPg {
 function Test-PrelandTimeoutExit {
     <#
       .DESCRIPTION
-      Pure: whether a child pg.ps1 exit code means it gave up waiting (build slot, exit 15; host admission, exit 30)
+      Pure: whether a child pg.ps1 exit code means it gave up waiting (build slot, exit 15)
       rather than a check failing.
     #>
     param([int]$ExitCode)
-    return ($ExitCode -eq $script:ExitCodeBuildSlotTimeout -or $ExitCode -eq $script:ExitCodeAdmitTimeout)
+    return ($ExitCode -eq $script:ExitCodeBuildSlotTimeout)
 }
 
 function Get-PrelandTimeoutDetail {
     <#
       .DESCRIPTION
       Pure: the summary detail for a check whose pg.ps1 timed out, naming the wait and its duration from the
-      `[pg] timed out after Ns waiting for a <pool> slot` line (or the admission wait).
+      `[pg] timed out after Ns waiting for a <pool> slot` line .
     #>
     param([string[]]$Lines, [int]$ExitCode)
     foreach ($line in $Lines) {
@@ -428,8 +428,7 @@ function Get-PrelandTimeoutDetail {
             return "TIMEOUT: waited $($Matches[1])s for a $($Matches[2]) slot, then gave up (pg.ps1 exit $ExitCode); the check itself did not run to a verdict"
         }
     }
-    $what = if ($ExitCode -eq $script:ExitCodeAdmitTimeout) { 'host admission' } else { 'a build slot' }
-    return "TIMEOUT: timed out waiting for $what (pg.ps1 exit $ExitCode); the check itself did not run to a verdict"
+    return "TIMEOUT: timed out waiting for a build slot (pg.ps1 exit $ExitCode); the check itself did not run to a verdict"
 }
 
 function Get-PrelandFmtVerdict {

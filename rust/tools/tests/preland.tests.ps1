@@ -757,14 +757,12 @@ Test-Case 'driver publish limits jobs, suppresses build-time suite fetch, and re
 }
 
 
-Test-Case 'a build-slot or admission timeout is a TIMEOUT that names the wait, and real failures are not' {
+Test-Case 'a build-slot timeout is a TIMEOUT that names the wait, and real failures are not' {
     Assert-True (Test-PrelandTimeoutExit 15) 'exit 15 is the build-slot timeout'
-    Assert-True (Test-PrelandTimeoutExit 30) 'exit 30 is the admission timeout'
-    foreach ($code in 0, 1, 40, 42) { Assert-False (Test-PrelandTimeoutExit $code) "exit $code is not a timeout" }
+    foreach ($code in 0, 1, 30, 40, 42) { Assert-False (Test-PrelandTimeoutExit $code) "exit $code is not a timeout" }
     $detail = Get-PrelandTimeoutDetail -Lines @('[pg] timed out after 1800s waiting for a build slot (max 2 concurrent across all worktrees) -- x') -ExitCode 15
     Assert-True ($detail -match '^TIMEOUT: waited 1800s for a build slot') "detail must name the duration and the slot: $detail"
     Assert-False ($detail -match 'clippy') 'a timeout must not blame the check'
-    Assert-True ((Get-PrelandTimeoutDetail -Lines @() -ExitCode 30) -match 'host admission') 'admission timeout names the admission wait'
 }
 
 Test-Case 'preland exits 42 for any failure, 43 for a timeout alone, 0 otherwise' {

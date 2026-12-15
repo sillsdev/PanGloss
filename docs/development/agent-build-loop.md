@@ -70,9 +70,7 @@ from an sccache hit.
 
 A test run (`-Mode quick|test|conformance-test`) holds a build slot only while it compiles
 (`cargo nextest run --no-run`), then takes a run-pool slot for the tests, so a long fuzz or `-Full` run does not
-pin one of the two build slots; the doctest step runs under the run slot too. When `stile admit` says
-`waiting: disk ...` (the disk floor), pg.ps1 runs `pg.ps1 -Mode gc -Apply -DiskOnly -StaleWorktreeDays 2` once and
-asks stile again at once. `-DiskOnly` deletes target-directory build output, plus `rust/target` of idle worktrees
+pin one of the two build slots; the doctest step runs under the run slot too. Heavy modes re-run themselves under `stile run --class <class>` (`-Class`, default normal), which waits for host load, memory and the disk floor; free disk by hand with `pg.ps1 -Mode gc -Apply -DiskOnly -StaleWorktreeDays 2`. `-DiskOnly` deletes target-directory build output, plus `rust/target` of idle worktrees
 with no process inside; it reaps no process or slot holder and removes no worktree. It prints each idle worktree with
 its `stile worktree remove <path>` command for a human. A manual `-Mode gc -Apply -StaleWorktreeDays N` removes a
 worktree only through `stile worktree remove` and refuses a detached HEAD, a branch with no upstream or unpushed

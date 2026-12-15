@@ -143,8 +143,6 @@ Test-Case 'the disk-only gc path never reaps processes or removes a worktree' {
     Assert-True ($pg -match '(?s)if \(-not \$DiskOnly\) \{\s+\$processGc = Remove-LinuxOrphanedBuildProcesses') 'the process sweep is skipped under -DiskOnly'
     Assert-True ($pg -match '(?s)if \(-not \$DiskOnly\) \{\s+Remove-OrphanedCargoProcesses.*?Remove-StaleBuildSlotHolders') 'the slot-holder reaping is skipped under -DiskOnly'
     Assert-True ($pg -match '(?s)if \(\$DiskOnly\) \{\s+\$o = Remove-WorktreeBuildOutput.*?continue\s+\}\s+\$busyWorktreeProcesses') 'under -DiskOnly a worktree is only offered, never passed to Remove-ManagedWorktree'
-    $common = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\_common.ps1')
-    Assert-True ($common -match 'pg\.ps1''\) -Mode gc -Apply -DiskOnly') 'admission runs gc with -DiskOnly'
 }
 
 Write-TestSummary

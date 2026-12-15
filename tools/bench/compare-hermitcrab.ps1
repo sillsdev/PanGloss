@@ -408,18 +408,6 @@ if ($needHc -and -not (Test-Path $hcRunnerDll)) {
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish of hc-runner against SIL.Machine.Morphology.HermitCrab $MachineVersion failed." }
 }
 
-# Wait for host admission before measuring, when stile exists.
-if (Get-Command stile -ErrorAction SilentlyContinue) {
-    $deadline = [datetime]::UtcNow.AddMinutes($WaitMinutes)
-    while ($true) {
-        & stile admit *> $null
-        if ($LASTEXITCODE -eq 0) { break }
-        if ($LASTEXITCODE -ne 10 -or [datetime]::UtcNow -gt $deadline) { throw "stile admit refused the benchmark (exit $LASTEXITCODE)." }
-        Write-Host 'waiting for stile admit (exit 10)'
-        Start-Sleep -Seconds 30
-    }
-}
-
 # ---------------------------------------------------------------- results (rewritten after every row)
 $rows = [System.Collections.Generic.List[object]]::new()
 $failures = [System.Collections.Generic.List[string]]::new()
