@@ -829,8 +829,9 @@ pub(super) fn ana_allomorph_matches(
         .unif_closure_rows()
         .is_none();
     // Stars `star_segs` would clear are read as cleared in place (no copy), for the acceptance pass and the traversal alike; a rejection proves the traversal would find nothing, so the run plan is skipped too.
+    let cleared = cleared_stars(segs, lhs);
     let mut transduce = Transduce::new(fst, segs).anchored(true, true);
-    if let Some(cleared) = cleared_stars(segs, lhs) {
+    if let Some(cleared) = &cleared {
         transduce = transduce.clearing_stars(cleared);
     }
     let (accepts, pass_work) = transduce.may_accept();
