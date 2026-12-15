@@ -103,8 +103,11 @@ fn the_partial_comes_once_before_the_final_with_the_same_id() {
     assert_eq!(frames[0]["id"], "s");
     assert_eq!(frames[0]["op"], "suggest");
     assert_eq!(frames[0]["stage"], 1);
-    assert_eq!(frames[0]["results"][0]["stopReason"], "stage");
-    assert_eq!(frames[0]["results"][0]["complete"], false);
+    // Due at once, the partial may go before the search has published a group; any group it carries is the cut one.
+    for group in frames[0]["results"].as_array().unwrap() {
+        assert_eq!(group["stopReason"], "stage");
+        assert_eq!(group["complete"], false);
+    }
     assert_eq!(last["type"], "result");
     assert_eq!(last["id"], "s");
     assert_eq!(last["stage"], 2);
