@@ -1,9 +1,4 @@
-//! The session's word-verdict cache: a bounded second-chance (CLOCK) cache that keeps work done while a person types.
-//!
-//! Both bounds are hard. A session holds at most [`MAX_ENTRIES`] verdicts and about [`MAX_BYTES`] of them. A
-//! misspelled word, which is nearly every suggest candidate, is kept as a few bytes of counts and rebuilt on a hit,
-//! so 100k of them cost far less than the byte bound; a word with analyses costs its analyses and is what the byte
-//! bound is for.
+//! The session's word-verdict cache, bounded by entries and bytes, evicting by second chance.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -39,8 +34,7 @@ struct Entry {
     referenced: bool,
 }
 
-/// Verdicts for one lexicon revision, keyed by NFD wordform. A new revision drops the old ones: a root added changes
-/// any word's answer. Grammar and configuration are constant for a session, so they are not in the key.
+/// Verdicts for one lexicon revision keyed by NFD wordform; a new revision drops them all.
 #[derive(Default)]
 pub struct VerdictCache {
     revision: Option<Revision>,
