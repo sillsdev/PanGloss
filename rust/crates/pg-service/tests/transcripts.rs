@@ -102,6 +102,10 @@ fn every_service_transcript_replays_in_process() {
             assert_eq!(document.language, language, "{name}: {path}");
             documents.push(document);
         }
+        // A suggest never waits for the screen build, so the replay starts with the screen built.
+        session
+            .screen(&pg_cascade::Interrupt::never())
+            .expect("the screen builds");
         let marks = SpellingMarks::bind(&session, documents).expect("the marks bind");
         if let Err(failure) =
             transcript::run_transcript(&mut InProcess(&session, marks), &name, &text)

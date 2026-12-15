@@ -52,7 +52,15 @@ impl Serve {
             stdout,
             ready: None,
         };
-        serve.ready = Some(serve.read_line());
+        let ready = serve.read_line();
+        // A suggest never waits for the background screen build; a `screen` request does, so the replay starts built.
+        let stdin = serve.stdin.as_mut().expect("stdin open");
+        stdin
+            .write_all(b"{\"op\":\"screen\",\"id\":\"warm\",\"words\":[\"a\"]}\n")
+            .unwrap();
+        stdin.flush().unwrap();
+        serve.read_line();
+        serve.ready = Some(ready);
         serve
     }
 

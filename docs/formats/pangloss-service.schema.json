@@ -3922,12 +3922,38 @@
     },
     "ScreenState": {
       "description": "Whether the candidate screen backed the search.",
-      "enum": [
-        "used",
-        "unavailable",
-        "refused"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "const": "used",
+          "description": "The grammar screen backed the search.",
+          "type": "string"
+        },
+        {
+          "const": "building",
+          "description": "The session's background build is not done; this answer did not wait for it, and a later one finds it.",
+          "type": "string"
+        },
+        {
+          "const": "absent",
+          "description": "This build has no screen (no `screen` feature).",
+          "type": "string"
+        },
+        {
+          "const": "refused",
+          "description": "The grammar's layers are beyond the screen, or the build overran its limit; never retried.",
+          "type": "string"
+        },
+        {
+          "const": "rootsSupplied",
+          "description": "The lexicon holds supplied roots, which the grammar-only screen would wrongly screen out.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "The build thread panicked or could not start.",
+          "type": "string"
+        }
+      ]
     },
     "ScriptChange": {
       "description": "One letter of the word as sent that is replaced by the inventory letter it looks like.",
@@ -4820,7 +4846,7 @@
               "type": "null"
             }
           ],
-          "description": "`used`, or `unavailable` (a build without the screen) or `refused` (the grammar's layers); the last two cap edits at 1. Describes the grammar screen only: absent when no language of the answer is a grammar's, and a client must not read absence as \"slow\"."
+          "description": "Why the screen did or did not back the search: `used`, or `building` (the background build is not done; the answer did not wait), `absent` (a build without the screen), `refused` (the grammar's layers), `rootsSupplied` (the lexicon holds supplied roots) or `failed` (the build thread died); every state but `used` caps edits at 1. Describes the grammar screen only: absent when no language of the answer is a grammar's, and a client must not read absence as \"slow\"."
         },
         "stage": {
           "description": "1 on a `partial` frame, 2 on the final `result` of a request that sent `firstAnswerMs`; absent otherwise.",

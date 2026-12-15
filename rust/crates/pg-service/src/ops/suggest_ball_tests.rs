@@ -10,7 +10,10 @@ use crate::{CancelToken, Session};
 const GRAMMAR: &str = include_str!("../../tests/data/screen-guess-roots-grammar.xml");
 
 fn guessing(config: EngineConfig) -> Session {
-    Session::open_hc_xml(GRAMMAR, config.with_guess(Some(true))).unwrap()
+    let session = Session::open_hc_xml(GRAMMAR, config.with_guess(Some(true))).unwrap();
+    // A suggest never waits for the build, so a test that wants the screen builds it first.
+    session.screen(&pg_cascade::Interrupt::never()).unwrap();
+    session
 }
 
 /// The answer as JSON, with the `ball_*` fallback notes, which only the ball side can carry, taken out.
@@ -98,7 +101,9 @@ fn ball_equals_candidate_at_a_time(table: Option<&Value>) {
 fn marked() -> Session {
     let extra = "<SegmentDefinition id=\"segAcute\"><Representations><Representation>a\u{301}</Representation></Representations>\n          <FeatureValue feature=\"seg6\" symbolValues=\"idA\" /></SegmentDefinition>\n        <SegmentDefinition id=\"segEng\"><Representations><Representation>\u{14b}</Representation></Representations>\n          <FeatureValue feature=\"seg6\" symbolValues=\"idK\" /></SegmentDefinition>\n        <SegmentDefinition id=\"segTs\"><Representations><Representation>ts</Representation></Representations>\n          <FeatureValue feature=\"seg6\" symbolValues=\"idK\" /></SegmentDefinition>\n      </SegmentDefinitions>";
     let xml = GRAMMAR.replacen("</SegmentDefinitions>", extra, 1);
-    Session::open_hc_xml(&xml, EngineConfig::cli().with_guess(Some(true))).unwrap()
+    let session = Session::open_hc_xml(&xml, EngineConfig::cli().with_guess(Some(true))).unwrap();
+    session.screen(&pg_cascade::Interrupt::never()).unwrap();
+    session
 }
 
 #[test]

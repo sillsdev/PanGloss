@@ -665,7 +665,7 @@ fn run_tier(
         tier.latencies_ms.push(ms);
         tier.screen_used += usize::from(a["screen"] == "used");
         tier.screen_refused += usize::from(a["screen"] == "refused");
-        if a["screen"] == "unavailable" {
+        if a["screen"] == "building" {
             tier.unavailable_at.push(tier.n - 1);
         }
         tier.edits_applied_min = tier

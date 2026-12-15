@@ -145,6 +145,34 @@ impl ScreenBuilds {
         }
     }
 
+    /// The screen if built, `None` while it builds; never waits. Starts the build if none has started, reporting a thread
+    /// that could not start once, like [`ScreenBuilds::get`]. Without threads it builds here and returns the result.
+    pub(crate) fn peek<'a>(
+        self: &'a Arc<Self>,
+    ) -> Result<Option<&'a ScreenSession>, ScreenWaitError> {
+        #[cfg(target_arch = "wasm32")]
+        return self.get(&Interrupt::never()).map(Some);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(built) = self.screen.cell.get() {
+                return Ok(Some(built));
+            }
+            let phase = lock(&self.screen.phase).clone();
+            match phase {
+                Phase::Idle => {
+                    self.prebuild();
+                    if let Some(why) = lock(&self.prebuild_failure).take() {
+                        return Err(ScreenWaitError::BuildFailed(why));
+                    }
+                    Ok(self.screen.cell.get())
+                }
+                Phase::Building | Phase::Built => Ok(self.screen.cell.get()),
+                Phase::Stopped(reason) => Err(ScreenWaitError::Interrupted(reason)),
+                Phase::Failed(why) => Err(ScreenWaitError::BuildFailed(why)),
+            }
+        }
+    }
+
     /// The screen, starting its build if none has started. Waits while it builds, until `interrupt` names a reason:
     /// that is this request's, and the build goes on.
     pub(crate) fn get<'a>(
