@@ -15,7 +15,7 @@
     "swh uses the 2026-12-10 grammar: the 2026-11-03 copy has two \"+\" boundary markers and FieldWorks refuses it. Same 6,346 words.",
     "Words with characters a grammar does not define are not counted (swh 1,925, sena 1,012 of the full lists). sme uses 2,000 word types from the screen set.",
     "One measurement per cell, and the quiet wait was off (other load on the machine was allowed), so treat a ratio as the least it can be, not a precise figure.",
-    "PanGloss is equivalent* to Machine: the asterisk is the documented divergences ([list](https://github.com/sillsdev/PanGloss/blob/main/docs/divergences/README.md)), mostly HermitCrab bugs PanGloss does not copy and work limits. The comparison counts only the words both engines finished."
+    "PanGloss is equivalent* to Machine: the asterisk is the documented divergences ([list](https://github.com/sillsdev/PanGloss/blob/main/docs/divergences/README.md)), mostly HermitCrab bugs PanGloss does not copy and work limits. PanGloss is timed on exactly the words Machine attempted and finishes at least as many."
   ],
   "columns": [
     {
