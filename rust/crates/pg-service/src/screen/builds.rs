@@ -64,6 +64,8 @@ pub(crate) struct ScreenBuilds {
     grammar: Arc<Grammar>,
     pub(crate) screen: Slot,
     closed: AtomicBool,
+    /// Whether the build adds the template stage; set before the first build, default off.
+    template_stage: AtomicBool,
     /// Why a prebuild could not start its thread; the first request reports it once.
     prebuild_failure: Mutex<Option<String>>,
     #[cfg(test)]
@@ -103,10 +105,16 @@ impl ScreenBuilds {
             grammar,
             screen: Slot::new(screen_bytes),
             closed: AtomicBool::new(false),
+            template_stage: AtomicBool::new(false),
             prebuild_failure: Mutex::new(None),
             #[cfg(test)]
             probe: tests::Probe::default(),
         })
+    }
+
+    /// Asks the next build to add the template stage; a build already started is unchanged.
+    pub(crate) fn use_template_stage(&self) {
+        self.template_stage.store(true, Ordering::Relaxed);
     }
 
     /// Stops every build in progress at its next poll; nothing starts after.
@@ -209,6 +217,10 @@ impl ScreenBuilds {
                 BuildLimits {
                     bytes: slot.bytes,
                     interrupt: self.session_interrupt(),
+                    template_stage: self
+                        .template_stage
+                        .load(Ordering::Relaxed)
+                        .then(pg_foma::cascade_intersect::TemplateStage::default),
                 },
             )
         }));

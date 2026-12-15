@@ -20,6 +20,7 @@ const FEATURE_GATED_FLAGS: &[&str] = &[
     "--morphemes",
     "--query",
     "--deadline-ms",
+    "--template-stage",
 ];
 
 fn describe() -> Value {

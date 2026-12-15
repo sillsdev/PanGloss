@@ -612,6 +612,10 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--template-stage",
+                  "takes_value": true
+                },
+                {
                   "name": "--query",
                   "takes_value": true
                 },

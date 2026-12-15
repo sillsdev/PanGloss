@@ -18,7 +18,7 @@ pub(crate) struct FlagSpec {
 }
 
 /// The shared `--out <path>` row: a command's main output, stdout when absent.
-const fn out(summary: &'static str) -> FlagSpec {
+pub(crate) const fn out(summary: &'static str) -> FlagSpec {
     FlagSpec {
         name: "--out",
         takes_value: true,
@@ -631,40 +631,6 @@ const FACTS_FLAGS: &[FlagSpec] = &[
         summary: "write one machine-readable result object to stdout",
     },
 ];
-#[cfg(feature = "foma-tools")]
-const SCREEN_FLAGS: &[FlagSpec] = &[
-    out("write the pangloss.screen-row JSONL rows to this path (default stdout)"),
-    FlagSpec {
-        name: "--summary-out",
-        takes_value: true,
-        summary: "write the pangloss.screen summary JSON to this path (required)",
-    },
-    FlagSpec {
-        name: "--morphemes",
-        takes_value: true,
-        summary: "none (default); sets is refused until it is implemented",
-    },
-    FlagSpec {
-        name: "--threads",
-        takes_value: true,
-        summary: "screen the word list on this many threads, one screen each; the rows are the same in the same order (default: logical CPUs, at most 8)",
-    },
-    FlagSpec {
-        name: "--deadline-ms",
-        takes_value: true,
-        summary: "total wall-clock budget in milliseconds for the build and the run, counted from the start of the command (default: none); SIGTERM and SIGINT stop it the same way with stopReason cancelled. A stop during the build writes no rows; a stop during the run keeps the rows already written and the summary says how many words are done; never a no for an unscreened word; exit 0",
-    },
-    FlagSpec {
-        name: "--query",
-        takes_value: true,
-        summary: "a pangloss.screen-queries JSON file: each named query of objects (kind, id, mayBeAbsent) adds maybe, no or undecided, uses and affected to every row",
-    },
-    FlagSpec {
-        name: "--json",
-        takes_value: false,
-        summary: "on failure also print one pangloss.error document on stdout (it is always written to --summary-out once the paths are valid)",
-    },
-];
 
 const GRAMMAR_HEALTH_FLAGS: &[FlagSpec] = &[
     crate::cli_error::FAILURE_JSON_FLAG,
@@ -985,7 +951,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         summary: "Answer yes, no or undecided per wordform of a `wordform<TAB>count` list from the FST alone, never no for a wordform HermitCrab parses (docs/formats/screen.md).",
         hidden: false,
         positionals: &["grammar", "wordforms.tsv"],
-        flags: SCREEN_FLAGS,
+        flags: crate::screen_cmd::SCREEN_FLAGS,
         handler: dispatch_screen,
     },
     CommandSpec {
