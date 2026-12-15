@@ -279,16 +279,19 @@ pub fn describe() -> Value {
     })
 }
 
-/// The letters edits draw from: the grammar's segment representations and the project's exemplar characters.
+/// The letters edits draw from: the grammar's segment representations, the project's exemplar characters, and the letter-plus-mark units its own forms use.
 pub(crate) fn alphabet_of(session: &Session) -> Alphabet {
     #[cfg(not(test))]
-    return Alphabet::new(crate::script::entries(session));
+    return Alphabet::with_attested(
+        crate::script::entries(session),
+        crate::script::lexicon_forms(session),
+    );
     #[cfg(test)]
     {
         let extra = tests::EXTRA_LETTERS.with(|letters| letters.borrow().clone());
         let mut entries = crate::script::entries(session);
         entries.extend(extra.iter().map(String::as_str));
-        Alphabet::new(entries)
+        Alphabet::with_attested(entries, crate::script::lexicon_forms(session))
     }
 }
 

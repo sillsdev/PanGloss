@@ -481,3 +481,30 @@ mod costed_pool {
         assert_eq!(cost("abc"), Some(1_000_000));
     }
 }
+
+#[test]
+fn a_letter_and_the_pieces_of_its_decomposition_are_one_unit() {
+    use unicode_normalization::UnicodeNormalization;
+    let nfd = |s: &str| s.nfd().collect::<String>();
+    // Tamil au (U+0B94 = U+0B92 + U+0BD7) and the two-piece vowel sign U+0BCA: one unit each.
+    assert_eq!(units(&nfd("\u{b94}")).len(), 1);
+    assert_eq!(units(&nfd("\u{b95}\u{bca}")), ["\u{b95}", "\u{bc6}\u{bbe}"]);
+    // A consonant with its virama is one unit; a vowel sign alone stays its own.
+    assert_eq!(
+        units("\u{b95}\u{bcd}\u{b95}\u{bbf}"),
+        ["\u{b95}\u{bcd}", "\u{b95}", "\u{bbf}"]
+    );
+    // Hangul jamo stay letters.
+    assert_eq!(units(&nfd("\u{d55c}")).len(), 3);
+}
+
+#[test]
+fn a_unit_the_forms_attest_enters_the_alphabet_and_a_lone_mark_does_not() {
+    let plain = Alphabet::new(["\u{b95}", "\u{baa}", "\u{bcd}"]);
+    assert_eq!(plain.unit_count(), 2);
+    let attested = Alphabet::with_attested(
+        ["\u{b95}", "\u{baa}", "\u{bcd}"],
+        ["\u{b95}\u{baa}\u{bcd}\u{baa}"],
+    );
+    assert_eq!(attested.unit_count(), 3);
+}

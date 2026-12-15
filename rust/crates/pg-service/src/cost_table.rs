@@ -192,6 +192,7 @@ impl CostTableWire {
                 "\"costTable\" lists {listed} costs; at most {MAX_ENTRIES}"
             ));
         }
+        self.check_keys()?;
         let default = |name: &str, value: Option<f64>, fallback: f64| {
             check_cost(
                 || format!("costTable.defaultCosts.{name}"),
@@ -238,6 +239,39 @@ impl CostTableWire {
             }
         }
         Ok(table)
+    }
+
+    /// Every key that is not one lowercase NFC grapheme, all named in one refusal so a client can report them together.
+    fn check_keys(&self) -> Result<(), String> {
+        let mut bad: Vec<String> = Vec::new();
+        let mut check = |path: String, key: &str| {
+            if let Err(e) = grapheme(&path, key) {
+                bad.push(e);
+            }
+        };
+        for (intended, typed) in &self.sub {
+            check("costTable.sub".to_string(), intended);
+            for key in typed.keys() {
+                check(format!("costTable.sub.{intended}.{key}"), key);
+            }
+        }
+        for (name, keys) in [("ins", &self.ins), ("del", &self.del)] {
+            for key in keys.keys() {
+                check(format!("costTable.{name}.{key}"), key);
+            }
+        }
+        for (first, seconds) in &self.trans {
+            check("costTable.trans".to_string(), first);
+            for key in seconds.keys() {
+                check(format!("costTable.trans.{first}.{key}"), key);
+            }
+        }
+        bad.dedup();
+        if bad.is_empty() {
+            Ok(())
+        } else {
+            Err(bad.join("; "))
+        }
     }
 
     /// The SHA-256 of the table's canonical JSON: the same content in any key order is one hash.

@@ -130,3 +130,23 @@ fn the_cache_keeps_the_newest_few() {
     }
     assert_eq!(tables.len(), KEPT_TABLES);
 }
+
+#[test]
+fn a_refusal_names_every_offending_key() {
+    let message = refusal(json!({"ins": {"ab": 0.5, "cd": 0.5, "e": 0.5}, "del": {"fg": 1.0}}));
+    for key in ["costTable.ins.ab", "costTable.ins.cd", "costTable.del.fg"] {
+        assert!(message.contains(key), "{message}");
+    }
+    assert!(!message.contains("costTable.ins.e\""), "{message}");
+}
+
+#[test]
+fn a_precomposed_letter_whose_decomposition_has_a_mark_of_class_zero_is_one_key() {
+    // U+0B94 is U+0B92 + U+0BD7 and U+0BCA is U+0BC6 + U+0BBE; neither piece has a combining class.
+    for key in ["\u{b94}", "\u{bca}", "\u{b95}\u{bcd}"] {
+        wire(doc(json!({"ins": {key: 0.5}})))
+            .unwrap()
+            .validate()
+            .unwrap_or_else(|e| panic!("{key:?}: {e}"));
+    }
+}

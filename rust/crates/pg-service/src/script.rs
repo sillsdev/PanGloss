@@ -118,6 +118,29 @@ pub(crate) fn entries(session: &Session) -> Vec<&str> {
     entries
 }
 
+/// The spellings the grammar itself stores: every root allomorph and every inserted affix shape, as written.
+pub(crate) fn lexicon_forms(session: &Session) -> Vec<&str> {
+    use pg_grammar::model::{MorphRuleDef, OutputAction};
+    let grammar = session.grammar();
+    let mut forms: Vec<&str> = grammar
+        .entries
+        .iter()
+        .flat_map(|e| e.allomorphs.iter().map(|a| a.shape.text.as_str()))
+        .collect();
+    for rule in &grammar.mrules {
+        if let MorphRuleDef::AffixProcess(affix) = rule {
+            for sub in &affix.allomorphs {
+                for action in &sub.rhs {
+                    if let OutputAction::InsertSegments { shape, .. } = action {
+                        forms.push(shape.text.as_str());
+                    }
+                }
+            }
+        }
+    }
+    forms
+}
+
 impl Inventory {
     pub(crate) fn of(session: &Session) -> Self {
         Self::new(entries(session))
