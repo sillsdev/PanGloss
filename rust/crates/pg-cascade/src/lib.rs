@@ -1,4 +1,3 @@
-#![allow(clippy::print_stderr, clippy::collapsible_if, clippy::type_complexity)] // PROTO: remove
 //! The live cascade runtime: layers, the lazy product, the screen and the query screen (ADR 0017).
 //!
 //! This crate is the half of the cascade that runs. It must not depend on the build half

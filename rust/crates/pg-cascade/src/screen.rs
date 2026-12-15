@@ -78,6 +78,7 @@ use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
+use super::budget::{BuildMeter, BuildRefused};
 use super::layer::{
     LabelTable, Layer, ReduceMutation, ReduceScratch, ReduceStop, SetOut, Token, TokenNfa,
 };
@@ -93,6 +94,8 @@ mod ball_tests;
 mod cap_tests;
 pub mod chain;
 mod coreach;
+#[cfg(test)]
+mod coreach_tests;
 mod fused;
 #[cfg(test)]
 mod fused_tests;
@@ -662,31 +665,22 @@ impl Screen {
         me.plan = Arc::new(me.block_plan());
         if me.refusal.is_none() {
             me.ok_above = Arc::new(me.identity_above());
-            if let Some(b) = me.plan.last() {
-                if let (Some(&last), true) = (b.unit.last(), me.fuses_last()) {
-                    if std::env::var_os("PG_NOCOREACH").is_none() && me.ids.len() >= 2 {
-                        let t0 = std::time::Instant::now();
-                        let c = coreach::CoReach::build(&me.tables[me.ids[0]], &me.tables[last]);
-                        if std::env::var_os("PG_TR").is_some() {
-                            if let Some(c) = &c {
-                                eprintln!(
-                                    "COREACH n0={} n1={} live={} bytes={} ms={}",
-                                    me.tables[me.ids[0]].finals.len(),
-                                    me.tables[last].finals.len(),
-                                    c.live_count,
-                                    c.bytes(),
-                                    t0.elapsed().as_millis()
-                                );
-                            } else {
-                                eprintln!("COREACH none");
-                            }
-                        }
-                        me.coreach = Arc::new(c);
-                    }
-                }
-            }
         }
         me
+    }
+
+    /// Adds the table that lets the fused search drop pairs that cannot reach acceptance for any word, charged to `meter`.
+    /// Only the stage build calls it; a screen without the table answers the same, with more steps. A refusal leaves the screen without a table.
+    pub fn add_coreach(&mut self, meter: &mut BuildMeter) -> Result<(), BuildRefused> {
+        if self.refusal.is_some() || !self.fuses_last() || self.ids.len() < 2 {
+            return Ok(());
+        }
+        let Some(&last) = self.plan.last().and_then(|b| b.unit.last()) else {
+            return Ok(());
+        };
+        let table = coreach::CoReach::build(&self.tables[self.ids[0]], &self.tables[last], meter)?;
+        self.coreach = Arc::new(Some(table));
+        Ok(())
     }
 
     /// Per plan block, whether the block and every block above it (nearer the top) hold only tables that contain the identity.

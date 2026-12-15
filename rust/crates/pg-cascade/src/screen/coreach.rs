@@ -1,17 +1,14 @@
-//! Which `(top state, last-layer state)` pairs of the fused search can reach an accepting pair for some word, built once per table pair.
+//! The pairs of the fused search that can reach two final states whatever the word, one bit each (#1170).
 
 use super::table::{Table, EPS};
+use crate::budget::{BuildMeter, BuildRefused};
 use crate::layer::SetOut;
 
 /// A bitset over `top state x last state`: set when some word lets the pair reach a pair of two final states.
 pub(super) struct CoReach {
     n1: usize,
     live: Vec<u64>,
-    pub(super) live_count: usize,
 }
-
-/// Most `top x last` pairs the build considers; a bigger product is left unpruned.
-const MAX_PAIRS: usize = 1 << 26;
 
 impl CoReach {
     pub(super) fn is_live(&self, q0: u32, q1: u32) -> bool {
@@ -19,16 +16,42 @@ impl CoReach {
         self.live[i >> 6] >> (i & 63) & 1 == 1
     }
 
-    pub(super) fn bytes(&self) -> u64 {
-        self.live.len() as u64 * 8
+    #[cfg(test)]
+    pub(super) fn pairs(&self, n0: usize) -> impl Iterator<Item = (u32, u32, bool)> + '_ {
+        let n1 = self.n1;
+        (0..n0 as u32).flat_map(move |a| (0..n1 as u32).map(move |b| (a, b, self.is_live(a, b))))
     }
 
-    pub(super) fn build(top: &Table, last: &Table) -> Option<CoReach> {
+    /// A table that drops every pair: the search must then find nothing, so a comparison with the real table has teeth.
+    #[cfg(test)]
+    pub(super) fn all_dead(n0: usize, n1: usize) -> CoReach {
+        CoReach {
+            n1,
+            live: vec![0; (n0 * n1).div_ceil(64)],
+        }
+    }
+
+    /// `Err` once the build passes the meter's limits or is interrupted; nothing is kept then.
+    pub(super) fn build(
+        top: &Table,
+        last: &Table,
+        meter: &mut BuildMeter,
+    ) -> Result<CoReach, BuildRefused> {
+        const WHAT: &str = "the screen's co-reachability table";
         let n0 = top.finals.len();
         let n1 = last.finals.len();
-        if n0 == 0 || n1 == 0 || n0.checked_mul(n1)? > MAX_PAIRS {
-            return None;
-        }
+        let total = (n0 as u64).saturating_mul(n1 as u64);
+        let arcs = |t: &Table| -> u64 {
+            (t.quiet.iter().map(Vec::len).sum::<usize>()
+                + t.narrow.iter().map(Vec::len).sum::<usize>()
+                + t.wide.iter().map(Vec::len).sum::<usize>()) as u64
+        };
+        // the bitset, the worklist of one pair per live pair at worst, and the reverse lists (one 8-byte entry per arc and member)
+        meter.charge_bytes(
+            total / 8 + total.min(u64::from(u32::MAX)) * 8 + (arcs(top) + arcs(last)) * 16,
+            WHAT,
+        )?;
+        meter.charge_steps(arcs(top) + arcs(last) + (n0 + n1) as u64, WHAT)?;
         // reverse of the top layer: by target, who moves there writing nothing / writing a token
         let mut quiet_rev: Vec<Vec<u32>> = vec![Vec::new(); n0];
         let mut write_rev: Vec<Vec<(u32, u32)>> = vec![Vec::new(); n0];
@@ -48,6 +71,7 @@ impl CoReach {
                 if set == EPS {
                     continue;
                 }
+                meter.charge_steps(u64::from(top.labels.len_of(set)), WHAT)?;
                 for x in top.labels.members(set) {
                     write_rev[a.to as usize].push((x, q as u32));
                 }
@@ -99,9 +123,11 @@ impl CoReach {
                 }
             }
         }
-        let mut live_count = 0usize;
         while let Some((t0, t1)) = work.pop() {
-            live_count += 1;
+            meter.charge_steps(
+                1 + (quiet_rev[t0 as usize].len() + last_rev[t1 as usize].len()) as u64,
+                WHAT,
+            )?;
             for &f0 in &quiet_rev[t0 as usize] {
                 mark(&mut live, &mut work, f0, t1);
             }
@@ -118,6 +144,7 @@ impl CoReach {
                         mark(&mut live, &mut work, f0, f1);
                     }
                 } else {
+                    meter.charge_steps(writers.len() as u64, WHAT)?;
                     for &(k, f0) in writers {
                         if last.labels.contains(inp, k) {
                             mark(&mut live, &mut work, f0, f1);
@@ -126,10 +153,6 @@ impl CoReach {
                 }
             }
         }
-        Some(CoReach {
-            n1,
-            live,
-            live_count,
-        })
+        Ok(CoReach { n1, live })
     }
 }
