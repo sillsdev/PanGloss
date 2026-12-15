@@ -353,8 +353,8 @@ fn the_screen_loses_no_conformance_reading() {
         summary["totals"]
     );
     assert!(
-        binds_runs > 0,
-        "no conformance grammar builds a binding template stage, so the gate does not exercise it"
+        binds_runs >= 2,
+        "fewer than two conformance runs build a binding template stage ({binds_runs}), so the gate exercises it less than it did"
     );
     assert!(
         stage_runs > 0,
