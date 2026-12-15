@@ -148,3 +148,7 @@ edge-cases/partial-inherited-output-target
 # edge-cases/underspecified-phoneme-cells-featureless -- the words `non`, `noq`, `kity` and `gkity`: PanGloss does not yet give the suite's `intended` answer for featureless letters (PanGloss#1260,
 # sillsdev/machine#687); the cargo gate lists them in `PENDING_REFERENCE_DEFECT_ROWS`. docs/divergences/144-reference-defects-awaiting-machine-fixes.md.
 edge-cases/underspecified-phoneme-cells-featureless
+
+# languages/polysynthetic-stratal-derivation-chain -- the words `sassas`, `sussus` and `palapala`: a bound root compounded with itself through one allomorph. PanGloss answers as `intended`
+# (the fix of sillsdev/machine#694 in #695); the C# driver grades words.yaml and cannot read `intended`. docs/divergences/144-reference-defects-awaiting-machine-fixes.md.
+languages/polysynthetic-stratal-derivation-chain
