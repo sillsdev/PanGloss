@@ -234,3 +234,47 @@ fn a_cut_pool_names_why_it_is_incomplete() {
     // the clock outranks the cap: it is the reason more candidates were never made
     assert_eq!(why(true, true, false), Some(StopReason::Deadline));
 }
+
+#[cfg(feature = "screen")]
+#[test]
+fn the_limits_codes_held_for_edit_2_come_out_in_the_order_they_were_held() {
+    let session = session();
+    let token = CancelToken::new();
+    let bounds = Bounds::unbounded(&token);
+    let mut search = Search {
+        session: &session,
+        bounds: &bounds,
+        screen: ScreenState::Unavailable,
+        started: Instant::now(),
+        timeout: Duration::from_millis(300),
+        max: 10,
+        found: Vec::new(),
+        limits: Vec::new(),
+        tried: 0,
+        verified: 0,
+        screened_out: 0,
+        stop: None,
+        pool_cut: None,
+        more_after_full: false,
+        swaps: Vec::new(),
+        prior: Default::default(),
+        #[cfg(feature = "screen")]
+        use_ball: false,
+        #[cfg(feature = "screen")]
+        ball: None,
+        #[cfg(feature = "screen")]
+        ball_two: false,
+        #[cfg(feature = "screen")]
+        hold_notes: false,
+        #[cfg(feature = "screen")]
+        held_notes: Vec::new(),
+    };
+    search.hold_notes = true;
+    search.ball_note("ball_capped".to_string());
+    search.ball_note("ball_undecided".to_string());
+    search.hold_notes = false;
+    assert!(search.limits.is_empty());
+    search.ball_two = true;
+    search.edit_2_ball("vem", &crate::candidates::Alphabet::new(["v", "e", "m"]));
+    assert_eq!(search.limits, ["ball_capped", "ball_undecided"]);
+}

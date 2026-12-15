@@ -467,3 +467,62 @@ fn the_ball_kept_for_tier_1_5_answers_as_the_candidate_by_candidate_screen_does(
         }
     }
 }
+
+#[cfg(feature = "screen")]
+const MARKED: &str = include_str!("../../tests/data/suggest-phonetic-marked.xml");
+
+#[cfg(feature = "screen")]
+#[test]
+fn a_marked_word_screens_tier_1_5_candidate_by_candidate() {
+    // An edit unit is a base with its marks, which the one-letter pair does not name: the ball must not decide this word's tier 1.5.
+    let single = Session::open_hc_xml(MARKED, EngineConfig::cli().with_guess(Some(true))).unwrap();
+    for table in [None, Some(&free_slip())] {
+        assert!(tier_1_5_per_candidate_asks(&single, "ta\u{301}c", table) > 0);
+        assert_eq!(
+            tier_1_5_per_candidate_asks(&single, "tac", table),
+            0,
+            "an unmarked word keeps the ball"
+        );
+    }
+}
+
+#[cfg(feature = "screen")]
+#[test]
+fn an_early_ball_that_overruns_its_share_leaves_the_answer_to_the_old_path() {
+    use super::ball::tests::SHARE;
+    let single = Session::open_hc_xml(SINGLE, EngineConfig::cli().with_guess(Some(true))).unwrap();
+    let table = free_slip();
+    for word in ["tac", "dak", "cat", "kcd"] {
+        for with_table in [false, true] {
+            let mut line = json!({"word": word, "maxEdits": 2, "maxSuggestions": 50});
+            if with_table {
+                line["costTable"] = table.clone();
+            }
+            let request: super::SuggestRequest = serde_json::from_value(line).unwrap();
+            let cancel = CancelToken::new();
+            let bounds = crate::bounds::Bounds::unbounded(&cancel);
+            let run = |share| {
+                SHARE.with(|s| s.set(share));
+                let answer = super::run_with(&single, &request, &bounds, true).unwrap();
+                SHARE.with(|s| s.set(None));
+                let mut value = serde_json::to_value(answer).unwrap();
+                value["results"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("screenedOut");
+                value
+            };
+            let none = run(Some(web_time::Duration::ZERO));
+            let kept = run(None);
+            assert_eq!(
+                none["results"][0]["suggestions"], kept["results"][0]["suggestions"],
+                "{word}"
+            );
+            let limits = none["results"][0]["limits"].to_string();
+            assert!(
+                !limits.contains("deadline") && !limits.contains("timed_out"),
+                "{limits}"
+            );
+        }
+    }
+}

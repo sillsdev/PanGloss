@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>SuggestPhonetic</Name>
+    <PartsOfSpeech><PartOfSpeech id="n"><Name>Noun</Name></PartOfSpeech></PartsOfSpeech>
+    <PhonologicalFeatureSystem>
+      <SymbolicFeature id="seg6"><Name>SegId</Name>
+        <Symbols><Symbol id="idA">a</Symbol><Symbol id="idT">t</Symbol><Symbol id="idK">k</Symbol><Symbol id="idC">c</Symbol><Symbol id="idH">h</Symbol><Symbol id="idD">d</Symbol><Symbol id="idAA">&#xE1;</Symbol></Symbols>
+      </SymbolicFeature>
+    </PhonologicalFeatureSystem>
+    <CharacterDefinitionTable id="table1">
+      <Name>Orthography</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="seg1"><Representations><Representation>a</Representation></Representations>
+          <FeatureValue feature="seg6" symbolValues="idA" /></SegmentDefinition>
+        <SegmentDefinition id="segT"><Representations><Representation>t</Representation></Representations>
+          <FeatureValue feature="seg6" symbolValues="idT" /></SegmentDefinition>
+        <SegmentDefinition id="segK"><Representations><Representation>k</Representation></Representations>
+          <FeatureValue feature="seg6" symbolValues="idK" /></SegmentDefinition>
+        <SegmentDefinition id="segC"><Representations><Representation>c</Representation></Representations>
+          <FeatureValue feature="seg6" symbolValues="idC" /></SegmentDefinition>
+        <SegmentDefinition id="segH"><Representations><Representation>h</Representation></Representations>
+          <FeatureValue feature="seg6" symbolValues="idH" /></SegmentDefinition>
+        <SegmentDefinition id="segAA"><Representations><Representation>a&#x301;</Representation></Representations>
+          <FeatureValue feature="seg6" symbolValues="idAA" /></SegmentDefinition>
+        <SegmentDefinition id="segD"><Representations><Representation>d</Representation></Representations>
+          <FeatureValue feature="seg6" symbolValues="idD" /></SegmentDefinition>
+      </SegmentDefinitions>
+      <BoundaryDefinitions>
+        <BoundaryDefinition id="bdry1"><Representations><Representation>+</Representation></Representations></BoundaryDefinition>
+      </BoundaryDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses></NaturalClasses>
+    <PhonologicalRuleDefinitions>
+      <PhonologicalRule id="t-to-d"><Name>t-to-d</Name>
+        <PhoneticInput><PhoneticSequence><Segment segment="segT" /></PhoneticSequence></PhoneticInput>
+        <PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="segD" /></PhoneticSequence></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules>
+      </PhonologicalRule>
+      <PhonologicalRule id="k-to-c"><Name>k-to-c</Name>
+        <PhoneticInput><PhoneticSequence><Segment segment="segK" /></PhoneticSequence></PhoneticInput>
+        <PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="segC" /></PhoneticSequence></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules>
+      </PhonologicalRule>
+    </PhonologicalRuleDefinitions>
+    <Strata>
+      <Stratum characterDefinitionTable="table1" phonologicalRules="t-to-d k-to-c">
+        <Name>main</Name>
+        <LexicalEntries>
+          <LexicalEntry id="le1" partOfSpeech="n">
+            <Allomorphs><Allomorph id="le1-1"><PhoneticShape>tak</PhoneticShape></Allomorph></Allomorphs>
+            <Gloss>tak</Gloss>
+          </LexicalEntry>
+          <LexicalEntry id="le2" partOfSpeech="n">
+            <Allomorphs><Allomorph id="le2-1"><PhoneticShape>kat</PhoneticShape></Allomorph></Allomorphs>
+            <Gloss>kat</Gloss>
+          </LexicalEntry>
+          <LexicalEntry id="le3" partOfSpeech="n">
+            <Allomorphs><Allomorph id="le3-1"><PhoneticShape>kad</PhoneticShape></Allomorph></Allomorphs>
+            <Gloss>kad</Gloss>
+          </LexicalEntry>
+          <LexicalEntry id="le4" partOfSpeech="n">
+            <Allomorphs><Allomorph id="le4-1"><PhoneticShape>dat</PhoneticShape></Allomorph></Allomorphs>
+            <Gloss>dat</Gloss>
+          </LexicalEntry>
+          <LexicalEntry id="le5" partOfSpeech="n">
+            <Allomorphs><Allomorph id="le5-1"><PhoneticShape>cad</PhoneticShape></Allomorph></Allomorphs>
+            <Gloss>cad</Gloss>
+          </LexicalEntry>
+          <LexicalEntry id="le6" partOfSpeech="n">
+            <Allomorphs><Allomorph id="le6-1"><PhoneticShape>ta&#x301;k</PhoneticShape></Allomorph></Allomorphs>
+            <Gloss>tak-acute</Gloss>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>

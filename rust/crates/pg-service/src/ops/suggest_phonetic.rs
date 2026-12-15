@@ -75,17 +75,20 @@ impl<'s> Phonetic<'s> {
         })
     }
 
-    /// Whether the edit-2 ball decides tier 1.5 exactly: every pair side is one letter that the ball's alphabet holds, so each tier 1.5 word is within two unit edits of the word and a word outside the ball cannot be one. A multi-letter, empty or geminate side says no, and the tier is screened candidate by candidate.
+    /// Whether the edit-2 ball decides tier 1.5 exactly: every pair side is one letter that the ball's alphabet holds, and the word carries no mark, so each tier 1.5 word is within two unit edits of the word and a word outside the ball cannot be one. A multi-letter, empty or geminate side says no, and so does a mark in the word: an edit unit is a base with its marks, and a changed base would have to be an alphabet unit with those marks. The tier is then screened candidate by candidate.
     #[cfg(feature = "screen")]
-    pub(super) fn ball_decides(&self, alphabet: &Alphabet) -> bool {
-        self.letters
-            .as_ref()
-            .is_some_and(|l| l.iter().all(|c| alphabet.unit_list().contains(c)))
+    pub(super) fn ball_decides(&self, word: &str, alphabet: &Alphabet) -> bool {
+        let marked = crate::candidates::lower_nfd(word).chars().any(is_mark);
+        !marked
+            && self
+                .letters
+                .as_ref()
+                .is_some_and(|l| l.iter().all(|c| alphabet.unit_list().contains(c)))
     }
 
     /// Without the screen there is no ball.
     #[cfg(not(feature = "screen"))]
-    pub(super) fn ball_decides(&self, _alphabet: &Alphabet) -> bool {
+    pub(super) fn ball_decides(&self, _word: &str, _alphabet: &Alphabet) -> bool {
         false
     }
 

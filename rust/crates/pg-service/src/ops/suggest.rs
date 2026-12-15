@@ -793,7 +793,7 @@ fn search_language(
         }
         if let (Some(p), true) = (&phonetic, max_edits >= 2) {
             // Tier 1.5: two phonetic changes, then one plus an ordinary edit, cheapest first. Its words are no longer edit-2 words.
-            search.tier_1_5_ball(p.ball_decides(&alphabet), &word, &alphabet);
+            search.tier_1_5_ball(p.ball_decides(&word, &alphabet), &word, &alphabet);
             let (two, cut) = p.two_changes(&word, &asked, max_cost);
             if cut {
                 search.note(suggest_phonetic::TWO_CHANGES_CAPPED.to_string());
@@ -835,7 +835,7 @@ fn search_language(
         return group(search, status);
     }
     if let Some(p) = &phonetic {
-        search.tier_1_5_ball(p.ball_decides(&alphabet), &word, &alphabet);
+        search.tier_1_5_ball(p.ball_decides(&word, &alphabet), &word, &alphabet);
         let (two, cut) = p.two_changes(&word, &asked, None);
         if cut {
             search.note(suggest_phonetic::TWO_CHANGES_CAPPED.to_string());
