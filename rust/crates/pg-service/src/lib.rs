@@ -36,6 +36,7 @@ mod spelling_overlay;
 pub mod stop;
 pub mod trace_render;
 pub mod verdict;
+mod verdict_cache;
 mod wire;
 
 pub use bounds::{Bounds, CallCtx, CancelState, CancelToken, Inflight};
