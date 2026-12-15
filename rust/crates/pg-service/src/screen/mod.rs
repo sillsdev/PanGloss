@@ -256,9 +256,18 @@ impl ScreenSession {
                     // the screen reads each layer determinised, trimmed and minimised once, not the raw NFAs (#669)
                     let reduced =
                         layers.screen_layers_until(ReduceCaps::default(), &limits.interrupt)?;
-                    let screen = Screen::new(&reduced.refs(), caps);
+                    let mut screen = Screen::new(&reduced.refs(), caps);
                     match screen.refusal() {
-                        None => return Ok((Ok(screen), status)),
+                        None => {
+                            // the table only prunes the stage's search: a budget refusal keeps the stage, unpruned
+                            match screen.add_coreach(meter) {
+                                Ok(()) => return Ok((Ok(screen), status)),
+                                Err(refused) => match BuildError::from(refused).interrupted() {
+                                    Some(reason) => return Err(reason),
+                                    None => return Ok((Ok(screen), status)),
+                                },
+                            }
+                        }
                         Some(reason) => status = StageStatus::Refused(reason.code().to_string()),
                     }
                 }

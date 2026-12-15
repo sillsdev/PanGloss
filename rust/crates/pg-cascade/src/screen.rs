@@ -78,6 +78,7 @@ use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
+use super::budget::{BuildMeter, BuildRefused};
 use super::layer::{
     LabelTable, Layer, ReduceMutation, ReduceScratch, ReduceStop, SetOut, Token, TokenNfa,
 };
@@ -92,6 +93,9 @@ mod ball_tests;
 #[cfg(test)]
 mod cap_tests;
 pub mod chain;
+mod coreach;
+#[cfg(test)]
+mod coreach_tests;
 mod fused;
 #[cfg(test)]
 mod fused_tests;
@@ -604,6 +608,8 @@ pub struct Screen {
     stats: ScreenStats,
     /// Per plan block, whether every layer of it and of every block above it contains the identity (an early `Yes` may be tried).
     ok_above: Arc<Vec<bool>>,
+    /// Which (top, last-layer) pairs of the fused search can reach acceptance whatever the word; built once with the tables.
+    coreach: Arc<Option<coreach::CoReach>>,
     /// The current word is known `Yes` by an early test.
     found: bool,
     /// The block being run has the identity above every one of its passes.
@@ -642,6 +648,7 @@ impl Screen {
             ceiling: caps.max_bytes,
             stats: ScreenStats::default(),
             ok_above: Arc::new(Vec::new()),
+            coreach: Arc::new(None),
             found: false,
             cur_ok: false,
             witness_steps: 0,
@@ -660,6 +667,20 @@ impl Screen {
             me.ok_above = Arc::new(me.identity_above());
         }
         me
+    }
+
+    /// Adds the table that lets the fused search drop pairs that cannot reach acceptance for any word, charged to `meter`.
+    /// Only the stage build calls it; a screen without the table answers the same, with more steps. A refusal leaves the screen without a table.
+    pub fn add_coreach(&mut self, meter: &mut BuildMeter) -> Result<(), BuildRefused> {
+        if self.refusal.is_some() || !self.fuses_last() || self.ids.len() < 2 {
+            return Ok(());
+        }
+        let Some(&last) = self.plan.last().and_then(|b| b.unit.last()) else {
+            return Ok(());
+        };
+        let table = coreach::CoReach::build(&self.tables[self.ids[0]], &self.tables[last], meter)?;
+        self.coreach = Arc::new(Some(table));
+        Ok(())
     }
 
     /// Per plan block, whether the block and every block above it (nearer the top) hold only tables that contain the identity.
@@ -745,6 +766,7 @@ impl Screen {
                 ..ScreenStats::default()
             },
             ok_above: Arc::clone(&self.ok_above),
+            coreach: Arc::clone(&self.coreach),
             found: false,
             cur_ok: false,
             witness_steps: 0,
@@ -898,16 +920,32 @@ impl Screen {
         #[cfg(not(test))]
         let fault = None;
         let tables = Arc::clone(&self.tables);
-        let found = fused::search(
-            &tables[self.ids[0]],
-            &tables[id],
-            a,
-            self.caps,
-            self.stats.table_bytes,
-            steps,
-            fault,
-            &mut self.scratch,
-        )?;
+        let top = &tables[self.ids[0]];
+        let held = self.stats.table_bytes;
+        let found = match (*self.coreach).as_ref() {
+            Some(live) => fused::search::<true>(
+                top,
+                &tables[id],
+                a,
+                self.caps,
+                held,
+                steps,
+                fault,
+                &mut self.scratch,
+                Some(live),
+            ),
+            None => fused::search::<false>(
+                top,
+                &tables[id],
+                a,
+                self.caps,
+                held,
+                steps,
+                fault,
+                &mut self.scratch,
+                None,
+            ),
+        }?;
         self.stats.preimages += 1;
         Ok(found)
     }
