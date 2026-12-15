@@ -286,13 +286,7 @@ function Invoke-BuildSeedProduce {
             $stepClock = [Diagnostics.Stopwatch]::StartNew()
             $args = @($m -split '\s+')
             & pwsh -NoProfile -File (Join-Path $Root 'rust/tools/pg.ps1') @args
-            Write-Host ("[build-seed] {0:HH:mm:ss}Z +{1:N0}s end pg.ps1 {2} ({3:N0} s, exit {4}; admit and slot waits are in the pg-runs.jsonl receipt)" -f [DateTime]::UtcNow, $produceClock.Elapsed.TotalSeconds, $m, $stepClock.Elapsed.TotalSeconds, $LASTEXITCODE)
-            if ($LASTEXITCODE -eq 30) {
-                # pg.ps1 exit 30: `stile admit` timed out waiting for capacity. Not a failure; stile follow-main retries later.
-                $deferred = [System.Exception]::new("produce DEFERRED: pg.ps1 $m exited 30 (no capacity yet); no seed was saved")
-                $deferred.Data['ExitCode'] = 30
-                throw $deferred
-            }
+            Write-Host ("[build-seed] {0:HH:mm:ss}Z +{1:N0}s end pg.ps1 {2} ({3:N0} s, exit {4}; slot waits are in the pg-runs.jsonl receipt)" -f [DateTime]::UtcNow, $produceClock.Elapsed.TotalSeconds, $m, $stepClock.Elapsed.TotalSeconds, $LASTEXITCODE)
             if ($LASTEXITCODE -ne 0) { throw "produce FAILED: pg.ps1 $m exited $LASTEXITCODE; no seed was saved (the list is rust/tools/build-seed-modes.txt)" }
         }
     } finally { Pop-Location }
@@ -323,7 +317,6 @@ try {
     }
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)
-    if ($_.Exception.Data['ExitCode'] -eq 30) { exit 30 }
     exit 1
 }
 exit 0

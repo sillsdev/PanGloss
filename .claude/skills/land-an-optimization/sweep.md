@@ -28,8 +28,8 @@ Defaults when the flags are omitted: `--work-cap` 5,000,000,000 per word, `--wor
 Before any tree or build, `df -h /home`: each tree's release target is large and the sweep data adds more. Below 30 GB free, run
 the `cleaning-up-worktrees` skill first; the v0.35.0 sweep started at 96% full.
 
-`stile admit --jobs 1` before every build, release build with `-Jobs 1` (see Build). Batch runs are one process by construction, so they need no admit.
-`stile admit` prints `waiting: load ...` until the box has room; wait for it (about 10 minutes under load in the v0.35.0 sweep). A slow walk is the same loop over grammars, sequential,
+Every build is `pg.ps1 ... -Class background`, which re-runs itself under `stile run`; release build with `-Jobs 1` (see Build). Batch runs are one process by construction, so they need no admit.
+`stile run` waits until the box has room; let it wait (about 10 minutes under load in the v0.35.0 sweep). A slow walk is the same loop over grammars, sequential,
 smallest first, Before then After per grammar, reps interleaved. `stile reap` refuses PIDs not started from the caller's shell unless
 given `--pid-file` inside the lane root; start sweep jobs with a pid file there.
 
@@ -44,9 +44,8 @@ stile worktree new PanGloss --detach <origin/main sha> --path /home/johnm/work/P
 stile worktree new PanGloss --detach <PR head sha>     --path /home/johnm/work/PanGloss.worktrees/sweep-after-<N>
 ```
 
-For each tree, one at a time: `stile admit --jobs 1`, then
-`cd <tree> && nice -n 19 pwsh -NoProfile -File rust/tools/pg.ps1 -Mode build -Package pg-cli -Jobs 1`: 18 to 19 minutes on Linux, the lint
-gate first, plus the admit wait. Copy `<tree>/rust/target/release/pangloss` (the target directory is in the tree unless `CARGO_TARGET_DIR`, `PANGLOSS_SSD_CACHE_ROOT`, `PANGLOSS_TARGET_ROOT` or `PANGLOSS_CARGO_CACHE_ROOT` is set; then the build output names it) to
+For each tree, one at a time: `cd <tree> && pwsh -NoProfile -File rust/tools/pg.ps1 -Mode build -Package pg-cli -Class background -Jobs 1`: 18 to 19 minutes on Linux, the lint
+gate first, plus the `stile run` wait. Copy `<tree>/rust/target/release/pangloss` (the target directory is in the tree unless `CARGO_TARGET_DIR`, `PANGLOSS_SSD_CACHE_ROOT`, `PANGLOSS_TARGET_ROOT` or `PANGLOSS_CARGO_CACHE_ROOT` is set; then the build output names it) to
 `<scratch>/bin/pangloss-before` and `-after`, and run those copies.
 Run `parse_compare.py` from the stable checkout (`/home/johnm/work/PanGloss`) or a copy in `<scratch>`: the sweep trees can be removed
 mid-run by an external cleanup, and the script's path goes with them.
@@ -121,7 +120,7 @@ The inventory leaves three choices open; the v0.35.0 sweep took these, and the P
 ## Windows (instruction-compare)
 
 - Windows is where the verdict comes from; the Linux commands above only screen (`SKILL.md`, "Timing truth").
-- Run `stile admit --placement windows --jobs 1` first. `herdr-x run win` runs PowerShell, not bash (no `tail`, `grep`).
+- `pg.ps1` on Windows does not wrap itself in `stile run` yet (Windows stile has no `run --class`), so Windows builds run unadmitted until it does. `herdr-x run win` runs PowerShell, not bash (no `tail`, `grep`).
 - No push needed: in the Windows PanGloss clone run `git fetch origin main refs/pull/<N>/head`, then make both trees with
   `stile worktree new <windows clone> --detach <sha> --path H:\repos\PanGloss.worktrees\sweep-before-<N>` (origin/main sha) and
   `... sweep-after-<N>` (PR head sha); run through `herdr-x run win` (`~/.claude/skills/herdr/wsl/herdr-x`, not on PATH). `--detach` and `--path` are in `stile worktree new --help`.

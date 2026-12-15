@@ -757,14 +757,12 @@ Test-Case 'driver publish limits jobs, suppresses build-time suite fetch, and re
 }
 
 
-Test-Case 'a build-slot or admission timeout is a TIMEOUT that names the wait, and real failures are not' {
+Test-Case 'a build-slot timeout is a TIMEOUT that names the wait, and real failures are not' {
     Assert-True (Test-PrelandTimeoutExit 15) 'exit 15 is the build-slot timeout'
-    Assert-True (Test-PrelandTimeoutExit 30) 'exit 30 is the admission timeout'
-    foreach ($code in 0, 1, 40, 42) { Assert-False (Test-PrelandTimeoutExit $code) "exit $code is not a timeout" }
+    foreach ($code in 0, 1, 30, 40, 42) { Assert-False (Test-PrelandTimeoutExit $code) "exit $code is not a timeout" }
     $detail = Get-PrelandTimeoutDetail -Lines @('[pg] timed out after 1800s waiting for a build slot (max 2 concurrent across all worktrees) -- x') -ExitCode 15
     Assert-True ($detail -match '^TIMEOUT: waited 1800s for a build slot') "detail must name the duration and the slot: $detail"
     Assert-False ($detail -match 'clippy') 'a timeout must not blame the check'
-    Assert-True ((Get-PrelandTimeoutDetail -Lines @() -ExitCode 30) -match 'host admission') 'admission timeout names the admission wait'
 }
 
 Test-Case 'preland exits 42 for any failure, 43 for a timeout alone, 0 otherwise' {
@@ -799,31 +797,6 @@ Test-Case 'a conformance pangloss build that times out for a slot is a TIMEOUT, 
     Assert-Equal 'FAIL' $f.Status
     Assert-True ($f.Detail -match 'pangloss build failed \(pg.ps1 exit 101\)') $f.Detail
     Assert-Equal 'PASS' (Get-PrelandBuildOutcome -ExitCode 0 -Lines @()).Status
-}
-
-Test-Case 'the preland parent re-takes its own lease: test children at the thread count, compile children at the grant' {
-    $asked = [System.Collections.Generic.List[string]]::new()
-    $runner = { param($a) $asked.Add("$($a[([array]::IndexOf($a, '--jobs') + 1)])@$($a[([array]::IndexOf($a, '--hold-pid') + 1)])"); [PSCustomObject]@{ Code = 0; Out = 'start: ok' } }.GetNewClosure()
-    $env:PANGLOSS_ADMIT_HOLDER = '777'; $env:PANGLOSS_ADMIT_GRANTED = '12'; $env:PANGLOSS_ADMIT_TEST_THREADS = '6'
-    $script:PrelandLeased = $null
-    try {
-        $r = @()
-        $r += & { Set-PrelandPhaseLease -PgArgs @('-Mode', 'check') -Runner $runner } 6>&1 | Where-Object { $_ -is [int] }
-        $r += & { Set-PrelandPhaseLease -PgArgs @('-Mode', 'test', '--package=pg-cli') -Runner $runner } 6>&1 | Where-Object { $_ -is [int] }
-        $r += & { Set-PrelandPhaseLease -PgArgs @('-Mode', 'test', '-Package', 'pg-parse') -Runner $runner } 6>&1 | Where-Object { $_ -is [int] }
-        $r += & { Set-PrelandPhaseLease -PgArgs @('-Mode', 'build', '-Package', 'pg-cli') -Runner $runner } 6>&1 | Where-Object { $_ -is [int] }
-        Assert-Equal '12,6,6,12' ($r -join ',') 'child -Jobs per phase'
-        Assert-Equal '6@777,12@777' ($asked -join ',') 'two re-takes of the parent pid: shrink for tests, grow back for the build'
-    } finally { $env:PANGLOSS_ADMIT_HOLDER = $null; $env:PANGLOSS_ADMIT_GRANTED = $null; $env:PANGLOSS_ADMIT_TEST_THREADS = $null; $script:PrelandLeased = $null }
-}
-
-Test-Case 'a refused re-take keeps the lease and the child compiles with what is leased; no lease means no override' {
-    $refuse = { param($a) [PSCustomObject]@{ Code = 10; Out = 'waiting: load' } }
-    $env:PANGLOSS_ADMIT_HOLDER = '777'; $env:PANGLOSS_ADMIT_GRANTED = '12'; $env:PANGLOSS_ADMIT_TEST_THREADS = '6'
-    $script:PrelandLeased = $null
-    try { Assert-Equal 12 (& { Set-PrelandPhaseLease -PgArgs @('-Mode', 'test') -Runner $refuse } 6>&1 | Where-Object { $_ -is [int] }) }
-    finally { $env:PANGLOSS_ADMIT_HOLDER = $null; $env:PANGLOSS_ADMIT_GRANTED = $null; $env:PANGLOSS_ADMIT_TEST_THREADS = $null; $script:PrelandLeased = $null }
-    Assert-Equal 0 (Set-PrelandPhaseLease -PgArgs @('-Mode', 'check'))
 }
 
 Write-TestSummary

@@ -20,7 +20,7 @@ Test-Case 'a missing target is restored and the receipt says so' -LinuxOnly 'see
     Assert-Equal 1 $script:calls
     Assert-True ($msg -match 'restored it') 'one line'
     Assert-Equal 'restored-missing-target' $script:PgLateSeedReceipt
-    $r = New-PgTimingRecord -Mode check -RepoRoot $tmp -ExitCode 0 -AdmitSeconds 0 -SlotSeconds 0 -BuildSeconds 1 -TestSeconds 0 -TotalSeconds 2 -SeedOverride $script:PgLateSeedReceipt
+    $r = New-PgTimingRecord -Mode check -RepoRoot $tmp -ExitCode 0 -SlotSeconds 0 -BuildSeconds 1 -TestSeconds 0 -TotalSeconds 2 -SeedOverride $script:PgLateSeedReceipt
     Assert-Equal 'restored-missing-target' $r.seed
 }
 

@@ -408,19 +408,6 @@ if ($needHc -and -not (Test-Path $hcRunnerDll)) {
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish of hc-runner against SIL.Machine.Morphology.HermitCrab $MachineVersion failed." }
 }
 
-# Exclusive use of the machine: one stile lease for the whole run, when stile exists.
-$stileLeased = $false
-if (Get-Command stile -ErrorAction SilentlyContinue) {
-    $deadline = [datetime]::UtcNow.AddMinutes($WaitMinutes)
-    while ($true) {
-        & stile admit --jobs $script:CpusEffective --lease --hold-pid $PID *> $null
-        if ($LASTEXITCODE -eq 0) { $stileLeased = $true; break }
-        if ($LASTEXITCODE -ne 10 -or [datetime]::UtcNow -gt $deadline) { throw "stile admit refused the benchmark (exit $LASTEXITCODE)." }
-        Write-Host 'waiting for stile admit (exit 10)'
-        Start-Sleep -Seconds 30
-    }
-}
-
 # ---------------------------------------------------------------- results (rewritten after every row)
 $rows = [System.Collections.Generic.List[object]]::new()
 $failures = [System.Collections.Generic.List[string]]::new()
@@ -668,21 +655,17 @@ function Invoke-Grammar($g) {
     }
 }
 
-try {
-    foreach ($g in $grammarList) {
-        try { Invoke-Grammar $g }
-        catch {
-            $msg = $_.Exception.Message
-            $failures.Add("$($g.Name): $msg")
-            $err = New-Row $g 'run' '' 'error' $g.Comparator
-            $err.note = "ERROR, the grammar did not complete: $msg"
-            [void](Add-Row $err)
-            Write-Host "ERROR in $($g.Name): $msg" -ForegroundColor Red
-            if ($msg -like 'Machine still loaded*') { break }
-        }
+foreach ($g in $grammarList) {
+    try { Invoke-Grammar $g }
+    catch {
+        $msg = $_.Exception.Message
+        $failures.Add("$($g.Name): $msg")
+        $err = New-Row $g 'run' '' 'error' $g.Comparator
+        $err.note = "ERROR, the grammar did not complete: $msg"
+        [void](Add-Row $err)
+        Write-Host "ERROR in $($g.Name): $msg" -ForegroundColor Red
+        if ($msg -like 'Machine still loaded*') { break }
     }
-} finally {
-    if ($stileLeased) { & stile admit --release --hold-pid $PID *> $null }
 }
 
 Write-Results

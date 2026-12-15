@@ -70,9 +70,7 @@ from an sccache hit.
 
 A test run (`-Mode quick|test|conformance-test`) holds a build slot only while it compiles
 (`cargo nextest run --no-run`), then takes a run-pool slot for the tests, so a long fuzz or `-Full` run does not
-pin one of the two build slots; the doctest step runs under the run slot too. When `stile admit` says
-`waiting: disk ...` (the disk floor), pg.ps1 runs `pg.ps1 -Mode gc -Apply -DiskOnly -StaleWorktreeDays 2` once and
-asks stile again at once. `-DiskOnly` deletes target-directory build output, plus `rust/target` of idle worktrees
+pin one of the two build slots; the doctest step runs under the run slot too. Heavy modes re-run themselves under `stile run --class <class>` (`-Class`, default normal), which waits for host load, memory and the disk floor; free disk by hand with `pg.ps1 -Mode gc -Apply -DiskOnly -StaleWorktreeDays 2`. `-DiskOnly` deletes target-directory build output, plus `rust/target` of idle worktrees
 with no process inside; it reaps no process or slot holder and removes no worktree. It prints each idle worktree with
 its `stile worktree remove <path>` command for a human. A manual `-Mode gc -Apply -StaleWorktreeDays N` removes a
 worktree only through `stile worktree remove` and refuses a detached HEAD, a branch with no upstream or unpushed
@@ -179,8 +177,6 @@ nothing compiled in 18.4 s (see the PR for the end-to-end run).
 - `PANGLOSS_BUILD_SEED=0` skips save and restore. The store and `rust/target` must be on one reflink filesystem (btrfs,
   XFS). A toolchain change (`channel = "stable"` floats) makes old seeds a miss until the producer saves a new one.
 
-## Admit leases and run receipts
-
-`pg.ps1` asks `stile admit` for a lease (`--lease --hold-pid <its pid>`) sized to the cargo job count it will use, so other callers' admits count its reservation for as long as the run lasts. It releases the lease when the run ends.
+## Run receipts
 
 Each run also appends one JSON line (mode, worktree, HEAD, build-seed result, admit wait, slot wait, build, test and total seconds, exit code) to `~/.cache/pangloss/timings/pg-runs.jsonl`. `pwsh -NoProfile -File rust/tools/pg-timings.ps1 [-Mode test]` prints the median and p90 per mode. `PANGLOSS_TIMINGS_LOG=off` disables the log.

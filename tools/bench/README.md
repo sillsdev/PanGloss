@@ -28,7 +28,7 @@ A `.fwdata` listed as HermitCrab needs `-HcProjectDll` or `-XampleProjector`; th
 
 ## What a run does
 
-1. Takes one `stile admit --lease` for the whole run when `stile` exists (`stile admit` has no `--exclusive`; the lease asks for `-Cpus` jobs).
+1. Start the run as `stile run --class background -- pwsh -NoProfile -File tools/bench/compare-hermitcrab.ps1 ...`: stile admits it before it starts (there is no exclusive mode; the load gate below checks the machine is quiet).
 2. Per run, waits until the 1-minute load average (Linux, first run only) and the cores other processes keep busy are below the thresholds; records the busy cores before and after as `load_before` and `load_after`. A row is **contested** when other processes' busy cores rose by more than `-ContestedCores` over the run's mean or any 5 s window.
 3. Runs the comparator under `taskset` (Linux) or processor affinity (Windows) and the memory cap (`systemd-run --user --scope -p MemoryMax -p MemorySwapMax=0`; a Windows Job Object commit limit). Working set is sampled every 250 ms for average and peak. A run killed by the cap is `hit_memory_cap`.
 4. HermitCrab has no time limit of its own: `hc-runner` stops taking words at the limit, reports words attempted (always a prefix of the list), words finished and the runner's `GC.GetTotalPauseDuration` and collection counts, and exits.

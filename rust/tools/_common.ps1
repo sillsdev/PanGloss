@@ -51,10 +51,6 @@
   Linux sccache preflight (31-32, beside 13 for an unhealthy probe): 31 sccache not installed, 32 target on a
   9p /mnt drive.
 
-  Host-admission exit codes (29-30), raised by Wait-StileAdmission before any slot is taken or cargo
-  starts: 29 `stile admit` failed with anything other than 0 (start) or 10 (wait) -- fail closed;
-  30 `stile admit` still said wait (10) when -AdmitTimeoutSeconds ran out, so nothing was started.
-
   Up-front gate exit codes (40-41), raised before tests or a build start so a tree CI would refuse
   never gets that far: 40 clippy failed (`-D warnings`, the same command CI runs), 41 comment
   hygiene found violations or could not run.
@@ -196,7 +192,7 @@ function Get-PgDefaultJobs {
     <#
       .DESCRIPTION
       The cargo job count a run uses when -Jobs is not given: the CPU budget capped by what memory allows.
-      pg.ps1 sets CARGO_BUILD_JOBS from it and asks stile admit for the same number.
+      pg.ps1 sets CARGO_BUILD_JOBS from it.
     #>
     param([double]$AvailableMemGB, [double]$PerJobMemGB)
     return (Resolve-ConcurrencyBudget -CpuBudget (Get-CargoJobBudget -MaxConcurrent 1 -RunSlots 0) `        -MemoryBudget (Get-MemoryProcessBudget -AvailableGB $AvailableMemGB -PerProcessGB $PerJobMemGB -MaxConcurrent 1) -Explicit:$false).Value
@@ -1612,10 +1608,6 @@ $script:ExitCodeOracleUnavailable = 25
 $script:ExitCodeOracleDivergence = 26
 # -Mode release compiled but produced nothing exportable: the deliverable exists only in a reclaimable cache, so the build is not a pass.
 $script:ExitCodeReleaseArtifactNotExported = 28
-# `stile admit` failed with an exit code other than 0 or 10; the machine's verdict is unknown, so nothing starts.
-$script:ExitCodeAdmit = 29
-# `stile admit` kept answering "wait" (exit 10) until -AdmitTimeoutSeconds elapsed.
-$script:ExitCodeAdmitTimeout = 30
 # Clippy (or the type-check under it) failed before tests or a build started; CI's clippy job would fail the same tree.
 $script:ExitCodeLint = 40
 function Remove-StalePgRunTempRoots {
@@ -3546,182 +3538,53 @@ if ($IsLinux) {
     $script:PanGlossPlatformAdapter = [PSCustomObject]@{ Platform = 'Unknown'; Overrides = @() }
 }
 
-function Clear-StileAdmissionMarker {
+function ConvertTo-PgArgumentList {
     <#
       .DESCRIPTION
-      Removes PANGLOSS_ADMITTED only if this invocation's Wait-StileAdmission set it, so a pg.ps1 run
-      in-process from a long-lived pwsh does not leave the marker behind to skip later admissions. A run
-      that found the marker already set by its parent never owns it and leaves it alone.
+      Pure: the command line that re-creates a pg.ps1 invocation from its bound parameters (switches by name, values after
+      their name, arrays one element each) with the remaining arguments last.
     #>
-    param([scriptblock]$Runner = $null)
-    if ($script:AdmitMarkerOwned) { $env:PANGLOSS_ADMITTED = $null; $script:AdmitMarkerOwned = $false }
-    # The lease dies with this process anyway; releasing it here matters when pg.ps1 ran in-process from a long-lived pwsh.
-    if ($script:AdmitLeaseHeld) {
-        $script:AdmitLeaseHeld = $false
-        try {
-            if (-not $Runner) { $Runner = { param($StileArgs) $null = & stile @StileArgs 2>&1; [PSCustomObject]@{ Code = $LASTEXITCODE; Out = '' } } }
-            $null = & $Runner @('admit', '--release', '--hold-pid', "$PID")
-        } catch { }
+    param([Parameter(Mandatory)][hashtable]$Bound)
+    $list = [System.Collections.Generic.List[string]]::new()
+    foreach ($key in ($Bound.Keys | Sort-Object)) {
+        if ($key -eq 'ExtraArgs') { continue }
+        $v = $Bound[$key]
+        if ($v -is [switch]) { if ($v.IsPresent) { $list.Add("-$key") }; continue }
+        $list.Add("-$key")
+        foreach ($item in @($v)) { $list.Add("$item") }
     }
+    foreach ($x in @($Bound['ExtraArgs'])) { if ($null -ne $x) { $list.Add("$x") } }
+    return @($list)
 }
 
-function Get-AdmitLadder {
+function Invoke-PgUnderStileRun {
     <#
       .DESCRIPTION
-      The job counts one admit round asks for, largest first: -Jobs, half of it, a quarter, ... down to -MinJobs
-      (always last, never below 1). stile has no "how many fit now" answer, so each recheck walks this list.
-    #>
-    param([int]$Jobs, [int]$MinJobs)
-    $floor = [Math]::Max(1, [Math]::Min($MinJobs, $Jobs))
-    $ladder = [System.Collections.Generic.List[int]]::new()
-    $n = [Math]::Max(1, $Jobs)
-    while ($n -gt $floor) { $ladder.Add($n); $n = [int][Math]::Floor($n / 2) }
-    $ladder.Add($floor)
-    return ,@($ladder)
-}
-
-function Set-StileLeaseJobs {
-    <#
-      .DESCRIPTION
-      Re-takes the admit lease of -HoldPid (default: this process) at -Jobs, shrinking or growing it from -Current (default:
-      what this process was granted). stile keeps one lease per holder and leaves the holder's own lease out of the count,
-      so a re-ask replaces it. Returns the job count now leased: -Jobs on a grant, -Current when nothing changed, the ask
-      was refused (it goes through the load gate, so a shrink can be refused under load) or no lease is held.
-    #>
-    param([int]$Jobs, [int]$HoldPid = $PID, [int]$Current = -1, [scriptblock]$Runner = $null)
-    $own = ($HoldPid -eq $PID)
-    if ($own -and -not $script:AdmitLeaseHeld) { return $Current }
-    if ($Current -lt 0) { $Current = $script:AdmitGrantedJobs }
-    $Jobs = [Math]::Max(1, $Jobs)
-    if ($Jobs -eq $Current) { return $Current }
-    if (-not $Runner) { $Runner = { param($StileArgs) $o = & stile @StileArgs 2>&1; [PSCustomObject]@{ Code = $LASTEXITCODE; Out = (($o | Out-String).Trim()) } } }
-    $place = if ($IsWindows) { 'windows' } else { 'wsl' }
-    $r = & $Runner @('admit', '--jobs', "$Jobs", '--placement', $place, '--lease', '--hold-pid', "$HoldPid")
-    if ($r.Code -eq 0) {
-        Write-Host "[pg] admit: lease re-taken $Current -> $Jobs jobs"
-        if ($own) { $script:AdmitGrantedJobs = $Jobs; $script:AdmitPhaseJobs.Add($Jobs) }
-        return $Jobs
-    }
-    Write-Host "[pg] admit: could not re-take the lease at $Jobs (exit $($r.Code)); keeping $Current" -ForegroundColor Yellow
-    return $Current
-}
-
-function Wait-StileAdmission {
-    <#
-      .DESCRIPTION
-      Blocks until `stile admit` says start (exit 0), so a heavy pg.ps1 mode never starts cargo while
-      the host is overloaded. Returns 0 to proceed (admitted or deliberately skipped) or the pg.ps1
-      exit code to stop with: $script:ExitCodeAdmit for any stile exit other than 0 or 10 (fail
-      closed), $script:ExitCodeAdmitTimeout when 10 persists for -MaxWaitSeconds. Skips, with one
-      visible line, when PANGLOSS_SKIP_ADMIT=1, when PANGLOSS_ADMITTED=1 (a parent pg.ps1 was already
-      admitted, e.g. preland's child runs) or when stile is not on PATH (CI). Sets PANGLOSS_ADMITTED=1
-      only after being admitted. -Runner and -Sleeper exist so tests need no real stile or clock.
-
-      A wait whose cause is the disk floor ("waiting: disk root has N GB free") will not clear by itself:
-      nothing in this queue frees disk, and such waits ran for an hour. The first time one is seen, run
-      `pg.ps1 -Mode gc -Apply -DiskOnly -StaleWorktreeDays 2` once (disk only: build output, never a worktree,
-      process or slot holder; stale worktrees are listed with their `stile worktree remove` command), print what it freed, and ask stile again at once. It is not repeated: a second
-      disk wait means gc could not free enough, and the line says so. -DiskRelief replaces the gc run (tests).
+      Runs this pg.ps1 invocation again as `stile run --class <class> -- pwsh -NoProfile -File pg.ps1 <same arguments>`,
+      the only way into stile's admission, and returns the child's exit code. Returns $null, so the caller carries on in
+      this process, when PANGLOSS_SKIP_ADMIT=1, when PANGLOSS_ADMITTED=1 (this process already runs under stile run, e.g.
+      preland's child runs) when stile is not on PATH (CI) or on Windows until its stile has `run --class`. The child gets PANGLOSS_ADMITTED=1 so it does not wrap
+      itself again. -Runner exists so tests need no real stile.
     #>
     param(
-        [int]$Jobs = 1,
+        [Parameter(Mandatory)][hashtable]$Bound,
         [string]$Mode = '',
-        [int]$MaxWaitSeconds = 3600,
-        [string]$ReleaseBlocker = '',
-        [int]$MinJobs = 0,
-        [scriptblock]$Runner = $null,
-        [scriptblock]$Sleeper = { param($Seconds) Start-Sleep -Seconds $Seconds },
-        [scriptblock]$DiskRelief = {
-            $o = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'pg.ps1') -Mode gc -Apply -DiskOnly -StaleWorktreeDays 2 2>&1 | ForEach-Object { "$_" }
-            [PSCustomObject]@{ Code = $LASTEXITCODE; Lines = @($o) }
-        }
+        [ValidateSet('urgent', 'normal', 'background')][string]$Class = 'normal',
+        [string]$ScriptPath = (Join-Path $PSScriptRoot 'pg.ps1'),
+        [scriptblock]$Runner = $null
     )
-    if ($env:PANGLOSS_SKIP_ADMIT -eq '1') { Write-Host '[pg] admit: skipped (PANGLOSS_SKIP_ADMIT=1)'; return 0 }
-    if ($env:PANGLOSS_ADMITTED -eq '1') { Write-Host '[pg] admit: skipped (parent pg.ps1 already admitted)'; return 0 }
+    if ($env:PANGLOSS_SKIP_ADMIT -eq '1') { Write-Host '[pg] stile run: skipped (PANGLOSS_SKIP_ADMIT=1)'; return $null }
+    if ($env:PANGLOSS_ADMITTED -eq '1') { Write-Host '[pg] stile run: skipped (already running under stile run)'; return $null }
+    if ($IsWindows -and -not $Runner) { Write-Host '[pg] stile run: skipped (stile run --class is not on Windows yet; running unadmitted)'; return $null }
     if (-not $Runner) {
-        if (-not (Get-Command stile -ErrorAction SilentlyContinue)) { Write-Host '[pg] admit: skipped (stile not on PATH)'; return 0 }
-        $Runner = { param($StileArgs) $o = & stile @StileArgs 2>&1; [PSCustomObject]@{ Code = $LASTEXITCODE; Out = (($o | Out-String).Trim()) } }
+        if (-not (Get-Command stile -ErrorAction SilentlyContinue)) { Write-Host '[pg] stile run: skipped (stile not on PATH)'; return $null }
+        $Runner = { param($StileArgs) & stile @StileArgs; $LASTEXITCODE }
     }
-    $place = if ($IsWindows) { 'windows' } else { 'wsl' }
-    # Fit-down: -Jobs is the maximum; each recheck leases the most that fits (Get-AdmitLadder), held until this process exits or is released.
-    $ladder = Get-AdmitLadder -Jobs $Jobs -MinJobs $(if ($MinJobs -gt 0) { $MinJobs } else { $Jobs })
-    $script:AdmitGrantedJobs = 0
-    $script:AdmitPhaseJobs = [System.Collections.Generic.List[int]]::new()
-    $stileArgsFor = {
-        param($n)
-        $a = @('admit', '--jobs', "$n", '--placement', $place, '--lease', '--hold-pid', "$PID")
-        if ($ReleaseBlocker) { $a += @('--release-blocker', $ReleaseBlocker) }
-        $a
-    }
-    $askLadder = {
-        $res = $null
-        foreach ($n in $ladder) {
-            $res = & $Runner (& $stileArgsFor $n)
-            if ($res.Code -ne 10 -or $res.Out -match '^waiting: disk\b' -or $res.Out -match 'another admit holds the lease lock') { $res | Add-Member -NotePropertyName Asked -NotePropertyValue $n -Force; return $res }
-        }
-        $res | Add-Member -NotePropertyName Asked -NotePropertyValue $ladder[-1] -Force
-        $res
-    }
-    $started = Get-Date
-    $script:AdmitWaitSeconds = 0
-    $delay = 15
-    $reliefTried = $false
-    $stillNoted = $false
-    while ($true) {
-        $r = & $askLadder
-        if ($r.Code -eq 0) {
-            $env:PANGLOSS_ADMITTED = '1'
-            $script:AdmitMarkerOwned = $true
-            $script:AdmitLeaseHeld = $true
-            $script:AdmitGrantedJobs = $r.Asked
-            $script:AdmitPhaseJobs.Add($r.Asked)
-            $script:AdmitWaitSeconds = [int]((Get-Date) - $started).TotalSeconds
-            Write-Host "[pg] admit: admitted for -Mode $Mode with $($r.Asked) of $Jobs jobs ($($r.Out))"
-            return 0
-        }
-        if ($r.Code -ne 10) {
-            Write-Host "[pg] admit: stile admit failed (exit $($r.Code)): $($r.Out)" -ForegroundColor Red
-            Write-Host '[pg] nothing was started. Fix stile, or set PANGLOSS_SKIP_ADMIT=1 only if you own the box.' -ForegroundColor Yellow
-            return $script:ExitCodeAdmit
-        }
-        if ($r.Out -match '^waiting: disk\b') {
-            if (-not $reliefTried) {
-                $reliefTried = $true
-                Write-Host "[pg] admit: disk floor ($($r.Out)); running gc once (-Mode gc -Apply -DiskOnly -StaleWorktreeDays 2) to free space" -ForegroundColor Yellow
-                $relief = & $DiskRelief
-                $summary = @($relief.Lines | Where-Object { $_ -match '^\[gc\] (removed|refused|skipped|target-directory|no Linux|\d+ worktree|left|freed|candidate)' })
-                foreach ($line in $summary) { Write-Host "[pg] admit: $line" }
-                if ($summary.Count -eq 0) { Write-Host "[pg] admit: gc printed no result line (exit $($relief.Code)); it freed nothing that it reported" -ForegroundColor Yellow }
-                elseif ($relief.Code -ne 0) { Write-Host "[pg] admit: gc exited $($relief.Code)" -ForegroundColor Yellow }
-                $r = & $askLadder
-                if ($r.Code -eq 0) {
-                    $env:PANGLOSS_ADMITTED = '1'
-                    $script:AdmitMarkerOwned = $true
-                    $script:AdmitLeaseHeld = $true
-                    $script:AdmitGrantedJobs = $r.Asked
-                    $script:AdmitPhaseJobs.Add($r.Asked)
-                    $script:AdmitWaitSeconds = [int]((Get-Date) - $started).TotalSeconds
-                    Write-Host "[pg] admit: admitted for -Mode $Mode after gc with $($r.Asked) of $Jobs jobs ($($r.Out))"
-                    return 0
-                }
-                if ($r.Code -ne 10) {
-                    Write-Host "[pg] admit: stile admit failed (exit $($r.Code)): $($r.Out)" -ForegroundColor Red
-                    return $script:ExitCodeAdmit
-                }
-            } elseif (-not $stillNoted) {
-                $stillNoted = $true
-                Write-Host '[pg] admit: still below the disk floor after the one gc run; free space by hand (pg.ps1 -Mode gc, other repos, data) or wait.' -ForegroundColor Yellow
-            }
-        }
-        $waited = [int]((Get-Date) - $started).TotalSeconds
-        if ($waited -ge $MaxWaitSeconds) {
-            Write-Host "[pg] admit: still waiting ($($r.Out)) after ${waited}s; nothing was started. Retry later, or set PANGLOSS_SKIP_ADMIT=1 only if you own the box." -ForegroundColor Red
-            return $script:ExitCodeAdmitTimeout
-        }
-        Write-Host "[pg] admit: waiting ($($r.Out)); ${waited}s elapsed, recheck in ${delay}s"
-        & $Sleeper $delay
-        $delay = [Math]::Min(60, [int]($delay * 1.5))
-    }
+    $stileArgs = @('run', '--class', $Class, '--name', "pg-$Mode", '--', 'pwsh', '-NoProfile', '-File', $ScriptPath) + @(ConvertTo-PgArgumentList -Bound $Bound)
+    Write-Host "[pg] stile run --class $Class for -Mode $Mode"
+    $env:PANGLOSS_ADMITTED = '1'
+    try { $code = & $Runner $stileArgs } finally { $env:PANGLOSS_ADMITTED = $null }
+    return [int](@($code)[-1])
 }
 
 

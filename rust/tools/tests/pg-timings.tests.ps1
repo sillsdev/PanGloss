@@ -2,7 +2,7 @@
   .DESCRIPTION
   Covers: the pg.ps1 run receipt (rust/tools/_timings.ps1): record shape, append-only JSON lines,
   fail-safe logging (unwritable path, disabled), the median/p90 reader, and that pg.ps1 wires a
-  receipt into its admit-failure and final exits.
+  receipt into its slot-timeout and final exits.
 #>
 . "$PSScriptRoot\_test-harness.ps1"
 . "$PSScriptRoot\..\_timings.ps1"
@@ -12,18 +12,17 @@ New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 $repo = (& git -C $PSScriptRoot rev-parse --show-toplevel | Out-String).Trim()
 
 Test-Case 'a record carries mode, worktree slug, HEAD and every timing field' {
-    $r = New-PgTimingRecord -Mode test -RepoRoot $repo -ExitCode 0 -AdmitSeconds 12 -SlotSeconds 1.5 -BuildSeconds 40.04 -TestSeconds 100 -TotalSeconds 160.2
-    foreach ($k in 'ts', 'mode', 'worktree', 'head', 'seed', 'admit_s', 'slot_s', 'build_s', 'test_s', 'total_s', 'exit') { Assert-True ($r.Contains($k)) "field $k" }
+    $r = New-PgTimingRecord -Mode test -RepoRoot $repo -ExitCode 0 -SlotSeconds 1.5 -BuildSeconds 40.04 -TestSeconds 100 -TotalSeconds 160.2
+    foreach ($k in 'ts', 'mode', 'worktree', 'head', 'seed', 'slot_s', 'build_s', 'test_s', 'total_s', 'exit') { Assert-True ($r.Contains($k)) "field $k" }
     Assert-Equal 'test' $r.mode
     Assert-Equal (Split-Path -Leaf $repo) $r.worktree
     Assert-True ($r.head -match '^[0-9a-f]{40}$') 'HEAD is the full sha'
     Assert-Equal 40.0 $r.build_s
-    Assert-Equal 12 $r.admit_s
 }
 
 Test-Case 'Write-PgTimingRecord appends one JSON line per call and creates the directory' {
     $log = Join-Path $tmp 'a/b/runs.jsonl'
-    $r = New-PgTimingRecord -Mode check -RepoRoot $repo -ExitCode 0 -AdmitSeconds 0 -SlotSeconds 0 -BuildSeconds 1 -TestSeconds 0 -TotalSeconds 2
+    $r = New-PgTimingRecord -Mode check -RepoRoot $repo -ExitCode 0 -SlotSeconds 0 -BuildSeconds 1 -TestSeconds 0 -TotalSeconds 2
     Assert-True (Write-PgTimingRecord -Record $r -LogPath $log) 'first write'
     Assert-True (Write-PgTimingRecord -Record $r -LogPath $log) 'second write'
     $lines = @(Get-Content $log)
@@ -85,9 +84,8 @@ Test-Case 'the seed result is read from the worktree''s last restore.log line' -
     Assert-True ($null -eq (Get-PgSeedRestoreResult -RepoRoot $tmp)) 'unknown outside a repo'
 }
 
-Test-Case 'pg.ps1 writes a receipt on admit failure, slot timeout and the final exit' {
+Test-Case 'pg.ps1 writes a receipt on slot timeout and the final exit' {
     $pg = Get-Content -Raw "$PSScriptRoot\..\pg.ps1"
-    Assert-True ($pg -match 'Save-PgRunReceipt -ExitCode \$admitCode; exit \$admitCode') 'admit failure'
     Assert-True ($pg -match '(?s)Save-PgRunReceipt -ExitCode \$code\s+exit \$code\s*$') 'final exit'
     Assert-True ($pg -match 'Save-PgRunReceipt -ExitCode \$script:ExitCodeBuildSlotTimeout') 'slot timeout'
 }

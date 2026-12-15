@@ -67,7 +67,7 @@ Run every grammar we have, not one sample, and the conformance suite (`pg.ps1 -M
   grammar (CEB, Swahili, Tamil, lane projects) goes in a local manifest in scratch, never committed. Include the Tamil `base`, `p145` and `p147` grammars (`sweep.md`, "Calibration grammars"). The PR names any grammar not run,
   with the reason. Never commit an absolute home path or real-language data.
 - One core, one run (owner rule): the sweep runs one grammar at a time, `--threads=1`, one process, under `nice -n 19 ionice -c3`,
-  never beside another sweep run. Run `stile admit --jobs 1` before every build and build with `-Jobs 1`. Parallel runs spoil the CPU
+  never beside another sweep run. Build with `pg.ps1 ... -Class background -Jobs 1` (pg.ps1 re-runs itself under `stile run`; never wrap it again). Parallel runs spoil the CPU
   column and the box.
 - Build Before and After release binaries from separate worktrees (`sweep.md`, "Build"), then run the bare binaries over the same word lists.
 - Compare with `python rust/tools/parse_compare.py before.tsv after.tsv --multiset --show 20`. It reports CAP words as CAPPED without comparing their partial signatures; compare those by hand (`sweep.md`, "Capped words and per-grammar summaries"). Pass means every word IDENTICAL, and

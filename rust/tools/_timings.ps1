@@ -8,7 +8,7 @@
   errors, because a measurement aid must never change a run's result.
 
   Fields: ts (UTC), mode, worktree (slug), head, seed (build-seed restore result for this worktree:
-  exact, ancestor, miss; null when unknown; restored-missing-target when pg.ps1 restored a vanished rust/target itself), admit_s, slot_s (build/run slot wait), build_s, test_s,
+  exact, ancestor, miss; null when unknown; restored-missing-target when pg.ps1 restored a vanished rust/target itself), slot_s (build/run slot wait), build_s, test_s,
   total_s, exit. Only runs that reach admission, a slot or the final exit are recorded; early
   usage errors and the non-cargo utility modes that exit before that are not.
 #>
@@ -40,7 +40,7 @@ function Get-PgSeedRestoreResult {
 
 function New-PgTimingRecord {
     param(
-        [string]$Mode, [string]$RepoRoot, [int]$ExitCode, $AdmitSeconds, $SlotSeconds, [int[]]$AdmitJobs = @(),
+        [string]$Mode, [string]$RepoRoot, [int]$ExitCode, $SlotSeconds,
         [double]$BuildSeconds, [double]$TestSeconds, [double]$TotalSeconds,
         # A seed note for this run (a late restore) wins over the restore.log lookup.
         [string]$SeedOverride = ''
@@ -53,9 +53,7 @@ function New-PgTimingRecord {
         worktree = if ($RepoRoot) { Split-Path -Leaf $RepoRoot } else { $null }
         head     = if ($head) { $head } else { $null }
         seed     = if ($SeedOverride) { $SeedOverride } else { Get-PgSeedRestoreResult -RepoRoot $RepoRoot }
-        admit_s  = $AdmitSeconds
         slot_s   = $SlotSeconds
-        admit_jobs = @($AdmitJobs)
         build_s  = [Math]::Round($BuildSeconds, 1)
         test_s   = [Math]::Round($TestSeconds, 1)
         total_s  = [Math]::Round($TotalSeconds, 1)

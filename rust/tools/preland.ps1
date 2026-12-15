@@ -364,34 +364,6 @@ function Get-ConformanceDriverVerdict {
     return [PSCustomObject]@{ Ok = $true; Detail = "$($evidence.Attempted) runs across $($evidence.FixtureCount) fixtures, $($failed.Count) known divergence(s)" }
 }
 
-function Get-PrelandPhaseJobs {
-    <#
-      .DESCRIPTION
-      Pure: the lease size a child pg.ps1 phase needs. A `-Mode test` child runs at most the test thread count; every other
-      child (check, build) compiles and needs the full grant.
-    #>
-    param([string[]]$PgArgs, [int]$Granted, [int]$TestThreads)
-    $isTest = ($PgArgs.Count -ge 2 -and $PgArgs[0] -eq '-Mode' -and $PgArgs[1] -eq 'test')
-    if ($isTest -and $TestThreads -gt 0) { return [Math]::Min($Granted, $TestThreads) }
-    return $Granted
-}
-
-function Set-PrelandPhaseLease {
-    <#
-      .DESCRIPTION
-      Before a child pg.ps1 starts, re-takes the lease the parent `pg.ps1 -Mode preland` holds (its pid in
-      PANGLOSS_ADMIT_HOLDER) at the size that phase needs. Returns the job count the child should compile with, or 0 when
-      preland holds no lease. A refused re-take keeps the current lease and the child gets that count.
-    #>
-    param([string[]]$PgArgs, [scriptblock]$Runner = $null)
-    if (-not $env:PANGLOSS_ADMIT_HOLDER) { return 0 }
-    $granted = [int]$env:PANGLOSS_ADMIT_GRANTED
-    if ($null -eq $script:PrelandLeased) { $script:PrelandLeased = $granted }
-    $want = Get-PrelandPhaseJobs -PgArgs $PgArgs -Granted $granted -TestThreads ([int]$env:PANGLOSS_ADMIT_TEST_THREADS)
-    $script:PrelandLeased = Set-StileLeaseJobs -Jobs $want -HoldPid ([int]$env:PANGLOSS_ADMIT_HOLDER) -Current $script:PrelandLeased -Runner $Runner
-    return $script:PrelandLeased
-}
-
 function Invoke-PrelandPg {
     <#
       .DESCRIPTION
@@ -399,9 +371,7 @@ function Invoke-PrelandPg {
       exit code with the captured lines.
     #>
     param([Parameter(Mandatory)][string[]]$PgArgs)
-    $leased = Set-PrelandPhaseLease -PgArgs $PgArgs
-    if ($leased -gt 0) { $PgArgs += @('-Jobs', "$leased") }
-    elseif ($Jobs -gt 0) { $PgArgs += @('-Jobs', "$Jobs") }
+    if ($Jobs -gt 0) { $PgArgs += @('-Jobs', "$Jobs") }
     $pg = Join-Path $PSScriptRoot 'pg.ps1'
     Write-Host "[preland] pg.ps1 $($PgArgs -join ' ')" -ForegroundColor Cyan
     $lines = [System.Collections.Generic.List[string]]::new()
@@ -439,18 +409,18 @@ function Complete-PrelandPg {
 function Test-PrelandTimeoutExit {
     <#
       .DESCRIPTION
-      Pure: whether a child pg.ps1 exit code means it gave up waiting (build slot, exit 15; host admission, exit 30)
+      Pure: whether a child pg.ps1 exit code means it gave up waiting (build slot, exit 15)
       rather than a check failing.
     #>
     param([int]$ExitCode)
-    return ($ExitCode -eq $script:ExitCodeBuildSlotTimeout -or $ExitCode -eq $script:ExitCodeAdmitTimeout)
+    return ($ExitCode -eq $script:ExitCodeBuildSlotTimeout)
 }
 
 function Get-PrelandTimeoutDetail {
     <#
       .DESCRIPTION
       Pure: the summary detail for a check whose pg.ps1 timed out, naming the wait and its duration from the
-      `[pg] timed out after Ns waiting for a <pool> slot` line (or the admission wait).
+      `[pg] timed out after Ns waiting for a <pool> slot` line .
     #>
     param([string[]]$Lines, [int]$ExitCode)
     foreach ($line in $Lines) {
@@ -458,8 +428,7 @@ function Get-PrelandTimeoutDetail {
             return "TIMEOUT: waited $($Matches[1])s for a $($Matches[2]) slot, then gave up (pg.ps1 exit $ExitCode); the check itself did not run to a verdict"
         }
     }
-    $what = if ($ExitCode -eq $script:ExitCodeAdmitTimeout) { 'host admission' } else { 'a build slot' }
-    return "TIMEOUT: timed out waiting for $what (pg.ps1 exit $ExitCode); the check itself did not run to a verdict"
+    return "TIMEOUT: timed out waiting for a build slot (pg.ps1 exit $ExitCode); the check itself did not run to a verdict"
 }
 
 function Get-PrelandFmtVerdict {
