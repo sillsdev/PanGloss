@@ -347,7 +347,7 @@ jobs:
           if (-not (Test-Path -LiteralPath $source)) { Write-Host "::error::missing target binary $source"; exit 1 }
           $smokeBinary = Join-Path $env:RUNNER_TEMP 'pangloss-smoke.exe'
           Copy-Item -LiteralPath $source -Destination $smokeBinary -Force
-          $actual = ((& $smokeBinary --version) -join "`n").TrimEnd([char[]](13, 10))
+          $actual = (@(& $smokeBinary --version)[0] -join "`n").TrimEnd([char[]](13, 10))
           if ($LASTEXITCODE -ne 0 -or $actual -cne "pangloss $env:RELEASE_VERSION") {
             Write-Host "::error::expected 'pangloss $env:RELEASE_VERSION', got '$actual' (exit $LASTEXITCODE)"
             exit 1
@@ -385,7 +385,7 @@ jobs:
             qemu-arm) run=(qemu-arm -L /usr/arm-linux-gnueabihf) ;;
           esac
 
-          actual="$(${run[@]+"${run[@]}"} "$smoke_binary" --version)"
+          actual="$(${run[@]+"${run[@]}"} "$smoke_binary" --version | head -n 1)"
           expected="pangloss $RELEASE_VERSION"
           if [[ "$actual" != "$expected" ]]; then
             echo "::error::expected '$expected', got '$actual'"

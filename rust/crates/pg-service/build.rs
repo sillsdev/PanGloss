@@ -61,7 +61,22 @@ fn hash_object(root: &Path, args: &[&str], input: &str) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-/// A digest of the path and bytes of every tracked or new rust source, so the id changes exactly when the engine's inputs do and never because of a commit, a branch switch or a worktree move.
+/// Whether a path under `rust/` can change the built engine: the workspace manifests and toolchain, and each crate's files except its tests, benches and examples, so editing those never recompiles the engine.
+fn builds_the_engine(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("rust/") else {
+        return false;
+    };
+    match rest.split_once('/') {
+        None => matches!(rest, "Cargo.toml" | "Cargo.lock" | "rust-toolchain.toml"),
+        Some(("crates", inside)) => match inside.split('/').nth(1) {
+            Some("tests" | "benches" | "examples") => false,
+            _ => inside.contains('/'),
+        },
+        Some(_) => false,
+    }
+}
+
+/// A digest of the path and bytes of every tracked or new file that builds the engine, so the id changes exactly when the engine's inputs do and never because of a commit, a branch switch or a worktree move.
 fn source_digest(root: &Path) -> Option<String> {
     let listing = git(
         root,
@@ -69,7 +84,7 @@ fn source_digest(root: &Path) -> Option<String> {
     )?;
     let mut files: Vec<&str> = listing
         .split('\0')
-        .filter(|p| !p.is_empty() && root.join(p).is_file())
+        .filter(|p| builds_the_engine(p) && root.join(p).is_file())
         .collect();
     files.sort_unstable();
     for relative in &files {

@@ -268,7 +268,7 @@ The `artifact_meta` singleton records:
 | Column | Meaning |
 |---|---|
 | `application_id`, `schema_version`, `format` | File identity: `1346848321`, `10`, and `pangloss-grammar-facts`. These mirror `PRAGMA application_id` and `PRAGMA user_version`. |
-| `writer_version`, `compiler_version`, `source_revision`, `build_identity` | Producer build identity. |
+| `writer_version`, `compiler_version`, `source_revision`, `build_identity` | Producer build identity. `source_revision` holds the engine source digest (the 40 hex digits after `+` in `build_identity`), not a commit id. |
 | `snapshot_format`, `snapshot_version` | The input envelope identity. |
 | `provenance_schema_version`, `source_inventory_status` | The Snapshot's importer provenance version and status. |
 | `source_sha256` | SHA-256 of the exact input bytes; formatting changes this value. |

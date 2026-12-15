@@ -1502,7 +1502,7 @@
       "description": "The three parts of a `grammarId`, so a host can see which one changed.",
       "properties": {
         "engineBuild": {
-          "description": "The engine release and the first 12 digits of its source revision: `0.39.19+0123456789ab`.",
+          "description": "The engine release and the first 12 hex digits of its source digest: `0.39.19+0123456789ab`.",
           "type": "string"
         },
         "semantic": {

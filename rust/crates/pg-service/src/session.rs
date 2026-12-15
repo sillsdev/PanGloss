@@ -50,7 +50,7 @@ pub struct GrammarIdParts {
     pub semantic: String,
     /// The first 16 hex digits of the writing-system digest, or `none` for a grammar with no writing systems.
     pub writing_systems: String,
-    /// The engine release and the first 12 digits of its source revision: `0.39.19+0123456789ab`.
+    /// The engine release and the first 12 hex digits of its source digest: `0.39.19+0123456789ab`.
     pub engine_build: String,
 }
 

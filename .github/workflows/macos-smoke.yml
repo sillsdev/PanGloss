@@ -104,9 +104,9 @@ jobs:
             if ! arch -x86_64 /usr/bin/true >/dev/null 2>&1; then
               sudo softwareupdate --install-rosetta --agree-to-license
             fi
-            actual="$(arch -x86_64 "$smoke_binary" --version)"
+            actual="$(arch -x86_64 "$smoke_binary" --version | head -n 1)"
           else
-            actual="$("$smoke_binary" --version)"
+            actual="$("$smoke_binary" --version | head -n 1)"
           fi
           expected="pangloss $version"
           if [[ "$actual" != "$expected" ]]; then

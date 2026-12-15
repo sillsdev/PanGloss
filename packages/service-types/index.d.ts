@@ -832,7 +832,7 @@ export interface Engine {
  */
 export interface GrammarIdParts {
   /**
-   * The engine release and the first 12 digits of its source revision: `0.39.19+0123456789ab`.
+   * The engine release and the first 12 hex digits of its source digest: `0.39.19+0123456789ab`.
    */
   engineBuild: string;
   /**

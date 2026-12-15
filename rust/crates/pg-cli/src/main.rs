@@ -414,6 +414,7 @@ fn run() -> ExitCode {
     match args.get(1).map(String::as_str) {
         Some("--version") | Some("-V") => {
             println!("pangloss {}", env!("CARGO_PKG_VERSION"));
+            println!("build {}", pg_service::ENGINE_BUILD);
             ExitCode::SUCCESS
         }
         Some("--describe") => surface::run_describe(&args[2..]),

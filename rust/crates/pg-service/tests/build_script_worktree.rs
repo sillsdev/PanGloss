@@ -182,6 +182,19 @@ fn the_build_id_follows_sources_not_commits_after_a_seeded_target_moves_into_a_n
     );
     assert_eq!(build_id(&package), seed_id);
 
+    // A test file in the crate is not an engine input.
+    std::fs::create_dir_all(package.join("tests")).unwrap();
+    std::fs::write(package.join("tests/t.rs"), "// a test\n").unwrap();
+    git(&work, &["add", "-A"]);
+    git(&work, &["commit", "-q", "-m", "test"]);
+    let tests = cargo(&package, &["build", "--offline", "-v"]);
+    let log = String::from_utf8_lossy(&tests.stderr);
+    assert!(
+        !log.contains("Compiling"),
+        "a test edit compiles nothing: {log}"
+    );
+    assert_eq!(build_id(&package), seed_id);
+
     // An uncommitted source edit changes the id, and so does committing no further change to it.
     std::fs::write(package.join("src/main.rs"), format!("{MAIN}// edited\n")).unwrap();
     let edited = build_id(&package);
