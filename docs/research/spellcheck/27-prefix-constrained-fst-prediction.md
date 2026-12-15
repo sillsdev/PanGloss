@@ -160,6 +160,9 @@ prefix — the 142–788ms half — not confirm verdicts.
 - **Scope.** This reaches unseen *wordforms*, not unseen *stems*. A borrowing or proper name absent
   from the lexicon remains unreachable — broader than report 17's parked idea (which only reached
   paradigm-neighbours of already-typed stems), still bounded by the lexicon.
+  **Update 2026-12-14:** that bound holds for this prefix walk only. The engine reaches an unseen
+  stem through the `stems` operation, which strips affixes and tests the remainder under every
+  inflection class (report 28, `28-stems-guessing-and-shared-synthesis.md`).
 
 ## 5. What was not done
 

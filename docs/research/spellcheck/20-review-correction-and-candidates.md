@@ -245,6 +245,10 @@ shelves it at runtime in favour of a finite list — reintroducing the exact fai
 to eliminate, and the exact failure D4 § "Why this handles unseen wordforms" claims as this
 project's structural advantage over every competitor.
 
+**Update 2026-12-14:** for unseen *stems* the runtime path now exists (the `stems` operation), and
+its cost is measured in report 28 (`28-stems-guessing-and-shared-synthesis.md`). That cost, not a
+traffic model, is the evidence to use when deciding where runtime guessing is on by default.
+
 ### Disposition
 
 D14 is **not** un-decided. Under D17 the 90/9/1 split is reclassified from load-bearing premise to
@@ -489,6 +493,8 @@ Three candidates, evaluated against what actually exists in the research series 
    tier, and let D10's per-grammar calibration decide, per grammar, whether runtime generation (tier 1)
    is enabled by default rather than opt-in-later — because the published OOV evidence says it will be
    needed by default for most agglutinative target languages, not as a rare fallback.
+   **Update 2026-12-14:** report 28 gives the first measured cost of runtime guessing for unseen
+   stems; read it before treating "on by default" as free.
 
 2. **D2 must decide**: adopt structured synthetic error-corruption of the grammar's own confirmed output
    (character-level per the Zarma/report-09 precedent, feature-level per report 02's `unif_closure`) as
