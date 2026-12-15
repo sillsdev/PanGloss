@@ -44,6 +44,7 @@ pub struct Transduce<'f> {
 /// A set of segment indices, inline for up to 256 segments, so clearing stars on a borrowed word allocates nothing.
 #[derive(Clone, Debug)]
 pub struct StarMask {
+    len: usize,
     inline: [u64; 4],
     spill: Vec<u64>,
 }
@@ -52,6 +53,7 @@ impl StarMask {
     /// An empty set over `n` segments.
     pub fn new(n: usize) -> Self {
         StarMask {
+            len: n,
             inline: [0; 4],
             spill: if n > 256 {
                 vec![0; n.div_ceil(64)]
@@ -62,6 +64,11 @@ impl StarMask {
     }
 
     pub fn insert(&mut self, i: usize) {
+        debug_assert!(
+            i < self.len,
+            "star mask index {i} past its {} segments",
+            self.len
+        );
         let words = if self.spill.is_empty() {
             &mut self.inline[..]
         } else {
@@ -113,6 +120,11 @@ impl<'f> Transduce<'f> {
 
     /// Read the stars at `cleared` (indices into the segments as given) as plain optional segments, as if `iterative` were false there; the same matches as on a copy with those flags cleared, without the copy.
     pub fn clearing_stars(mut self, cleared: StarMask) -> Self {
+        assert_eq!(
+            cleared.len,
+            self.segs.len(),
+            "star mask built for another word"
+        );
         self.cleared = Some(cleared);
         self
     }
@@ -142,6 +154,7 @@ impl<'f> Transduce<'f> {
     }
 
     /// Enumerate only canonical tilings of runs of interchangeable optional segments; the proof and the `run_end`/`arc_ok` contract are in `docs/divergences/130-optional-run-canonical-tilings.md`.
+    /// Call after `clearing_stars`: the gate reads the stars as cleared at the time of the call.
     pub fn interchangeable_runs(mut self, run_end: Vec<u32>, arc_ok: Vec<bool>) -> Self {
         if self.dir == Direction::LeftToRight
             && run_end.len() == self.segs.len()
