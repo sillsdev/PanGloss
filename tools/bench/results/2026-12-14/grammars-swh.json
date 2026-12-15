@@ -1,0 +1,8 @@
+[
+  {
+    "name": "swh",
+    "project": "inputs/swh-new/swh.fwdata",
+    "words": "inputs/swh-new/words.txt",
+    "comparator": "hermitcrab"
+  }
+]
