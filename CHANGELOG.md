@@ -5,6 +5,18 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.42.0
+
+Released 2026-12-15.
+
+- A circumfix's allomorph environment is now tested around the whole circumfix, not at each of its two halves, so a word the circumfix's environment licenses is parsed (#1141).
+- `pangloss screen --template-stage on` takes fewer steps and instructions per word (tam: 41% fewer instructions in the screen, steps 29.35 M to 15.10 M over 2,000 words) by skipping search states that cannot reach acceptance for any word; every decided answer is unchanged (a word that hit a step cap may now be decided, because fewer steps are spent), a table refused by the build budget leaves the stage on and unpruned, and the one-time build adds about 0.05 s (#1170).
+- The service schema and `index.d.ts` now mark `truncated` (lexicon), `boundaryMarkers` (match), `limits` (stems) and `uses` (screen) optional, as the wire leaves them out when empty; a non-breaking loosening for clients, and `gen-service-types.sh --check` now fails on a skipped field marked required (#1199)
+- Parses skip the FST work of a confirm-pass affix synthesis whose recorded allomorph is absent from the rule or gated out by its own MPR features, so every parse of a word with such a rule (`stems` guesses most of all) costs fewer instructions (#1271)
+  - Readings are unchanged except for words a deterministic work bound stopped (`--work-cap`, `maxWork`, stems `work_limit`): the skipped runs no longer spend work units, so such a word can finish or stop later
+- Rejected affix allomorphs are found sooner, so a spelling suggestion search that verifies many near misses spends about 15% fewer instructions per verify; readings and order are unchanged (#1290)
+- `pg.ps1` heavy modes and preland now re-run themselves as `stile run --class <class> -- pwsh pg.ps1 ...` (new `-Class urgent|normal|background`, default normal) because stile removed `stile admit`, `--release-blocker` and the build-job flags; `-AdmitTimeoutSeconds`, `-ReleaseBlocker`, exit codes 29 and 30, the job ladder, lease re-takes and the receipt's `admit_s`/`admit_jobs` are gone, and `-Jobs` only sets cargo's job count.
+
 ## 0.41.0
 
 Released 2026-12-15.
