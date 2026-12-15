@@ -642,7 +642,7 @@ fn multiple_application_rules() {
     let m1 = Morpher::new(g1.clone(), usize::MAX);
     assert_morphs_eq(&m1.parse_word("gigugu"), &["44"]);
 
-    let mrules_iter = mrules.replace(r#" multipleApplicationOrder="simultaneous""#, "");
+    let mrules_iter = replace_checked(mrules, r#" multipleApplicationOrder="simultaneous""#, "");
     let g2 = std::sync::Arc::new(build_grammar(&mrules_iter, "pr1", "", "", ""));
     let m2 = Morpher::new(g2.clone(), usize::MAX);
     assert_morphs_eq(&m2.parse_word("gigugi"), &["44"]);
@@ -1027,17 +1027,33 @@ fn allomorph_environment_rejects_a_segment_lacking_the_pinned_feature() {
     assert_eq!(count("nta"), 0, "n is coronal");
 }
 
+/// `str::replace` that fails when `from` is absent, so a reformatted fixture cannot leave a test on the unpatched grammar.
+fn replace_checked(text: &str, from: &str, to: &str) -> String {
+    assert!(text.contains(from), "patch pattern not found: {from}");
+    text.replace(from, to)
+}
+
+/// The grammar with each line trimmed and joined, and `/>` spaced, so the string patches below match the pretty-printed fixture.
+fn compact_xml(path: &std::path::Path) -> String {
+    let xml = std::fs::read_to_string(path).expect("grammar reads");
+    xml.lines()
+        .map(str::trim)
+        .collect::<String>()
+        .replace("\"/>", "\" />")
+}
+
 /// The archiphoneme fixture with the root `ka`'s left environment replaced (the last `ncLab` environment in the grammar), optionally with the prefix output changed, parsed for `word`.
 fn archiphoneme_probe_count(env_context: &str, prefix: &str, word: &str) -> usize {
     let fixture = pg_conformance_fixtures::require_fixture(
         "edge-cases",
         "archiphoneme-environment-surface-input",
     );
-    let xml = std::fs::read_to_string(fixture.dir.join("grammar.xml")).expect("grammar reads");
+    let xml = compact_xml(&fixture.dir.join("grammar.xml"));
     let lab = r#"<SimpleContext naturalClass="ncLab" />"#;
     let at = xml.rfind(lab).expect("the ka environment");
     let mut xml = format!("{}{}{}", &xml[..at], env_context, &xml[at + lab.len()..]);
-    xml = xml.replace(
+    xml = replace_checked(
+        &xml,
         "<PhoneticShape>N</PhoneticShape></InsertSegments>",
         &format!("<PhoneticShape>{prefix}</PhoneticShape></InsertSegments>"),
     );
@@ -1073,18 +1089,20 @@ fn allomorph_environment_literal_and_class_match_a_featureless_segment() {
     );
 }
 
-/// The archiphoneme fixture with a prefix segment `X` carrying `[nasal+]` and place `place` (symbol ids, space separated) and the prefix output `X`, parsed for `Xka`: the root `ka`'s left environment pins `[place:lab]`.
+/// The archiphoneme fixture with a prefix segment `X` carrying `[nasal+]`, the base cell, and place `place` (symbol ids, space separated) and the prefix output `X`, parsed for `Xka`: the root `ka`'s left environment pins `[place:lab]`.
 fn multi_valued_prefix_count(place: &str) -> usize {
     let fixture = pg_conformance_fixtures::require_fixture(
         "edge-cases",
         "archiphoneme-environment-surface-input",
     );
-    let xml = std::fs::read_to_string(fixture.dir.join("grammar.xml")).expect("grammar reads");
+    let xml = compact_xml(&fixture.dir.join("grammar.xml"));
     let segment = format!(
-        r#"<SegmentDefinition id="cX"><Representations><Representation>X</Representation></Representations><FeatureValue feature="fNas" symbolValues="fNasPlus" /><FeatureValue feature="fPlace" symbolValues="{place}" /></SegmentDefinition>
+        r#"<SegmentDefinition id="cX"><Representations><Representation>X</Representation></Representations><FeatureValue feature="fNas" symbolValues="fNasPlus" /><FeatureValue feature="fPlace" symbolValues="{place}" /><FeatureValue feature="cell" symbolValues="cell_base" /></SegmentDefinition>
       </SegmentDefinitions>"#
     );
-    let xml = xml.replace("</SegmentDefinitions>", &segment).replace(
+    let xml = replace_checked(&xml, "</SegmentDefinitions>", &segment);
+    let xml = replace_checked(
+        &xml,
         "<PhoneticShape>N</PhoneticShape></InsertSegments>",
         "<PhoneticShape>X</PhoneticShape></InsertSegments>",
     );
@@ -1095,7 +1113,7 @@ fn multi_valued_prefix_count(place: &str) -> usize {
         .len()
 }
 
-/// An allomorph environment matches by containment as hc.dll's `IsSupersetOf` does: a prefix segment `X` with `place: lab cor` fails the root's `[place:lab]` left environment, while `X` with `place: lab` passes it. Mirrors `edge-cases/multisymbol-environment-containment` (#634).
+/// An allomorph environment matches by containment as hc.dll's `IsSupersetOf` does: a prefix segment `X` with `place: lab cor` fails the root's `[place:lab]` left environment, while `X` with `place: lab` passes it. Mirrors the `multisymbol` cell of `edge-cases/archiphoneme-environment-surface-input` (#634).
 #[test]
 fn allomorph_environment_rejects_a_multi_valued_segment_the_pin_does_not_contain() {
     assert_eq!(
