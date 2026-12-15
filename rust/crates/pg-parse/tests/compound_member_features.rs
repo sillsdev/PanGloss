@@ -487,6 +487,80 @@ fn generation_keeps_rules_that_state_different_forms_apart() {
     }
 }
 
+/// Two rules that state the same member form and differ only in the case they output: a suffix that needs the genitive is reachable only through the second, however the rules are ordered (PanGloss#1142).
+fn generate_with_gen_suffix(order: &str, non_heads: &[&str]) -> Vec<String> {
+    let out_rule = |id: &str, case: &str| {
+        rule(id, true, "", "", 2).replace(
+            &format!("<Name>{id}</Name>"),
+            &format!(
+                "<Name>{id}</Name><OutputHeadFeatures><FeatureValue feature=\"featCase\" symbolValues=\"{case}\" /></OutputHeadFeatures>"
+            ),
+        )
+    };
+    let suf = suffix("sufGenOnly", "uu", "").replace(
+        "<OutputHeadFeatures></OutputHeadFeatures>",
+        &format!("<RequiredHeadFeatures>{}</RequiredHeadFeatures>", gen()),
+    );
+    let xml = grammar_xml(&[out_rule("rA", "symNom"), out_rule("rB", "symGen")], order)
+        .replace(
+            "</MorphologicalRuleDefinitions>",
+            &format!("{suf}</MorphologicalRuleDefinitions>"),
+        )
+        .replace(" sufIll sufPl\"", " sufIll sufPl sufGenOnly\"");
+    let grammar = std::sync::Arc::new(load(&xml).expect("load grammar"));
+    let morpher = Morpher::new(grammar.clone(), usize::MAX);
+    let entry = |id: &str| {
+        LexEntryId(
+            grammar
+                .entries
+                .iter()
+                .position(|e| e.authored_id == id)
+                .unwrap() as u32,
+        )
+    };
+    let suf_rule = grammar
+        .mrules
+        .iter()
+        .position(|r| {
+            r.morpheme().is_some_and(|m| {
+                grammar.morphemes[m.0 as usize]
+                    .xml_key
+                    .to_lowercase()
+                    .contains("sufgenonly")
+            })
+        })
+        .expect("suffix rule");
+    let mut seed: Vec<GenMorpheme> = non_heads
+        .iter()
+        .map(|id| GenMorpheme::NonHead(entry(id)))
+        .collect();
+    seed.push(GenMorpheme::Rule(pg_grammar_model::model::MRuleId(
+        suf_rule as u32,
+    )));
+    let mut words = morpher.generate_words(entry("ePet"), &seed, FeatureStruct::EMPTY);
+    words.sort();
+    words
+}
+
+#[test]
+fn generation_keeps_rules_that_differ_only_in_output() {
+    for order in ["rA rB", "rB rA"] {
+        let words = generate_with_gen_suffix(order, &["eNo"]);
+        assert_eq!(words, ["monpetuu"], "order {order}");
+    }
+}
+
+#[test]
+fn generation_keeps_nested_rules_that_differ_only_in_output() {
+    for order in ["rA rB", "rB rA"] {
+        let words = generate_with_gen_suffix(order, &["eNo", "eSop"]);
+        assert!(
+            words.iter().any(|w| w.ends_with("petuu")),
+            "order {order}: {words:?}"
+        );
+    }
+}
+
 /// Controls: a root with no stem names is unaffected by any stated form, and a head root is judged by the whole word exactly as before (a head's `tim` needs a plural word, its `tum` is ruled out by one).
 #[test]
 fn controls_head_and_unnamed_roots_are_unchanged() {
