@@ -1,0 +1,1 @@
+- A tam spelling check spends about 5% fewer instructions per word on words that end in optional segments, with readings and order unchanged
