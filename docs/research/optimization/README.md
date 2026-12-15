@@ -14,7 +14,7 @@ Sections: [owner policy on memos](#owner-policy-on-memos-2026-11-27), [2026-11-2
 
 | Idea | Status | Target blowup | Issues | Entry |
 |---|---|---|---|---|
-| wildcard-shares-rule-cache (the stems wildcard morpher reuses the base morpher's rule cache) | in-progress (#1280, part of #1271) | a second RuleCache::build per lexicon revision for the wildcard morpher (~1.1 G instructions on tam) | PanGloss #1271 | [entry](#wildcard-shares-rule-cache) |
+| wildcard-shares-rule-cache (the stems wildcard morpher reuses the base morpher's rule cache) | landed (PanGloss #1280, merged 2026-12-14; 1.11 G instructions per lexicon revision removed; callgrind on Linux, provisional) | a second RuleCache::build per lexicon revision for the wildcard morpher (~1.1 G instructions on tam) | PanGloss #1271 | [entry](#wildcard-shares-rule-cache) |
 | partial-aware-final-template-refusal (keep the analysis-side final-template check for words that cannot reach a partial rule) | landed (#1155, part of #1036) | chains of template, rule, template that synthesis refuses, once any rule is partial and HermitCrab turns the check off grammar-wide (AnalysisAffixTemplateRule.cs:74) | PanGloss #1036; machine#643 | [entry](#partial-aware-final-template-refusal) |
 | multi-msa-pair-gate (dead adjacent affix pairs) | landed (PR #587) | sibling MSAs of one affix multiplying analysis candidates that synthesis rejects at the outer rule's feature gate | PanGloss #584 | [entry](#multi-msa-pair-gate) |
 | shape-table (per-word shape graph) | landed | same rule re-matched on the same shape across parent paths | PanGloss #481, PR #488; machine#653 | [entry](#shape-table) |
@@ -100,8 +100,7 @@ Sections: [owner policy on memos](#owner-policy-on-memos-2026-11-27), [2026-11-2
 | synthesis-prefix-table | parked, idea, owner decision needed | variants share rule prefixes 3x to 4.8x | PanGloss #573 | [entry](#synthesis-prefix-table) |
 | wildcard-parser-per-revision | landed (PanGloss #1269, merged 2026-12-14: built once per lexicon revision; 20 one-word requests 5.6 s to 1.3 s; Linux wall time, provisional) | the wildcard parser was rebuilt on every `stems` request | PanGloss #1256 | [entry](#wildcard-parser-per-revision) |
 | stems-recorded-allomorph-gate | in-progress (prototype measured: guess parse -29%, synthesis -37%, tam, 30 unknown words; callgrind on Linux, provisional; Windows count owed) | earlier allomorphs run their patterns for a class whose recorded allomorph is gated out | PanGloss #1271 | [entry](#stems-recorded-allomorph-gate) |
-| wildcard-shared-rule-cache | in-progress (measured cost it removes: 1.11 G instructions per lexicon revision; callgrind on Linux, provisional) | the wildcard parser builds a second rule cache from the same grammar | PanGloss #1271 | [entry](#wildcard-shared-rule-cache) |
-| one-pass-wildcard-synthesis | idea (plan written and reviewed 2026-12-14, held for edits; probe: class syntheses share 14.9x on tam and 23.3x on swh; gain is an estimate) | 181 class syntheses per unknown word, 16% of them productive | PanGloss #1271 | [entry](#one-pass-wildcard-synthesis) |
+| one-pass-wildcard-synthesis | plan approved (Fable round 3 LAND, plan r4, 2026-12-14), no code yet; merges only after the 25% tam gate and identity; probe: class syntheses share 14.9x on tam and 23.3x on swh; gain is an estimate) | 181 class syntheses per unknown word, 16% of them productive | PanGloss #1271 | [entry](#one-pass-wildcard-synthesis) |
 | suggest-phonetic-tier-cost | measured (Windows counts: tam edit 2 +34.43% per request and +46.88% build and load; edit 1 +0.09% to +0.79% on three grammars; cause open) | the phonetic tiers add verified candidates at edit distance 2 | PanGloss #1188, PR #1229 | [entry](#suggest-phonetic-tier-cost) |
 | lexicon-tandem-analysis | rejected: 23.5% dead steps against a 30% gate (machine record) | lexicon-guided un-application | machine#585, #601 | [entry](#lexicon-tandem-analysis) |
 | rule-inversion-by-transducer | rejected: 2.1% of analysis work is phonological rules (callgrind, deletion-rule grammar) | spurious ambiguity of inverted rules | none | [entry](#rule-inversion-by-transducer) |
@@ -129,7 +128,7 @@ Do not re-propose without new evidence: machine#601 and PanGloss #103 list the d
 
 A memo, cache or retained table is allowed only when all of these hold: it is capped; it is scoped to one stratum or one word; it is freed when that scope ends; and the owner approved it before it was built. Measurement-only instrumentation (counters, censuses, behind an environment variable) needs no approval. The approved exceptions today are the root-trie cache and the shape graph (`CLAUDE.md`); every idea below marked `Memo/cache? yes` still needs approval.
 
-A compiled artifact is not a memo. Data derived once from the grammar, or once per lexicon revision, and kept for as long as its source is unchanged needs no approval: the rule cache and the wildcard roots and parser of `stems` are examples (PanGloss #1269). The test is the key: a table keyed by a word, a shape or a request is a memo, and one keyed by the grammar or the lexicon revision is not.
+A compiled artifact is not a memo. This is a lead decision, not a new owner approval: it applies the PanGloss lead's reading of the owner's memoization rules of 2026-11-25, "build once per revision is structural, not a memo". No repo document records that rule beyond the policy above. Data derived once from the grammar, or once per lexicon revision, and kept for as long as its source is unchanged needs no approval: the rule cache and the wildcard roots and parser of `stems` are examples (PanGloss #1269). The test is the key: a table keyed by a word, a shape or a request is a memo, and one keyed by the grammar or the lexicon revision is not.
 
 Prefer, in this order:
 1. Precompute from the grammar at load (a static relation, an index, a grouping).
@@ -722,18 +721,8 @@ Fields: Status; Blowup; Mechanism; Where; Gain; Parity; Memo/cache; Prior art; I
 - **Memo/cache?** no. **Prior art:** [recorded-allomorph-replay](#recorded-allomorph-replay) (the same fact before synthesis starts); sillsdev/machine already ends the loop after the recorded allomorph.
 - **Issues:** sillsdev/PanGloss#1271. **Next step:** the four landing steps, with a Windows instruction count on `stems` requests.
 
-### wildcard-shared-rule-cache
-- **Status:** in-progress (2026-12-14 measured; slice being built).
-- **Blowup it targets:** the wildcard parser builds its own rule cache although it is given the same grammar as the session's parser. A host pays that build on the first `stems` after every added stem.
-- **Mechanism:** hand the wildcard parser the rule cache the session's parser already built. The cache reads only the grammar.
-- **Where in PanGloss:** `rust/crates/pg-rules/src/cache.rs` (`RuleCache::build`), `rust/crates/pg-lexicon/src/runtime.rs` (`wildcard_morpher`). C#: none.
-- **Expected gain:** measured cost it removes: 1.11 G instructions, about 0.3 s, per lexicon revision (callgrind, Linux, provisional).
-- **Parity risk:** none if both parsers hold the same grammar object; the slice must assert that, since sharing across different grammars would be wrong.
-- **Memo/cache?** no: a compiled artifact of the grammar. **Prior art:** none needed.
-- **Issues:** sillsdev/PanGloss#1271. **Next step:** land with a build-count test.
-
 ### one-pass-wildcard-synthesis
-- **Status:** idea (2026-12-14: plan written; a design review held it for edits before any code).
+- **Status:** plan approved (2026-12-14, Fable round 3 LAND on plan r4); no code yet. Order: the test-only identity harness, L1 and the shared rule cache (#1280, merged) first, then S1, then the S0/S2a/S2b/S3 stack, which merges only after a tam gain of at least 25% and identity on every grammar swept. The gate reports the corpus set and vern's synthetic set (report 28, section 1).
 - **Blowup it targets:** after stems-recorded-allomorph-gate, synthesis is still 1.56 G of a 2.24 G guess parse per 30 unknown tam words, and it repeats the same pattern matches and rewrites once per class on the same shape: 720 words produced for 95 distinct ones (7.6x).
 - **Mechanism:** synthesise each analysis word once, carrying the ordered set of classes still alive on it (lanes). Work that reads no class feature (a pattern match on the shape, building a rule's output, a rewrite for a given set of eligible subrules) runs once per bundle. Every decision that reads a class feature (rule and allomorph MPR gates, syntactic-feature unification, template eligibility, the first-match choice, the validity check) is made per lane, and lanes separate only when their decisions lead to different work. Dedup subtracts lanes, so each lane keeps its own first-wins result. The invariant: each lane's words equal the per-class run's words, field by field and in order.
 - **Where in PanGloss:** `rust/crates/pg-rules/src/word.rs`, `rust/crates/pg-rules/src/morph/` (the three synthesis rule loops), `rust/crates/pg-rules/src/stratum/synthesis.rs`, `rust/crates/pg-rules/src/rewrite/synthesis.rs`, `rust/crates/pg-rules/src/cascade.rs`, `rust/crates/pg-parse/src/morpher/parse.rs`. C#: none; the result must equal running `Morpher.Synthesize` once per class.
@@ -741,24 +730,24 @@ Fields: Status; Blowup; Mechanism; Where; Gain; Parity; Memo/cache; Prior art; I
 - **Parity risk:** high. A class gate on an allomorph or subrule chooses which one wins, so it may never be relaxed or merged across lanes (see [stems-relaxed-dead-word-probe](#stems-relaxed-dead-word-probe)). Known traps from the review: a template's pass-through of an input with no output is per lane; a lane's fields must be written to every morph record that carries the root; lane-level work must add no budget charge that a per-class run does not make. Evidence must be a differential test against single-lane runs on real grammars, comparing ordered lists, and a check that no word goes from complete to cut.
 - **Memo/cache?** no: shared results live inside one rule call on one bundle; nothing is keyed by word or request.
 - **Prior art:** Maxwell and Kaplan 1989, contexted constraints: a step that applies to part of a context must keep the rest's prior fact (https://aclanthology.org/W89-0203.pdf). Wong et al. 2018, variational execution: split only where an alternative changes control or data, validate against brute force, and it beat brute force on 3 of 7 programs (https://arxiv.org/pdf/1809.04193). Oepen and Carroll 2000: a merge key must hold all that later steps read (https://aclanthology.org/A00-2022.pdf). No source treats exact first-match choice under sharing.
-- **Issues:** sillsdev/PanGloss#1271. **Next step:** revise the plan; then measure the per-lane share and the live bundles per rule on swh before the slices that cannot be used alone are merged. Full record: `docs/research/spellcheck/28-stems-guessing-and-shared-synthesis.md`.
+- **Issues:** sillsdev/PanGloss#1271. **Next step:** implement in the plan order; measure the per-lane share and the live bundles per rule on swh before the slices that cannot be used alone are merged. Full record: `docs/research/spellcheck/28-stems-guessing-and-shared-synthesis.md`.
 
 ### suggest-phonetic-tier-cost
-- **Status:** measured (2026-12-14, Windows instruction counts on PR #1229; the PR is held).
-- **Blowup it targets:** `suggest` with phonetic tiers 0.5 and 1.5 on. At edit distance 2 on tam a request costs +34.43% and build and load +46.88%. Candidates tried rose from 981,930 to 996,365 (+1.5%) and verified candidates from 2,290 to 2,868 (+25%); each verification is a parse.
-- **Mechanism:** not chosen. Candidates: build the phonetic pair data on first use and not at load; bound the two-change tier by what the edit-2 search would verify anyway.
+- **Status:** measured, cause found (2026-12-14: Windows instruction counts on PR #1229 head f97bd3f7a; Linux diagnosis, status PARTIAL; the PR is held).
+- **Blowup it targets:** `suggest` with phonetic tiers 0.5 and 1.5 on, at edit distance 2 on tam: +34.43% per request and +46.88% build and load, on 3 requests (4 typos). Candidates tried rose from 981,930 to 996,365 (+1.5%) and verified candidates from 2,290 to 2,868 (+25%); each verification is a parse.
+- **Mechanism:** observation (Linux, diag-1229-e2): nothing is built eagerly. `Session::phonetic_pairs` is a OnceLock and the pair data is already lazy, so there is no load-time build to move; the +46.88% build and load is request 0 itself, which sits inside that window (tam edit 1 build and load is +0.0% to +0.9%). The cost is the tier 1.5 mixed list: every tier-0.5 parent times about 700 edit-1 neighbours on tam. Neither the 64 cap nor the 256 cap bounds it, and it goes through the per-candidate screen because `drop_ball()` runs first. Tier 1.5 ranks above edit 2, so an answer-identical search must try every mixed word before the first edit-2 word. On an early-stop request the tier adds +722 tried and +380 verified (3,573 and 1,652 against 2,851 and 1,272); a request that exhausts edit 2 pays about +1%. Not reproduced: the Windows split between screen and verify, and the Windows magnitude (the Linux request adds +9.4% of load plus request, callgrind).
 - **Where in PanGloss:** `rust/crates/pg-service/src/candidates.rs`, `rust/crates/pg-service/src/ops/suggest.rs`. C#: none.
-- **Expected gain:** unknown until the cause is found. Context: edit 1 costs +0.79% (tam), +0.09% (sme) and +0.56% (swh), and with `phonetic: false` every run is within +0.12% with identical answers, so the cost is in the tiers themselves.
-- **Parity risk:** none for parses; `suggest` order is a contract, so any change must keep `(tier, cost, word)` order.
+- **Expected gain:** unknown until measured on Windows. Context: edit 1 costs +0.79% (tam), +0.09% (sme) and +0.56% (swh), and with `phonetic: false` every run is within +0.12% with identical answers, so the cost is in the tiers.
+- **Parity risk:** none for parses; `suggest` order is a contract, so any change must keep `(tier, cost, word)` order. A cap on the mixed list can drop a real suggestion and changes answers.
 - **Memo/cache?** no. **Prior art:** none read.
-- **Issues:** sillsdev/PanGloss#1188, PR #1229. **Next step:** attribute the +34% between extra verified words and tier generation; run sme and swh at edit 2.
-
+- **Issues:** sillsdev/PanGloss#1188, PR #1229. **Do not re-propose:** lazy generation of the mixed list on the no-table path (already lazy; saves 0 on a request that stops in edit 2, design-1229-lazy) and build-on-first-use of the pair data (already lazy). Exact-lazy cannot remove the cost, because tier 1.5 ranks above edit 2; it only helps when `maxSuggestions` fills inside tier 1.5, and none was seen in the sample.
+- **Next step:** (1) the answer-preserving lever: keep the edit-2 ball for the mixed tier when every pair side is one letter (such a word is within edit 2 of the typo, so the ball decides it cheaply); the predicate must be exact, since a multi-letter side or a deletion pair would lose real answers. (2) A lazy path for the cost-table mixed list (`mixed_costed` is eager), measured. Rerun the Windows tam edit-2 counts with a per-tier counter. If the cost is still over 10%, it goes to the owner as options, the cap (256, best by cost then parent rank, reported when cut) being one that changes answers.
 ### stems-class-groups
-- **Status:** rejected (2026-12-14): 267 groups for 295 classes, a saving under 10% (PanGloss #1271).
+- **Status:** rejected (2026-12-14): 267 groups for 295 classes on one grammar, a saving under 10% (28/295 = 9.5%, derived; PanGloss #1271).
 - **Blowup it targets:** one synthesis per inflection class per analysis word on the `stems` guess path.
 - **Mechanism:** at load, project every class onto the MPR and syntactic features that any synthesis gate reads, group classes with equal projections, and synthesise once per group.
 - **Where in PanGloss:** `rust/crates/pg-lexicon/src/runtime.rs` (the wildcard roots). C#: none.
-- **Expected gain:** none: the static projection separates 90% to 100% of classes on the grammars measured, because most affix rules have a class-gated allomorph.
+- **Expected gain:** none: on the one grammar measured (a single data point, 267 groups for 295 classes, 90.5%, report-1271, 2026-12-14) the static projection separates nearly every class; the other grammars were not measured.
 - **Parity risk:** none (exact), which is why it was tried first.
 - **Memo/cache?** no. **Prior art:** none. **Issues:** sillsdev/PanGloss#1271.
 - **Next step:** none. Classes that a static test tells apart often behave alike on one word; [one-pass-wildcard-synthesis](#one-pass-wildcard-synthesis) uses that.
@@ -913,11 +902,11 @@ Not a dead end, listed so nobody re-proposes it: shape graph, shape and feature-
 - **Next step:** the remaining cost of a permitted first member is the head traversal (about 3.1k steps per attempt, 18 matches against 6 eligible ends on the tam word): stop expanding the first-member loop past the last eligible end.
 
 ### wildcard-shares-rule-cache
-- **Status:** in-progress (2026-12-14; PanGloss #1271, lever 2 of `design-1271`). Not a memo or cache of answers.
+- **Status:** landed (PanGloss #1280, merged 2026-12-14; part of #1271, lever 2 of `design-1271`). Not a memo or cache of answers.
 - **Blowup it targets:** `SuppliedLexiconRuntime::wildcard_morpher` built a second `Morpher`, and `Morpher::new` runs `RuleCache::build`, compiling every matcher FST again. Every lexicon revision paid it twice, so the first `stems` after each added stem carried the extra build.
 - **Mechanism:** the wildcard parser is built from the revision's base parser (`EngineConfig::build_with_overlay_sharing`) and holds the same `Arc<RuleCache>`. The cache is a function of the grammar and the config's switches only, and both parsers get the same `Arc<Grammar>` and config. Nothing is keyed on a word or outlives the revision: a revision change builds a new base parser, so a new cache, and the old one drops with its parser.
 - **Where in PanGloss:** `rust/crates/pg-lexicon/src/runtime.rs` (`wildcard_morpher`), `rust/crates/pg-parse/src/morpher.rs` (`new_with_overlay_sharing`), `rust/crates/pg-parse/src/engine_config.rs`.
 - **Expected gain:** 1.11 G instructions (about 0.3 s native) per lexicon revision on tam; no per-word change.
 - **Parity risk:** none by argument; identity run of `stems` on tam (2,000 words) and swh (435 unknown words) at limit 5 and unlimited: see the PR.
 - **Memo/cache?** a build-once artifact per revision, shared; no cross-request memo.
-- **Next step:** lever 3 (one-pass wildcard synthesis), owner call.
+- **Next step:** none; lever 3 is [one-pass-wildcard-synthesis](#one-pass-wildcard-synthesis), approved.

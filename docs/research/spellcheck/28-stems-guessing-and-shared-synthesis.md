@@ -25,14 +25,19 @@ Grammars are named by their lane codes (tam, swh, sme). Example forms are invent
    strip and tests what is left under every inflection class.
 2. **The guess is exact and costs about 2.4x a request that does not guess** (tam, wall time)
    `[M]`. Four fifths of that cost is synthesis repeated once per class.
-3. **Two shortcuts failed.** Grouping classes ahead of time found almost no groups. Relaxing the
-   class gates to rule words out early gave wrong answers on every grammar tested.
+3. **Two shortcuts failed.** Grouping classes ahead of time found almost no groups on the one
+   grammar measured. Relaxing the class gates to rule words out early changed answers on all three
+   grammars tested; only swh is a clean count, since the tam and sme counts include words cut by
+   the deadline.
 4. **The reason is one rule, stated in section 3:** a class gate on an allomorph is not a filter.
    It decides which allomorph wins. Any future shortcut has to respect that.
-5. **Two exact savings are in progress** (a recorded-allomorph gate test, and a shared rule
-   cache). A third, one synthesis pass for all classes, is planned and under review.
+5. **One exact saving has landed and one is in progress.** The shared rule cache landed as #1280
+   (2026-12-14); the recorded-allomorph gate test is in progress. A third, one synthesis pass for
+   all classes, has an approved plan (three review rounds, plan r4, 2026-12-14) and no code yet.
 6. **The phonetic tiers are cheap at edit distance 1 and not yet at edit distance 2**: +34% per
-   request on tam `[M]`. PR #1229 is held until that is explained.
+   request on tam `[M]`, from 3 requests. The likely cause is the tier 1.5 mixed list, not an eager
+   build (section 5). PR #1229 is held until a measured fix brings it under 10% or the owner
+   decides.
 
 ---
 
@@ -51,8 +56,10 @@ every choice the engine can find, ranked, in a stable order, and says so when it
 Facts about the implementation that later sections rely on:
 
 - The wildcard roots are built once per lexicon revision. That is a compiled artifact of the
-  lexicon, not a memo, and the memo policy now says so
-  (`docs/research/optimization/README.md`, "Owner policy on memos").
+  lexicon, not a memo. The PanGloss lead's rule is "build once per revision is structural, not a
+  memo", taken from the owner's memoization rules of 2026-11-25. It is a lead decision and not a
+  new owner approval; no repo document records the owner rule itself, and
+  `docs/research/optimization/README.md` ("Owner policy on memos") states the lead's reading.
 - A request tries at most 512 (analysis word, class) pairs. Past that the answer reports
   `classes_capped`.
 - The class loop holds no result across classes. The only shared state is the work budget.
@@ -93,6 +100,20 @@ The profile of one unknown word (#1271 diagnosis, tam):
 So most of the cost is the same pattern matches and the same rewrites, run once per class on the
 same shape.
 
+### Two other word sets (counts only) `[M]`
+
+- **vern's 8,979-word tam set is synthetic** (diag-1271-wholeword, 2026-12-14). It holds 8,979
+  distinct words built from 3,019 lemma forms, each a bare lemma or a lemma with a case ending
+  glued on at random (source: vern PR #295, `integration-fixture.mjs`). It is not a real-text
+  benchmark. On v0.40.0, 85.5% of its choices are whole-word, and 300 of its words gave 122 `none`
+  (41%), 62 accepted and 116 with choices, 116 of 139 choices whole-word (83%). That is why the
+  section 1 sweep shows 31% to 40% whole-word on real corpus words and vern shows 85.5%: a glued-on
+  random ending cannot be a real suffix chain, so only the zero-affix analysis parses. It is not a
+  PanGloss defect. Read the whole-word table above as real-corpus behaviour, not as what vern sees.
+- **vern's real tam text** (the tam Guide text, 428 unknown words, vern PR #295): v0.39.31 took
+  2.3 s and 1.6 s, with 0 choices (it answered `unavailable`); v0.40.0 took 4.9 s and 4.4 s, with
+  670 choices, 59% of them whole-word. That is about 2x v0.39.31.
+
 ---
 
 ## 2. What was tried
@@ -103,24 +124,26 @@ words in a test.
 | approach | exact? | result | status |
 |---|---|---|---|
 | Build the wildcard parser once per lexicon revision (#1256) | yes | 5.6 s to 1.3 s per 20 one-word requests `[M]` | landed, #1269 |
-| A. Group classes by the gates that can tell them apart, computed from the grammar, and synthesise once per group | yes | 267 groups for 295 classes: nearly every class is its own group `[M]` | rejected |
+| A. Group classes by the gates that can tell them apart, computed from the grammar, and synthesise once per group | yes | 267 groups for 295 classes on one grammar: nearly every class is its own group `[M]` | rejected |
 | B. Probe each analysis word once with every class gate open; skip the word if the probe finds nothing | **no** | answers differ on 49 of 435 words (swh), 41 of 315 (tam), 420 of 500 (sme) `[M]` | rejected, unsound |
 | L1. Test the recorded allomorph's own class gate before running any earlier allomorph | yes | guess parse -29%, synthesis -37%, pattern matching -70% (tam, 30 words) `[M]`; 0 differences on tam 2,000 and swh 435 | in progress |
-| Share the parser's rule cache with the wildcard parser | yes | removes 1.11 G instructions (about 0.3 s) after each lexicon change `[M]` | in progress |
-| L2. Run the recorded allomorph's pattern before the earlier ones | yes | synthesis 1.56 G to 1.50 G, pattern matching up from 250 M to 260 M `[M]` | rejected |
+| Share the parser's rule cache with the wildcard parser | yes | removes 1.11 G instructions (about 0.3 s) after each lexicon change `[M]` | landed, #1280 (2026-12-14) |
+| L2. Run the recorded allomorph's pattern before the earlier ones | yes | synthesis 1.56 G to 1.50 G, pattern matching up from 250 M to 260 M `[M]`; one word was cut by the deadline under valgrind, so the result is inconclusive and not worth the code | rejected |
 | Try classes lazily, or stop at the deadline | reorders only | no saving on the default request, which asks for every class | rejected |
 | A per-word table of pattern-match results | yes | at most 11% of the guess parse after L1 `[S]`; it is a memo | not pursued |
-| L3. One synthesis pass that carries all classes and splits only where they differ | yes, if every class-reading decision is made per class | estimate only; see section 4 | planned, plan under review |
+| L3. One synthesis pass that carries all classes and splits only where they differ | yes, if every class-reading decision is made per class | estimate only; see section 4 | plan approved (3 review rounds), no code |
 
 Why each rejected approach failed:
 
-- **A** assumed that few gates read class features. In tam and swh most affix rules have at least
-  one allomorph with a class gate, so the static grouping separates nearly every class. Classes
+- **A** assumed that few gates read class features. The measured grammar (one grammar, one data
+  point; the report does not name it, and tam has 33 stratum-0 classes, so it is not tam) gave 267
+  groups for 295 classes, 90.5%, so the static grouping separates nearly every class. A saving
+  under 10% is derived (28 of 295 is 9.5%). Classes
   that a static test tells apart often still behave alike on a given word, which is what L3 uses.
 - **B** assumed a gate can only remove answers. Section 3 shows why that is false. The swh result
   is the clean one: both runs were deterministic there, and one stem kept 11 of its 23 classes.
   The tam and sme counts also include words cut by the deadline.
-- **L2** made a matching recorded allomorph run twice, which cancelled the saving.
+- **L2** makes a matching recorded allomorph run twice. Synthesis fell 4%, but the design report calls the run inconclusive (a total pattern-match rise, one word cut by the deadline under valgrind) and not worth the code.
 - **Lazy synthesis** conflicts with the complete-list rule, and the early stop it relies on never
   fired on tam, where a word has fewer than five stems.
 
@@ -165,7 +188,8 @@ shape or the building of a rule's output, runs once. Every decision that reads a
 made per lane, and the lanes separate only when their decisions lead to different work. The
 invariant is that each lane's words equal the per-class loop's words, field by field and in order.
 
-A probe on the L1 build counted how much would be shared `[M]`:
+A probe on the L1 build counted how much would be shared `[M]` (2026-12-14; the totals are in the
+#1271 plan comment, and the counts are repeated here):
 
 | grammar | class syntheses | distinct shared runs | ratio | pattern-match runs, ratio | rewrite runs, ratio |
 |---|---|---|---|---|---|
@@ -185,8 +209,12 @@ Expected result, all estimates:
 - The per-lane work that remains is assumed to be 20 to 30% of today's synthesis. That figure is
   not measured.
 
-Review status on 2026-12-14: the design was found sound and the plan was held for edits before
-any code. The review's points that matter to a future reader:
+Review status on 2026-12-14: the plan is approved (Fable round 3, LAND, plan r4) and no code
+exists yet. The order is the identity harness, L1 and the shared rule cache first (the cache is
+#1280, merged), then S1, then the S0, S2a, S2b and S3 stack, which merges only after a tam gain of
+at least 25% and identity on every grammar swept. The gate reports both the real corpus set and
+vern's synthetic set (section 1). The 1.5 to 1.8x above is an estimate. The review's earlier
+points, kept where the plan still holds them:
 
 - A step that applies to some lanes must leave the other lanes' prior state intact. The template
   step's pass-through of an input with no output has to be decided per lane.
@@ -196,6 +224,13 @@ any code. The review's points that matter to a future reader:
   goes from complete to cut.
 - The differential test against a single-lane run should also run on real grammars, not only on
   fixtures.
+
+Two points from round 1 were superseded in the later rounds (the placeholder variant and the
+plain-word reference), so the plan itself is the reference, not this list.
+
+The two time ratios in this report come from different loaded-box windows: 2.4x (section 1) uses
+the #1269 window (v0.39.31 at 8.4 to 8.9 s), and 1.5 to 1.8x uses the design window (v0.39.31 at
+3.84 s with no limit, 3.14 s at limit 5, fat LTO). Do not compare them directly.
 
 ---
 
@@ -225,10 +260,27 @@ What this shows and does not show:
 
 - With the tiers off the cost is unchanged, so the cost is in the tiers and not in the plumbing.
 - Candidates tried rose 1.5%, but verified candidates rose 25%, and each verification is a parse.
-  The extra verified words are the likely cost `[S]`; the diagnosis is open. The build-and-load
-  rise points at work done up front that could be done on first use.
-- PR #1229 is held until the edit-2 cost is explained and is either under 10% or decided by the
-  owner.
+- The figure rests on 3 requests (4 typos), and the measuring tool refused a verdict on the
+  default rows.
+- **Cause, observed on Linux (diag-1229-e2, status PARTIAL; the Windows magnitude did not
+  reproduce).** Nothing is built eagerly: the phonetic pair data is already lazy, so the
+  +46.88% build and load is request 0 itself, which sits inside that window (tam edit 1 build and
+  load is +0.0% to +0.9%). The extra work is the tier 1.5 mixed list: each tier-0.5 parent times
+  about 700 edit-1 neighbours. Neither the 64 cap nor the 256 cap bounds it, and it goes through
+  the per-candidate screen because the ball filter is dropped before the tier. On a request that
+  stops early the tier adds +722 tried and +380 verified (3,573 and 1,652 against 2,851 and
+  1,272, +9.4% of load plus request in callgrind); a request that exhausts edit 2 pays about +1%.
+  The Windows split between screen and verify is not reproduced.
+- **Exact-lazy cannot remove it** (design-1229-lazy). The no-table path is already lazy. Tier 1.5
+  ranks above edit 2 (cost 1.5 against 2), so an answer-identical search must try every mixed word
+  before the first edit-2 word; laziness saves only when `maxSuggestions` fills inside tier 1.5,
+  which the sample never did. Do not re-propose lazy generation or build-on-first-use.
+- **Next** (the order is the plan, not a result): first the answer-preserving lever, keeping the
+  edit-2 ball for the mixed tier when every pair side is one letter, since such a word is within
+  edit 2 of the typo; then a lazy path for the cost-table mixed list, which is eager today; both
+  measured on Windows with a per-tier counter. If the cost is still over 10%, it goes to the owner
+  as options, one being a cap on the mixed list that changes answers where it cuts.
+- PR #1229 is held until the edit-2 cost is under 10% or decided by the owner.
 - The measuring tool had a defect found on the way: its typo selection did not honour its count
   limit.
 
@@ -242,8 +294,9 @@ Two findings to keep:
 
 - The reported symptom did not reproduce on a 46-word table shaped like the reporter's. The fix
   rests on the ordering argument and its test, not on a reproduced failure.
-- The reporter's real cost table is refused by the loader (no `schemaVersion`, and keys that are
-  upper case or symbols). A refused table means the request ran with no table at all, which can
+- The reporter's real cost table was refused by the loader (no `schemaVersion`, and keys that are
+  upper case or symbols). Since #1272 (merged) the loader accepts any lowercase NFC grapheme, and
+  what is still refused is upper case and a missing `schemaVersion`. A refused table means the request ran with no table at all, which can
   look like a ranking fault.
 
 ---
@@ -329,7 +382,9 @@ Karttunen 2006.
    sign of accidental splitting.
 3. The share of L3's cost that stays per lane. The 20 to 30% in section 4 is assumed.
 4. Whether swh's cut words complete under L3. That may matter more than tam's request time.
-5. The cause of the +34% at edit 2 on tam, then sme and swh at edit 2.
+5. The +34% at edit 2 on tam with the ball lever and the cost-table lazy path (section 5), with a
+   per-tier counter; then sme and swh at edit 2.
+6. The L3 measure gate reports both the real corpus set and vern's synthetic set.
 
 ## Sources
 
