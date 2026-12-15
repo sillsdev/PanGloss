@@ -147,9 +147,7 @@ impl ScreenBuilds {
 
     /// The screen if built, `None` while it builds; never waits. Starts the build if none has started, reporting a thread
     /// that could not start once, like [`ScreenBuilds::get`]. Without threads it builds here and returns the result.
-    pub(crate) fn peek<'a>(
-        self: &'a Arc<Self>,
-    ) -> Result<Option<&'a ScreenSession>, ScreenWaitError> {
+    pub(crate) fn peek(self: &Arc<Self>) -> Result<Option<&ScreenSession>, ScreenWaitError> {
         #[cfg(target_arch = "wasm32")]
         return self.get(&Interrupt::never()).map(Some);
         #[cfg(not(target_arch = "wasm32"))]

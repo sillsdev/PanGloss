@@ -519,12 +519,15 @@ impl Serve {
         stdout.read_line(&mut ready).unwrap();
         let v: Value = serde_json::from_str(&ready).unwrap_or_else(|_| panic!("ready line"));
         assert_eq!(v["type"], "ready", "serve did not start: {}", v["code"]);
-        Serve {
+        let mut serve = Serve {
             child,
             stdin,
             stdout,
             next_id: 0,
-        }
+        };
+        // A suggest never waits for the background build; a `screen` request does.
+        serve.ask(json!({"op": "screen", "words": ["a"]}));
+        serve
     }
 
     fn ask(&mut self, mut req: Value) -> Value {

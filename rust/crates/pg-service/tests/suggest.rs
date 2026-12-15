@@ -278,7 +278,10 @@ fn without_a_screen_the_search_stops_at_edit_one_and_says_so() {
         assert_eq!(answer["maxEditsApplied"], 2, "{answer}");
         assert_eq!(words(&answer), ["zod"], "{answer}");
     } else {
-        assert!(["building", "absent", "refused"].contains(&screen), "{answer}");
+        assert!(
+            ["building", "absent", "refused"].contains(&screen),
+            "{answer}"
+        );
         assert_eq!(answer["maxEditsApplied"], 1, "{answer}");
         assert_eq!(answer["results"][0]["status"], "none", "{answer}");
         assert_eq!(answer["results"][0]["complete"], true, "{answer}");

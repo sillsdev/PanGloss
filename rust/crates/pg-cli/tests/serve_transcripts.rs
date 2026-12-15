@@ -82,7 +82,17 @@ impl transcript::Adapter for Serve {
         stdin.write_all(line.as_bytes()).unwrap();
         stdin.write_all(b"\n").unwrap();
         stdin.flush().unwrap();
-        self.read_line()
+        let line = self.read_line();
+        // Only serve builds the template stage, so its `screen` answers carry the stage's outcome the shared transcripts do not.
+        match serde_json::from_str::<serde_json::Value>(&line) {
+            Ok(mut answer) => {
+                if let Some(build) = answer.get_mut("build").and_then(|b| b.as_object_mut()) {
+                    build.remove("templateStage");
+                }
+                answer.to_string()
+            }
+            Err(_) => line,
+        }
     }
 }
 

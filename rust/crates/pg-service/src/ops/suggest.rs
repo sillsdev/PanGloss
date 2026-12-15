@@ -1303,7 +1303,8 @@ mod tests {
 
         #[test]
         fn a_suggest_never_waits_for_the_build_and_the_next_finds_the_screen() {
-            let session = Session::open_hc_xml(GRAMMAR, EngineConfig::cli().with_guess(Some(true))).unwrap();
+            let session =
+                Session::open_hc_xml(GRAMMAR, EngineConfig::cli().with_guess(Some(true))).unwrap();
             let first = ask(&session, json!({"word": "kt", "maxEdits": 2}));
             assert!(
                 ["building", "used"].contains(&first["screen"].as_str().unwrap()),
