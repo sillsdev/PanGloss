@@ -795,8 +795,6 @@ pub(super) fn ana_allomorph_matches(
     prune_disagreeing_copies: bool,
     recorder: Option<&dyn Recorder>,
 ) -> Vec<Word> {
-    let mut plain = Vec::new();
-    let segs = star_segs(segs, lhs, &mut plain);
     // Named once, and only for an allomorph that matches at all: most never do.
     let mut parts: Option<Vec<(std::borrow::Cow<'static, str>, &Pattern)>> = None;
     let mut allo_out: Vec<Word> = Vec::new();
@@ -808,13 +806,10 @@ pub(super) fn ana_allomorph_matches(
     let compare_characters = g.char_tables[table.0 as usize]
         .unif_closure_rows()
         .is_none();
-    let mut transduce = Transduce::new(fst, segs).anchored(true, true);
-    if let Some(plan) = optional_runs::plan(g, table, (&word.shape, segs, node_of), allo, lhs, fst)
-    {
-        transduce = transduce.interchangeable_runs(plan.run_end, plan.arc_ok);
-    }
-    // Register-free acceptance pass first, charged by its own work count: a rejection proves the traversal would find nothing, so it is skipped.
-    let (accepts, pass_work) = transduce.may_accept();
+    // Register-free acceptance pass first, on the raw segments with the stars `star_segs` would clear read as cleared (same verdict and charge, no copy): a rejection proves the traversal would find nothing, so the star copy and the run plan are skipped.
+    let (accepts, pass_work) = Transduce::new(fst, segs)
+        .anchored(true, true)
+        .may_accept_keeping(|s| lhs.star_repeats(&s.lanes));
     let mut paid = true;
     for _ in 0..pass_work {
         if !pg_fst::work::consume() {
@@ -823,6 +818,14 @@ pub(super) fn ana_allomorph_matches(
         }
     }
     let matches = if paid && accepts {
+        let mut plain = Vec::new();
+        let segs = star_segs(segs, lhs, &mut plain);
+        let mut transduce = Transduce::new(fst, segs).anchored(true, true);
+        if let Some(plan) =
+            optional_runs::plan(g, table, (&word.shape, segs, node_of), allo, lhs, fst)
+        {
+            transduce = transduce.interchangeable_runs(plan.run_end, plan.arc_ok);
+        }
         transduce.all_matches()
     } else {
         Vec::new()

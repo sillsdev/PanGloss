@@ -239,3 +239,19 @@ fn a_constraint_shared_by_live_states_is_charged_once_per_position() {
         "A at the first position, then A and B at the second, each once"
     );
 }
+
+#[test]
+fn keeping_a_star_reads_the_same_as_copying_the_segments_with_it_cleared() {
+    // a, (b optional star), c: the star repeating reaches `b b` only while it is kept.
+    let fst = compile(vec![k(A), k(B), k(B), k(C)], true);
+    let mut word = segs(&[(A, false), (B, true), (C, false)]);
+    word[1].iterative = true;
+    let kept = Transduce::new(&fst, word.clone()).anchored(true, true);
+    let mut cleared_word = word.clone();
+    cleared_word[1].iterative = false;
+    let cleared = Transduce::new(&fst, cleared_word).anchored(true, true);
+    assert_eq!(kept.may_accept_keeping(|_| true), kept.may_accept());
+    assert_eq!(kept.may_accept_keeping(|_| false), cleared.may_accept());
+    assert!(kept.may_accept().0);
+    assert!(!cleared.may_accept().0);
+}

@@ -757,6 +757,11 @@ impl<'f> Transduce<'f> {
 
     /// A register-free superset acceptance test over the same arcs and shapes: `false` proves `all_matches` is empty, `true` proves nothing. Returns `(accepts, work)`. It ignores registers, commands, the tiling guard, hop pruning and work budgets, so it can only accept more than `all_matches` finds; it never consumes work itself, and the caller charges `work`. The live states at a position are one `u64`, so the pass allocates nothing; an automaton of more than 64 states or constraints is not tested and always answers `true` at no charge. Work is one per constraint evaluated against a segment, each at most once per position however many arcs share it.
     pub fn may_accept(&self) -> (bool, u64) {
+        self.may_accept_keeping(|_| true)
+    }
+
+    /// `may_accept` as if every iterative segment for which `keep` is false had its star cleared; `keep` is asked at most once per optional iterative segment, so the caller need not copy the segments first.
+    pub fn may_accept_keeping(&self, keep: impl Fn(&Segment) -> bool) -> (bool, u64) {
         let n = self.n();
         if n == 0 {
             return (false, 0);
@@ -800,6 +805,7 @@ impl<'f> Transduce<'f> {
                 break;
             }
             let seg = self.seg(i);
+            let star = seg.optional && seg.iterative && keep(seg);
             let mut evaluated = 0u64;
             let mut matched = 0u64;
             let mut next = 0u64;
@@ -829,7 +835,7 @@ impl<'f> Transduce<'f> {
                 }
                 let fresh = reached & !next;
                 next |= reached;
-                if !(seg.optional && seg.iterative) || fresh == 0 {
+                if !star || fresh == 0 {
                     break;
                 }
                 bits = fresh;
