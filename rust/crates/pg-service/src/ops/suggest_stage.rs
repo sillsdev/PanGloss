@@ -39,9 +39,9 @@ struct Shared {
     cancel: pg_fst::work::CancelFlag,
     #[cfg(test)]
     skew: Duration,
-    /// Test only: the skew counts once the search has published a suggestion, so the first poll after it sends a partial that has one.
+    /// Test only: the skew counts once the search has published this many suggestions (0: at once), so the first poll after it sends a partial that has them.
     #[cfg(test)]
-    skew_from_first_found: bool,
+    skew_from_found: usize,
     #[cfg(test)]
     skewed: AtomicBool,
     wake: Condvar,
@@ -49,14 +49,14 @@ struct Shared {
 
 #[cfg(test)]
 thread_local! {
-    /// What the next `Stage::of` on this thread adds to the clock, and whether only after a first suggestion is published; per thread, so tests sharing a process do not meet.
-    static SKEW: std::cell::Cell<(u64, bool)> = const { std::cell::Cell::new((0, false)) };
+    /// What the next `Stage::of` on this thread adds to the clock, and, if not 0, how many suggestions the search must have published before it counts; per thread, so tests sharing a process do not meet.
+    static SKEW: std::cell::Cell<(u64, usize)> = const { std::cell::Cell::new((0, 0)) };
 }
 
 impl Shared {
     fn elapsed(&self) -> Duration {
         #[cfg(test)]
-        let skew = if self.skew_from_first_found && !self.skewed.load(Ordering::Relaxed) {
+        let skew = if self.skew_from_found > 0 && !self.skewed.load(Ordering::Relaxed) {
             Duration::ZERO
         } else {
             self.skew
@@ -149,7 +149,7 @@ impl Stage {
             #[cfg(test)]
             skew: Duration::from_millis(SKEW.with(|skew| skew.get().0)),
             #[cfg(test)]
-            skew_from_first_found: SKEW.with(|skew| skew.get().1),
+            skew_from_found: SKEW.with(|skew| skew.get().1),
             #[cfg(test)]
             skewed: AtomicBool::new(false),
             wake: Condvar::new(),
@@ -175,7 +175,7 @@ impl Stage {
     /// The running group as it stands.
     pub(super) fn publish(&self, group: SuggestGroup) {
         #[cfg(test)]
-        if !group.suggestions.is_empty() {
+        if group.suggestions.len() >= self.shared.skew_from_found {
             self.shared.skewed.store(true, Ordering::Relaxed);
         }
         self.shared.lock().current = Some(group);
@@ -219,7 +219,8 @@ impl Search<'_> {
                 SuggestStatus::Suggestions
             },
             max_edits_applied: self.max_edits,
-            suggestions: self.found.clone(),
+            // The costed search runs on past `max` while it settles the order, and cuts to `max` only then; a partial never shows more than the final can.
+            suggestions: self.found.iter().take(self.max).cloned().collect(),
             complete: false,
             stop_reason: Some(StopReason::Stage),
             limits: self.limits.clone(),

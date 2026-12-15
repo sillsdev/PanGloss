@@ -18,20 +18,20 @@ struct Due;
 
 impl Due {
     fn now() -> Self {
-        SKEW.with(|skew| skew.set((10_000, false)));
+        SKEW.with(|skew| skew.set((10_000, 0)));
         Self
     }
 
-    /// Due only once the search has found a suggestion, so the partial carries one.
-    fn after_the_first_suggestion() -> Self {
-        SKEW.with(|skew| skew.set((10_000, true)));
+    /// Due only once the search has published `found` suggestions, so the partial carries them.
+    fn after_suggestions(found: usize) -> Self {
+        SKEW.with(|skew| skew.set((10_000, found)));
         Self
     }
 }
 
 impl Drop for Due {
     fn drop(&mut self) {
-        SKEW.with(|skew| skew.set((0, false)));
+        SKEW.with(|skew| skew.set((0, 0)));
     }
 }
 
@@ -122,7 +122,7 @@ fn the_partial_comes_once_before_the_final_with_the_same_id() {
 #[test]
 fn a_partial_is_a_prefix_of_the_final_answer_for_each_language() {
     let session = session();
-    let _due = Due::after_the_first_suggestion();
+    let _due = Due::after_suggestions(1);
     let (frames, last) = ask(
         &session,
         json!({"word": "kem", "firstAnswerMs": 5, "timeoutMs": 2000, "maxSuggestions": 20}),
@@ -150,6 +150,130 @@ fn a_partial_is_a_prefix_of_the_final_answer_for_each_language() {
             "nothing shown is dropped or reordered"
         );
     }
+}
+
+/// A search over the fixture grammar for at most `max` suggestions.
+fn search_of<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search<'a> {
+    Search {
+        session,
+        bounds,
+        language: None,
+        screen: ScreenState::Unavailable,
+        started: Instant::now(),
+        timeout: Duration::from_secs(5),
+        max,
+        found: Vec::new(),
+        limits: Vec::new(),
+        tried: 0,
+        verified: 0,
+        screened_out: 0,
+        stop: None,
+        pool_cut: None,
+        more_after_full: false,
+        settle: None,
+        swaps: Vec::new(),
+        stage: None,
+        max_edits: 2,
+        #[cfg(feature = "screen")]
+        use_ball: false,
+        #[cfg(feature = "screen")]
+        ball: None,
+    }
+}
+
+/// "vom" has two edit-1 answers: `vem` (cost 0.2) and `fom`, whose one substitution costs 5.0 but whose two-edit path (an extra `v`, a missing `f`) costs 0.1, so the finished pool puts `fom` first.
+fn undercut_costing() -> super::super::Costing {
+    let wire: crate::cost_table::CostTableWire = serde_json::from_value(json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "t", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 0.5, "ins": 0.5, "del": 0.5, "trans": 0.5},
+        "sub": {"e": {"o": 0.2}, "f": {"v": 5.0}},
+        "ins": {"v": 0.05},
+        "del": {"f": 0.05}
+    }))
+    .unwrap();
+    super::super::Costing {
+        table: wire.compiled().unwrap(),
+        max_cost: None,
+        pool_cap: crate::candidates::MAX_COSTED_CANDIDATES,
+    }
+}
+
+/// The edit-2 settle (a request reaches it where the screen is used) re-costs and reorders edit-1 suggestions after a partial showed them in the pool's order; the finished search is the unstaged one.
+#[test]
+fn with_a_cost_table_the_final_may_reorder_what_the_partial_showed_and_is_the_unstaged_answer() {
+    let session = session();
+    let costing = undercut_costing();
+    let alphabet = super::super::alphabet_of(&session);
+    let seen = std::collections::HashSet::from(["vom".to_string()]);
+    let words = |search: &Search<'_>| -> Vec<(String, u64)> {
+        search
+            .found
+            .iter()
+            .map(|s| (s.word.clone(), s.cost_units))
+            .collect()
+    };
+
+    let token = CancelToken::new();
+    let plain_bounds = Bounds::unbounded(&token);
+    let mut plain = search_of(&session, &plain_bounds, 10);
+    plain.run_costed(("vom", &alphabet, &seen), (&costing, 2), &mut |_| false);
+
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let seen_frames = Arc::clone(&sent);
+    let bounds = Bounds::unbounded(&token).with_partial(Some(PartialSink::new(move |body| {
+        seen_frames
+            .lock()
+            .unwrap()
+            .push(serde_json::to_value(body).unwrap());
+    })));
+    let request: SuggestRequest =
+        serde_json::from_value(json!({"word": "vom", "firstAnswerMs": 5, "timeoutMs": 5000}))
+            .unwrap();
+    let _due = Due::after_suggestions(2);
+    let stage = Stage::of(&request, &bounds, "vom".to_string()).unwrap();
+    let mut staged = search_of(&session, &bounds, 10);
+    staged.stage = Some(&stage);
+    staged.run_costed(("vom", &alphabet, &seen), (&costing, 2), &mut |_| false);
+    let finished = words(&staged);
+    drop(staged);
+    drop(stage);
+
+    let frames = sent.lock().unwrap().clone();
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    let shown: Vec<&str> = frames[0]["results"][0]["suggestions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["word"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        shown,
+        ["vem", "fom"],
+        "the partial has the pool's edit-1 order"
+    );
+    assert_eq!(
+        finished[..2],
+        [("fom".to_string(), 100_000), ("vem".to_string(), 200_000)]
+    );
+    assert_eq!(finished, words(&plain), "the final is the unstaged answer");
+}
+
+#[test]
+fn a_partial_never_lists_more_than_max_suggestions() {
+    let session = session();
+    let token = CancelToken::new();
+    let bounds = Bounds::unbounded(&token);
+    let mut search = search_of(&session, &bounds, 2);
+    for word in ["a", "b", "c"] {
+        search.found.push(super::super::Suggestion {
+            word: word.to_string(),
+            kind: super::super::SuggestionKind::Edit,
+            edits: 1,
+            changes: Vec::new(),
+            cost_units: 0,
+        });
+    }
+    assert_eq!(search.snapshot().suggestions.len(), 2);
 }
 
 #[test]
