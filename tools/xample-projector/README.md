@@ -530,7 +530,7 @@ the rows marked pilot below; the rest are exercised only by the smaller probes n
 
 **Census of the unslotted-rule wall (parse stage, Linux, fpc 502b990, 173 grammars; `GrammarParser.Parse` only, so a grammar that parses can still stop at `author` or `verify-parity`).**
 Before: 13 grammars stopped first at "not referenced by any AffixTemplate slot" and 48 parsed. After: 0 stop there and 60 parse; 12 of the 13 now parse (`two-merges-cascade-env` among them) and 1 moves to the next wall, an environment naming a featured natural class
-(`root-required-environment-after-epenthesis-before-suffix`). No grammar that parsed before is refused now.
+(`prefix-required-environment-after-epenthesis`, formerly `root-required-environment-after-epenthesis-before-suffix`). No grammar that parsed before is refused now.
 
 **Census of the repeat-limit and guesser-pattern refusals (parse stage, Linux, fpc 443349d, 171 grammars; `GrammarParser.Parse` only, each grammar with its own `words.yaml`).**
 Before: 59 parse. After: 57 parse. Exactly two grammars are newly refused: `affix-multiple-application` (repeat limit 2) and `guesser-pattern-root-fallback` (pattern root with `guess: true` rows). Pattern roots in `pattern-root-required-environment` and `loader-pattern-shapes` still parse, since neither guesses. Windows-side effect (author/verify on these) is not measured here.
