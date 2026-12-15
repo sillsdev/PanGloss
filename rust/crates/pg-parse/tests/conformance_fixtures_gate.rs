@@ -17,11 +17,6 @@ type PendingRow = (&'static str, &'static str, &'static str);
 // Each row waits for the PanGloss issue in its last field and leaves with it.
 const PENDING_REFERENCE_DEFECT_ROWS: &[PendingRow] = &[
     (
-        "edge-cases/infix-split-root-allomorph-environment ðíóééïòêòëîì",
-        "[]",
-        "PanGloss#1141",
-    ),
-    (
         "edge-cases/convergent-deletion-optional-reduplication êé",
         "[]",
         "PanGloss#1135",

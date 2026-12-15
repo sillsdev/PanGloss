@@ -427,7 +427,7 @@ pub(crate) fn free_fluctuates<T>(
     (lo..hi).all(|k| eq(&allos[k], &allos[k + 1]))
 }
 
-/// The hull of the pieces of `m`'s application (records of one allomorph that share its `application`), over which a root's own environment and its disjunctive candidates are tested (divergence 138); a record that is its whole application, or has none (`NO_APPLICATION`), keeps `own`, and a compound's second root is a different application.
+/// The hull of the pieces of `m`'s application (records of one allomorph that share its `application`), over which a root's or an affix's own environment and its disjunctive candidates are tested (divergence 138); a record that is its whole application, or has none (`NO_APPLICATION`), keeps `own`, and a compound's second root is a different application.
 fn application_span(
     w: &Word,
     layout: &MorphLayout,
@@ -1262,12 +1262,13 @@ fn allomorphs_valid_impl(
                         },
                     );
                 }
+                let span = application_span(w, &layout, m, (start, end));
                 if let Err(alternatives) = check.evaluate(
                     g,
                     m.allomorph,
                     &def.environments,
                     &w.shape,
-                    (start, end),
+                    span,
                     environment_capture,
                 ) {
                     return fail_with_environment_context(
@@ -1278,7 +1279,7 @@ fn allomorphs_valid_impl(
                         EnvironmentRejection {
                             object: m.allomorph,
                             constraint_owner: m.allomorph,
-                            span: (start, end),
+                            span,
                             alternatives,
                         },
                         || format!("{:?}", def.environments),
@@ -1296,7 +1297,7 @@ fn allomorphs_valid_impl(
                     }) {
                         continue;
                     }
-                    if check.envs_ok(g, cand.id, &cand.environments, &w.shape, start, end)
+                    if check.envs_ok(g, cand.id, &cand.environments, &w.shape, span.0, span.1)
                         && observe_syn(
                             g,
                             check.stats(),

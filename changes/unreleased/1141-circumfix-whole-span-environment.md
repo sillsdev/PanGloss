@@ -1,0 +1,1 @@
+- A circumfix's allomorph environment is now tested around the whole circumfix, not at each of its two halves, so a word the circumfix's environment licenses is parsed (#1141).

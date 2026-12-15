@@ -1,5 +1,6 @@
-//! A root's own environment and its disjunctive candidates are tested over the hull of one application's pieces (divergence 138), never over two roots that share an allomorph, and the answer is the same with and without an observer.
+//! A root's or an affix's own environment and its disjunctive candidates are tested over the hull of one application's pieces (divergence 138), never over two roots that share an allomorph, and the answer is the same with and without an observer.
 
+use pg_conformance_fixtures::require_fixture;
 use pg_grammar::load;
 use pg_parse::{Morpher, ParseOptions};
 use pg_rules::observations::{Decision, Recorder};
@@ -18,7 +19,11 @@ impl Recorder for Silent {
 /// `word -> analyses` with the plain parser and again with an observation trace, which must agree.
 fn analyses(grammar: &str, word: &str) -> String {
     let xml = std::fs::read_to_string(format!("{DATA}/{grammar}.xml")).expect("grammar");
-    let grammar = std::sync::Arc::new(load(&xml).expect("load"));
+    analyses_of(&xml, word)
+}
+
+fn analyses_of(xml: &str, word: &str) -> String {
+    let grammar = std::sync::Arc::new(load(xml).expect("load"));
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let render = |analyses: &[(String, String)]| {
         if analyses.is_empty() {
@@ -53,6 +58,63 @@ fn analyses(grammar: &str, word: &str) -> String {
         "{grammar:?} {word}: tracing changed the answer"
     );
     plain
+}
+
+fn circumfix_grammar() -> String {
+    require_fixture("edge-cases", "infix-split-root-allomorph-environment").load_grammar_xml()
+}
+
+/// The `circumfix` cell's rule `mrCirc_circumfix` plus an elsewhere subrule after it: same output, no environment, so the first subrule is its disjunctive candidate.
+fn circumfix_grammar_with_elsewhere_subrule() -> String {
+    let xml = circumfix_grammar();
+    let rule = xml
+        .find("<MorphologicalRule id=\"mrCirc_circumfix\"")
+        .expect("circumfix rule");
+    let first_end = rule
+        + xml[rule..]
+            .find("</MorphologicalSubrule>")
+            .expect("first subrule")
+        + "</MorphologicalSubrule>".len();
+    let first_start = rule
+        + xml[rule..]
+            .find("<MorphologicalSubrule ")
+            .expect("first subrule");
+    let elsewhere = &xml[first_start..first_end];
+    let env_start = elsewhere
+        .find("<RequiredEnvironments>")
+        .expect("environment");
+    let env_end = elsewhere
+        .find("</RequiredEnvironments>")
+        .expect("environment")
+        + "</RequiredEnvironments>".len();
+    let elsewhere = format!("{}{}", &elsewhere[..env_start], &elsewhere[env_end..])
+        .replace("subCirc_circumfix", "subCircElse_circumfix")
+        .replace("subCircStem_circumfix", "subCircElseStem_circumfix");
+    format!("{}{}{}", &xml[..first_end], elsewhere, &xml[first_end..])
+}
+
+#[test]
+fn a_circumfix_candidate_is_tested_over_the_whole_circumfix() {
+    // Subrule A holds over the whole circumfix (vowel before, consonant after), so it applies and blocks the elsewhere subrule B: one analysis. A candidate read at each piece would fail, leave B unblocked and add a second analysis. With the wrong left neighbour A does not apply, so B is the only analysis.
+    let xml = circumfix_grammar_with_elsewhere_subrule();
+    let one = "PRE_circumfix+CIRC_circumfix+ROOT_circumfix+SUF_circumfix|ðíóééïòêòëîì";
+    assert_eq!(analyses_of(&xml, "ðíóééïòêòëîì"), one);
+    let wrong_left = "PRE_circumfix+CIRC_circumfix+ROOT_circumfix+SUF_circumfix|ñîóééïòêòëîì";
+    assert_eq!(analyses_of(&xml, "ñîóééïòêòëîì"), wrong_left);
+}
+
+#[test]
+fn a_circumfix_environment_is_tested_over_the_whole_circumfix() {
+    // The Require environment `/ V _ ... _ C` describes the neighbours of the whole circumfix (fpc cell `circumfix`, machine#630, PanGloss#1141); hc.dll tests it at each piece and finds no parse.
+    let xml = circumfix_grammar();
+    assert_eq!(
+        analyses_of(&xml, "ðíóééïòêòëîì"),
+        "PRE_circumfix+CIRC_circumfix+ROOT_circumfix+SUF_circumfix|ðíóééïòêòëîì"
+    );
+    // Wrong left neighbour, wrong right neighbour and no neighbours still fail.
+    for word in ["ñîóééïòêòëîì", "ðíóééïòêòëìî", "óééïòêòë"] {
+        assert_eq!(analyses_of(&xml, word), "-", "{word}");
+    }
 }
 
 #[test]
