@@ -1,1 +1,0 @@
-- The service schema and `index.d.ts` now mark `truncated` (lexicon), `boundaryMarkers` (match), `limits` (stems) and `uses` (screen) optional, as the wire leaves them out when empty; a non-breaking loosening for clients, and `gen-service-types.sh --check` now fails on a skipped field marked required (#1199)
