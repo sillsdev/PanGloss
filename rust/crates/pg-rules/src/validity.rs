@@ -20,7 +20,8 @@
 //!  - **Bound roots** (`RootAllomorph.CheckAllomorphConstraints`, RootAllomorph.cs:56-63): a root
 //!    allomorph flagged `isBound` cannot be the word's *only* distinct allomorph
 //!    (`word.Allomorphs.Count == 1`, i.e. `Word._allomorphs.Values` — a dict keyed by allomorph id,
-//!    so "distinct allomorphs used", not morph-occurrence count; ported as `distinct_count` below).
+//!    so "distinct allomorphs used", not morph-occurrence count; ported as `distinct_count` below). The word must
+//!    also hold one morph of that allomorph (`lone_bound_root`), so a bound root compounded with itself passes.
 //!  - **Required syntactic FS** (`AffixProcessAllomorph.CheckAllomorphConstraints`,
 //!    AffixProcessAllomorph.cs:87-105): `RequiredSyntacticFeatureStruct.Subsumes(word.syn)`,
 //!    re-checked at final-validity time against the word's *accumulated* syntactic FS — not just at

@@ -150,5 +150,5 @@ edge-cases/partial-inherited-output-target
 edge-cases/underspecified-phoneme-cells-featureless
 
 # languages/polysynthetic-stratal-derivation-chain -- the words `sassas`, `sussus` and `palapala`: a bound root compounded with itself through one allomorph. PanGloss answers as `intended`
-# (the fix of sillsdev/machine#694 in #695); the C# driver grades words.yaml and cannot read `intended`. docs/divergences/144-reference-defects-awaiting-machine-fixes.md.
+# (sillsdev/machine#694, fixed by sillsdev/machine#695); the C# driver grades words.yaml and cannot read `intended`. docs/divergences/144-reference-defects-awaiting-machine-fixes.md.
 languages/polysynthetic-stratal-derivation-chain
