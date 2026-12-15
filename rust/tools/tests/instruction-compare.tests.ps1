@@ -878,4 +878,132 @@ Test-Case 'suggest refuses -WordRepeat above 1, a -MaxEdits other than 1 and 2, 
     } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
 }
 
+function New-StemsAnswer([string[]]$Status = @('choices'), [string]$Stop = '', [string[]]$ResultStops = @(), [string[]]$Limits = @(), [bool]$Complete = $true) {
+    $results = @(for ($i = 0; $i -lt $Status.Count; $i++) {
+        $r = [ordered]@{ word = "w$i"; form = 'asWritten'; status = $Status[$i]; choices = @(if ($Status[$i] -eq 'choices') { @{ stem = "s$i"; classes = @(@{ id = 'sig_x' }); parse = @{ morphemes = @("s$i") } } }); complete = $true }
+        if ($i -lt $ResultStops.Count -and $ResultStops[$i]) { $r.complete = $false; $r.stopReason = $ResultStops[$i] }
+        if ($Limits.Count -gt 0 -and $i -eq 0) { $r.limits = $Limits }
+        $r
+    })
+    $a = [ordered]@{ type = 'result'; op = 'stems'; id = 's1'; results = $results; complete = $Complete }
+    if ($Stop) { $a.stopReason = $Stop }
+    return ($a | ConvertTo-Json -Depth 10 -Compress | ConvertFrom-Json)
+}
+
+Test-Case 'a stems word list keeps the first column, NFC, distinct, 1 to 64 characters without spaces' {
+    $dir = New-TestTempDir
+    try {
+        $long = 'x' * 65
+        $f = Write-Batch $dir 'w.tsv' @("alpha`t5", 'alpha', "e$([char]0x301)`t2", '', 'two words', $long, 'beta')
+        $w = @(Read-StemsWordList -Path $f)
+        Assert-Equal "alpha,$([char]0xE9),beta" ($w -join ',')
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
+}
+
+Test-Case 'stems requests chunk the words, number the ids, leave limit out at 0 and carry timeoutMs 10000' {
+    $one = @(New-StemsRequestLines -Words @('a', 'b', 'c'))
+    Assert-Equal 3 $one.Count
+    $r = $one[1] | ConvertFrom-Json
+    Assert-True ($r.op -eq 'stems' -and $r.id -eq 's2' -and @($r.words).Count -eq 1 -and $r.words[0] -eq 'b' -and $r.timeoutMs -eq 10000) $one[1]
+    Assert-True ($null -eq $r.PSObject.Properties['limit']) 'no limit field when unlimited'
+    $chunks = @(New-StemsRequestLines -Words @('a', 'b', 'c') -WordsPerRequest 2 -Limit 5)
+    Assert-Equal 2 $chunks.Count
+    $c2 = $chunks[1] | ConvertFrom-Json
+    Assert-True (@($c2.words).Count -eq 1 -and $c2.limit -eq 5) $chunks[1]
+}
+
+Test-Case 'a stems answer is cut by a deadline, a work or memory cap, a timed-out parse, or an early end; a max_choices or classes_capped stop is not' {
+    Assert-Equal 0 (Get-StemsStopKinds (New-StemsAnswer)).Count
+    Assert-Equal 'deadline' ((Get-StemsStopKinds (New-StemsAnswer -Stop 'deadline' -Complete $false)) -join ',')
+    Assert-Equal 'work_limit' ((Get-StemsStopKinds (New-StemsAnswer -Status @('none', 'choices') -ResultStops @('work_limit'))) -join ',')
+    Assert-Equal 'memory_limit' ((Get-StemsStopKinds (New-StemsAnswer -ResultStops @('memory_limit'))) -join ',')
+    Assert-Equal 'timed_out' ((Get-StemsStopKinds (New-StemsAnswer -Limits @('timed_out'))) -join ',')
+    Assert-Equal 'incomplete' ((Get-StemsStopKinds (New-StemsAnswer -Complete $false)) -join ',')
+    Assert-Equal 0 (Get-StemsStopKinds (New-StemsAnswer -ResultStops @('max_choices'))).Count
+    Assert-Equal 0 (Get-StemsStopKinds (New-StemsAnswer -ResultStops @('classes_capped') -Limits @('classes_capped'))).Count
+}
+
+Test-Case 'a stems run with any stop is refused, naming the request and the kind, never a word' {
+    $ok = New-StemsAnswer
+    Assert-True ($null -eq (Get-StemsRunProblem -Answers @($ok, $ok) -Label 'x'))
+    $cut = New-StemsAnswer -ResultStops @('memory_limit')
+    $p = Get-StemsRunProblem -Answers @($ok, $cut) -Label 'after full run (round 2)'
+    Assert-True ($p -match 'after full run \(round 2\), request 2: cut by a limit \(memory_limit\)' -and $p -notmatch 'w0') $p
+    Assert-True ((Get-StemsRunProblem -Answers @((New-StemsAnswer -Stop 'deadline' -Complete $false)) -Label 'x') -match 'deadline')
+    $notBatch = [PSCustomObject]@{ type = 'result'; op = 'stems'; word = 'w'; status = 'choices' }
+    Assert-True ((Get-StemsRunProblem -Answers @($notBatch) -Label 'x') -match 'not a proposals answer')
+}
+
+Test-Case 'a binary that reports lane-check counts is refused, in an answer and in describe' {
+    $checked = New-StemsAnswer
+    $checked | Add-Member -NotePropertyName stats -NotePropertyValue ([PSCustomObject]@{ laneChecks = [PSCustomObject]@{ compared = 4; prefixChecked = 0; skipped = 0 } })
+    Assert-True ((Get-StemsRunProblem -Answers @($checked) -Label 'x') -match 'lane-check counts')
+    Assert-True (Test-HasLaneCheckCounts ('{"interfaces":{"counters":{"laneChecks":{"compared":1}}}}' | ConvertFrom-Json))
+    Assert-True (-not (Test-HasLaneCheckCounts ('{"interfaces":{"serveOps":{"stems":{"version":1}}}}' | ConvertFrom-Json)))
+    $msg = $null; try { Select-StemsRequestsWithoutStop -Answers @($checked) -Requests 1 -Label 'g before' | Out-Null } catch { $msg = $_.Exception.Message }
+    Assert-True ($msg -match 'lane-check counts') "got: $msg"
+}
+
+Test-Case 'the stems probe keeps the requests with no stop and counts them against the request count' {
+    $ok = New-StemsAnswer
+    $late = New-StemsAnswer -Stop 'deadline' -Complete $false
+    $kept = @(Select-StemsRequestsWithoutStop -Answers @($ok, $late, $ok, (New-StemsAnswer -ResultStops @('work_limit'))) -Requests 4 -Label 'g before')
+    Assert-Equal '0,2' ($kept -join ',')
+    $none = @(Select-StemsRequestsWithoutStop -Answers @($late) -Requests 1 -Label 'g before')
+    Assert-Equal 0 $none.Count
+    $msg = $null; try { Select-StemsRequestsWithoutStop -Answers @($ok) -Requests 2 -Label 'g before' | Out-Null } catch { $msg = $_.Exception.Message }
+    Assert-True ($msg -match 'answered 1 of 2') "got: $msg"
+}
+
+Test-Case 'stems signatures drop the id, time and hash fields and keep the choices; a differing request is named by counts, not words' {
+    $dir = New-TestTempDir
+    try {
+        $mk = { param($n, $ms) '{"configHash":"h' + $ms + '","id":"s1","op":"stems","results":[{"word":"secretword","status":"choices","complete":true,"elapsedMs":' + $ms + ',"choices":[' + (@(1..$n | ForEach-Object { '{"stem":"secretstem' + $_ + '"}' }) -join ',') + ']}],"complete":true,"type":"result"}' }
+        $a = Write-Batch $dir 'a.out' @((& $mk 2 5))
+        $b = Write-Batch $dir 'b.out' @((& $mk 2 9))
+        $c = Write-Batch $dir 'c.out' @((& $mk 3 5))
+        $sa = Read-StemsSignatures $a; $sb = Read-StemsSignatures $b; $sc = Read-StemsSignatures $c
+        Assert-Equal $sa[0] $sb[0] 'time and hash fields do not count'
+        Assert-True ($sa[0] -ne $sc[0]) 'a third choice does'
+        $note = (Get-StemsDiffNote -Before $sa -After $sc) -join "`n"
+        Assert-True ($note -match 'request 1: result 1 \(choices 2 -> 3\)' -and $note -notmatch 'secret') $note
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
+}
+
+Test-Case 'stems totals count words by status and the choices in all' {
+    $t = Get-StemsTotals -Answers @((New-StemsAnswer -Status @('choices', 'none')), (New-StemsAnswer -Status @('accepted', 'choices')))
+    Assert-True ($t.Words -eq 4 -and $t.Choices -eq 2 -and $t.None -eq 1 -and $t.Accepted -eq 1 -and $t.ChoiceCount -eq 2) ($t | ConvertTo-Json -Compress)
+}
+
+Test-Case 'describe lists the stems serve op under interfaces.serveOps, or the binary is refused' {
+    $yes = '{"interfaces":{"serveOps":{"check":{},"stems":{"version":1}}}}'
+    Assert-True (Test-DescribesServeOp $yes 'stems')
+    Assert-True (-not (Test-DescribesServeOp '{"interfaces":{"serveOps":{"check":{}}}}' 'stems'))
+    Assert-True (-not (Test-DescribesServeOp '{"commands":[]}' 'stems'))
+    Assert-True (-not (Test-DescribesServeOp $null 'stems'))
+}
+
+Test-Case 'a low per-request share for stems names -RequestCount' {
+    $p = Get-PerWordShareProblem -SharePercent 2.3 -MinPercent 10 -Requests -RaiseFlag '-RequestCount'
+    Assert-True ($p -match 'larger -RequestCount') $p
+}
+
+Test-Case 'stems refuses -WordRepeat above 1, a -RequestCount under 2 and a bad -WordsPerRequest before measuring anything' {
+    $dir = New-TestTempDir
+    try {
+        $f = Write-Batch $dir 'x.txt' @('x')
+        $script = Join-Path $PSScriptRoot '..\instruction-compare.ps1'
+        $pwsh = (Get-Process -Id $PID).Path
+        $run = { param($more) $out = & $pwsh -NoProfile -File $script -Before $f -After $f -Command stems -Grammars $f -Words $f @more 2>&1; [PSCustomObject]@{ Code = $LASTEXITCODE; Text = ($out -join "`n") } }
+        $r = & $run @('-WordRepeat', '2')
+        Assert-True ($r.Code -eq 2 -and $r.Text -match 'REFUSED: -WordRepeat is not valid for -Command stems') $r.Text
+        $r = & $run @('-RequestCount', '1')
+        Assert-True ($r.Code -eq 2 -and $r.Text -match '-RequestCount is at least 2') $r.Text
+        $r = & $run @('-WordsPerRequest', '0')
+        Assert-True ($r.Code -eq 2 -and $r.Text -match '-WordsPerRequest is 1 to 500') $r.Text
+        $r = & $run @('-StemsLimit', '-1')
+        Assert-True ($r.Code -eq 2 -and $r.Text -match '-StemsLimit is 0') $r.Text
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
+}
+
 Write-TestSummary
