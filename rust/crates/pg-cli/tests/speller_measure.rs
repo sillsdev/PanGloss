@@ -336,15 +336,25 @@ fn real_typos_from_env() -> Option<Vec<RealTypo>> {
             let fetched = Command::new("pwsh")
                 .args(["-NoProfile", "-File"])
                 .arg(&script)
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-                .and_then(|o| o.lines().last().map(|l| l.trim().to_string()));
+                .output();
             match fetched {
-                Some(p) => p,
-                None => {
-                    println!("real stream skipped: the GiellaLT typo list could not be fetched (offline, or no pwsh); set SPELLER_MEASURE_REAL_TYPOS to a copy");
+                Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .last()
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
+                Ok(o) => {
+                    println!(
+                        "real stream skipped: fetching the GiellaLT typo list failed: {}",
+                        String::from_utf8_lossy(&o.stderr)
+                    );
+                    return None;
+                }
+                Err(e) => {
+                    println!(
+                        "real stream skipped: cannot run pwsh to fetch the GiellaLT typo list: {e}"
+                    );
                     return None;
                 }
             }
@@ -750,7 +760,7 @@ fn measure(
         .collect();
     alphabet.sort();
     let originals: Vec<String> = accepted.iter().map(|(w, _)| w.clone()).collect();
-    if std::env::var("SPELLER_MEASURE_WARMUP").map_or(true, |v| v != "0") {
+    if !originals.is_empty() && std::env::var("SPELLER_MEASURE_WARMUP").map_or(true, |v| v != "0") {
         let warm =
             serve.ask(json!({"op":"suggest","word":originals[0],"maxEdits":1,"timeoutMs":10000}));
         println!("{name}: warm-up screen state {}", warm["screen"]);
@@ -816,18 +826,19 @@ fn measure(
     let load_end_at = |_: ()| load_one_minute();
     // The `phonetic` request field exists only in an engine with the phonetic tiers; without it the baseline cannot be told from the main run, so it is skipped with a message and never fails.
     let baseline_ok = cfg.baseline
+        && !originals.is_empty()
         && {
             let probe = serve.ask(
-            json!({"op":"suggest","word":originals[0],"maxEdits":1,"timeoutMs":10000,"phonetic":false}),
-        );
-            let ok = probe["results"].get(0).is_some();
-            if !ok {
-                println!(
-                    "{name}: baseline skipped, this engine does not accept `phonetic: false` ({})",
-                    probe["code"]
-                );
+                json!({"op":"suggest","word":originals[0],"maxEdits":1,"timeoutMs":10000,"phonetic":false}),
+            );
+            if probe["results"].get(0).is_some() {
+                true
+            } else if probe["code"] == "bad_request" && probe.to_string().contains("phonetic") {
+                println!("{name}: baseline skipped, this engine does not accept `phonetic: false` ({probe})");
+                false
+            } else {
+                panic!("the phonetic: false probe failed for another reason: {probe}");
             }
-            ok
         };
     let mut variants = vec![false];
     if baseline_ok {
@@ -1126,7 +1137,10 @@ fn speller_measure_rig() {
     let spec = std::env::var("SPELLER_MEASURE").expect("SPELLER_MEASURE=name=path[:words.tsv],...");
     let cfg = Config::from_env();
     let streams = Stream::from_env();
-    let real = real_typos_from_env();
+    let real = streams
+        .contains(&Stream::Real)
+        .then(real_typos_from_env)
+        .flatten();
     let mut rows = Vec::new();
     for item in spec.split(',') {
         let (label, rest) = item.split_once('=').expect("name=path");
