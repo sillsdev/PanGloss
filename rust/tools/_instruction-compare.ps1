@@ -733,6 +733,13 @@ function Select-ProbedTypos {
     return , $kept
 }
 
+function Select-FirstProbedTypos {
+    # The first -Count typos that Select-ProbedTypos keeps. Select-ProbedTypos returns its list as one array object, so `@(Select-ProbedTypos ...) | Select-Object -First n` sees one item and limits nothing: take the list out first, then slice it.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Typos, [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Answers, [Parameter(Mandatory)][string]$Label, [Parameter(Mandatory)][int]$Count)
+    $kept = Select-ProbedTypos -Typos $Typos -Answers $Answers -Label $Label
+    return @(@($kept) | Select-Object -First $Count)
+}
+
 function ConvertTo-MaxEditsList {
     # `pwsh -File` hands `-MaxEdits 1,2` over as one string: split, cast, drop duplicates (one unit per distance), keep the order. Only 1 and 2 are measured; anything else throws.
     param([AllowEmptyCollection()][string[]]$Values)

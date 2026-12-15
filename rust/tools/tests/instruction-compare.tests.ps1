@@ -705,6 +705,18 @@ Test-Case 'a Start that fails still runs Stop and skips the body' {
     Assert-Equal 'start,stop' ($script:calls -join ',')
 }
 
+Test-Case 'suggest with -TypoCount 3 builds exactly 3 requests from a longer probed list (#1261)' {
+    $ok = [PSCustomObject]@{ screen = 'used'; results = @([PSCustomObject]@{ stopReason = 'none'; limits = @() }) }
+    $typos = @('a', 'b', 'c', 'd', 'e', 'f')
+    $answers = @($ok, $ok, $ok, $ok, $ok, $ok)
+    $first = @(Select-FirstProbedTypos -Typos $typos -Answers $answers -Label 'g E1' -Count 3)
+    Assert-Equal 3 $first.Count
+    Assert-Equal 'a,b,c' ($first -join ',')
+    Assert-Equal 3 @(New-SuggestRequestLines -Typos $first -Edits 1).Count
+    $short = @(Select-FirstProbedTypos -Typos @('a', 'b') -Answers @($ok, $ok) -Label 'g E1' -Count 3)
+    Assert-Equal 2 $short.Count
+}
+
 Test-Case 'a stopped pipeline (Ctrl+C) runs Stop' {
     $script:calls = @()
     try { Invoke-PmcCollection -Start { $script:calls += 'start' } -Stop { $script:calls += 'stop' } -Body { throw [System.Management.Automation.PipelineStoppedException]::new() } } catch { }
