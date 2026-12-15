@@ -38,7 +38,7 @@ pub struct Transduce<'f> {
     group_mask: Option<GroupEndMask<'f>>,
     tail_cutoff: bool,
     /// Segments (physical index) whose star the caller cleared, read as `iterative = false` without a copy.
-    cleared: Option<StarMask>,
+    cleared: Option<&'f StarMask>,
 }
 
 /// A set of segment indices, inline for up to 256 segments, so clearing stars on a borrowed word allocates nothing.
@@ -119,7 +119,7 @@ impl<'f> Transduce<'f> {
     }
 
     /// Read the stars at `cleared` (indices into the segments as given) as plain optional segments, as if `iterative` were false there; the same matches as on a copy with those flags cleared, without the copy.
-    pub fn clearing_stars(mut self, cleared: StarMask) -> Self {
+    pub fn clearing_stars(mut self, cleared: &'f StarMask) -> Self {
         assert_eq!(
             cleared.len,
             self.segs.len(),
@@ -129,15 +129,21 @@ impl<'f> Transduce<'f> {
         self
     }
 
-    /// Whether the segment at physical index `p` is an optional star that has not been cleared.
-    #[inline]
+    /// Whether the segment at physical index `p` is an optional star that has not been cleared; the common segment has no star, so that flag is read first.
+    #[inline(always)]
     fn is_star_at(&self, p: usize) -> bool {
         let s = &self.segs[p];
-        s.optional && s.iterative && !self.cleared.as_ref().is_some_and(|c| c.contains(p))
+        s.iterative && s.optional && !self.cleared.is_some_and(|c| c.contains(p))
+    }
+
+    /// `is_star_at` for the segment at traversal index `j`, whose segment the caller already holds.
+    #[inline(always)]
+    fn is_star_seg(&self, j: usize, seg: &Segment) -> bool {
+        seg.iterative && seg.optional && !self.cleared.is_some_and(|c| c.contains(self.phys(j)))
     }
 
     /// `is_star_at` for the segment at traversal index `j`.
-    #[inline]
+    #[inline(always)]
     fn is_star(&self, j: usize) -> bool {
         self.is_star_at(self.phys(j))
     }
@@ -871,7 +877,7 @@ impl<'f> Transduce<'f> {
                 break;
             }
             let seg = self.seg(i);
-            let star = self.is_star(i);
+            let star = self.is_star_seg(i, seg);
             let mut evaluated = 0u64;
             let mut matched = 0u64;
             let mut next = 0u64;

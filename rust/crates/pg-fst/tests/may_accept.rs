@@ -320,7 +320,7 @@ fn clearing_a_star_equals_a_cleared_copy_over_every_star_and_keep_mask() {
                                 }
                                 let borrowed = Transduce::new(&fst, raw.as_slice())
                                     .anchored(s, e)
-                                    .clearing_stars(mask);
+                                    .clearing_stars(&mask);
                                 let copied = Transduce::new(&fst, cleared.clone()).anchored(s, e);
                                 let want = copied.may_accept();
                                 assert_eq!(
@@ -355,7 +355,7 @@ fn clearing_a_star_equals_a_cleared_copy_over_every_star_and_keep_mask() {
                                 }
                                 let borrowed = Transduce::new(&fst, raw.as_slice())
                                     .anchored(s, e)
-                                    .clearing_stars(mask)
+                                    .clearing_stars(&mask)
                                     .interchangeable_runs(run_end.clone(), arc_ok.clone());
                                 let copied = Transduce::new(&fst, cleared.clone())
                                     .anchored(s, e)
