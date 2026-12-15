@@ -291,7 +291,7 @@ jobs:
       # The release wasm a host ships, after wasm-bindgen and wasm-opt, must stay within rust/tools/wasm-size-budget.json (#1267). To raise it on purpose, see rust/tools/wasm-size-budget.js.
       - name: Install wasm-opt
         run: npm install --prefix "$RUNNER_TEMP/binaryen" binaryen@132.0.0 && echo "$RUNNER_TEMP/binaryen/node_modules/binaryen/bin" >> "$GITHUB_PATH"
-      - name: Release wasm stays within its brotli size budget
+      - name: Shipped wasm passes the smoke and stays within its brotli size budget
         working-directory: rust
         run: bash tools/wasm-size-budget.sh check
       # The live cascade runtime must build for the browser without the compiler (ADR 0019).

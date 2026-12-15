@@ -3,7 +3,7 @@
 //   node tools/wasm-size-budget.js write <file.wasm>   store the current size plus the margin as the new budget
 //   node tools/wasm-size-budget.js size  <file.wasm>   print raw and brotli sizes
 // The budget lives in tools/wasm-size-budget.json. To raise it on purpose: build the wasm the way
-// tools/wasm-size-budget.sh does, run `write`, and state the reason for the growth in the PR description.
+// tools/wasm-size-budget.sh does (docs/development/wasm-size-budget.md), run `write`, and state the reason for the growth in the PR description.
 const fs = require("fs");
 const path = require("path");
 const zlib = require("zlib");

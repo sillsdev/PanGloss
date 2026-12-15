@@ -87,6 +87,7 @@ locked metadata validation, and the changelog has the version section. The workf
 | `pangloss-alpine-x64` | `x86_64-unknown-linux-musl` (static) | `ubuntu-22.04` with `musl-tools` |
 | `pangloss-alpine-arm64` | `aarch64-unknown-linux-musl` (static) | `ubuntu-22.04-arm` with `musl-tools` |
 | `pangloss-linux-armhf` | `armv7-unknown-linux-gnueabihf` | `ubuntu-22.04`, cross-compiled with `gcc-arm-linux-gnueabihf` |
+| `pangloss-wasm.tgz` | `wasm32-unknown-unknown` | `ubuntu-24.04`; browser package from `rust/tools/wasm-package.sh`, smoke-tested and size-budgeted, see [wasm size budget](wasm-size-budget.md) |
 
 These match the platforms VS Code ships for. The Alpine files are fully static (musl, with the bundled SQLite and mimalloc built by
 `musl-gcc`), so they run on any Linux, not only Alpine; the smoke test runs them in `alpine:3.20`, which has no glibc. The armhf file is a
