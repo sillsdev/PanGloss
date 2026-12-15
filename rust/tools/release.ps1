@@ -13,7 +13,8 @@
     (rust/tools/release-corpus-check.ps1), the last release and the new build parse fixed lane
     word samples and any undeclared lost or gained reading stops the step (exit 36);
     -DeclaredDifferences names the file of intended ones, -LaneBefore/-LaneAfter supply binaries.
-    Fragments with `semantics: true` front matter lead the notes under "Parse results may change".
+    Fragments with `breaking: true` front matter lead the notes under "Breaking and format changes",
+    then those with `semantics: true` under "Parse results may change"; any other front matter key refuses (exit 33).
 
   -Tag -Version X.Y.Z   (after the PR is squash-merged)
     Fetches origin/main and finds the release commit: the first-parent commit that set the
@@ -193,26 +194,29 @@ function Get-FragmentName([string]$Path) {
 }
 
 function Read-Fragment([string]$Text) {
-    # A fragment is a bullet list, optionally behind a '---' front matter holding `semantics: true`.
+    # A fragment is a bullet list, optionally behind a '---' front matter holding `semantics:` and `breaking:` (true or false).
     $t = ($Text -replace "`r`n", "`n").Trim()
-    $semantics = $false
+    $flags = @{ semantics = $false; breaking = $false }
     $m = [regex]::Match($t, '(?s)\A---\n(?<fm>.*?)\n---\n(?<rest>.*)\z')
     if ($m.Success) {
         foreach ($line in ($m.Groups['fm'].Value -split "`n" | Where-Object { $_.Trim() })) {
-            if ($line.Trim() -ceq 'semantics: true') { $semantics = $true }
-            elseif ($line.Trim() -cne 'semantics: false') { return [PSCustomObject]@{ Bullet = $null; Semantics = $false } }
+            $kv = [regex]::Match($line.Trim(), '^(?<key>semantics|breaking): (?<value>true|false)$')
+            if (-not $kv.Success) { return [PSCustomObject]@{ Bullet = $null; Semantics = $false; Breaking = $false } }
+            $flags[$kv.Groups['key'].Value] = ($kv.Groups['value'].Value -ceq 'true')
         }
         $t = $m.Groups['rest'].Value.Trim()
     }
-    return [PSCustomObject]@{ Bullet = $t; Semantics = $semantics }
+    return [PSCustomObject]@{ Bullet = $t; Semantics = $flags['semantics']; Breaking = $flags['breaking'] }
 }
 
-function Join-FragmentBullets([string[]]$Plain, [string[]]$Semantic) {
-    # Parse-semantics fragments lead, under their own heading, so a consumer reads them before bumping a pin.
-    if ($Semantic.Count -eq 0) { return ($Plain -join "`n") }
-    $block = "### Parse results may change`n`n" + ($Semantic -join "`n")
-    if ($Plain.Count -gt 0) { $block += "`n`n### Changes`n`n" + ($Plain -join "`n") }
-    return $block
+function Join-FragmentBullets([string[]]$Plain, [string[]]$Semantic, [string[]]$Breaking) {
+    # Breaking fragments lead, then parse-semantics ones, so a consumer reads them before bumping a pin.
+    $sections = @()
+    if ($Breaking.Count -gt 0) { $sections += "### Breaking and format changes`n`n" + ($Breaking -join "`n") }
+    if ($Semantic.Count -gt 0) { $sections += "### Parse results may change`n`n" + ($Semantic -join "`n") }
+    if ($sections.Count -eq 0) { return ($Plain -join "`n") }
+    if ($Plain.Count -gt 0) { $sections += "### Changes`n`n" + ($Plain -join "`n") }
+    return ($sections -join "`n`n")
 }
 
 function Invoke-LaneCorpusCheck {
@@ -418,20 +422,21 @@ if (-not $hasSection) {
     }
     $fragmentBullets = @()
     $semanticBullets = @()
+    $breakingBullets = @()
     $badFragment = $null
     foreach ($file in $fragmentFiles) {
         $fragment = Read-Fragment ([System.IO.File]::ReadAllText($file))
         $bullet = $fragment.Bullet
         if ($null -eq $bullet -or -not $bullet.StartsWith('- ', [System.StringComparison]::Ordinal)) { $badFragment = $file; break }
-        if ($fragment.Semantics) { $semanticBullets += $bullet } else { $fragmentBullets += $bullet }
+        if ($fragment.Breaking) { $breakingBullets += $bullet } elseif ($fragment.Semantics) { $semanticBullets += $bullet } else { $fragmentBullets += $bullet }
     }
     if ($badFragment) {
         Invoke-Git @('switch', '--quiet', $previousRef) | Out-Null
         Invoke-Git @('branch', '-D', $releaseBranch) | Out-Null
-        Write-Refusal 'changelog' "fragment $badFragment must hold one or more Markdown bullets starting with '- ' (after an optional '---' front matter holding only 'semantics: true')" 33
+        Write-Refusal 'changelog' "fragment $badFragment must hold one or more Markdown bullets starting with '- ' (after an optional '---' front matter holding only 'semantics:' and 'breaking:' keys set to true or false)" 33
     }
-    if ($fragmentBullets.Count + $semanticBullets.Count -gt 0) {
-        $renamed = Add-ChangelogFragments ($renamed -replace "`r`n", "`n") $Version $stamp (Join-FragmentBullets $fragmentBullets $semanticBullets)
+    if ($fragmentBullets.Count + $semanticBullets.Count + $breakingBullets.Count -gt 0) {
+        $renamed = Add-ChangelogFragments ($renamed -replace "`r`n", "`n") $Version $stamp (Join-FragmentBullets $fragmentBullets $semanticBullets $breakingBullets)
     }
     if (-not (Test-ChangelogSection $renamed $Version)) {
         # Nothing is written yet: leave the tree as found.

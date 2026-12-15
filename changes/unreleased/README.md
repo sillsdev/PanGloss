@@ -20,7 +20,14 @@ never edit the same lines.
   Set `semantics: true` when the change can alter which readings a word gets: compounding, stem
   names, allomorph validity, or the analysis or synthesis paths. `release.ps1 -Prepare` lists those
   fragments first, under "### Parse results may change", so Motif reads them before bumping its pin.
-  `semantics: false` is accepted; any other key refuses the release.
+  `semantics: false` is accepted.
+
+  Set `breaking: true` when a client must change something: a renamed or removed wire field, flag,
+  op or export, or an ABI or schema bump. Name what the client changes in the bullet. `release.ps1
+  -Prepare` lists those fragments first, under "### Breaking and format changes". A fragment with
+  both keys lists under breaking only. `breaking: false` is accepted.
+
+  Any other key, or a value other than `true` or `false`, refuses the release (exit 33).
 
 `rust/tools/release.ps1 -Prepare -Version X.Y.Z` appends every fragment to the new `## X.Y.Z` section
 in file-name order (ordinal), commits the deletions and refuses a fragment that does not start with `- `.

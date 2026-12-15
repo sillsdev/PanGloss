@@ -138,6 +138,8 @@ Nothing enforces these. They are here because they change what a careful agent d
   `semantics: true` in its fragment's front matter** (even when tests and conformance pass: #888 lost 60
   sme types that way); release notes then list it under "Parse results may change", and the release
   prepare step's lane-corpus check (`docs/development/releasing.md`) compares lane parses.
+  **A wire, flag, op, export, ABI or schema change a client must act on sets `breaking: true`** and the
+  bullet names what the client changes; Prepare lists it first under "Breaking and format changes".
 - **Conformance grammars use synthetic data only** — invented lexemes, never real-language data, and
   no language named outside a comment.
 
