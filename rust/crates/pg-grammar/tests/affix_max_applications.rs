@@ -252,7 +252,7 @@ fn template_snapshot(counts: &[(&str, u32)]) -> Snapshot {
 }
 
 #[test]
-fn a_template_slot_rule_is_visited_once_whatever_its_count() {
+fn a_template_slot_rule_is_visited_once_per_template_walk() {
     assert_eq!(parse_snapshot(&template_snapshot(&[]), "katel"), 1);
     assert_eq!(
         parse_snapshot(&template_snapshot(&[("msa-appl", 2)]), "katelel"),

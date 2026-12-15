@@ -290,7 +290,7 @@ fn a_conformance_grammars_rules_agree_with_their_environment_text() {
     let g = pg_conformance_fixtures::require_fixture("edge-cases", "literal-hash-affix-context")
         .load_grammar();
     let words = [
-        "fb", "bf", "fbf", "ffb", "bff", "gfb", "bfd", "f", "fd", "bbf", "fbb", "dfb", "bfbf",
+        "fb", "bf", "fbf", "ffb", "bff", "gfb", "bfg", "f", "fg", "bbf", "fbb", "gbf", "bfbf",
     ];
     check_cases(
         &g,

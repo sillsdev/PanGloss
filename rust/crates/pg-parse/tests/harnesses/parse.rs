@@ -116,6 +116,8 @@ mod root_trie_gate;
 mod rules_fired;
 #[path = "../shadowed_allomorphs_gate.rs"]
 mod shadowed_allomorphs_gate;
+#[path = "../slot_clitic_multiple_application.rs"]
+mod slot_clitic_multiple_application;
 #[path = "../stats_collector_gate.rs"]
 mod stats_collector_gate;
 #[path = "../supplied_overlay.rs"]

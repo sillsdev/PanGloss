@@ -20,7 +20,8 @@
 //!  - **Bound roots** (`RootAllomorph.CheckAllomorphConstraints`, RootAllomorph.cs:56-63): a root
 //!    allomorph flagged `isBound` cannot be the word's *only* distinct allomorph
 //!    (`word.Allomorphs.Count == 1`, i.e. `Word._allomorphs.Values` — a dict keyed by allomorph id,
-//!    so "distinct allomorphs used", not morph-occurrence count; ported as `distinct_count` below).
+//!    so "distinct allomorphs used", not morph-occurrence count; ported as `distinct_count` below). The word must
+//!    also hold one morph of that allomorph (`lone_bound_root`), so a bound root compounded with itself passes.
 //!  - **Required syntactic FS** (`AffixProcessAllomorph.CheckAllomorphConstraints`,
 //!    AffixProcessAllomorph.cs:87-105): `RequiredSyntacticFeatureStruct.Subsumes(word.syn)`,
 //!    re-checked at final-validity time against the word's *accumulated* syntactic FS — not just at
@@ -941,7 +942,7 @@ fn allomorphs_valid_impl(
                 .position(|a| a.id == gr.pattern_allo)
                 .expect("guessed_root.pattern_allo must be one of its owning entry's allomorphs");
             let def = &allos[idx];
-            if def.is_bound && distinct_count == 1 {
+            if def.is_bound && lone_bound_root(&sorted, m.allomorph, distinct_count) {
                 return fail(
                     g,
                     owner_id.unwrap_or(m.allomorph),
@@ -1053,7 +1054,7 @@ fn allomorphs_valid_impl(
             AllomorphOwner::Root(le, idx) => {
                 let allos = &g.entries[le.0 as usize].allomorphs;
                 let def = &allos[idx as usize];
-                if def.is_bound && distinct_count == 1 {
+                if def.is_bound && lone_bound_root(&sorted, m.allomorph, distinct_count) {
                     return fail(
                         g,
                         owner_id.unwrap_or(m.allomorph),
@@ -1159,7 +1160,7 @@ fn allomorphs_valid_impl(
                         continue;
                     }
                     if check.envs_ok(g, cand.id, &cand.environments, &w.shape, span.0, span.1)
-                        && !(cand.is_bound && distinct_count == 1)
+                        && !(cand.is_bound && lone_bound_root(&sorted, m.allomorph, distinct_count))
                         && stem_name_gate_reason(g, allos, ci, stem_name_scope(w, m), check.stats())
                             .is_none()
                         && allomorph_co_occurrence_ok(
@@ -1362,4 +1363,21 @@ fn observe_syn(
         );
     }
     passed
+}
+
+/// Whether a bound root is the word's lone morph: one distinct allomorph in the word and one morph of it. A root compounded with itself through one allomorph has two morphs of it, which the fixed reference accepts (`sillsdev/machine#695`).
+fn lone_bound_root(sorted: &[&MorphRecord], allomorph: AllomorphId, distinct_count: usize) -> bool {
+    if distinct_count != 1 {
+        return false;
+    }
+    let mut applications: Vec<u8> = Vec::new();
+    let mut unshared = 0usize;
+    for m in sorted.iter().filter(|m| m.allomorph == allomorph) {
+        if m.application == crate::word::NO_APPLICATION {
+            unshared += 1;
+        } else if !applications.contains(&m.application) {
+            applications.push(m.application);
+        }
+    }
+    applications.len() + unshared <= 1
 }
