@@ -483,11 +483,11 @@ function Get-ScreenOverallVerdict {
 
 function Get-PerWordShareProblem {
     # Per-word is a difference of two large runs. Below $MinPercent of the full run (the lower side), its noise decides the figure; $null when the share is enough or -WordRepeat raised it.
-    param([Parameter(Mandatory)][double]$SharePercent, [double]$MinPercent = 10, [switch]$Repeated, [switch]$Requests)
+    param([Parameter(Mandatory)][double]$SharePercent, [double]$MinPercent = 10, [switch]$Repeated, [switch]$Requests, [string]$RaiseFlag = '-TypoCount')
     if ($SharePercent -ge $MinPercent) { return $null }
     $why = 'per-word is only {0:0.0}% of the full run (the one-word run is {1:0.0}%); below {2:0.#}% the build''s noise decides the per-word figure' -f $SharePercent, (100 - $SharePercent), $MinPercent
     # suggest: -WordRepeat is refused (a repeated request hits the verdict cache), so the figure is raised with more typos.
-    if ($Requests) { return "$why. Rerun with a larger -TypoCount until per-word is at least $MinPercent% of the full run (-WordRepeat is not valid for suggest: a repeated request hits the verdict cache)" }
+    if ($Requests) { return "$why. Rerun with a larger $RaiseFlag until per-word is at least $MinPercent% of the full run (-WordRepeat is not valid for suggest or stems: a repeated request hits the session's caches)" }
     if ($Repeated) { return "$why even with -WordRepeat; raise it" }
     return "$why. Rerun with -WordRepeat N (a word's cost does not depend on the words before it) until per-word is at least $MinPercent% of the full run"
 }
@@ -785,6 +785,179 @@ function Get-SuggestDiffNote {
             if ($bv -ne $av) { $parts += "$n $bv -> $av" }
         }
         $lines += "request ${k}: $($parts -join '; ')"
+    }
+    return $lines
+}
+
+# ---- -Command stems: requests, refusal rule and answer comparison (#1271 slice T) ----
+
+function Read-StemsWordList {
+    # The words of a list in order, distinct, each the first TAB column, trimmed, NFC, 1 to 64 characters, no whitespace (the protocol's word rule). A `word<TAB>count` list is accepted. Never printed.
+    param([Parameter(Mandatory)][string]$Path)
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $out = [System.Collections.Generic.List[string]]::new()
+    foreach ($line in [IO.File]::ReadLines($Path)) {
+        $w = ($line -split "`t")[0].Trim().Normalize([Text.NormalizationForm]::FormC)
+        if ($w -eq '' -or $w.Length -gt 64 -or $w -match '\s') { continue }
+        if ($seen.Add($w)) { $out.Add($w) }
+    }
+    return $out.ToArray()
+}
+
+function New-StemsRequestLines {
+    # One `stems` request per chunk of $WordsPerRequest words, ids s1.., timeoutMs 10000 (the protocol's maximum); $Limit 0 leaves `limit` out (every choice found).
+    param([Parameter(Mandatory)][string[]]$Words, [int]$WordsPerRequest = 1, [int]$Limit = 0, [int]$TimeoutMs = 10000)
+    $lines = @(); $i = 0
+    for ($at = 0; $at -lt $Words.Count; $at += $WordsPerRequest) {
+        $i++
+        $chunk = @($Words[$at..([Math]::Min($at + $WordsPerRequest, $Words.Count) - 1)])
+        $req = [ordered]@{ op = 'stems'; id = "s$i"; words = $chunk }
+        if ($Limit -gt 0) { $req.limit = $Limit }
+        $req.timeoutMs = $TimeoutMs
+        $lines += ($req | ConvertTo-Json -Compress)
+    }
+    return $lines
+}
+
+function Get-StemsStopKinds {
+    # The ways one stems answer was cut by a clock, a work cap or a memory cap, as 'deadline', 'cancelled', 'work_limit', 'memory_limit' or 'timed_out' (empty when none). The request ending early is the top-level stopReason; a word's own stopReason or limits are per result. `max_choices` and `classes_capped` are deterministic caps (the same on both sides when the answers are identical) and are not stops here.
+    param([Parameter(Mandatory)]$Answer)
+    $kinds = @()
+    $top = "$($Answer.stopReason)"
+    if ($top -in @('deadline', 'cancelled')) { $kinds += $top }
+    if ($Answer.PSObject.Properties['complete'] -and $Answer.complete -eq $false -and $top -eq '') { $kinds += 'incomplete' }
+    foreach ($r in @($Answer.results)) {
+        $s = "$($r.stopReason)"
+        if ($s -in @('deadline', 'cancelled', 'work_limit', 'memory_limit')) { $kinds += $s }
+        if (@($r.limits) -contains 'timed_out') { $kinds += 'timed_out' }
+    }
+    return , @($kinds | Sort-Object -Unique)
+}
+
+function Get-StemsRunProblem {
+    # $null when every answer of the run is a measurement; otherwise why not, naming the request and the kinds of stop (never a word). Also refuses an answer that is not a batch of results, and any answer carrying lane-check counts.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Answers, [Parameter(Mandatory)][string]$Label)
+    $i = 0
+    foreach ($a in $Answers) {
+        $i++
+        if ($null -eq $a.PSObject.Properties['results']) { return "$Label, request ${i}: not a proposals answer (no results)" }
+        if (Test-HasLaneCheckCounts $a) { return "$Label, request ${i}: the binary reports lane-check counts, so it was built with pg-rules/lane-checks; measure a binary built with -p pg-cli only" }
+        $kinds = Get-StemsStopKinds $a
+        if ($kinds.Count -gt 0) { return "$Label, request ${i}: cut by a limit ($($kinds -join ', ')), so its cost is that of the limit and not of the work; no verdict. Rerun on a quiet machine, raise --work-cap or --word-mem-cap-mib through -BatchArgs, lower -WordsPerRequest, or pick a smaller word list" }
+    }
+    return $null
+}
+
+function Get-StemsJobsProblem {
+    # First problem over the measured jobs of BOTH sides (Side, Kind, Round, Tsv), in a fixed order, or $null; a stop on either side refuses.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Jobs)
+    foreach ($j in ($Jobs | Sort-Object Side, Kind, Round)) {
+        $p = Get-StemsRunProblem -Answers @(Read-StemsAnswers $j.Tsv) -Label "$($j.Side) $($j.Kind) run (round $($j.Round))"
+        if ($p) { return $p }
+    }
+    return $null
+}
+
+function Assert-StemsDescribe {
+    # Throws unless $DescribeJson lists the stems serve op and reports no lane-check counts.
+    param($DescribeJson, [Parameter(Mandatory)][string]$Exe)
+    if (-not (Test-DescribesServeOp $DescribeJson 'stems')) { throw "binary does not list a stems op under interfaces.serveOps in --describe: $Exe" }
+    if (Test-HasLaneCheckCounts ($DescribeJson | ConvertFrom-Json)) { throw "binary reports lane-check counts in --describe, so it was built with pg-rules/lane-checks; measure a binary built with -p pg-cli immediately before: $Exe" }
+}
+
+function Test-HasLaneCheckCounts {
+    # True when a parsed JSON value carries a property named laneChecks anywhere (the name slice S0 gives the lane-check counters; a build with the feature on reports them, one built with -p pg-cli does not).
+    param($Node)
+    if ($Node -is [System.Management.Automation.PSCustomObject]) {
+        foreach ($p in @($Node.PSObject.Properties)) {
+            if ($p.Name -ceq 'laneChecks') { return $true }
+            if (Test-HasLaneCheckCounts $p.Value) { return $true }
+        }
+    } elseif ($Node -is [System.Collections.IEnumerable] -and $Node -isnot [string]) {
+        foreach ($e in $Node) { if (Test-HasLaneCheckCounts $e) { return $true } }
+    }
+    return $false
+}
+
+function Test-DescribesServeOp {
+    # $DescribeJson: stdout of `pangloss --describe`; true when interfaces.serveOps lists an op called $Name. A describe that reports lane-check counts is not a serve op problem here: Test-HasLaneCheckCounts judges it.
+    param([AllowNull()][string]$DescribeJson, [Parameter(Mandatory)][string]$Name)
+    if (-not $DescribeJson) { return $false }
+    try { $doc = $DescribeJson | ConvertFrom-Json } catch { return $false }
+    $ops = $doc.interfaces.serveOps
+    return [bool]($ops -and $ops.PSObject.Properties[$Name])
+}
+
+function Read-StemsAnswers {
+    # The result lines of a serve run, parsed in order; an error or other non-result line is a refusal. Never printed.
+    param([Parameter(Mandatory)][string]$Path)
+    return @(Read-SuggestAnswers $Path)
+}
+
+function Read-StemsSignatures {
+    # index (order of the result lines) -> the answer without its id, hash and time fields, as compact JSON. Each result keeps its word and choices: the signature is held in memory and never printed.
+    param([Parameter(Mandatory)][string]$Path)
+    $rows = @{}
+    $i = 0
+    foreach ($a in (Read-StemsAnswers $Path)) {
+        Remove-SuggestUnstableFields $a -Top
+        $rows[$i++] = ($a | ConvertTo-Json -Compress -Depth 20)
+    }
+    return $rows
+}
+
+function Select-StemsRequestsWithoutStop {
+    # The request indexes (0-based) whose probe answer (same order) has no stop; $Chunks is the request count the answers must match.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Answers, [Parameter(Mandatory)][int]$Requests, [Parameter(Mandatory)][string]$Label)
+    if ($Answers.Count -ne $Requests) { throw "${Label}: the probe run answered $($Answers.Count) of $Requests request(s)" }
+    $kept = @()
+    for ($k = 0; $k -lt $Requests; $k++) {
+        if ($null -eq $Answers[$k].PSObject.Properties['results']) { throw "$Label, probe request $($k + 1): not a proposals answer (no results)" }
+        if (Test-HasLaneCheckCounts $Answers[$k]) { throw "$Label, probe request $($k + 1): the binary reports lane-check counts, so it was built with pg-rules/lane-checks; measure a binary built with -p pg-cli only" }
+        if ((Get-StemsStopKinds $Answers[$k]).Count -eq 0) { $kept += $k }
+    }
+    return [int[]]$kept
+}
+
+function Get-StemsTotals {
+    # Counts over every answer of a run: words answered, and how many ended choices, none, accepted; choices summed. Numbers only.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Answers)
+    $t = [ordered]@{ Words = 0; Choices = 0; None = 0; Accepted = 0; ChoiceCount = 0 }
+    foreach ($a in $Answers) {
+        foreach ($r in @($a.results)) {
+            $t.Words++
+            switch ("$($r.status)") { 'choices' { $t.Choices++ } 'none' { $t.None++ } 'accepted' { $t.Accepted++ } }
+            $t.ChoiceCount += @($r.choices).Count
+        }
+    }
+    return [PSCustomObject]$t
+}
+
+function Get-StemsDiffNote {
+    # Names which requests differ and in which fields, with counts only: stems, classes and words are never printed.
+    param([Parameter(Mandatory)][hashtable]$Before, [Parameter(Mandatory)][hashtable]$After, [int]$Max = 3)
+    $lines = @()
+    foreach ($k in (@($Before.Keys) + @($After.Keys) | Sort-Object -Unique)) {
+        if ($lines.Count -ge $Max) { break }
+        if (-not $Before.ContainsKey($k)) { $lines += "request $($k + 1): only after"; continue }
+        if (-not $After.ContainsKey($k)) { $lines += "request $($k + 1): only before"; continue }
+        if ($Before[$k] -eq $After[$k]) { continue }
+        $b = $Before[$k] | ConvertFrom-Json; $a = $After[$k] | ConvertFrom-Json
+        $br = @($b.results); $ar = @($a.results)
+        if ($br.Count -ne $ar.Count) { $lines += "request $($k + 1): results $($br.Count) -> $($ar.Count)"; continue }
+        $parts = @()
+        for ($j = 0; $j -lt $br.Count; $j++) {
+            $fields = @()
+            foreach ($f in (@($br[$j].PSObject.Properties.Name) + @($ar[$j].PSObject.Properties.Name) | Sort-Object -Unique)) {
+                $bv = if ($br[$j].PSObject.Properties[$f]) { $br[$j].$f | ConvertTo-Json -Compress -Depth 20 } else { '(absent)' }
+                $av = if ($ar[$j].PSObject.Properties[$f]) { $ar[$j].$f | ConvertTo-Json -Compress -Depth 20 } else { '(absent)' }
+                if ($bv -eq $av) { continue }
+                $fields += if ($f -eq 'choices') { "choices $(@($br[$j].choices).Count) -> $(@($ar[$j].choices).Count)" } else { $f }
+            }
+            if ($fields.Count -gt 0) { $parts += "result $($j + 1) ($($fields -join ', '))" }
+        }
+        if ($parts.Count -eq 0) { $parts += 'request fields' }
+        $lines += "request $($k + 1): $($parts -join '; ')"
     }
     return $lines
 }

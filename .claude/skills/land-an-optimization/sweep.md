@@ -217,6 +217,16 @@ The speller's edit-tier search, measured the way screen is: Windows PMC only, on
   but per-request cost depends on the requests before it.
 - The exit codes are as for screen. `candidatesTried`, `verified` and `screenedOut` are printed per side.
 
+## Stems (`pangloss serve`, `stems` requests; #1271)
+
+`instruction-compare.ps1 -Command stems -Before <exe> -After <exe> -Grammars <g> -Words <list> -RequestCount 30 -WordsPerRequest 1 [-StemsLimit 5]` (or `-Set`, as for suggest). Windows PMC only; the amortised OVERALL counts requests, as for suggest.
+
+- The list is one word per line or `word<TAB>count` (first column); words are distinct, NFC, 1 to 64 characters. Requests are chunks of `-WordsPerRequest` words, `timeoutMs` 10000, `limit` only with `-StemsLimit`. Use `-WordsPerRequest 1` for the per-unknown-word cost and 40 for vern's chunk shape.
+- `-UnknownOnly` keeps only the words the Before binary's `check` rejects. Measure sets (lead, 2026-12-14, final order): the L3 gate reports all three. PRIMARY = the #1269 corpus-like tam unknown words. SECONDARY = the tam Grammar Guide text of vern PR #295's sample (892 distinct words, 428 unknown with `-UnknownOnly`; 59% whole-word, grammar-guide fragments) and vern's synthetic 8,979-word list as a third set (not built yet). Run each at `-WordsPerRequest 1` and at `-WordsPerRequest 40 -StemsLimit 5` (vern's shape). Real tam prose from vern, if it arrives, becomes the primary.
+- Refusal rule: a probe run on the Before binary, outside the trace, sets aside every request it cuts by a deadline, a work or memory cap or a timed-out parse (`max_choices` and `classes_capped` are deterministic and stay). It draws three times `-RequestCount` requests so the rest can still fill the unit. Any stop in a measured run on either side refuses the unit, naming the request and kind, never a word. The requests set aside that only After completes are counted as a completeness gain, apart from the verdict.
+- Answers must be identical between sides and repeats (minus id, hashes, times); a difference is named by request and field with counts only. A binary whose `--describe` or answers carry `laneChecks` counts (a build with `pg-rules/lane-checks`) is refused: build both sides with `-p pg-cli` just before measuring.
+- Per-request cost is the full run minus the first request alone. `-WordRepeat` is refused; raise `-RequestCount` to lift a per-word share under `-MinPerWordShare`.
+
 ## Expected wall per grammar (one side, 1 thread, loaded box)
 
 | grammar | wall |

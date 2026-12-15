@@ -20,6 +20,10 @@
 
   Refuses, naming why, when the PMC tasks are absent, the trace lost events, missed a process or a phase mark, a run exited
   nonzero, callgrind collected nothing inside the parse function, the subtracted load dwarfs the parse, or any word's status or signature differs between the binaries (reported as a count; no verdict).
+  -Command stems measures `pangloss serve` answering `stems` requests (proposals), -RequestCount per grammar and -WordsPerRequest words each (-StemsLimit caps choices; -UnknownOnly keeps the words the Before binary rejects),
+  PMC on Windows only, one request alone subtracted, the AMORTISED verdict as OVERALL. Requests the Before binary cuts (deadline, work or memory cap, timed-out parse) are set aside; a stop on either side in any measured run, or a binary
+  reporting lane-check counts, refuses. -WordRepeat is refused. Word text is never printed. See .claude/skills/land-an-optimization/sweep.md.
+
   Word text is never printed or kept: batch output goes to a temp directory that is deleted on exit.
 
   -Command screen measures `pangloss screen` (or `screen --query` when -Queries / the set names a queries file) the same way:
@@ -69,11 +73,17 @@ param(
     [Parameter(Mandatory)][string]$After,
     [string[]]$Grammars = @(),
     [string[]]$Words = @(),
-    [ValidateSet('batch', 'screen', 'suggest')][string]$Command = 'batch',
+    [ValidateSet('batch', 'screen', 'suggest', 'stems')][string]$Command = 'batch',
     # suggest only: typo counts per grammar and edit distance, edit distances to measure, and the typo generator's seed.
     [int]$TypoCount = 30,
     [string[]]$MaxEdits = @('1', '2'),
     [uint64]$Seed = 1059,
+    # stems only: requests per unit (at least 2), words per request (1 = one-word requests), and `limit` (0 = every choice found; absent from the request).
+    [int]$RequestCount = 30,
+    [int]$WordsPerRequest = 1,
+    [int]$StemsLimit = 0,
+    # stems only: keep only the words the Before binary's `check` rejects (the unknown words of a running text), judged once outside the trace.
+    [switch]$UnknownOnly,
     # screen only: one pangloss.screen-queries file per grammar ('' for none), or none at all.
     [string[]]$Queries = @(),
     # screen and suggest: grammar names from screen-grammars.json (or `gate` for tam, swh, sme, etu; `all`), read under -Root.
@@ -104,7 +114,7 @@ $ErrorActionPreference = 'Stop'
 
 
 function Start-BatchRun([string]$Exe, [string]$Grammar, [string]$WordList, [string]$OutTsv, [string]$ErrFile, [string]$OutFile, [string]$Tool, [string[]]$ToolArgs, [string]$Query = '') {
-    if ($Command -eq 'suggest') {
+    if ($Command -in 'suggest', 'stems') {
         $batch = @('serve', '--project', $Grammar) + $BatchArgs
         $file = $Exe
         $argList = $batch
@@ -160,27 +170,32 @@ try {
         $BatchArgs = @($BatchArgs) + @([IO.File]::ReadAllLines($BatchArgsFile) | Where-Object { $_ -ne '' })
     }
     $suggest = $Command -eq 'suggest'
+    $stems = $Command -eq 'stems'
     # `pwsh -File` hands `-MaxEdits 1,2` over as one string; $editList is the validated, de-duplicated int list.
     $editList = if ($suggest) { ConvertTo-MaxEditsList $MaxEdits } else { @() }
     # $oneWordFamily: the one-word-run family (screen and suggest): subtraction path, three verdicts, build check.
-    $oneWordFamily = $Command -in 'screen', 'suggest'
+    $oneWordFamily = $Command -in 'screen', 'suggest', 'stems'
     # `pwsh -File` hands `-Set tam,sme` over as one string.
     $Set = @($Set | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
-    if (-not $oneWordFamily -and ($Queries.Count -gt 0 -or $Set.Count -gt 0 -or $Root)) { throw '-Queries, -Set and -Root are for -Command screen or suggest' }
+    if (-not $oneWordFamily -and ($Queries.Count -gt 0 -or $Set.Count -gt 0 -or $Root)) { throw '-Queries, -Set and -Root are for -Command screen, suggest or stems' }
     if ($oneWordFamily -and $Set.Count -gt 0) {
         if ($Grammars.Count -gt 0 -or $Words.Count -gt 0 -or $Queries.Count -gt 0) { throw '-Set names its own grammars, words and queries; do not also pass -Grammars, -Words or -Queries' }
         if (-not $Root) { $Root = $env:PANGLOSS_SCREEN_COMPARE_ROOT }
         if (-not $Root) { throw '-Set needs -Root or PANGLOSS_SCREEN_COMPARE_ROOT: the private directory holding <name>\grammar.*, types.tsv and queries.json' }
         $resolved = Resolve-ScreenSet -Manifest ([IO.File]::ReadAllText((Join-Path $PSScriptRoot "instruction-compare/screen-grammars.json")) | ConvertFrom-Json) -Root $Root -Names $Set
         foreach ($note in $resolved.Notes) { Write-Host "instruction-compare: $note" }
-        $Grammars = $resolved.Grammars; $Words = $resolved.Words; $Queries = if ($NoQuery -or $suggest) { @() } else { $resolved.Queries }
+        $Grammars = $resolved.Grammars; $Words = $resolved.Words; $Queries = if ($NoQuery -or $suggest -or $stems) { @() } else { $resolved.Queries }
     }
-    if (-not $Grammars -or -not $Words) { throw '-Grammars and -Words are required (or -Set with -Command screen or suggest)' }
+    if (-not $Grammars -or -not $Words) { throw '-Grammars and -Words are required (or -Set with -Command screen, suggest or stems)' }
     if ($oneWordFamily -and $Queries.Count -gt 0 -and $Queries.Count -ne $Grammars.Count) { throw "-Queries has $($Queries.Count) path(s) for $($Grammars.Count) grammar(s); give one per grammar ('' for none)" }
     foreach ($q in @($Queries | Where-Object { $_ })) { if (-not (Test-Path -LiteralPath $q -PathType Leaf)) { throw "queries file not found: $q" } }
     if ($WordRepeat -lt 1 -or ($WordRepeat -gt 1 -and -not $oneWordFamily)) { throw '-WordRepeat is a positive count and is for -Command screen' }
     if ($suggest -and $WordRepeat -gt 1) { throw '-WordRepeat is not valid for -Command suggest: a repeated request finds its candidates in the session''s verdict cache, so its cost is not a request''s cost; raise -TypoCount instead' }
     if ($oneWordFamily -and $Backend -eq 'callgrind') { throw "-Command $Command is measured on Windows PMC only (owner ruling 2026-12-10); there is no callgrind toggle for it" }
+    if ($stems -and $WordRepeat -gt 1) { throw '-WordRepeat is not valid for -Command stems: a repeated request meets warm caches, so its cost is not a request''s cost; raise -RequestCount instead' }
+    if ($stems -and $RequestCount -lt 2) { throw '-RequestCount is at least 2: per-request is the full run minus the first request alone' }
+    if ($stems -and ($WordsPerRequest -lt 1 -or $WordsPerRequest -gt 500)) { throw '-WordsPerRequest is 1 to 500 (the protocol''s most words per request)' }
+    if ($stems -and $StemsLimit -lt 0) { throw '-StemsLimit is 0 (every choice found) or the most choices per word' }
     if ($suggest -and $TypoCount -lt 2) { throw '-TypoCount is at least 2: per-request is the full run minus the first request alone' }
     if ($Repeats -ne 0 -and $Repeats -lt 2) { throw '-Repeats must be at least 2: the verdict needs a variance from each side' }
     if ($Words.Count -ne 1 -and $Words.Count -ne $Grammars.Count) { throw "-Words has $($Words.Count) path(s) for $($Grammars.Count) grammar(s); give one per grammar, or one for all" }
@@ -218,8 +233,11 @@ try {
         $noFlush = $false
         if ($oneWordFamily) {
             # screen and suggest have neither --no-flush nor --phase-marks (suggest also needs the screen built in): the subtraction path always applies.
-            $need = if ($suggest) { @('serve', 'screen') } else { @('screen') }
+            $need = if ($suggest) { @('serve', 'screen') } elseif ($stems) { @('serve') } else { @('screen') }
             foreach ($exe in $Before, $After) {
+                if ($stems) {
+                    Assert-StemsDescribe -DescribeJson (Get-Describe $exe) -Exe $exe
+                }
                 foreach ($c in $need) {
                     if (-not (Test-DescribesCommand (Get-Describe $exe) $c)) { throw "binary does not list a $c command in --describe: $exe (build with --features foma-tools: pg.ps1 -Mode build -Package pg-cli -ReleaseFeatures, see .claude/skills/land-an-optimization/sweep.md)" }
                 }
@@ -280,6 +298,48 @@ try {
                 [IO.File]::WriteAllLines($reqFile, [string[]](New-SuggestRequestLines -Typos $typos -Edits $e))
                 $unitGrammars += $Grammars[$g]; $unitWords += $reqFile; $labels += "$gname E$e"
             }
+        }
+        $Grammars = $unitGrammars; $Words = $unitWords
+    }
+    if ($stems) {
+        # One unit per grammar: its own request file. Which requests are measured is judged once on the Before binary, outside the trace (the plan's refusal rule, R2-6).
+        if ($Words.Count -eq 1) { $Words = @($Words[0]) * $Grammars.Count }
+        $unitGrammars = @(); $unitWords = @(); $labels = @()
+        for ($g = 0; $g -lt $Grammars.Count; $g++) {
+            $gname = "$([IO.Path]::GetFileName([IO.Path]::GetDirectoryName($Grammars[$g])))\$([IO.Path]::GetFileName($Grammars[$g]))"
+            $all = @(Read-StemsWordList -Path $Words[$g])
+            if ($UnknownOnly) {
+                $ok = Invoke-ServeCheck $Before $Grammars[$g] $all $work "g$g-known"
+                $all = @(for ($i = 0; $i -lt $all.Count; $i++) { if (-not $ok[$i]) { $all[$i] } })
+                Write-Host "instruction-compare: $gname $($all.Count) unknown word(s) kept (-UnknownOnly)"
+            }
+            # Draw three times the requests wanted, so that requests the Before search cuts can be set aside and still leave -RequestCount.
+            $want = [Math]::Min($all.Count, 3 * $RequestCount * $WordsPerRequest)
+            if ($want -lt $RequestCount * $WordsPerRequest) { throw "${gname}: only $($all.Count) usable word(s) (1 to 64 characters, no spaces); need $($RequestCount * $WordsPerRequest) for $RequestCount request(s) of $WordsPerRequest" }
+            $pool = @($all | Select-Object -First $want)
+            $lines = @(New-StemsRequestLines -Words $pool -WordsPerRequest $WordsPerRequest -Limit $StemsLimit)
+            $probeSide = {
+                param($Exe, $Tag)
+                $f = Join-Path $work "probe-g$g-$Tag.jsonl"; $o = Join-Path $work "probe-g$g-$Tag.out"
+                [IO.File]::WriteAllLines($f, [string[]]$lines)
+                $pp = Start-Process -FilePath $Exe -ArgumentList (ConvertTo-ArgumentString (@('serve', '--project', $Grammars[$g]) + $BatchArgs)) -NoNewWindow -PassThru -RedirectStandardInput $f -RedirectStandardError "$o.err" -RedirectStandardOutput $o
+                Complete-Run $pp "stems probe run (g$g $Tag)"
+                return , @(Read-StemsAnswers $o)
+            }
+            $probeBefore = & $probeSide $Before 'before'
+            $keep = @(Select-StemsRequestsWithoutStop -Answers $probeBefore -Requests $lines.Count -Label "$gname before")
+            $dropped = @(0..($lines.Count - 1) | Where-Object { $keep -notcontains $_ })
+            if ($dropped.Count -gt 0) {
+                $kinds = @($dropped | ForEach-Object { Get-StemsStopKinds $probeBefore[$_] } | Sort-Object -Unique)
+                $probeAfter = & $probeSide $After 'after'
+                $gain = @($dropped | Where-Object { $probeAfter[$_].PSObject.Properties['results'] -and (Get-StemsStopKinds $probeAfter[$_]).Count -eq 0 }).Count
+                Write-Host "instruction-compare: $gname set aside $($dropped.Count) of $($lines.Count) request(s) that the Before binary cut ($($kinds -join ', ')); $gain of them the After binary completes (a completeness gain, reported here only, never counted in a verdict)"
+            }
+            if ($keep.Count -lt $RequestCount) { throw "${gname}: only $($keep.Count) of $($lines.Count) request(s) finish with no stop on the Before binary; need $RequestCount. Rerun on a quiet machine, raise --work-cap or --word-mem-cap-mib through -BatchArgs, or lower -RequestCount or -WordsPerRequest" }
+            $keep = @($keep | Select-Object -First $RequestCount)
+            $reqFile = Join-Path $work "requests-g$g.jsonl"
+            [IO.File]::WriteAllLines($reqFile, [string[]]@($keep | ForEach-Object { $lines[$_] }))
+            $unitGrammars += $Grammars[$g]; $unitWords += $reqFile; $labels += "$gname stems, $WordsPerRequest word(s) per request, $(if ($StemsLimit -gt 0) { "limit $StemsLimit" } else { 'unlimited' })"
         }
         $Grammars = $unitGrammars; $Words = $unitWords
     }
@@ -377,6 +437,7 @@ try {
     Write-Host "  $backendNote"
     Write-Host "  verdict: Welch's t, 95% interval, minimum effect $MinPercent%; the instrument check (-Before X -After X) is a separate run"
     if ($suggest) { Write-Host "  suggest: serve --project fed $TypoCount suggest request(s) per unit on stdin (maxEdits $($editList -join '/'), seed $Seed, timeoutMs 10000); each round also ran the first request alone per side (grammar load + screen build + one search); per-word = full run minus it" }
+    elseif ($stems) { Write-Host "  stems: serve --project fed $RequestCount stems request(s) per unit on stdin ($WordsPerRequest word(s) each, $(if ($StemsLimit -gt 0) { "limit $StemsLimit" } else { 'no limit' }), timeoutMs 10000); only requests the Before binary answers with no stop are measured, a run with any stop on either side is refused; each round also ran the first request alone per side (grammar load + one request); per-request = full run minus it" }
     elseif ($oneWordFamily) { Write-Host "  screen: $(if (@($Queries | Where-Object { $_ }).Count -gt 0) { 'with --query' } else { 'plain' }), --threads 1; each round also ran a one-word list per side (grammar load + cascade build); per-word = full run minus it" }
     elseif ($direct) { Write-Host '  parse phase counted directly; the grammar load is not in the figures' }
     else { Write-Host "  startup subtracted: each round also ran an empty word list per side; it is removed from that round's full run; a load above $MaxLoadRatio times the parse is refused" }
@@ -397,7 +458,7 @@ try {
                 }
             }
         }
-        $sigOf = { param($p) if ($suggest) { Read-SuggestSignatures $p } elseif ($oneWordFamily) { Read-ScreenSignatures $p } else { Read-BatchSignatures $p } }
+        $sigOf = { param($p) if ($stems) { Read-StemsSignatures $p } elseif ($suggest) { Read-SuggestSignatures $p } elseif ($oneWordFamily) { Read-ScreenSignatures $p } else { Read-BatchSignatures $p } }
         $sigBefore = & $sigOf $side.before.Full[0].Tsv
         $sigAfter = & $sigOf $side.after.Full[0].Tsv
         $cmp = Compare-BatchSignatures -Before $sigBefore -After $sigAfter
@@ -424,7 +485,9 @@ try {
         }
         $perWordProblem = $problem
         if ($oneWordFamily) {
-            if ($suggest) {
+            if ($stems) {
+                $buildProblem = Get-StemsJobsProblem -Jobs $mine
+            } elseif ($suggest) {
                 $buildProblem = $null
                 foreach ($j in ($mine | Sort-Object Side, Kind, Round)) {
                     $buildProblem = Get-SuggestRunProblem -Answers @(Read-SuggestAnswers $j.Tsv) -Label "$($j.Side) $($j.Kind) run (round $($j.Round))"
@@ -444,12 +507,12 @@ try {
                 100 * (($side[$s].Net | Measure-Object -Average).Average / $fullMean)
             }
             $share = ($shares | Measure-Object -Minimum).Minimum
-            if (-not $perWordProblem) { $perWordProblem = Get-PerWordShareProblem -SharePercent $share -MinPercent $MinPerWordShare -Repeated:($WordRepeat -gt 1) -Requests:$suggest }
+            if (-not $perWordProblem) { $perWordProblem = Get-PerWordShareProblem -SharePercent $share -MinPercent $MinPerWordShare -Repeated:($WordRepeat -gt 1) -Requests:($suggest -or $stems) -RaiseFlag $(if ($stems) { '-RequestCount' } else { '-TypoCount' }) }
         }
         $v = Get-InstructionVerdict -BeforeNet $side.before.Net -AfterNet $side.after.Net -DifferingWords $differing -MinPercent $MinPercent -Problem $perWordProblem
         if (-not $oneWordFamily) { $verdicts += $v.Verdict }
         Write-Host ''
-        Write-Host "grammar #$($g + 1) ($($labels[$g])), $($cmp.Words) $(if ($suggest) { 'requests' } else { 'words' }), status/signature differences: $($cmp.Differ) between sides, $repeatDiffs between repeats"
+        Write-Host "grammar #$($g + 1) ($($labels[$g])), $($cmp.Words) $(if ($suggest -or $stems) { 'requests' } else { 'words' }), status/signature differences: $($cmp.Differ) between sides, $repeatDiffs between repeats"
         if ($oneWordFamily) {
             $show = {
                 param([string]$Label, [double[]]$B, [double[]]$A, $Verdict)
@@ -462,9 +525,14 @@ try {
                     Write-Host "    VERDICT $($Verdict.Verdict)"
                 }
             }
-            if ($differing -gt 0) { foreach ($line in $(if ($suggest) { Get-SuggestDiffNote -Before $sigBefore -After $sigAfter } else { Get-ScreenDiffNote -Before $sigBefore -After $sigAfter })) { Write-Host "  differs: $line" } }
-            Write-Host ("  one-word run is {0:0.0}% of the full run; per-word share {1:0.0}% (refused below {2:0.#}%; {3} raises it)" -f (100 - $share), $share, $MinPerWordShare, $(if ($suggest) { '-TypoCount' } else { '-WordRepeat' }))
+            if ($differing -gt 0) { foreach ($line in $(if ($stems) { Get-StemsDiffNote -Before $sigBefore -After $sigAfter } elseif ($suggest) { Get-SuggestDiffNote -Before $sigBefore -After $sigAfter } else { Get-ScreenDiffNote -Before $sigBefore -After $sigAfter })) { Write-Host "  differs: $line" } }
+            Write-Host ("  one-word run is {0:0.0}% of the full run; per-word share {1:0.0}% (refused below {2:0.#}%; {3} raises it)" -f (100 - $share), $share, $MinPerWordShare, $(if ($stems) { '-RequestCount' } elseif ($suggest) { '-TypoCount' } else { '-WordRepeat' }))
             foreach ($s in 'before', 'after') {
+                if ($stems) {
+                    $tot = Get-StemsTotals -Answers @(Read-StemsAnswers $side[$s].Full[0].Tsv)
+                    Write-Host "  $s stems: no stop on any request; $($tot.Words) word(s) answered: choices $($tot.Choices), none $($tot.None), accepted $($tot.Accepted); $($tot.ChoiceCount) choice(s) in all (per full run)"
+                    continue
+                }
                 if ($suggest) {
                     $tot = Get-SuggestTotals -Answers @(Read-SuggestAnswers $side[$s].Full[0].Tsv)
                     Write-Host "  $s suggest: screen used on every request, candidatesTried $(Format-Count $tot.Tried) verified $(Format-Count $tot.Verified) screenedOut $(Format-Count $tot.ScreenedOut) (per full run)"
@@ -479,12 +547,12 @@ try {
             $totA = [double[]]@($side.after.Full | ForEach-Object Instructions)
             $vStart = Get-InstructionVerdict -BeforeNet $startB -AfterNet $startA -DifferingWords $differing -MinPercent $MinPercent -Problem $problem
             $vTotal = Get-InstructionVerdict -BeforeNet $totB -AfterNet $totA -DifferingWords $differing -MinPercent $MinPercent -Problem $problem
-            & $show $(if ($suggest) { 'build+load (grammar load + screen build + one request)' } else { 'build+load (grammar load + cascade build + one word)' }) $startB $startA $vStart
+            & $show $(if ($stems) { 'build+load (grammar load + one request)' } elseif ($suggest) { 'build+load (grammar load + screen build + one request)' } else { 'build+load (grammar load + cascade build + one word)' }) $startB $startA $vStart
             & $show 'per-word (full run minus the same round''s one-word run)' $side.before.Net $side.after.Net $v
             & $show 'total (full run)' $totB $totA $vTotal
             # suggest: the full run minus the first request alone covers the list's other requests, so per-request divides by one fewer; N counts requests.
-            $unit = if ($suggest) { 'requests' } else { 'words' }
-            $listN = $side.before.Full[0].InputWords - $(if ($suggest) { 1 } else { 0 })
+            $unit = if ($suggest -or $stems) { 'requests' } else { 'words' }
+            $listN = $side.before.Full[0].InputWords - $(if ($suggest -or $stems) { 1 } else { 0 })
             $vAmort = Get-AmortisedVerdict -StartBefore $startB -StartAfter $startA -NetBefore $side.before.Net -NetAfter $side.after.Net -ListWords $listN -Words $AmortiseWords -DifferingWords $differing -MinPercent $MinPercent -Problem $perWordProblem
             & $show "amortised over $AmortiseWords $unit (build+load + $AmortiseWords x per-$($unit.TrimEnd('s')), per round)" $vAmort.Before $vAmort.After $vAmort
             $breakEven = Get-BreakEvenWords -StartBefore $startB -StartAfter $startA -NetBefore $side.before.Net -NetAfter $side.after.Net -ListWords $listN
