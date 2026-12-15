@@ -498,10 +498,21 @@ mod costed_pool {
                     .filter(|c| c.edits == 2)
                     .map(|c| (c.cost, c.word.clone()))
                     .collect();
-                let one: HashMap<String, u64> = pool
+                // The edit-1 costs before any two-edit path lowers them, as the first pass gives them.
+                let first = costed(
+                    "abc",
+                    &a,
+                    &seen,
+                    &t,
+                    CostLimits {
+                        max_edits: 1,
+                        ..limits
+                    },
+                    &mut || false,
+                );
+                let one: HashMap<String, u64> = first
                     .candidates
                     .iter()
-                    .filter(|c| c.edits == 1)
                     .map(|c| (c.word.clone(), c.cost))
                     .collect();
                 let mut stream = CostedStream::new(one, (&a, &seen, &t), cap, || false);
@@ -511,7 +522,12 @@ mod costed_pool {
                 assert!(!stream.stopped());
                 assert!(stream.settle_below(u64::MAX));
                 for c in pool.candidates.iter().filter(|c| c.edits == 1) {
-                    assert_eq!(stream.edit1_cost(&c.word), Some(c.cost), "edit-1 {}", c.word);
+                    assert_eq!(
+                        stream.edit1_cost(&c.word),
+                        Some(c.cost),
+                        "edit-1 {}",
+                        c.word
+                    );
                 }
             }
         }

@@ -144,7 +144,10 @@ impl<F: FnMut() -> bool> Iterator for CostedStream<'_, F> {
                 .parents
                 .get(self.next)
                 .map_or(u64::MAX, |(_, base)| base + self.cheapest);
-            let final_cost = self.cheapest_pending().map(|(c, _)| c).filter(|c| *c < floor);
+            let final_cost = self
+                .cheapest_pending()
+                .map(|(c, _)| c)
+                .filter(|c| *c < floor);
             let Some(cost) = final_cost else {
                 if self.next >= self.parents.len() {
                     self.done = true;

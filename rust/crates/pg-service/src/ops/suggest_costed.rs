@@ -38,7 +38,11 @@ impl Search<'_> {
             },
         );
         let one: HashMap<String, u64> = if split {
-            first.candidates.iter().map(|c| (c.word.clone(), c.cost)).collect()
+            first
+                .candidates
+                .iter()
+                .map(|c| (c.word.clone(), c.cost))
+                .collect()
         } else {
             HashMap::new()
         };
@@ -124,11 +128,18 @@ impl Search<'_> {
     }
 
     /// Gives the edit-1 answers the cost a two-edit path leaves them and puts them in that order. A word at or under twice the cheapest edit cannot be undercut, so the stream is only run on for a dearer one.
-    fn settle_edit1_costs<F: FnMut() -> bool>(&mut self, stream: &mut candidates::CostedStream<'_, F>) {
+    fn settle_edit1_costs<F: FnMut() -> bool>(
+        &mut self,
+        stream: &mut candidates::CostedStream<'_, F>,
+    ) {
         let Some(start) = self.found.iter().position(|s| s.edits == 1) else {
             return;
         };
-        let end = start + self.found[start..].iter().take_while(|s| s.edits == 1).count();
+        let end = start
+            + self.found[start..]
+                .iter()
+                .take_while(|s| s.edits == 1)
+                .count();
         let nfd = |word: &str| -> String { word.nfd().collect() };
         if let Some(dearest) = self.found[start..end].iter().map(|s| s.cost_units).max() {
             stream.settle_below(dearest);
