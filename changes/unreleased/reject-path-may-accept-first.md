@@ -1,1 +1,1 @@
-- Rejected affix allomorphs are found sooner, so a spelling suggestion search that verifies many near misses spends about 15% fewer instructions per verify; readings and order are unchanged
+- Rejected affix allomorphs are found sooner, so a spelling suggestion search that verifies many near misses spends about 15% fewer instructions per verify; readings and order are unchanged (#1290)

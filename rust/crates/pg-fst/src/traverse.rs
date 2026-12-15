@@ -760,7 +760,7 @@ impl<'f> Transduce<'f> {
         self.may_accept_keeping(|_| true)
     }
 
-    /// `may_accept` as if every iterative segment for which `keep` is false had its star cleared; `keep` is asked at most once per optional iterative segment, so the caller need not copy the segments first.
+    /// `may_accept` as if every optional iterative segment for which `keep` is false had its star cleared; `keep` is asked at most once per optional iterative segment, so the caller need not copy the segments first.
     pub fn may_accept_keeping(&self, keep: impl Fn(&Segment) -> bool) -> (bool, u64) {
         let n = self.n();
         if n == 0 {
