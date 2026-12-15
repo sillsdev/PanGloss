@@ -127,4 +127,4 @@ there are none, no grammar total moves either, and only the shape can move the d
 capped at KEEP). The weights are fitted to callgrind in WSL, which the design calls provisional; the Windows
 counters read 1.5 to 2 times as many instructions for the same parse, and no per-word Windows count exists to
 fit against. Valgrind counts are compared only against Valgrind counts, with
-`std` hash keys pinned. The tool runs on Linux and WSL only; `perf stat` does not work under WSL.
+`std` hash keys pinned and mimalloc's time-based purge off (`MIMALLOC_PURGE_DELAY=-1`). The tool runs on Linux and WSL only; `perf stat` does not work under WSL.

@@ -227,8 +227,7 @@ function Measure-Set($ExePath, $s, $g, [System.Collections.IDictionary]$EnvVars,
         if ($rows.Count -gt 0 -and $null -eq $rows[0].Allocations) { throw "$($s.Name): the binary's counts have no allocations column" }
         $base = Join-Path $work "$Tag.cg"
         $cgArgs = @('--tool=callgrind', '--collect-atstart=no', '--toggle-collect=*cost_calibrate::parse_one', '--dump-after=*cost_calibrate::parse_one', '--dump-instr=no', "--callgrind-out-file=$base.%p.out", $ExePath, 'cost-calibrate', $g.Path, $s.Words, '--parse-only') + $s.Flags
-        $env:LD_PRELOAD = $shim
-        try { $ec = Invoke-Tool 'valgrind' $cgArgs (Join-Path $work "$Tag.cg.err") (Join-Path $work "$Tag.status.tsv") } finally { Remove-Item Env:LD_PRELOAD -ErrorAction SilentlyContinue }
+        $ec = Invoke-WithEnvironment -Environment (Get-CallgrindPinEnvironment -Shim $shim) -Body { Invoke-Tool 'valgrind' $cgArgs (Join-Path $work "$Tag.cg.err") (Join-Path $work "$Tag.status.tsv") }
         if ($ec -ne 0) { throw "$($s.Name): valgrind exited $ec" }
     } finally { foreach ($k in $EnvVars.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) } }
     $dumps = Get-DumpPaths -Paths @(Get-ChildItem -Path "$base.*" | ForEach-Object FullName) -Words $n
@@ -341,7 +340,7 @@ $doc = [ordered]@{
     measuredOn = (Get-Date -Format 'yyyy-MM-dd')
     conformance = [ordered]@{ repo = 'sillsdev/fieldworks-parser-conformance'; commit = $pin; folder = 'calibration/' }
     pangloss = [ordered]@{ commit = $pgHead; binarySha256 = (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash.ToLowerInvariant(); features = 'cost-calibration,foma-tools' }
-    backend = [ordered]@{ tool = $valgrind; collect = 'inside cost_calibrate::parse_one (the per-word parse, callees included), std hash keys pinned, one thread' }
+    backend = [ordered]@{ tool = $valgrind; collect = 'inside cost_calibrate::parse_one (the per-word parse, callees included), std hash keys pinned, mimalloc purge off, one thread' }
     weightsAtMeasure = (Get-CurrentWeights)
     sets = $manifestSets
 }

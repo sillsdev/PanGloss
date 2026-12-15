@@ -19,7 +19,7 @@
                The control must read neither GO nor NO-GO (regression) on any grammar; the change must read GO on at least one.
                -PairResult / -ControlResult read the saved stdout of earlier instruction-compare runs instead; they are bound to
                the manifest only by grammar file names and count, so the builds and word samples behind them are trusted.
-    b. refit   per-word instructions (Valgrind callgrind, std hash keys pinned) on the After build for the fit set, then
+    b. refit   per-word instructions (Valgrind callgrind, std hash keys pinned and mimalloc's time-based purge off) on the After build for the fit set, then
                `pangloss cost-calibrate --targets ... --counts-out` per grammar and `cost-calibrate --fit-counts` over all of them.
                The fit is exact least squares on relative error, solved once. It also reports how much worse the fit is with
                work, bytes, registers or allocator calls left out; the candidate is the free fit, rounded to a quarter.
@@ -85,8 +85,7 @@ function Invoke-Tool([string]$File, [string[]]$Arguments, [string]$Err, [string]
 }
 
 function Invoke-Pinned([scriptblock]$Body) {
-    $env:LD_PRELOAD = $script:Shim
-    try { & $Body } finally { Remove-Item Env:LD_PRELOAD -ErrorAction SilentlyContinue }
+    Invoke-WithEnvironment -Environment (Get-CallgrindPinEnvironment -Shim $script:Shim) -Body $Body
 }
 
 # The standing calibration set and the real-grammar totals, scored from stored counts: arithmetic only, report-only, never in the decision.
