@@ -1,11 +1,11 @@
-# 138: hc.dll tests a root's allomorph environments at each infix piece; PanGloss tests them over the whole root, in both directions
+# 138: hc.dll tests a root's or circumfix's allomorph environments at each piece; PanGloss tests them over the whole span, in both directions
 
 Kind: behavioural (C# defect, sillsdev/machine#630, confirmed reference defect).
-Status: temporary: remove when machine#630 lands and the oracle pin moves. Then delete this entry. Upstream: sillsdev/machine#630 (open; the fix in #631 was closed unmerged) and the suite cases named below in sillsdev/fieldworks-parser-conformance (fpc#121 at cad833e4), whose `status.yaml` `reference-defect` rows give the intended answers, derived from the #631 build on d492d100. Owner ruling 2026-12-03: a split root's allomorph environment is evaluated over the whole span, in both directions. Owner decision 2026-12-02: PanGloss gives the answer a fixed Machine will give.
+Status: temporary: remove when machine#630 lands and the oracle pin moves. Then delete this entry. Upstream: sillsdev/machine#630 (open; the fix in #631 was closed unmerged) and the suite cases named below in sillsdev/fieldworks-parser-conformance (fpc#121 at cad833e4), whose `status.yaml` `reference-defect` rows give the intended answers, derived from the #631 build on d492d100. Owner ruling 2026-12-03: a split root's allomorph environment is evaluated over the whole span, in both directions; the same ruling covers a circumfix's merged environment (PanGloss#1141). Owner decision 2026-12-02: PanGloss gives the answer a fixed Machine will give.
 
 Reference-defect rows: `edge-cases/infix-split-root-allomorph-environment`, `edge-cases/discontinuous-morph-environment` (sillsdev/machine#630).
 
-Words: `ginabas`, `ginabs`, `ginabasgabas` and the circumfix word `ðíóééïòêòëîì` (PanGloss still lacks it: PanGloss#1141) in the first fixture; `zuexbu`, `zuixdu` in the second.
+Words: `ginabas`, `ginabs`, `ginabasgabas` and the circumfix word `ðíóééïòêòëîì` (cell `circumfix`) in the first fixture; `zuexbu`, `zuixdu` in the second.
 
 ## Decision
 
@@ -15,6 +15,7 @@ PanGloss tests a root's own required environments and its disjunctive candidates
 
 | case | word | hc.dll today | PanGloss (intended) |
 |---|---|---|---|
+| `infix-split-root-allomorph-environment` (cell `circumfix`, one Require environment `/ V _ ... _ C`) | `ðíóééïòêòëîì` | no parse | `PRE+CIRC+ROOT+SUF\|ðíóééïòêòëîì` |
 | `infix-split-root-allomorph-environment` (`gabs / _ V`) | `ginabas` | no parse | `ROOT+INF\|ginabas` |
 | `infix-split-root-allomorph-environment` (`gabs / # _ #`) | `ginabas` | `ROOT+INF\|ginabas` | no parse |
 | same | `ginabs` | no parse | `ROOT+INF\|ginabs` |
@@ -28,7 +29,7 @@ PanGloss tests a root's own required environments and its disjunctive candidates
 
 ## Rust site
 
-`pg-rules/src/validity.rs`, `allomorphs_valid_impl`, the root arm's own environment check and disjunctive candidate loop, and `application_span`.
+`pg-rules/src/validity.rs`, `allomorphs_valid_impl`, the root arm's and the affix arm's own environment check and disjunctive candidate loop, and `application_span`. A circumfix's two halves are records of one application (`transfer.rs` mints one `application` for every run of an affix), so its merged environment is tested over their hull.
 
 ## Verification
 
@@ -36,4 +37,4 @@ The suite cases above (their rows graded on `intended` by `conformance_fixtures_
 
 ## Scope
 
-The hull applies to a root split into pieces. Circumfix pieces, the affix arm and the guessed-root arm keep per-piece spans. A `SubsumedChild` record takes its host's range, so it is never a piece of an application and keeps its per-record span (`MorphRecord::shares_application`; `word/tests.rs`). No grammar-level case reaches this, so it is pinned by a unit test only.
+The hull applies to a root split into pieces and to an affix whose runs are pieces of one application (a circumfix's prefix and suffix halves, an infix). The guessed-root arm keeps per-piece spans. A `SubsumedChild` record takes its host's range, so it is never a piece of an application and keeps its per-record span (`MorphRecord::shares_application`; `word/tests.rs`). No grammar-level case reaches this, so it is pinned by a unit test only.

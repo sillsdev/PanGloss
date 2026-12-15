@@ -4,6 +4,11 @@ use pg_grammar::load;
 use pg_parse::{Morpher, ParseOptions};
 use pg_rules::observations::{Decision, Recorder};
 
+const CIRCUMFIX_FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../conformance/edge-cases/infix-split-root-allomorph-environment/grammar.xml"
+);
+
 const DATA: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/data/infix-split-application"
@@ -18,7 +23,11 @@ impl Recorder for Silent {
 /// `word -> analyses` with the plain parser and again with an observation trace, which must agree.
 fn analyses(grammar: &str, word: &str) -> String {
     let xml = std::fs::read_to_string(format!("{DATA}/{grammar}.xml")).expect("grammar");
-    let grammar = std::sync::Arc::new(load(&xml).expect("load"));
+    analyses_of(&xml, word)
+}
+
+fn analyses_of(xml: &str, word: &str) -> String {
+    let grammar = std::sync::Arc::new(load(xml).expect("load"));
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let render = |analyses: &[(String, String)]| {
         if analyses.is_empty() {
@@ -53,6 +62,20 @@ fn analyses(grammar: &str, word: &str) -> String {
         "{grammar:?} {word}: tracing changed the answer"
     );
     plain
+}
+
+#[test]
+fn a_circumfix_environment_is_tested_over_the_whole_circumfix() {
+    // The Require environment `/ V _ ... _ C` describes the neighbours of the whole circumfix (fpc cell `circumfix`, machine#630, PanGloss#1141); hc.dll tests it at each piece and finds no parse.
+    let xml = std::fs::read_to_string(CIRCUMFIX_FIXTURE).expect("fpc fixture grammar");
+    assert_eq!(
+        analyses_of(&xml, "ðíóééïòêòëîì"),
+        "PRE_circumfix+CIRC_circumfix+ROOT_circumfix+SUF_circumfix|ðíóééïòêòëîì"
+    );
+    // Wrong left neighbour, wrong right neighbour and no neighbours still fail.
+    for word in ["ñîóééïòêòëîì", "ðíóééïòêòëìî", "óééïòêòë"] {
+        assert_eq!(analyses_of(&xml, word), "-", "{word}");
+    }
 }
 
 #[test]
