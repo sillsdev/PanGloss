@@ -102,7 +102,7 @@ impl Search<'_> {
                 s.cost_units = c;
             }
         }
-        tail.sort_by(|a, b| (a.cost_units, nfd(&a.word)).cmp(&(b.cost_units, nfd(&b.word))));
+        tail.sort_by_key(|a| (a.cost_units, nfd(&a.word)));
         let room = self.max.saturating_sub(start);
         let more = if tail.len() > room {
             tail.truncate(room);
