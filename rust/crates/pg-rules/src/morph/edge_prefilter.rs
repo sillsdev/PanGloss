@@ -153,11 +153,13 @@ mod tests {
                     for mask in 0..(1u32 << len) {
                         let mut segs: Vec<Segment> = (0..len)
                             .map(|i| {
-                                Segment::new(vec![if (bits / 3u32.pow(i as u32)) % 3 == 0 {
-                                    A
-                                } else {
-                                    B
-                                }])
+                                Segment::new(vec![
+                                    if (bits / 3u32.pow(i as u32)).is_multiple_of(3) {
+                                        A
+                                    } else {
+                                        B
+                                    },
+                                ])
                             })
                             .collect();
                         for (i, s) in segs.iter_mut().enumerate() {
