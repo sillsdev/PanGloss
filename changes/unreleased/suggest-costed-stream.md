@@ -1,0 +1,1 @@
+- `suggest` with a `costTable` streams edit-2 candidates into the verifier cheapest first instead of sorting the whole edit-2 pool before the first verify, so edit-2 answers arrive sooner under a short `timeoutMs`; a request that finishes answers in the same words, order and costs as before.
