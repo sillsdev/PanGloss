@@ -590,6 +590,13 @@ impl Session {
         self.screens.get(interrupt)
     }
 
+    /// Makes the screen's build add the template stage (`screen --template-stage on`). Call it before the first
+    /// `screen` or `prebuild_screen`; a build already started stays plain.
+    #[cfg(feature = "screen")]
+    pub fn use_template_stage(&self) {
+        self.screens.use_template_stage();
+    }
+
     /// Starts the screen's background build without waiting for it, so a long-lived host (`pangloss serve`) has it built
     /// or building before the first `screen` or `suggest` request. The same build as [`Session::screen`]'s, in the
     /// same slot; a refusal is reported by the first request that needs the screen. No-op if a build has started, and

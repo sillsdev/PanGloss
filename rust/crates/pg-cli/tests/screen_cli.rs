@@ -429,3 +429,71 @@ fn a_second_sigterm_in_a_row_ends_the_process_by_the_signal() {
         "the second SIGTERM must kill by signal"
     );
 }
+
+/// Three suffix templates of three slots: the stage turns `task` from yes to no.
+const STAGE_GRAMMAR: &str =
+    include_str!("../../pg-service/tests/data/screen-template-stage-grammar.xml");
+
+fn outcomes(dir: &Path) -> Vec<String> {
+    rows(dir)
+        .iter()
+        .map(|r| r["outcome"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn the_template_stage_is_off_unless_asked_and_off_equals_absent_byte_for_byte() {
+    let words = "taks\t1\ntask\t1\nta\t1\n";
+    let absent = tempfile::tempdir().unwrap();
+    assert!(run(absent.path(), STAGE_GRAMMAR, words, &[])
+        .status
+        .success());
+    let off = tempfile::tempdir().unwrap();
+    assert!(run(
+        off.path(),
+        STAGE_GRAMMAR,
+        words,
+        &["--template-stage", "off"]
+    )
+    .status
+    .success());
+    assert_eq!(
+        std::fs::read(absent.path().join("rows.jsonl")).unwrap(),
+        std::fs::read(off.path().join("rows.jsonl")).unwrap()
+    );
+    assert_eq!(outcomes(absent.path()), ["yes", "yes", "yes"]);
+    let build = &summary(absent.path())["build"];
+    assert_eq!(build["status"], "built");
+    assert!(build.get("templateStage").is_none(), "{build}");
+    assert!(summary(off.path())["build"].get("templateStage").is_none());
+}
+
+#[test]
+fn template_stage_on_turns_the_false_yes_to_no_and_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run(
+        dir.path(),
+        STAGE_GRAMMAR,
+        "taks\t1\ntask\t1\nta\t1\n",
+        &["--template-stage=on"],
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(outcomes(dir.path()), ["yes", "no", "yes"]);
+    assert_eq!(summary(dir.path())["build"]["templateStage"], "built");
+}
+
+#[test]
+fn template_stage_refuses_any_other_value_as_a_usage_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run(
+        dir.path(),
+        STAGE_GRAMMAR,
+        "ta\n",
+        &["--template-stage", "auto"],
+    );
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("--template-stage expects one of on|off"),
+        "{out:?}"
+    );
+}

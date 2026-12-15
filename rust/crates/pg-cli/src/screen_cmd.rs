@@ -14,6 +14,47 @@ use serde_json::{json, Value};
 use crate::cli_args::usage;
 use crate::cli_error;
 use crate::formats::SCREEN;
+use crate::surface::{out, FlagSpec};
+
+/// The flags `screen` declares, read by the shared parser and by `--describe`.
+pub(crate) const SCREEN_FLAGS: &[FlagSpec] = &[
+    out("write the pangloss.screen-row JSONL rows to this path (default stdout)"),
+    FlagSpec {
+        name: "--summary-out",
+        takes_value: true,
+        summary: "write the pangloss.screen summary JSON to this path (required)",
+    },
+    FlagSpec {
+        name: "--morphemes",
+        takes_value: true,
+        summary: "none (default); sets is refused until it is implemented",
+    },
+    FlagSpec {
+        name: "--threads",
+        takes_value: true,
+        summary: "screen the word list on this many threads, one screen each; the rows are the same in the same order (default: logical CPUs, at most 8)",
+    },
+    FlagSpec {
+        name: "--deadline-ms",
+        takes_value: true,
+        summary: "total wall-clock budget in milliseconds for the build and the run, counted from the start of the command (default: none); SIGTERM and SIGINT stop it the same way with stopReason cancelled. A stop during the build writes no rows; a stop during the run keeps the rows already written and the summary says how many words are done; never a no for an unscreened word; exit 0",
+    },
+    FlagSpec {
+        name: "--template-stage",
+        takes_value: true,
+        summary: "on or off (default off): on builds the survivor-only template stage for suffix-only template strata, which turns some false yes into no and never a word HermitCrab analyses; it costs start-up and per word on grammars with long templates (break-even in docs/formats/screen.md); off leaves every byte as before. CLI only: serve, the C ABI and wasm build the plain screen",
+    },
+    FlagSpec {
+        name: "--query",
+        takes_value: true,
+        summary: "a pangloss.screen-queries JSON file: each named query of objects (kind, id, mayBeAbsent) adds maybe, no or undecided, uses and affected to every row",
+    },
+    FlagSpec {
+        name: "--json",
+        takes_value: false,
+        summary: "on failure also print one pangloss.error document on stdout (it is always written to --summary-out once the paths are valid)",
+    },
+];
 
 /// The default for `--threads` is the logical CPUs up to this: each thread's working state adds to the peak memory, as in `batch`.
 const DEFAULT_THREAD_CAP: usize = 8;
@@ -162,6 +203,9 @@ fn screen_inner(
         ));
     }
 
+    // the shared parser has already refused any value but `on` or `off`
+    let template_stage = cli.value("--template-stage") == Some("on");
+
     let threads = match cli.value("--threads") {
         Some(text) => match text.parse::<usize>() {
             Ok(0) | Err(_) => return Err(usage("--threads must be a whole number >= 1")),
@@ -221,6 +265,9 @@ fn screen_inner(
         pg_parse::EngineConfig::cli(),
         LoadReport::default(),
     );
+    if template_stage {
+        session.use_template_stage();
+    }
     let load_seconds = load_started.elapsed().as_secs_f64();
 
     let build_started = Instant::now();

@@ -168,6 +168,7 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         "--spelling-marks" => at(repeated(TEXT), Experimental),
         // Enums
         "--morphemes" => with_default(choice(&["none", "sets"]), "none"),
+        "--template-stage" => with_default(choice(&["on", "off"]), "off"),
         "--engine" => with_default(choice(&["hc"]), "hc"),
         "--stats-profile" => choice(&["full", "word-only"]),
         "--stored-analyses" => with_default(choice(&["bounded", "all", "off"]), "bounded"),

@@ -57,8 +57,8 @@ pub struct BuildLimits {
     pub bytes: u64,
     /// Asked between construction operations; the default never stops a build.
     pub interrupt: Interrupt,
-    /// The second stage run on the words the plain screen answers `yes`.
-    pub template_stage: TemplateStage,
+    /// The template stage to build, or `None` (the default) for the plain screen alone.
+    pub template_stage: Option<TemplateStage>,
 }
 
 impl Default for BuildLimits {
@@ -66,7 +66,7 @@ impl Default for BuildLimits {
         BuildLimits {
             bytes: BuildMeter::default_limits().limits().0,
             interrupt: Interrupt::never(),
-            template_stage: TemplateStage::default(),
+            template_stage: None,
         }
     }
 }
@@ -74,6 +74,8 @@ impl Default for BuildLimits {
 /// How the template stage stands: the build's `templateStage` (`docs/formats/screen.md`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StageStatus {
+    /// Not asked for (`--template-stage off`, the default): the summary carries no `templateStage`.
+    Off,
     /// No stratum has suffix-only templates, so the stage would change nothing.
     None,
     /// Suffix-only templates exist but allow every rule sequence the plain zone does, so no stage is built.
@@ -89,6 +91,7 @@ impl StageStatus {
     /// The stable value of the summary's `build.templateStage`.
     pub fn code(&self) -> &str {
         match self {
+            StageStatus::Off => "off",
             StageStatus::None => "none",
             StageStatus::Vacuous => "none (vacuous)",
             StageStatus::ShortTemplates => "none (short templates)",
@@ -224,20 +227,21 @@ impl ScreenSession {
         limits: &BuildLimits,
         meter: &mut BuildMeter,
     ) -> Result<(Result<Screen, ScreenReason>, StageStatus), InterruptReason> {
-        let mut status = match template_stage_need(grammar) {
-            StageNeed::None => StageStatus::None,
-            StageNeed::Vacuous => StageStatus::Vacuous,
-            StageNeed::Short => StageStatus::ShortTemplates,
-            StageNeed::Binds => StageStatus::Built,
+        let mut status = match (limits.template_stage, template_stage_need(grammar)) {
+            (None, _) => StageStatus::Off,
+            (Some(_), StageNeed::None) => StageStatus::None,
+            (Some(_), StageNeed::Vacuous) => StageStatus::Vacuous,
+            (Some(_), StageNeed::Short) => StageStatus::ShortTemplates,
+            (Some(_), StageNeed::Binds) => StageStatus::Built,
         };
-        if status == StageStatus::Built {
+        if let (StageStatus::Built, Some(stage)) = (&status, limits.template_stage) {
             let built = build_cascade_staged(
                 grammar,
                 false,
                 meter,
                 FOMA_BUILD_UNITS,
                 OpCaps::SCREEN,
-                Some(limits.template_stage),
+                Some(stage),
             );
             match built {
                 Ok((layers, _)) => {
@@ -271,6 +275,7 @@ impl ScreenSession {
     /// The summary's `build` object: `refused` for a refused cascade or a refused screen.
     pub fn build_json(&self) -> Value {
         match &self.refusal {
+            None if self.stage == StageStatus::Off => json!({"status": "built"}),
             None => json!({"status": "built", "templateStage": self.stage.code()}),
             Some(refusal) => {
                 json!({"status": "refused", "reason": refusal.code, "detail": refusal.detail})

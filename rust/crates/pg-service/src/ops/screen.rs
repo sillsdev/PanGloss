@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use crate::bounds::Bounds;
 use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
-use crate::screen::{ScreenRow, Verdict, Word, QUERIES_SCHEMA, QUERIES_VERSION};
+use crate::screen::{ScreenRow, StageStatus, Verdict, Word, QUERIES_SCHEMA, QUERIES_VERSION};
 use crate::session::Session;
 use crate::StopReason;
 
@@ -266,7 +266,8 @@ pub(crate) fn run(
             status: "built",
             reason: None,
             detail: None,
-            template_stage: Some(screen.template_stage().code().into()),
+            template_stage: (*screen.template_stage() != StageStatus::Off)
+                .then(|| screen.template_stage().code().into()),
         },
         Some(refusal) => ScreenBuild {
             status: "refused",

@@ -3,6 +3,7 @@ use std::sync::Arc;
 use pg_cascade::screen::ScreenCaps;
 use pg_cascade::QueryCaps;
 use pg_foma::cascade_intersect::query::{resolve, QueryObject, QuerySpec};
+use pg_foma::cascade_intersect::TemplateStage;
 use pg_grammar::model::Grammar;
 use pg_parse::{Morpher, ParseOptions};
 
@@ -869,9 +870,33 @@ fn stage_run(session: &ScreenSession) -> (Vec<serde_json::Value>, serde_json::Va
     (rows, run.queries.unwrap())
 }
 
+/// A session built with the template stage on, as `screen --template-stage on` builds it.
+fn staged(xml: &str) -> ScreenSession {
+    ScreenSession::build_within(
+        Arc::new(grammar(xml)),
+        BuildLimits {
+            template_stage: Some(TemplateStage::default()),
+            ..BuildLimits::default()
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn the_template_stage_is_off_by_default_and_the_summary_says_nothing_of_it() {
+    let session = ScreenSession::build(Arc::new(grammar(STAGE_GRAMMAR)));
+    assert_eq!(session.build_json(), serde_json::json!({"status": "built"}));
+    let (rows, _) = stage_run(&session);
+    let outcomes: Vec<&str> = rows
+        .iter()
+        .map(|r| r["outcome"].as_str().unwrap())
+        .collect();
+    assert_eq!(outcomes, ["yes", "yes", "yes"]);
+}
+
 #[test]
 fn a_word_the_template_stage_turns_to_no_is_no_for_every_query() {
-    let session = ScreenSession::build(Arc::new(grammar(STAGE_GRAMMAR)));
+    let session = staged(STAGE_GRAMMAR);
     assert_eq!(session.build_json()["templateStage"], "built");
     let (rows, queries) = stage_run(&session);
     let outcomes: Vec<&str> = rows
@@ -894,9 +919,9 @@ fn the_build_reports_a_vacuous_template_stage_and_builds_none() {
         "morphologicalRules=\"mr0 mr1 mr2\"",
     );
     assert_ne!(vacuous, STAGE_GRAMMAR);
-    let session = ScreenSession::build(Arc::new(grammar(&vacuous)));
+    let session = staged(&vacuous);
     assert_eq!(session.build_json()["templateStage"], "none (vacuous)");
-    let plain = ScreenSession::build(Arc::new(grammar(ROOTS_GRAMMAR)));
+    let plain = staged(ROOTS_GRAMMAR);
     assert_eq!(plain.build_json()["templateStage"], "none");
 }
 
@@ -907,11 +932,11 @@ fn the_build_reports_short_templates_and_builds_no_stage() {
         "",
     );
     assert_ne!(short, STAGE_GRAMMAR);
-    let session = ScreenSession::build(Arc::new(grammar(&short)));
+    let session = staged(&short);
     assert_eq!(
         session.build_json()["templateStage"],
         "none (short templates)"
     );
-    let long = ScreenSession::build(Arc::new(grammar(STAGE_GRAMMAR)));
+    let long = staged(STAGE_GRAMMAR);
     assert_eq!(long.build_json()["templateStage"], "built");
 }
