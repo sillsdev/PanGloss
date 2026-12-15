@@ -413,7 +413,7 @@ fn run() -> ExitCode {
     force_allocation_failure_for_test();
     match args.get(1).map(String::as_str) {
         Some("--version") | Some("-V") => {
-            println!("pangloss {}", env!("CARGO_PKG_VERSION"));
+            build_info::print_version();
             ExitCode::SUCCESS
         }
         Some("--describe") => surface::run_describe(&args[2..]),

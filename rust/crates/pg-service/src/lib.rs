@@ -12,10 +12,10 @@
 /// The stack of a thread that runs a heavy parse or a screen build: the cascade recurses to the depth of a word's unapplication chain, past the default thread stack.
 pub const WORKER_STACK_BYTES: usize = 1 << 30;
 
-/// What the engine was built from, `pangloss/<version>+<git revision or unknown>`: the `build` of `ready.engine`, whichever adapter serves.
+/// What the engine was built from, `pangloss/<version>+<source digest or unknown>`: the `build` of `ready.engine`, whichever adapter serves.
 pub const ENGINE_BUILD: &str = env!("PANGLOSS_BUILD_INFO");
 
-/// The git revision of that build, or `unknown`.
+/// The digest of the `rust/` sources of that build, or `unknown`; a commit that changes no source does not change it, so it does not rebuild the engine (#1230).
 pub const BUILD_REVISION: &str = env!("PANGLOSS_BUILD_REVISION");
 
 pub mod bounds;

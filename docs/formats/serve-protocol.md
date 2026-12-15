@@ -36,13 +36,13 @@ After loading and compiling, one line:
 
 - `semantic`: the first 32 hex digits of `Snapshot::grammar_hash()`, the SHA-256 of every semantic snapshot field (project, feature systems, phonology, morphology, lexicon) except the conversion provenance. An fwdata or snapshot input has one; for HC XML, which has no snapshot, it is the hash of the file bytes. A text, a note or any other `.fwdata` change the import does not read leaves it unchanged.
 - `writingSystems`: the first 16 hex digits of the digest of the writing-system tags and the default vernacular writing system's exemplar characters (the sibling `WritingSystemStore/*.ldml` the import reads). `none` for HC XML.
-- `engineBuild`: the engine release and the first 12 digits of its source revision, `0.39.18+0123456789ab` (the whole build text when it has no revision).
+- `engineBuild`: the engine release and the first 12 hex digits of its source digest, `0.39.18+0123456789ab` (the whole build text when it has no digest).
 
 `configHash` is 16 hex digits of the hash of the effective options that change an answer: `limits` (`--work-cap`, `--word-timeout-ms`, `--word-mem-cap-mib`), guess roots (`--guess`, else the grammar's setting) and redundant-deletion pruning. Engine overrides are hashed only when one is set: if `capture_cap` differs from the named default, `always_enforce_final_templates` is set, or any `EngineSwitches` field is off its production value, the hash adds an `engine_overrides` term made of those three inputs (the `EngineSwitches` fields as one value). A named configuration at the defaults has no `engine_overrides` term, so its hash is unchanged. Per-request fields change what an answer shows, not what it is, and are not in it. The ids are opaque: compare for equality only. The id is the identity of the grammar and engine, not of one answer:
 
 - Do not cache a result that is not an answer under it: a `status` of `CAP`, `MEMCAP`, `TIMEOUT` or `SKIPPED`, or `complete:false`. `--word-timeout-ms` is wall-clock, so the same id can time out on a slower machine.
-- Do not cache across builds whose `engineBuild` ends in `+unknown`: a build with no git revision (a source tarball or vendored build) cannot tell its builds apart. Release builds always carry their revision.
-- A tree with uncommitted edits shares its `HEAD` revision, so a development build is not a cache key.
+- Do not cache across builds whose `engineBuild` ends in `+unknown`: a build made outside a git checkout (a source tarball or vendored build) cannot compute its source digest and cannot tell its builds apart. Release builds always carry it.
+- The part after `+` is a digest of the files that build the engine (each crate's sources, manifests and build script, `Cargo.lock` and the toolchain file, committed or not; tests, benches, examples and docs are left out), not a commit id: two commits with the same Rust sources share it, and an uncommitted edit changes it.
 - `grammarId` excludes added roots (a future lexicon op will have its own hash) and the developer environment switches (`HC_RSL`, `HC_ALT_YIELD`), which are not a contract.
 - `writingSystems` is a diagnostic part: it is a projection of the data `semantic` already hashes, so it never changes alone.
 - Stability: stable, additive within `schemaVersion` 4.

@@ -1,4 +1,4 @@
-//! The engine build id follows HEAD in a linked worktree whose target came from another worktree's build, as a restored build seed does (#1185).
+//! The engine build id follows the engine's sources, not HEAD, in a linked worktree whose target came from another worktree's build, as a restored build seed does (#1185, #1230).
 
 #![cfg(unix)]
 
@@ -82,12 +82,18 @@ fn stamp_old(dir: &Path, old: SystemTime) {
     }
 }
 
-fn expected(head: &str) -> String {
-    format!("pangloss/0.0.0+{head}")
+fn assert_digest_id(id: &str) {
+    let digest = id
+        .strip_prefix("pangloss/0.0.0+")
+        .unwrap_or_else(|| panic!("{id}"));
+    assert!(
+        digest.len() == 40 && digest.bytes().all(|b| b.is_ascii_hexdigit()),
+        "{id}"
+    );
 }
 
 #[test]
-fn the_build_id_follows_head_after_a_seeded_target_moves_into_a_new_worktree() {
+fn the_build_id_follows_sources_not_commits_after_a_seeded_target_moves_into_a_new_worktree() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("repo");
     let crate_rel = Path::new("rust/crates/fake");
@@ -116,8 +122,8 @@ fn the_build_id_follows_head_after_a_seeded_target_moves_into_a_new_worktree() {
             work.to_str().unwrap(),
         ],
     );
-    let seed_head = git(&work, &["rev-parse", "HEAD"]);
-    assert_eq!(build_id(&work.join(crate_rel)), expected(&seed_head));
+    let seed_id = build_id(&work.join(crate_rel));
+    assert_digest_id(&seed_id);
     let stash = tmp.path().join("stash");
     std::fs::rename(work.join(crate_rel).join("target"), &stash).unwrap();
     let old = tmp.path().join("wt/seed-old");
@@ -151,8 +157,7 @@ fn the_build_id_follows_head_after_a_seeded_target_moves_into_a_new_worktree() {
     );
 
     git(&work, &["commit", "-q", "--allow-empty", "-m", "one"]);
-    let head = git(&work, &["rev-parse", "HEAD"]);
-    assert_eq!(build_id(&package), expected(&head));
+    assert_eq!(build_id(&package), seed_id, "a commit alone leaves the id");
 
     let noop = cargo(&package, &["build", "--offline", "-v"]);
     let log = String::from_utf8_lossy(&noop.stderr);
@@ -165,7 +170,36 @@ fn the_build_id_follows_head_after_a_seeded_target_moves_into_a_new_worktree() {
         "a no-op rebuild compiles nothing: {log}"
     );
 
-    git(&work, &["commit", "-q", "--allow-empty", "-m", "two"]);
-    let head = git(&work, &["rev-parse", "HEAD"]);
-    assert_eq!(build_id(&package), expected(&head));
+    // A commit that touches no rust source recompiles nothing and keeps the id.
+    std::fs::write(work.join("notes.md"), "docs\n").unwrap();
+    git(&work, &["add", "notes.md"]);
+    git(&work, &["commit", "-q", "-m", "docs"]);
+    let docs = cargo(&package, &["build", "--offline", "-v"]);
+    let log = String::from_utf8_lossy(&docs.stderr);
+    assert!(
+        !log.contains("Compiling"),
+        "a docs commit compiles nothing: {log}"
+    );
+    assert_eq!(build_id(&package), seed_id);
+
+    // A test file in the crate is not an engine input.
+    std::fs::create_dir_all(package.join("tests")).unwrap();
+    std::fs::write(package.join("tests/t.rs"), "// a test\n").unwrap();
+    git(&work, &["add", "-A"]);
+    git(&work, &["commit", "-q", "-m", "test"]);
+    let tests = cargo(&package, &["build", "--offline", "-v"]);
+    let log = String::from_utf8_lossy(&tests.stderr);
+    assert!(
+        !log.contains("Compiling"),
+        "a test edit compiles nothing: {log}"
+    );
+    assert_eq!(build_id(&package), seed_id);
+
+    // An uncommitted source edit changes the id, and so does committing no further change to it.
+    std::fs::write(package.join("src/main.rs"), format!("{MAIN}// edited\n")).unwrap();
+    let edited = build_id(&package);
+    assert_digest_id(&edited);
+    assert_ne!(edited, seed_id);
+    git(&work, &["commit", "-qam", "edit"]);
+    assert_eq!(build_id(&package), edited);
 }
