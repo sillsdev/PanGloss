@@ -5,6 +5,8 @@
   <!-- bench:begin --> and <!-- bench:end --> in README.md and tools/bench/README.md, and writes the
   pitch deck's data file when docs/pitch exists. Use -Check to fail instead of writing when anything is stale.
   To add a run: drop its results.csv in a folder under -Results and point headline.json at it.
+  To refresh only PanGloss: run compare-hermitcrab.ps1 -PanGlossOnly (it reuses the stored Machine baseline, tools/bench/baseline)
+  per Machine version, and use those results.csv files as the run folders. See tools/bench/README.md, "The stored Machine baseline".
 #>
 param([Parameter(Mandatory)][string]$Results, [string]$PitchData, [string]$Root, [switch]$Check)
 $ErrorActionPreference = 'Stop'
