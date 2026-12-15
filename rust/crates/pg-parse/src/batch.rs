@@ -75,6 +75,17 @@ pub fn hc_parse_batch(
     words: &[String],
     max_threads: usize,
 ) -> Vec<BatchWordOutcome> {
+    hc_parse_batch_notify(morpher, words, max_threads, true, &|_, _| {})
+}
+
+/// `hc_parse_batch`, with `done(index, outcome)` called on the worker thread as soon as word `index` of `words` has its outcome, in completion order. `longest_first` keeps the longest-surface-first dispatch; without it words start in input order, so early results arrive early for a caller that writes rows in order.
+pub fn hc_parse_batch_notify(
+    morpher: &Morpher,
+    words: &[String],
+    max_threads: usize,
+    longest_first: bool,
+    done: &(dyn Fn(usize, &BatchWordOutcome) + Sync),
+) -> Vec<BatchWordOutcome> {
     let n = words.len();
     if n == 0 {
         return Vec::new();
@@ -82,7 +93,9 @@ pub fn hc_parse_batch(
 
     // Longest-surface-first dispatch order; sorting indices (not the words themselves) is what lets the result carry original position independent of this order.
     let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by_key(|&i| std::cmp::Reverse(words[i].chars().count()));
+    if longest_first {
+        order.sort_by_key(|&i| std::cmp::Reverse(words[i].chars().count()));
+    }
 
     let mut pool_builder = rayon::ThreadPoolBuilder::new().stack_size(WORKER_STACK_SIZE);
     if max_threads > 0 {
@@ -103,7 +116,9 @@ pub fn hc_parse_batch(
                 let start = Instant::now();
                 let outcome = morpher.parse_word(&words[orig_idx]);
                 let elapsed = start.elapsed();
-                *slot = Some(BatchWordOutcome { outcome, elapsed });
+                let finished = BatchWordOutcome { outcome, elapsed };
+                done(orig_idx, &finished);
+                *slot = Some(finished);
             });
     });
 

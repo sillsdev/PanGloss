@@ -28,7 +28,7 @@ pub mod source_identity;
 pub mod surface;
 pub mod why_not;
 
-pub use batch::{hc_parse_batch, BatchWordOutcome};
+pub use batch::{hc_parse_batch, hc_parse_batch_notify, BatchWordOutcome};
 pub use engine_config::EngineConfig;
 pub use identity::{AnalysisIdentity, IdentityError, MorphemeKey, IDENTITY_PROFILE};
 pub use morpher::options::{ParseOptions, ParseRun};

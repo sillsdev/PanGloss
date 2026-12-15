@@ -2,7 +2,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -283,4 +284,99 @@ fn text_trace_reports_work_for_finished_and_capped_words() {
 
     let json = parse_stdout(&[project, "da", "--trace", "--json"]);
     assert!(!String::from_utf8_lossy(&json.stdout).contains("\nwork:\t"));
+}
+
+// `--threads N` writes each finished row to `--out` as it goes, in input order (#1263).
+
+fn stream_command(dir: &Path, threads: &str) -> Command {
+    let mut command = Command::new(BIN);
+    command
+        .arg("batch")
+        .arg(fixture())
+        .arg(dir.join("words.txt"))
+        .arg("--out")
+        .arg(dir.join("out.tsv"))
+        .args(["--threads", threads])
+        .stderr(Stdio::null());
+    command
+}
+
+fn stream_words(count: usize) -> String {
+    const POOL: [&str; 6] = ["kat", "sod", "tat", "katatatat", "s", "sodsodsodsod"];
+    (0..count)
+        .map(|n| POOL[n % POOL.len()])
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn tsv_lines(path: &Path) -> Vec<String> {
+    fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| !line.ends_with("\tSTARTED"))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The row without its elapsed-ms column, which differs between runs.
+fn without_elapsed_ms(line: &str) -> String {
+    let mut fields: Vec<&str> = line.split('\t').collect();
+    fields.remove(2);
+    fields.join("\t")
+}
+
+#[test]
+fn rows_are_in_input_order_whatever_the_thread_count() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("words.txt"), stream_words(600)).unwrap();
+    assert!(stream_command(dir.path(), "1").status().unwrap().success());
+    let serial: Vec<String> = tsv_lines(&dir.path().join("out.tsv"))
+        .iter()
+        .map(|line| without_elapsed_ms(line))
+        .collect();
+    assert_eq!(serial.len(), 600);
+    assert!(stream_command(dir.path(), "4").status().unwrap().success());
+    let parallel: Vec<String> = tsv_lines(&dir.path().join("out.tsv"))
+        .iter()
+        .map(|line| without_elapsed_ms(line))
+        .collect();
+    for (n, line) in parallel.iter().enumerate() {
+        assert!(
+            line.starts_with(&format!("{n}\t")),
+            "row {n} out of order: {line}"
+        );
+    }
+    assert_eq!(parallel, serial);
+}
+
+#[test]
+fn a_killed_multi_thread_run_leaves_its_finished_rows_on_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let total = 3_000_000;
+    fs::write(dir.path().join("words.txt"), stream_words(total)).unwrap();
+    let out = dir.path().join("out.tsv");
+    let mut child = stream_command(dir.path(), "4").spawn().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while tsv_lines(&out).len() < 50 {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "the run ended before the test could kill it; raise the word count"
+        );
+        assert!(Instant::now() < deadline, "no rows reached --out in 120 s");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let rows = tsv_lines(&out);
+    assert!(
+        rows.len() >= 50 && rows.len() < total,
+        "{} rows",
+        rows.len()
+    );
+    // A prefix in input order; only the last line can be cut short by the kill.
+    let complete = &rows[..rows.len() - 1];
+    for (n, line) in complete.iter().enumerate() {
+        assert!(line.starts_with(&format!("{n}\t")), "row {n}: {line}");
+        assert_eq!(line.split('\t').count(), 5, "row {n}: {line}");
+    }
 }
