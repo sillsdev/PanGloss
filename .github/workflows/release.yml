@@ -613,6 +613,7 @@ jobs:
               "pangloss-alpine-arm64", "pangloss-alpine-arm64.sha256",
               "pangloss-linux-armhf", "pangloss-linux-armhf.sha256",
               "pangloss.exe", "pangloss.exe.sha256",
+              "pangloss-wasm.tgz", "pangloss-wasm.tgz.sha256",
               "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md.sha256",
           }
           assets = release.get("assets", [])

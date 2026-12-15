@@ -74,7 +74,7 @@ starts `.github/workflows/release.yml`, which requires that run to be green (a `
 that bypassed the queue) and polls only while it is still going. Release does not re-run lint, build + test or FST on that commit. Before building, release preflight confirms the tag commit is reachable
 from `origin/main`, the tag is annotated and matches the workspace version, `Cargo.lock` passes
 locked metadata validation, and the changelog has the version section. The workflow then runs
-`rust-gates.yml` with release gates only (version, WordMaker parity and conformance), builds and smoke-checks nine platform binaries (each runs `--version` and a tiny parse of a committed grammar; the Alpine ones inside an alpine container and the armhf one under qemu-user, see below), checks the release files and their values, and publishes a GitHub release on the existing tag. The release has these files, each with a `.sha256` file holding the bare lowercase hex digest:
+`rust-gates.yml` with release gates only (version, WordMaker parity and conformance), builds and smoke-checks nine platform binaries and the browser wasm package (each runs `--version` and a tiny parse of a committed grammar; the Alpine ones inside an alpine container and the armhf one under qemu-user, see below), checks the release files and their values, and publishes a GitHub release on the existing tag. The release has these files, each with a `.sha256` file holding the bare lowercase hex digest:
 
 | File | Target | GitHub-hosted runner |
 |---|---|---|
