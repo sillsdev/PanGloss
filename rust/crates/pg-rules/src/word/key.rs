@@ -16,6 +16,8 @@ pub struct WordKey {
     morphs: Vec<MorphKey>,
     stretched_ends: Vec<((AllomorphId, u16, u16), u32)>,
     non_heads: Vec<WordKey>,
+    /// Each consumed member's features: two compounding rules that state different forms for one member differ only here, and the member's stem name answers to them (divergence 142).
+    non_head_syn_fs: Vec<FeatureStruct>,
     non_head_app_index: i32,
     stratum: StratumId,
     root_allomorph: Option<AllomorphId>,
@@ -94,6 +96,12 @@ impl WordKey {
                 .iter()
                 .zip(w.non_heads())
                 .all(|(k, nh)| k.matches(nh))
+            && self.non_head_syn_fs.len() == w.non_heads().len()
+            && self
+                .non_head_syn_fs
+                .iter()
+                .zip(w.non_heads())
+                .all(|(k, nh)| *k == nh.syn_fs)
             && self.real_fs == w.real_fs
             && self.shape == *f.shape
     }
@@ -117,6 +125,7 @@ impl WordKey {
                 .collect(),
             stretched_ends: w.extras.stretched_ends().to_vec(),
             non_heads: w.non_heads().iter().map(Word::dedup_key).collect(),
+            non_head_syn_fs: w.non_heads().iter().map(|nh| nh.syn_fs.clone()).collect(),
             non_head_app_index: w.non_head_app_index,
             stratum: w.stratum,
             root_allomorph: w.root_allomorph,
