@@ -64,6 +64,8 @@ pub(super) fn ana_affix_cached_traced<const COLLECT_STATS: bool>(
     let table = crate::cache::owning_table_for_morpheme(g, rule.morpheme).unwrap_or(TableId(0));
     let (segs, node_of) = segs_of(g, table, &word.shape, false);
     record_analysis_segs_of(mstats);
+    // One scratch table per invocation: the rule's allomorphs share these segments and so repeat each constraint test.
+    let mtab = (rule.allomorphs.len() > 1).then(|| cache.match_table(segs.len()));
     let mut output = Vec::new();
     let mut reached: u32 = 0;
     for (i, allo) in rule.allomorphs.iter().enumerate() {
@@ -97,6 +99,8 @@ pub(super) fn ana_affix_cached_traced<const COLLECT_STATS: bool>(
                 fst,
                 &segs,
                 &node_of,
+                mtab.as_ref()
+                    .map(|t| (t, &*cache.allomorph(allo.id).ana_constraint_ids)),
                 &new_syn,
                 prune_disagreeing_copies,
                 None,
@@ -486,6 +490,7 @@ pub(super) fn ana_affix<const COLLECT_STATS: bool>(
             &fst,
             &segs,
             &node_of,
+            None,
             &new_syn,
             prune_disagreeing_copies,
             None,
@@ -533,6 +538,8 @@ pub(super) fn ana_affix_cached<const COLLECT_STATS: bool>(
     let table = crate::cache::owning_table_for_morpheme(g, rule.morpheme).unwrap_or(TableId(0));
     let (segs, node_of) = segs_of(g, table, &word.shape, false);
     record_analysis_segs_of(mstats);
+    // One scratch table per invocation: the rule's allomorphs share these segments and so repeat each constraint test.
+    let mtab = (rule.allomorphs.len() > 1).then(|| cache.match_table(segs.len()));
     let mut output = Vec::new();
     let mut reached: u32 = 0;
     for (i, allo) in rule.allomorphs.iter().enumerate() {
@@ -569,6 +576,8 @@ pub(super) fn ana_affix_cached<const COLLECT_STATS: bool>(
             fst,
             &segs,
             &node_of,
+            mtab.as_ref()
+                .map(|t| (t, &*cache.allomorph(allo.id).ana_constraint_ids)),
             &new_syn,
             prune_disagreeing_copies,
             recorder,
@@ -791,6 +800,7 @@ pub(super) fn ana_allomorph_matches(
     fst: &Fst,
     segs: &[Segment],
     node_of: &[usize],
+    constraint_table: Option<(&pg_fst::MatchTable, &[u32])>,
     carry: impl Fn(&mut Word),
     prune_disagreeing_copies: bool,
     recorder: Option<&dyn Recorder>,
@@ -807,9 +817,11 @@ pub(super) fn ana_allomorph_matches(
         .unif_closure_rows()
         .is_none();
     // Register-free acceptance pass first, on the raw segments with the stars `star_segs` would clear read as cleared (same verdict and charge, no copy): a rejection proves the traversal would find nothing, so the star copy and the run plan are skipped.
-    let (accepts, pass_work) = Transduce::new(fst, segs)
-        .anchored(true, true)
-        .may_accept_keeping(|s| lhs.star_repeats(&s.lanes));
+    let mut pass = Transduce::new(fst, segs).anchored(true, true);
+    if let Some((table, ids)) = constraint_table {
+        pass = pass.match_table(table, ids);
+    }
+    let (accepts, pass_work) = pass.may_accept_keeping(|s| lhs.star_repeats(&s.lanes));
     let mut paid = true;
     for _ in 0..pass_work {
         if !pg_fst::work::consume() {
@@ -888,6 +900,7 @@ pub(super) fn ana_affix_allomorph(
     fst: &Fst,
     segs: &[Segment],
     node_of: &[usize],
+    constraint_table: Option<(&pg_fst::MatchTable, &[u32])>,
     new_syn: &FeatureStruct,
     prune_disagreeing_copies: bool,
     recorder: Option<&dyn Recorder>,
@@ -901,6 +914,7 @@ pub(super) fn ana_affix_allomorph(
         fst,
         segs,
         node_of,
+        constraint_table,
         |w| {
             w.syn_fs = new_syn.clone();
             w.analysis_allomorph = Some(allo.id);

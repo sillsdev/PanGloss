@@ -24,13 +24,15 @@
 pub mod compile;
 mod fst;
 pub mod lanes;
+mod match_table;
 pub mod nfa;
 mod optimize;
 mod traverse;
 pub mod work;
 
 pub use compile::{CompileInput, CompileNode, ENTIRE_MATCH};
-pub use fst::{Arc, Fst, GroupClose, StateMeta};
+pub use fst::{Arc, Fst, GroupClose, MatchInput, StateMeta};
+pub use match_table::MatchTable;
 pub use traverse::result::{FstResult, Segment};
 pub use traverse::{profile, Transduce};
 

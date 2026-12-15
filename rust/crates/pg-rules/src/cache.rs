@@ -156,6 +156,8 @@ pub(crate) struct AllomorphCache {
     pub(crate) envs: Vec<(Option<EnvFst>, Option<EnvFst>)>,
     pub(crate) synth_lhs: Option<Box<(Fst, Vec<String>)>>,
     pub(crate) ana_lhs: Option<Box<(Fst, AnalysisLhs)>>,
+    /// Per constraint of `ana_lhs`'s automaton, its grammar-wide interned id (`RuleCache::constraint_count` bounds them); empty without `ana_lhs`.
+    pub(crate) ana_constraint_ids: Box<[u32]>,
 }
 
 /// One `RuleCache::prules` slot: which kind of compiled cache depends on the corresponding
@@ -196,6 +198,8 @@ pub struct RuleCache {
     mpr_dead_pairs: crate::pair_gate::MprDeadPairs,
     /// Whether analysis consults `mpr_dead_pairs`; pure speed, on by default.
     mpr_pair_gate: bool,
+    /// Distinct analysis arc constraints across every allomorph, interned once at build.
+    constraint_count: usize,
 }
 
 impl RuleCache {
@@ -222,11 +226,26 @@ impl RuleCache {
                 }
             })
             .collect();
-        let allomorphs = g
+        let mut allomorphs: Vec<AllomorphCache> = g
             .allomorph_owners
             .iter()
             .map(|owner| build_allomorph_cache(g, owner))
             .collect();
+        let mut pool: std::collections::HashMap<pg_fst::MatchInput, u32> = Default::default();
+        for a in &mut allomorphs {
+            if let Some(lhs) = a.ana_lhs.as_deref() {
+                a.ana_constraint_ids = lhs
+                    .0
+                    .constraints()
+                    .iter()
+                    .map(|c| {
+                        let next = pool.len() as u32;
+                        *pool.entry(c.clone()).or_insert(next)
+                    })
+                    .collect();
+            }
+        }
+        let constraint_count = pool.len();
         let compounds = g
             .mrules
             .iter()
@@ -253,6 +272,7 @@ impl RuleCache {
             edge_index_enabled: true,
             mpr_dead_pairs: crate::pair_gate::MprDeadPairs::build(g),
             mpr_pair_gate: true,
+            constraint_count,
         };
         let templates = (0..g.templates.len())
             .map(|t| RequiredSlotMaterial::build(g, TemplateId(t as u32), Some(&cache)))
@@ -328,6 +348,11 @@ impl RuleCache {
         }
     }
 
+    /// Scratch for one rule invocation over `segments`: answers each (constraint, segment) test once across the rule's allomorphs. Drop it with the segments.
+    pub(crate) fn match_table(&self, segments: usize) -> pg_fst::MatchTable {
+        pg_fst::MatchTable::new(self.constraint_count, segments)
+    }
+
     pub(crate) fn allomorph(&self, id: AllomorphId) -> &AllomorphCache {
         &self.allomorphs[id.0 as usize]
     }
@@ -349,6 +374,7 @@ fn build_allomorph_cache(g: &Grammar, owner: &AllomorphOwner) -> AllomorphCache 
                 envs: build_env_cache(g, table, &def.environments),
                 synth_lhs: None,
                 ana_lhs: None,
+                ana_constraint_ids: Box::default(),
             }
         }
         // `MorphRuleDef::affix_allomorphs` centralizes the AffixProcess/Realizational-both-own-AffixAllomorphDef fact, so this site doesn't need its own three-way match.
@@ -362,6 +388,7 @@ fn build_allomorph_cache(g: &Grammar, owner: &AllomorphOwner) -> AllomorphCache 
                 envs: build_env_cache(g, table, &def.environments),
                 synth_lhs: lhs.synth_lhs.map(Box::new),
                 ana_lhs: lhs.ana_lhs.map(Box::new),
+                ana_constraint_ids: Box::default(),
             }
         }
     }

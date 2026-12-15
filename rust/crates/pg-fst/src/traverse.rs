@@ -37,6 +37,8 @@ pub struct Transduce<'f> {
     interchange: Option<Interchange>,
     group_mask: Option<GroupEndMask<'f>>,
     tail_cutoff: bool,
+    /// Memoised constraint answers and the map from this automaton's constraint ids to the table's interned ids.
+    match_table: Option<(&'f crate::MatchTable, &'f [u32])>,
 }
 
 /// What `advance` needs to know about the arc beyond the arc itself.
@@ -66,6 +68,7 @@ impl<'f> Transduce<'f> {
             interchange: None,
             group_mask: None,
             tail_cutoff: true,
+            match_table: None,
         }
     }
 
@@ -105,6 +108,14 @@ impl<'f> Transduce<'f> {
                 end_ok,
                 optional_lead,
             });
+        }
+        self
+    }
+
+    /// Answer `may_accept`'s constraint tests from `table` (`ids[c]` is the table id of this automaton's constraint `c`); the answers and the work charge are the same as without it.
+    pub fn match_table(mut self, table: &'f crate::MatchTable, ids: &'f [u32]) -> Self {
+        if ids.len() == self.fst.constraints.len() {
+            self.match_table = Some((table, ids));
         }
         self
     }
@@ -821,7 +832,16 @@ impl<'f> Transduce<'f> {
                         if evaluated & bit == 0 {
                             evaluated |= bit;
                             work += 1;
-                            if self.fst.constraint(arc.constraint).matches(&seg.lanes) {
+                            let eval = || self.fst.constraint(arc.constraint).matches(&seg.lanes);
+                            let hit = match self.match_table {
+                                Some((t, ids)) => t.get_or_eval(
+                                    ids[arc.constraint.0 as usize] as usize,
+                                    self.phys(i),
+                                    eval,
+                                ),
+                                None => eval(),
+                            };
+                            if hit {
                                 matched |= bit;
                             }
                         }
