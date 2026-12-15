@@ -274,18 +274,24 @@ fn without_a_screen_the_search_stops_at_edit_one_and_says_so() {
         &session,
         json!({"word": "zoxdd", "maxEdits": 2, "timeoutMs": 10000}),
     );
-    let screen = answer["screen"].as_str().unwrap();
-    if screen == "used" {
-        assert_eq!(answer["maxEditsApplied"], 2, "{answer}");
-        assert_eq!(words(&answer), ["zod"], "{answer}");
-    } else {
-        assert!(
-            ["building", "absent", "refused"].contains(&screen),
-            "{answer}"
-        );
+    #[cfg(not(feature = "screen"))]
+    {
+        assert_eq!(answer["screen"], "absent", "{answer}");
         assert_eq!(answer["maxEditsApplied"], 1, "{answer}");
         assert_eq!(answer["results"][0]["status"], "none", "{answer}");
         assert_eq!(answer["results"][0]["complete"], true, "{answer}");
+    }
+    #[cfg(feature = "screen")]
+    {
+        let screen = answer["screen"].as_str().unwrap();
+        if screen == "used" {
+            assert_eq!(answer["maxEditsApplied"], 2, "{answer}");
+            assert_eq!(words(&answer), ["zod"], "{answer}");
+        } else {
+            // the build is a background thread, so a first answer may still be `building`; only `refused` is final
+            assert!(["building", "refused"].contains(&screen), "{answer}");
+            assert_eq!(answer["maxEditsApplied"], 1, "{answer}");
+        }
     }
     let zero = ask(&session, json!({"word": "kem", "maxEdits": 0}));
     assert_eq!(zero["maxEditsApplied"], 0, "{zero}");

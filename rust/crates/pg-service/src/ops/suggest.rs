@@ -1301,6 +1301,46 @@ mod tests {
             );
         }
 
+        /// A grammar session whose build has not been asked for yet.
+        fn cold() -> Session {
+            Session::open_hc_xml(GRAMMAR, EngineConfig::cli().with_guess(Some(true))).unwrap()
+        }
+
+        #[test]
+        fn a_suggest_during_the_build_says_building_and_caps_edits_at_one() {
+            let session = cold();
+            session.screen_builds().probe.hold_build(true);
+            let answer = ask(&session, json!({"word": "kt", "maxEdits": 2}));
+            assert_eq!(answer["screen"], "building", "{answer}");
+            assert_eq!(answer["maxEditsApplied"], 1, "{answer}");
+            session.screen_builds().probe.hold_build(false);
+            session.screen(&Interrupt::never()).unwrap();
+            let answer = ask(&session, json!({"word": "kt", "maxEdits": 2}));
+            assert_eq!(answer["screen"], "used", "{answer}");
+        }
+
+        #[test]
+        fn a_build_that_panicked_is_reported_failed_on_every_suggest() {
+            let session = cold();
+            session
+                .screen_builds()
+                .probe
+                .panic_build
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            let first = ask(&session, json!({"word": "kt", "maxEdits": 2}));
+            // the build thread may still be starting; a later ask finds its failure kept
+            assert!(
+                ["building", "failed"].contains(&first["screen"].as_str().unwrap()),
+                "{first}"
+            );
+            assert!(session.screen(&Interrupt::never()).is_err());
+            for _ in 0..2 {
+                let answer = ask(&session, json!({"word": "kt", "maxEdits": 2}));
+                assert_eq!(answer["screen"], "failed", "{answer}");
+                assert_eq!(answer["maxEditsApplied"], 1, "{answer}");
+            }
+        }
+
         #[test]
         fn a_suggest_never_waits_for_the_build_and_the_next_finds_the_screen() {
             let session =
