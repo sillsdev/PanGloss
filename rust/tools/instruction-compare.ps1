@@ -78,6 +78,8 @@ param(
     [int]$RequestCount = 30,
     [int]$WordsPerRequest = 1,
     [int]$StemsLimit = 0,
+    # stems only: keep only the words the Before binary's `check` rejects (the unknown words of a running text), judged once outside the trace.
+    [switch]$UnknownOnly,
     # screen only: one pangloss.screen-queries file per grammar ('' for none), or none at all.
     [string[]]$Queries = @(),
     # screen and suggest: grammar names from screen-grammars.json (or `gate` for tam, swh, sme, etu; `all`), read under -Root.
@@ -304,6 +306,11 @@ try {
         for ($g = 0; $g -lt $Grammars.Count; $g++) {
             $gname = "$([IO.Path]::GetFileName([IO.Path]::GetDirectoryName($Grammars[$g])))\$([IO.Path]::GetFileName($Grammars[$g]))"
             $all = @(Read-StemsWordList -Path $Words[$g])
+            if ($UnknownOnly) {
+                $ok = Invoke-ServeCheck $Before $Grammars[$g] $all $work "g$g-known"
+                $all = @(for ($i = 0; $i -lt $all.Count; $i++) { if (-not $ok[$i]) { $all[$i] } })
+                Write-Host "instruction-compare: $gname $($all.Count) unknown word(s) kept (-UnknownOnly)"
+            }
             # Draw three times the requests wanted, so that requests the Before search cuts can be set aside and still leave -RequestCount.
             $want = [Math]::Min($all.Count, 3 * $RequestCount * $WordsPerRequest)
             if ($want -lt $RequestCount * $WordsPerRequest) { throw "${gname}: only $($all.Count) usable word(s) (1 to 64 characters, no spaces); need $($RequestCount * $WordsPerRequest) for $RequestCount request(s) of $WordsPerRequest" }
