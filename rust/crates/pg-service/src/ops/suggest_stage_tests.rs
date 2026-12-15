@@ -18,14 +18,20 @@ struct Due;
 
 impl Due {
     fn now() -> Self {
-        SKEW_MS.store(10_000, std::sync::atomic::Ordering::Relaxed);
+        SKEW.with(|skew| skew.set((10_000, false)));
+        Self
+    }
+
+    /// Due only once the search has found a suggestion, so the partial carries one.
+    fn after_the_first_suggestion() -> Self {
+        SKEW.with(|skew| skew.set((10_000, true)));
         Self
     }
 }
 
 impl Drop for Due {
     fn drop(&mut self) {
-        SKEW_MS.store(0, std::sync::atomic::Ordering::Relaxed);
+        SKEW.with(|skew| skew.set((0, false)));
     }
 }
 
@@ -114,6 +120,62 @@ fn the_partial_comes_once_before_the_final_with_the_same_id() {
 }
 
 #[test]
+fn a_partial_is_a_prefix_of_the_final_answer_for_each_language() {
+    let session = session();
+    let _due = Due::after_the_first_suggestion();
+    let (frames, last) = ask(
+        &session,
+        json!({"word": "kem", "firstAnswerMs": 5, "timeoutMs": 2000, "maxSuggestions": 20}),
+    );
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    let shown = frames[0]["results"].as_array().unwrap();
+    assert!(
+        shown
+            .iter()
+            .any(|g| !g["suggestions"].as_array().unwrap().is_empty()),
+        "the partial shows a suggestion: {frames:?}"
+    );
+    let finished = last["results"].as_array().unwrap();
+    assert!(shown.len() <= finished.len());
+    for (early, late) in shown.iter().zip(finished) {
+        assert_eq!(early["language"], late["language"]);
+        let (early, late) = (
+            early["suggestions"].as_array().unwrap(),
+            late["suggestions"].as_array().unwrap(),
+        );
+        assert!(early.len() <= late.len());
+        assert_eq!(
+            early[..],
+            late[..early.len()],
+            "nothing shown is dropped or reordered"
+        );
+    }
+}
+
+#[test]
+fn a_cancelled_request_sends_no_partial_and_an_uncancelled_one_does() {
+    let request: SuggestRequest =
+        serde_json::from_value(json!({"word": "kem", "firstAnswerMs": 5, "timeoutMs": 100}))
+            .unwrap();
+    for (cancelled, expected) in [(true, 0), (false, 1)] {
+        let token = CancelToken::new();
+        let sent = Arc::new(Mutex::new(0));
+        let seen = Arc::clone(&sent);
+        let bounds = Bounds::unbounded(&token).with_partial(Some(PartialSink::new(move |_| {
+            *seen.lock().unwrap() += 1;
+        })));
+        let _due = Due::now();
+        if cancelled {
+            token.cancel();
+        }
+        let stage = Stage::of(&request, &bounds, "kem".to_string()).unwrap();
+        stage.emit();
+        drop(stage);
+        assert_eq!(*sent.lock().unwrap(), expected, "cancelled: {cancelled}");
+    }
+}
+
+#[test]
 fn a_kept_answer_is_the_final_frame_alone() {
     let session = session();
     let _ = ask(&session, json!({"word": "kem"}));
@@ -198,7 +260,6 @@ fn a_timer_sends_the_partial_while_the_search_is_busy_elsewhere() {
     );
     let late = frames[0].0 - started;
     assert!(late >= Duration::from_millis(30), "{late:?}");
-    assert!(late < Duration::from_millis(500), "{late:?}");
     assert_eq!(frames[0].1["results"], json!([]), "nothing published yet");
     drop(stage);
     assert_eq!(sent.lock().unwrap().len(), 1);

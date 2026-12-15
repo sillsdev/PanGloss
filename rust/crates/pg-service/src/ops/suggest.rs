@@ -285,6 +285,7 @@ pub fn describe() -> Value {
         "errors": ERROR_CODES,
         "stopReasons": StopReason::codes(&[StopReason::Deadline, StopReason::Cancelled, StopReason::MaxSuggestions, StopReason::WorkLimit, StopReason::Stage]),
         "stages": true,
+        "stageBound": if cfg!(target_arch = "wasm32") { "poll" } else { "timer" },
         "limits": {
             "maxSuggestions": MAX_SUGGESTIONS,
             "maxEdits": MAX_EDITS,

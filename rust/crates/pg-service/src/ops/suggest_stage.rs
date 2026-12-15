@@ -35,16 +35,32 @@ struct Shared {
     state: Mutex<State>,
     /// `State::sent`, readable without the lock on the search's hot path.
     sent: AtomicBool,
+    /// The request's cancel flag: a cancelled request sends no `partial`.
+    cancel: pg_fst::work::CancelFlag,
+    #[cfg(test)]
+    skew: Duration,
+    /// Test only: the skew counts once the search has published a suggestion, so the first poll after it sends a partial that has one.
+    #[cfg(test)]
+    skew_from_first_found: bool,
+    #[cfg(test)]
+    skewed: AtomicBool,
     wake: Condvar,
 }
 
 #[cfg(test)]
-static SKEW_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+thread_local! {
+    /// What the next `Stage::of` on this thread adds to the clock, and whether only after a first suggestion is published; per thread, so tests sharing a process do not meet.
+    static SKEW: std::cell::Cell<(u64, bool)> = const { std::cell::Cell::new((0, false)) };
+}
 
 impl Shared {
     fn elapsed(&self) -> Duration {
         #[cfg(test)]
-        let skew = Duration::from_millis(SKEW_MS.load(std::sync::atomic::Ordering::Relaxed));
+        let skew = if self.skew_from_first_found && !self.skewed.load(Ordering::Relaxed) {
+            Duration::ZERO
+        } else {
+            self.skew
+        };
         #[cfg(not(test))]
         let skew = Duration::ZERO;
         self.started.elapsed() + skew
@@ -57,7 +73,11 @@ impl Shared {
     /// Sends stage 1 if it is due and not yet sent, under the lock, so `finish` waits for a frame in flight.
     fn emit_if_due(&self) {
         let mut state = self.lock();
-        if state.sent || state.done || self.elapsed() < self.at {
+        if state.sent
+            || state.done
+            || self.cancel.load(Ordering::Relaxed)
+            || self.elapsed() < self.at
+        {
             return;
         }
         state.sent = true;
@@ -125,6 +145,13 @@ impl Stage {
                 current: None,
             }),
             sent: AtomicBool::new(false),
+            cancel: bounds.cancel_flag(),
+            #[cfg(test)]
+            skew: Duration::from_millis(SKEW.with(|skew| skew.get().0)),
+            #[cfg(test)]
+            skew_from_first_found: SKEW.with(|skew| skew.get().1),
+            #[cfg(test)]
+            skewed: AtomicBool::new(false),
             wake: Condvar::new(),
         });
         shared.emit_if_due();
@@ -147,6 +174,10 @@ impl Stage {
 
     /// The running group as it stands.
     pub(super) fn publish(&self, group: SuggestGroup) {
+        #[cfg(test)]
+        if !group.suggestions.is_empty() {
+            self.shared.skewed.store(true, Ordering::Relaxed);
+        }
         self.shared.lock().current = Some(group);
     }
 
