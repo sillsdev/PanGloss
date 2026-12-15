@@ -333,6 +333,38 @@ fn clearing_a_star_equals_a_cleared_copy_over_every_star_and_keep_mask() {
                                     format!("{:?}", copied.all_matches()),
                                     "matches: word {w:?} optional {optional} iterative {iterative} keep {keep_mask} anchors ({s},{e})"
                                 );
+                                // Production also asks for canonical tilings of optional runs; the gate reads the mask too.
+                                let run_end: Vec<u32> = (0..n)
+                                    .map(|i| {
+                                        if !raw[i].optional {
+                                            return 0;
+                                        }
+                                        let mut j = i;
+                                        while j < n && raw[j].optional {
+                                            j += 1;
+                                        }
+                                        j as u32
+                                    })
+                                    .collect();
+                                let arc_ok = vec![true; fst.arc_count()];
+                                let mut mask = StarMask::new(n);
+                                for (i, g) in raw.iter().enumerate() {
+                                    if g.iterative && !keep(g) {
+                                        mask.insert(i);
+                                    }
+                                }
+                                let borrowed = Transduce::new(&fst, raw.as_slice())
+                                    .anchored(s, e)
+                                    .clearing_stars(mask)
+                                    .interchangeable_runs(run_end.clone(), arc_ok.clone());
+                                let copied = Transduce::new(&fst, cleared.clone())
+                                    .anchored(s, e)
+                                    .interchangeable_runs(run_end, arc_ok);
+                                assert_eq!(
+                                    format!("{:?}", borrowed.all_matches()),
+                                    format!("{:?}", copied.all_matches()),
+                                    "tilings: word {w:?} optional {optional} iterative {iterative} keep {keep_mask} anchors ({s},{e})"
+                                );
                                 checked += 1;
                                 changed += usize::from(
                                     Transduce::new(&fst, raw.clone())

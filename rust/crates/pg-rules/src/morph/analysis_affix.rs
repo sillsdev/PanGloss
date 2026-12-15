@@ -260,12 +260,12 @@ pub(super) fn star_segs<'a>(
     lhs: &AnalysisLhs,
     buf: &'a mut Vec<Segment>,
 ) -> &'a [Segment] {
-    let keep = |s: &Segment| lhs.star_repeats(&s.lanes);
-    if !segs.iter().any(|s| s.iterative && !keep(s)) {
+    let Some(cleared) = cleared_stars(segs, lhs) else {
         return segs;
-    }
-    buf.extend(segs.iter().cloned().map(|mut s| {
-        s.iterative = s.iterative && keep(&s);
+    };
+    buf.extend(segs.iter().enumerate().map(|(i, s)| {
+        let mut s = s.clone();
+        s.iterative = s.iterative && !cleared.contains(i);
         s
     }));
     buf
