@@ -164,6 +164,42 @@ fn the_index_uses_the_shape_restored_by_a_deletion_rule() {
     assert!(csharp_port_common::morphs_set(&off).contains("47 sufUM PRES"));
 }
 
+/// A final-vowel deletion rule leaves an optional segment at the word edge in analysis, so the run test (not the single-segment one) decides these words.
+#[test]
+fn an_optional_word_edge_keeps_every_analysis_and_saves_matcher_work() {
+    let delete = r#"<MorphologicalRule id="del" requiredPartsOfSpeech="posV"><Name>del</Name><MorphemeId>PRES</MorphemeId>
+        <MorphologicalSubrules><MorphologicalSubrule id="delSub"><MorphologicalInput>
+          <PhoneticSequence id="1"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence>
+          <PhoneticSequence id="2"><SimpleContext naturalClass="ncV" /></PhoneticSequence>
+        </MorphologicalInput><MorphologicalOutput><CopyFromInput index="1" /></MorphologicalOutput>
+        </MorphologicalSubrule></MorphologicalSubrules></MorphologicalRule>"#;
+    let rules = format!(
+        "{}{}{}{delete}",
+        suffix("sufU", "u"),
+        suffix("sufD", "+d"),
+        suffix("sufS", "+s")
+    );
+    let g = std::sync::Arc::new(build_grammar("", "", &rules, "sufU sufD sufS del", ""));
+    let on = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .build(g.clone());
+    let off = pg_parse::EngineConfig::cli()
+        .with_work_cap(usize::MAX)
+        .with_switches(pg_parse::engine_config::EngineSwitches {
+            edge_prefilter: false,
+            ..Default::default()
+        })
+        .build(g.clone());
+    let (mut steps_on, mut steps_off) = (0, 0);
+    for word in ["tag", "tagd", "tags", "tagu", "sag", "sagd", "xyz"] {
+        let (a, b) = (on.parse_word(word), off.parse_word(word));
+        assert_eq!(sorted(a.analyses), sorted(b.analyses), "{word}");
+        steps_on += a.work_steps;
+        steps_off += b.work_steps;
+    }
+    assert!(steps_on < steps_off, "on={steps_on} off={steps_off}");
+}
+
 /// Parses the first `PANGLOSS_EDGE_SAMPLE` (default 120) words of each reference corpus with the prefilter off and on, and prints `work_steps` per corpus. Words that hit the work cap in either arm are left out of both.
 #[test]
 #[ignore = "needs the private reference corpora (PANGLOSS_CORPUS_ROOT); runner: rust/tools/pg.ps1 -Mode corpus-test -Package pg-parse -Filter the_prefilter_keeps_reference_corpus_analyses_and_reports_work_steps"]
