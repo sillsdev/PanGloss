@@ -3,22 +3,21 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
+use pg_featstruct::{FeatureStruct, FeatureValue};
 use pg_lexicon::Revision;
-use pg_parse::{MorphOccurrence, WordAnalysis};
+use pg_parse::{AnalysisProvenance, MorphOccurrence, SuppliedRoot, WordAnalysis};
 
 use crate::verdict::{Status, WordVerdict};
 
 /// The most verdicts a session keeps.
 pub(crate) const MAX_ENTRIES: usize = 131_072;
-/// The most estimated bytes the cached verdicts may hold (keys, bookkeeping and analyses).
+/// The most bytes the cached verdicts may hold, counted as an upper bound (keys, bookkeeping and everything an analysis owns).
 pub(crate) const MAX_BYTES: usize = 32 * 1024 * 1024;
 
 /// What one entry costs besides its word and verdict: a hash slot, a queue slot, the key's `Arc` header and the flag.
 const ENTRY_OVERHEAD: usize = 96;
 /// The heap of one revision string (`rev_<n>`), rounded up.
 const REVISION_HEAP: usize = 16;
-/// A feature structure's heap is not measured; this is the charge per analysis for it.
-const FEATURE_STRUCT_CHARGE: usize = 512;
 
 enum Slot {
     /// A finished search with no analysis and no stop: only the work count is worth keeping.
@@ -162,28 +161,74 @@ fn not_word(candidates_generated: usize, revision: Revision) -> WordVerdict {
     }
 }
 
-/// An estimate of the heap one cached verdict holds.
+/// An upper bound on the heap one cached verdict holds: capacities, not lengths, and shared feature entries are charged to every holder.
 pub(crate) fn verdict_bytes(verdict: &WordVerdict) -> usize {
     let strings: usize = verdict
         .analyses
         .iter()
         .map(|(morphemes, glosses)| {
-            2 * std::mem::size_of::<String>() + morphemes.len() + glosses.len()
+            2 * std::mem::size_of::<String>() + morphemes.capacity() + glosses.capacity()
         })
         .sum();
-    let structured: usize = verdict
-        .structured
+    let structured: usize = verdict.structured.iter().map(analysis_bytes).sum();
+    std::mem::size_of::<WordVerdict>()
+        + REVISION_HEAP
+        + verdict.analyses.capacity() * std::mem::size_of::<(String, String)>()
+        + strings
+        + verdict.structured.capacity() * std::mem::size_of::<WordAnalysis>()
+        + structured
+}
+
+fn analysis_bytes(analysis: &WordAnalysis) -> usize {
+    use std::mem::size_of;
+    let provenance = match &analysis.provenance {
+        AnalysisProvenance::Supplied { entry_id } => entry_id.capacity(),
+        AnalysisProvenance::SuppliedOverride {
+            entry_id,
+            overridden_grammar_entry_id,
+        } => entry_id.capacity() + overridden_grammar_entry_id.capacity(),
+        AnalysisProvenance::Grammar | AnalysisProvenance::Guessed => 0,
+    };
+    let roots: usize = analysis
+        .morpheme_roots
         .iter()
-        .map(|analysis: &WordAnalysis| {
-            std::mem::size_of::<WordAnalysis>()
-                + FEATURE_STRUCT_CHARGE
-                + analysis.morpheme_ids.len() * std::mem::size_of::<u32>()
-                + analysis.morph_occurrences.len() * std::mem::size_of::<MorphOccurrence>()
-                + analysis.morpheme_roots.len()
-                    * std::mem::size_of::<Option<pg_parse::SuppliedRoot>>()
-        })
+        .flatten()
+        .map(root_bytes)
         .sum();
-    std::mem::size_of::<WordVerdict>() + REVISION_HEAP + strings + structured
+    analysis.morpheme_ids.capacity() * size_of::<u32>()
+        + analysis.morph_occurrences.capacity() * size_of::<MorphOccurrence>()
+        + feature_struct_bytes(&analysis.syn_fs)
+        + analysis.mpr.heap_bytes()
+        + analysis.guessed_string.as_ref().map_or(0, String::capacity)
+        + analysis.supplied_root.as_ref().map_or(0, root_bytes)
+        + analysis.morpheme_roots.capacity() * size_of::<Option<SuppliedRoot>>()
+        + roots
+        + provenance
+}
+
+fn root_bytes(root: &SuppliedRoot) -> usize {
+    root.entry_id.capacity()
+        + root.realization_id.capacity()
+        + root.lexical_spelling.capacity()
+        + root.gloss.capacity()
+        + feature_struct_bytes(&root.syn_fs)
+        + root.mpr.heap_bytes()
+}
+
+/// The entries of a feature structure and of every complex value nested in it, plus the shared slice's two counters.
+fn feature_struct_bytes(fs: &FeatureStruct) -> usize {
+    if fs.is_empty() {
+        return 0;
+    }
+    2 * std::mem::size_of::<usize>()
+        + std::mem::size_of_val(fs.entries())
+        + fs.entries()
+            .iter()
+            .map(|(_, value)| match value {
+                FeatureValue::Complex(inner) => feature_struct_bytes(inner),
+                FeatureValue::Symbolic(_) => 0,
+            })
+            .sum::<usize>()
 }
 
 #[cfg(test)]

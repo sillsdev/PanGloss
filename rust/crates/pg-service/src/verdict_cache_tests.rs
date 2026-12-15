@@ -110,3 +110,67 @@ fn a_new_revision_drops_every_old_verdict() {
     assert!(cache.get(&old, "a").is_none());
     assert!(cache.get(&new, "b").is_some());
 }
+
+#[test]
+fn inserting_a_key_again_changes_nothing() {
+    let revision = Revision::initial();
+    let mut cache = VerdictCache::default();
+    cache.insert("a", not_word_verdict(&revision));
+    let bytes = cache.bytes();
+    cache.insert("a", verdict(Status::Accepted, 2, &revision));
+    assert_eq!(cache.len(), 1);
+    assert_eq!(cache.bytes(), bytes);
+    assert_eq!(
+        cache.get(&revision, "a").unwrap().status,
+        Status::Misspelled
+    );
+}
+
+#[test]
+fn eviction_ends_and_removes_one_when_every_word_was_hit() {
+    let revision = Revision::initial();
+    let mut cache = VerdictCache::default();
+    for index in 0..MAX_ENTRIES {
+        cache.insert(&format!("w{index}"), not_word_verdict(&revision));
+    }
+    for index in 0..MAX_ENTRIES {
+        assert!(cache.get(&revision, &format!("w{index}")).is_some());
+    }
+    cache.insert("new", not_word_verdict(&revision));
+    assert_eq!(cache.len(), MAX_ENTRIES);
+    assert!(cache.get(&revision, "new").is_some());
+}
+
+#[test]
+fn an_entry_larger_than_the_whole_byte_cap_is_refused() {
+    let revision = Revision::initial();
+    let mut huge = (*verdict(Status::Accepted, 1, &revision)).clone();
+    huge.analyses = vec![("m".repeat(MAX_BYTES + 1), String::new())];
+    let mut cache = VerdictCache::default();
+    cache.insert("kept", not_word_verdict(&revision));
+    cache.insert("huge", Arc::new(huge));
+    assert_eq!(cache.len(), 1, "the oversize entry was not stored");
+    assert!(cache.get(&revision, "huge").is_none());
+    assert!(
+        cache.get(&revision, "kept").is_some(),
+        "and nothing was evicted for it"
+    );
+}
+
+#[test]
+fn under_the_byte_cap_a_word_that_was_hit_outlives_unhit_ones() {
+    let revision = Revision::initial();
+    let mut cache = VerdictCache::default();
+    cache.insert("hit", verdict(Status::Accepted, 3, &revision));
+    for index in 0..20_000 {
+        cache.insert(
+            &format!("w{index}"),
+            verdict(Status::Accepted, 3, &revision),
+        );
+        if index % 100 == 0 {
+            assert!(cache.get(&revision, "hit").is_some());
+        }
+    }
+    assert!(cache.get(&revision, "hit").is_some());
+    assert!(cache.get(&revision, "w0").is_none());
+}
