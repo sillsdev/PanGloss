@@ -5,10 +5,10 @@
 //! a request-scoped literal preview ([`pg_lexicon::SuppliedLexiconRuntime::preview_morpher`]). Neither touches the
 //! session's lexicon, `configHash`, verdicts or verdict cache: guessing is a per-call parse option, not a session setting.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use pg_lexicon::{
-    preview_root, ClassSignature, PreviewCandidate, SignatureId, SuppliedLexiconRuntime,
+    preview_root, ClassInfo, ClassSignature, PreviewCandidate, SignatureId, SuppliedLexiconRuntime,
 };
 use pg_parse::{Morpher, ParseOptions, ParseOutcome, ParseRun, WordAnalysis};
 use serde::{Deserialize, Serialize};
@@ -188,6 +188,17 @@ pub struct StemClass {
     pub proper_noun: Option<bool>,
 }
 
+/// A class of `inventory.stemClasses`: the class and its static info.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct StemClassEntry {
+    #[serde(flatten)]
+    pub class: StemClass,
+    /// What names the class for a user: its name, the parts of it, and example roots. `stems` answers carry the same object once per class in `classInfo`.
+    pub info: ClassInfo,
+}
+
 impl StemClass {
     pub(crate) fn new(grammar: &pg_grammar::model::Grammar, signature: ClassSignature) -> Self {
         let proper = signature
@@ -207,7 +218,18 @@ impl StemClass {
 #[serde(untagged)]
 pub enum StemsBody {
     Proposals(StemsBatch),
-    Preview(StemsAnswer),
+    Preview(StemsPreview),
+}
+
+/// The answer to a preview: the word's answer and the info of its class.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct StemsPreview {
+    #[serde(flatten)]
+    pub answer: StemsAnswer,
+    /// The info of each class a choice names, by `class.id`; `{}` when there are no choices.
+    pub class_info: BTreeMap<SignatureId, ClassInfo>,
 }
 
 /// The answer to proposals: one result per word asked, in input order.
@@ -222,6 +244,8 @@ pub struct StemsBatch {
     /// `deadline` or `cancelled` when the request stopped early.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<StopReason>,
+    /// The info of every class a choice in `results` names, once each, by `class.id`; `{}` when there are no choices.
+    pub class_info: BTreeMap<SignatureId, ClassInfo>,
 }
 
 /// One word's answer: `status` and `choices`, up to `limit` of them for a proposal and at most one for a preview.
@@ -262,6 +286,7 @@ const CLASS_FIELDS: [&str; 7] = [
     "entryCount",
     "properNoun",
 ];
+const CLASS_INFO_FIELDS: [&str; 3] = ["name", "parts", "sampleRoots"];
 const PARSE_FIELDS: [&str; 2] = ["morphemes", "rootIndex"];
 
 /// The `interfaces.serveOps.stems` capability object.
@@ -275,6 +300,7 @@ pub fn describe() -> Value {
         "statuses": ["choices", "none", "accepted"],
         "reasons": ["already_parses"],
         "choice": {"fields": CHOICE_FIELDS, "class": CLASS_FIELDS, "parse": PARSE_FIELDS},
+        "classInfo": {"keyedBy": "classes[].id, byte for byte", "fields": CLASS_INFO_FIELDS},
         "errors": ERROR_CODES,
         "stopReasons": StopReason::codes(&[
             StopReason::Deadline,
@@ -724,8 +750,9 @@ pub(crate) fn run(
         let mut run = new_run();
         let nfd: String = word.nfd().collect();
         let (word, form) = searched_form(&mut run, &morpher, &nfd);
-        return preview(session, lexicon, &mut run, &word, form, stem, class)
-            .map(StemsBody::Preview);
+        let answer = preview(session, lexicon, &mut run, &word, form, stem, class)?;
+        let class_info = class_info_of(lexicon, std::slice::from_ref(&answer));
+        return Ok(StemsBody::Preview(StemsPreview { answer, class_info }));
     }
     let words = request.words.as_deref().unwrap_or_default();
     let limit = request.limit;
@@ -767,11 +794,33 @@ pub(crate) fn run(
         }
         results.push(answer);
     }
+    let class_info = class_info_of(lexicon, &results);
     Ok(StemsBody::Proposals(StemsBatch {
         results,
         complete: stop.is_none(),
         stop_reason: stop,
+        class_info,
     }))
+}
+
+/// The info of each distinct class the answers' choices name, once each: the runtime's table for the current revision, cut to the classes used.
+fn class_info_of(
+    lexicon: &SuppliedLexiconRuntime,
+    answers: &[StemsAnswer],
+) -> BTreeMap<SignatureId, ClassInfo> {
+    let infos = lexicon.class_infos();
+    let mut used = BTreeMap::new();
+    for class in answers
+        .iter()
+        .flat_map(|answer| &answer.choices)
+        .flat_map(|choice| &choice.classes)
+    {
+        let id = &class.signature.id;
+        if let Some(info) = infos.get(id) {
+            used.entry(id.clone()).or_insert_with(|| info.clone());
+        }
+    }
+    used
 }
 
 #[cfg(test)]

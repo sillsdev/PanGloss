@@ -32,3 +32,4 @@ One line per regeneration: the reason, then the digest of the fixtures it produc
 - spelling marks add export-spelling-marks and --spelling-marks to describe (changes/unreleased/1114-spelling-marks-source.md) (fixtures sha256 b02fa1a99c681b1c62ba0ce139eb3bfd40d626fb9ea01c580bad61a5b82e9ab5)
 - stems answers one choice per stem with ranked classes, limit optional (changes/unreleased/1256-stems-one-choice-per-stem.md, #1256) (fixtures sha256 e0c9e7e13b931957abe42b9357b591dabd8b43d8453becdbfe521afd35683014)
 - screen gains --template-stage on|off (#1170) (fixtures sha256 db3c34613ff094e211b19fb63873c2801dc77d84b6c5fe3713640ad19ecd4f6d)
+- 1262 stems classInfo (pins re-cut after rebase on #1170) (fixtures sha256 2a31f51f5c1c6798e74a53e7c11c7764b3742b166b827b29bc3d6c8e68715134)

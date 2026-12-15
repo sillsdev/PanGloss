@@ -1636,7 +1636,8 @@
                   "mpr",
                   "canonicalEncoding",
                   "entryCount",
-                  "properNoun"
+                  "properNoun",
+                  "info"
                 ],
                 "stopReasons": [
                   "work_limit",
@@ -1895,6 +1896,14 @@
                     "morphemes",
                     "rootIndex"
                   ]
+                },
+                "classInfo": {
+                  "fields": [
+                    "name",
+                    "parts",
+                    "sampleRoots"
+                  ],
+                  "keyedBy": "classes[].id, byte for byte"
                 },
                 "defaults": {
                   "timeoutMs": 1000

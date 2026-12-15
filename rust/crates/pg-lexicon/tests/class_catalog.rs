@@ -198,3 +198,47 @@ fn authored_mpr_signatures_survive_wide_numeric_reindexing() {
     assert_eq!(before.signatures(), after.signatures());
     assert_eq!(after.len(), 2);
 }
+
+fn info_for(catalog: &ClassCatalog) -> Vec<(String, Vec<String>)> {
+    catalog
+        .infos_with(std::iter::empty())
+        .into_iter()
+        .map(|(_, info)| (info.name, info.sample_roots))
+        .collect()
+}
+
+#[test]
+fn class_info_names_the_class_and_picks_at_most_three_distinct_roots_in_grammar_order() {
+    let grammar = load(
+        [
+            entry("e1", "b", r#"ruleFeatures="mprA""#, "", ""),
+            entry("e2", "a", r#"ruleFeatures="mprA""#, "", ""),
+            entry("e3", "b", r#"ruleFeatures="mprA""#, "", ""),
+            entry("e4", "ab", r#"ruleFeatures="mprA""#, "", ""),
+            entry("e5", "bb", r#"ruleFeatures="mprA""#, "", ""),
+            entry("e6", "a", r#"ruleFeatures="mprB""#, "", ""),
+        ]
+        .concat(),
+    );
+    let catalog = ClassCatalog::from_grammar(&grammar).unwrap();
+    let again = ClassCatalog::from_grammar(&grammar).unwrap();
+    assert_eq!(
+        info_for(&catalog),
+        info_for(&again),
+        "deterministic across loads"
+    );
+    let infos = catalog.infos_with(std::iter::empty());
+    assert_eq!(infos.len(), 2);
+    let mut rooted: Vec<_> = infos.iter().map(|(_, i)| i.sample_roots.clone()).collect();
+    rooted.sort();
+    assert_eq!(rooted, vec![vec!["a"], vec!["b", "a", "ab"]]);
+    for (_, info) in &infos {
+        assert_eq!(info.name, "noun", "no inflection class: the part of speech");
+        assert_eq!(info.parts[0].id, "posN");
+        assert!(info
+            .parts
+            .iter()
+            .skip(1)
+            .all(|p| p.kind == pg_lexicon::ClassPartKind::RuleFeature));
+    }
+}

@@ -1,8 +1,8 @@
 use crate::{
-    AddRequest, ClassCatalog, ClassSignature, Clock, EntryAuthority, EntryId, ExpectedRevision,
-    IdSource, MutationResult, OsIdSource, RemoveRequest, Revision, SetAuthorityRequest,
-    SetGlossLanguageRequest, SignatureId, StructuredError, SuppliedEntry, UpdateRequest, UtcClock,
-    ValidationState,
+    AddRequest, ClassCatalog, ClassInfo, ClassSignature, Clock, EntryAuthority, EntryId,
+    ExpectedRevision, IdSource, MutationResult, OsIdSource, RemoveRequest, Revision,
+    SetAuthorityRequest, SetGlossLanguageRequest, SignatureId, StructuredError, SuppliedEntry,
+    UpdateRequest, UtcClock, ValidationState,
 };
 use pg_grammar::model::Grammar;
 use pg_parse::{Morpher, ParseOutcome, RootAuthority, SuppliedRoot, SuppliedRootOverlay};
@@ -100,6 +100,9 @@ impl LexiconSnapshot {
     }
 }
 
+/// The class infos of one revision, shared.
+pub type ClassInfos = Arc<BTreeMap<SignatureId, ClassInfo>>;
+
 pub struct SuppliedLexiconRuntime {
     pub(crate) grammar: Arc<Grammar>,
     catalog: ClassCatalog,
@@ -114,6 +117,8 @@ pub struct SuppliedLexiconRuntime {
     engine: Mutex<Option<(Revision, Arc<Morpher>)>>,
     /// The wildcard parser: a compiled artifact, one per open grammar and revision, not a memo (#1256).
     wildcard_engine: Mutex<Option<(Revision, Arc<Morpher>)>>,
+    /// The class infos of one revision: a table built from the catalog and the active added stems when the revision first asks, replaced when it moves. A per-revision artifact, not a memo; bounded by three roots per class.
+    class_infos: Mutex<Option<(Revision, ClassInfos)>>,
     /// How many wildcard parsers were built, for the test that one serves many requests.
     #[cfg(any(test, feature = "test-hooks"))]
     wildcard_builds: std::sync::atomic::AtomicUsize,
@@ -194,6 +199,7 @@ impl SuppliedLexiconRuntime {
             state: RwLock::new(Arc::new(snapshot)),
             engine: Mutex::new(None),
             wildcard_engine: Mutex::new(None),
+            class_infos: Mutex::new(None),
             #[cfg(any(test, feature = "test-hooks"))]
             wildcard_builds: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(any(test, feature = "test-hooks"))]
@@ -338,6 +344,39 @@ impl SuppliedLexiconRuntime {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         *cached = Some((snapshot.revision().clone(), Arc::clone(&morpher)));
         Ok(morpher)
+    }
+
+    /// The info of every class of the catalog at the current lexicon revision: the sample roots are the grammar's own, then the added stems of the class. Built once per revision and shared.
+    pub fn class_infos(&self) -> ClassInfos {
+        let snapshot = self.snapshot();
+        let mut cached = self
+            .class_infos
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((revision, infos)) = cached.as_ref() {
+            if revision == snapshot.revision() {
+                return Arc::clone(infos);
+            }
+        }
+        let added: Vec<(SignatureId, &str)> = snapshot
+            .roots
+            .values()
+            .filter_map(|root| {
+                let (_, signature) = root.realization_id.rsplit_once(':')?;
+                Some((
+                    SignatureId::parse(signature).ok()?,
+                    root.lexical_spelling.as_str(),
+                ))
+            })
+            .collect();
+        let infos: ClassInfos = Arc::new(
+            self.catalog
+                .infos_with(added.iter().map(|(id, stem)| (id, *stem)))
+                .into_iter()
+                .collect(),
+        );
+        *cached = Some((snapshot.revision().clone(), Arc::clone(&infos)));
+        infos
     }
 
     /// How many wildcard parsers this runtime has built.
