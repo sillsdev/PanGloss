@@ -86,11 +86,6 @@ impl SpanMarks {
 }
 
 impl Extras {
-    /// Whether nothing at all is held: no non-heads, applied rules, root id or marks.
-    pub(crate) fn is_plain(&self) -> bool {
-        self.0.is_none()
-    }
-
     fn parts_mut(&mut self) -> &mut Parts {
         self.0.get_or_insert_with(Box::default)
     }

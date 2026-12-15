@@ -28,6 +28,10 @@ struct State {
     word_optional: Cell<usize>,
     /// Units a reservation adds to `used`: one, or zero while work is suspended.
     step: Cell<usize>,
+    /// Reservations made while work was suspended: they spend nothing but are counted, so suspended work can be bounded.
+    suspended_units: Cell<usize>,
+    /// Suspended reservations allowed before the search is stopped as capped (`usize::MAX` = no bound).
+    suspended_limit: Cell<usize>,
     /// A flag another thread (or the host) sets to stop this search; read where the deadline is.
     cancel: RefCell<Option<CancelFlag>>,
     cancelled: Cell<bool>,
@@ -79,6 +83,8 @@ impl WorkBudget {
             word_capped: Cell::new(false),
             word_optional: Cell::new(0),
             step: Cell::new(1),
+            suspended_units: Cell::new(0),
+            suspended_limit: Cell::new(usize::MAX),
             cancel: RefCell::new(None),
             cancelled: Cell::new(false),
         }));
@@ -241,6 +247,9 @@ impl WorkBudget {
     /// Reserve one work unit before exploring a branch or materializing a candidate.
     /// Failed reservations latch the reason and never advance the counter beyond the cap.
     pub fn consume(&self) -> bool {
+        if self.0.step.get() == 0 {
+            return self.consume_suspended();
+        }
         let stopped = if self.0.used.get().is_multiple_of(DEADLINE_POLL_INTERVAL) {
             self.stopped()
         } else {
@@ -255,11 +264,44 @@ impl WorkBudget {
         true
     }
 
+    /// A reservation while work is suspended: nothing is spent, the unit is counted against the suspension's bound, and the deadline and cancel flag are polled on the suspended count, which keeps moving where `used` does not.
+    fn consume_suspended(&self) -> bool {
+        let units = self.0.suspended_units.get();
+        self.0.suspended_units.set(units.saturating_add(1));
+        if units >= self.0.suspended_limit.get() {
+            self.0.capped.set(true);
+            return false;
+        }
+        if units.is_multiple_of(DEADLINE_POLL_INTERVAL) {
+            !self.stopped()
+        } else {
+            !self.exhausted()
+        }
+    }
+
+    /// `suspend`, bounded: once the suspended work reserves `units` more reservations the search stops as capped, so work done for free still cannot run past a stated multiple of the cap. Nested suspensions keep the tighter bound.
+    pub fn suspend_bounded(&self, units: usize) -> SuspendedWork {
+        let previous_limit = self.0.suspended_limit.get();
+        let bound = self.0.suspended_units.get().saturating_add(units);
+        self.0.suspended_limit.set(previous_limit.min(bound));
+        SuspendedWork {
+            budget: self.clone(),
+            previous: self.0.step.replace(0),
+            previous_limit,
+        }
+    }
+
+    /// The step cap this budget stops at.
+    pub fn cap(&self) -> usize {
+        self.0.cap
+    }
+
     /// Run synchronous work that reserves units without spending any, until the guard drops: a caller that has already paid a stored cost for work it must still carry out, so an observer sees every event of the real search while the total stays that of the stored cost. Reservations still check the stops.
     pub fn suspend(&self) -> SuspendedWork {
         SuspendedWork {
             budget: self.clone(),
             previous: self.0.step.replace(0),
+            previous_limit: self.0.suspended_limit.get(),
         }
     }
 
@@ -409,11 +451,13 @@ impl Drop for WordMemory {
 pub struct SuspendedWork {
     budget: WorkBudget,
     previous: usize,
+    previous_limit: usize,
 }
 
 impl Drop for SuspendedWork {
     fn drop(&mut self) {
         self.budget.0.step.set(self.previous);
+        self.budget.0.suspended_limit.set(self.previous_limit);
     }
 }
 

@@ -80,7 +80,7 @@ const ROW_SLOT: usize = std::mem::size_of::<(RowKey, Row)>();
 const SHAPE_SLOT: usize = std::mem::size_of::<Shape>();
 
 /// A glibc chunk: 8-byte header, 16-byte steps, 32 bytes at least.
-pub(crate) fn chunk(bytes: usize) -> usize {
+fn chunk(bytes: usize) -> usize {
     if bytes == 0 {
         0
     } else {
@@ -89,7 +89,7 @@ pub(crate) fn chunk(bytes: usize) -> usize {
 }
 
 /// Buckets a hash table with this usable capacity has allocated.
-pub(crate) fn buckets_of(capacity: usize) -> usize {
+fn buckets_of(capacity: usize) -> usize {
     match capacity {
         0 => 0,
         1..=7 => (capacity + 1).next_power_of_two(),
@@ -98,7 +98,7 @@ pub(crate) fn buckets_of(capacity: usize) -> usize {
 }
 
 /// Bytes of a hash table with this many buckets: slots, one control byte per bucket and a trailing group.
-pub(crate) fn table_bytes(buckets: usize, slot: usize) -> usize {
+fn table_bytes(buckets: usize, slot: usize) -> usize {
     if buckets == 0 {
         0
     } else {
@@ -107,7 +107,7 @@ pub(crate) fn table_bytes(buckets: usize, slot: usize) -> usize {
 }
 
 /// Buckets after the table next doubles.
-pub(crate) fn grown(buckets: usize) -> usize {
+fn grown(buckets: usize) -> usize {
     (buckets * 2).max(4)
 }
 
@@ -234,21 +234,14 @@ impl Inner {
 pub struct ShapeGraph {
     inner: RefCell<Inner>,
     work: WorkBudget,
-    compounds: crate::compound_table::CompoundTable,
 }
 
 impl ShapeGraph {
     pub fn new(work: WorkBudget) -> Self {
         Self {
             inner: RefCell::default(),
-            compounds: crate::compound_table::CompoundTable::new(work.clone()),
             work,
         }
-    }
-
-    /// The word's compound-split table, which shares this graph's lifetime and reset.
-    pub fn compounds(&self) -> &crate::compound_table::CompoundTable {
-        &self.compounds
     }
 
     /// Row reads that found a stored row so far.

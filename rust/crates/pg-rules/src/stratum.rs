@@ -222,7 +222,16 @@ pub struct WordBudget {
     analysis_capped: Cell<bool>,
     /// This word's unapplication graph over shapes; see `crate::shape_graph`.
     shape_graph: crate::shape_graph::ShapeGraph,
+    /// Bytes the template batteries' replay logs hold now and at most; see `analyzer::twins`.
+    twin_bytes: Cell<usize>,
+    twin_peak: Cell<usize>,
 }
+
+/// The replay logs of one word's template batteries hold at most this many accounted bytes together.
+pub(crate) const TWIN_MAX_BYTES: usize = 1 << 20;
+
+/// Work done for free to re-run a twin under an observer may reach this multiple of the word's work cap.
+pub(crate) const TWIN_SUSPENDED_FACTOR: usize = 2;
 
 /// The reserve is this fraction of the work cap; it sits on top of the cap, for confirming candidates analysis had already found.
 const CONFIRMATION_RESERVE_DIVISOR: usize = 16;
@@ -250,6 +259,37 @@ impl WordBudget {
             work,
             work_cap,
             analysis_capped: Cell::new(false),
+            twin_bytes: Cell::new(0),
+            twin_peak: Cell::new(0),
+        }
+    }
+
+    /// The most bytes template-battery replay logs ever held at once for this word.
+    pub fn twin_peak_bytes(&self) -> usize {
+        self.twin_peak.get()
+    }
+
+    /// Reserve `bytes` for a replay log: at most `TWIN_MAX_BYTES` together, and under a word memory cap as optional state, at most an eighth of the allowance and what the search's own retained state leaves free, so a log never changes whether a word is `MEMCAP`.
+    pub(crate) fn twin_reserve(&self, bytes: usize) -> bool {
+        let held = self.twin_bytes.get().saturating_add(bytes);
+        let room = match (self.work.word_cap(), self.work.word_headroom()) {
+            (Some(allowance), Some(headroom)) => TWIN_MAX_BYTES.min(allowance / 8).min(headroom),
+            _ => TWIN_MAX_BYTES,
+        };
+        if held > room || (self.work.word_cap().is_some() && !self.work.try_charge_optional(bytes))
+        {
+            return false;
+        }
+        self.twin_bytes.set(held);
+        self.twin_peak.set(self.twin_peak.get().max(held));
+        true
+    }
+
+    /// Return bytes taken with `twin_reserve`.
+    pub(crate) fn twin_release(&self, bytes: usize) {
+        self.twin_bytes.set(self.twin_bytes.get() - bytes);
+        if self.work.word_cap().is_some() {
+            self.work.release_optional(bytes);
         }
     }
 
@@ -278,11 +318,6 @@ impl WordBudget {
     /// Whether the retained-capture ceiling, rather than the step cap, stopped the search. `capped()` is also true then.
     pub fn capture_capped(&self) -> bool {
         self.work.retained_capped()
-    }
-
-    /// A parse begins on this allowance: the compound-split table, which reads the parse's lexicon lookup, starts empty.
-    pub fn begin_parse(&self) {
-        self.shape_graph.compounds().clear();
     }
 
     /// The word's shape graph.

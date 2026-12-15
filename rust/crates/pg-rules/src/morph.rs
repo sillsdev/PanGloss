@@ -461,7 +461,7 @@ pub(crate) fn analyze_cached(
         MorphRuleDef::Compounding(def) => {
             with_mrule_stats!(
                 mstats,
-                ana_compound_cached(g, word, def, mrid, cache, None, mstats, None, None)
+                ana_compound_cached(g, word, def, mrid, cache, None, mstats, None)
             )
         }
         MorphRuleDef::Realizational(def) => {
@@ -518,17 +518,7 @@ pub(crate) fn analyze_cached_with_root_filter(
         MorphRuleDef::Compounding(def) => {
             with_mrule_stats!(
                 mstats,
-                ana_compound_cached(
-                    g,
-                    word,
-                    def,
-                    mrid,
-                    cache,
-                    Some(root_filter),
-                    mstats,
-                    None,
-                    graph.map(ShapeGraph::compounds)
-                )
+                ana_compound_cached(g, word, def, mrid, cache, Some(root_filter), mstats, None)
             )
         }
         MorphRuleDef::Realizational(def) => {
@@ -643,9 +633,7 @@ pub(crate) fn analyze_cached_traced(
         MorphRuleDef::Compounding(def) => {
             with_mrule_stats!(
                 mstats,
-                ana_compound_cached_traced(
-                    g, word, def, mrid, cache, None, mstats, trace, parent, None
-                )
+                ana_compound_cached_traced(g, word, def, mrid, cache, None, mstats, trace, parent)
             )
         }
         MorphRuleDef::Realizational(def) => with_mrule_stats!(
@@ -692,8 +680,7 @@ pub(crate) fn analyze_cached_with_root_filter_traced(
                 cache,
                 Some(root_filter),
                 mstats,
-                Some(recorder),
-                graph.map(ShapeGraph::compounds)
+                Some(recorder)
             )
         );
     }
@@ -738,7 +725,6 @@ pub(crate) fn analyze_cached_with_root_filter_traced(
                 mstats,
                 trace,
                 parent,
-                graph.map(ShapeGraph::compounds),
             )
         ),
         MorphRuleDef::Realizational(def) => with_mrule_stats!(
