@@ -3,7 +3,8 @@
 #
 #   gen-service-types.sh           regenerate docs/formats/pangloss-service.schema.json and cost-table.schema.json from the Rust types in
 #                                  pg-service, then packages/service-types/index.d.ts from that schema
-#   gen-service-types.sh --check   fail when index.d.ts is not what the checked-in schema generates
+#   gen-service-types.sh --check   fail when index.d.ts is not what the checked-in schema generates, or a schema field is
+#                                  written with skip_serializing_if but lacks serde(default)
 #
 # The schema half of the drift check is a Rust test (`pg-service`, schema_drift), so --check needs only Node.
 # `ci-doc-gate.sh` runs --check on every pull request. The generator is pinned in packages/service-types.
@@ -11,6 +12,9 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 schema=docs/formats/pangloss-service.schema.json
 types=packages/service-types/index.d.ts
+
+# A skipped-when-empty field of a schema type needs serde(default), or the schema lists it as required.
+node rust/tools/check-skipped-fields-optional.mjs rust/crates
 
 if [ "${1:-}" != "--check" ]; then
   (cd rust && cargo run --locked -q -p pg-service --example gen_schema --features pg-service/schema,pg-service/screen) >"$schema"

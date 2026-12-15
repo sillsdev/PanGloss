@@ -269,7 +269,7 @@ pub struct StemsAnswer {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<StopReason>,
     /// What cut a parse short or the search list: `capped`, `capture_capped`, `timed_out`, `invalid_shape`, `classes_capped`, `stems_unwritable`, `hidden_segments_left_out`.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limits: Vec<String>,
     /// With `stopReason` `classes_capped`: how many (analysis word, class) pairs were not tried.
     #[serde(skip_serializing_if = "Option::is_none")]

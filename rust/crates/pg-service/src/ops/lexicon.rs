@@ -92,7 +92,7 @@ pub struct LexiconAnswer {
     /// The entries of `inactiveEntries` with their stem and why, at most 100, in entry-id order.
     pub inactive: Vec<InactiveEntry>,
     /// True when `inactive` lists fewer entries than `inactiveEntries` has.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
 }
 

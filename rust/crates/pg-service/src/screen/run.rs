@@ -55,7 +55,7 @@ pub struct ScreenRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// The queries this word may use.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uses: Vec<String>,
     /// `maybe` if any query is, else `undecided` if any is, else `no`.
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -1649,8 +1649,7 @@
         "changed",
         "grammarFingerprint",
         "entryCount",
-        "inactive",
-        "truncated"
+        "inactive"
       ],
       "type": "object"
     },
@@ -1787,8 +1786,7 @@
       },
       "required": [
         "complete",
-        "words",
-        "boundaryMarkers"
+        "words"
       ],
       "type": "object"
     },
@@ -3881,8 +3879,7 @@
         "type",
         "index",
         "wordform",
-        "outcome",
-        "uses"
+        "outcome"
       ],
       "type": "object"
     },
@@ -4490,8 +4487,7 @@
         "form",
         "status",
         "choices",
-        "complete",
-        "limits"
+        "complete"
       ],
       "type": "object"
     },
@@ -4627,7 +4623,6 @@
         "status",
         "choices",
         "complete",
-        "limits",
         "classInfo"
       ],
       "type": "object"
