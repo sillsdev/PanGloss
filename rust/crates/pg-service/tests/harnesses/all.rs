@@ -22,6 +22,8 @@ mod segment;
 mod stems;
 #[path = "../suggest.rs"]
 mod suggest;
+#[path = "../suggest_marks.rs"]
+mod suggest_marks;
 #[path = "../transcripts.rs"]
 mod transcripts;
 #[path = "../verdict.rs"]

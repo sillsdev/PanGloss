@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Roots only, in four scripts, for the `suggest` letter-unit transcripts (#1349, #1313). The grammar lists each combining mark (the Tamil pulli, the Devanagari virama, the Arabic shadda) as an entry of its own, and the roots are where the letter-plus-mark units occur: Tamil words, Devanagari `kasta`-like root, Latin t, e with two stacked marks, k, and an Arabic root with a doubled letter. -->
+<HermitCrabInput>
+  <Language>
+    <Name>SuggestMarks</Name>
+    <PartsOfSpeech>
+      <PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech>
+    </PartsOfSpeech>
+    <CharacterDefinitionTable id="table1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="s0"><Representations><Representation>&#xB95;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s1"><Representations><Representation>&#xBAA;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s2"><Representations><Representation>&#xBB2;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s3"><Representations><Representation>&#xBB0;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s4"><Representations><Representation>&#xBA8;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s5"><Representations><Representation>&#xB9F;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s6"><Representations><Representation>&#xBAE;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s7"><Representations><Representation>&#xB87;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s8"><Representations><Representation>&#xBC7;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s9"><Representations><Representation>&#xBC8;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s10"><Representations><Representation>&#xBBE;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s11"><Representations><Representation>&#xBCD;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s12"><Representations><Representation>&#xB94;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s13"><Representations><Representation>&#x915;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s14"><Representations><Representation>&#x937;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s15"><Representations><Representation>&#x924;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s16"><Representations><Representation>&#x93E;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s17"><Representations><Representation>&#x94D;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s18"><Representations><Representation>&#x61;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s19"><Representations><Representation>&#x65;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s20"><Representations><Representation>&#x74;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s21"><Representations><Representation>&#x6B;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s22"><Representations><Representation>&#x643;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s23"><Representations><Representation>&#x62A;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s24"><Representations><Representation>&#x628;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s25"><Representations><Representation>&#x651;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s26"><Representations><Representation>&#x323;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s27"><Representations><Representation>&#x302;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s28"><Representations><Representation>&#xBBF;</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass>
+    </NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="table1" morphologicalRuleOrder="linear" morphologicalRules="">
+        <Name>Main</Name>
+        <MorphologicalRuleDefinitions>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="e0" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="a0"><PhoneticShape>&#xB95;&#xBAA;&#xBCD;&#xBAA;&#xBB2;&#xBCD;</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>M0</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="e1" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="a1"><PhoneticShape>&#xBA8;&#xBBE;&#xB9F;&#xBCD;&#xB9F;&#xBBF;&#xBB2;&#xBC7;</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>M1</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="e2" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="a2"><PhoneticShape>&#xB94;&#xBAA;</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>M2</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="e3" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="a3"><PhoneticShape>&#x915;&#x937;&#x94D;&#x924;&#x93E;</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>M3</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="e4" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="a4"><PhoneticShape>&#x74;&#x6B;</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>M4</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="e5" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="a5"><PhoneticShape>&#x74;&#x65;&#x323;&#x302;&#x6B;</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>M5</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="e6" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="a6"><PhoneticShape>&#x643;&#x62A;&#x651;&#x628;</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>M6</MorphemeId>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>
