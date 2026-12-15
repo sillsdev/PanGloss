@@ -225,7 +225,7 @@ fn a_pool_cut_to_its_cap_says_so_and_an_uncut_one_says_nothing() {
     assert!(whole.results[0].complete);
     assert_eq!(whole.results[0].stop_reason, None);
     assert!(whole.results[0].limits.is_empty(), "{:?}", whole.results[0]);
-    let cut = super::run_pooled(&session, &req, &bounds, true, 5).unwrap();
+    let cut = super::run_pooled(&session, &req, &bounds, true, 5, true).unwrap();
     let group = &cut.results[0];
     assert!(!group.complete, "a truncated pool is not complete");
     assert_eq!(group.stop_reason, Some(crate::StopReason::WorkLimit));
