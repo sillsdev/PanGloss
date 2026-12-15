@@ -214,34 +214,6 @@ pub enum ScreenState {
 /// Most edits a search makes without the screen.
 const MAX_EDITS_WITHOUT_SCREEN: u64 = 1;
 
-/// The screen's state: `Unavailable` when the session's background build is not done by the request's own deadline; the build goes on.
-fn screen_state(
-    session: &Session,
-    bounds: &Bounds,
-    timeout: Duration,
-) -> Result<ScreenState, ErrorBody> {
-    // The screen knows the grammar's own roots only; a supplied root would be screened out of a word it makes valid.
-    if session.lexicon_has_roots() {
-        return Ok(ScreenState::Unavailable);
-    }
-    #[cfg(feature = "screen")]
-    {
-        match session.screen(&bounds.interrupt_within(timeout)) {
-            Ok(screen) if screen.refusal().is_some() => Ok(ScreenState::Refused),
-            Ok(_) => Ok(ScreenState::Used),
-            Err(crate::screen::ScreenWaitError::Interrupted(_)) => Ok(ScreenState::Unavailable),
-            Err(crate::screen::ScreenWaitError::BuildFailed(why)) => {
-                Err(ErrorBody::new(ErrorCode::Internal, why))
-            }
-        }
-    }
-    #[cfg(not(feature = "screen"))]
-    {
-        let _ = (session, bounds, timeout);
-        Ok(ScreenState::Unavailable)
-    }
-}
-
 /// The answer to `suggest`.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -318,6 +290,8 @@ struct Screening {
     state: ScreenState,
     /// Whether the edit tiers may use the ball screen; off, they are screened candidate by candidate.
     ball: bool,
+    /// The fewest edits a candidate has to be screened again by the template stage once the plain screen keeps it; `None` leaves the stage out.
+    stage_from: Option<u8>,
 }
 
 /// One language's search.
@@ -349,6 +323,9 @@ struct Search<'a> {
     /// The ball screen's survivors for the edit tier now running; `None` screens candidate by candidate.
     #[cfg(feature = "screen")]
     ball: Option<crate::screen::BallFilter>,
+    /// See [`Screening::stage_from`].
+    #[cfg(feature = "screen")]
+    stage_from: Option<u8>,
 }
 
 impl<'a> Search<'a> {
@@ -361,7 +338,7 @@ impl<'a> Search<'a> {
         max: usize,
     ) -> Self {
         #[cfg(not(feature = "screen"))]
-        let _ = screening.ball;
+        let _ = (screening.ball, screening.stage_from);
         Self {
             session,
             bounds,
@@ -382,6 +359,8 @@ impl<'a> Search<'a> {
             swaps: Vec::new(),
             #[cfg(feature = "screen")]
             use_ball: screening.ball,
+            #[cfg(feature = "screen")]
+            stage_from: screening.stage_from,
             #[cfg(feature = "screen")]
             ball: None,
         }
@@ -583,6 +562,7 @@ impl<'a> Search<'a> {
             } else {
                 self.screen_rejects(&chunk)
             };
+            let rejected = self.stage_rejects(&chunk, rejected);
             for (at, candidate) in chunk.iter().enumerate() {
                 if rejected[at] {
                     self.tried += 1;
@@ -910,6 +890,7 @@ fn run_with(
         bounds,
         use_ball,
         candidates::MAX_COSTED_CANDIDATES,
+        true,
     )
 }
 
@@ -920,6 +901,7 @@ fn run_pooled(
     bounds: &Bounds,
     use_ball: bool,
     pool_cap: usize,
+    stage: bool,
 ) -> Result<SuggestAnswer, ErrorBody> {
     let started = Instant::now();
     let timeout = Duration::from_millis(request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
@@ -989,6 +971,7 @@ fn run_pooled(
                 Screening {
                     state: screen.unwrap_or(ScreenState::Unavailable),
                     ball: use_ball,
+                    stage_from: stage.then_some(STAGE_FROM_EDITS),
                 },
                 (started, timeout),
                 language,
@@ -1024,6 +1007,14 @@ mod cost_order_tests;
 #[cfg(all(test, feature = "screen"))]
 #[path = "suggest_ball_tests.rs"]
 mod ball_tests;
+
+#[path = "suggest_screen.rs"]
+mod screening;
+use screening::{screen_state, STAGE_FROM_EDITS};
+
+#[cfg(all(test, feature = "screen"))]
+#[path = "suggest_stage_tests.rs"]
+mod stage_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1320,6 +1311,7 @@ mod tests {
                 super::super::Screening {
                     state: ScreenState::Used,
                     ball: true,
+                    stage_from: None,
                 },
                 web_time::Instant::now(),
                 timeout,

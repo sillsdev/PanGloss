@@ -597,6 +597,14 @@ impl Session {
         self.screens.use_template_stage();
     }
 
+    /// The template stage's screen, for `suggest` to screen the survivors of the plain screen again. `None` until it is built, when the plain screen already is the stage, and when the grammar has no stage that binds or the stage was refused; asking starts its background build.
+    #[cfg(feature = "screen")]
+    pub(crate) fn stage_screen(&self) -> Option<&crate::screen::ScreenSession> {
+        self.screens
+            .stage_if_built()
+            .filter(|stage| *stage.template_stage() == crate::screen::StageStatus::Built)
+    }
+
     /// Starts the screen's background build without waiting for it, so a long-lived host (`pangloss serve`) has it built
     /// or building before the first `screen` or `suggest` request. The same build as [`Session::screen`]'s, in the
     /// same slot; a refusal is reported by the first request that needs the screen. No-op if a build has started, and

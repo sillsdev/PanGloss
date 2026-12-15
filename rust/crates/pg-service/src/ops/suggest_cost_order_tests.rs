@@ -155,6 +155,8 @@ fn a_deadline_that_cuts_the_pool_loses_only_the_costliest() {
         #[cfg(feature = "screen")]
         use_ball: false,
         #[cfg(feature = "screen")]
+        stage_from: None,
+        #[cfg(feature = "screen")]
         ball: None,
     };
     // The wall clock runs out as the second batch is read; the first batch is the 64 cheapest.
@@ -253,6 +255,8 @@ fn search<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search<'a
         swaps: Vec::new(),
         #[cfg(feature = "screen")]
         use_ball: false,
+        #[cfg(feature = "screen")]
+        stage_from: None,
         #[cfg(feature = "screen")]
         ball: None,
     }

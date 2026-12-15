@@ -59,10 +59,21 @@ impl Slot {
     }
 }
 
+/// Which of the session's two screens a build or wait is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Which {
+    /// The screen the `screen` op and `suggest` read.
+    Plain,
+    /// The template stage's own screen, built after the first `suggest` that reads the plain one (`suggest` verifies fewer candidates with it).
+    Stage,
+}
+
 /// The session's screen.
 pub(crate) struct ScreenBuilds {
     grammar: Arc<Grammar>,
     pub(crate) screen: Slot,
+    /// The template stage, always built with the stage; never read by the `screen` op. Idle until `suggest` asks for it, and unused when `template_stage` already makes the plain screen the stage.
+    stage: Slot,
     closed: AtomicBool,
     /// Whether the build adds the template stage; set before the first build, default off.
     template_stage: AtomicBool,
@@ -104,6 +115,7 @@ impl ScreenBuilds {
         Arc::new(ScreenBuilds {
             grammar,
             screen: Slot::new(screen_bytes),
+            stage: Slot::new(screen_bytes),
             closed: AtomicBool::new(false),
             template_stage: AtomicBool::new(false),
             prebuild_failure: Mutex::new(None),
@@ -115,6 +127,36 @@ impl ScreenBuilds {
     /// Asks the next build to add the template stage; a build already started is unchanged.
     pub(crate) fn use_template_stage(&self) {
         self.template_stage.store(true, Ordering::Relaxed);
+    }
+
+    fn slot(&self, which: Which) -> &Slot {
+        match which {
+            Which::Plain => &self.screen,
+            Which::Stage => &self.stage,
+        }
+    }
+
+    /// The template stage's screen when it is built, else `None` at once: a request never waits for it. Starts its
+    /// build if none has started, so a later request finds it. `None` too when the plain screen is already the stage
+    /// (it alone answers every word) or the build was stopped or panicked.
+    pub(crate) fn stage_if_built(self: &Arc<Self>) -> Option<&ScreenSession> {
+        // without threads the first request would build it and wait
+        if cfg!(target_arch = "wasm32") || self.template_stage.load(Ordering::Relaxed) {
+            return None;
+        }
+        if let Some(built) = self.stage.cell.get() {
+            return Some(built);
+        }
+        let mut phase = lock(&self.stage.phase);
+        if matches!(*phase, Phase::Idle) && !self.closed.load(Ordering::Relaxed) {
+            *phase = Phase::Building;
+            drop(phase);
+            if self.start(Which::Stage).is_err() {
+                // no thread now; a later request tries again
+                *lock(&self.stage.phase) = Phase::Idle;
+            }
+        }
+        None
     }
 
     /// Stops every build in progress at its next poll; nothing starts after.
@@ -138,7 +180,7 @@ impl ScreenBuilds {
             }
             *phase = Phase::Building;
             drop(phase);
-            if let Err(why) = self.start() {
+            if let Err(why) = self.start(Which::Plain) {
                 *lock(&self.prebuild_failure) = Some(why);
                 *lock(&slot.phase) = Phase::Idle;
             }
@@ -167,7 +209,7 @@ impl ScreenBuilds {
                     }
                     *phase = Phase::Building;
                     drop(phase);
-                    if let Err(why) = self.start() {
+                    if let Err(why) = self.start(Which::Plain) {
                         *lock(&slot.phase) = Phase::Idle;
                         return Err(ScreenWaitError::BuildFailed(why));
                     }
@@ -207,25 +249,28 @@ impl ScreenBuilds {
     }
 
     /// Builds `which` and wakes its waiters; the stop of a build is kept only as a closing session.
-    fn build_slot(self: &Arc<Self>) {
-        let slot = &self.screen;
+    fn build_slot(self: &Arc<Self>, which: Which) {
+        let slot = self.slot(which);
         #[cfg(test)]
-        self.probe.started.fetch_add(1, Ordering::SeqCst);
+        if which == Which::Plain {
+            self.probe.started.fetch_add(1, Ordering::SeqCst);
+        }
         let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             ScreenSession::build_within(
                 Arc::clone(&self.grammar),
                 BuildLimits {
                     bytes: slot.bytes,
                     interrupt: self.session_interrupt(),
-                    template_stage: self
-                        .template_stage
-                        .load(Ordering::Relaxed)
-                        .then(pg_foma::cascade_intersect::TemplateStage::default),
+                    template_stage: (which == Which::Stage
+                        || self.template_stage.load(Ordering::Relaxed))
+                    .then(pg_foma::cascade_intersect::TemplateStage::default),
                 },
             )
         }));
         #[cfg(test)]
-        self.probe.finished.fetch_add(1, Ordering::SeqCst);
+        if which == Which::Plain {
+            self.probe.finished.fetch_add(1, Ordering::SeqCst);
+        }
         let mut phase = lock(&slot.phase);
         match built {
             Ok(Ok(built)) => {
@@ -249,9 +294,9 @@ impl ScreenBuilds {
 
     /// The build thread gets the CLI worker's stack: an overflow in the deep cascade aborts the process.
     #[cfg(not(target_arch = "wasm32"))]
-    fn start(self: &Arc<Self>) -> Result<(), String> {
+    fn start(self: &Arc<Self>, which: Which) -> Result<(), String> {
         #[cfg(test)]
-        if self.probe.refuse_spawn.swap(false, Ordering::SeqCst) {
+        if which == Which::Plain && self.probe.refuse_spawn.swap(false, Ordering::SeqCst) {
             return Err("could not start the screen build thread: test refusal".to_string());
         }
         let builds = Arc::clone(self);
@@ -260,7 +305,7 @@ impl ScreenBuilds {
             .stack_size(crate::WORKER_STACK_BYTES)
             .spawn(move || {
                 lower_priority();
-                builds.build_slot()
+                builds.build_slot(which)
             })
             .map(drop)
             .map_err(|e| format!("could not start the screen build thread: {e}"))
@@ -268,8 +313,8 @@ impl ScreenBuilds {
 
     /// No threads: the first request builds, and waits as long as it takes.
     #[cfg(target_arch = "wasm32")]
-    fn start(self: &Arc<Self>) -> Result<(), String> {
-        self.build_slot();
+    fn start(self: &Arc<Self>, which: Which) -> Result<(), String> {
+        self.build_slot(which);
         Ok(())
     }
 }
