@@ -116,3 +116,58 @@ impl SuggestCache {
         self.bytes
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ops::suggest::SuggestAnswer;
+
+    fn key(word: &str) -> SuggestKey {
+        SuggestKey {
+            grammar_id: "g".into(),
+            config_hash: "c".into(),
+            revision: Revision::initial(),
+            word: word.into(),
+            languages: None,
+            max_suggestions: 10,
+            max_edits: 2,
+            cost_table: None,
+            max_cost_bits: None,
+            marks: Vec::new(),
+        }
+    }
+
+    fn answer() -> Arc<SuggestAnswer> {
+        Arc::new(SuggestAnswer {
+            word: String::new(),
+            screen: None,
+            max_edits_applied: 0,
+            results: Vec::new(),
+            stage: None,
+        })
+    }
+
+    #[test]
+    fn the_entry_bound_holds_and_a_used_entry_outlives_an_unused_one() {
+        let mut cache = SuggestCache::default();
+        cache.insert(key("kept"), answer());
+        assert!(cache.get(&key("kept")).is_some());
+        for n in 0..MAX_ENTRIES {
+            cache.insert(key(&format!("w{n}")), answer());
+        }
+        assert_eq!(cache.len(), MAX_ENTRIES);
+        assert!(cache.get(&key("kept")).is_some(), "second chance");
+        assert!(cache.get(&key("w0")).is_none(), "the oldest unused went");
+    }
+
+    #[test]
+    fn the_byte_bound_holds() {
+        let mut cache = SuggestCache::default();
+        let long = "x".repeat(MAX_BYTES / 8);
+        for n in 0..32 {
+            cache.insert(key(&format!("{n}{long}")), answer());
+        }
+        assert!(cache.bytes() <= MAX_BYTES);
+        assert!(cache.len() < 32);
+    }
+}

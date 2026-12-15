@@ -1,6 +1,6 @@
 # project: tests/data/suggest-diacritic.xml
 # suggest with a pangloss.costTable/1 (#1058): "vom" is one edit from vem (o typed for e) and from fom (v typed for f); both are words.
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any"}
 
 # requires: suggest
 # with no table every edit costs 1.0, nothing carries cost and the generation order puts fom first

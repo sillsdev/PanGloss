@@ -1,6 +1,6 @@
 # project: tests/data/wrong-script.xml
 # Acceptance transcript for wrong-script look-alikes (#1051): a Latin inventory (the grammar's segments; no exemplars), roots kib, zod, vem, fom, tay, kem-acute, keo-acute.
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any"}
 
 # requires: check
 # a Cyrillic a in tay: rejected as sent, accepted once swapped, so the verdict is wrong-script with the fix

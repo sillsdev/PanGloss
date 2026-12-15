@@ -99,10 +99,16 @@ pub(super) fn key_of(session: &Session, request: &SuggestRequest, bounds: &Bound
     }
 }
 
-/// Whether `answer` is one a fresh search would repeat: every group finished, and the screen did not stand down.
+/// Whether a fresh search would repeat `answer`: every group finished with no limit noted and no screen build is still running.
 pub(super) fn cacheable(answer: &SuggestAnswer) -> bool {
-    answer.results.iter().all(|group| group.complete)
-        && matches!(answer.screen, None | Some(ScreenState::Used))
+    answer
+        .results
+        .iter()
+        .all(|group| group.complete && group.limits.is_empty())
+        && match answer.screen {
+            None | Some(ScreenState::Used | ScreenState::Refused) => true,
+            Some(ScreenState::Unavailable) => !cfg!(feature = "screen"),
+        }
 }
 
 /// The cached answer for `key`, as this request's final frame.
@@ -121,3 +127,7 @@ pub(super) fn keep(session: &Session, key: SuggestKey, answer: &SuggestAnswer) {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(key, Arc::new(answer.clone()));
 }
+
+#[cfg(test)]
+#[path = "suggest_stage_tests.rs"]
+mod tests;

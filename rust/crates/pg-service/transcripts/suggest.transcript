@@ -1,6 +1,6 @@
 # project: tests/data/suggest-diacritic.xml
 # Acceptance transcript for the `suggest` op (#912): a grammar whose roots are kib, zod, vem, fom, tay and one with an acute e, k(e acute)m.
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any"}
 
 # requires: suggest
 # a word the grammar accepts gets no suggestions, so a client never shows a fix for a correct word
