@@ -42,6 +42,12 @@
   XampleProjector.exe (tools/xample-projector, Windows): projects a .fwdata to HermitCrab XML and runs the real XAmple.
 .PARAMETER PredictOnly
   Print the predicted maximum total time and stop.
+.PARAMETER PanGlossOnly
+  Run only PanGloss. Machine's result is not re-measured: it is read from the stored baseline (-Baseline) and joined with the
+  PanGloss run on the words Machine attempted. Refuses when the grammar file, the word list or -MachineVersion is not the one
+  the baseline was measured on. Not with -MaxWords or an XAmple comparator.
+.PARAMETER Baseline
+  The stored Machine baseline folder (default tools/bench/baseline); written by export-baseline.ps1.
 #>
 [CmdletBinding()]
 param(
@@ -59,11 +65,14 @@ param(
     [int]$WaitMinutes = 720,
     [string]$HcProjectDll,
     [string]$XampleProjector,
+    [switch]$PanGlossOnly,
+    [string]$Baseline = (Join-Path $PSScriptRoot 'baseline'),
     [switch]$PredictOnly
 )
 Set-StrictMode -Version 3
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'claim.ps1')
+. (Join-Path $PSScriptRoot 'baseline.ps1')
 $inv = [Globalization.CultureInfo]::InvariantCulture
 $onWindows = $IsWindows
 
@@ -349,11 +358,11 @@ foreach ($g in $grammarList) {
 
 # Prediction: every grammar hits its limit in the comparator, in PanGloss on all words and in the matched row.
 $n = @($grammarList).Count
-$cmpTotal = $limitMs * $n
-$pgTotal = $limitMs * $n * 2
+$cmpTotal = if ($PanGlossOnly) { 0 } else { $limitMs * $n }
+$pgTotal = $limitMs * $n * $(if ($PanGlossOnly) { 1 } else { 2 })
 Write-Host "Predicted maximum total time, every grammar hitting its $TimeLimit limit (excludes waiting for an unloaded machine, downloads and builds):"
 Write-Host ("  comparator (HermitCrab/XAmple): {0} grammars x {1} = {2}" -f $n, $TimeLimit, (Format-Duration $cmpTotal))
-Write-Host ("  PanGloss (all words + matched):  {0} grammars x 2 x {1} = {2}" -f $n, $TimeLimit, (Format-Duration $pgTotal))
+Write-Host ("  PanGloss ({0}):  {1} grammars x {2} x {3} = {4}" -f $(if ($PanGlossOnly) { 'the words Machine attempted' } else { 'all words + matched' }), $n, $(if ($PanGlossOnly) { 1 } else { 2 }), $TimeLimit, (Format-Duration $pgTotal))
 Write-Host ("  total: {0}" -f (Format-Duration ($cmpTotal + $pgTotal)))
 if ($PredictOnly) { return }
 
@@ -383,6 +392,21 @@ if ($PanGlossVersion -eq 'latest') { $PanGlossVersion = (Invoke-RestMethod 'http
 if ($PanGlossVersion -notmatch '^v') { $PanGlossVersion = "v$PanGlossVersion" }
 Write-Host "SIL.Machine.Morphology.HermitCrab $MachineVersion, PanGloss $PanGlossVersion"
 
+# -PanGlossOnly: every refusal comes before any download, build or run.
+$baselineData = $null
+$baselineEntries = @{}
+if ($PanGlossOnly) {
+    if ($MaxWords -gt 0) { throw '-PanGlossOnly cannot be used with -MaxWords: the stored Machine result is for the full word list.' }
+    $baselineData = Read-Baseline $Baseline
+    foreach ($g in $grammarList) {
+        if ($g.Comparator -ne 'hermitcrab') { throw "-PanGlossOnly: '$($g.Name)' is compared with $($g.Comparator); the stored baseline holds HermitCrab only." }
+        $entry = Find-BaselineEntry $baselineData $MachineVersion $g.Name
+        Test-BaselineEntry $entry (Get-FileSha256 $g.Project) (Read-WordsFile $g.Words)
+        $baselineEntries[$g.Name] = $entry
+    }
+    Write-Host "Machine results come from the stored baseline $Baseline (not re-measured)."
+}
+
 $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
 $asset = if ($onWindows) { "pangloss-win-$arch.exe" } elseif ($IsMacOS) { "pangloss-osx-$arch" } else { "pangloss-linux-$arch" }
 $pgDir = Join-Path $toolsDir "pangloss-$PanGlossVersion"
@@ -399,7 +423,7 @@ if (-not (Test-Path $pgExe)) {
     if (-not $onWindows) { & chmod +x $pgExe }
 }
 
-$needHc = @($grammarList | Where-Object { $_.Comparator -eq 'hermitcrab' }).Count -gt 0
+$needHc = (-not $PanGlossOnly) -and @($grammarList | Where-Object { $_.Comparator -eq 'hermitcrab' }).Count -gt 0
 $hcRunnerDll = Join-Path $toolsDir "hc-runner-$MachineVersion/HcRunner.dll"
 if ($needHc -and -not (Test-Path $hcRunnerDll)) {
     if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) { throw 'dotnet SDK not found: needed to build tools/bench/hc-runner against the NuGet package.' }
@@ -538,6 +562,34 @@ function Invoke-PanGloss($g, [string]$grammarFile, [string]$wordsFile, [string]$
 }
 
 # ---------------------------------------------------------------- run
+function Invoke-BaselineGrammar($g, [string]$dir, $words, $hcXml, $skipNote) {
+    # Machine's row is the stored one; PanGloss runs on the words Machine attempted (the matched row when Machine stopped
+    # at the limit or hit the cap, else the all-words row), and the two are joined word by word.
+    $entry = $baselineEntries[$g.Name]
+    $row = [ordered]@{}
+    foreach ($kv in (ConvertTo-BaselineRow $entry).GetEnumerator()) { $row[$kv.Key] = $kv.Value }
+    $cmpRow = Add-Row $row
+    if (-not $hcXml) { $f = "$($g.Name): $skipNote"; $failures.Add($f); Write-Host "ERROR in $f" -ForegroundColor Red; return }
+    $attempted = [int]$entry.wordsAttempted
+    $limited = ("$($cmpRow.stopped_at_limit)" -eq 'True') -or ("$($cmpRow.hit_memory_cap)" -eq 'True')
+    $mw = Join-Path $dir 'words-matched.txt'
+    $pgWords = if ($limited) { $mw } else { Join-Path $dir 'words.txt' }
+    if ($limited) { [IO.File]::WriteAllText($mw, ((@($words | Select-Object -First $attempted) -join "`n") + "`n"), [Text.UTF8Encoding]::new($false)) }
+    $tag = if ($limited) { 'matched' } else { 'all' }
+    $prefix = if ($limited) { "matched to the $attempted words HermitCrab attempted" } else { '' }
+    if ("$($cmpRow.hit_memory_cap)" -eq 'True') { $prefix += '; cap hit: no speed claim' }
+    $pgRow = Invoke-PanGloss $g $hcXml $pgWords $tag $(if ($limited) { 'matched' } else { 'all-words' }) 'hermitcrab' $attempted $prefix
+    $tsv = Join-Path $dir "pangloss-$tag.tsv"
+    $machine = Read-BaselineWords $Baseline $entry
+    if ($machine.Count -eq 0 -or -not (Test-Path -LiteralPath $tsv)) { Add-Note $pgRow 'no word-by-word join: the baseline has no per-word file for this grammar or PanGloss wrote no TSV'; Write-Results; return }
+    $j = Join-BaselineWords $machine $tsv
+    $out = Join-Path $dir 'join.tsv'
+    $lines = @("index`tmachine_parses`tmachine_ms`tpangloss_status`tpangloss_parses`tpangloss_ms") + @($j.Rows | ForEach-Object { "$($_.Index)`t$($_.MachineParses)`t$($_.MachineMs)`t$($_.PanGlossStatus)`t$($_.PanGlossParses)`t$($_.PanGlossMs)" })
+    [IO.File]::WriteAllText($out, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
+    Add-Note $pgRow "join with the baseline ($($g.Name)/join.tsv): $($j.Compared) of $($j.Words) words finished by PanGloss; same parse count on $($j.Same), Machine more on $($j.MachineMore), PanGloss more on $($j.PanGlossMore)"
+    Write-Results
+}
+
 function Invoke-Grammar($g) {
     $dir = Join-Path $OutDir $g.Name
     New-Item -ItemType Directory -Force $dir | Out-Null
@@ -572,6 +624,10 @@ function Invoke-Grammar($g) {
 
     $cmpRow = $null
     $matchedWords = 0
+    if ($PanGlossOnly) {
+        Invoke-BaselineGrammar $g $dir $words $hcXml $skipNote
+        return
+    }
     if ($g.Comparator -eq 'hermitcrab') {
         $row = New-Row $g 'HermitCrab' $MachineVersion 'comparator' 'hermitcrab'
         $row.words_total = $words.Count

@@ -1,0 +1,105 @@
+# The stored Machine (HermitCrab) baseline: per-word parse counts and times of one benchmark run, kept in the repo so a
+# PanGloss-only run can join against it. Dot-sourced by compare-hermitcrab.ps1, export-baseline.ps1 and baseline.tests.ps1.
+#
+# Layout of a baseline folder (tools/bench/baseline):
+#   baseline.json            one entry per Machine version and grammar: hashes, counts and the comparator's result row
+#   <version>/<grammar>.tsv  header "index parses ms", then one row per word the comparator attempted, in list order
+# No word text is stored: the word list is identified by its sha256 and a row's index is its position in that list.
+
+$script:BaselineRowFields = 'grammar', 'engine', 'version', 'row', 'comparator', 'cpus', 'words_total', 'words_attempted', 'words_finished', 'words_errored',
+    'wall_ms', 'load_ms', 'parse_ms', 'exit_code', 'final', 'stopped_at_limit', 'avg_mb', 'peak_mb', 'hit_memory_cap', 'gc_ms', 'parses',
+    'load_before', 'load_after', 'contested', 'note'
+
+function Get-WordsHash {
+    # sha256 of the word list as compare-hermitcrab.ps1 writes it: one trimmed word per line, LF, a final LF.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Words)
+    $bytes = [Text.UTF8Encoding]::new($false).GetBytes((($Words -join "`n") + "`n"))
+    ([BitConverter]::ToString([Security.Cryptography.SHA256]::HashData($bytes)) -replace '-', '').ToLowerInvariant()
+}
+
+function Get-FileSha256([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
+
+function Read-Baseline {
+    param([Parameter(Mandatory)][string]$Dir)
+    $p = Join-Path $Dir 'baseline.json'
+    if (-not (Test-Path -LiteralPath $p)) { throw "No Machine baseline at $p. Export one with tools/bench/export-baseline.ps1." }
+    Get-Content -Raw -LiteralPath $p | ConvertFrom-Json
+}
+
+function Find-BaselineEntry {
+    # Returns the entry for this Machine version and grammar, or throws saying what the baseline does hold.
+    param([Parameter(Mandatory)]$Baseline, [Parameter(Mandatory)][string]$MachineVersion, [Parameter(Mandatory)][string]$Grammar)
+    $e = @($Baseline.entries | Where-Object { $_.machineVersion -eq $MachineVersion -and $_.grammar -eq $Grammar }) | Select-Object -First 1
+    if ($null -eq $e) {
+        $have = @($Baseline.entries | Where-Object { $_.grammar -eq $Grammar } | ForEach-Object { $_.machineVersion })
+        $versions = @($Baseline.entries | ForEach-Object { $_.machineVersion } | Sort-Object -Unique) -join ', '
+        if ($have.Count) { throw "Machine baseline mismatch for '$Grammar': the baseline holds Machine $($have -join ', '), not $MachineVersion. Use -MachineVersion with one of those, or run without -PanGlossOnly." }
+        throw "Machine baseline mismatch for '$Grammar': the baseline has no such grammar (it holds Machine $versions). Run without -PanGlossOnly, or export a baseline that includes it."
+    }
+    $e
+}
+
+function Test-BaselineEntry {
+    # Refuses (throws) unless the grammar file and the word list are the ones the baseline was measured on.
+    # $GrammarSha256: sha256 of the project file as listed. $Words: the full word list. -MaxWords is not allowed with a baseline.
+    param([Parameter(Mandatory)]$Entry, [Parameter(Mandatory)][string]$GrammarSha256, [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Words)
+    $name = "Machine baseline mismatch for '$($Entry.grammar)' (Machine $($Entry.machineVersion))"
+    if ($Entry.grammarSha256 -ne $GrammarSha256) {
+        throw "$name`: the grammar differs. Baseline sha256 $($Entry.grammarSha256), this grammar $GrammarSha256. Re-measure Machine on this grammar, or run without -PanGlossOnly."
+    }
+    $h = Get-WordsHash $Words
+    if ($Entry.wordsSha256 -ne $h -or [int]$Entry.wordsTotal -ne $Words.Count) {
+        throw "$name`: the word list differs. Baseline $($Entry.wordsTotal) words, sha256 $($Entry.wordsSha256); this list $($Words.Count) words, sha256 $h. Re-measure Machine on this list, or run without -PanGlossOnly."
+    }
+}
+
+function Read-BaselineWords {
+    # The stored per-word rows: index, parses, ms.
+    param([Parameter(Mandatory)][string]$Dir, [Parameter(Mandatory)]$Entry)
+    if (-not $Entry.file) { return @() }
+    $p = Join-Path $Dir $Entry.file
+    if (-not (Test-Path -LiteralPath $p)) { throw "Machine baseline file missing: $p" }
+    $lines = @([IO.File]::ReadAllLines($p) | Select-Object -Skip 1 | Where-Object { $_ })
+    $rows = foreach ($l in $lines) { $f = $l.Split("`t"); [pscustomobject]@{ Index = [int]$f[0]; Parses = [int]$f[1]; Ms = [int]$f[2] } }
+    $rows = @($rows)
+    if ($rows.Count -ne [int]$Entry.wordsAttempted) { throw "Machine baseline file $p has $($rows.Count) rows, the entry says $($Entry.wordsAttempted) words were attempted." }
+    $rows
+}
+
+function Join-BaselineWords {
+    # Joins Machine's stored per-word counts with a PanGloss batch TSV (index, word, ms, status, readings) by index.
+    # Returns the joined rows and the summary counts; only words both engines finished are compared.
+    param([Parameter(Mandatory)]$Machine, [Parameter(Mandatory)][string]$PanGlossTsv)
+    $pg = @{}
+    foreach ($line in [IO.File]::ReadLines($PanGlossTsv)) {
+        $f = $line.Split("`t")
+        if ($f.Count -lt 5) { continue }
+        $parses = if ($f[3] -ne 'ok') { $null } elseif ($f[4] -eq '-') { 0 } else { $f[4].Split(';').Count }
+        $pg[[int]$f[0]] = [pscustomobject]@{ Status = $f[3]; Parses = $parses; Ms = [int]$f[2] }
+    }
+    $joined = foreach ($m in $Machine) {
+        $p = $pg[$m.Index]
+        [pscustomobject]@{
+            Index = $m.Index; MachineParses = $m.Parses; MachineMs = $m.Ms
+            PanGlossStatus = if ($p) { $p.Status } else { 'missing' }; PanGlossParses = if ($p) { $p.Parses } else { $null }; PanGlossMs = if ($p) { $p.Ms } else { $null }
+        }
+    }
+    $joined = @($joined)
+    $both = @($joined | Where-Object { $null -ne $_.PanGlossParses })
+    [pscustomobject]@{
+        Rows = $joined; Words = $joined.Count; Compared = $both.Count
+        Same = @($both | Where-Object { $_.MachineParses -eq $_.PanGlossParses }).Count
+        MachineMore = @($both | Where-Object { $_.MachineParses -gt $_.PanGlossParses }).Count
+        PanGlossMore = @($both | Where-Object { $_.MachineParses -lt $_.PanGlossParses }).Count
+    }
+}
+
+function ConvertTo-BaselineRow {
+    # The stored comparator row in the shape compare-hermitcrab.ps1 writes, with a note saying it is not a fresh measurement.
+    param([Parameter(Mandatory)]$Entry)
+    $row = [ordered]@{}
+    foreach ($f in $script:BaselineRowFields) { $row[$f] = if ($Entry.row.PSObject.Properties[$f]) { $Entry.row.$f } else { '' } }
+    $note = "stored Machine baseline ($($Entry.harness), measured $($Entry.date)), not re-measured"
+    $row.note = if ($row.note) { "$($row.note); $note" } else { $note }
+    $row
+}

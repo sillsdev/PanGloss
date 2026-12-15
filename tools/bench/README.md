@@ -22,6 +22,8 @@ It first prints the predicted maximum total time (every grammar hitting its limi
 | `-MaxWords` | Use the first N words of each file (a smoke run). |
 | `-HcProjectDll` | Linux: `HcProject.dll` built from fieldworks-parser-conformance `tools/hc-project` (needs SIL's ICU 70, see its README). Projects a `.fwdata` to HermitCrab XML with FieldWorks' own loader. |
 | `-XampleProjector` | Windows: `XampleProjector.exe` from `tools/xample-projector` (needs FieldWorks 9). Projects a `.fwdata` and runs the real XAmple (`parse`). |
+| `-PanGlossOnly` | Run only PanGloss and take Machine's result from the stored baseline (below). |
+| `-Baseline` | The baseline folder; default `tools/bench/baseline`. |
 | `-MaxLoad`, `-MaxForeignCores`, `-ContestedCores`, `-WaitMinutes` | Load gate and contested threshold below. |
 
 A `.fwdata` listed as HermitCrab needs `-HcProjectDll` or `-XampleProjector`; there is no loader of our own, and PanGloss's own `export-hc-xml` is not used because it would test PanGloss's import, not FieldWorks'. A grammar listed as `.xml` needs neither. PanGloss reads the same HermitCrab XML as HermitCrab does; for an XAmple row it reads the `.fwdata`.
@@ -57,6 +59,24 @@ Row fields: grammar, engine, version, row (comparator, all-words, matched), comp
 
 A run `hit_memory_cap` when any of these holds, and the row's note says which: (Linux) the kernel OOM-killed it (exit 137, or `oom_kill` above 0 in the scope's cgroup `memory.events`, sampled every 250 ms), or the HermitCrab runner reports `OutOfMemoryException` (exit 3; .NET sets its GC heap limit from the cgroup cap, so a cap often shows up as that exception before any kill). A cap hit during grammar load is recorded the same way, with words finished = 0, never as a generic exit 2. (Windows) the Job Object commit limit: a failing exit with a peak working set within 15% of the cap, or the runner's `OutOfMemoryException` report. The row is marked and the speed-up section prints "hit the cap" instead of a claim.
 
+## The stored Machine baseline
+
+Machine's per-word result from the 2026-12-14 run (harness tag `bench-baseline-2026-12-14`) is the Machine baseline. It is kept in `tools/bench/baseline`: `baseline.json` has one entry per Machine version and grammar (Machine 3.8.1 and 3.9.8, the grammars of the 2026-12-14 headline), and `<version>/<grammar>.tsv` has `index`, `parses` and `ms` for each word Machine attempted, in word-list order. No word text is stored; an index is a position in the word list, and the list is identified by its sha256. The grammar is identified by the sha256 of the project file as listed. The one exception to per-word rows is swh on 3.8.1: that Machine process was killed at the memory cap before it wrote its per-word file, so its entry holds the result row only. etu is not in the baseline.
+
+```
+pwsh tools/bench/compare-hermitcrab.ps1 -Grammars grammars.json -PanGlossOnly -MachineVersion 3.9.8 -PanGlossVersion v0.41.0 -TimeLimit 10m -Cpus 8 -OutDir bench-out
+```
+
+With `-PanGlossOnly` the script runs no comparator. For each grammar it writes the stored Machine row (its note says it is stored, not re-measured), runs PanGloss on exactly the words Machine attempted (a `matched` row when Machine stopped at the limit or hit the cap, else an `all-words` row), and joins the two word by word into `<grammar>/join.tsv` (parse counts and times; the PanGloss row's note counts the words with the same, fewer or more parses). A `results.csv` from such a run feeds `update-numbers.ps1` like any other.
+
+It refuses, before downloading or running anything, with a message that names both values, when:
+- the grammar file's sha256 is not the one stored (the grammar changed: re-measure Machine on it),
+- the word list's sha256 or length is not the stored one,
+- `-MachineVersion` is not a version the baseline holds for that grammar (the message lists the versions it holds),
+- the comparator is XAmple, or `-MaxWords` is given.
+
+To replace the baseline after a new Machine run: `pwsh tools/bench/export-baseline.ps1 -RunDir <OutDir of the run> -Grammars <its grammar list> -Date <date> -Harness <tag> [-Only a,b]`; entries for the same Machine version and grammar are replaced, the others are kept. Tests: `pwsh -NoProfile -File tools/bench/baseline.tests.ps1`.
+
 ## Publishing numbers
 
 ### Update the published numbers
@@ -65,52 +85,11 @@ A run `hit_memory_cap` when any of these holds, and the row's note says which: (
 pwsh tools/bench/update-numbers.ps1 -Results tools/bench/results/<date>
 ```
 
-`-Results` is a committed folder with each run's `results.csv` in a subfolder and a `headline.json` manifest: the date, harness tag, machine, limits, the caveat notes, and for each Machine version (column) which run folder supplies each grammar. The script reads the manifest and the CSVs, decides every "faster by at least" figure in `claim.ps1` (`Get-HeadlineRow`: total wall time with loading included, PanGloss on exactly the words Machine attempted and finishing at least as many, rounded down to two significant figures), and rewrites the text between `<!-- bench:begin -->
-Harness `bench-baseline-2026-12-14 (e1fdae014)`, 2026-12-14. Windows 10, Intel i7-12700 (12 cores, 20 threads), 63.7 GB RAM. 10-minute limit per engine, 4 GB memory cap, 8 CPUs. HermitCrab for every grammar. PanGloss v0.40.0.
+`-Results` is a committed folder with each run's `results.csv` in a subfolder and a `headline.json` manifest: the date, harness tag, machine, limits, the caveat notes, and for each Machine version (column) which run folder supplies each grammar. The script reads the manifest and the CSVs, decides every "faster by at least" figure in `claim.ps1` (`Get-HeadlineRow`: total wall time with loading included, PanGloss on exactly the words Machine attempted and finishing at least as many, rounded down to two significant figures), and rewrites the block between the `bench:begin` and `bench:end` marker comments in this file and the root `README.md`, plus `headline.md` and `headline-data.json` in the folder and the pitch deck's `docs/pitch/bench-data.json` when `docs/pitch` exists. `-Check` fails instead of writing when anything is stale. A row with no valid pair prints "no claim" and the reason; rows where Machine errored on words or other load rose are marked.
 
-Total wall time, grammar loading included. PanGloss is timed on exactly the words the Machine run attempted and finished at least as many. "Faster" is rounded down.
+To add a run: copy its `results.csv` into a new subfolder, point `headline.json` at it, run the script, commit.
 
-**Machine as of early 2026** (HermitCrab 3.8.1)
-
-| grammar | Machine | PanGloss, same words | PanGloss faster by at least |
-|---|---|---|---:|
-| indonesian | 70 words in 3.5 s | 70 words in 0.30 s | 11x |
-| aweti | 13 words in 600 s (out of memory) ‡ † | 24 words in 0.28 s | 2,100x |
-| amharic | 136 words in 600 s (time limit) ‡ † | 175 words in 0.28 s | 2,100x |
-| mbugwe | 126 words in 600 s (time limit) ‡ † | 140 words in 0.27 s | 2,200x |
-| sena | 3,142 words in 297 s (out of memory) ‡ † | 3,143 words in 0.81 s | 360x |
-| tam | 6,959 words in 10.1 s | 6,959 words in 0.28 s | 36x |
-| swh | 143 words in 203 s (out of memory) ‡ | 151 words in 0.28 s | 720x |
-| sme | 0 words in 602 s (time limit) † | 8 words in 0.27 s | 2,200x § |
-
-**Machine today** (HermitCrab 3.9.8)
-
-| grammar | Machine | PanGloss, same words | PanGloss faster by at least |
-|---|---|---|---:|
-| indonesian | 70 words in 2.2 s | 70 words in 0.28 s | 7x |
-| aweti | 194 words in 14 s ‡ † | 194 words in 0.81 s | 17x |
-| amharic | 669 words in 23 s ‡ † | 669 words in 0.27 s | 84x |
-| mbugwe | 560 words in 600 s (time limit) ‡ | 577 words in 2.4 s | 240x |
-| sena | 5,134 words in 67 s ‡ † | 5,134 words in 1.1 s | 61x |
-| tam | 6,959 words in 6.7 s | 6,959 words in 0.28 s | 24x |
-| swh | 4,421 words in 58 s ‡ | 4,421 words in 0.80 s | 73x |
-| sme | 164 words in 600 s (time limit) ‡ † | 172 words in 0.82 s | 730x |
-
-Read with these:
-
-- Loading is included in every time (total wall time).
-- tam, swh and sme have phonological rules, so they are compared in HermitCrab. Their FieldWorks projects have no ActiveParser set (XAmple by default); FieldWorks' own loader converted them and that conversion is in no time.
-- swh uses the 2026-12-10 grammar: the 2026-11-03 copy has two "+" boundary markers and FieldWorks refuses it. Same 6,346 words.
-- Words with characters a grammar does not define are not counted (swh 1,925, sena 1,012 of the full lists). sme uses 2,000 word types from the screen set.
-- One measurement per cell, and the quiet wait was off (other load on the machine was allowed), so treat a ratio as the least it can be, not a precise figure.
-- PanGloss is equivalent* to Machine: the asterisk is the documented divergences ([list](https://github.com/sillsdev/PanGloss/blob/main/docs/divergences/README.md)), mostly HermitCrab bugs PanGloss does not copy and work limits. PanGloss is timed on exactly the words Machine attempted and finishes at least as many.
-- ‡ Machine errored on some words in this row. Errored words are not counted as finished; for swh and sena they are the words with characters the grammar does not define, for aweti, amharic and mbugwe the cause is unconfirmed.
-- † Other load on the machine rose while this Machine row ran (a contested row).
-- § Machine finished 0 words, so this is a ratio of times, not of work done.
-- Run data and the manifest that picks each row: [tools/bench/results/2026-12-14](https://github.com/sillsdev/PanGloss/tree/main/tools/bench/results/2026-12-14).
-<!-- bench:end -->` in this file and the root `README.md`, plus `headline.md` and `headline-data.json` in the folder and the pitch deck's `docs/pitch/bench-data.json` when `docs/pitch` exists. `-Check` fails instead of writing when anything is stale. A row with no valid pair prints "no claim" and the reason; rows where Machine errored on words or other load rose are marked.
-
-To add a run: copy its `results.csv` into a new subfolder, point `headline.json` at it, run the script, commit. Tests: `pwsh -NoProfile -File tools/bench/headline.tests.ps1`.
+To refresh only the PanGloss side (a new PanGloss release against the stored Machine baseline): run `compare-hermitcrab.ps1 -PanGlossOnly` once per Machine version (3.8.1 and 3.9.8) on the same grammar lists, copy each `results.csv` into a new folder under a new dated results folder, point that folder's `headline.json` at them (new `date` and `pangloss`; keep `harness` naming the Machine baseline), and run `update-numbers.ps1` on it. The Machine columns of the table are then the stored 2026-12-14 values and only the PanGloss times and ratios change. Tests: `pwsh -NoProfile -File tools/bench/headline.tests.ps1`.
 
 ### Numbers from 2026-12-14
 
