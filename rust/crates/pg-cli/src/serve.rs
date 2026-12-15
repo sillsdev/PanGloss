@@ -204,12 +204,9 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    // Warm the screen and its template stage in the background so the first `screen` or `suggest` finds them built or building (#1179, #1327).
+    // Warm the screen in the background so the first `screen` or `suggest` finds it built or building (#1179, #1327).
     #[cfg(feature = "foma-tools")]
-    {
-        session.use_template_stage();
-        session.prebuild_screen();
-    }
+    session.prebuild_screen();
 
     let requests = spawn_reader(Arc::clone(&session));
     loop {
