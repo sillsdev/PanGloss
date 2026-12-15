@@ -1,0 +1,47 @@
+# Word lists: `pangloss-word-lists/v1`
+
+The words a person accepted as correct and the words they asked not to be flagged, one document per language. A host stores the file; PanGloss defines what it means. This page covers the document and the FieldWorks import. A serve op that loads it into a session, and how `check` and `suggest` use it, are specified when that op lands (PanGloss #1328).
+
+## The document
+
+```json
+{
+  "format": "pangloss-word-lists/v1",
+  "language": "swh",
+  "accepted": ["..."],
+  "ignored": ["..."]
+}
+```
+
+- `format` is exact. An unknown version, an unknown member, a missing member or a word in both lists is refused, naming it. There is no reader for any other version.
+- `language` is required: the tag the lists bind to, compared whole and ASCII case-insensitively, as a dictionary pack's is.
+- `accepted`: words the person says are correct. `ignored`: words the person asked not to be flagged, with no claim that they are words of the language (a name, a foreign word). The two lists mean different things, so a word cannot be in both.
+- An entry is one word: not empty and holding no whitespace. Anything else is refused, naming the entry. There are no comments and no blank entries; the file is JSON.
+- A reader normalizes every entry to NFD, sorts and removes duplicates, so a writer need not: a composed and a decomposed spelling are one word, and the order of entries never matters. Entries are not case-folded; `kitabu` and `Kitabu` are two entries.
+- Identity is `sourceSha256`, the SHA-256 of the canonical bytes (compact JSON of the normalized document), so one document has one hash however it was written.
+- The file written by `import-fieldworks-words` is a pure function of its words: pretty JSON, a newline, canonical order.
+
+There is one reader function (`WordListsDocument::from_text`), so a host's path, an inline document and an import all read the same rules.
+
+## Importing a FieldWorks added-word dictionary
+
+FieldWorks keeps the words a person adds in a Hunspell `.dic` file, one per writing system.
+
+```
+pangloss import-fieldworks-words --language <tag> (--dic <file> | --dir <folder>) --out <file>
+```
+
+It writes a new document with the words as `accepted` and an empty `ignored`. A host merges it into its own file. An existing `--out` is never replaced. With neither `--dic` nor `--dir`, Windows reads `%APPDATA%\hunspell`; elsewhere one of them is required because FieldWorks has no fixed place there.
+
+Reading the `.dic` (the rules vern applied, unchanged):
+
+- A leading byte order mark is dropped. Lines split on `\n` or `\r\n`, and each is trimmed.
+- Blank lines and lines starting `#` are skipped. Line 0 is skipped when it is only digits (the entry count).
+- A word is the leading run of characters that are not `/`, white space or `\`, where `\x` stands for `x`. The first unescaped `/` starts the flags and white space starts the morphological fields; both are dropped. A line with no such run (for example `/abc`) is skipped.
+- The placeholder `XXPatternWordDoNotDeleteXX` is skipped. Where the rules above say white space (trimming, ending a word) it is JavaScript's `\s`: Unicode white space plus U+FEFF, but not U+0085.
+- Words are NFD and deduplicated.
+- An entry that still holds white space after escapes (`a\ b`), U+0085 included, is left out and counted on stderr, because a word-lists entry holds no white space. vern kept such an entry, which no word can match.
+
+Finding the file in a folder (`--dir`): the file stem has `_` turned into `-` (`fil_Latn_PH` is `fil-Latn-PH`); the file whose tag equals `--language` wins, else the tag falls back to shorter forms (`fil-Latn-PH`, `fil-Latn`, `fil`), ASCII case-insensitively. Only `.dic` files count. If two files share a tag, the later name in sorted order wins.
+
+Errors (exit 1, `--json` prints a `pangloss.error`): `dictionary_not_found` (no file for the language), `dictionary_unreadable` (cannot be read), `dictionary_malformed` (not UTF-8, empty, holds a NUL byte, or has no count line, placeholder or word), `output_unwritable` (including an existing `--out`), `bad_request`. A malformed file is never an empty list. `usage` (exit 2) covers a missing `--language` or `--out`, and `--dic` with `--dir`.

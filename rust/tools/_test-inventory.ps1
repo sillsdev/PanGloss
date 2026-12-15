@@ -243,6 +243,7 @@ function Get-TestSourceCrateSpecs {
             'grammar_health_artifacts.rs'
             'grammar_health_shadowed.rs'
             'guesser_conformance_gate.rs'
+            'import_fieldworks_words_cli.rs'
             'inferred_segment_engine_parity_gate.rs'
             'ignored_tests_name_a_runner.rs'
             'motif_contract.rs'

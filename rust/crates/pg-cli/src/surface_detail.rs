@@ -117,7 +117,8 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
         ("batch", "--stats-profile") => with_default(choice(&["full", "word-only"]), "full"),
         ("batch", "--capture-cap-mib") => with_default(INT_OR_UNBOUNDED, "256"),
         ("analyze-text", "--pack") => repeated(TEXT),
-        ("export-spelling-marks", "--language") => TEXT,
+        ("export-spelling-marks" | "import-fieldworks-words", "--language") => TEXT,
+        ("import-fieldworks-words", "--dic" | "--dir") => TEXT,
         ("generate", "--out" | "--append" | "--max-rows" | "--start-line" | "--trace-all") => {
             at(by_name(flag)?, Level::Experimental)
         }
@@ -241,7 +242,7 @@ pub(crate) fn command_level(command: &str) -> Option<Level> {
     Some(match command {
         "batch" | "parse" | "serve" | "import" | "facts" | "grammar-health" | "stats"
         | "stats-cache" | "phonology-examples" | "generate" | "why-not" => Stable,
-        "export-hc-xml" | "export-spelling-marks" => Experimental,
+        "export-hc-xml" | "export-spelling-marks" | "import-fieldworks-words" => Experimental,
         "analyze-text" | "cost-compare" | "readings-histogram" | "screen" | "cost-calibrate" => {
             Experimental
         }
@@ -375,6 +376,19 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
                 "output_unwritable",
             ],
             Some("pangloss export-spelling-marks project.fwdata --out swh.pgmarks.json"),
+        ),
+        "import-fieldworks-words" => row(
+            &[f::WORD_LISTS],
+            OK_OR_FAIL,
+            &[
+                "usage",
+                "bad_request",
+                "dictionary_not_found",
+                "dictionary_unreadable",
+                "dictionary_malformed",
+                "output_unwritable",
+            ],
+            Some("pangloss import-fieldworks-words --language swh --dir ~/hunspell --out swh.words.json"),
         ),
         "facts" => row(
             &[f::FACTS_RESULT, f::FACTS],
