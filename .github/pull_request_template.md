@@ -27,6 +27,7 @@ A change touching compounding, stem names, allomorph validity, or the analysis/s
 <!-- Exact managed rust/tools/pg.ps1 commands and results, including conformance scope.
 For parse changes: oracle/fixture revisions, complete identity multisets and statuses,
 failing-before/passing-after evidence, negative controls, and relevant order/memo variants.
+For a semantic or parity change: Ir before/after on tam and the vern check replay (oracle-alignment skill, "Cost gate"); steps alone are not cost evidence.
 For docs-only work: documentation gates. Label skipped, capped, timed-out, or blocked runs;
 none of those establishes parity. Finite tests do not prove universal parse correctness. -->
 

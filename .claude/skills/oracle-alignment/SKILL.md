@@ -32,6 +32,12 @@ argument covering both lost valid parses and admitted invalid parses, plus discr
 Fewer rule attempts, confirmation of surviving candidates, or matching finite samples alone cannot
 prove complete recall. Per-feature widening must account for correlations between alternatives.
 
+**Cost gate for a semantic or parity change.** A change that costs more than 10% on a real grammar goes to the owner, and the cost is
+instruction counts (Ir) before and after, on tam and on one consumer workload (the vern `check` replay; recipe in
+`/home/johnm/work/_briefs/pangloss/diag-check-41.md`): `rust/tools/instruction-compare.ps1` on Windows, or callgrind on Linux labelled provisional
+(see `.claude/skills/land-an-optimization/SKILL.md`, "When instruction-compare cannot run"). Parser steps are reported beside Ir, never instead of it:
+work outside the step counter (clones, `star_repeats_in`) is invisible to steps, and #1108 read 1.00x on tam while costing +21% Ir (#1301).
+
 For an implementation change:
 - Compare before/after release binaries built in separate worktrees, using `rust/tools/pg.ps1`.
 - Run binaries through `pg.ps1 -Mode run`; compare batch TSVs with
