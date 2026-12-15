@@ -229,9 +229,9 @@ function Invoke-Measured {
     if ($onWindows) {
         $psi.FileName = $Exe
         foreach ($a in $Arguments) { $psi.ArgumentList.Add($a) }
-    } elseif ($script:CapMethod -like 'systemd-run*') {
-        $psi.FileName = 'systemd-run'
-        foreach ($a in @('--user', '--scope', '--quiet', '-p', "MemoryMax=$capBytes", '-p', 'MemorySwapMax=0', '--', 'taskset', '-c', ($cpuList -join ','), $Exe) + $Arguments) { $psi.ArgumentList.Add($a) }
+    } elseif ($script:CapMethod -like 'stile run*') {
+        $psi.FileName = 'stile'
+        foreach ($a in @('run', '--class', 'background', '--memory-max', "$([int]($MemoryCapGB * 1024))M", '--', 'taskset', '-c', ($cpuList -join ','), $Exe) + $Arguments) { $psi.ArgumentList.Add($a) }
     } else {
         $psi.FileName = 'taskset'
         foreach ($a in @('-c', ($cpuList -join ','), $Exe) + $Arguments) { $psi.ArgumentList.Add($a) }
@@ -362,13 +362,13 @@ $OutDir = (Resolve-Path $OutDir).Path
 $toolsDir = Join-Path $OutDir 'tools'
 New-Item -ItemType Directory -Force $toolsDir | Out-Null
 
-# Memory cap method: systemd-run on Linux when a user manager answers, else documented as not enforced.
+# Memory cap method: stile run --memory-max on Linux when stile is on PATH, else documented as not enforced.
 if ($onWindows) { $script:CapMethod = 'Windows Job Object (JOB_OBJECT_LIMIT_JOB_MEMORY, a commit limit)' }
 else {
-    $script:CapMethod = 'none (systemd-run --user --scope unavailable: the cap is NOT enforced)'
-    if (Get-Command systemd-run -ErrorAction SilentlyContinue) {
-        & systemd-run --user --scope --quiet -p MemoryMax=1G -- true 2>$null
-        if ($LASTEXITCODE -eq 0) { $script:CapMethod = 'systemd-run --user --scope -p MemoryMax (MemorySwapMax=0)' }
+    $script:CapMethod = 'none (stile not on PATH: the cap is NOT enforced)'
+    if (Get-Command stile -ErrorAction SilentlyContinue) {
+        & stile run --class background --memory-max 1G -- true 2>$null
+        if ($LASTEXITCODE -eq 0) { $script:CapMethod = 'stile run --class background --memory-max' }
     }
     if (-not (Get-Command taskset -ErrorAction SilentlyContinue)) { throw 'taskset not found (util-linux): needed to give both engines the same CPU set.' }
 }
