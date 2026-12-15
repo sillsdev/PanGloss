@@ -58,17 +58,11 @@ Under all four is a fast, memory-light HermitCrab, or XAmple, run from the FLEx 
 
 # Fast and light
 
-> **Placeholder** Numbers from the overnight benchmark ([#1255](https://github.com/sillsdev/PanGloss/issues/1255)). This page waits for the first full run, and quotes nothing until then.
+**{{BENCH_HEADLINE}}** Machine is SIL.Machine's HermitCrab, as of early 2026 and today. PanGloss {{VERSION}} runs on the same words, at the same CPU count and memory cap.
 
-<div class="trio">
+{{BENCH_TABLE}}
 
-**What the benchmark will show** PanGloss and the project's own parser (HermitCrab or XAmple, one per grammar) on the same words and the same CPUs, in wall-clock time, with a memory cap.
-
-**How the comparison is kept fair** Machine runs first. If it does not finish in the limit, PanGloss reruns on exactly the words Machine attempted, and that row is the one a speed-up claim may use. Published numbers name the machine.
-
-**What is already true** PanGloss ships as one file of 16 to 21 MB per platform, with no runtime to install. The Alpine builds are fully static.
-
-</div>
+<small>{{BENCH_CAVEAT}}</small>
 
 ---
 
@@ -249,7 +243,7 @@ A real session on {{VERSION}}, Tamil sample project; `…` marks cut fields. Ful
 
 | | Now | Coming soon |
 |---|---|---|
-| **Engine** | HermitCrab and XAmple projects from FieldWorks, equivalent* to HermitCrab, PanGloss {{VERSION}} | Numbers from the overnight benchmark |
+| **Engine** | HermitCrab and XAmple projects from FieldWorks, equivalent* to HermitCrab, PanGloss {{VERSION}} | — |
 | **Pieces** | Find-a-morpheme, spelling, build-a-word, back translation | Sound-alike suggestions; find-a-morpheme by form or gloss |
 | **Reach** | Native binaries, `pangloss serve`, C library, WebAssembly; Vern (VS Code extension) | Find-a-morpheme and build-a-word in Vern |
 

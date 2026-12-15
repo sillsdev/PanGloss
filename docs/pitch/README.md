@@ -25,6 +25,7 @@ The committed PDF is `dist/PanGloss-in-Brief.pdf`; HTML and PPTX stay ignored. T
 | `pitch-short.md` | The deck, one page per `---` |
 | `theme/pitch.css` | Motif's theme, plus a `roomy` layout and a Tamil font fallback |
 | `figures/` | Page figures, drawn as Claude Design artboards (`.dc.html`) at their slot's exact size |
+| `bench-data.json` | Generated speed numbers for page 4 |
 | `example/requests.jsonl` | The `pangloss serve` requests behind page 10 |
 
 ## Rechecking the worked examples
@@ -51,4 +52,4 @@ pinned release changes.
 
 - Phonetic similarity is "coming soon" until the pull request for #1229 is in a release; then move it to "Now" on page 8 and 12.
 - Vern is named "Vern (VS Code extension)" until a Marketplace release exists.
-- Page 4 stays a placeholder until the overnight benchmark (#1255) has run.
+- Page 4 reads `bench-data.json`, which `tools/bench/update-numbers.ps1` writes from the committed run data (sillsdev/PanGloss#1279); rebuild the PDF after it changes. Never edit the file by hand.

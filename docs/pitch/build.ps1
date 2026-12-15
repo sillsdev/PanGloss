@@ -55,8 +55,32 @@ New-Item -ItemType Directory -Force dist | Out-Null
 # An artboard is a Claude Design file, kept verbatim: only the markup between its <helmet> and the end of
 # <x-dc> is drawing, and it is drawn at its slot's exact size, so it goes in unscaled.
 $figure = '(?m)^!\[(?<class>[^\]]*)\]\((?<path>figures/[^)]+\.dc\.html)\)[ \t]*\r?$'
+# The speed page reads bench-data.json, which tools/bench/update-numbers.ps1 writes from the committed run data.
+function Get-Bench {
+    $b = Get-Content -Raw -Encoding utf8 (Join-Path $PSScriptRoot 'bench-data.json') | ConvertFrom-Json
+    $early, $today = $b.columns[0], $b.columns[1]
+    $all = @($early.rows + $today.rows) | Where-Object { $_.claim }
+    $lo = ($all | Measure-Object factor -Minimum).Minimum; $hi = ($all | Measure-Object factor -Maximum).Maximum
+    $headline = 'PanGloss was faster by at least {0:N0}x to {1:N0}x, grammar loading included.' -f $lo, $hi
+    $lines = @("| grammar | Machine $($early.version), early 2026 | at least | Machine $($today.version), today | at least |", '|---|---|---:|---|---:|')
+    for ($i = 0; $i -lt $early.rows.Count; $i++) {
+        $e = $early.rows[$i]; $t = $today.rows[$i]
+        if ($e.grammar -ne $t.grammar) { throw 'bench-data.json: the two columns list different grammars' }
+        $cell = { param($r) if ($r.claim) { @($r.machine, ('**{0}**' -f $r.factorText)) } else { @('no claim', '') } }
+        $ec = & $cell $e; $tc = & $cell $t
+        $lines += "| $($e.grammar) | $($ec[0]) | $($ec[1]) | $($tc[0]) | $($tc[1]) |"
+    }
+    $marks = @()
+    if ($all | Where-Object { $_.contested }) { $marks += '† other load rose during that Machine run' }
+    if ($all | Where-Object { $_.errored }) { $marks += '‡ Machine errored on some words' }
+    if ($all | Where-Object { $_.zeroWords }) { $marks += '§ Machine finished 0 words, so a ratio of times' }
+    $caveat = ('PanGloss ran the same words Machine attempted. One run per cell, {0}, {1} CPUs, {2} GB cap, {3}-minute limit, other load allowed. {4}. [Run data and notes]({5})' -f
+        $b.machine, $b.cpus, $b.memoryCapGB, $b.limitMinutes, ($marks -join '; '), $b.resultsUrl)
+    @{ '{{BENCH_HEADLINE}}' = $headline; '{{BENCH_TABLE}}' = ($lines -join "`n"); '{{BENCH_CAVEAT}}' = $caveat }
+}
 function Expand-Deck([string] $text) {
     $text = $text.Replace('{{VERSION}}', $version).Replace('{{DIVERGENCES}}', "$divergences")
+    if ($text.Contains('{{BENCH_')) { $bench = Get-Bench; foreach ($k in $bench.Keys) { $text = $text.Replace($k, $bench[$k]) } }
     [regex]::Replace($text, $figure, {
             param($m)
             $page = Get-Content -Raw -Encoding utf8 $m.Groups['path'].Value
