@@ -234,6 +234,7 @@ fn measure() {
 #[test]
 fn nfc_nfd_and_mixed_spellings_of_a_word_answer_alike() {
     let session = session();
+    #[cfg(feature = "screen")]
     session.screen(&pg_cascade::Interrupt::never()).unwrap();
     let ask_with = |word: &str| ask(&session, json!({"word": word, "maxEdits": 1}));
     let nfc = ask_with("k\u{e9}\u{e9}");

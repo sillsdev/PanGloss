@@ -103,6 +103,7 @@ fn every_service_transcript_replays_in_process() {
             documents.push(document);
         }
         // A suggest never waits for the screen build, so the replay starts with the screen built.
+        #[cfg(feature = "screen")]
         session
             .screen(&pg_cascade::Interrupt::never())
             .expect("the screen builds");
