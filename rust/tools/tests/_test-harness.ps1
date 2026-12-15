@@ -14,6 +14,8 @@
 $ErrorActionPreference = 'Stop'
 
 $script:TestResults = @()
+# The script that dot-sourced this file; Write-TestSummary counts its top-level Test-Case lines to catch a case that never ran.
+$script:TestScriptPath = $MyInvocation.PSCommandPath
 
 function Test-Case {
     param(
@@ -105,6 +107,11 @@ function Write-TestSummary {
     Write-Host ''
     $color = if ($failed.Count -eq 0) { 'Green' } else { 'Red' }
     Write-Host "$($script:TestResults.Count) test(s), $($failed.Count) failed, $($skipped.Count) skipped" -ForegroundColor $color
+    $declared = if ($script:TestScriptPath -and (Test-Path -LiteralPath $script:TestScriptPath)) { @(Select-String -LiteralPath $script:TestScriptPath -Pattern '^Test-Case\b').Count } else { 0 }
+    if ($script:TestResults.Count -lt $declared) {
+        Write-Host "Only $($script:TestResults.Count) of $declared declared case(s) ran: something stopped the script early." -ForegroundColor Red
+        exit 1
+    }
     if ($failed.Count -gt 0) {
         Write-Host 'Failed:' -ForegroundColor Red
         foreach ($f in $failed) { Write-Host "  - $($f.Name): $($f.Error)" -ForegroundColor Red }

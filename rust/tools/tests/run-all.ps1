@@ -25,8 +25,9 @@ if ($ThrottleLimit -le 1) {
     foreach ($f in $files) {
         Write-Host ''
         Write-Host "=== $($f.Name) ===" -ForegroundColor Cyan
-        & pwsh -NoProfile -File $f.FullName
+        $text = & pwsh -NoProfile -File $f.FullName 2>&1 | ForEach-Object { Write-Host "$_"; "$_" } | Out-String
         $code = $LASTEXITCODE
+        if ($code -eq 0 -and $text -notmatch '(?m)^\d+ test\(s\), \d+ failed') { Write-Host "$($f.Name) exited 0 without its test summary line: it stopped early." -ForegroundColor Red; $code = 1 }
         $overall += [PSCustomObject]@{ File = $f.Name; ExitCode = $code }
     }
 } else {
@@ -53,6 +54,7 @@ if ($ThrottleLimit -le 1) {
             $text = $proc.StandardOutput.ReadToEnd() + $errTask.GetAwaiter().GetResult()
             $proc.WaitForExit()
             $code = $proc.ExitCode
+            if ($code -eq 0 -and $text -notmatch '(?m)^\d+ test\(s\), \d+ failed') { $text += "`n$($f.Name) exited 0 without its test summary line: it stopped early."; $code = 1 }
             Remove-Item -LiteralPath $priv -Recurse -Force -ErrorAction SilentlyContinue
             [PSCustomObject]@{ File = $f.Name; ExitCode = $code; Output = $text; Seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1) }
         }

@@ -20,3 +20,5 @@ Test-Case 'pg.ps1 documents -ReleaseFeatures and adds foma-tools to the cargo bu
     Assert-True ($src -match "if \(\`$ReleaseFeatures\) \{ \`$cargoArgs \+= @\('--features', 'foma-tools'\) \}") 'the build line must add --features foma-tools'
     Assert-True ($src -match '-ReleaseFeatures \(with -Package pg-cli\) adds --features foma-tools') 'the help must describe it'
 }
+
+Write-TestSummary
