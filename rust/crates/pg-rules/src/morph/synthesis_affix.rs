@@ -1,5 +1,8 @@
 use super::analysis_syntactic::{record_syn_gate, synth_syn_fs};
-use super::synthesis_process::synth_process_allomorph;
+use super::synthesis_kernel::{
+    breaks_after_allomorph, walk as walk_allomorphs, Mode, Outcome, Recorded, Step, Walk,
+};
+use super::synthesis_process::AllomorphSite;
 use super::transfer::{compile_parts, segs_of};
 use super::{
     capture_mpr_failure, mpr_gate_reason, mpr_gate_reason_traced, record_mrule_invocation_end,
@@ -10,6 +13,8 @@ use crate::stats::{MRuleStatsCtx, ObjectKind};
 use crate::stratum::{FinalTemplateSynthesisPolicy, RuleInvocationRole};
 use crate::trace::{FailureReason, TraceHandle, TraceMode, TraceSink};
 use crate::word::Word;
+use pg_featstruct::FeatureStruct;
+use pg_fst::Segment;
 use pg_grammar_model::model::{
     AffixAllomorphDef, AffixProcessRuleDef, AllomorphId, AllomorphOwner, Grammar, MRuleId, TableId,
 };
@@ -128,71 +133,125 @@ pub(super) fn synth_affix<const COLLECT_STATS: bool>(
 
     // Resolved once per call against the rule's own owning stratum; the `TableId(0)` fallback fires only for a non-grammar-resident fixture.
     let table = crate::cache::owning_table_for_morpheme(g, rule.morpheme).unwrap_or(TableId(0));
-    let (segs, node_of) = segs_of(g, table, &word.shape, true);
-    let mut output = Vec::new();
-    // Indices already applied in this loop, recorded on each output morph before the producing index is added.
-    let mut applied: Vec<u16> = Vec::new();
-    let mut reached: u32 = 0;
-    let recorded = word.current_recorded_allomorph();
-    let last = recorded.and_then(|id| rule.allomorphs.iter().position(|a| a.id == id));
-    for (i, allo) in rule.allomorphs.iter().enumerate() {
-        if last.is_some_and(|last| i > last) {
-            break;
-        }
-        if !pg_fst::work::consume() {
-            return Vec::new();
-        }
-        if mpr_gate_reason(g, &allo.required_mpr, &allo.excluded_mpr, &word.mpr, mstats).is_some() {
-            continue;
-        }
-        // Recompiled per call, deliberately: see `synthesize`'s doc.
-        let Ok((fst, names)) = compile_parts(g, table, &allo.lhs, "p", true) else {
-            continue;
-        };
-        let matched = synth_process_allomorph(
-            g,
-            table,
-            word,
-            rule.morpheme,
-            &rule.obligatory_features,
-            (!clitic).then_some(rule.is_partial()),
-            true,
-            allo,
-            &segs,
-            &node_of,
-            &new_syn,
-            &fst,
-            &names,
-            &applied,
-        );
-        let is_match = matched.is_some();
-        record_mrule_reach(
-            mstats,
-            i as u32,
-            segs.len() as u64,
-            u64::from(is_match),
-            &mut reached,
-        );
-        if let Some(w) = matched {
-            if recorded.is_none_or(|id| id == allo.id) {
-                output.push(w);
-            }
-            applied.push(i as u16);
-            // Disjunctive-allomorph break: stop after the first match unless this allomorph is environment/syn-constrained or free-fluctuates with the next one.
-            let next_free_fluctuates = rule
-                .allomorphs
-                .get(i + 1)
-                .is_some_and(|next| free_fluctuates_with(g, allo, next));
-            if !next_free_fluctuates
-                && allo.environments.is_empty()
-                && g.fs_interner.get(allo.required_syn_fs).is_empty()
-            {
-                break;
-            }
+    let mut walk = UncachedAffixWalk {
+        st: AffixState::new(g, word, rule, clitic, new_syn, table),
+        mstats,
+        reached: 0,
+    };
+    let recorded = Recorded::of(g, word, &rule.allomorphs);
+    match walk_allomorphs(&mut walk, Mode::Affix(recorded)) {
+        Outcome::Stopped | Outcome::Skipped => Vec::new(),
+        Outcome::Ran(output) => {
+            record_mrule_invocation_end(
+                mstats,
+                walk.reached,
+                output.len() as u64,
+                walk.st.segs.len() as u64,
+            );
+            output
         }
     }
-    record_mrule_invocation_end(mstats, reached, output.len() as u64, segs.len() as u64);
-    output
+}
+
+/// What both affix walks hold: the word, the rule and, once prepared, the word's segments.
+struct AffixState<'a> {
+    g: &'a Grammar,
+    word: &'a Word,
+    rule: &'a AffixProcessRuleDef,
+    clitic: bool,
+    new_syn: FeatureStruct,
+    table: TableId,
+    segs: Vec<Segment>,
+    node_of: Vec<usize>,
+}
+
+impl<'a> AffixState<'a> {
+    fn new(
+        g: &'a Grammar,
+        word: &'a Word,
+        rule: &'a AffixProcessRuleDef,
+        clitic: bool,
+        new_syn: FeatureStruct,
+        table: TableId,
+    ) -> Self {
+        Self {
+            g,
+            word,
+            rule,
+            clitic,
+            new_syn,
+            table,
+            segs: Vec::new(),
+            node_of: Vec::new(),
+        }
+    }
+
+    fn prepare(&mut self) {
+        (self.segs, self.node_of) = segs_of(self.g, self.table, &self.word.shape, true);
+    }
+
+    fn site(&self) -> AllomorphSite<'_> {
+        AllomorphSite {
+            g: self.g,
+            table: self.table,
+            word: self.word,
+            morpheme: self.rule.morpheme,
+            obligatory: &self.rule.obligatory_features,
+            partial: (!self.clitic).then_some(self.rule.is_partial()),
+            apply_out_mpr: true,
+            segs: &self.segs,
+            node_of: &self.node_of,
+            new_syn: &self.new_syn,
+        }
+    }
+}
+
+struct UncachedAffixWalk<'a> {
+    st: AffixState<'a>,
+    mstats: Option<MRuleStatsCtx<'a>>,
+    reached: u32,
+}
+
+impl Walk for UncachedAffixWalk<'_> {
+    fn len(&self) -> usize {
+        self.st.rule.allomorphs.len()
+    }
+    fn observed(&self) -> bool {
+        self.mstats.is_some() || self.st.word.collect_partials()
+    }
+    fn prepare(&mut self) {
+        self.st.prepare();
+    }
+    fn step(&mut self, i: usize, applied: &[u16]) -> Step {
+        let allo = &self.st.rule.allomorphs[i];
+        let gate = mpr_gate_reason(
+            self.st.g,
+            &allo.required_mpr,
+            &allo.excluded_mpr,
+            &self.st.word.mpr,
+            self.mstats,
+        );
+        if gate.is_some() {
+            return Step::Skip;
+        }
+        // Recompiled per call, deliberately: see `synthesize`'s doc.
+        let Ok((fst, names)) = compile_parts(self.st.g, self.st.table, &allo.lhs, "p", true) else {
+            return Step::Skip;
+        };
+        let matched = self.st.site().synth(allo, &fst, &names, applied);
+        record_mrule_reach(
+            self.mstats,
+            i as u32,
+            self.st.segs.len() as u64,
+            u64::from(matched.is_some()),
+            &mut self.reached,
+        );
+        matched.map_or(Step::Miss, Step::Hit)
+    }
+    fn hit(&mut self, _i: usize, _word: &mut Word, _keep: bool) {}
+    fn breaks_after(&self, i: usize) -> bool {
+        breaks_after_allomorph(self.st.g, &self.st.rule.allomorphs, i)
+    }
 }
 
 /// Test-only switch and counters for the recorded-allomorph skip, so a test can run the same call with the skip off and on and count the FST runs it saves.
@@ -222,18 +281,6 @@ pub(super) mod recorded_skip_probe {
             SKIPPED.with(|c| c.replace(0)),
             FST_RUNS.with(|c| c.replace(0)),
         )
-    }
-}
-
-#[inline]
-fn recorded_skip_enabled() -> bool {
-    #[cfg(test)]
-    {
-        recorded_skip_probe::enabled()
-    }
-    #[cfg(not(test))]
-    {
-        true
     }
 }
 
@@ -324,44 +371,64 @@ pub(super) fn synth_affix_cached<const COLLECT_STATS: bool>(
         not_applied!(FailureReason::RequiredSyntacticFeatureStruct);
     };
 
-    let recorded = word.current_recorded_allomorph();
-    let last = recorded.and_then(|id| rule.allomorphs.iter().position(|a| a.id == id));
-    // Output is only the recorded allomorph, so if it is absent or gated out the earlier ones only block; no run spends work, observed or not.
-    let skippable = recorded.is_some()
-        && recorded_skip_enabled()
-        && last.is_none_or(|k| {
-            let allo = &rule.allomorphs[k];
-            mpr_gate_reason(g, &allo.required_mpr, &allo.excluded_mpr, &word.mpr, None).is_some()
-        });
-    let observed = !matches!(mode, TraceMode::Off) || mstats.is_some() || word.collect_partials();
-    if skippable && !observed {
-        #[cfg(test)]
-        recorded_skip_probe::note_skip();
-        return Vec::new();
-    }
-    // An observer still sees every event of the skipped runs, while the work total stays what the unobserved parse spends.
-    let _suspended = skippable
-        .then(pg_fst::work::active_budget)
-        .flatten()
-        .map(|budget| budget.suspend());
     let table = crate::cache::owning_table_for_morpheme(g, rule.morpheme).unwrap_or(TableId(0));
-    let (segs, node_of) = segs_of(g, table, &word.shape, true);
-    let mut output = Vec::new();
-    let mut applied: Vec<u16> = Vec::new();
-    let mut reached: u32 = 0;
-    for (i, allo) in rule.allomorphs.iter().enumerate() {
-        if last.is_some_and(|last| i > last) {
-            break;
+    let mut walk = CachedAffixWalk {
+        st: AffixState::new(g, word, rule, clitic, new_syn, table),
+        cache,
+        mstats,
+        trace,
+        parent,
+        mrid,
+        mode,
+        reached: 0,
+    };
+    let recorded = Recorded::of(g, word, &rule.allomorphs);
+    match walk_allomorphs(&mut walk, Mode::Affix(recorded)) {
+        Outcome::Stopped | Outcome::Skipped => Vec::new(),
+        Outcome::Ran(output) => {
+            record_mrule_invocation_end(
+                mstats,
+                walk.reached,
+                output.len() as u64,
+                walk.st.segs.len() as u64,
+            );
+            output
         }
-        if !pg_fst::work::consume() {
-            return Vec::new();
-        }
+    }
+}
+
+struct CachedAffixWalk<'a> {
+    st: AffixState<'a>,
+    cache: &'a crate::cache::RuleCache,
+    mstats: Option<MRuleStatsCtx<'a>>,
+    trace: &'a dyn TraceSink,
+    parent: TraceHandle,
+    mrid: MRuleId,
+    mode: TraceMode<'a>,
+    reached: u32,
+}
+
+impl Walk for CachedAffixWalk<'_> {
+    fn len(&self) -> usize {
+        self.st.rule.allomorphs.len()
+    }
+    fn observed(&self) -> bool {
+        !matches!(self.mode, TraceMode::Off)
+            || self.mstats.is_some()
+            || self.st.word.collect_partials()
+    }
+    fn prepare(&mut self) {
+        self.st.prepare();
+    }
+    fn step(&mut self, i: usize, applied: &[u16]) -> Step {
+        let (g, word, mode, trace) = (self.st.g, self.st.word, self.mode, self.trace);
+        let allo = &self.st.rule.allomorphs[i];
         if let Some(reason) = mpr_gate_reason_traced(
             g,
             &allo.required_mpr,
             &allo.excluded_mpr,
             word,
-            mstats,
+            self.mstats,
             mode,
             MprGateOwner::Allomorph(allo.id),
         ) {
@@ -372,8 +439,13 @@ pub(super) fn synth_affix_cached<const COLLECT_STATS: bool>(
                 );
             }
             if mode.is_tree() {
-                let event =
-                    trace.morphological_rule_not_applied(parent, mrid, i as i32, word, reason);
+                let event = trace.morphological_rule_not_applied(
+                    self.parent,
+                    self.mrid,
+                    i as i32,
+                    word,
+                    reason,
+                );
                 capture_mpr_failure(
                     trace,
                     event,
@@ -383,96 +455,72 @@ pub(super) fn synth_affix_cached<const COLLECT_STATS: bool>(
                     &word.mpr,
                 );
             }
-            continue;
+            return Step::Skip;
         }
-        let Some((fst, names)) = cache.allomorph(allo.id).synth_lhs.as_deref() else {
-            continue;
+        let Some((fst, names)) = self.cache.allomorph(allo.id).synth_lhs.as_deref() else {
+            return Step::Skip;
         };
-        #[cfg(test)]
-        recorded_skip_probe::note_fst_run();
-        let _allo_time = mstats.map(|m| m.time_allomorph(i));
-        let matched = synth_process_allomorph(
-            g,
-            table,
-            word,
-            rule.morpheme,
-            &rule.obligatory_features,
-            (!clitic).then_some(rule.is_partial()),
-            true,
-            allo,
-            &segs,
-            &node_of,
-            &new_syn,
-            fst,
-            names,
-            &applied,
-        );
-        drop(_allo_time);
+        let allo_time = self.mstats.map(|m| m.time_allomorph(i));
+        let matched = self.st.site().synth(allo, fst, names, applied);
+        drop(allo_time);
         record_mrule_reach(
-            mstats,
+            self.mstats,
             i as u32,
-            segs.len() as u64,
+            self.st.segs.len() as u64,
             u64::from(matched.is_some()),
-            &mut reached,
+            &mut self.reached,
         );
-        match matched {
-            Some(mut w) => {
-                if recorded.is_none_or(|id| id == allo.id) {
-                    if mode.is_tree() {
-                        w.trace =
-                            Some(trace.morphological_rule_applied(parent, mrid, i as i32, &w));
-                    }
-                    output.push(w);
-                } else if mode.is_tree() {
-                    trace.morphological_rule_not_applied(
-                        parent,
-                        mrid,
-                        i as i32,
-                        word,
-                        FailureReason::AllomorphNotApplicable,
-                    );
-                }
-                applied.push(i as u16);
-                // Disjunctive-allomorph break — see `synth_affix`'s twin site.
-                let next_free_fluctuates = rule
-                    .allomorphs
-                    .get(i + 1)
-                    .is_some_and(|next| free_fluctuates_with(g, allo, next));
-                if !next_free_fluctuates
-                    && allo.environments.is_empty()
-                    && g.fs_interner.get(allo.required_syn_fs).is_empty()
-                {
-                    if let Some(blocked) = recorded.filter(|_| last.is_some_and(|k| k > i)) {
-                        record_synthesis_allomorph_blocked(trace, parent, word, blocked, allo.id);
-                    }
-                    break;
-                }
-            }
-            None => {
-                if mode.is_tree() {
-                    trace.morphological_rule_not_applied(
-                        parent,
-                        mrid,
-                        i as i32,
-                        word,
-                        FailureReason::Pattern,
-                    );
-                } else if let Some(recorder) = mode.recorder() {
-                    crate::observations::record_or_cut(
-                        recorder,
-                        word,
-                        Decision::MorphPatternNoMatch {
-                            allomorph: allo.id,
-                            table,
-                            analysis: false,
-                        },
-                    );
-                }
-            }
+        if let Some(w) = matched {
+            return Step::Hit(w);
+        }
+        if mode.is_tree() {
+            trace.morphological_rule_not_applied(
+                self.parent,
+                self.mrid,
+                i as i32,
+                word,
+                FailureReason::Pattern,
+            );
+        } else if let Some(recorder) = mode.recorder() {
+            crate::observations::record_or_cut(
+                recorder,
+                word,
+                Decision::MorphPatternNoMatch {
+                    allomorph: allo.id,
+                    table: self.st.table,
+                    analysis: false,
+                },
+            );
+        }
+        Step::Miss
+    }
+    fn hit(&mut self, i: usize, word: &mut Word, keep: bool) {
+        if !self.mode.is_tree() {
+            return;
+        }
+        if keep {
+            word.trace =
+                Some(
+                    self.trace
+                        .morphological_rule_applied(self.parent, self.mrid, i as i32, word),
+                );
+        } else {
+            self.trace.morphological_rule_not_applied(
+                self.parent,
+                self.mrid,
+                i as i32,
+                self.st.word,
+                FailureReason::AllomorphNotApplicable,
+            );
         }
     }
-    record_mrule_invocation_end(mstats, reached, output.len() as u64, segs.len() as u64);
-    output
+    fn breaks_after(&self, i: usize) -> bool {
+        breaks_after_allomorph(self.st.g, &self.st.rule.allomorphs, i)
+    }
+    fn blocked(&self, blocked: AllomorphId, blocker: usize) {
+        let blocker = self.st.rule.allomorphs[blocker].id;
+        record_synthesis_allomorph_blocked(self.trace, self.parent, self.st.word, blocked, blocker);
+    }
 }
 
 /// Name the stop where the disjunctive break skipped the analysed allomorph `blocked` in favour of the earlier `blocker`.

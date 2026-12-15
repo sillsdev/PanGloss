@@ -23,7 +23,7 @@ const XML: &str = r#"<HermitCrabInput><Language><Name>RecordedSkip</Name>
   <NaturalClasses><SegmentNaturalClass id="ncAll"><Name>All</Name><Segment segment="ca" /><Segment segment="ct" /><Segment segment="cn" /></SegmentNaturalClass></NaturalClasses>
 </Language></HermitCrabInput>"#;
 
-fn load_alpha_grammar() -> Grammar {
+pub(super) fn load_alpha_grammar() -> Grammar {
     pg_grammar::load(XML).expect("fixture loads")
 }
 
@@ -39,7 +39,7 @@ fn any_class(g: &Grammar) -> SimpleContext {
     }
 }
 
-fn segs(g: &Grammar, text: &str) -> Word {
+pub(super) fn segs(g: &Grammar, text: &str) -> Word {
     let t = &g.char_tables[0];
     let seg = pg_grammar_model::segment::segment(t, text).expect("segments");
     let w = g.phon_features.len() as u32;
@@ -67,7 +67,12 @@ fn segs(g: &Grammar, text: &str) -> Word {
 }
 
 /// A suffix allomorph `-<seg>` over `nc_any+`, optionally requiring MPR bit 0.
-fn suffix_allomorph(g: &Grammar, id: u32, seg: &str, requires_mpr: bool) -> AffixAllomorphDef {
+pub(super) fn suffix_allomorph(
+    g: &Grammar,
+    id: u32,
+    seg: &str,
+    requires_mpr: bool,
+) -> AffixAllomorphDef {
     let shape = pg_grammar_model::segment::segment(&g.char_tables[0], seg).expect("segments");
     AffixAllomorphDef {
         env_guids: Vec::new(),
@@ -106,7 +111,7 @@ fn suffix_allomorph(g: &Grammar, id: u32, seg: &str, requires_mpr: bool) -> Affi
     }
 }
 
-fn rule(allomorphs: Vec<AffixAllomorphDef>) -> MorphRuleDef {
+pub(super) fn rule(allomorphs: Vec<AffixAllomorphDef>) -> MorphRuleDef {
     MorphRuleDef::AffixProcess(AffixProcessRuleDef {
         morpheme: MorphemeId(200),
         name: None,
