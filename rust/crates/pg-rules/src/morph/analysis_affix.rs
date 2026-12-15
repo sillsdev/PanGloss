@@ -18,7 +18,7 @@ use crate::stats::MRuleStatsCtx;
 use crate::trace::{FailureReason, TraceHandle, TraceSink};
 use crate::word::Word;
 use pg_featstruct::{flat_unifiable, FeatureStruct};
-use pg_fst::{CompileInput, CompileNode, Direction, Fst, FstResult, Segment, Transduce};
+use pg_fst::{CompileInput, CompileNode, Direction, Fst, FstResult, Segment, StarMask, Transduce};
 use pg_grammar_model::model::{
     AffixAllomorphDef, AffixProcessRuleDef, Grammar, MRuleId, NaturalClassKind, OutputAction,
     PartRef, Pattern, SimpleContext, TableId,
@@ -269,6 +269,28 @@ pub(super) fn star_segs<'a>(
         s
     }));
     buf
+}
+
+/// The segments whose star `star_segs` would clear, as a set over `segs` (`None` when none): `star_repeats` runs only for a segment that carries a star, and once for a run of equal lanes.
+pub(super) fn cleared_stars(segs: &[Segment], lhs: &AnalysisLhs) -> Option<StarMask> {
+    let mut cleared: Option<StarMask> = None;
+    let mut last: Option<(&[u64], bool)> = None;
+    for (i, s) in segs.iter().enumerate() {
+        if !s.iterative {
+            continue;
+        }
+        let keep = match last {
+            Some((lanes, keep)) if lanes == s.lanes.as_slice() => keep,
+            _ => lhs.star_repeats(&s.lanes),
+        };
+        last = Some((&s.lanes, keep));
+        if !keep {
+            cleared
+                .get_or_insert_with(|| StarMask::new(segs.len()))
+                .insert(i);
+        }
+    }
+    cleared
 }
 
 /// The analysis LHS of one affix allomorph without compiling its FST (the required-slot look-ahead reads only the inserted constraints).
@@ -806,10 +828,12 @@ pub(super) fn ana_allomorph_matches(
     let compare_characters = g.char_tables[table.0 as usize]
         .unif_closure_rows()
         .is_none();
-    // Register-free acceptance pass first, on the raw segments with the stars `star_segs` would clear read as cleared (same verdict and charge, no copy): a rejection proves the traversal would find nothing, so the star copy and the run plan are skipped.
-    let (accepts, pass_work) = Transduce::new(fst, segs)
-        .anchored(true, true)
-        .may_accept_keeping(|s| lhs.star_repeats(&s.lanes));
+    // Stars `star_segs` would clear are read as cleared in place (no copy), for the acceptance pass and the traversal alike; a rejection proves the traversal would find nothing, so the run plan is skipped too.
+    let mut transduce = Transduce::new(fst, segs).anchored(true, true);
+    if let Some(cleared) = cleared_stars(segs, lhs) {
+        transduce = transduce.clearing_stars(cleared);
+    }
+    let (accepts, pass_work) = transduce.may_accept();
     let mut paid = true;
     for _ in 0..pass_work {
         if !pg_fst::work::consume() {
@@ -818,9 +842,6 @@ pub(super) fn ana_allomorph_matches(
         }
     }
     let matches = if paid && accepts {
-        let mut plain = Vec::new();
-        let segs = star_segs(segs, lhs, &mut plain);
-        let mut transduce = Transduce::new(fst, segs).anchored(true, true);
         if let Some(plan) =
             optional_runs::plan(g, table, (&word.shape, segs, node_of), allo, lhs, fst)
         {
