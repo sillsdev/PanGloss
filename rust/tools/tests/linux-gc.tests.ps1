@@ -2,7 +2,7 @@
 
 if (-not $IsLinux) {
     Test-Case 'Linux gc fixtures run only on Linux' { Assert-True $true }
-    Write-TestSummary
+    Write-TestSummary -DeclaredCases 1
 }
 
 . "$PSScriptRoot\..\_common.ps1"

@@ -582,7 +582,10 @@ if ($toolGate.Run) {
     $toolJob = $toolTestFiles | ForEach-Object -ThrottleLimit $ToolTestThrottle -AsJob -Parallel {
         $sw = [Diagnostics.Stopwatch]::StartNew()
         $out = & pwsh -NoProfile -File $_.FullName 2>&1 | Out-String
-        [PSCustomObject]@{ File = $_.Name; ExitCode = $LASTEXITCODE; Seconds = $sw.Elapsed.TotalSeconds; Output = $out }
+        $code = $LASTEXITCODE
+        # Exit 0 with no summary line means the script stopped early.
+        if ($code -eq 0 -and $out -notmatch '(?m)^\d+ test\(s\), \d+ failed') { $out += "`n$($_.Name) exited 0 without its test summary line: it stopped early."; $code = 1 }
+        [PSCustomObject]@{ File = $_.Name; ExitCode = $code; Seconds = $sw.Elapsed.TotalSeconds; Output = $out }
     }
     Write-Host "[preland] tool-tests: $($toolTestFiles.Count) of $($toolTestAll.Count) script(s) started in parallel (throttle $ToolTestThrottle); $($toolGate.Reason)" -ForegroundColor Cyan
 } else {

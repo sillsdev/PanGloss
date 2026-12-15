@@ -718,9 +718,10 @@ Test-Case 'suggest with -TypoCount 3 builds exactly 3 requests from a longer pro
 }
 
 Test-Case 'a stopped pipeline (Ctrl+C) runs Stop' {
-    $script:calls = @()
-    try { Invoke-PmcCollection -Start { $script:calls += 'start' } -Stop { $script:calls += 'stop' } -Body { throw [System.Management.Automation.PipelineStoppedException]::new() } } catch { }
-    Assert-Equal 'start,stop' ($script:calls -join ',')
+    # PipelineStoppedException ends the whole script (on Linux with exit 0), so the case runs in a child pwsh.
+    $child = ". '$PSScriptRoot\..\_instruction-compare.ps1'; Invoke-PmcCollection -Start { Write-Output 'ran-start' } -Stop { Write-Output 'ran-stop' } -Body { throw [System.Management.Automation.PipelineStoppedException]::new() }"
+    $out = (& pwsh -NoProfile -Command $child 2>&1 | Out-String)
+    Assert-True ($out -match 'ran-start\s+ran-stop') "child output: $out"
 }
 
 Test-Case 'a clean run starts, runs the body and stops in order' {
@@ -857,9 +858,9 @@ Test-Case 'a suggest run stopped on timed_out is refused, and a max_suggestions 
 Test-Case 'the probe keeps typos that finish inside their deadline, drops deadline stops, and refuses a screen that was not used' {
     $ok = [PSCustomObject]@{ screen = 'used'; results = @([PSCustomObject]@{ stopReason = 'none'; limits = @() }) }
     $late = [PSCustomObject]@{ screen = 'used'; results = @([PSCustomObject]@{ stopReason = 'deadline'; limits = @() }) }
-    $kept = @(Select-ProbedTypos -Typos @('a', 'b', 'c', 'd') -Answers @($ok, $late, $ok, $late) -Label 'g E1')
+    $kept = (Select-ProbedTypos -Typos @('a', 'b', 'c', 'd') -Answers @($ok, $late, $ok, $late) -Label 'g E1')
     Assert-Equal 'a,c' ($kept -join ',')
-    $none = @(Select-ProbedTypos -Typos @('a') -Answers @($late) -Label 'g E1')
+    $none = (Select-ProbedTypos -Typos @('a') -Answers @($late) -Label 'g E1')
     Assert-Equal 0 $none.Count
     $unavailable = [PSCustomObject]@{ screen = 'unavailable'; results = @() }
     $msg = $null; try { Select-ProbedTypos -Typos @('a', 'b') -Answers @($ok, $unavailable) -Label 'g E1' | Out-Null } catch { $msg = $_.Exception.Message }
