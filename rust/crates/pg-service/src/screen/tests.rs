@@ -940,3 +940,38 @@ fn the_build_reports_short_templates_and_builds_no_stage() {
     let long = staged(STAGE_GRAMMAR);
     assert_eq!(long.build_json()["templateStage"], "built");
 }
+
+/// A deleting phonological rule beside partial rules: a query naming the rule is undecided for every word, with a reason.
+const DELETED_MATERIAL_GRAMMAR: &str =
+    include_str!("../../tests/data/screen-partial-rule-deleted-material.xml");
+
+#[test]
+fn with_the_stage_off_a_plain_no_word_keeps_a_uniform_query_reason_and_its_undecided_count() {
+    let session = ScreenSession::build(Arc::new(grammar(DELETED_MATERIAL_GRAMMAR)));
+    assert!(session.refusal().is_none());
+    let mut query = root_query("q");
+    query.objects[0].kind = "phon-rule".to_string();
+    query.objects[0].id = Some("prDel".to_string());
+    let mut rows = Vec::new();
+    let run = session
+        .run(
+            &words(&["lipkt", "liptr", "r", "tr"]),
+            &[query],
+            1,
+            None,
+            |_| false,
+            |row| {
+                rows.push(serde_json::to_value(&row).unwrap());
+                Ok(())
+            },
+        )
+        .unwrap();
+    let noes: Vec<_> = rows.iter().filter(|r| r["outcome"] == "no").collect();
+    assert!(!noes.is_empty(), "the premise needs a plain no: {rows:?}");
+    for row in &rows {
+        assert!(row["queryReasons"]["q"].is_string(), "{row}");
+    }
+    let counts = &run.queries.unwrap()["q"]["counts"];
+    assert_eq!(counts["undecided"], 4, "{counts}");
+    assert_eq!(counts["no"], 0, "{counts}");
+}

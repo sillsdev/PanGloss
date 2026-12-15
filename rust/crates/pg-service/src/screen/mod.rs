@@ -33,8 +33,8 @@ use pg_cascade::CascadeLayers;
 use pg_cascade::QueryCaps;
 use pg_cascade::{BuildMeter, Interrupt, InterruptReason};
 use pg_foma::cascade_intersect::{
-    build_cascade, build_cascade_staged, template_stage_need, BuildError, OpCaps, StageNeed,
-    TemplateStage, FOMA_BUILD_UNITS,
+    build_cascade, build_cascade_staged, template_stage_need_metered, BuildError, OpCaps,
+    StageNeed, TemplateStage, FOMA_BUILD_UNITS,
 };
 use pg_grammar::model::Grammar;
 use serde_json::{json, Value};
@@ -227,12 +227,20 @@ impl ScreenSession {
         limits: &BuildLimits,
         meter: &mut BuildMeter,
     ) -> Result<(Result<Screen, ScreenReason>, StageStatus), InterruptReason> {
-        let mut status = match (limits.template_stage, template_stage_need(grammar)) {
-            (None, _) => StageStatus::Off,
-            (Some(_), StageNeed::None) => StageStatus::None,
-            (Some(_), StageNeed::Vacuous) => StageStatus::Vacuous,
-            (Some(_), StageNeed::Short) => StageStatus::ShortTemplates,
-            (Some(_), StageNeed::Binds) => StageStatus::Built,
+        // the need is decided only when the stage is asked for, charged to the build's meter
+        let need = limits
+            .template_stage
+            .map(|_| template_stage_need_metered(grammar, meter));
+        let mut status = match need {
+            None => StageStatus::Off,
+            Some(Ok(StageNeed::None)) => StageStatus::None,
+            Some(Ok(StageNeed::Vacuous)) => StageStatus::Vacuous,
+            Some(Ok(StageNeed::Short)) => StageStatus::ShortTemplates,
+            Some(Ok(StageNeed::Binds)) => StageStatus::Built,
+            Some(Err(error)) => match error.interrupted() {
+                Some(reason) => return Err(reason),
+                None => StageStatus::Refused(refusal_of(&error).code),
+            },
         };
         if let (StageStatus::Built, Some(stage)) = (&status, limits.template_stage) {
             let built = build_cascade_staged(

@@ -42,7 +42,7 @@ pub(crate) const SCREEN_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--template-stage",
         takes_value: true,
-        summary: "on or off (default off): on builds the survivor-only template stage for suffix-only template strata, which turns some false yes into no and never a word HermitCrab analyses; it costs start-up and per word on grammars with long templates (break-even in docs/formats/screen.md); off leaves every byte as before. CLI only: serve, the C ABI and wasm build the plain screen",
+        summary: "on or off (default off): on builds the template stage for suffix-only template strata, which turns some false yes into no and never a word HermitCrab analyses; it costs start-up and per word on grammars with long templates (break-even in docs/formats/screen.md); off leaves every byte as before. CLI only: serve, the C ABI and wasm build the plain screen",
     },
     FlagSpec {
         name: "--query",

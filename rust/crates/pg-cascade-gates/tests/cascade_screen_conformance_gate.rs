@@ -390,7 +390,8 @@ fn the_screen_loses_no_conformance_reading() {
 
 /// The `--query` path refuses a deleting rule beside partial rules (`construct.phonology-deletion-with-partial-rules`) because its premise is a per-layer surface tape. Plain `screen` has no such premise: it runs the composed cascade, where an iterative deletion layer is widened and every layer contains the identity. This pins that on every conformance grammar with that shape: an expected word is never `no` (the screen may be refused or `yes`), and the named upstream fixture is admitted and answers `yes` for its deleted-material words (`lipkt`, `lipktr`).
 #[test]
-fn a_deleting_rule_beside_partial_rules_never_loses_a_reading_on_plain_screen() {
+fn a_deleting_rule_beside_partial_rules_never_loses_a_reading_on_the_screen_with_and_without_the_stage(
+) {
     let (mut shaped, mut expected_checked, mut named_yes) = (0u64, 0u64, 0u64);
     for fixture in pg_conformance_fixtures::discover() {
         let listed = fixture.load_words_yaml();

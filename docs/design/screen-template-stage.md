@@ -3,7 +3,7 @@
 With `screen --template-stage on` (default off), a screen over a second cascade, which replaces the plain screen when the stage binds, that reads each suffix-only template as a pass
 instead of a pool of affixes. It removes `yes` answers for words HermitCrab rejects (ADR 0017: extra accepts cost
 precision, never correctness) and never adds one. Slice 1 of the precision work (#1083) bounded passes by a layer
-count; this stage is unbounded and sits behind the plain screen, so a word the plain screen rejects pays nothing.
+count; this stage is unbounded, and its cascade answers every word in one run (see "One run per word").
 
 ## What it models
 

@@ -15,7 +15,7 @@ use super::query_run::{
     affected, cell_bytes_spent, run_queries, stopped_runs, Cell, QueryRun, Reasons, MAX_CELL_BYTES,
 };
 use super::query_summary::summary_json;
-use super::{Answerer, ScreenSession};
+use super::{Answerer, ScreenSession, StageStatus};
 
 /// One wordform to answer.
 #[derive(Debug, Clone)]
@@ -197,6 +197,7 @@ impl ScreenSession {
             }
             primary => Answers::Serial(primary),
         };
+        let staged = *self.template_stage() == StageStatus::Built;
         let mut cell_spent = cell_bytes_spent(&query_runs, words.len());
         let mut tally = Tally::default();
         let mut distinct = HashSet::new();
@@ -211,7 +212,7 @@ impl ScreenSession {
                 stopped = true;
                 break;
             };
-            if verdict == Verdict::No {
+            if staged && verdict == Verdict::No {
                 for run in &mut query_runs {
                     run.word_is_no(row_index, words.len(), &mut cell_spent);
                 }

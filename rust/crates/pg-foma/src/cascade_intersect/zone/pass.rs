@@ -257,7 +257,12 @@ fn suffix_arcs(
 const VACUITY_SUBSET_CAP: usize = 20_000;
 
 /// Whether the pass zone accepts every rule sequence the pooled zone does (universality of the rule-symbol automaton).
-pub fn stage_is_vacuous(pool: &[Position], templates: &[PassTemplate], model: &PassModel) -> bool {
+pub fn stage_is_vacuous(
+    pool: &[Position],
+    templates: &[PassTemplate],
+    model: &PassModel,
+    meter: &mut BuildMeter,
+) -> Result<bool, BuildRefused> {
     let symbol_of = |a: &Alt| (is_null(a) || !a.suf.is_empty()).then_some(a.rule.0);
     let n = model.states;
     // States: S[f] = f, R[f] = n + f, then one chain node per template and slot boundary.
@@ -316,8 +321,9 @@ pub fn stage_is_vacuous(pool: &[Position], templates: &[PassTemplate], model: &P
     let mut seen = BTreeSet::from([start.clone()]);
     let mut work = vec![start];
     while let Some(set) = work.pop() {
+        meter.charge_steps(1, "template-stage vacuity")?;
         if !accepting(&set) {
-            return false;
+            return Ok(false);
         }
         for &r in &symbols {
             let next: BTreeSet<usize> = moves
@@ -327,15 +333,15 @@ pub fn stage_is_vacuous(pool: &[Position], templates: &[PassTemplate], model: &P
                 .collect();
             let next = close(next);
             if next.is_empty() {
-                return false;
+                return Ok(false);
             }
             if seen.insert(next.clone()) {
                 if seen.len() > VACUITY_SUBSET_CAP {
-                    return false;
+                    return Ok(false);
                 }
                 work.push(next);
             }
         }
     }
-    true
+    Ok(true)
 }

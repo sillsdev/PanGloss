@@ -329,6 +329,15 @@ pub fn template_stage_applies(g: &Grammar) -> bool {
 
 /// What the stage would do for `g`, decided from the grammar alone (no automaton is built).
 pub fn template_stage_need(g: &Grammar) -> StageNeed {
+    // a grammar the default meter refuses is not known to be vacuous, so the stage is tried
+    template_stage_need_metered(g, &mut BuildMeter::default_limits()).unwrap_or(StageNeed::Binds)
+}
+
+/// [`template_stage_need`], charged to `meter` and stopped by its interrupt.
+pub fn template_stage_need_metered(
+    g: &Grammar,
+    meter: &mut BuildMeter,
+) -> Result<StageNeed, BuildError> {
     let units: Arc<[u32]> = Arc::from(Vec::new());
     let mut nh_sets = None;
     let (mut short, mut long_vacuous) = (false, false);
@@ -357,16 +366,17 @@ pub fn template_stage_need(g: &Grammar) -> StageNeed {
         let Ok(Some(pt)) = pass_templates_of(g, st, &units, nh_sets) else {
             continue;
         };
-        match stage_is_vacuous_in(g, si, st, &pt, &units, nh_sets, false) {
+        match stage_is_vacuous_in(g, (si, st), &pt, &units, nh_sets, false, meter) {
             Ok(true) => long_vacuous = true,
-            _ => return StageNeed::Binds,
+            Err(e) if e.interrupted().is_some() => return Err(e),
+            _ => return Ok(StageNeed::Binds),
         }
     }
-    match (long_vacuous, short) {
+    Ok(match (long_vacuous, short) {
         (true, _) => StageNeed::Vacuous,
         (false, true) => StageNeed::Short,
         (false, false) => StageNeed::None,
-    }
+    })
 }
 
 /// [`build_cascade_capped`], with the template stage's pass zones when `stage` is set.
@@ -585,12 +595,12 @@ pub fn build_cascade_staged(
                     (Some(pt), Some(opts))
                         if stage_is_vacuous_in(
                             g,
-                            si,
-                            stratum,
+                            (si, stratum),
                             &pt,
                             units,
                             &nh_sets,
                             opts.required_slots,
+                            meter,
                         )? =>
                     {
                         acct.vacuous_pass_strata.push(si);
@@ -898,12 +908,12 @@ fn pass_templates_of(
 /// Whether the pass zone of `stratum` is as loose as its pooled zone.
 fn stage_is_vacuous_in(
     g: &Grammar,
-    si: usize,
-    stratum: &pg_grammar::model::StratumDef,
+    (si, stratum): (usize, &pg_grammar::model::StratumDef),
     templates: &[(PassTemplate, usize)],
     units: &Arc<[u32]>,
     nh_sets: &NonHeadSets,
     required: bool,
+    meter: &mut BuildMeter,
 ) -> Result<bool, BuildError> {
     let mut positions = Vec::new();
     for &id in &stratum.mrules {
@@ -912,7 +922,12 @@ fn stage_is_vacuous_in(
     }
     let modelled = pass_model(g, si, &stratum.mrules, templates, required);
     let passes: Vec<PassTemplate> = templates.iter().map(|(t, _)| t.clone()).collect();
-    Ok(stage_is_vacuous(&positions, &passes, &modelled.model))
+    Ok(stage_is_vacuous(
+        &positions,
+        &passes,
+        &modelled.model,
+        meter,
+    )?)
 }
 
 struct PassZoneInput<'a> {

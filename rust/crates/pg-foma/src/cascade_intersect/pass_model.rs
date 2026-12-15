@@ -97,6 +97,7 @@ pub fn pass_model(
             list.len() - 1
         })
     };
+    // starts are the entries' own features; a pattern or supplied root would add more (see `refusal::construct`)
     let mut starts: Vec<usize> = Vec::new();
     for e in &g.entries {
         let i = intern(proj(e.syn_fs), &mut list, &mut index);
