@@ -22,6 +22,8 @@ struct Config {
     max_len: usize,
     timeout_ms: u64,
     seed: u64,
+    /// Also run every stream with `phonetic: false` (the baseline without the phonetic tiers).
+    baseline: bool,
 }
 
 impl Config {
@@ -38,6 +40,7 @@ impl Config {
             max_len: num("SPELLER_MEASURE_MAX_LEN", 14) as usize,
             timeout_ms: num("SPELLER_MEASURE_TIMEOUT_MS", 10_000),
             seed: num("SPELLER_MEASURE_SEED", 1059),
+            baseline: num("SPELLER_MEASURE_BASELINE", 0) != 0,
         }
     }
 }
@@ -149,6 +152,14 @@ impl Stream {
             Stream::Phonetic => "phonetic",
             Stream::Mixed => "mixed",
             Stream::Real => "real",
+        }
+    }
+
+    /// The name the report prints; `own-pairs` says what it is.
+    fn label(self) -> String {
+        match self {
+            Stream::OwnPairs => "own-pairs (coverage ceiling)".to_string(),
+            s => s.name().to_string(),
         }
     }
 
@@ -296,10 +307,66 @@ fn parse_real_typos(text: &str) -> Vec<RealTypo> {
         .collect()
 }
 
+/// Tags of consonant gradation: k/p/t against g/b/d substitutions and both-consonant swaps, and the double-consonant tags.
+fn is_gradation_tag(tag: &str) -> bool {
+    [
+        "kpt_get_gbd",
+        "gbd_get_kpt",
+        "both_kptc",
+        "both_gbdz",
+        "double_cons",
+        "double_h_kptc",
+    ]
+    .iter()
+    .any(|g| tag.contains(g))
+}
+
+/// Tags of a vowel substitution (`_subst1_vowel`).
+fn is_vowel_tag(tag: &str) -> bool {
+    tag.contains("_vowel")
+}
+
+/// The recorded list from `SPELLER_MEASURE_REAL_TYPOS`, else from the documented fetch step (`rust/tools/fetch-sme-typos.ps1`, pinned commit and checksum, never committed). `None` with a printed reason when it cannot be had, so the real stream skips and the run never fails on a missing network.
 fn real_typos_from_env() -> Option<Vec<RealTypo>> {
-    let path = std::env::var("SPELLER_MEASURE_REAL_TYPOS").ok()?;
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path}: {e}"));
-    Some(parse_real_typos(&text))
+    let path = match std::env::var("SPELLER_MEASURE_REAL_TYPOS") {
+        Ok(p) => p,
+        Err(_) => {
+            let script =
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/fetch-sme-typos.ps1");
+            let fetched = Command::new("pwsh")
+                .args(["-NoProfile", "-File"])
+                .arg(&script)
+                .output();
+            match fetched {
+                Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .last()
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
+                Ok(o) => {
+                    println!(
+                        "real stream skipped: fetching the GiellaLT typo list failed: {}",
+                        String::from_utf8_lossy(&o.stderr)
+                    );
+                    return None;
+                }
+                Err(e) => {
+                    println!(
+                        "real stream skipped: cannot run pwsh to fetch the GiellaLT typo list: {e}"
+                    );
+                    return None;
+                }
+            }
+        }
+    };
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Some(parse_real_typos(&text)),
+        Err(e) => {
+            println!("real stream skipped: cannot read {path}: {e}");
+            None
+        }
+    }
 }
 
 /// The language the recorded typo list is in; the `real` stream runs only on a grammar with this language tag.
@@ -499,6 +566,9 @@ struct Tier {
     skipped: usize,
     tried: u64,
     screened_out: u64,
+    verified: u64,
+    /// Top-5 hits by the tier that found the word: `kind` and `edits`, such as `edit-1` or `phonetic-2`.
+    found_by: std::collections::BTreeMap<String, usize>,
     screen_used: usize,
     screen_refused: usize,
     unavailable_at: Vec<usize>,
@@ -519,6 +589,8 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
 struct GrammarRow {
     name: String,
     stream: Stream,
+    /// True for the run with `phonetic: false`.
+    baseline: bool,
     accepted_corpus: usize,
     accepted_stem: usize,
     e1: Tier,
@@ -540,6 +612,7 @@ fn run_tier(
     stream: Stream,
     typist: &Typist,
     edits: u64,
+    baseline: bool,
     cfg: &Config,
     rng: &mut Rng,
     alphabet: &[char],
@@ -578,8 +651,11 @@ fn run_tier(
         }
         let Some(typo) = typo else { continue };
         let started = Instant::now();
-        let a = serve
-            .ask(json!({"op":"suggest","word":typo,"maxEdits":edits,"timeoutMs":cfg.timeout_ms,"maxSuggestions":MAX_SUGGESTIONS}));
+        let mut req = json!({"op":"suggest","word":typo,"maxEdits":edits,"timeoutMs":cfg.timeout_ms,"maxSuggestions":MAX_SUGGESTIONS});
+        if baseline {
+            req["phonetic"] = json!(false);
+        }
+        let a = serve.ask(req);
         let ms = started.elapsed().as_secs_f64() * 1000.0;
         let Some(group) = a["results"].get(0) else {
             tier.skipped += 1;
@@ -600,15 +676,25 @@ fn run_tier(
         tier.more_behind += usize::from(group["complete"] != true && !stopped_on_deadline);
         tier.tried += group["candidatesTried"].as_u64().unwrap_or(0);
         tier.screened_out += group["screenedOut"].as_u64().unwrap_or(0);
-        let ranked: Vec<String> = group["suggestions"]
+        tier.verified += group["verified"].as_u64().unwrap_or(0);
+        let suggestions: Vec<&Value> = group["suggestions"]
             .as_array()
-            .map(|s| {
-                s.iter()
-                    .filter_map(|x| x["word"].as_str().map(str::to_string))
-                    .collect()
-            })
+            .map(|s| s.iter().collect())
             .unwrap_or_default();
-        let at = ranked.iter().position(|w| w.nfc().eq(original.nfc()));
+        let at = suggestions.iter().position(|x| {
+            x["word"]
+                .as_str()
+                .is_some_and(|w| w.nfc().eq(original.nfc()))
+        });
+        if let Some(i) = at.filter(|i| *i < 5) {
+            let s = suggestions[i];
+            let key = format!(
+                "{}-{}",
+                s["kind"].as_str().unwrap_or("?"),
+                s["edits"].as_u64().unwrap_or(0)
+            );
+            *tier.found_by.entry(key).or_default() += 1;
+        }
         tier.top1 += usize::from(at == Some(0));
         tier.top5 += usize::from(at.is_some_and(|i| i < 5));
         if let Some(tag) = tag {
@@ -674,7 +760,7 @@ fn measure(
         .collect();
     alphabet.sort();
     let originals: Vec<String> = accepted.iter().map(|(w, _)| w.clone()).collect();
-    if std::env::var("SPELLER_MEASURE_WARMUP").map_or(true, |v| v != "0") {
+    if !originals.is_empty() && std::env::var("SPELLER_MEASURE_WARMUP").map_or(true, |v| v != "0") {
         let warm =
             serve.ask(json!({"op":"suggest","word":originals[0],"maxEdits":1,"timeoutMs":10000}));
         println!("{name}: warm-up screen state {}", warm["screen"]);
@@ -729,50 +815,76 @@ fn measure(
             }
             cases
         }
-        (true, None) => panic!(
-            "the real stream needs SPELLER_MEASURE_REAL_TYPOS (rust/tools/fetch-sme-typos.ps1)"
-        ),
         _ => Vec::new(),
     };
+    let streams: Vec<Stream> = streams
+        .iter()
+        .copied()
+        .filter(|s| *s != Stream::Real || real.is_some())
+        .collect();
+    let streams = &streams[..];
     let load_end_at = |_: ()| load_one_minute();
+    // The `phonetic` request field exists only in an engine with the phonetic tiers; without it the baseline cannot be told from the main run, so it is skipped with a message and never fails.
+    let baseline_ok = cfg.baseline
+        && !originals.is_empty()
+        && {
+            let probe = serve.ask(
+                json!({"op":"suggest","word":originals[0],"maxEdits":1,"timeoutMs":10000,"phonetic":false}),
+            );
+            if probe["results"].get(0).is_some() {
+                true
+            } else if probe["code"] == "bad_request" && probe.to_string().contains("phonetic") {
+                println!("{name}: baseline skipped, this engine does not accept `phonetic: false` ({probe})");
+                false
+            } else {
+                panic!("the phonetic: false probe failed for another reason: {probe}");
+            }
+        };
+    let mut variants = vec![false];
+    if baseline_ok {
+        variants.push(true);
+    }
     let mut rows = Vec::new();
     for (index, &stream) in streams.iter().enumerate() {
-        // Reseeded per stream so a stream's typos do not depend on which streams ran before it.
-        rng = Rng(cfg.seed ^ (index as u64 + 1).wrapping_mul(0x9E37_79B9));
-        let cases = if stream == Stream::Real {
-            &recorded
-        } else {
-            &generated
-        };
-        let e1 = run_tier(
-            &mut serve, cases, stream, &typist, 1, cfg, &mut rng, &alphabet, pool,
-        );
-        let e2 = run_tier(
-            &mut serve, cases, stream, &typist, 2, cfg, &mut rng, &alphabet, pool,
-        );
-        for (label, t) in [("E1", &e1), ("E2", &e2)] {
-            println!(
-                "{name} {} {label}: screen unavailable {} of {} at request positions {:?}",
-                stream.name(),
-                t.unavailable_at.len(),
-                t.n,
-                t.unavailable_at
-                    .iter()
-                    .take(5)
-                    .chain(t.unavailable_at.iter().rev().take(2))
-                    .collect::<Vec<_>>()
+        for &baseline in &variants {
+            // Reseeded per stream so a stream's typos do not depend on which streams ran before it; the baseline replays the same typos.
+            rng = Rng(cfg.seed ^ (index as u64 + 1).wrapping_mul(0x9E37_79B9));
+            let cases = if stream == Stream::Real {
+                &recorded
+            } else {
+                &generated
+            };
+            let e1 = run_tier(
+                &mut serve, cases, stream, &typist, 1, baseline, cfg, &mut rng, &alphabet, pool,
             );
+            let e2 = run_tier(
+                &mut serve, cases, stream, &typist, 2, baseline, cfg, &mut rng, &alphabet, pool,
+            );
+            for (label, t) in [("E1", &e1), ("E2", &e2)] {
+                println!(
+                    "{name} {} {label}: screen unavailable {} of {} at request positions {:?}",
+                    stream.label(),
+                    t.unavailable_at.len(),
+                    t.n,
+                    t.unavailable_at
+                        .iter()
+                        .take(5)
+                        .chain(t.unavailable_at.iter().rev().take(2))
+                        .collect::<Vec<_>>()
+                );
+            }
+            rows.push(GrammarRow {
+                name: name.to_string(),
+                stream,
+                baseline,
+                accepted_corpus: accepted.iter().filter(|(_, c)| *c).count(),
+                accepted_stem: accepted.iter().filter(|(_, c)| !*c).count(),
+                e1,
+                e2,
+                load_start: load_start.clone(),
+                load_end: load_end_at(()),
+            });
         }
-        rows.push(GrammarRow {
-            name: name.to_string(),
-            stream,
-            accepted_corpus: accepted.iter().filter(|(_, c)| *c).count(),
-            accepted_stem: accepted.iter().filter(|(_, c)| !*c).count(),
-            e1,
-            e2,
-            load_start: load_start.clone(),
-            load_end: load_end_at(()),
-        });
     }
     rows
 }
@@ -817,12 +929,19 @@ fn render(rows: &[GrammarRow], cfg: &Config) -> String {
         main_commit(), cfg.seed, cfg.timeout_ms
     );
     out += "| grammar | stream | edits | accepted words (corpus/stem) | typos | no swap | top-1 | top-5 | p50 ms | p99 ms | deadline | more behind | skipped | screen used | screen unavailable | screen refused | screen rejection | budget p50 | load |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n";
+    let stream_label = |r: &GrammarRow| {
+        format!(
+            "{}{}",
+            r.stream.label(),
+            if r.baseline { " [phonetic: false]" } else { "" }
+        )
+    };
     for r in rows {
         for (label, t, budget) in [("1", &r.e1, BUDGET_E1_MS), ("2", &r.e2, BUDGET_E2_MS)] {
             let p50 = percentile(&t.latencies_ms, 0.5);
             out += &format!(
                 "| {} | {} | {} | {} ({}/{}) | {} | {} | {} | {} | {:.0} | {:.0} | {} | {} | {} | {}/{} | {} | {} | {} | {} (<= {:.0}) | {} to {} |\n",
-                r.name, r.stream.name(), label, r.accepted_corpus + r.accepted_stem, r.accepted_corpus, r.accepted_stem, t.n, t.no_swap,
+                r.name, stream_label(r), label, r.accepted_corpus + r.accepted_stem, r.accepted_corpus, r.accepted_stem, t.n, t.no_swap,
                 pct(t.top1, t.n), pct(t.top5, t.n), p50, percentile(&t.latencies_ms, 0.99),
                 pct(t.deadline, t.n), pct(t.more_behind, t.n), t.skipped, t.screen_used, t.n, t.unavailable_at.len(), t.screen_refused,
                 pct(t.screened_out as usize, t.tried as usize),
@@ -830,8 +949,41 @@ fn render(rows: &[GrammarRow], cfg: &Config) -> String {
             );
         }
     }
+    out += "\n## Tier counters and the tier that found the word\n\nPer request totals: candidates tried, screened out, verified (from the suggest reply); `found by` counts top-5 hits by the kind and edits of the suggestion that matched.\n\n| grammar | stream | edits | tried | screened out | verified | found by |\n|---|---|---|---|---|---|---|\n";
+    for r in rows {
+        for (label, t) in [("1", &r.e1), ("2", &r.e2)] {
+            let found: Vec<String> = t.found_by.iter().map(|(k, n)| format!("{k} {n}")).collect();
+            out += &format!(
+                "| {} | {} | {label} | {} | {} | {} | {} |\n",
+                r.name,
+                stream_label(r),
+                t.tried,
+                t.screened_out,
+                t.verified,
+                found.join(", ")
+            );
+        }
+    }
     for r in rows.iter().filter(|r| r.stream == Stream::Real) {
-        out += &format!("\n## Real misspellings by error tag: {}\n\n| edits | tag | typos | top-1 | top-5 |\n|---|---|---|---|---|\n", r.name);
+        out += &format!("\n## Real misspellings by error group: {}{}\n\nGradation is consonant gradation (kpt/gbd and double-consonant tags); vowel substitution is the `_vowel` tags. Both are also in the per-tag table below.\n\n| edits | group | typos | top-1 | top-5 |\n|---|---|---|---|---|\n", r.name, if r.baseline { " [phonetic: false]" } else { "" });
+        for (label, t) in [("1", &r.e1), ("2", &r.e2)] {
+            for (group, test) in [
+                ("gradation", is_gradation_tag as fn(&str) -> bool),
+                ("vowel substitution", is_vowel_tag as fn(&str) -> bool),
+            ] {
+                let mut c = [0usize; 3];
+                for (_, v) in t.by_tag.iter().filter(|(k, _)| test(k)) {
+                    c.iter_mut().zip(v).for_each(|(a, b)| *a += b);
+                }
+                out += &format!(
+                    "| {label} | {group} | {} | {} | {} |\n",
+                    c[0],
+                    pct(c[1], c[0]),
+                    pct(c[2], c[0])
+                );
+            }
+        }
+        out += &format!("\n## Real misspellings by error tag: {}{}\n\n| edits | tag | typos | top-1 | top-5 |\n|---|---|---|---|---|\n", r.name, if r.baseline { " [phonetic: false]" } else { "" });
         for (label, t) in [("1", &r.e1), ("2", &r.e2)] {
             for (tag, [n, top1, top5]) in &t.by_tag {
                 out += &format!(
@@ -879,6 +1031,7 @@ fn speller_measure_harness_runs_on_the_fixture_grammar() {
         max_len: 14,
         timeout_ms: 5000,
         seed: 7,
+        baseline: true,
     };
     let real = parse_real_typos(
         "# comment\nkt\tkat\t#_del1\nkaat\tkat\t#_add1\ntkaa\ttaka\t#_trans\nnone\ttaka\n",
@@ -953,6 +1106,7 @@ fn real_stream_runs_only_on_the_sme_tag() {
         max_len: 14,
         timeout_ms: 5000,
         seed: 7,
+        baseline: false,
     };
     let real = parse_real_typos("kt\tkat\t#_del1\n");
     let rows = measure(
@@ -978,12 +1132,15 @@ fn stream_names_parse() {
 }
 
 #[test]
-#[ignore = "lane measurement of local grammars; streams: SPELLER_MEASURE_STREAMS=uniform,own-pairs,phonetic,mixed,real (real needs SPELLER_MEASURE_REAL_TYPOS from rust/tools/fetch-sme-typos.ps1); real runs only on a grammar whose language tag is sme, as name or name@lang; runner: SPELLER_MEASURE=tam=<fwdata>,swh=<fwdata>,sme=<fwdata>:<words.tsv> rust/tools/pg.ps1 -Mode test -Package pg-cli -Filter speller_measure_rig --features pg-cli/foma-tools -- --ignored"]
+#[ignore = "lane measurement of local grammars; streams: SPELLER_MEASURE_STREAMS=uniform,own-pairs,phonetic,mixed,real (real fetches the typo list by rust/tools/fetch-sme-typos.ps1, or reads SPELLER_MEASURE_REAL_TYPOS; it skips with a message when neither works); SPELLER_MEASURE_BASELINE=1 also runs every stream with phonetic: false; real runs only on a grammar whose language tag is sme, as name or name@lang; runner: SPELLER_MEASURE=tam=<fwdata>,swh=<fwdata>,sme=<fwdata>:<words.tsv> rust/tools/pg.ps1 -Mode test -Package pg-cli -Filter speller_measure_rig --features pg-cli/foma-tools -- --ignored"]
 fn speller_measure_rig() {
     let spec = std::env::var("SPELLER_MEASURE").expect("SPELLER_MEASURE=name=path[:words.tsv],...");
     let cfg = Config::from_env();
     let streams = Stream::from_env();
-    let real = real_typos_from_env();
+    let real = streams
+        .contains(&Stream::Real)
+        .then(real_typos_from_env)
+        .flatten();
     let mut rows = Vec::new();
     for item in spec.split(',') {
         let (label, rest) = item.split_once('=').expect("name=path");
