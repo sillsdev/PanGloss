@@ -397,9 +397,11 @@ try {
             $proc
         }
         $t0 = Get-Date
-        Invoke-PmcCollection -Start { Invoke-PmcTask 'PanGloss PMC Start' 60 -TaskPath $PmcTaskPath } `
-            -Stop { Invoke-PmcTask 'PanGloss PMC Stop' 900 -TaskPath $PmcTaskPath } `
-            -Body { foreach ($job in $jobs) { & $runJobs $job $launch } }
+        Invoke-WithEnvironment -Environment ([ordered]@{ MIMALLOC_PURGE_DELAY = '-1' }) -Body {
+            Invoke-PmcCollection -Start { Invoke-PmcTask 'PanGloss PMC Start' 60 -TaskPath $PmcTaskPath } `
+                -Stop { Invoke-PmcTask 'PanGloss PMC Stop' 900 -TaskPath $PmcTaskPath } `
+                -Body { foreach ($job in $jobs) { & $runJobs $job $launch } }
+        }
         Assert-DistinctPids -Pids @($jobs | ForEach-Object Pid)
         $traceFile = Get-Item 'C:\ProgramData\PanGlossPmc\current.etl'
         if ($traceFile.LastWriteTime -lt $t0) { throw "trace not refreshed: $($traceFile.FullName) is older than this run" }
@@ -409,14 +411,12 @@ try {
         $report = $json | ConvertFrom-Json
         Assert-TraceIntact -Report $report -Pids @($jobs | ForEach-Object Pid) -RequirePhase:$direct
         foreach ($job in $jobs) { $job.Instructions = [double]$(if ($direct) { $report.parse_instructions."$($job.Pid)" } else { $report.instructions."$($job.Pid)" }) }
-        $backendNote = "PMC trace on CPU $Cpu, $($report.switches) context switches, 0 events lost, $($report.earlier_processes) earlier process(es) with a measured pid left out; $(if ($oneWordFamily) { "$Command has no --no-flush or --phase-marks: counts are whole-process, per-word is full run minus the one-word run" } else { if ($noFlush) { 'rows buffered (--no-flush)' } else { 'rows flushed per word: a binary lacks --no-flush, so file-system work can add outliers' } }); $(if ($direct) { 'parse phase counted between the --phase-marks threads' } elseif (-not $oneWordFamily) { 'a binary lacks --phase-marks, so the parse is the full run minus an empty-list run' }  else { 'subtraction path' }); hash keys are drawn afresh every run, so the spread averages over hash layouts"
+        $backendNote = "PMC trace on CPU $Cpu, $($report.switches) context switches, 0 events lost, $($report.earlier_processes) earlier process(es) with a measured pid left out; $(if ($oneWordFamily) { "$Command has no --no-flush or --phase-marks: counts are whole-process, per-word is full run minus the one-word run" } else { if ($noFlush) { 'rows buffered (--no-flush)' } else { 'rows flushed per word: a binary lacks --no-flush, so file-system work can add outliers' } }); $(if ($direct) { 'parse phase counted between the --phase-marks threads' } elseif (-not $oneWordFamily) { 'a binary lacks --phase-marks, so the parse is the full run minus an empty-list run' }  else { 'subtraction path' }); hash keys are drawn afresh every run, so the spread averages over hash layouts; mimalloc's time-based purge is off (MIMALLOC_PURGE_DELAY=-1)"
     } else {
         $shim = Join-Path $work 'libfixedrandom.so'
         & rustc -O --crate-type cdylib -C panic=abort "$PSScriptRoot/instruction-compare/fixed_random.rs" -o $shim 2>&1 | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'could not build the hash-key pinning shim' }
-        $pin = Get-CallgrindPinEnvironment -Shim $shim
-        foreach ($k in $pin.Keys) { [Environment]::SetEnvironmentVariable($k, $pin[$k]) }
-        try {
+        Invoke-WithEnvironment -Environment (Get-CallgrindPinEnvironment -Shim $shim) -Body {
             foreach ($job in $jobs) {
                 $cg = Join-Path $work "$($job.Tag).cg"
                 $launch = { param($Job) Start-BatchRun $Job.Exe $Grammars[$Job.Grammar] $Job.Words $Job.Tsv $Job.Err $Job.Out 'valgrind' (@('--tool=callgrind') + (Get-CallgrindParseArguments) + @("--callgrind-out-file=$cg")) }
@@ -424,7 +424,7 @@ try {
                 $job.Instructions = Get-CallgrindTotal -Lines (Get-Content -LiteralPath $cg)
                 if ($job.Instructions -le 0) { throw "callgrind collected no instructions inside Morpher::parse_word_run for $($job.Tag); the binary is stripped of that symbol or never parsed" }
             }
-        } finally { foreach ($k in $pin.Keys) { [Environment]::SetEnvironmentVariable($k, $null) } }
+        }
         foreach ($g in 0..($Grammars.Count - 1)) {
             foreach ($s in 'before', 'after') {
                 $vals = [double[]]@($jobs | Where-Object { $_.Grammar -eq $g -and $_.Side -eq $s -and $_.Kind -eq 'full' } | ForEach-Object Instructions)

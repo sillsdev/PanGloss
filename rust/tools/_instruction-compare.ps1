@@ -247,9 +247,17 @@ function Get-CallgrindParseArguments {
 }
 
 function Get-CallgrindPinEnvironment {
-    # Instruction counts must not depend on wall time: mimalloc purges freed arenas once a clock delay passes, and callgrind's slowdown moves that point (bin/after varied 0.006% between identical runs; -1 never purges).
+    # Instruction counts must not depend on wall time: mimalloc purges freed arenas once a clock delay passes, and callgrind's slowdown moves that point (one binary varied 0.006% between identical runs; -1 never purges).
     param([Parameter(Mandatory)][string]$Shim)
     return [ordered]@{ LD_PRELOAD = $Shim; MIMALLOC_PURGE_DELAY = '-1' }
+}
+
+function Invoke-WithEnvironment {
+    # Runs $Body with the given environment variables set and restores the previous values (or removes them) afterwards.
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Environment, [Parameter(Mandatory)][scriptblock]$Body)
+    $saved = @{}
+    foreach ($k in $Environment.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $Environment[$k]) }
+    try { & $Body } finally { foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $(if ($null -eq $saved[$k]) { [NullString]::Value } else { $saved[$k] })) } }
 }
 
 function Get-CallgrindTotal {

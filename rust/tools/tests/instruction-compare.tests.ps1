@@ -454,6 +454,21 @@ Test-Case 'callgrind pins the hash shim and turns mimalloc time-based purging of
     Assert-True ($e['MIMALLOC_PURGE_DELAY'] -eq '-1') 'purge never runs, so counts do not follow wall time'
 }
 
+Test-Case 'a callgrind child process sees the pin, and the caller keeps its own values afterwards' {
+    $env:MIMALLOC_PURGE_DELAY = '7'
+    $env:PG_PIN_TEST_ABSENT = $null
+    $preload = $env:LD_PRELOAD
+    try {
+        $seen = Invoke-WithEnvironment -Environment (Get-CallgrindPinEnvironment -Shim '/x/s.so') -Body { (& pwsh -NoProfile -Command '$env:MIMALLOC_PURGE_DELAY + "|" + $env:LD_PRELOAD') }
+        Assert-True ($seen -eq '-1|/x/s.so') "child saw '$seen'"
+        Assert-True ($env:MIMALLOC_PURGE_DELAY -eq '7') 'a user-set value is restored'
+        Assert-True ($env:LD_PRELOAD -eq $preload) 'LD_PRELOAD is back to what it was'
+        $threw = $false
+        try { Invoke-WithEnvironment -Environment ([ordered]@{ PG_PIN_TEST_ABSENT = 'x' }) -Body { throw 'boom' } } catch { $threw = $true }
+        Assert-True ($threw -and $null -eq $env:PG_PIN_TEST_ABSENT) 'restored when the body throws'
+    } finally { Remove-Item Env:MIMALLOC_PURGE_DELAY -ErrorAction SilentlyContinue }
+}
+
 Test-Case 'describe probe: only a batch command that lists the flag counts' {
     $with = '{"commands":[{"name":"batch","flags":[{"name":"--threads"},{"name":"--no-flush"}]},{"name":"parse","flags":[]}]}'
     $other = '{"commands":[{"name":"batch","flags":[{"name":"--threads"}]},{"name":"parse","flags":[{"name":"--no-flush"}]}]}'
