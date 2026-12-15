@@ -120,7 +120,7 @@ The inventory leaves three choices open; the v0.35.0 sweep took these, and the P
 ## Windows (instruction-compare)
 
 - Windows is where the verdict comes from; the Linux commands above only screen (`SKILL.md`, "Timing truth").
-- `pg.ps1` on Windows does not wrap itself in `stile run` yet (Windows stile has no `run --class`), so Windows builds run unadmitted until it does. `herdr-x run win` runs PowerShell, not bash (no `tail`, `grep`).
+- `pg.ps1` wraps itself in `stile run --class <class>` on Windows as on WSL. `herdr-x run win` runs PowerShell, not bash (no `tail`, `grep`).
 - No push needed: in the Windows PanGloss clone run `git fetch origin main refs/pull/<N>/head`, then make both trees with
   `stile worktree new <windows clone> --detach <sha> --path H:\repos\PanGloss.worktrees\sweep-before-<N>` (origin/main sha) and
   `... sweep-after-<N>` (PR head sha); run through `herdr-x run win` (`~/.claude/skills/herdr/wsl/herdr-x`, not on PATH). `--detach` and `--path` are in `stile worktree new --help`.

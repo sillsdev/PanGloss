@@ -3563,7 +3563,7 @@ function Invoke-PgUnderStileRun {
       Runs this pg.ps1 invocation again as `stile run --class <class> -- pwsh -NoProfile -File pg.ps1 <same arguments>`,
       the only way into stile's admission, and returns the child's exit code. Returns $null, so the caller carries on in
       this process, when PANGLOSS_SKIP_ADMIT=1, when PANGLOSS_ADMITTED=1 (this process already runs under stile run, e.g.
-      preland's child runs) when stile is not on PATH (CI) or on Windows until its stile has `run --class`. The child gets PANGLOSS_ADMITTED=1 so it does not wrap
+      preland's child runs) when stile is not on PATH (CI). The child gets PANGLOSS_ADMITTED=1 so it does not wrap
       itself again. -Runner exists so tests need no real stile.
     #>
     param(
@@ -3575,7 +3575,6 @@ function Invoke-PgUnderStileRun {
     )
     if ($env:PANGLOSS_SKIP_ADMIT -eq '1') { Write-Host '[pg] stile run: skipped (PANGLOSS_SKIP_ADMIT=1)'; return $null }
     if ($env:PANGLOSS_ADMITTED -eq '1') { Write-Host '[pg] stile run: skipped (already running under stile run)'; return $null }
-    if ($IsWindows -and -not $Runner) { Write-Host '[pg] stile run: skipped (stile run --class is not on Windows yet; running unadmitted)'; return $null }
     if (-not $Runner) {
         if (-not (Get-Command stile -ErrorAction SilentlyContinue)) { Write-Host '[pg] stile run: skipped (stile not on PATH)'; return $null }
         $Runner = { param($StileArgs) & stile @StileArgs; $LASTEXITCODE }

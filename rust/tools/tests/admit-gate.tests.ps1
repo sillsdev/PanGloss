@@ -42,14 +42,14 @@ Test-Case 'PANGLOSS_SKIP_ADMIT=1 and PANGLOSS_ADMITTED=1 skip without calling st
     }
 }
 
-Test-Case 'stile absent from PATH (or Windows, until it has run --class) skips with one visible line saying why' {
+Test-Case 'stile absent from PATH skips with one visible line saying why' {
     $env:PANGLOSS_ADMITTED = $null; $env:PANGLOSS_SKIP_ADMIT = $null
     $oldPath = $env:PATH
     try {
         $env:PATH = [System.IO.Path]::GetTempPath()
         $out = Invoke-PgUnderStileRun -Bound @{ Mode = 'build' } -Mode build 6>&1
     } finally { $env:PATH = $oldPath }
-    $why = if ($IsWindows) { 'not on Windows yet; running unadmitted' } else { 'stile not on PATH' }
+    $why = 'stile not on PATH'
     Assert-True ((($out | ForEach-Object { "$_" }) -join ' ').Contains($why)) "must say why it skipped: $why"
 }
 
