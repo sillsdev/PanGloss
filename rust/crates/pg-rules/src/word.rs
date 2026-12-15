@@ -318,7 +318,7 @@ pub struct Word {
     pub analysis_allomorph: Option<AllomorphId>,
     /// Compounding non-heads, realizational and phonological rules applied, and the runtime root id: empty on almost every word.
     pub(crate) extras: Extras,
-    /// C# `Word._mruleAppIndex` (init `-1`). Grows in lock-step with `trail` during analysis, so it always equals `trail.len() as i32 - 1`. A dedup-key component (Word.cs:524,544), not a cascade driver.
+    /// C# `Word._mruleAppIndex` (init `-1`). Grows in lock-step with `trail` during analysis, so on the main word it always equals `trail.len() as i32 - 1`; a consumed compound member is exempt, since generation appends the compounding rule to the member's `trail` without stepping this index. A dedup-key component (Word.cs:524,544), not a cascade driver.
     pub mrule_app_index: i32,
     /// The matched root allomorph (C# `Word._rootAllomorph`). Set by lexical lookup; stays
     /// `None` throughout analysis (the surface word starts from `Word(Stratum, Shape)`, which

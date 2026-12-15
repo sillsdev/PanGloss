@@ -487,8 +487,8 @@ fn generation_keeps_rules_that_state_different_forms_apart() {
     }
 }
 
-/// Two rules that state the same member form and differ only in the part of speech they output: a suffix that needs the second is reachable only through the second rule, however the rules are ordered (PanGloss#1142).
-fn generate_with_pos_suffix(order: &str, non_heads: &[&str]) -> Vec<String> {
+/// The grammar with two head-last compounding rules that join members the same way and differ only in the part of speech they output (`rA` posN, `rB` posM), and a suffix in a second stratum that needs posM. The suffix sits in its own stratum so a compound word leaves the first stratum before anything reads its part of speech.
+fn pos_morpher(order: &str) -> (std::sync::Arc<Grammar>, Morpher) {
     let out_rule = |id: &str, pos: &str| {
         rule(id, true, "", "", 2).replace(
             r#"nonHeadPartsOfSpeech="posN""#,
@@ -500,7 +500,6 @@ fn generate_with_pos_suffix(order: &str, non_heads: &[&str]) -> Vec<String> {
         r#"requiredPartsOfSpeech="posM""#,
     );
     let xml = grammar_xml(&[out_rule("rA", "posN"), out_rule("rB", "posM")], order)
-        // The suffix sits in a second stratum, so a compound word leaves the first stratum before anything reads its part of speech.
         .replace(
             "</Stratum></Strata>",
             &format!(
@@ -510,10 +509,20 @@ fn generate_with_pos_suffix(order: &str, non_heads: &[&str]) -> Vec<String> {
         .replace(
             r#"<PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech>"#,
             r#"<PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech><PartOfSpeech id="posM"><Name>m</Name></PartOfSpeech>"#,
-        )
-        ;
+        );
     let grammar = std::sync::Arc::new(load(&xml).expect("load grammar"));
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
+    (grammar, morpher)
+}
+
+/// Generates head `ePet` with the second-stratum suffix and the given compound members (PanGloss#1142).
+fn generate_with_pos_suffix(order: &str, non_heads: &[&str]) -> Vec<String> {
+    generate_pos(order, non_heads, true)
+}
+
+/// `generate_with_pos_suffix`, with or without the suffix.
+fn generate_pos(order: &str, non_heads: &[&str], with_suffix: bool) -> Vec<String> {
+    let (grammar, morpher) = pos_morpher(order);
     let entry = |id: &str| {
         LexEntryId(
             grammar
@@ -536,15 +545,19 @@ fn generate_with_pos_suffix(order: &str, non_heads: &[&str]) -> Vec<String> {
         })
         .expect("suffix rule");
     // The seed lists unapplications outermost first: the suffix is applied last, after the compounds.
-    let mut seed = vec![GenMorpheme::Rule(pg_grammar_model::model::MRuleId(
-        suf_rule as u32,
-    ))];
+    let mut seed = Vec::new();
+    if with_suffix {
+        seed.push(GenMorpheme::Rule(pg_grammar_model::model::MRuleId(
+            suf_rule as u32,
+        )));
+    }
     seed.extend(non_heads.iter().map(|id| GenMorpheme::NonHead(entry(id))));
     let mut words = morpher.generate_words(entry("ePet"), &seed, FeatureStruct::EMPTY);
     words.sort();
     words
 }
 
+/// The word is whole-word parseable and generate must reproduce it: parse accepts `monpetuu` through the second rule, so generate keeps that rule whichever comes first (a divergence from C#, whose generate loses it when `rA` is listed first, machine report in `_briefs/pangloss/machine-1142.md`).
 #[test]
 fn generation_keeps_rules_that_differ_only_in_output() {
     assert!(
@@ -553,19 +566,45 @@ fn generation_keeps_rules_that_differ_only_in_output() {
     );
     assert_eq!(generate_with_pos_suffix("rB", &["eNo"]), ["monpetuu"]);
     for order in ["rA rB", "rB rA"] {
-        let words = generate_with_pos_suffix(order, &["eNo"]);
-        assert_eq!(words, ["monpetuu"], "order {order}");
+        assert_eq!(
+            generate_with_pos_suffix(order, &["eNo"]),
+            ["monpetuu"],
+            "order {order}"
+        );
+        let (_, morpher) = pos_morpher(order);
+        assert_eq!(readings(&morpher, "monpetuu"), 1, "order {order}");
     }
 }
 
+/// A nested compound: the outer rule must be the second one, the inner may be either, and the same rule applied twice is one of the routes. All routes give one shape, so the full output set is that one word whichever rule order the grammar lists.
 #[test]
 fn generation_keeps_nested_rules_that_differ_only_in_output() {
     for order in ["rA rB", "rB rA"] {
-        let words = generate_with_pos_suffix(order, &["eNo", "eSop"]);
-        assert!(
-            words.iter().any(|w| w.ends_with("petuu")),
-            "order {order}: {words:?}"
+        assert_eq!(
+            generate_with_pos_suffix(order, &["eNo", "eSop"]),
+            ["monsoppetuu", "monsuppetuu"],
+            "order {order}"
         );
+    }
+    assert!(generate_with_pos_suffix("rA", &["eNo", "eSop"]).is_empty());
+}
+
+/// The same rule applied twice (the inner compound's output is the outer's head): every route has one shape, so the set is the two stem choices of `sop`.
+#[test]
+fn generation_applies_one_rule_twice() {
+    assert_eq!(
+        generate_pos("rA", &["eNo", "eSop"], false),
+        ["monsoppet", "monsuppet"]
+    );
+}
+
+/// Members reach synthesis from analysis as bare roots (an affix on a non-head never parses, as in C#), so the compounding rule is the only slot a consumed member carries. A one-level compound parses with one reading in either rule order.
+#[test]
+fn analysed_members_carry_only_the_compounding_rule() {
+    for order in ["rA rB", "rB rA"] {
+        let (_, morpher) = pos_morpher(order);
+        assert_eq!(readings(&morpher, "moneepetuu"), 0, "order {order}");
+        assert_eq!(readings(&morpher, "soppetuu"), 1, "order {order}");
     }
 }
 
