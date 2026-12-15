@@ -152,6 +152,8 @@ fn a_deadline_that_cuts_the_pool_loses_only_the_costliest() {
         more_after_full: false,
         settle: None,
         swaps: Vec::new(),
+        stage: None,
+        max_edits: 0,
         #[cfg(feature = "screen")]
         use_ball: false,
         #[cfg(feature = "screen")]
@@ -251,6 +253,8 @@ fn search<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search<'a
         more_after_full: false,
         settle: None,
         swaps: Vec::new(),
+        stage: None,
+        max_edits: 0,
         #[cfg(feature = "screen")]
         use_ball: false,
         #[cfg(feature = "screen")]

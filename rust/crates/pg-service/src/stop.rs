@@ -33,11 +33,13 @@ pub enum StopReason {
     MaxChoices,
     /// `stems`: more (analysis word, class) pairs were possible than one proposal tries.
     ClassesCapped,
+    /// `suggest`: a `partial` frame sent while the search goes on; the final `result` for the same `id` follows.
+    Stage,
 }
 
 impl StopReason {
     /// Every reason, in the order the docs list them.
-    pub const ALL: [StopReason; 12] = [
+    pub const ALL: [StopReason; 13] = [
         Self::WorkLimit,
         Self::Deadline,
         Self::MemoryLimit,
@@ -50,6 +52,7 @@ impl StopReason {
         Self::MaxSuggestions,
         Self::MaxChoices,
         Self::ClassesCapped,
+        Self::Stage,
     ];
 
     /// The code as it is written on the wire.
@@ -67,6 +70,7 @@ impl StopReason {
             Self::MaxSuggestions => "max_suggestions",
             Self::MaxChoices => "max_choices",
             Self::ClassesCapped => "classes_capped",
+            Self::Stage => "stage",
         }
     }
 
@@ -121,7 +125,7 @@ mod tests {
     use std::collections::HashSet;
 
     /// The wire codes. A change here is a protocol change.
-    const PINNED: [(StopReason, &str); 12] = [
+    const PINNED: [(StopReason, &str); 13] = [
         (StopReason::WorkLimit, "work_limit"),
         (StopReason::Deadline, "deadline"),
         (StopReason::MemoryLimit, "memory_limit"),
@@ -137,6 +141,7 @@ mod tests {
         (StopReason::MaxSuggestions, "max_suggestions"),
         (StopReason::MaxChoices, "max_choices"),
         (StopReason::ClassesCapped, "classes_capped"),
+        (StopReason::Stage, "stage"),
     ];
 
     #[test]

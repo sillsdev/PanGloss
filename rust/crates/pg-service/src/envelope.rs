@@ -321,6 +321,8 @@ fn refusal(id: Option<String>, code: ErrorCode, message: impl Into<String>) -> B
 pub enum Response {
     /// The op ran, to a finished answer or an honest non-answer.
     Result(Answer),
+    /// A first answer to a request that asked for one (`suggest` with `firstAnswerMs`); the request's final `result` or `error`, with the same `id`, follows. Never sent unless the request asked.
+    Partial(Answer),
     /// The request was refused or the op failed.
     Error(ErrorBody),
     /// The answer to the transport's `shutdown`; the process exits after it.

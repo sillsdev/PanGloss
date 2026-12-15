@@ -34,12 +34,13 @@ pub mod session;
 mod spelling_marks;
 mod spelling_overlay;
 pub mod stop;
+mod suggest_cache;
 pub mod trace_render;
 pub mod verdict;
 mod verdict_cache;
 mod wire;
 
-pub use bounds::{Bounds, CallCtx, CancelState, CancelToken, Inflight};
+pub use bounds::{Bounds, CallCtx, CancelState, CancelToken, Inflight, PartialSink};
 pub use envelope::{
     Answer, AnswerBody, Bye, CancelAnswer, CancelRequest, ErrorBody, ErrorCode, Limits, Op,
     OpRequest, Request, Response, SCHEMA, SCHEMA_VERSION,
@@ -47,7 +48,7 @@ pub use envelope::{
 pub use script::{ForeignLetter, ScriptChange, ScriptFix};
 pub use session::{
     DictionaryEntry, Direction, Engine, GrammarIdParts, GrammarSource, LoadReport, LoadTiming,
-    Ready, Session, Source, WritingSystemEntry, WritingSystems,
+    Ready, Session, Source, SuggestStaging, WritingSystemEntry, WritingSystems,
 };
 pub use spelling_marks::{
     MarksDocument, MarksProvenance, Sources, SpellingMarks, SpellingMarksEntry, MARKS_FORMAT,
@@ -73,6 +74,33 @@ pub fn handle_line(session: &Session, line: &str, ctx: &CallCtx<'_>) -> Response
 /// ceilings, the request is registered under its `id` so a `cancel` can name it, and the op runs under both. An op
 /// that stops early says why with a [`StopReason`].
 pub fn handle(session: &Session, request: Request, ctx: &CallCtx<'_>) -> Response {
+    handle_framed(session, request, ctx, None)
+}
+
+/// [`handle`] for a caller that takes a request's `partial` frames: `on_partial` is called, on the calling thread and
+/// before this returns, with each `Response::Partial` the op sends, and the return value is the final response. With
+/// `None` this is `handle`, and a request that asks for a partial frame is answered by its final one alone.
+pub fn handle_framed(
+    session: &Session,
+    request: Request,
+    ctx: &CallCtx<'_>,
+    on_partial: Option<Box<dyn Fn(Response)>>,
+) -> Response {
+    let sink = on_partial.map(|send| {
+        let (id, grammar_id, config_hash) = (
+            request.id.clone(),
+            session.grammar_id().to_string(),
+            session.config_hash().to_string(),
+        );
+        PartialSink::new(move |body| {
+            send(Response::Partial(Answer {
+                id: id.clone(),
+                grammar_id: Some(grammar_id.clone()),
+                config_hash: Some(config_hash.clone()),
+                body,
+            }));
+        })
+    });
     let limits = request.limits();
     let id = request.id;
     let panicked = request.op.panic_message();
@@ -95,10 +123,10 @@ pub fn handle(session: &Session, request: Request, ctx: &CallCtx<'_>) -> Respons
     let outcome = bounded(
         session,
         &id,
-        limits.as_ref(),
-        work_ceiling,
+        (limits.as_ref(), work_ceiling),
         ctx,
         panicked,
+        sink,
         |bounds| match request.op {
             Op::Parse(parse) => ops::parse::run(session, parse, bounds)
                 .and_then(ops::parse::ParseParts::into_answer)
@@ -151,10 +179,10 @@ pub fn handle_parse(
     bounded(
         session,
         id,
-        limits.as_ref(),
-        None,
+        (limits.as_ref(), None),
         ctx,
         ops::parse::PANICKED,
+        None,
         |bounds| ops::parse::run(session, request, bounds),
     )
     .map_err(|error| error.with_id(id.to_string()))
@@ -164,10 +192,10 @@ pub fn handle_parse(
 fn bounded<T>(
     session: &Session,
     id: &str,
-    limits: Option<&Limits>,
-    work_ceiling: Option<u64>,
+    (limits, work_ceiling): (Option<&Limits>, Option<u64>),
     ctx: &CallCtx<'_>,
     panicked: &'static str,
+    sink: Option<PartialSink>,
     op: impl FnOnce(&Bounds) -> Result<T, ErrorBody>,
 ) -> Result<T, ErrorBody> {
     let Some(_flight) = session.inflight().begin(id, ctx.cancel) else {
@@ -176,8 +204,9 @@ fn bounded<T>(
             format!("a request with id {id:?} is already running"),
         ));
     };
-    let bounds =
-        Bounds::of_session(session, limits, work_ceiling, ctx.cancel)?.with_marks(ctx.marks);
+    let bounds = Bounds::of_session(session, limits, work_ceiling, ctx.cancel)?
+        .with_marks(ctx.marks)
+        .with_partial(sink);
     match catch_unwind(AssertUnwindSafe(|| op(&bounds))) {
         Ok(result) => result,
         Err(_) => Err(ErrorBody::new(ErrorCode::Internal, panicked)),

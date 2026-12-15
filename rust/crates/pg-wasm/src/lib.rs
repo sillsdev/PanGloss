@@ -219,15 +219,47 @@ impl PanGlossGrammar {
 
     /// Answers one request, a JSON object as `pangloss serve` reads per line, with one response JSON object: the same ops, answers and refusals as serve and `hc_service_call`, through the same dispatcher. Every refusal and failure is a response (`"type":"error"`); this never throws.
     pub fn call(&self, request_json: &str) -> String {
-        let cancel = CancelToken::new();
-        let response = pg_service::handle_line(
-            &self.session,
+        self.call_framed(request_json, None)
+    }
+
+    /// [`call`](Self::call) for a request that asks for a first answer (`suggest` with `firstAnswerMs`): `on_partial` is called synchronously, before this returns, with each `{"type":"partial",...}` frame as JSON, and the return value is the final response. Run it in a worker to keep a page responsive; without a callback a request that asks for a partial frame gets its final one alone.
+    #[wasm_bindgen(js_name = callStaged)]
+    pub fn call_staged(&self, request_json: &str, on_partial: &js_sys::Function) -> String {
+        let on_partial = on_partial.clone();
+        self.call_framed(
             request_json,
-            &CallCtx {
-                cancel: &cancel,
-                marks: Some(&self.marks),
-            },
-        );
+            Some(Box::new(move |frame: String| {
+                let _ = on_partial.call1(&JsValue::NULL, &JsValue::from_str(&frame));
+            })),
+        )
+    }
+}
+
+impl PanGlossGrammar {
+    /// The dispatcher call both entry points share; `on_partial` gets each partial frame as JSON.
+    pub fn call_framed(
+        &self,
+        request_json: &str,
+        on_partial: Option<Box<dyn Fn(String)>>,
+    ) -> String {
+        let cancel = CancelToken::new();
+        let ctx = CallCtx {
+            cancel: &cancel,
+            marks: Some(&self.marks),
+        };
+        let response = match pg_service::Request::from_line(request_json) {
+            Ok(request) => pg_service::handle_framed(
+                &self.session,
+                request,
+                &ctx,
+                on_partial.map(|send| {
+                    Box::new(move |frame: pg_service::Response| {
+                        send(serde_json::to_string(&frame).expect("a response serializes"));
+                    }) as Box<dyn Fn(pg_service::Response)>
+                }),
+            ),
+            Err(refused) => *refused,
+        };
         serde_json::to_string(&response).expect("a response serializes")
     }
 }

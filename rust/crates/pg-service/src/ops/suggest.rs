@@ -23,7 +23,7 @@ use crate::verdict::Status;
 use crate::{ScriptChange, Source, SpellingMark, StopReason};
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 7] = [
+const REQUEST_FIELDS: [&str; 8] = [
     "word",
     "languages",
     "maxSuggestions",
@@ -31,6 +31,7 @@ const REQUEST_FIELDS: [&str; 7] = [
     "timeoutMs",
     "costTable",
     "maxCost",
+    "firstAnswerMs",
 ];
 const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
 /// Longest word, in characters, a request may name; edit candidates grow with its length.
@@ -75,6 +76,9 @@ pub struct SuggestRequest {
     /// The most total cost an edit candidate may have, 0 to 200; candidates over it are never made. Needs `costTable`. `maxEdits` still counts raw edits.
     #[serde(default)]
     pub max_cost: Option<f64>,
+    /// Ask for a first answer: after this many milliseconds, if the search is still running, a `partial` frame carries the suggestions found so far, `stage` 1, and the final `result` (`stage` 2) follows for the same `id`. 1 to 9999 and less than `timeoutMs`. Absent means one response. `ready.suggestStaging` says what PanGloss recommends.
+    #[serde(default)]
+    pub first_answer_ms: Option<u64>,
 }
 
 fn out_of_range(field: &str, least: u64, most: u64) -> String {
@@ -105,6 +109,14 @@ impl OpRequest for SuggestRequest {
         in_range("timeoutMs", self.timeout_ms, 1, MAX_TIMEOUT_MS)?;
         if let Some(table) = &self.cost_table {
             table.validate()?;
+        }
+        if let Some(first) = self.first_answer_ms {
+            let timeout = self.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
+            if first < 1 || first >= timeout {
+                return Err(format!(
+                    "\"firstAnswerMs\" must be an integer from 1 to one less than \"timeoutMs\" ({timeout})"
+                ));
+            }
         }
         match self.max_cost {
             Some(_) if self.cost_table.is_none() => {
@@ -256,6 +268,9 @@ pub struct SuggestAnswer {
     pub max_edits_applied: u64,
     /// One group per language tried, in language order.
     pub results: Vec<SuggestGroup>,
+    /// 1 on a `partial` frame, 2 on the final `result` of a request that sent `firstAnswerMs`; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage: Option<u8>,
 }
 
 /// The `interfaces.serveOps.suggest` capability object.
@@ -314,7 +329,9 @@ pub(crate) fn limit_code(reason: pg_analyzer::LimitReason) -> String {
 
 /// How the screen backs one search.
 #[derive(Clone, Copy)]
-struct Screening {
+struct Screening<'a> {
+    /// The request's first-answer state, when it asked for one and the call can carry it.
+    stage: Option<&'a stage::Stage>,
     state: ScreenState,
     /// Whether the edit tiers may use the ball screen; off, they are screened candidate by candidate.
     ball: bool,
@@ -344,6 +361,10 @@ struct Search<'a> {
     settle: Option<u64>,
     /// The word's wrong-script swaps, which every suggestion lists.
     swaps: Vec<ScriptChange>,
+    /// The first-answer state, when the request asked for one.
+    stage: Option<&'a stage::Stage>,
+    /// The edits this group's search makes, for a snapshot's `maxEditsApplied`.
+    max_edits: u64,
     #[cfg(feature = "screen")]
     use_ball: bool,
     /// The ball screen's survivors for the edit tier now running; `None` screens candidate by candidate.
@@ -355,7 +376,7 @@ impl<'a> Search<'a> {
     fn new(
         session: &'a Session,
         bounds: &'a Bounds,
-        screening: Screening,
+        screening: Screening<'a>,
         started: Instant,
         timeout: Duration,
         max: usize,
@@ -380,6 +401,8 @@ impl<'a> Search<'a> {
             more_after_full: false,
             settle: None,
             swaps: Vec::new(),
+            stage: screening.stage,
+            max_edits: 0,
             #[cfg(feature = "screen")]
             use_ball: screening.ball,
             #[cfg(feature = "screen")]
@@ -393,6 +416,9 @@ impl<'a> Search<'a> {
 
     /// Latches why the search must stop now, if it must.
     fn stop_now(&mut self) -> bool {
+        if let Some(stage) = self.stage {
+            stage.checkpoint(self.started, || self.snapshot());
+        }
         if self.stop.is_none() {
             if self.bounds.is_cancelled() {
                 self.stop = Some(StopReason::Cancelled);
@@ -401,6 +427,27 @@ impl<'a> Search<'a> {
             }
         }
         self.stop.is_some()
+    }
+
+    /// The group as it stands, for a `partial` frame: not complete, stopped by `stage`.
+    fn snapshot(&self) -> SuggestGroup {
+        SuggestGroup {
+            language: self.language.clone(),
+            source: Source::Grammar,
+            status: if self.found.is_empty() {
+                SuggestStatus::None
+            } else {
+                SuggestStatus::Suggestions
+            },
+            max_edits_applied: self.max_edits,
+            suggestions: self.found.clone(),
+            complete: false,
+            stop_reason: Some(StopReason::Stage),
+            limits: self.limits.clone(),
+            candidates_tried: self.tried,
+            verified: self.verified,
+            screened_out: self.screened_out,
+        }
     }
 
     fn note(&mut self, limit: String) {
@@ -649,7 +696,7 @@ fn search_language(
     session: &Session,
     sent_request: &SuggestRequest,
     bounds: &Bounds,
-    screening: Screening,
+    screening: Screening<'_>,
     (started, timeout): (Instant, Duration),
     language: Option<String>,
     costing: Option<&Costing>,
@@ -670,6 +717,7 @@ fn search_language(
     let max = request.max_suggestions.unwrap_or(DEFAULT_SUGGESTIONS) as usize;
     let mut search = Search::new(session, bounds, screening, started, timeout, max);
     search.language.clone_from(&language);
+    search.max_edits = max_edits;
     let group = |search: Search<'_>, status: SuggestStatus| {
         let stop_reason = search
             .stop
@@ -894,7 +942,18 @@ pub(crate) fn run(
     request: &SuggestRequest,
     bounds: &Bounds,
 ) -> Result<SuggestAnswer, ErrorBody> {
-    run_with(session, request, bounds, true)
+    let key = stage::key_of(session, request, bounds);
+    if let Some(hit) = stage::lookup(session, &key) {
+        return Ok(SuggestAnswer {
+            stage: request.first_answer_ms.map(|_| 2),
+            ..(*hit).clone()
+        });
+    }
+    let answer = run_with(session, request, bounds, true)?;
+    if stage::cacheable(&answer) {
+        stage::keep(session, key, &answer);
+    }
+    Ok(answer)
 }
 
 /// `run`, with the ball screen on or off; off is the candidate-at-a-time path a test compares it with.
@@ -964,6 +1023,7 @@ fn run_pooled(
         }
         None => None,
     };
+    let stage = stage::Stage::of(request, bounds, request.word.nfc().collect(), screen);
     let mut results = Vec::new();
     if held.is_empty() {
         results.push(SuggestGroup {
@@ -981,7 +1041,7 @@ fn run_pooled(
         });
     }
     for (language, source) in held {
-        results.push(match source {
+        let group = match source {
             SpellingSource::Grammar => search_language(
                 session,
                 request,
@@ -989,6 +1049,7 @@ fn run_pooled(
                 Screening {
                     state: screen.unwrap_or(ScreenState::Unavailable),
                     ball: use_ball,
+                    stage: stage.as_ref(),
                 },
                 (started, timeout),
                 language,
@@ -1002,7 +1063,11 @@ fn run_pooled(
                 timeout,
                 language.expect("a dictionary has a language"),
             )?,
-        });
+        };
+        if let Some(stage) = &stage {
+            stage.finished(&group);
+        }
+        results.push(group);
     }
     let applied = results
         .iter()
@@ -1014,8 +1079,12 @@ fn run_pooled(
         screen,
         max_edits_applied: applied,
         results,
+        stage: request.first_answer_ms.map(|_| 2),
     })
 }
+
+#[path = "suggest_stage.rs"]
+pub(crate) mod stage;
 
 #[cfg(test)]
 #[path = "suggest_cost_order_tests.rs"]
@@ -1320,6 +1389,7 @@ mod tests {
                 super::super::Screening {
                     state: ScreenState::Used,
                     ball: true,
+                    stage: None,
                 },
                 web_time::Instant::now(),
                 timeout,
