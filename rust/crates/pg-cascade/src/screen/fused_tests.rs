@@ -25,7 +25,7 @@ fn refs(layers: &[NfaLayer]) -> Vec<&dyn Layer> {
 }
 
 /// Even instances are plain stacks of two to four layers; odd ones put a repeated block of one to three layers under the top and one more layer below it.
-fn stack(rng: &mut Rng, inst: u32, uni: u32) -> Vec<NfaLayer> {
+pub(super) fn stack(rng: &mut Rng, inst: u32, uni: u32) -> Vec<NfaLayer> {
     if inst.is_multiple_of(2) {
         let n = 2 + rng.below(3) as usize;
         return (0..n).map(|_| shape_layer(rng, uni, false)).collect();

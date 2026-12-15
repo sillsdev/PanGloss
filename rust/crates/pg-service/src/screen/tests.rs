@@ -912,6 +912,44 @@ fn a_word_the_template_stage_turns_to_no_is_no_for_every_query() {
     );
 }
 
+/// A stage session whose build may charge `bytes`, or `None` when the build is refused.
+fn staged_within(bytes: u64) -> Option<ScreenSession> {
+    let session = ScreenSession::build_within(
+        Arc::new(grammar(STAGE_GRAMMAR)),
+        BuildLimits {
+            bytes,
+            template_stage: Some(TemplateStage::default()),
+            ..BuildLimits::default()
+        },
+    )
+    .ok()?;
+    session.refusal().is_none().then_some(session)
+}
+
+#[test]
+fn a_budget_too_small_for_the_stage_table_keeps_the_stage_and_its_rows() {
+    let full = stage_run(&staged(STAGE_GRAMMAR)).0;
+    let mut low = 0u64;
+    let mut high = BuildLimits::default().bytes;
+    while low + 1 < high {
+        let mid = low + (high - low) / 2;
+        match staged_within(mid) {
+            Some(s) if s.build_json()["templateStage"] == "built" => high = mid,
+            _ => low = mid,
+        }
+    }
+    let mut kept = 0;
+    for bytes in (high..high + 4096).step_by(8) {
+        let Some(session) = staged_within(bytes) else {
+            continue;
+        };
+        assert_eq!(session.build_json()["templateStage"], "built", "{bytes}");
+        assert_eq!(stage_run(&session).0, full, "{bytes}");
+        kept += 1;
+    }
+    assert!(kept > 20, "{kept}");
+}
+
 #[test]
 fn the_build_reports_a_vacuous_template_stage_and_builds_none() {
     let vacuous = STAGE_GRAMMAR.replace(

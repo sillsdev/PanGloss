@@ -71,7 +71,9 @@ impl CoReach {
                 if set == EPS {
                     continue;
                 }
-                meter.charge_steps(u64::from(top.labels.len_of(set)), WHAT)?;
+                let members = u64::from(top.labels.len_of(set));
+                meter.charge_bytes(members * 8, WHAT)?;
+                meter.charge_steps(members, WHAT)?;
                 for x in top.labels.members(set) {
                     write_rev[a.to as usize].push((x, q as u32));
                 }
@@ -136,6 +138,7 @@ impl CoReach {
                 if inp == EPS {
                     mark(&mut live, &mut work, t0, f1);
                 } else if !last.labels.is_set(inp) {
+                    meter.charge_steps(1, WHAT)?;
                     let lo = writers.partition_point(|&(k, _)| k < inp);
                     for &(k, f0) in &writers[lo..] {
                         if k != inp {

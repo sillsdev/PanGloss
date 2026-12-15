@@ -259,18 +259,13 @@ impl ScreenSession {
                     let mut screen = Screen::new(&reduced.refs(), caps);
                     match screen.refusal() {
                         None => {
-                            // the table prunes the stage's search only; a refused one leaves the stage off, as any build refusal does
+                            // the table only prunes the stage's search: a budget refusal keeps the stage, unpruned
                             match screen.add_coreach(meter) {
                                 Ok(()) => return Ok((Ok(screen), status)),
-                                Err(refused) => {
-                                    let error = BuildError::from(refused);
-                                    match error.interrupted() {
-                                        Some(reason) => return Err(reason),
-                                        None => {
-                                            status = StageStatus::Refused(refusal_of(&error).code)
-                                        }
-                                    }
-                                }
+                                Err(refused) => match BuildError::from(refused).interrupted() {
+                                    Some(reason) => return Err(reason),
+                                    None => return Ok((Ok(screen), status)),
+                                },
                             }
                         }
                         Some(reason) => status = StageStatus::Refused(reason.code().to_string()),

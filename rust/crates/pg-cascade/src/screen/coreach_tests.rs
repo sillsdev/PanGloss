@@ -1,10 +1,12 @@
 //! The co-reachability table against a forward fixpoint over the tables' own move functions, and the fused search with and without it.
 
 use super::coreach::CoReach;
+use super::fused_tests::stack as block_stack;
 use super::set_arc_tests::shape_layer;
 use super::tests::{all_words, random_word};
 use super::*;
 use crate::budget::{BuildStop, Interrupt, InterruptReason};
+use crate::layer::{ReduceCaps, ScreenLayers};
 use crate::tests::Rng;
 use crate::NfaLayer;
 
@@ -170,4 +172,112 @@ fn a_refused_or_interrupted_build_leaves_no_table_and_the_same_answers() {
         .unwrap_err();
     assert!(refused.dim.is_interrupt());
     assert!(screen.coreach.is_none());
+    let mut plain = Screen::new(&refs, ScreenCaps::default());
+    for w in all_words(3, 3) {
+        assert_eq!(screen.screen(&w), plain.screen(&w), "{w:?}");
+    }
+}
+
+/// Pruned against unpruned under `caps`: returns (words the cap left undecided unpruned, of those decided pruned).
+fn compare_under(layers: &[&dyn Layer], caps: ScreenCaps, rng: &mut Rng, uni: u32) -> (u64, u64) {
+    let mut truth = Screen::new(layers, ScreenCaps::default());
+    let mut plain = Screen::new(layers, caps);
+    let mut pruned = Screen::new(layers, caps);
+    pruned
+        .add_coreach(&mut BuildMeter::default_limits())
+        .unwrap();
+    let mut words = all_words(uni, 3);
+    words.extend((0..10).map(|_| random_word(rng, uni)));
+    let (mut capped, mut rescued) = (0, 0);
+    for w in words {
+        let t = truth.screen(&w);
+        if matches!(t, Screened::Undecided(_)) {
+            continue;
+        }
+        let (a, b) = (plain.screen(&w), pruned.screen(&w));
+        for got in [&a, &b] {
+            assert!(
+                matches!(got, Screened::Undecided(_)) || *got == t,
+                "{caps:?} {w:?}: {got:?} against {t:?}"
+            );
+        }
+        if matches!(a, Screened::Undecided(_)) {
+            capped += 1;
+            rescued += u64::from(!matches!(b, Screened::Undecided(_)));
+        } else {
+            assert!(!matches!(b, Screened::Undecided(_)), "{caps:?} {w:?}");
+        }
+    }
+    (capped, rescued)
+}
+
+#[test]
+fn under_tight_caps_the_pruned_search_never_flips_an_answer_and_decides_what_the_unpruned_one_decides(
+) {
+    let mut rng = Rng(0x1170_c0ea_0005);
+    let (mut capped, mut rescued) = (0, 0);
+    for inst in 0..150u32 {
+        let uni = 2 + inst % 3;
+        let layers = stack(&mut rng, uni);
+        let refs = refs(&layers);
+        for caps in [
+            ScreenCaps {
+                max_states: usize::MAX,
+                max_bytes: u64::MAX,
+                max_steps: 30,
+            },
+            ScreenCaps {
+                max_states: usize::MAX,
+                max_bytes: u64::MAX,
+                max_steps: 120,
+            },
+            ScreenCaps {
+                max_states: usize::MAX,
+                max_bytes: 400,
+                max_steps: u64::MAX,
+            },
+        ] {
+            let (c, r) = compare_under(&refs, caps, &mut rng, uni);
+            capped += c;
+            rescued += r;
+        }
+    }
+    assert!(capped > 100, "the caps never fired: {capped}");
+    assert!(
+        rescued > 0,
+        "the table never saved a capped word: {rescued}"
+    );
+}
+
+#[test]
+fn over_reduced_layers_and_repeated_blocks_the_pruned_search_equals_the_unpruned_one() {
+    let mut rng = Rng(0x1170_c0ea_0006);
+    let (mut repeated, mut compared) = (0u64, 0u64);
+    for inst in 0..200u32 {
+        let uni = 2 + inst % 3;
+        let layers = block_stack(&mut rng, inst, uni);
+        let reduced = ScreenLayers::build_mutated(&layers, ReduceCaps::default(), None);
+        let rrefs = reduced.refs();
+        let mut plain = Screen::new(&rrefs, ScreenCaps::default());
+        let mut pruned = Screen::new(&rrefs, ScreenCaps::default());
+        if plain.refusal().is_some() {
+            continue;
+        }
+        repeated += u64::from(plain.plan.iter().any(|b| b.reps > 1));
+        pruned
+            .add_coreach(&mut BuildMeter::default_limits())
+            .unwrap();
+        let mut words = all_words(uni, 3);
+        words.extend((0..20).map(|_| random_word(&mut rng, uni)));
+        for w in words {
+            compared += 1;
+            assert_eq!(
+                plain.screen(&w),
+                pruned.screen(&w),
+                "inst {inst} word {w:?}"
+            );
+        }
+    }
+    assert!(repeated > 20, "no plan block repeated: {repeated}");
+    assert!(compared > 5000, "{compared}");
 }
