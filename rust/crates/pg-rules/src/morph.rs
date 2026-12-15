@@ -56,6 +56,8 @@ pub mod lanes;
 mod merge_captures;
 mod optional_runs;
 #[cfg(test)]
+mod recorded_skip_tests;
+#[cfg(test)]
 mod shape_mark_tests;
 pub mod synthesis_affix;
 pub(crate) mod synthesis_compound;

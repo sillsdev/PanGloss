@@ -195,6 +195,48 @@ pub(super) fn synth_affix<const COLLECT_STATS: bool>(
     output
 }
 
+/// Test-only switch and counters for the recorded-allomorph skip, so a test can run the same call with the skip off and on and count the FST runs it saves.
+#[cfg(test)]
+pub(super) mod recorded_skip_probe {
+    use std::cell::Cell;
+    thread_local! {
+        static DISABLED: Cell<bool> = const { Cell::new(false) };
+        static SKIPPED: Cell<u64> = const { Cell::new(0) };
+        static FST_RUNS: Cell<u64> = const { Cell::new(0) };
+    }
+    pub(in crate::morph) fn enabled() -> bool {
+        !DISABLED.with(Cell::get)
+    }
+    pub(in crate::morph) fn set_enabled(on: bool) {
+        DISABLED.with(|d| d.set(!on));
+    }
+    pub(in crate::morph) fn note_skip() {
+        SKIPPED.with(|c| c.set(c.get() + 1));
+    }
+    pub(in crate::morph) fn note_fst_run() {
+        FST_RUNS.with(|c| c.set(c.get() + 1));
+    }
+    /// Zero both counters and return `(skipped calls, FST runs)` as they stood.
+    pub(in crate::morph) fn take() -> (u64, u64) {
+        (
+            SKIPPED.with(|c| c.replace(0)),
+            FST_RUNS.with(|c| c.replace(0)),
+        )
+    }
+}
+
+#[inline]
+fn recorded_skip_enabled() -> bool {
+    #[cfg(test)]
+    {
+        recorded_skip_probe::enabled()
+    }
+    #[cfg(not(test))]
+    {
+        true
+    }
+}
+
 /// `RuleCache`-aware sibling of `synth_affix`: every early return reports its own `FailureReason` at index `-1`, matching C#'s rule-level gates.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn synth_affix_cached<const COLLECT_STATS: bool>(
@@ -282,13 +324,31 @@ pub(super) fn synth_affix_cached<const COLLECT_STATS: bool>(
         not_applied!(FailureReason::RequiredSyntacticFeatureStruct);
     };
 
+    let recorded = word.current_recorded_allomorph();
+    let last = recorded.and_then(|id| rule.allomorphs.iter().position(|a| a.id == id));
+    // Output is only the recorded allomorph, so if it is absent or gated out the earlier ones only block; no run spends work, observed or not.
+    let skippable = recorded.is_some()
+        && recorded_skip_enabled()
+        && last.is_none_or(|k| {
+            let allo = &rule.allomorphs[k];
+            mpr_gate_reason(g, &allo.required_mpr, &allo.excluded_mpr, &word.mpr, None).is_some()
+        });
+    let observed = !matches!(mode, TraceMode::Off) || mstats.is_some() || word.collect_partials();
+    if skippable && !observed {
+        #[cfg(test)]
+        recorded_skip_probe::note_skip();
+        return Vec::new();
+    }
+    // An observer still sees every event of the skipped runs, while the work total stays what the unobserved parse spends.
+    let _suspended = skippable
+        .then(pg_fst::work::active_budget)
+        .flatten()
+        .map(|budget| budget.suspend());
     let table = crate::cache::owning_table_for_morpheme(g, rule.morpheme).unwrap_or(TableId(0));
     let (segs, node_of) = segs_of(g, table, &word.shape, true);
     let mut output = Vec::new();
     let mut applied: Vec<u16> = Vec::new();
     let mut reached: u32 = 0;
-    let recorded = word.current_recorded_allomorph();
-    let last = recorded.and_then(|id| rule.allomorphs.iter().position(|a| a.id == id));
     for (i, allo) in rule.allomorphs.iter().enumerate() {
         if last.is_some_and(|last| i > last) {
             break;
@@ -328,6 +388,8 @@ pub(super) fn synth_affix_cached<const COLLECT_STATS: bool>(
         let Some((fst, names)) = cache.allomorph(allo.id).synth_lhs.as_deref() else {
             continue;
         };
+        #[cfg(test)]
+        recorded_skip_probe::note_fst_run();
         let _allo_time = mstats.map(|m| m.time_allomorph(i));
         let matched = synth_process_allomorph(
             g,

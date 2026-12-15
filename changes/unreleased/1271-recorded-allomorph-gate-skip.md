@@ -1,0 +1,2 @@
+- Parses skip the FST work of a confirm-pass affix synthesis whose recorded allomorph is absent from the rule or gated out by its own MPR features, so every parse of a word with such a rule (`stems` guesses most of all) costs fewer instructions (#1271)
+  - Readings are unchanged except for words a deterministic work bound stopped (`--work-cap`, `maxWork`, stems `work_limit`): the skipped runs no longer spend work units, so such a word can finish or stop later
