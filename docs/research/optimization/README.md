@@ -40,7 +40,6 @@ Sections: [owner policy on memos](#owner-policy-on-memos-2026-11-27), [2026-11-2
 | alternatives-as-diffs | open | per-word memory of folded analyses | machine#640 | [entry](#alternatives-as-diffs) |
 | required-slot-lookahead-costs | open | repeated scans in the required-slot look-ahead | machine#598; PanGloss #66, #65 | [entry](#required-slot-lookahead-costs) |
 | shared-template-slot-batches | open (port waits; slot walk exists, per-template look-ahead not ported) | per-template re-walk of trailing slots | machine#546, #566; PanGloss #66 | [entry](#shared-template-slot-batches) |
-| recorded-allomorph-gate-skip | in-progress (PanGloss #1271 slice 1; draft PR, Windows counts pending; WSL callgrind provisional: guess-parse instructions -29%, synthesis -37%, FST `first_match` -70% on 30 unknown tam words) | confirm-pass affix synthesis runs the FSTs of the allomorphs before the recorded one although a failed gate on the recorded allomorph means nothing can be output | PanGloss #1271 | [entry](#recorded-allomorph-gate-skip) |
 | restriction-driven-pruning | open | restricted affixes and clitics tried on every word | PanGloss #90 | [entry](#restriction-driven-pruning) |
 | ordered-matches-rescan | open | k rescans for the k-th environment match | PanGloss #15 | [entry](#ordered-matches-rescan) |
 | template-clone-deferral | open (wall-clock only) | clone per template in analysis | machine#586 | [entry](#template-clone-deferral) |
@@ -100,7 +99,7 @@ Sections: [owner policy on memos](#owner-policy-on-memos-2026-11-27), [2026-11-2
 | pending-rule-once-per-word | parked, measured | pending rule re-applied once per template, 4.7x to 5.6x inside a variant: at most about 17% of run instructions | PanGloss #573 | [entry](#pending-rule-once-per-word) |
 | synthesis-prefix-table | parked, idea, owner decision needed | variants share rule prefixes 3x to 4.8x | PanGloss #573 | [entry](#synthesis-prefix-table) |
 | wildcard-parser-per-revision | landed (PanGloss #1269, merged 2026-12-14: built once per lexicon revision; 20 one-word requests 5.6 s to 1.3 s; Linux wall time, provisional) | the wildcard parser was rebuilt on every `stems` request | PanGloss #1256 | [entry](#wildcard-parser-per-revision) |
-| stems-recorded-allomorph-gate | in-progress (prototype measured: guess parse -29%, synthesis -37%, tam, 30 unknown words; callgrind on Linux, provisional; Windows count owed) | earlier allomorphs run their patterns for a class whose recorded allomorph is gated out | PanGloss #1271 | [entry](#stems-recorded-allomorph-gate) |
+| stems-recorded-allomorph-gate | in-progress (draft PR #1286; sweeps identical; prototype measured: guess parse -29%, synthesis -37%, tam, 30 unknown words; callgrind on Linux, provisional; Windows count owed) | earlier allomorphs run their patterns for a class whose recorded allomorph is gated out | PanGloss #1271 | [entry](#stems-recorded-allomorph-gate) |
 | one-pass-wildcard-synthesis | ready, plan approved (Fable round 3 LAND, plan r4, 2026-12-14), no code yet; merges only after the 25% tam gate and identity; probe: class syntheses share 14.9x on tam and 23.3x on swh; gain is an estimate) | 181 class syntheses per unknown word, 16% of them productive | PanGloss #1271 | [entry](#one-pass-wildcard-synthesis) |
 | suggest-phonetic-tier-cost | measured (Windows counts: tam edit 2 +34.43% per request and +46.88% build and load; edit 1 +0.09% to +0.79% on three grammars; cause open) | the phonetic tiers add verified candidates at edit distance 2 | PanGloss #1188, PR #1229 | [entry](#suggest-phonetic-tier-cost) |
 | lexicon-tandem-analysis | rejected: 23.5% dead steps against a 30% gate (machine record) | lexicon-guided un-application | machine#585, #601 | [entry](#lexicon-tandem-analysis) |
@@ -713,9 +712,9 @@ Fields: Status; Blowup; Mechanism; Where; Gain; Parity; Memo/cache; Prior art; I
 - **Prior art:** none needed. **Issues:** sillsdev/PanGloss#1256. **Next step:** none.
 
 ### stems-recorded-allomorph-gate
-- **Status:** in-progress (2026-12-14 prototype measured; the landing slice is being built).
+- **Status:** in-progress (2026-12-14 prototype measured; PanGloss #1286 is the draft landing slice, Windows count owed).
 - **Blowup it targets:** on the guess path one wildcard root per inflection class is synthesised for each analysis word: 181 class syntheses per unknown word on tam, 16% of them productive. When the allomorph that analysis recorded is closed to a class by its MPR gate, nothing can be emitted for that class, yet every earlier allomorph still runs its pattern as a blocking check.
-- **Mechanism:** before the allomorph loop of an affix rule, test the recorded allomorph's own MPR gate against the word; if it is closed, return no output. Example: rule `-ti` has allomorphs `-ti` (no gate) and `-ta` (needs class A); analysis of `bakta` recorded the second; for a wildcard root without class A the rule returns at once and never matches `-ti`. Off under a trace, a stats collector or partial parses, which observe the skipped allomorphs.
+- **Mechanism:** before the allomorph loop of an affix rule, test the recorded allomorph's own MPR gate against the word; if it is closed, return no output. Example: rule `-ti` has allomorphs `-ti` (no gate) and `-ta` (needs class A); analysis of `bakta` recorded the second; for a wildcard root without class A the rule returns at once and never matches `-ti`. An unobserved parse returns at once; a parse with a trace, stats collector or partials still runs the skipped allomorphs so the observer sees them, under `WorkBudget::suspend`, so the work total is the same observed or not (an observer at exactly the work ceiling can latch the cap one reservation earlier: the shape-graph precedent).
 - **Where in PanGloss:** `rust/crates/pg-rules/src/morph/synthesis_affix.rs` (`synth_affix_cached`). In C#: `SynthesisAffixProcessRule.Apply`, the loop over `_rule.Allomorphs`.
 - **Expected gain:** measured on the prototype, tam, 30 unknown words as one-word requests (callgrind, Linux, provisional): guess parse 3.14 G to 2.24 G instructions (-29%), synthesis 2.46 G to 1.56 G (-37%), pattern matching 838 M to 250 M (-70%). Request wall time -10% to -14% on a loaded box (diagnostic).
 - **Parity risk:** low: output is pushed only when the matching allomorph is the recorded one, so a closed gate on the recorded allomorph means an empty result whatever the earlier allomorphs do. Identity: 0 differences on tam (2,000 words) and swh (435 words), with and without a limit. Work units fall, so a word that is capped today may finish; every grammar must be swept.
@@ -852,18 +851,6 @@ From the exponent-clamping and graph-sharing research drafts of 2026-11-27. Each
 - **LRU or eviction memos, adaptive disable, store-on-second-arrival:** rejected: peak memory identical to within 2 bytes across a 20x spread in eviction count (memo-eviction-tuning.md; analysis-memo-explosion.md).
 
 Not a dead end, listed so nobody re-proposes it: shape graph, shape and feature-structure interning, difference-stored alternatives and streaming sinks are done.
-
-## recorded-allomorph-gate-skip
-- **Status:** in-progress (PanGloss #1271 slice 1, draft PR).
-- **Blowup it targets:** `stems` guesses a word under every wildcard class; each confirm-pass affix synthesis ran the FSTs of all allomorphs up to the recorded one, even when the recorded allomorph's own MPR gate failed and nothing could come out.
-- **Mechanism:** `synth_affix_cached` returns the empty output before `segs_of` and any FST run when the recorded allomorph is absent from the rule or its required/excluded MPR gate fails. Only when nothing observes the skipped work: trace mode `Off`, no stats collector, no partials collection.
-- **Where in PanGloss:** `rust/crates/pg-rules/src/morph/synthesis_affix.rs`, `synth_affix_cached`. In C#: the same loop shape in the HermitCrab synthesis affix rule.
-- **Expected gain:** WSL callgrind, provisional, 30 unknown tam words as one-word requests: guess parse 3.14 G to 2.24 G instructions (-29%), synthesis 2.46 G to 1.56 G (-37%), `Transduce::first_match` 838 M to 250 M (-70%). Windows counts pending.
-- **Parity risk:** none by construction: the output filter `recorded.is_none_or(|id| id == allo.id)` and the loop stop after the recorded index leave no way to output without passing the recorded allomorph's gate. The one change is fewer `pg_fst::work::consume()` units, so a work-capped search can only get further.
-- **Memo/cache?** `no`
-- **Prior art:** none needed.
-- **Issues:** PanGloss #1271.
-- **Next step:** Windows instruction counts, then the Machine issue (`Hermit Crab`, `performance`).
 
 ## synthesis-rewrite-carry
 - **Status:** parked, measured. 2026-11-27 measured; parked the same day: -4.28% instructions on one grammar and about 0 elsewhere does not justify new retained per-word state whose invalidation is untested.
