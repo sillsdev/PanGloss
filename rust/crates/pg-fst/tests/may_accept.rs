@@ -1,6 +1,6 @@
 //! The affix-acceptance prefilter: `Transduce::may_accept` is a register-free superset of `all_matches`. `false` must prove the traversal finds nothing (a wrong reject would silently drop analyses); `true` may be a false alarm. Alphabet: one-hot bits in lane 0 (`a=0b001,b=0b010,c=0b100`).
 
-use pg_fst::{CompileInput, CompileNode, Direction, Fst, Segment, Transduce};
+use pg_fst::{CompileInput, CompileNode, Direction, Fst, Segment, StarMask, Transduce};
 
 const A: u64 = 0b001;
 const B: u64 = 0b010;
@@ -240,9 +240,9 @@ fn a_constraint_shared_by_live_states_is_charged_once_per_position() {
     );
 }
 
-/// Bounded sweep: on raw segments, `may_accept_keeping` returns exactly what `may_accept` returns on a copy with every star the closure rejects cleared, and asks the closure at most once per optional iterative segment. Words up to length 3, every optional and iterative subset, keep decided by which letter a segment holds (so one word mixes kept and cleared stars), both directions, six patterns (one non-deterministic), four anchor pairs.
+/// Bounded sweep: on borrowed raw segments, `clearing_stars` gives exactly what a copy with those stars cleared gives, for `may_accept` (verdict and charge) and for `all_matches` (every result, in order). Words up to length 3, every optional and iterative subset, keep decided by which letter a segment holds (so one word mixes kept and cleared stars), both directions, six patterns (one non-deterministic), four anchor pairs.
 #[test]
-fn keeping_a_star_equals_a_cleared_copy_over_every_star_and_keep_mask() {
+fn clearing_a_star_equals_a_cleared_copy_over_every_star_and_keep_mask() {
     let patterns: Vec<(Vec<CompileNode>, bool)> = vec![
         (vec![k(A), k(B)], true),
         (vec![k(A), k(B), k(B), k(C)], true),
@@ -303,7 +303,6 @@ fn keeping_a_star_equals_a_cleared_copy_over_every_star_and_keep_mask() {
                         for (i, seg) in raw.iter_mut().enumerate() {
                             seg.iterative = iterative >> i & 1 == 1;
                         }
-                        let stars = raw.iter().filter(|g| g.optional && g.iterative).count();
                         for keep_mask in [0u64, A, B, C, A | B, A | C, B | C, A | B | C] {
                             let keep = |g: &Segment| g.lanes[0] & keep_mask != 0;
                             let mut cleared = raw.clone();
@@ -313,23 +312,26 @@ fn keeping_a_star_equals_a_cleared_copy_over_every_star_and_keep_mask() {
                             for (s, e) in
                                 [(true, true), (true, false), (false, true), (false, false)]
                             {
-                                let asked = std::cell::Cell::new(0usize);
-                                let got = Transduce::new(&fst, raw.clone())
+                                let mut mask = StarMask::new(n);
+                                for (i, g) in raw.iter().enumerate() {
+                                    if g.iterative && !keep(g) {
+                                        mask.insert(i);
+                                    }
+                                }
+                                let borrowed = Transduce::new(&fst, raw.as_slice())
                                     .anchored(s, e)
-                                    .may_accept_keeping(|g| {
-                                        asked.set(asked.get() + 1);
-                                        keep(g)
-                                    });
-                                let want = Transduce::new(&fst, cleared.clone())
-                                    .anchored(s, e)
-                                    .may_accept();
+                                    .clearing_stars(mask);
+                                let copied = Transduce::new(&fst, cleared.clone()).anchored(s, e);
+                                let want = copied.may_accept();
                                 assert_eq!(
-                                    got, want,
+                                    borrowed.may_accept(),
+                                    want,
                                     "word {w:?} optional {optional} iterative {iterative} keep {keep_mask} anchors ({s},{e})"
                                 );
-                                assert!(
-                                    asked.get() <= stars,
-                                    "keep asked about a segment that is not an optional star"
+                                assert_eq!(
+                                    format!("{:?}", borrowed.all_matches()),
+                                    format!("{:?}", copied.all_matches()),
+                                    "matches: word {w:?} optional {optional} iterative {iterative} keep {keep_mask} anchors ({s},{e})"
                                 );
                                 checked += 1;
                                 changed += usize::from(
@@ -349,4 +351,18 @@ fn keeping_a_star_equals_a_cleared_copy_over_every_star_and_keep_mask() {
         changed > 0,
         "clearing a star must change some verdict or charge ({checked} calls)"
     );
+}
+
+/// Past 256 segments the set spills to the heap and still answers per index.
+#[test]
+fn star_mask_covers_words_past_the_inline_size() {
+    for n in [1usize, 64, 65, 256, 257, 1000] {
+        let mut mask = StarMask::new(n);
+        for i in (0..n).step_by(7) {
+            mask.insert(i);
+        }
+        for i in 0..n {
+            assert_eq!(mask.contains(i), i % 7 == 0, "n {n} index {i}");
+        }
+    }
 }
