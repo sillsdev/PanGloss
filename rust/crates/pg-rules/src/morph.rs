@@ -61,9 +61,12 @@ mod recorded_skip_tests;
 mod shape_mark_tests;
 pub mod synthesis_affix;
 pub(crate) mod synthesis_compound;
+mod synthesis_kernel;
 mod synthesis_process;
 mod synthesis_realizational;
 pub(crate) mod transfer;
+#[cfg(test)]
+mod walk_equivalence_tests;
 
 /// The edge precheck needs admission, without constructing and discarding the inverse result.
 #[inline]
