@@ -85,7 +85,7 @@ only reason is "might be handy"; it needs a new error shape instead of the exist
 - Retirement (owner policy 2026-11-27): when the owner retires a surface it is removed outright in the next release. No alias
   windows, deprecation notices, migration layers or legacy flags kept for compatibility. The only gates: Motif confirms it does
   not call the surface (or changes in step), and the owner decides per surface. Renaming or normalising a flag likewise happens
-  with no alias, coordinated with Motif in one release window. List the removal under "Breaking and format changes".
+  with no alias, coordinated with Motif in one release window. Mark the fragment `breaking: true`; Prepare lists it under "Breaking and format changes".
 
 ## Surface checklist (copy into the PR body under "Surface")
 

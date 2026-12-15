@@ -193,4 +193,23 @@ Test-Case 'prepare refuses a fragment with an unknown front matter key' {
     } finally { Remove-ReleaseFixture $fixture }
 }
 
+Test-Case 'prepare lists breaking fragments first, then semantics, then the rest' {
+    $fixture = New-ReleaseFixture -ChangelogText "# Changelog`n`n## 0.6.2`n`nEarlier release`n" -Fragments @{ 'a-plain.md' = "- Plain (#1)`n"; 'b-sem.md' = "---`nsemantics: true`n---`n- Semantic (#2)`n"; 'c-break.md' = "---`nbreaking: true`n---`n- Breaking (#3)`n"; 'd-both.md' = "---`nsemantics: true`nbreaking: true`n---`n- Both (#4)`n"; 'e-off.md' = "---`nbreaking: false`n---`n- Off (#5)`n" }
+    try {
+        $result = Invoke-ReleaseScript -Repository $fixture.Repository
+        Assert-Equal 0 $result.ExitCode $result.Output
+        $today = Get-Date -Format 'yyyy-MM-dd'
+        $text = (Get-Content (Join-Path $fixture.Repository 'CHANGELOG.md') -Raw) -replace "`r`n", "`n"
+        Assert-Equal "# Changelog`n`n## 0.7.0`n`nReleased $today.`n`n### Breaking and format changes`n`n- Breaking (#3)`n- Both (#4)`n`n### Parse results may change`n`n- Semantic (#2)`n`n### Changes`n`n- Plain (#1)`n- Off (#5)`n`n## 0.6.2`n`nEarlier release`n" $text
+    } finally { Remove-ReleaseFixture $fixture }
+}
+
+Test-Case 'prepare refuses a breaking key with a non-boolean value'  {
+    $fixture = New-ReleaseFixture -ChangelogText "# Changelog`n`n## 0.6.2`n`nEarlier release`n" -Fragments @{ 'a.md' = "---`nbreaking: yes`n---`n- X (#1)`n" }
+    try {
+        $result = Invoke-ReleaseScript -Repository $fixture.Repository
+        Assert-Equal 33 $result.ExitCode $result.Output
+    } finally { Remove-ReleaseFixture $fixture }
+}
+
 Write-TestSummary

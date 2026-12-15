@@ -31,8 +31,8 @@ each pull request adds one file under `changes/unreleased/` (see its README) and
    `rust/tools/release-corpus-check.ps1` compares readings with `parse_compare.py`, the compare
    `sweep.ps1` uses. A word that loses or gains a reading fails the step (exit 36) unless
    `-DeclaredDifferences <file>` lists it (`lane<TAB>word` lines). A fragment with `semantics: true`
-   front matter (`changes/unreleased/README.md`) is listed first in the notes under "Parse results
-   may change". The check reads `$PANGLOSS_RELEASE_CORPUS`, else
+   front matter (`changes/unreleased/README.md`) is listed under "Parse results may change", after
+   any `breaking: true` fragments, which lead under "Breaking and format changes". The check reads `$PANGLOSS_RELEASE_CORPUS`, else
    `~/.config/pangloss/release-corpus.toml`; with neither it prints `skipped: no lane config` and
    continues (CI, other machines), so the lead who tags runs it. Config format and options are in the
    header of `rust/tools/release-corpus-check.ps1`. Run it alone with `-DryRun` to list the lanes.
