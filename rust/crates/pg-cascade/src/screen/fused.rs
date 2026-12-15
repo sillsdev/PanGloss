@@ -46,7 +46,7 @@ fn planted(fault: Fault, m: FusedMutation) -> bool {
 
 /// Whether `top` can write some string that `last` reads from a string of `a`, the word's automaton.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn search(
+pub(super) fn search<const PRUNE: bool>(
     top: &Table,
     last: &Table,
     a: &TokenNfa,
@@ -74,7 +74,7 @@ pub(super) fn search(
     let held = held + a.bytes();
     seen.clear();
     stack.clear();
-    if live.is_some_and(|c| !c.is_live(top.start, last.start)) {
+    if PRUNE && live.is_some_and(|c| !c.is_live(top.start, last.start)) {
         return Ok(false);
     }
     let start = (top.start, last.start, 0);
@@ -178,10 +178,12 @@ pub(super) fn search(
             }
         }
         *steps += next.len() as u64 + 1;
-        for &n in next.iter() {
-            if live.is_some_and(|c| !c.is_live(n.0, n.1)) {
-                continue;
+        if PRUNE {
+            if let Some(c) = live {
+                next.retain(|n| c.is_live(n.0, n.1));
             }
+        }
+        for &n in next.iter() {
             let key = if planted(fault, FusedMutation::SeenIgnoresTop) {
                 (0, n.1, n.2)
             } else {

@@ -920,17 +920,32 @@ impl Screen {
         #[cfg(not(test))]
         let fault = None;
         let tables = Arc::clone(&self.tables);
-        let found = fused::search(
-            &tables[self.ids[0]],
-            &tables[id],
-            a,
-            self.caps,
-            self.stats.table_bytes,
-            steps,
-            fault,
-            &mut self.scratch,
-            (*self.coreach).as_ref(),
-        )?;
+        let top = &tables[self.ids[0]];
+        let held = self.stats.table_bytes;
+        let found = match (*self.coreach).as_ref() {
+            Some(live) => fused::search::<true>(
+                top,
+                &tables[id],
+                a,
+                self.caps,
+                held,
+                steps,
+                fault,
+                &mut self.scratch,
+                Some(live),
+            ),
+            None => fused::search::<false>(
+                top,
+                &tables[id],
+                a,
+                self.caps,
+                held,
+                steps,
+                fault,
+                &mut self.scratch,
+                None,
+            ),
+        }?;
         self.stats.preimages += 1;
         Ok(found)
     }
