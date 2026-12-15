@@ -1,0 +1,99 @@
+<#
+  .DESCRIPTION
+  Pass receipt for `pg.ps1 -Mode preland`: a passing preland on a clean tree is recorded under a key, and a later
+  preland with the same key exits 0 at once ("preland already passed for <sha> at <ts>") with no admission and no work.
+
+  Key: HEAD sha, the sha256 of rust/tools/preland.ps1 and rust/tools/pg.ps1, -Base and its resolved sha, the -Full/-All flags, and the
+  PANGLOSS_EXTRA_ARGS/CONFORMANCE_SCOPE/CORPUS_REQUIRED/CORPUS_ROOT/TEST_PROFILE/DOCTEST_SKIP environment. After a pass the
+  key is recomputed; a tree edited or HEAD moved mid-run records nothing and says so. A dirty
+  tree (tracked changes or untracked files) has no key, so it neither skips nor records. Only exit 0 is recorded, so a
+  failed run is never reused. `-Force` reruns anyway.
+
+  Store: ~/.cache/pangloss/preland-receipts/receipts.json (XDG_CACHE_HOME honoured), newest 200 entries kept.
+  PANGLOSS_PRELAND_RECEIPTS=<dir> moves it, =off disables it. Fail-safe: every function swallows its own errors, so a
+  receipt problem runs preland normally.
+#>
+
+$script:PrelandReceiptMax = 200
+
+function Get-PrelandReceiptStore {
+    param([string]$Override = "$env:PANGLOSS_PRELAND_RECEIPTS")
+    if ($Override -eq 'off') { return $null }
+    if ($Override) { return (Join-Path $Override 'receipts.json') }
+    $cache = if ($env:XDG_CACHE_HOME) { $env:XDG_CACHE_HOME } else { Join-Path $HOME '.cache' }
+    return (Join-Path (Join-Path $cache 'pangloss') 'preland-receipts/receipts.json')
+}
+
+function Get-PrelandReceiptKey {
+    <#
+      .DESCRIPTION
+      The key string for this tree, or $null when the tree is dirty or git cannot say.
+    #>
+    param([Parameter(Mandatory)][string]$RepoRoot, [string]$Base = '', [switch]$Full, [switch]$All)
+    try {
+        $head = (& git -C $RepoRoot rev-parse HEAD 2>$null | Out-String).Trim()
+        if ($head -notmatch '^[0-9a-f]{40}$') { return $null }
+        $status = & git -C $RepoRoot status --porcelain --untracked-files=all 2>$null
+        if ($LASTEXITCODE -ne 0 -or @($status | Where-Object { $_ }).Count -gt 0) { return $null }
+        $hashes = foreach ($f in 'preland.ps1', 'pg.ps1') {
+            $p = Join-Path $PSScriptRoot $f
+            (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+        # The base preland diffs against, resolved: origin/main moving changes what is gated.
+        $baseRef = if ($Base) { $Base } else { 'origin/main' }
+        $baseSha = (& git -C $RepoRoot rev-parse --verify --quiet "$baseRef^{commit}" 2>$null | Out-String).Trim()
+        if (-not $baseSha) { $baseSha = 'unresolved' }
+        # Environment the child runs read that changes what they check (rust-toolchain.toml is tracked, so the head covers it).
+        $envNames = 'PANGLOSS_EXTRA_ARGS', 'PANGLOSS_CONFORMANCE_SCOPE', 'PANGLOSS_CORPUS_REQUIRED', 'PANGLOSS_CORPUS_ROOT', 'PANGLOSS_TEST_PROFILE', 'PANGLOSS_DOCTEST_SKIP'
+        $envPart = ($envNames | ForEach-Object { "$_=$([Environment]::GetEnvironmentVariable($_))" }) -join ';'
+        return "$head|$($hashes -join '|')|base=$Base|basesha=$baseSha|full=$([bool]$Full)|all=$([bool]$All)|env=$envPart"
+    } catch { return $null }
+}
+
+function Complete-PrelandReceipt {
+    <#
+      .DESCRIPTION
+      After a run: records the pass only when the key taken now equals the key taken before the run (same head, clean tree,
+      same base and environment). Returns a one-line reason when nothing was recorded, else $null.
+    #>
+    param([string]$StartKey, [string]$EndKey, [int]$ExitCode, [string]$Store = (Get-PrelandReceiptStore))
+    if ($ExitCode -ne 0 -or -not $StartKey -or -not $Store) { return $null }
+    if ($EndKey -ne $StartKey) { return 'preland passed but no receipt was written: the tree, HEAD, base or environment changed during the run.' }
+    if (-not (Save-PrelandReceipt -Key $StartKey -ExitCode $ExitCode -Store $Store)) { return 'preland passed but the receipt could not be written.' }
+    return $null
+}
+
+function Read-PrelandReceipts {
+    param([string]$Store)
+    try {
+        if (-not $Store -or -not (Test-Path -LiteralPath $Store)) { return @() }
+        return @(Get-Content -Raw -LiteralPath $Store | ConvertFrom-Json -ErrorAction Stop)
+    } catch { return @() }
+}
+
+function Find-PrelandReceipt {
+    param([string]$Key, [string]$Store = (Get-PrelandReceiptStore))
+    if (-not $Key -or -not $Store) { return $null }
+    return (Read-PrelandReceipts -Store $Store | Where-Object { $_.key -eq $Key } | Select-Object -Last 1)
+}
+
+function Save-PrelandReceipt {
+    <#
+      .DESCRIPTION
+      Records a pass (exit 0 only) for the key, drops older entries for the same key, and keeps the newest 200.
+    #>
+    param([string]$Key, [int]$ExitCode, [string]$Store = (Get-PrelandReceiptStore))
+    try {
+        if (-not $Key -or -not $Store -or $ExitCode -ne 0) { return $false }
+        $dir = Split-Path -Parent $Store
+        if ($dir) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+        $entry = [ordered]@{ key = $Key; head = $Key.Split('|')[0]; ts = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }
+        $kept = @(Read-PrelandReceipts -Store $Store | Where-Object { $_.key -ne $Key })
+        $all = @($kept + [PSCustomObject]$entry)
+        if ($all.Count -gt $script:PrelandReceiptMax) { $all = @($all | Select-Object -Last $script:PrelandReceiptMax) }
+        $tmp = "$Store.$PID.tmp"
+        ConvertTo-Json -InputObject $all -Depth 4 | Set-Content -LiteralPath $tmp -Encoding utf8
+        Move-Item -LiteralPath $tmp -Destination $Store -Force
+        return $true
+    } catch { return $false }
+}
