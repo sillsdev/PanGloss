@@ -30,6 +30,11 @@ fn grammar_with_marks() -> Grammar {
 }
 
 fn alphabet_of(g: &Grammar) -> Alphabet {
+    alphabet_with(g, [])
+}
+
+/// The grammar's alphabet plus units a form of the grammar would attest.
+fn alphabet_with<'a>(g: &'a Grammar, attested: impl IntoIterator<Item = &'a str>) -> Alphabet {
     let mut entries: Vec<&str> = Vec::new();
     for table in &g.char_tables {
         for (_, def) in table.iter() {
@@ -38,7 +43,7 @@ fn alphabet_of(g: &Grammar) -> Alphabet {
             }
         }
     }
-    Alphabet::new(entries)
+    Alphabet::with_attested(entries, attested)
 }
 
 /// Every candidate of the ball by the string generator, `edit1` applied `k` times, without the empty word.
@@ -224,4 +229,25 @@ fn units_outside_the_grammar_are_reported_and_a_word_with_one_is_undecided() {
         session.survivors("ka\u{14b}", 1, &alphabet, &bounds, wait),
         Survivors::Undecided("construct.unknown-character".to_string())
     );
+}
+
+#[test]
+fn the_ball_agrees_with_the_string_path_over_a_letter_plus_mark_unit() {
+    // `t` with an acute is attested by a form only; its pieces are alphabet characters, so the ball can use it.
+    let g = grammar_with_marks();
+    let alphabet = alphabet_with(&g, ["t\u{301}"]);
+    assert!(alphabet.unit_list().iter().any(|u| u == "t\u{301}"));
+    let session = ScreenSession::build(Arc::new(g));
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+    for word in ["kat", "ka\u{301}t", "tak"] {
+        let found = session.survivors(word, 1, &alphabet, &bounds, Duration::from_secs(60));
+        let Survivors::Words(found) = found else {
+            panic!("an uncapped ball is decided: {word} {found:?}");
+        };
+        assert!(found.outside_alphabet.is_empty());
+        let want = kept_one_by_one(&session, &generated(word, 1, &alphabet));
+        let got: BTreeSet<String> = found.words.into_iter().collect();
+        assert_eq!(got, want, "{word}");
+    }
 }
