@@ -1006,4 +1006,25 @@ Test-Case 'stems refuses -WordRepeat above 1, a -RequestCount under 2 and a bad 
     } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
 }
 
+Test-Case 'a stop on either side refuses the stems jobs, and the lane-check and stems-op checks in describe refuse the binary' {
+    $dir = New-TestTempDir
+    try {
+        $tsv = { param($name, $answer) $f = Join-Path $dir $name; [IO.File]::WriteAllText($f, ($answer | ConvertTo-Json -Depth 10 -Compress) + "`n"); $f }
+        $okF = & $tsv 'ok.out' (New-StemsAnswer)
+        $cutF = & $tsv 'cut.out' (New-StemsAnswer -ResultStops @('work_limit'))
+        $job = { param($side, $f) [PSCustomObject]@{ Side = $side; Kind = 'full'; Round = 1; Tsv = $f } }
+        Assert-True ($null -eq (Get-StemsJobsProblem -Jobs @((& $job 'before' $okF), (& $job 'after' $okF))))
+        $p = Get-StemsJobsProblem -Jobs @((& $job 'before' $okF), (& $job 'after' $cutF))
+        Assert-True ($p -match '^after full run \(round 1\), request 1: cut by a limit \(work_limit\)') "after-side stop not refused: $p"
+        $p = Get-StemsJobsProblem -Jobs @((& $job 'before' $cutF), (& $job 'after' $okF))
+        Assert-True ($p -match '^before full run') "before-side stop not refused: $p"
+        $good = '{"interfaces":{"serveOps":{"stems":{"version":1}}}}'
+        Assert-StemsDescribe -DescribeJson $good -Exe 'x.exe'
+        $msg = $null; try { Assert-StemsDescribe -DescribeJson '{"interfaces":{"serveOps":{"stems":{},"laneChecks":{"compared":1}}}}' -Exe 'x.exe' } catch { $msg = $_.Exception.Message }
+        Assert-True ($msg -match 'lane-check counts in --describe') "laneChecks describe not refused: $msg"
+        $msg = $null; try { Assert-StemsDescribe -DescribeJson '{"interfaces":{"serveOps":{"check":{}}}}' -Exe 'x.exe' } catch { $msg = $_.Exception.Message }
+        Assert-True ($msg -match 'does not list a stems op') "missing stems op not refused: $msg"
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
+}
+
 Write-TestSummary

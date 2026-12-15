@@ -20,6 +20,10 @@
 
   Refuses, naming why, when the PMC tasks are absent, the trace lost events, missed a process or a phase mark, a run exited
   nonzero, callgrind collected nothing inside the parse function, the subtracted load dwarfs the parse, or any word's status or signature differs between the binaries (reported as a count; no verdict).
+  -Command stems measures `pangloss serve` answering `stems` requests (proposals), -RequestCount per grammar and -WordsPerRequest words each (-StemsLimit caps choices; -UnknownOnly keeps the words the Before binary rejects),
+  PMC on Windows only, one request alone subtracted, the AMORTISED verdict as OVERALL. Requests the Before binary cuts (deadline, work or memory cap, timed-out parse) are set aside; a stop on either side in any measured run, or a binary
+  reporting lane-check counts, refuses. -WordRepeat is refused. Word text is never printed. See .claude/skills/land-an-optimization/sweep.md.
+
   Word text is never printed or kept: batch output goes to a temp directory that is deleted on exit.
 
   -Command screen measures `pangloss screen` (or `screen --query` when -Queries / the set names a queries file) the same way:
@@ -232,9 +236,7 @@ try {
             $need = if ($suggest) { @('serve', 'screen') } elseif ($stems) { @('serve') } else { @('screen') }
             foreach ($exe in $Before, $After) {
                 if ($stems) {
-                    $d = Get-Describe $exe
-                    if (-not (Test-DescribesServeOp $d 'stems')) { throw "binary does not list a stems op under interfaces.serveOps in --describe: $exe" }
-                    if (Test-HasLaneCheckCounts ($d | ConvertFrom-Json)) { throw "binary reports lane-check counts in --describe, so it was built with pg-rules/lane-checks; measure a binary built with -p pg-cli immediately before: $exe" }
+                    Assert-StemsDescribe -DescribeJson (Get-Describe $exe) -Exe $exe
                 }
                 foreach ($c in $need) {
                     if (-not (Test-DescribesCommand (Get-Describe $exe) $c)) { throw "binary does not list a $c command in --describe: $exe (build with --features foma-tools: pg.ps1 -Mode build -Package pg-cli -ReleaseFeatures, see .claude/skills/land-an-optimization/sweep.md)" }
@@ -484,11 +486,7 @@ try {
         $perWordProblem = $problem
         if ($oneWordFamily) {
             if ($stems) {
-                $buildProblem = $null
-                foreach ($j in ($mine | Sort-Object Side, Kind, Round)) {
-                    $buildProblem = Get-StemsRunProblem -Answers @(Read-StemsAnswers $j.Tsv) -Label "$($j.Side) $($j.Kind) run (round $($j.Round))"
-                    if ($buildProblem) { break }
-                }
+                $buildProblem = Get-StemsJobsProblem -Jobs $mine
             } elseif ($suggest) {
                 $buildProblem = $null
                 foreach ($j in ($mine | Sort-Object Side, Kind, Round)) {

@@ -848,6 +848,23 @@ function Get-StemsRunProblem {
     return $null
 }
 
+function Get-StemsJobsProblem {
+    # First problem over the measured jobs of BOTH sides (Side, Kind, Round, Tsv), in a fixed order, or $null; a stop on either side refuses.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Jobs)
+    foreach ($j in ($Jobs | Sort-Object Side, Kind, Round)) {
+        $p = Get-StemsRunProblem -Answers @(Read-StemsAnswers $j.Tsv) -Label "$($j.Side) $($j.Kind) run (round $($j.Round))"
+        if ($p) { return $p }
+    }
+    return $null
+}
+
+function Assert-StemsDescribe {
+    # Throws unless $DescribeJson lists the stems serve op and reports no lane-check counts.
+    param($DescribeJson, [Parameter(Mandatory)][string]$Exe)
+    if (-not (Test-DescribesServeOp $DescribeJson 'stems')) { throw "binary does not list a stems op under interfaces.serveOps in --describe: $Exe" }
+    if (Test-HasLaneCheckCounts ($DescribeJson | ConvertFrom-Json)) { throw "binary reports lane-check counts in --describe, so it was built with pg-rules/lane-checks; measure a binary built with -p pg-cli immediately before: $Exe" }
+}
+
 function Test-HasLaneCheckCounts {
     # True when a parsed JSON value carries a property named laneChecks anywhere (the name slice S0 gives the lane-check counters; a build with the feature on reports them, one built with -p pg-cli does not).
     param($Node)
