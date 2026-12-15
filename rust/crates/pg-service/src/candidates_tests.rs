@@ -459,6 +459,64 @@ mod costed_pool {
         assert_eq!(one(&cut), one(&full), "edit-1 is never cut");
     }
 
+    /// The stream hands out edit-2 exactly as the sorted pool lists it (cost, then form), and cuts at the same cap and says so.
+    #[test]
+    fn the_edit_2_stream_is_the_sorted_pool_one_candidate_at_a_time() {
+        let a = alphabet(&["a", "b", "c", "d", "e"]);
+        let tables = [
+            {
+                let mut json = base();
+                json["sub"] = serde_json::json!({"b": {"a": 0.1}, "c": {"b": 0.3}});
+                json
+            },
+            {
+                let mut json = base();
+                json["defaultCosts"] =
+                    serde_json::json!({"sub": 1.0, "ins": 0.3, "del": 0.3, "trans": 1.0});
+                json
+            },
+            {
+                let mut json = base();
+                json["defaultCosts"] =
+                    serde_json::json!({"sub": 0.0, "ins": 0.4, "del": 0.4, "trans": 0.4});
+                json
+            },
+        ];
+        for json in tables {
+            let t = table(json);
+            for cap in [usize::MAX, 40, 7] {
+                let limits = CostLimits {
+                    max_cost: None,
+                    max_edits: 2,
+                    cap,
+                };
+                let seen = HashSet::from(["abd".to_string()]);
+                let pool = costed("abc", &a, &seen, &t, limits, &mut || false);
+                let want: Vec<(u64, String)> = pool
+                    .candidates
+                    .iter()
+                    .filter(|c| c.edits == 2)
+                    .map(|c| (c.cost, c.word.clone()))
+                    .collect();
+                let one: HashMap<String, u64> = pool
+                    .candidates
+                    .iter()
+                    .filter(|c| c.edits == 1)
+                    .map(|c| (c.word.clone(), c.cost))
+                    .collect();
+                let mut stream = CostedStream::new(one, (&a, &seen, &t), cap, || false);
+                let got: Vec<(u64, String)> = stream.by_ref().map(|c| (c.cost, c.word)).collect();
+                assert_eq!(got, want, "cap {cap}");
+                assert_eq!(stream.capped(), pool.capped, "cap {cap}");
+                assert!(!stream.stopped());
+                assert!(stream.settle_below(u64::MAX));
+                for c in pool.candidates.iter().filter(|c| c.edits == 1) {
+                    assert_eq!(stream.edit1_cost(&c.word), Some(c.cost), "edit-1 {}", c.word);
+                }
+            }
+        }
+    }
+
     #[test]
     fn ins_del_sub_and_trans_read_the_typists_direction() {
         let mut json = base();

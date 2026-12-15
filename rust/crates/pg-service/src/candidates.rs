@@ -287,6 +287,10 @@ pub(crate) fn edit1(row: &[&str], alphabet: &Alphabet) -> Vec<String> {
     out
 }
 
+#[path = "candidates_stream.rs"]
+mod stream;
+pub(crate) use stream::CostedStream;
+
 /// What bounds a costed search: the cost ceiling, the raw edit count, and how many edit-2 candidates are kept.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CostLimits {
