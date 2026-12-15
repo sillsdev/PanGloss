@@ -32,6 +32,19 @@ argument covering both lost valid parses and admitted invalid parses, plus discr
 Fewer rule attempts, confirmation of surviving candidates, or matching finite samples alone cannot
 prove complete recall. Per-feature widening must account for correlations between alternatives.
 
+**Cost gate for a semantic or parity change.** A change that costs more than 10% on a real grammar goes to the owner, and the cost is
+instruction counts (Ir) before and after, on tam and on one consumer workload (the vern `check` replay; recipe below): `rust/tools/instruction-compare.ps1` on Windows, or callgrind on Linux labelled provisional
+(see `.claude/skills/land-an-optimization/SKILL.md`, "When instruction-compare cannot run"). Parser steps are reported beside Ir, never instead of it:
+work outside the step counter (clones, `star_repeats_in`) is invisible to steps, and #1108 read 1.00x on tam while costing +21% Ir (#1301).
+
+Vern `check` replay recipe. The workload is the serve op `check` with `checks:[{"word": "..."}]`, 500 words per request, no `languages`,
+`casePolicy`, `costTable`, screen or parse ops. Words are the 2,842 distinct types of vern's tam-prose fixture (public repo
+`johnml1135/vern`, PR #344, CC BY-SA), sent as 6 requests, one JSON object per line in a `req.jsonl`. Start
+`pangloss serve --project <public tam sample .fwdata, the version in vern's vern-sample.pin.json> --guess=false`, pipe `req.jsonl` to its
+stdin, and run the same input through the before and after builds under
+`valgrind --tool=callgrind` (whole process; also run a load-only request file to subtract project open). Report total Ir for both builds and the
+delta; also confirm every per-word verdict is identical.
+
 For an implementation change:
 - Compare before/after release binaries built in separate worktrees, using `rust/tools/pg.ps1`.
 - Run binaries through `pg.ps1 -Mode run`; compare batch TSVs with
