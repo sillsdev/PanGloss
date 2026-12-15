@@ -239,3 +239,114 @@ fn a_constraint_shared_by_live_states_is_charged_once_per_position() {
         "A at the first position, then A and B at the second, each once"
     );
 }
+
+/// Bounded sweep: on raw segments, `may_accept_keeping` returns exactly what `may_accept` returns on a copy with every star the closure rejects cleared, and asks the closure at most once per optional iterative segment. Words up to length 3, every optional and iterative subset, keep decided by which letter a segment holds (so one word mixes kept and cleared stars), both directions, six patterns (one non-deterministic), four anchor pairs.
+#[test]
+fn keeping_a_star_equals_a_cleared_copy_over_every_star_and_keep_mask() {
+    let patterns: Vec<(Vec<CompileNode>, bool)> = vec![
+        (vec![k(A), k(B)], true),
+        (vec![k(A), k(B), k(B), k(C)], true),
+        (vec![k(A), k(A | B), k(C)], false),
+        (
+            vec![
+                CompileNode::Quantifier {
+                    min: 0,
+                    max: None,
+                    children: vec![k(A)],
+                },
+                k(B),
+            ],
+            false,
+        ),
+        (
+            vec![CompileNode::Alternation(vec![
+                vec![k(A), k(B)],
+                vec![k(A), k(C)],
+            ])],
+            false,
+        ),
+        (
+            vec![CompileNode::Alternation(vec![vec![k(A)], vec![k(B), k(C)]])],
+            true,
+        ),
+    ];
+    let mut words: Vec<Vec<u64>> = vec![vec![]];
+    let mut frontier = vec![vec![]];
+    for _ in 0..3 {
+        let mut next = Vec::new();
+        for w in &frontier {
+            for bit in [A, B, C] {
+                let mut x: Vec<u64> = w.clone();
+                x.push(bit);
+                next.push(x);
+            }
+        }
+        words.extend(next.iter().cloned());
+        frontier = next;
+    }
+    let (mut checked, mut changed) = (0usize, 0usize);
+    for (nodes, deterministic) in &patterns {
+        for direction in [Direction::LeftToRight, Direction::RightToLeft] {
+            let fst = CompileInput::new(nodes.clone())
+                .deterministic(*deterministic)
+                .compile_with_direction(direction);
+            for w in &words {
+                let n = w.len();
+                for optional in 0u32..(1 << n) {
+                    for iterative in 0u32..(1 << n) {
+                        let mut raw = segs(
+                            &w.iter()
+                                .enumerate()
+                                .map(|(i, &b)| (b, optional >> i & 1 == 1))
+                                .collect::<Vec<_>>(),
+                        );
+                        for (i, seg) in raw.iter_mut().enumerate() {
+                            seg.iterative = iterative >> i & 1 == 1;
+                        }
+                        let stars = raw.iter().filter(|g| g.optional && g.iterative).count();
+                        for keep_mask in [0u64, A, B, C, A | B, A | C, B | C, A | B | C] {
+                            let keep = |g: &Segment| g.lanes[0] & keep_mask != 0;
+                            let mut cleared = raw.clone();
+                            for g in &mut cleared {
+                                g.iterative = g.iterative && keep(g);
+                            }
+                            for (s, e) in
+                                [(true, true), (true, false), (false, true), (false, false)]
+                            {
+                                let asked = std::cell::Cell::new(0usize);
+                                let got = Transduce::new(&fst, raw.clone())
+                                    .anchored(s, e)
+                                    .may_accept_keeping(|g| {
+                                        asked.set(asked.get() + 1);
+                                        keep(g)
+                                    });
+                                let want = Transduce::new(&fst, cleared.clone())
+                                    .anchored(s, e)
+                                    .may_accept();
+                                assert_eq!(
+                                    got, want,
+                                    "word {w:?} optional {optional} iterative {iterative} keep {keep_mask} anchors ({s},{e})"
+                                );
+                                assert!(
+                                    asked.get() <= stars,
+                                    "keep asked about a segment that is not an optional star"
+                                );
+                                checked += 1;
+                                changed += usize::from(
+                                    Transduce::new(&fst, raw.clone())
+                                        .anchored(s, e)
+                                        .may_accept()
+                                        != want,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        changed > 0,
+        "clearing a star must change some verdict or charge ({checked} calls)"
+    );
+}
