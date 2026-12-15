@@ -297,7 +297,11 @@ fn outcome(search: &Search<'_>) -> Seen {
         .iter()
         .map(|s| (s.word.clone(), s.edits, s.cost_units))
         .collect();
-    (found, search.more_after_full, search.stop.or(search.pool_cut))
+    (
+        found,
+        search.more_after_full,
+        search.stop.or(search.pool_cut),
+    )
 }
 
 /// A request that finishes answers exactly as one pool did: the same words, order, costs and `max` stop, whether a two-edit path lowers an edit-1 cost or not.
@@ -338,11 +342,17 @@ fn edit_1_first_answers_a_finished_request_as_one_pool_did() {
                 let seen = std::collections::HashSet::from([word.to_string()]);
                 after.run_costed((word, &alphabet, &seen), (&costing, 2), &mut |_| false);
                 assert_eq!(outcome(&after), outcome(&before), "{word} max {max}");
-                raised |= before.found.iter().any(|s| s.edits == 1 && s.cost_units < crate::cost_table::UNIT);
+                raised |= before
+                    .found
+                    .iter()
+                    .any(|s| s.edits == 1 && s.cost_units < crate::cost_table::UNIT);
             }
         }
     }
-    assert!(raised, "no table made a two-edit path undercut an edit-1 cost");
+    assert!(
+        raised,
+        "no table made a two-edit path undercut an edit-1 cost"
+    );
 }
 
 /// Edit-1 is verified in full before edit-2 generation reads the clock once, so a slow generation cannot take its time.
@@ -365,5 +375,7 @@ fn edit_1_is_verified_before_edit_2_is_made() {
     let words: Vec<&str> = search.found.iter().map(|s| s.word.as_str()).collect();
     assert!(words.contains(&"vem"), "{words:?}");
     assert_eq!(search.pool_cut, Some(StopReason::Deadline));
-    assert!(search.limits.contains(&"cost_generation_stopped".to_string()));
+    assert!(search
+        .limits
+        .contains(&"cost_generation_stopped".to_string()));
 }
