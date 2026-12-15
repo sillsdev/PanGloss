@@ -324,8 +324,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$TARGET" in
-            # musl-gcc compiles the C code only; rustc links with its own bundled musl crt and libc.a. Linking with
-            # musl-gcc as well mixes two musl builds and segfaulted the x64 binary at startup.
+            # C deps compile against Ubuntu musl-tools headers but rustc links its bundled musl; mixing the linker segfaulted x64.
             x86_64-unknown-linux-musl)
               export CC_x86_64_unknown_linux_musl=musl-gcc ;;
             aarch64-unknown-linux-musl)
@@ -335,6 +334,13 @@ jobs:
                 CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc ;;
           esac
           cargo build --release -p pg-cli --locked --features foma-tools --target "$TARGET"
+
+      - name: Assert the musl binary is static
+        if: ${{ matrix.smoke == 'alpine' }}
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: bash rust/tools/assert-static-binary.sh "rust/target/$TARGET/release/pangloss"
 
       - name: Smoke-test the Windows binary
         if: runner.os == 'Windows'
