@@ -150,6 +150,7 @@ fn a_deadline_that_cuts_the_pool_loses_only_the_costliest() {
         stop: None,
         pool_cut: None,
         more_after_full: false,
+        settle: None,
         swaps: Vec::new(),
         #[cfg(feature = "screen")]
         use_ball: false,
@@ -229,4 +230,194 @@ fn a_cut_pool_names_why_it_is_incomplete() {
     assert_eq!(why(false, true, true), Some(StopReason::Cancelled));
     // the clock outranks the cap: it is the reason more candidates were never made
     assert_eq!(why(true, true, false), Some(StopReason::Deadline));
+}
+
+fn search<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search<'a> {
+    Search {
+        session,
+        bounds,
+        language: None,
+        screen: ScreenState::Unavailable,
+        started: Instant::now(),
+        timeout: Duration::from_secs(60),
+        max,
+        found: Vec::new(),
+        limits: Vec::new(),
+        tried: 0,
+        verified: 0,
+        screened_out: 0,
+        stop: None,
+        pool_cut: None,
+        more_after_full: false,
+        settle: None,
+        swaps: Vec::new(),
+        #[cfg(feature = "screen")]
+        use_ball: false,
+        #[cfg(feature = "screen")]
+        ball: None,
+    }
+}
+
+fn costing_of(table: serde_json::Value) -> Costing {
+    let wire: CostTableWire = serde_json::from_value(table).unwrap();
+    Costing {
+        table: wire.compiled().unwrap(),
+        max_cost: None,
+        pool_cap: candidates::MAX_COSTED_CANDIDATES,
+    }
+}
+
+/// The search as it ran before edit-1 was verified ahead of edit-2's generation: one pool of both tiers, then both verified.
+fn one_pool(search: &mut Search<'_>, word: &str, costing: &Costing) {
+    let alphabet = super::alphabet_of(search.session);
+    let seen = std::collections::HashSet::from([word.to_string()]);
+    let pool = candidates::costed(
+        word,
+        &alphabet,
+        &seen,
+        &costing.table,
+        candidates::CostLimits {
+            max_cost: None,
+            max_edits: 2,
+            cap: costing.pool_cap,
+        },
+        &mut || false,
+    );
+    let (edit1, edit2): (Vec<_>, Vec<_>) = pool.candidates.into_iter().partition(|c| c.edits == 1);
+    if search.run_tier(edit1.into_iter(), !edit2.is_empty()) && !edit2.is_empty() {
+        search.run_tier(edit2.into_iter(), false);
+    }
+}
+
+type Seen = (Vec<(String, u8, u64)>, bool, Option<StopReason>);
+
+fn outcome(search: &Search<'_>) -> Seen {
+    let found = search
+        .found
+        .iter()
+        .map(|s| (s.word.clone(), s.edits, s.cost_units))
+        .collect();
+    (
+        found,
+        search.more_after_full,
+        search.stop.or(search.pool_cut),
+    )
+}
+
+/// A request that finishes answers exactly as one pool did: the same words, order, costs and `max` stop, whether a two-edit path lowers an edit-1 cost or not.
+#[test]
+fn edit_1_first_answers_a_finished_request_as_one_pool_did() {
+    let session = session();
+    let tables = [
+        serde_json::json!({
+            "schema": "pangloss.costTable", "schemaVersion": 1, "id": "a", "version": "1", "source": "user",
+            "defaultCosts": {"sub": 0.5, "ins": 0.5, "del": 0.5, "trans": 0.5},
+            "sub": {"e": {"o": 0.2}, "f": {"v": 1.0}}
+        }),
+        // A substitution costs 1.0, a delete and an insert 0.3 each: two edits undercut one.
+        serde_json::json!({
+            "schema": "pangloss.costTable", "schemaVersion": 1, "id": "b", "version": "1", "source": "user",
+            "defaultCosts": {"sub": 1.0, "ins": 0.3, "del": 0.3, "trans": 1.0}
+        }),
+        serde_json::json!({
+            "schema": "pangloss.costTable", "schemaVersion": 1, "id": "c", "version": "1", "source": "user",
+            "defaultCosts": {"sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 1.0}
+        }),
+        serde_json::json!({
+            "schema": "pangloss.costTable", "schemaVersion": 1, "id": "d", "version": "1", "source": "user",
+            "defaultCosts": {"sub": 0.0, "ins": 0.4, "del": 0.4, "trans": 0.4}
+        }),
+    ];
+    let token = CancelToken::new();
+    let bounds = Bounds::unbounded(&token);
+    let mut raised = false;
+    for table in tables {
+        let costing = costing_of(table);
+        for word in ["vom", "vem", "fom"] {
+            for max in [1, 2, 3, 5, 10, 50, 500] {
+                let mut before = search(&session, &bounds, max);
+                one_pool(&mut before, word, &costing);
+                let mut after = search(&session, &bounds, max);
+                let alphabet = super::alphabet_of(&session);
+                let seen = std::collections::HashSet::from([word.to_string()]);
+                after.run_costed((word, &alphabet, &seen), (&costing, 2), &mut |_| false);
+                assert_eq!(outcome(&after), outcome(&before), "{word} max {max}");
+                raised |= before
+                    .found
+                    .iter()
+                    .any(|s| s.edits == 1 && s.cost_units < crate::cost_table::UNIT);
+            }
+        }
+    }
+    assert!(
+        raised,
+        "no table made a two-edit path undercut an edit-1 cost"
+    );
+}
+
+/// Edit-1 is verified in full before edit-2 generation reads the clock once, so a slow generation cannot take its time.
+#[test]
+fn edit_1_is_verified_before_edit_2_is_made() {
+    let session = session();
+    let costing = costing();
+    let token = CancelToken::new();
+    let bounds = Bounds::unbounded(&token);
+    let mut search = search(&session, &bounds, 50);
+    let alphabet = super::alphabet_of(&session);
+    let seen = std::collections::HashSet::from(["vom".to_string()]);
+    let mut verified_at_generation = None;
+    search.run_costed(("vom", &alphabet, &seen), (&costing, 2), &mut |verified| {
+        verified_at_generation.get_or_insert(verified);
+        true
+    });
+    let edit1 = pool(&session, &costing).len() as u64;
+    assert_eq!(verified_at_generation, Some(edit1));
+    let words: Vec<&str> = search.found.iter().map(|s| s.word.as_str()).collect();
+    assert!(words.contains(&"vem"), "{words:?}");
+    assert_eq!(search.pool_cut, Some(StopReason::Deadline));
+    assert!(search
+        .limits
+        .contains(&"cost_generation_stopped".to_string()));
+}
+
+/// With `maxCost` the pool is not split, and its edit-2 generation still obeys the clock: it stops, says so, and keeps the edit-1 answers.
+#[test]
+fn a_max_cost_request_cuts_edit_2_generation_and_keeps_edit_1() {
+    let session = session();
+    let mut costing = costing();
+    costing.max_cost = Some(crate::cost_table::UNIT * 10);
+    let token = CancelToken::new();
+    let bounds = Bounds::unbounded(&token);
+    let mut search = search(&session, &bounds, 50);
+    let alphabet = super::alphabet_of(&session);
+    let seen = std::collections::HashSet::from(["vom".to_string()]);
+    search.run_costed(("vom", &alphabet, &seen), (&costing, 2), &mut |_| true);
+    let words: Vec<&str> = search.found.iter().map(|s| s.word.as_str()).collect();
+    assert!(words.contains(&"vem"), "{words:?}");
+    assert!(search
+        .limits
+        .contains(&"cost_generation_stopped".to_string()));
+    assert_eq!(search.pool_cut, Some(StopReason::Deadline));
+}
+
+/// A timeout already spent stops a `maxCost` request's generation without the hook.
+#[test]
+fn a_max_cost_request_with_a_spent_timeout_returns_at_once() {
+    let session = session();
+    let mut costing = costing();
+    costing.max_cost = Some(crate::cost_table::UNIT * 10);
+    let token = CancelToken::new();
+    let bounds = Bounds::unbounded(&token);
+    let mut search = search(&session, &bounds, 50);
+    search.timeout = Duration::from_millis(1);
+    std::thread::sleep(Duration::from_millis(5));
+    let alphabet = super::alphabet_of(&session);
+    let seen = std::collections::HashSet::from(["vom".to_string()]);
+    let at = Instant::now();
+    search.run_costed(("vom", &alphabet, &seen), (&costing, 2), &mut |_| false);
+    assert!(at.elapsed() < Duration::from_secs(2));
+    assert!(search
+        .limits
+        .contains(&"cost_generation_stopped".to_string()));
+    assert_eq!(search.stop, Some(StopReason::Deadline));
 }

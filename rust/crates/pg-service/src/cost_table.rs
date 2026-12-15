@@ -267,6 +267,24 @@ impl CostTable {
         }
     }
 
+    /// The cheapest one edit can cost, in [`UNIT`]s: no two edits cost less than twice this.
+    pub(crate) fn cheapest_edit(&self) -> u64 {
+        [&self.sub, &self.trans]
+            .into_iter()
+            .flat_map(|m| m.values())
+            .chain(self.ins.values())
+            .chain(self.del.values())
+            .chain([
+                &self.default_sub,
+                &self.default_ins,
+                &self.default_del,
+                &self.default_trans,
+            ])
+            .copied()
+            .min()
+            .unwrap_or(0)
+    }
+
     /// The cost `max_cost` names, in [`UNIT`]s.
     pub(crate) fn units_of(cost: f64) -> u64 {
         (cost * UNIT as f64).round() as u64

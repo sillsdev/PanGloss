@@ -190,7 +190,7 @@ pub struct SuggestGroup {
     /// Why the search stopped early: `deadline`, `cancelled`, `max_suggestions`, or `work_limit` (a `costTable` request's candidate pool reached its cap, `cost_candidates_capped`). A pool whose generation ran out of time (`cost_generation_stopped`) says `deadline`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<StopReason>,
-    /// What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`, `cost_candidates_capped` (the candidate pool of a `costTable` request reached its cap) and `cost_generation_stopped` (its generation ran out of its half of `timeoutMs`); and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (the edit-1 ball overran its share of the time) or `ball_undecided`.
+    /// What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`, `cost_candidates_capped` (the candidate pool of a `costTable` request reached its cap) and `cost_generation_stopped` (edit-2 generation ran out of half the time left once edit-1 was verified); and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (the edit-1 ball overran its share of the time) or `ball_undecided`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limits: Vec<String>,
     /// Candidates the search reached, screened out or verified.
@@ -340,6 +340,8 @@ struct Search<'a> {
     pool_cut: Option<StopReason>,
     /// `max` was reached while candidates remained.
     more_after_full: bool,
+    /// While set, reaching `max` stops a tier only at a candidate costing less than this, which no later raise of a cost can overtake; anything else is resolved after the tier.
+    settle: Option<u64>,
     /// The word's wrong-script swaps, which every suggestion lists.
     swaps: Vec<ScriptChange>,
     #[cfg(feature = "screen")]
@@ -376,6 +378,7 @@ impl<'a> Search<'a> {
             stop: None,
             pool_cut: None,
             more_after_full: false,
+            settle: None,
             swaps: Vec::new(),
             #[cfg(feature = "screen")]
             use_ball: screening.ball,
@@ -605,6 +608,13 @@ impl<'a> Search<'a> {
                     cost_units: candidate.cost,
                 });
                 if self.found.len() >= self.max {
+                    let last = at + 1 == chunk.len() && tier.peek().is_none();
+                    if self
+                        .settle
+                        .is_some_and(|limit| last || candidate.cost >= limit)
+                    {
+                        continue;
+                    }
                     self.more_after_full =
                         at + 1 < chunk.len() || tier.peek().is_some() || later_tiers;
                     return false;
@@ -613,6 +623,9 @@ impl<'a> Search<'a> {
         }
     }
 }
+
+#[path = "suggest_costed.rs"]
+mod costed;
 
 /// A request's cost table, compiled, and its `maxCost` in [`cost_table::UNIT`]s.
 struct Costing {
@@ -751,34 +764,9 @@ fn search_language(
     // Edit 1 is the guaranteed tier: its ball gets half the time left, so one that overruns leaves edit 1 to the per-candidate screen with the rest.
     search.ball_screen(&word, &alphabet, 1, search.remaining() / 2);
     if let Some(costing) = costing {
-        // One list, edit-1 before edit-2 and cheapest first inside each tier, so a deadline or `maxSuggestions` cut loses only the last; generation may use half the time so the rest parses.
-        let (bounds, generation_ends) = (search.bounds, search.started + search.timeout / 2);
-        let pool = candidates::costed(
-            &word,
-            &alphabet,
-            &seen,
-            &costing.table,
-            candidates::CostLimits {
-                max_cost: costing.max_cost,
-                max_edits: max_edits as u8,
-                cap: costing.pool_cap,
-            },
-            &mut || bounds.is_cancelled() || Instant::now() >= generation_ends,
-        );
-        if pool.capped {
-            search.note("cost_candidates_capped".to_string());
-        }
-        if pool.stopped {
-            search.note("cost_generation_stopped".to_string());
-        }
-        search.pool_cut = pool_cut_reason(pool.capped, pool.stopped, bounds.is_cancelled());
-        let (edit1, edit2): (Vec<Candidate>, Vec<Candidate>) =
-            pool.candidates.into_iter().partition(|c| c.edits == 1);
-        if !search.run_tier(edit1.into_iter(), !edit2.is_empty()) || edit2.is_empty() {
-            return group(search, status);
-        }
-        search.ball_screen(&word, &alphabet, 2, Duration::MAX);
-        search.run_tier(edit2.into_iter(), false);
+        search.run_costed((&word, &alphabet, &seen), (costing, max_edits), &mut |_| {
+            false
+        });
         return group(search, status);
     }
     let edit1 = candidates::tier1(&word, &alphabet, &mut seen);

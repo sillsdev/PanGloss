@@ -1,0 +1,1 @@
+- `suggest` with a `costTable` makes and verifies every edit-1 candidate before it generates edit-2, so a deadline that cuts edit-2 still returns the edit-1 suggestions; a request that finishes answers in the same words, order and costs as before, and edit-2 generation now takes half the time left after edit-1 instead of half of `timeoutMs` (#1285).
