@@ -129,3 +129,36 @@ fn suspended_reservations_check_the_stops_but_spend_nothing_until_the_guard_drop
     assert!(!budget.consume());
     assert_eq!(budget.used(), 3);
 }
+
+#[test]
+fn bounded_suspended_reservations_stop_as_capped_at_their_bound_and_restore_the_caller() {
+    let budget = WorkBudget::new(100);
+    {
+        let _suspended = budget.suspend_bounded(10);
+        let granted = (0..50).take_while(|_| budget.consume()).count();
+        assert_eq!(granted, 10);
+        assert!(budget.capped());
+        assert_eq!(budget.used(), 0);
+    }
+    let outer = WorkBudget::new(100);
+    {
+        let _tight = outer.suspend_bounded(5);
+        let _loose = outer.suspend_bounded(500);
+        assert_eq!((0..50).take_while(|_| outer.consume()).count(), 5);
+    }
+    let after = WorkBudget::new(100);
+    drop(after.suspend_bounded(1));
+    let _unbounded = after.suspend();
+    assert_eq!((0..50).take_while(|_| after.consume()).count(), 50);
+}
+
+#[test]
+fn a_deadline_stops_bounded_suspended_reservations() {
+    let budget = budget_past_its_deadline_mid_interval();
+    let _suspended = budget.suspend_bounded(1_000_000);
+    let granted = (0..DEADLINE_POLL_INTERVAL * 2)
+        .take_while(|_| budget.consume())
+        .count();
+    assert!(granted <= DEADLINE_POLL_INTERVAL, "granted {granted}");
+    assert!(budget.timed_out());
+}
