@@ -26,12 +26,17 @@ fn doubled_suffix(id: &str, form: &str) -> String {
 
 /// An unordered stratum with a two-slot template of doubled suffixes, a short prefix, a null affix and one compounding rule.
 fn grammar_xml() -> String {
+    grammar_variant(&[])
+}
+
+/// The twin grammar with `edits` applied as (from, to) text replacements; an edit that matches nothing panics, so a variant never silently equals the base.
+fn grammar_variant(edits: &[(&str, &str)]) -> String {
     let (suf_d, suf_t) = (doubled_suffix("mrD", "d"), doubled_suffix("mrT", "t"));
-    format!(
+    let base = format!(
         r#"<HermitCrabInput><Language><Name>TwinGate</Name>
 <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
 <CharacterDefinitionTable id="t1"><Name>Main</Name><SegmentDefinitions>{SEG}</SegmentDefinitions></CharacterDefinitionTable>
-<NaturalClasses><SegmentNaturalClass id="ncAny"><Name>Any</Name><Segment segment="cM" /><Segment segment="cI" /><Segment segment="cD" /><Segment segment="cT" /><Segment segment="cA" /></SegmentNaturalClass></NaturalClasses>
+<NaturalClasses><SegmentNaturalClass id="ncI"><Name>I</Name><Segment segment="cI" /></SegmentNaturalClass><SegmentNaturalClass id="ncAny"><Name>Any</Name><Segment segment="cM" /><Segment segment="cI" /><Segment segment="cD" /><Segment segment="cT" /><Segment segment="cA" /></SegmentNaturalClass></NaturalClasses>
 <Strata><Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="mrPre mrNull mrC">
 <Name>S</Name>
 <MorphologicalRuleDefinitions>
@@ -53,7 +58,11 @@ fn grammar_xml() -> String {
 <LexicalEntry id="e2" partOfSpeech="posN"><MorphemeId>R2</MorphemeId><Allomorphs><Allomorph id="a2"><PhoneticShape>ti</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>
 </LexicalEntries>
 </Stratum></Strata></Language></HermitCrabInput>"#
-    )
+    );
+    edits.iter().fold(base, |xml, (from, to)| {
+        assert!(xml.contains(from), "edit matches nothing: {from}");
+        xml.replacen(from, to, 1)
+    })
 }
 
 /// Words with both template slots filled, with a prefix, and with a compound under the suffixes.
@@ -118,7 +127,11 @@ fn run_observed(
 }
 
 fn fixture() -> (Grammar, RuleCache) {
-    let g = pg_grammar::load(&grammar_xml()).expect("twin grammar loads");
+    fixture_of(&grammar_xml())
+}
+
+fn fixture_of(xml: &str) -> (Grammar, RuleCache) {
+    let g = pg_grammar::load(xml).expect("twin grammar loads");
     let cache = RuleCache::build(&g);
     (g, cache)
 }
@@ -221,4 +234,81 @@ fn an_observed_run_reports_the_same_analyses_and_work_as_the_ordinary_replay() {
         assert_eq!(observed.work, ordinary.work, "{text}");
         assert!(!observed.capped, "{text}");
     }
+}
+
+const EXTRA_WORDS: [&str; 6] = ["midd", "middt", "mitdd", "midtdt", "amiddt", "mitiddt"];
+
+/// Twins whose allomorphs differ in what a later check reads, each variant against replay disabled, word by word: analyses (with every trail's allomorph ids), their order and the capped flags must be equal. Returns how many words replayed a twin.
+fn diverging_variant(name: &str, edits: &[(&str, &str)]) -> usize {
+    let (g, cache) = fixture_of(&grammar_variant(edits));
+    let mut replayed = 0;
+    for text in WORDS.iter().chain(EXTRA_WORDS.iter()) {
+        let off = run(&g, &cache, text, false, usize::MAX, None);
+        let on = run(&g, &cache, text, true, usize::MAX, None);
+        assert_eq!(on.words, off.words, "{name}: {text}");
+        assert_eq!(on.capped, off.capped, "{name}: {text}");
+        assert!(on.work <= off.work, "{name}: {text}");
+        replayed += usize::from(on.work < off.work);
+    }
+    assert!(
+        std::env::var("TWIN_COUNTS").is_err(),
+        "COUNT {name}: {replayed}"
+    );
+    replayed
+}
+
+/// An allomorph co-occurrence rule that names only one twin, prohibiting it beside a later suffix's allomorph, and one that requires.
+#[test]
+fn twins_named_by_a_co_occurrence_rule_replay_exactly() {
+    let rules = |kind: &str, primary: &str, other: &str| {
+        format!(
+            r#"</Strata><AllomorphCoOccurrenceRules><AllomorphCoOccurrenceRule primaryAllomorph="{primary}" type="{kind}" otherAllomorphs="{other}" adjacency="anywhere" /></AllomorphCoOccurrenceRules>"#
+        )
+    };
+    let exclude = rules("exclude", "mrD1", "mrT2");
+    let require = rules("require", "mrT1", "mrD2");
+    let first = diverging_variant("cooc exclude", &[("</Strata>", &exclude)]);
+    let second = diverging_variant("cooc require", &[("</Strata>", &require)]);
+    assert!(
+        first + second > 0,
+        "no twin replayed under a co-occurrence rule"
+    );
+}
+
+/// A rule that applies up to two times, so the twins sit under a maximum application count.
+#[test]
+fn twins_under_a_maximum_application_count_replay_exactly() {
+    let replayed = diverging_variant(
+        "multipleApplication",
+        &[
+            (
+                r#"<MorphologicalRule id="mrD" outputPartOfSpeech="posN">"#,
+                r#"<MorphologicalRule id="mrD" multipleApplication="2" outputPartOfSpeech="posN">"#,
+            ),
+            (
+                r#"<MorphologicalRule id="mrT" outputPartOfSpeech="posN">"#,
+                r#"<MorphologicalRule id="mrT" multipleApplication="2" outputPartOfSpeech="posN">"#,
+            ),
+        ],
+    );
+    assert!(
+        replayed > 0,
+        "no twin replayed under a maximum application count"
+    );
+}
+
+/// One twin of a suffix is bound to an environment (it needs an `i` on its left) and the other is free.
+#[test]
+fn twins_that_differ_in_a_required_environment_replay_exactly() {
+    let needs_i = r#"<MorphologicalSubrule id="mrD2"><RequiredEnvironments><Environment id="envI"><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncI" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment></RequiredEnvironments>"#;
+    let free_first = diverging_variant(
+        "required environment",
+        &[(r#"<MorphologicalSubrule id="mrD2">"#, needs_i)],
+    );
+    let excl = r#"<MorphologicalSubrule id="mrT1"><ExcludedEnvironments><Environment id="envX"><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncI" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment></ExcludedEnvironments>"#;
+    let excluded_first = diverging_variant(
+        "excluded environment on the first twin",
+        &[(r#"<MorphologicalSubrule id="mrT1">"#, excl)],
+    );
+    assert!(free_first > 0 && excluded_first > 0);
 }
