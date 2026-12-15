@@ -158,7 +158,14 @@
   picks the class. Skipped, with one visible line, when stile is not on PATH (CI) or PANGLOSS_SKIP_ADMIT=1;
   PANGLOSS_ADMITTED=1 (set in the re-run) stops preland's child pg.ps1 runs from wrapping themselves again.
 
-  Run receipts: each run that reaches admission, a slot or the end appends one JSON line (mode,
+  Preland pass receipt: a passing `-Mode preland` on a clean tree is remembered (HEAD, the hashes of preland.ps1
+  and pg.ps1, -Base, -Full/-All) in ~/.cache/pangloss/preland-receipts/ (newest 200). The same key later prints
+  "preland already passed for <sha> at <ts>" and exits 0 before admission. A dirty tree, another key or a failed
+  run runs normally; `-Force` reruns anyway (owner or lead asking explicitly). Run preland once at READY, not per
+  WIP commit. PANGLOSS_PRELAND_RECEIPTS=<dir|off>. See _preland-receipt.ps1.
+
+  Run receipts: one row per run, written by the process that does the work (the re-run under stile run; the outer
+  process that wrapped it logs nothing). Each run that reaches admission, a slot or the end appends one JSON line (mode,
   worktree, HEAD, seed result, admit/slot/build/test/total seconds, exit) to
   ~/.cache/pangloss/timings/pg-runs.jsonl (PANGLOSS_TIMINGS_LOG=<path|off>); a logging failure never
   changes the run. Median/p90 by mode: `pwsh -NoProfile -File rust/tools/pg-timings.ps1`.
@@ -233,6 +240,8 @@ param(
     [switch]$Full,
     # preland only: run every check regardless of path gating (implies -Full).
     [switch]$All,
+    # preland only: rerun even when a pass receipt for this head and tool version exists.
+    [switch]$Force,
     # gc only: also reclaim fully-committed worktrees idle this many days; 0 (default) leaves them alone.
     [int]$StaleWorktreeDays = 0,
     # gc only: disk only. Deletes build output, never a worktree; lists stale worktrees with their `stile worktree remove` command; reaps no process or build-slot holder.
@@ -243,6 +252,7 @@ param(
 . "$PSScriptRoot\_common.ps1"
 . "$PSScriptRoot\_warm.ps1"
 . "$PSScriptRoot\_timings.ps1"
+. "$PSScriptRoot\_preland-receipt.ps1"
 . "$PSScriptRoot\_late-seed.ps1"
 . "$PSScriptRoot\_test-inventory.ps1"
 
@@ -288,8 +298,8 @@ if ($CompileOnly -and $Mode -notin @('quick', 'test')) {
     Write-Host '[pg] -CompileOnly applies to -Mode quick and -Mode test only.' -ForegroundColor Red
     exit 2
 }
-if (($All -or $Full) -and $Mode -ne 'preland') {
-    Write-Host '[pg] -Full and -All apply to -Mode preland only.' -ForegroundColor Red
+if (($All -or $Full -or $Force) -and $Mode -ne 'preland') {
+    Write-Host '[pg] -Full, -All and -Force apply to -Mode preland only.' -ForegroundColor Red
     exit 2
 }
 
@@ -327,9 +337,16 @@ if ($Scope -and $Mode -ne 'conformance-test') {
 # Dispatched before any slot is taken: preland runs child pg.ps1 calls that each take their own.
 if ($Mode -eq 'preland') {
     if ($ExtraArgs.Count -gt 0) {
-        Write-Host "[pg] -Mode preland takes only -Base, -Full, -All and -Jobs; it would ignore: $($ExtraArgs -join ' ')" -ForegroundColor Red
+        Write-Host "[pg] -Mode preland takes only -Base, -Full, -All, -Force and -Jobs; it would ignore: $($ExtraArgs -join ' ')" -ForegroundColor Red
         exit 2
     }
+    # Before admission: a repeat of a passed preland costs nothing. The re-run under stile skips this check.
+    $prelandKey = Get-PrelandReceiptKey -RepoRoot (Get-RepoRoot) -Base $Base -Full:$Full -All:$All
+    if (-not $Force -and $env:PANGLOSS_ADMITTED -ne '1') {
+        $passed = Find-PrelandReceipt -Key $prelandKey
+        if ($passed) { Write-Host "preland already passed for $($passed.head) at $($passed.ts) (-Force reruns)"; exit 0 }
+    }
+    # The outer process logs no run row: only the re-run under stile (or the in-process run) does, so each run has one row.
     $wrapped = Invoke-PgUnderStileRun -Bound $PSBoundParameters -Mode $Mode -Class $Class
     if ($null -ne $wrapped) { exit $wrapped }
     $script:PgTryClock = [Diagnostics.Stopwatch]::StartNew()
@@ -340,6 +357,7 @@ if ($Mode -eq 'preland') {
     if ($All) { $prelandArgs += '-All' }
     & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'preland.ps1') @prelandArgs; $prelandCode = $LASTEXITCODE
     Save-PgRunReceipt -ExitCode $prelandCode
+    $null = Save-PrelandReceipt -Key $prelandKey -ExitCode $prelandCode
     exit $prelandCode
 }
 
