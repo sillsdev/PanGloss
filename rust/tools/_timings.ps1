@@ -40,7 +40,7 @@ function Get-PgSeedRestoreResult {
 
 function New-PgTimingRecord {
     param(
-        [string]$Mode, [string]$RepoRoot, [int]$ExitCode, $AdmitSeconds, $SlotSeconds, [int[]]$AdmitJobs = @(),
+        [string]$Mode, [string]$RepoRoot, [int]$ExitCode, $AdmitSeconds, $SlotSeconds,
         [double]$BuildSeconds, [double]$TestSeconds, [double]$TotalSeconds,
         # A seed note for this run (a late restore) wins over the restore.log lookup.
         [string]$SeedOverride = ''
@@ -55,7 +55,6 @@ function New-PgTimingRecord {
         seed     = if ($SeedOverride) { $SeedOverride } else { Get-PgSeedRestoreResult -RepoRoot $RepoRoot }
         admit_s  = $AdmitSeconds
         slot_s   = $SlotSeconds
-        admit_jobs = @($AdmitJobs)
         build_s  = [Math]::Round($BuildSeconds, 1)
         test_s   = [Math]::Round($TestSeconds, 1)
         total_s  = [Math]::Round($TotalSeconds, 1)

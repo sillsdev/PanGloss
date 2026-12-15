@@ -152,16 +152,12 @@
   reported rather than blocking every other worktree's build silently forever.
 
   Host admission: every heavy mode (check quick build test corpus-test conformance-test release doc
-  preland, and `run -Heavy`) first waits for `stile admit --jobs <n>` to exit 0, BEFORE taking a slot,
+  preland, and `run -Heavy`) first waits for `stile admit` to exit 0, BEFORE taking a slot,
   so a queued build holds nothing while the host is loaded. Exit 29: stile failed with anything but
   0 or 10 (fail closed). Exit 30: still told to wait after -AdmitTimeoutSeconds (default 3600).
   -ReleaseBlocker '<reason>' is passed to `stile admit --release-blocker`. Skipped, with one visible
   line, when stile is not on PATH (CI) or PANGLOSS_SKIP_ADMIT=1; PANGLOSS_ADMITTED=1 (set after
   admission) stops preland's child pg.ps1 runs from waiting again.
-  The admit takes a lease (`--lease --hold-pid <this pid>`). -Jobs is the maximum: each recheck asks
-  for -Jobs, then half, a quarter ... down to 2, and leases and compiles with (CARGO_BUILD_JOBS) the first
-  count that fits. After the compile phase of quick/test the lease shrinks to the test thread count;
-  the receipt's admit_jobs lists the granted count per phase. Released explicitly at the end.
 
   Run receipts: each run that reaches admission, a slot or the end appends one JSON line (mode,
   worktree, HEAD, seed result, admit/slot/build/test/total seconds, exit) to
@@ -265,7 +261,7 @@ function Save-PgRunReceipt {
         $work = if ($script:PgTryClock) { $script:PgTryClock.Elapsed.TotalSeconds } else { 0.0 }
         $build = if ($null -ne $script:PgBuildMark) { $script:PgBuildMark } else { $work }
         $rec = New-PgTimingRecord -Mode $Mode -RepoRoot (Get-RepoRoot) -ExitCode $ExitCode -AdmitSeconds $script:AdmitWaitSeconds `
-            -SlotSeconds $script:PgSlotSeconds -AdmitJobs $(if ($script:AdmitPhaseJobs) { @($script:AdmitPhaseJobs) } else { @() }) -BuildSeconds $build -TestSeconds ($work - $build) -TotalSeconds $total `
+            -SlotSeconds $script:PgSlotSeconds -BuildSeconds $build -TestSeconds ($work - $build) -TotalSeconds $total `
             -SeedOverride $script:PgLateSeedReceipt
         $null = Write-PgTimingRecord -Record $rec
     } catch { }
@@ -337,26 +333,16 @@ if ($Mode -eq 'preland') {
         Write-Host "[pg] -Mode preland takes only -Base, -Full, -All and -Jobs; it would ignore: $($ExtraArgs -join ' ')" -ForegroundColor Red
         exit 2
     }
-    # The children derive their own job count the same way (see below); ask for that, not a constant 1, so the lease reserves what they use.
-    $prelandJobs = if ($Jobs -gt 0) { $Jobs } else { Get-PgDefaultJobs -AvailableMemGB (Get-AvailableMemoryGB) -PerJobMemGB (Get-MemoryPerProcessGB) }
-    $admitCode = Wait-StileAdmission -Jobs ([Math]::Max(1, $prelandJobs)) -MinJobs ([Math]::Min([Math]::Max(1, $prelandJobs), 2)) -Mode $Mode -MaxWaitSeconds $AdmitTimeoutSeconds -ReleaseBlocker $ReleaseBlocker
+    $admitCode = Wait-StileAdmission -Mode $Mode -MaxWaitSeconds $AdmitTimeoutSeconds -ReleaseBlocker $ReleaseBlocker
     if ($admitCode -ne 0) { Save-PgRunReceipt -ExitCode $admitCode; exit $admitCode }
-    # preland.ps1 re-takes this process's lease per child phase (Set-PrelandPhaseLease): compile steps at the grant, test steps at the test thread count.
-    $prelandGranted = $script:AdmitGrantedJobs
-    if ($prelandGranted -gt 0) {
-        $prelandTestThreads = if ($TestThreads -gt 0) { $TestThreads } else {
-            [Math]::Min($script:MaxTestThreads, (Resolve-ConcurrencyBudget -CpuBudget (Get-CargoJobBudget -MaxConcurrent 1 -RunSlots 0) `
-                -MemoryBudget (Get-MemoryProcessBudget -AvailableGB (Get-AvailableMemoryGB) -PerProcessGB $script:MemoryPerTestProcessGB -MaxConcurrent 1) -Explicit:$false).Value) }
-        $env:PANGLOSS_ADMIT_HOLDER = "$PID"; $env:PANGLOSS_ADMIT_GRANTED = "$prelandGranted"; $env:PANGLOSS_ADMIT_TEST_THREADS = "$prelandTestThreads"
-    }
     $script:PgTryClock = [Diagnostics.Stopwatch]::StartNew()
     $prelandArgs = @()
-    if ($Jobs -gt 0 -or ($script:AdmitGrantedJobs -gt 0 -and $script:AdmitGrantedJobs -lt $prelandJobs)) { $prelandArgs += @('-Jobs', "$(if ($script:AdmitGrantedJobs -gt 0) { [Math]::Min($script:AdmitGrantedJobs, 12) } else { $Jobs })") }
+    if ($Jobs -gt 0) { $prelandArgs += @('-Jobs', "$Jobs") }
     if ($Base) { $prelandArgs += @('-Base', $Base) }
     if ($Full) { $prelandArgs += '-Full' }
     if ($All) { $prelandArgs += '-All' }
     try { & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'preland.ps1') @prelandArgs; $prelandCode = $LASTEXITCODE }
-    finally { $env:PANGLOSS_ADMIT_HOLDER = $null; $env:PANGLOSS_ADMIT_GRANTED = $null; $env:PANGLOSS_ADMIT_TEST_THREADS = $null; Clear-StileAdmissionMarker }
+    finally { Clear-StileAdmissionMarker }
     Save-PgRunReceipt -ExitCode $prelandCode
     exit $prelandCode
 }
@@ -1213,16 +1199,8 @@ $slotLimit = if ($slotPool -eq 'run') { $runSlots } else { $MaxConcurrent }
 $script:CurrentPgMode = $Mode
 # Heavy modes wait for host admission before taking a slot, after every refusal above so a refused run never waits.
 if (-not $freshTree -and ($Mode -in @('check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc') -or ($Mode -eq 'run' -and $Heavy))) {
-    # A non-cargo heavy mode (`run -Exe`) compiles nothing: one job.
-    $admitJobs = if ($Mode -eq 'run' -and $Exe) { 1 } else { $Jobs }
-    $admitCode = Wait-StileAdmission -Jobs $admitJobs -MinJobs ([Math]::Min($admitJobs, 2)) -Mode $Mode -MaxWaitSeconds $AdmitTimeoutSeconds -ReleaseBlocker $ReleaseBlocker
+    $admitCode = Wait-StileAdmission -Mode $Mode -MaxWaitSeconds $AdmitTimeoutSeconds -ReleaseBlocker $ReleaseBlocker
     if ($admitCode -ne 0) { Save-PgRunReceipt -ExitCode $admitCode; exit $admitCode }
-    # Compile with what was granted, not what was asked (-Jobs stays the maximum).
-    if ($script:AdmitGrantedJobs -gt 0 -and $script:AdmitGrantedJobs -lt $Jobs -and -not ($Mode -eq 'run' -and $Exe)) {
-        Write-Host "[pg] admit: granted $($script:AdmitGrantedJobs) of $Jobs jobs; CARGO_BUILD_JOBS=$($script:AdmitGrantedJobs)" -ForegroundColor Yellow
-        $Jobs = $script:AdmitGrantedJobs
-        $env:CARGO_BUILD_JOBS = "$Jobs"
-    }
 }
 if ($freshTree) { $slotPool = 'run'; $slotLimit = $runSlots }
 $slotClock = [Diagnostics.Stopwatch]::StartNew()
@@ -1368,8 +1346,6 @@ try {
             } elseif ($code -eq 0) {
                 Save-PgWarmStamp -ExitCodes @($lintCode, $code)
                 Exit-ResourceSlot -Slot $sem
-                # The test phase runs TestThreads processes, not the build's job count: hold only that.
-                $null = Set-StileLeaseJobs -Jobs ([Math]::Min($TestThreads, $script:AdmitGrantedJobs))
                 $sem = Enter-ResourceSlot -Pool 'run' -MaxConcurrent $runSlots -TimeoutSeconds $BuildSlotTimeoutSeconds
                 if (-not $sem) {
                     Write-Host "[pg] compiled, but timed out after ${BuildSlotTimeoutSeconds}s waiting for a run slot (max $runSlots concurrent across all worktrees); the tests did not run. Rerun: nothing recompiles." -ForegroundColor Red

@@ -1,0 +1,1 @@
+- `pg.ps1` no longer asks `stile admit` for a job count or a lease: stile dropped the build-job concept, so heavy modes call plain `stile admit` (with `--placement` and `--release-blocker`), `-Jobs` only sets cargo's job count, and run receipts no longer carry `admit_jobs`.
