@@ -357,37 +357,42 @@ fn parse_all(grammar: &Arc<Grammar>, s: &Settings<'_>, words: &[&String]) -> Vec
         .build(Arc::clone(grammar));
     let opts = morpher.project_parse_options();
     let owned: Vec<String> = words.iter().map(|w| (*w).clone()).collect();
-    crate::parse_batch_in_order(&owned, s.threads, |_, word| {
-        let outcome = morpher.parse_word_opts(word, &opts);
-        let incomplete = outcome.timed_out
-            || outcome.capped
-            || outcome.capture_capped
-            || outcome.word_mem_capped;
-        let mut readings = Vec::new();
-        let mut unprojected = 0;
-        for analysis in &outcome.structured {
-            match project_parse_analysis_with_morphemes(analysis, grammar) {
-                Ok(projected) => {
-                    let entries: BTreeSet<String> = projected
-                        .morphemes
-                        .iter()
-                        .filter_map(|m| grammar.morphemes.get(*m as usize)?.owner.as_ref())
-                        .map(|o| o.entry_guid.clone())
-                        .collect();
-                    readings.push(Reading {
-                        entries: entries.into_iter().collect(),
-                        morphs: projected.analysis.morphs,
-                    });
+    crate::parse_batch_in_order(
+        &owned,
+        s.threads,
+        |_, word| {
+            let outcome = morpher.parse_word_opts(word, &opts);
+            let incomplete = outcome.timed_out
+                || outcome.capped
+                || outcome.capture_capped
+                || outcome.word_mem_capped;
+            let mut readings = Vec::new();
+            let mut unprojected = 0;
+            for analysis in &outcome.structured {
+                match project_parse_analysis_with_morphemes(analysis, grammar) {
+                    Ok(projected) => {
+                        let entries: BTreeSet<String> = projected
+                            .morphemes
+                            .iter()
+                            .filter_map(|m| grammar.morphemes.get(*m as usize)?.owner.as_ref())
+                            .map(|o| o.entry_guid.clone())
+                            .collect();
+                        readings.push(Reading {
+                            entries: entries.into_iter().collect(),
+                            morphs: projected.analysis.morphs,
+                        });
+                    }
+                    Err(_) => unprojected += 1,
                 }
-                Err(_) => unprojected += 1,
             }
-        }
-        Parsed {
-            readings,
-            incomplete,
-            unprojected,
-        }
-    })
+            Parsed {
+                readings,
+                incomplete,
+                unprojected,
+            }
+        },
+        &|_, _| {},
+    )
 }
 
 /// A variant's reading borrows its main entry's MSA and names the variant's own form; count each owning entry as a dependency.

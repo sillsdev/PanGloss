@@ -1,0 +1,1 @@
+- `batch --threads N` (N above 1) writes each finished row to `--out` as it goes, in input order, so a run killed at a time limit or memory cap leaves every row up to the first unfinished word on disk instead of an empty file; the finished file is unchanged (#1263)

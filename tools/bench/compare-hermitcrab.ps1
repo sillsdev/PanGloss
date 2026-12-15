@@ -534,9 +534,6 @@ function Invoke-PanGloss($g, [string]$grammarFile, [string]$wordsFile, [string]$
     }
     $row.words_total = $wordCount; $row.words_attempted = $attempted; $row.words_finished = $finished; $row.words_errored = $errored; $row.parses = $parses
     if ($m.ExitCode -ne 0 -and -not $m.StoppedAtLimit -and -not $m.HitCap) { Add-Note $row "pangloss exit $($m.ExitCode): see $($g.Name)/pangloss-$tag.stderr" }
-    if ($attempted -eq 0 -and $script:CpusEffective -gt 1 -and ($m.StoppedAtLimit -or $m.ExitCode -ne 0)) {
-        Add-Note $row 'no per-word counts: pangloss batch with --threads above 1 writes its TSV only when every word is done (tools/bench/README.md, Known limits)'
-    }
     Add-Row $row
 }
 
