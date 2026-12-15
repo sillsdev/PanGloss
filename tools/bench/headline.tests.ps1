@@ -80,4 +80,20 @@ Test-Case 'the committed 2026-12-14 headline reproduces the figures the owner sa
         for ($i = 0; $i -lt 8; $i++) { Assert-Equal $want[$c.key][$i] $c.rows[$i].result.Factor }
     }
 }
+Test-Case 'update-numbers writes nothing when a target has no markers' {
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) "bench-un-$([guid]::NewGuid().ToString('N'))"
+    try {
+        New-Item -ItemType Directory -Path "$tmp\tools\bench" | Out-Null
+        Copy-Item -Recurse (Join-Path $PSScriptRoot 'results') "$tmp\tools\bench\results"
+        Remove-Item "$tmp\tools\bench\results\2026-12-14\headline.md"
+        Set-Content "$tmp\README.md" "intro`n<!-- bench:begin -->`nold`n<!-- bench:end -->`n"
+        Set-Content "$tmp\tools\bench\README.md" 'no markers here'
+        $before = (Get-FileHash "$tmp\README.md").Hash
+        $threw = $false
+        try { & (Join-Path $PSScriptRoot 'update-numbers.ps1') -Results "$tmp\tools\bench\results\2026-12-14" -Root $tmp } catch { $threw = $true }
+        Assert-True $threw
+        Assert-Equal $before (Get-FileHash "$tmp\README.md").Hash
+        Assert-False (Test-Path "$tmp\tools\bench\results\2026-12-14\headline.md")
+    } finally { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }
+}
 Write-TestSummary

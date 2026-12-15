@@ -6,32 +6,36 @@
   pitch deck's data file when docs/pitch exists. Use -Check to fail instead of writing when anything is stale.
   To add a run: drop its results.csv in a folder under -Results and point headline.json at it.
 #>
-param([Parameter(Mandatory)][string]$Results, [string]$PitchData, [switch]$Check)
+param([Parameter(Mandatory)][string]$Results, [string]$PitchData, [string]$Root, [switch]$Check)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'headline.ps1')
-$root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$root = if ($Root) { (Resolve-Path -LiteralPath $Root).Path } else { (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path }
 $Results = (Resolve-Path -LiteralPath $Results).Path
 if (-not $PitchData) { $PitchData = Join-Path $root 'docs/pitch/bench-data.json' }
 
 $h = Get-Headline $Results
 $md = ConvertTo-HeadlineMarkdown $h
 $json = ConvertTo-HeadlineData $h
-$stale = @()
+# Every file's new text is computed, and every marker block checked, before any file is written.
+$writes = [ordered]@{}
 function Put([string]$path, [string]$text) {
     $text = $text.TrimEnd() + "`n"
     $old = if (Test-Path -LiteralPath $path) { [IO.File]::ReadAllText($path) } else { '' }
-    if ($old -ceq $text) { return }
-    if ($Check) { $script:stale += $path } else { [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($false)) }
+    if ($old -cne $text) { $script:writes[$path] = $text }
 }
 Put (Join-Path $Results 'headline.md') $md
 Put (Join-Path $Results 'headline-data.json') $json
+$rx = [regex]'(?s)<!-- bench:begin -->.*?<!-- bench:end -->'
 foreach ($f in 'README.md', 'tools/bench/README.md') {
     $p = Join-Path $root $f
     $t = [IO.File]::ReadAllText($p)
-    $rx = [regex]'(?s)<!-- bench:begin -->.*?<!-- bench:end -->'
-    if (-not $rx.IsMatch($t)) { throw "$f has no <!-- bench:begin --> ... <!-- bench:end --> block" }
+    if (-not $rx.IsMatch($t)) { throw "$f has no <!-- bench:begin --> ... <!-- bench:end --> block; nothing was written" }
     Put $p ($rx.Replace($t, [Text.RegularExpressions.MatchEvaluator]{ param($x) "<!-- bench:begin -->`n$md`n<!-- bench:end -->" }))
 }
 if (Test-Path -LiteralPath (Split-Path $PitchData)) { Put $PitchData $json }
-if ($stale) { Write-Error "stale (run update-numbers.ps1): $($stale -join ', ')"; exit 1 }
+if ($Check) {
+    if ($writes.Count) { Write-Error "stale (run update-numbers.ps1): $($writes.Keys -join ', ')"; exit 1 }
+} else {
+    foreach ($p in $writes.Keys) { [IO.File]::WriteAllText($p, $writes[$p], [Text.UTF8Encoding]::new($false)) }
+}
 Write-Host "numbers from $Results"

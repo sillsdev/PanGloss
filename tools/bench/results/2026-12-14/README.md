@@ -13,3 +13,5 @@ Each folder holds the `results.csv` and `results.md` of one run of `compare-herm
 | out-swh-398b | 3.9.8 | swh (2026-12-10 grammar) |
 
 The harness is tag `bench-baseline-2026-12-14` (e1fdae014); the swh runs predate the harness column and have no tag line. The run scripts are not kept (they hold local paths); every run used `-MachineVersion`, `-PanGlossVersion v0.40.0 -TimeLimit 10m -Cpus 8 -MemoryCapGB 4 -MaxWords 0`, `-MaxForeignCores 1000` (swh: 4).
+
+The swh runs used `-MaxForeignCores 4`; the other runs used 1000 (the load gate was effectively off for them).
