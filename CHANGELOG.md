@@ -5,6 +5,26 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.41.0
+
+Released 2026-12-15.
+
+### Parse results may change
+
+- A bound root compounded with itself through one allomorph now parses, as the fixed reference does (sillsdev/machine#694, sillsdev/machine#695; #1288); a bound root alone in a word is still refused
+  - The suite words `sassas`, `sussus` and `palapala` gain their intended reading; divergence 144 records the temporary gap
+
+### Changes
+
+- A restored deletion copy takes a root only when the root's segment is one the deletion can delete, so featured grammars no longer look up and synthesise roots the copy could never stand for (#1250)
+  - Mbugwe `tewaanjiyɛ`, `teyaanjiyɛ` and `chaanjiyɛ` are back under the 50M native-ABI (FFI) step cap; readings are unchanged
+  - Root-trie edges outside the copy's pinned spellings are skipped before they are charged, which also lowers the Indonesian cost of the nasal-deletion star
+- `inventory.stemClasses` items carry an `info` object, and a `stems` reply carries a `classInfo` map: `{<class id>: info}`, one entry per distinct class its choices name, keyed by exactly the `id` the choice's `classes[]` entry has (so the info is not repeated on every choice); `classInfo` is always present, `{}` when there are no choices. `info` is `name` (the inflection-class name users know, else the part of speech), `parts` (the part of speech and each inflection class or rule feature, with ids) and `sampleRoots` (at most three citation forms: the grammar's own roots, then added stems of the class, rebuilt when the lexicon revision moves); additive, no protocol or `stems` version change (part of #1262)
+- `batch --threads N` (N above 1) writes each finished row to `--out` as it goes, in input order, so a run killed at a time limit or memory cap leaves every row up to the first unfinished word on disk instead of an empty file; the finished file is unchanged (#1263)
+- `stems` no longer compiles the rule cache a second time for the wildcard parser: it reads the base parser's, built once per lexicon revision, so the first `stems` after an added stem costs about 1.1 G instructions less on a Tamil grammar and answers are unchanged (part of #1271)
+- cost-table keys are documented as what they are, one grapheme (letters, apostrophes, tone letters and symbols) in NFC and lowercase, and the refusal for an uppercase key names the lowercase form to use; valid tables behave as before
+- `pangloss screen --template-stage on` answers `no` for more words in grammars with suffix-only affix templates of three or more slots: the screen reads a cascade whose template zones require each template slot at most once, in order, with an ordinary rule between two passes, and the summary's `build.templateStage` reports the stage. No HermitCrab reading is lost. The option defaults to `off`, which leaves every output byte as before (#1170).
+
 ## 0.40.0
 
 Released 2026-12-14.
