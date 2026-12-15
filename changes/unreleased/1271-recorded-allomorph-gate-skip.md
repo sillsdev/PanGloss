@@ -1,0 +1,2 @@
+- `stems` and other guessing parses skip the FST work of a confirm-pass affix synthesis whose recorded allomorph is absent or gated out by its own MPR features, so unknown-word requests cost fewer instructions; readings are unchanged (#1271)
+  - A work-capped word can only get further than before, because the skipped runs no longer spend work units

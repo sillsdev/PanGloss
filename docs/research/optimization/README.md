@@ -40,6 +40,7 @@ Sections: [owner policy on memos](#owner-policy-on-memos-2026-11-27), [2026-11-2
 | alternatives-as-diffs | open | per-word memory of folded analyses | machine#640 | [entry](#alternatives-as-diffs) |
 | required-slot-lookahead-costs | open | repeated scans in the required-slot look-ahead | machine#598; PanGloss #66, #65 | [entry](#required-slot-lookahead-costs) |
 | shared-template-slot-batches | open (port waits; slot walk exists, per-template look-ahead not ported) | per-template re-walk of trailing slots | machine#546, #566; PanGloss #66 | [entry](#shared-template-slot-batches) |
+| recorded-allomorph-gate-skip | in-progress (PanGloss #1271 slice 1; draft PR, Windows counts pending; WSL callgrind provisional: guess-parse instructions -29%, synthesis -37%, FST `first_match` -70% on 30 unknown tam words) | confirm-pass affix synthesis runs the FSTs of the allomorphs before the recorded one although a failed gate on the recorded allomorph means nothing can be output | PanGloss #1271 | [entry](#recorded-allomorph-gate-skip) |
 | restriction-driven-pruning | open | restricted affixes and clitics tried on every word | PanGloss #90 | [entry](#restriction-driven-pruning) |
 | ordered-matches-rescan | open | k rescans for the k-th environment match | PanGloss #15 | [entry](#ordered-matches-rescan) |
 | template-clone-deferral | open (wall-clock only) | clone per template in analysis | machine#586 | [entry](#template-clone-deferral) |
@@ -851,6 +852,18 @@ From the exponent-clamping and graph-sharing research drafts of 2026-11-27. Each
 - **LRU or eviction memos, adaptive disable, store-on-second-arrival:** rejected: peak memory identical to within 2 bytes across a 20x spread in eviction count (memo-eviction-tuning.md; analysis-memo-explosion.md).
 
 Not a dead end, listed so nobody re-proposes it: shape graph, shape and feature-structure interning, difference-stored alternatives and streaming sinks are done.
+
+## recorded-allomorph-gate-skip
+- **Status:** in-progress (PanGloss #1271 slice 1, draft PR).
+- **Blowup it targets:** `stems` guesses a word under every wildcard class; each confirm-pass affix synthesis ran the FSTs of all allomorphs up to the recorded one, even when the recorded allomorph's own MPR gate failed and nothing could come out.
+- **Mechanism:** `synth_affix_cached` returns the empty output before `segs_of` and any FST run when the recorded allomorph is absent from the rule or its required/excluded MPR gate fails. Only when nothing observes the skipped work: trace mode `Off`, no stats collector, no partials collection.
+- **Where in PanGloss:** `rust/crates/pg-rules/src/morph/synthesis_affix.rs`, `synth_affix_cached`. In C#: the same loop shape in the HermitCrab synthesis affix rule.
+- **Expected gain:** WSL callgrind, provisional, 30 unknown tam words as one-word requests: guess parse 3.14 G to 2.24 G instructions (-29%), synthesis 2.46 G to 1.56 G (-37%), `Transduce::first_match` 838 M to 250 M (-70%). Windows counts pending.
+- **Parity risk:** none by construction: the output filter `recorded.is_none_or(|id| id == allo.id)` and the loop stop after the recorded index leave no way to output without passing the recorded allomorph's gate. The one change is fewer `pg_fst::work::consume()` units, so a work-capped search can only get further.
+- **Memo/cache?** `no`
+- **Prior art:** none needed.
+- **Issues:** PanGloss #1271.
+- **Next step:** Windows instruction counts, then the Machine issue (`Hermit Crab`, `performance`).
 
 ## synthesis-rewrite-carry
 - **Status:** parked, measured. 2026-11-27 measured; parked the same day: -4.28% instructions on one grammar and about 0 elsewhere does not justify new retained per-word state whose invalidation is untested.
