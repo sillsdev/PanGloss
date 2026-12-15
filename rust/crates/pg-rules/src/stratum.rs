@@ -34,6 +34,7 @@ pub mod synthesis_slots;
 #[cfg(test)]
 mod word_budget_tests;
 
+pub use analyzer::twins::TwinLog;
 use analyzer::StratumAnalyzer;
 use phonological_stratum::synthesize_phonological_stratum_traced;
 use synthesis::{has_remaining_rules_from_stratum, synth_apply_mrules, synth_apply_templates};

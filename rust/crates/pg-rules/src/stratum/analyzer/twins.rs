@@ -37,8 +37,8 @@ struct Entry {
     steps: Vec<TrailStep>,
 }
 
-/// What one twin pushed, kept to be replayed for the others of its class.
-struct Log<'b> {
+/// What one twin pushed, kept to be replayed for the others of its class; its accounted bytes are held against the word's `twin_reserve`.
+pub struct TwinLog<'b> {
     budget: &'b WordBudget,
     base: Trail,
     entries: Vec<Entry>,
@@ -47,9 +47,9 @@ struct Log<'b> {
     ok: bool,
 }
 
-impl<'b> Log<'b> {
-    fn new(budget: &'b WordBudget, base: Trail) -> Self {
-        Log {
+impl<'b> TwinLog<'b> {
+    pub fn new(budget: &'b WordBudget, base: Trail) -> Self {
+        TwinLog {
             budget,
             base,
             entries: Vec::new(),
@@ -73,8 +73,8 @@ impl<'b> Log<'b> {
         self.held -= bytes;
     }
 
-    /// Keep a copy of `w`; a word that cannot be kept ends the log.
-    fn push(&mut self, w: &Word) {
+    /// Keep a copy of `w` with its trail steps past the log's base trail; a word that cannot be kept ends the log.
+    pub fn push(&mut self, w: &Word) {
         if !self.ok {
             return;
         }
@@ -117,6 +117,11 @@ impl<'b> Log<'b> {
         self.entries.push(Entry { word, steps });
     }
 
+    /// Whether every word pushed so far is kept.
+    pub fn is_whole(&self) -> bool {
+        self.ok
+    }
+
     fn fail(&mut self) {
         self.ok = false;
         self.entries = Vec::new();
@@ -126,7 +131,7 @@ impl<'b> Log<'b> {
     }
 }
 
-impl Drop for Log<'_> {
+impl Drop for TwinLog<'_> {
     fn drop(&mut self) {
         let held = self.held;
         self.budget.twin_release(held);
@@ -137,7 +142,7 @@ enum State<'b> {
     /// No twin of the class has run yet.
     Fresh,
     Ready {
-        log: Log<'b>,
+        log: TwinLog<'b>,
         charge: usize,
     },
     /// Its log could not be kept or the first twin was stopped.
@@ -228,7 +233,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
             }
             State::Fresh => {
                 let spent = self.budget.work_steps();
-                let mut log = Log::new(self.budget, t.trail.clone());
+                let mut log = TwinLog::new(self.budget, t.trail.clone());
                 {
                     let remaining = sink.remaining;
                     let mut tap = |w: Word| {
@@ -241,7 +246,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                     };
                     self.run_member(t, changed, &mut tapped);
                 }
-                let complete = log.ok
+                let complete = log.is_whole()
                     && !sink.done()
                     && !self.over_budget()
                     && !self.budget.word_capped()

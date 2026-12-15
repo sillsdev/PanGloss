@@ -196,6 +196,7 @@ function Get-TestSourceCrateSpecs {
             'synth_gate_order_gate.rs'
             'template_partial_gate.rs'
             'trail_cost.rs'
+            'twin_log_heap.rs'
             'type_lane_gate.rs'
             'unapplied_rule_counts_reader_gate.rs'
             'validity_gate.rs'
