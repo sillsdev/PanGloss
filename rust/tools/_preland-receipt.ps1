@@ -3,7 +3,9 @@
   Pass receipt for `pg.ps1 -Mode preland`: a passing preland on a clean tree is recorded under a key, and a later
   preland with the same key exits 0 at once ("preland already passed for <sha> at <ts>") with no admission and no work.
 
-  Key: HEAD sha, the sha256 of rust/tools/preland.ps1 and rust/tools/pg.ps1, -Base, and the -Full/-All flags. A dirty
+  Key: HEAD sha, the sha256 of rust/tools/preland.ps1 and rust/tools/pg.ps1, -Base and its resolved sha, the -Full/-All flags, and the
+  PANGLOSS_EXTRA_ARGS/CONFORMANCE_SCOPE/CORPUS_REQUIRED/CORPUS_ROOT/TEST_PROFILE/DOCTEST_SKIP environment. After a pass the
+  key is recomputed; a tree edited or HEAD moved mid-run records nothing and says so. A dirty
   tree (tracked changes or untracked files) has no key, so it neither skips nor records. Only exit 0 is recorded, so a
   failed run is never reused. `-Force` reruns anyway.
 
@@ -37,8 +39,28 @@ function Get-PrelandReceiptKey {
             $p = Join-Path $PSScriptRoot $f
             (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()
         }
-        return "$head|$($hashes -join '|')|base=$Base|full=$([bool]$Full)|all=$([bool]$All)"
+        # The base preland diffs against, resolved: origin/main moving changes what is gated.
+        $baseRef = if ($Base) { $Base } else { 'origin/main' }
+        $baseSha = (& git -C $RepoRoot rev-parse --verify --quiet "$baseRef^{commit}" 2>$null | Out-String).Trim()
+        if (-not $baseSha) { $baseSha = 'unresolved' }
+        # Environment the child runs read that changes what they check (rust-toolchain.toml is tracked, so the head covers it).
+        $envNames = 'PANGLOSS_EXTRA_ARGS', 'PANGLOSS_CONFORMANCE_SCOPE', 'PANGLOSS_CORPUS_REQUIRED', 'PANGLOSS_CORPUS_ROOT', 'PANGLOSS_TEST_PROFILE', 'PANGLOSS_DOCTEST_SKIP'
+        $envPart = ($envNames | ForEach-Object { "$_=$([Environment]::GetEnvironmentVariable($_))" }) -join ';'
+        return "$head|$($hashes -join '|')|base=$Base|basesha=$baseSha|full=$([bool]$Full)|all=$([bool]$All)|env=$envPart"
     } catch { return $null }
+}
+
+function Complete-PrelandReceipt {
+    <#
+      .DESCRIPTION
+      After a run: records the pass only when the key taken now equals the key taken before the run (same head, clean tree,
+      same base and environment). Returns a one-line reason when nothing was recorded, else $null.
+    #>
+    param([string]$StartKey, [string]$EndKey, [int]$ExitCode, [string]$Store = (Get-PrelandReceiptStore))
+    if ($ExitCode -ne 0 -or -not $StartKey -or -not $Store) { return $null }
+    if ($EndKey -ne $StartKey) { return 'preland passed but no receipt was written: the tree, HEAD, base or environment changed during the run.' }
+    if (-not (Save-PrelandReceipt -Key $StartKey -ExitCode $ExitCode -Store $Store)) { return 'preland passed but the receipt could not be written.' }
+    return $null
 }
 
 function Read-PrelandReceipts {

@@ -72,8 +72,46 @@ Test-Case 'pg.ps1 checks the receipt before admission, honours -Force, and the o
     $pg = Get-Content -Raw "$PSScriptRoot\..\pg.ps1"
     Assert-True ($pg -match '(?s)Find-PrelandReceipt.{0,300}already passed.{0,500}Invoke-PgUnderStileRun') 'check precedes admission'
     Assert-True ($pg -match '-not \$Force -and \$env:PANGLOSS_ADMITTED') '-Force skips the check'
-    Assert-True ($pg -match '(?s)Save-PgRunReceipt -ExitCode \$prelandCode\s+\$null = Save-PrelandReceipt') 'pass recorded after the run'
+    Assert-True ($pg -match '(?s)Save-PgRunReceipt -ExitCode \$prelandCode.{0,300}Complete-PrelandReceipt') 'pass recorded after the run'
     Assert-True ($pg -match '(?s)\$wrapped = Invoke-PgUnderStileRun[^\r\n]*\r?\n\s*if \(\$null -ne \$wrapped\) \{ exit \$wrapped \}') 'outer exits without a receipt row'
+}
+
+Test-Case 'a changed scope environment is a different key and does not skip' {
+    $s = Join-Path $work 'env/receipts.json'
+    $old = $env:PANGLOSS_CONFORMANCE_SCOPE
+    try {
+        $env:PANGLOSS_CONFORMANCE_SCOPE = $null
+        $k1 = Get-PrelandReceiptKey -RepoRoot $repo
+        $null = Save-PrelandReceipt -Key $k1 -ExitCode 0 -Store $s
+        $env:PANGLOSS_CONFORMANCE_SCOPE = 'one-fixture'
+        $k2 = Get-PrelandReceiptKey -RepoRoot $repo
+        Assert-True ($k1 -ne $k2) 'scope changes the key'
+        Assert-True ($null -eq (Find-PrelandReceipt -Key $k2 -Store $s)) 'runs normally'
+    } finally { $env:PANGLOSS_CONFORMANCE_SCOPE = $old }
+}
+
+Test-Case 'a moved base sha is a different key' {
+    $k1 = Get-PrelandReceiptKey -RepoRoot $repo -Base HEAD
+    Set-Content (Join-Path $repo 'a.txt') 'four'
+    & git -C $repo commit -q -am four 2>&1 | Out-Null
+    & git -C $repo branch -f basebr HEAD~1 2>&1 | Out-Null
+    $b1 = Get-PrelandReceiptKey -RepoRoot $repo -Base basebr
+    & git -C $repo branch -f basebr HEAD 2>&1 | Out-Null
+    Assert-True ($b1 -ne (Get-PrelandReceiptKey -RepoRoot $repo -Base basebr)) 'base moved'
+}
+
+Test-Case 'a tree edited mid-run leaves no receipt, an unchanged one does' {
+    $s = Join-Path $work 'mid/receipts.json'
+    $start = Get-PrelandReceiptKey -RepoRoot $repo
+    Set-Content (Join-Path $repo 'a.txt') 'edited during the run'
+    $end = Get-PrelandReceiptKey -RepoRoot $repo
+    $why = Complete-PrelandReceipt -StartKey $start -EndKey $end -ExitCode 0 -Store $s
+    Assert-True ($why -match 'changed during the run') 'says why'
+    Assert-True (-not (Test-Path $s)) 'no receipt file'
+    & git -C $repo checkout -q -- a.txt
+    $end = Get-PrelandReceiptKey -RepoRoot $repo
+    Assert-True ($null -eq (Complete-PrelandReceipt -StartKey $start -EndKey $end -ExitCode 0 -Store $s)) 'unchanged records'
+    Assert-True ($null -ne (Find-PrelandReceipt -Key $start -Store $s)) 'found'
 }
 
 Write-TestSummary

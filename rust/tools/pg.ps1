@@ -357,7 +357,9 @@ if ($Mode -eq 'preland') {
     if ($All) { $prelandArgs += '-All' }
     & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'preland.ps1') @prelandArgs; $prelandCode = $LASTEXITCODE
     Save-PgRunReceipt -ExitCode $prelandCode
-    $null = Save-PrelandReceipt -Key $prelandKey -ExitCode $prelandCode
+    $prelandEndKey = Get-PrelandReceiptKey -RepoRoot (Get-RepoRoot) -Base $Base -Full:$Full -All:$All
+    $prelandWhy = Complete-PrelandReceipt -StartKey $prelandKey -EndKey $prelandEndKey -ExitCode $prelandCode
+    if ($prelandWhy) { Write-Host "[pg] $prelandWhy" -ForegroundColor Yellow }
     exit $prelandCode
 }
 
