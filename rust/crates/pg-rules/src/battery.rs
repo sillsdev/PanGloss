@@ -10,7 +10,7 @@ use rustc_hash::FxBuildHasher;
 use crate::trail::Trail;
 use crate::word::bytes::estimate_word_bytes;
 use crate::word::key::{KeyFields, WordKey};
-use crate::word::{FinalTemplateState, Word, WordFlags};
+use crate::word::{FinalTemplateState, LaneFields, Word, WordFlags};
 use crate::word_set::{fold_hash, PositionIndex};
 
 /// One battery output, stored against the battery's input.
@@ -47,9 +47,8 @@ impl DeltaWord {
         let Word {
             shape,
             stratum,
-            syn_fs,
+            lane_fields: _,
             real_fs,
-            mpr,
             morphs,
             extras,
             non_head_app_index,
@@ -70,7 +69,7 @@ impl DeltaWord {
         } = flags;
         let rebuilds = *stratum == input.stratum
             && *real_fs == input.real_fs
-            && *mpr == input.mpr
+            && w.mpr() == input.mpr()
             && *morphs == input.morphs
             // Words have no equality of their own, so only the absence of non-heads on both sides is taken as equal.
             && extras.non_heads().is_empty()
@@ -90,7 +89,7 @@ impl DeltaWord {
             && (*trace == input.trace || trace.is_some_and(crate::trace::TraceHandle::is_observation));
         rebuilds.then(|| DeltaWord {
             shape: shape.clone(),
-            syn_fs: syn_fs.clone(),
+            syn_fs: w.syn_fs().clone(),
             trail: trail.clone(),
             mrule_app_index: *mrule_app_index,
             final_template_state: *final_template_state,
@@ -126,9 +125,8 @@ impl DeltaWord {
         Word {
             shape: self.shape,
             stratum: input.stratum,
-            syn_fs: self.syn_fs,
+            lane_fields: LaneFields::new(self.syn_fs, input.mpr().clone()),
             real_fs: input.real_fs.clone(),
-            mpr: input.mpr.clone(),
             morphs: input.morphs.clone(),
             extras: input.extras.clone(),
             non_head_app_index: input.non_head_app_index,
@@ -187,7 +185,7 @@ impl BatteryWord {
             BatteryWord::Delta(delta) => {
                 let mut w = input.clone();
                 w.shape = delta.shape.clone();
-                w.syn_fs = delta.syn_fs.clone();
+                w.set_syn_fs(delta.syn_fs.clone());
                 w.trail = delta.trail.clone();
                 estimate_word_bytes(&w)
             }
@@ -214,14 +212,14 @@ impl BatteryWord {
     pub(crate) fn syn_fs(&self) -> &FeatureStruct {
         match self {
             BatteryWord::Delta(delta) => &delta.syn_fs,
-            BatteryWord::Whole(w) => &w.syn_fs,
+            BatteryWord::Whole(w) => w.syn_fs(),
         }
     }
 
     pub(crate) fn syn_fs_mut(&mut self) -> &mut FeatureStruct {
         match self {
             BatteryWord::Delta(delta) => &mut delta.syn_fs,
-            BatteryWord::Whole(w) => &mut w.syn_fs,
+            BatteryWord::Whole(w) => w.syn_fs_mut(),
         }
     }
 }

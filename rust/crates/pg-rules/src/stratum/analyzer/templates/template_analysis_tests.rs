@@ -169,7 +169,7 @@ fn syntactic_rejection_does_not_charge_the_edge_index() {
     let cache = RuleCache::build(&g);
     let id = MRuleId(0);
     let mut input = word(&g, "mi");
-    input.syn_fs = g.fs_interner.get(g.entries[1].syn_fs).clone();
+    input.set_syn_fs(g.fs_interner.get(g.entries[1].syn_fs).clone());
     let MorphRuleDef::AffixProcess(rule) = &g.mrules[id.0 as usize] else {
         panic!("fixture must contain an affix rule");
     };
@@ -356,14 +356,14 @@ fn optional_template_absent_suffix_does_not_add_template_requirement() {
 
     assert_eq!(output.len(), 1);
     assert_eq!(output[0].shape, input.shape);
-    assert_eq!(output[0].syn_fs, FeatureStruct::EMPTY);
+    assert_eq!(*output[0].syn_fs(), FeatureStruct::EMPTY);
 }
 
 #[test]
 fn disjoint_template_input_is_rejected() {
     let g = grammar();
     let mut input = word(&g, "mi");
-    input.syn_fs = g.fs_interner.get(g.entries[0].syn_fs).clone();
+    input.set_syn_fs(g.fs_interner.get(g.entries[0].syn_fs).clone());
 
     let output = analyze_template(&g, TemplateId(0), &input);
 
@@ -374,7 +374,7 @@ fn disjoint_template_input_is_rejected() {
 fn consumed_slot_preserves_rule_analysis_features() {
     let g = grammar();
     let mut input = word(&g, "mid");
-    input.syn_fs = g.fs_interner.get(g.entries[0].syn_fs).clone();
+    input.set_syn_fs(g.fs_interner.get(g.entries[0].syn_fs).clone());
     let direct = morph::analyze(&g, &input, &g.mrules[0]);
     let output = analyze_template(&g, TemplateId(1), &input);
 
@@ -382,11 +382,11 @@ fn consumed_slot_preserves_rule_analysis_features() {
     assert_eq!(output.len(), 1);
     assert_eq!(output[0].shape, direct[0].shape);
     assert_eq!(
-        direct[0].syn_fs,
+        *direct[0].syn_fs(),
         g.fs_interner.get(g.entries[1].syn_fs).clone()
     );
     assert_eq!(
-        output[0].syn_fs,
+        *output[0].syn_fs(),
         g.fs_interner.get(g.entries[1].syn_fs).clone()
     );
 }

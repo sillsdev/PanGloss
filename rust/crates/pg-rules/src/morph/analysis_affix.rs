@@ -520,7 +520,7 @@ pub(super) fn ana_affix_cached<const COLLECT_STATS: bool>(
     let run = match consult(graph, mrid, prune_disagreeing_copies, &word.shape, observed) {
         Consult::Replay(row) => {
             return row.words(word, |w, allomorph| {
-                w.syn_fs = new_syn.clone();
+                w.set_syn_fs(new_syn.clone());
                 w.analysis_allomorph = allomorph;
             });
         }
@@ -899,7 +899,7 @@ pub(super) fn ana_affix_allomorph(
         segs,
         node_of,
         |w| {
-            w.syn_fs = new_syn.clone();
+            w.set_syn_fs(new_syn.clone());
             w.analysis_allomorph = Some(allo.id);
         },
         prune_disagreeing_copies,

@@ -475,16 +475,15 @@ pub(super) fn attribute_morphs(
         for (run_index, &(start, len)) in affix_runs.iter().enumerate() {
             let id = add_pending_group(
                 &mut pending,
-                MorphRecord {
+                MorphRecord::with_application(
                     allomorph,
                     morpheme,
-                    order: start,
-                    observation_occurrence: next_occurrence,
-                    application: next_application,
-                    passed_over: Some(passed.into()),
-                    status: MorphStatus::Real,
-                    runtime_root: None,
-                },
+                    start,
+                    next_occurrence,
+                    next_application,
+                    Some(passed.into()),
+                    MorphStatus::Real,
+                ),
                 (start, start + len - 1),
                 Vec::new(),
                 false,
@@ -539,16 +538,15 @@ pub(super) fn attribute_morphs(
             let order = (out.len() - 1) as u32;
             let id = add_pending_group(
                 &mut pending,
-                MorphRecord {
+                MorphRecord::with_application(
                     allomorph,
                     morpheme,
                     order,
-                    observation_occurrence: next_occurrence,
-                    application: next_application,
-                    passed_over: Some(passed.into()),
-                    status: MorphStatus::Floating,
-                    runtime_root: None,
-                },
+                    next_occurrence,
+                    next_application,
+                    Some(passed.into()),
+                    MorphStatus::Floating,
+                ),
                 (order, order),
                 Vec::new(),
                 true,

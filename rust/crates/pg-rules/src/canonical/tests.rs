@@ -32,7 +32,7 @@ fn arrivals(input: &Word) -> Vec<Word> {
     arrivals.push(state);
     // Equal by key to an earlier arrival but with other syntactic features: the first one stays.
     let mut same_key = slot_output(input, 2, 7);
-    same_key.syn_fs = FeatureStruct::EMPTY;
+    same_key.set_syn_fs(FeatureStruct::EMPTY);
     arrivals.push(same_key);
     for edit in edits() {
         let mut w = slot_output(input, 2, 7);
@@ -82,7 +82,7 @@ fn reading_in_place_agrees_with_the_word() {
     for at in 0..set.len() {
         let w = set.word(at);
         assert_eq!(WordKey::of(&set.key_fields(at)), w.dedup_key());
-        assert_eq!(*set.syn_fs(at), w.syn_fs);
+        assert_eq!(*set.syn_fs(at), *w.syn_fs());
         assert_eq!(set.alternatives(at).len(), w.alternatives.len());
         assert_eq!(set.key_fields(at).rest.obligatory, w.obligatory);
         for b in &arrivals {
@@ -110,7 +110,7 @@ fn folding_and_widening_change_the_stored_word_as_they_change_a_word() {
             word.fold_alternative(alternative);
         }
         *set.syn_fs_mut(at) = fs_with(0b111);
-        word.syn_fs = fs_with(0b111);
+        word.set_syn_fs(fs_with(0b111));
     }
     for (at, w) in words.iter().enumerate() {
         let stored = set.word(at);

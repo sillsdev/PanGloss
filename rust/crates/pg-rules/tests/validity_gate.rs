@@ -324,7 +324,7 @@ fn environment_work_is_attributed_to_root_and_affix_owners() {
         entry_shape(&g, "batx"),
         pg_grammar_model::model::StratumId(0),
     );
-    w.syn_fs = g.fs_interner.get(bat.syn_fs).clone();
+    w.set_syn_fs(g.fs_interner.get(bat.syn_fs).clone());
     w.morphs = vec![
         MorphRecord::new(bat.allomorphs[0].id, bat.morpheme, 0),
         MorphRecord::new(affix_allo, affix_morpheme, 3),
@@ -376,7 +376,7 @@ fn bound_root_alone_is_rejected() {
         entry_shape(&g, "bat"),
         pg_grammar_model::model::StratumId(0),
     );
-    w.syn_fs = g.fs_interner.get(bat.syn_fs).clone();
+    w.set_syn_fs(g.fs_interner.get(bat.syn_fs).clone());
     w.morphs = vec![MorphRecord::new(root_allo, bat.morpheme, 0)];
 
     assert!(
@@ -397,7 +397,7 @@ fn bound_root_with_an_affix_is_not_rejected_by_the_bound_gate() {
         entry_shape(&g, "batx"),
         pg_grammar_model::model::StratumId(0),
     );
-    w.syn_fs = g.fs_interner.get(bat.syn_fs).clone();
+    w.set_syn_fs(g.fs_interner.get(bat.syn_fs).clone());
     w.morphs = vec![
         MorphRecord::new(root_allo, bat.morpheme, 0),
         MorphRecord::new(affix_allo, affix_morpheme, 3),
@@ -420,7 +420,7 @@ fn required_syntactic_fs_gates_on_the_words_accumulated_syn_fs() {
         entry_shape(&g, "catx"),
         pg_grammar_model::model::StratumId(0),
     );
-    w_cat.syn_fs = g.fs_interner.get(cat.syn_fs).clone();
+    w_cat.set_syn_fs(g.fs_interner.get(cat.syn_fs).clone());
     w_cat.morphs = vec![
         MorphRecord::new(cat.allomorphs[0].id, cat.morpheme, 0),
         MorphRecord::new(affix_allo, affix_morpheme, 3),
@@ -451,7 +451,7 @@ fn required_syntactic_fs_gates_on_the_words_accumulated_syn_fs() {
         panic!("the rejecting allomorph must publish its actual feature operands");
     };
     assert_eq!(object, pg_rules::trace::TraceObject::Allomorph(affix_allo));
-    assert_eq!(actual, w_cat.syn_fs);
+    assert_eq!(actual, *w_cat.syn_fs());
     assert_ne!(required, actual);
 
     let dog = find_entry(&g, "dog");
@@ -459,7 +459,7 @@ fn required_syntactic_fs_gates_on_the_words_accumulated_syn_fs() {
         entry_shape(&g, "dogx"),
         pg_grammar_model::model::StratumId(0),
     );
-    w_dog.syn_fs = g.fs_interner.get(dog.syn_fs).clone();
+    w_dog.set_syn_fs(g.fs_interner.get(dog.syn_fs).clone());
     w_dog.morphs = vec![
         MorphRecord::new(dog.allomorphs[0].id, dog.morpheme, 0),
         MorphRecord::new(affix_allo, affix_morpheme, 3),
@@ -504,7 +504,7 @@ fn rich_environment_rejection_records_only_the_failed_alternatives() {
         entry_shape(&g, "cat"),
         pg_grammar_model::model::StratumId(0),
     );
-    w.syn_fs = g.fs_interner.get(g.entries[cat_index].syn_fs).clone();
+    w.set_syn_fs(g.fs_interner.get(g.entries[cat_index].syn_fs).clone());
     w.morphs = vec![MorphRecord::new(cat_allo, cat_morpheme, 0)];
 
     let expected = allomorphs_valid(&g, &w);
@@ -573,7 +573,7 @@ fn rich_co_occurrence_rejection_records_the_first_failed_rule_operands() {
         entry_shape(&g, "cat"),
         pg_grammar_model::model::StratumId(0),
     );
-    w.syn_fs = g.fs_interner.get(g.entries[cat_index].syn_fs).clone();
+    w.set_syn_fs(g.fs_interner.get(g.entries[cat_index].syn_fs).clone());
     w.morphs = vec![MorphRecord::new(cat_allo, cat_morpheme, 0)];
 
     let expected = allomorphs_valid(&g, &w);

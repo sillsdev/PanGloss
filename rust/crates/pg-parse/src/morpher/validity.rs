@@ -192,7 +192,7 @@ impl Morpher {
             return false;
         }
         for &f in &w.obligatory {
-            if !contains_feature(&w.syn_fs, f) {
+            if !contains_feature(w.syn_fs(), f) {
                 if w.collect_partials() {
                     pg_rules::partials::record(
                         pg_rules::partials::FailureKind::RootGate,
@@ -215,7 +215,7 @@ impl Morpher {
                             event,
                             pg_rules::trace::FailureContext {
                                 required: Some(format!("obligatory feature {f:?}")),
-                                actual: Some(format!("{:?}", w.syn_fs)),
+                                actual: Some(format!("{:?}", w.syn_fs())),
                                 environment: None,
                                 ..Default::default()
                             },

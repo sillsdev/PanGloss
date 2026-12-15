@@ -49,7 +49,7 @@ fn same_word_key_but_different_syn_fs_is_kept() {
     let mut words = seed_only();
     let mut alt_keys: AltKeys = HashMap::default();
     let mut alt = bare_word();
-    alt.syn_fs = fs_with(0b01);
+    alt.set_syn_fs(fs_with(0b01));
     let key = alt.dedup_key();
 
     let kept = dedup_alternative(&mut words, &mut alt_keys, 0, &key, alt, &mask_none, None);

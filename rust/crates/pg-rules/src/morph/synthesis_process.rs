@@ -223,9 +223,9 @@ pub(super) fn synth_process_allomorph(
     let morphs = attribute_morphs(&out, word, None, Some((allo.id, morpheme, passed)));
     let mut w = word.clone();
     w.shape = freeze_out(g, &out);
-    w.syn_fs = new_syn.clone();
+    w.set_syn_fs(new_syn.clone());
     if apply_out_mpr {
-        w.mpr = g.mpr_add_output(&word.mpr, &allo.out_mpr);
+        w.set_mpr(g.mpr_add_output(word.mpr(), &allo.out_mpr));
     }
     // A copied node that was bare stays outside every morph, as C# keeps its annotation off every morph's range.
     let bare: Vec<u32> = out

@@ -217,8 +217,8 @@ pub(super) fn resolve_found_non_head_roots(
                 );
             }
             let mut nh = Word::new(shape, root.stratum);
-            nh.syn_fs = root.syn_fs.clone();
-            nh.mpr = root.mpr.clone();
+            nh.set_syn_fs(root.syn_fs.clone());
+            nh.set_mpr(root.mpr.clone());
             nh.root_allomorph = Some(AllomorphId::GUESSED);
             nh.set_root_runtime_id(Some(root.realization_id.clone()));
             nh.morphs = vec![
@@ -284,8 +284,8 @@ fn lexicon_non_head_word(
     let shape = crate::shape_feat::segment_with_features(g, table, &allo.shape.text)
         .unwrap_or_else(|_| allo.shape.shape.clone());
     let mut nh = Word::new(shape, root_stratum);
-    nh.syn_fs = g.fs_interner.get(entry.syn_fs).clone();
-    nh.mpr = entry.mpr.clone();
+    nh.set_syn_fs(g.fs_interner.get(entry.syn_fs).clone());
+    nh.set_mpr(entry.mpr.clone());
     nh.flags.set_is_partial(entry.is_partial());
     nh.root_allomorph = Some(allo_id);
     nh.morphs = vec![MorphRecord::new(allo_id, entry.morpheme, 0)];

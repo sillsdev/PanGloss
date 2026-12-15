@@ -163,7 +163,7 @@ impl Morpher {
                 break;
             }
             // Lookup fails when the entry's syntactic features do not unify with the input's: no synthesis is attempted.
-            if !pg_featstruct::is_unifiable(g.fs_interner.get(entry.syn_fs), &aw.syn_fs) {
+            if !pg_featstruct::is_unifiable(g.fs_interner.get(entry.syn_fs), aw.syn_fs()) {
                 if aw.collect_partials() {
                     pg_rules::partials::record(
                         pg_rules::partials::FailureKind::RootGate,
@@ -183,7 +183,7 @@ impl Morpher {
                             entry: le,
                             candidate: allo.id,
                             required: g.fs_interner.get(entry.syn_fs),
-                            actual: &aw.syn_fs,
+                            actual: aw.syn_fs(),
                         },
                     );
                 }
@@ -288,8 +288,8 @@ impl Morpher {
         });
         w.shape = root_shape;
         w.stratum = root_stratum;
-        w.syn_fs = g.fs_interner.get(entry.syn_fs).clone();
-        w.mpr = entry.mpr.clone();
+        w.set_syn_fs(g.fs_interner.get(entry.syn_fs).clone());
+        w.set_mpr(entry.mpr.clone());
         w.flags.set_is_partial(entry.is_partial());
         w.root_allomorph = Some(allo);
         // MarkMorph(shape, rootAllomorph, RootMorphID): the root is the base morph at order 0.
@@ -432,8 +432,8 @@ pub(crate) fn supplied_word(
     nw.source = Some(Rc::new(aw.clone()));
     nw.shape = shape;
     nw.stratum = root.stratum;
-    nw.syn_fs = root.syn_fs.clone();
-    nw.mpr = root.mpr.clone();
+    nw.set_syn_fs(root.syn_fs.clone());
+    nw.set_mpr(root.mpr.clone());
     nw.flags.set_is_partial(false);
     nw.root_allomorph = Some(AllomorphId::GUESSED);
     nw.set_root_runtime_id(Some(root.realization_id.clone()));

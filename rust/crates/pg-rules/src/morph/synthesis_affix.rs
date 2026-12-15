@@ -142,7 +142,15 @@ pub(super) fn synth_affix<const COLLECT_STATS: bool>(
         if !pg_fst::work::consume() {
             return Vec::new();
         }
-        if mpr_gate_reason(g, &allo.required_mpr, &allo.excluded_mpr, &word.mpr, mstats).is_some() {
+        if mpr_gate_reason(
+            g,
+            &allo.required_mpr,
+            &allo.excluded_mpr,
+            word.mpr(),
+            mstats,
+        )
+        .is_some()
+        {
             continue;
         }
         // Recompiled per call, deliberately: see `synthesize`'s doc.
@@ -320,7 +328,7 @@ pub(super) fn synth_affix_cached<const COLLECT_STATS: bool>(
                     crate::trace::TraceObject::Allomorph(allo.id),
                     &allo.required_mpr,
                     &allo.excluded_mpr,
-                    &word.mpr,
+                    word.mpr(),
                 );
             }
             continue;

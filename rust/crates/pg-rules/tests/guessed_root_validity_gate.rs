@@ -194,7 +194,7 @@ fn guessed_root_stem_name_sibling_exclusion_is_a_no_op() {
     let (other_allo, other_morpheme) = other_allo_and_morpheme(&g);
     let mut w = guessed_word_plus(&g, "ax", other_allo, other_morpheme);
     // aPattern carries no stem name itself; only its real sibling aSibling does (sn1, pers=p1). Setting syn_fs to pers=p1 would fail if the exclusion loop incorrectly ran against real siblings.
-    w.syn_fs = pers_p1_fs(&g);
+    w.set_syn_fs(pers_p1_fs(&g));
     assert!(
         allomorphs_valid(&g, &w),
         "the pattern's REAL sibling's stem name must NOT be checked against a guessed root \

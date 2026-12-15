@@ -265,7 +265,7 @@ fn analysis_required_fs_overrides_accumulated_value_priority_union() {
 
     // Rule 1 ("inner"): Required=pl, no Out. Exact's check=PU(pl,EMPTY)=pl is not unifiable with the accumulated sg, so it refuses where the old out-only gate (vacuous, since Out is empty) admitted and PriorityUnion overwrote sg with pl.
     let mut w0 = Word::new(word_shape(&g, "cat"), StratumId(0));
-    w0.syn_fs = sg.clone();
+    w0.set_syn_fs(sg.clone());
     let inner = find_affix_rule(&g, "inner");
     let out1 = analyze(&g, &w0, inner);
     assert!(
@@ -275,14 +275,14 @@ fn analysis_required_fs_overrides_accumulated_value_priority_union() {
          it, then PriorityUnion overwrote sg with pl"
     );
     assert!(
-        is_unifiable(&FeatureStruct::EMPTY, &w0.syn_fs),
+        is_unifiable(&FeatureStruct::EMPTY, w0.syn_fs()),
         "sanity: the old gate (is_unifiable(out=EMPTY, word)) is vacuously true, confirming it \
          really would have admitted this where Exact's stronger check does not"
     );
 
     // Rule 2 ("outer"): Out=pl, no Required. Fed a word carrying pl directly (rule 1 no longer produces one from sg under Exact) to isolate remove_paths: outer's own pl contribution is stripped, not left in place.
     let mut w_pl = Word::new(word_shape(&g, "cat"), StratumId(0));
-    w_pl.syn_fs = pl.clone();
+    w_pl.set_syn_fs(pl.clone());
     let outer = find_affix_rule(&g, "outer");
     let out2 = analyze(&g, &w_pl, outer);
     assert_eq!(
@@ -291,7 +291,7 @@ fn analysis_required_fs_overrides_accumulated_value_priority_union() {
         "outer's Out=pl is unifiable with the word's own pl, so the gate passes"
     );
     assert_eq!(
-        out2[0].syn_fs,
+        *out2[0].syn_fs(),
         FeatureStruct::EMPTY,
         "Exact: remove_paths strips outer's own Out=pl contribution from the stem entirely; the \
          old PriorityUnion mode left pl in place (required was empty, so it fell through to \
@@ -299,7 +299,8 @@ fn analysis_required_fs_overrides_accumulated_value_priority_union() {
     );
     let old_priority_union_result = pl.clone();
     assert_ne!(
-        out2[0].syn_fs, old_priority_union_result,
+        *out2[0].syn_fs(),
+        old_priority_union_result,
         "the old (pre-Exact) code kept pl on the stem here; Exact must not"
     );
 }
@@ -318,13 +319,14 @@ fn analysis_affix_process_rule_category_change_chain_required_overrides_accumula
 
     // The surface word's POS after synthesis (root --n2v--> V --v2n--> N).
     let mut w0 = Word::new(word_shape(&g, "catui"), StratumId(0));
-    w0.syn_fs = n.clone();
+    w0.set_syn_fs(n.clone());
 
     let v2n = find_affix_rule(&g, "v2n");
     let out1 = analyze(&g, &w0, v2n);
     assert_eq!(out1.len(), 1, "v2n must unapply exactly once");
     assert_eq!(
-        out1[0].syn_fs, v,
+        *out1[0].syn_fs(),
+        v,
         "unapplying v2n (RequiredHeadFeatures=V) must leave the FS at exactly V"
     );
 
@@ -333,11 +335,12 @@ fn analysis_affix_process_rule_category_change_chain_required_overrides_accumula
     assert_eq!(out2.len(), 1, "n2v must unapply exactly once");
     let old_add_result = add(&v, &n, &|f| g.syn_features.mask(f));
     assert_eq!(
-        out2[0].syn_fs, n,
+        *out2[0].syn_fs(), n,
         "unapplying n2v (RequiredHeadFeatures=N) must leave the FS at exactly N; Add would have produced {{N, V}}"
     );
     assert_ne!(
-        out2[0].syn_fs, old_add_result,
+        *out2[0].syn_fs(),
+        old_add_result,
         "the old Add semantics would have retained V alongside N; PriorityUnion must not"
     );
 
@@ -595,7 +598,7 @@ fn override_loss_tense_flip_flop_exact_finds_it() {
     );
 
     let mut surface = Word::new(word_shape(&g, "cat"), StratumId(0));
-    surface.syn_fs = past.clone();
+    surface.set_syn_fs(past.clone());
 
     let outer = find_affix_rule(&g, "olOuter");
     let out1 = analyze(&g, &surface, outer);
@@ -605,7 +608,7 @@ fn override_loss_tense_flip_flop_exact_finds_it() {
         "outer's Out=past is unifiable with the surface word's own past"
     );
     assert_eq!(
-        out1[0].syn_fs,
+        *out1[0].syn_fs(),
         FeatureStruct::EMPTY,
         "Exact: remove_paths strips outer's tense:past contribution entirely, leaving no tense at all"
     );
@@ -628,7 +631,7 @@ fn disjunctive_required_meeting_single_pos_narrows_under_exact() {
     let n_or_v = head_fs_multi(&g, "featCat", &["symN", "symV"]);
 
     let mut w0 = Word::new(word_shape(&g, "cat"), StratumId(0));
-    w0.syn_fs = n.clone();
+    w0.set_syn_fs(n.clone());
 
     let rule = find_affix_rule(&g, "disjReq");
     let out = analyze(&g, &w0, rule);
@@ -638,11 +641,12 @@ fn disjunctive_required_meeting_single_pos_narrows_under_exact() {
         "required={{n,v}} overlaps the word's n, so the gate passes"
     );
     assert_eq!(
-        out[0].syn_fs, n,
+        *out[0].syn_fs(), n,
         "Exact: unify({{n,v}}, n) narrows to the intersection (n), not the disjunctive {{n,v}} itself"
     );
     assert_ne!(
-        out[0].syn_fs, n_or_v,
+        *out[0].syn_fs(),
+        n_or_v,
         "a mode that merely folded the disjunctive required value in wholesale would keep {{n,v}}"
     );
 }
@@ -654,7 +658,7 @@ fn empty_required_and_out_leaves_fs_unchanged_under_exact() {
     let n = cat_fs(&g, "symN");
 
     let mut w0 = Word::new(word_shape(&g, "cat"), StratumId(0));
-    w0.syn_fs = n.clone();
+    w0.set_syn_fs(n.clone());
 
     let rule = find_affix_rule(&g, "emptyRule");
     let out = analyze(&g, &w0, rule);
@@ -664,7 +668,8 @@ fn empty_required_and_out_leaves_fs_unchanged_under_exact() {
         "empty required/out is vacuously unifiable with anything"
     );
     assert_eq!(
-        out[0].syn_fs, n,
+        *out[0].syn_fs(),
+        n,
         "Exact never Clear()s: a rule with neither required nor out features must leave the \
          accumulated FS exactly as it was; the old code cleared it to EMPTY"
     );
@@ -678,7 +683,7 @@ fn stronger_gate_rejects_conflicting_num_where_old_gate_would_admit() {
     let input = head_fs_pairs(&g, &[("featCat", "symV"), ("featNum", "symSg")]);
 
     let mut w0 = Word::new(word_shape(&g, "cat"), StratumId(0));
-    w0.syn_fs = input.clone();
+    w0.set_syn_fs(input.clone());
 
     let rule = find_affix_rule(&g, "strongGate");
     let out = analyze(&g, &w0, rule);
@@ -712,7 +717,7 @@ fn same_rule_applied_twice_second_application_rejected_under_exact() {
     }
 
     let mut w0 = Word::new(word_shape(&g, "cat"), StratumId(0));
-    w0.syn_fs = v.clone();
+    w0.set_syn_fs(v.clone());
 
     let out1 = analyze(&g, &w0, rule);
     assert_eq!(
@@ -721,7 +726,8 @@ fn same_rule_applied_twice_second_application_rejected_under_exact() {
         "required=n, out=v: check=v is unifiable with the word's own v"
     );
     assert_eq!(
-        out1[0].syn_fs, n,
+        *out1[0].syn_fs(),
+        n,
         "remove_paths strips out=v entirely, then unifies the empty stem with required=n"
     );
 

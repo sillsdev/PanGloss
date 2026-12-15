@@ -281,14 +281,14 @@ fn word_with_context(
 ) -> Word {
     let mut w = word(g, text, stratum);
     if has_required_mpr {
-        w.mpr.insert(MprId(0));
+        w.mpr_mut().insert(MprId(0));
     }
     let mut syn_fs = FeatureStructBuilder::new();
     syn_fs.add(
         g.syn_features.pos,
         FeatureValue::Symbolic(SymbolBits::single(pos_index)),
     );
-    w.syn_fs = syn_fs.build();
+    w.set_syn_fs(syn_fs.build());
     w
 }
 
@@ -1529,9 +1529,9 @@ fn merge_generalizes_canonical_syntactic_fs_over_folded_alternative() {
     );
     let mask3 = |_: pg_featstruct::FeatId| 0b111u64;
     assert_eq!(
-        canonical.syn_fs,
+        *canonical.syn_fs(),
         pg_featstruct::union(
-            &canonical.syn_fs,
+            canonical.syn_fs(),
             canonical
                 .alternatives
                 .get(0)
@@ -1543,7 +1543,7 @@ fn merge_generalizes_canonical_syntactic_fs_over_folded_alternative() {
          this always-equal-FS case"
     );
     assert_eq!(
-        canonical.syn_fs,
+        *canonical.syn_fs(),
         pg_featstruct::FeatureStruct::EMPTY,
         "both P and S declare FsId(0) (empty) required/out syntactic FS, so the fold's \
          generalization is observably a no-op here: an equal AnalysisStateKey already forces equal \

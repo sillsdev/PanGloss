@@ -10,7 +10,7 @@ fn estimate_shape_bytes(shape: &Shape) -> usize {
 }
 
 /// Approximate heap-byte cost of one `FeatureStruct`, recursing into `Complex` values.
-fn estimate_fs_bytes(fs: &FeatureStruct) -> usize {
+pub(super) fn estimate_fs_bytes(fs: &FeatureStruct) -> usize {
     const ENTRY_FIXED: usize = 24; // FeatId + enum discriminant + Vec slot overhead, rounded up
     fs.entries()
         .iter()
@@ -44,6 +44,8 @@ pub struct WordByteBreakdown {
     pub obligatory: usize,
     pub unapplied_rule_counts: usize,
     pub root_runtime_id: usize,
+    /// The `LaneSet` of a bundle: every lane's feature structure and MPR set, and the set itself. Zero on a plain word.
+    pub lanes: usize,
     /// Recursive total over every `Word` in `non_heads`.
     pub non_heads: usize,
     /// Recursive total over every `Rc<Word>` in `alternatives` — omitted by `estimate_word_bytes`
@@ -65,6 +67,7 @@ impl WordByteBreakdown {
             + self.obligatory
             + self.unapplied_rule_counts
             + self.root_runtime_id
+            + self.lanes
             + self.non_heads
             + self.alternatives
     }
@@ -81,6 +84,7 @@ impl WordByteBreakdown {
         self.obligatory += other.obligatory;
         self.unapplied_rule_counts += other.unapplied_rule_counts;
         self.root_runtime_id += other.root_runtime_id;
+        self.lanes += other.lanes;
         self.non_heads += other.non_heads;
         self.alternatives += other.alternatives;
     }
@@ -113,7 +117,7 @@ pub fn estimate_word_bytes_breakdown(w: &Word) -> WordByteBreakdown {
             + std::mem::size_of::<MprSet>()
             - std::mem::size_of::<u64>(),
         shape: estimate_shape_bytes(&w.shape),
-        syn_fs: estimate_fs_bytes(&w.syn_fs),
+        syn_fs: estimate_fs_bytes(w.skeleton_fields().0),
         real_fs: estimate_fs_bytes(&w.real_fs),
         mpr: mpr_extra_bytes(w),
         morphs: w.morphs.len() * std::mem::size_of::<MorphRecord>(),
@@ -123,7 +127,8 @@ pub fn estimate_word_bytes_breakdown(w: &Word) -> WordByteBreakdown {
         obligatory: w.obligatory.len() * std::mem::size_of::<FeatId>(),
         unapplied_rule_counts: w.trail.rule_counts().len()
             * (std::mem::size_of::<MRuleId>() + std::mem::size_of::<u32>()),
-        root_runtime_id: w.root_runtime_id().map_or(0, str::len),
+        root_runtime_id: w.root_runtime_id_or_lanes().map_or(0, str::len),
+        lanes: w.lanes().map_or(0, LaneSet::estimated_bytes),
         non_heads: 0,
         alternatives: 0,
     };
@@ -136,17 +141,17 @@ pub fn estimate_word_bytes_breakdown(w: &Word) -> WordByteBreakdown {
     b
 }
 
-/// Charges every retained supplied payload, including non-head roots flattened into morph records.
+/// Charges every retained supplied payload, including non-head roots flattened into morph records. A bundle's skeleton holds `Placeholder` payloads and placeholder fields, so its real MPR growth is charged per lane in `LaneSet::estimated_bytes`.
 fn mpr_extra_bytes(w: &Word) -> usize {
-    w.mpr.heap_bytes()
+    w.skeleton_fields().1.heap_bytes()
         + w.morphs
             .iter()
-            .map(|m| match m.runtime_root.as_deref() {
+            .map(|m| match m.runtime_root_or_placeholder() {
                 Some(RuntimeRoot::Supplied(root)) => {
                     std::mem::size_of::<MprSet>() - std::mem::size_of::<u64>()
                         + root.mpr.heap_bytes()
                 }
-                _ => 0,
+                Some(RuntimeRoot::Guessed(_) | RuntimeRoot::Placeholder) | None => 0,
             })
             .sum::<usize>()
 }
@@ -167,6 +172,7 @@ pub fn estimate_words_bytes(words: &[Word]) -> usize {
 pub(crate) fn retained_word_bytes(w: &Word) -> usize {
     512usize
         .saturating_add(mpr_extra_bytes(w))
+        .saturating_add(w.lanes().map_or(0, LaneSet::estimated_bytes))
         .saturating_add(w.shape.len().saturating_mul(8))
         .saturating_add(w.morphs.len().saturating_mul(64))
         .saturating_add(w.obligatory.len().saturating_mul(16))

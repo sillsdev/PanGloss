@@ -1483,7 +1483,7 @@ impl Capture {
                     word: Some(word),
                     complete: true,
                     ..
-                } => evidence.map(|projection| target.output(id, projection, &word.syn_fs)),
+                } => evidence.map(|projection| target.output(id, projection, word.syn_fs())),
                 _ => None,
             };
             let mut bound = Vec::new();
@@ -1986,7 +1986,7 @@ impl pg_rules::observations::Recorder for Recorder<'_> {
         let mut capture = self.capture.borrow_mut();
         let projection = Projection::word(self.identity, word);
         let target = self.target.as_ref().and_then(|target| target.as_ref().ok());
-        let relation = target.map(|target| target.output(self.identity, &projection, &word.syn_fs));
+        let relation = target.map(|t| t.output(self.identity, &projection, word.syn_fs()));
         let exact = relation == Some(Relation::Exact);
         capture.match_count += usize::from(exact);
         capture.uncertain_output |= relation == Some(Relation::Unknown);
@@ -2005,7 +2005,7 @@ impl pg_rules::observations::Recorder for Recorder<'_> {
                 .copied()
                 .map(|morph| output_morph(group, self.identity, morph))
                 .collect();
-            let features = syntactic_projection(group, self.identity, &word.syn_fs, false);
+            let features = syntactic_projection(group, self.identity, word.syn_fs(), false);
             let exact_projection = projection.order_known
                 && projection.root.is_some()
                 && projection
@@ -2111,7 +2111,7 @@ fn route(group: &mut Group<'_>, id: &Identity<'_>, witness: &Witness<'_>) -> Val
         Witness::Decision {
             word: Some(word), ..
         }
-        | Witness::Merge { word, .. } => bits_of(&word.syn_fs),
+        | Witness::Merge { word, .. } => bits_of(word.syn_fs()),
         _ => None,
     };
     let (Some(bits), SynFeatureKind::Symbolic { symbols, .. }) =

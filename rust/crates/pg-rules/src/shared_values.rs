@@ -25,8 +25,8 @@ impl SharedValues {
     /// Points `w`'s shape and syntactic feature structure at the first equal value this parse produced.
     pub fn share(&self, w: &mut Word) {
         share_one(&mut self.shapes.borrow_mut(), &mut w.shape);
-        if w.syn_fs != FeatureStruct::EMPTY {
-            share_one(&mut self.feature_structs.borrow_mut(), &mut w.syn_fs);
+        if *w.syn_fs() != FeatureStruct::EMPTY {
+            share_one(&mut self.feature_structs.borrow_mut(), w.syn_fs_mut());
         }
     }
 }
@@ -64,29 +64,29 @@ mod tests {
     fn equal_values_come_back_as_the_first_allocation() {
         let values = SharedValues::default();
         let mut first = Word::new(shape(1), StratumId(0));
-        first.syn_fs = syn_fs(1);
+        first.set_syn_fs(syn_fs(1));
         let mut second = Word::new(shape(1), StratumId(0));
-        second.syn_fs = syn_fs(1);
+        second.set_syn_fs(syn_fs(1));
         assert!(!first.shape.same_allocation(&second.shape));
         values.share(&mut first);
         values.share(&mut second);
         assert!(first.shape.same_allocation(&second.shape));
-        assert!(first.syn_fs.same_allocation(&second.syn_fs));
+        assert!(first.syn_fs().same_allocation(second.syn_fs()));
     }
 
     #[test]
     fn different_values_stay_apart() {
         let values = SharedValues::default();
         let mut first = Word::new(shape(1), StratumId(0));
-        first.syn_fs = syn_fs(1);
+        first.set_syn_fs(syn_fs(1));
         let mut second = Word::new(shape(2), StratumId(0));
-        second.syn_fs = syn_fs(2);
-        let (shape_before, fs_before) = (second.shape.clone(), second.syn_fs.clone());
+        second.set_syn_fs(syn_fs(2));
+        let (shape_before, fs_before) = (second.shape.clone(), second.syn_fs().clone());
         values.share(&mut first);
         values.share(&mut second);
         assert_eq!(second.shape, shape_before);
-        assert_eq!(second.syn_fs, fs_before);
+        assert_eq!(*second.syn_fs(), fs_before);
         assert!(!first.shape.same_allocation(&second.shape));
-        assert!(!first.syn_fs.same_allocation(&second.syn_fs));
+        assert!(!first.syn_fs().same_allocation(second.syn_fs()));
     }
 }

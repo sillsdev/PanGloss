@@ -621,11 +621,11 @@ pub fn synthesize_with_mpr_traced(
         result.first().cloned().unwrap_or_else(|| input.clone()),
         StratumId(0),
     );
-    out_word.syn_fs = syn_fs.clone();
-    out_word.mpr = mpr.clone();
+    out_word.set_syn_fs(syn_fs.clone());
+    out_word.set_mpr(mpr.clone());
     let mut in_word = Word::new(input.clone(), StratumId(0));
-    in_word.syn_fs = syn_fs.clone();
-    in_word.mpr = mpr.clone();
+    in_word.set_syn_fs(syn_fs.clone());
+    in_word.set_mpr(mpr.clone());
     report_subrule_outcomes(trace, parent, pid, &outcomes, &in_word, &out_word);
     result
 }
@@ -666,8 +666,8 @@ pub(crate) fn synthesize_with_mpr_cached_traced_stats(
             pid,
             rule,
             &input.shape,
-            &input.syn_fs,
-            &input.mpr,
+            input.syn_fs(),
+            input.mpr(),
             cache,
             stats,
         );
@@ -688,8 +688,8 @@ pub(crate) fn synthesize_with_mpr_cached_traced_stats(
         &mut ms,
         pc.syn_target.as_ref(),
         &synthesis_envs(pc),
-        &input.syn_fs,
-        &input.mpr,
+        input.syn_fs(),
+        input.mpr(),
         false,
         stats,
         observation.as_ref(),

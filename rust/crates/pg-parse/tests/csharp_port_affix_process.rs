@@ -218,7 +218,7 @@ fn root_word(g: &pg_grammar_model::model::Grammar, gloss: &str) -> Word {
     let shape =
         pg_grammar_model::segment::segment(&g.char_tables[0], &allo.shape.text).expect("segments");
     let mut w = Word::new(shape, pg_grammar_model::model::StratumId(0));
-    w.syn_fs = g.fs_interner.get(entry.syn_fs).clone();
+    w.set_syn_fs(g.fs_interner.get(entry.syn_fs).clone());
     w.root_allomorph = Some(allo.id);
     w.morphs = vec![MorphRecord::new(allo.id, entry.morpheme, 0)];
     let _ = entry_idx;
@@ -257,7 +257,7 @@ fn morphosyntactic_rules() {
     let out1 = pg_rules::morph::synthesize(&g1, &stem1, &g1.mrules[0]);
     assert_eq!(out1.len(), 1);
     assert_eq!(
-        out1[0].syn_fs,
+        *out1[0].syn_fs(),
         pos_fs(&g1, "posN"),
         "required=V/output=N: output category must be N"
     );
@@ -274,7 +274,7 @@ fn morphosyntactic_rules() {
     let out2 = pg_rules::morph::synthesize(&g2, &stem2, &g2.mrules[0]);
     assert_eq!(out2.len(), 1);
     assert_eq!(
-        out2[0].syn_fs,
+        *out2[0].syn_fs(),
         pos_fs(&g2, "posV"),
         "required=V/output=<empty>: output category stays V"
     );
@@ -290,14 +290,14 @@ fn morphosyntactic_rules() {
     let stem3 = root_word(&g3, "32");
     let out3 = pg_rules::morph::synthesize(&g3, &stem3, &g3.mrules[0]);
     assert_eq!(out3.len(), 1);
-    assert_eq!(out3[0].syn_fs, pos_fs(&g3, "posN"));
+    assert_eq!(*out3[0].syn_fs(), pos_fs(&g3, "posN"));
 
     // (4) required=<empty>, output=<empty> -> unrestricted rule, category stays V.
     let g4 = build_grammar("", "", &mrule_xml("3.SG", "", ""), "mrS", "");
     let stem4 = root_word(&g4, "32");
     let out4 = pg_rules::morph::synthesize(&g4, &stem4, &g4.mrules[0]);
     assert_eq!(out4.len(), 1);
-    assert_eq!(out4[0].syn_fs, pos_fs(&g4, "posV"));
+    assert_eq!(*out4[0].syn_fs(), pos_fs(&g4, "posV"));
 }
 
 /// Ports `AffixProcessRuleTests.PercolationRules` (cs:100-270), the first 2 of 7 reconfigurations: `rule1` requires/outputs `pers=2` against 5 `Perc*` roots varying `pers`, and only overlapping roots produce output.

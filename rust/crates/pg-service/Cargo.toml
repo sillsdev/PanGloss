@@ -52,6 +52,8 @@ libc.workspace = true
 windows-sys = { version = "0.61.2", features = ["Win32_System_Threading"] }
 
 [dev-dependencies]
+# The lane guards assert in this crate's tests (`pg_rules::word::LANE_CHECKS`); a build of `pg-cli` alone leaves them off.
+pg-rules = { workspace = true, features = ["lane-checks"] }
 # Tests compile fixtures through the shared `compile::test_support` helpers.
 pg-grammar = { workspace = true, features = ["test-support"] }
 # The tests read the schema, so they build the crate with its `schema` feature on. `screen` stays off here: a dev-dependency feature would put `pg-foma` in the wasm32 graph the dependency tests read.

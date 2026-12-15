@@ -150,7 +150,7 @@ impl Morpher {
             .filter(|m| {
                 let key = (
                     m.allomorph,
-                    pg_rules::word::runtime_id(m.runtime_root.as_deref()).map(str::to_owned),
+                    pg_rules::word::runtime_id(m.runtime_root()).map(str::to_owned),
                 );
                 if seen.contains(&key) {
                     false
@@ -190,11 +190,13 @@ impl Morpher {
             .into_iter()
             .map(|m| {
                 if m.morpheme == MorphemeId::GUESSED {
-                    m.runtime_root
-                        .as_deref()
+                    m.runtime_root()
                         .map(|root| match root {
                             RuntimeRoot::Guessed(gr) => gr.text.clone(),
                             RuntimeRoot::Supplied(root) => root.lexical_spelling.clone(),
+                            RuntimeRoot::Placeholder => {
+                                unreachable!("a placeholder root reached a signature")
+                            }
                         })
                         .unwrap_or_default()
                 } else {
@@ -226,60 +228,61 @@ impl Morpher {
             .iter()
             .position(|m| {
                 Some(m.allomorph) == w.root_allomorph
-                    && pg_rules::word::runtime_id(m.runtime_root.as_deref()) == w.root_runtime_id()
+                    && pg_rules::word::runtime_id(m.runtime_root()) == w.root_runtime_id()
             })
             .map(|i| i as i32)
             .unwrap_or(-1);
-        let pos_id = match w.syn_fs.get(self.g.syn_features.pos) {
+        let pos_id = match w.syn_fs().get(self.g.syn_features.pos) {
             Some(FeatureValue::Symbolic(bits)) => bits.first(),
             _ => None,
         };
         let supplied_root = w.root_runtime().and_then(|root| match root {
             RuntimeRoot::Supplied(root) => Some(crate::SuppliedRoot::from_data(root)),
             RuntimeRoot::Guessed(_) => None,
+            RuntimeRoot::Placeholder => unreachable!("a placeholder root reached an analysis"),
         });
         WordAnalysis {
             morpheme_ids,
             morph_occurrences,
             root_morpheme_index,
             pos_id,
-            syn_fs: w.syn_fs.clone(),
-            mpr: w.mpr.clone(),
+            syn_fs: w.syn_fs().clone(),
+            mpr: w.mpr().clone(),
             guessed,
             guessed_string: w
                 .morphs
                 .iter()
                 .find_map(|m| {
-                    (m.morpheme == MorphemeId::GUESSED).then(|| match m.runtime_root.as_deref() {
+                    (m.morpheme == MorphemeId::GUESSED).then(|| match m.runtime_root() {
                         Some(RuntimeRoot::Guessed(root)) => root.text.clone(),
                         _ => String::new(),
                     })
                 })
                 .filter(|text| !text.is_empty()),
-            guessed_pattern: w
-                .morphs
-                .iter()
-                .find_map(|m| match m.runtime_root.as_deref() {
-                    Some(RuntimeRoot::Guessed(root)) if m.morpheme == MorphemeId::GUESSED => {
-                        Some(crate::GuessedPattern {
-                            allomorph_id: root.pattern_allo.0,
-                            morpheme_id: self.g.entries[root.pattern_entry.0 as usize].morpheme.0,
-                        })
-                    }
-                    _ => None,
-                }),
+            guessed_pattern: w.morphs.iter().find_map(|m| match m.runtime_root() {
+                Some(RuntimeRoot::Guessed(root)) if m.morpheme == MorphemeId::GUESSED => {
+                    Some(crate::GuessedPattern {
+                        allomorph_id: root.pattern_allo.0,
+                        morpheme_id: self.g.entries[root.pattern_entry.0 as usize].morpheme.0,
+                    })
+                }
+                _ => None,
+            }),
             provenance: match w.root_runtime() {
                 Some(RuntimeRoot::Guessed(_)) => AnalysisProvenance::Guessed,
                 Some(RuntimeRoot::Supplied(_)) => supplied_root
                     .as_ref()
                     .expect("supplied root was projected from the same runtime root")
                     .provenance(),
+                Some(RuntimeRoot::Placeholder) => {
+                    unreachable!("a placeholder root reached an analysis")
+                }
                 None => AnalysisProvenance::Grammar,
             },
             supplied_root,
             morpheme_roots: seq
                 .iter()
-                .map(|m| match m.runtime_root.as_deref() {
+                .map(|m| match m.runtime_root() {
                     Some(RuntimeRoot::Supplied(root)) => Some(crate::SuppliedRoot::from_data(root)),
                     _ => None,
                 })

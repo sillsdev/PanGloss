@@ -240,7 +240,7 @@ impl Searcher<'_> {
             l.type_ == TraceType::LexicalLookup
                 && l.input
                     .as_ref()
-                    .is_some_and(|i| i.syn_fs == *required && i.trail.rules() == rules)
+                    .is_some_and(|i| *i.syn_fs() == *required && i.trail.rules() == rules)
         });
         if !looked_up || pg_featstruct::is_unifiable(entry_fs, required) {
             return None;

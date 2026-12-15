@@ -77,7 +77,7 @@ impl WordKey {
             && self.mrule_app_index == f.mrule_app_index
             && self.is_last_applied_rule_final == w.flags.is_last_applied_rule_final
             && self.final_template_state == f.final_template_state
-            && self.root_realization.as_deref() == w.root_runtime_id()
+            && self.root_realization.as_deref() == w.root_runtime_id_or_lanes()
             && self.applied_realizational_rules == w.applied_realizational_rules()
             && self.morphs.len() == w.morphs.len()
             && self.morphs.iter().zip(&w.morphs).all(|(k, m)| {
@@ -85,7 +85,7 @@ impl WordKey {
                     && k.morpheme == m.morpheme
                     && k.order == m.order
                     && k.status == m.status
-                    && k.runtime_identity.as_deref() == runtime_id(m.runtime_root.as_deref())
+                    && k.runtime_identity.as_deref() == runtime_id(m.runtime_root_or_placeholder())
             })
             && self.stretched_ends == w.extras.stretched_ends()
             && self.non_heads.len() == w.non_heads().len()
@@ -112,7 +112,8 @@ impl WordKey {
                     morpheme: morph.morpheme,
                     order: morph.order,
                     status: morph.status,
-                    runtime_identity: runtime_id(morph.runtime_root.as_deref()).map(str::to_owned),
+                    runtime_identity: runtime_id(morph.runtime_root_or_placeholder())
+                        .map(str::to_owned),
                 })
                 .collect(),
             stretched_ends: w.extras.stretched_ends().to_vec(),
@@ -120,7 +121,7 @@ impl WordKey {
             non_head_app_index: w.non_head_app_index,
             stratum: w.stratum,
             root_allomorph: w.root_allomorph,
-            root_realization: w.root_runtime_id().map(str::to_owned),
+            root_realization: w.root_runtime_id_or_lanes().map(str::to_owned),
             trail: f.trail.slot_view(),
             applied_realizational_rules: w.applied_realizational_rules().to_vec(),
             mrule_app_index: f.mrule_app_index,

@@ -25,9 +25,9 @@ pub(crate) fn shape(char_def: u32) -> Shape {
 pub(crate) fn input() -> Word {
     let mut w = Word::new(shape(1), StratumId(1));
     w.source = Some(Rc::new(Word::new(shape(1), StratumId(2))));
-    w.syn_fs = fs_with(0b01);
+    w.set_syn_fs(fs_with(0b01));
     w.real_fs = fs_with(0b100);
-    w.mpr = MprSet::from_bits(0b11);
+    w.set_mpr(MprSet::from_bits(0b11));
     w.morphs = vec![MorphRecord::new(AllomorphId(5), MorphemeId(6), 0)];
     w.obligatory = vec![FeatId(3)];
     w.trail = Trail::from_slots([(Some(MRuleId(1)), Some(AllomorphId(10)))]);
@@ -42,7 +42,7 @@ pub(crate) fn input() -> Word {
 pub(crate) fn slot_output(input: &Word, rule: u32, char_def: u32) -> Word {
     let mut w = input.clone();
     w.shape = shape(char_def);
-    w.syn_fs = fs_with(0b10);
+    w.set_syn_fs(fs_with(0b10));
     w.trail
         .push(Some(MRuleId(rule)), Some(AllomorphId(rule + 20)));
     w.mrule_app_index = w.trail.len() as i32 - 1;
@@ -67,7 +67,7 @@ fn a_slot_output_is_stored_as_a_delta_and_rebuilds_exactly() {
         assert!(matches!(stored, BatteryWord::Delta(_)));
         assert_eq!(stored.dedup_key(&input), w.dedup_key());
         assert!(stored.matches(&w.dedup_key(), &input));
-        assert_eq!(*stored.syn_fs(), w.syn_fs);
+        assert_eq!(*stored.syn_fs(), *w.syn_fs());
         assert_eq!(stored.estimated_bytes(&input), estimate_word_bytes(&w));
         assert_eq!(printed(&stored.into_word(&input)), printed(&w));
     }
@@ -80,7 +80,7 @@ pub(crate) fn edits() -> Vec<Edit> {
     vec![
         Box::new(|w| w.stratum = StratumId(9)),
         Box::new(|w| w.real_fs = fs_with(0b1000)),
-        Box::new(|w| w.mpr = MprSet::from_bits(0b1)),
+        Box::new(|w| w.set_mpr(MprSet::from_bits(0b1))),
         Box::new(|w| w.morphs[0].order = 4),
         Box::new(|w| w.morphs.clear()),
         Box::new(|w| w.non_heads_mut().push(Word::new(shape(3), StratumId(0)))),
@@ -143,7 +143,7 @@ fn matching_in_place_agrees_with_key_equality() {
     index.mrule_app_index = 0;
     variants.push(index);
     let mut syn = slot_output(&input, 2, 7);
-    syn.syn_fs = FeatureStruct::EMPTY;
+    syn.set_syn_fs(FeatureStruct::EMPTY);
     variants.push(syn);
     for edit in edits() {
         let mut w = slot_output(&input, 2, 7);
@@ -174,7 +174,7 @@ fn a_battery_set_keeps_what_a_word_set_keeps_in_the_same_order() {
     ];
     // Equal by key to the first arrival but with other syntactic features: the first one stays.
     let mut same_key = slot_output(&input, 2, 7);
-    same_key.syn_fs = FeatureStruct::EMPTY;
+    same_key.set_syn_fs(FeatureStruct::EMPTY);
     arrivals.push(same_key);
     for edit in edits() {
         let mut w = slot_output(&input, 2, 7);

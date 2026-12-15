@@ -49,9 +49,8 @@ impl TrailAlternative {
         let Word {
             shape,
             stratum,
-            syn_fs,
+            lane_fields: _,
             real_fs,
-            mpr,
             morphs,
             extras,
             non_head_app_index,
@@ -68,7 +67,7 @@ impl TrailAlternative {
         let rebuilds = *shape == *fields.shape
             && *stratum == canonical.stratum
             && *real_fs == canonical.real_fs
-            && *mpr == canonical.mpr
+            && w.mpr() == canonical.mpr()
             && *morphs == canonical.morphs
             && extras.non_heads().is_empty()
             && canonical.non_heads().is_empty()
@@ -91,7 +90,7 @@ impl TrailAlternative {
         // The stored trail carries its own unapplication counts, so they need no comparison with the canonical's.
         rebuilds.then(|| TrailAlternative {
             trail: trail.clone(),
-            syn_fs: syn_fs.clone(),
+            syn_fs: w.syn_fs().clone(),
             trace: crate::trace::TraceOverride::from_word(*trace),
         })
     }
@@ -99,7 +98,7 @@ impl TrailAlternative {
     fn rebuild(&self, canonical: &Word) -> Word {
         let mut w = canonical.clone_without_alternatives();
         w.trail = self.trail.clone();
-        w.syn_fs = self.syn_fs.clone();
+        w.set_syn_fs(self.syn_fs.clone());
         w.trace = self.trace.resolve(canonical.trace);
         if !w.applied_phonological_rules().is_empty() {
             w.applied_phonological_rules_mut().clear();
@@ -143,7 +142,7 @@ impl Alternative {
     pub fn syn_fs(&self) -> &FeatureStruct {
         match self {
             Alternative::Trail(trail) => &trail.syn_fs,
-            Alternative::Whole(w) => &w.syn_fs,
+            Alternative::Whole(w) => w.syn_fs(),
         }
     }
 

@@ -90,7 +90,7 @@ pub(super) fn ana_syn_gate_observed(
     word: &Word,
     observe: impl FnOnce(bool),
 ) -> bool {
-    let passed = pg_featstruct::is_unifiable_with_priority_union(req, out, &word.syn_fs);
+    let passed = pg_featstruct::is_unifiable_with_priority_union(req, out, word.syn_fs());
     observe(passed);
     passed
 }
@@ -363,7 +363,7 @@ pub(super) fn mpr_gate_reason_traced(
             owner,
         )
     } else {
-        mpr_gate_reason(g, required, excluded, &word.mpr, mstats)
+        mpr_gate_reason(g, required, excluded, word.mpr(), mstats)
     }
 }
 
@@ -770,7 +770,7 @@ pub(crate) fn check_blocking(g: &Grammar, w: &Word) -> Option<(LexEntryId, Word)
         if g.morphemes[entry.morpheme.0 as usize].stratum != w.stratum {
             continue;
         }
-        if pg_featstruct::subsumes(&w.syn_fs, g.fs_interner.get(entry.syn_fs)) {
+        if pg_featstruct::subsumes(w.syn_fs(), g.fs_interner.get(entry.syn_fs)) {
             let mut seed = seed_from_entry(g, other, w.real_fs.clone());
             seed.set_collect_partials(w.collect_partials());
             return Some((other, seed));
@@ -830,8 +830,8 @@ pub(crate) fn seed_from_entry(g: &Grammar, le: LexEntryId, real_fs: FeatureStruc
     let shape = crate::shape_feat::segment_with_features(g, table, &allo.shape.text)
         .unwrap_or_else(|_| allo.shape.shape.clone());
     let mut w = Word::new(shape, stratum);
-    w.syn_fs = g.fs_interner.get(entry.syn_fs).clone();
-    w.mpr = entry.mpr.clone();
+    w.set_syn_fs(g.fs_interner.get(entry.syn_fs).clone());
+    w.set_mpr(entry.mpr.clone());
     w.flags.set_is_partial(entry.is_partial());
     w.root_allomorph = Some(allo.id);
     w.real_fs = real_fs;

@@ -89,7 +89,7 @@ impl Canonicals {
     pub(crate) fn syn_fs(&self, at: usize) -> &FeatureStruct {
         match &self.words[at] {
             Stored::Delta(delta) => delta.fields.syn_fs(),
-            Stored::Whole(w) => &w.syn_fs,
+            Stored::Whole(w) => w.syn_fs(),
         }
     }
 
@@ -97,7 +97,7 @@ impl Canonicals {
     pub(crate) fn syn_fs_mut(&mut self, at: usize) -> &mut FeatureStruct {
         match &mut self.words[at] {
             Stored::Delta(delta) => delta.fields.syn_fs_mut(),
-            Stored::Whole(w) => &mut w.syn_fs,
+            Stored::Whole(w) => w.syn_fs_mut(),
         }
     }
 

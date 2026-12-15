@@ -353,7 +353,7 @@ fn stem_name_scope<'a>(w: &'a Word, m: &MorphRecord) -> StemNameScope<'a> {
         }
     }
     StemNameScope {
-        fs: &w.syn_fs,
+        fs: w.syn_fs(),
         member: false,
     }
 }
@@ -372,7 +372,7 @@ fn stamped_member_features(
                 .iter()
                 .any(|r| r.application == application && r.allomorph == allomorph)
         })
-        .map(|nh| &nh.syn_fs)
+        .map(|nh| nh.syn_fs())
 }
 
 /// The first failing stem-name predicate, shared by normal and disjunctive validation.
@@ -907,12 +907,12 @@ fn allomorphs_valid_impl(
 
     for (i, m) in sorted.iter().enumerate() {
         let owner_id = if m.allomorph == AllomorphId::GUESSED {
-            m.runtime_root
-                .as_ref()
-                .and_then(|root| match root.as_ref() {
-                    crate::word::RuntimeRoot::Guessed(root) => Some(root.pattern_allo),
-                    crate::word::RuntimeRoot::Supplied(_) => None,
-                })
+            m.runtime_root().and_then(|root| match root {
+                crate::word::RuntimeRoot::Guessed(root) => Some(root.pattern_allo),
+                crate::word::RuntimeRoot::Supplied(_) | crate::word::RuntimeRoot::Placeholder => {
+                    None
+                }
+            })
         } else {
             Some(m.allomorph)
         };
@@ -925,14 +925,12 @@ fn allomorphs_valid_impl(
 
         // The guessed root has no `allomorph_owners` row; delegate checks to the real pattern allomorph it was matched against instead.
         if m.allomorph == AllomorphId::GUESSED {
-            let Some(gr) = m
-                .runtime_root
-                .as_ref()
-                .and_then(|root| match root.as_ref() {
-                    crate::word::RuntimeRoot::Guessed(root) => Some(root),
-                    crate::word::RuntimeRoot::Supplied(_) => None,
-                })
-            else {
+            let Some(gr) = m.runtime_root().and_then(|root| match root {
+                crate::word::RuntimeRoot::Guessed(root) => Some(root),
+                crate::word::RuntimeRoot::Supplied(_) | crate::word::RuntimeRoot::Placeholder => {
+                    None
+                }
+            }) else {
                 // A supplied root, or a compound non-head folded into the head word, has no grammar allomorph restrictions.
                 continue;
             };
@@ -1191,7 +1189,7 @@ fn allomorphs_valid_impl(
                     check.stats(),
                     def.id,
                     def.required_syn_fs,
-                    pg_featstruct::subsumes(g.fs_interner.get(def.required_syn_fs), &w.syn_fs),
+                    pg_featstruct::subsumes(g.fs_interner.get(def.required_syn_fs), w.syn_fs()),
                 ) {
                     return fail_with_context(
                         g,
@@ -1202,12 +1200,12 @@ fn allomorphs_valid_impl(
                         FailureReason::RequiredSyntacticFeatureStruct,
                         || crate::trace::FailureContext {
                             required: Some(format!("{:?}", g.fs_interner.get(def.required_syn_fs))),
-                            actual: Some(format!("{:?}", w.syn_fs)),
+                            actual: Some(format!("{:?}", w.syn_fs())),
                             environment: None,
                             evidence: Some(RejectionEvidence::SyntacticFeatures {
                                 object: TraceObject::Allomorph(m.allomorph),
                                 required: g.fs_interner.get(def.required_syn_fs).clone(),
-                                actual: w.syn_fs.clone(),
+                                actual: w.syn_fs().clone(),
                             }),
                         },
                     );
@@ -1304,7 +1302,7 @@ fn allomorphs_valid_impl(
                             cand.required_syn_fs,
                             pg_featstruct::subsumes(
                                 g.fs_interner.get(cand.required_syn_fs),
-                                &w.syn_fs,
+                                w.syn_fs(),
                             ),
                         )
                         && allomorph_co_occurrence_ok(

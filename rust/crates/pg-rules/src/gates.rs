@@ -82,7 +82,7 @@ pub(crate) fn mpr_reason_recorded(
         mpr_check_observed(
             g,
             tested,
-            &word.mpr,
+            word.mpr(),
             is_excluded,
             stats_owner,
             |group, bucket| {
@@ -91,7 +91,7 @@ pub(crate) fn mpr_reason_recorded(
                     Decision::MprGate {
                         owner,
                         tested: bucket,
-                        actual: &word.mpr,
+                        actual: word.mpr(),
                         excluded: is_excluded,
                         group,
                     },

@@ -51,7 +51,7 @@ pub(super) fn synth_realizational<const COLLECT_STATS: bool>(
         record_mrule_none_residual(mstats, word.shape.len() as u64);
         return Vec::new();
     }
-    if !real_fs.is_empty() && realizational_is_blocked(real_fs, &word.syn_fs) {
+    if !real_fs.is_empty() && realizational_is_blocked(real_fs, word.syn_fs()) {
         record_mrule_none_residual(mstats, word.shape.len() as u64);
         return Vec::new();
     }
@@ -72,7 +72,15 @@ pub(super) fn synth_realizational<const COLLECT_STATS: bool>(
         if !pg_fst::work::consume() {
             return Vec::new();
         }
-        if mpr_gate_reason(g, &allo.required_mpr, &allo.excluded_mpr, &word.mpr, mstats).is_some() {
+        if mpr_gate_reason(
+            g,
+            &allo.required_mpr,
+            &allo.excluded_mpr,
+            word.mpr(),
+            mstats,
+        )
+        .is_some()
+        {
             continue;
         }
         let Ok((fst, names)) = compile_parts(g, table, &allo.lhs, "p", true) else {
@@ -167,7 +175,7 @@ pub(super) fn synth_realizational_cached<const COLLECT_STATS: bool>(
         record_mrule_none_residual(mstats, word.shape.len() as u64);
         return Vec::new();
     }
-    if !real_fs.is_empty() && realizational_is_blocked(real_fs, &word.syn_fs) {
+    if !real_fs.is_empty() && realizational_is_blocked(real_fs, word.syn_fs()) {
         if word.collect_partials() {
             crate::partials::record(
                 crate::partials::FailureKind::AffixGate,
@@ -232,7 +240,7 @@ pub(super) fn synth_realizational_cached<const COLLECT_STATS: bool>(
                     crate::trace::TraceObject::Allomorph(allo.id),
                     &allo.required_mpr,
                     &allo.excluded_mpr,
-                    &word.mpr,
+                    word.mpr(),
                 );
             }
             continue;

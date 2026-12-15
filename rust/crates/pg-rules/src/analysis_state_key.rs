@@ -116,7 +116,7 @@ impl AnalysisStateKey {
                     && key.morpheme == morph.morpheme
                     && key.order == morph.order
                     && key.status == morph.status
-                    && key.runtime_identity.as_deref() == runtime_id(morph.runtime_root.as_deref())
+                    && key.runtime_identity.as_deref() == runtime_id(morph.runtime_root())
             })
             // The key holds each rule's count saturated at its limit and omits a rule saturated to zero. Every keyed rule must have that count on the word's trail, and every rule on the trail must be keyed unless its limit is zero.
             && rule_counts
@@ -139,7 +139,7 @@ pub fn key_of(w: &Word, max_apps: &impl Fn(MRuleId) -> u32) -> AnalysisStateKey 
             morpheme: morph.morpheme,
             order: morph.order,
             status: morph.status,
-            runtime_identity: runtime_id(morph.runtime_root.as_deref()).map(str::to_owned),
+            runtime_identity: runtime_id(morph.runtime_root()).map(str::to_owned),
         })
         .collect();
     let rule_counts = w
@@ -154,7 +154,7 @@ pub fn key_of(w: &Word, max_apps: &impl Fn(MRuleId) -> u32) -> AnalysisStateKey 
     AnalysisStateKey::new(
         w.shape.clone(),
         w.stratum,
-        w.syn_fs.clone(),
+        w.syn_fs().clone(),
         w.real_fs.clone(),
         w.non_heads().len() as u32,
         rule_counts,
@@ -234,8 +234,8 @@ mod tests {
         edit(&|w| w.shape = shape(&[1, 3]));
         edit(&|w| w.shape = shape(&[1]));
         edit(&|w| w.stratum = StratumId(1));
-        edit(&|w| w.syn_fs = fs_with(0b01));
-        edit(&|w| w.syn_fs = fs_with(0b10));
+        edit(&|w| w.set_syn_fs(fs_with(0b01)));
+        edit(&|w| w.set_syn_fs(fs_with(0b10)));
         edit(&|w| w.real_fs = fs_with(0b01));
         edit(&|w| w.non_heads_mut().push(base()));
         edit(&|w| w.flags.final_template_state = FinalTemplateState::NonTemplate);
@@ -243,8 +243,8 @@ mod tests {
         edit(&|w| w.morphs[0].morpheme = MorphemeId(6));
         edit(&|w| w.morphs[0].order = 1);
         edit(&|w| w.morphs[0].status = MorphStatus::Floating);
-        edit(&|w| w.morphs[0].runtime_root = Some(std::rc::Rc::new(guessed("a"))));
-        edit(&|w| w.morphs[0].runtime_root = Some(std::rc::Rc::new(guessed("b"))));
+        edit(&|w| w.morphs[0].set_runtime_root(Some(std::rc::Rc::new(guessed("a")))));
+        edit(&|w| w.morphs[0].set_runtime_root(Some(std::rc::Rc::new(guessed("b")))));
         edit(&|w| {
             w.morphs
                 .push(MorphRecord::new(AllomorphId(4), MorphemeId(5), 0))
@@ -290,7 +290,7 @@ mod tests {
             for b in &words {
                 let same = key == key_of(b, &max_apps);
                 assert_eq!(
-                    key.matches_word(b, &b.syn_fs, &max_apps),
+                    key.matches_word(b, b.syn_fs(), &max_apps),
                     same,
                     "{a:?}\nagainst\n{b:?}"
                 );
@@ -311,11 +311,11 @@ mod tests {
     #[test]
     fn matches_word_compares_the_given_features_not_the_words_own() {
         let mut stored = base();
-        stored.syn_fs = fs_with(0b01);
+        stored.set_syn_fs(fs_with(0b01));
         let key = key_of(&stored, &max_apps);
         // The stored canonical is widened after its key was taken.
-        stored.syn_fs = fs_with(0b11);
-        assert!(!key.matches_word(&stored, &stored.syn_fs, &max_apps));
+        stored.set_syn_fs(fs_with(0b11));
+        assert!(!key.matches_word(&stored, stored.syn_fs(), &max_apps));
         assert!(key.matches_word(&stored, &fs_with(0b01), &max_apps));
     }
 }

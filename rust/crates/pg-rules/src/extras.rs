@@ -2,9 +2,11 @@
 //!
 //! An absent box and a box of empty parts mean the same thing: every read goes through the accessors, so no comparison, key, print or byte estimate can tell them apart.
 
+use std::rc::Rc;
+
 use pg_grammar_model::model::{AllomorphId, MRuleId, MorphemeId, PRuleId, StratumId, TemplateId};
 
-use crate::word::Word;
+use crate::word::{LaneSet, Word};
 
 #[derive(Clone, Default)]
 pub struct Extras(Option<Box<Parts>>);
@@ -15,6 +17,7 @@ struct Parts {
     applied_realizational_rules: Vec<MorphemeId>,
     applied_phonological_rules: Vec<(StratumId, PRuleId)>,
     root_runtime_id: Option<String>,
+    lanes: Option<Rc<LaneSet>>,
     pinned_starts: Vec<(AllomorphId, u16, u16)>,
     stretched_ends: Vec<((AllomorphId, u16, u16), u32)>,
     deleted_gaps: Vec<u32>,
@@ -191,6 +194,17 @@ impl Extras {
         &mut self.parts_mut().fired
     }
 
+    pub fn lanes(&self) -> Option<&LaneSet> {
+        self.0.as_ref()?.lanes.as_deref()
+    }
+
+    pub fn set_lanes(&mut self, lanes: Option<Rc<LaneSet>>) {
+        if lanes.is_none() && self.0.is_none() {
+            return;
+        }
+        self.parts_mut().lanes = lanes;
+    }
+
     pub fn set_root_runtime_id(&mut self, id: Option<String>) {
         if id.is_none() && self.0.is_none() {
             return;
@@ -212,6 +226,7 @@ impl std::fmt::Debug for Extras {
                 &self.applied_phonological_rules(),
             )
             .field("root_runtime_id", &self.root_runtime_id())
+            .field("lanes", &self.lanes())
             .field("pinned_starts", &self.pinned_starts())
             .field("stretched_ends", &self.stretched_ends())
             .field("deleted_gaps", &self.deleted_gaps())

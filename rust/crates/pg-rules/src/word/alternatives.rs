@@ -130,8 +130,8 @@ impl Word {
                     if self.root_allomorph != src.root_allomorph {
                         alt.shape = self.shape.clone();
                         alt.stratum = self.stratum;
-                        alt.syn_fs = self.syn_fs.clone();
-                        alt.mpr = self.mpr.clone();
+                        alt.set_syn_fs(self.syn_fs().clone());
+                        alt.set_mpr(self.mpr().clone());
                         alt.morphs = self.morphs.clone();
                         alt.flags.set_is_partial(self.flags.is_partial());
                         alt.root_allomorph = self.root_allomorph;

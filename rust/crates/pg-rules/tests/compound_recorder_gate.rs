@@ -168,11 +168,11 @@ fn heard(case: Case) -> Vec<String> {
     let cache = RuleCache::build(&g);
     let mut input = word(&g, "a", stratum);
     if let Some(bits) = case.head_syn {
-        input.syn_fs = fs(bits);
+        input.set_syn_fs(fs(bits));
     }
     let mut non_head = word(&g, "a", stratum);
     if let Some(bits) = case.non_head_syn {
-        non_head.syn_fs = fs(bits);
+        non_head.set_syn_fs(fs(bits));
     }
     input.non_head_unapplied(non_head);
     input.trail = pg_rules::trail::Trail::from_slots([(Some(r), None)]);

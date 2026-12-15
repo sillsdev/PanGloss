@@ -162,7 +162,7 @@ fn build_fixture() -> (Grammar, StratumId, MRuleId, Word, RuleCache) {
     let cache = RuleCache::build(&g);
 
     let mut input = word(&g, "a", s);
-    input.syn_fs = one_feature_fs(0b10); // disjoint from `req_fs` => the syn-FS gate fails too.
+    input.set_syn_fs(one_feature_fs(0b10)); // disjoint from `req_fs` => the syn-FS gate fails too.
     input.flags.is_last_applied_rule_final = Some(true); // => the final-template gate fails.
     input.flags.set_is_partial(false);
     input.trail = pg_rules::trail::Trail::from_slots([(Some(r), None)]);
@@ -242,7 +242,7 @@ fn syn_fs_gate_still_applies_when_every_gate_actually_passes() {
     let cache = RuleCache::build(&g);
 
     let mut input = word(&g, "a", s);
-    input.syn_fs = one_feature_fs(0b01); // unifies with `req_fs` (same bit).
+    input.set_syn_fs(one_feature_fs(0b01)); // unifies with `req_fs` (same bit).
     input.trail = pg_rules::trail::Trail::from_slots([(Some(r), None)]);
     input.mrule_app_index = 0;
 
@@ -266,7 +266,7 @@ fn syn_fs_gate_still_applies_when_every_gate_actually_passes() {
 #[test]
 fn synthesis_override_bypasses_partial_word_rescue_at_final_gate() {
     let (g, s, _r, mut input, cache) = build_fixture();
-    input.syn_fs = one_feature_fs(0b01);
+    input.set_syn_fs(one_feature_fs(0b01));
     input.flags.set_is_partial(true);
     let baseline = synthesis_of(&g, s, input.clone(), 10_000, &cache);
     assert_eq!(
@@ -298,7 +298,7 @@ fn synthesis_override_bypasses_partial_word_rescue_at_final_gate() {
         def.partial_reason =
             Some(pg_grammar_model::model::PartialMorphemeReason::UnclassifiedAffix);
     }
-    input.syn_fs = one_feature_fs(0b01);
+    input.set_syn_fs(one_feature_fs(0b01));
     input.flags.set_is_partial(false);
     let baseline = synthesis_of(&g, s, input.clone(), 10_000, &cache);
     assert_eq!(

@@ -22,29 +22,29 @@ fn mask3(_: FeatId) -> u64 {
 #[test]
 fn widens_the_canonical_to_the_union_when_the_alternative_differs() {
     let mut canonical = bare_word();
-    canonical.syn_fs = fs_with(0b001);
+    canonical.set_syn_fs(fs_with(0b001));
     let mut alternative = bare_word();
-    alternative.syn_fs = fs_with(0b010);
+    alternative.set_syn_fs(fs_with(0b010));
 
     generalize_syn_fs(&mut canonical, &alternative, &mask3);
 
     assert_eq!(
-        canonical.syn_fs,
+        *canonical.syn_fs(),
         union(&fs_with(0b001), &fs_with(0b010), &mask3)
     );
-    assert_eq!(canonical.syn_fs, fs_with(0b011));
+    assert_eq!(*canonical.syn_fs(), fs_with(0b011));
 }
 
 #[test]
 fn leaves_the_canonical_unchanged_when_the_alternative_matches() {
     let mut canonical = bare_word();
-    canonical.syn_fs = fs_with(0b011);
+    canonical.set_syn_fs(fs_with(0b011));
     let alternative_same = bare_word_with_syn_fs(fs_with(0b011));
 
     generalize_syn_fs(&mut canonical, &alternative_same, &mask3);
 
     assert_eq!(
-        canonical.syn_fs,
+        *canonical.syn_fs(),
         fs_with(0b011),
         "an equal syn_fs (the only reachable case on the key-hit fold, since an equal \
          AnalysisStateKey already forces equal syn_fs) must be a no-op"
@@ -53,6 +53,6 @@ fn leaves_the_canonical_unchanged_when_the_alternative_matches() {
 
 fn bare_word_with_syn_fs(fs: FeatureStruct) -> Word {
     let mut w = bare_word();
-    w.syn_fs = fs;
+    w.set_syn_fs(fs);
     w
 }

@@ -814,9 +814,10 @@ fn attempted_morphs(grammar: &Grammar, ctx: &RichCtx<'_>, word: &Word) -> Vec<Va
         };
         let source_msa = source.and_then(|m| m.source_msa_guid.clone());
         let source_infl_type = source.and_then(|m| m.source_infl_type_guid.clone());
-        let synthetic = matches!(record.runtime_root.as_deref(), Some(RuntimeRoot::Guessed(_) | RuntimeRoot::Supplied(_)));
+        let synthetic = matches!(record.runtime_root(), Some(RuntimeRoot::Guessed(_) | RuntimeRoot::Supplied(_)));
         let quality = if synthetic { "synthetic" } else if source_form_ids.iter().any(|id| !id.is_null()) || source_msa.is_some() { "authored" } else { "grammar-local" };
-        let runtime = record.runtime_root.as_deref().map(|root| match root {
+        let runtime = record.runtime_root().map(|root| match root {
+            RuntimeRoot::Placeholder => unreachable!("a placeholder root reached a trace"),
             RuntimeRoot::Guessed(root) => json!({ "kind": "guessed", "text": root.text }),
             RuntimeRoot::Supplied(root) => json!({
                 "kind": "supplied",
@@ -826,9 +827,10 @@ fn attempted_morphs(grammar: &Grammar, ctx: &RichCtx<'_>, word: &Word) -> Vec<Va
                 "gloss": root.gloss,
             }),
         }).unwrap_or(Value::Null);
-        let guessed_string = record.runtime_root.as_deref().and_then(|root| match root {
+        let guessed_string = record.runtime_root().and_then(|root| match root {
             RuntimeRoot::Guessed(root) => Some(root.text.clone()),
             RuntimeRoot::Supplied(_) => None,
+            RuntimeRoot::Placeholder => unreachable!("a placeholder root reached a trace"),
         });
         let mut morph = if let Some(form) = single_form.clone() {
             let key = (form.clone(), source_msa.clone(), source_infl_type.clone(), guessed_string.clone());
