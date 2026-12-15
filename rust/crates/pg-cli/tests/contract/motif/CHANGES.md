@@ -31,5 +31,4 @@ One line per regeneration: the reason, then the digest of the fixtures it produc
 - suggest cost pool cut: describe lists work_limit among suggest stopReasons; a truncated pool is incomplete (changes/unreleased/1058-suggest-cost-pool-incomplete.md, #1058) (fixtures sha256 3686d089d1ccb67b573e35be02139dd73f83047fa94541465c55e1ede9acbf35)
 - spelling marks add export-spelling-marks and --spelling-marks to describe (changes/unreleased/1114-spelling-marks-source.md) (fixtures sha256 b02fa1a99c681b1c62ba0ce139eb3bfd40d626fb9ea01c580bad61a5b82e9ab5)
 - stems answers one choice per stem with ranked classes, limit optional (changes/unreleased/1256-stems-one-choice-per-stem.md, #1256) (fixtures sha256 e0c9e7e13b931957abe42b9357b591dabd8b43d8453becdbfe521afd35683014)
-- screen gains --template-stage on|off (changes/unreleased/screen-template-stage.md, #1170) (fixtures sha256 db3c34613ff094e211b19fb63873c2801dc77d84b6c5fe3713640ad19ecd4f6d)
-- screen gains --template-stage on|off (changes/unreleased/screen-template-stage.md, #1170) (fixtures sha256 db3c34613ff094e211b19fb63873c2801dc77d84b6c5fe3713640ad19ecd4f6d)
+- screen gains --template-stage on|off (#1170) (fixtures sha256 db3c34613ff094e211b19fb63873c2801dc77d84b6c5fe3713640ad19ecd4f6d)
