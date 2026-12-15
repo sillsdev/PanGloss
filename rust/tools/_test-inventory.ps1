@@ -478,6 +478,7 @@ function Get-TestSourceCrateSpecs {
             'dictionaries.rs'
             'handle.rs'
             'lexicon.rs'
+            'phonetic_contract.rs'
             'schema_drift.rs'
             'screen_stop.rs'
             'segment.rs'

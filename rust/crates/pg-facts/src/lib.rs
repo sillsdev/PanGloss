@@ -11,6 +11,7 @@ mod load;
 mod metadata;
 mod morphology;
 mod owner_loads;
+mod phonetic;
 mod phonology;
 mod references;
 mod settings;

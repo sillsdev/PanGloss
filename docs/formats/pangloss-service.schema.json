@@ -1503,6 +1503,14 @@
           },
           "type": "array"
         },
+        "phonetic": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PhoneticReport"
+            }
+          ],
+          "description": "The sound-alike pairs the grammar states, for `suggest`'s phonetic tiers. Always present."
+        },
         "stemClasses": {
           "description": "The classes an added stem can be stored in, the `class` of a `stems` choice, by the same ids. Absent when the grammar cannot hold added stems (`stems` answers `lexicon_unavailable` for it).",
           "items": {
@@ -1527,7 +1535,8 @@
       "required": [
         "complete",
         "classes",
-        "features"
+        "features",
+        "phonetic"
       ],
       "type": "object"
     },
@@ -2230,6 +2239,102 @@
       "required": [
         "parseMs",
         "renderMs"
+      ],
+      "type": "object"
+    },
+    "PhoneticPairCounts": {
+      "description": "How many pairs of each source the grammar states. Every source is always present, 0 included.",
+      "properties": {
+        "geminate": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "multigraph": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rule": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ruleDeletion": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "rule",
+        "geminate",
+        "ruleDeletion",
+        "multigraph"
+      ],
+      "type": "object"
+    },
+    "PhoneticReport": {
+      "description": "What the loaded grammar states for `suggest`'s phonetic tiers. A grammar with no pair has zero counts and an empty list, never an absent block.",
+      "properties": {
+        "pairs": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PhoneticPairCounts"
+            }
+          ],
+          "description": "Pairs per source."
+        },
+        "skipped": {
+          "description": "Compiled rules (or subrules) that gave no pair, with the reason, in grammar order, at most 200.",
+          "items": {
+            "$ref": "#/definitions/PhoneticSkippedRule"
+          },
+          "type": "array"
+        },
+        "skippedTruncated": {
+          "description": "True when more than 200 skipped rules exist; the full list is in the facts file (`phonetic_skipped_rule`).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "pairs",
+        "skipped",
+        "skippedTruncated"
+      ],
+      "type": "object"
+    },
+    "PhoneticSkippedRule": {
+      "description": "A rewrite rule or subrule that gave no sound-alike pair.",
+      "properties": {
+        "detail": {
+          "description": "What the reason leaves out, as text; absent when the reason says it all.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "description": "One of `describe` `suggest.phonetic.skipReasons`.",
+          "type": "string"
+        },
+        "rule": {
+          "description": "The authored rule name, else its id.",
+          "type": "string"
+        },
+        "subrule": {
+          "description": "The subrule's index; absent when the whole rule is skipped.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "rule",
+        "reason"
       ],
       "type": "object"
     },

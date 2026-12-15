@@ -67,6 +67,78 @@ pub struct FeatureEntry {
     pub values: Vec<String>,
 }
 
+/// At most this many skipped rules are listed in the `phonetic` block; `skippedTruncated` says when more exist.
+const MAX_SKIPPED_LISTED: usize = 200;
+
+/// How many pairs of each source the grammar states. Every source is always present, 0 included.
+#[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PhoneticPairCounts {
+    pub rule: usize,
+    pub geminate: usize,
+    pub rule_deletion: usize,
+    pub multigraph: usize,
+}
+
+/// A rewrite rule or subrule that gave no sound-alike pair.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PhoneticSkippedRule {
+    /// The authored rule name, else its id.
+    pub rule: String,
+    /// The subrule's index; absent when the whole rule is skipped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subrule: Option<usize>,
+    /// One of `describe` `suggest.phonetic.skipReasons`.
+    pub reason: String,
+    /// What the reason leaves out, as text; absent when the reason says it all.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// What the loaded grammar states for `suggest`'s phonetic tiers. A grammar with no pair has zero counts and an empty list, never an absent block.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PhoneticReport {
+    /// Pairs per source.
+    pub pairs: PhoneticPairCounts,
+    /// Compiled rules (or subrules) that gave no pair, with the reason, in grammar order, at most 200.
+    pub skipped: Vec<PhoneticSkippedRule>,
+    /// True when more than 200 skipped rules exist; the full list is in the facts file (`phonetic_skipped_rule`).
+    pub skipped_truncated: bool,
+}
+
+impl PhoneticReport {
+    fn of(session: &Session) -> Self {
+        use pg_rules::phonetic_pairs::PairSource;
+        let found = session.phonetic_pairs();
+        let skipped_truncated = found.skipped.len() > MAX_SKIPPED_LISTED;
+        Self {
+            pairs: PhoneticPairCounts {
+                rule: found.count(PairSource::Rule),
+                geminate: found.count(PairSource::Geminate),
+                rule_deletion: found.count(PairSource::RuleDeletion),
+                multigraph: found.count(PairSource::Multigraph),
+            },
+            skipped: found
+                .skipped
+                .iter()
+                .take(MAX_SKIPPED_LISTED)
+                .map(|s| PhoneticSkippedRule {
+                    rule: s.rule.clone(),
+                    subrule: s.subrule,
+                    reason: s.reason.code().to_string(),
+                    detail: s.reason.detail(),
+                })
+                .collect(),
+            skipped_truncated,
+        }
+    }
+}
+
 /// The answer to `inventory`.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -79,6 +151,8 @@ pub struct InventoryAnswer {
     /// The classes an added stem can be stored in, the `class` of a `stems` choice, by the same ids. Absent when the grammar cannot hold added stems (`stems` answers `lexicon_unavailable` for it).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stem_classes: Option<Vec<StemClass>>,
+    /// The sound-alike pairs the grammar states, for `suggest`'s phonetic tiers. Always present.
+    pub phonetic: PhoneticReport,
 }
 
 /// The `interfaces.serveOps.inventory` capability object; derived from the same constants the handler uses.
@@ -92,7 +166,9 @@ pub fn describe() -> Value {
         "classKinds": CLASS_KINDS,
         "classFields": ["token", "name", "fullName", "id", "kind"],
         "featureFields": ["name", "id", "values"],
-        "answer": ["complete", "stopReason", "classes", "features", "stemClasses"],
+        "answer": ["complete", "stopReason", "classes", "features", "stemClasses", "phonetic"],
+        "phoneticFields": ["pairs", "skipped", "skippedTruncated"],
+        "phoneticMaxSkipped": MAX_SKIPPED_LISTED,
         "stemClassFields": ["id", "pos", "features", "mpr", "canonicalEncoding", "entryCount", "properNoun"],
         "classToken": "the text between the brackets of [token] in a match pattern: the class name, else its XML id when the name is empty, repeated by an earlier class, or not writable in brackets; null when neither spelling reaches the class",
         "work": "one unit per class, per feature value and per stem class listed",
@@ -198,6 +274,7 @@ pub(crate) fn run(
         classes,
         features,
         stem_classes,
+        phonetic: PhoneticReport::of(session),
     })
 }
 

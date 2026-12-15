@@ -621,3 +621,49 @@ fn a_provisional_letter_pairs_with_nothing() {
         );
     }
 }
+
+#[test]
+fn skip_reason_codes_list_every_variants_code() {
+    // The match is exhaustive: a new variant fails to compile here until it is listed in `CODES` too.
+    let every = [
+        SkipReason::Metathesis,
+        SkipReason::NoStratum,
+        SkipReason::UnlistableNode { side: "input" },
+        SkipReason::ClassOfMany {
+            side: "input",
+            members: 2,
+        },
+        SkipReason::UnsupportedShape {
+            input: 0,
+            output: 0,
+        },
+        SkipReason::Boundary,
+        SkipReason::CaseOnly,
+        SkipReason::ModifierLetterOnly,
+        SkipReason::NoLetterCode,
+        SkipReason::FeatureChange,
+        SkipReason::IdOutsideTable,
+    ];
+    for reason in &every {
+        match reason {
+            SkipReason::Metathesis
+            | SkipReason::NoStratum
+            | SkipReason::UnlistableNode { .. }
+            | SkipReason::ClassOfMany { .. }
+            | SkipReason::UnsupportedShape { .. }
+            | SkipReason::Boundary
+            | SkipReason::CaseOnly
+            | SkipReason::ModifierLetterOnly
+            | SkipReason::NoLetterCode
+            | SkipReason::FeatureChange
+            | SkipReason::IdOutsideTable => {}
+        }
+        assert!(SkipReason::CODES.contains(&reason.code()), "{reason:?}");
+    }
+    let codes: std::collections::BTreeSet<_> = every.iter().map(SkipReason::code).collect();
+    assert_eq!(
+        codes.len(),
+        SkipReason::CODES.len(),
+        "CODES has an entry no variant returns"
+    );
+}

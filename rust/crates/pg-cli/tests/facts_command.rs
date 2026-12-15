@@ -70,7 +70,7 @@ fn facts_command_writes_one_json_result_and_rejects_input_collision() {
     assert_eq!(response["applicationId"], 1_346_848_321);
     assert_eq!(response["schema"], "pangloss.facts-result");
     assert_eq!(response["schemaVersion"], 1);
-    assert_eq!(response["factsSchemaVersion"], 10);
+    assert_eq!(response["factsSchemaVersion"], 11);
     assert_eq!(response["compileStatus"], "completed");
     assert!(response["outputBytes"].as_u64().unwrap() > 0);
     assert!(output_path.exists());

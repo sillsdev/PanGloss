@@ -152,7 +152,7 @@ pangloss stats <grammar> --cache <cache.sqlite3> --group object --sort no-root
 
 See [Optimize a grammar with PanGloss stats](optimize-grammar-with-stats.md) for the workflow,
 report semantics, drill-down filters, machine-readable output and interpretation cautions. The
-immutable SQLite contract is in [Grammar facts format](grammar-facts-format.md); schema v10
+immutable SQLite contract is in [Grammar facts format](grammar-facts-format.md); schema v11
 (`FACT_SCHEMA_VERSION`) can attach one validated frozen batch run.
 
 ## Rust API

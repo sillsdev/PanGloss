@@ -249,9 +249,13 @@ runs no check, so it gets no verdict and is not an Unknown word.
 _Avoid_: Spelling error, invalid word
 
 **Suggestion**:
-A Correction suggestion offered for a word, with a kind (case, script, diacritic or edit) and always accepted
+A Correction suggestion offered for a word, with a kind (case, script, diacritic, phonetic or edit) and always accepted
 by the Spelling source, so a correct word gets none.
 _Avoid_: Autocorrect, prediction
+
+**Phonetic suggestion**:
+A Suggestion of kind `phonetic`: the word with one sound-alike change the grammar itself states (a rule's alternation, a doubled letter against a single one, a rule-deleted letter, a multigraph against a letter it contains), tried in tier 0.5 (one change) or tier 1.5 (two, or one plus a keyboard edit) and costing 0.5 per change whatever the Cost table says. A grammar that states no such pair has none; `inventory` reports what it derived and the facts file lists every pair.
+_Avoid_: Phonetic edit, sound-alike edit, fuzzy match
 
 **Wrong-script word**:
 A word whose letters include look-alikes from another script and which is accepted once they are replaced

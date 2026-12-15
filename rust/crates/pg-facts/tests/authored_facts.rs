@@ -14,7 +14,7 @@ fn exports_authored_msa_references_flat_prohibitions_and_load_outcomes() {
     let result = build(&output, &source, context()).unwrap();
     assert_eq!(result.compile_status, "completed");
     assert_eq!(result.application_id, 1_346_848_321);
-    assert_eq!(result.schema_version, 10);
+    assert_eq!(result.schema_version, 11);
     assert!(result.output_bytes > 0);
     assert_eq!(result.output_sha256.len(), 71);
     assert_eq!(result.source_sha256, pg_assess::source_sha256(&source));
@@ -38,7 +38,7 @@ fn exports_authored_msa_references_flat_prohibitions_and_load_outcomes() {
         )
         .unwrap();
     assert_eq!(application_id, 1_346_848_321);
-    assert_eq!(user_version, 10);
+    assert_eq!(user_version, 11);
     assert_eq!(encoding, "UTF-8");
     assert_eq!(complete, 1);
 

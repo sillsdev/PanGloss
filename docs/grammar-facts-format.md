@@ -1,7 +1,7 @@
-# PanGloss grammar facts format (v10)
+# PanGloss grammar facts format (v11)
 
 **Format:** `pangloss-grammar-facts`. **SQLite application ID:** `1346848321` (`0x50474641`, `PGFA`).
-**Schema version:** `10`. The executable DDL is [schema.sql](../rust/crates/pg-facts/src/schema.sql).
+**Schema version:** `11`. The executable DDL is [schema.sql](../rust/crates/pg-facts/src/schema.sql).
 
 ## Changes from v4
 
@@ -94,6 +94,13 @@ table by table, using the lists below.
 - Compiled output and references: `compiled_output`, `object_state`, `statement_reference`.
 
 Each added table is described under Tables, with its key, columns and section.
+
+## Changes from v10
+
+Schema v11 increments `artifact_meta.schema_version` and `PRAGMA user_version` from 10 to 11. It adds
+`phonetic_pair`, one row per sound-alike letter pair `suggest` derives from the compiled grammar, and
+`phonetic_skipped_rule`, one row per compiled rewrite rule or subrule that gave no pair, with the reason, and a
+`phonetic_pairs` section. No other table changes. No v10 reader remains: a v10 consumer cannot find the pairs.
 
 ## Changes from v9
 
@@ -267,7 +274,7 @@ The `artifact_meta` singleton records:
 
 | Column | Meaning |
 |---|---|
-| `application_id`, `schema_version`, `format` | File identity: `1346848321`, `10`, and `pangloss-grammar-facts`. These mirror `PRAGMA application_id` and `PRAGMA user_version`. |
+| `application_id`, `schema_version`, `format` | File identity: `1346848321`, `11`, and `pangloss-grammar-facts`. These mirror `PRAGMA application_id` and `PRAGMA user_version`. |
 | `writer_version`, `compiler_version`, `source_revision`, `build_identity` | Producer build identity. |
 | `snapshot_format`, `snapshot_version` | The input envelope identity. |
 | `provenance_schema_version`, `source_inventory_status` | The Snapshot's importer provenance version and status. |
@@ -276,7 +283,7 @@ The `artifact_meta` singleton records:
 | `model_fingerprint` | `pg_assess::model_fingerprint(SourceKind::Snapshot, source, compiler_version)`. It covers canonical source JSON, including conversion provenance, and compiler version. |
 | `baseline_token_json`, `baseline_key`, `input_kind`, `dry_run_digest` | The caller-supplied evidence context and its identity. |
 | `compile_options_json`, `compile_options_sha256` | The production default options with `SemanticLossPolicy::Refuse`. Provisional definitions are unconditional and have no option. |
-| `compile_status`, `complete` | `completed` or `refused`; `complete=1` means every row promised by the v10 schema, less what a [light file](#light-files) declares it omits, was written and verified. It does not mean every section is available. |
+| `compile_status`, `complete` | `completed` or `refused`; `complete=1` means every row promised by the v11 schema, less what a [light file](#light-files) declares it omits, was written and verified. It does not mean every section is available. |
 | `light_omissions` | Present only in a light file: JSON list of the omitted tables and rows. |
 | `run_manifest_sha256` | Nullable SHA-256 of the exact accepted stats manifest bytes. NULL when no stats run was requested. |
 
@@ -327,7 +334,7 @@ still means the write finished and verified; it does not say nothing was omitted
 stop at `complete=1`. `load_accounting` is `partial` with reason `light` because it covers the
 `load_fact` family and its rows are cut; its accounting figures are still computed from provenance
 and the compiler's decisions, not from the rows a light file leaves out, so the answer to "were all
-decisions recorded" does not change. A light file is schema v10 and shares `application_id` and
+decisions recorded" does not change. A light file is schema v11 and shares `application_id` and
 `user_version` with a full file.
 
 `statement_reference` in a light file reads as incomplete through its sources: `entries` and `load_accounting` are
@@ -338,7 +345,7 @@ the omitted subject kinds or stages needs a full file.
 
 ## Sections
 
-`artifact_section` has exactly one row for each v10 section. `status` is `complete`, `partial`,
+`artifact_section` has exactly one row for each v11 section. `status` is `complete`, `partial`,
 `unavailable`, or `not_requested`. Readers must check it before treating an absent table or empty
 query result as an empty grammar.
 
@@ -363,6 +370,7 @@ query result as an empty grammar.
 | `compound_rules` | complete | Authored compounding rules: kind, disabled state, head side, constituent and outcome categories and classes, exception features, and the parser's per-rule maximum applications when the Snapshot carries one. |
 | `affix_processes` | complete | Authored affix-process input parts with their pattern roots, and ordered output steps. |
 | `compiled_mappings` | complete after compile; unavailable after refusal | Compiler-published final source-to-output associations and allomorph order after compaction. |
+| `phonetic_pairs` | complete after compile; unavailable after refusal | The sound-alike letter pairs `suggest` tries, and the compiled rules that gave none, from the same derivation the service uses (`pg-rules` `phonetic_pairs`). A grammar with no pair is `complete` with no `phonetic_pair` rows. |
 | `parser_config` | partial | Normalized Snapshot parser parameters and compiled strata; source presence for defaulted scalar values is not retained. |
 | `stats` | complete when one validated frozen run is attached; not_requested otherwise | One manifest-bound HermitCrab run and its exact ordered input completion census. A complete section can include incomplete or invalid-shape words; it means the supplied run and all its rows were validated and projected. `stats_counter_support` is populated in either case and describes collector capability, not run measurements. |
 
@@ -378,7 +386,7 @@ category, class, slot, MSA, allomorph and prohibition references remain visible.
 | Table | Key and columns |
 |---|---|
 | `artifact_meta` | `singleton`, `application_id`, `schema_version`, `format`, `writer_version`, `compiler_version`, `source_revision`, `build_identity`, `snapshot_format`, `snapshot_version`, `provenance_schema_version`, `source_inventory_status`, `source_sha256`, `grammar_hash`, `model_fingerprint`, `baseline_token_json`, `baseline_key`, `input_kind`, `dry_run_digest`, `compile_options_json`, `compile_options_sha256`, `compile_status`, `complete`, and `run_manifest_sha256`, plus `light_omissions` in a light file. One singleton row; each column is described under Identity and publication. |
-| `artifact_section` | `section`, `status`, `source_scope`, and nullable `reason_code`. One row per v10 section; see Sections. |
+| `artifact_section` | `section`, `status`, `source_scope`, and nullable `reason_code`. One row per v11 section; see Sections. |
 | `compiled_output` | `output_id`, `kind`, `key`, nullable `owner_output_id`, nullable `stratum_key`, `bucket`, nullable `compiled_order`, `identity_quality`, and the allomorph shape columns `realization_kind`, `has_phone_condition`, `has_morph_gate`, `gate_signature`, and `is_unconditioned`. Column meanings are under Compiled output keys. |
 | `object_state` | `subject_kind`, `subject_guid`, `final_stage`, nullable `loaded`, `dispositions`, and `primary_reason`, derived by the rule under Final object state. |
 | `category_ancestor` | `category_guid`, `ancestor_guid`, and `depth`; the ancestor closure described under Final object state. |
@@ -652,6 +660,8 @@ character tables are not built. Check those sections before treating an absent r
 | `load_fact` | `(subject_kind, subject_key, pipeline_stage, context_key, decision_ordinal)`, nullable `subject_guid`, `disposition`, nullable `loaded`, required `reason_code`, nullable `effective_value_json`, and nullable `issue_key`. |
 | `compiled_mapping` | `(source_kind, source_key, output_id, relation_role, source_ordinal)`, nullable `source_guid`, and `identity_quality` (`authored`, `structural`, or `synthetic`). Rows are emitted from final compiler associations after compaction; circumfix source halves can map to the same output, and one source can map to several expanded outputs. The table is `WITHOUT ROWID`. |
 | `compiled_allomorph_order` | `(owner_output_id, source_allomorph_key, output_id)`, `source_entry_guid`, `source_msa_guid`, nullable `source_allomorph_guid`, and nullable `compiled_order`. Order follows the final compiler vector. A circumfix product can have one row per source half at the same order; group by `output_id` to count compiler outputs. A NULL order marks an owner-published source candidate that has no compiled output in that context. Rows for a root whose entry the compiler did not represent have `owner_output_id` and `output_id` NULL. |
+| `phonetic_pair` | `ordinal`, `source`, `from_code`, `to_code`, `bidirectional`, nullable `rule_name`, and `table_ordinal`. `ordinal` is the derivation order (source rank, then first appearance). `source` is `rule`, `geminate`, `ruleDeletion` or `multigraph`. `from_code` and `to_code` are case-folded grapheme codes; `to_code` is empty for a deletion. `bidirectional` is 1 when the pair is also applied from `to_code` to `from_code`. `rule_name` is NULL exactly for a multigraph pair. `table_ordinal` is the character table the codes are segmented against. Written only after a successful compile. |
+| `phonetic_skipped_rule` | `ordinal`, `rule_name`, nullable `subrule_ordinal`, `reason_code`, and nullable `detail`. `rule_name` is the authored name, else the id; `subrule_ordinal` is NULL when the whole rule is skipped; `reason_code` is a code of `--describe` `suggest.phonetic.skipReasons` and `detail` is what the code leaves out. Written only after a successful compile. |
 | `compiled_form_segment` | `(output_id, ordinal)`, `segment_kind`, `phoneme_guid`, `boundary_guid`, `natural_class_guid`, and `token_text`. `segment_kind` is `phoneme`, `boundary`, `synthetic`, `natural_class` (a class insert), or `variable` (a copy or modify of the input, in process outputs only). A `boundary` row has a NULL `boundary_guid`, because the compiler gives boundary character definitions no GUID (see Statement references). `token_text` identifies it: a source marker's first representation, or `+` for the compiler's synthetic morpheme boundary, which is inserted at an affix's seam. A root publishes its shape, and a bracket pattern publishes none. A concatenative affix publishes its inserted shape, including its boundary, but not its copy of the stem. `token_text` is the character definition's first representation; it is NULL for `variable` and `natural_class` rows. A root or affix whose shape has a node with no character definition publishes no rows for that allomorph. |
 | `parser_config` | `setting_key`, normalized Snapshot `source_value_json`, `effective_value_json`, and `source_presence` status. `not_retained` means the Snapshot did not preserve the original XML presence/default distinction. |
 
@@ -707,7 +717,7 @@ Reverse-lookup indexes serve drill-down views: `allomorph_environment(environmen
 `pattern_node(natural_class_guid)`, `pattern_node(phoneme_guid)`, `msa_slot(slot_guid)`,
 `msa_category(category_guid)`, `msa(entry_guid)`, `template_slot(slot_guid)`,
 `compiled_mapping(source_guid)`, `compiled_allomorph_order(source_allomorph_guid)`, `sense(msa_guid)`,
-and `adhoc_other(target_guid)`; the DDL names them. Every column in that list exists in v10, so none
+and `adhoc_other(target_guid)`; the DDL names them. Every column in that list exists in v11, so none
 was dropped. The closure tables add an index on `ancestor_guid` for the descendants lookup.
 
 ### Frozen parser stats
@@ -793,7 +803,7 @@ GROUP BY o.kind, o.key;
 ## Reader rules
 
 - Check `PRAGMA application_id`, `PRAGMA user_version`, the matching metadata values, and
-  `complete=1` before reading facts. Schema v10 has no migration or upgrade path; rebuild from the exact
+  `complete=1` before reading facts. Schema v11 has no migration or upgrade path; rebuild from the exact
   Snapshot and context when the schema or model fingerprint differs.
 - Check `artifact_section` for every prerequisite. An unavailable ad hoc group section does not
   mean the source had no groups. A NULL `template_slot.compiled_order` means no final order was

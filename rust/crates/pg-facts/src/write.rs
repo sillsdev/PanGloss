@@ -493,6 +493,7 @@ where
             &form_segments,
             profile,
         )?;
+        crate::phonetic::insert(&transaction, grammar)?;
         crate::settings::insert_parser_config(&transaction, snapshot, grammar)?;
         crate::references::insert(
             &transaction,
