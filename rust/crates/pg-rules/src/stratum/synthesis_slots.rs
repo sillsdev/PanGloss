@@ -385,6 +385,13 @@ pub(super) fn guided_synth(
             o.mrule_app_index -= 1;
         }
         if is_compound {
+            // The trail's slot for a compound stays unspecified, so the rule that consumed this member is recorded on the member: two compounding rules that join the same shapes stay two words, as C#'s `_mruleApps` keeps them (Word.cs:610; #1142).
+            if let Some(member) = usize::try_from(w.non_head_app_index)
+                .ok()
+                .and_then(|at| o.non_heads_mut().get_mut(at))
+            {
+                member.trail.push(Some(id), None);
+            }
             o.non_head_app_index -= 1;
         }
         if let Some(recorder) = trace.mode().recorder() {

@@ -500,15 +500,18 @@ fn generate_with_pos_suffix(order: &str, non_heads: &[&str]) -> Vec<String> {
         r#"requiredPartsOfSpeech="posM""#,
     );
     let xml = grammar_xml(&[out_rule("rA", "posN"), out_rule("rB", "posM")], order)
+        // The suffix sits in a second stratum, so a compound word leaves the first stratum before anything reads its part of speech.
         .replace(
-            "</MorphologicalRuleDefinitions>",
-            &format!("{suf}</MorphologicalRuleDefinitions>"),
+            "</Stratum></Strata>",
+            &format!(
+                r#"</Stratum><Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="sufPosOnly"><Name>Late</Name><MorphologicalRuleDefinitions>{suf}</MorphologicalRuleDefinitions><LexicalEntries></LexicalEntries></Stratum></Strata>"#
+            ),
         )
         .replace(
             r#"<PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech>"#,
             r#"<PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech><PartOfSpeech id="posM"><Name>m</Name></PartOfSpeech>"#,
         )
-        .replace(" sufIll sufPl\"", " sufIll sufPl sufPosOnly\"");
+        ;
     let grammar = std::sync::Arc::new(load(&xml).expect("load grammar"));
     let morpher = Morpher::new(grammar.clone(), usize::MAX);
     let entry = |id: &str| {
