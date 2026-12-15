@@ -1,0 +1,50 @@
+[
+  {
+    "name": "indonesian",
+    "project": "inputs/indonesian/indonesian.xml",
+    "words": "inputs/indonesian/words.txt",
+    "comparator": "hermitcrab"
+  },
+  {
+    "name": "aweti",
+    "project": "inputs/aweti/aweti.xml",
+    "words": "inputs/aweti/words.txt",
+    "comparator": "hermitcrab"
+  },
+  {
+    "name": "amharic",
+    "project": "inputs/amharic/amharic.xml",
+    "words": "inputs/amharic/words.txt",
+    "comparator": "hermitcrab"
+  },
+  {
+    "name": "mbugwe",
+    "project": "inputs/mbugwe/mbugwe.xml",
+    "words": "inputs/mbugwe/words.txt",
+    "comparator": "hermitcrab"
+  },
+  {
+    "name": "sena",
+    "project": "inputs/sena/sena.xml",
+    "words": "inputs/sena/words.txt",
+    "comparator": "hermitcrab"
+  },
+  {
+    "name": "tam",
+    "project": "inputs/tam/tam.fwdata",
+    "words": "inputs/tam/words.txt",
+    "comparator": "hermitcrab"
+  },
+  {
+    "name": "swh",
+    "project": "inputs/swh/swh.fwdata",
+    "words": "inputs/swh/words.txt",
+    "comparator": "hermitcrab"
+  },
+  {
+    "name": "sme",
+    "project": "inputs/sme/sme.fwdata",
+    "words": "inputs/sme/words.txt",
+    "comparator": "hermitcrab"
+  }
+]
