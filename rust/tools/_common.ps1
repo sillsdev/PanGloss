@@ -3575,7 +3575,7 @@ function Invoke-PgUnderStileRun {
     )
     if ($env:PANGLOSS_SKIP_ADMIT -eq '1') { Write-Host '[pg] stile run: skipped (PANGLOSS_SKIP_ADMIT=1)'; return $null }
     if ($env:PANGLOSS_ADMITTED -eq '1') { Write-Host '[pg] stile run: skipped (already running under stile run)'; return $null }
-    if ($IsWindows -and -not $Runner) { Write-Host '[pg] stile run: skipped (Windows stile has no --class yet)'; return $null }
+    if ($IsWindows -and -not $Runner) { Write-Host '[pg] stile run: skipped (stile run --class is not on Windows yet; running unadmitted)'; return $null }
     if (-not $Runner) {
         if (-not (Get-Command stile -ErrorAction SilentlyContinue)) { Write-Host '[pg] stile run: skipped (stile not on PATH)'; return $null }
         $Runner = { param($StileArgs) & stile @StileArgs; $LASTEXITCODE }
