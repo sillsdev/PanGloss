@@ -530,7 +530,7 @@ Fields: Status; Blowup; Mechanism; Where; Gain; Parity; Memo/cache; Prior art; I
 ### reject-path-may-accept-first
 - **Status:** in-progress (PR #1290). Lever 1 of the suggest-verify reject-path research.
 - **Blowup it targets:** 96.7% of analysis allomorph calls are rejected by `may_accept`, yet each first copied the segments to clear stars (`star_segs`, about 12% of a verify) and planned optional runs (`optional_runs::plan`, about 4%).
-- **Mechanism:** run the pass first on the raw segments, reading each optional iterative segment through `Transduce::may_accept_keeping` as `star_segs` would have cleared it; copy and plan only on accept. Verdict and `pass_work` charge are identical, so analyses, order and work counters are unchanged.
+- **Mechanism:** run the pass first on the raw segments, reading each optional iterative segment as `star_segs` would have cleared it (since `check-star-borrow`, through `Transduce::clearing_stars`); copy and plan only on accept. Verdict and `pass_work` charge are identical, so analyses, order and work counters are unchanged.
 - **Measured (Linux callgrind, provisional):** tam prose rejects -15.37%, tam sweep words -1.39%, Swahili -0.89%; work identical per word on the seven manifest grammars and sme 2000. Windows verdict pending.
 - **Machine:** `AnalysisAffixProcessRule.cs:80-99` applies the rule without a recogniser prefilter pass or star copy; `sillsdev/machine#662` tracks adding the register-free recogniser pass.
 - **Issues:** sillsdev/PanGloss#1290; sillsdev/machine#662.
