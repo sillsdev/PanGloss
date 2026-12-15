@@ -77,14 +77,14 @@ pub fn handle(session: &Session, request: Request, ctx: &CallCtx<'_>) -> Respons
     handle_framed(session, request, ctx, None)
 }
 
-/// [`handle`] for a caller that takes a request's `partial` frames: `on_partial` is called, on the calling thread and
-/// before this returns, with each `Response::Partial` the op sends, and the return value is the final response. With
+/// [`handle`] for a caller that takes a request's `partial` frames: `on_partial` is called, on the calling thread or a
+/// timer thread and always before this returns, with each `Response::Partial` the op sends, and the return value is the final response. With
 /// `None` this is `handle`, and a request that asks for a partial frame is answered by its final one alone.
 pub fn handle_framed(
     session: &Session,
     request: Request,
     ctx: &CallCtx<'_>,
-    on_partial: Option<Box<dyn Fn(Response)>>,
+    on_partial: Option<Box<dyn Fn(Response) + Send + Sync>>,
 ) -> Response {
     let sink = on_partial.map(|send| {
         let (id, grammar_id, config_hash) = (

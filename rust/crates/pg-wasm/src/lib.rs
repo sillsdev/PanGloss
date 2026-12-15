@@ -30,6 +30,11 @@ pub struct PanGlossGrammar {
     marks: SpellingMarks,
 }
 
+thread_local! {
+    /// The `onPartial` function of the call now running on this thread; the sink the core is given holds no JS value, so it is `Send + Sync`.
+    static ON_PARTIAL: std::cell::RefCell<Option<js_sys::Function>> = const { std::cell::RefCell::new(None) };
+}
+
 #[wasm_bindgen]
 impl PanGlossGrammar {
     /// `xml` is a HermitCrab grammar document (`<HermitCrabInput>...`, e.g. the output of
@@ -217,31 +222,8 @@ impl PanGlossGrammar {
             .expect("the ready record serializes")
     }
 
-    /// Answers one request, a JSON object as `pangloss serve` reads per line, with one response JSON object: the same ops, answers and refusals as serve and `hc_service_call`, through the same dispatcher. Every refusal and failure is a response (`"type":"error"`); this never throws.
-    pub fn call(&self, request_json: &str) -> String {
-        self.call_framed(request_json, None)
-    }
-
-    /// [`call`](Self::call) for a request that asks for a first answer (`suggest` with `firstAnswerMs`): `on_partial` is called synchronously, before this returns, with each `{"type":"partial",...}` frame as JSON, and the return value is the final response. Run it in a worker to keep a page responsive; without a callback a request that asks for a partial frame gets its final one alone.
-    #[wasm_bindgen(js_name = callStaged)]
-    pub fn call_staged(&self, request_json: &str, on_partial: &js_sys::Function) -> String {
-        let on_partial = on_partial.clone();
-        self.call_framed(
-            request_json,
-            Some(Box::new(move |frame: String| {
-                let _ = on_partial.call1(&JsValue::NULL, &JsValue::from_str(&frame));
-            })),
-        )
-    }
-}
-
-impl PanGlossGrammar {
-    /// The dispatcher call both entry points share; `on_partial` gets each partial frame as JSON.
-    pub fn call_framed(
-        &self,
-        request_json: &str,
-        on_partial: Option<Box<dyn Fn(String)>>,
-    ) -> String {
+    /// Answers one request, a JSON object as `pangloss serve` reads per line, with one response JSON object: the same ops, answers and refusals as serve and `hc_service_call`, through the same dispatcher. Every refusal and failure is a response (`"type":"error"`); this never throws. A request that asks for a first answer (`suggest` with `firstAnswerMs`) calls `onPartial` with each `{"type":"partial",...}` frame as JSON, synchronously and before this returns; there is no timer thread here, so the frame is sent at the search's next poll, between two candidates (a screen build or one slow verdict can delay it). Without `onPartial` such a request gets its final frame alone. An exception in `onPartial` is dropped.
+    pub fn call(&self, request_json: &str, on_partial: Option<js_sys::Function>) -> String {
         let cancel = CancelToken::new();
         let ctx = CallCtx {
             cancel: &cancel,
@@ -252,14 +234,21 @@ impl PanGlossGrammar {
                 &self.session,
                 request,
                 &ctx,
-                on_partial.map(|send| {
-                    Box::new(move |frame: pg_service::Response| {
-                        send(serde_json::to_string(&frame).expect("a response serializes"));
-                    }) as Box<dyn Fn(pg_service::Response)>
+                on_partial.map(|function| {
+                    ON_PARTIAL.with(|slot| *slot.borrow_mut() = Some(function));
+                    Box::new(|frame: pg_service::Response| {
+                        let text = serde_json::to_string(&frame).expect("a response serializes");
+                        ON_PARTIAL.with(|slot| {
+                            if let Some(function) = slot.borrow().as_ref() {
+                                let _ = function.call1(&JsValue::NULL, &JsValue::from_str(&text));
+                            }
+                        });
+                    }) as Box<dyn Fn(pg_service::Response) + Send + Sync>
                 }),
             ),
             Err(refused) => *refused,
         };
+        ON_PARTIAL.with(|slot| *slot.borrow_mut() = None);
         serde_json::to_string(&response).expect("a response serializes")
     }
 }

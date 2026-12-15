@@ -1,5 +1,4 @@
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use pg_parse::EngineConfig;
 use serde_json::{json, Value};
@@ -14,37 +13,70 @@ fn session() -> Session {
     Session::open_hc_xml(GRAMMAR, EngineConfig::cli().with_work_cap(5_000_000)).unwrap()
 }
 
-fn ask(session: &Session, fields: Value) -> (Vec<Value>, Value) {
+/// Makes `firstAnswerMs` due the moment a request starts, so a partial frame is certain without a slow word.
+struct Due;
+
+impl Due {
+    fn now() -> Self {
+        SKEW_MS.store(10_000, std::sync::atomic::Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for Due {
+    fn drop(&mut self) {
+        SKEW_MS.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+type OnFrame = Box<dyn Fn(Response) + Send + Sync>;
+
+/// The frames before the final one, and the final one.
+fn ask_with(
+    session: &Session,
+    fields: Value,
+    token: &CancelToken,
+    on_frame: impl Fn(&Value) + Send + Sync + 'static,
+) -> (Vec<Value>, Value) {
     let mut line = fields;
     line["id"] = json!("s");
     line["op"] = json!("suggest");
-    let frames = Rc::new(RefCell::new(Vec::new()));
-    let seen = Rc::clone(&frames);
+    let frames = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&frames);
+    let sink: OnFrame = Box::new(move |frame: Response| {
+        let frame = serde_json::to_value(frame).unwrap();
+        seen.lock().unwrap().push(frame.clone());
+        on_frame(&frame);
+    });
     let last = match Request::from_value(line) {
         Ok(request) => handle_framed(
             session,
             request,
             &CallCtx {
-                cancel: &CancelToken::new(),
+                cancel: token,
                 marks: None,
             },
-            Some(Box::new(move |frame: Response| {
-                seen.borrow_mut().push(serde_json::to_value(frame).unwrap());
-            })),
+            Some(sink),
         ),
         Err(refused) => *refused,
     };
-    let frames = frames.borrow().clone();
+    let frames = frames.lock().unwrap().clone();
     (frames, serde_json::to_value(last).unwrap())
 }
 
+fn ask(session: &Session, fields: Value) -> (Vec<Value>, Value) {
+    ask_with(session, fields, &CancelToken::new(), |_| {})
+}
+
 #[test]
-fn a_request_without_the_field_gets_one_frame_and_no_stage() {
+fn a_request_without_the_field_gets_one_frame_and_a_repeat_is_the_same_bytes() {
     let session = session();
-    let (frames, last) = ask(&session, json!({"word": "kem"}));
+    let (frames, first) = ask(&session, json!({"word": "kem"}));
     assert!(frames.is_empty());
-    assert_eq!(last["type"], "result");
-    assert!(last.get("stage").is_none(), "{last}");
+    assert_eq!(first["type"], "result");
+    assert!(first.get("stage").is_none(), "{first}");
+    let (_, second) = ask(&session, json!({"word": "kem"}));
+    assert_eq!(first, second, "a kept answer is the answer it kept");
 }
 
 #[test]
@@ -59,40 +91,114 @@ fn a_request_that_finishes_before_the_first_answer_sends_only_the_final_frame() 
 }
 
 #[test]
-fn the_first_answer_is_sent_once_with_stage_1_and_what_was_found() {
+fn the_partial_comes_once_before_the_final_with_the_same_id() {
+    let session = session();
+    let _due = Due::now();
+    let (frames, last) = ask(
+        &session,
+        json!({"word": "kem", "firstAnswerMs": 5, "timeoutMs": 100}),
+    );
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    assert_eq!(frames[0]["type"], "partial");
+    assert_eq!(frames[0]["id"], "s");
+    assert_eq!(frames[0]["op"], "suggest");
+    assert_eq!(frames[0]["stage"], 1);
+    assert_eq!(frames[0]["results"][0]["stopReason"], "stage");
+    assert_eq!(frames[0]["results"][0]["complete"], false);
+    assert_eq!(last["type"], "result");
+    assert_eq!(last["id"], "s");
+    assert_eq!(last["stage"], 2);
+}
+
+#[test]
+fn a_kept_answer_is_the_final_frame_alone() {
+    let session = session();
+    let _ = ask(&session, json!({"word": "kem"}));
+    let _due = Due::now();
+    let (frames, last) = ask(
+        &session,
+        json!({"word": "kem", "firstAnswerMs": 5, "timeoutMs": 100}),
+    );
+    assert!(frames.is_empty());
+    assert_eq!(last["stage"], 2);
+    assert_eq!(last["results"][0]["complete"], true);
+}
+
+#[test]
+fn a_cancel_between_the_partial_and_the_final_ends_the_search_and_keeps_nothing() {
+    let session = session();
     let token = CancelToken::new();
-    let sent = Rc::new(RefCell::new(Vec::new()));
-    let seen = Rc::clone(&sent);
+    let trip = token.clone();
+    let _due = Due::now();
+    let (frames, last) = ask_with(
+        &session,
+        json!({"word": "kem", "firstAnswerMs": 5, "timeoutMs": 100}),
+        &token,
+        move |_| trip.cancel(),
+    );
+    assert_eq!(frames.len(), 1);
+    assert_eq!(last["type"], "result");
+    assert_eq!(last["results"][0]["stopReason"], "cancelled", "{last}");
+    assert_eq!(session.suggestions.lock().unwrap().len(), 0);
+}
+
+#[test]
+fn a_cancelled_request_is_never_answered_from_the_kept_answers() {
+    let session = session();
+    let _ = ask(&session, json!({"word": "kem"}));
+    let token = CancelToken::new();
+    token.cancel();
+    let (_, last) = ask_with(&session, json!({"word": "kem"}), &token, |_| {});
+    assert_eq!(last["results"][0]["stopReason"], "cancelled", "{last}");
+}
+
+#[test]
+fn a_failure_after_the_partial_is_the_terminal_error_frame() {
+    let session = session();
+    let _due = Due::now();
+    let (frames, last) = ask_with(
+        &session,
+        json!({"word": "kem", "firstAnswerMs": 5, "timeoutMs": 100}),
+        &CancelToken::new(),
+        |_| panic!("the host's writer failed"),
+    );
+    assert_eq!(frames.len(), 1);
+    assert_eq!(last["type"], "error");
+    assert_eq!(last["code"], "internal");
+    assert_eq!(last["id"], "s");
+}
+
+#[test]
+fn a_timer_sends_the_partial_while_the_search_is_busy_elsewhere() {
+    let token = CancelToken::new();
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&sent);
     let bounds = Bounds::unbounded(&token).with_partial(Some(PartialSink::new(move |body| {
-        seen.borrow_mut().push(serde_json::to_value(body).unwrap());
+        seen.lock()
+            .unwrap()
+            .push((Instant::now(), serde_json::to_value(body).unwrap()));
     })));
     let request: SuggestRequest =
-        serde_json::from_value(json!({"word": "kem", "firstAnswerMs": 5, "timeoutMs": 100}))
+        serde_json::from_value(json!({"word": "kem", "firstAnswerMs": 30, "timeoutMs": 100}))
             .unwrap();
-    let stage = Stage::of(&request, &bounds, "kem".to_string(), None).unwrap();
-    let group = || super::super::SuggestGroup {
-        language: None,
-        source: crate::Source::Grammar,
-        status: super::super::SuggestStatus::None,
-        max_edits_applied: 1,
-        suggestions: Vec::new(),
-        complete: false,
-        stop_reason: Some(crate::StopReason::Stage),
-        limits: Vec::new(),
-        candidates_tried: 0,
-        verified: 0,
-        screened_out: 0,
-    };
-    stage.checkpoint(Instant::now(), group);
-    assert!(sent.borrow().is_empty(), "before firstAnswerMs");
-    let old = Instant::now() - Duration::from_secs(1);
-    stage.checkpoint(old, group);
-    stage.checkpoint(old, group);
-    let sent = sent.borrow();
-    assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0]["stage"], 1);
-    assert_eq!(sent[0]["results"][0]["stopReason"], "stage");
-    assert_eq!(sent[0]["results"][0]["complete"], false);
+    let started = Instant::now();
+    let stage = Stage::of(&request, &bounds, "kem".to_string()).unwrap();
+    stage.set_screen(None);
+    while sent.lock().unwrap().is_empty() && started.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let frames = sent.lock().unwrap().clone();
+    assert_eq!(
+        frames.len(),
+        1,
+        "nothing polled the stage; the timer sent it"
+    );
+    let late = frames[0].0 - started;
+    assert!(late >= Duration::from_millis(30), "{late:?}");
+    assert!(late < Duration::from_millis(500), "{late:?}");
+    assert_eq!(frames[0].1["results"], json!([]), "nothing published yet");
+    drop(stage);
+    assert_eq!(sent.lock().unwrap().len(), 1);
 }
 
 #[test]

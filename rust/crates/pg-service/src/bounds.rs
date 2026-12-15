@@ -166,11 +166,11 @@ pub struct Bounds {
 /// The frame sink of one call: an op hands it the answer-so-far and the adapter writes it as a `partial` frame. It is
 /// the one place a frame leaves the core before the final response; serve, WASM and the C ABI differ only in what they pass.
 #[derive(Clone)]
-pub struct PartialSink(std::rc::Rc<dyn Fn(crate::AnswerBody)>);
+pub struct PartialSink(std::sync::Arc<dyn Fn(crate::AnswerBody) + Send + Sync>);
 
 impl PartialSink {
-    pub(crate) fn new(send: impl Fn(crate::AnswerBody) + 'static) -> Self {
-        Self(std::rc::Rc::new(send))
+    pub(crate) fn new(send: impl Fn(crate::AnswerBody) + Send + Sync + 'static) -> Self {
+        Self(std::sync::Arc::new(send))
     }
 
     pub(crate) fn send(&self, body: crate::AnswerBody) {

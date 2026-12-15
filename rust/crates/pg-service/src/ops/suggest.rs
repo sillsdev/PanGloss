@@ -283,7 +283,8 @@ pub fn describe() -> Value {
         "statuses": ["suggestions", "none", "accepted", "unknown-language"],
         "kinds": ["case", "diacritic", "edit", "script"],
         "errors": ERROR_CODES,
-        "stopReasons": StopReason::codes(&[StopReason::Deadline, StopReason::Cancelled, StopReason::MaxSuggestions, StopReason::WorkLimit]),
+        "stopReasons": StopReason::codes(&[StopReason::Deadline, StopReason::Cancelled, StopReason::MaxSuggestions, StopReason::WorkLimit, StopReason::Stage]),
+        "stages": true,
         "limits": {
             "maxSuggestions": MAX_SUGGESTIONS,
             "maxEdits": MAX_EDITS,
@@ -417,7 +418,10 @@ impl<'a> Search<'a> {
     /// Latches why the search must stop now, if it must.
     fn stop_now(&mut self) -> bool {
         if let Some(stage) = self.stage {
-            stage.checkpoint(self.started, || self.snapshot());
+            if stage.due() {
+                stage.publish(self.snapshot());
+                stage.emit();
+            }
         }
         if self.stop.is_none() {
             if self.bounds.is_cancelled() {
@@ -427,27 +431,6 @@ impl<'a> Search<'a> {
             }
         }
         self.stop.is_some()
-    }
-
-    /// The group as it stands, for a `partial` frame: not complete, stopped by `stage`.
-    fn snapshot(&self) -> SuggestGroup {
-        SuggestGroup {
-            language: self.language.clone(),
-            source: Source::Grammar,
-            status: if self.found.is_empty() {
-                SuggestStatus::None
-            } else {
-                SuggestStatus::Suggestions
-            },
-            max_edits_applied: self.max_edits,
-            suggestions: self.found.clone(),
-            complete: false,
-            stop_reason: Some(StopReason::Stage),
-            limits: self.limits.clone(),
-            candidates_tried: self.tried,
-            verified: self.verified,
-            screened_out: self.screened_out,
-        }
     }
 
     fn note(&mut self, limit: String) {
@@ -616,13 +599,14 @@ impl<'a> Search<'a> {
     fn run_tier<I: Iterator<Item = Candidate>>(&mut self, tier: I, later_tiers: bool) -> bool {
         let mut tier: Peekable<I> = tier.peekable();
         loop {
+            if self.stop_now() {
+                return false;
+            }
             let chunk: Vec<Candidate> = tier.by_ref().take(CHUNK).collect();
             if chunk.is_empty() {
                 return true;
             }
-            if self.stop_now() {
-                return false;
-            }
+            self.publish();
             let rejected = if self.screen != ScreenState::Used {
                 vec![false; chunk.len()]
             } else if let Some(rejected) = self.ball_rejects(&chunk) {
@@ -654,6 +638,7 @@ impl<'a> Search<'a> {
                     changes: self.swaps.clone(),
                     cost_units: candidate.cost,
                 });
+                self.publish();
                 if self.found.len() >= self.max {
                     let last = at + 1 == chunk.len() && tier.peek().is_none();
                     if self
@@ -718,6 +703,7 @@ fn search_language(
     let mut search = Search::new(session, bounds, screening, started, timeout, max);
     search.language.clone_from(&language);
     search.max_edits = max_edits;
+    search.publish();
     let group = |search: Search<'_>, status: SuggestStatus| {
         let stop_reason = search
             .stop
@@ -943,7 +929,8 @@ pub(crate) fn run(
     bounds: &Bounds,
 ) -> Result<SuggestAnswer, ErrorBody> {
     let key = stage::key_of(session, request, bounds);
-    if let Some(hit) = stage::lookup(session, &key) {
+    // A cancelled request is answered by the search, which stops at once, never by a hit.
+    if let Some(hit) = stage::lookup(session, &key).filter(|_| !bounds.is_cancelled()) {
         return Ok(SuggestAnswer {
             stage: request.first_answer_ms.map(|_| 2),
             ..(*hit).clone()
@@ -986,6 +973,7 @@ fn run_pooled(
         None => vec![None],
         Some(set) => set.iter().map(|tag| Some(tag.as_str())).collect(),
     };
+    let stage = stage::Stage::of(request, bounds, request.word.nfc().collect());
     let mut held: Vec<(Option<String>, SpellingSource<'_>)> = Vec::new();
     for tag in order {
         let entry = match tag {
@@ -1023,7 +1011,9 @@ fn run_pooled(
         }
         None => None,
     };
-    let stage = stage::Stage::of(request, bounds, request.word.nfc().collect(), screen);
+    if let Some(stage) = &stage {
+        stage.set_screen(screen);
+    }
     let mut results = Vec::new();
     if held.is_empty() {
         results.push(SuggestGroup {

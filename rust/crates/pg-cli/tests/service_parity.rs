@@ -128,7 +128,7 @@ fn wasm(xml: &str, sources: &str) -> (String, Vec<String>) {
         .unwrap_or_else(|refused| panic!("sources hold: {}", refused.message));
     let answers = REQUESTS
         .iter()
-        .map(|request| grammar.call(request))
+        .map(|request| grammar.call(request, None))
         .collect();
     (grammar.ready(), answers)
 }

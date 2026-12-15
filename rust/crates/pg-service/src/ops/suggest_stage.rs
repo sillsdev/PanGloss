@@ -1,11 +1,14 @@
 //! Staged `suggest`: the first-answer frame and the finished-answer cache.
 
-use std::cell::{Cell, RefCell};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use web_time::{Duration, Instant};
 
-use super::{ScreenState, SuggestAnswer, SuggestGroup, SuggestRequest};
+use super::{
+    ScreenState, Search, Source, StopReason, SuggestAnswer, SuggestGroup, SuggestRequest,
+    SuggestStatus,
+};
 use crate::bounds::{Bounds, PartialSink};
 use crate::suggest_cache::SuggestKey;
 use crate::{AnswerBody, Session};
@@ -15,48 +18,52 @@ pub const RECOMMENDED_FIRST_ANSWER_MS: u64 = 1_000;
 /// The `timeoutMs` that `ready.suggestStaging` recommends.
 pub const RECOMMENDED_TIMEOUT_MS: u64 = 3_000;
 
-/// One request's stage-1 state, shared by its language searches.
-pub(super) struct Stage {
-    at: Duration,
-    sink: PartialSink,
-    sent: Cell<bool>,
-    word: String,
+/// What a `partial` frame is built from: the groups the search has published so far.
+struct State {
+    sent: bool,
+    done: bool,
     screen: Option<ScreenState>,
-    prior: RefCell<Vec<SuggestGroup>>,
+    prior: Vec<SuggestGroup>,
+    current: Option<SuggestGroup>,
 }
 
-impl Stage {
-    /// `None` unless the request asked for a first answer and the call can carry one.
-    pub(super) fn of(
-        request: &SuggestRequest,
-        bounds: &Bounds,
-        word: String,
-        screen: Option<ScreenState>,
-    ) -> Option<Self> {
-        let at = Duration::from_millis(request.first_answer_ms?);
-        Some(Self {
-            at,
-            sink: bounds.partial()?.clone(),
-            sent: Cell::new(false),
-            word,
-            screen,
-            prior: RefCell::new(Vec::new()),
-        })
+struct Shared {
+    at: Duration,
+    started: Instant,
+    sink: PartialSink,
+    word: String,
+    state: Mutex<State>,
+    /// `State::sent`, readable without the lock on the search's hot path.
+    sent: AtomicBool,
+    wake: Condvar,
+}
+
+#[cfg(test)]
+static SKEW_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+impl Shared {
+    fn elapsed(&self) -> Duration {
+        #[cfg(test)]
+        let skew = Duration::from_millis(SKEW_MS.load(std::sync::atomic::Ordering::Relaxed));
+        #[cfg(not(test))]
+        let skew = Duration::ZERO;
+        self.started.elapsed() + skew
     }
 
-    /// A language's finished group, kept for the snapshot of the languages after it.
-    pub(super) fn finished(&self, group: &SuggestGroup) {
-        self.prior.borrow_mut().push(group.clone());
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Sends stage 1 once, when `firstAnswerMs` has passed. `current` is built only then.
-    pub(super) fn checkpoint(&self, started: Instant, current: impl FnOnce() -> SuggestGroup) {
-        if self.sent.get() || started.elapsed() < self.at {
+    /// Sends stage 1 if it is due and not yet sent, under the lock, so `finish` waits for a frame in flight.
+    fn emit_if_due(&self) {
+        let mut state = self.lock();
+        if state.sent || state.done || self.elapsed() < self.at {
             return;
         }
-        self.sent.set(true);
-        let mut results = self.prior.borrow().clone();
-        results.push(current());
+        state.sent = true;
+        self.sent.store(true, Ordering::Relaxed);
+        let mut results = state.prior.clone();
+        results.extend(state.current.clone());
         let max_edits_applied = results
             .iter()
             .map(|g| g.max_edits_applied)
@@ -64,11 +71,138 @@ impl Stage {
             .unwrap_or(0);
         self.sink.send(AnswerBody::Suggest(SuggestAnswer {
             word: self.word.clone(),
-            screen: self.screen,
+            screen: state.screen,
             max_edits_applied,
             results,
             stage: Some(1),
         }));
+    }
+
+    fn finish(&self) {
+        self.lock().done = true;
+        self.wake.notify_all();
+    }
+
+    /// The timer thread: sleeps to `firstAnswerMs` whatever the search is doing, then sends stage 1.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn keep_time(&self) {
+        let mut state = self.lock();
+        while !state.sent && !state.done {
+            let left = self.at.saturating_sub(self.elapsed());
+            if left.is_zero() {
+                drop(state);
+                self.emit_if_due();
+                return;
+            }
+            state = self
+                .wake
+                .wait_timeout(state, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+}
+
+/// One request's stage-1 state: a timer sends it at `firstAnswerMs`, or the search's next poll where no thread exists.
+pub(super) struct Stage {
+    shared: Arc<Shared>,
+    timer: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Stage {
+    /// `None` unless the request asked for a first answer and the call can carry one.
+    pub(super) fn of(request: &SuggestRequest, bounds: &Bounds, word: String) -> Option<Self> {
+        let shared = Arc::new(Shared {
+            at: Duration::from_millis(request.first_answer_ms?),
+            started: Instant::now(),
+            sink: bounds.partial()?.clone(),
+            word,
+            state: Mutex::new(State {
+                sent: false,
+                done: false,
+                screen: None,
+                prior: Vec::new(),
+                current: None,
+            }),
+            sent: AtomicBool::new(false),
+            wake: Condvar::new(),
+        });
+        shared.emit_if_due();
+        #[cfg(not(target_arch = "wasm32"))]
+        let timer = {
+            let timed = Arc::clone(&shared);
+            std::thread::Builder::new()
+                .name("suggest-stage".to_string())
+                .spawn(move || timed.keep_time())
+                .ok()
+        };
+        #[cfg(target_arch = "wasm32")]
+        let timer = None;
+        Some(Self { shared, timer })
+    }
+
+    pub(super) fn set_screen(&self, screen: Option<ScreenState>) {
+        self.shared.lock().screen = screen;
+    }
+
+    /// The running group as it stands.
+    pub(super) fn publish(&self, group: SuggestGroup) {
+        self.shared.lock().current = Some(group);
+    }
+
+    /// A language's finished group, kept for the snapshot of the languages after it.
+    pub(super) fn finished(&self, group: &SuggestGroup) {
+        let mut state = self.shared.lock();
+        state.current = None;
+        state.prior.push(group.clone());
+    }
+
+    /// Whether `firstAnswerMs` has passed with stage 1 not yet sent: the search publishes, then calls `emit`.
+    pub(super) fn due(&self) -> bool {
+        self.shared.elapsed() >= self.shared.at && !self.shared.sent.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn emit(&self) {
+        self.shared.emit_if_due();
+    }
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        self.shared.finish();
+        if let Some(timer) = self.timer.take() {
+            let _ = timer.join();
+        }
+    }
+}
+
+impl Search<'_> {
+    /// The group as it stands, for a `partial` frame: not complete, stopped by `stage`.
+    pub(super) fn snapshot(&self) -> SuggestGroup {
+        SuggestGroup {
+            language: self.language.clone(),
+            source: Source::Grammar,
+            status: if self.found.is_empty() {
+                SuggestStatus::None
+            } else {
+                SuggestStatus::Suggestions
+            },
+            max_edits_applied: self.max_edits,
+            suggestions: self.found.clone(),
+            complete: false,
+            stop_reason: Some(StopReason::Stage),
+            limits: self.limits.clone(),
+            candidates_tried: self.tried,
+            verified: self.verified,
+            screened_out: self.screened_out,
+        }
+    }
+
+    /// Hands the stage timer what this group has found, so a `partial` frame never waits on the search.
+    pub(super) fn publish(&self) {
+        if let Some(stage) = self.stage {
+            stage.publish(self.snapshot());
+        }
     }
 }
 
