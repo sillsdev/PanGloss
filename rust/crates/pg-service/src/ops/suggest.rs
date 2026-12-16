@@ -224,6 +224,13 @@ pub struct SuggestGroup {
     pub verified: u64,
     /// Candidates the screen proved unparsable; 0 on a build without it.
     pub screened_out: u64,
+    /// Edit candidates a `costTable` search made and priced, each with one table lookup; 0 without a table.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub candidates_made: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 pub use super::suggest_screen::ScreenState;
@@ -337,6 +344,7 @@ struct Search<'a> {
     work: Option<u64>,
     verified: u64,
     screened_out: u64,
+    made: u64,
     stop: Option<StopReason>,
     /// Why the cost pool lost candidates (its generation was cut, or it reached its cap), when it did: the answer is then incomplete, as the uncosted lazy edit-2 tier's is when its deadline passes.
     pool_cut: Option<StopReason>,
@@ -382,6 +390,7 @@ impl<'a> Search<'a> {
             work: None,
             verified: 0,
             screened_out: 0,
+            made: 0,
             stop: None,
             pool_cut: None,
             more_after_full: false,
@@ -721,6 +730,7 @@ fn search_language(
             candidates_tried: search.tried,
             verified: search.verified,
             screened_out: search.screened_out,
+            candidates_made: search.made,
         }
     };
 
@@ -930,6 +940,7 @@ fn run_pooled(
             candidates_tried: 0,
             verified: 0,
             screened_out: 0,
+            candidates_made: 0,
         });
     }
     for (language, source) in held {

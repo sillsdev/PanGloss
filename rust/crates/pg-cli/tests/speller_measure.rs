@@ -716,6 +716,8 @@ struct Tier {
     deadline: usize,
     /// Requests that stopped on `work_limit`: the `maxCandidates` bound, or a `costTable` pool at its cap.
     work_cap: usize,
+    /// Sum of `candidatesMade`, the edits a costed search generated and priced.
+    made: u64,
     /// Per typo, in the order asked: its index, top-1 and top-5 hits and latency, for paired differences between arms.
     per_typo: Vec<(usize, bool, bool, f64)>,
     more_behind: usize,
@@ -797,6 +799,7 @@ fn record(
     let stopped_on_deadline = group["stopReason"] == "deadline";
     tier.deadline += usize::from(stopped_on_deadline);
     tier.work_cap += usize::from(group["stopReason"] == "work_limit");
+    tier.made += group["candidatesMade"].as_u64().unwrap_or(0);
     tier.more_behind += usize::from(group["complete"] != true && !stopped_on_deadline);
     tier.tried += group["candidatesTried"].as_u64().unwrap_or(0);
     tier.screened_out += group["screenedOut"].as_u64().unwrap_or(0);
@@ -1198,7 +1201,7 @@ fn paired_row(name: &str, stream: &str, edits: &str, a: &Tier, b: &Tier) -> Stri
         .collect();
     let n = pairs.len() as f64;
     if pairs.is_empty() {
-        return format!("| {name} | {stream} | {edits} | 0 | | | | | | no |\n");
+        return format!("| {name} | {stream} | {edits} | 0 | | | | | | | | no |\n");
     }
     let diffs: Vec<f64> = pairs
         .iter()
@@ -1222,7 +1225,7 @@ fn paired_row(name: &str, stream: &str, edits: &str, a: &Tier, b: &Tier) -> Stri
     let stopped = |t: &Tier| (t.deadline + t.work_cap) as f64 / t.n.max(1) as f64;
     let judged = stopped(a) < 0.02 && stopped(b) < 0.02;
     format!(
-        "| {name} | {stream} | {edits} | {} | {mean:+.1} ({:+.1} to {:+.1}) | {:.1} / {:.1} | {gained} / {lost} | {:+.1}% | {} / {} | {} |\n",
+        "| {name} | {stream} | {edits} | {} | {mean:+.1} ({:+.1} to {:+.1}) | {:.1} / {:.1} | {gained} / {lost} | {:+.1}% | {} / {} | {} | {} | {} |\n",
         pairs.len(),
         mean - half,
         mean + half,
@@ -1231,6 +1234,8 @@ fn paired_row(name: &str, stream: &str, edits: &str, a: &Tier, b: &Tier) -> Stri
         100.0 * (p50b - p50a) / p50a,
         pct(a.deadline + a.work_cap, a.n),
         pct(b.deadline + b.work_cap, b.n),
+        b.made / b.n.max(1) as u64,
+        format!("{} / {}", a.tried / a.n.max(1) as u64, b.tried / b.n.max(1) as u64),
         if judged { "yes" } else { "no" },
     )
 }
@@ -1268,7 +1273,7 @@ fn table_comparison(rows: &[GrammarRow]) -> String {
     if out.is_empty() {
         return out;
     }
-    out += "\n### Paired differences, with table minus without\n\n| grammar | stream | edits | paired typos | top-1 diff pts (95% CI) | top-1 SE of each arm | top-5 gained / lost | p50 change | stopped on deadline or work cap (without / with) | judged |\n|---|---|---|---|---|---|---|---|---|---|\n";
+    out += "\n### Paired differences, with table minus without\n\n| grammar | stream | edits | paired typos | top-1 diff pts (95% CI) | top-1 SE of each arm | top-5 gained / lost | p50 change | stopped on deadline or work cap (without / with) | edits made per request (with) | tried per request (without / with) | judged |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n";
     for with in rows.iter().filter(|r| r.table.is_some()) {
         let Some(without) = rows.iter().find(|r| {
             r.name == with.name && r.stream == with.stream && r.table.is_none() && !r.baseline
@@ -1397,6 +1402,8 @@ fn speller_measure_harness_runs_on_the_fixture_grammar() {
         baseline: true,
         keyboard: None,
         table: true,
+        unit_table: false,
+        max_candidates: 0,
     };
     let real = parse_real_typos(
         "# comment\nkt\tkat\t#_del1\nkaat\tkat\t#_add1\ntkaa\ttaka\t#_trans\nnone\ttaka\n",
@@ -1451,6 +1458,8 @@ fn tamil99_has_no_table_arm_and_has_sign_keys() {
         baseline: false,
         keyboard: None,
         table: true,
+        unit_table: false,
+        max_candidates: 0,
     };
     assert!(keyboard_table(&cfg, "tam").is_none());
     assert!(keyboard_table(&cfg, "swh").is_some());
@@ -1503,6 +1512,8 @@ fn real_stream_runs_only_on_the_sme_tag() {
         baseline: false,
         keyboard: None,
         table: false,
+        unit_table: false,
+        max_candidates: 0,
     };
     let real = parse_real_typos("kt\tkat\t#_del1\n");
     let rows = measure(
@@ -1623,6 +1634,8 @@ fn keyboard_stream_repeats_its_numbers_for_a_seed() {
             baseline: false,
             keyboard: keyboard.map(str::to_string),
             table: false,
+            unit_table: false,
+            max_candidates: 0,
         };
         measure(
             "fixture",

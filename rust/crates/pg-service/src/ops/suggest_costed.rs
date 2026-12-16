@@ -90,6 +90,7 @@ impl Search<'_> {
     }
 
     fn note_pool(&mut self, pool: &candidates::CostedPool) {
+        self.made += pool.generated;
         if pool.capped {
             self.note("cost_candidates_capped".to_string());
         }

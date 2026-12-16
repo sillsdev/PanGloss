@@ -5017,6 +5017,12 @@
     "SuggestGroup": {
       "description": "One language's answer.",
       "properties": {
+        "candidatesMade": {
+          "description": "Edit candidates a `costTable` search made and priced, each with one table lookup; 0 without a table.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "candidatesTried": {
           "description": "Candidates the search reached, screened out or verified.",
           "format": "uint64",

@@ -197,6 +197,7 @@ fn search_of<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search
         work: None,
         verified: 0,
         screened_out: 0,
+        made: 0,
         stop: None,
         pool_cut: None,
         more_after_full: false,

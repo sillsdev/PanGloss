@@ -1836,6 +1836,10 @@ export interface SuggestAnswer {
  */
 export interface SuggestGroup {
   /**
+   * Edit candidates a `costTable` search made and priced, each with one table lookup; 0 without a table.
+   */
+  candidatesMade?: number;
+  /**
    * Candidates the search reached, screened out or verified.
    */
   candidatesTried: number;

@@ -150,6 +150,7 @@ fn a_deadline_that_cuts_the_pool_loses_only_the_costliest() {
         work: None,
         verified: 0,
         screened_out: 0,
+        made: 0,
         stop: None,
         pool_cut: None,
         more_after_full: false,
@@ -252,6 +253,7 @@ fn search<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search<'a
         work: None,
         verified: 0,
         screened_out: 0,
+        made: 0,
         stop: None,
         pool_cut: None,
         more_after_full: false,
@@ -445,6 +447,7 @@ fn max_candidates_stops_a_costed_search_by_count() {
         search.work = work;
         search.run_costed(("vom", &alphabet, &seen), (&costing, 2), &mut |_| false);
         let words: Vec<String> = search.found.iter().map(|s| s.word.clone()).collect();
+        assert!(search.made > 0);
         (words, search.pool_cut, search.limits.clone())
     };
     let (all, cut, _) = run(None);

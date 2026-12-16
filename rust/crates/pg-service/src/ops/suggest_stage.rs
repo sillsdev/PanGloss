@@ -231,6 +231,7 @@ impl Search<'_> {
             candidates_tried: self.tried,
             verified: self.verified,
             screened_out: self.screened_out,
+            candidates_made: self.made,
         }
     }
 
