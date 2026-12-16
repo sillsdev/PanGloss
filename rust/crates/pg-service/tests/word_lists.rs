@@ -370,7 +370,7 @@ fn fieldworks_correct_words_are_offered_and_incorrect_ones_never() {
 
 /// Measures the cost of a 10,000-word list on `suggest`; run with `--ignored --nocapture`.
 #[test]
-#[ignore = "a measurement, not a gate"]
+#[ignore = "a timing measurement; runner: cargo nextest run -p pg-service --cargo-profile pg-test-local --run-ignored only -E 'test(suggest_with_a_10k)' --no-capture"]
 fn suggest_with_a_10k_word_list_stays_inside_the_budget() {
     let session = session();
     let words: Vec<String> = (0..10_000)
