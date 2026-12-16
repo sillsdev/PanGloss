@@ -656,6 +656,26 @@ fn ids_meet(a: &Option<Vec<u32>>, b: &Option<Vec<u32>>) -> bool {
     }
 }
 
+/// Whether a segment equal to `target` could satisfy the environment node `env` (a node that is not a plain class or segment always can).
+pub(super) fn env_meets_target(
+    g: &Grammar,
+    table: &CharDefTable,
+    env: &PatternNode,
+    target: Option<&PatternNode>,
+) -> bool {
+    let Some(t) = target else { return true };
+    match env {
+        PatternNode::Context(_) | PatternNode::CharDef(_) => {
+            node_full_lanes(g, table, env)
+                .iter()
+                .zip(node_full_lanes(g, table, t))
+                .all(|(a, b)| a & b != 0)
+                && ids_meet(&pattern_ids(g, table, env), &pattern_ids(g, table, t))
+        }
+        _ => true,
+    }
+}
+
 /// Whether one application of deletion subrule `sr` can delete two adjacent copies of its target (a run), so undoing it needs any number of copies at a place. Boundaries in the environment are transparent; anything unusual is taken as run-capable.
 pub(crate) fn run_capable(
     g: &Grammar,
@@ -669,19 +689,8 @@ pub(crate) fn run_capable(
         }
         _ => true,
     };
-    let meets = |env: &PatternNode, target: Option<&PatternNode>| -> bool {
-        let Some(t) = target else { return true };
-        match env {
-            PatternNode::Context(_) | PatternNode::CharDef(_) => {
-                node_full_lanes(g, table, env)
-                    .iter()
-                    .zip(node_full_lanes(g, table, t))
-                    .all(|(a, b)| a & b != 0)
-                    && ids_meet(&pattern_ids(g, table, env), &pattern_ids(g, table, t))
-            }
-            _ => true,
-        }
-    };
+    let meets =
+        |env: &PatternNode, target: Option<&PatternNode>| env_meets_target(g, table, env, target);
     // A copy of the target can stand next to the target on this side: the environment's segments nearest the target, past boundaries, meet the target's segments pairwise (an empty side always can).
     let side_ok = |env: Option<&Pattern>, from_end: bool| -> bool {
         let Some(p) = env else { return true };

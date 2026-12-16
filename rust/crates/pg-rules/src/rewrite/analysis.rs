@@ -5,6 +5,7 @@ use super::analysis_narrowing::{
 use super::deletion_star::{star_bound, StarFacts};
 use super::env::{compile_env_analysis, compile_lane_fst, compile_lane_fst_grouped};
 use super::gating::{classify, del_reapps, reapply_deletion, Kind};
+use super::joint_deletion::{joint_cached, joint_uncached};
 use super::mut_shape::MutShape;
 use super::{dir_of, reverse};
 use crate::stats::PRuleStatsCtx;
@@ -144,6 +145,15 @@ pub fn analyze_with(
         }
     }
 
+    applied |= joint_uncached(
+        g,
+        table,
+        table_id,
+        rule,
+        star_facts.as_ref(),
+        prune,
+        &mut ms,
+    );
     let result = if applied {
         vec![ms.to_shape()]
     } else {
@@ -313,6 +323,7 @@ pub(crate) fn analyze_cached(
         }
     }
 
+    applied |= joint_cached(g, table, rule, &pc.joint, &pc.subrules, prune, &mut ms);
     let result = if applied {
         vec![ms.to_shape()]
     } else {
@@ -463,6 +474,15 @@ pub fn analyze_traced(
         }
     }
 
+    applied |= joint_uncached(
+        g,
+        table,
+        table_id,
+        rule,
+        star_facts.as_ref(),
+        prune,
+        &mut ms,
+    );
     let result = if applied {
         vec![ms.to_shape()]
     } else {
@@ -644,6 +664,7 @@ pub fn analyze_cached_traced(
         }
     }
 
+    applied |= joint_cached(g, table, rule, &pc.joint, &pc.subrules, prune, &mut ms);
     let result = if applied {
         vec![ms.to_shape()]
     } else {

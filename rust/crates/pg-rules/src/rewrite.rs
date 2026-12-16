@@ -26,6 +26,7 @@ pub mod analysis_narrowing;
 pub mod deletion_star;
 pub mod env;
 pub mod gating;
+pub mod joint_deletion;
 pub mod mut_shape;
 pub mod prule_cache;
 pub mod synthesis;
