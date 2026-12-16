@@ -32,6 +32,8 @@ struct Config {
     table: bool,
     /// Also run a table that costs every edit 1.0 (`SPELLER_MEASURE_UNIT_TABLE`): the costed search with nothing cheaper than the default, which separates the costed path's own price from the price of 0.5-cost neighbours.
     unit_table: bool,
+    /// Whether to measure two-edit typos (`SPELLER_MEASURE_E2`, default on); off, the E2 rows are empty.
+    edit_two: bool,
     /// `maxCandidates` on every request (`SPELLER_MEASURE_MAX_CANDIDATES`, 0 = none): a work bound that does not depend on the clock.
     max_candidates: u64,
 }
@@ -59,6 +61,7 @@ impl Config {
             keyboard: std::env::var("SPELLER_MEASURE_KEYBOARD").ok(),
             table: num("SPELLER_MEASURE_TABLE", 0) != 0,
             unit_table: num("SPELLER_MEASURE_UNIT_TABLE", 0) != 0,
+            edit_two: num("SPELLER_MEASURE_E2", 1) != 0,
             max_candidates: num("SPELLER_MEASURE_MAX_CANDIDATES", 0),
         }
     }
@@ -842,6 +845,7 @@ fn record(
 #[allow(clippy::too_many_arguments)]
 fn run_tier(
     serve: &mut Serve,
+    arm_serves: &mut [Serve],
     cases: &[Case],
     stream: Stream,
     typist: &Typist,
@@ -905,7 +909,7 @@ fn run_tier(
             if let Some((table, _)) = &arm.table {
                 req["costTable"] = table.clone();
             }
-            let a = serve.ask(req);
+            let a = arm_serves[i].ask(req);
             let ms = started.elapsed().as_secs_f64() * 1000.0;
             record(tier, &a, ms, original, tag.as_deref(), asked);
         }
@@ -1093,6 +1097,8 @@ fn measure(
             )),
         });
     }
+    // One serve per arm, so no arm's word verdicts warm another's: a shared session lets whichever arm asks first pay for every verification and the rest read them from the verdict cache.
+    let mut arm_serves: Vec<Serve> = arms.iter().map(|_| Serve::start(project)).collect();
     let mut rows = Vec::new();
     for (index, &stream) in streams.iter().enumerate() {
         // Reseeded per stream so a stream's typos do not depend on which streams ran before it; every arm asks the same typos.
@@ -1103,10 +1109,30 @@ fn measure(
             &generated
         };
         let e1s = run_tier(
-            &mut serve, cases, stream, &typist, 1, &arms, cfg, &mut rng, &alphabet, pool,
+            &mut serve,
+            &mut arm_serves,
+            cases,
+            stream,
+            &typist,
+            1,
+            &arms,
+            cfg,
+            &mut rng,
+            &alphabet,
+            pool,
         );
         let e2s = run_tier(
-            &mut serve, cases, stream, &typist, 2, &arms, cfg, &mut rng, &alphabet, pool,
+            &mut serve,
+            &mut arm_serves,
+            if cfg.edit_two { cases } else { &[] },
+            stream,
+            &typist,
+            2,
+            &arms,
+            cfg,
+            &mut rng,
+            &alphabet,
+            pool,
         );
         for ((arm, e1), e2) in arms.iter().zip(e1s).zip(e2s) {
             for (label, t) in [("E1", &e1), ("E2", &e2)] {
@@ -1235,7 +1261,13 @@ fn paired_row(name: &str, stream: &str, edits: &str, a: &Tier, b: &Tier) -> Stri
         pct(a.deadline + a.work_cap, a.n),
         pct(b.deadline + b.work_cap, b.n),
         b.made / b.n.max(1) as u64,
-        format!("{} / {}", a.tried / a.n.max(1) as u64, b.tried / b.n.max(1) as u64),
+        format!(
+            "{} / {}, verified {} / {}",
+            a.tried / a.n.max(1) as u64,
+            b.tried / b.n.max(1) as u64,
+            a.verified / a.n.max(1) as u64,
+            b.verified / b.n.max(1) as u64
+        ),
         if judged { "yes" } else { "no" },
     )
 }
@@ -1291,7 +1323,7 @@ fn table_comparison(rows: &[GrammarRow]) -> String {
         }
     }
     format!(
-        "\n## Keyboard cost table against none\n\nEach typo was asked twice back to back, in alternating order, once without a `costTable` and once with the table of the layout the `keyboard` stream types on (QWERTY: en-windows; AZERTY: fr-windows; no table for Tamil99). Judge a row only when both deadline rates are about 0%: a search the deadline cut short loses candidates in a load-dependent way.\n\n| grammar | stream | edits | typos | top-1 without | top-1 with | top-5 without | top-5 with | p50 ms without | p50 ms with | p50 change | deadline without | deadline with |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n{out}"
+        "\n## Keyboard cost table against none\n\nEach typo was asked of every arm back to back, in rotating order, each arm in its own `serve` session (a shared session lets the arm that asks first pay for every verification and the rest read them from the verdict cache),  once without a `costTable` and once with the table of the layout the `keyboard` stream types on (QWERTY: en-windows; AZERTY: fr-windows; no table for Tamil99). Judge a row only when both deadline rates are about 0%: a search the deadline cut short loses candidates in a load-dependent way.\n\n| grammar | stream | edits | typos | top-1 without | top-1 with | top-5 without | top-5 with | p50 ms without | p50 ms with | p50 change | deadline without | deadline with |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n{out}"
     )
 }
 
@@ -1403,6 +1435,7 @@ fn speller_measure_harness_runs_on_the_fixture_grammar() {
         keyboard: None,
         table: true,
         unit_table: false,
+        edit_two: true,
         max_candidates: 0,
     };
     let real = parse_real_typos(
@@ -1459,6 +1492,7 @@ fn tamil99_has_no_table_arm_and_has_sign_keys() {
         keyboard: None,
         table: true,
         unit_table: false,
+        edit_two: true,
         max_candidates: 0,
     };
     assert!(keyboard_table(&cfg, "tam").is_none());
@@ -1513,6 +1547,7 @@ fn real_stream_runs_only_on_the_sme_tag() {
         keyboard: None,
         table: false,
         unit_table: false,
+        edit_two: true,
         max_candidates: 0,
     };
     let real = parse_real_typos("kt\tkat\t#_del1\n");
@@ -1635,6 +1670,7 @@ fn keyboard_stream_repeats_its_numbers_for_a_seed() {
             keyboard: keyboard.map(str::to_string),
             table: false,
             unit_table: false,
+            edit_two: true,
             max_candidates: 0,
         };
         measure(
