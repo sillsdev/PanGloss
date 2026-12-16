@@ -160,7 +160,7 @@ fn suggestions(reply: &Value) -> Value {
 fn stopping_at_max_gives_the_answer_of_a_search_that_cannot_stop() {
     let session = session();
     let mut stopped_early = 0;
-    let mut two_beat_one = 0;
+    let mut two_beat_one = 0usize;
     for seed in 1..=SEEDS {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let file = weights(&mut rng);
@@ -200,6 +200,15 @@ fn stopping_at_max_gives_the_answer_of_a_search_that_cannot_stop() {
                     suggestions(&never),
                     "seed {seed}, counts {counted}, request {request}\nstops {stops}\nnever {never}\nweights:\n{file}"
                 );
+                if counted {
+                    let edits: Vec<u64> = stops["results"][0]["suggestions"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|s| s["edits"].as_u64())
+                        .collect();
+                    two_beat_one += usize::from(edits.windows(2).any(|w| w[0] > w[1]));
+                }
                 stopped_early +=
                     usize::from(stops["results"][0]["stopReason"] == "max_suggestions");
             }
