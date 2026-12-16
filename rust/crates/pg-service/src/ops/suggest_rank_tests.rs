@@ -366,3 +366,67 @@ fn a_penalty_stops_below_the_next_distinct_cost_and_at_max_cost() {
         .collect();
     assert_eq!(costs, vec![0, 900_000, 1_100_000, 1_500_000, 2_000_000]);
 }
+
+#[test]
+fn counts_never_move_a_candidate_across_a_tier_even_when_a_table_prices_edit_2_lower() {
+    use super::super::{SuggestAnswer, SuggestGroup, SuggestStatus, Suggestion};
+    let suggestion = |word: &str, edits, cost_units, penalty_units| Suggestion {
+        word: word.to_string(),
+        kind: SuggestionKind::Edit,
+        edits,
+        changes: Vec::new(),
+        source: None,
+        cost_units,
+        penalty_units,
+    };
+    let mut answer = SuggestAnswer {
+        word: "x".into(),
+        screen: None,
+        max_edits_applied: 2,
+        results: vec![SuggestGroup {
+            language: None,
+            source: crate::Source::Grammar,
+            status: SuggestStatus::Suggestions,
+            max_edits_applied: 2,
+            // The table prices the edit-2 word below the edit-1 word; the search sent edit-1 first.
+            suggestions: vec![
+                suggestion("one", 1, 800_000, 500_000),
+                suggestion("two", 2, 300_000, 0),
+            ],
+            complete: true,
+            stop_reason: None,
+            limits: Vec::new(),
+            candidates_tried: 2,
+            verified: 2,
+            screened_out: 0,
+        }],
+        stage: None,
+    };
+    super::rank(&mut answer, None);
+    let words: Vec<&str> = answer.results[0]
+        .suggestions
+        .iter()
+        .map(|s| s.word.as_str())
+        .collect();
+    assert_eq!(words, vec!["one", "two"]);
+}
+
+#[test]
+fn with_a_cost_table_and_two_edits_counts_keep_the_tier_order() {
+    let session = open(XML);
+    let tiers = |session: &Session| -> Vec<u64> {
+        let mut req = json!({"word": "vom", "maxEdits": 2, "costTable": serde_json::from_str::<Value>(TABLE).unwrap()});
+        req["maxSuggestions"] = json!(20);
+        let answer = ask(session, "suggest", req);
+        answer["results"][0]["suggestions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["edits"].as_u64().unwrap())
+            .collect()
+    };
+    let before = tiers(&session);
+    assert!(before.windows(2).all(|w| w[0] <= w[1]), "{before:?}");
+    load(&session, "fom fom fom fom\n");
+    assert_eq!(tiers(&session), before);
+}

@@ -16,7 +16,16 @@ pub(super) fn penalty_of(training: &Training, verdict: &WordVerdict) -> u64 {
     )
 }
 
-/// Adds each grammar suggestion's penalty to its cost without letting it reach the next distinct cost in the response or pass `max_cost`, then orders the group by the new cost, stably, so sorting by `cost` gives the order sent.
+/// The tier a suggestion is in: the script swap, then by edits.
+fn tier(kind: SuggestionKind, edits: u8) -> u8 {
+    if kind == SuggestionKind::Script {
+        0
+    } else {
+        1 + edits
+    }
+}
+
+/// Adds each grammar suggestion's penalty to its cost without letting it reach the next distinct cost in the response or pass `max_cost`, then orders the group by tier and the new cost, stably; a count never moves a candidate across a tier.
 pub(super) fn rank(answer: &mut SuggestAnswer, max_cost: Option<u64>) {
     for group in &mut answer.results {
         if group.source != Source::Grammar || group.suggestions.iter().all(|s| s.penalty_units == 0)
@@ -40,7 +49,9 @@ pub(super) fn rank(answer: &mut SuggestAnswer, max_cost: Option<u64>) {
                 .saturating_add(s.penalty_units)
                 .min(room.max(s.cost_units));
         }
-        group.suggestions.sort_by_key(|s| s.cost_units);
+        group
+            .suggestions
+            .sort_by_key(|s| (tier(s.kind, s.edits), s.cost_units));
     }
 }
 
