@@ -1104,6 +1104,10 @@ pub(crate) mod stage;
 #[path = "suggest_rank.rs"]
 mod rank;
 
+#[cfg(all(test, feature = "screen"))]
+#[path = "suggest_stop_property_tests.rs"]
+mod stop_property_tests;
+
 #[cfg(test)]
 #[path = "suggest_cost_order_tests.rs"]
 mod cost_order_tests;

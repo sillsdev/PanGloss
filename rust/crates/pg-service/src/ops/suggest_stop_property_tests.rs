@@ -1,0 +1,218 @@
+//! The stop at `maxSuggestions` against a search that never stops: for random valid weights files, with and without counts and a costTable, the answer that stops early is the answer of the search that cannot, order and cost included. A failure prints the seed and the file.
+
+use pg_parse::EngineConfig;
+use serde_json::{json, Value};
+
+use crate::suggest_weights::tests::NO_EARLY_STOP;
+use crate::{CallCtx, CancelToken, Request, Session};
+
+const DEFAULT: &str = include_str!("../../weights/default.toml");
+const SEEDS: u64 = 150;
+
+fn session() -> Session {
+    let project =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/screen-no-guess.fwdata");
+    let loaded = pg_load::load(
+        pg_load::Source::Path(&project),
+        &pg_load::LoadOptions::default(),
+    )
+    .unwrap();
+    let snapshot = loaded
+        .snapshot
+        .expect("a FieldWorks load returns its snapshot");
+    let metadata = crate::rich_trace::metadata_from_snapshot(snapshot, "fwdata");
+    let source = crate::session::GrammarSource {
+        semantic_hash: metadata.grammar_hash.clone().expect("a snapshot hashes"),
+        writing_system_digest: metadata.writing_system_digest.clone(),
+    };
+    let session = Session::open(
+        loaded.grammar,
+        source,
+        EngineConfig::cli(),
+        crate::session::LoadReport {
+            metadata,
+            ..Default::default()
+        },
+    );
+    session.screen(&pg_cascade::Interrupt::never()).unwrap();
+    session
+}
+
+fn ask(session: &Session, op: &str, fields: Value) -> Value {
+    let mut line = fields;
+    line["id"] = json!("p");
+    line["op"] = json!(op);
+    let response = match Request::from_value(line) {
+        Ok(request) => crate::handle(
+            session,
+            request,
+            &CallCtx {
+                cancel: &CancelToken::new(),
+                marks: None,
+            },
+        ),
+        Err(refused) => *refused,
+    };
+    serde_json::to_value(response).unwrap()
+}
+
+/// xorshift64*: the seed is the whole state.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    fn pick<'a>(&mut self, of: &[&'a str]) -> &'a str {
+        of[(self.next() % of.len() as u64) as usize]
+    }
+}
+
+/// `text` with the first line `key = ...` given the value.
+fn set(text: &str, key: &str, value: &str) -> String {
+    let prefix = format!("{key} = ");
+    let mut done = false;
+    text.lines()
+        .map(|line| {
+            if !done && line.starts_with(&prefix) {
+                done = true;
+                format!("{prefix}{value}")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn weights(rng: &mut Rng) -> String {
+    let mut text = DEFAULT.to_string();
+    let costs = ["0.0", "0.25", "1.0", "50.0", "100.0"];
+    for key in ["sub", "ins", "del", "trans"] {
+        text = set(&text, key, rng.pick(&costs));
+    }
+    for key in ["case", "diacritic", "script"] {
+        text = set(&text, key, rng.pick(&["0.0", "0.5", "1.0", "100.0"]));
+    }
+    text = set(
+        &text,
+        "edit1_offset",
+        rng.pick(&["0.0", "1.0", "50.0", "5000.0"]),
+    );
+    text = set(
+        &text,
+        "edit2_offset",
+        rng.pick(&["0.0", "2.0", "101.0", "101.0", "5000.0"]),
+    );
+    text = set(&text, "units_per_nat", rng.pick(&["0.05", "0.05", "100.0"]));
+    text = set(
+        &text,
+        "max_penalty",
+        rng.pick(&["0.0", "0.999999", "5.0", "5.0", "100.0"]),
+    );
+    text = set(
+        &text,
+        "stays_inside_cost_step",
+        rng.pick(&["true", "true", "false"]),
+    );
+    set(&text, "scale", rng.pick(&["1.0", "1.0", "0.5", "2.0"]))
+}
+
+fn table(rng: &mut Rng) -> Value {
+    let mut cost = || {
+        rng.pick(&["0.0", "1.0", "99.0", "99.0", "99.0"])
+            .parse::<f64>()
+            .unwrap()
+    };
+    let (mut sub, mut ins, mut del, trans, mut dx, mut xa) =
+        (cost(), cost(), cost(), cost(), cost(), cost());
+    // One seed in three prices a deletion at the top and everything else at nothing: `dax` to `da` is dear and to `dada` is cheap.
+    if rng.next() % 3 == 0 {
+        (sub, ins, del, dx, xa) = (0.0, 0.0, 99.0, 0.0, 0.0);
+    }
+    json!({"schema": "pangloss.costTable", "schemaVersion": 1, "id": "t", "version": "1", "source": "user",
+        "defaultCosts": {"sub": sub, "ins": ins, "del": del, "trans": trans},
+        "sub": {"d": {"x": dx}}, "ins": {"x": xa}})
+}
+
+/// Every group's suggestions as (word, cost), with the words of the last cost left out when that many tie: within one stage a search that reaches `maxSuggestions` keeps the first it found of equal-cost words, as main does, so only the costs of that tie are the answer.
+fn suggestions(reply: &Value) -> Value {
+    assert_eq!(reply["op"], "suggest", "{reply}");
+    reply["results"]
+        .as_array()
+        .expect("results")
+        .iter()
+        .map(|group| {
+            let list = group["suggestions"].as_array().cloned().unwrap_or_default();
+            let last = list.last().map(|s| s["cost"].clone());
+            list.into_iter()
+                .map(|s| {
+                    if Some(&s["cost"]) == last.as_ref() {
+                        json!({"cost": s["cost"]})
+                    } else {
+                        json!({"cost": s["cost"], "word": s["word"]})
+                    }
+                })
+                .collect::<Value>()
+        })
+        .collect()
+}
+
+#[test]
+fn stopping_at_max_gives_the_answer_of_a_search_that_cannot_stop() {
+    let session = session();
+    let (mut stopped_early, mut counted) = (0, false);
+    for seed in 1..=SEEDS {
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let file = weights(&mut rng);
+        let costed = rng.next() % 2 == 0;
+        counted = rng.next() % 2 == 0;
+        if counted {
+            let doc = crate::morpheme_stats::count_texts(
+                &session,
+                [
+                    rng.pick(&["dada dada dada da\n", "dada dada\n", "da da da\n"])
+                        .as_bytes(),
+                ],
+                1,
+            )
+            .unwrap();
+            ask(
+                &session,
+                "morphemeStats",
+                json!({"document": serde_json::to_value(doc).unwrap()}),
+            );
+        } else {
+            ask(&session, "morphemeStats", json!({"clear": true}));
+        }
+        for word in ["dax", "dadax", "dxda", "xada", "ada"] {
+            for max in [1u64, 2] {
+                let mut request =
+                    json!({"word": word, "maxSuggestions": max, "suggestWeights": file});
+                if costed {
+                    request["costTable"] = table(&mut rng);
+                }
+                let stops = ask(&session, "suggest", request.clone());
+                NO_EARLY_STOP.with(|flag| flag.set(true));
+                let never = ask(&session, "suggest", request.clone());
+                NO_EARLY_STOP.with(|flag| flag.set(false));
+                assert_eq!(
+                    suggestions(&stops),
+                    suggestions(&never),
+                    "seed {seed}, counts {counted}, request {request}\nstops {stops}\nnever {never}\nweights:\n{file}"
+                );
+                stopped_early +=
+                    usize::from(stops["results"][0]["stopReason"] == "max_suggestions");
+            }
+        }
+    }
+    let _ = counted;
+    assert!(
+        stopped_early > 0,
+        "no request stopped early: the property saw nothing"
+    );
+}

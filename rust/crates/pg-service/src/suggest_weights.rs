@@ -247,6 +247,10 @@ impl SuggestWeights {
     ///
     /// Counts add up to `max_penalty` and, with `stays_inside_cost_step` off, may carry a word past a dearer one of its own stage, so no stop is safe then. With it on they only reorder equal scores, and a tie with a later stage is no longer safe to stop on.
     pub(crate) fn stages_are_ordered(&self, held: bool, min_edit: u64) -> bool {
+        #[cfg(test)]
+        if tests::NO_EARLY_STOP.with(std::cell::Cell::get) {
+            return false;
+        }
         if held && !self.frequency.stays_inside_cost_step && self.frequency.max_penalty > 0 {
             return false;
         }
@@ -327,4 +331,4 @@ impl Weights {
 
 #[cfg(test)]
 #[path = "suggest_weights_tests.rs"]
-mod tests;
+pub(crate) mod tests;

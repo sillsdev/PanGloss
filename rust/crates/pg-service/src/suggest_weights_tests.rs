@@ -4,6 +4,11 @@ use super::*;
 
 const DEFAULT: &str = include_str!("../weights/default.toml");
 
+thread_local! {
+    /// While set, the searches this thread runs never stop at `maxSuggestions`: the reference the stop bound is checked against.
+    pub(crate) static NO_EARLY_STOP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn refused(text: &str) -> String {
     SuggestWeights::from_text(text).unwrap_err().message
 }
