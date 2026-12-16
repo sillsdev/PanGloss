@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use serde::Serialize;
-use unicode_normalization::char::canonical_combining_class;
+use unicode_normalization::char::{canonical_combining_class, compose};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::costs;
@@ -59,9 +59,18 @@ fn is_mark(c: char) -> bool {
         || matches!(c as u32, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
 }
 
-/// One edit unit: a base character and the marks after it (the engine's `candidates::units`, on NFD text).
+/// One edit unit, as the engine's `candidates::units` cuts NFD text: a character continues the unit before it when it is a
+/// mark, or when the two compose (Bengali U+09CB is U+09C7 + U+09BE; Tamil U+0BCA is U+0BC6 + U+0BBE). Hangul jamo stay letters.
 fn is_one_unit(nfd: &str) -> bool {
-    !nfd.is_empty() && nfd.chars().skip(1).all(is_mark)
+    let mut chars = nfd.chars();
+    let Some(mut prev) = chars.next() else {
+        return false;
+    };
+    chars.all(|c| {
+        let continues = is_mark(c) || (!matches!(c as u32, 0x1100..=0x11FF) && compose(prev, c).is_some());
+        prev = c;
+        continues
+    })
 }
 
 /// The NFC grapheme a key types, or `None` when it types nothing a word contains (space, control, several graphemes).

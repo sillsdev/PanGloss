@@ -57,6 +57,8 @@ fn bad<T>(message: impl Into<String>) -> Result<T, KmxError> {
 pub struct KmxReport {
     /// Positions (layer and ISO key) a rule of the file typed; keys that fall back to their US character are not counted.
     pub keys_recovered: usize,
+    /// Positions a rule targeted but none of its rules typed plainly (a deadkey, a context, several letters): left out of the layout, with no US letter.
+    pub keys_not_recovered: usize,
     /// The layers with at least one recovered key.
     pub layers_recovered: Vec<Layer>,
     /// The layers the reader reads (base, Shift, AltGr, AltGr+Shift) that no rule filled; Base and Shift still type their US characters.
@@ -205,6 +207,7 @@ pub fn read_kmx(data: &[u8], id: &str, version: &str) -> Result<KmxKeyboard, Kmx
     let mut layers: BTreeMap<Layer, BTreeMap<String, String>> = BTreeMap::new();
     let mut report = KmxReport::default();
     let mut rules_seen = 0usize;
+    let mut targeted: std::collections::BTreeSet<(Layer, String)> = std::collections::BTreeSet::new();
     for g in 0..group_count as usize {
         let group = group_start + g * GROUP_BYTES;
         let key_count = u32_at(data, group + 16)?;
@@ -228,6 +231,11 @@ pub fn read_kmx(data: &[u8], id: &str, version: &str) -> Result<KmxKeyboard, Kmx
             let flags = u32_at(data, rule + 8)?;
             let context = string_at(data, u32_at(data, rule + 16)?, "rule context")?;
             let output = string_at(data, u32_at(data, rule + 12)?, "rule output")?;
+            if flags & ISVIRTUALKEY != 0 {
+                if let (Some((iso, _, _)), Some(layer)) = (us_key(vk), layer_of(flags & MODIFIERS)) {
+                    targeted.insert((layer, iso));
+                }
+            }
             if context.as_deref() != Some("") {
                 report.context_rules += 1;
                 continue;
@@ -267,20 +275,23 @@ pub fn read_kmx(data: &[u8], id: &str, version: &str) -> Result<KmxKeyboard, Kmx
             report.layers_not_recovered.push(layer);
         }
     }
+    report.keys_not_recovered = targeted
+        .iter()
+        .filter(|(layer, iso)| !layers.get(layer).is_some_and(|m| m.contains_key(iso)))
+        .count();
     for vk in (0..=255u32).filter_map(|v| us_key(v).map(|_| v)) {
         let Some((iso, base, shift)) = us_key(vk) else {
             continue;
         };
-        layers
-            .entry(Layer::Base)
-            .or_default()
-            .entry(iso.clone())
-            .or_insert_with(|| base.to_string());
-        layers
-            .entry(Layer::Shift)
-            .or_default()
-            .entry(iso)
-            .or_insert_with(|| shift.to_string());
+        for (layer, typed) in [(Layer::Base, base), (Layer::Shift, shift)] {
+            if !targeted.contains(&(layer, iso.clone())) {
+                layers
+                    .entry(layer)
+                    .or_default()
+                    .entry(iso.clone())
+                    .or_insert_with(|| typed.to_string());
+            }
+        }
     }
     Ok(KmxKeyboard {
         layout: Layout {

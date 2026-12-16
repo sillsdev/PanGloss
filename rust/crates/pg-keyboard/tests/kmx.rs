@@ -1,6 +1,6 @@
 //! The compiled-keyboard reader: real keyboards, synthetic shapes and hostile bytes.
 
-use pg_keyboard::{build_cost_table, decode_base64, read_kmx, Layer, MAX_KMX_BYTES};
+use pg_keyboard::{build_cost_table, decode_base64, key_grapheme, read_kmx, Layer, MAX_KMX_BYTES};
 
 const ISVK: u32 = 0x4000;
 const NCAPS: u32 = 0x0200;
@@ -105,7 +105,7 @@ fn a_synthetic_keyboard_recovers_its_plain_rules() {
     let base = &k.layout.layers[&Layer::Base];
     assert_eq!(base["D01"], "a", "the first rule for a key wins");
     assert_eq!(base["C01"], "q");
-    assert_eq!(base["D02"], "w", "a sequence rule leaves the US character");
+    assert!(!base.contains_key("D02"), "a sequence rule leaves the key out, not on its US letter");
     assert_eq!(k.layout.layers[&Layer::Shift]["D01"], "A");
     assert_eq!(k.layout.layers[&Layer::AltGr]["D03"], "\u{1eb9}");
     assert_eq!(k.layout.source, "keyman:azerty-ish@1.0");
@@ -216,22 +216,30 @@ fn next(state: &mut u64) -> u64 {
 #[test]
 fn seeded_random_bytes_never_panic() {
     let mut state = 0x9E37_79B9_7F4A_7C15u64;
-    let seed = synthetic();
-    for round in 0..4000 {
-        // Whole random files, and the valid file with a few corrupted bytes (header-heavy).
-        let bytes: Vec<u8> = if round % 2 == 0 {
-            let len = (next(&mut state) % 300) as usize;
-            (0..len).map(|_| next(&mut state) as u8).collect()
-        } else {
-            let mut b = seed.clone();
-            for _ in 0..1 + next(&mut state) % 6 {
-                let at = (next(&mut state) as usize) % b.len().min(120);
-                b[at] = next(&mut state) as u8;
-            }
-            b
-        };
+    for _ in 0..1000 {
+        let len = (next(&mut state) % 300) as usize;
+        let bytes: Vec<u8> = (0..len).map(|_| next(&mut state) as u8).collect();
         let _ = read_kmx(&bytes, "k", "1");
     }
+    // Valid files with a few bytes changed anywhere: header, groups, rule records, strings and the store records after them.
+    let seeds = [
+        synthetic(),
+        include_bytes!("fixtures/sil_cameroon_qwerty.kmx").to_vec(),
+        include_bytes!("fixtures/sil_ipa.kmx").to_vec(),
+    ];
+    let (mut read, mut refused) = (0, 0);
+    for round in 0..6000 {
+        let mut b = seeds[round % seeds.len()].clone();
+        for _ in 0..1 + next(&mut state) % 4 {
+            let at = (next(&mut state) as usize) % b.len();
+            b[at] = next(&mut state) as u8;
+        }
+        match read_kmx(&b, "k", "1") {
+            Ok(_) => read += 1,
+            Err(_) => refused += 1,
+        }
+    }
+    assert!(read > 1000 && refused > 100, "read {read}, refused {refused}");
 }
 
 #[test]
@@ -245,4 +253,58 @@ fn base64_round_trips_and_refuses_bad_text() {
     }
     let big = "A".repeat(MAX_KMX_BYTES.div_ceil(3) * 4 + 4);
     assert!(decode_base64(&big).is_err());
+}
+
+#[test]
+fn composed_vowel_signs_are_one_letter() {
+    // Bengali U+09CB/U+09CC and Tamil U+0BCA/U+0BCB/U+0BCC are one code point in NFC and a base plus a spacing sign in NFD.
+    for typed in ["\u{9cb}", "\u{9cc}", "\u{bca}", "\u{bcb}", "\u{bcc}", "\u{b94}", "\u{b95}\u{bcd}"] {
+        assert_eq!(key_grapheme(typed).as_deref(), Some(typed), "{typed:?}");
+    }
+    for several in ["ab", "\u{b95}\u{b95}", "\u{1100}\u{1161}", " "] {
+        assert_eq!(key_grapheme(several), None, "{several:?}");
+    }
+    let k = read_kmx(
+        &kmx(&[
+            rule('Q', 0, "\u{9cb}"),
+            rule('W', 0, "\u{9cc}"),
+            rule('E', 0, "\u{bca}"),
+            rule('R', 0, "\u{bcb}"),
+            rule('T', 0, "\u{bcc}"),
+        ]),
+        "k",
+        "1",
+    )
+    .unwrap();
+    assert_eq!(k.report.keys_recovered, 5, "{:?}", k.report);
+    assert_eq!(k.report.other_skipped_rules, 0);
+    let base = &k.layout.layers[&Layer::Base];
+    assert_eq!(base["D01"], "\u{9cb}");
+    assert_eq!(base["D05"], "\u{bcc}");
+}
+
+#[test]
+fn a_key_whose_rule_was_skipped_is_not_recovered_and_gets_no_us_letter() {
+    let k = read_kmx(
+        &kmx(&[
+            rule('A', 0, "ab"),                                              // several letters
+            rule('S', 0, "\u{ffff}\u{4}\u{1}"),                              // deadkey
+            Rule { vk: 'D' as u16, flags: ISVK | NCAPS, out: "x", context: "n" }, // context
+            rule('F', 0x10, "\u{ffff}\u{4}\u{1}"),                           // Shift layer only
+            rule('Q', 0, "a"),
+        ]),
+        "k",
+        "1",
+    )
+    .unwrap();
+    let base = &k.layout.layers[&Layer::Base];
+    let shift = &k.layout.layers[&Layer::Shift];
+    for iso in ["C01", "C02", "C03"] {
+        assert!(!base.contains_key(iso), "{iso} got {:?}", base.get(iso));
+    }
+    assert!(!shift.contains_key("C04"));
+    assert_eq!(base["C04"], "f", "F has a rule only on Shift: its base key types its US letter");
+    assert_eq!(shift["C01"], "A", "A has no Shift rule");
+    assert_eq!(k.report.keys_recovered, 1);
+    assert_eq!(k.report.keys_not_recovered, 4, "{:?}", k.report);
 }
