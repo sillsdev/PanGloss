@@ -23,6 +23,8 @@ pub struct SuggestKey {
     pub max_edits: u64,
     pub cost_table: Option<String>,
     pub max_cost_bits: Option<u64>,
+    /// The request's `maxCandidates`: it can stop a search that an unbounded request finishes.
+    pub max_candidates: Option<u64>,
     pub marks: Vec<String>,
 }
 
@@ -133,6 +135,7 @@ mod tests {
             max_edits: 2,
             cost_table: None,
             max_cost_bits: None,
+            max_candidates: None,
             marks: Vec::new(),
         }
     }

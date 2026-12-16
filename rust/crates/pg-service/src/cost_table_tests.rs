@@ -150,3 +150,80 @@ fn a_precomposed_letter_whose_decomposition_has_a_mark_of_class_zero_is_one_key(
             .unwrap_or_else(|e| panic!("{key:?}: {e}"));
     }
 }
+
+/// The unit-id lookup prices every edit as the wire maps do: on a real keyboard table (the en-US layout, with transposition costs added), over every pair of the table's own units plus units it never names and ones with marks.
+#[test]
+fn cost_matches_the_wire_maps_on_a_keyboard_sized_table() {
+    use unicode_normalization::UnicodeNormalization;
+    let mut value = serde_json::to_value(pg_keyboard::build_cost_table(
+        &pg_keyboard::layout("en-US")
+            .or_else(|| pg_keyboard::layout(pg_keyboard::default_layout_id()))
+            .expect("layout"),
+    ))
+    .unwrap();
+    value["trans"] = json!({"t": {"h": 0.3}, "e": {"r": 0.25}, "\u{e9}": {"e": 0.4}});
+    let wire = wire(value).unwrap();
+    let table = wire.compiled().unwrap();
+    let mut units: Vec<String> = wire
+        .sub
+        .keys()
+        .chain(wire.ins.keys())
+        .chain(wire.del.keys())
+        .cloned()
+        .collect();
+    units.extend(["\u{3a9}", "\u{1f600}", "z\u{323}", "\u{e9}", "e\u{301}x"].map(String::from));
+    units.sort();
+    units.dedup();
+    assert!(units.len() > 30, "{} units", units.len());
+    let unit = |nfc: &str| -> String { nfc.nfd().collect() };
+    let units: Vec<String> = units.iter().map(|u| unit(u)).collect();
+    let of =
+        |v: Option<&f64>, default: u64| v.map_or(default, |c| (c * UNIT as f64).round() as u64);
+    let pair = |m: &BTreeMap<String, BTreeMap<String, f64>>, a: &str, b: &str, default| {
+        of(
+            m.get(&a.nfc().collect::<String>())
+                .and_then(|row| row.get(&b.nfc().collect::<String>())),
+            default,
+        )
+    };
+    let one = |m: &BTreeMap<String, f64>, a: &str, default| {
+        of(m.get(&a.nfc().collect::<String>()), default)
+    };
+    let mut seen = 0usize;
+    for a in &units {
+        assert_eq!(
+            table.cost(EditOp::Delete { unit: a }),
+            one(&wire.ins, a, table.default_ins),
+            "delete {a:?}"
+        );
+        assert_eq!(
+            table.cost(EditOp::Insert { unit: a }),
+            one(&wire.del, a, table.default_del),
+            "insert {a:?}"
+        );
+        for b in &units {
+            assert_eq!(
+                table.cost(EditOp::Substitute { from: a, to: b }),
+                pair(&wire.sub, b, a, table.default_sub),
+                "sub {a:?} {b:?}"
+            );
+            assert_eq!(
+                table.cost(EditOp::Transpose {
+                    first: a,
+                    second: b
+                }),
+                pair(&wire.trans, b, a, table.default_trans),
+                "trans {a:?} {b:?}"
+            );
+            seen += 2;
+        }
+    }
+    assert!(seen > 2000, "{seen} lookups");
+    assert_eq!(
+        table.cost(EditOp::Transpose {
+            first: "h",
+            second: "t"
+        }),
+        UNIT * 3 / 10
+    );
+}

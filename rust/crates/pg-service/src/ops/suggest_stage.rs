@@ -231,6 +231,7 @@ impl Search<'_> {
             candidates_tried: self.tried,
             verified: self.verified,
             screened_out: self.screened_out,
+            candidates_made: self.made,
         }
     }
 
@@ -260,6 +261,7 @@ pub(super) fn key_of(session: &Session, request: &SuggestRequest, bounds: &Bound
             .as_ref()
             .map(|table| format!("{}@{}", table.id, table.version)),
         max_cost_bits: request.max_cost.map(f64::to_bits),
+        max_candidates: request.max_candidates,
         marks: bounds
             .marks()
             .entries()

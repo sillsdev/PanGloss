@@ -24,7 +24,7 @@ use crate::verdict::Status;
 use crate::{ScriptChange, Source, StopReason};
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 8] = [
+const REQUEST_FIELDS: [&str; 9] = [
     "word",
     "languages",
     "maxSuggestions",
@@ -33,6 +33,7 @@ const REQUEST_FIELDS: [&str; 8] = [
     "costTable",
     "maxCost",
     "firstAnswerMs",
+    "maxCandidates",
 ];
 const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
 /// Longest word, in characters, a request may name; edit candidates grow with its length.
@@ -49,6 +50,8 @@ pub const MAX_TIMEOUT_MS: u64 = 10_000;
 pub const DEFAULT_TIMEOUT_MS: u64 = 1_000;
 /// The largest `maxCost`: two edits at the table's largest cost.
 pub const MAX_MAX_COST: f64 = 2.0 * cost_table::MAX_COST;
+/// The largest `maxCandidates`.
+pub const MAX_CANDIDATES: u64 = 1_000_000_000;
 /// Candidates screened and then verified as one batch.
 const CHUNK: usize = 64;
 
@@ -80,6 +83,9 @@ pub struct SuggestRequest {
     /// Ask for a first answer: after this many milliseconds, if the search is still running, a `partial` frame carries the suggestions found so far (at most `maxSuggestions` per language), `stage` 1, and the final `result` (`stage` 2) follows for the same `id`. Replace the partial's list with the final one, never append: with a `costTable` the final may re-cost, reorder and drop edit-1 suggestions the partial showed; without one each partial list is a prefix of the final. 1 to 9999 and less than `timeoutMs`. Absent means one response. `ready.suggestStaging` says what PanGloss recommends.
     #[serde(default)]
     pub first_answer_ms: Option<u64>,
+    /// A work bound that does not depend on the clock: the search stops with `work_limit` once it has tried this many candidates, and a `costTable` pool stops making edit-2 candidates once it has made this many edits. 1 to 1000000000; absent is no bound. The deterministic counterpart of `timeoutMs`: the same request gives the same answer on every run, which the clock cannot promise. `maxWork` is not this bound; it bounds each candidate's verification.
+    #[serde(default)]
+    pub max_candidates: Option<u64>,
 }
 
 fn out_of_range(field: &str, least: u64, most: u64) -> String {
@@ -108,6 +114,7 @@ impl OpRequest for SuggestRequest {
         in_range("maxSuggestions", self.max_suggestions, 1, MAX_SUGGESTIONS)?;
         in_range("maxEdits", self.max_edits, 0, MAX_EDITS)?;
         in_range("timeoutMs", self.timeout_ms, 1, MAX_TIMEOUT_MS)?;
+        in_range("maxCandidates", self.max_candidates, 1, MAX_CANDIDATES)?;
         if let Some(table) = &self.cost_table {
             table.validate()?;
         }
@@ -161,7 +168,7 @@ pub struct Suggestion {
     /// Who vouches for the word when a person does: `wordlist` (their accepted list) or `fieldworks` (a FieldWorks `correct` mark). Absent for a word the grammar or the dictionary found.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<Source>,
-    /// Total cost of the suggestion, always present; lower is better. Case and diacritic variants cost 0. An edit costs the sum of its edits' costs in the request's `costTable`, or 1.0 per edit without one. For a dictionary group `cost` is not a sort key: the pack's order stands.
+    /// Total cost of the suggestion, always present; lower is better. Case and diacritic variants cost 0. An edit costs the sum of its edits' costs in the request's `costTable`, or 1.0 per edit without one. With a `costTable` an edit-k suggestion costs at least the largest cost among the edit-(k-1) suggestions in the answer (the tier floor), so sorting by `cost` gives the order sent. For a dictionary group `cost` is not a sort key: the pack's order stands.
     #[serde(rename = "cost", serialize_with = "serialize_cost")]
     #[cfg_attr(feature = "schema", schemars(with = "f64"))]
     pub cost_units: u64,
@@ -205,10 +212,10 @@ pub struct SuggestGroup {
     pub suggestions: Vec<Suggestion>,
     /// True when every candidate the request allowed was tried.
     pub complete: bool,
-    /// Why the search stopped early: `deadline`, `cancelled`, `max_suggestions`, or `work_limit` (a `costTable` request's candidate pool reached its cap, `cost_candidates_capped`). A pool whose generation ran out of time (`cost_generation_stopped`) says `deadline`.
+    /// Why the search stopped early: `deadline`, `cancelled`, `max_suggestions`, or `work_limit` (the request's `maxCandidates` candidates were tried or made, or a `costTable` request's candidate pool reached its cap, `cost_candidates_capped`). A pool whose generation ran out of time (`cost_generation_stopped`) says `deadline`, or `cancelled` after a cancel.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<StopReason>,
-    /// What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`, `cost_candidates_capped` (the candidate pool of a `costTable` request reached its cap) and `cost_generation_stopped` (edit-2 generation ran out of half the time left once edit-1 was verified); and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (the edit-1 ball overran its share of the time) or `ball_undecided`.
+    /// What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`, `cost_candidates_capped` (the candidate pool of a `costTable` request reached its cap) and `cost_generation_stopped` (edit-2 generation ran out of half the time left once edit-1 was verified, was cancelled, or made `maxCandidates` edits); and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (the edit-1 ball overran its share of the time) or `ball_undecided`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limits: Vec<String>,
     /// Candidates the search reached, screened out or verified.
@@ -217,6 +224,13 @@ pub struct SuggestGroup {
     pub verified: u64,
     /// Candidates the screen proved unparsable; 0 on a build without it.
     pub screened_out: u64,
+    /// The edit candidates a `costTable` search generated and priced (each with one table lookup), edit-1 once and edit-2 after it: the count `maxCandidates` bounds (not parse `workSteps`, which are matcher steps). A measurement, absent without a `costTable`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub candidates_made: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 pub use super::suggest_screen::ScreenState;
@@ -326,8 +340,11 @@ struct Search<'a> {
     found: Vec<Suggestion>,
     limits: Vec<String>,
     tried: u64,
+    /// The request's `maxCandidates`.
+    work: Option<u64>,
     verified: u64,
     screened_out: u64,
+    made: u64,
     stop: Option<StopReason>,
     /// Why the cost pool lost candidates (its generation was cut, or it reached its cap), when it did: the answer is then incomplete, as the uncosted lazy edit-2 tier's is when its deadline passes.
     pool_cut: Option<StopReason>,
@@ -370,8 +387,10 @@ impl<'a> Search<'a> {
             found: Vec::new(),
             limits: Vec::new(),
             tried: 0,
+            work: None,
             verified: 0,
             screened_out: 0,
+            made: 0,
             stop: None,
             pool_cut: None,
             more_after_full: false,
@@ -403,6 +422,8 @@ impl<'a> Search<'a> {
                 self.stop = Some(StopReason::Cancelled);
             } else if self.remaining().is_zero() {
                 self.stop = Some(StopReason::Deadline);
+            } else if self.work.is_some_and(|w| self.tried >= w) {
+                self.stop = Some(StopReason::WorkLimit);
             }
         }
         self.stop.is_some()
@@ -638,6 +659,19 @@ struct Costing {
     pool_cap: usize,
 }
 
+/// With a `costTable` the answer is tier-first, so `cost` must not undercut the tier before it: each edit-k suggestion costs at least the largest cost among the edit-(k-1) suggestions sent, and sorting by `cost` then gives the order sent.
+pub(crate) fn raise_to_tier_floor(found: &mut [Suggestion]) {
+    let (mut floor, mut tier, mut tier_max) = (0u64, 0u8, 0u64);
+    for s in found.iter_mut().filter(|s| s.edits > 0) {
+        if s.edits != tier {
+            floor = floor.max(tier_max);
+            (tier, tier_max) = (s.edits, 0);
+        }
+        s.cost_units = s.cost_units.max(floor);
+        tier_max = tier_max.max(s.cost_units);
+    }
+}
+
 /// The reason an incomplete cost pool gives, if it is incomplete: cancel or the clock when generation was cut short, `work_limit` when the cap dropped edit-2 candidates.
 fn pool_cut_reason(capped: bool, stopped: bool, cancelled: bool) -> Option<StopReason> {
     match (stopped, capped) {
@@ -674,6 +708,7 @@ fn search_language(
     let mut search = Search::new(session, bounds, screening, started, timeout, max);
     search.language.clone_from(&language);
     search.max_edits = max_edits;
+    search.work = request.max_candidates;
     search.publish();
     let group = |mut search: Search<'_>, status: SuggestStatus| {
         // A word that needs no fix pays no scan.
@@ -685,6 +720,9 @@ fn search_language(
             }
             let max = search.max;
             search.more_after_full |= suggest_words::merge(&mut search.found, &vouched, max);
+        }
+        if request.cost_table.is_some() {
+            raise_to_tier_floor(&mut search.found);
         }
         let stop_reason = search
             .stop
@@ -708,6 +746,7 @@ fn search_language(
             candidates_tried: search.tried,
             verified: search.verified,
             screened_out: search.screened_out,
+            candidates_made: search.made,
         }
     };
 
@@ -917,6 +956,7 @@ fn run_pooled(
             candidates_tried: 0,
             verified: 0,
             screened_out: 0,
+            candidates_made: 0,
         });
     }
     for (language, source) in held {

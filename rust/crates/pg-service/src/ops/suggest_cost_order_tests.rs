@@ -50,6 +50,7 @@ fn pool(session: &Session, costing: &Costing) -> Vec<candidates::Candidate> {
             max_cost: None,
             max_edits: 1,
             cap: candidates::MAX_COSTED_CANDIDATES,
+            work: None,
         },
         &mut || false,
     )
@@ -75,6 +76,7 @@ fn the_cost_pool_holds_every_candidate_the_uncosted_tiers_make() {
             max_cost: None,
             max_edits: 2,
             cap: candidates::MAX_COSTED_CANDIDATES,
+            work: None,
         },
         &mut || false,
     )
@@ -145,8 +147,10 @@ fn a_deadline_that_cuts_the_pool_loses_only_the_costliest() {
         found: Vec::new(),
         limits: Vec::new(),
         tried: 0,
+        work: None,
         verified: 0,
         screened_out: 0,
+        made: 0,
         stop: None,
         pool_cut: None,
         more_after_full: false,
@@ -246,8 +250,10 @@ fn search<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search<'a
         found: Vec::new(),
         limits: Vec::new(),
         tried: 0,
+        work: None,
         verified: 0,
         screened_out: 0,
+        made: 0,
         stop: None,
         pool_cut: None,
         more_after_full: false,
@@ -284,6 +290,7 @@ fn one_pool(search: &mut Search<'_>, word: &str, costing: &Costing) {
             max_cost: None,
             max_edits: 2,
             cap: costing.pool_cap,
+            work: None,
         },
         &mut || false,
     );
@@ -424,4 +431,83 @@ fn a_max_cost_request_with_a_spent_timeout_returns_at_once() {
         .limits
         .contains(&"cost_generation_stopped".to_string()));
     assert_eq!(search.stop, Some(StopReason::Deadline));
+}
+
+/// `maxCandidates` ends a costed search by count, not by the clock: the same answer every run, and `work_limit` says why.
+#[test]
+fn max_candidates_stops_a_costed_search_by_count() {
+    let session = session();
+    let costing = costing();
+    let token = CancelToken::new();
+    let bounds = Bounds::unbounded(&token);
+    let alphabet = super::alphabet_of(&session);
+    let seen = std::collections::HashSet::from(["vom".to_string()]);
+    let run = |work: Option<u64>| {
+        let mut search = search(&session, &bounds, 50);
+        search.work = work;
+        search.run_costed(("vom", &alphabet, &seen), (&costing, 2), &mut |_| false);
+        let words: Vec<String> = search.found.iter().map(|s| s.word.clone()).collect();
+        assert!(search.made > 0);
+        (words, search.pool_cut, search.limits.clone())
+    };
+    let (all, cut, _) = run(None);
+    assert_eq!(cut, None);
+    let (few, cut, limits) = run(Some(200));
+    assert_eq!(cut, Some(StopReason::WorkLimit));
+    assert!(limits.contains(&"cost_generation_stopped".to_string()));
+    assert!(!few.is_empty() && few.len() < all.len(), "{few:?}");
+    assert_eq!(run(Some(200)).0, few);
+}
+
+/// `candidatesMade` counts each edit once: the split path (edit-1 pool, then a pool that makes edit-1 again) reports what the one-pool path does.
+#[test]
+fn made_counts_edit_1_once_in_the_split_path() {
+    let session = session();
+    let token = CancelToken::new();
+    let bounds = Bounds::unbounded(&token);
+    let alphabet = super::alphabet_of(&session);
+    let seen = std::collections::HashSet::from(["vom".to_string()]);
+    let made = |max_cost: Option<u64>| {
+        let mut costing = costing();
+        costing.max_cost = max_cost;
+        let mut search = search(&session, &bounds, 50);
+        search.run_costed(("vom", &alphabet, &seen), (&costing, 2), &mut |_| false);
+        search.made
+    };
+    let (split, one_pool) = (
+        made(None),
+        made(Some(crate::cost_table::CostTable::units_of(200.0))),
+    );
+    assert!(split > 100, "{split}");
+    assert_eq!(split, one_pool);
+}
+
+/// Under a table an edit-2 suggestion never costs less than the edit-1 suggestions sent before it, so sorting by cost gives the order sent.
+#[test]
+fn a_tier_floor_keeps_cost_monotone_across_tiers() {
+    use super::{raise_to_tier_floor, Suggestion, SuggestionKind};
+    let make = |edits: u8, cost_units: u64| Suggestion {
+        word: format!("w{edits}{cost_units}"),
+        kind: SuggestionKind::Edit,
+        edits,
+        changes: Vec::new(),
+        source: None,
+        cost_units,
+    };
+    let mut found = vec![
+        make(1, 500),
+        make(1, 900),
+        make(2, 200),
+        make(2, 1500),
+        make(2, 100),
+    ];
+    raise_to_tier_floor(&mut found);
+    let costs: Vec<u64> = found.iter().map(|s| s.cost_units).collect();
+    assert_eq!(costs, [500, 900, 900, 1500, 900]);
+    let mut none = vec![make(2, 200), make(2, 100)];
+    raise_to_tier_floor(&mut none);
+    assert_eq!(
+        none.iter().map(|s| s.cost_units).collect::<Vec<_>>(),
+        [200, 100]
+    );
 }

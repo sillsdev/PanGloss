@@ -376,6 +376,8 @@ pub(crate) struct CostLimits {
     pub(crate) max_cost: Option<u64>,
     pub(crate) max_edits: u8,
     pub(crate) cap: usize,
+    /// Most edits generated (and so cost lookups made) before edit-2 generation stops; `None` is no bound but `stop`.
+    pub(crate) work: Option<u64>,
 }
 
 /// A costed pool, edit-1 then edit-2 and cheapest first inside each, and why it may be short of every candidate.
@@ -386,6 +388,10 @@ pub(crate) struct CostedPool {
     pub(crate) capped: bool,
     /// `stop` ended edit-2 generation early; edit-1 is complete.
     pub(crate) stopped: bool,
+    /// The `work` bound, not `stop`, ended edit-2 generation early.
+    pub(crate) work_stopped: bool,
+    /// Edits generated, each priced with one table lookup: edit-1 words, then edit-2 words.
+    pub(crate) generated: u64,
 }
 
 /// Keeps the `cap` cheapest edit-2 words by (cost, form), each at its lowest cost, whatever order they arrive in.
@@ -459,12 +465,15 @@ pub(crate) fn costed(
         max_cost,
         max_edits,
         cap,
+        work,
     } = limits;
     let over = |cost: u64| max_cost.is_some_and(|m| cost > m);
     let lower = lower_nfd(word);
     let row = units(&lower);
     let mut one: HashMap<String, u64> = HashMap::new();
+    let mut generated = 0u64;
     edit1_with(&row, alphabet, &mut |w, op| {
+        generated += 1;
         if !seen.contains(&w) {
             let cost = table.cost(op);
             let best = one.entry(w).or_insert(cost);
@@ -473,6 +482,7 @@ pub(crate) fn costed(
     });
     let mut two = Cheapest::new(cap);
     let mut stopped = false;
+    let mut work_stopped = false;
     if max_edits >= 2 {
         let mut parents: Vec<(String, u64)> = one
             .iter()
@@ -482,12 +492,18 @@ pub(crate) fn costed(
         parents.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
         let mut raised: Vec<(String, u64)> = Vec::new();
         for (parent, base) in parents {
+            if work.is_some_and(|w| generated >= w) {
+                stopped = true;
+                work_stopped = true;
+                break;
+            }
             if stop() {
                 stopped = true;
                 break;
             }
             let parent_row = units(&parent);
             edit1_with(&parent_row, alphabet, &mut |w, op| {
+                generated += 1;
                 let cost = base + table.cost(op);
                 if over(cost) || seen.contains(&w) {
                     return;
@@ -535,6 +551,8 @@ pub(crate) fn costed(
         candidates,
         capped: cut,
         stopped,
+        work_stopped,
+        generated,
     }
 }
 

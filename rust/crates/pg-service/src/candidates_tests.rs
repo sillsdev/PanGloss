@@ -266,6 +266,7 @@ mod costed_pool {
                 max_cost,
                 max_edits,
                 cap: MAX_COSTED_CANDIDATES,
+                work: None,
             },
             &mut || false,
         )
@@ -373,6 +374,7 @@ mod costed_pool {
             max_cost: None,
             max_edits,
             cap: MAX_COSTED_CANDIDATES,
+            work: None,
         };
         let whole = costed("abc", &a, &HashSet::new(), &t, limits(1), &mut || false);
         let at_once = costed("abc", &a, &HashSet::new(), &t, limits(2), &mut || true);
@@ -387,6 +389,32 @@ mod costed_pool {
         assert!(some.candidates.iter().any(|c| c.edits == 2));
         let full = costed("abc", &a, &HashSet::new(), &t, limits(2), &mut || false);
         assert!(some.candidates.len() < full.candidates.len());
+    }
+
+    #[test]
+    fn a_work_bound_stops_edit_2_generation_at_the_same_place_every_run() {
+        let t = table(base());
+        let a = alphabet(&["a", "b", "c", "d"]);
+        let limits = |work| CostLimits {
+            max_cost: None,
+            max_edits: 2,
+            cap: MAX_COSTED_CANDIDATES,
+            work,
+        };
+        let run = |work| costed("abc", &a, &HashSet::new(), &t, limits(work), &mut || false);
+        let full = run(None);
+        assert!(!full.work_stopped && full.generated > 100);
+        let words = |pool: &CostedPool| -> Vec<String> {
+            pool.candidates.iter().map(|c| c.word.clone()).collect()
+        };
+        let (first, again) = (run(Some(100)), run(Some(100)));
+        assert!(first.work_stopped && first.stopped);
+        assert_eq!(words(&first), words(&again));
+        assert_eq!(first.generated, again.generated);
+        assert!(first.candidates.len() < full.candidates.len());
+        // Edit-1 is whole whatever the bound.
+        let edit1 = |p: &CostedPool| p.candidates.iter().filter(|c| c.edits == 1).count();
+        assert_eq!(edit1(&first), edit1(&full));
     }
 
     #[test]
@@ -407,6 +435,7 @@ mod costed_pool {
                     max_cost: None,
                     max_edits,
                     cap: MAX_COSTED_CANDIDATES,
+                    work: None,
                 },
                 &mut || false,
             );
@@ -435,6 +464,7 @@ mod costed_pool {
                     max_cost: None,
                     max_edits: 2,
                     cap,
+                    work: None,
                 },
                 &mut || false,
             )

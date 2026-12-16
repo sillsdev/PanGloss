@@ -7,6 +7,7 @@ use web_time::{Duration, Instant};
 
 use super::{pool_cut_reason, Costing, Search};
 use crate::candidates::{self, Alphabet, Candidate};
+use crate::StopReason;
 
 impl Search<'_> {
     /// The costed tiers after tier 0: edit-1 verified to the end and kept, then edit-2 inside the time left. Edit-1 is made from its own pool so a slow edit-2 generation cannot cost it its time.
@@ -16,10 +17,12 @@ impl Search<'_> {
         (costing, max_edits): (&Costing, u64),
         generation_cut: &mut dyn FnMut(u64) -> bool,
     ) {
+        let work = self.work;
         let limits = |edits: u8| candidates::CostLimits {
             max_cost: costing.max_cost,
             max_edits: edits,
             cap: costing.pool_cap,
+            work,
         };
         let split = max_edits >= 2 && costing.max_cost.is_none();
         let (bounds, started_ends) = (self.bounds, self.started + self.timeout / 2);
@@ -38,6 +41,7 @@ impl Search<'_> {
             },
         );
         let (edit1, edit2): (Vec<Candidate>, Vec<Candidate>) = if split {
+            self.made += first.generated;
             (first.candidates, Vec::new())
         } else {
             self.note_pool(&first);
@@ -64,6 +68,7 @@ impl Search<'_> {
             Instant::now() + self.remaining() / 2,
             self.verified,
         );
+        let first_made = self.made;
         let pool = candidates::costed(
             word,
             alphabet,
@@ -76,6 +81,8 @@ impl Search<'_> {
                     || generation_cut(verified)
             },
         );
+        // The pool made edit-1 again; `made` already has it from the first pool.
+        self.made = self.made.saturating_sub(first_made);
         self.note_pool(&pool);
         let (edit1, edit2): (Vec<Candidate>, Vec<Candidate>) =
             pool.candidates.into_iter().partition(|c| c.edits == 1);
@@ -87,13 +94,18 @@ impl Search<'_> {
     }
 
     fn note_pool(&mut self, pool: &candidates::CostedPool) {
+        self.made += pool.generated;
         if pool.capped {
             self.note("cost_candidates_capped".to_string());
         }
         if pool.stopped {
             self.note("cost_generation_stopped".to_string());
         }
-        self.pool_cut = pool_cut_reason(pool.capped, pool.stopped, self.bounds.is_cancelled());
+        self.pool_cut = if pool.work_stopped {
+            Some(StopReason::WorkLimit)
+        } else {
+            pool_cut_reason(pool.capped, pool.stopped, self.bounds.is_cancelled())
+        };
     }
 
     /// Puts the edit-1 suggestions in the order the finished pool gives them, with its costs, and cuts them to `max`. `true` when `max` is reached with candidates left.
