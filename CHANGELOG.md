@@ -5,6 +5,22 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.43.0
+
+Released 2026-12-15.
+
+### Breaking and format changes
+
+- Release fragments accept a `breaking: true` front matter key; `release.ps1 -Prepare` lists those first under "Breaking and format changes". Any other front matter key still refuses the release (#1276)
+
+### Changes
+
+- `generate` keeps two compounding rules apart that join the same members into the same shape but state a different member form or output a different part of speech, so a word that `parse` accepts is no longer lost when the first rule listed cannot carry a later affix. Machine's `GenerateWords` merges those words and loses the same word (confirmed by running it at the pinned commit), so this is a deliberate difference from hc.dll in `generate` only; and a parse that records rejections (`--trace-rejections`, a serve observer) spends the same work steps as one that does not (#1142).
+- The engine build id (`ready.engine.build`, `pangloss --version`'s second line `build ...`, `fstBuildId`, `parserBuild`) now ends in a 40-hex digest of the files that build the engine (crate sources, manifests, lockfile, toolchain; not tests, benches, examples or docs) instead of the git commit id, so a commit or test edit that changes none of them no longer recompiles pg-service, pg-cli or the other engine crates (#1230); an uncommitted source edit changes the id, and a source tarball build still reports `+unknown`
+- `suggest` with a `costTable` makes and verifies every edit-1 candidate before it generates edit-2, so a deadline that cuts edit-2 still returns the edit-1 suggestions; a request that finishes answers in the same words, order and costs as before, and edit-2 generation now takes half the time left after edit-1 instead of half of `timeoutMs` (#1285).
+- `suggest` takes `firstAnswerMs`: serve sends a `partial` frame with the suggestions found so far, then the final `result` for the same `id` (a client replaces the partial's list with the final one: with a `costTable` the final may re-cost, reorder and drop what the partial showed; without one the partial is a prefix of it); `ready.suggestStaging` says what PanGloss recommends (1000 and 3000 ms), and a session keeps finished suggest answers (16384 entries or 16 MiB). The C ABI and requests without the field are unchanged; the first piece of the one-dispatcher seam (#909).
+- A `serve` session now keeps up to 131,072 word verdicts (was 8,192) or 32 MiB of them, whichever comes first, so `check` and `suggest` work done while a person types is not lost; a not-word costs about 130 bytes, and a word that was asked again recently stays longer than one that was not.
+
 ## 0.42.0
 
 Released 2026-12-15.
