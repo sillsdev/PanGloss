@@ -1,4 +1,4 @@
-//! `pangloss import-fieldworks-words`: a FieldWorks added-word `.dic` as a `pangloss-word-lists/v1` document of accepted words. The `.dic` rules and the folder lookup live in `pg_service::fieldworks_dic`; the document in `pg_service::WordListsDocument`. Format: `docs/formats/word-lists.md`.
+//! `pangloss import-fieldworks-words`: a FieldWorks added-word `.dic` as a `pangloss-word-lists/v2` document of accepted words. The `.dic` rules and the folder lookup live in `pg_service::fieldworks_dic`; the document in `pg_service::WordListsDocument`. Format: `docs/formats/word-lists.md`.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

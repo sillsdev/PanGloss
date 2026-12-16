@@ -2148,7 +2148,7 @@
                   "ignored",
                   "changed"
                 ],
-                "documentFormat": "pangloss-word-lists/v1",
+                "documentFormat": "pangloss-word-lists/v2",
                 "errors": [
                   "bad_request",
                   "internal"

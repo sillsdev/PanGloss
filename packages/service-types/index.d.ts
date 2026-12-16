@@ -457,9 +457,9 @@ export type Request =
     }
   | {
       /**
-       * The whole `pangloss-word-lists/v1` document, inline: `{format, language, accepted, ignored}`. An empty one clears the language's lists.
+       * The whole `pangloss-word-lists/v2` document inline, as one string of TOML text: the text a file would hold. A language with empty lists clears them.
        */
-      document?: WordListsDocument | null;
+      document?: string | null;
       /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
@@ -474,7 +474,7 @@ export type Request =
       maxWork?: number | null;
       op: "wordLists";
       /**
-       * A file holding the same document as UTF-8 JSON: a regular file of at most 16 MiB, read when the request runs.
+       * A file holding the same document as UTF-8 TOML: a regular file of at most 16 MiB, read when the request runs.
        */
       path?: string | null;
       /**
@@ -1202,24 +1202,6 @@ export interface CanonicalFeature {
 export interface AuthoredRef {
   id: string;
   label: string;
-}
-/**
- * A `pangloss-word-lists/v1` document: one language's accepted and ignored words.
- */
-export interface WordListsDocument {
-  /**
-   * Words the person accepted as correct, NFD, sorted, no duplicates.
-   */
-  accepted: string[];
-  format: string;
-  /**
-   * Words the person asked not to be flagged, NFD, sorted, no duplicates.
-   */
-  ignored: string[];
-  /**
-   * The language tag the lists bind to, compared whole and ASCII case-insensitively like a dictionary pack's.
-   */
-  language: string;
 }
 /**
  * The counts of one or more texts, bound to the morpheme and class inventory they refer to.

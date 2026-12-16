@@ -631,7 +631,7 @@ const IMPORT_FIELDWORKS_WORDS_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--out",
         takes_value: true,
-        summary: "the new file to write the pangloss-word-lists/v1 document to (required); an existing file is never replaced",
+        summary: "the new file to write the pangloss-word-lists/v2 document to (required); an existing file is never replaced",
     },
     FlagSpec {
         name: "--json",
@@ -1019,7 +1019,7 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "import-fieldworks-words",
-        summary: "Write a FieldWorks added-word .dic as the accepted words of a pangloss-word-lists/v1 document.",
+        summary: "Write a FieldWorks added-word .dic as the accepted words of a pangloss-word-lists/v2 document.",
         hidden: false,
         positionals: &[],
         flags: IMPORT_FIELDWORKS_WORDS_FLAGS,

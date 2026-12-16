@@ -23,7 +23,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `serve` | resident parser, JSONL on stdin and stdout; `ready` and every `result` carry `grammarId` and `configHash` (#910) | 0.3.1 | `pangloss.serve` 4, JSONL ([serve-protocol.md](serve-protocol.md)) | M | stable |
 | `import` | fwdata or fwbackup to snapshot | 0.3.0 | `pangloss.snapshot` 4; output `--out <path>` | M | stable |
 | `export-spelling-marks` | FieldWorks project to a `pangloss-spelling-marks/v1` document of its correct and incorrect wordforms | next release | `pangloss-spelling-marks` 1 ([spelling-marks.md](spelling-marks.md)) | V (via serve) | experimental |
-| `import-fieldworks-words` | FieldWorks added-word `.dic` to the accepted words of a `pangloss-word-lists/v1` document | next release | `pangloss-word-lists` 1 ([word-lists.md](word-lists.md)) | V (planned) | experimental |
+| `import-fieldworks-words` | FieldWorks added-word `.dic` to the accepted words of a `pangloss-word-lists/v2` document | next release | `pangloss-word-lists` 2 ([word-lists.md](word-lists.md)) | V (planned) | experimental |
 | `export-hc-xml` | snapshot to the HC XML the C# loader reads; refuses what XML cannot say | 0.35.7 | `pangloss.export-hc-xml` 1 ([export-hc-xml.md](export-hc-xml.md)) | D, L | experimental |
 | `facts` | snapshot to facts.sqlite | 0.7.0 | `pangloss.facts-result` 1; facts.sqlite 10, context 1, `pangloss.batch-stats-manifest` 3 | M | stable |
 | `grammar-health` | health report JSON | 0.3.0 | `pangloss.grammar-health` 6; output `--out <path>` | M (CLI) | stable |
@@ -85,7 +85,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `suggest` (`word`, `languages`, `maxSuggestions`, `maxEdits`, `timeoutMs`, `costTable`, `maxCost`, `firstAnswerMs` with the `partial` frame and `ready.suggestStaging`, #909 seam; kind `script` and per-suggestion `changes`, #1051; every suggestion carries a required `cost`; `costTable` is `pangloss.costTable` 1, `docs/formats/cost-table.md`, #1058; answered by `pg-service`) | 0.39.25; `cost` required on every suggestion from the next release (#1058): additive on the wire, no serve schemaVersion bump, no shim (owner 2026-12-11) | none | V | experimental |
 | `stems` (`words` 1-500, optional `limit` 1 or more (default every choice found), or `word`, `stem`, `class` for the preview; `timeoutMs`; per-word `reason`, `classesNotTried`; stop reason `classes_capped`; one choice per stem with ranked `classes`, class fields incl. `properNoun`; unreleased; answered by `pg-service`) | unreleased | none | V (added stems, #1080) | experimental |
 | `lexicon` (`document` or `path`, a LexiconDocument schema 2; replaces the session's added stems; unreleased; answered by `pg-service`; same import rules and report as `hc_lexicon_import_json`; error codes `lexicon_unreadable`, `lexicon_schema_unsupported`, `lexicon_invalid`, `lexicon_grammar_mismatch`) | unreleased | none | V (added stems, #1085) | experimental |
-| `wordLists` (`document` or `path`, a `pangloss-word-lists/v1` document; replaces one language's accepted and ignored words; `check` and `suggest` answer them `accepted` or the new status `ignored` with `source: wordlist`, and `suggest` offers accepted words as suggestions with a per-suggestion `source`; unreleased, #1328; answered by `pg-service`) | unreleased | none | V (planned) | experimental |
+| `wordLists` (`document` as TOML text or `path` to a TOML file, a `pangloss-word-lists/v2` document; replaces one language's accepted and ignored words; `check` and `suggest` answer them `accepted` or the new status `ignored` with `source: wordlist`, and `suggest` offers accepted words as suggestions with a per-suggestion `source`; unreleased, #1328; answered by `pg-service`) | unreleased | none | V (planned) | experimental |
 | `morphemeStats` (`document` or `path`, a `pangloss.morpheme-stats` 1 document, or `clear`; holds training counts that `suggest` folds into `cost`; refusal `reason` `inventory_digest`, `row`, `document`, `too_large`, `unreadable`; unreleased, #1341; answered by `pg-service`) | unreleased | none | V (planned) | experimental |
 | `shutdown` | 0.3.1 | n/a | none; keep | stable |
 
@@ -117,7 +117,7 @@ Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaV
 | facts result | `pangloss.facts-result` | 1 | json | `docs/grammar-facts-format.md` |
 | export-hc-xml | `pangloss.export-hc-xml` | 1 | json | [export-hc-xml.md](export-hc-xml.md) |
 | export-spelling-marks | `pangloss-spelling-marks` | 1 | json | [spelling-marks.md](spelling-marks.md) |
-| import-fieldworks-words | `pangloss-word-lists` | 1 | json | [word-lists.md](word-lists.md) |
+| import-fieldworks-words | `pangloss-word-lists` | 2 | toml | [word-lists.md](word-lists.md) |
 | import-fieldworks-words result | `pangloss.import-fieldworks-words` | 1 | json | [word-lists.md](word-lists.md) |
 | snapshot | `pangloss.snapshot` | 4 | json | `docs/snapshot-format.md` |
 | text analysis | `pangloss.text-analysis` | 3 | json | `docs/text-analysis-format.md` |

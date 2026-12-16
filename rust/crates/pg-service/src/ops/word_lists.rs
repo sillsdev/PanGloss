@@ -1,4 +1,4 @@
-//! `wordLists`: replace one language's accepted and ignored words with one `pangloss-word-lists/v1` document. Wire shape and rules: `docs/formats/serve-protocol.md`, "Op `wordLists`". The lists are read after the verdict cache, so a replacement needs no cache flush.
+//! `wordLists`: replace one language's accepted and ignored words with one `pangloss-word-lists/v2` document. Wire shape and rules: `docs/formats/serve-protocol.md`, "Op `wordLists`". The lists are read after the verdict cache, so a replacement needs no cache flush.
 
 use std::io::Read;
 
@@ -21,11 +21,10 @@ pub const MAX_DOCUMENT_BYTES: u64 = 16 * 1024 * 1024;
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct WordListsRequest {
-    /// The whole `pangloss-word-lists/v1` document, inline: `{format, language, accepted, ignored}`. An empty one clears the language's lists.
+    /// The whole `pangloss-word-lists/v2` document inline, as one string of TOML text: the text a file would hold. A language with empty lists clears them.
     #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(with = "Option<WordListsDocument>"))]
-    pub document: Option<Value>,
-    /// A file holding the same document as UTF-8 JSON: a regular file of at most 16 MiB, read when the request runs.
+    pub document: Option<String>,
+    /// A file holding the same document as UTF-8 TOML: a regular file of at most 16 MiB, read when the request runs.
     #[serde(default)]
     pub path: Option<String>,
 }
@@ -38,9 +37,6 @@ impl OpRequest for WordListsRequest {
                 "send exactly one of \"document\" (the word lists inline) and \"path\" (a file holding them)"
                     .to_string(),
             ),
-            (Some(document), None) if !document.is_object() => {
-                Err("\"document\" must be a JSON object: a pangloss-word-lists/v1 document".to_string())
-            }
             (None, Some(path)) if path.is_empty() => Err("\"path\" must not be empty".to_string()),
             _ => Ok(()),
         }
@@ -116,7 +112,7 @@ pub(crate) fn run(
     _bounds: &Bounds,
 ) -> Result<WordListsAnswer, ErrorBody> {
     let document = match (&request.document, &request.path) {
-        (Some(value), _) => WordListsDocument::from_value(value.clone())?,
+        (Some(text), _) => WordListsDocument::from_text(text)?,
         (None, Some(path)) => WordListsDocument::from_text(&read_text("word lists", path)?)?,
         (None, None) => unreachable!("validate sent one of the two"),
     };

@@ -43,6 +43,7 @@ pub mod verdict;
 mod verdict_cache;
 mod wire;
 mod word_lists;
+mod word_lists_toml;
 
 pub use bounds::{Bounds, CallCtx, CancelState, CancelToken, Inflight, PartialSink};
 pub use envelope::{
