@@ -5161,6 +5161,17 @@
         "kind": {
           "$ref": "#/definitions/SuggestionKind"
         },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Source"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who vouches for the word when a person does: `wordlist` (their accepted list) or `fieldworks` (a FieldWorks `correct` mark). Absent for a word the grammar or the dictionary found."
+        },
         "word": {
           "description": "The suggested word, in NFC.",
           "type": "string"

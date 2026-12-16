@@ -3,6 +3,7 @@
 use pg_parse::EngineConfig;
 use pg_service::{CallCtx, CancelToken, Request, Session};
 use serde_json::{json, Value};
+use unicode_normalization::UnicodeNormalization;
 
 const TOY_XML: &str = include_str!("../../../tools/fixtures/supplied-lexicon-host-smoke.xml");
 
@@ -251,4 +252,165 @@ fn an_ignored_word_is_never_offered_as_a_suggestion() {
     );
     lists(&session, &[], &["milu"]);
     assert!(!offered(&session).contains(&"milu".to_string()));
+}
+
+fn offered(answer: &Value) -> Vec<(String, Value)> {
+    answer["results"][0]["suggestions"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no suggestions: {answer}"))
+        .iter()
+        .map(|s| (s["word"].as_str().unwrap().to_string(), s["source"].clone()))
+        .collect()
+}
+
+#[test]
+fn accepted_words_are_offered_with_their_source_and_grammar_words_carry_none() {
+    let session = session();
+    lists(&session, &["milk", "mil"], &[]);
+    let answer = ask(&session, "suggest", json!({"word": "milo"}));
+    let got = offered(&answer);
+    let find = |w: &str| got.iter().find(|(word, _)| word == w).cloned();
+    assert_eq!(find("milk").unwrap().1, "wordlist", "{answer}");
+    assert_eq!(find("mil").unwrap().1, "wordlist", "{answer}");
+    assert_eq!(find("milu").unwrap().1, Value::Null, "{answer}");
+    assert_eq!(answer["results"][0]["status"], "suggestions");
+}
+
+/// The rank: (kind, edits, cost) as for every suggestion; a vouched word goes before a grammar word of an equal rank, and after one of a lower rank.
+#[test]
+fn list_words_rank_with_grammar_words_by_kind_then_edits_then_cost() {
+    let session = session();
+    // milo: grammar edit-1 is milu. Listed: a case variant, a diacritic variant, an edit-1 word, an edit-2 word.
+    lists(&session, &["Milo", "milo\u{301}", "milk", "mxlk"], &[]);
+    let answer = ask(
+        &session,
+        "suggest",
+        json!({"word": "milo", "maxSuggestions": 20}),
+    );
+    let words: Vec<String> = offered(&answer).into_iter().map(|(w, _)| w).collect();
+    let at = |w: &str| {
+        words
+            .iter()
+            .position(|x| x == w)
+            .unwrap_or_else(|| panic!("{w} in {words:?}"))
+    };
+    assert!(
+        at("Milo") < at("milo\u{301}".nfc().collect::<String>().as_str()),
+        "{words:?}"
+    );
+    assert!(
+        at("milo\u{301}".nfc().collect::<String>().as_str()) < at("milk"),
+        "{words:?}"
+    );
+    // Equal rank (edit 1, cost 1): the person's word first, then the grammar's.
+    assert!(at("milk") < at("milu"), "{words:?}");
+    // Edit 2 is out of reach without the screen: the group caps at edit 1, the list with it.
+    assert!(!words.contains(&"mxlk".to_string()), "{words:?}");
+}
+
+#[test]
+fn a_word_the_grammar_and_the_list_both_offer_appears_once_with_the_source() {
+    let session = session();
+    lists(&session, &["milu"], &[]);
+    let answer = ask(&session, "suggest", json!({"word": "milo"}));
+    let got = offered(&answer);
+    assert_eq!(
+        got.iter().filter(|(w, _)| w == "milu").count(),
+        1,
+        "{answer}"
+    );
+    assert_eq!(got.iter().find(|(w, _)| w == "milu").unwrap().1, "wordlist");
+}
+
+#[test]
+fn the_list_words_count_against_max_suggestions_and_the_cut_is_said() {
+    let session = session();
+    lists(&session, &["milk", "mild"], &[]);
+    let answer = ask(
+        &session,
+        "suggest",
+        json!({"word": "milo", "maxSuggestions": 1}),
+    );
+    assert_eq!(
+        offered(&answer),
+        vec![("mild".to_string(), json!("wordlist"))],
+        "{answer}"
+    );
+    assert_eq!(
+        answer["results"][0]["stopReason"], "max_suggestions",
+        "{answer}"
+    );
+}
+
+#[test]
+fn fieldworks_correct_words_are_offered_and_incorrect_ones_never() {
+    use pg_service::SpellingMark::{Approved, Rejected};
+    let session = session();
+    let marks = pg_service::SpellingMarks::bind(
+        &session,
+        vec![pg_service::MarksDocument::from_marks(
+            "xx",
+            None,
+            [("milk", Approved), ("mild", Rejected)],
+        )],
+    )
+    .unwrap();
+    lists(&session, &["mild", "mill"], &[]);
+    let answer = ask_marked(&session, &marks, "suggest", json!({"word": "milo"}));
+    let got = offered(&answer);
+    assert_eq!(
+        got.iter().find(|(w, _)| w == "milk").unwrap().1,
+        "fieldworks",
+        "{answer}"
+    );
+    // Marked incorrect by FieldWorks, accepted by the user: FieldWorks wins, never offered.
+    assert!(got.iter().all(|(w, _)| w != "mild"), "{answer}");
+    assert_eq!(got.iter().find(|(w, _)| w == "mill").unwrap().1, "wordlist");
+}
+
+/// Measures the cost of a 10,000-word list on `suggest`; run with `--ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, not a gate"]
+fn suggest_with_a_10k_word_list_stays_inside_the_budget() {
+    let session = session();
+    let words: Vec<String> = (0..10_000)
+        .map(|i| {
+            format!(
+                "{}{}{}",
+                ["mi", "ka", "to", "su"][i % 4],
+                i,
+                ["lo", "ku"][i % 2]
+            )
+        })
+        .collect();
+    let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+    let cuts = std::cell::Cell::new(0);
+    let measure = |session: &Session| {
+        let mut millis: Vec<f64> = Vec::new();
+        for i in 0..300 {
+            // Vary the word so the answer cache never serves the repeat.
+            let word = format!("mi{}lo", 9000 + (i * 7) % 1000);
+            let started = std::time::Instant::now();
+            let answer = ask(session, "suggest", json!({"word": word}));
+            millis.push(started.elapsed().as_secs_f64() * 1000.0);
+            assert_eq!(answer["type"], "result");
+            if answer["results"][0]["limits"]
+                .to_string()
+                .contains("word_list_scan_cut")
+            {
+                cuts.set(cuts.get() + 1);
+            }
+        }
+        millis.sort_by(f64::total_cmp);
+        (millis[150], millis[296])
+    };
+    let (base50, base99) = measure(&session);
+    lists(&session, &refs, &[]);
+    let (p50, p99) = measure(&session);
+    println!("suggest without a list: p50 {base50:.2} ms, p99 {base99:.2} ms");
+    println!(
+        "suggest with 10k list words: p50 {p50:.2} ms, p99 {p99:.2} ms, scans cut: {}",
+        cuts.get()
+    );
+    assert!(p99 < 1000.0, "p99 {p99} ms");
 }
