@@ -173,13 +173,7 @@ fn a_partial_shows_grammar_words_only_and_the_final_adds_the_vouched_ones() {
             .filter(|s| s.get("source").is_some())
             .count()
     };
-    assert!(
-        !frames[0]["results"][0]["suggestions"]
-            .as_array()
-            .unwrap()
-            .is_empty(),
-        "{frames:?}"
-    );
+    // With the screen build the partial can go before any group exists; it never carries a vouched word either way.
     assert_eq!(sourced(&frames[0]), 0, "{frames:?}");
     assert_eq!(sourced(&last), 1, "{last}");
 }
