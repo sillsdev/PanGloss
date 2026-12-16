@@ -1806,6 +1806,12 @@
           "minimum": 0,
           "type": "integer"
         },
+        "keysNotRecovered": {
+          "description": "Keys a rule targeted but none typed plainly (deadkey, context, several letters): left out of the table, not given a US letter.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
         "keysRecovered": {
           "description": "Keys (layer and ISO position) a rule of the file typed; keys with no rule type their US character and are not counted.",
           "format": "uint",
@@ -1842,6 +1848,7 @@
       },
       "required": [
         "keysRecovered",
+        "keysNotRecovered",
         "layersRecovered",
         "layersNotRecovered",
         "deadkeyRules",

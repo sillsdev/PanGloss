@@ -2473,6 +2473,10 @@ export interface KmxRecovery {
    */
   deadkeyRules: number;
   /**
+   * Keys a rule targeted but none typed plainly (deadkey, context, several letters): left out of the table, not given a US letter.
+   */
+  keysNotRecovered: number;
+  /**
    * Keys (layer and ISO position) a rule of the file typed; keys with no rule type their US character and are not counted.
    */
   keysRecovered: number;
