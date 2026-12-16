@@ -202,7 +202,7 @@ impl Training {
         self.loaded
     }
 
-    /// The most a candidate's counts add to its cost, in [`UNIT`]s: its commonest reading's morphemes' costs, at most [`MAX_PENALTY`]. A candidate with no reading, which no accepted word lacks, takes the most.
+    /// The most a candidate's counts add to its cost, in cost units: its commonest reading's morphemes' costs, at most [`MAX_PENALTY`]. A candidate with no reading, which no accepted word lacks, takes the most.
     pub fn penalty(&self, readings: &[Reading]) -> u64 {
         readings
             .iter()
