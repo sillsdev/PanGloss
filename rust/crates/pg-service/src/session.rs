@@ -152,6 +152,8 @@ pub struct Session {
     pub(crate) suggestions: Mutex<crate::suggest_cache::SuggestCache>,
     /// A person's accepted and ignored words, replaced by `wordLists`. Never part of a cache key of the verdict cache: they are read after it.
     word_lists: RwLock<crate::held_word_lists::HeldWordLists>,
+    /// Training counts that rank `suggest`, replaced by `morphemeStats`: one cost per morpheme of the grammar, so never larger than its inventory. Read after the suggestion cache, which keeps no order they made.
+    training: RwLock<Option<Arc<crate::morpheme_stats::Training>>>,
     config: EngineConfig,
     opts: ParseOptions,
     report: LoadReport,
@@ -262,6 +264,7 @@ impl Session {
             verdicts: Mutex::new(crate::verdict::VerdictCache::default()),
             suggestions: Mutex::new(crate::suggest_cache::SuggestCache::default()),
             word_lists: RwLock::default(),
+            training: RwLock::new(None),
             config,
             report,
             engine,
@@ -408,6 +411,35 @@ impl Session {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    /// The training counts held now, if any: one snapshot, so a request ranks with one set.
+    pub fn training(&self) -> Option<Arc<crate::morpheme_stats::Training>> {
+        self.training
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Replaces the training counts (`None` clears them); returns whether they changed.
+    pub(crate) fn replace_training(
+        &self,
+        training: Option<crate::morpheme_stats::Training>,
+    ) -> bool {
+        let mut held = self
+            .training
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let new = training.map(Arc::new);
+        let changed = match (&*held, &new) {
+            (None, None) => false,
+            (Some(a), Some(b)) => **a != **b,
+            _ => true,
+        };
+        if changed {
+            *held = new;
+        }
+        changed
     }
 
     /// Replaces the lists of `language` (an empty document clears them), under one write lock so two replacements never interleave. Returns the hash held for the language before and after.

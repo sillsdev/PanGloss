@@ -1,0 +1,153 @@
+//! `morphemeStats`: hand the session one `pangloss.morpheme-stats/1` document of training counts, which `suggest` then folds into its costs (#1341). Wire shape and rules: `docs/formats/serve-protocol.md`, "Op `morphemeStats`". The op replaces the whole document; the session keeps one cost per morpheme of its grammar, not the document.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use crate::bounds::Bounds;
+use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
+use crate::morpheme_stats::{
+    LoadError, MorphemeStats, Training, MAX_INVENTORY, MAX_PENALTY, SCHEMA, SCHEMA_VERSION,
+};
+use crate::session::Session;
+
+const VERSION: u32 = 1;
+const REQUEST_FIELDS: [&str; 3] = ["document", "path", "clear"];
+const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
+/// Largest document file read from `path`, in bytes, as for `wordLists`.
+pub const MAX_DOCUMENT_BYTES: u64 = super::word_lists::MAX_DOCUMENT_BYTES;
+
+/// A `morphemeStats` request: exactly one of `document`, `path` and `clear`.
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct MorphemeStatsRequest {
+    /// The whole `pangloss.morpheme-stats/1` document, inline (`docs/formats/morpheme-stats.md`). Its `inventoryDigest` must be this grammar's, or the request is refused with `reason` `inventory_digest` and nothing changes.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<MorphemeStats>"))]
+    pub document: Option<Value>,
+    /// A file holding the same document as UTF-8 JSON: a regular file of at most 16 MiB, read when the request runs.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// `true` drops the training counts, so `suggest` orders by edit cost alone again.
+    #[serde(default)]
+    pub clear: Option<bool>,
+}
+
+impl OpRequest for MorphemeStatsRequest {
+    fn validate(&self) -> Result<(), String> {
+        let given = usize::from(self.document.is_some())
+            + usize::from(self.path.is_some())
+            + usize::from(self.clear.is_some());
+        if given != 1 {
+            return Err("send exactly one of \"document\" (the counts inline), \"path\" (a file holding them) and \"clear\"".to_string());
+        }
+        match (&self.document, &self.path, self.clear) {
+            (Some(document), ..) if !document.is_object() => Err(
+                "\"document\" must be a JSON object: a pangloss.morpheme-stats/1 document"
+                    .to_string(),
+            ),
+            (_, Some(path), _) if path.is_empty() => Err("\"path\" must not be empty".to_string()),
+            (.., Some(false)) => Err("\"clear\" is only ever true".to_string()),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The answer to `morphemeStats`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct MorphemeStatsAnswer {
+    /// Whether training counts are held now.
+    pub loaded: bool,
+    /// The hash of the document read; absent after `clear`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_sha256: Option<String>,
+    /// Morpheme and group rows the document held, and the parsed tokens it was counted from.
+    pub morphemes: usize,
+    pub groups: usize,
+    pub parsed_tokens: u64,
+    /// False when the session already held exactly these counts (or none, for `clear`).
+    pub changed: bool,
+}
+
+/// The `interfaces.serveOps.morphemeStats` capability object.
+pub fn describe() -> Value {
+    json!({
+        "version": VERSION,
+        "readOnly": false,
+        "serveOnly": false,
+        "request": REQUEST_FIELDS,
+        "documentSchema": SCHEMA,
+        "documentSchemaVersion": SCHEMA_VERSION,
+        "answer": ["loaded", "sourceSha256", "morphemes", "groups", "parsedTokens", "changed"],
+        "errors": ERROR_CODES,
+        "reasons": ["unreadable", "document", "inventory_digest", "row", "too_large"],
+        "limits": {"documentBytes": MAX_DOCUMENT_BYTES, "inventory": MAX_INVENTORY, "maxPenalty": MAX_PENALTY as f64 / crate::cost_table::UNIT as f64},
+    })
+}
+
+fn refused(error: &LoadError) -> ErrorBody {
+    let reason = match error {
+        LoadError::Format(_) => "document",
+        LoadError::Inventory { .. } => "inventory_digest",
+        LoadError::Row(_) => "row",
+        LoadError::TooLarge { .. } => "too_large",
+    };
+    ErrorBody::new(ErrorCode::BadRequest, format!("morphemeStats: {error}"))
+        .with_field("reason", reason)
+}
+
+fn unreadable(why: impl std::fmt::Display) -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::BadRequest,
+        format!("morphemeStats: the document is not valid: {why}"),
+    )
+    .with_field("reason", "document")
+}
+
+/// Answers one `morphemeStats` request.
+pub(crate) fn run(
+    session: &Session,
+    request: &MorphemeStatsRequest,
+    _bounds: &Bounds,
+) -> Result<MorphemeStatsAnswer, ErrorBody> {
+    let text = match (&request.document, &request.path) {
+        (Some(value), _) => value.to_string(),
+        (None, Some(path)) => super::word_lists::read_text("morpheme stats", path)?,
+        (None, None) => {
+            let changed = session.replace_training(None);
+            return Ok(MorphemeStatsAnswer {
+                loaded: false,
+                source_sha256: None,
+                morphemes: 0,
+                groups: 0,
+                parsed_tokens: 0,
+                changed,
+            });
+        }
+    };
+    let stats: MorphemeStats = serde_json::from_str(&text).map_err(unreadable)?;
+    let training = Training::load(session, &stats).map_err(|e| refused(&e))?;
+    let loaded = training.loaded();
+    let changed = session.replace_training(Some(training));
+    Ok(MorphemeStatsAnswer {
+        loaded: true,
+        source_sha256: Some(format!("{:x}", Sha256::digest(text.as_bytes()))),
+        morphemes: loaded.morphemes,
+        groups: loaded.groups,
+        parsed_tokens: loaded.parsed_tokens,
+        changed,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn describe_lists_the_request_fields_the_schema_has() {
+        super::super::tests_support::assert_request_fields::<super::MorphemeStatsRequest>(
+            &super::REQUEST_FIELDS,
+        );
+    }
+}

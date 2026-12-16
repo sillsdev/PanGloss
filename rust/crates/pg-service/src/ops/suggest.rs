@@ -172,6 +172,10 @@ pub struct Suggestion {
     #[serde(rename = "cost", serialize_with = "serialize_cost")]
     #[cfg_attr(feature = "schema", schemars(with = "f64"))]
     pub cost_units: u64,
+    /// What the training counts the search held add to `cost_units` when a reply is ranked; 0 with none. Never sent.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub(crate) penalty_units: u64,
 }
 
 fn serialize_cost<S: serde::Serializer>(cost: &u64, out: S) -> Result<S::Ok, S::Error> {
@@ -325,6 +329,7 @@ struct Screening<'a> {
     state: ScreenState,
     /// Whether the edit tiers may use the ball screen; off, they are screened candidate by candidate.
     ball: bool,
+    training: Option<&'a crate::morpheme_stats::Training>,
 }
 
 /// One language's search.
@@ -356,6 +361,8 @@ struct Search<'a> {
     swaps: Vec<ScriptChange>,
     /// The first-answer state, when the request asked for one.
     stage: Option<&'a stage::Stage>,
+    training: Option<&'a crate::morpheme_stats::Training>,
+    penalty: u64,
     /// The edits this group's search makes, for a snapshot's `maxEditsApplied`.
     max_edits: u64,
     #[cfg(feature = "screen")]
@@ -397,6 +404,8 @@ impl<'a> Search<'a> {
             settle: None,
             swaps: Vec::new(),
             stage: screening.stage,
+            training: screening.training,
+            penalty: 0,
             max_edits: 0,
             #[cfg(feature = "screen")]
             use_ball: screening.ball,
@@ -554,6 +563,9 @@ impl<'a> Search<'a> {
                 }
             }
         }
+        if let (Some(training), Status::Accepted) = (self.training, verdict.status) {
+            self.penalty = rank::penalty_of(training, &verdict);
+        }
         Some(verdict.status == Status::Accepted)
     }
 
@@ -577,6 +589,7 @@ impl<'a> Search<'a> {
                 changes: self.swaps.clone(),
                 source: None,
                 cost_units: 0,
+                penalty_units: std::mem::take(&mut self.penalty),
             });
             if self.found.len() >= self.max {
                 self.more_after_full = true;
@@ -629,6 +642,7 @@ impl<'a> Search<'a> {
                     changes: self.swaps.clone(),
                     source: None,
                     cost_units: candidate.cost,
+                    penalty_units: std::mem::take(&mut self.penalty),
                 });
                 self.publish();
                 if self.found.len() >= self.max {
@@ -857,19 +871,30 @@ pub(crate) fn run(
     request: &SuggestRequest,
     bounds: &Bounds,
 ) -> Result<SuggestAnswer, ErrorBody> {
-    let key = stage::key_of(session, request, bounds);
+    run_with_training(session, request, bounds, session.training().as_deref())
+}
+
+/// `run` with the training counts it holds named: one set for the key, the search and the ranking, whatever a load or clear does meanwhile.
+fn run_with_training(
+    session: &Session,
+    request: &SuggestRequest,
+    bounds: &Bounds,
+    training: Option<&crate::morpheme_stats::Training>,
+) -> Result<SuggestAnswer, ErrorBody> {
+    let key = stage::key_of(session, request, bounds, training.map_or(0, |t| t.id()));
+    let ranked = |answer| rank::ranked(answer, request.max_cost.map(CostTable::units_of));
     // A cancelled request is answered by the search, which stops at once, never by a hit.
     if let Some(hit) = stage::lookup(session, &key).filter(|_| !bounds.is_cancelled()) {
-        return Ok(SuggestAnswer {
+        return Ok(ranked(SuggestAnswer {
             stage: request.first_answer_ms.map(|_| 2),
             ..(*hit).clone()
-        });
+        }));
     }
-    let answer = run_with(session, request, bounds, true)?;
+    let answer = run_with(session, request, bounds, true, training)?;
     if stage::cacheable(&answer) {
         stage::keep(session, key, &answer);
     }
-    Ok(answer)
+    Ok(ranked(answer))
 }
 
 /// `run`, with the ball screen on or off; off is the candidate-at-a-time path a test compares it with.
@@ -878,6 +903,7 @@ fn run_with(
     request: &SuggestRequest,
     bounds: &Bounds,
     use_ball: bool,
+    training: Option<&crate::morpheme_stats::Training>,
 ) -> Result<SuggestAnswer, ErrorBody> {
     run_pooled(
         session,
@@ -885,6 +911,7 @@ fn run_with(
         bounds,
         use_ball,
         candidates::MAX_COSTED_CANDIDATES,
+        training,
     )
 }
 
@@ -895,6 +922,7 @@ fn run_pooled(
     bounds: &Bounds,
     use_ball: bool,
     pool_cap: usize,
+    training: Option<&crate::morpheme_stats::Training>,
 ) -> Result<SuggestAnswer, ErrorBody> {
     let started = Instant::now();
     let timeout = Duration::from_millis(request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
@@ -969,6 +997,7 @@ fn run_pooled(
                     state: screen.unwrap_or(ScreenState::Absent),
                     ball: use_ball,
                     stage: stage.as_ref(),
+                    training,
                 },
                 (started, timeout),
                 language,
@@ -1004,6 +1033,9 @@ fn run_pooled(
 
 #[path = "suggest_stage.rs"]
 pub(crate) mod stage;
+
+#[path = "suggest_rank.rs"]
+mod rank;
 
 #[cfg(test)]
 #[path = "suggest_cost_order_tests.rs"]
@@ -1317,8 +1349,8 @@ mod tests {
                 let cancel = CancelToken::new();
                 let bounds = crate::bounds::Bounds::unbounded(&cancel);
                 let req = request(sent, edits);
-                let ball = super::super::run_with(&session, &req, &bounds, true).unwrap();
-                let each = super::super::run_with(&session, &req, &bounds, false).unwrap();
+                let ball = super::super::run_with(&session, &req, &bounds, true, None).unwrap();
+                let each = super::super::run_with(&session, &req, &bounds, false, None).unwrap();
                 assert_eq!(ball.screen, Some(ScreenState::Used));
                 assert_eq!(
                     without_ball_notes(&ball),
@@ -1365,6 +1397,7 @@ mod tests {
                     state: ScreenState::Used,
                     ball: true,
                     stage: None,
+                    training: None,
                 },
                 web_time::Instant::now(),
                 timeout,
@@ -1400,6 +1433,7 @@ mod tests {
                 changes: Vec::new(),
                 source: None,
                 cost_units: 0,
+                penalty_units: 0,
             });
             search.ball_screen("kt", &alphabet(&session), 2, std::time::Duration::MAX);
             assert!(search.ball.is_none());

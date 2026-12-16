@@ -79,8 +79,8 @@ fn ball_equals_candidate_at_a_time(table: Option<&Value>) {
             let cancel = CancelToken::new();
             let bounds = crate::bounds::Bounds::unbounded(&cancel);
             let req = request_with(word, edits, table);
-            let ball = super::run_with(&session, &req, &bounds, true).unwrap();
-            let each = super::run_with(&session, &req, &bounds, false).unwrap();
+            let ball = super::run_with(&session, &req, &bounds, true, None).unwrap();
+            let each = super::run_with(&session, &req, &bounds, false, None).unwrap();
             assert_eq!(ball.screen, Some(ScreenState::Used));
             // suggestions, order, complete, stop reason and every counter
             assert_eq!(
@@ -138,8 +138,8 @@ fn ball_agrees_on_each_fallback(table: Option<&Value>) {
             let cancel = CancelToken::new();
             let bounds = crate::bounds::Bounds::unbounded(&cancel);
             let req = request_with(word, edits, table);
-            let ball = super::run_with(&session, &req, &bounds, true).unwrap();
-            let each = super::run_with(&session, &req, &bounds, false).unwrap();
+            let ball = super::run_with(&session, &req, &bounds, true, None).unwrap();
+            let each = super::run_with(&session, &req, &bounds, false, None).unwrap();
             assert_eq!(ball.screen, Some(ScreenState::Used));
             assert_eq!(
                 without_ball_notes(&ball),
@@ -194,9 +194,9 @@ fn a_table_costing_every_edit_a_unit_answers_as_no_table_does_at_two_edits() {
         let bounds = crate::bounds::Bounds::unbounded(&cancel);
         let plain = request(word, 2);
         let costed = request_with(word, 2, Some(&table));
-        let uncosted = super::run_with(&session, &plain, &bounds, true).unwrap();
+        let uncosted = super::run_with(&session, &plain, &bounds, true, None).unwrap();
         for use_ball in [true, false] {
-            let answer = super::run_with(&session, &costed, &bounds, use_ball).unwrap();
+            let answer = super::run_with(&session, &costed, &bounds, use_ball, None).unwrap();
             assert_eq!(answer.max_edits_applied, 2);
             assert!(answer.results[0].complete, "{word}");
             assert!(uncosted.results[0].complete, "{word}");
@@ -226,11 +226,11 @@ fn a_pool_cut_to_its_cap_says_so_and_an_uncut_one_says_nothing() {
     let cancel = CancelToken::new();
     let bounds = crate::bounds::Bounds::unbounded(&cancel);
     let req = request_with("kt", 2, Some(&unit_table()));
-    let whole = super::run_with(&session, &req, &bounds, true).unwrap();
+    let whole = super::run_with(&session, &req, &bounds, true, None).unwrap();
     assert!(whole.results[0].complete);
     assert_eq!(whole.results[0].stop_reason, None);
     assert!(whole.results[0].limits.is_empty(), "{:?}", whole.results[0]);
-    let cut = super::run_pooled(&session, &req, &bounds, true, 5).unwrap();
+    let cut = super::run_pooled(&session, &req, &bounds, true, 5, None).unwrap();
     let group = &cut.results[0];
     assert!(!group.complete, "a truncated pool is not complete");
     assert_eq!(group.stop_reason, Some(crate::StopReason::WorkLimit));
@@ -249,12 +249,12 @@ fn a_wrong_exclusion_makes_the_comparison_go_red() {
     let cancel = CancelToken::new();
     let bounds = crate::bounds::Bounds::unbounded(&cancel);
     let req = request("kt", 1);
-    let each = super::run_with(&session, &req, &bounds, false).unwrap();
-    let sound = super::run_with(&session, &req, &bounds, true).unwrap();
+    let each = super::run_with(&session, &req, &bounds, false, None).unwrap();
+    let sound = super::run_with(&session, &req, &bounds, true, None).unwrap();
     assert_eq!(without_ball_notes(&sound), without_ball_notes(&each));
     assert_eq!(each.results[0].suggestions[0].word, "kat");
     crate::screen::tests_support_wrong_drop(true);
-    let planted = super::run_with(&session, &req, &bounds, true).unwrap();
+    let planted = super::run_with(&session, &req, &bounds, true, None).unwrap();
     crate::screen::tests_support_wrong_drop(false);
     assert_ne!(
         without_ball_notes(&planted),

@@ -12,6 +12,7 @@ mod document;
 mod inventory;
 #[cfg(test)]
 mod tests;
+mod training;
 
 use std::collections::BTreeMap;
 
@@ -21,6 +22,7 @@ use unicode_normalization::UnicodeNormalization;
 pub use document::{
     Counts, GroupRow, MorphemeRow, MorphemeStats, Totals, SCHEMA, SCHEMA_VERSION, SPLIT_SCALE,
 };
+pub use training::{LoadError, Loaded, Training, MAX_INVENTORY, MAX_PENALTY};
 
 use crate::Session;
 
