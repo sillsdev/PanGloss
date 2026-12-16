@@ -279,6 +279,10 @@ jobs:
       - name: comment hygiene + rustdoc (-D warnings)
         if: ${{ !cancelled() }}
         run: bash rust/tools/ci-doc-gate.sh
+      # A fixture change must carry its reason: a contract-changes/ file added in the same diff that names it. Runs on PRs and in the merge group.
+      - name: contract changes record
+        if: ${{ !cancelled() }}
+        run: bash rust/tools/contract-changes-guard.sh
       # Root-level test files must be registered in a harness; the Windows job sees this only in the merge queue.
       - name: test-harness consolidation (PowerShell)
         if: ${{ !cancelled() }}

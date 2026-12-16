@@ -12,7 +12,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 const BIN: &str = env!("CARGO_BIN_EXE_pangloss");
-/// Setting this to a reason rewrites every `expect` and appends the reason and fixture digest to `CHANGES.md`.
+/// Setting this to a reason rewrites every `expect` and writes the reason and the changed fixture names to its own file under `contract-changes/`.
 const REGENERATE: &str = "MOTIF_CONTRACT_REGENERATE";
 /// String values under these keys are part of the contract, not just their type.
 const PINNED_STRING_KEYS: &[&str] = &["schema", "type", "op", "binary"];
@@ -375,22 +375,29 @@ fn run_step(step: &Value, ws: &Workspace) -> Value {
     Value::Object(out)
 }
 
-fn fixture_digest() -> String {
-    let mut hasher = Sha256::new();
-    for file in scenario_files() {
-        hasher.update(file.file_name().unwrap().to_string_lossy().as_bytes());
-        hasher.update([0]);
-        let text = std::fs::read_to_string(&file)
-            .unwrap()
-            .replace("\r\n", "\n");
-        hasher.update(text.as_bytes());
-        hasher.update([0]);
-    }
-    hasher
-        .finalize()
+/// A file name no other regeneration shares: the reason's words plus a hash of the whole reason.
+fn change_file_name(reason: &str) -> String {
+    let slug: String = reason
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .split('-')
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    let slug: String = slug.chars().take(60).collect();
+    let hash: String = Sha256::digest(reason.as_bytes())
         .iter()
+        .take(4)
         .map(|b| format!("{b:02x}"))
-        .collect()
+        .collect();
+    format!("{}-{hash}.md", slug.trim_end_matches('-'))
 }
 
 fn load(file: &Path) -> Value {
@@ -399,6 +406,7 @@ fn load(file: &Path) -> Value {
 }
 
 fn regenerate(reason: &str) {
+    let mut changed = Vec::new();
     for file in scenario_files() {
         let mut doc = load(&file);
         let ws = Workspace::new();
@@ -408,18 +416,18 @@ fn regenerate(reason: &str) {
         }
         let mut text = serde_json::to_string_pretty(&doc).unwrap();
         text.push('\n');
+        if std::fs::read_to_string(&file).unwrap() != text {
+            changed.push(file.file_name().unwrap().to_string_lossy().into_owned());
+        }
         std::fs::write(&file, text).unwrap();
     }
-    let ledger = contract_dir().join("CHANGES.md");
-    let mut text = std::fs::read_to_string(&ledger).unwrap();
-    if !text.ends_with('\n') {
-        text.push('\n');
-    }
-    text.push_str(&format!(
-        "- {reason} (fixtures sha256 {})\n",
-        fixture_digest()
-    ));
-    std::fs::write(&ledger, text).unwrap();
+    let changes = contract_dir().join("contract-changes");
+    std::fs::create_dir_all(&changes).unwrap();
+    std::fs::write(
+        changes.join(change_file_name(reason)),
+        format!("{reason}\n\nFixtures: {}\n", changed.join(", ")),
+    )
+    .unwrap();
 }
 
 #[cfg(feature = "foma-tools")]
@@ -452,12 +460,10 @@ fn motif_contract_fixtures_match_the_shipped_binary() {
                     step["name"].as_str().unwrap()
                 ));
             }
-            // The subset check lets an added `--describe` key through, so this step must equal its pin.
-            if step.get("stdout").and_then(Value::as_str) == Some("describe")
-                && step["expect"] != observed
-            {
+            // A fixture is whatever the regenerate command wrote, so every step must equal its pin: a hand edit that loosens one fails here.
+            if step["expect"] != observed {
                 problems.push(format!(
-                    "{scenario}/{}: the pinned --describe is stale; regenerate it ({REGENERATE})",
+                    "{scenario}/{}: the pin is not what the binary produces; regenerate it ({REGENERATE})",
                     step["name"].as_str().unwrap()
                 ));
             }
@@ -469,26 +475,6 @@ fn motif_contract_fixtures_match_the_shipped_binary() {
          contract change: follow tests/contract/motif/README.md.\n{}",
         problems.len(),
         problems.join("\n")
-    );
-}
-
-#[test]
-fn fixtures_were_changed_only_through_the_regenerate_command() {
-    if std::env::var_os(REGENERATE).is_some() {
-        return;
-    }
-    let ledger = std::fs::read_to_string(contract_dir().join("CHANGES.md")).unwrap();
-    let last = ledger
-        .lines()
-        .rev()
-        .find(|l| l.starts_with("- "))
-        .expect("CHANGES.md records at least the initial fixtures");
-    let digest = fixture_digest();
-    assert!(
-        last.contains(&format!("sha256 {digest}")),
-        "the fixtures under tests/contract/motif/ do not match the last CHANGES.md entry (digest {digest}). \
-         Edit them only by running `{REGENERATE}=\"<reason>\" pg.ps1 -Mode test -Package pg-cli -TestTarget motif_contract --features pg-cli/foma-tools`, \
-         which records the reason; see tests/contract/motif/README.md."
     );
 }
 
