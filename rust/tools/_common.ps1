@@ -1267,7 +1267,7 @@ function Import-StileSccacheEnv {
       .DESCRIPTION
       When `stile` is on PATH, SCCACHE_DIR, SCCACHE_CACHE_SIZE and SCCACHE_SERVER_PORT come from `stile build-env --shell`
       (lines `export NAME='value'`), so every pg.ps1 run starts the shared server with the machine file's cap. Without stile
-      the variables stay as the caller set them and sccache's own defaults apply. -StileRunner is a test seam: it returns the
+      the variables stay as the caller set them and sccache's own defaults apply. A variable the caller already set is kept; stile fills only the unset ones. -StileRunner is a test seam: it returns the
       build-env text, or $null for "stile is absent".
     #>
     param([scriptblock]$StileRunner = {
@@ -1281,7 +1281,8 @@ function Import-StileSccacheEnv {
     if ($null -eq $envText) { return }
     foreach ($name in 'SCCACHE_DIR', 'SCCACHE_CACHE_SIZE', 'SCCACHE_SERVER_PORT') {
         if ($envText -notmatch "(?m)^export $name='([^']*)'\s*$") { throw "stile build-env --shell printed no $name line" }
-        [Environment]::SetEnvironmentVariable($name, $Matches[1])
+        # A caller-set value wins; stile fills only what is unset.
+        if ([string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($name))) { [Environment]::SetEnvironmentVariable($name, $Matches[1]) }
     }
 }
 

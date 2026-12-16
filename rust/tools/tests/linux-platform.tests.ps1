@@ -476,11 +476,16 @@ Committed_AS:   2048 kB
                 Assert-True ([string]::IsNullOrEmpty($env:SCCACHE_CACHE_SIZE)) 'with no stile SCCACHE_CACHE_SIZE stays unset (sccache default)'
                 $oldPort = $env:SCCACHE_SERVER_PORT
                 try {
+                    $env:SCCACHE_SERVER_PORT = $null
                     $stileText = "export FOO='1'`nexport SCCACHE_SERVER_PORT='4226'`nexport SCCACHE_DIR='/home/fixture/.cache/sccache'`nexport SCCACHE_CACHE_SIZE='10G'`n"
                     [void](Use-Sccache -StileRunner { $stileText } -CommandResolver { '/opt/fake/bin/sccache' } -DirectoryCreator { param([string]$Path) })
                     Assert-Equal '/home/fixture/.cache/sccache' $env:SCCACHE_DIR 'with stile, SCCACHE_DIR comes from stile build-env'
                     Assert-Equal '10G' $env:SCCACHE_CACHE_SIZE 'with stile, SCCACHE_CACHE_SIZE comes from stile build-env'
                     Assert-Equal '4226' $env:SCCACHE_SERVER_PORT 'with stile, SCCACHE_SERVER_PORT comes from stile build-env'
+                    $env:SCCACHE_DIR = '/var/tmp/caller-dir'; $env:SCCACHE_CACHE_SIZE = $null
+                    [void](Use-Sccache -StileRunner { $stileText } -CommandResolver { '/opt/fake/bin/sccache' } -DirectoryCreator { param([string]$Path) })
+                    Assert-Equal '/var/tmp/caller-dir' $env:SCCACHE_DIR 'a caller SCCACHE_DIR beats stile build-env'
+                    Assert-Equal '10G' $env:SCCACHE_CACHE_SIZE 'stile fills an unset SCCACHE_CACHE_SIZE'
                     Assert-Throws { Import-StileSccacheEnv -StileRunner { "export SCCACHE_DIR='/x'`n" } } 'a stile build-env without the cap must fail loudly'
                 } finally { $env:SCCACHE_SERVER_PORT = $oldPort }
             } finally { $env:HOME = $oldHome; $env:XDG_CACHE_HOME = $oldXdg }

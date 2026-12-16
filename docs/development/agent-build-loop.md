@@ -142,7 +142,7 @@ silently:
 - Cache errors the daemon counted before the run print a warning with the same fix. Errors that grow while a run
   compiles make that run exit 13.
 
-pg.ps1 sets `SCCACHE_IDLE_TIMEOUT=0` and, when `stile` is on PATH, takes `SCCACHE_DIR`, `SCCACHE_CACHE_SIZE` and `SCCACHE_SERVER_PORT` from `stile build-env --shell` (without stile sccache's own defaults apply) before it starts a daemon. The only ways around it are explicit: `-NoSccache`, or `PANGLOSS_SCCACHE=off` for a caller that
+pg.ps1 sets `SCCACHE_IDLE_TIMEOUT=0` and, when `stile` is on PATH, fills any unset `SCCACHE_DIR`, `SCCACHE_CACHE_SIZE` and `SCCACHE_SERVER_PORT` from `stile build-env --shell` (without stile sccache's own defaults apply) before it starts a daemon. The only ways around it are explicit: `-NoSccache`, or `PANGLOSS_SCCACHE=off` for a caller that
 cannot pass a switch; the latter prints a warning line on every run. CI does not call pg.ps1 and keeps its
 own cache.
 
