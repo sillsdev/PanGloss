@@ -97,7 +97,6 @@ pub(crate) struct Alphabet {
 }
 
 impl Alphabet {
-
     /// The units in their fixed order.
     #[cfg(feature = "screen")]
     pub(crate) fn unit_list(&self) -> &[String] {
@@ -138,7 +137,12 @@ impl Alphabet {
                     continue;
                 }
                 if seen.insert(unit.to_string()) {
-                    if attested { &mut attested_only } else { &mut listed }.push(unit.to_string());
+                    if attested {
+                        &mut attested_only
+                    } else {
+                        &mut listed
+                    }
+                    .push(unit.to_string());
                 }
             }
         }
