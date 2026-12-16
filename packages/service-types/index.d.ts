@@ -332,6 +332,10 @@ export type Request =
        */
       languages?: string[] | null;
       /**
+       * A work bound that does not depend on the clock: the search stops with `work_limit` once it has tried this many candidates, and a `costTable` pool stops making edit-2 candidates once it has made this many edits. 1 to 1000000000; absent is no bound. The same request gives the same answer on every run, which `timeoutMs` cannot promise.
+       */
+      maxCandidates?: number | null;
+      /**
        * The most total cost an edit candidate may have, 0 to 200; candidates over it are never made. Needs `costTable`. `maxEdits` still counts raw edits.
        */
       maxCost?: number | null;
