@@ -1263,9 +1263,21 @@ mod tests {
             );
         }
 
-        /// A grammar session whose build has not been asked for yet.
+        /// A session as `serve` has it: the screen's warm-up started, not finished.
         fn cold() -> Session {
-            Session::open_hc_xml(GRAMMAR, EngineConfig::cli().with_guess(Some(true))).unwrap()
+            let session =
+                Session::open_hc_xml(GRAMMAR, EngineConfig::cli().with_guess(Some(true))).unwrap();
+            session.prebuild_screen();
+            session
+        }
+
+        #[test]
+        fn a_host_without_a_warm_up_builds_on_first_use_and_never_says_building() {
+            let session =
+                Session::open_hc_xml(GRAMMAR, EngineConfig::cli().with_guess(Some(true))).unwrap();
+            let answer = ask(&session, json!({"word": "kt", "maxEdits": 2}));
+            assert_eq!(answer["screen"], "used", "{answer}");
+            assert_eq!(answer["maxEditsApplied"], 2, "{answer}");
         }
 
         #[test]
@@ -1305,8 +1317,7 @@ mod tests {
 
         #[test]
         fn a_suggest_never_waits_for_the_build_and_the_next_finds_the_screen() {
-            let session =
-                Session::open_hc_xml(GRAMMAR, EngineConfig::cli().with_guess(Some(true))).unwrap();
+            let session = cold();
             let first = ask(&session, json!({"word": "kt", "maxEdits": 2}));
             assert!(
                 ["building", "used"].contains(&first["screen"].as_str().unwrap()),

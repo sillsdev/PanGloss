@@ -594,8 +594,9 @@ impl Session {
         self.screens.get(interrupt)
     }
 
-    /// The screen if it is built, without waiting: `None` while the build runs. Starts the build if none has, so a host that
-    /// never prebuilt still gets one. On a target without threads it builds here, as [`Session::screen`] does.
+    /// The screen if it is built, without waiting for a warm-up under way: `None` while that build runs. A host that never
+    /// called [`Session::prebuild_screen`] builds here on first use (as a target without threads always does), so its answer is
+    /// the screen or its refusal, never "still building".
     #[cfg(feature = "screen")]
     pub fn screen_now(
         &self,
