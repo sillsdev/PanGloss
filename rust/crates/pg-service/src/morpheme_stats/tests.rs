@@ -12,6 +12,18 @@ fn session() -> Session {
     Session::open_hc_xml(&xml, EngineConfig::cli()).unwrap()
 }
 
+fn count<S: AsRef<str>>(
+    session: &Session,
+    texts: &[S],
+    threads: usize,
+) -> Result<MorphemeStats, CountError> {
+    count_texts(
+        session,
+        texts.iter().map(|t| t.as_ref().as_bytes()),
+        threads,
+    )
+}
+
 fn morpheme<'a>(stats: &'a MorphemeStats, key: &str) -> &'a MorphemeRow {
     stats.morphemes.iter().find(|m| m.key == key).unwrap()
 }
@@ -29,7 +41,7 @@ const B: &str = "boluitma bolu KELI bolu\n";
 
 #[test]
 fn an_ambiguous_word_splits_over_its_readings_and_unambiguous_counts_stay_beside_it() {
-    let stats = count_texts(&session(), &[A], 1).unwrap();
+    let stats = count(&session(), &[A], 1).unwrap();
     let scale = SPLIT_SCALE;
     // 6 tokens; bolu x2 and boluit x1 are ambiguous; xyz has no reading.
     let totals = stats.totals;
@@ -60,7 +72,7 @@ fn an_ambiguous_word_splits_over_its_readings_and_unambiguous_counts_stay_beside
 
 #[test]
 fn a_word_in_more_than_two_readings_and_a_slot_are_counted() {
-    let stats = count_texts(&session(), &["boluitma"], 1).unwrap();
+    let stats = count(&session(), &["boluitma"], 1).unwrap();
     let quarter = SPLIT_SCALE / 4;
     // BOLUA is in two of the four readings; DER is in all four.
     assert_eq!(morpheme(&stats, "eBoluA").counts.tokens_split, 2 * quarter);
@@ -83,8 +95,7 @@ fn the_same_text_is_the_same_bytes_at_any_thread_count() {
         B.repeat(5),
         "boluitmamata kelesusu keli\n".into(),
     ];
-    let bytes =
-        |threads| serde_json::to_vec(&count_texts(&session, &texts, threads).unwrap()).unwrap();
+    let bytes = |threads| serde_json::to_vec(&count(&session, &texts, threads).unwrap()).unwrap();
     let one = bytes(1);
     for threads in [2, 3, 8] {
         assert_eq!(one, bytes(threads), "{threads} threads");
@@ -94,9 +105,9 @@ fn the_same_text_is_the_same_bytes_at_any_thread_count() {
 #[test]
 fn the_counts_of_two_texts_add_to_the_counts_of_both() {
     let session = session();
-    let both = count_texts(&session, &[A, B], 2).unwrap();
-    let mut sum = count_texts(&session, &[A], 1).unwrap();
-    sum.add(&count_texts(&session, &[B], 3).unwrap()).unwrap();
+    let both = count(&session, &[A, B], 2).unwrap();
+    let mut sum = count(&session, &[A], 1).unwrap();
+    sum.add(&count(&session, &[B], 3).unwrap()).unwrap();
     assert_eq!(
         serde_json::to_vec(&both).unwrap(),
         serde_json::to_vec(&sum).unwrap()
@@ -108,11 +119,79 @@ fn the_counts_of_two_texts_add_to_the_counts_of_both() {
 
 #[test]
 fn counts_of_another_inventory_do_not_add() {
-    let mut stats = count_texts(&session(), &[A], 1).unwrap();
+    let mut stats = count(&session(), &[A], 1).unwrap();
     let mut other = stats.clone();
     other.inventory_digest = "sha256:other".into();
     assert!(stats
         .add(&other)
         .unwrap_err()
         .contains("different inventories"));
+}
+
+fn grammar_xml() -> String {
+    pg_conformance_fixtures::require_fixture("edge-cases", "convergent-stemname-mpr-homophones")
+        .load_grammar_xml()
+}
+
+fn digest_of_xml(xml: &str) -> String {
+    let session = Session::open_hc_xml(xml, EngineConfig::cli()).unwrap();
+    count(&session, &[""], 1).unwrap().inventory_digest
+}
+
+#[test]
+fn the_digest_ignores_unrelated_edits_and_follows_the_inventory() {
+    let xml = grammar_xml();
+    let digest = digest_of_xml(&xml);
+    let renamed = xml.replace("<Name>HomophonousGates</Name>", "<Name>Other</Name>");
+    let glossed = xml.replace("<Gloss>kele</Gloss>", "<Gloss>kele two</Gloss>");
+    assert_ne!(xml, renamed);
+    assert_ne!(xml, glossed);
+    assert_eq!(digest, digest_of_xml(&renamed));
+    assert_eq!(digest, digest_of_xml(&glossed));
+    let other_key = xml.replace("\"eKele\"", "\"eKeleTwo\"");
+    assert_ne!(xml, other_key);
+    assert_ne!(digest, digest_of_xml(&other_key));
+    let other_class = xml.replace("posN", "posM");
+    assert_ne!(xml, other_class);
+    assert_ne!(digest, digest_of_xml(&other_class));
+}
+
+#[test]
+fn shares_add_to_the_whole_token_for_any_number_of_readings() {
+    for n in [1usize, 2, 3, 4, 11, 13, 16, 17, 100, 1_000] {
+        let shares: Vec<u64> = count::shares(n).collect();
+        assert_eq!(shares.len(), n);
+        assert_eq!(shares.iter().sum::<u64>(), SPLIT_SCALE, "{n} readings");
+        // The remainder goes to the first readings, one unit each.
+        let (low, rest) = (SPLIT_SCALE / n as u64, (SPLIT_SCALE % n as u64) as usize);
+        assert!(shares[..rest].iter().all(|s| *s == low + 1), "{n}");
+        assert!(shares[rest..].iter().all(|s| *s == low), "{n}");
+    }
+    // 17 does not divide the scale: the first 5 readings get one unit more.
+    assert_eq!(SPLIT_SCALE % 17, 5);
+}
+
+#[test]
+fn a_word_stopped_by_the_work_cap_is_incomplete_and_adds_nothing() {
+    let xml = grammar_xml();
+    let session = Session::open_hc_xml(&xml, EngineConfig::cli().with_work_cap(0)).unwrap();
+    let stats = count(&session, &["boluitma boluitma xyz\n"], 1).unwrap();
+    let totals = stats.totals;
+    assert_eq!((totals.tokens, totals.types), (3, 2));
+    assert_eq!((totals.incomplete_tokens, totals.incomplete_types), (3, 2));
+    assert_eq!((totals.parsed_tokens, totals.unparsed_tokens), (0, 0));
+    assert!(stats.morphemes.iter().all(|m| m.counts.tokens_split == 0));
+}
+
+#[test]
+fn a_text_with_too_many_distinct_words_is_refused_not_cut() {
+    let session = session();
+    let at_limit = count_texts_limited(&session, ["bolu keli bolu".as_bytes()], 1, 2).unwrap();
+    assert_eq!(at_limit.totals.types, 2);
+    let error = count_texts_limited(&session, ["bolu keli xyz".as_bytes()], 1, 2).unwrap_err();
+    assert!(matches!(
+        error,
+        CountError::TooManyTypes { text: 0, limit: 2 }
+    ));
+    assert!(error.to_string().contains("more than 2 distinct words"));
 }

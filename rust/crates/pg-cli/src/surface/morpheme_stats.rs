@@ -57,11 +57,16 @@ pub(crate) fn run_morpheme_stats(args: &[String]) -> Result<(), String> {
         LoadReport::default(),
     );
     drop(bytes);
-    let texts: Vec<String> = text_paths
+    let files: Vec<std::io::BufReader<std::fs::File>> = text_paths
         .iter()
-        .map(|p| std::fs::read_to_string(p).map_err(|e| format!("read {p}: {e}")))
+        .map(|p| {
+            std::fs::File::open(p)
+                .map(std::io::BufReader::new)
+                .map_err(|e| format!("read {p}: {e}"))
+        })
         .collect::<Result<_, _>>()?;
-    let stats = pg_service::morpheme_stats::count_texts(&session, &texts, threads)?;
+    let stats = pg_service::morpheme_stats::count_texts(&session, files, threads)
+        .map_err(|e| crate::cli_error::typed("bad_request", e))?;
     let mut json = serde_json::to_string(&stats).map_err(|e| e.to_string())?;
     json.push('\n');
     match cli.value("--out") {

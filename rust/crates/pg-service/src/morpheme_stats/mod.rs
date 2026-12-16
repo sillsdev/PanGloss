@@ -24,32 +24,83 @@ pub use document::{
 
 use crate::Session;
 
-/// Counts the morphemes and groups of `texts`, each a separate text, on `threads` threads. Words are the
-/// word-forming runs of the session's own writing system, in NFC.
-pub fn count_texts<S: AsRef<str>>(
+/// The most distinct words one text may hold. A whole Bible has about 56,000; a text past the limit is refused.
+pub const MAX_TYPES_PER_TEXT: usize = 2_000_000;
+
+/// Why a count was refused or failed.
+#[derive(Debug)]
+pub enum CountError {
+    /// A text has more distinct words than the limit; nothing is dropped, the count is refused.
+    TooManyTypes { text: usize, limit: usize },
+    /// A text could not be read, or is not UTF-8.
+    Read { text: usize, error: std::io::Error },
+    /// The grammar's inventory could not be built.
+    Inventory(String),
+}
+
+impl std::fmt::Display for CountError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooManyTypes { text, limit } => write!(
+                f,
+                "text {} has more than {limit} distinct words, the most one text may hold; split it into several texts",
+                text + 1
+            ),
+            Self::Read { text, error } => write!(f, "text {}: {error}", text + 1),
+            Self::Inventory(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for CountError {}
+
+/// Counts the morphemes and groups of `texts`, each read line by line as a separate text, on `threads` threads.
+/// Words are the word-forming runs of the session's own writing system, in NFC. Memory is the words of each text
+/// with their counts, at most [`MAX_TYPES_PER_TEXT`] a text, never the text itself.
+pub fn count_texts<R: std::io::BufRead>(
     session: &Session,
-    texts: &[S],
+    texts: impl IntoIterator<Item = R>,
     threads: usize,
-) -> Result<MorphemeStats, String> {
-    let inventory = inventory::Inventory::of(session.grammar())?;
+) -> Result<MorphemeStats, CountError> {
+    count_texts_limited(session, texts, threads, MAX_TYPES_PER_TEXT)
+}
+
+fn count_texts_limited<R: std::io::BufRead>(
+    session: &Session,
+    texts: impl IntoIterator<Item = R>,
+    threads: usize,
+    limit: usize,
+) -> Result<MorphemeStats, CountError> {
+    let inventory = inventory::Inventory::of(session.grammar()).map_err(CountError::Inventory)?;
     let (_, profile) = session
         .segmentation_profile(None)
-        .map_err(|error| error.message)?;
+        .map_err(|error| CountError::Inventory(error.message))?;
     let mut words: BTreeMap<String, count::Occurrences> = BTreeMap::new();
-    for (index, text) in texts.iter().enumerate() {
+    let mut count = 0u64;
+    for (index, mut text) in texts.into_iter().enumerate() {
+        count += 1;
         let mut here: BTreeMap<String, u64> = BTreeMap::new();
-        for occurrence in segment_words(text.as_ref(), profile, Joining::Joiners) {
-            *here.entry(occurrence.text.nfc().collect()).or_default() += 1;
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match text.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(error) => return Err(CountError::Read { text: index, error }),
+            }
+            for occurrence in segment_words(&line, profile, Joining::Joiners) {
+                let word: String = occurrence.text.nfc().collect();
+                if here.len() >= limit && !here.contains_key(&word) {
+                    return Err(CountError::TooManyTypes { text: index, limit });
+                }
+                *here.entry(word).or_default() += 1;
+            }
         }
         for (word, tokens) in here {
             words.entry(word).or_default().push((index, tokens));
         }
     }
     Ok(count::count_words(
-        session,
-        &inventory,
-        &words,
-        texts.len() as u64,
-        threads,
+        session, &inventory, &words, count, threads,
     ))
 }

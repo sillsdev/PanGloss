@@ -56,31 +56,43 @@ fn parse(session: &Session, word: &str) -> Parsed {
     let options = ParseOptions::default();
     let attempt = |text: &str| {
         let nfd: String = text.nfd().collect();
-        morpher.parse_word_opts(&nfd, &options)
+        let outcome = morpher.parse_word_opts(&nfd, &options);
+        let stopped = outcome.capped
+            || outcome.capture_capped
+            || outcome.word_mem_capped
+            || outcome.timed_out;
+        let mut readings: Vec<Reading> = outcome
+            .structured
+            .iter()
+            .filter(|a| !a.guessed && !a.morpheme_ids.contains(&u32::MAX))
+            .map(|a| (a.morpheme_ids.clone(), a.pos_id))
+            .collect();
+        readings.sort();
+        readings.dedup();
+        (readings, stopped)
     };
-    let stopped =
-        |o: &ParseOutcome| o.capped || o.capture_capped || o.word_mem_capped || o.timed_out;
-    let mut outcome = attempt(word);
+    // As `check` does: the lowercase form is tried when the written one has no reading, stopped or not.
+    let (mut readings, mut stopped) = attempt(word);
     let lower = word.to_lowercase();
-    if outcome.structured.is_empty() && !stopped(&outcome) && lower != word {
-        outcome = attempt(&lower);
+    if readings.is_empty() && lower != word {
+        let (again, again_stopped) = attempt(&lower);
+        stopped |= again_stopped;
+        readings = again;
     }
-    if stopped(&outcome) {
-        return Parsed::Incomplete;
-    }
-    let mut readings: Vec<Reading> = outcome
-        .structured
-        .iter()
-        .filter(|a| !a.guessed && !a.morpheme_ids.contains(&u32::MAX))
-        .map(|a| (a.morpheme_ids.clone(), a.pos_id))
-        .collect();
-    readings.sort();
-    readings.dedup();
-    if readings.is_empty() {
+    if stopped {
+        Parsed::Incomplete
+    } else if readings.is_empty() {
         Parsed::Unparsed
     } else {
         Parsed::Readings(readings)
     }
+}
+
+/// The units each of `n` readings gets of one token: `SPLIT_SCALE / n`, and the remainder one unit each to the first readings in order.
+pub(super) fn shares(n: usize) -> impl Iterator<Item = u64> {
+    let n = n as u64;
+    let (share, rest) = (SPLIT_SCALE / n, SPLIT_SCALE % n);
+    (0..n).map(move |i| share + u64::from(i < rest))
 }
 
 /// Adds one word: `tokens` occurrences in `types` texts.
@@ -115,8 +127,7 @@ fn count_word(
         tally.totals.ambiguous_tokens += tokens;
         tally.totals.ambiguous_types += types;
     }
-    let share = SPLIT_SCALE / readings.len() as u64;
-    let credit = |counts: &mut Counts| {
+    let credit = |counts: &mut Counts, share: u64| {
         counts.tokens_split += tokens * share;
         counts.types_split += types * share;
         if one {
@@ -124,7 +135,7 @@ fn count_word(
             counts.types_unambiguous += types;
         }
     };
-    for (ids, pos) in &readings {
+    for ((ids, pos), share) in readings.iter().zip(shares(readings.len())) {
         let mut groups: Vec<usize> = pos
             .and_then(|p| inventory.pos_group(p))
             .into_iter()
@@ -133,13 +144,13 @@ fn count_word(
             let Some(def) = inventory.morphemes.get(id as usize) else {
                 continue;
             };
-            credit(&mut tally.morphemes[id as usize]);
+            credit(&mut tally.morphemes[id as usize], share);
             groups.extend(&def.groups);
         }
         groups.sort_unstable();
         groups.dedup();
         for group in groups {
-            credit(&mut tally.groups[group]);
+            credit(&mut tally.groups[group], share);
         }
     }
 }

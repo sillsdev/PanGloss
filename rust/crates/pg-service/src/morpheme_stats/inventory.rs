@@ -129,6 +129,7 @@ fn add_classes(
         let Some(def) = morphemes.get_mut(entry.morpheme.0 as usize) else {
             continue;
         };
+        // The first entry of a morpheme gives it its label and classes.
         if def.kind == "root" {
             continue;
         }
