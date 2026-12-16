@@ -2078,7 +2078,8 @@
                   "timeoutMs",
                   "costTable",
                   "maxCost",
-                  "firstAnswerMs"
+                  "firstAnswerMs",
+                  "maxCandidates"
                 ],
                 "screenPrefilter": true,
                 "sources": [
