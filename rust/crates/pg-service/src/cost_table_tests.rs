@@ -245,7 +245,9 @@ fn a_neighbouring_key_slip_on_a_composed_vowel_sign_is_cheap() {
             source: "keyman:t@1".to_string(),
             layers: BTreeMap::from([(
                 Layer::Base,
-                keys.iter().map(|(i, k)| (i.to_string(), k.to_string())).collect(),
+                keys.iter()
+                    .map(|(i, k)| (i.to_string(), k.to_string()))
+                    .collect(),
             )]),
         };
         let table = wire(serde_json::to_value(pg_keyboard::build_cost_table(&layout)).unwrap())
@@ -256,11 +258,24 @@ fn a_neighbouring_key_slip_on_a_composed_vowel_sign_is_cheap() {
         let typed_unit: String = second.nfd().collect();
         let units = crate::candidates::units(&nfd);
         let letter = units[1];
-        assert_eq!(letter, first.nfd().collect::<String>(), "the search cuts the sign as one unit");
-        let neighbour = table.cost(EditOp::Substitute { from: letter, to: &typed_unit });
-        let far = table.cost(EditOp::Substitute { from: letter, to: "\u{e9}" });
+        assert_eq!(
+            letter,
+            first.nfd().collect::<String>(),
+            "the search cuts the sign as one unit"
+        );
+        let neighbour = table.cost(EditOp::Substitute {
+            from: letter,
+            to: &typed_unit,
+        });
+        let far = table.cost(EditOp::Substitute {
+            from: letter,
+            to: "\u{e9}",
+        });
         assert!(neighbour < far, "{first:?}: {neighbour} against {far}");
         assert_eq!(neighbour, (0.5 * UNIT as f64).round() as u64);
-        assert!(table.cost(EditOp::Delete { unit: letter }) < table.cost(EditOp::Delete { unit: "\u{e9}" }));
+        assert!(
+            table.cost(EditOp::Delete { unit: letter })
+                < table.cost(EditOp::Delete { unit: "\u{e9}" })
+        );
     }
 }

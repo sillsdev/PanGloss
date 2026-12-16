@@ -207,7 +207,8 @@ pub fn read_kmx(data: &[u8], id: &str, version: &str) -> Result<KmxKeyboard, Kmx
     let mut layers: BTreeMap<Layer, BTreeMap<String, String>> = BTreeMap::new();
     let mut report = KmxReport::default();
     let mut rules_seen = 0usize;
-    let mut targeted: std::collections::BTreeSet<(Layer, String)> = std::collections::BTreeSet::new();
+    let mut targeted: std::collections::BTreeSet<(Layer, String)> =
+        std::collections::BTreeSet::new();
     for g in 0..group_count as usize {
         let group = group_start + g * GROUP_BYTES;
         let key_count = u32_at(data, group + 16)?;
@@ -232,7 +233,8 @@ pub fn read_kmx(data: &[u8], id: &str, version: &str) -> Result<KmxKeyboard, Kmx
             let context = string_at(data, u32_at(data, rule + 16)?, "rule context")?;
             let output = string_at(data, u32_at(data, rule + 12)?, "rule output")?;
             if flags & ISVIRTUALKEY != 0 {
-                if let (Some((iso, _, _)), Some(layer)) = (us_key(vk), layer_of(flags & MODIFIERS)) {
+                if let (Some((iso, _, _)), Some(layer)) = (us_key(vk), layer_of(flags & MODIFIERS))
+                {
                     targeted.insert((layer, iso));
                 }
             }

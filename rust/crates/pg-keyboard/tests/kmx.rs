@@ -105,7 +105,10 @@ fn a_synthetic_keyboard_recovers_its_plain_rules() {
     let base = &k.layout.layers[&Layer::Base];
     assert_eq!(base["D01"], "a", "the first rule for a key wins");
     assert_eq!(base["C01"], "q");
-    assert!(!base.contains_key("D02"), "a sequence rule leaves the key out, not on its US letter");
+    assert!(
+        !base.contains_key("D02"),
+        "a sequence rule leaves the key out, not on its US letter"
+    );
     assert_eq!(k.layout.layers[&Layer::Shift]["D01"], "A");
     assert_eq!(k.layout.layers[&Layer::AltGr]["D03"], "\u{1eb9}");
     assert_eq!(k.layout.source, "keyman:azerty-ish@1.0");
@@ -239,7 +242,10 @@ fn seeded_random_bytes_never_panic() {
             Err(_) => refused += 1,
         }
     }
-    assert!(read > 1000 && refused > 100, "read {read}, refused {refused}");
+    assert!(
+        read > 1000 && refused > 100,
+        "read {read}, refused {refused}"
+    );
 }
 
 #[test]
@@ -258,7 +264,15 @@ fn base64_round_trips_and_refuses_bad_text() {
 #[test]
 fn composed_vowel_signs_are_one_letter() {
     // Bengali U+09CB/U+09CC and Tamil U+0BCA/U+0BCB/U+0BCC are one code point in NFC and a base plus a spacing sign in NFD.
-    for typed in ["\u{9cb}", "\u{9cc}", "\u{bca}", "\u{bcb}", "\u{bcc}", "\u{b94}", "\u{b95}\u{bcd}"] {
+    for typed in [
+        "\u{9cb}",
+        "\u{9cc}",
+        "\u{bca}",
+        "\u{bcb}",
+        "\u{bcc}",
+        "\u{b94}",
+        "\u{b95}\u{bcd}",
+    ] {
         assert_eq!(key_grapheme(typed).as_deref(), Some(typed), "{typed:?}");
     }
     for several in ["ab", "\u{b95}\u{b95}", "\u{1100}\u{1161}", " "] {
@@ -287,10 +301,15 @@ fn composed_vowel_signs_are_one_letter() {
 fn a_key_whose_rule_was_skipped_is_not_recovered_and_gets_no_us_letter() {
     let k = read_kmx(
         &kmx(&[
-            rule('A', 0, "ab"),                                              // several letters
-            rule('S', 0, "\u{ffff}\u{4}\u{1}"),                              // deadkey
-            Rule { vk: 'D' as u16, flags: ISVK | NCAPS, out: "x", context: "n" }, // context
-            rule('F', 0x10, "\u{ffff}\u{4}\u{1}"),                           // Shift layer only
+            rule('A', 0, "ab"),                 // several letters
+            rule('S', 0, "\u{ffff}\u{4}\u{1}"), // deadkey
+            Rule {
+                vk: 'D' as u16,
+                flags: ISVK | NCAPS,
+                out: "x",
+                context: "n",
+            }, // context
+            rule('F', 0x10, "\u{ffff}\u{4}\u{1}"), // Shift layer only
             rule('Q', 0, "a"),
         ]),
         "k",
@@ -303,7 +322,10 @@ fn a_key_whose_rule_was_skipped_is_not_recovered_and_gets_no_us_letter() {
         assert!(!base.contains_key(iso), "{iso} got {:?}", base.get(iso));
     }
     assert!(!shift.contains_key("C04"));
-    assert_eq!(base["C04"], "f", "F has a rule only on Shift: its base key types its US letter");
+    assert_eq!(
+        base["C04"], "f",
+        "F has a rule only on Shift: its base key types its US letter"
+    );
     assert_eq!(shift["C01"], "A", "A has no Shift rule");
     assert_eq!(k.report.keys_recovered, 1);
     assert_eq!(k.report.keys_not_recovered, 4, "{:?}", k.report);

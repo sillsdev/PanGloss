@@ -213,7 +213,13 @@ fn composed_vowel_signs_of_the_indic_layouts_are_table_keys() {
         ("kn-windows", "\u{cca}"),
     ] {
         let t = table(id);
-        assert!(t["ins"][letter].is_number(), "{id}: {letter:?} is not a key");
-        assert!(t["sub"][letter].as_object().is_some_and(|r| !r.is_empty()), "{id}: {letter:?} has no neighbour");
+        assert!(
+            t["ins"][letter].is_number(),
+            "{id}: {letter:?} is not a key"
+        );
+        assert!(
+            t["sub"][letter].as_object().is_some_and(|r| !r.is_empty()),
+            "{id}: {letter:?} has no neighbour"
+        );
     }
 }
