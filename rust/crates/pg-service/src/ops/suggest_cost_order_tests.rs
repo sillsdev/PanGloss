@@ -481,3 +481,33 @@ fn made_counts_edit_1_once_in_the_split_path() {
     assert!(split > 100, "{split}");
     assert_eq!(split, one_pool);
 }
+
+/// Under a table an edit-2 suggestion never costs less than the edit-1 suggestions sent before it, so sorting by cost gives the order sent.
+#[test]
+fn a_tier_floor_keeps_cost_monotone_across_tiers() {
+    use super::{raise_to_tier_floor, Suggestion, SuggestionKind};
+    let make = |edits: u8, cost_units: u64| Suggestion {
+        word: format!("w{edits}{cost_units}"),
+        kind: SuggestionKind::Edit,
+        edits,
+        changes: Vec::new(),
+        source: None,
+        cost_units,
+    };
+    let mut found = vec![
+        make(1, 500),
+        make(1, 900),
+        make(2, 200),
+        make(2, 1500),
+        make(2, 100),
+    ];
+    raise_to_tier_floor(&mut found);
+    let costs: Vec<u64> = found.iter().map(|s| s.cost_units).collect();
+    assert_eq!(costs, [500, 900, 900, 1500, 900]);
+    let mut none = vec![make(2, 200), make(2, 100)];
+    raise_to_tier_floor(&mut none);
+    assert_eq!(
+        none.iter().map(|s| s.cost_units).collect::<Vec<_>>(),
+        [200, 100]
+    );
+}

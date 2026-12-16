@@ -1,0 +1,1 @@
+- `suggest` with a `costTable` keeps `cost` monotone across tiers: an edit-2 suggestion costs at least the largest edit-1 cost in the answer, so sorting by `cost` gives the order sent (#1052).

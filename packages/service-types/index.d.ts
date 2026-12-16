@@ -1886,7 +1886,7 @@ export interface Suggestion {
    */
   changes?: ScriptChange[];
   /**
-   * Total cost of the suggestion, always present; lower is better. Case and diacritic variants cost 0. An edit costs the sum of its edits' costs in the request's `costTable`, or 1.0 per edit without one. For a dictionary group `cost` is not a sort key: the pack's order stands.
+   * Total cost of the suggestion, always present; lower is better. Case and diacritic variants cost 0. An edit costs the sum of its edits' costs in the request's `costTable`, or 1.0 per edit without one. With a `costTable` an edit-k suggestion costs at least the largest cost among the edit-(k-1) suggestions in the answer (the tier floor), so sorting by `cost` gives the order sent. For a dictionary group `cost` is not a sort key: the pack's order stands.
    */
   cost: number;
   /**

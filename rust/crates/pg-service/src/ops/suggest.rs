@@ -161,7 +161,7 @@ pub struct Suggestion {
     /// Who vouches for the word when a person does: `wordlist` (their accepted list) or `fieldworks` (a FieldWorks `correct` mark). Absent for a word the grammar or the dictionary found.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<Source>,
-    /// Total cost of the suggestion, always present; lower is better. Case and diacritic variants cost 0. An edit costs the sum of its edits' costs in the request's `costTable`, or 1.0 per edit without one. For a dictionary group `cost` is not a sort key: the pack's order stands.
+    /// Total cost of the suggestion, always present; lower is better. Case and diacritic variants cost 0. An edit costs the sum of its edits' costs in the request's `costTable`, or 1.0 per edit without one. With a `costTable` an edit-k suggestion costs at least the largest cost among the edit-(k-1) suggestions in the answer (the tier floor), so sorting by `cost` gives the order sent. For a dictionary group `cost` is not a sort key: the pack's order stands.
     #[serde(rename = "cost", serialize_with = "serialize_cost")]
     #[cfg_attr(feature = "schema", schemars(with = "f64"))]
     pub cost_units: u64,
@@ -652,6 +652,19 @@ struct Costing {
     pool_cap: usize,
 }
 
+/// With a `costTable` the answer is tier-first, so `cost` must not undercut the tier before it: each edit-k suggestion costs at least the largest cost among the edit-(k-1) suggestions sent, and sorting by `cost` then gives the order sent.
+pub(crate) fn raise_to_tier_floor(found: &mut [Suggestion]) {
+    let (mut floor, mut tier, mut tier_max) = (0u64, 0u8, 0u64);
+    for s in found.iter_mut().filter(|s| s.edits > 0) {
+        if s.edits != tier {
+            floor = floor.max(tier_max);
+            (tier, tier_max) = (s.edits, 0);
+        }
+        s.cost_units = s.cost_units.max(floor);
+        tier_max = tier_max.max(s.cost_units);
+    }
+}
+
 /// The reason an incomplete cost pool gives, if it is incomplete: cancel or the clock when generation was cut short, `work_limit` when the cap dropped edit-2 candidates.
 fn pool_cut_reason(capped: bool, stopped: bool, cancelled: bool) -> Option<StopReason> {
     match (stopped, capped) {
@@ -700,6 +713,9 @@ fn search_language(
             }
             let max = search.max;
             search.more_after_full |= suggest_words::merge(&mut search.found, &vouched, max);
+        }
+        if request.cost_table.is_some() {
+            raise_to_tier_floor(&mut search.found);
         }
         let stop_reason = search
             .stop
