@@ -68,6 +68,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | export-hc-xml | `--out`, `--json` | 0.35.7 | D, L | experimental |
 | import-fieldworks-words | `--language`, `--dic`, `--dir`, `--out`, `--json` | next release | V (planned) | experimental |
 | export-spelling-marks | `--out`, `--language` | next release | V | experimental |
+| keyboard-cost-table | `--layout`, `--language`, `--out`, `--json` | next release | V | experimental |
 | facts | `--out`, `--context`, `--stats`, `--stats-manifest`, `--light`, `--json` | | M | stable |
 
 ## serve ops (`pangloss.serve` 4; `interfaces.serveOps` in `--describe`)
@@ -87,6 +88,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `lexicon` (`document` or `path`, a LexiconDocument schema 2; replaces the session's added stems; unreleased; answered by `pg-service`; same import rules and report as `hc_lexicon_import_json`; error codes `lexicon_unreadable`, `lexicon_schema_unsupported`, `lexicon_invalid`, `lexicon_grammar_mismatch`) | unreleased | none | V (added stems, #1085) | experimental |
 | `wordLists` (`document` as TOML text or `path` to a TOML file, a `pangloss-word-lists/v2` document; replaces one language's accepted and ignored words; `check` and `suggest` answer them `accepted` or the new status `ignored` with `source: wordlist`, and `suggest` offers accepted words as suggestions with a per-suggestion `source`; unreleased, #1328; answered by `pg-service`) | unreleased | none | V (planned) | experimental |
 | `morphemeStats` (`document` or `path`, a `pangloss.morpheme-stats` 1 document, or `clear`; holds training counts that `suggest` folds into `cost`; refusal `reason` `inventory_digest`, `row`, `document`, `too_large`, `unreadable`; unreleased, #1341; answered by `pg-service`) | unreleased | none | V (planned) | experimental |
+| `keyboardCostTable` (`layout` or `language`, at most one, neither is US QWERTY; answers a `pangloss.costTable/1` for `suggest`'s `costTable`, with `layout`, `layoutName`, `chosenBy`, `uncertain`; error code `unknown_keyboard`; the layouts are listed in `--describe`; CLI twin `pangloss keyboard-cost-table`; not in the browser wasm; unreleased, #1052; answered by `pg-service` with the `keyboard` feature, on in `pangloss`) | unreleased | `keyboard-cost-table` | V (keyboard-aware suggest) | experimental |
 | `shutdown` | 0.3.1 | n/a | none; keep | stable |
 
 The `ready` line also carries optional `spellingMarks` (unreleased, #1114; one entry per spelling-marks document the service holds, `{language, sourceSha256, correct, incorrect, projectGuid?}`) and the `spellingMarks` capability, present only when marks are held, caller V (vern), experimental; no schemaVersion bump. It also carries optional `dictionaries` (unreleased, #914; the Hunspell packs a session holds, with licences) and the `dictionaries` capability, present only when a pack is loaded; no schemaVersion bump. It also carries optional `writingSystems` (next release, #898; vernacular and analysis writing systems with direction and default font; no schemaVersion bump), caller L (vern), stable.
@@ -117,6 +119,7 @@ Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaV
 | facts result | `pangloss.facts-result` | 1 | json | `docs/grammar-facts-format.md` |
 | export-hc-xml | `pangloss.export-hc-xml` | 1 | json | [export-hc-xml.md](export-hc-xml.md) |
 | export-spelling-marks | `pangloss-spelling-marks` | 1 | json | [spelling-marks.md](spelling-marks.md) |
+| keyboard-cost-table | `pangloss.costTable` | 1 | json | [cost-table.md](cost-table.md) |
 | import-fieldworks-words | `pangloss-word-lists` | 2 | toml | [word-lists.md](word-lists.md) |
 | import-fieldworks-words result | `pangloss.import-fieldworks-words` | 1 | json | [word-lists.md](word-lists.md) |
 | snapshot | `pangloss.snapshot` | 4 | json | `docs/snapshot-format.md` |
@@ -141,6 +144,7 @@ Every command exits by the table in [error.md](error.md): 0 ran (honest non-answ
 | `facts` | 0, 1, 2, 3 | `usage`, `missing_prerequisite`, plus its typed codes (`invalid_context`, `output_exists`, `model_mismatch`, ...; see `--describe`) |
 | `export-spelling-marks` | 0, 1, 2 | `usage`, `bad_request`, `snapshot_unreadable`, `output_unwritable` |
 | `import-fieldworks-words` | 0, 1, 2 | `usage`, `bad_request`, `dictionary_not_found`, `dictionary_unreadable`, `dictionary_malformed`, `output_unwritable` |
+| `keyboard-cost-table` | 0, 1, 2 | `usage`, `bad_request`, `unknown_keyboard`, `output_unwritable`, `internal` |
 | `export-hc-xml` | 0, 1, 2 | `usage`, `bad_request`, plus its typed refusal codes (`snapshot_unreadable`, `affix_process_unsupported`, ...; see `--describe`) |
 | `cost-compare` | 0, 1, 2, 3 | `usage`, `missing_prerequisite`, `internal` |
 | `morpheme-stats` | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `output_unwritable`, `internal` |

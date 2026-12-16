@@ -4,7 +4,7 @@ use pg_service::schema::service_schema;
 use pg_service::{Op, Request};
 use serde_json::Value;
 
-#[cfg(feature = "screen")]
+#[cfg(all(feature = "screen", feature = "keyboard"))]
 mod checked_in_schema {
     use std::path::PathBuf;
 

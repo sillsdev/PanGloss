@@ -135,9 +135,30 @@ fn cldr_name(id: &str) -> String {
     }
 }
 
-/// The layout `layouts.json` names for a BCP 47 tag, longest prefix first; `None` means the caller uses [`default_layout_id`].
+/// A BCP 47 tag in the case `layouts.json` writes it: language lowercase, script title case, region upper case.
+fn canonical_tag(tag: &str) -> Option<String> {
+    let mut parts = Vec::new();
+    for (i, part) in tag.split('-').enumerate() {
+        if part.is_empty() || !part.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return None;
+        }
+        parts.push(match (i, part.len()) {
+            (0, _) => part.to_ascii_lowercase(),
+            (_, 4) if part.chars().all(|c| c.is_ascii_alphabetic()) => {
+                let lower = part.to_ascii_lowercase();
+                format!("{}{}", lower[..1].to_ascii_uppercase(), &lower[1..])
+            }
+            (_, 2) => part.to_ascii_uppercase(),
+            _ => part.to_ascii_lowercase(),
+        });
+    }
+    Some(parts.join("-"))
+}
+
+/// The layout `layouts.json` names for a BCP 47 tag in any case, longest prefix first; `None` for a malformed or unmapped tag.
 pub fn layout_for_language(tag: &str) -> Option<LayoutChoice> {
-    let parts: Vec<&str> = tag.split('-').collect();
+    let canonical = canonical_tag(tag)?;
+    let parts: Vec<&str> = canonical.split('-').collect();
     for n in (1..=parts.len()).rev() {
         if let Some(e) = data().config.languages.get(&parts[..n].join("-")) {
             return Some(LayoutChoice {
@@ -147,4 +168,13 @@ pub fn layout_for_language(tag: &str) -> Option<LayoutChoice> {
         }
     }
     None
+}
+
+/// Every embedded layout as (id, CLDR name), sorted by id.
+pub fn layout_list() -> Vec<(&'static str, &'static str)> {
+    data()
+        .layouts
+        .iter()
+        .map(|(id, raw)| (id.as_str(), raw.name.as_str()))
+        .collect()
 }

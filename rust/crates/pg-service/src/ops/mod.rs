@@ -4,6 +4,8 @@ pub mod check;
 pub mod effects;
 pub mod generate;
 pub mod inventory;
+#[cfg(feature = "keyboard")]
+pub mod keyboard;
 pub mod lexicon;
 pub mod match_;
 pub mod morpheme_stats;

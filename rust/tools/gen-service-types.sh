@@ -17,8 +17,8 @@ types=packages/service-types/index.d.ts
 node rust/tools/check-skipped-fields-optional.mjs rust/crates
 
 if [ "${1:-}" != "--check" ]; then
-  (cd rust && cargo run --locked -q -p pg-service --example gen_schema --features pg-service/schema,pg-service/screen) >"$schema"
-  (cd rust && cargo run --locked -q -p pg-service --example gen_schema --features pg-service/schema,pg-service/screen -- cost-table) >docs/formats/cost-table.schema.json
+  (cd rust && cargo run --locked -q -p pg-service --example gen_schema --features pg-service/schema,pg-service/screen,pg-service/keyboard) >"$schema"
+  (cd rust && cargo run --locked -q -p pg-service --example gen_schema --features pg-service/schema,pg-service/screen,pg-service/keyboard -- cost-table) >docs/formats/cost-table.schema.json
 fi
 
 (cd packages/service-types && npm ci --silent --no-audit --no-fund)

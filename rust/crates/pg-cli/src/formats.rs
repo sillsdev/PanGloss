@@ -74,6 +74,11 @@ pub(crate) const STATS_MANIFEST: Format = doc(
     crate::stats_manifest::SCHEMA,
     crate::stats_manifest::SCHEMA_VERSION,
 );
+/// What `keyboard-cost-table` writes and `suggest` reads as `costTable`.
+pub(crate) const COST_TABLE: Format = doc(
+    pg_service::cost_table::SCHEMA,
+    pg_service::cost_table::SCHEMA_VERSION,
+);
 pub(crate) const COST_COMPARE: Format = doc("pangloss.cost-compare", 1);
 pub(crate) const MORPHEME_STATS: Format = doc(
     pg_service::morpheme_stats::SCHEMA,

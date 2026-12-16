@@ -1,0 +1,24 @@
+# project: tests/data/suggest-diacritic.xml
+# keyboardCostTable (#1052): a layout id or a language's default layout, US QWERTY for neither; the answer's costTable goes to suggest unchanged.
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any"}
+
+# requires: keyboardCostTable
+# neither field: the US QWERTY default
+> {"id":"1","op":"keyboardCostTable"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"keyboardCostTable","costTable":"$any","layout":"en-windows","layoutName":"$str","chosenBy":"default","uncertain":false}
+# a layout id
+> {"id":"2","op":"keyboardCostTable","layout":"fr-windows"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"keyboardCostTable","costTable":"$any","layout":"fr-windows","layoutName":"$str","chosenBy":"layout","uncertain":false}
+# a language, in any case, picks its default layout; a guess is marked uncertain
+> {"id":"3","op":"keyboardCostTable","language":"PT"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"3","op":"keyboardCostTable","costTable":"$any","layout":"pt-windows","layoutName":"$str","chosenBy":"language","uncertain":true}
+# refusals name the field
+> {"id":"4","op":"keyboardCostTable","layout":"qwertz-9000"}
+< {"type":"error","id":"4","code":"unknown_keyboard","message":"$any","hint":"$any","field":"layout"}
+> {"id":"5","op":"keyboardCostTable","language":"xx"}
+< {"type":"error","id":"5","code":"unknown_keyboard","message":"$any","hint":"$any","field":"language"}
+> {"id":"6","op":"keyboardCostTable","layout":"en-windows","language":"en"}
+< {"type":"error","id":"6","code":"bad_request","message":"$any"}
+> {"id":"7","op":"keyboardCostTable","keyboard":"en-windows"}
+< {"type":"error","id":"7","code":"bad_request","message":"$any"}
+# end
