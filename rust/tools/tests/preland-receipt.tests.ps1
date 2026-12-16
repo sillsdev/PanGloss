@@ -70,10 +70,10 @@ Test-Case 'the store keeps the newest 200 entries and a disabled store records n
 
 Test-Case 'pg.ps1 checks the receipt before admission, honours -Force, and the outer run logs no row' {
     $pg = Get-Content -Raw "$PSScriptRoot\..\pg.ps1"
-    Assert-True ($pg -match '(?s)Find-PrelandReceipt.{0,300}already passed.{0,500}Invoke-PgUnderStileRun') 'check precedes admission'
+    Assert-True ($pg -match '(?s)Find-PrelandReceipt.{0,300}already passed.{0,1200}Invoke-PgUnderStileRun') 'check precedes admission'
     Assert-True ($pg -match '-not \$Force -and \$env:PANGLOSS_ADMITTED') '-Force skips the check'
     Assert-True ($pg -match '(?s)Save-PgRunReceipt -ExitCode \$prelandCode.{0,300}Complete-PrelandReceipt') 'pass recorded after the run'
-    Assert-True ($pg -match '(?s)\$wrapped = Invoke-PgUnderStileRun[^\r\n]*\r?\n\s*if \(\$null -ne \$wrapped\) \{ exit \$wrapped \}') 'outer exits without a receipt row'
+    Assert-True ($pg -match '(?s)\$wrapped = Invoke-PgUnderStileRun[^\r\n]*\r?\n\s*if \(\$null -ne \$wrapped\) \{.{0,400}exit \$wrapped \}') 'outer exits without a receipt row, after saving its report'
 }
 
 Test-Case 'a changed scope environment is a different key and does not skip' {
