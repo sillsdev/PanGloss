@@ -272,8 +272,14 @@ pub(super) fn cacheable(answer: &SuggestAnswer) -> bool {
         .iter()
         .all(|group| group.complete && group.limits.is_empty())
         && match answer.screen {
-            None | Some(ScreenState::Used | ScreenState::Refused) => true,
-            Some(ScreenState::Unavailable) => !cfg!(feature = "screen"),
+            None
+            | Some(
+                ScreenState::Used
+                | ScreenState::Refused
+                | ScreenState::Absent
+                | ScreenState::Failed,
+            ) => true,
+            Some(ScreenState::Building | ScreenState::RootsSupplied) => false,
         }
 }
 

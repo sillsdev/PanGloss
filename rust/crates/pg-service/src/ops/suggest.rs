@@ -14,6 +14,7 @@ use web_time::{Duration, Instant};
 
 use super::check::{judge, judge_dictionary, validate_languages, CasePolicy, Verdicts};
 use super::suggest_dictionary;
+use super::suggest_screen::screen_state;
 use crate::bounds::Bounds;
 use crate::candidates::{self, Alphabet, Candidate, Kind, Tier2};
 use crate::cost_table::{self, CostTable, CostTableWire};
@@ -213,49 +214,10 @@ pub struct SuggestGroup {
     pub screened_out: u64,
 }
 
-/// Whether the candidate screen backed the search.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub enum ScreenState {
-    /// The grammar screen backed the search.
-    Used,
-    /// The session's background build is not done; this answer did not wait for it, and a later one finds it.
-    Building,
-    /// This build has no screen (no `screen` feature).
-    Absent,
-    /// The grammar's layers are beyond the screen, or the build overran its limit; never retried.
-    Refused,
-    /// The lexicon holds supplied roots, which the grammar-only screen would wrongly screen out.
-    RootsSupplied,
-    /// The build thread panicked or could not start.
-    Failed,
-}
+pub use super::suggest_screen::ScreenState;
 
 /// Most edits a search makes without the screen.
 const MAX_EDITS_WITHOUT_SCREEN: u64 = 1;
-
-/// The screen's state at once: a request never waits for the build, so its whole deadline goes to the search.
-fn screen_state(session: &Session) -> ScreenState {
-    // The screen knows the grammar's own roots only; a supplied root would be screened out of a word it makes valid.
-    if session.lexicon_has_roots() {
-        return ScreenState::RootsSupplied;
-    }
-    #[cfg(feature = "screen")]
-    {
-        match session.screen_now() {
-            Ok(Some(screen)) if screen.refusal().is_some() => ScreenState::Refused,
-            Ok(Some(_)) => ScreenState::Used,
-            Ok(None) | Err(crate::screen::ScreenWaitError::Interrupted(_)) => ScreenState::Building,
-            Err(crate::screen::ScreenWaitError::BuildFailed(_)) => ScreenState::Failed,
-        }
-    }
-    #[cfg(not(feature = "screen"))]
-    {
-        let _ = session;
-        ScreenState::Absent
-    }
-}
 
 /// The answer to `suggest`.
 #[derive(Debug, Clone, Serialize)]
