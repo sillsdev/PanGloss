@@ -179,6 +179,8 @@ pub enum SuggestStatus {
     None,
     /// The grammar accepts the word, so there is nothing to suggest.
     Accepted,
+    /// A person asked for this word not to be flagged; nothing is offered for it.
+    Ignored,
     /// No language of the request is one this session holds.
     UnknownLanguage,
 }
@@ -677,7 +679,7 @@ fn search_language(
             .or(search.more_after_full.then_some(StopReason::MaxSuggestions));
         let complete = stop_reason.is_none();
         let status = match status {
-            SuggestStatus::Accepted => status,
+            SuggestStatus::Accepted | SuggestStatus::Ignored => status,
             _ if search.found.is_empty() => SuggestStatus::None,
             _ => SuggestStatus::Suggestions,
         };
@@ -701,19 +703,22 @@ fn search_language(
     let mut verdicts = Verdicts {
         session,
         bounds: &first,
+        lists: session.word_lists(),
         seen: HashMap::new(),
         cancelled: false,
     };
     // A person's FieldWorks mark decides as `check` does: approved needs no fix, rejected gets fixes even if it parses.
     let nfd_word: String = request.word.nfd().collect();
-    let mark = super::check::spelling_mark(
+    let decided = super::check::judge_marked(
         bounds.marks(),
+        &verdicts.lists,
         language.as_deref(),
+        &mut HashSet::new(),
         &nfd_word,
         super::check::CasePolicy::WrittenThenLower,
     );
-    let accepted = match mark {
-        Some((mark, _)) => mark == SpellingMark::Approved,
+    let status = match &decided {
+        Some(judged) => judged.status,
         None => {
             judge(
                 &mut verdicts,
@@ -721,15 +726,21 @@ fn search_language(
                 super::check::CasePolicy::WrittenThenLower,
             )
             .status
-                == Status::Accepted
         }
     };
-    if accepted {
-        let mut accepted = group(search, SuggestStatus::Accepted);
-        if mark.is_some() {
-            accepted.source = Source::Fieldworks;
+    if matches!(status, Status::Accepted | Status::Ignored) {
+        let mut done = group(
+            search,
+            if status == Status::Ignored {
+                SuggestStatus::Ignored
+            } else {
+                SuggestStatus::Accepted
+            },
+        );
+        if let Some(by) = decided.and_then(|judged| judged.by) {
+            done.source = by;
         }
-        return accepted;
+        return done;
     }
     if verdicts.cancelled {
         search.stop = Some(StopReason::Cancelled);
@@ -788,6 +799,7 @@ fn search_language(
 
 /// One dictionary language's answer: the pack's suggestions, filtered and ranked by `suggest_dictionary`.
 fn search_dictionary(
+    session: &Session,
     pack: &pg_analyzer::DictionaryPack,
     request: &SuggestRequest,
     bounds: &Bounds,
@@ -816,24 +828,33 @@ fn search_dictionary(
     };
     // A person's mark decides as `check` does: approved needs no fix, rejected gets fixes even if the pack accepts it.
     let nfd_word: String = request.word.nfd().collect();
-    let mark = super::check::spelling_mark(
+    let decided = super::check::judge_marked(
         bounds.marks(),
+        &session.word_lists(),
         Some(&language),
+        &mut HashSet::new(),
         &nfd_word,
         CasePolicy::WrittenThenLower,
     );
-    let accepted = match mark {
-        Some((mark, _)) => mark == SpellingMark::Approved,
-        None => {
-            judge_dictionary(pack, &word, CasePolicy::WrittenThenLower).status == Status::Accepted
-        }
+    let status = match &decided {
+        Some(judged) => judged.status,
+        None => judge_dictionary(pack, &word, CasePolicy::WrittenThenLower).status,
     };
-    if accepted {
-        let mut accepted = group(SuggestStatus::Accepted, Vec::new(), None, 0);
-        if mark.is_some() {
-            accepted.source = Source::Fieldworks;
+    if matches!(status, Status::Accepted | Status::Ignored) {
+        let mut done = group(
+            if status == Status::Ignored {
+                SuggestStatus::Ignored
+            } else {
+                SuggestStatus::Accepted
+            },
+            Vec::new(),
+            None,
+            0,
+        );
+        if let Some(by) = decided.and_then(|judged| judged.by) {
+            done.source = by;
         }
-        return Ok(accepted);
+        return Ok(done);
     }
     // Spellbook's search cannot be interrupted: a stop is only honest before it starts.
     let stop = if bounds.is_cancelled() {
@@ -1011,6 +1032,7 @@ fn run_pooled(
                 costing.as_ref(),
             ),
             SpellingSource::Dictionary(pack) => search_dictionary(
+                session,
                 pack,
                 request,
                 bounds,

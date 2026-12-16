@@ -23,6 +23,7 @@ mod candidates;
 pub mod cost_table;
 pub mod envelope;
 pub mod fieldworks_dic;
+mod held_word_lists;
 pub mod ops;
 pub mod readings;
 pub mod rich_trace;
@@ -47,6 +48,7 @@ pub use envelope::{
     Answer, AnswerBody, Bye, CancelAnswer, CancelRequest, ErrorBody, ErrorCode, Limits, Op,
     OpRequest, Request, Response, SCHEMA, SCHEMA_VERSION,
 };
+pub use held_word_lists::HeldWordLists;
 pub use script::{ForeignLetter, ScriptChange, ScriptFix};
 pub use session::{
     DictionaryEntry, Direction, Engine, GrammarIdParts, GrammarSource, LoadReport, LoadTiming,
@@ -156,6 +158,9 @@ pub fn handle_framed(
             Op::Stems(stems) => ops::stems::run(session, &stems, bounds).map(AnswerBody::Stems),
             Op::Lexicon(lexicon) => {
                 ops::lexicon::run(session, &lexicon, bounds).map(AnswerBody::Lexicon)
+            }
+            Op::WordLists(lists) => {
+                ops::word_lists::run(session, &lists, bounds).map(AnswerBody::WordLists)
             }
             #[cfg(feature = "screen")]
             Op::Screen(screen) => {

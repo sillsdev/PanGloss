@@ -16,6 +16,7 @@ use crate::ops::screen::{ScreenAnswer, ScreenRequest};
 use crate::ops::segment::{SegmentAnswer, SegmentRequest};
 use crate::ops::stems::{StemsBody, StemsRequest};
 use crate::ops::suggest::{SuggestAnswer, SuggestRequest};
+use crate::ops::word_lists::{WordListsAnswer, WordListsRequest};
 
 /// The contract's `schema` id.
 pub const SCHEMA: &str = "pangloss.serve";
@@ -58,6 +59,7 @@ pub enum Op {
     Suggest(SuggestRequest),
     Stems(StemsRequest),
     Lexicon(LexiconRequest),
+    WordLists(WordListsRequest),
     Cancel(CancelRequest),
     #[cfg(feature = "screen")]
     Screen(ScreenRequest),
@@ -115,6 +117,7 @@ impl Op {
         "suggest",
         "stems",
         "lexicon",
+        "wordLists",
         "cancel",
         #[cfg(feature = "screen")]
         "screen",
@@ -133,6 +136,7 @@ impl Op {
             Self::Suggest(_) => "suggester panicked; see stderr",
             Self::Stems(_) => "stem proposer panicked; see stderr",
             Self::Lexicon(_) => "lexicon replacement panicked; see stderr",
+            Self::WordLists(_) => "word lists replacement panicked; see stderr",
             Self::Cancel(_) => "cancel panicked; see stderr",
             #[cfg(feature = "screen")]
             Self::Screen(_) => "screen panicked; see stderr",
@@ -160,6 +164,7 @@ impl Op {
             "suggest" => Self::Suggest(read(fields)?),
             "stems" => Self::Stems(read(fields)?),
             "lexicon" => Self::Lexicon(read(fields)?),
+            "wordLists" => Self::WordLists(read(fields)?),
             "cancel" => Self::Cancel(read(fields)?),
             #[cfg(feature = "screen")]
             "screen" => Self::Screen(read(fields)?),
@@ -360,6 +365,7 @@ pub enum AnswerBody {
     Suggest(SuggestAnswer),
     Stems(StemsBody),
     Lexicon(LexiconAnswer),
+    WordLists(WordListsAnswer),
     Cancel(CancelAnswer),
     #[cfg(feature = "screen")]
     Screen(ScreenAnswer),

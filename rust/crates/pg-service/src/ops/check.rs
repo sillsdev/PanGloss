@@ -11,6 +11,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::bounds::Bounds;
 use crate::envelope::{ErrorBody, OpRequest};
+use crate::held_word_lists::Listed;
 use crate::session::{Session, SpellingSource};
 use crate::verdict::{Status, WordVerdict};
 use crate::Source;
@@ -216,9 +217,9 @@ pub fn describe() -> Value {
         "readOnly": true,
         "request": REQUEST_FIELDS,
         "check": CHECK_FIELDS,
-        "sources": ["grammar", "dictionary", "fieldworks"],
+        "sources": ["grammar", "dictionary", "fieldworks", "wordlist"],
         "forms": ["written", "lowercase"],
-        "statuses": ["accepted", "misspelled", "unknown-language", "mixed", "incomplete", "skipped", "wrong-script"],
+        "statuses": ["accepted", "misspelled", "unknown-language", "mixed", "incomplete", "skipped", "wrong-script", "ignored"],
         "casePolicies": ["written-then-lower", "exact"],
         "errors": ERROR_CODES,
         "stopReasons": StopReason::codes(&[StopReason::Cancelled]),
@@ -255,6 +256,8 @@ fn outcome_of(verdict: &WordVerdict) -> Outcome {
 pub(crate) struct Verdicts<'a> {
     pub(crate) session: &'a Session,
     pub(crate) bounds: &'a Bounds,
+    /// The word lists as they were when the request began.
+    pub(crate) lists: crate::HeldWordLists,
     pub(crate) seen: HashMap<String, Arc<WordVerdict>>,
     pub(crate) cancelled: bool,
 }
@@ -276,8 +279,8 @@ pub(crate) struct Judged {
     pub(crate) status: Status,
     form: Option<CaseForm>,
     pub(crate) limits: Vec<String>,
-    /// A person's FieldWorks mark decided the word, not the source.
-    fieldworks: bool,
+    /// Set when a person's decision decided the word and not the source: a FieldWorks mark or a word list.
+    pub(crate) by: Option<Source>,
 }
 
 pub(crate) fn judge(verdicts: &mut Verdicts<'_>, word: &str, policy: CasePolicy) -> Judged {
@@ -297,7 +300,7 @@ pub(crate) fn judge(verdicts: &mut Verdicts<'_>, word: &str, policy: CasePolicy)
             status: Status::Accepted,
             form: Some(*form),
             limits: Vec::new(),
-            fieldworks: false,
+            by: None,
         };
     }
     let any = |wanted: Outcome| outcomes.iter().any(|(_, o, _)| *o == wanted);
@@ -328,7 +331,7 @@ pub(crate) fn judge(verdicts: &mut Verdicts<'_>, word: &str, policy: CasePolicy)
         status,
         form: None,
         limits,
-        fieldworks: false,
+        by: None,
     }
 }
 
@@ -368,24 +371,44 @@ pub(crate) fn spelling_mark(
         })
 }
 
-/// What a person's mark makes of a word: a marked word is decided by the mark alone, whatever source the language has, so it is looked up first and the source is never asked. `marked` collects the NFD words decided this way, which `wordforms` still counts.
+/// What a person's decisions make of a word: a decided word is answered by them alone, whatever source the language has, so they are looked up first and the source is never asked. An ignored word is silenced; else a FieldWorks `incorrect` mark; else an accepted word (a `correct` mark or the user's list). `marked` collects the NFD words decided this way, which `wordforms` still counts.
 pub(crate) fn judge_marked(
     marks: &crate::SpellingMarks,
+    lists: &crate::HeldWordLists,
     language: Option<&str>,
     marked: &mut HashSet<String>,
     word: &str,
     policy: CasePolicy,
 ) -> Option<Judged> {
-    let (mark, form) = spelling_mark(marks, language, word, policy)?;
+    let lower_too = policy == CasePolicy::WrittenThenLower;
+    let form_of = |lower: bool| {
+        if lower {
+            CaseForm::Lowercase
+        } else {
+            CaseForm::Written
+        }
+    };
+    let listed = if lists.is_empty() {
+        None
+    } else {
+        lists.lookup(language, word, lower_too)
+    };
+    let mark = spelling_mark(marks, language, word, policy);
+    let (status, form, by) = match (listed, mark) {
+        (Some((Listed::Ignored, lower)), _) => (Status::Ignored, form_of(lower), Source::Wordlist),
+        (_, Some((SpellingMark::Rejected, form))) => (Status::Misspelled, form, Source::Fieldworks),
+        (_, Some((SpellingMark::Approved, form))) => (Status::Accepted, form, Source::Fieldworks),
+        (Some((Listed::Accepted, lower)), None) => {
+            (Status::Accepted, form_of(lower), Source::Wordlist)
+        }
+        (None, None) => return None,
+    };
     marked.insert(word.to_string());
     Some(Judged {
-        status: match mark {
-            SpellingMark::Approved => Status::Accepted,
-            SpellingMark::Rejected => Status::Misspelled,
-        },
+        status,
         form: Some(form),
         limits: Vec::new(),
-        fieldworks: true,
+        by: Some(by),
     })
 }
 
@@ -397,8 +420,15 @@ fn judge_with_marks(
     word: &str,
     policy: CasePolicy,
 ) -> Judged {
-    judge_marked(verdicts.bounds.marks(), language, marked, word, policy)
-        .unwrap_or_else(|| judge(verdicts, word, policy))
+    judge_marked(
+        verdicts.bounds.marks(),
+        &verdicts.lists,
+        language,
+        marked,
+        word,
+        policy,
+    )
+    .unwrap_or_else(|| judge(verdicts, word, policy))
 }
 
 /// One dictionary's verdict on a word under the case policy; a dictionary never stops short.
@@ -428,7 +458,7 @@ pub(super) fn judge_dictionary(
         },
         form,
         limits: Vec::new(),
-        fieldworks: false,
+        by: None,
     }
 }
 
@@ -510,22 +540,19 @@ fn check_one(
                     word,
                     request.case_policy,
                 );
-                let source = if judged.fieldworks {
-                    Source::Fieldworks
-                } else {
-                    Source::Grammar
-                };
+                let source = judged.by.unwrap_or(Source::Grammar);
                 (source, judged)
             }
             SpellingSource::Dictionary(pack) => {
                 match judge_marked(
                     verdicts.bounds.marks(),
+                    &verdicts.lists,
                     language.as_deref(),
                     marked,
                     word,
                     request.case_policy,
                 ) {
-                    Some(judged) => (Source::Fieldworks, judged),
+                    Some(judged) => (judged.by.unwrap_or(Source::Fieldworks), judged),
                     None => (
                         Source::Dictionary,
                         judge_dictionary(pack, word, request.case_policy),
@@ -533,9 +560,10 @@ fn check_one(
                 }
             }
         };
-        if judged.status == Status::Accepted {
+        // An ignored word is a person's decision to stay silent; no later language reopens it.
+        if matches!(judged.status, Status::Accepted | Status::Ignored) {
             return CheckResult {
-                status: Status::Accepted,
+                status: judged.status,
                 language,
                 source: Some(source),
                 form: judged.form,
@@ -608,11 +636,7 @@ fn flag_script(
             *answer = CheckResult {
                 status: Status::WrongScript,
                 language,
-                source: Some(if judged.fieldworks {
-                    Source::Fieldworks
-                } else {
-                    Source::Grammar
-                }),
+                source: Some(judged.by.unwrap_or(Source::Grammar)),
                 form: judged.form,
                 limits: Vec::new(),
                 fix: Some(analysis.into_fix()),
@@ -639,6 +663,7 @@ pub(crate) fn run(
     let mut verdicts = Verdicts {
         session,
         bounds,
+        lists: session.word_lists(),
         seen: HashMap::new(),
         cancelled: false,
     };

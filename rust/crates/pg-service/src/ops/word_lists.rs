@@ -1,0 +1,152 @@
+//! `wordLists`: replace one language's accepted and ignored words with one `pangloss-word-lists/v1` document. Wire shape and rules: `docs/formats/serve-protocol.md`, "Op `wordLists`". The lists are read after the verdict cache, so a replacement needs no cache flush.
+
+use std::io::Read;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::bounds::Bounds;
+use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
+use crate::session::{Session, SpellingSource};
+use crate::word_lists::{WordListsDocument, WORD_LISTS_FORMAT};
+
+const VERSION: u32 = 1;
+const REQUEST_FIELDS: [&str; 2] = ["document", "path"];
+const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
+/// Largest document file read from `path`, in bytes, as for `lexicon`.
+pub const MAX_DOCUMENT_BYTES: u64 = 16 * 1024 * 1024;
+
+/// A `wordLists` request: exactly one of `document` and `path`.
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct WordListsRequest {
+    /// The whole `pangloss-word-lists/v1` document, inline: `{format, language, accepted, ignored}`. An empty one clears the language's lists.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<WordListsDocument>"))]
+    pub document: Option<Value>,
+    /// A file holding the same document as UTF-8 JSON: a regular file of at most 16 MiB, read when the request runs.
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+impl OpRequest for WordListsRequest {
+    fn validate(&self) -> Result<(), String> {
+        match (&self.document, &self.path) {
+            (Some(_), Some(_)) => Err("send exactly one of \"document\" and \"path\", not both".to_string()),
+            (None, None) => Err(
+                "send exactly one of \"document\" (the word lists inline) and \"path\" (a file holding them)"
+                    .to_string(),
+            ),
+            (Some(document), None) if !document.is_object() => {
+                Err("\"document\" must be a JSON object: a pangloss-word-lists/v1 document".to_string())
+            }
+            (None, Some(path)) if path.is_empty() => Err("\"path\" must not be empty".to_string()),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The answer to `wordLists`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct WordListsAnswer {
+    /// The language the lists bind to, as the session writes it.
+    pub language: String,
+    /// The hash of the document read, the canonical form of its lists.
+    pub source_sha256: String,
+    pub accepted: usize,
+    pub ignored: usize,
+    /// False when the language already held exactly these lists (or none, for an empty document).
+    pub changed: bool,
+}
+
+/// The `interfaces.serveOps.wordLists` capability object.
+pub fn describe() -> Value {
+    json!({
+        "version": VERSION,
+        "readOnly": false,
+        "serveOnly": false,
+        "request": REQUEST_FIELDS,
+        "documentFormat": WORD_LISTS_FORMAT,
+        "answer": ["language", "sourceSha256", "accepted", "ignored", "changed"],
+        "errors": ERROR_CODES,
+        "limits": {"documentBytes": MAX_DOCUMENT_BYTES},
+    })
+}
+
+fn unreadable(path: &str, why: impl std::fmt::Display) -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::BadRequest,
+        format!("cannot read word lists file {path}: {why}"),
+    )
+    .with_field("reason", "unreadable")
+}
+
+fn read_text(path: &str) -> Result<String, ErrorBody> {
+    // Stat first: opening a FIFO blocks until a writer appears.
+    let stat = std::fs::metadata(path).map_err(|e| unreadable(path, e))?;
+    if !stat.is_file() {
+        return Err(unreadable(path, "it is not a regular file"));
+    }
+    let file = std::fs::File::open(path).map_err(|e| unreadable(path, e))?;
+    if !file.metadata().map_err(|e| unreadable(path, e))?.is_file() {
+        return Err(unreadable(path, "it is not a regular file"));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_DOCUMENT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| unreadable(path, e))?;
+    if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
+        return Err(unreadable(
+            path,
+            format!("it is over {MAX_DOCUMENT_BYTES} bytes"),
+        ));
+    }
+    String::from_utf8(bytes).map_err(|e| unreadable(path, e))
+}
+
+/// Answers one `wordLists` request.
+pub(crate) fn run(
+    session: &Session,
+    request: &WordListsRequest,
+    _bounds: &Bounds,
+) -> Result<WordListsAnswer, ErrorBody> {
+    let document = match (&request.document, &request.path) {
+        (Some(value), _) => WordListsDocument::from_value(value.clone())?,
+        (None, Some(path)) => WordListsDocument::from_text(&read_text(path)?)?,
+        (None, None) => unreachable!("validate sent one of the two"),
+    };
+    let Some((own, source)) = session.spelling_source(&document.language) else {
+        return Err(ErrorBody::new(
+            ErrorCode::BadRequest,
+            format!(
+                "word lists for {:?}: no spelling source holds that language (the grammar checks {:?}); lists bind to a language's one source",
+                document.language,
+                session.check_language().unwrap_or("any language")
+            ),
+        )
+        .with_field("language", document.language.as_str())
+        .with_field("reason", "language"));
+    };
+    let (before, after) =
+        session.replace_word_lists(own, matches!(source, SpellingSource::Grammar), &document);
+    Ok(WordListsAnswer {
+        language: own.to_string(),
+        source_sha256: document.sha256(),
+        accepted: document.accepted.len(),
+        ignored: document.ignored.len(),
+        changed: before != after,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn describe_lists_the_request_fields_the_schema_has() {
+        super::super::tests_support::assert_request_fields::<super::WordListsRequest>(
+            &super::REQUEST_FIELDS,
+        );
+    }
+}
