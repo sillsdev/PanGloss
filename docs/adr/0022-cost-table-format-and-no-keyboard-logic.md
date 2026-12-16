@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted (the "PanGloss holds no keyboard logic" part is superseded by ADR 0023; the table format stands)
 ---
 
 # The `pangloss.costTable/1` format, and PanGloss holds no keyboard logic
@@ -15,7 +15,7 @@ typing data and the #919 cascade error model later.
 
 ## Decision
 
-PanGloss holds no keyboard logic. It consumes a cost table, `pangloss.costTable/1`, which is:
+(Superseded by ADR 0023: PanGloss builds keyboard cost tables.) PanGloss holds no keyboard logic. It consumes a cost table, `pangloss.costTable/1`, which is:
 
 - a sparse weighted-edit table: operations `sub`, `ins`, `del`, `trans`, asymmetric, keyed by grapheme
   (NFC string of a base plus its marks);
@@ -28,7 +28,7 @@ edit-1 always precedes edit-2 and the table orders only inside a tier (owner 202
 suggestion (required, with a table or without), and takes an optional `maxCost` while `maxEdits`
 still counts raw edits. With no table every edit costs 1.0. A table that does not match the schema is a
 `bad_request` naming the field. The schema is published under `docs/formats` with a JSON Schema file.
-vern builds the table; PanGloss never reads a layout or keyboard file.
+vern builds the table; PanGloss never reads a layout or keyboard file. (Superseded by ADR 0023.)
 
 ## Alternatives considered
 
