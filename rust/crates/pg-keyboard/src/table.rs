@@ -31,11 +31,11 @@ pub struct CostTable {
     pub schema: &'static str,
     /// Always 1.
     pub schema_version: u32,
-    /// `cldr:<layout>@<version>`.
+    /// `cldr:<layout>@<version>` or `keyman:<id>@<version>`.
     pub id: String,
     /// The CLDR release and the cost model version.
     pub version: String,
-    /// `cldr:<layout>`.
+    /// `cldr:<layout>` or `keyman:<id>@<version>`.
     pub source: String,
     /// What the lists do not name.
     pub default_costs: DefaultCosts,
@@ -141,7 +141,11 @@ pub fn build_cost_table(layout: &Layout) -> CostTable {
     CostTable {
         schema: "pangloss.costTable",
         schema_version: 1,
-        id: format!("{}@{}", layout.source, layout.version),
+        id: if layout.source.contains('@') {
+            layout.source.clone()
+        } else {
+            format!("{}@{}", layout.source, layout.version)
+        },
         version: format!("{}+cost{}", layout.version, costs::COST_MODEL_VERSION),
         source: layout.source.clone(),
         default_costs: DefaultCosts {
