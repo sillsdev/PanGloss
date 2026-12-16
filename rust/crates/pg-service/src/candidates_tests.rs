@@ -531,3 +531,24 @@ fn attested_units_come_after_every_candidate_the_listed_letters_make() {
         small.len()
     );
 }
+
+#[test]
+fn attested_units_do_not_change_the_case_and_diacritic_tier() {
+    let entries = ["k", "\u{b95}", "\u{baa}", "\u{bb2}", "\u{bcd}", "e", "e\u{301}"];
+    let listed = Alphabet::new(entries);
+    let attested = Alphabet::with_attested(
+        entries,
+        ["\u{b95}\u{baa}\u{bcd}\u{baa}\u{bb2}\u{bcd}", "k\u{323}"],
+    );
+    for word in ["kek", "\u{b95}\u{baa}\u{bcd}\u{baa}\u{bb2}", "\u{b95}\u{baa}\u{bb2}\u{bcd}", "Ke\u{301}k"] {
+        assert_eq!(tier0(word, &listed), tier0(word, &attested), "{word:?}");
+    }
+}
+
+#[test]
+fn an_attested_pulli_can_be_added_by_one_substitution() {
+    let a = Alphabet::with_attested(["\u{b95}", "\u{bcd}"], ["\u{b95}\u{bcd}"]);
+    let row = units("\u{b95}\u{b95}");
+    let got = edit1(&row, &a);
+    assert!(got.contains(&"\u{b95}\u{bcd}\u{b95}".to_string()), "{got:?}");
+}

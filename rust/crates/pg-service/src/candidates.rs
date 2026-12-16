@@ -91,6 +91,7 @@ pub(crate) struct Alphabet {
 }
 
 impl Alphabet {
+
     /// The units in their fixed order.
     #[cfg(feature = "screen")]
     pub(crate) fn unit_list(&self) -> &[String] {
@@ -139,8 +140,9 @@ impl Alphabet {
         attested_only.sort();
         let attested_from = listed.len();
         let all: Vec<String> = listed.into_iter().chain(attested_only).collect();
+        // Case and diacritic variants swap only the listed units, so a grammar's attested pulli never multiplies them.
         let mut by_base: HashMap<char, Vec<String>> = HashMap::new();
-        for unit in &all {
+        for unit in &all[..attested_from] {
             by_base.entry(base_of(unit)).or_default().push(unit.clone());
         }
         Self {
@@ -295,29 +297,38 @@ pub(crate) fn edit1_with<'a>(
     }
     // The letters the grammar lists come first, so a longer alphabet never delays a candidate the shorter one made; the attested-only units follow.
     let (listed, attested) = alphabet.units.split_at(alphabet.attested_from);
-    for pass in [listed, attested] {
-        for i in 0..row.len() {
-            let was = base_of(row[i]);
-            for unit in pass {
-                if base_of(unit) != was {
-                    let mut changed = row.to_vec();
-                    changed[i] = unit;
-                    emit(
-                        join(&changed),
-                        EditOp::Substitute {
-                            from: row[i],
-                            to: unit,
-                        },
-                    );
-                }
+    substitute_and_insert(row, listed.iter().map(|u| (u, false)), emit);
+    substitute_and_insert(row, attested.iter().map(|u| (u, true)), emit);
+}
+
+/// Substitutions then insertions of `pass`'s units. A unit that carries its own mark may replace a letter with the same base (an added pulli is one edit); a listed unit may not, because the diacritic tier already restores a listed mark.
+fn substitute_and_insert<'a, I: Iterator<Item = (&'a String, bool)> + Clone>(
+    row: &[&'a str],
+    pass: I,
+    emit: &mut dyn FnMut(String, EditOp<'a>),
+) {
+    let join = |parts: &[&str]| parts.concat();
+    for i in 0..row.len() {
+        let was = base_of(row[i]);
+        for (unit, attested) in pass.clone() {
+            if unit != row[i] && (attested || base_of(unit) != was) {
+                let mut changed = row.to_vec();
+                changed[i] = unit;
+                emit(
+                    join(&changed),
+                    EditOp::Substitute {
+                        from: row[i],
+                        to: unit,
+                    },
+                );
             }
         }
-        for i in 0..=row.len() {
-            for unit in pass {
-                let mut grown = row.to_vec();
-                grown.insert(i, unit);
-                emit(join(&grown), EditOp::Insert { unit });
-            }
+    }
+    for i in 0..=row.len() {
+        for (unit, _) in pass.clone() {
+            let mut grown = row.to_vec();
+            grown.insert(i, unit);
+            emit(join(&grown), EditOp::Insert { unit });
         }
     }
 }
