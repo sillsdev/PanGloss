@@ -250,9 +250,11 @@ impl SuggestWeights {
         if held && !self.frequency.stays_inside_cost_step && self.frequency.max_penalty > 0 {
             return false;
         }
-        let variants_up = self.case.max(self.diacritic) + self.script;
+        // What counts may add to any word, however the step clamp falls: the clamp bounds a word by the next score *found*, not by one unseen.
+        let penalty = if held { self.frequency.max_penalty } else { 0 };
+        let variants_up = self.case.max(self.diacritic) + self.script + penalty;
         let edit1_low = self.offset[1] + self.scaled(min_edit);
-        let edit1_up = self.offset[1] + self.scaled(units(MAX_COST)) + self.script;
+        let edit1_up = self.offset[1] + self.scaled(units(MAX_COST)) + self.script + penalty;
         let variants_first = if held {
             variants_up < edit1_low
         } else {

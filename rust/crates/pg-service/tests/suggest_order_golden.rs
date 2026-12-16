@@ -29,7 +29,7 @@ fn ask(session: &Session, op: &str, fields: Value) -> Value {
     serde_json::to_value(response).unwrap()
 }
 
-fn order(answer: &Value) -> (String, String) {
+fn order(answer: &Value) -> (String, String, String) {
     let list = answer["results"][0]["suggestions"]
         .as_array()
         .unwrap_or_else(|| panic!("no suggestions: {answer}"));
@@ -56,13 +56,19 @@ fn order(answer: &Value) -> (String, String) {
             .collect::<Vec<_>>()
             .join(" ")
     };
-    (shown(false), shown(true))
+    let group = &answer["results"][0];
+    let tried = format!(
+        "tried={} made={}",
+        group["candidatesTried"], group["candidatesMade"]
+    );
+    (shown(false), shown(true), tried)
 }
 
 /// The recorded order, and the same answers with their `cost`.
-fn matrix() -> (String, String) {
+fn matrix() -> (String, String, String) {
     let mut out = String::new();
     let mut costed = String::new();
+    let mut tried = String::new();
     let table: Value = serde_json::from_str(TABLE).unwrap();
     for (name, xml, words) in [
         (
@@ -107,9 +113,10 @@ fn matrix() -> (String, String) {
                 for (k, v) in extra.as_object().unwrap() {
                     request[k] = v.clone();
                 }
-                let (plain, with_cost) = order(&ask(&session, "suggest", request.clone()));
+                let (plain, with_cost, work) = order(&ask(&session, "suggest", request.clone()));
                 out.push_str(&format!("{name} {word} {label}: {plain}\n"));
                 costed.push_str(&format!("{name} {word} {label}: {with_cost}\n"));
+                tried.push_str(&format!("{name} {word} {label}: {work}\n"));
                 // The same request with people's own words: a vouched word of each kind and edit count.
                 let lists = ask(
                     &session,
@@ -118,9 +125,10 @@ fn matrix() -> (String, String) {
                 );
                 assert_eq!(lists["type"], "result", "{lists}");
                 request["languages"] = json!(["xx"]);
-                let (plain, with_cost) = order(&ask(&session, "suggest", request));
+                let (plain, with_cost, work) = order(&ask(&session, "suggest", request));
                 out.push_str(&format!("{name} {word} {label} +words: {plain}\n"));
                 costed.push_str(&format!("{name} {word} {label} +words: {with_cost}\n"));
+                tried.push_str(&format!("{name} {word} {label} +words: {work}\n"));
                 ask(
                     &session,
                     "wordLists",
@@ -148,31 +156,38 @@ fn matrix() -> (String, String) {
                 for (k, v) in extra.as_object().unwrap() {
                     request[k] = v.clone();
                 }
-                let (plain, with_cost) = order(&ask(&session, "suggest", request));
+                let (plain, with_cost, work) = order(&ask(&session, "suggest", request));
                 out.push_str(&format!("{name} {word} {label} +counts: {plain}\n"));
                 costed.push_str(&format!("{name} {word} {label} +counts: {with_cost}\n"));
+                tried.push_str(&format!("{name} {word} {label} +counts: {work}\n"));
                 ask(&session, "morphemeStats", json!({"clear": true}));
             }
         }
     }
-    (out, costed)
+    (out, costed, tried)
 }
 
 #[test]
 fn the_order_of_every_answer_is_the_one_recorded_before_weights() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
-    let (order_file, cost_file) = if cfg!(feature = "screen") {
+    let (order_file, cost_file, work_file) = if cfg!(feature = "screen") {
         (
             "suggest-order-golden-screen.txt",
             "suggest-costs-golden-screen.txt",
+            "suggest-work-golden-screen.txt",
         )
     } else {
-        ("suggest-order-golden.txt", "suggest-costs-golden.txt")
+        (
+            "suggest-order-golden.txt",
+            "suggest-costs-golden.txt",
+            "suggest-work-golden.txt",
+        )
     };
-    let (order, costs) = matrix();
+    let (order, costs, work) = matrix();
     if std::env::var_os("UPDATE_GOLDEN").is_some() {
         std::fs::write(dir.join(order_file), &order).unwrap();
         std::fs::write(dir.join(cost_file), &costs).unwrap();
+        std::fs::write(dir.join(work_file), &work).unwrap();
         return;
     }
     let want = std::fs::read_to_string(dir.join(order_file)).expect("the order golden");

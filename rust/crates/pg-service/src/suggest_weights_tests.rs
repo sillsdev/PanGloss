@@ -256,3 +256,13 @@ fn a_dear_script_cost_or_a_keyboard_scale_moves_the_bound() {
     let scaled = held_with("scale = 1.0", "scale = 2.0");
     assert!(!scaled.stages_are_ordered(false, UNIT));
 }
+
+#[test]
+fn counts_are_in_the_bound_even_when_the_step_clamp_is_on() {
+    // A 99-cost edit with up to 5.0 of counts reaches 104, above an unseen two-edit word at 101.2.
+    let five = held_with("max_penalty = 0.999999", "max_penalty = 5.0");
+    assert!(five.stages_are_ordered(false, UNIT));
+    assert!(!five.stages_are_ordered(true, UNIT));
+    // The default's penalty stays under one edit, so counts held keep the early stop.
+    assert!(SuggestWeights::default_weights().stages_are_ordered(true, UNIT));
+}
