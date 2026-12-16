@@ -21,7 +21,7 @@ fn units_keep_a_base_with_its_marks() {
 fn the_alphabet_is_lowercase_nfd_units_without_bare_marks() {
     let a = alphabet(&["A", "\u{e9}", "ng", "\u{301}", " "]);
     assert_eq!(a.units, ["a", "e\u{301}", "g", "n"]);
-    assert_eq!(a.by_base[&'e'], ["e\u{301}"]);
+    assert_eq!(a.by_base["e"], ["e\u{301}"]);
 }
 
 #[test]
@@ -480,4 +480,135 @@ mod costed_pool {
         // A missing c is del[c] (unlisted here), not ins[c].
         assert_eq!(cost("abc"), Some(1_000_000));
     }
+}
+
+#[test]
+fn a_letter_and_the_pieces_of_its_decomposition_are_one_unit() {
+    use unicode_normalization::UnicodeNormalization;
+    let nfd = |s: &str| s.nfd().collect::<String>();
+    // Tamil au (U+0B94 = U+0B92 + U+0BD7) and the two-piece vowel sign U+0BCA: one unit each.
+    assert_eq!(units(&nfd("\u{b94}")).len(), 1);
+    assert_eq!(units(&nfd("\u{b95}\u{bca}")), ["\u{b95}", "\u{bc6}\u{bbe}"]);
+    // A consonant with its virama is one unit; a vowel sign alone stays its own.
+    assert_eq!(
+        units("\u{b95}\u{bcd}\u{b95}\u{bbf}"),
+        ["\u{b95}\u{bcd}", "\u{b95}", "\u{bbf}"]
+    );
+    // Hangul jamo stay letters.
+    assert_eq!(units(&nfd("\u{d55c}")).len(), 3);
+}
+
+#[test]
+fn a_unit_the_forms_attest_enters_the_alphabet_and_a_lone_mark_does_not() {
+    let plain = Alphabet::new(["\u{b95}", "\u{baa}", "\u{bcd}"]);
+    assert_eq!(plain.unit_count(), 2);
+    let attested = Alphabet::with_attested(
+        ["\u{b95}", "\u{baa}", "\u{bcd}"],
+        ["\u{b95}\u{baa}\u{bcd}\u{baa}"],
+    );
+    assert_eq!(attested.unit_count(), 3);
+}
+
+#[test]
+fn attested_units_come_after_every_candidate_the_listed_letters_make() {
+    let listed = Alphabet::new(["a", "b", "t"]);
+    let attested = Alphabet::with_attested(["a", "b", "t"], ["t\u{301}", "b\u{323}"]);
+    let row = units("bat");
+    let small = edit1(&row, &listed);
+    let large = edit1(&row, &attested);
+    let kept: Vec<&String> = large
+        .iter()
+        .filter(|w| !w.contains('\u{301}') && !w.contains('\u{323}'))
+        .collect();
+    assert_eq!(kept, small.iter().collect::<Vec<_>>());
+    let first_extra = large
+        .iter()
+        .position(|w| w.contains('\u{301}') || w.contains('\u{323}'))
+        .unwrap();
+    assert!(
+        first_extra >= small.len(),
+        "{first_extra} < {}",
+        small.len()
+    );
+}
+
+#[test]
+fn attested_units_do_not_change_the_case_and_diacritic_tier() {
+    let entries = [
+        "k", "\u{b95}", "\u{baa}", "\u{bb2}", "\u{bcd}", "e", "e\u{301}",
+    ];
+    let listed = Alphabet::new(entries);
+    let attested = Alphabet::with_attested(
+        entries,
+        ["\u{b95}\u{baa}\u{bcd}\u{baa}\u{bb2}\u{bcd}", "k\u{323}"],
+    );
+    for word in [
+        "kek",
+        "\u{b95}\u{baa}\u{bcd}\u{baa}\u{bb2}",
+        "\u{b95}\u{baa}\u{bb2}\u{bcd}",
+        "Ke\u{301}k",
+    ] {
+        assert_eq!(tier0(word, &listed), tier0(word, &attested), "{word:?}");
+    }
+}
+
+#[test]
+fn an_attested_pulli_can_be_added_by_one_substitution() {
+    let a = Alphabet::with_attested(["\u{b95}", "\u{bcd}"], ["\u{b95}\u{bcd}"]);
+    let row = units("\u{b95}\u{b95}");
+    let got = edit1(&row, &a);
+    assert!(
+        got.contains(&"\u{b95}\u{bcd}\u{b95}".to_string()),
+        "{got:?}"
+    );
+}
+
+const FROZEN_ENTRIES: &[&str] = &[
+    "க", "ப", "ல", "வ", "ை", "ஒ", "ௗ", "ஔ", "ெ", "ொ", "ே", "ோ", "ா", "்", "a", "c", "f", "e",
+    "\u{e9}", "\u{e8}", "i", "g", "s", "\u{161}", "z", "\u{17e}", "d", "\u{111}",
+];
+const FROZEN_WORDS: &[&str] = &[
+    "\u{b95}\u{bca}\u{bb2}\u{bcd}",
+    "\u{b95}\u{bcb}\u{bb2}\u{bcd}",
+    "\u{b94}\u{bb5}\u{bc8}",
+    "\u{b95}\u{baa}\u{bcd}\u{baa}\u{bb2}\u{bcd}",
+    "caf\u{e9}",
+    "\u{c1}igi",
+    "\u{161}addu",
+];
+
+/// What `tier0` produced on main (before letter-plus-mark units), one list per word above; it must not move.
+const FROZEN_TIER0: [&[&str]; 7] = [
+    &["கெ\u{bbe}ல"],
+    &["கே\u{bbe}ல"],
+    &[],
+    &["கபபல", "கபபல\u{bcd}", "கப\u{bcd}பல"],
+    &["Cafe\u{301}", "cafe", "cafe\u{300}"],
+    &["a\u{301}igi", "aigi"],
+    &["S\u{30c}addu", "saddu"],
+];
+
+#[test]
+fn tier0_is_what_main_produced_for_vowel_signs_a_two_piece_letter_pulli_latin_and_sami() {
+    let a = alphabet(FROZEN_ENTRIES);
+    for (word, want) in FROZEN_WORDS.iter().zip(FROZEN_TIER0) {
+        let (c, _) = tier0(word, &a);
+        assert_eq!(words(&c), want, "tier 0 of {word:?}");
+    }
+}
+
+#[test]
+fn a_huge_lexicon_adds_only_its_most_frequent_attested_units() {
+    let forms: Vec<String> = (0..3000u32)
+        .map(|i| char::from_u32(0x4E00 + i).unwrap().to_string())
+        .collect();
+    let last = forms[2999].clone();
+    let mut all: Vec<&str> = forms.iter().map(String::as_str).collect();
+    all.extend([last.as_str(); 3]);
+    let a = Alphabet::with_attested(["a"], all);
+    assert_eq!(a.unit_count(), 1 + ATTESTED_CAP);
+    assert!(
+        a.units.contains(&last),
+        "the most frequent unit survives even when it sorts last"
+    );
 }

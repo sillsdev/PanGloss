@@ -160,6 +160,9 @@ pub struct Session {
     inflight: crate::bounds::Inflight,
     /// The language's letters for wrong-script detection, built on the first rejected word.
     script_inventory: OnceLock<crate::script::Inventory>,
+    /// The letters `suggest` edits draw from, derived from the grammar on the first suggest and kept: the grammar never changes inside a session, so this is grammar data, not a cache of requests.
+    #[cfg(not(test))]
+    alphabet: OnceLock<crate::candidates::Alphabet>,
     /// Built on the first `ruleCosts` request, then kept for the life of the session.
     identities: OnceLock<StatsIdentityCatalog>,
     grammar_id_parts: GrammarIdParts,
@@ -265,6 +268,8 @@ impl Session {
             ceilings,
             inflight: crate::bounds::Inflight::default(),
             script_inventory: OnceLock::new(),
+            #[cfg(not(test))]
+            alphabet: OnceLock::new(),
             identities: OnceLock::new(),
             grammar_id: grammar_id_parts.id(),
             grammar_id_parts,
@@ -376,6 +381,17 @@ impl Session {
     }
 
     /// The language's letters, for telling a wrong-script letter from a right one.
+    /// The edit alphabet of this grammar, built once; see [`crate::candidates::Alphabet::with_attested`].
+    #[cfg(not(test))]
+    pub(crate) fn alphabet(&self) -> &crate::candidates::Alphabet {
+        self.alphabet.get_or_init(|| {
+            crate::candidates::Alphabet::with_attested(
+                crate::script::entries(self),
+                crate::script::lexicon_forms(self),
+            )
+        })
+    }
+
     pub(crate) fn script_inventory(&self) -> &crate::script::Inventory {
         self.script_inventory
             .get_or_init(|| crate::script::Inventory::of(self))

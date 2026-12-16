@@ -16,6 +16,7 @@
 pub mod compile;
 pub mod grammar_health;
 pub(crate) mod grammar_health_presentation;
+pub mod letter_edit;
 mod limits;
 pub mod lint;
 pub mod load;

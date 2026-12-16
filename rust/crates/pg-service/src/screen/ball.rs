@@ -8,7 +8,7 @@ use pg_cascade::screen::{ball_build, BallOutcome, ScreenReason};
 use super::outcome::Tokenized;
 use super::{Answerer, ScreenSession};
 use crate::bounds::Bounds;
-use crate::candidates::{lower_nfd, units, Alphabet};
+use crate::candidates::{lower_nfd, strip, units, Alphabet};
 
 /// Most survivors one ball lists; a larger answer is undecided, not truncated.
 const MAX_SURVIVORS: usize = 200_000;
@@ -71,6 +71,22 @@ impl ScreenSession {
                 None => outside_alphabet.push(unit.clone()),
             }
         }
+        let by_token: std::collections::HashMap<u32, char> =
+            ids.iter().map(|(c, t)| (*t, *c)).collect();
+        // The same rule `edit1` applies: a unit replaces one of its own bare letter only when it carries its own mark.
+        let attested: std::collections::HashSet<&str> = alphabet
+            .attested_list()
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let classes = std::cell::RefCell::new(std::collections::HashMap::<String, u32>::new());
+        let letter = |unit: &[u32]| -> (u32, bool) {
+            let text: String = unit.iter().filter_map(|t| by_token.get(t)).collect();
+            let mut classes = classes.borrow_mut();
+            let next = classes.len() as u32;
+            let class = *classes.entry(strip(&text)).or_insert(next);
+            (class, attested.contains(text.as_str()))
+        };
         let interrupt = bounds.interrupt_within(timeout);
         let mut stop = |_: u64| interrupt.why().is_some();
         let outcome = {
@@ -79,7 +95,7 @@ impl ScreenSession {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             guard.begin_run(bounds.mem_bytes().map(|b| b as u64));
             let Some(ball) =
-                ball_build::edit_ball(&word_tokens, &letters, edits, guard.byte_budget())
+                ball_build::edit_ball(&word_tokens, &letters, edits, guard.byte_budget(), &letter)
             else {
                 return Survivors::Undecided(ScreenReason::ByteCap.code().to_string());
             };
@@ -95,8 +111,6 @@ impl ScreenSession {
         let Some(strings) = survivors.strings(MAX_SURVIVORS, MAX_TOKENS) else {
             return Survivors::Undecided(ScreenReason::StateCap.code().to_string());
         };
-        let by_token: std::collections::HashMap<u32, char> =
-            ids.iter().map(|(c, t)| (*t, *c)).collect();
         let words = strings
             .into_iter()
             .filter(|s| !s.is_empty())

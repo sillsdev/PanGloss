@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use unicode_normalization::char::canonical_combining_class;
+use unicode_normalization::char::{canonical_combining_class, compose};
 use unicode_normalization::UnicodeNormalization;
 
 /// The most case and diacritic candidates one word gets.
@@ -42,15 +42,24 @@ fn is_mark(c: char) -> bool {
         || matches!(c as u32, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
 }
 
-/// The units of an NFD string: each starts at a character that is not a combining mark.
+/// Whether `c` belongs to the unit that `prev` ends. A combining mark does. So does the second piece of a precomposed letter's canonical decomposition, even when its combining class is 0 (Tamil U+0BD7 in U+0B94, the vowel sign U+0BBE in U+0BCA), because NFC would write the two as one letter. Hangul jamo are the exception: they compose into syllables by algorithm, and each jamo stays a letter.
+fn continues(prev: char, c: char) -> bool {
+    is_mark(c) || (!matches!(c as u32, 0x1100..=0x11FF) && compose(prev, c).is_some())
+}
+
+/// The units of an NFD string: a letter with the marks and decomposition pieces that continue it.
 pub(crate) fn units(nfd: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut start = 0;
+    let mut prev = None;
     for (i, c) in nfd.char_indices() {
-        if i > 0 && !is_mark(c) {
-            out.push(&nfd[start..i]);
-            start = i;
+        if let Some(p) = prev {
+            if !continues(p, c) {
+                out.push(&nfd[start..i]);
+                start = i;
+            }
         }
+        prev = Some(c);
     }
     if !nfd.is_empty() {
         out.push(&nfd[start..]);
@@ -66,16 +75,28 @@ fn base_of(unit: &str) -> char {
     unit.chars().next().expect("a unit is not empty")
 }
 
-fn strip(unit: &str) -> &str {
-    let first = base_of(unit).len_utf8();
-    &unit[..first]
+/// The unit without its combining marks. A decomposition piece that is no mark stays, so a vowel sign such as U+0BCA is not cut down to U+0BC6.
+pub(crate) fn strip(unit: &str) -> String {
+    bare_chars(unit).collect()
 }
+
+fn bare_chars(unit: &str) -> impl Iterator<Item = char> + '_ {
+    let mut chars = unit.chars();
+    let first = chars.next().expect("a unit is not empty");
+    std::iter::once(first).chain(chars.filter(|c| !is_mark(*c)))
+}
+
+/// The most attested-only units an alphabet keeps. Tamil's lexicon attests 21; a script with a virama (Devanagari) needs about 40 consonant-plus-mark units, so 64 keeps every unit of those scripts. Each unit adds about two candidates per letter position to every edit-1 pass, so 64 units cost a ten-letter word about 1,300 candidates, the size of the listed alphabet's own pass; a lexicon of thousands of distinct letters (CJK) is cut to the 64 most frequent.
+pub(crate) const ATTESTED_CAP: usize = 64;
 
 /// The letters edits may use: lowercase NFD units, in a fixed order.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Alphabet {
+    /// The units from the grammar's segments and exemplars, then the ones only its forms attest; each part sorted.
     units: Vec<String>,
-    by_base: HashMap<char, Vec<String>>,
+    /// Where the attested-only units start in `units`.
+    attested_from: usize,
+    by_base: HashMap<String, Vec<String>>,
 }
 
 impl Alphabet {
@@ -85,29 +106,74 @@ impl Alphabet {
         &self.units
     }
 
+    /// The units only the grammar's forms attest; they may replace a letter of the same base.
+    #[cfg(feature = "screen")]
+    pub(crate) fn attested_list(&self) -> &[String] {
+        &self.units[self.attested_from..]
+    }
+
+    #[cfg(test)]
+    pub(crate) fn unit_count(&self) -> usize {
+        self.units.len()
+    }
+
     /// Builds the alphabet from text elements, lowercased and split into units.
+    #[cfg(test)]
     pub(crate) fn new<'a>(entries: impl IntoIterator<Item = &'a str>) -> Self {
+        Self::with_attested(entries, std::iter::empty())
+    }
+
+    /// The alphabet of `entries` plus the units the grammar's own forms use. A mark the grammar lists on its own (a pulli, a virama) is no letter, so a letter-plus-mark unit enters only when a lexicon or affix form shows it.
+    pub(crate) fn with_attested<'a>(
+        entries: impl IntoIterator<Item = &'a str>,
+        forms: impl IntoIterator<Item = &'a str>,
+    ) -> Self {
         let mut seen = HashSet::new();
-        let mut all: Vec<String> = Vec::new();
-        for entry in entries {
+        let (mut listed, mut attested_only): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for (entry, attested) in entries
+            .into_iter()
+            .map(|e| (e, false))
+            .chain(forms.into_iter().map(|f| (f, true)))
+        {
             let lowered = lower_nfd(entry);
             for unit in units(&lowered) {
                 let base = base_of(unit);
-                if is_mark(base) || base.is_whitespace() || base.is_control() {
+                if is_mark(base)
+                    || base.is_whitespace()
+                    || base.is_control()
+                    || (attested && !base.is_alphabetic())
+                {
                     continue;
                 }
                 if seen.insert(unit.to_string()) {
-                    all.push(unit.to_string());
+                    if attested {
+                        counts.insert(unit.to_string(), 1);
+                        attested_only.push(unit.to_string());
+                    } else {
+                        listed.push(unit.to_string());
+                    }
+                } else if attested {
+                    if let Some(n) = counts.get_mut(unit) {
+                        *n += 1;
+                    }
                 }
             }
         }
-        all.sort();
-        let mut by_base: HashMap<char, Vec<String>> = HashMap::new();
-        for unit in &all {
-            by_base.entry(base_of(unit)).or_default().push(unit.clone());
+        listed.sort();
+        attested_only.sort_by(|a, b| counts[b].cmp(&counts[a]).then_with(|| a.cmp(b)));
+        attested_only.truncate(ATTESTED_CAP);
+        attested_only.sort();
+        let attested_from = listed.len();
+        let all: Vec<String> = listed.into_iter().chain(attested_only).collect();
+        // Case and diacritic variants swap only the listed units, so a grammar's attested pulli never multiplies them.
+        let mut by_base: HashMap<String, Vec<String>> = HashMap::new();
+        for unit in &all[..attested_from] {
+            by_base.entry(strip(unit)).or_default().push(unit.clone());
         }
         Self {
             units: all,
+            attested_from,
             by_base,
         }
     }
@@ -139,17 +205,17 @@ pub(crate) fn tier0(word: &str, alphabet: &Alphabet) -> (Vec<Candidate>, bool) {
         }
     }
     let row = units(&lower);
-    let stripped: String = row.iter().map(|u| strip(u)).collect();
-    add(&mut out, stripped, Kind::Diacritic);
+    let bares: Vec<String> = row.iter().map(|u| strip(u)).collect();
+    add(&mut out, bares.concat(), Kind::Diacritic);
     let variants: Vec<Vec<&str>> = row
         .iter()
-        .map(|unit| {
+        .zip(&bares)
+        .map(|(unit, bare)| {
             let mut v: Vec<&str> = Vec::new();
-            let bare = strip(unit);
-            if bare != *unit {
+            if bare != unit {
                 v.push(bare);
             }
-            for other in alphabet.by_base.get(&base_of(unit)).into_iter().flatten() {
+            for other in alphabet.by_base.get(bare).into_iter().flatten() {
                 if other != unit && !v.contains(&other.as_str()) {
                     v.push(other);
                 }
@@ -255,10 +321,27 @@ pub(crate) fn edit1_with<'a>(
             emit(join(&kept), EditOp::Delete { unit: row[i] });
         }
     }
+    // The letters the grammar lists come first, so a longer alphabet never delays a candidate the shorter one made; the attested-only units follow.
+    let (listed, attested) = alphabet.units.split_at(alphabet.attested_from);
+    substitute_and_insert(row, listed.iter().map(|u| (u, false)), emit);
+    substitute_and_insert(row, attested.iter().map(|u| (u, true)), emit);
+}
+
+/// Substitutions then insertions of `pass`'s units. A unit that carries its own mark may replace a letter with the same base (an added pulli is one edit); a listed unit may not, because the diacritic tier already restores a listed mark.
+fn substitute_and_insert<'a, I: Iterator<Item = (&'a String, bool)> + Clone>(
+    row: &[&'a str],
+    pass: I,
+    emit: &mut dyn FnMut(String, EditOp<'a>),
+) {
+    let join = |parts: &[&str]| parts.concat();
     for i in 0..row.len() {
-        let was = base_of(row[i]);
-        for unit in &alphabet.units {
-            if base_of(unit) != was {
+        let was = row[i];
+        for (unit, attested) in pass.clone() {
+            if pg_grammar::letter_edit::may_replace(
+                unit == row[i],
+                attested,
+                bare_chars(unit).eq(bare_chars(was)),
+            ) {
                 let mut changed = row.to_vec();
                 changed[i] = unit;
                 emit(
@@ -272,7 +355,7 @@ pub(crate) fn edit1_with<'a>(
         }
     }
     for i in 0..=row.len() {
-        for unit in &alphabet.units {
+        for (unit, _) in pass.clone() {
             let mut grown = row.to_vec();
             grown.insert(i, unit);
             emit(join(&grown), EditOp::Insert { unit });
