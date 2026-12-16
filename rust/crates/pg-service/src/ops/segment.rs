@@ -1,7 +1,7 @@
 //! `segment`: which characters form words, which join them, and where the words of a text are. Wire shape and the
 //! offset rules: `docs/formats/serve-protocol.md`, "Op `segment`".
 
-use pg_analyzer::{is_word_forming, joins_words, segment_words};
+use pg_analyzer::{is_word_forming, joins_words, segment_words, Joining, HYPHENS};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -12,7 +12,15 @@ use crate::wire::{OffsetMap, Utf16Index};
 use crate::StopReason;
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 6] = ["mode", "lang", "chars", "text", "spans", "offsetMap"];
+const REQUEST_FIELDS: [&str; 7] = [
+    "mode",
+    "lang",
+    "chars",
+    "text",
+    "spans",
+    "offsetMap",
+    "hyphens",
+];
 const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
 const MODES: [&str; 3] = ["isWordForming", "joinsWords", "words"];
 /// Characters one `isWordForming` or `joinsWords` request may ask about.
@@ -33,6 +41,17 @@ pub enum SegmentMode {
     JoinsWords,
     /// The words of `text`, with UTF-16 ranges.
     Words,
+}
+
+/// What a hyphen does to a word in a `words` request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum HyphenMode {
+    /// A hyphen ends a word, unless the writing system lists it as a letter. The default.
+    End,
+    /// One hyphen directly between two word-forming characters stays inside the word (`rata-rata`, `a-b-c`).
+    Join,
 }
 
 /// A `segment` request. `isWordForming` and `joinsWords` take `chars` and optionally `lang`; `words` takes `text` and
@@ -57,6 +76,9 @@ pub struct SegmentRequest {
     /// Sorted `[decodedIndex, rawOffset]` or `[decodedIndex, rawOffset, skippedBefore]` checkpoints; with it the answer's offsets are raw, without it decoded.
     #[serde(default)]
     pub offset_map: Option<Vec<Vec<u64>>>,
+    /// `words` only. `join` keeps one hyphen (U+002D, U+2010, U+2011) between two word-forming characters inside the word; `end`, the default when absent, ends the word there. A hyphen the writing system lists is a letter either way.
+    #[serde(default)]
+    pub hyphens: Option<HyphenMode>,
 }
 
 /// One stretch of the decoded text and the writing system it is in.
@@ -92,6 +114,7 @@ impl OpRequest for SegmentRequest {
         refuse("lang", self.lang.is_some() && !char_mode, false)?;
         refuse("spans", self.spans.is_some() && char_mode, false)?;
         refuse("offsetMap", self.offset_map.is_some() && char_mode, false)?;
+        refuse("hyphens", self.hyphens.is_some() && char_mode, false)?;
         if let Some(chars) = &self.chars {
             if chars.len() > MAX_CHARS {
                 return Err(format!(
@@ -169,6 +192,7 @@ pub fn describe() -> Value {
         "units": "UTF-16 code units, half-open; spans and offsetMap indexes are into the decoded text, answers are raw when offsetMap is sent",
         "limits": {"chars": MAX_CHARS, "textBytes": MAX_TEXT_BYTES, "spans": MAX_SPANS},
         "joiners": ["U+0027", "U+2019", "U+200D", "U+200C"],
+        "hyphens": {"modes": ["end", "join"], "default": "end", "joiners": HYPHENS.iter().map(|c| format!("U+{:04X}", *c as u32)).collect::<Vec<_>>()},
         "profile": "the project's writing system, never the request: the default vernacular writing system's LDML exemplar characters plus the Unicode letters, marks and numbers; any other writing system gets the Unicode set alone",
     })
 }
@@ -232,6 +256,10 @@ fn words(
         .spans
         .as_deref()
         .unwrap_or(if index.len() == 0 { &[] } else { &whole });
+    let joining = match request.hyphens {
+        Some(HyphenMode::Join) => Joining::JoinersAndHyphens,
+        _ => Joining::Joiners,
+    };
     let mut out = Vec::new();
     let mut floor = 0usize;
     let mut stop_reason = None;
@@ -257,7 +285,7 @@ fn words(
         };
         floor = end;
         let (lang, profile) = session.segmentation_profile(span.lang.as_deref())?;
-        for word in segment_words(&text[from..to], profile) {
+        for word in segment_words(&text[from..to], profile, joining) {
             if out.len() % 1024 == 1023 {
                 stop_reason = bounds.stop_now(out.len());
                 if stop_reason.is_some() {
