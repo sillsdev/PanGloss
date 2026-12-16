@@ -229,7 +229,7 @@ pub struct WordBudget {
 }
 
 /// The replay logs of one word's template batteries hold at most this many accounted bytes together.
-pub(crate) const TWIN_MAX_BYTES: usize = 1 << 20;
+pub(crate) const TWIN_MAX_BYTES: usize = 1 << 18;
 
 /// The reserve is this fraction of the work cap; it sits on top of the cap, for confirming candidates analysis had already found.
 const CONFIRMATION_RESERVE_DIVISOR: usize = 16;

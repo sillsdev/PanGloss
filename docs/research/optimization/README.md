@@ -129,7 +129,7 @@ Do not re-propose without new evidence: machine#601 and PanGloss #103 list the d
 
 ## Owner policy on memos (2026-11-27)
 
-A memo, cache or retained table is allowed only when all of these hold: it is capped; it is scoped to one stratum or one word; it is freed when that scope ends; and the owner approved it before it was built. Measurement-only instrumentation (counters, censuses, behind an environment variable) needs no approval. The approved exceptions today are the root-trie cache and the shape graph (`CLAUDE.md`); every idea below marked `Memo/cache? yes` still needs approval.
+A memo, cache or retained table is allowed only when all of these hold: it is capped; it is scoped to one stratum or one word; it is freed when that scope ends; and the owner approved it before it was built. Measurement-only instrumentation (counters, censuses, behind an environment variable) needs no approval. The approved exceptions today are the root-trie cache, the shape graph and the twin replay log (`CLAUDE.md`); every idea below marked `Memo/cache? yes` still needs approval.
 
 A compiled artifact is not a memo. This is a lead decision, not a new owner approval: it applies the PanGloss lead's reading of the owner's memoization rules of 2026-11-25, "build once per revision is structural, not a memo". No repo document records that rule beyond the policy above. Data derived once from the grammar, or once per lexicon revision, and kept for as long as its source is unchanged needs no approval: the rule cache and the wildcard roots and parser of `stems` are examples (PanGloss #1269). The test is the key: a table keyed by a word, a shape or a request is a memo, and one keyed by the grammar or the lexicon revision is not.
 

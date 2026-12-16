@@ -153,7 +153,7 @@ fn replayed_twins_leave_the_analyses_and_their_order_identical_and_cost_less_wor
         assert_eq!(on.words, off.words, "{text}");
         assert!(on.work <= off.work, "{text}: {} > {}", on.work, off.work);
         assert_eq!(off.peak, 0, "{text}");
-        assert!(on.peak < 1 << 20, "{text}: {}", on.peak);
+        assert!(on.peak <= 1 << 18, "{text}: {}", on.peak);
         replayed += usize::from(on.work < off.work);
     }
     assert!(
