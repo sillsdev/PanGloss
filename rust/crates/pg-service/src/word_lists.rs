@@ -2,7 +2,6 @@
 
 use std::collections::BTreeSet;
 
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
@@ -21,16 +20,6 @@ pub struct WordListsDocument {
     pub accepted: Vec<String>,
     /// Words the person asked not to be flagged, NFD, sorted, no duplicates.
     pub ignored: Vec<String>,
-}
-
-/// The members of a document as written, before normalization; a missing one is refused by name in [`WordListsDocument::from_text`].
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Raw {
-    format: Option<String>,
-    language: Option<String>,
-    accepted: Option<Vec<String>>,
-    ignored: Option<Vec<String>>,
 }
 
 fn refuse(message: impl Into<String>) -> ErrorBody {
@@ -77,8 +66,7 @@ impl WordListsDocument {
     /// The one reader of document text: TOML, with comments allowed. Every host path (a file, an inline document, an import) comes through here. Strict: an unknown key or format, a missing member, an empty `language`, a bad entry or a word in both lists is a `bad_request` naming it.
     pub fn from_text(text: &str) -> Result<Self, ErrorBody> {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-        let raw: Raw =
-            basic_toml::from_str(text).map_err(|e| refuse(format!("word lists: {e}")))?;
+        let raw = crate::word_lists_toml::read(text)?;
         match raw.format.as_deref() {
             Some(WORD_LISTS_FORMAT) => {}
             Some(other) => {

@@ -128,8 +128,8 @@ serde_json = "1"
 # `pg-service`: the request/response contract derives its JSON Schema (and, from it, the TypeScript types).
 schemars = { version = "1", default-features = false, features = ["derive"] }
 serde_path_to_error = "0.1"
-# Word-lists documents are TOML (#1328); basic-toml is the serde-only reader, with no editing layer.
-basic-toml = "0.1"
+# Word-lists documents are TOML (#1328); toml_parser is the lexer and event parser alone: no serde layer, which costs the wasm build the most.
+toml_parser = { version = "1", default-features = false, features = ["alloc"] }
 # Only used by pg-conformance-fixtures to parse `words.yaml` (conformance fixture ground truth) —
 # block-scalar-heavy hand-authored YAML that a hand-rolled parser would mishandle.
 serde_yaml = "0.9"

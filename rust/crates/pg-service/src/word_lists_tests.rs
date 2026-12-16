@@ -148,3 +148,25 @@ fn a_language_with_surrounding_white_space_is_refused() {
 fn a_word_twice_in_one_list_is_kept_once() {
     assert_eq!(doc(&["a", "a"], &[]).unwrap().accepted, ["a"]);
 }
+
+#[test]
+fn the_reader_refuses_other_toml_shapes_with_a_position() {
+    for (body, needle) in [
+        ("accepted = [1]\nignored = []\n", "line 3"),
+        ("accepted = []\nignored = \"x\"\n", "an array of strings"),
+        ("accepted = []\nignored = []\n[t]\n", "a table"),
+        ("accepted = []\nignored = []\na.b = 1\n", "a dotted key"),
+        ("accepted = []\naccepted = []\nignored = []\n", "twice"),
+        ("accepted = [\"a\"\nignored = []\n", "line"),
+        ("accepted = [\"bad\\q\"]\nignored = []\n", "line 3"),
+    ] {
+        let e = read(body).unwrap_err();
+        assert!(e.message.contains(needle), "{body:?}: {}", e.message);
+    }
+}
+
+#[test]
+fn literal_strings_escapes_and_a_missing_final_newline_are_read() {
+    let d = read("accepted = ['kit', \"caf\\u00e9\"]\nignored = []").unwrap();
+    assert_eq!(d.accepted, ["cafe\u{301}", "kit"]);
+}
