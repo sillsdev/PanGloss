@@ -1,0 +1,106 @@
+//! Morpheme and group counts of texts (#1338): how often each morpheme, part of speech, inflection class,
+//! stem class, affix slot and exception feature of a grammar occurs.
+//!
+//! Every distinct word is parsed once, however often it occurs. A word with several distinct readings splits its
+//! count equally over them, in integer units of `1 / SPLIT_SCALE`, and the count of words with one reading is kept
+//! beside it. Words the grammar does not analyse add to no row; `totals` says how many there were. Counts are
+//! integers, so the document is the same bytes at any thread count, and the counts of two sets of texts add.
+//! The module holds no cache: a word is parsed, counted and forgotten.
+
+mod count;
+mod document;
+mod inventory;
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+
+use pg_analyzer::{segment_words, Joining};
+use unicode_normalization::UnicodeNormalization;
+
+pub use document::{
+    Counts, GroupRow, MorphemeRow, MorphemeStats, Totals, SCHEMA, SCHEMA_VERSION, SPLIT_SCALE,
+};
+
+use crate::Session;
+
+/// The most distinct words one text may hold. A whole Bible has about 56,000; a text past the limit is refused.
+pub const MAX_TYPES_PER_TEXT: usize = 2_000_000;
+
+/// Why a count was refused or failed.
+#[derive(Debug)]
+pub enum CountError {
+    /// A text has more distinct words than the limit; nothing is dropped, the count is refused.
+    TooManyTypes { text: usize, limit: usize },
+    /// A text could not be read, or is not UTF-8.
+    Read { text: usize, error: std::io::Error },
+    /// The grammar's inventory could not be built.
+    Inventory(String),
+}
+
+impl std::fmt::Display for CountError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooManyTypes { text, limit } => write!(
+                f,
+                "text {} has more than {limit} distinct words, the most one text may hold; split it into several texts",
+                text + 1
+            ),
+            Self::Read { text, error } => write!(f, "text {}: {error}", text + 1),
+            Self::Inventory(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for CountError {}
+
+/// Counts the morphemes and groups of `texts`, each read line by line as a separate text, on `threads` threads.
+/// Words are the word-forming runs of the session's own writing system, in NFC. Memory is the words of each text
+/// with their counts, at most [`MAX_TYPES_PER_TEXT`] a text, never the text itself.
+pub fn count_texts<R: std::io::BufRead>(
+    session: &Session,
+    texts: impl IntoIterator<Item = R>,
+    threads: usize,
+) -> Result<MorphemeStats, CountError> {
+    count_texts_limited(session, texts, threads, MAX_TYPES_PER_TEXT)
+}
+
+fn count_texts_limited<R: std::io::BufRead>(
+    session: &Session,
+    texts: impl IntoIterator<Item = R>,
+    threads: usize,
+    limit: usize,
+) -> Result<MorphemeStats, CountError> {
+    let inventory = inventory::Inventory::of(session.grammar()).map_err(CountError::Inventory)?;
+    let (_, profile) = session
+        .segmentation_profile(None)
+        .map_err(|error| CountError::Inventory(error.message))?;
+    let mut words: BTreeMap<String, count::Occurrences> = BTreeMap::new();
+    let mut count = 0u64;
+    for (index, mut text) in texts.into_iter().enumerate() {
+        count += 1;
+        let mut here: BTreeMap<String, u64> = BTreeMap::new();
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match text.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(error) => return Err(CountError::Read { text: index, error }),
+            }
+            for occurrence in segment_words(&line, profile, Joining::Joiners) {
+                let word: String = occurrence.text.nfc().collect();
+                if here.len() >= limit && !here.contains_key(&word) {
+                    return Err(CountError::TooManyTypes { text: index, limit });
+                }
+                *here.entry(word).or_default() += 1;
+            }
+        }
+        for (word, tokens) in here {
+            words.entry(word).or_default().push((index, tokens));
+        }
+    }
+    Ok(count::count_words(
+        session, &inventory, &words, count, threads,
+    ))
+}

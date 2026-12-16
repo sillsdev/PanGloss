@@ -1,0 +1,1 @@
+- New `pangloss morpheme-stats <grammar> <text-file>...` counts the tokens and types of each morpheme and of each grammar-defined group (part of speech, stem class, inflection class, exception feature, affix slot) in text files, as `pangloss.morpheme-stats` 1; a word with several readings splits its count equally over them and keeps the unambiguous count beside it (#1338)

@@ -2,6 +2,7 @@
 //! The dispatch table `main.rs::run` looks up by name, and the source `pangloss --describe` renders as JSON.
 
 mod import_words;
+mod morpheme_stats;
 
 use std::process::ExitCode;
 
@@ -70,6 +71,9 @@ fn dispatch_batch(args: &[String]) -> ExitCode {
 }
 fn dispatch_cost_compare(args: &[String]) -> ExitCode {
     dispatch("cost-compare", args, crate::cost_compare::run_cost_compare)
+}
+fn dispatch_morpheme_stats(args: &[String]) -> ExitCode {
+    dispatch("morpheme-stats", args, morpheme_stats::run_morpheme_stats)
 }
 fn dispatch_readings_histogram(args: &[String]) -> ExitCode {
     dispatch(
@@ -812,6 +816,36 @@ const STATS_FLAGS: &[FlagSpec] = &[
     },
 ];
 
+const MORPHEME_STATS_FLAGS: &[FlagSpec] = &[
+    crate::cli_error::FAILURE_JSON_FLAG,
+    FlagSpec {
+        name: "--out",
+        takes_value: true,
+        summary: "write the document here instead of stdout",
+    },
+    FlagSpec {
+        name: "--threads",
+        takes_value: true,
+        summary: "parse threads (default: the CPUs, at most 8); the document is the same bytes at any count",
+    },
+    FlagSpec {
+        name: "--work-cap",
+        takes_value: true,
+        summary: "N or \"unbounded\"; the work steps one word may spend (default: 5000000000); a word it stops is counted as incomplete",
+    },
+    FlagSpec {
+        name: "--word-mem-cap-mib",
+        takes_value: true,
+        summary: "counted MiB of retained per-word parser state (default 100; 0 unbounded)",
+    },
+    FlagSpec {
+        name: "--word-timeout-ms",
+        takes_value: true,
+        summary: "wall-clock deadline per word; a word it stops is counted as incomplete, and the counts then depend on the machine",
+    },
+    crate::diagnostics_out::FLAG,
+];
+
 const READINGS_HISTOGRAM_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--json",
@@ -901,6 +935,14 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         positionals: &["before.tsv", "after.tsv"],
         flags: COST_COMPARE_FLAGS,
         handler: dispatch_cost_compare,
+    },
+    CommandSpec {
+        name: "morpheme-stats",
+        summary: "Count how often each morpheme, part of speech, inflection class, stem class, affix slot and exception feature of a grammar occurs in text files, as `pangloss.morpheme-stats`.",
+        hidden: false,
+        positionals: &["grammar", "text-file..."],
+        flags: MORPHEME_STATS_FLAGS,
+        handler: dispatch_morpheme_stats,
     },
     CommandSpec {
         name: "readings-histogram",
