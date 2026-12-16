@@ -336,11 +336,11 @@ fn a_penalty_stops_below_the_next_distinct_cost_and_at_max_cost() {
             suggestion("case", SuggestionKind::Case, 0, 0, 900_000),
             suggestion("edit-a", SuggestionKind::Edit, 1, 1_000_000, 900_000),
             suggestion("edit-b", SuggestionKind::Edit, 1, 1_000_000, 100_000),
-            suggestion("two", SuggestionKind::Edit, 2, 2_000_000, 900_000),
+            suggestion("two", SuggestionKind::Edit, 2, 103_000_000, 900_000),
         ]
     };
     let mut got = answer(list());
-    super::rank(&mut got, None);
+    super::rank(&mut got, None, &crate::suggest_weights::Weights::Shipped);
     let costs: Vec<(&str, u64)> = got.results[0]
         .suggestions
         .iter()
@@ -354,18 +354,22 @@ fn a_penalty_stops_below_the_next_distinct_cost_and_at_max_cost() {
             ("case", 900_000),
             ("edit-b", 1_100_000),
             ("edit-a", 1_900_000),
-            ("two", 2_900_000),
+            ("two", 103_900_000),
         ]
     );
     assert!(costs.windows(2).all(|w| w[0].1 <= w[1].1));
     let mut capped = answer(list());
-    super::rank(&mut capped, Some(1_500_000));
+    super::rank(
+        &mut capped,
+        Some(1_500_000),
+        &crate::suggest_weights::Weights::Shipped,
+    );
     let costs: Vec<u64> = capped.results[0]
         .suggestions
         .iter()
         .map(|s| s.cost_units)
         .collect();
-    assert_eq!(costs, vec![0, 900_000, 1_100_000, 1_500_000, 2_000_000]);
+    assert_eq!(costs, vec![0, 900_000, 1_100_000, 1_500_000, 103_000_000]);
 }
 
 #[test]
@@ -392,7 +396,7 @@ fn counts_never_move_a_candidate_across_a_tier_even_when_a_table_prices_edit_2_l
             // The table prices the edit-2 word below the edit-1 word; the search sent edit-1 first.
             suggestions: vec![
                 suggestion("one", 1, 800_000, 500_000),
-                suggestion("two", 2, 300_000, 0),
+                suggestion("two", 2, 101_300_000, 0),
             ],
             complete: true,
             stop_reason: None,
@@ -404,7 +408,7 @@ fn counts_never_move_a_candidate_across_a_tier_even_when_a_table_prices_edit_2_l
         }],
         stage: None,
     };
-    super::rank(&mut answer, None);
+    super::rank(&mut answer, None, &crate::suggest_weights::Weights::Shipped);
     let words: Vec<&str> = answer.results[0]
         .suggestions
         .iter()
@@ -434,10 +438,8 @@ fn with_a_cost_table_and_two_edits_counts_keep_the_tier_order() {
 }
 
 #[test]
-fn after_the_tier_floor_counts_keep_cost_order_equal_to_the_order_sent_within_max_cost() {
-    use super::super::{
-        raise_to_tier_floor, SuggestAnswer, SuggestGroup, SuggestStatus, Suggestion,
-    };
+fn counts_keep_cost_order_equal_to_the_order_sent_within_max_cost() {
+    use super::super::{SuggestAnswer, SuggestGroup, SuggestStatus, Suggestion};
     let suggestion = |word: &str, edits, cost_units, penalty_units| Suggestion {
         word: word.to_string(),
         kind: SuggestionKind::Edit,
@@ -448,15 +450,14 @@ fn after_the_tier_floor_counts_keep_cost_order_equal_to_the_order_sent_within_ma
         penalty_units,
     };
     for max_cost in [None, Some(1_000_000)] {
-        // A cheap edit-2 and an edit-1 the table prices dearer; the floor lifts the edit-2 to the edit-1 top.
-        let mut found = vec![
+        // A cheap edit-2 and an edit-1 the table prices dearer; the edit-2 offset puts the edit-2 words above the edit-1 top.
+        let found = vec![
             suggestion("a", 1, 200_000, 400_000),
             suggestion("b", 1, 800_000, 400_000),
-            suggestion("c", 2, 300_000, 0),
-            suggestion("d", 2, 800_000, 400_000),
-            suggestion("e", 2, 1_200_000, 100_000),
+            suggestion("c", 2, 101_300_000, 0),
+            suggestion("d", 2, 101_800_000, 400_000),
+            suggestion("e", 2, 102_200_000, 100_000),
         ];
-        raise_to_tier_floor(&mut found);
         let mut answer = SuggestAnswer {
             word: "x".into(),
             screen: None,
@@ -477,7 +478,11 @@ fn after_the_tier_floor_counts_keep_cost_order_equal_to_the_order_sent_within_ma
             }],
             stage: None,
         };
-        super::rank(&mut answer, max_cost);
+        super::rank(
+            &mut answer,
+            max_cost,
+            &crate::suggest_weights::Weights::Shipped,
+        );
         let sent: Vec<(u8, u64)> = answer.results[0]
             .suggestions
             .iter()
@@ -491,9 +496,26 @@ fn after_the_tier_floor_counts_keep_cost_order_equal_to_the_order_sent_within_ma
         if let Some(m) = max_cost {
             // Only a base cost the search sent may stand above maxCost.
             assert!(
-                sent.iter().all(|s| s.1 <= m || s.1 == 1_200_000),
+                sent.iter().all(
+                    |s| s.1 <= m + if s.0 == 2 { 101_000_000 } else { 0 } || s.1 == 102_200_000
+                ),
                 "{sent:?}"
             );
         }
     }
+}
+
+#[test]
+fn zz_explore() {
+    let session = open(XML);
+    for (name, req) in [
+        ("plain2", json!({"word": "vom", "maxEdits": 2})),
+        (
+            "tab2",
+            json!({"word": "vom", "maxEdits": 2, "costTable": serde_json::from_str::<Value>(TABLE).unwrap()}),
+        ),
+    ] {
+        eprintln!("{name}: {:?}", suggestions(&ask(&session, "suggest", req)));
+    }
+    eprintln!("{}", TABLE);
 }

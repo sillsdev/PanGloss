@@ -81,7 +81,7 @@ fn unreadable(what: &str, path: &str, why: impl std::fmt::Display) -> ErrorBody 
 }
 
 /// A regular file of at most [`MAX_DOCUMENT_BYTES`] as UTF-8; `what` names the document in a refusal.
-pub(super) fn read_text(what: &str, path: &str) -> Result<String, ErrorBody> {
+pub(crate) fn read_text(what: &str, path: &str) -> Result<String, ErrorBody> {
     let unreadable = |path: &str, why: &dyn std::fmt::Display| unreadable(what, path, why);
     // Stat first: opening a FIFO blocks until a writer appears.
     let stat = std::fs::metadata(path).map_err(|e| unreadable(path, &e))?;

@@ -2407,7 +2407,9 @@
                   "costTable",
                   "maxCost",
                   "firstAnswerMs",
-                  "maxCandidates"
+                  "maxCandidates",
+                  "suggestWeights",
+                  "suggestWeightsPath"
                 ],
                 "screenPrefilter": true,
                 "sources": [
@@ -2430,6 +2432,16 @@
                   "work_limit",
                   "stage"
                 ],
+                "suggestWeights": {
+                  "appliesTo": [
+                    "grammar"
+                  ],
+                  "format": "pangloss-suggest-weights/v1",
+                  "inputs": [
+                    "suggestWeights",
+                    "suggestWeightsPath"
+                  ]
+                },
                 "version": 1
               },
               "wordLists": {

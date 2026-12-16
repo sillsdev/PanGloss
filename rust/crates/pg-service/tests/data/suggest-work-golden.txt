@@ -1,0 +1,288 @@
+guessing kta plain: tried=21 made=null
+guessing kta plain +words: tried=21 made=null
+guessing kta max1: tried=21 made=null
+guessing kta max1 +words: tried=21 made=null
+guessing kta top3: tried=21 made=null
+guessing kta top3 +words: tried=21 made=null
+guessing kta table: tried=21 made=23
+guessing kta table +words: tried=21 made=23
+guessing kta table-top4: tried=21 made=23
+guessing kta table-top4 +words: tried=21 made=23
+guessing kta table-maxcost: tried=21 made=23
+guessing kta table-maxcost +words: tried=21 made=23
+guessing kta plain +counts: tried=21 made=null
+guessing kta max1 +counts: tried=21 made=null
+guessing kta top3 +counts: tried=21 made=null
+guessing kta table +counts: tried=21 made=23
+guessing tka plain: tried=21 made=null
+guessing tka plain +words: tried=21 made=null
+guessing tka max1: tried=21 made=null
+guessing tka max1 +words: tried=21 made=null
+guessing tka top3: tried=21 made=null
+guessing tka top3 +words: tried=21 made=null
+guessing tka table: tried=21 made=23
+guessing tka table +words: tried=21 made=23
+guessing tka table-top4: tried=21 made=23
+guessing tka table-top4 +words: tried=21 made=23
+guessing tka table-maxcost: tried=21 made=23
+guessing tka table-maxcost +words: tried=21 made=23
+guessing tka plain +counts: tried=21 made=null
+guessing tka max1 +counts: tried=21 made=null
+guessing tka top3 +counts: tried=21 made=null
+guessing tka table +counts: tried=21 made=23
+guessing kt plain: tried=15 made=null
+guessing kt plain +words: tried=15 made=null
+guessing kt max1: tried=15 made=null
+guessing kt max1 +words: tried=15 made=null
+guessing kt top3: tried=15 made=null
+guessing kt top3 +words: tried=15 made=null
+guessing kt table: tried=15 made=16
+guessing kt table +words: tried=15 made=16
+guessing kt table-top4: tried=15 made=16
+guessing kt table-top4 +words: tried=15 made=16
+guessing kt table-maxcost: tried=15 made=16
+guessing kt table-maxcost +words: tried=15 made=16
+guessing kt plain +counts: tried=15 made=null
+guessing kt max1 +counts: tried=15 made=null
+guessing kt top3 +counts: tried=15 made=null
+guessing kt table +counts: tried=15 made=16
+guessing kaat plain: tried=25 made=null
+guessing kaat plain +words: tried=25 made=null
+guessing kaat max1: tried=25 made=null
+guessing kaat max1 +words: tried=25 made=null
+guessing kaat top3: tried=25 made=null
+guessing kaat top3 +words: tried=25 made=null
+guessing kaat table: tried=25 made=29
+guessing kaat table +words: tried=25 made=29
+guessing kaat table-top4: tried=25 made=29
+guessing kaat table-top4 +words: tried=25 made=29
+guessing kaat table-maxcost: tried=25 made=29
+guessing kaat table-maxcost +words: tried=25 made=29
+guessing kaat plain +counts: tried=25 made=null
+guessing kaat max1 +counts: tried=25 made=null
+guessing kaat top3 +counts: tried=25 made=null
+guessing kaat table +counts: tried=25 made=29
+guessing ktaa plain: tried=25 made=null
+guessing ktaa plain +words: tried=25 made=null
+guessing ktaa max1: tried=25 made=null
+guessing ktaa max1 +words: tried=25 made=null
+guessing ktaa top3: tried=25 made=null
+guessing ktaa top3 +words: tried=25 made=null
+guessing ktaa table: tried=25 made=29
+guessing ktaa table +words: tried=25 made=29
+guessing ktaa table-top4: tried=25 made=29
+guessing ktaa table-top4 +words: tried=25 made=29
+guessing ktaa table-maxcost: tried=25 made=29
+guessing ktaa table-maxcost +words: tried=25 made=29
+guessing ktaa plain +counts: tried=25 made=null
+guessing ktaa max1 +counts: tried=25 made=null
+guessing ktaa top3 +counts: tried=25 made=null
+guessing ktaa table +counts: tried=25 made=29
+guessing aktt plain: tried=25 made=null
+guessing aktt plain +words: tried=25 made=null
+guessing aktt max1: tried=25 made=null
+guessing aktt max1 +words: tried=25 made=null
+guessing aktt top3: tried=25 made=null
+guessing aktt top3 +words: tried=25 made=null
+guessing aktt table: tried=25 made=29
+guessing aktt table +words: tried=25 made=29
+guessing aktt table-top4: tried=25 made=29
+guessing aktt table-top4 +words: tried=25 made=29
+guessing aktt table-maxcost: tried=25 made=29
+guessing aktt table-maxcost +words: tried=25 made=29
+guessing aktt plain +counts: tried=25 made=null
+guessing aktt max1 +counts: tried=25 made=null
+guessing aktt top3 +counts: tried=25 made=null
+guessing aktt table +counts: tried=25 made=29
+diacritic vom plain: tried=119 made=null
+diacritic vom plain +words: tried=119 made=null
+diacritic vom max1: tried=119 made=null
+diacritic vom max1 +words: tried=119 made=null
+diacritic vom top3: tried=119 made=null
+diacritic vom top3 +words: tried=119 made=null
+diacritic vom table: tried=119 made=121
+diacritic vom table +words: tried=119 made=121
+diacritic vom table-top4: tried=119 made=121
+diacritic vom table-top4 +words: tried=119 made=121
+diacritic vom table-maxcost: tried=119 made=121
+diacritic vom table-maxcost +words: tried=119 made=121
+diacritic vom plain +counts: tried=119 made=null
+diacritic vom max1 +counts: tried=119 made=null
+diacritic vom top3 +counts: tried=119 made=null
+diacritic vom table +counts: tried=119 made=121
+diacritic kem plain: tried=119 made=null
+diacritic kem plain +words: tried=119 made=null
+diacritic kem max1: tried=119 made=null
+diacritic kem max1 +words: tried=119 made=null
+diacritic kem top3: tried=119 made=null
+diacritic kem top3 +words: tried=119 made=null
+diacritic kem table: tried=119 made=120
+diacritic kem table +words: tried=119 made=120
+diacritic kem table-top4: tried=119 made=120
+diacritic kem table-top4 +words: tried=119 made=120
+diacritic kem table-maxcost: tried=119 made=120
+diacritic kem table-maxcost +words: tried=119 made=120
+diacritic kem plain +counts: tried=119 made=null
+diacritic kem max1 +counts: tried=119 made=null
+diacritic kem top3 +counts: tried=119 made=null
+diacritic kem table +counts: tried=119 made=120
+diacritic vem plain: tried=0 made=null
+diacritic vem plain +words: tried=0 made=null
+diacritic vem max1: tried=0 made=null
+diacritic vem max1 +words: tried=0 made=null
+diacritic vem top3: tried=0 made=null
+diacritic vem top3 +words: tried=0 made=null
+diacritic vem table: tried=0 made=null
+diacritic vem table +words: tried=0 made=null
+diacritic vem table-top4: tried=0 made=null
+diacritic vem table-top4 +words: tried=0 made=null
+diacritic vem table-maxcost: tried=0 made=null
+diacritic vem table-maxcost +words: tried=0 made=null
+diacritic vem plain +counts: tried=0 made=null
+diacritic vem max1 +counts: tried=0 made=null
+diacritic vem top3 +counts: tried=0 made=null
+diacritic vem table +counts: tried=0 made=null
+diacritic fim plain: tried=119 made=null
+diacritic fim plain +words: tried=119 made=null
+diacritic fim max1: tried=119 made=null
+diacritic fim max1 +words: tried=119 made=null
+diacritic fim top3: tried=119 made=null
+diacritic fim top3 +words: tried=119 made=null
+diacritic fim table: tried=119 made=121
+diacritic fim table +words: tried=119 made=121
+diacritic fim table-top4: tried=119 made=121
+diacritic fim table-top4 +words: tried=119 made=121
+diacritic fim table-maxcost: tried=119 made=121
+diacritic fim table-maxcost +words: tried=119 made=121
+diacritic fim plain +counts: tried=119 made=null
+diacritic fim max1 +counts: tried=119 made=null
+diacritic fim top3 +counts: tried=119 made=null
+diacritic fim table +counts: tried=119 made=121
+diacritic vomm plain: tried=151 made=null
+diacritic vomm plain +words: tried=151 made=null
+diacritic vomm max1: tried=151 made=null
+diacritic vomm max1 +words: tried=151 made=null
+diacritic vomm top3: tried=151 made=null
+diacritic vomm top3 +words: tried=151 made=null
+diacritic vomm table: tried=151 made=155
+diacritic vomm table +words: tried=151 made=155
+diacritic vomm table-top4: tried=151 made=155
+diacritic vomm table-top4 +words: tried=151 made=155
+diacritic vomm table-maxcost: tried=151 made=155
+diacritic vomm table-maxcost +words: tried=151 made=155
+diacritic vomm plain +counts: tried=151 made=null
+diacritic vomm max1 +counts: tried=151 made=null
+diacritic vomm top3 +counts: tried=151 made=null
+diacritic vomm table +counts: tried=151 made=155
+diacritic zxd plain: tried=121 made=null
+diacritic zxd plain +words: tried=121 made=null
+diacritic zxd max1: tried=121 made=null
+diacritic zxd max1 +words: tried=121 made=null
+diacritic zxd top3: tried=121 made=null
+diacritic zxd top3 +words: tried=121 made=null
+diacritic zxd table: tried=121 made=122
+diacritic zxd table +words: tried=121 made=122
+diacritic zxd table-top4: tried=121 made=122
+diacritic zxd table-top4 +words: tried=121 made=122
+diacritic zxd table-maxcost: tried=121 made=122
+diacritic zxd table-maxcost +words: tried=121 made=122
+diacritic zxd plain +counts: tried=121 made=null
+diacritic zxd max1 +counts: tried=121 made=null
+diacritic zxd top3 +counts: tried=121 made=null
+diacritic zxd table +counts: tried=121 made=122
+wrong-script tаy plain: tried=120 made=null
+wrong-script tаy plain +words: tried=120 made=null
+wrong-script tаy max1: tried=120 made=null
+wrong-script tаy max1 +words: tried=120 made=null
+wrong-script tаy top3: tried=120 made=null
+wrong-script tаy top3 +words: tried=120 made=null
+wrong-script tаy table: tried=120 made=121
+wrong-script tаy table +words: tried=120 made=121
+wrong-script tаy table-top4: tried=120 made=121
+wrong-script tаy table-top4 +words: tried=120 made=121
+wrong-script tаy table-maxcost: tried=120 made=121
+wrong-script tаy table-maxcost +words: tried=120 made=121
+wrong-script tаy plain +counts: tried=120 made=null
+wrong-script tаy max1 +counts: tried=120 made=null
+wrong-script tаy top3 +counts: tried=120 made=null
+wrong-script tаy table +counts: tried=120 made=121
+wrong-script tay plain: tried=0 made=null
+wrong-script tay plain +words: tried=0 made=null
+wrong-script tay max1: tried=0 made=null
+wrong-script tay max1 +words: tried=0 made=null
+wrong-script tay top3: tried=0 made=null
+wrong-script tay top3 +words: tried=0 made=null
+wrong-script tay table: tried=0 made=null
+wrong-script tay table +words: tried=0 made=null
+wrong-script tay table-top4: tried=0 made=null
+wrong-script tay table-top4 +words: tried=0 made=null
+wrong-script tay table-maxcost: tried=0 made=null
+wrong-script tay table-maxcost +words: tried=0 made=null
+wrong-script tay plain +counts: tried=0 made=null
+wrong-script tay max1 +counts: tried=0 made=null
+wrong-script tay top3 +counts: tried=0 made=null
+wrong-script tay table +counts: tried=0 made=null
+wrong-script tya plain: tried=119 made=null
+wrong-script tya plain +words: tried=0 made=null
+wrong-script tya max1: tried=119 made=null
+wrong-script tya max1 +words: tried=0 made=null
+wrong-script tya top3: tried=119 made=null
+wrong-script tya top3 +words: tried=0 made=null
+wrong-script tya table: tried=119 made=121
+wrong-script tya table +words: tried=0 made=null
+wrong-script tya table-top4: tried=119 made=121
+wrong-script tya table-top4 +words: tried=0 made=null
+wrong-script tya table-maxcost: tried=119 made=121
+wrong-script tya table-maxcost +words: tried=0 made=null
+wrong-script tya plain +counts: tried=119 made=null
+wrong-script tya max1 +counts: tried=119 made=null
+wrong-script tya top3 +counts: tried=119 made=null
+wrong-script tya table +counts: tried=119 made=121
+wrong-script tyy plain: tried=117 made=null
+wrong-script tyy plain +words: tried=117 made=null
+wrong-script tyy max1: tried=117 made=null
+wrong-script tyy max1 +words: tried=117 made=null
+wrong-script tyy top3: tried=117 made=null
+wrong-script tyy top3 +words: tried=117 made=null
+wrong-script tyy table: tried=117 made=120
+wrong-script tyy table +words: tried=117 made=120
+wrong-script tyy table-top4: tried=117 made=120
+wrong-script tyy table-top4 +words: tried=117 made=120
+wrong-script tyy table-maxcost: tried=117 made=120
+wrong-script tyy table-maxcost +words: tried=117 made=120
+wrong-script tyy plain +counts: tried=117 made=null
+wrong-script tyy max1 +counts: tried=117 made=null
+wrong-script tyy top3 +counts: tried=117 made=null
+wrong-script tyy table +counts: tried=117 made=120
+wrong-script ta plain: tried=85 made=null
+wrong-script ta plain +words: tried=85 made=null
+wrong-script ta max1: tried=85 made=null
+wrong-script ta max1 +words: tried=85 made=null
+wrong-script ta top3: tried=85 made=null
+wrong-script ta top3 +words: tried=85 made=null
+wrong-script ta table: tried=85 made=86
+wrong-script ta table +words: tried=85 made=86
+wrong-script ta table-top4: tried=85 made=86
+wrong-script ta table-top4 +words: tried=85 made=86
+wrong-script ta table-maxcost: tried=85 made=86
+wrong-script ta table-maxcost +words: tried=85 made=86
+wrong-script ta plain +counts: tried=85 made=null
+wrong-script ta max1 +counts: tried=85 made=null
+wrong-script ta top3 +counts: tried=85 made=null
+wrong-script ta table +counts: tried=85 made=86
+wrong-script t plain: tried=50 made=null
+wrong-script t plain +words: tried=50 made=null
+wrong-script t max1: tried=50 made=null
+wrong-script t max1 +words: tried=50 made=null
+wrong-script t top3: tried=50 made=null
+wrong-script t top3 +words: tried=50 made=null
+wrong-script t table: tried=50 made=50
+wrong-script t table +words: tried=50 made=50
+wrong-script t table-top4: tried=50 made=50
+wrong-script t table-top4 +words: tried=50 made=50
+wrong-script t table-maxcost: tried=50 made=50
+wrong-script t table-maxcost +words: tried=50 made=50
+wrong-script t plain +counts: tried=50 made=null
+wrong-script t max1 +counts: tried=50 made=null
+wrong-script t top3 +counts: tried=50 made=null
+wrong-script t table +counts: tried=50 made=50

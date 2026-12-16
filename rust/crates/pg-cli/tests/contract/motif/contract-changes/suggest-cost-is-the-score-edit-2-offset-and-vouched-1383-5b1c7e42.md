@@ -1,0 +1,3 @@
+suggest `cost` is now the score (changes/unreleased/1383-suggest-weights.md): a two-edit suggestion's `cost` includes the edit-2 offset (101.0 by default) and a vouched word's `cost` is its offset alone (`wordlist.vouched_cost_scale` 0), so these values differ from before while the order of every answer is unchanged (tests/suggest_order_golden.rs, captured from main). A client that sorts by `cost` is unaffected. Checked read-only on origin/main: vern (packages/engine/src/spell/map.ts, `mapSuggestion`) never reads `cost`, and Motif does not call `suggest`. A client that read `cost > 1` as poor or compared it with `maxCost` would see a two-edit suggestion at 101 or more.
+
+Fixtures: describe.json

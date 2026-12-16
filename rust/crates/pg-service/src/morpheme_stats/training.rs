@@ -4,19 +4,11 @@ use std::collections::BTreeMap;
 
 use super::document::{Counts, MorphemeStats, SCHEMA, SCHEMA_VERSION, SPLIT_SCALE};
 use super::inventory::Inventory;
-use crate::cost_table::UNIT;
+use crate::suggest_weights::Frequency;
 use crate::Session;
 
 /// The most morphemes and groups a grammar may have and still take counts; past it the document is refused.
 pub const MAX_INVENTORY: usize = 2_000_000;
-/// The cost of one nat of surprise, in [`UNIT`]s.
-const UNITS_PER_NAT: f64 = 0.05 * UNIT as f64;
-/// What a reading can add at most, so counts reorder candidates but never cost a client more than one edit.
-pub const MAX_PENALTY: u64 = UNIT - 1;
-/// Tokens an unseen morpheme counts as when no group of it was seen either.
-const FLOOR_TOKENS: f64 = 0.5;
-/// The share of its group's mean count an unseen morpheme counts as.
-const GROUP_SHARE: f64 = 0.25;
 
 /// Why a document was not taken.
 #[derive(Debug, PartialEq, Eq)]
@@ -55,21 +47,24 @@ pub struct Loaded {
     pub parsed_tokens: u64,
 }
 
-/// A session's training counts as one cost per morpheme.
+/// A session's training counts: per morpheme of the grammar, its own token count and the mean count of its groups. The weights file ([`Frequency`]) turns them into a cost when a reply is ranked, so one set of counts serves any weights.
 #[derive(Debug)]
 pub struct Training {
     /// Names this document in the answer cache: a new load is a new id.
     id: u64,
-    /// Cost of each morpheme by its ordinal in the grammar, in [`UNIT`]s.
-    costs: Vec<u32>,
-    /// Cost of a morpheme the grammar does not name; never used with a document of this grammar.
-    unseen: u32,
+    /// Tokens of each morpheme by its ordinal in the grammar; 0 for one never seen.
+    own: Vec<f64>,
+    /// The largest mean count among each morpheme's groups: what an unseen morpheme falls back on.
+    group: Vec<f64>,
+    /// The parsed tokens of the document, at least 1.
+    total: f64,
     loaded: Loaded,
 }
 
 impl PartialEq for Training {
     fn eq(&self, other: &Self) -> bool {
-        (&self.costs, self.unseen, self.loaded) == (&other.costs, other.unseen, other.loaded)
+        (&self.own, &self.group, self.total, self.loaded)
+            == (&other.own, &other.group, other.total, other.loaded)
     }
 }
 
@@ -171,27 +166,21 @@ impl Training {
             )
             .collect();
         let total = (stats.totals.parsed_tokens as f64).max(1.0);
-        let cost = |count: f64| {
-            let nats = (total / count.max(FLOOR_TOKENS)).ln().max(0.0);
-            (nats * UNITS_PER_NAT).round().min(f64::from(u32::MAX)) as u32
-        };
-        let costs: Vec<u32> = inventory
+        let own: Vec<f64> = inventory
             .morphemes
             .iter()
-            .map(|def| {
-                let own = seen.get(def.key.as_str()).map_or(0.0, |c| tokens(c));
-                if own > 0.0 {
-                    return cost(own);
-                }
-                let group = def.groups.iter().map(|&g| mean[g]).fold(0.0, f64::max);
-                cost(group * GROUP_SHARE)
-            })
+            .map(|def| seen.get(def.key.as_str()).map_or(0.0, |c| tokens(c)))
             .collect();
-        let unseen = cost(0.0);
+        let group: Vec<f64> = inventory
+            .morphemes
+            .iter()
+            .map(|def| def.groups.iter().map(|&g| mean[g]).fold(0.0, f64::max))
+            .collect();
         Ok(Self {
             id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-            costs,
-            unseen,
+            own,
+            group,
+            total,
             loaded: Loaded {
                 morphemes: stats.morphemes.len(),
                 groups: stats.groups.len(),
@@ -202,7 +191,7 @@ impl Training {
 
     /// How many morphemes a cost is held for: the grammar's, whatever the document held.
     pub fn held(&self) -> usize {
-        self.costs.len()
+        self.own.len()
     }
 
     /// What the document said about itself.
@@ -215,19 +204,36 @@ impl Training {
         self.id
     }
 
-    /// What a candidate's counts add to its cost, in cost units: the cost of its commonest reading, at most [`MAX_PENALTY`]. A candidate with no reading, which no accepted word lacks, takes the most.
-    pub fn penalty<'a>(&self, readings: impl IntoIterator<Item = &'a [u32]>) -> u64 {
+    /// The cost of a morpheme of `count` tokens, in cost units.
+    fn cost(&self, count: f64, weights: &Frequency) -> u64 {
+        let nats = (self.total / count.max(weights.unseen_floor)).ln().max(0.0);
+        (nats * weights.units_per_nat)
+            .round()
+            .min(f64::from(u32::MAX)) as u64
+    }
+
+    /// What a candidate's counts add to its cost, in cost units: the cost of its commonest reading, at most the weights' `max_penalty`. A candidate with no reading, which no accepted word lacks, takes the most.
+    pub fn penalty<'a>(
+        &self,
+        readings: impl IntoIterator<Item = &'a [u32]>,
+        weights: &Frequency,
+    ) -> u64 {
         readings
             .into_iter()
             .map(|reading| {
                 reading
                     .iter()
-                    .map(|&id| {
-                        u64::from(self.costs.get(id as usize).copied().unwrap_or(self.unseen))
+                    .map(|&id| match self.own.get(id as usize) {
+                        Some(&own) if own > 0.0 => self.cost(own, weights),
+                        Some(_) => self.cost(
+                            self.group[id as usize] * weights.unseen_group_share,
+                            weights,
+                        ),
+                        None => self.cost(0.0, weights),
                     })
                     .sum::<u64>()
             })
             .min()
-            .map_or(MAX_PENALTY, |sum| sum.min(MAX_PENALTY))
+            .map_or(weights.max_penalty, |sum| sum.min(weights.max_penalty))
     }
 }

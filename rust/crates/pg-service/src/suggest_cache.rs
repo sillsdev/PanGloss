@@ -27,6 +27,8 @@ pub struct SuggestKey {
     pub max_candidates: Option<u64>,
     /// The id of the training counts the answer was searched with; 0 for none.
     pub training: u64,
+    /// The identity of the weights that ranked the answer (`suggest_weights::Weights::identity`).
+    pub weights: String,
     pub marks: Vec<String>,
 }
 
@@ -139,6 +141,7 @@ mod tests {
             max_cost_bits: None,
             max_candidates: None,
             training: 0,
+            weights: String::new(),
             marks: Vec::new(),
         }
     }

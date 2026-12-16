@@ -5,17 +5,17 @@
 # requires: screen
 # with no table the edit-1 word comes first
 > {"id":"1","op":"suggest","word":"dax"}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"suggest","word":"dax","screen":"used","maxEditsApplied":2,"results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"da","kind":"edit","edits":1,"cost":1.0},{"word":"dada","kind":"edit","edits":2,"cost":2.0}],"complete":true,"limits":["ball_off_alphabet"],"candidatesMade":"$any","candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"suggest","word":"dax","screen":"used","maxEditsApplied":2,"results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"da","kind":"edit","edits":1,"cost":1.0},{"word":"dada","kind":"edit","edits":2,"cost":103.0}],"complete":true,"limits":["ball_off_alphabet"],"candidatesMade":"$any","candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
 
 # requires: screen
-# with a table the two-edit dada (d typed for x 0.1, a missing 0.1, total 0.2) is still after da (1.1): the tier decides, and dada is raised to da's cost 1.1 so sorting by cost gives the order sent
+# with a table the two-edit dada (d typed for x 0.1, a missing 0.1, total 0.2) is still after da (1.1): the two-edit offset of 101 puts it there, and its cost is 101.2
 > {"id":"2","op":"suggest","word":"dax","costTable":{"schema":"pangloss.costTable","schemaVersion":1,"id":"x-is-far","version":"1","source":"user","ins":{"x":2.0},"sub":{"d":{"x":0.1}},"del":{"a":0.1}}}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"suggest","word":"dax","screen":"used","maxEditsApplied":2,"results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"da","kind":"edit","edits":1,"cost":1.1},{"word":"dada","kind":"edit","edits":2,"cost":1.1}],"complete":true,"limits":["ball_off_alphabet"],"candidatesMade":"$any","candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"suggest","word":"dax","screen":"used","maxEditsApplied":2,"results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"da","kind":"edit","edits":1,"cost":1.1},{"word":"dada","kind":"edit","edits":2,"cost":101.2}],"complete":true,"limits":["ball_off_alphabet"],"candidatesMade":"$any","candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
 
 # requires: screen
 # maxCost drops da before it is screened or parsed
 > {"id":"3","op":"suggest","word":"dax","maxCost":1.0,"costTable":{"schema":"pangloss.costTable","schemaVersion":1,"id":"x-is-far","version":"1","source":"user","ins":{"x":2.0},"sub":{"d":{"x":0.1}},"del":{"a":0.1}}}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"3","op":"suggest","word":"dax","screen":"used","maxEditsApplied":2,"results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"dada","kind":"edit","edits":2,"cost":0.2}],"complete":true,"limits":["ball_off_alphabet"],"candidatesMade":"$any","candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"3","op":"suggest","word":"dax","screen":"used","maxEditsApplied":2,"results":[{"source":"grammar","maxEditsApplied":"$any","status":"suggestions","suggestions":[{"word":"dada","kind":"edit","edits":2,"cost":101.2}],"complete":true,"limits":["ball_off_alphabet"],"candidatesMade":"$any","candidatesTried":"$any","verified":"$any","screenedOut":"$any","language":"$any"}]}
 
 # requires: screen
 # maxEdits 1 leaves no edit-2 candidate, so dada is not offered and da costs its one-edit price

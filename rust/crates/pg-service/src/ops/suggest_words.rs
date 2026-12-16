@@ -6,7 +6,7 @@ use unicode_normalization::UnicodeNormalization;
 use super::suggest::{Suggestion, SuggestionKind};
 use super::suggest_dictionary::classify;
 use crate::bounds::Bounds;
-use crate::cost_table::UNIT;
+use crate::suggest_weights::SuggestWeights;
 use crate::Source;
 
 /// The most words one scan looks at (about 0.5 microseconds each, so about 10 ms); only a word within `max_edits` of the request's length counts. The words are taken in a fixed order, the accepted list then the FieldWorks marks, each sorted, so the same request gives the same answer on any machine. A longer list is cut and the answer says `word_list_scan_cut`.
@@ -75,6 +75,7 @@ pub(super) fn scan(
     language: Option<&str>,
     word: &str,
     max_edits: u64,
+    weights: &SuggestWeights,
 ) -> (Vec<Suggestion>, bool) {
     let lists = bounds.lists();
     let marks = bounds.marks();
@@ -114,11 +115,7 @@ pub(super) fn scan(
             edits,
             changes: Vec::new(),
             source: Some(source),
-            cost_units: if kind == SuggestionKind::Edit {
-                u64::from(edits) * UNIT
-            } else {
-                0
-            },
+            cost_units: weights.vouched(kind, edits),
             penalty_units: 0,
         });
     }
@@ -132,8 +129,8 @@ fn finish(mut found: Vec<Suggestion>) -> Vec<Suggestion> {
     found
 }
 
-/// Merges the vouched words into a search's `found`, which is already in order. A vouched word goes before a found one of equal (kind, edits), whatever its cost: the person's own word is the likelier. A found word the person also vouches for keeps its place and gains the `source`. Keeps `max`; returns whether a word was cut.
-pub(super) fn merge(found: &mut Vec<Suggestion>, vouched: &[Suggestion], max: usize) -> bool {
+/// Merges the vouched words into a search's `found`, which is already in order. A vouched word goes before a found one of equal (kind, edits): the person's own word is the likelier. The caller then orders the whole by score, which keeps that order whenever the weights give the vouched word the lower score. A found word the person also vouches for keeps its place and gains the `source`.
+pub(super) fn merge(found: &mut Vec<Suggestion>, vouched: &[Suggestion]) {
     for word in vouched {
         if let Some(own) = found.iter_mut().find(|s| s.word == word.word) {
             own.source = word.source;
@@ -152,10 +149,7 @@ pub(super) fn merge(found: &mut Vec<Suggestion>, vouched: &[Suggestion], max: us
         merged.push(word.clone());
     }
     merged.extend(own);
-    let cut = merged.len() > max;
-    merged.truncate(max);
     *found = merged;
-    cut
 }
 
 /// Puts the vouched words before a dictionary's own, which keep the pack's order: a pack's order is no rank to merge by. A pack word the person also vouches for moves up and gains the `source`. Keeps `max`; returns whether a word was cut.
@@ -170,6 +164,7 @@ pub(super) fn prepend(found: &mut Vec<Suggestion>, vouched: &[Suggestion], max: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cost_table::UNIT;
 
     fn s(word: &str, kind: SuggestionKind, edits: u8, source: Option<Source>) -> Suggestion {
         Suggestion {
@@ -273,8 +268,7 @@ mod tests {
             s("l-edit1", SuggestionKind::Edit, 1, list),
             s("l-edit2", SuggestionKind::Edit, 2, list),
         ];
-        let cut = merge(&mut found, &vouched, 10);
-        assert!(!cut);
+        merge(&mut found, &vouched);
         assert_eq!(
             words(&found),
             ["g-case", "l-dia", "l-edit1", "g-edit1", "l-edit2", "g-edit2"]
@@ -290,23 +284,23 @@ mod tests {
         dear.cost_units = UNIT * 14 / 10;
         let mut found = vec![cheap, dear];
         let vouched = vec![s("l", SuggestionKind::Edit, 1, Some(Source::Wordlist))];
-        merge(&mut found, &vouched, 10);
+        merge(&mut found, &vouched);
         assert_eq!(words(&found), ["l", "g-cheap", "g-dear"]);
     }
 
     #[test]
-    fn a_word_both_find_keeps_its_place_and_gains_the_source_and_the_cap_cuts_the_tail() {
+    fn a_word_both_find_keeps_its_place_and_gains_the_source() {
         let mut found = vec![
             s("a", SuggestionKind::Edit, 1, None),
             s("b", SuggestionKind::Edit, 2, None),
         ];
         let vouched = vec![s("a", SuggestionKind::Edit, 1, Some(Source::Fieldworks))];
-        assert!(!merge(&mut found, &vouched, 2));
+        merge(&mut found, &vouched);
         assert_eq!(words(&found), ["a", "b"]);
         assert_eq!(found[0].source, Some(Source::Fieldworks));
         let vouched = vec![s("z", SuggestionKind::Case, 0, Some(Source::Wordlist))];
-        assert!(merge(&mut found, &vouched, 2));
-        assert_eq!(words(&found), ["z", "a"]);
+        merge(&mut found, &vouched);
+        assert_eq!(words(&found), ["z", "a", "b"]);
     }
 
     #[test]

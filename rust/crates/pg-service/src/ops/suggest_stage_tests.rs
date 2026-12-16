@@ -206,6 +206,8 @@ fn search_of<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search
         stage: None,
         max_edits: 2,
         training: None,
+        weights: crate::suggest_weights::SuggestWeights::default_weights(),
+        ordered: true,
         penalty: 0,
         #[cfg(feature = "screen")]
         use_ball: false,

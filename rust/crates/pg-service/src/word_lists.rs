@@ -66,26 +66,24 @@ impl WordListsDocument {
     /// The one reader of document text: TOML, with comments allowed. Every host path (a file, an inline document, an import) comes through here. Strict: an unknown key or format, a missing member, an empty `language`, a bad entry or a word in both lists is a `bad_request` naming it.
     pub fn from_text(text: &str) -> Result<Self, ErrorBody> {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-        let raw = crate::word_lists_toml::read(text)?;
-        match raw.format.as_deref() {
-            Some(WORD_LISTS_FORMAT) => {}
-            Some(other) => {
-                return Err(refuse(format!(
-                    "word lists: format {other:?} is not the supported {WORD_LISTS_FORMAT:?}"
-                )))
-            }
-            None => {
-                return Err(refuse(format!(
-                    "word lists: \"format\" is missing; expected {WORD_LISTS_FORMAT:?}"
-                )))
-            }
+        let mut doc = crate::toml_doc::Doc::read("word lists", text)?;
+        doc.no_tables()?;
+        if !doc.has("format") {
+            return Err(refuse(format!(
+                "word lists: \"format\" is missing; expected {WORD_LISTS_FORMAT:?}"
+            )));
         }
-        let missing = |name: &str| refuse(format!("word lists: missing key \"{name}\""));
-        Self::from_raw(
-            raw.language.ok_or_else(|| missing("language"))?,
-            raw.accepted.ok_or_else(|| missing("accepted"))?,
-            raw.ignored.ok_or_else(|| missing("ignored"))?,
-        )
+        let format = doc.text("format")?;
+        if format != WORD_LISTS_FORMAT {
+            return Err(refuse(format!(
+                "word lists: format {format:?} is not the supported {WORD_LISTS_FORMAT:?}"
+            )));
+        }
+        let language = doc.text("language")?;
+        let accepted = doc.list("accepted")?;
+        let ignored = doc.list("ignored")?;
+        doc.finish()?;
+        Self::from_raw(language, accepted, ignored)
     }
 
     fn from_raw(

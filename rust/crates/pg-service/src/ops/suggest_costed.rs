@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use unicode_normalization::UnicodeNormalization;
 use web_time::{Duration, Instant};
 
-use super::{pool_cut_reason, Costing, Search};
+use super::{pool_cut_reason, Costing, Search, SuggestionKind};
 use crate::candidates::{self, Alphabet, Candidate};
 use crate::StopReason;
 
@@ -86,7 +86,9 @@ impl Search<'_> {
         self.note_pool(&pool);
         let (edit1, edit2): (Vec<Candidate>, Vec<Candidate>) =
             pool.candidates.into_iter().partition(|c| c.edits == 1);
-        if self.settle_edit1(&edit1, !edit2.is_empty()) || edit2.is_empty() {
+        // Unless the weights keep the stages in order, a two-edit word may still rank among the first `max`, so edit-2 runs even with `max` edit-1 words in hand.
+        let full = self.settle_edit1(&edit1, !edit2.is_empty());
+        if (full && self.ordered) || edit2.is_empty() {
             return;
         }
         self.ball_screen(word, alphabet, 2, Duration::MAX);
@@ -118,7 +120,7 @@ impl Search<'_> {
         let mut tail = self.found.split_off(start);
         for s in &mut tail {
             if let Some(&c) = cost.get(&nfd(&s.word)) {
-                s.cost_units = c;
+                s.cost_units = self.score(SuggestionKind::Edit, 1, c);
             }
         }
         tail.sort_by_key(|a| (a.cost_units, nfd(&a.word)));
