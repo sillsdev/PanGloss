@@ -676,6 +676,25 @@ pub(super) fn env_meets_target(
     }
 }
 
+/// Whether every segment equal to `target` satisfies the environment node `env` (a plain class or segment whose lanes and spellings contain the target's), so a restored copy of the target is certainly the neighbour `env` asks for. Any other node is not certain.
+pub(super) fn env_holds_target(
+    g: &Grammar,
+    table: &CharDefTable,
+    env: &PatternNode,
+    target: &PatternNode,
+) -> bool {
+    matches!(env, PatternNode::Context(_) | PatternNode::CharDef(_))
+        && node_full_lanes(g, table, env)
+            .iter()
+            .zip(node_full_lanes(g, table, target))
+            .all(|(e, t)| t & !e == 0)
+        && match (pattern_ids(g, table, env), pattern_ids(g, table, target)) {
+            (None, _) => true,
+            (Some(e), Some(t)) => t.iter().all(|x| e.contains(x)),
+            (Some(_), None) => false,
+        }
+}
+
 /// Whether one application of deletion subrule `sr` can delete two adjacent copies of its target (a run), so undoing it needs any number of copies at a place. Boundaries in the environment are transparent; anything unusual is taken as run-capable.
 pub(crate) fn run_capable(
     g: &Grammar,

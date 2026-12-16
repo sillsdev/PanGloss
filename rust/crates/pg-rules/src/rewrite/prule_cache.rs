@@ -4,7 +4,7 @@ use super::env::{
     compile_env, compile_env_analysis, compile_lane_fst, compile_lane_fst_grouped, EnvFst,
 };
 use super::gating::{classify, subrule_applicable, Kind};
-use super::joint_deletion::joint_members;
+use super::joint_deletion::joint_pairs;
 use super::mut_shape::MutShape;
 use super::synthesis::{synthesis_envs, synthesize_sites, SubruleOutcome};
 use super::{dir_of, lhs_fst, reverse};
@@ -41,8 +41,8 @@ pub(crate) struct SubruleCache {
 pub(crate) struct PruleCache {
     pub(crate) syn_target: Option<Fst>,
     pub(crate) subrules: Vec<SubruleCache>,
-    /// The subrules of a simultaneous deletion rule the joint un-application reads (`joint_members`); empty for every other rule.
-    pub(crate) joint: Vec<usize>,
+    /// The ordered pairs of subrules of a simultaneous deletion rule that can stand side by side in a joint run (`joint_pairs`); empty for every other rule.
+    pub(crate) joint: Vec<(usize, usize)>,
 }
 
 /// Build the compile-once cache for one phonological rule (`crate::cache::RuleCache::build` calls
@@ -102,7 +102,7 @@ pub(crate) fn build_prule_cache(
     PruleCache {
         syn_target,
         subrules,
-        joint: joint_members(g, table, rule),
+        joint: joint_pairs(g, table, rule),
     }
 }
 

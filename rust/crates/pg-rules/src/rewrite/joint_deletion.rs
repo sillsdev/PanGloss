@@ -3,7 +3,7 @@
 //! A simultaneous rule matches its input once, so every deleted copy was present when the others' environments were tested. The per-subrule passes test each subrule on the shape the previous one left, and a copy is put back only where its own environment already holds there. When two subrules each need the copy the other deletes (`a -> 0 / p _ a` with `a -> 0 / a _ k` on `paak`), neither fires on `pk`. This pass puts back an ordered run of two or more copies per gap and keeps it when every copy's own environment holds with the whole run present. One round, no fixpoint.
 use super::agreement::{environment_bindings, Bindings};
 use super::analysis_narrowing::{deletion_copies, own_copy_at};
-use super::deletion_star::{env_meets_target, star_bound, StarBound, StarFacts};
+use super::deletion_star::{env_holds_target, star_bound, StarBound, StarFacts};
 use super::env::{compile_env_analysis, EnvFst};
 use super::mut_shape::{MutNode, MutShape};
 use super::prule_cache::SubruleCache;
@@ -16,20 +16,21 @@ use pg_shape::NodeKind;
 
 /// One subrule of the joint pass: the subrule, its compiled analysis environments and its star bound.
 pub(super) struct JointMember<'a> {
+    pub(super) idx: usize,
     pub(super) sr: &'a RewriteSubruleDef,
     pub(super) left: &'a Option<EnvFst>,
     pub(super) right: &'a Option<EnvFst>,
     pub(super) bound: Option<StarBound>,
 }
 
-/// The subrules (indices) that take part in the joint pass of `rule`, empty when it does not qualify. Derived from the rule alone, so a cache computes it once per rule at load.
+/// The ordered pairs of subrules (indices into `rule.subrules`) that can stand side by side in a joint run, empty when the rule does not qualify. Derived from the rule alone, so a cache computes it once per rule at load.
 ///
-/// A rule qualifies when it is simultaneous, deletes a single variable-free segment, has two or more deleting subrules, and some deleting subrule's nearest environment node can be a copy of the target (so a restored copy can be part of a sibling's environment).
-pub(super) fn joint_members(
+/// A rule qualifies when it is simultaneous, deletes a single variable-free segment, and has two subrules with different environments that delete it, where `(s, t)` can stand side by side: the first environment node of `s` to its right and of `t` to its left, past boundaries, each hold for a copy of the target (or the side is open), and at least one of those sides asks for a copy. A node that only unifies with the target, as an underspecified class does, is not a copy's neighbour: such a rule takes the per-subrule passes alone.
+pub(super) fn joint_pairs(
     g: &Grammar,
     table: &CharDefTable,
     rule: &RewriteRuleDef,
-) -> Vec<usize> {
+) -> Vec<(usize, usize)> {
     if rule.mode != RewriteMode::Simultaneous
         || rule.lhs.nodes.len() != 1
         || pattern_var_occurrences(&rule.lhs)
@@ -38,59 +39,73 @@ pub(super) fn joint_members(
     {
         return Vec::new();
     }
-    let members: Vec<usize> = rule
-        .subrules
-        .iter()
-        .enumerate()
-        .filter(|(_, sr)| sr.rhs.nodes.is_empty())
-        .map(|(i, _)| i)
-        .collect();
-    let target = rule.lhs.nodes.first();
-    let near = |env: &Option<Pattern>, from_end: bool| -> bool {
-        let Some(p) = env else { return false };
-        let seg = |n: &&PatternNode| match n {
-            PatternNode::CharDef(cd) => {
-                table.get(*cd).kind() == pg_grammar_model::chardef::CharDefKind::Segment
-            }
-            _ => true,
-        };
+    let target = &rule.lhs.nodes[0];
+    let seg = |n: &&PatternNode| match n {
+        PatternNode::CharDef(cd) => {
+            table.get(*cd).kind() == pg_grammar_model::chardef::CharDefKind::Segment
+        }
+        _ => true,
+    };
+    // `None`: the side is open; `Some(true)`: its nearest node holds for a copy; `Some(false)`: it does not.
+    let side = |env: &Option<Pattern>, from_end: bool| -> Option<bool> {
+        let p = env.as_ref().filter(|p| !p.nodes.is_empty())?;
         let node = if from_end {
             p.nodes.iter().rev().find(seg)
         } else {
             p.nodes.iter().find(seg)
         };
-        node.is_some_and(|n| {
-            matches!(n, PatternNode::Context(_) | PatternNode::CharDef(_))
-                && env_meets_target(g, table, n, target)
-        })
+        Some(node.is_some_and(|n| env_holds_target(g, table, n, target)))
     };
-    let feeds = members.iter().any(|&i| {
-        let sr = &rule.subrules[i];
-        near(&sr.left_env, true) || near(&sr.right_env, false)
-    });
-    if members.len() >= 2 && feeds {
-        members
-    } else {
-        Vec::new()
+    // Subrules with the same environments add nothing: the first of them stands for all.
+    let members: Vec<usize> = rule
+        .subrules
+        .iter()
+        .enumerate()
+        .filter(|(i, sr)| {
+            sr.rhs.nodes.is_empty()
+                && !rule.subrules[..*i].iter().any(|o| {
+                    o.rhs.nodes.is_empty()
+                        && o.left_env == sr.left_env
+                        && o.right_env == sr.right_env
+                })
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let mut pairs = Vec::new();
+    for &s in &members {
+        for &t in &members {
+            if s == t {
+                continue;
+            }
+            let right = side(&rule.subrules[s].right_env, false);
+            let left = side(&rule.subrules[t].left_env, true);
+            if right != Some(false) && left != Some(false) && (right.is_some() || left.is_some()) {
+                pairs.push((s, t));
+            }
+        }
     }
+    pairs
 }
 
-/// Every ordered selection of two or more of `n` members, as index lists.
-fn selections(n: usize) -> Vec<Vec<usize>> {
-    fn extend(n: usize, cur: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
-        if cur.len() >= 2 {
-            out.push(cur.clone());
-        }
-        for i in 0..n {
-            if !cur.contains(&i) {
-                cur.push(i);
-                extend(n, cur, out);
+/// Every ordered run of two or more subrules in which each neighbouring pair is one of `pairs`.
+fn runs(pairs: &[(usize, usize)]) -> Vec<Vec<usize>> {
+    fn extend(pairs: &[(usize, usize)], cur: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+        let last = *cur.last().expect("a run starts with one subrule");
+        for &(s, t) in pairs {
+            if s == last && !cur.contains(&t) {
+                cur.push(t);
+                out.push(cur.clone());
+                extend(pairs, cur, out);
                 cur.pop();
             }
         }
     }
     let mut out = Vec::new();
-    extend(n, &mut Vec::new(), &mut out);
+    for &(s, _) in pairs {
+        if !out.iter().any(|r: &Vec<usize>| r[0] == s) {
+            extend(pairs, &mut vec![s], &mut out);
+        }
+    }
     out
 }
 
@@ -99,6 +114,7 @@ pub(super) fn ana_joint_deletion(
     g: &Grammar,
     table: &CharDefTable,
     rule: &RewriteRuleDef,
+    pairs: &[(usize, usize)],
     members: &[JointMember<'_>],
     ms: &mut MutShape,
 ) -> bool {
@@ -106,7 +122,16 @@ pub(super) fn ana_joint_deletion(
         .iter()
         .map(|m| deletion_copies(g, table, rule, m.sr, m.bound))
         .collect();
-    let choices = selections(members.len());
+    let pos = |i: usize| {
+        members
+            .iter()
+            .position(|m| m.idx == i)
+            .expect("a pair names a member")
+    };
+    let choices: Vec<Vec<usize>> = runs(pairs)
+        .into_iter()
+        .map(|r| r.into_iter().map(pos).collect())
+        .collect();
     let (_, node_of) = ms.segs(false);
     // Gap `gi` sits after `gi` segments; the copies go in before the first non-boundary node after the segment before it, as the per-subrule pass places them.
     let place = |ms: &MutShape, gi: usize| -> usize {
@@ -177,10 +202,11 @@ pub(super) fn joint_uncached(
     prune: bool,
     ms: &mut MutShape,
 ) -> bool {
-    let idx = joint_members(g, table, rule);
-    if idx.is_empty() {
+    let pairs = joint_pairs(g, table, rule);
+    if pairs.is_empty() {
         return false;
     }
+    let idx = pair_members(&pairs);
     let envs: Vec<(Option<EnvFst>, Option<EnvFst>)> = idx
         .iter()
         .map(|&i| {
@@ -197,6 +223,7 @@ pub(super) fn joint_uncached(
         .map(|(&i, (left, right))| {
             let sr = &rule.subrules[i];
             JointMember {
+                idx: i,
                 sr,
                 left,
                 right,
@@ -204,7 +231,7 @@ pub(super) fn joint_uncached(
             }
         })
         .collect();
-    ana_joint_deletion(g, table, rule, &members, ms)
+    ana_joint_deletion(g, table, rule, &pairs, &members, ms)
 }
 
 /// The joint pass for a rule whose members and environments the cache holds.
@@ -212,22 +239,31 @@ pub(super) fn joint_cached(
     g: &Grammar,
     table: &CharDefTable,
     rule: &RewriteRuleDef,
-    joint: &[usize],
+    pairs: &[(usize, usize)],
     subrules: &[SubruleCache],
     prune: bool,
     ms: &mut MutShape,
 ) -> bool {
-    if joint.is_empty() {
+    if pairs.is_empty() {
         return false;
     }
-    let members: Vec<JointMember<'_>> = joint
-        .iter()
-        .map(|&i| JointMember {
+    let members: Vec<JointMember<'_>> = pair_members(pairs)
+        .into_iter()
+        .map(|i| JointMember {
+            idx: i,
             sr: &rule.subrules[i],
             left: &subrules[i].ana_left,
             right: &subrules[i].ana_right,
             bound: subrules[i].star.filter(|_| prune),
         })
         .collect();
-    ana_joint_deletion(g, table, rule, &members, ms)
+    ana_joint_deletion(g, table, rule, pairs, &members, ms)
+}
+
+/// The subrules (indices, ascending) that `pairs` names.
+fn pair_members(pairs: &[(usize, usize)]) -> Vec<usize> {
+    let mut idx: Vec<usize> = pairs.iter().flat_map(|&(s, t)| [s, t]).collect();
+    idx.sort_unstable();
+    idx.dedup();
+    idx
 }
