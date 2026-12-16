@@ -69,7 +69,7 @@ fn the_reader_refuses_an_empty_language_and_non_toml() {
         "format = \"pangloss-word-lists/v2\"\nlanguage = \" \"\naccepted = []\nignored = []\n";
     assert!(WordListsDocument::from_text(empty).is_err());
     let e = WordListsDocument::from_text("{\"format\": 1}").unwrap_err();
-    assert!(e.message.contains("not TOML"), "{}", e.message);
+    assert!(e.message.contains("line 1"), "{}", e.message);
 }
 
 #[test]

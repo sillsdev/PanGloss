@@ -23,15 +23,14 @@ pub struct WordListsDocument {
     pub ignored: Vec<String>,
 }
 
-/// The members of a document as written, before normalization.
+/// The members of a document as written, before normalization; a missing one is refused by name in [`WordListsDocument::from_text`].
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Raw {
-    #[serde(rename = "format")]
-    _format: String,
-    language: String,
-    accepted: Vec<String>,
-    ignored: Vec<String>,
+    format: Option<String>,
+    language: Option<String>,
+    accepted: Option<Vec<String>>,
+    ignored: Option<Vec<String>>,
 }
 
 fn refuse(message: impl Into<String>) -> ErrorBody {
@@ -68,20 +67,19 @@ impl WordListsDocument {
         accepted: impl IntoIterator<Item = &'a str>,
         ignored: impl IntoIterator<Item = &'a str>,
     ) -> Result<Self, ErrorBody> {
-        Self::from_raw(Raw {
-            _format: WORD_LISTS_FORMAT.to_string(),
-            language: language.to_string(),
-            accepted: accepted.into_iter().map(str::to_string).collect(),
-            ignored: ignored.into_iter().map(str::to_string).collect(),
-        })
+        Self::from_raw(
+            language.to_string(),
+            accepted.into_iter().map(str::to_string).collect(),
+            ignored.into_iter().map(str::to_string).collect(),
+        )
     }
 
     /// The one reader of document text: TOML, with comments allowed. Every host path (a file, an inline document, an import) comes through here. Strict: an unknown key or format, a missing member, an empty `language`, a bad entry or a word in both lists is a `bad_request` naming it.
     pub fn from_text(text: &str) -> Result<Self, ErrorBody> {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-        let value: serde_json::Value =
-            basic_toml::from_str(text).map_err(|e| refuse(format!("word lists: not TOML: {e}")))?;
-        match value.get("format").and_then(serde_json::Value::as_str) {
+        let raw: Raw =
+            basic_toml::from_str(text).map_err(|e| refuse(format!("word lists: {e}")))?;
+        match raw.format.as_deref() {
             Some(WORD_LISTS_FORMAT) => {}
             Some(other) => {
                 return Err(refuse(format!(
@@ -90,21 +88,28 @@ impl WordListsDocument {
             }
             None => {
                 return Err(refuse(format!(
-                "word lists: \"format\" is missing or not a string; expected {WORD_LISTS_FORMAT:?}"
-            )))
+                    "word lists: \"format\" is missing; expected {WORD_LISTS_FORMAT:?}"
+                )))
             }
         }
-        let raw: Raw = serde_path_to_error::deserialize(value)
-            .map_err(|e| refuse(format!("word lists: {e}")))?;
-        Self::from_raw(raw)
+        let missing = |name: &str| refuse(format!("word lists: missing key \"{name}\""));
+        Self::from_raw(
+            raw.language.ok_or_else(|| missing("language"))?,
+            raw.accepted.ok_or_else(|| missing("accepted"))?,
+            raw.ignored.ok_or_else(|| missing("ignored"))?,
+        )
     }
 
-    fn from_raw(raw: Raw) -> Result<Self, ErrorBody> {
+    fn from_raw(
+        language: String,
+        accepted: Vec<String>,
+        ignored: Vec<String>,
+    ) -> Result<Self, ErrorBody> {
         let mut document = Self {
             format: WORD_LISTS_FORMAT.to_string(),
-            language: raw.language,
-            accepted: raw.accepted,
-            ignored: raw.ignored,
+            language,
+            accepted,
+            ignored,
         };
         if document.language.trim().is_empty() {
             return Err(refuse("word lists: \"language\" is empty").with_field("language", ""));

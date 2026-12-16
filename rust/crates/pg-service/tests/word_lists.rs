@@ -130,7 +130,7 @@ fn a_hostile_document_is_refused_and_leaves_the_lists_as_they_were() {
         json!({"document": "{\"format\": 1}"}),
     );
     assert!(
-        json_text["message"].as_str().unwrap().contains("not TOML"),
+        json_text["message"].as_str().unwrap().contains("line 1"),
         "{json_text}"
     );
     let object = ask(&session, "wordLists", json!({"document": {"format": "x"}}));
