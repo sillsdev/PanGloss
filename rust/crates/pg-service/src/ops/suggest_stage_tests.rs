@@ -194,6 +194,7 @@ fn search_of<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search
         found: Vec::new(),
         limits: Vec::new(),
         tried: 0,
+        work: None,
         verified: 0,
         screened_out: 0,
         stop: None,

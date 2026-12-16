@@ -146,10 +146,12 @@ pub(crate) struct CostTable {
     default_ins: u64,
     default_del: u64,
     default_trans: u64,
-    sub: HashMap<(String, String), u64>,
-    ins: HashMap<String, u64>,
-    del: HashMap<String, u64>,
-    trans: HashMap<(String, String), u64>,
+    /// Every unit the table names, numbered, so a lookup hashes two small integers and allocates nothing.
+    ids: HashMap<String, u32>,
+    sub: HashMap<(u32, u32), u64>,
+    ins: HashMap<u32, u64>,
+    del: HashMap<u32, u64>,
+    trans: HashMap<(u32, u32), u64>,
 }
 
 impl CostTableWire {
@@ -205,6 +207,7 @@ impl CostTableWire {
             default_ins: default("ins", defaults.ins, 1.0)?,
             default_del: default("del", defaults.del, 1.0)?,
             default_trans: default("trans", defaults.trans, 0.8)?,
+            ids: HashMap::new(),
             sub: HashMap::new(),
             ins: HashMap::new(),
             del: HashMap::new(),
@@ -215,17 +218,23 @@ impl CostTableWire {
             for (key, value) in typed {
                 let path = || format!("costTable.sub.{intended}.{key}");
                 let b = grapheme(&path(), key)?;
-                table.sub.insert((a.clone(), b), check_cost(path, *value)?);
+                let cost = check_cost(path, *value)?;
+                let pair = (table.id_of(&a), table.id_of(&b));
+                table.sub.insert(pair, cost);
             }
         }
-        for (name, from, into) in [
-            ("ins", &self.ins, &mut table.ins),
-            ("del", &self.del, &mut table.del),
-        ] {
+        for (name, from) in [("ins", &self.ins), ("del", &self.del)] {
             for (key, value) in from {
                 let path = || format!("costTable.{name}.{key}");
                 let unit = grapheme(&path(), key)?;
-                into.insert(unit, check_cost(path, *value)?);
+                let cost = check_cost(path, *value)?;
+                let id = table.id_of(&unit);
+                if name == "ins" {
+                    &mut table.ins
+                } else {
+                    &mut table.del
+                }
+                .insert(id, cost);
             }
         }
         for (first, seconds) in &self.trans {
@@ -233,9 +242,9 @@ impl CostTableWire {
             for (key, value) in seconds {
                 let path = || format!("costTable.trans.{first}.{key}");
                 let b = grapheme(&path(), key)?;
-                table
-                    .trans
-                    .insert((a.clone(), b), check_cost(path, *value)?);
+                let cost = check_cost(path, *value)?;
+                let pair = (table.id_of(&a), table.id_of(&b));
+                table.trans.insert(pair, cost);
             }
         }
         Ok(table)
@@ -282,20 +291,31 @@ impl CostTableWire {
 }
 
 impl CostTable {
-    /// What one edit costs, in [`UNIT`]s.
+    /// The number of `unit`, assigning the next one when the table has not seen it.
+    fn id_of(&mut self, unit: &str) -> u32 {
+        let next = self.ids.len() as u32;
+        *self.ids.entry(unit.to_string()).or_insert(next)
+    }
+
+    /// What one edit costs, in [`UNIT`]s. A unit the table never names costs the default without a second lookup.
     pub(crate) fn cost(&self, op: EditOp<'_>) -> u64 {
-        let key = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let id = |unit: &str| self.ids.get(unit).copied();
+        let pair = |a: &str, b: &str| Some((id(a)?, id(b)?));
         match op {
-            EditOp::Transpose { first, second } => self
-                .trans
-                .get(&key(second, first))
+            EditOp::Transpose { first, second } => pair(second, first)
+                .and_then(|k| self.trans.get(&k))
                 .copied()
                 .unwrap_or(self.default_trans),
-            EditOp::Delete { unit } => self.ins.get(unit).copied().unwrap_or(self.default_ins),
-            EditOp::Insert { unit } => self.del.get(unit).copied().unwrap_or(self.default_del),
-            EditOp::Substitute { from, to } => self
-                .sub
-                .get(&key(to, from))
+            EditOp::Delete { unit } => id(unit)
+                .and_then(|k| self.ins.get(&k))
+                .copied()
+                .unwrap_or(self.default_ins),
+            EditOp::Insert { unit } => id(unit)
+                .and_then(|k| self.del.get(&k))
+                .copied()
+                .unwrap_or(self.default_del),
+            EditOp::Substitute { from, to } => pair(to, from)
+                .and_then(|k| self.sub.get(&k))
                 .copied()
                 .unwrap_or(self.default_sub),
         }

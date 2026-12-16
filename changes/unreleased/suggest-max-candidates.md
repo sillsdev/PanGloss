@@ -1,0 +1,1 @@
+- `suggest` takes `maxCandidates`: it stops with `work_limit` after that many candidates tried, and a `costTable` pool stops making edit-2 candidates after that many edits, so a request can be bounded by count instead of the clock and answer the same on every run. A cost table lookup no longer allocates (#1052).

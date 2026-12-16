@@ -30,6 +30,8 @@ struct Config {
     keyboard: Option<String>,
     /// Also run every stream with the keyboard `costTable` of the layout the `keyboard` stream types on, interleaved request by request with the arm without it (#1052 slice 1).
     table: bool,
+    /// `maxCandidates` on every request (`SPELLER_MEASURE_MAX_CANDIDATES`, 0 = none): a work bound that does not depend on the clock.
+    max_candidates: u64,
 }
 
 impl Config {
@@ -44,7 +46,7 @@ impl Config {
             accepted_words: num("SPELLER_MEASURE_WORDS", 500) as usize,
             min_len: num("SPELLER_MEASURE_MIN_LEN", 4) as usize,
             max_len: num("SPELLER_MEASURE_MAX_LEN", 14) as usize,
-            // No-deadline mode asks for the longest timeout the engine allows (10 s), so a deadline stop is rare; the deadline column says how rare.
+            // No-deadline mode asks for the longest timeout the engine allows (10 s) and, unless `SPELLER_MEASURE_MAX_CANDIDATES` is set, nothing else; set it for a run that does not depend on the clock.
             timeout_ms: if num("SPELLER_MEASURE_NO_DEADLINE", 0) != 0 {
                 10_000
             } else {
@@ -54,6 +56,7 @@ impl Config {
             baseline: num("SPELLER_MEASURE_BASELINE", 0) != 0,
             keyboard: std::env::var("SPELLER_MEASURE_KEYBOARD").ok(),
             table: num("SPELLER_MEASURE_TABLE", 0) != 0,
+            max_candidates: num("SPELLER_MEASURE_MAX_CANDIDATES", 0),
         }
     }
 }
@@ -708,6 +711,10 @@ struct Tier {
     ranked: usize,
     latencies_ms: Vec<f64>,
     deadline: usize,
+    /// Requests that stopped on `work_limit`: the `maxCandidates` bound, or a `costTable` pool at its cap.
+    work_cap: usize,
+    /// Per typo, in the order asked: its index, top-1 and top-5 hits and latency, for paired differences between arms.
+    per_typo: Vec<(usize, bool, bool, f64)>,
     more_behind: usize,
     skipped: usize,
     tried: u64,
@@ -762,7 +769,14 @@ struct Arm {
 }
 
 /// Counts one answer into the tier of its arm.
-fn record(tier: &mut Tier, a: &Value, ms: f64, original: &str, tag: Option<&str>) {
+fn record(
+    tier: &mut Tier,
+    a: &Value,
+    ms: f64,
+    original: &str,
+    tag: Option<&str>,
+    typo_index: usize,
+) {
     let Some(group) = a["results"].get(0) else {
         tier.skipped += 1;
         return;
@@ -779,6 +793,7 @@ fn record(tier: &mut Tier, a: &Value, ms: f64, original: &str, tag: Option<&str>
         .min(a["maxEditsApplied"].as_u64().unwrap_or(0));
     let stopped_on_deadline = group["stopReason"] == "deadline";
     tier.deadline += usize::from(stopped_on_deadline);
+    tier.work_cap += usize::from(group["stopReason"] == "work_limit");
     tier.more_behind += usize::from(group["complete"] != true && !stopped_on_deadline);
     tier.tried += group["candidatesTried"].as_u64().unwrap_or(0);
     tier.screened_out += group["screenedOut"].as_u64().unwrap_or(0);
@@ -807,6 +822,8 @@ fn record(tier: &mut Tier, a: &Value, ms: f64, original: &str, tag: Option<&str>
     }
     tier.top1 += usize::from(at == Some(0));
     tier.top5 += usize::from(at.is_some_and(|i| i < 5));
+    tier.per_typo
+        .push((typo_index, at == Some(0), at.is_some_and(|i| i < 5), ms));
     if let Some(tag) = tag {
         let c = tier.by_tag.entry(tag.to_string()).or_default();
         c[0] += 1;
@@ -876,12 +893,15 @@ fn run_tier(
             if arm.baseline {
                 req["phonetic"] = json!(false);
             }
+            if cfg.max_candidates != 0 {
+                req["maxCandidates"] = json!(cfg.max_candidates);
+            }
             if let Some((table, _)) = &arm.table {
                 req["costTable"] = table.clone();
             }
             let a = serve.ask(req);
             let ms = started.elapsed().as_secs_f64() * 1000.0;
-            record(tier, &a, ms, original, tag.as_deref());
+            record(tier, &a, ms, original, tag.as_deref(), asked);
         }
     }
     for tier in &mut tiers {
@@ -1155,6 +1175,54 @@ fn arm_label(r: &GrammarRow) -> String {
     }
 }
 
+/// One row of paired differences: the typos both arms answered, the mean top-1 difference with its 95% interval, each arm's top-1 standard error, top-5 typos gained and lost, and the p50 change; judged only when neither arm stopped on the deadline or the work cap for 2% or more of its requests.
+fn paired_row(name: &str, stream: &str, edits: &str, a: &Tier, b: &Tier) -> String {
+    let by_index: std::collections::HashMap<usize, &(usize, bool, bool, f64)> =
+        a.per_typo.iter().map(|t| (t.0, t)).collect();
+    let pairs: Vec<(&(usize, bool, bool, f64), &(usize, bool, bool, f64))> = b
+        .per_typo
+        .iter()
+        .filter_map(|t| by_index.get(&t.0).map(|u| (*u, t)))
+        .collect();
+    let n = pairs.len() as f64;
+    if pairs.is_empty() {
+        return format!("| {name} | {stream} | {edits} | 0 | | | | | | no |\n");
+    }
+    let diffs: Vec<f64> = pairs
+        .iter()
+        .map(|(x, y)| 100.0 * (f64::from(u8::from(y.1)) - f64::from(u8::from(x.1))))
+        .collect();
+    let mean = diffs.iter().sum::<f64>() / n;
+    let var = diffs.iter().map(|d| (d - mean).powi(2)).sum::<f64>() / (n - 1.0).max(1.0);
+    let half = 1.96 * (var / n).sqrt();
+    let se = |hits: usize, count: usize| {
+        let p = hits as f64 / count.max(1) as f64;
+        100.0 * (p * (1.0 - p) / count.max(1) as f64).sqrt()
+    };
+    let gained = pairs.iter().filter(|(x, y)| !x.2 && y.2).count();
+    let lost = pairs.iter().filter(|(x, y)| x.2 && !y.2).count();
+    let p50 = |t: &Tier| {
+        let mut v: Vec<f64> = t.per_typo.iter().map(|t| t.3).collect();
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        percentile(&v, 0.5)
+    };
+    let (p50a, p50b) = (p50(a), p50(b));
+    let stopped = |t: &Tier| (t.deadline + t.work_cap) as f64 / t.n.max(1) as f64;
+    let judged = stopped(a) < 0.02 && stopped(b) < 0.02;
+    format!(
+        "| {name} | {stream} | {edits} | {} | {mean:+.1} ({:+.1} to {:+.1}) | {:.1} / {:.1} | {gained} / {lost} | {:+.1}% | {} / {} | {} |\n",
+        pairs.len(),
+        mean - half,
+        mean + half,
+        se(a.top1, a.n),
+        se(b.top1, b.n),
+        100.0 * (p50b - p50a) / p50a,
+        pct(a.deadline + a.work_cap, a.n),
+        pct(b.deadline + b.work_cap, b.n),
+        if judged { "yes" } else { "no" },
+    )
+}
+
 /// For each run with a table, its numbers beside the same grammar, stream and edits without one: top-1, top-5, p50 and the deadline rate of both arms, which the arms measured request by request.
 fn table_comparison(rows: &[GrammarRow]) -> String {
     let mut out = String::new();
@@ -1187,6 +1255,17 @@ fn table_comparison(rows: &[GrammarRow]) -> String {
     }
     if out.is_empty() {
         return out;
+    }
+    out += "\n### Paired differences, with table minus without\n\n| grammar | stream | edits | paired typos | top-1 diff pts (95% CI) | top-1 SE of each arm | top-5 gained / lost | p50 change | stopped on deadline or work cap (without / with) | judged |\n|---|---|---|---|---|---|---|---|---|---|\n";
+    for with in rows.iter().filter(|r| r.table.is_some()) {
+        let Some(without) = rows.iter().find(|r| {
+            r.name == with.name && r.stream == with.stream && r.table.is_none() && !r.baseline
+        }) else {
+            continue;
+        };
+        for (label, a, b) in [("1", &without.e1, &with.e1), ("2", &without.e2, &with.e2)] {
+            out += &paired_row(&with.name, &with.stream.label(), label, a, b);
+        }
     }
     format!(
         "\n## Keyboard cost table against none\n\nEach typo was asked twice back to back, in alternating order, once without a `costTable` and once with the table of the layout the `keyboard` stream types on (QWERTY: en-windows; AZERTY: fr-windows; no table for Tamil99). Judge a row only when both deadline rates are about 0%: a search the deadline cut short loses candidates in a load-dependent way.\n\n| grammar | stream | edits | typos | top-1 without | top-1 with | top-5 without | top-5 with | p50 ms without | p50 ms with | p50 change | deadline without | deadline with |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n{out}"

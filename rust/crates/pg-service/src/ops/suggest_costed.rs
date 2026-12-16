@@ -7,6 +7,7 @@ use web_time::{Duration, Instant};
 
 use super::{pool_cut_reason, Costing, Search};
 use crate::candidates::{self, Alphabet, Candidate};
+use crate::StopReason;
 
 impl Search<'_> {
     /// The costed tiers after tier 0: edit-1 verified to the end and kept, then edit-2 inside the time left. Edit-1 is made from its own pool so a slow edit-2 generation cannot cost it its time.
@@ -16,10 +17,12 @@ impl Search<'_> {
         (costing, max_edits): (&Costing, u64),
         generation_cut: &mut dyn FnMut(u64) -> bool,
     ) {
+        let work = self.work;
         let limits = |edits: u8| candidates::CostLimits {
             max_cost: costing.max_cost,
             max_edits: edits,
             cap: costing.pool_cap,
+            work,
         };
         let split = max_edits >= 2 && costing.max_cost.is_none();
         let (bounds, started_ends) = (self.bounds, self.started + self.timeout / 2);
@@ -93,7 +96,11 @@ impl Search<'_> {
         if pool.stopped {
             self.note("cost_generation_stopped".to_string());
         }
-        self.pool_cut = pool_cut_reason(pool.capped, pool.stopped, self.bounds.is_cancelled());
+        self.pool_cut = if pool.work_stopped {
+            Some(StopReason::WorkLimit)
+        } else {
+            pool_cut_reason(pool.capped, pool.stopped, self.bounds.is_cancelled())
+        };
     }
 
     /// Puts the edit-1 suggestions in the order the finished pool gives them, with its costs, and cuts them to `max`. `true` when `max` is reached with candidates left.

@@ -24,7 +24,7 @@ use crate::verdict::Status;
 use crate::{ScriptChange, Source, StopReason};
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 8] = [
+const REQUEST_FIELDS: [&str; 9] = [
     "word",
     "languages",
     "maxSuggestions",
@@ -33,6 +33,7 @@ const REQUEST_FIELDS: [&str; 8] = [
     "costTable",
     "maxCost",
     "firstAnswerMs",
+    "maxCandidates",
 ];
 const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
 /// Longest word, in characters, a request may name; edit candidates grow with its length.
@@ -49,6 +50,8 @@ pub const MAX_TIMEOUT_MS: u64 = 10_000;
 pub const DEFAULT_TIMEOUT_MS: u64 = 1_000;
 /// The largest `maxCost`: two edits at the table's largest cost.
 pub const MAX_MAX_COST: f64 = 2.0 * cost_table::MAX_COST;
+/// The largest `maxCandidates`.
+pub const MAX_CANDIDATES: u64 = 1_000_000_000;
 /// Candidates screened and then verified as one batch.
 const CHUNK: usize = 64;
 
@@ -80,6 +83,9 @@ pub struct SuggestRequest {
     /// Ask for a first answer: after this many milliseconds, if the search is still running, a `partial` frame carries the suggestions found so far (at most `maxSuggestions` per language), `stage` 1, and the final `result` (`stage` 2) follows for the same `id`. Replace the partial's list with the final one, never append: with a `costTable` the final may re-cost, reorder and drop edit-1 suggestions the partial showed; without one each partial list is a prefix of the final. 1 to 9999 and less than `timeoutMs`. Absent means one response. `ready.suggestStaging` says what PanGloss recommends.
     #[serde(default)]
     pub first_answer_ms: Option<u64>,
+    /// A work bound that does not depend on the clock: the search stops with `work_limit` once it has tried this many candidates, and a `costTable` pool stops making edit-2 candidates once it has made this many edits. 1 to 1000000000; absent is no bound. The same request gives the same answer on every run, which `timeoutMs` cannot promise.
+    #[serde(default)]
+    pub max_candidates: Option<u64>,
 }
 
 fn out_of_range(field: &str, least: u64, most: u64) -> String {
@@ -108,6 +114,7 @@ impl OpRequest for SuggestRequest {
         in_range("maxSuggestions", self.max_suggestions, 1, MAX_SUGGESTIONS)?;
         in_range("maxEdits", self.max_edits, 0, MAX_EDITS)?;
         in_range("timeoutMs", self.timeout_ms, 1, MAX_TIMEOUT_MS)?;
+        in_range("maxCandidates", self.max_candidates, 1, MAX_CANDIDATES)?;
         if let Some(table) = &self.cost_table {
             table.validate()?;
         }
@@ -326,6 +333,8 @@ struct Search<'a> {
     found: Vec<Suggestion>,
     limits: Vec<String>,
     tried: u64,
+    /// The request's `maxCandidates`.
+    work: Option<u64>,
     verified: u64,
     screened_out: u64,
     stop: Option<StopReason>,
@@ -370,6 +379,7 @@ impl<'a> Search<'a> {
             found: Vec::new(),
             limits: Vec::new(),
             tried: 0,
+            work: None,
             verified: 0,
             screened_out: 0,
             stop: None,
@@ -403,6 +413,8 @@ impl<'a> Search<'a> {
                 self.stop = Some(StopReason::Cancelled);
             } else if self.remaining().is_zero() {
                 self.stop = Some(StopReason::Deadline);
+            } else if self.work.is_some_and(|w| self.tried >= w) {
+                self.stop = Some(StopReason::WorkLimit);
             }
         }
         self.stop.is_some()
@@ -674,6 +686,7 @@ fn search_language(
     let mut search = Search::new(session, bounds, screening, started, timeout, max);
     search.language.clone_from(&language);
     search.max_edits = max_edits;
+    search.work = request.max_candidates;
     search.publish();
     let group = |mut search: Search<'_>, status: SuggestStatus| {
         // A word that needs no fix pays no scan.
