@@ -1313,7 +1313,8 @@
                   "incomplete",
                   "skipped",
                   "wrong-script",
-                  "ignored"
+                  "ignored",
+                  "other-script"
                 ],
                 "stopReasons": [
                   "cancelled"
