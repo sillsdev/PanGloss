@@ -5,9 +5,18 @@ pub(crate) fn embedded_build_info() -> &'static str {
 }
 
 /// `--version`: the release on the first line, which release smoke tests compare, then the build id.
-pub(crate) fn print_version() {
-    // A closed pipe ends the process by SIGPIPE; a failure here is not an error worth reporting.
-    let _ = write_version(&mut std::io::stdout().lock());
+pub(crate) fn print_version() -> std::process::ExitCode {
+    match write_version(&mut std::io::stdout().lock()) {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        // Unix ends the process by SIGPIPE before this is reached; Windows reports the closed pipe as an error. Either way the reader chose to stop, so end quietly.
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {
+            std::process::ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("--version: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
 }
 
 /// Writes both lines with one `write` call. `println!` with format arguments hands the pieces to stdout's line buffer separately, which flushes the first line and then, later, the second; a reader that stops after the first line (`| head -n 1`) can close the pipe between the two, and the second write kills the CLI with SIGPIPE (exit 141, which `set -o pipefail` reports).

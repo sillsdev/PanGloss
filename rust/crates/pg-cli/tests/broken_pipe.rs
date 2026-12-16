@@ -54,3 +54,22 @@ fn version_piped_into_head_passes_under_pipefail() {
         "exit status {status:?} (141 = the CLI died of SIGPIPE), stderr: {stderr}"
     );
 }
+
+/// A full device is a real write failure: it must be reported and exit non-zero, not pass silently.
+#[cfg(target_os = "linux")]
+#[test]
+fn version_to_a_full_device_reports_the_error_and_fails() {
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_pangloss"))
+        .arg("--version")
+        .stdout(full)
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "stderr: {stderr}");
+    assert!(stderr.contains("--version:"), "stderr: {stderr}");
+}
