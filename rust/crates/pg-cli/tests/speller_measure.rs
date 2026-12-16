@@ -836,6 +836,7 @@ fn run_tier(
             ..Default::default()
         })
         .collect();
+    let mut asked = 0;
     for case in cases {
         let original = &case.original;
         let chars = units(original);
@@ -864,7 +865,12 @@ fn run_tier(
             }
         }
         let Some(typo) = typo else { continue };
-        for (arm, tier) in arms.iter().zip(&mut tiers) {
+        // The arms alternate who goes first, so load drift and warm-up fall on both equally.
+        asked += 1;
+        let mut order: Vec<usize> = (0..arms.len()).collect();
+        order.rotate_left(asked % arms.len());
+        for i in order {
+            let (arm, tier) = (&arms[i], &mut tiers[i]);
             let started = Instant::now();
             let mut req = json!({"op":"suggest","word":typo,"maxEdits":edits,"timeoutMs":cfg.timeout_ms,"maxSuggestions":MAX_SUGGESTIONS});
             if arm.baseline {
@@ -1180,7 +1186,7 @@ fn table_comparison(rows: &[GrammarRow]) -> String {
         return out;
     }
     format!(
-        "\n## Keyboard cost table against none\n\nEach typo was asked twice back to back, once without a `costTable` and once with the table of the layout the `keyboard` stream types on (QWERTY: en-windows; AZERTY: fr-windows; no table for Tamil99). Judge a row only when both deadline rates are about 0%: a search the deadline cut short loses candidates in a load-dependent way.\n\n| grammar | stream | edits | typos | top-1 without | top-1 with | top-5 without | top-5 with | p50 ms without | p50 ms with | p50 change | deadline without | deadline with |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n{out}"
+        "\n## Keyboard cost table against none\n\nEach typo was asked twice back to back, in alternating order, once without a `costTable` and once with the table of the layout the `keyboard` stream types on (QWERTY: en-windows; AZERTY: fr-windows; no table for Tamil99). Judge a row only when both deadline rates are about 0%: a search the deadline cut short loses candidates in a load-dependent way.\n\n| grammar | stream | edits | typos | top-1 without | top-1 with | top-5 without | top-5 with | p50 ms without | p50 ms with | p50 change | deadline without | deadline with |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n{out}"
     )
 }
 
