@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use serde::Serialize;
-use unicode_normalization::char::canonical_combining_class;
+use unicode_normalization::char::{canonical_combining_class, compose};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::costs;
@@ -31,11 +31,11 @@ pub struct CostTable {
     pub schema: &'static str,
     /// Always 1.
     pub schema_version: u32,
-    /// `cldr:<layout>@<version>`.
+    /// `cldr:<layout>@<version>` or `keyman:<id>@<version>`.
     pub id: String,
     /// The CLDR release and the cost model version.
     pub version: String,
-    /// `cldr:<layout>`.
+    /// `cldr:<layout>` or `keyman:<id>@<version>`.
     pub source: String,
     /// What the lists do not name.
     pub default_costs: DefaultCosts,
@@ -59,9 +59,18 @@ fn is_mark(c: char) -> bool {
         || matches!(c as u32, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
 }
 
-/// One edit unit: a base character and the marks after it (the engine's `candidates::units`, on NFD text).
+/// One edit unit, cut as `candidates::units` does: marks and composing pieces continue a letter, Hangul jamo do not.
 fn is_one_unit(nfd: &str) -> bool {
-    !nfd.is_empty() && nfd.chars().skip(1).all(is_mark)
+    let mut chars = nfd.chars();
+    let Some(mut prev) = chars.next() else {
+        return false;
+    };
+    chars.all(|c| {
+        let continues =
+            is_mark(c) || (!matches!(c as u32, 0x1100..=0x11FF) && compose(prev, c).is_some());
+        prev = c;
+        continues
+    })
 }
 
 /// The NFC grapheme a key types, or `None` when it types nothing a word contains (space, control, several graphemes).
@@ -141,7 +150,11 @@ pub fn build_cost_table(layout: &Layout) -> CostTable {
     CostTable {
         schema: "pangloss.costTable",
         schema_version: 1,
-        id: format!("{}@{}", layout.source, layout.version),
+        id: if layout.source.contains('@') {
+            layout.source.clone()
+        } else {
+            format!("{}@{}", layout.source, layout.version)
+        },
         version: format!("{}+cost{}", layout.version, costs::COST_MODEL_VERSION),
         source: layout.source.clone(),
         default_costs: DefaultCosts {

@@ -227,3 +227,55 @@ fn cost_matches_the_wire_maps_on_a_keyboard_sized_table() {
         UNIT * 3 / 10
     );
 }
+
+/// A neighbouring-key slip on a composed vowel sign is priced by the keyboard table, with the unit the search cuts from the word.
+#[test]
+fn a_neighbouring_key_slip_on_a_composed_vowel_sign_is_cheap() {
+    use pg_keyboard::{Layer, Layout};
+    use unicode_normalization::UnicodeNormalization;
+    for (first, second, word) in [
+        ("\u{bca}", "\u{bcb}", "\u{b95}\u{bca}"),
+        ("\u{9cb}", "\u{9cc}", "\u{995}\u{9cb}"),
+    ] {
+        let keys = [("D01", first), ("D02", second), ("D03", "k")];
+        let layout = Layout {
+            id: "t".to_string(),
+            name: "t".to_string(),
+            version: "1".to_string(),
+            source: "keyman:t@1".to_string(),
+            layers: BTreeMap::from([(
+                Layer::Base,
+                keys.iter()
+                    .map(|(i, k)| (i.to_string(), k.to_string()))
+                    .collect(),
+            )]),
+        };
+        let table = wire(serde_json::to_value(pg_keyboard::build_cost_table(&layout)).unwrap())
+            .unwrap()
+            .compiled()
+            .unwrap();
+        let nfd: String = word.nfd().collect();
+        let typed_unit: String = second.nfd().collect();
+        let units = crate::candidates::units(&nfd);
+        let letter = units[1];
+        assert_eq!(
+            letter,
+            first.nfd().collect::<String>(),
+            "the search cuts the sign as one unit"
+        );
+        let neighbour = table.cost(EditOp::Substitute {
+            from: letter,
+            to: &typed_unit,
+        });
+        let far = table.cost(EditOp::Substitute {
+            from: letter,
+            to: "\u{e9}",
+        });
+        assert!(neighbour < far, "{first:?}: {neighbour} against {far}");
+        assert_eq!(neighbour, (0.5 * UNIT as f64).round() as u64);
+        assert!(
+            table.cost(EditOp::Delete { unit: letter })
+                < table.cost(EditOp::Delete { unit: "\u{e9}" })
+        );
+    }
+}

@@ -127,7 +127,10 @@ fn describe_lists_the_layouts_and_declares_the_op_and_its_twin() {
     let output = Command::new(BIN).arg("--describe").output().unwrap();
     let describe: Value = serde_json::from_slice(&output.stdout).unwrap();
     let op = &describe["interfaces"]["serveOps"]["keyboardCostTable"];
-    assert_eq!(op["request"], json!(["layout", "language"]));
+    assert_eq!(
+        op["request"],
+        json!(["layout", "language", "kmx", "keyboardId", "keyboardVersion"])
+    );
     assert_eq!(op["cliTwin"], "keyboard-cost-table");
     let ids: Vec<&str> = op["layouts"]
         .as_array()
@@ -149,6 +152,120 @@ fn describe_lists_the_layouts_and_declares_the_op_and_its_twin() {
         .iter()
         .map(|f| f["name"].as_str().unwrap())
         .collect();
-    assert_eq!(flags, ["--layout", "--language", "--out", "--json"]);
+    assert_eq!(
+        flags,
+        [
+            "--layout",
+            "--language",
+            "--kmx",
+            "--kmx-id",
+            "--kmx-version",
+            "--kmx-report",
+            "--out",
+            "--json"
+        ]
+    );
     assert_eq!(command["outputSchema"][0]["schema"], "pangloss.costTable");
+}
+
+const CAMEROON: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../pg-keyboard/tests/fixtures/sil_cameroon_qwerty.kmx"
+);
+
+fn base64(bytes: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
+        for i in 0..4 {
+            out.push(if i <= chunk.len() {
+                A[(n >> (18 - 6 * i) & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
+#[test]
+fn a_kmx_gives_the_same_table_in_serve_and_the_cli() {
+    let bytes = std::fs::read(CAMEROON).unwrap();
+    let mut server = Server::start();
+    let answer = server.ask(
+        json!({"kmx": base64(&bytes), "keyboardId": "sil_cameroon_qwerty", "keyboardVersion": "6.1.3"}),
+    );
+    assert_eq!(answer["type"], "result", "{answer}");
+    assert_eq!(answer["kmx"]["keysRecovered"], 169);
+    let report = std::env::temp_dir().join(format!("kmx-report-{}.json", std::process::id()));
+    let output = cli(&[
+        "--kmx",
+        CAMEROON,
+        "--kmx-id",
+        "sil_cameroon_qwerty",
+        "--kmx-version",
+        "6.1.3",
+        "--kmx-report",
+        report.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    let table: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(table, answer["costTable"]);
+    let written: Value = serde_json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
+    let _ = std::fs::remove_file(&report);
+    assert_eq!(written, answer["kmx"]);
+}
+
+#[test]
+fn the_cli_refuses_a_bad_kmx_invocation() {
+    let missing = std::env::temp_dir().join("no-such-keyboard.kmx");
+    let not_kmx = std::env::temp_dir().join(format!("not-kmx-{}.kmx", std::process::id()));
+    std::fs::write(
+        &not_kmx,
+        b"hello, this is no keyboard, only some text bytes of padding..............",
+    )
+    .unwrap();
+    for args in [
+        vec!["--kmx", CAMEROON],
+        vec!["--kmx", CAMEROON, "--kmx-id", "k"],
+        vec!["--kmx-id", "k"],
+        vec![
+            "--kmx",
+            CAMEROON,
+            "--kmx-id",
+            "k",
+            "--kmx-version",
+            "1",
+            "--layout",
+            "en-windows",
+        ],
+        vec![
+            "--kmx",
+            missing.to_str().unwrap(),
+            "--kmx-id",
+            "k",
+            "--kmx-version",
+            "1",
+        ],
+        vec![
+            "--kmx",
+            not_kmx.to_str().unwrap(),
+            "--kmx-id",
+            "k",
+            "--kmx-version",
+            "1",
+        ],
+    ] {
+        let mut full = args.clone();
+        full.push("--json");
+        let output = cli(&full);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {output:?}");
+        let error: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(error["code"], "bad_request", "{args:?}: {error}");
+    }
+    let _ = std::fs::remove_file(&not_kmx);
 }

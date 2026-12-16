@@ -4,7 +4,7 @@ A cost table tells `suggest` which typing slips are likely. A key next to the on
 one across the keyboard, so the likely correction is tried first and ranks first. The table holds numbers only:
 `suggest` reads no keyboard, layout or typing data. The producer builds the table and the caller sends it inline in
 a `suggest` request (`costTable`). Producers are the user, and PanGloss's own keyboard builder (the serve op `keyboardCostTable` and `pangloss keyboard-cost-table`) from a CLDR layout or a
-Keyman keyboard (ADR 0023, delivered in slices under #1052; vern only finds the keyboard). The format decision is
+Keyman keyboard (a compiled `.kmx`: base, Shift and AltGr plain keys; deadkeys and sequences are not read yet) (ADR 0023, delivered in slices under #1052; vern only finds the keyboard). The format decision is
 `docs/adr/0022-cost-table-format-and-no-keyboard-logic.md`; the schema is [`cost-table.schema.json`](cost-table.schema.json).
 
 ```json

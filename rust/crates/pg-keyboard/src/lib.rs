@@ -12,9 +12,11 @@
 
 pub mod costs;
 pub mod grid;
+pub mod kmx;
 mod layouts;
 mod table;
 
+pub use kmx::{decode_base64, read_kmx, KmxError, KmxKeyboard, KmxReport, MAX_KMX_BYTES};
 pub use layouts::{
     default_layout_id, layout, layout_for_language, layout_ids, layout_list, Layer, Layout,
     LayoutChoice,
