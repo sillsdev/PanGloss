@@ -193,3 +193,65 @@ impl StemShape {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::StemShape;
+
+    fn shape() -> StemShape {
+        StemShape::from_roots([
+            "kitabu", "kitanda", "kikapu", "kisu", "mtoto", "mtu", "mkono",
+        ])
+    }
+
+    #[test]
+    fn a_string_made_of_the_roots_own_letters_costs_less_than_one_that_is_not() {
+        let shape = shape();
+        assert!(shape.cost("kitabu") < shape.cost("zqxwvj"));
+        assert!(shape.cost("kitu") < shape.cost("tukiki") * 1.5);
+    }
+
+    #[test]
+    fn the_end_marker_prices_length() {
+        let shape = shape();
+        assert!(shape.cost("kitabuki") > shape.cost("kitabu"));
+        assert!(shape.cost("kitabu") < shape.cost("kitab"));
+    }
+
+    #[test]
+    fn no_string_costs_less_per_symbol_than_the_stop_bound() {
+        let shape = shape();
+        for text in ["", "k", "kitabu", "mtoto", "zz", "kikapukapu"] {
+            let symbols = (text.chars().count() + 1) as f64;
+            assert!(shape.cost(text) >= symbols * shape.min_symbol_cost() - 1e-9);
+        }
+    }
+
+    #[test]
+    fn the_tables_stop_growing_at_their_bound() {
+        let mut state = 7u64;
+        let mut next = move || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            (state >> 33) as u32
+        };
+        let roots: Vec<String> = (0..120_000)
+            .map(|_| {
+                (0..8)
+                    .map(|_| char::from_u32(0x4e00 + next() % 400).unwrap())
+                    .collect()
+            })
+            .collect();
+        let shape = StemShape::from_roots(&roots);
+        assert!(shape.roots() < roots.len());
+        assert!(shape.bytes() < 16 << 20, "{} bytes", shape.bytes());
+    }
+
+    #[test]
+    fn no_roots_give_the_same_cost_to_every_string_of_a_length() {
+        let shape = StemShape::from_roots(Vec::<&str>::new());
+        assert_eq!(shape.roots(), 0);
+        assert!((shape.cost("abc") - shape.cost("xyz")).abs() < 1e-12);
+    }
+}

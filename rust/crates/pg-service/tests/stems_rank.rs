@@ -121,6 +121,7 @@ fn a_limited_answer_is_the_head_of_the_full_answer() {
             word
         })
         .collect();
+    let mut counts = vec![];
     for roots in [0, 30, 800] {
         let session = session(&with_roots(roots, &[]));
         let mut stopped_early = 0;
@@ -158,6 +159,10 @@ fn a_limited_answer_is_the_head_of_the_full_answer() {
                 }
             }
         }
-        eprintln!("{roots} roots: {stopped_early} limited answers stopped early");
+        counts.push((roots, stopped_early));
     }
+    assert!(
+        counts.iter().all(|&(_, n)| n > 0),
+        "the stop never fired: {counts:?}"
+    );
 }
