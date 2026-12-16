@@ -433,9 +433,9 @@ fn a_max_cost_request_with_a_spent_timeout_returns_at_once() {
     assert_eq!(search.stop, Some(StopReason::Deadline));
 }
 
-/// `maxWork` ends a costed search by count, not by the clock: the same answer every run, and `work_limit` says why.
+/// `maxCandidates` ends a costed search by count, not by the clock: the same answer every run, and `work_limit` says why.
 #[test]
-fn max_work_stops_a_costed_search_by_count() {
+fn max_candidates_stops_a_costed_search_by_count() {
     let session = session();
     let costing = costing();
     let token = CancelToken::new();
@@ -459,7 +459,7 @@ fn max_work_stops_a_costed_search_by_count() {
     assert_eq!(run(Some(200)).0, few);
 }
 
-/// `workSteps` counts each edit once: the split path (edit-1 pool, then a pool that makes edit-1 again) reports what the one-pool path does.
+/// `candidatesMade` counts each edit once: the split path (edit-1 pool, then a pool that makes edit-1 again) reports what the one-pool path does.
 #[test]
 fn made_counts_edit_1_once_in_the_split_path() {
     let session = session();

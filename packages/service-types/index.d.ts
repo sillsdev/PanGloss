@@ -332,6 +332,10 @@ export type Request =
        */
       languages?: string[] | null;
       /**
+       * A work bound that does not depend on the clock: the search stops with `work_limit` once it has tried this many candidates, and a `costTable` pool stops making edit-2 candidates once it has made this many edits. 1 to 1000000000; absent is no bound. The deterministic counterpart of `timeoutMs`: the same request gives the same answer on every run, which the clock cannot promise. `maxWork` is not this bound; it bounds each candidate's verification.
+       */
+      maxCandidates?: number | null;
+      /**
        * The most total cost an edit candidate may have, 0 to 200; candidates over it are never made. Needs `costTable`. `maxEdits` still counts raw edits.
        */
       maxCost?: number | null;
@@ -1832,6 +1836,10 @@ export interface SuggestAnswer {
  */
 export interface SuggestGroup {
   /**
+   * The edit candidates a `costTable` search generated and priced (each with one table lookup), edit-1 once and edit-2 after it: the count `maxCandidates` bounds (not parse `workSteps`, which are matcher steps). A measurement, absent without a `costTable`.
+   */
+  candidatesMade?: number;
+  /**
    * Candidates the search reached, screened out or verified.
    */
   candidatesTried: number;
@@ -1844,7 +1852,7 @@ export interface SuggestGroup {
    */
   language?: string | null;
   /**
-   * What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`, `cost_candidates_capped` (the candidate pool of a `costTable` request reached its cap) and `cost_generation_stopped` (edit-2 generation ran out of half the time left once edit-1 was verified, was cancelled, or made `maxWork` edits); and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (the edit-1 ball overran its share of the time) or `ball_undecided`.
+   * What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`, `cost_candidates_capped` (the candidate pool of a `costTable` request reached its cap) and `cost_generation_stopped` (edit-2 generation ran out of half the time left once edit-1 was verified, was cancelled, or made `maxCandidates` edits); and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (the edit-1 ball overran its share of the time) or `ball_undecided`.
    */
   limits?: string[];
   /**
@@ -1861,7 +1869,7 @@ export interface SuggestGroup {
   source: Source;
   status: SuggestStatus;
   /**
-   * Why the search stopped early: `deadline`, `cancelled`, `max_suggestions`, or `work_limit` (the request's `maxWork` candidates were tried or made, or a `costTable` request's candidate pool reached its cap, `cost_candidates_capped`). A pool whose generation ran out of time (`cost_generation_stopped`) says `deadline`, or `cancelled` after a cancel.
+   * Why the search stopped early: `deadline`, `cancelled`, `max_suggestions`, or `work_limit` (the request's `maxCandidates` candidates were tried or made, or a `costTable` request's candidate pool reached its cap, `cost_candidates_capped`). A pool whose generation ran out of time (`cost_generation_stopped`) says `deadline`, or `cancelled` after a cancel.
    */
   stopReason?: StopReason | null;
   /**
@@ -1872,10 +1880,6 @@ export interface SuggestGroup {
    * Candidates asked of the word verdict.
    */
   verified: number;
-  /**
-   * The edit candidates a `costTable` search generated and priced (each with one table lookup), edit-1 once and edit-2 after it: the count `maxWork` bounds. A measurement, absent without a `costTable`.
-   */
-  workSteps?: number;
 }
 /**
  * One suggestion: a word the grammar accepts.

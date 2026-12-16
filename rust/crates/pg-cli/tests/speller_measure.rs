@@ -34,8 +34,8 @@ struct Config {
     unit_table: bool,
     /// Whether to measure two-edit typos (`SPELLER_MEASURE_E2`, default on); off, the E2 rows are empty.
     edit_two: bool,
-    /// `maxWork` on every request (`SPELLER_MEASURE_MAX_WORK`, 0 = none): a work bound that does not depend on the clock.
-    max_work: u64,
+    /// `maxCandidates` on every request (`SPELLER_MEASURE_MAX_CANDIDATES`, 0 = none): a work bound that does not depend on the clock.
+    max_candidates: u64,
 }
 
 impl Config {
@@ -50,7 +50,7 @@ impl Config {
             accepted_words: num("SPELLER_MEASURE_WORDS", 500) as usize,
             min_len: num("SPELLER_MEASURE_MIN_LEN", 4) as usize,
             max_len: num("SPELLER_MEASURE_MAX_LEN", 14) as usize,
-            // No-deadline mode asks for the longest timeout the engine allows (10 s) and, unless `SPELLER_MEASURE_MAX_WORK` is set, nothing else; set it for a run that does not depend on the clock.
+            // No-deadline mode asks for the longest timeout the engine allows (10 s) and, unless `SPELLER_MEASURE_MAX_CANDIDATES` is set, nothing else; set it for a run that does not depend on the clock.
             timeout_ms: if num("SPELLER_MEASURE_NO_DEADLINE", 0) != 0 {
                 10_000
             } else {
@@ -62,7 +62,7 @@ impl Config {
             table: num("SPELLER_MEASURE_TABLE", 0) != 0,
             unit_table: num("SPELLER_MEASURE_UNIT_TABLE", 0) != 0,
             edit_two: num("SPELLER_MEASURE_E2", 1) != 0,
-            max_work: num("SPELLER_MEASURE_MAX_WORK", 0),
+            max_candidates: num("SPELLER_MEASURE_MAX_CANDIDATES", 0),
         }
     }
 }
@@ -720,9 +720,9 @@ struct Tier {
     ranked: usize,
     latencies_ms: Vec<f64>,
     deadline: usize,
-    /// Requests that stopped on `work_limit`: the `maxWork` bound, or a `costTable` pool at its cap.
+    /// Requests that stopped on `work_limit`: the `maxCandidates` bound, or a `costTable` pool at its cap.
     work_cap: usize,
-    /// Sum of `workSteps`, the edits a costed search generated and priced.
+    /// Sum of `candidatesMade`, the edits a costed search generated and priced.
     made: u64,
     /// Per typo, in the order asked: its index, top-1 and top-5 hits and latency, for paired differences between arms.
     per_typo: Vec<PerTypo>,
@@ -805,7 +805,7 @@ fn record(
     let stopped_on_deadline = group["stopReason"] == "deadline";
     tier.deadline += usize::from(stopped_on_deadline);
     tier.work_cap += usize::from(group["stopReason"] == "work_limit");
-    tier.made += group["workSteps"].as_u64().unwrap_or(0);
+    tier.made += group["candidatesMade"].as_u64().unwrap_or(0);
     tier.more_behind += usize::from(group["complete"] != true && !stopped_on_deadline);
     tier.tried += group["candidatesTried"].as_u64().unwrap_or(0);
     tier.screened_out += group["screenedOut"].as_u64().unwrap_or(0);
@@ -906,8 +906,8 @@ fn run_tier(
             if arm.baseline {
                 req["phonetic"] = json!(false);
             }
-            if cfg.max_work != 0 {
-                req["maxWork"] = json!(cfg.max_work);
+            if cfg.max_candidates != 0 {
+                req["maxCandidates"] = json!(cfg.max_candidates);
             }
             if let Some((table, _)) = &arm.table {
                 req["costTable"] = table.clone();
@@ -1441,7 +1441,7 @@ fn speller_measure_harness_runs_on_the_fixture_grammar() {
         table: true,
         unit_table: false,
         edit_two: true,
-        max_work: 0,
+        max_candidates: 0,
     };
     let real = parse_real_typos(
         "# comment\nkt\tkat\t#_del1\nkaat\tkat\t#_add1\ntkaa\ttaka\t#_trans\nnone\ttaka\n",
@@ -1498,7 +1498,7 @@ fn tamil99_has_no_table_arm_and_has_sign_keys() {
         table: true,
         unit_table: false,
         edit_two: true,
-        max_work: 0,
+        max_candidates: 0,
     };
     assert!(keyboard_table(&cfg, "tam").is_none());
     assert!(keyboard_table(&cfg, "swh").is_some());
@@ -1553,7 +1553,7 @@ fn real_stream_runs_only_on_the_sme_tag() {
         table: false,
         unit_table: false,
         edit_two: true,
-        max_work: 0,
+        max_candidates: 0,
     };
     let real = parse_real_typos("kt\tkat\t#_del1\n");
     let rows = measure(
@@ -1676,7 +1676,7 @@ fn keyboard_stream_repeats_its_numbers_for_a_seed() {
             table: false,
             unit_table: false,
             edit_two: true,
-            max_work: 0,
+            max_candidates: 0,
         };
         measure(
             "fixture",
