@@ -1185,10 +1185,30 @@ fn measure(
             &generated
         };
         let e1s = run_tier(
-            &mut serve, cases, stream, &typist, 1, &arms, cfg, &mut rng, &alphabet, pool, counted.as_mut(),
+            &mut serve,
+            cases,
+            stream,
+            &typist,
+            1,
+            &arms,
+            cfg,
+            &mut rng,
+            &alphabet,
+            pool,
+            counted.as_mut(),
         );
         let e2s = run_tier(
-            &mut serve, cases, stream, &typist, 2, &arms, cfg, &mut rng, &alphabet, pool, counted.as_mut(),
+            &mut serve,
+            cases,
+            stream,
+            &typist,
+            2,
+            &arms,
+            cfg,
+            &mut rng,
+            &alphabet,
+            pool,
+            counted.as_mut(),
         );
         for ((arm, e1), e2) in arms.iter().zip(e1s).zip(e2s) {
             for (label, t) in [("E1", &e1), ("E2", &e2)] {
@@ -1281,7 +1301,11 @@ fn table_comparison(rows: &[GrammarRow]) -> String {
     let mut out = String::new();
     for with in rows.iter().filter(|r| r.table.is_some() && !r.counts) {
         let Some(without) = rows.iter().find(|r| {
-            r.name == with.name && r.stream == with.stream && r.table.is_none() && !r.baseline && !r.counts
+            r.name == with.name
+                && r.stream == with.stream
+                && r.table.is_none()
+                && !r.baseline
+                && !r.counts
         }) else {
             continue;
         };
@@ -1319,7 +1343,11 @@ fn counts_comparison(rows: &[GrammarRow]) -> String {
     let mut out = String::new();
     for with in rows.iter().filter(|r| r.counts) {
         let Some(without) = rows.iter().find(|r| {
-            r.name == with.name && r.stream == with.stream && r.table.is_none() && !r.baseline && !r.counts
+            r.name == with.name
+                && r.stream == with.stream
+                && r.table.is_none()
+                && !r.baseline
+                && !r.counts
         }) else {
             continue;
         };

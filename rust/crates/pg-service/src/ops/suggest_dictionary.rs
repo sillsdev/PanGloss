@@ -15,9 +15,6 @@ use super::suggest::{
 };
 use super::suggest_words;
 use crate::bounds::Bounds;
-use crate::envelope::{ErrorBody, ErrorCode};
-use crate::{Source, StopReason};
-
 use crate::cost_table::UNIT;
 use crate::envelope::{ErrorBody, ErrorCode};
 use crate::{Source, StopReason};

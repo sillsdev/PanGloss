@@ -231,6 +231,7 @@ fn tiers_stay_strict_whatever_the_counts_add() {
         kind,
         edits,
         changes: Vec::new(),
+        source: None,
         cost_units,
         evidence,
     };
