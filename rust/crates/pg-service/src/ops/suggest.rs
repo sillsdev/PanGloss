@@ -671,13 +671,14 @@ fn search_language(
     search.language.clone_from(&language);
     search.max_edits = max_edits;
     search.publish();
-    let (vouched, scan_cut) =
-        suggest_words::scan(bounds, language.as_deref(), &request.word, max_edits);
-    if scan_cut {
-        search.note(suggest_words::SCAN_CUT.to_string());
-    }
     let group = |mut search: Search<'_>, status: SuggestStatus| {
+        // A word that needs no fix pays no scan.
         if !matches!(status, SuggestStatus::Accepted | SuggestStatus::Ignored) {
+            let (vouched, scan_cut) =
+                suggest_words::scan(bounds, language.as_deref(), &request.word, max_edits);
+            if scan_cut {
+                search.note(suggest_words::SCAN_CUT.to_string());
+            }
             let max = search.max;
             search.more_after_full |= suggest_words::merge(&mut search.found, &vouched, max);
         }

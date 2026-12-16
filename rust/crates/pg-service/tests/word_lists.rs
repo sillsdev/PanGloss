@@ -368,6 +368,100 @@ fn fieldworks_correct_words_are_offered_and_incorrect_ones_never() {
     assert_eq!(got.iter().find(|(w, _)| w == "mill").unwrap().1, "wordlist");
 }
 
+/// A grammar edit-1 priced 0.3 by a cost table still comes after the person's edit-1 word: a vouched word sorts by (kind, edits) only.
+#[test]
+fn a_vouched_edit_1_word_goes_before_a_cheaper_grammar_edit_1_word_under_a_cost_table() {
+    let session = session();
+    lists(&session, &["milk"], &[]);
+    let table = json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "t", "version": "1",
+        "source": "user", "sub": {"u": {"o": 0.3}}
+    });
+    let answer = ask(
+        &session,
+        "suggest",
+        json!({"word": "milo", "maxSuggestions": 20, "costTable": table}),
+    );
+    let suggestions = answer["results"][0]["suggestions"].as_array().unwrap();
+    let milu = suggestions.iter().find(|s| s["word"] == "milu").unwrap();
+    assert!(milu["cost"].as_f64().unwrap() < 1.0, "{answer}");
+    let words: Vec<&str> = suggestions
+        .iter()
+        .map(|s| s["word"].as_str().unwrap())
+        .collect();
+    let at = |w: &str| words.iter().position(|x| *x == w).unwrap();
+    assert!(at("milk") < at("milu"), "{answer}");
+}
+
+/// A list longer than the scan cap is cut at the same word on any machine, and the answer says so.
+#[test]
+fn a_list_longer_than_the_scan_cap_is_cut_in_sorted_order_and_the_answer_says_so() {
+    let session = session();
+    let mut words: Vec<String> = (0..=20_000).map(|i| format!("a{i:06}")).collect();
+    words.push("milk".to_string());
+    let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+    lists(&session, &refs, &[]);
+    let answer = ask(&session, "suggest", json!({"word": "milo"}));
+    let group = &answer["results"][0];
+    assert!(
+        group["limits"].to_string().contains("word_list_scan_cut"),
+        "{answer}"
+    );
+    // "milk" sorts after the cap: not scanned, never offered.
+    assert!(
+        offered(&answer).iter().all(|(w, _)| w != "milk"),
+        "{answer}"
+    );
+    // A list within the cap is scanned whole.
+    let mut short = words[..100].to_vec();
+    short.push("milk".to_string());
+    let refs: Vec<&str> = short.iter().map(String::as_str).collect();
+    lists(&session, &refs, &[]);
+    let answer = ask(&session, "suggest", json!({"word": "milo"}));
+    assert!(!answer["results"][0]["limits"]
+        .to_string()
+        .contains("word_list_scan_cut"));
+    assert!(
+        offered(&answer).iter().any(|(w, _)| w == "milk"),
+        "{answer}"
+    );
+}
+
+/// Measures `suggest` with a list far over the scan cap (the largest a document holds); run with `--ignored --nocapture`.
+#[test]
+#[ignore = "a timing measurement; runner: cargo nextest run -p pg-service --cargo-profile pg-test-local --run-ignored only -E 'test(suggest_with_a_2m)' --no-capture"]
+fn suggest_with_a_2m_word_list_stays_near_20_ms() {
+    let session = session();
+    let words: Vec<String> = (0..1_350_000).map(|i| format!("w{i:07}")).collect();
+    let document = json!({
+        "format": "pangloss-word-lists/v1", "language": "xx", "accepted": words, "ignored": []
+    });
+    let path = std::env::temp_dir().join(format!("pg-2m-{}.json", std::process::id()));
+    std::fs::write(&path, document.to_string()).unwrap();
+    let loaded = ask(
+        &session,
+        "wordLists",
+        json!({"path": path.to_str().unwrap()}),
+    );
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(loaded["type"], "result", "{loaded}");
+    let mut millis: Vec<f64> = Vec::new();
+    for i in 0..300 {
+        let word = format!("x{:07}", 1_300_000 + i * 13);
+        let started = std::time::Instant::now();
+        let answer = ask(&session, "suggest", json!({"word": word}));
+        millis.push(started.elapsed().as_secs_f64() * 1000.0);
+        assert!(answer["results"][0]["limits"]
+            .to_string()
+            .contains("word_list_scan_cut"));
+    }
+    millis.sort_by(f64::total_cmp);
+    println!(
+        "suggest with a 1.35M list: p50 {:.2} ms, p99 {:.2} ms",
+        millis[150], millis[296]
+    );
+}
+
 /// Measures the cost of a 10,000-word list on `suggest`; run with `--ignored --nocapture`.
 #[test]
 #[ignore = "a timing measurement; runner: cargo nextest run -p pg-service --cargo-profile pg-test-local --run-ignored only -E 'test(suggest_with_a_10k)' --no-capture"]

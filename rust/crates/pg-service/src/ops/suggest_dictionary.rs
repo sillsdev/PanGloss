@@ -133,19 +133,22 @@ pub(super) fn search_dictionary(
         .min(pack.max_edit_distance() as u64);
     let max = request.max_suggestions.unwrap_or(DEFAULT_SUGGESTIONS) as usize;
     let word: String = request.word.nfc().collect();
-    let group = |status, suggestions, stop_reason: Option<StopReason>, tried| SuggestGroup {
-        language: Some(language.clone()),
-        source: Source::Dictionary,
-        status,
-        max_edits_applied: cap,
-        suggestions,
-        complete: stop_reason.is_none(),
-        stop_reason,
-        limits: Vec::new(),
-        candidates_tried: tried,
-        verified: 0,
-        screened_out: 0,
-    };
+    let group =
+        |status, suggestions, stop_reason: Option<StopReason>, limits: Vec<String>, tried| {
+            SuggestGroup {
+                language: Some(language.clone()),
+                source: Source::Dictionary,
+                status,
+                max_edits_applied: cap,
+                suggestions,
+                complete: stop_reason.is_none(),
+                stop_reason,
+                limits,
+                candidates_tried: tried,
+                verified: 0,
+                screened_out: 0,
+            }
+        };
     // A person's mark decides as `check` does: approved needs no fix, rejected gets fixes even if the pack accepts it.
     let nfd_word: String = request.word.nfd().collect();
     let decided = super::check::judge_marked(
@@ -161,7 +164,7 @@ pub(super) fn search_dictionary(
         |judged| judged.status,
     );
     if let Some(finished) = finished_status(status) {
-        let mut done = group(finished, Vec::new(), None, 0);
+        let mut done = group(finished, Vec::new(), None, Vec::new(), 0);
         if let Some(by) = decided.and_then(|judged| judged.by) {
             done.source = by;
         }
@@ -176,7 +179,7 @@ pub(super) fn search_dictionary(
         None
     };
     if stop.is_some() {
-        return Ok(group(SuggestStatus::None, Vec::new(), stop, 0));
+        return Ok(group(SuggestStatus::None, Vec::new(), stop, Vec::new(), 0));
     }
     let Some(found) = search(pack, &word, cap, max) else {
         return Err(ErrorBody::new(
@@ -198,11 +201,16 @@ pub(super) fn search_dictionary(
     found
         .suggestions
         .retain(|s| !super::check::never_offered(bounds, Some(&language), &s.word));
-    let (vouched, _) = suggest_words::scan(bounds, Some(&language), &word, cap);
+    let (vouched, scan_cut) = suggest_words::scan(bounds, Some(&language), &word, cap);
     let stop_reason = if suggest_words::prepend(&mut found.suggestions, &vouched, max) {
         stop_reason.or(Some(StopReason::MaxSuggestions))
     } else {
         stop_reason
+    };
+    let limits = if scan_cut {
+        vec![suggest_words::SCAN_CUT.to_string()]
+    } else {
+        Vec::new()
     };
     let status = if found.suggestions.is_empty() {
         SuggestStatus::None
@@ -213,6 +221,7 @@ pub(super) fn search_dictionary(
         status,
         found.suggestions,
         stop_reason,
+        limits,
         found.candidates_tried,
     ))
 }

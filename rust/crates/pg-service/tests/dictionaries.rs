@@ -474,3 +474,60 @@ fn marks_for_a_language_with_no_source_are_refused_naming_it() {
     let grammar_marks = pg_service::MarksDocument::from_marks("QAA", None, []);
     assert!(pg_service::SpellingMarks::bind(&session, vec![grammar_marks]).is_ok());
 }
+
+fn lists_for(session: &Session, accepted: &[&str]) {
+    let answer = ask_op(
+        session,
+        &pg_service::SpellingMarks::default(),
+        json!({"id": "l", "op": "wordLists", "document": {
+            "format": "pangloss-word-lists/v1", "language": "xx",
+            "accepted": accepted, "ignored": []
+        }}),
+    );
+    assert_eq!(answer["type"], "result", "{answer}");
+}
+
+#[test]
+fn a_dictionary_group_offers_vouched_edit_1_then_edit_2_words_before_the_pack_and_says_a_cut() {
+    let session = open(&["qaa"])
+        .with_dictionaries(vec![pack("xx", XX_DIC)])
+        .unwrap();
+    let suggest = |word: &str| {
+        ask_op(
+            &session,
+            &pg_service::SpellingMarks::default(),
+            json!({"id": "s", "op": "suggest", "word": word, "languages": ["xx"], "maxEdits": 2, "maxSuggestions": 20}),
+        )
+    };
+    // wxyd: wxrd is one edit away, wqqd two; the pack's own words come after both.
+    lists_for(&session, &["wqqd", "wxrd"]);
+    let answer = suggest("wxyd");
+    let group = &answer["results"][0];
+    let words: Vec<&str> = group["suggestions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["word"].as_str().unwrap())
+        .collect();
+    assert_eq!(&words[..2], ["wxrd", "wqqd"], "{answer}");
+    assert_eq!(group["suggestions"][0]["source"], "wordlist");
+    assert!(
+        !group["limits"].to_string().contains("word_list_scan_cut"),
+        "{answer}"
+    );
+    // A list over the cap says so on the dictionary group too.
+    let mut long: Vec<String> = (0..=20_000).map(|i| format!("a{i:06}")).collect();
+    long.push("wxrd".to_string());
+    let refs: Vec<&str> = long.iter().map(String::as_str).collect();
+    lists_for(&session, &refs);
+    let answer = suggest("wxyd");
+    let group = &answer["results"][0];
+    assert!(
+        group["limits"].to_string().contains("word_list_scan_cut"),
+        "{answer}"
+    );
+    assert!(
+        !group["suggestions"].to_string().contains("wxrd"),
+        "{answer}"
+    );
+}
