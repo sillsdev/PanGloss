@@ -189,3 +189,109 @@ fn both_fields_an_empty_field_and_an_unknown_field_are_bad_requests() {
         assert_eq!(answer["code"], "bad_request", "{fields}: {answer}");
     }
 }
+
+const CAMEROON: &[u8] = include_bytes!("../../pg-keyboard/tests/fixtures/sil_cameroon_qwerty.kmx");
+const IPA: &[u8] = include_bytes!("../../pg-keyboard/tests/fixtures/sil_ipa.kmx");
+
+fn base64(bytes: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
+        for i in 0..4 {
+            out.push(if i <= chunk.len() {
+                A[(n >> (18 - 6 * i) & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
+fn kmx(bytes: &[u8]) -> Value {
+    json!({"kmx": base64(bytes), "keyboardId": "sil_cameroon_qwerty", "keyboardVersion": "6.1.3"})
+}
+
+#[test]
+fn a_kmx_answers_its_table_and_says_what_it_recovered() {
+    let session = session();
+    let answer = op(&session, kmx(CAMEROON));
+    assert_eq!(answer["type"], "result", "{answer}");
+    assert_eq!(answer["chosenBy"], "kmx");
+    assert_eq!(answer["layout"], "keyman:sil_cameroon_qwerty");
+    assert_eq!(
+        answer["costTable"]["source"],
+        "keyman:sil_cameroon_qwerty@6.1.3"
+    );
+    assert_eq!(answer["kmx"]["keysRecovered"], 169, "{answer}");
+    assert_eq!(answer["kmx"]["layersNotRecovered"], json!([]));
+    let wire: CostTableWire = serde_json::from_value(answer["costTable"].clone()).unwrap();
+    wire.validate().unwrap();
+    // The table is a plain costTable: suggest takes it.
+    let mut line =
+        json!({"id": "s", "op": "suggest", "word": "vom", "maxEdits": 1, "maxSuggestions": 10});
+    line["costTable"] = answer["costTable"].clone();
+    assert_eq!(ask(&session, line)["type"], "result");
+}
+
+#[test]
+fn a_keyboard_with_no_plain_rules_names_what_it_could_not_recover() {
+    let answer = op(&session(), json!({"kmx": base64(IPA), "keyboardId": "sil_ipa", "keyboardVersion": "2"}));
+    assert_eq!(answer["type"], "result", "{answer}");
+    assert_eq!(answer["kmx"]["keysRecovered"], 0);
+    assert_eq!(
+        answer["kmx"]["layersNotRecovered"],
+        json!(["base", "shift", "altgr", "altgr-shift"])
+    );
+    assert!(answer["kmx"]["notes"].as_array().unwrap().len() >= 2, "{answer}");
+}
+
+#[test]
+fn a_bad_kmx_is_a_bad_request_naming_the_field() {
+    let session = session();
+    let mut corrupt = CAMEROON.to_vec();
+    corrupt[36..40].copy_from_slice(&u32::MAX.to_le_bytes());
+    let mut not_kmx = CAMEROON.to_vec();
+    not_kmx[0] = b'Z';
+    let cases = [
+        kmx(&CAMEROON[..CAMEROON.len() / 2]),
+        kmx(&CAMEROON[..10]),
+        kmx(&corrupt),
+        kmx(&not_kmx),
+        kmx(&vec![0u8; pg_keyboard::MAX_KMX_BYTES + 1]),
+        json!({"kmx": "not base64!", "keyboardId": "k", "keyboardVersion": "1"}),
+    ];
+    for fields in cases {
+        let answer = op(&session, fields.clone());
+        assert_eq!(answer["type"], "error", "{answer}");
+        assert_eq!(answer["code"], "bad_request", "{answer}");
+        assert_eq!(answer["field"], "kmx", "{answer}");
+    }
+}
+
+#[test]
+fn kmx_is_exclusive_and_needs_its_id_and_version() {
+    let session = session();
+    let b = base64(IPA);
+    for fields in [
+        json!({"kmx": b, "keyboardId": "k", "keyboardVersion": "1", "layout": "en-windows"}),
+        json!({"kmx": b, "keyboardId": "k", "keyboardVersion": "1", "language": "en"}),
+        json!({"kmx": b}),
+        json!({"kmx": b, "keyboardId": "k"}),
+        json!({"kmx": b, "keyboardVersion": "1"}),
+        json!({"keyboardId": "k", "keyboardVersion": "1"}),
+        json!({"layout": "en-windows", "keyboardId": "k"}),
+        json!({"kmx": "", "keyboardId": "k", "keyboardVersion": "1"}),
+        json!({"kmx": b, "keyboardId": "a@b", "keyboardVersion": "1"}),
+        json!({"kmx": b, "keyboardId": "", "keyboardVersion": "1"}),
+        json!({"kmx": b, "keyboardId": "k", "keyboardVersion": "v".repeat(65)}),
+    ] {
+        let answer = op(&session, fields.clone());
+        assert_eq!(answer["type"], "error", "{fields}: {answer}");
+        assert_eq!(answer["code"], "bad_request", "{fields}: {answer}");
+    }
+}

@@ -9,8 +9,10 @@ use serde_json::{json, Value};
 use crate::cost_table::CostTableWire;
 use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
 
+/// The most a compiled keyboard may be, decoded.
+pub const MAX_KMX_BYTES: usize = pg_keyboard::MAX_KMX_BYTES;
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 5] = ["layout", "language", "kmx", "id", "version"];
+const REQUEST_FIELDS: [&str; 5] = ["layout", "language", "kmx", "keyboardId", "keyboardVersion"];
 const ANSWER_FIELDS: [&str; 6] = ["costTable", "layout", "layoutName", "chosenBy", "uncertain", "kmx"];
 const ERROR_CODES: [&str; 3] = ["bad_request", "unknown_keyboard", "internal"];
 /// The longest `layout` or `language` the op reads, in characters; a longer one cannot name anything.
@@ -30,12 +32,12 @@ pub struct KeyboardCostTableRequest {
     /// A compiled Keyman keyboard (`.kmx`) as standard padded base64, at most 512 KiB decoded. The caller unzips a `.kmp`; PanGloss never reads one. Needs `id` and `version`; not with `layout` or `language`. Base, Shift and AltGr plain-key rules are read; deadkeys and multi-key sequences are skipped and counted in the answer's `kmx`.
     #[serde(default)]
     pub kmx: Option<String>,
-    /// The keyboard's id (`sil_cameroon_qwerty`), for the table's `source` (`keyman:<id>@<version>`). Only with `kmx`.
+    /// The keyboard's id (`sil_cameroon_qwerty`), for the table's `source` (`keyman:<id>@<version>`). Only with `kmx`. Not `id`, which is the request's correlation id.
     #[serde(default)]
-    pub id: Option<String>,
+    pub keyboard_id: Option<String>,
     /// The keyboard's version (`6.1.3`), for the table's `source`. Only with `kmx`.
     #[serde(default)]
-    pub version: Option<String>,
+    pub keyboard_version: Option<String>,
 }
 
 impl OpRequest for KeyboardCostTableRequest {
@@ -43,8 +45,8 @@ impl OpRequest for KeyboardCostTableRequest {
         for (field, value) in [
             ("layout", &self.layout),
             ("language", &self.language),
-            ("id", &self.id),
-            ("version", &self.version),
+            ("keyboardId", &self.keyboard_id),
+            ("keyboardVersion", &self.keyboard_version),
         ] {
             if let Some(text) = value {
                 if text.is_empty() {
@@ -57,13 +59,13 @@ impl OpRequest for KeyboardCostTableRequest {
                 }
             }
         }
-        for (field, value) in [("id", &self.id), ("version", &self.version)] {
-            if value
-                .as_deref()
-                .is_some_and(|t| t.chars().any(|c| c.is_control() || c == '@'))
-            {
-                return Err(format!("\"{field}\" must not hold control characters or @"));
+        for (field, value) in [("keyboardId", &self.keyboard_id), ("keyboardVersion", &self.keyboard_version)] {
+            if let Some(refusal) = value.as_deref().and_then(|t| name_refusal(field, t)) {
+                return Err(refusal);
             }
+        }
+        if self.kmx.as_deref() == Some("") {
+            return Err("\"kmx\" must not be empty".to_string());
         }
         let named = [&self.layout, &self.language, &self.kmx]
             .iter()
@@ -75,12 +77,12 @@ impl OpRequest for KeyboardCostTableRequest {
                     .to_string(),
             );
         }
-        match (&self.kmx, &self.id, &self.version) {
+        match (&self.kmx, &self.keyboard_id, &self.keyboard_version) {
             (Some(_), Some(_), Some(_)) | (None, None, None) => {}
             (Some(_), _, _) => {
-                return Err("\"kmx\" needs both \"id\" and \"version\", which name the keyboard in the table's source".to_string())
+                return Err("\"kmx\" needs both \"keyboardId\" and \"keyboardVersion\", which name the keyboard in the table's source".to_string())
             }
-            (None, _, _) => return Err("\"id\" and \"version\" go with \"kmx\" only".to_string()),
+            (None, _, _) => return Err("\"keyboardId\" and \"keyboardVersion\" go with \"kmx\" only".to_string()),
         }
         Ok(())
     }
@@ -207,18 +209,9 @@ fn unknown(field: &str, name: &str, hint: String) -> ErrorBody {
 
 /// The op's whole behaviour; the CLI twin calls this too. It reads nothing from a session.
 pub fn answer(request: &KeyboardCostTableRequest) -> Result<KeyboardCostTableAnswer, ErrorBody> {
-    if let (Some(text), Some(id), Some(version)) = (&request.kmx, &request.id, &request.version) {
+    if let (Some(text), Some(id), Some(version)) = (&request.kmx, &request.keyboard_id, &request.keyboard_version) {
         let bytes = pg_keyboard::decode_base64(text).map_err(kmx_refused)?;
-        let keyboard = pg_keyboard::read_kmx(&bytes, id, version).map_err(kmx_refused)?;
-        let table = pg_keyboard::build_cost_table(&keyboard.layout);
-        return wire(&table, &keyboard.layout.id).map(|cost_table| KeyboardCostTableAnswer {
-            cost_table,
-            layout: keyboard.layout.id,
-            layout_name: keyboard.layout.name,
-            chosen_by: ChosenBy::Kmx,
-            uncertain: false,
-            kmx: Some(recovery(&keyboard.report)),
-        });
+        return answer_kmx(&bytes, id, version);
     }
     let (id, chosen_by, uncertain) = match (&request.layout, &request.language) {
         (Some(id), _) => (id.clone(), ChosenBy::Layout, false),
@@ -256,6 +249,37 @@ pub fn answer(request: &KeyboardCostTableRequest) -> Result<KeyboardCostTableAns
         uncertain,
         kmx: None,
     })
+}
+
+/// The answer for a compiled keyboard's bytes; the serve op decodes `kmx` and calls this, the CLI reads the file and calls it.
+pub fn answer_kmx(
+    bytes: &[u8],
+    id: &str,
+    version: &str,
+) -> Result<KeyboardCostTableAnswer, ErrorBody> {
+    let keyboard = pg_keyboard::read_kmx(bytes, id, version).map_err(kmx_refused)?;
+    let table = pg_keyboard::build_cost_table(&keyboard.layout);
+    wire(&table, &keyboard.layout.id).map(|cost_table| KeyboardCostTableAnswer {
+        cost_table,
+        layout: keyboard.layout.id,
+        layout_name: keyboard.layout.name,
+        chosen_by: ChosenBy::Kmx,
+        uncertain: false,
+        kmx: Some(recovery(&keyboard.report)),
+    })
+}
+
+/// Why a keyboard `id` or `version` cannot name a table source, or `None`.
+pub fn name_refusal(field: &str, text: &str) -> Option<String> {
+    if text.is_empty() {
+        return Some(format!("\"{field}\" must not be empty"));
+    }
+    if text.chars().count() > MAX_NAME_CHARS {
+        return Some(format!("\"{field}\" must be at most {MAX_NAME_CHARS} characters"));
+    }
+    text.chars()
+        .any(|c| c.is_control() || c == '@')
+        .then(|| format!("\"{field}\" must not hold control characters or @"))
 }
 
 fn wire(table: &pg_keyboard::CostTable, id: &str) -> Result<CostTableWire, ErrorBody> {
