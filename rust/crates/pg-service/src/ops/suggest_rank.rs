@@ -37,7 +37,7 @@ pub(super) fn rank(training: &Training, answer: &mut SuggestAnswer) {
         if group.source != Source::Grammar {
             continue;
         }
-        for s in &mut group.suggestions {
+        for s in group.suggestions.iter_mut().filter(|s| s.source.is_none()) {
             s.cost_units += training.penalty(&s.evidence);
         }
         group

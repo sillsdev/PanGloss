@@ -30,6 +30,10 @@ struct Config {
     keyboard: Option<String>,
     /// Also run every stream with the keyboard `costTable` of the layout the `keyboard` stream types on, interleaved request by request with the arm without it (#1052 slice 1).
     table: bool,
+    /// Training counts for `suggest` (#1341): a JSON object of word to count, or a TSV of word and count. A second `serve` holds the counts built from it and answers every typo beside the first, which holds none.
+    counts_from: Option<PathBuf>,
+    /// With counts, only words whose hash falls in one of this many buckets are typo targets, and they are left out of the counting: held-out words. 0 holds nothing out.
+    holdout: u64,
 }
 
 impl Config {
@@ -54,6 +58,10 @@ impl Config {
             baseline: num("SPELLER_MEASURE_BASELINE", 0) != 0,
             keyboard: std::env::var("SPELLER_MEASURE_KEYBOARD").ok(),
             table: num("SPELLER_MEASURE_TABLE", 0) != 0,
+            counts_from: std::env::var("SPELLER_MEASURE_COUNTS_FROM")
+                .ok()
+                .map(PathBuf::from),
+            holdout: num("SPELLER_MEASURE_HOLDOUT", 5),
         }
     }
 }
@@ -641,7 +649,7 @@ fn held_out(word: &str, cfg: &Config) -> bool {
     for b in word.nfc().collect::<String>().bytes() {
         h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
     }
-    cfg.holdout > 0 && h % cfg.holdout == 0
+    cfg.holdout > 0 && h.is_multiple_of(cfg.holdout)
 }
 
 /// Whether `word` may be a typo target: with counts and a hold-out, only a held-out word.
@@ -817,6 +825,8 @@ struct GrammarRow {
     baseline: bool,
     /// The `source` of the keyboard cost table the run sent; `None` for a run without one.
     table: Option<String>,
+    /// True for the run on the session that holds training counts (#1341).
+    counts: bool,
     accepted_corpus: usize,
     accepted_stem: usize,
     e1: Tier,
@@ -837,6 +847,8 @@ struct Arm {
     baseline: bool,
     /// The `costTable` the arm sends and its `source`.
     table: Option<(Value, String)>,
+    /// Asked of the session that holds training counts.
+    counts: bool,
 }
 
 /// Counts one answer into the tier of its arm.
@@ -906,6 +918,7 @@ fn run_tier(
     rng: &mut Rng,
     alphabet: &[String],
     pool: SubstitutionPool,
+    mut counted: Option<&mut Serve>,
 ) -> Vec<Tier> {
     let mut tiers: Vec<Tier> = arms
         .iter()
@@ -957,11 +970,13 @@ fn run_tier(
             if let Some((table, _)) = &arm.table {
                 req["costTable"] = table.clone();
             }
-            let a = serve.ask(req);
+            let a = match (arm.counts, counted.as_deref_mut()) {
+                (true, Some(other)) => other.ask(req),
+                _ => serve.ask(req),
+            };
             let ms = started.elapsed().as_secs_f64() * 1000.0;
             record(tier, &a, ms, original, tag.as_deref());
         }
-        side.latencies_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
     }
     for tier in &mut tiers {
         tier.latencies_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
@@ -1071,7 +1086,6 @@ fn measure(
             let mut pairs: Vec<&RealTypo> = list
                 .iter()
                 .filter(|r| (cfg.min_len..=cfg.max_len).contains(&units(&r.correct).len()))
-                .filter(|r| is_target(&r.correct, cfg))
                 .filter(|r| seen_pairs.insert((r.typo.clone(), r.correct.clone())))
                 .collect();
             for i in (1..pairs.len()).rev() {
@@ -1121,11 +1135,13 @@ fn measure(
     let mut arms = vec![Arm {
         baseline: false,
         table: None,
+        counts: false,
     }];
     if baseline_ok {
         arms.push(Arm {
             baseline: true,
             table: None,
+            counts: false,
         });
     }
     if cfg.table {
@@ -1133,11 +1149,31 @@ fn measure(
             Some(table) => arms.push(Arm {
                 baseline: false,
                 table: Some(table),
+                counts: false,
             }),
             None => println!(
                 "{name}: no table arm, there is no table for this keyboard (Tamil99 has none yet)"
             ),
         }
+    }
+    let mut counted = cfg.counts_from.as_ref().map(|_| {
+        let stats = build_counts(project, cfg);
+        let mut other = Serve::start(project);
+        let a = other.ask(json!({"op":"morphemeStats","path":stats.to_string_lossy()}));
+        println!(
+            "{name}: counts loaded, {} morphemes, {} groups, {} parsed tokens",
+            a["morphemes"], a["groups"], a["parsedTokens"]
+        );
+        assert!(a["loaded"] == true, "morphemeStats refused: {a}");
+        std::fs::remove_file(&stats).ok();
+        other
+    });
+    if counted.is_some() {
+        arms.push(Arm {
+            baseline: false,
+            table: None,
+            counts: true,
+        });
     }
     let mut rows = Vec::new();
     for (index, &stream) in streams.iter().enumerate() {
@@ -1149,10 +1185,10 @@ fn measure(
             &generated
         };
         let e1s = run_tier(
-            &mut serve, cases, stream, &typist, 1, &arms, cfg, &mut rng, &alphabet, pool,
+            &mut serve, cases, stream, &typist, 1, &arms, cfg, &mut rng, &alphabet, pool, counted.as_mut(),
         );
         let e2s = run_tier(
-            &mut serve, cases, stream, &typist, 2, &arms, cfg, &mut rng, &alphabet, pool,
+            &mut serve, cases, stream, &typist, 2, &arms, cfg, &mut rng, &alphabet, pool, counted.as_mut(),
         );
         for ((arm, e1), e2) in arms.iter().zip(e1s).zip(e2s) {
             for (label, t) in [("E1", &e1), ("E2", &e2)] {
@@ -1168,25 +1204,12 @@ fn measure(
                         .collect::<Vec<_>>()
                 );
             }
-            if with_counts.is_some() {
-                rows.push(GrammarRow {
-                    name: name.to_string(),
-                    stream,
-                    baseline,
-                    counts: true,
-                    accepted_corpus: accepted.iter().filter(|(_, c)| *c).count(),
-                    accepted_stem: accepted.iter().filter(|(_, c)| !*c).count(),
-                    e1: c1,
-                    e2: c2,
-                    load_start: load_start.clone(),
-                    load_end: load_end_at(()),
-                });
-            }
             rows.push(GrammarRow {
                 name: name.to_string(),
                 stream,
                 baseline: arm.baseline,
                 table: arm.table.as_ref().map(|(_, source)| source.clone()),
+                counts: arm.counts,
                 accepted_corpus: accepted.iter().filter(|(_, c)| *c).count(),
                 accepted_stem: accepted.iter().filter(|(_, c)| !*c).count(),
                 e1,
@@ -1243,6 +1266,9 @@ fn main_commit() -> String {
 
 /// What marks a row that is not the main run.
 fn arm_label(r: &GrammarRow) -> String {
+    if r.counts {
+        return " [counts]".to_string();
+    }
     match (&r.table, r.baseline) {
         (Some(source), _) => format!(" [table {source}]"),
         (None, true) => " [phonetic: false]".to_string(),
@@ -1253,9 +1279,9 @@ fn arm_label(r: &GrammarRow) -> String {
 /// For each run with a table, its numbers beside the same grammar, stream and edits without one: top-1, top-5, p50 and the deadline rate of both arms, which the arms measured request by request.
 fn table_comparison(rows: &[GrammarRow]) -> String {
     let mut out = String::new();
-    for with in rows.iter().filter(|r| r.table.is_some()) {
+    for with in rows.iter().filter(|r| r.table.is_some() && !r.counts) {
         let Some(without) = rows.iter().find(|r| {
-            r.name == with.name && r.stream == with.stream && r.table.is_none() && !r.baseline
+            r.name == with.name && r.stream == with.stream && r.table.is_none() && !r.baseline && !r.counts
         }) else {
             continue;
         };
@@ -1285,6 +1311,44 @@ fn table_comparison(rows: &[GrammarRow]) -> String {
     }
     format!(
         "\n## Keyboard cost table against none\n\nEach typo was asked twice back to back, in alternating order, once without a `costTable` and once with the table of the layout the `keyboard` stream types on (QWERTY: en-windows; AZERTY: fr-windows; no table for Tamil99). Judge a row only when both deadline rates are about 0%: a search the deadline cut short loses candidates in a load-dependent way.\n\n| grammar | stream | edits | typos | top-1 without | top-1 with | top-5 without | top-5 with | p50 ms without | p50 ms with | p50 change | deadline without | deadline with |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n{out}"
+    )
+}
+
+/// For each run on the counts session (#1341), its numbers beside the same grammar, stream and edits without one: top-1, top-5, p50 and the deadline rate of both arms, which the arms measured request by request.
+fn counts_comparison(rows: &[GrammarRow]) -> String {
+    let mut out = String::new();
+    for with in rows.iter().filter(|r| r.counts) {
+        let Some(without) = rows.iter().find(|r| {
+            r.name == with.name && r.stream == with.stream && r.table.is_none() && !r.baseline && !r.counts
+        }) else {
+            continue;
+        };
+        for (label, a, b) in [("1", &without.e1, &with.e1), ("2", &without.e2, &with.e2)] {
+            let p50 = |t: &Tier| percentile(&t.latencies_ms, 0.5);
+            let (p50a, p50b) = (p50(a), p50(b));
+            out += &format!(
+                "| {} | {} | {} | {} | {} | {} | {} | {} | {:.0} | {:.0} | {:+.1}% | {} | {} |\n",
+                with.name,
+                with.stream.label(),
+                label,
+                b.n,
+                pct(a.top1, a.n),
+                pct(b.top1, b.n),
+                pct(a.top5, a.n),
+                pct(b.top5, b.n),
+                p50a,
+                p50b,
+                100.0 * (p50b - p50a) / p50a,
+                pct(a.deadline, a.n),
+                pct(b.deadline, b.n),
+            );
+        }
+    }
+    if out.is_empty() {
+        return out;
+    }
+    format!(
+        "\n## Training counts against none\n\nEach typo was asked twice, in alternating order, of a session holding no counts and of one holding `morphemeStats` built from the language's own text, with the held-out words (the typo targets) left out of the counting. Judge a row only when both deadline rates are about 0%.\n\n| grammar | stream | edits | typos | top-1 without | top-1 with | top-5 without | top-5 with | p50 ms without | p50 ms with | p50 change | deadline without | deadline with |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n{out}"
     )
 }
 
@@ -1355,6 +1419,7 @@ fn render(rows: &[GrammarRow], cfg: &Config) -> String {
         }
     }
     out += &table_comparison(rows);
+    out += &counts_comparison(rows);
     out
 }
 
@@ -1395,6 +1460,8 @@ fn speller_measure_harness_runs_on_the_fixture_grammar() {
         baseline: true,
         keyboard: None,
         table: true,
+        counts_from: None,
+        holdout: 0,
     };
     let real = parse_real_typos(
         "# comment\nkt\tkat\t#_del1\nkaat\tkat\t#_add1\ntkaa\ttaka\t#_trans\nnone\ttaka\n",
@@ -1449,6 +1516,8 @@ fn tamil99_has_no_table_arm_and_has_sign_keys() {
         baseline: false,
         keyboard: None,
         table: true,
+        counts_from: None,
+        holdout: 0,
     };
     assert!(keyboard_table(&cfg, "tam").is_none());
     assert!(keyboard_table(&cfg, "swh").is_some());
@@ -1501,6 +1570,8 @@ fn real_stream_runs_only_on_the_sme_tag() {
         baseline: false,
         keyboard: None,
         table: false,
+        counts_from: None,
+        holdout: 0,
     };
     let real = parse_real_typos("kt\tkat\t#_del1\n");
     let rows = measure(
@@ -1621,6 +1692,8 @@ fn keyboard_stream_repeats_its_numbers_for_a_seed() {
             baseline: false,
             keyboard: keyboard.map(str::to_string),
             table: false,
+            counts_from: None,
+            holdout: 0,
         };
         measure(
             "fixture",
@@ -1655,7 +1728,7 @@ fn stream_names_parse() {
 }
 
 #[test]
-#[ignore = "lane measurement of local grammars; streams: SPELLER_MEASURE_STREAMS=uniform,own-pairs,phonetic,mixed,real,keyboard (keyboard layout: SPELLER_MEASURE_KEYBOARD=qwerty|azerty|tamil99; real fetches the typo list by rust/tools/fetch-sme-typos.ps1, or reads SPELLER_MEASURE_REAL_TYPOS; it skips with a message when neither works); SPELLER_MEASURE_BASELINE=1 also runs every stream with phonetic: false; SPELLER_MEASURE_TABLE=1 also asks every typo with the keyboard cost table of the stream's layout (not for tamil99), request by request beside the run without; SPELLER_MEASURE_NO_DEADLINE=1 sets the 10 s request timeout (the most the engine allows); real runs only on a grammar whose language tag is sme, as name or name@lang; runner: SPELLER_MEASURE=tam=<fwdata>,swh=<fwdata>,sme=<fwdata>:<words.tsv> rust/tools/pg.ps1 -Mode test -Package pg-cli -Filter speller_measure_rig --features pg-cli/foma-tools -- --ignored"]
+#[ignore = "lane measurement of local grammars; streams: SPELLER_MEASURE_STREAMS=uniform,own-pairs,phonetic,mixed,real,keyboard (keyboard layout: SPELLER_MEASURE_KEYBOARD=qwerty|azerty|tamil99; real fetches the typo list by rust/tools/fetch-sme-typos.ps1, or reads SPELLER_MEASURE_REAL_TYPOS; it skips with a message when neither works); SPELLER_MEASURE_BASELINE=1 also runs every stream with phonetic: false; SPELLER_MEASURE_TABLE=1 also asks every typo with the keyboard cost table of the stream's layout (not for tamil99), request by request beside the run without; SPELLER_MEASURE_COUNTS_FROM=<json or tsv of word and count> also asks every typo of a second session holding counts built from it, with SPELLER_MEASURE_HOLDOUT (default 5) buckets held out; SPELLER_MEASURE_NO_DEADLINE=1 sets the 10 s request timeout (the most the engine allows); real runs only on a grammar whose language tag is sme, as name or name@lang; runner: SPELLER_MEASURE=tam=<fwdata>,swh=<fwdata>,sme=<fwdata>:<words.tsv> rust/tools/pg.ps1 -Mode test -Package pg-cli -Filter speller_measure_rig --features pg-cli/foma-tools -- --ignored"]
 fn speller_measure_rig() {
     let spec = std::env::var("SPELLER_MEASURE").expect("SPELLER_MEASURE=name=path[:words.tsv],...");
     let cfg = Config::from_env();
