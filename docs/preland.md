@@ -33,6 +33,7 @@ before a release. A light preland that passes can still fail in the queue; that 
 | `tool-tests` | Windows job, `tools/tests/run-all.ps1` (CI runs all of them) | diff touches a path a script reads: `rust/tools/`, `.github/`, root docs, crate manifests and `tests/` (`PrelandToolTestRoots`); the slow `release-*.tests.ps1` only for `release.ps1`, a release test or the harness |
 | `wordmaker-parity` | `build + test` nextest (a pg-analyzer test) | analysis or pin diff |
 | `conformance` | `build + test`, `run-conformance.sh` | analysis, fixture or pin diff |
+| `motif-contract` | the `motif_contract` test of `FST build + test (required)`, which needs `pg-cli/foma-tools` | by default when pg-cli or pg-service changed and `pg-cli-gates` does not run (#1346) |
 | `pg-cli-gates` | `FST build + test (required)`, always in merge_group | `-Full`; `conformance_fixtures_gate` also runs by default on a conformance pin or fixture diff (#796) |
 | `stats-manifest` | `build + test` and FST nextest | `-Full` |
 
@@ -43,3 +44,13 @@ sits at the staged pin.
 
 Tools-only diff, load 60: light 579 s wall (fmt 11 s, clippy 169 s, source guards 224 s, tool tests 577 s in
 parallel); `-Full` 2585 s (FST gates 1388 s). Observations, not a bound.
+
+## Failures are visible (#1346)
+
+`pg.ps1 -Mode preland` passes the inner `stile run` output through to its own output, so a redirected run holds the
+failed check's `FAIL` row. The full report is also saved to `~/.cache/pangloss/preland-reports/preland-<head8>-<time>.log`
+(newest 20 kept, `latest.log` the newest; `PANGLOSS_PRELAND_REPORTS=<dir>` moves it; no environment, secrets masked).
+The last line of the outer process names the exit code (42 a check failed, 43 a wait timed out), the failed or
+timed-out checks and that path.
+
+The WASM API signature check (`check-wasm-api.js`) is not in preland: it needs a wasm32 build and wasm-bindgen 0.2.126.
