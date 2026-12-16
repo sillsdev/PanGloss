@@ -489,9 +489,10 @@ fn after_the_tier_floor_counts_keep_cost_order_equal_to_the_order_sent_within_ma
             "cost order: {sent:?}"
         );
         if let Some(m) = max_cost {
+            // Only a base cost the search sent may stand above maxCost.
             assert!(
                 sent.iter()
-                    .all(|s| s.1 <= m.max(800_000) || s.1 == 1_200_000),
+                    .all(|s| s.1 <= m || s.1 == 1_200_000),
                 "{sent:?}"
             );
         }
