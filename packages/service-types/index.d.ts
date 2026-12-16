@@ -593,7 +593,7 @@ export type Request =
        */
       language?: string | null;
       /**
-       * A CLDR layout id, as listed in `interfaces.serveOps.keyboardCostTable.layouts` of `pangloss --describe` (`fr-windows`, `de-osx`). Not with `language`.
+       * A CLDR layout id, as listed in `interfaces.serveOps.keyboardCostTable.layouts` of `pangloss --describe` (`fr-windows`, `de-osx`). Not with `language`. The op is absent from the wasm and ffi builds, which answer `unknown_op`.
        */
       layout?: string | null;
       /**

@@ -4033,7 +4033,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "A `keyboardCostTable` request: at most one of `layout` and `language`; neither means US QWERTY.",
+          "description": "A `keyboardCostTable` request: at most one of `layout` and `language`; neither means US QWERTY. The wasm and ffi builds lack the op and answer `unknown_op`.",
           "properties": {
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
@@ -4049,7 +4049,7 @@
             },
             "layout": {
               "default": null,
-              "description": "A CLDR layout id, as listed in `interfaces.serveOps.keyboardCostTable.layouts` of `pangloss --describe` (`fr-windows`, `de-osx`). Not with `language`.",
+              "description": "A CLDR layout id, as listed in `interfaces.serveOps.keyboardCostTable.layouts` of `pangloss --describe` (`fr-windows`, `de-osx`). Not with `language`. The op is absent from the wasm and ffi builds, which answer `unknown_op`.",
               "type": [
                 "string",
                 "null"

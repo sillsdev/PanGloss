@@ -16,12 +16,12 @@ const ERROR_CODES: [&str; 3] = ["bad_request", "unknown_keyboard", "internal"];
 /// The longest `layout` or `language` the op reads, in characters; a longer one cannot name anything.
 const MAX_NAME_CHARS: usize = 64;
 
-/// A `keyboardCostTable` request: at most one of `layout` and `language`; neither means US QWERTY.
+/// A `keyboardCostTable` request: at most one of `layout` and `language`; neither means US QWERTY. The wasm and ffi builds lack the op and answer `unknown_op`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct KeyboardCostTableRequest {
-    /// A CLDR layout id, as listed in `interfaces.serveOps.keyboardCostTable.layouts` of `pangloss --describe` (`fr-windows`, `de-osx`). Not with `language`.
+    /// A CLDR layout id, as listed in `interfaces.serveOps.keyboardCostTable.layouts` of `pangloss --describe` (`fr-windows`, `de-osx`). Not with `language`. The op is absent from the wasm and ffi builds, which answer `unknown_op`.
     #[serde(default)]
     pub layout: Option<String>,
     /// A BCP 47 tag; PanGloss picks that language's default layout (full tag, then language-region, then language). Not with `layout`. A tag with no layout is `unknown_keyboard`.
