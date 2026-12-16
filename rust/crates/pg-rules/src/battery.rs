@@ -40,6 +40,15 @@ fn same_source(a: &Option<Rc<Word>>, b: &Option<Rc<Word>>) -> bool {
     }
 }
 
+impl BatteryWord {
+    pub(crate) fn as_delta(&self) -> Option<&DeltaWord> {
+        match self {
+            BatteryWord::Delta(delta) => Some(delta),
+            BatteryWord::Whole(_) => None,
+        }
+    }
+}
+
 impl DeltaWord {
     /// `w` as a delta against `input`, or `None` when rebuilding from `input` would not give `w` back exactly.
     pub(crate) fn of(w: &Word, input: &Word) -> Option<Self> {
@@ -96,6 +105,27 @@ impl DeltaWord {
             final_template_state: *final_template_state,
             trace: crate::trace::TraceOverride::from_word(*trace),
         })
+    }
+
+    /// A hash that agrees between allomorph twins (see `is_twin_of`).
+    pub(crate) fn twin_hash(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut state = rustc_hash::FxHasher::default();
+        self.shape.hash(&mut state);
+        self.syn_fs.hash(&mut state);
+        self.mrule_app_index.hash(&mut state);
+        self.final_template_state.hash(&mut state);
+        self.trail.rules_hash(&mut state);
+        state.finish()
+    }
+
+    /// Whether the two differ at most in the allomorph each of their trail's slots chose: the same shape, syntactic features, rule position, template state and rule in every trail step. Both are taken against the same input.
+    pub(crate) fn is_twin_of(&self, other: &DeltaWord) -> bool {
+        self.mrule_app_index == other.mrule_app_index
+            && self.final_template_state == other.final_template_state
+            && self.shape == other.shape
+            && self.syn_fs == other.syn_fs
+            && self.trail.same_rules(&other.trail)
     }
 
     pub(crate) fn key_fields<'a>(&'a self, input: &'a Word) -> KeyFields<'a> {

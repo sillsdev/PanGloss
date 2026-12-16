@@ -43,7 +43,8 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
         let in_key = input.dedup_key();
         // The battery's buffer is given back as this loop empties it.
         let (batch, _memory) = self.run_template_batch(input);
-        for t in Releasing::new(batch) {
+        let mut twins = super::twins::Twins::of(&batch);
+        for (at, t) in Releasing::new(batch).enumerate() {
             if self.budget.word_capped() {
                 self.cut(&t.into_word(input));
                 break;
@@ -53,18 +54,25 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
             }
             let t = t.into_word(input);
             let changed = t.dedup_key() != in_key;
-            match self.order {
-                MorphRuleOrder::Linear => {
-                    self.apply_mrules(&t, &mut *sink);
-                    if changed {
-                        sink.push(t);
-                    }
+            if !self.run_battery_word(&mut twins, at, &t, changed, &mut *sink) {
+                break;
+            }
+        }
+    }
+
+    /// Search below one battery word: the rules the order applies to it, then the word itself when the templates changed it.
+    pub(super) fn run_member(&self, t: &Word, changed: bool, sink: &mut WordSink<'_>) {
+        match self.order {
+            MorphRuleOrder::Linear => {
+                self.apply_mrules(t, &mut *sink);
+                if changed {
+                    sink.push(t.clone());
                 }
-                MorphRuleOrder::Unordered => {
-                    if changed {
-                        self.apply_mrules(&t, &mut *sink);
-                        sink.push(t);
-                    }
+            }
+            MorphRuleOrder::Unordered => {
+                if changed {
+                    self.apply_mrules(t, &mut *sink);
+                    sink.push(t.clone());
                 }
             }
         }

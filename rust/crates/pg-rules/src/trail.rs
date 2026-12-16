@@ -13,6 +13,9 @@ use std::rc::Rc;
 
 use pg_grammar_model::model::{AllomorphId, MRuleId};
 
+/// One step of a trail: rule, allomorph and whether it occupies a slot.
+pub(crate) type TrailStep = (Option<MRuleId>, Option<AllomorphId>, bool);
+
 /// The unapplication history; cloning shares every step.
 /// A handle into this thread's step slab; 0 is the empty trail.
 #[derive(Default)]
@@ -327,6 +330,66 @@ impl Trail {
             }
             None
         })
+    }
+
+    /// Whether both trails hold the same rules in the same steps, whatever allomorph each slot chose.
+    pub(crate) fn same_rules(&self, other: &Trail) -> bool {
+        SLAB.with(|slab| {
+            let slab = slab.borrow();
+            let (mut a, mut b) = (self.0, other.0);
+            while a != 0 && b != 0 {
+                let (x, y) = (slab.get(a), slab.get(b));
+                if x.rule() != y.rule() || x.is_slot() != y.is_slot() {
+                    return false;
+                }
+                a = x.parent;
+                b = y.parent;
+            }
+            a == b
+        })
+    }
+
+    /// A hash of the steps' rules, equal for trails `same_rules` calls equal.
+    pub(crate) fn rules_hash(&self, state: &mut impl Hasher) {
+        SLAB.with(|slab| {
+            let slab = slab.borrow();
+            let mut node = self.0;
+            while node != 0 {
+                let step = slab.get(node);
+                (step.rule(), step.is_slot()).hash(state);
+                node = step.parent;
+            }
+        });
+    }
+
+    /// The steps added after `base`, oldest first as (rule, allomorph, is slot), or `None` when this trail does not extend `base`.
+    pub(crate) fn steps_since(&self, base: &Trail) -> Option<Vec<TrailStep>> {
+        SLAB.with(|slab| {
+            let slab = slab.borrow();
+            let mut steps = Vec::new();
+            let mut node = self.0;
+            while node != base.0 {
+                if node == 0 {
+                    return None;
+                }
+                let step = slab.get(node);
+                steps.push((step.rule(), step.allomorph(), step.is_slot()));
+                node = step.parent;
+            }
+            steps.reverse();
+            Some(steps)
+        })
+    }
+
+    /// Appends steps taken from `steps_since`.
+    pub(crate) fn push_steps(&mut self, steps: &[TrailStep]) {
+        for &(rule, allomorph, is_slot) in steps {
+            match (is_slot, rule) {
+                (true, _) => self.push(rule, allomorph),
+                (false, Some(rule)) => self.push_count_only(rule),
+                (false, None) => unreachable!("a count-only step always names its rule"),
+            }
+        }
     }
 
     /// Every rule's unapplication count.

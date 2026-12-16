@@ -32,6 +32,9 @@ mod required_slots;
 #[cfg(test)]
 mod shape_graph_tests;
 mod templates;
+pub mod twins;
+#[cfg(test)]
+mod twins_tests;
 
 use final_template_policy::analysis_state_after_mrule;
 
