@@ -1,12 +1,14 @@
 //! Speller 1.0 measurement (#1059): typo recall, latency, incomplete and screen rejection rate per grammar, counts and timings only.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::OnceLock;
 use std::time::Instant;
 
 use serde_json::{json, Value};
+use unicode_normalization::char::canonical_combining_class;
 use unicode_normalization::UnicodeNormalization;
 
 const BIN: &str = env!("CARGO_BIN_EXE_pangloss");
@@ -24,6 +26,8 @@ struct Config {
     seed: u64,
     /// Also run every stream with `phonetic: false` (the baseline without the phonetic tiers).
     baseline: bool,
+    /// The layout the `keyboard` stream types on: `qwerty`, `azerty` or `tamil99`; by default `tamil99` for a `tam` grammar and `qwerty` for any other.
+    keyboard: Option<String>,
 }
 
 impl Config {
@@ -41,6 +45,7 @@ impl Config {
             timeout_ms: num("SPELLER_MEASURE_TIMEOUT_MS", 10_000),
             seed: num("SPELLER_MEASURE_SEED", 1059),
             baseline: num("SPELLER_MEASURE_BASELINE", 0) != 0,
+            keyboard: std::env::var("SPELLER_MEASURE_KEYBOARD").ok(),
         }
     }
 }
@@ -60,40 +65,148 @@ impl Rng {
     }
 }
 
-/// Hook for keyboard-weighted typos (#1058): the letters a substitution or insertion may use for `from`, with weights. The default is uniform over the grammar's own alphabet.
-type SubstitutionPool = fn(from: Option<char>, alphabet: &[char]) -> Vec<(char, u32)>;
-
-fn uniform_pool(_from: Option<char>, alphabet: &[char]) -> Vec<(char, u32)> {
-    alphabet.iter().map(|c| (*c, 1)).collect()
+/// A letter as the typist sees it: a base character with its combining marks, in NFD (the same unit definition as `candidates::units` in pg-service, kept here so the measurement does not depend on the code under test). A Tamil consonant with its pulli is one unit.
+fn is_mark(c: char) -> bool {
+    canonical_combining_class(c) != 0
+        || matches!(c as u32, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
 }
 
-fn pick(rng: &mut Rng, pool: Vec<(char, u32)>, not: Option<char>) -> char {
-    let pool: Vec<_> = pool.into_iter().filter(|(c, _)| Some(*c) != not).collect();
+/// The units of a word, which is turned to NFD first.
+fn units(word: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for c in word.nfd() {
+        match out.last_mut() {
+            Some(last) if is_mark(c) => last.push(c),
+            _ => out.push(c.to_string()),
+        }
+    }
+    out
+}
+
+/// A word the harness may start from: letters and the marks that go with them.
+fn is_word_text(w: &str) -> bool {
+    w.chars().all(|c| c.is_alphabetic() || is_mark(c))
+}
+
+/// Hook for keyboard-weighted typos (#1058): the units a substitution may use for `from`, with weights. For an insertion `from` is the unit next to the place, so a keyboard pool can slip from a neighbouring key. An empty answer means the pool knows no neighbour, and the typo falls back to uniform. The default is uniform over the grammar's own alphabet.
+type SubstitutionPool = fn(from: Option<&str>, alphabet: &[String]) -> Vec<(String, u32)>;
+
+fn uniform_pool(_from: Option<&str>, alphabet: &[String]) -> Vec<(String, u32)> {
+    alphabet.iter().map(|c| (c.clone(), 1)).collect()
+}
+
+/// Key adjacency written by hand in `tests/data/keyboard_adjacency.tsv`: layout, key, neighbours. Nothing in it comes from a cost-table builder.
+fn adjacency() -> &'static HashMap<String, HashMap<char, Vec<char>>> {
+    static TABLE: OnceLock<HashMap<String, HashMap<char, Vec<char>>>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut out: HashMap<String, HashMap<char, Vec<char>>> = HashMap::new();
+        for line in include_str!("data/keyboard_adjacency.tsv").lines() {
+            if line.starts_with('#') || line.trim().is_empty() {
+                continue;
+            }
+            let mut f = line.split('\t');
+            let (layout, key, near) = (f.next().unwrap(), f.next().unwrap(), f.next().unwrap());
+            out.entry(layout.to_string())
+                .or_default()
+                .insert(key.chars().next().unwrap(), near.chars().collect());
+        }
+        out
+    })
+}
+
+/// The units a slip from `from` reaches on `layout`: each neighbour of its base key, carrying the marks of `from` (a mark is typed after the base, so a slip of the base keeps it). Only the base key slips; a slip of a vowel sign on its own key is not modelled.
+fn adjacent_pool(layout: &str, from: Option<&str>) -> Vec<(String, u32)> {
+    let Some(from) = from else { return Vec::new() };
+    let mut chars = from.chars();
+    let Some(base) = chars.next() else {
+        return Vec::new();
+    };
+    let marks: String = chars.collect();
+    let base = base.to_lowercase().next().unwrap_or(base);
+    adjacency()[layout]
+        .get(&base)
+        .map(|near| near.iter().map(|n| (format!("{n}{marks}"), 1)).collect())
+        .unwrap_or_default()
+}
+
+fn qwerty_pool(from: Option<&str>, _alphabet: &[String]) -> Vec<(String, u32)> {
+    adjacent_pool("qwerty", from)
+}
+
+fn azerty_pool(from: Option<&str>, _alphabet: &[String]) -> Vec<(String, u32)> {
+    adjacent_pool("azerty", from)
+}
+
+fn tamil99_pool(from: Option<&str>, _alphabet: &[String]) -> Vec<(String, u32)> {
+    adjacent_pool("tamil99", from)
+}
+
+/// The pool the `keyboard` stream uses: the named layout, else Tamil99 for a `tam` grammar and QWERTY for any other.
+fn keyboard_pool(cfg: &Config, lang: &str) -> SubstitutionPool {
+    match cfg
+        .keyboard
+        .as_deref()
+        .unwrap_or(if lang == "tam" { "tamil99" } else { "qwerty" })
+    {
+        "qwerty" => qwerty_pool,
+        "azerty" => azerty_pool,
+        "tamil99" => tamil99_pool,
+        other => panic!("unknown keyboard layout {other:?}"),
+    }
+}
+
+/// A pick from the pool without `not`; uniform over the alphabet when the pool has nothing.
+fn pick(
+    rng: &mut Rng,
+    pool: Vec<(String, u32)>,
+    alphabet: &[String],
+    not: Option<&str>,
+) -> Option<String> {
+    let live = |p: Vec<(String, u32)>| -> Vec<(String, u32)> {
+        p.into_iter().filter(|(c, _)| Some(c.as_str()) != not).collect()
+    };
+    let mut pool = live(pool);
+    if pool.is_empty() {
+        pool = live(uniform_pool(None, alphabet));
+    }
     let total: u64 = pool.iter().map(|(_, w)| u64::from(*w)).sum();
-    let mut at = rng.next() % total.max(1);
+    if total == 0 {
+        return None;
+    }
+    let mut at = rng.next() % total;
     for (c, w) in &pool {
         if at < u64::from(*w) {
-            return *c;
+            return Some(c.clone());
         }
         at -= u64::from(*w);
     }
-    pool[0].0
+    None
 }
 
-/// One edit: substitution, deletion, insertion or adjacent transposition.
-fn one_edit(rng: &mut Rng, word: &[char], alphabet: &[char], pool: SubstitutionPool) -> Vec<char> {
+/// One edit over units: substitution, deletion, insertion or adjacent transposition. When no letter can be chosen the word is returned unchanged, and the caller rejects it as no typo.
+fn one_edit(
+    rng: &mut Rng,
+    word: &[String],
+    alphabet: &[String],
+    pool: SubstitutionPool,
+) -> Vec<String> {
     let mut w = word.to_vec();
     match rng.below(4) {
         0 => {
             let i = rng.below(w.len());
-            w[i] = pick(rng, pool(Some(w[i]), alphabet), Some(w[i]));
+            if let Some(u) = pick(rng, pool(Some(&w[i]), alphabet), alphabet, Some(&w[i])) {
+                w[i] = u;
+            }
         }
         1 => {
             w.remove(rng.below(w.len()));
         }
         2 => {
             let i = rng.below(w.len() + 1);
-            w.insert(i, pick(rng, pool(None, alphabet), None));
+            let beside = if i > 0 { w.get(i - 1) } else { w.get(i) };
+            if let Some(u) = pick(rng, pool(beside.map(String::as_str), alphabet), alphabet, None) {
+                w.insert(i, u);
+            }
         }
         _ => {
             let i = rng.below(w.len() - 1);
@@ -103,8 +216,8 @@ fn one_edit(rng: &mut Rng, word: &[char], alphabet: &[char], pool: SubstitutionP
     w
 }
 
-/// Optimal-string-alignment distance: Damerau-Levenshtein with adjacent transposition.
-fn osa(a: &[char], b: &[char]) -> usize {
+/// Optimal-string-alignment distance: Damerau-Levenshtein with adjacent transposition, over units.
+fn osa<T: PartialEq>(a: &[T], b: &[T]) -> usize {
     let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
     for (i, row) in d.iter_mut().enumerate() {
         row[0] = i;
@@ -126,7 +239,7 @@ fn osa(a: &[char], b: &[char]) -> usize {
     d[a.len()][b.len()]
 }
 
-/// How typos are made. `Uniform` is the control; `OwnPairs` swaps by the grammar's own phonetic pairs, so it is a coverage ceiling, not an independent test; `Phonetic` swaps by a test-only table of sound neighbours; `Mixed` is a phonetic swap, half of the time followed by a uniform edit; `Real` replays GiellaLT's recorded misspellings.
+/// How typos are made. `Uniform` is the control; `Keyboard` makes one-edit slips between keys that touch on a hand-written layout (substitution and insertion by a neighbour of the key meant); `OwnPairs` swaps by the grammar's own phonetic pairs, so it is a coverage ceiling, not an independent test; `Phonetic` swaps by a test-only table of sound neighbours; `Mixed` is a phonetic swap, half of the time followed by a uniform edit; `Real` replays GiellaLT's recorded misspellings.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 enum Stream {
     Uniform,
@@ -134,15 +247,17 @@ enum Stream {
     Phonetic,
     Mixed,
     Real,
+    Keyboard,
 }
 
 impl Stream {
-    const ALL: [Stream; 5] = [
+    const ALL: [Stream; 6] = [
         Stream::Uniform,
         Stream::OwnPairs,
         Stream::Phonetic,
         Stream::Mixed,
         Stream::Real,
+        Stream::Keyboard,
     ];
 
     fn name(self) -> &'static str {
@@ -152,6 +267,7 @@ impl Stream {
             Stream::Phonetic => "phonetic",
             Stream::Mixed => "mixed",
             Stream::Real => "real",
+            Stream::Keyboard => "keyboard",
         }
     }
 
@@ -376,6 +492,8 @@ const REAL_TYPO_LANG: &str = "sme";
 struct Typist {
     own: Vec<(String, String)>,
     neighbours: Vec<(String, String)>,
+    /// The pool of the `keyboard` stream.
+    keyboard: SubstitutionPool,
 }
 
 impl Typist {
@@ -384,14 +502,14 @@ impl Typist {
         &self,
         stream: Stream,
         rng: &mut Rng,
-        word: &[char],
+        word: &[String],
         edits: u64,
-        alphabet: &[char],
+        alphabet: &[String],
         pool: SubstitutionPool,
-    ) -> Option<Vec<char>> {
-        let text: String = word.iter().collect();
+    ) -> Option<Vec<String>> {
+        let text: String = word.concat();
         let swapped = |swaps: &[(String, String)], rng: &mut Rng| {
-            segment_typo(rng, &text, swaps).map(|t| t.chars().collect::<Vec<char>>())
+            segment_typo(rng, &text, swaps).map(|t| units(&t))
         };
         match stream {
             Stream::Uniform => {
@@ -410,6 +528,13 @@ impl Typist {
                 } else {
                     one_edit(rng, &t, alphabet, pool)
                 })
+            }
+            Stream::Keyboard => {
+                let mut t = one_edit(rng, word, alphabet, self.keyboard);
+                if edits == 2 {
+                    t = one_edit(rng, &t, alphabet, self.keyboard);
+                }
+                Some(t)
             }
             Stream::Real => None,
         }
@@ -560,6 +685,9 @@ struct Tier {
     n: usize,
     top1: usize,
     top5: usize,
+    /// Sum of the 1-based rank of the target over the requests that returned it, and how many did.
+    rank_sum: usize,
+    ranked: usize,
     latencies_ms: Vec<f64>,
     deadline: usize,
     more_behind: usize,
@@ -615,7 +743,7 @@ fn run_tier(
     baseline: bool,
     cfg: &Config,
     rng: &mut Rng,
-    alphabet: &[char],
+    alphabet: &[String],
     pool: SubstitutionPool,
 ) -> Tier {
     let mut tier = Tier {
@@ -624,12 +752,12 @@ fn run_tier(
     };
     for case in cases {
         let original = &case.original;
-        let chars: Vec<char> = original.chars().collect();
+        let chars = units(original);
         let mut typo = None;
         let tag = case.recorded.as_ref().map(|(_, t)| t.clone());
         for _ in 0..20 {
-            let t: Vec<char> = match &case.recorded {
-                Some((t, _)) => t.chars().collect(),
+            let t: Vec<String> = match &case.recorded {
+                Some((t, _)) => units(t),
                 None => match typist.typo(stream, rng, &chars, edits, alphabet, pool) {
                     Some(t) => t,
                     None => {
@@ -640,9 +768,9 @@ fn run_tier(
             };
             if !t.is_empty()
                 && osa(&chars, &t) as u64 == edits
-                && !serve.accepted(&[t.iter().collect()])[0]
+                && !serve.accepted(&[t.concat().nfc().collect()])[0]
             {
-                typo = Some(t.iter().collect::<String>());
+                typo = Some(t.concat().nfc().collect::<String>());
                 break;
             }
             if case.recorded.is_some() {
@@ -695,6 +823,10 @@ fn run_tier(
             );
             *tier.found_by.entry(key).or_default() += 1;
         }
+        if let Some(i) = at {
+            tier.rank_sum += i + 1;
+            tier.ranked += 1;
+        }
         tier.top1 += usize::from(at == Some(0));
         tier.top5 += usize::from(at.is_some_and(|i| i < 5));
         if let Some(tag) = tag {
@@ -733,8 +865,7 @@ fn measure(
             .drain(..)
             .map(|w| w.nfc().collect::<String>())
             .filter(|w| {
-                (cfg.min_len..=cfg.max_len).contains(&w.chars().count())
-                    && w.chars().all(char::is_alphabetic)
+                (cfg.min_len..=cfg.max_len).contains(&units(w).len()) && is_word_text(w)
             })
             .filter(|w| seen.insert(w.clone()))
             .collect();
@@ -752,9 +883,9 @@ fn measure(
             }
         }
     }
-    let mut alphabet: Vec<char> = accepted
+    let mut alphabet: Vec<String> = accepted
         .iter()
-        .flat_map(|(w, _)| w.chars())
+        .flat_map(|(w, _)| units(w))
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
@@ -779,6 +910,7 @@ fn measure(
             Vec::new()
         },
         neighbours: sound_neighbour_swaps(),
+        keyboard: keyboard_pool(cfg, lang),
     };
     let generated: Vec<Case> = originals
         .iter()
@@ -792,7 +924,7 @@ fn measure(
             let mut seen_pairs = HashSet::new();
             let mut pairs: Vec<&RealTypo> = list
                 .iter()
-                .filter(|r| (cfg.min_len..=cfg.max_len).contains(&r.correct.chars().count()))
+                .filter(|r| (cfg.min_len..=cfg.max_len).contains(&units(&r.correct).len()))
                 .filter(|r| seen_pairs.insert((r.typo.clone(), r.correct.clone())))
                 .collect();
             for i in (1..pairs.len()).rev() {
@@ -896,6 +1028,15 @@ fn load_one_minute() -> String {
         .unwrap_or_else(|| "n/a".to_string())
 }
 
+/// Mean 1-based rank of the target over the requests that returned it, `-` when none did.
+fn mean_rank(t: &Tier) -> String {
+    if t.ranked == 0 {
+        "-".to_string()
+    } else {
+        format!("{:.2}", t.rank_sum as f64 / t.ranked as f64)
+    }
+}
+
 fn pct(a: usize, b: usize) -> String {
     format!(
         "{:.1}%",
@@ -925,10 +1066,10 @@ fn main_commit() -> String {
 fn render(rows: &[GrammarRow], cfg: &Config) -> String {
     let cores = std::thread::available_parallelism().map_or(0, |n| n.get());
     let mut out = format!(
-        "# Speller measurement (#1059)\n\nCounts and timings only; no word forms. Measured on the PanGloss main commit `{}` (this branch's merge base). Grammars are measured one at a time against `pangloss serve` defaults, on a {cores}-core host that was not idle: the `load` column is the 1-minute load average when that grammar started and finished, and absolute ms are inflated by it. Seed {}, request timeout {} ms, at most {MAX_SUGGESTIONS} suggestions, one warm-up request per grammar so the screen is built, uniform typo weights (keyboard weighting is the `SubstitutionPool` hook, #1058).\n\n- Streams: `uniform` is the control; `own-pairs` swaps by the grammar's own phonetic pairs (a coverage ceiling); `phonetic` swaps by a test-only table of sound neighbours whose digraph and doubled-vowel rows (sh, ch, ph, th, kh, ng, aa, ee, oo) overlap the grammar's multigraph and geminate pair sources and whose sources are: {SOUND_NEIGHBOUR_SOURCES}; `mixed` is a phonetic swap, half the time plus a uniform edit; `real` replays recorded North Sami misspellings and runs only on a grammar tagged `sme`. A multigraph swap is two character edits, so at edits 1 the `phonetic`, `own-pairs` and `mixed` rows hold only single-character swaps. `no swap` counts words the stream had no applicable change for (no typo made); it is the part of the sample that did not shrink silently.\n- `deadline`: the search stopped on the request timeout. `more behind`: it stopped incomplete for another reason, in practice a full suggestion list with more candidates behind it. A search that neither stopped is complete.\n- `screen rejection` is screened-out over candidates reached before the search stopped, including case and diacritic candidates; on a search the deadline cut short it describes the cheap prefix of the candidate order.\n- `budget p50` compares the p50 with the #919 budget (E1 0.3 s, E2 1 s); with the timeout above the budget, a deadline-bound search is distinguishable from a slow one.\n\n",
+        "# Speller measurement (#1059)\n\nCounts and timings only; no word forms. Measured on the PanGloss main commit `{}` (this branch's merge base). Grammars are measured one at a time against `pangloss serve` defaults, on a {cores}-core host that was not idle: the `load` column is the 1-minute load average when that grammar started and finished, and absolute ms are inflated by it. Seed {}, request timeout {} ms, at most {MAX_SUGGESTIONS} suggestions, one warm-up request per grammar so the screen is built, uniform typo weights except the `keyboard` stream. An edit is one unit, a base letter with its marks (a Tamil consonant with its pulli is one unit), and the distance is counted over units (#1351). `mean rank` is the mean 1-based rank of the target over the requests that returned it.\n\n- Streams: `keyboard` slips a key for a neighbour on a hand-written QWERTY, AZERTY or Tamil99 adjacency fixture (Tamil99 for a `tam` grammar, else QWERTY, or `SPELLER_MEASURE_KEYBOARD`), written independently of any cost-table builder; `uniform` is the control; `own-pairs` swaps by the grammar's own phonetic pairs (a coverage ceiling); `phonetic` swaps by a test-only table of sound neighbours whose digraph and doubled-vowel rows (sh, ch, ph, th, kh, ng, aa, ee, oo) overlap the grammar's multigraph and geminate pair sources and whose sources are: {SOUND_NEIGHBOUR_SOURCES}; `mixed` is a phonetic swap, half the time plus a uniform edit; `real` replays recorded North Sami misspellings and runs only on a grammar tagged `sme`. A multigraph swap is two character edits, so at edits 1 the `phonetic`, `own-pairs` and `mixed` rows hold only single-character swaps. `no swap` counts words the stream had no applicable change for (no typo made); it is the part of the sample that did not shrink silently.\n- `deadline`: the search stopped on the request timeout. `more behind`: it stopped incomplete for another reason, in practice a full suggestion list with more candidates behind it. A search that neither stopped is complete.\n- `screen rejection` is screened-out over candidates reached before the search stopped, including case and diacritic candidates; on a search the deadline cut short it describes the cheap prefix of the candidate order.\n- `budget p50` compares the p50 with the #919 budget (E1 0.3 s, E2 1 s); with the timeout above the budget, a deadline-bound search is distinguishable from a slow one.\n\n",
         main_commit(), cfg.seed, cfg.timeout_ms
     );
-    out += "| grammar | stream | edits | accepted words (corpus/stem) | typos | no swap | top-1 | top-5 | p50 ms | p99 ms | deadline | more behind | skipped | screen used | screen unavailable | screen refused | screen rejection | budget p50 | load |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n";
+    out += "| grammar | stream | edits | accepted words (corpus/stem) | typos | no swap | top-1 | top-5 | mean rank | p50 ms | p99 ms | deadline | more behind | skipped | screen used | screen unavailable | screen refused | screen rejection | budget p50 | load |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n";
     let stream_label = |r: &GrammarRow| {
         format!(
             "{}{}",
@@ -940,9 +1081,9 @@ fn render(rows: &[GrammarRow], cfg: &Config) -> String {
         for (label, t, budget) in [("1", &r.e1, BUDGET_E1_MS), ("2", &r.e2, BUDGET_E2_MS)] {
             let p50 = percentile(&t.latencies_ms, 0.5);
             out += &format!(
-                "| {} | {} | {} | {} ({}/{}) | {} | {} | {} | {} | {:.0} | {:.0} | {} | {} | {} | {}/{} | {} | {} | {} | {} (<= {:.0}) | {} to {} |\n",
+                "| {} | {} | {} | {} ({}/{}) | {} | {} | {} | {} | {} | {:.0} | {:.0} | {} | {} | {} | {}/{} | {} | {} | {} | {} (<= {:.0}) | {} to {} |\n",
                 r.name, stream_label(r), label, r.accepted_corpus + r.accepted_stem, r.accepted_corpus, r.accepted_stem, t.n, t.no_swap,
-                pct(t.top1, t.n), pct(t.top5, t.n), p50, percentile(&t.latencies_ms, 0.99),
+                pct(t.top1, t.n), pct(t.top5, t.n), mean_rank(t), p50, percentile(&t.latencies_ms, 0.99),
                 pct(t.deadline, t.n), pct(t.more_behind, t.n), t.skipped, t.screen_used, t.n, t.unavailable_at.len(), t.screen_refused,
                 pct(t.screened_out as usize, t.tried as usize),
                 if p50 <= budget { "pass" } else { "miss" }, budget, r.load_start, r.load_end
@@ -1032,6 +1173,7 @@ fn speller_measure_harness_runs_on_the_fixture_grammar() {
         timeout_ms: 5000,
         seed: 7,
         baseline: true,
+        keyboard: None,
     };
     let real = parse_real_typos(
         "# comment\nkt\tkat\t#_del1\nkaat\tkat\t#_add1\ntkaa\ttaka\t#_trans\nnone\ttaka\n",
@@ -1049,6 +1191,7 @@ fn speller_measure_harness_runs_on_the_fixture_grammar() {
             Stream::Phonetic,
             Stream::Mixed,
             Stream::Real,
+            Stream::Keyboard,
         ],
         Some(&real),
         "sme",
@@ -1062,6 +1205,7 @@ fn speller_measure_harness_runs_on_the_fixture_grammar() {
     assert!(by(Stream::Real).e1.by_tag.contains_key("_del1"));
     // The fixture alphabet is a, t, k: only the independent table swaps (t/d, k/g, aa/a make words outside it, so are not rejected by the grammar).
     assert!(by(Stream::Phonetic).e1.n + by(Stream::Phonetic).e2.n > 0);
+    assert!(by(Stream::Keyboard).e1.n > 0, "keyboard slips make typos");
     assert!(render(&rows, &cfg).contains("| fixture | uniform | 1 |"));
 }
 
@@ -1071,13 +1215,7 @@ fn segment_typo_swaps_a_multigraph_as_one_segment() {
     let mut rng = Rng(1);
     let t = segment_typo(&mut rng, "mache", &swaps).unwrap();
     assert_eq!(t, "make");
-    assert_eq!(
-        osa(
-            &"mache".chars().collect::<Vec<_>>(),
-            &t.chars().collect::<Vec<_>>()
-        ),
-        2
-    );
+    assert_eq!(osa(&units("mache"), &units(&t)), 2);
     assert!(segment_typo(&mut rng, "mate", &swaps).is_none());
 }
 
@@ -1107,6 +1245,7 @@ fn real_stream_runs_only_on_the_sme_tag() {
         timeout_ms: 5000,
         seed: 7,
         baseline: false,
+        keyboard: None,
     };
     let real = parse_real_typos("kt\tkat\t#_del1\n");
     let rows = measure(
@@ -1122,9 +1261,123 @@ fn real_stream_runs_only_on_the_sme_tag() {
     assert_eq!(rows.len(), 1, "no real row for another language");
 }
 
+/// The adjacency fixture, read as a typist sees it.
+fn near(layout: &str, key: char) -> Vec<char> {
+    adjacency()[layout][&key].clone()
+}
+
+#[test]
+fn units_keep_a_tamil_consonant_with_its_pulli() {
+    // கப்பல் is four units: க, ப், ப, ல்.
+    let word = "\u{0B95}\u{0BAA}\u{0BCD}\u{0BAA}\u{0BB2}\u{0BCD}";
+    assert!(is_word_text(word), "a word with a pulli is kept");
+    assert_eq!(units(word).len(), 4);
+    // Losing a consonant with its pulli is one edit, not two (#1351).
+    let typo = "\u{0B95}\u{0BAA}\u{0BB2}\u{0BCD}";
+    assert_eq!(osa(&units(word), &units(typo)), 1);
+    // A precomposed letter and its decomposition are the same unit.
+    assert_eq!(units("\u{00E9}"), units("e\u{0301}"));
+}
+
+#[test]
+fn adjacency_fixture_is_symmetric_and_has_the_three_layouts() {
+    for layout in ["qwerty", "azerty", "tamil99"] {
+        let table = &adjacency()[layout];
+        assert!(table.len() >= 26 || layout == "tamil99", "{layout}");
+        for (key, near) in table {
+            assert!(!near.contains(key), "{layout} {key} is not its own neighbour");
+            for n in near {
+                assert!(table[n].contains(key), "{layout}: {key} and {n} touch one way only");
+            }
+        }
+    }
+    // Written down from the physical boards: the keys that differ between QWERTY and AZERTY.
+    assert!(near("qwerty", 'a').contains(&'q') && !near("qwerty", 'a').contains(&'e'));
+    assert!(near("azerty", 'a').contains(&'z') && near("azerty", 'a').contains(&'q'));
+    assert!(near("tamil99", '\u{0B95}').contains(&'\u{0BAA}'));
+}
+
+#[test]
+fn keyboard_pool_slips_to_a_touching_key_and_keeps_marks() {
+    assert_eq!(adjacent_pool("qwerty", Some("g")).len(), 6);
+    let grounded: HashSet<String> = near("qwerty", 'g').iter().map(char::to_string).collect();
+    for (u, _) in adjacent_pool("qwerty", Some("g")) {
+        assert!(grounded.contains(&u));
+    }
+    // A Tamil consonant with its pulli slips to a neighbour consonant with the same pulli.
+    let ka = units("\u{0B95}\u{0BCD}").remove(0);
+    let slips = adjacent_pool("tamil99", Some(&ka));
+    assert!(!slips.is_empty());
+    assert!(slips.iter().all(|(u, _)| u.ends_with('\u{0BCD}')));
+    // A key the layout does not have falls back to uniform in `pick`.
+    let alphabet = vec!["x".to_string(), "y".to_string()];
+    let mut rng = Rng(3);
+    assert!(pick(&mut rng, qwerty_pool(Some("\u{0B95}"), &alphabet), &alphabet, None).is_some());
+}
+
+#[test]
+fn keyboard_edits_are_one_unit_apart_and_a_substitution_touches() {
+    let word = units("katat");
+    let alphabet = units("katg");
+    let mut seen_sub = false;
+    for seed in 0..200u64 {
+        let mut rng = Rng(seed);
+        let t = one_edit(&mut rng, &word, &alphabet, qwerty_pool);
+        if t.len() == word.len() && osa(&word, &t) == 1 {
+            // A substitution: the unit that changed is a neighbour of the unit it replaced.
+            if let Some(i) = (0..t.len()).find(|i| t[*i] != word[*i]) {
+                let from = word[i].chars().next().unwrap();
+                if !near("qwerty", from).contains(&t[i].chars().next().unwrap()) {
+                    // Only a transposition changes two places; a single changed place must touch.
+                    assert!((i + 1 < t.len()) && t[i] == word[i + 1], "seed {seed}");
+                } else {
+                    seen_sub = true;
+                }
+            }
+        }
+    }
+    assert!(seen_sub);
+}
+
+#[test]
+fn keyboard_stream_repeats_its_numbers_for_a_seed() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let grammar = data.join("tests/data/speller_measure_fixture.xml");
+    let words = data.join("tests/data/speller_measure_fixture_words.txt");
+    let run = |seed: u64, keyboard: Option<&str>| {
+        let cfg = Config {
+            accepted_words: 6,
+            min_len: 3,
+            max_len: 14,
+            timeout_ms: 5000,
+            seed,
+            baseline: false,
+            keyboard: keyboard.map(str::to_string),
+        };
+        measure(
+            "fixture",
+            &grammar,
+            Some(&words),
+            &cfg,
+            uniform_pool,
+            &[Stream::Uniform, Stream::Keyboard],
+            None,
+            "swh",
+        )
+        .iter()
+        .flat_map(|r| [&r.e1, &r.e2].map(|t| (t.n, t.top1, t.top5, t.rank_sum, t.ranked, t.no_swap)))
+        .collect::<Vec<_>>()
+    };
+    let first = run(11, None);
+    assert_eq!(first, run(11, None), "the same seed gives the same numbers");
+    assert!(first.iter().any(|t| t.0 > 0));
+    // Another layout is still a valid run.
+    assert!(run(11, Some("azerty")).iter().any(|t| t.0 > 0));
+}
+
 #[test]
 fn stream_names_parse() {
-    assert_eq!(Stream::parse_list("all").len(), 5);
+    assert_eq!(Stream::parse_list("all").len(), 6);
     assert_eq!(
         Stream::parse_list("uniform, real"),
         vec![Stream::Uniform, Stream::Real]
@@ -1132,7 +1385,7 @@ fn stream_names_parse() {
 }
 
 #[test]
-#[ignore = "lane measurement of local grammars; streams: SPELLER_MEASURE_STREAMS=uniform,own-pairs,phonetic,mixed,real (real fetches the typo list by rust/tools/fetch-sme-typos.ps1, or reads SPELLER_MEASURE_REAL_TYPOS; it skips with a message when neither works); SPELLER_MEASURE_BASELINE=1 also runs every stream with phonetic: false; real runs only on a grammar whose language tag is sme, as name or name@lang; runner: SPELLER_MEASURE=tam=<fwdata>,swh=<fwdata>,sme=<fwdata>:<words.tsv> rust/tools/pg.ps1 -Mode test -Package pg-cli -Filter speller_measure_rig --features pg-cli/foma-tools -- --ignored"]
+#[ignore = "lane measurement of local grammars; streams: SPELLER_MEASURE_STREAMS=uniform,own-pairs,phonetic,mixed,real,keyboard (keyboard layout: SPELLER_MEASURE_KEYBOARD=qwerty|azerty|tamil99; real fetches the typo list by rust/tools/fetch-sme-typos.ps1, or reads SPELLER_MEASURE_REAL_TYPOS; it skips with a message when neither works); SPELLER_MEASURE_BASELINE=1 also runs every stream with phonetic: false; real runs only on a grammar whose language tag is sme, as name or name@lang; runner: SPELLER_MEASURE=tam=<fwdata>,swh=<fwdata>,sme=<fwdata>:<words.tsv> rust/tools/pg.ps1 -Mode test -Package pg-cli -Filter speller_measure_rig --features pg-cli/foma-tools -- --ignored"]
 fn speller_measure_rig() {
     let spec = std::env::var("SPELLER_MEASURE").expect("SPELLER_MEASURE=name=path[:words.tsv],...");
     let cfg = Config::from_env();
