@@ -163,21 +163,10 @@ impl Training {
                 },
             )
             .collect();
-        let tune = |name: &str, default: f64| {
-            std::env::var(name)
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(default)
-        }; // TUNING-TEMP
-        let (units_per_nat, group_share, floor_tokens) = (
-            tune("PG_T_NAT", UNITS_PER_NAT / UNIT as f64) * UNIT as f64,
-            tune("PG_T_GROUP", GROUP_SHARE),
-            tune("PG_T_FLOOR", FLOOR_TOKENS),
-        ); // TUNING-TEMP
         let total = (stats.totals.parsed_tokens as f64).max(1.0);
         let cost = |count: f64| {
-            let nats = (total / count.max(floor_tokens)).ln().max(0.0);
-            (nats * units_per_nat).round().min(f64::from(u32::MAX)) as u32
+            let nats = (total / count.max(FLOOR_TOKENS)).ln().max(0.0);
+            (nats * UNITS_PER_NAT).round().min(f64::from(u32::MAX)) as u32
         };
         let costs: Vec<u32> = inventory
             .morphemes
@@ -188,7 +177,7 @@ impl Training {
                     return cost(own);
                 }
                 let group = def.groups.iter().map(|&g| mean[g]).fold(0.0, f64::max);
-                cost(group * group_share)
+                cost(group * GROUP_SHARE)
             })
             .collect();
         let unseen = cost(0.0);

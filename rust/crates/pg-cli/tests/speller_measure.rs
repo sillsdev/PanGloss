@@ -1159,6 +1159,10 @@ fn measure(
     let mut counted = cfg.counts_from.as_ref().map(|_| {
         let stats = build_counts(project, cfg);
         let mut other = Serve::start(project);
+        if std::env::var("SPELLER_MEASURE_CONTROL").is_ok() {
+            // A control: the second session holds no counts, so any gap between the arms is the second process, not the counts.
+            return other;
+        }
         let a = other.ask(json!({"op":"morphemeStats","path":stats.to_string_lossy()}));
         println!(
             "{name}: counts loaded, {} morphemes, {} groups, {} parsed tokens",
