@@ -436,7 +436,9 @@ impl Session {
             (Some(a), Some(b)) => **a != **b,
             _ => true,
         };
-        *held = new;
+        if changed {
+            *held = new;
+        }
         changed
     }
 

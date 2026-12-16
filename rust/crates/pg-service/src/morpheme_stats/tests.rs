@@ -195,3 +195,33 @@ fn a_text_with_too_many_distinct_words_is_refused_not_cut() {
     ));
     assert!(error.to_string().contains("more than 2 distinct words"));
 }
+
+#[test]
+fn a_verdicts_morpheme_ids_are_the_inventorys_ordinals_for_roots_and_affixes() {
+    let session = session();
+    let inventory = super::inventory::Inventory::of(session.grammar()).unwrap();
+    let verdict = session.check_word(
+        "boluitma",
+        &crate::CallCtx {
+            cancel: &crate::CancelToken::new(),
+            marks: None,
+        },
+    );
+    assert_eq!(verdict.structured.len(), 4, "four readings");
+    let mut keys = std::collections::BTreeSet::new();
+    for reading in &verdict.structured {
+        assert!(reading.morpheme_ids.len() >= 3, "root and affixes");
+        for &id in &reading.morpheme_ids {
+            let def = &inventory.morphemes[id as usize];
+            assert_eq!(def.key, session.grammar().morphemes[id as usize].xml_key);
+            keys.insert(def.key.as_str());
+        }
+    }
+    for want in ["eBoluA", "eBoluB", "rDer"] {
+        assert!(keys.contains(want), "{want} in {keys:?}");
+    }
+    assert!(verdict.structured.iter().all(|r| r
+        .morpheme_ids
+        .iter()
+        .any(|&id| inventory.morphemes[id as usize].key == "rDer")));
+}

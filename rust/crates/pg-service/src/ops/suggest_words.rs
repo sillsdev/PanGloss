@@ -119,7 +119,7 @@ pub(super) fn scan(
             } else {
                 0
             },
-            evidence: Vec::new(),
+            penalty_units: 0,
         });
     }
     (finish(found), false)
@@ -179,7 +179,7 @@ mod tests {
             changes: Vec::new(),
             source,
             cost_units: u64::from(edits) * UNIT,
-            evidence: Vec::new(),
+            penalty_units: 0,
         }
     }
 

@@ -18,9 +18,6 @@ const FLOOR_TOKENS: f64 = 0.5;
 /// The share of its group's mean count an unseen morpheme counts as.
 const GROUP_SHARE: f64 = 0.25;
 
-/// One reading of a word: the grammar's morpheme ordinals in order.
-pub type Reading = Vec<u32>;
-
 /// Why a document was not taken.
 #[derive(Debug, PartialEq, Eq)]
 pub enum LoadError {
@@ -59,14 +56,24 @@ pub struct Loaded {
 }
 
 /// A session's training counts as one cost per morpheme.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct Training {
+    /// Names this document in the answer cache: a new load is a new id.
+    id: u64,
     /// Cost of each morpheme by its ordinal in the grammar, in [`UNIT`]s.
     costs: Vec<u32>,
     /// Cost of a morpheme the grammar does not name; never used with a document of this grammar.
     unseen: u32,
     loaded: Loaded,
 }
+
+impl PartialEq for Training {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.costs, self.unseen, self.loaded) == (&other.costs, other.unseen, other.loaded)
+    }
+}
+
+static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 fn tokens(counts: &Counts) -> f64 {
     counts.tokens_split as f64 / SPLIT_SCALE as f64
@@ -182,6 +189,7 @@ impl Training {
             .collect();
         let unseen = cost(0.0);
         Ok(Self {
+            id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             costs,
             unseen,
             loaded: Loaded {
@@ -202,10 +210,15 @@ impl Training {
         self.loaded
     }
 
-    /// The most a candidate's counts add to its cost, in cost units: its commonest reading's morphemes' costs, at most [`MAX_PENALTY`]. A candidate with no reading, which no accepted word lacks, takes the most.
-    pub fn penalty(&self, readings: &[Reading]) -> u64 {
+    /// The id of this document, never 0.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// What a candidate's counts add to its cost, in cost units: the cost of its commonest reading, at most [`MAX_PENALTY`]. A candidate with no reading, which no accepted word lacks, takes the most.
+    pub fn penalty<'a>(&self, readings: impl IntoIterator<Item = &'a [u32]>) -> u64 {
         readings
-            .iter()
+            .into_iter()
             .map(|reading| {
                 reading
                     .iter()

@@ -134,19 +134,106 @@ fn an_unseen_morpheme_is_counted_not_dropped_and_ties_keep_the_search_order() {
 }
 
 #[test]
-fn a_cached_answer_is_ranked_by_the_counts_held_when_it_is_sent() {
+fn a_cached_answer_is_kept_per_counts_document_and_never_served_for_another() {
     let session = open(XML);
     let base = words(&vom(&session));
     let (a, b) = (&base[0], &base[1]);
     load(&session, &format!("{a} {a} {a} {b}\n"));
     assert_eq!(&words(&vom(&session))[0], a);
-    let cached = session.suggestions.lock().unwrap().len();
+    let one = session.suggestions.lock().unwrap().len();
+    assert_eq!(&words(&vom(&session))[0], a, "a hit ranks the same");
+    assert_eq!(session.suggestions.lock().unwrap().len(), one);
     load(&session, &format!("{b} {b} {b} {a}\n"));
-    assert_eq!(&words(&vom(&session))[0], b);
-    // The same keyed entry served both: the answer was kept once and ranked twice.
-    assert_eq!(session.suggestions.lock().unwrap().len(), cached);
-    load(&session, &format!("{a} {a} {a} {b}\n"));
-    assert_eq!(&words(&vom(&session))[0], a);
+    assert_eq!(&words(&vom(&session))[0], b, "new counts, new answer");
+    assert_eq!(session.suggestions.lock().unwrap().len(), one + 1);
+    ask(&session, "morphemeStats", json!({"clear": true}));
+    assert_eq!(
+        words(&vom(&session)),
+        base,
+        "cleared counts, the search order"
+    );
+}
+
+#[test]
+fn one_snapshot_serves_a_request_even_if_the_counts_change_meanwhile() {
+    let session = open(XML);
+    let base = words(&vom(&session));
+    let (a, b) = (&base[0], &base[1]);
+    load(&session, &format!("{b} {b} {b} {a}\n"));
+    let snapshot = session.training();
+    // Counts are cleared after the request took its snapshot.
+    ask(&session, "morphemeStats", json!({"clear": true}));
+    let token = CancelToken::new();
+    let bounds = crate::Bounds::unbounded(&token);
+    let request: super::super::SuggestRequest =
+        serde_json::from_value(json!({"word": "vom", "maxEdits": 1})).unwrap();
+    let answer =
+        super::super::run_with_training(&session, &request, &bounds, snapshot.as_deref()).unwrap();
+    let ranked = serde_json::to_value(&answer).unwrap();
+    assert_eq!(&words(&ranked)[0], b, "ranked by the snapshot");
+    assert!(suggestions(&ranked)[0].1 > 1.0);
+    // The answer kept under the snapshot's key is not served to a request that holds none.
+    assert_eq!(words(&vom(&session)), base);
+    assert!(suggestions(&vom(&session)).iter().all(|(_, c)| *c == 1.0));
+}
+
+const TABLE: &str = r#"{"schema": "pangloss.costTable", "schemaVersion": 1, "id": "t", "version": "1", "source": "user",
+    "defaultCosts": {"sub": 0.5, "ins": 0.5, "del": 0.5, "trans": 0.5},
+    "sub": {"e": {"o": 0.2}, "f": {"v": 0.25}}}"#;
+
+fn costed(session: &Session, extra: Value) -> Vec<(String, f64)> {
+    let mut req = json!({"word": "vom", "maxEdits": 1, "costTable": serde_json::from_str::<Value>(TABLE).unwrap()});
+    for (k, v) in extra.as_object().unwrap() {
+        req[k] = v.clone();
+    }
+    suggestions(&ask(session, "suggest", req))
+}
+
+#[test]
+fn with_a_cost_table_counts_never_carry_a_candidate_past_the_next_cost() {
+    let session = open(XML);
+    let base = costed(&session, json!({}));
+    assert_eq!(
+        base.iter()
+            .map(|(w, c)| (w.as_str(), *c))
+            .collect::<Vec<_>>(),
+        vec![("vem", 0.2), ("fom", 0.25)]
+    );
+    // vem is unseen and would add about 0.1, which unclamped puts it past fom's 0.25.
+    load(&session, "fom fom fom fom\n");
+    let ranked = costed(&session, json!({}));
+    assert_eq!(
+        ranked.iter().map(|(w, _)| w.as_str()).collect::<Vec<_>>(),
+        vec!["vem", "fom"]
+    );
+    assert!(ranked[0].1 < ranked[1].1, "{ranked:?}");
+    let mut sorted = ranked.clone();
+    sorted.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+    assert_eq!(sorted, ranked, "sorting by cost gives the order sent");
+}
+
+#[test]
+fn counts_never_lift_a_cost_past_max_cost() {
+    let session = open(XML);
+    load(&session, "fom fom fom fom\n");
+    // fom costs 0.25 and is left out; vem costs 0.2 and its penalty would give about 0.3.
+    let ranked = costed(&session, json!({"maxCost": 0.21}));
+    assert_eq!(ranked.len(), 1, "{ranked:?}");
+    assert_eq!(ranked[0].0, "vem");
+    assert!(ranked[0].1 <= 0.21, "{ranked:?}");
+}
+
+#[test]
+fn a_reply_sorted_by_cost_is_the_order_sent_in_every_group() {
+    let session = open(XML);
+    let base = words(&vom(&session));
+    for common in &base {
+        load(&session, &format!("{common} {common} {common}\n"));
+        let ranked = suggestions(&vom(&session));
+        let mut sorted = ranked.clone();
+        sorted.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+        assert_eq!(sorted, ranked);
+    }
 }
 
 #[test]
@@ -212,30 +299,18 @@ fn the_held_size_is_the_grammars_inventory_and_a_larger_grammar_is_refused() {
 }
 
 #[test]
-fn tiers_stay_strict_whatever_the_counts_add() {
+fn a_penalty_stops_below_the_next_distinct_cost_and_at_max_cost() {
     use super::super::{SuggestAnswer, SuggestGroup, SuggestStatus, Suggestion};
-    let session = open(XML);
-    let doc = serde_json::from_value(stats_of(&session, "fom fom fom\n")).unwrap();
-    let training = Training::load(&session, &doc).unwrap();
-    let verdict = session.check_word(
-        "fom",
-        &CallCtx {
-            cancel: &CancelToken::new(),
-            marks: None,
-        },
-    );
-    let fom = super::evidence_of(&verdict);
-    assert!(!fom.is_empty());
-    let suggestion = |word: &str, kind, edits, cost_units, evidence| Suggestion {
+    let suggestion = |word: &str, kind, edits, cost_units, penalty_units| Suggestion {
         word: word.to_string(),
         kind,
         edits,
         changes: Vec::new(),
         source: None,
         cost_units,
-        evidence,
+        penalty_units,
     };
-    let mut answer = SuggestAnswer {
+    let answer = |suggestions| SuggestAnswer {
         word: "x".into(),
         screen: None,
         max_edits_applied: 1,
@@ -244,31 +319,50 @@ fn tiers_stay_strict_whatever_the_counts_add() {
             source: crate::Source::Grammar,
             status: SuggestStatus::Suggestions,
             max_edits_applied: 1,
-            // A diacritic variant that no count knows, then a cheap edit made of the commonest morpheme.
-            suggestions: vec![
-                suggestion(
-                    "a",
-                    SuggestionKind::Diacritic,
-                    0,
-                    0,
-                    vec![vec![u32::MAX - 1]],
-                ),
-                suggestion("b", SuggestionKind::Edit, 1, 10, fom),
-            ],
+            suggestions,
             complete: true,
             stop_reason: None,
             limits: Vec::new(),
-            candidates_tried: 2,
-            verified: 2,
+            candidates_tried: 4,
+            verified: 4,
             screened_out: 0,
         }],
         stage: None,
     };
-    super::rank(&training, &mut answer);
-    let got = &answer.results[0].suggestions;
-    assert_eq!(got[0].word, "a");
-    assert!(
-        got[0].cost_units > got[1].cost_units,
-        "the order is the tier's, not the cost's"
+    let list = || {
+        vec![
+            suggestion("script", SuggestionKind::Script, 0, 0, 900_000),
+            suggestion("case", SuggestionKind::Case, 0, 0, 900_000),
+            suggestion("edit-a", SuggestionKind::Edit, 1, 1_000_000, 900_000),
+            suggestion("edit-b", SuggestionKind::Edit, 1, 1_000_000, 100_000),
+            suggestion("two", SuggestionKind::Edit, 2, 2_000_000, 900_000),
+        ]
+    };
+    let mut got = answer(list());
+    super::rank(&mut got, None);
+    let costs: Vec<(&str, u64)> = got.results[0]
+        .suggestions
+        .iter()
+        .map(|s| (s.word.as_str(), s.cost_units))
+        .collect();
+    // The script swap is never lifted; each other candidate stays under the next tier's cost.
+    assert_eq!(
+        costs,
+        vec![
+            ("script", 0),
+            ("case", 900_000),
+            ("edit-b", 1_100_000),
+            ("edit-a", 1_900_000),
+            ("two", 2_900_000),
+        ]
     );
+    assert!(costs.windows(2).all(|w| w[0].1 <= w[1].1));
+    let mut capped = answer(list());
+    super::rank(&mut capped, Some(1_500_000));
+    let costs: Vec<u64> = capped.results[0]
+        .suggestions
+        .iter()
+        .map(|s| s.cost_units)
+        .collect();
+    assert_eq!(costs, vec![0, 900_000, 1_100_000, 1_500_000, 2_000_000]);
 }

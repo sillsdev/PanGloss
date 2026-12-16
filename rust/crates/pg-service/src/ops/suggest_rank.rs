@@ -1,48 +1,46 @@
-//! Training counts in `suggest`'s order (#1341): each reply is ranked from the counts held when it is sent.
+//! Training counts in `suggest`'s order (#1341): each candidate carries what its morphemes add, and a reply is ranked by it.
 
 use super::{SuggestAnswer, SuggestionKind};
-use crate::morpheme_stats::{Reading, Training};
+use crate::morpheme_stats::Training;
 use crate::verdict::WordVerdict;
 use crate::Source;
 
-/// The most readings kept for one suggestion; a word with more has its commonest reading among the first by morpheme order or not at all.
-const MAX_READINGS: usize = 16;
-
-/// The distinct readings of an accepted word, as morpheme ordinals.
-pub(super) fn evidence_of(verdict: &WordVerdict) -> Vec<Reading> {
-    let mut readings: Vec<Reading> = verdict
-        .structured
-        .iter()
-        .filter(|a| !a.guessed && !a.morpheme_ids.contains(&u32::MAX))
-        .map(|a| a.morpheme_ids.clone())
-        .collect();
-    readings.sort();
-    readings.dedup();
-    readings.truncate(MAX_READINGS);
-    readings
+/// What `training` adds to the cost of the word `verdict` accepted: its commonest reading's, ignoring guessed readings.
+pub(super) fn penalty_of(training: &Training, verdict: &WordVerdict) -> u64 {
+    training.penalty(
+        verdict
+            .structured
+            .iter()
+            .filter(|a| !a.guessed && !a.morpheme_ids.contains(&u32::MAX))
+            .map(|a| a.morpheme_ids.as_slice()),
+    )
 }
 
-/// The tier a suggestion is in: tiers never mix whatever the costs.
-fn tier(kind: SuggestionKind, edits: u8) -> u8 {
-    if kind == SuggestionKind::Script {
-        0
-    } else {
-        1 + edits
-    }
-}
-
-/// Adds each grammar suggestion's penalty to its cost, then orders the group by tier and cost, stably.
-pub(super) fn rank(training: &Training, answer: &mut SuggestAnswer) {
+/// Adds each grammar suggestion's penalty to its cost without letting it reach the next distinct cost in the response or pass `max_cost`, then orders the group by the new cost, stably, so sorting by `cost` gives the order sent.
+pub(super) fn rank(answer: &mut SuggestAnswer, max_cost: Option<u64>) {
     for group in &mut answer.results {
-        if group.source != Source::Grammar {
+        if group.source != Source::Grammar || group.suggestions.iter().all(|s| s.penalty_units == 0)
+        {
             continue;
         }
-        for s in group.suggestions.iter_mut().filter(|s| s.source.is_none()) {
-            s.cost_units += training.penalty(&s.evidence);
+        let mut bases: Vec<u64> = group.suggestions.iter().map(|s| s.cost_units).collect();
+        bases.sort_unstable();
+        bases.dedup();
+        for s in &mut group.suggestions {
+            if s.kind == SuggestionKind::Script {
+                continue;
+            }
+            let next = bases.partition_point(|&b| b <= s.cost_units);
+            let room = bases
+                .get(next)
+                .map_or(u64::MAX, |&b| b.saturating_sub(1))
+                .min(max_cost.unwrap_or(u64::MAX));
+            s.cost_units = s
+                .cost_units
+                .saturating_add(s.penalty_units)
+                .min(room.max(s.cost_units));
         }
-        group
-            .suggestions
-            .sort_by_key(|s| (tier(s.kind, s.edits), s.cost_units));
+        group.suggestions.sort_by_key(|s| s.cost_units);
     }
 }
 

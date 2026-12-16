@@ -104,7 +104,7 @@ pub(super) fn search(pack: &DictionaryPack, word: &str, cap: u64, max: usize) ->
                 SuggestionKind::Edit => u64::from(edits.min(u8::MAX as usize) as u8) * UNIT,
                 _ => 0,
             },
-            evidence: Vec::new(),
+            penalty_units: 0,
         });
     }
     let tried = kept.len() as u64;

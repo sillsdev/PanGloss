@@ -203,8 +203,8 @@ fn search_of<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search
         swaps: Vec::new(),
         stage: None,
         max_edits: 2,
-        keep_readings: false,
-        readings: Vec::new(),
+        training: None,
+        penalty: 0,
         #[cfg(feature = "screen")]
         use_ball: false,
         #[cfg(feature = "screen")]
@@ -304,7 +304,7 @@ fn a_partial_never_lists_more_than_max_suggestions() {
             changes: Vec::new(),
             source: None,
             cost_units: 0,
-            evidence: Vec::new(),
+            penalty_units: 0,
         });
     }
     assert_eq!(search.snapshot().suggestions.len(), 2);
