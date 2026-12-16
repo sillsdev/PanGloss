@@ -14,6 +14,10 @@ fn session() -> Session {
 }
 
 /// Makes `firstAnswerMs` due the moment a request starts, so a partial frame is certain without a slow word.
+///
+/// `after_suggestions` is for tests that need the partial to carry a group: ask with `FIRST_LATE` as `firstAnswerMs`, so the
+/// wall clock alone never makes it due (a slow machine, or a wait for the screen build, would send it before any group
+/// exists), and only the skew does, once the search has published.
 struct Due;
 
 impl Due {
@@ -24,7 +28,7 @@ impl Due {
 
     /// Due only once the search has published `found` suggestions, so the partial carries them.
     fn after_suggestions(found: usize) -> Self {
-        SKEW.with(|skew| skew.set((10_000, found)));
+        SKEW.with(|skew| skew.set((100_000, found)));
         Self
     }
 }
@@ -34,6 +38,9 @@ impl Drop for Due {
         SKEW.with(|skew| skew.set((0, 0)));
     }
 }
+
+/// A `firstAnswerMs` the real clock does not reach inside a test, under the skew `after_suggestions` adds.
+const FIRST_LATE: u64 = 30_000;
 
 type OnFrame = Box<dyn Fn(Response) + Send + Sync>;
 
@@ -125,7 +132,7 @@ fn a_partial_is_a_prefix_of_the_final_answer_for_each_language() {
     let _due = Due::after_suggestions(1);
     let (frames, last) = ask(
         &session,
-        json!({"word": "kem", "firstAnswerMs": 5, "timeoutMs": 2000, "maxSuggestions": 20}),
+        json!({"word": "kem", "firstAnswerMs": FIRST_LATE, "timeoutMs": 60_000, "maxSuggestions": 20}),
     );
     assert_eq!(frames.len(), 1, "{frames:?}");
     let shown = frames[0]["results"].as_array().unwrap();
@@ -161,7 +168,7 @@ fn a_partial_shows_grammar_words_only_and_the_final_adds_the_vouched_ones() {
     let _due = Due::after_suggestions(1);
     let (frames, last) = ask(
         &session,
-        json!({"word": "kem", "firstAnswerMs": 5, "timeoutMs": 2000, "maxSuggestions": 20}),
+        json!({"word": "kem", "firstAnswerMs": FIRST_LATE, "timeoutMs": 60_000, "maxSuggestions": 20}),
     );
     assert_eq!(frames.len(), 1, "{frames:?}");
     let sourced = |frame: &Value| {
@@ -253,7 +260,7 @@ fn with_a_cost_table_the_final_may_reorder_what_the_partial_showed_and_is_the_un
             .push(serde_json::to_value(body).unwrap());
     })));
     let request: SuggestRequest =
-        serde_json::from_value(json!({"word": "vom", "firstAnswerMs": 5, "timeoutMs": 5000}))
+        serde_json::from_value(json!({"word": "vom", "firstAnswerMs": FIRST_LATE, "timeoutMs": 60_000}))
             .unwrap();
     let _due = Due::after_suggestions(2);
     let stage = Stage::of(&request, &bounds, "vom".to_string()).unwrap();
