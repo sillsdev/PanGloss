@@ -717,26 +717,19 @@ fn search_language(
         &nfd_word,
         super::check::CasePolicy::WrittenThenLower,
     );
-    let status = match &decided {
-        Some(judged) => judged.status,
-        None => {
+    let status = decided.as_ref().map_or_else(
+        || {
             judge(
                 &mut verdicts,
                 &request.word,
                 super::check::CasePolicy::WrittenThenLower,
             )
             .status
-        }
-    };
-    if matches!(status, Status::Accepted | Status::Ignored) {
-        let mut done = group(
-            search,
-            if status == Status::Ignored {
-                SuggestStatus::Ignored
-            } else {
-                SuggestStatus::Accepted
-            },
-        );
+        },
+        |judged| judged.status,
+    );
+    if let Some(finished) = finished_status(status) {
+        let mut done = group(search, finished);
         if let Some(by) = decided.and_then(|judged| judged.by) {
             done.source = by;
         }
@@ -797,6 +790,15 @@ fn search_language(
     group(search, status)
 }
 
+/// The group status of a word a person or the source already decided: accepted and ignored words need no suggestion.
+fn finished_status(status: Status) -> Option<SuggestStatus> {
+    match status {
+        Status::Accepted => Some(SuggestStatus::Accepted),
+        Status::Ignored => Some(SuggestStatus::Ignored),
+        _ => None,
+    }
+}
+
 /// One dictionary language's answer: the pack's suggestions, filtered and ranked by `suggest_dictionary`.
 fn search_dictionary(
     session: &Session,
@@ -836,21 +838,12 @@ fn search_dictionary(
         &nfd_word,
         CasePolicy::WrittenThenLower,
     );
-    let status = match &decided {
-        Some(judged) => judged.status,
-        None => judge_dictionary(pack, &word, CasePolicy::WrittenThenLower).status,
-    };
-    if matches!(status, Status::Accepted | Status::Ignored) {
-        let mut done = group(
-            if status == Status::Ignored {
-                SuggestStatus::Ignored
-            } else {
-                SuggestStatus::Accepted
-            },
-            Vec::new(),
-            None,
-            0,
-        );
+    let status = decided.as_ref().map_or_else(
+        || judge_dictionary(pack, &word, CasePolicy::WrittenThenLower).status,
+        |judged| judged.status,
+    );
+    if let Some(finished) = finished_status(status) {
+        let mut done = group(finished, Vec::new(), None, 0);
         if let Some(by) = decided.and_then(|judged| judged.by) {
             done.source = by;
         }
