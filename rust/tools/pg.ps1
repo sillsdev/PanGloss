@@ -253,6 +253,7 @@ param(
 . "$PSScriptRoot\_warm.ps1"
 . "$PSScriptRoot\_timings.ps1"
 . "$PSScriptRoot\_preland-receipt.ps1"
+. "$PSScriptRoot\_preland-report.ps1"
 . "$PSScriptRoot\_late-seed.ps1"
 . "$PSScriptRoot\_test-inventory.ps1"
 
@@ -346,20 +347,34 @@ if ($Mode -eq 'preland') {
         $passed = Find-PrelandReceipt -Key $prelandKey
         if ($passed) { Write-Host "preland already passed for $($passed.head) at $($passed.ts) (-Force reruns)"; exit 0 }
     }
-    # The outer process logs no run row: only the re-run under stile (or the in-process run) does, so each run has one row.
-    $wrapped = Invoke-PgUnderStileRun -Bound $PSBoundParameters -Mode $Mode -Class $Class
-    if ($null -ne $wrapped) { exit $wrapped }
+    # The outer logs no run row (the re-run does); it saves the inner output as the report and ends with the verdict line (#1346).
+    $prelandLines = [System.Collections.Generic.List[string]]::new()
+    $prelandHead = (& git -C (Get-RepoRoot) rev-parse HEAD 2>$null | Out-String).Trim()
+    $prelandCommand = "pg.ps1 $((ConvertTo-PgArgumentList -Bound $PSBoundParameters) -join ' ')"
+    $wrapped = Invoke-PgUnderStileRun -Bound $PSBoundParameters -Mode $Mode -Class $Class -Capture $prelandLines
+    if ($null -ne $wrapped) {
+        $prelandReport = Save-PrelandReport -Lines $prelandLines -ExitCode $wrapped -Head $prelandHead -Command $prelandCommand
+        Write-Host (Get-PrelandFinalLine -ExitCode $wrapped -Lines $prelandLines -ReportPath $prelandReport) -ForegroundColor $(if ($wrapped -eq 0) { 'Green' } else { 'Red' })
+        exit $wrapped
+    }
     $script:PgTryClock = [Diagnostics.Stopwatch]::StartNew()
     $prelandArgs = @()
     if ($Jobs -gt 0) { $prelandArgs += @('-Jobs', "$Jobs") }
     if ($Base) { $prelandArgs += @('-Base', $Base) }
     if ($Full) { $prelandArgs += '-Full' }
     if ($All) { $prelandArgs += '-All' }
-    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'preland.ps1') @prelandArgs; $prelandCode = $LASTEXITCODE
+    # Under the wrapper (PANGLOSS_ADMITTED) the outer process saves the report; here, with no outer, this process does.
+    $keepReport = $env:PANGLOSS_ADMITTED -ne '1'
+    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'preland.ps1') @prelandArgs 2>&1 | ForEach-Object { Write-Host "$_"; if ($keepReport) { $prelandLines.Add("$_") } }
+    $prelandCode = $LASTEXITCODE
     Save-PgRunReceipt -ExitCode $prelandCode
     $prelandEndKey = Get-PrelandReceiptKey -RepoRoot (Get-RepoRoot) -Base $Base -Full:$Full -All:$All
     $prelandWhy = Complete-PrelandReceipt -StartKey $prelandKey -EndKey $prelandEndKey -ExitCode $prelandCode
     if ($prelandWhy) { Write-Host "[pg] $prelandWhy" -ForegroundColor Yellow }
+    if ($keepReport) {
+        $prelandReport = Save-PrelandReport -Lines $prelandLines -ExitCode $prelandCode -Head $prelandHead -Command $prelandCommand
+        Write-Host (Get-PrelandFinalLine -ExitCode $prelandCode -Lines $prelandLines -ReportPath $prelandReport) -ForegroundColor $(if ($prelandCode -eq 0) { 'Green' } else { 'Red' })
+    }
     exit $prelandCode
 }
 

@@ -3571,19 +3571,28 @@ function Invoke-PgUnderStileRun {
         [string]$Mode = '',
         [ValidateSet('urgent', 'normal', 'background')][string]$Class = 'normal',
         [string]$ScriptPath = (Join-Path $PSScriptRoot 'pg.ps1'),
-        [scriptblock]$Runner = $null
+        [scriptblock]$Runner = $null,
+        # Receives a copy of every line the child printed, for a caller that saves a report.
+        [System.Collections.Generic.List[string]]$Capture = $null
     )
     if ($env:PANGLOSS_SKIP_ADMIT -eq '1') { Write-Host '[pg] stile run: skipped (PANGLOSS_SKIP_ADMIT=1)'; return $null }
     if ($env:PANGLOSS_ADMITTED -eq '1') { Write-Host '[pg] stile run: skipped (already running under stile run)'; return $null }
     if (-not $Runner) {
         if (-not (Get-Command stile -ErrorAction SilentlyContinue)) { Write-Host '[pg] stile run: skipped (stile not on PATH)'; return $null }
-        $Runner = { param($StileArgs) & stile @StileArgs; $LASTEXITCODE }
+        # Lines stream out as strings and the exit code is the one [int] at the end; see the pass-through below.
+        $Runner = { param($StileArgs) & stile @StileArgs 2>&1 | ForEach-Object { "$_" }; [int]$LASTEXITCODE }
     }
     $stileArgs = @('run', '--class', $Class, '--name', "pg-$Mode", '--', 'pwsh', '-NoProfile', '-File', $ScriptPath) + @(ConvertTo-PgArgumentList -Bound $Bound)
     Write-Host "[pg] stile run --class $Class for -Mode $Mode"
     $env:PANGLOSS_ADMITTED = '1'
-    try { $code = & $Runner $stileArgs } finally { $env:PANGLOSS_ADMITTED = $null }
-    return [int](@($code)[-1])
+    # Pass the child's output on; `$code = & stile ...` swallowed it (#1346). The one [int] the runner emits is the exit code.
+    $code = 1
+    try {
+        & $Runner $stileArgs | ForEach-Object {
+            if ($_ -is [int]) { $code = $_ } else { Write-Host "$_"; if ($null -ne $Capture) { $Capture.Add("$_") } }
+        }
+    } finally { $env:PANGLOSS_ADMITTED = $null }
+    return [int]$code
 }
 
 

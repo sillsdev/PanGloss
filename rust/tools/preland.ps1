@@ -33,6 +33,9 @@
                   touches an analysis crate (PrelandAnalysisCrates: parser, rules, grammar, feature
                   structures, shape, fst, analyzer, cost) because an analysis or work-counter change moves what it
                   grades; -Full widens the triggers to pg-cli, docs/formats and the shared build inputs.
+    motif-contract pg-cli's motif_contract with pg-cli/foma-tools, when pg-cli or pg-service changed (or a forced run) and
+                  pg-cli-gates does not run. focused-tests builds pg-cli without foma-tools, where that test compiles out
+                  and passes, so CI's FST job failed on a contract change that preland passed (#1346).
     pg-cli-gates  the package set of CI's `FST nextest (ci profile)` and its doctests: pg-foma,
                   pg-foma-runtime, pg-cascade-gates, pg-cli, pg-service, pg-ffi and pg-wasm with `--features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen`, nextest
                   `ci` profile, pg-test-opt, --locked, conformance scope all (#351). Path-gated on the
@@ -161,6 +164,16 @@ function Get-PgCliGateArgs {
     param([bool]$Cascade)
     if ($Cascade) { return $script:PgCliGateArgs }
     @('-Mode', 'test', '--package=pg-cli', '--features', 'pg-cli/foma-tools', '--profile', 'ci')
+}
+
+# motif_contract compiles out without pg-cli/foma-tools, which focused-tests omits, so it passed here and failed in CI (#1346).
+$script:PrelandMotifContractRoots = @('rust/crates/pg-cli/', 'rust/crates/pg-service/')
+$script:PrelandMotifContractArgs = @('-Mode', 'test', '-Package', 'pg-cli', '-TestTarget', 'motif_contract', '--features', 'pg-cli/foma-tools')
+function Get-PrelandMotifContractGate {
+    <# .DESCRIPTION Pure: whether motif_contract runs. -pg-cli-gates already includes it when it runs, so it then does not run twice. #>
+    param([string[]]$ChangedPaths, [string]$ForceReason = '', [bool]$PgCliGatesRun = $false)
+    if ($PgCliGatesRun) { return [PSCustomObject]@{ Run = $false; Reason = 'covered by pg-cli-gates (pg-cli with foma-tools runs motif_contract)' } }
+    return Get-PrelandGateDecision -ChangedPaths $ChangedPaths -Roots $script:PrelandMotifContractRoots -ForceReason $ForceReason
 }
 
 # FST crates: the merge queue's FST job owns their tests (cascade fuzz is most of its 950 s); -Full's pg-cli-gates runs them.
@@ -524,6 +537,7 @@ if ($selection.PgCli.Run) {
 $conformanceGate = $selection.Conformance
 $conformanceFixturesGate = $selection.ConformanceFixtures
 $pgCliGate = $selection.PgCli
+$motifContractGate = Get-PrelandMotifContractGate -ChangedPaths $changes.Paths -ForceReason $force -PgCliGatesRun $pgCliGate.Run
 $focusedArgs = Get-PrelandFocusedArgs -Packages $selection.Focused -All:$selection.FocusedAll
 Write-Host "[preland] $(if ($fullRun) { 'full' } else { 'light default (-Full adds the heavy gates the merge queue reruns)' })" -ForegroundColor Cyan
 
@@ -535,6 +549,7 @@ if ($Plan) {
     Get-PrelandPlan -Gates @(
         [PSCustomObject]@{ Check = 'focused-tests'; Run = (($selection.Focused.Count -gt 0 -or $selection.FocusedAll)); Reason = $(if (($selection.Focused.Count -gt 0 -or $selection.FocusedAll)) { "$(if ($selection.FocusedAll) { 'a global input changed: all default members' } else { 'changed crates and reverse dependencies: ' + ($selection.Focused -join ', ') })" } else { 'no non-FST crate changed' }) + $(if ($selection.QueueOwned.Count -gt 0) { "; queue-owned, not run: $($selection.QueueOwned -join ', ')" } else { '' }); PgArgs = $focusedArgs },
         [PSCustomObject]@{ Check = 'stats-manifest'; Run = $selection.StatsManifest; Reason = $(if ($selection.StatsManifest) { 'full run' } else { 'left to the merge queue (nextest reruns it); -Full runs it locally' }); PgArgs = @('-Mode', 'test', '-Package', 'pg-cli', '-TestTarget', 'stats_manifest_roundtrip') },
+        [PSCustomObject]@{ Check = 'motif-contract'; Run = $motifContractGate.Run; Reason = $motifContractGate.Reason; PgArgs = $script:PrelandMotifContractArgs },
         [PSCustomObject]@{ Check = 'pg-cli-gates'; Run = $pgCliGate.Run; Reason = $pgCliGate.Reason; PgArgs = $pgCliGateArgs },
         [PSCustomObject]@{ Check = 'conformance-fixtures-gate'; Run = $conformanceFixturesGate.Run; Reason = $conformanceFixturesGate.Reason; PgArgs = @('-Mode', 'test', '-Package', 'pg-parse', '-TestTarget', 'conformance_fixtures_gate') },
         [PSCustomObject]@{ Check = 'tool-tests'; Run = $toolGate.Run; Reason = "$($toolGate.Reason) ($($toolGate.Files.Count) of $($toolTestAll.Count) scripts)"; PgArgs = @() },
@@ -628,6 +643,16 @@ if (-not $selection.StatsManifest) {
     Add-PgResult 'stats-manifest' $manifest $sw.Elapsed.TotalSeconds "writer/reader compatibility and identity controls exit $($manifest.ExitCode)"
 } else {
     Add-Result 'stats-manifest' $notRunStatus 0 "not attempted: $notRunCause"
+}
+
+$sw = [Diagnostics.Stopwatch]::StartNew()
+if (-not $motifContractGate.Run) {
+    Add-Result 'motif-contract' 'SKIPPED' 0 $motifContractGate.Reason
+} elseif ($compiles) {
+    $motif = Invoke-PrelandPg -PgArgs $script:PrelandMotifContractArgs
+    Add-PgResult 'motif-contract' $motif $sw.Elapsed.TotalSeconds "$($motifContractGate.Reason); pg-cli motif_contract with foma-tools, as CI's FST job runs it; exit $($motif.ExitCode)"
+} else {
+    Add-Result 'motif-contract' $notRunStatus 0 "not attempted: $notRunCause"
 }
 
 $sw = [Diagnostics.Stopwatch]::StartNew()
