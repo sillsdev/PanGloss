@@ -5,6 +5,12 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.43.2
+
+Released 2026-12-16.
+
+- `serve` has a `wordLists` op that holds a person's accepted and ignored words per language: `check` answers them `accepted` or the new status `ignored` with `source: "wordlist"`, and `suggest` offers nothing for them; a FieldWorks `incorrect` mark still wins (#1328)
+
 ## 0.43.1
 
 Released 2026-12-15.
