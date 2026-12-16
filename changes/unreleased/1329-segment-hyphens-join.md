@@ -1,0 +1,1 @@
+- `segment` with `mode: "words"` takes `hyphens: "join"`: one hyphen (U+002D, U+2010, U+2011) between two word-forming characters stays inside the word (`rata-rata`, `a-b-c`), so a client no longer re-joins hyphenated words itself. Leaving `hyphens` out keeps today's output, and `analyze-text` is unchanged. `describe` lists the field under `interfaces.serveOps.segment.hyphens`.

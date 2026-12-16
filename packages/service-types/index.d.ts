@@ -235,6 +235,10 @@ export type Request =
        */
       chars?: string[] | null;
       /**
+       * `words` only. `join` keeps one hyphen (U+002D, U+2010, U+2011) between two word-forming characters inside the word; `end`, the default when absent, ends the word there. A hyphen the writing system lists is a letter either way.
+       */
+      hyphens?: HyphenMode | null;
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
@@ -515,6 +519,10 @@ export type SegmentTest = "engine" | "identity";
  * Which end of the morpheme a rule is read against.
  */
 export type Edge = "left" | "right";
+/**
+ * What a hyphen does to a word in a `words` request.
+ */
+export type HyphenMode = "end" | "join";
 /**
  * What a `segment` request asks.
  */

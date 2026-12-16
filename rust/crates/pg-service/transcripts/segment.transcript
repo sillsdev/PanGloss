@@ -51,3 +51,11 @@
 > {"id":"12","op":"segment","mode":"tokens"}
 < {"type":"error","id":"12","code":"bad_request","message":"$any"}
 # end
+
+# hyphens: "join" keeps one hyphen between word-forming characters; absent is the default and ends the word there
+> {"id":"h1","op":"segment","mode":"words","text":"rata-rata a--b -a b- a-b-c \ud835\udc9c-\ud835\udc9c a\u2013b","hyphens":"join"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"h1","op":"segment","mode":"words","words":"$any"}
+> {"id":"h2","op":"segment","mode":"words","text":"rata-rata"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"h2","op":"segment","mode":"words","words":[{"start":0,"end":4,"text":"rata"},{"start":5,"end":9,"text":"rata"}]}
+> {"id":"h3","op":"segment","mode":"joinsWords","chars":["-"],"hyphens":"join"}
+< {"type":"error","id":"h3","code":"bad_request","message":"$any"}

@@ -1868,6 +1868,18 @@
                   "bad_request",
                   "internal"
                 ],
+                "hyphens": {
+                  "default": "end",
+                  "joiners": [
+                    "U+002D",
+                    "U+2010",
+                    "U+2011"
+                  ],
+                  "modes": [
+                    "end",
+                    "join"
+                  ]
+                },
                 "joiners": [
                   "U+0027",
                   "U+2019",
@@ -1892,7 +1904,8 @@
                   "chars",
                   "text",
                   "spans",
-                  "offsetMap"
+                  "offsetMap",
+                  "hyphens"
                 ],
                 "stopReasons": [
                   "work_limit",

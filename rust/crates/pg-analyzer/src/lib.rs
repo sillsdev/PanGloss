@@ -15,7 +15,9 @@ pub use detect::{
     MIN_NGRAM_COVERAGE_PERCENT, MIN_NGRAM_MARGIN_PERCENT,
 };
 pub use dictionary::{DictionaryIdentity, DictionaryPack};
-pub use segment::{is_word_forming, joins_words, scan_runs, segment_words, JOINERS};
+pub use segment::{
+    is_word_forming, joins_words, scan_runs, segment_words, Joining, HYPHENS, JOINERS,
+};
 use serde::{Deserialize, Serialize};
 pub use statistics::{LanguageCounts, Pair, Statistics};
 pub use text::{
@@ -111,7 +113,7 @@ pub fn analyze(
         forming.push(!label && is_word_forming(active_profile, ch));
     }
     // FieldWorks parity (ADR 0011): only a profile-listed character joins.
-    let occurrences = scan_runs(text, &forming, false);
+    let occurrences = scan_runs(text, &forming, Joining::None);
     Ok(Analysis {
         profile,
         occurrences,

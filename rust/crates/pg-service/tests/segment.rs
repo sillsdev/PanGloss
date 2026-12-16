@@ -377,3 +377,52 @@ fn a_grammar_that_cannot_build_its_parser_fails_the_load_check_instead_of_the_fi
         .expect_err("the bad rule id is refused at load");
     assert!(error.contains("out of range"), "{error}");
 }
+
+#[test]
+fn hyphens_join_only_when_asked_and_offsets_stay_in_the_original_text() {
+    with_session(project(&[]), |s| {
+        let text = "rata-rata a--b -a b- a-b-c \u{1d49c}-\u{1d49c} a\u{2013}b";
+        // Absent and "end" are today's output.
+        let absent = ask(s, json!({"mode":"words","text":text}));
+        assert_eq!(
+            absent,
+            ask(s, json!({"mode":"words","text":text,"hyphens":"end"}))
+        );
+        assert_eq!(words(&absent)[0], (0, 4, "rata".to_string()));
+        let r = ask(s, json!({"mode":"words","text":text,"hyphens":"join"}));
+        assert_eq!(
+            words(&r),
+            [
+                (0, 9, "rata-rata".to_string()),
+                (10, 11, "a".to_string()),
+                (13, 14, "b".to_string()),
+                (16, 17, "a".to_string()),
+                (18, 19, "b".to_string()),
+                (21, 26, "a-b-c".to_string()),
+                (27, 32, "\u{1d49c}-\u{1d49c}".to_string()),
+                (33, 34, "a".to_string()),
+                (35, 36, "b".to_string()),
+            ]
+        );
+        // NFD text: the combining mark is a letter, so the hyphen sits between two word-forming characters.
+        let r = ask(
+            s,
+            json!({"mode":"words","text":"e\u{301}-e\u{301}","hyphens":"join"}),
+        );
+        assert_eq!(words(&r), [(0, 5, "e\u{301}-e\u{301}".to_string())]);
+    });
+}
+
+#[test]
+fn hyphens_with_a_character_mode_or_an_unknown_value_are_refused() {
+    with_session(project(&[]), |s| {
+        for request in [
+            json!({"mode":"joinsWords","chars":["-"],"hyphens":"join"}),
+            json!({"mode":"words","text":"a-b","hyphens":"yes"}),
+        ] {
+            let r = ask(s, request);
+            assert_eq!(r["type"], "error", "{r}");
+            assert_eq!(r["code"], "bad_request", "{r}");
+        }
+    });
+}

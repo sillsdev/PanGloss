@@ -5,6 +5,20 @@ use crate::{unicode, Occurrence, SegmentationProfile};
 /// The characters that stay inside a word between two word-forming ones (Motif ADR 0026); hyphens end a word.
 pub const JOINERS: [char; 4] = ['\u{27}', '\u{2019}', '\u{200d}', '\u{200c}'];
 
+/// The hyphens `segment` can join with `hyphens: "join"`: hyphen-minus, hyphen and non-breaking hyphen. En and em dashes never join.
+pub const HYPHENS: [char; 3] = ['\u{2d}', '\u{2010}', '\u{2011}'];
+
+/// Which characters, other than word-forming ones, may stay inside a word when word-forming characters are on both sides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Joining {
+    /// None: only profile-listed characters join (FieldWorks parity, ADR 0011).
+    None,
+    /// The [`JOINERS`] (Motif ADR 0026).
+    Joiners,
+    /// The [`JOINERS`] and the [`HYPHENS`].
+    JoinersAndHyphens,
+}
+
 /// Whether `ch` forms words: listed by the profile or a Unicode letter, mark or number; never U+200B.
 pub fn is_word_forming(profile: &SegmentationProfile, ch: char) -> bool {
     ch != '\u{200b}' && (profile.word_forming.contains(&ch) || unicode::word_category(ch))
@@ -16,23 +30,31 @@ pub fn joins_words(ch: char) -> bool {
 }
 
 /// Maximal word-forming runs of `text`, a joiner kept between two word-forming characters; nothing is normalized.
-pub fn segment_words(text: &str, profile: &SegmentationProfile) -> Vec<Occurrence> {
+pub fn segment_words(
+    text: &str,
+    profile: &SegmentationProfile,
+    joining: Joining,
+) -> Vec<Occurrence> {
     let forming: Vec<bool> = text
         .chars()
         .map(|ch| is_word_forming(profile, ch))
         .collect();
-    scan_runs(text, &forming, true)
+    scan_runs(text, &forming, joining)
 }
 
-/// The one run scanner: `forming[i]` says whether the i-th character forms words; with `joiners`, a joiner directly between two forming characters stays in the run.
-pub fn scan_runs(text: &str, forming: &[bool], joiners: bool) -> Vec<Occurrence> {
+/// The one run scanner: `forming[i]` says whether the i-th character forms words; with `joining`, a joiner (or hyphen) directly between two forming characters stays in the run.
+pub fn scan_runs(text: &str, forming: &[bool], joining: Joining) -> Vec<Occurrence> {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     debug_assert_eq!(chars.len(), forming.len());
     let in_word = |i: usize| {
         forming[i]
-            || (joiners
-                && joins_words(chars[i].1)
-                && i > 0
+            || (match joining {
+                Joining::None => false,
+                Joining::Joiners => joins_words(chars[i].1),
+                Joining::JoinersAndHyphens => {
+                    joins_words(chars[i].1) || HYPHENS.contains(&chars[i].1)
+                }
+            } && i > 0
                 && forming[i - 1]
                 && forming.get(i + 1).copied().unwrap_or(false))
     };
@@ -71,7 +93,10 @@ mod tests {
     }
 
     fn words(text: &str, p: &SegmentationProfile) -> Vec<String> {
-        segment_words(text, p).into_iter().map(|o| o.text).collect()
+        segment_words(text, p, Joining::Joiners)
+            .into_iter()
+            .map(|o| o.text)
+            .collect()
     }
 
     #[test]
@@ -91,6 +116,34 @@ mod tests {
     }
 
     #[test]
+    fn hyphens_join_between_word_forming_characters_only_when_asked() {
+        let p = profile("");
+        let join = |t: &str| -> Vec<String> {
+            segment_words(t, &p, Joining::JoinersAndHyphens)
+                .into_iter()
+                .map(|o| o.text)
+                .collect()
+        };
+        assert_eq!(join("rata-rata a-b-c 7-8"), ["rata-rata", "a-b-c", "7-8"]);
+        assert_eq!(join("a\u{2010}b a\u{2011}b"), ["a\u{2010}b", "a\u{2011}b"]);
+        assert_eq!(join("a--b -a b- - a-"), ["a", "b", "a", "b", "a"]);
+        assert_eq!(join("a\u{2013}b a\u{2014}b"), ["a", "b", "a", "b"]);
+        assert_eq!(join("a-\nb a-'b"), ["a", "b", "a", "b"]);
+        assert_eq!(join("don't-do"), ["don't-do"]);
+    }
+
+    #[test]
+    fn hyphen_join_keeps_utf16_offsets_with_astral_letters() {
+        let found = segment_words(
+            "\u{1d49c}-\u{1d49c} x",
+            &profile(""),
+            Joining::JoinersAndHyphens,
+        );
+        assert_eq!(found[0].utf16, [0, 5]);
+        assert_eq!(found[1].utf16, [6, 7]);
+    }
+
+    #[test]
     fn a_profile_apostrophe_is_a_letter_everywhere() {
         let p = profile("'");
         assert_eq!(words("'tis dogs'", &p), ["'tis", "dogs'"]);
@@ -99,7 +152,7 @@ mod tests {
     #[test]
     fn combining_marks_and_non_bmp_letters_stay_in_the_word_with_utf16_offsets() {
         let p = profile("");
-        let found = segment_words("e\u{301}\u{1d49c}x \u{1f600}y", &p);
+        let found = segment_words("e\u{301}\u{1d49c}x \u{1f600}y", &p, Joining::Joiners);
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].utf16, [0, 5]);
         assert_eq!(found[1].utf16, [8, 9]);
@@ -108,7 +161,7 @@ mod tests {
 
     #[test]
     fn without_joiners_an_apostrophe_ends_the_run() {
-        let found = scan_runs("don't", &[true, true, true, false, true], false);
+        let found = scan_runs("don't", &[true, true, true, false, true], Joining::None);
         assert_eq!(found.len(), 2);
     }
 
