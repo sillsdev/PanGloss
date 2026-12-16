@@ -10,6 +10,8 @@
 . "$PSScriptRoot\..\_preland-report.ps1"
 
 $work = New-TestTempDir
+# Run inside preland, these tests inherit PANGLOSS_ADMITTED=1 from the wrapper; the stub pg.ps1 runs must behave as an outer process.
+$env:PANGLOSS_ADMITTED = $null
 $summary = @(
     '===== preland summary =====',
     '  PASS     fmt              0.4s  ',
@@ -32,7 +34,7 @@ Test-Case 'the exit codes have a meaning and the failed checks are read from the
     Assert-True ((Get-PrelandExitMeaning -ExitCode 42) -match 'FAILED') '42'
     Assert-True ((Get-PrelandExitMeaning -ExitCode 43) -match 'TIMED OUT') '43'
     Assert-True ((Get-PrelandExitMeaning -ExitCode 7) -match 'before preland reported') 'other'
-    Assert-Equal 'focused-tests,source-guards (timed out)' ((Get-PrelandFailedChecks -Lines $summary) -join ',')
+    Assert-Equal 'focused-tests,source-guards (timed out)' ((Get-PrelandFailedChecks -Lines (@('  FAIL  a tool test case', '        detail') + $summary)) -join ',')
     $final = Get-PrelandFinalLine -ExitCode 42 -Lines $summary -ReportPath '/x/r.log'
     Assert-True ($final -match 'exit 42' -and $final -match 'focused-tests' -and $final -match '/x/r\.log') 'final line names all three'
 }
