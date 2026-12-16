@@ -36,3 +36,4 @@ One line per regeneration: the reason, then the digest of the fixtures it produc
 - suggest-staged fragment (#1333): describe gains suggest stages, stageBound and the partial stop reason, ready gains suggestStaging (fixtures sha256 e927946673179c3b3dd0941649565d0a0c319d0a8c51033c8f2fe49502c27524)
 - describe lists the new experimental import-fieldworks-words command and its --json, changes/unreleased/1328-word-lists-import.md; Motif reads nothing else new (fixtures sha256 216237847d09a2318d172451b837f275ed75b64bb079e42fc822507f7ca80d58)
 - segment hyphens field (changes/unreleased/1329-segment-hyphens-join.md) (fixtures sha256 2b9d62a9ed6ef11433f79713eff5977398c0e12a12ff5703f045a05453171e0e)
+- describe lists serve op wordLists and check status ignored, source wordlist (changes/unreleased/1328-word-lists-serve.md, #1328) (fixtures sha256 d817ce822f8c4b1cce5b5252a357688f0a3c73e42afe0129f1cb89ae57fc920a)
