@@ -34,3 +34,4 @@ One line per regeneration: the reason, then the digest of the fixtures it produc
 - screen gains --template-stage on|off (#1170) (fixtures sha256 db3c34613ff094e211b19fb63873c2801dc77d84b6c5fe3713640ad19ecd4f6d)
 - 1262 stems classInfo (pins re-cut after rebase on #1170) (fixtures sha256 2a31f51f5c1c6798e74a53e7c11c7764b3742b166b827b29bc3d6c8e68715134)
 - suggest-staged fragment (#1333): describe gains suggest stages, stageBound and the partial stop reason, ready gains suggestStaging (fixtures sha256 e927946673179c3b3dd0941649565d0a0c319d0a8c51033c8f2fe49502c27524)
+- describe lists the new experimental import-fieldworks-words command and its --json, changes/unreleased/1328-word-lists-import.md; Motif reads nothing else new (fixtures sha256 216237847d09a2318d172451b837f275ed75b64bb079e42fc822507f7ca80d58)

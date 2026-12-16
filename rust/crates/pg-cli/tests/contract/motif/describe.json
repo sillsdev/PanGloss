@@ -559,6 +559,33 @@
             {
               "flags": [
                 {
+                  "name": "--language",
+                  "takes_value": true
+                },
+                {
+                  "name": "--dic",
+                  "takes_value": true
+                },
+                {
+                  "name": "--dir",
+                  "takes_value": true
+                },
+                {
+                  "name": "--out",
+                  "takes_value": true
+                },
+                {
+                  "name": "--json",
+                  "takes_value": false
+                }
+              ],
+              "hidden": false,
+              "name": "import-fieldworks-words",
+              "positionals": []
+            },
+            {
+              "flags": [
+                {
                   "name": "--out",
                   "takes_value": true
                 },
