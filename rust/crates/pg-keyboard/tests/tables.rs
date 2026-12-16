@@ -3,11 +3,16 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use pg_keyboard::{build_cost_table, costs, grid, key_grapheme, layout, layout_ids, table_key, Layer, Layout};
+use pg_keyboard::{
+    build_cost_table, costs, grid, key_grapheme, layout, layout_ids, table_key, Layer, Layout,
+};
 use serde_json::Value;
 
 fn table(id: &str) -> Value {
-    serde_json::to_value(build_cost_table(&layout(id).unwrap_or_else(|| panic!("layout {id}")))).unwrap()
+    serde_json::to_value(build_cost_table(
+        &layout(id).unwrap_or_else(|| panic!("layout {id}")),
+    ))
+    .unwrap()
 }
 
 fn sub_cost(t: &Value, intended: &str, typed: &str) -> Option<f64> {
@@ -44,12 +49,16 @@ fn a_layer_switch_is_only_ever_on_the_same_iso_key() {
                 }
             }
         }
-        let mut allowed: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+        let mut allowed: std::collections::HashSet<(String, String)> =
+            std::collections::HashSet::new();
         for x in &keys {
             for y in &keys {
-                let (Some(a), Some(b)) = (table_key(&x.2), table_key(&y.2)) else { continue };
+                let (Some(a), Some(b)) = (table_key(&x.2), table_key(&y.2)) else {
+                    continue;
+                };
                 let touches = if x.0 == y.0 {
-                    grid::key_distance(x.1, y.1).is_some_and(|d| d > 0.0 && d <= costs::MAX_NEIGHBOUR_DISTANCE)
+                    grid::key_distance(x.1, y.1)
+                        .is_some_and(|d| d > 0.0 && d <= costs::MAX_NEIGHBOUR_DISTANCE)
                 } else {
                     x.1 == y.1
                 };
@@ -110,7 +119,10 @@ fn every_keyed_grapheme_is_cheaper_to_drop_or_add() {
     assert_eq!(en["ins"]["a"].as_f64(), Some(costs::INDEL_KEYED));
     assert_eq!(en["del"]["a"].as_f64(), Some(costs::INDEL_KEYED));
     assert!(en["ins"].get("é").is_none());
-    assert_eq!(table("fr-windows")["ins"]["é"].as_f64(), Some(costs::INDEL_KEYED));
+    assert_eq!(
+        table("fr-windows")["ins"]["é"].as_f64(),
+        Some(costs::INDEL_KEYED)
+    );
 }
 
 #[test]
@@ -124,34 +136,53 @@ fn keys_are_lowercase_nfc_units() {
 
 #[test]
 fn language_tags_pick_a_layout() {
-    assert_eq!(pg_keyboard::layout_for_language("fr-FR").unwrap().id, "fr-windows");
-    assert_eq!(pg_keyboard::layout_for_language("de").unwrap().id, "de-windows");
+    assert_eq!(
+        pg_keyboard::layout_for_language("fr-FR").unwrap().id,
+        "fr-windows"
+    );
+    assert_eq!(
+        pg_keyboard::layout_for_language("de").unwrap().id,
+        "de-windows"
+    );
     assert_eq!(pg_keyboard::default_layout_id(), "en-windows");
     assert!(pg_keyboard::layout_for_language("sw").is_none());
 }
 
 #[test]
 fn a_layout_carries_its_cldr_source() {
-    let Layout { source, version, .. } = layout("de-CH-osx").unwrap_or_else(|| layout("de-CH-windows").unwrap());
+    let Layout {
+        source, version, ..
+    } = layout("de-CH-osx").unwrap_or_else(|| layout("de-CH-windows").unwrap());
     assert!(source.starts_with("cldr:de-CH-t-k0-"), "{source}");
     assert_eq!(version, "42");
-    assert_eq!(layout("ar-windows-azerty").unwrap().source, "cldr:ar-t-k0-windows-azerty");
+    assert_eq!(
+        layout("ar-windows-azerty").unwrap().source,
+        "cldr:ar-t-k0-windows-azerty"
+    );
 }
 
 /// `UPDATE_GOLDEN=1 cargo test -p pg-keyboard` rewrites the files; a review reads the diff.
 #[test]
 fn golden_tables_for_en_us_fr_and_de() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
-    let names: BTreeMap<&str, &str> = [("en-windows", "en-US.json"), ("fr-windows", "fr-AZERTY.json"), ("de-windows", "de.json")]
-        .into_iter()
-        .collect();
+    let names: BTreeMap<&str, &str> = [
+        ("en-windows", "en-US.json"),
+        ("fr-windows", "fr-AZERTY.json"),
+        ("de-windows", "de.json"),
+    ]
+    .into_iter()
+    .collect();
     for (id, file) in names {
         let got = format!("{}\n", serde_json::to_string_pretty(&table(id)).unwrap());
         let path = dir.join(file);
         if std::env::var("UPDATE_GOLDEN").is_ok() {
             std::fs::write(&path, &got).unwrap();
         }
-        let want = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        assert_eq!(got, want, "{id} differs from {file}; UPDATE_GOLDEN=1 rewrites it");
+        let want =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        assert_eq!(
+            got, want,
+            "{id} differs from {file}; UPDATE_GOLDEN=1 rewrites it"
+        );
     }
 }

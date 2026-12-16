@@ -892,16 +892,18 @@ fn run_tier(
 
 /// The keyboard cost table for the layout the `keyboard` stream types on, built by `pg-keyboard`, and its `source`. `None` for Tamil99: no Tamil99 table exists yet, so a `tam` grammar has no table arm (the stream's typist is independent of the builder either way).
 fn keyboard_table(cfg: &Config, lang: &str) -> Option<(Value, String)> {
-    let layout = match cfg
-        .keyboard
-        .as_deref()
-        .unwrap_or(if lang == "tam" { "tamil99" } else { "qwerty" })
-    {
-        "qwerty" => "en-windows",
-        "azerty" => "fr-windows",
-        _ => return None,
-    };
-    let table = pg_keyboard::build_cost_table(&pg_keyboard::layout(layout).expect("embedded layout"));
+    let layout =
+        match cfg
+            .keyboard
+            .as_deref()
+            .unwrap_or(if lang == "tam" { "tamil99" } else { "qwerty" })
+        {
+            "qwerty" => "en-windows",
+            "azerty" => "fr-windows",
+            _ => return None,
+        };
+    let table =
+        pg_keyboard::build_cost_table(&pg_keyboard::layout(layout).expect("embedded layout"));
     let source = table.source.clone();
     Some((serde_json::to_value(table).unwrap(), source))
 }
@@ -1051,7 +1053,9 @@ fn measure(
                 baseline: false,
                 table: Some(table),
             }),
-            None => println!("{name}: no table arm, there is no table for this keyboard (Tamil99 has none yet)"),
+            None => println!(
+                "{name}: no table arm, there is no table for this keyboard (Tamil99 has none yet)"
+            ),
         }
     }
     let mut rows = Vec::new();
@@ -1155,10 +1159,9 @@ fn arm_label(r: &GrammarRow) -> String {
 fn table_comparison(rows: &[GrammarRow]) -> String {
     let mut out = String::new();
     for with in rows.iter().filter(|r| r.table.is_some()) {
-        let Some(without) = rows
-            .iter()
-            .find(|r| r.name == with.name && r.stream == with.stream && r.table.is_none() && !r.baseline)
-        else {
+        let Some(without) = rows.iter().find(|r| {
+            r.name == with.name && r.stream == with.stream && r.table.is_none() && !r.baseline
+        }) else {
             continue;
         };
         for (label, a, b) in [("1", &without.e1, &with.e1), ("2", &without.e2, &with.e2)] {
@@ -1331,7 +1334,10 @@ fn speller_measure_harness_runs_on_the_fixture_grammar() {
     assert!(by(Stream::Keyboard).e1.n > 0, "keyboard slips make typos");
     assert!(render(&rows, &cfg).contains("| fixture | uniform | 1 |"));
     // The table arm asks the same typos as the main arm, so both count the same requests.
-    let with = rows.iter().find(|r| r.stream == Stream::Keyboard && r.table.is_some()).expect("a table arm runs");
+    let with = rows
+        .iter()
+        .find(|r| r.stream == Stream::Keyboard && r.table.is_some())
+        .expect("a table arm runs");
     assert_eq!(with.table.as_deref(), Some("cldr:en-t-k0-windows"));
     assert_eq!(with.e1.n, by(Stream::Keyboard).e1.n);
     assert!(render(&rows, &cfg).contains("## Keyboard cost table against none"));
@@ -1352,7 +1358,10 @@ fn tamil99_has_no_table_arm_and_has_sign_keys() {
     assert!(keyboard_table(&cfg, "tam").is_none());
     assert!(keyboard_table(&cfg, "swh").is_some());
     // Vowel signs and the parts of two-part vowels slip to the sign of the key beside their vowel's.
-    for sign in ['\u{0BBE}', '\u{0BBF}', '\u{0BC0}', '\u{0BC1}', '\u{0BC2}', '\u{0BC6}', '\u{0BC7}', '\u{0BC8}', '\u{0BD7}'] {
+    for sign in [
+        '\u{0BBE}', '\u{0BBF}', '\u{0BC0}', '\u{0BC1}', '\u{0BC2}', '\u{0BC6}', '\u{0BC7}',
+        '\u{0BC8}', '\u{0BD7}',
+    ] {
         let slips = adjacent_pool("tamil99", Some(&sign.to_string()));
         assert!(!slips.is_empty(), "{sign:?} has no neighbour");
     }
