@@ -494,10 +494,9 @@ fn lists_for(session: &Session, accepted: &[&str]) {
     let answer = ask_op(
         session,
         &pg_service::SpellingMarks::default(),
-        json!({"id": "l", "op": "wordLists", "document": {
-            "format": "pangloss-word-lists/v1", "language": "xx",
-            "accepted": accepted, "ignored": []
-        }}),
+        json!({"id": "l", "op": "wordLists", "document": pg_service::WordListsDocument::from_lists(
+            "xx", accepted.iter().copied(), []
+        ).unwrap().to_file_text()}),
     );
     assert_eq!(answer["type"], "result", "{answer}");
 }

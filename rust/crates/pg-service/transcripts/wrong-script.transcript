@@ -49,7 +49,7 @@
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"10","op":"check","results":[{"status":"other-script","source":"grammar","foreignLetters":[{"at":0,"letter":"λ","script":"Grek"},{"at":4,"letter":"ς","script":"Grek"}]},{"status":"incomplete","source":"grammar","limits":["invalid_shape"]},{"status":"other-script","source":"grammar","foreignLetters":[{"at":0,"letter":"λ","script":"Grek"}]}],"wordforms":3}
 
 # a word on the person's accepted list wins before the script is examined: the Greek word is accepted from the list, not other-script (#1348)
-> {"id":"11","op":"wordLists","document":{"format":"pangloss-word-lists/v1","language":"xx","accepted":["λογος"],"ignored":[]}}
+> {"id":"11","op":"wordLists","document":"format = \"pangloss-word-lists/v2\"\nlanguage = \"xx\"\naccepted = [\"λογος\"]\nignored = []\n"}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"11","op":"wordLists","language":"xx","sourceSha256":"$str","accepted":1,"ignored":0,"changed":true}
 > {"id":"12","op":"check","checks":[{"word":"λογος"}]}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"12","op":"check","results":[{"status":"accepted","source":"wordlist","form":"written"}],"wordforms":1}

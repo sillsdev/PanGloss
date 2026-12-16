@@ -1,26 +1,33 @@
-# Word lists: `pangloss-word-lists/v1`
+# Word lists: `pangloss-word-lists/v2`
 
 The words a person accepted as correct and the words they asked not to be flagged, one document per language. A host stores the file; PanGloss defines what it means. This page covers the document and the FieldWorks import. The serve op that loads it into a session, and how `check` and `suggest` use it, are in [serve-protocol.md](serve-protocol.md), "Op `wordLists`" (PanGloss #1328).
 
 ## The document
 
-```json
-{
-  "format": "pangloss-word-lists/v1",
-  "language": "swh",
-  "accepted": ["..."],
-  "ignored": ["..."]
-}
+A TOML file, written and edited by a person.
+
+```toml
+format = "pangloss-word-lists/v2"
+language = "swh"
+
+# words accepted as correct
+accepted = [
+  "kitabu",
+]
+# not words of the language; don't flag them
+ignored = ["Yerusalemu"]
 ```
 
 - `format` is read first, so a document of another version is refused naming the version found and the one expected. A UTF-8 byte order mark at the start of the text is ignored.
-- `format` is exact. An unknown version, an unknown member, a missing member or a word in both lists is refused, naming it. There is no reader for any other version.
+- `format` is exact. Text that is not TOML, an unknown version, an unknown key (named in the refusal), a missing key or a word in both lists is refused, naming it. There is no reader for any other version: v1 was JSON and is not read.
 - `language` is required, and holds no leading or trailing white space: the tag the lists bind to, compared whole and ASCII case-insensitively, as a dictionary pack's is.
-- `accepted`: words the person says are correct. `ignored`: words the person asked not to be flagged, with no claim that they are words of the language (a name, a foreign word). The two lists mean different things, so a word cannot be in both.
-- An entry is one word: not empty and holding no whitespace. Anything else is refused, naming the entry. There are no comments and no blank entries; the file is JSON.
+- `accepted`: words the person says are correct. `ignored`: words the person asked not to be flagged, with no claim that they are words of the language (a name, a foreign word). The two lists mean different things, so a word cannot be in both. Both keys are required; an empty list is `[]`.
+- An entry is one word: not empty and holding no whitespace. Anything else is refused, naming the entry.
+- Comments (`#` to the end of the line), blank lines and any array layout are allowed and have no meaning: a reader drops them, and they never change the hash. A tool that rewrites the file (the import writes a new one) writes the canonical text below and keeps none.
 - A reader normalizes every entry to NFD, sorts and removes duplicates, so a writer need not: a composed and a decomposed spelling are one word, and the order of entries never matters. Entries are not case-folded; `kitabu` and `Kitabu` are two entries.
-- Identity is `sourceSha256`, the SHA-256 of the canonical bytes (compact JSON of the normalized document), so one document has one hash however it was written.
-- The file written by `import-fieldworks-words` is a pure function of its words: pretty JSON, a newline, canonical order.
+- **Canonical form.** The canonical text of a document is its normalized lists written as: `format = "..."` line, `language = "..."` line, then `accepted` and `ignored` in that order, each either `name = []` when empty or `name = [` followed by one word per line (two spaces, a double-quoted basic string, a comma) and `]`, with every line ending in `\n`, no comments and no blank lines. Strings escape `"`, `\` and control characters (`\uXXXX`) and nothing else.
+- Identity is `sourceSha256`, the SHA-256 of the canonical text's UTF-8 bytes, so one document has one hash however it was written.
+- The file written by `import-fieldworks-words` is the canonical text, a pure function of its words, so a diff shows only the words that changed.
 
 There is one reader function (`WordListsDocument::from_text`), so a host's path, an inline document and an import all read the same rules.
 

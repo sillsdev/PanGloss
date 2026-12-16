@@ -457,9 +457,9 @@ export type Request =
     }
   | {
       /**
-       * The whole `pangloss-word-lists/v1` document, inline: `{format, language, accepted, ignored}`. An empty one clears the language's lists.
+       * The whole `pangloss-word-lists/v2` document inline, as one string of TOML text: the text a file would hold. A language with empty lists clears them.
        */
-      document?: WordListsDocument | null;
+      document?: string | null;
       /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
@@ -474,43 +474,7 @@ export type Request =
       maxWork?: number | null;
       op: "wordLists";
       /**
-       * A file holding the same document as UTF-8 JSON: a regular file of at most 16 MiB, read when the request runs.
-       */
-      path?: string | null;
-      /**
-       * The contract version the caller was written against. Absent means current; greater than the server's is
-       * `unsupported_version`.
-       */
-      schemaVersion?: number | null;
-      /**
-       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
-       */
-      wordTimeoutMs?: number | null;
-    }
-  | {
-      /**
-       * `true` drops the training counts, so `suggest` orders by edit cost alone again.
-       */
-      clear?: boolean | null;
-      /**
-       * The whole `pangloss.morpheme-stats/1` document, inline (`docs/formats/morpheme-stats.md`). Its `inventoryDigest` must be this grammar's, or the request is refused with `reason` `inventory_digest` and nothing changes.
-       */
-      document?: MorphemeStats | null;
-      /**
-       * Echoed on the answer; the handle for any later cancel. Not empty.
-       */
-      id: string;
-      /**
-       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
-       */
-      maxMemMib?: number | null;
-      /**
-       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
-       */
-      maxWork?: number | null;
-      op: "morphemeStats";
-      /**
-       * A file holding the same document as UTF-8 JSON: a regular file of at most 16 MiB, read when the request runs.
+       * A file holding the same document as UTF-8 TOML: a regular file of at most 16 MiB, read when the request runs.
        */
       path?: string | null;
       /**
@@ -693,9 +657,6 @@ export type Answer1 =
     })
   | (WordListsAnswer & {
       op: "wordLists";
-    })
-  | (MorphemeStatsAnswer & {
-      op: "morphemeStats";
     })
   | (CancelAnswer & {
       op: "cancel";
@@ -1202,142 +1163,6 @@ export interface CanonicalFeature {
 export interface AuthoredRef {
   id: string;
   label: string;
-}
-/**
- * A `pangloss-word-lists/v1` document: one language's accepted and ignored words.
- */
-export interface WordListsDocument {
-  /**
-   * Words the person accepted as correct, NFD, sorted, no duplicates.
-   */
-  accepted: string[];
-  format: string;
-  /**
-   * Words the person asked not to be flagged, NFD, sorted, no duplicates.
-   */
-  ignored: string[];
-  /**
-   * The language tag the lists bind to, compared whole and ASCII case-insensitively like a dictionary pack's.
-   */
-  language: string;
-}
-/**
- * The counts of one or more texts, bound to the morpheme and class inventory they refer to.
- */
-export interface MorphemeStats {
-  /**
-   * Groups with a count above zero, by kind then key.
-   */
-  groups: GroupRow[];
-  /**
-   * `sha256:` and the digest of the grammar's morpheme keys and group keys, not of the whole grammar.
-   */
-  inventoryDigest: string;
-  /**
-   * Morphemes with a count above zero, by key.
-   */
-  morphemes: MorphemeRow[];
-  schema: string;
-  schemaVersion: number;
-  splitScale: number;
-  /**
-   * How many texts were counted; a word is one type in each text it occurs in.
-   */
-  texts: number;
-  totals: Totals;
-}
-/**
- * One group the grammar defines and its counts. A group is counted once per reading that has it.
- */
-export interface GroupRow {
-  /**
-   * The authored id of the part of speech, class signature, feature or slot.
-   */
-  key: string;
-  /**
-   * `pos`, `stemClass`, `inflectionClass`, `exceptionFeature` or `affixSlot`.
-   */
-  kind: string;
-  /**
-   * A name to show.
-   */
-  label: string;
-  /**
-   * Occurrences, each word's tokens split equally over its distinct readings.
-   */
-  tokensSplit: number;
-  /**
-   * Occurrences in words with exactly one reading.
-   */
-  tokensUnambiguous: number;
-  /**
-   * Distinct words per text, split equally over their distinct readings.
-   */
-  typesSplit: number;
-  /**
-   * Distinct words per text, for words with exactly one reading.
-   */
-  typesUnambiguous: number;
-}
-/**
- * One morpheme of the grammar and its counts.
- */
-export interface MorphemeRow {
-  /**
-   * The morpheme's authored key: the MSA GUID of a FieldWorks project, the `id` of a HermitCrab XML grammar.
-   */
-  key: string;
-  /**
-   * `root` for a lexical entry, `affix` for a morphological rule.
-   */
-  kind: string;
-  /**
-   * A name to show: the root's first form, else the gloss, else the morpheme id.
-   */
-  label: string;
-  /**
-   * Occurrences, each word's tokens split equally over its distinct readings.
-   */
-  tokensSplit: number;
-  /**
-   * Occurrences in words with exactly one reading.
-   */
-  tokensUnambiguous: number;
-  /**
-   * Distinct words per text, split equally over their distinct readings.
-   */
-  typesSplit: number;
-  /**
-   * Distinct words per text, for words with exactly one reading.
-   */
-  typesUnambiguous: number;
-}
-/**
- * How many words there were and what became of them. A type is a distinct word of one text.
- */
-export interface Totals {
-  /**
-   * Words with two or more distinct readings.
-   */
-  ambiguousTokens: number;
-  ambiguousTypes: number;
-  /**
-   * Words a work or memory bound stopped; they add nothing, so they are not read as unparsed.
-   */
-  incompleteTokens: number;
-  incompleteTypes: number;
-  /**
-   * Words with at least one reading; only these add to the rows.
-   */
-  parsedTokens: number;
-  parsedTypes: number;
-  tokens: number;
-  types: number;
-  /**
-   * Words the grammar does not analyse, or only by guessing a root.
-   */
-  unparsedTokens: number;
-  unparsedTypes: number;
 }
 /**
  * One query: a name and the grammar objects whose use it asks about.
@@ -2270,29 +2095,6 @@ export interface WordListsAnswer {
    * The hash of the document read, the canonical form of its lists.
    */
   sourceSha256: string;
-}
-/**
- * The answer to `morphemeStats`.
- */
-export interface MorphemeStatsAnswer {
-  /**
-   * False when the session already held exactly these counts (or none, for `clear`).
-   */
-  changed: boolean;
-  groups: number;
-  /**
-   * Whether training counts are held now.
-   */
-  loaded: boolean;
-  /**
-   * Morpheme and group rows the document held, and the parsed tokens it was counted from.
-   */
-  morphemes: number;
-  parsedTokens: number;
-  /**
-   * The hash of the document read; absent after `clear`.
-   */
-  sourceSha256?: string | null;
 }
 /**
  * The answer to `cancel`.

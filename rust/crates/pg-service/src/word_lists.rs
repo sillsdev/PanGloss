@@ -2,19 +2,17 @@
 
 use std::collections::BTreeSet;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::envelope::{ErrorBody, ErrorCode};
 
 /// The `format` of a word-lists document; a reader accepts no other value.
-pub const WORD_LISTS_FORMAT: &str = "pangloss-word-lists/v1";
+pub const WORD_LISTS_FORMAT: &str = "pangloss-word-lists/v2";
 
-/// A `pangloss-word-lists/v1` document: one language's accepted and ignored words.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+/// A `pangloss-word-lists/v2` document: one language's accepted and ignored words.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WordListsDocument {
     pub format: String,
     /// The language tag the lists bind to, compared whole and ASCII case-insensitively like a dictionary pack's.
@@ -23,6 +21,17 @@ pub struct WordListsDocument {
     pub accepted: Vec<String>,
     /// Words the person asked not to be flagged, NFD, sorted, no duplicates.
     pub ignored: Vec<String>,
+}
+
+/// The members of a document as written, before normalization.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Raw {
+    #[serde(rename = "format")]
+    _format: String,
+    language: String,
+    accepted: Vec<String>,
+    ignored: Vec<String>,
 }
 
 fn refuse(message: impl Into<String>) -> ErrorBody {
@@ -59,26 +68,19 @@ impl WordListsDocument {
         accepted: impl IntoIterator<Item = &'a str>,
         ignored: impl IntoIterator<Item = &'a str>,
     ) -> Result<Self, ErrorBody> {
-        let accepted: Vec<String> = accepted.into_iter().map(str::to_string).collect();
-        let ignored: Vec<String> = ignored.into_iter().map(str::to_string).collect();
-        Self::from_value(serde_json::json!({
-            "format": WORD_LISTS_FORMAT,
-            "language": language,
-            "accepted": accepted,
-            "ignored": ignored,
-        }))
+        Self::from_raw(Raw {
+            _format: WORD_LISTS_FORMAT.to_string(),
+            language: language.to_string(),
+            accepted: accepted.into_iter().map(str::to_string).collect(),
+            ignored: ignored.into_iter().map(str::to_string).collect(),
+        })
     }
 
-    /// The one reader of document text. Every host path (a file, an inline document, an import) comes through here, so a second text form is added in this function and nowhere else.
+    /// The one reader of document text: TOML, with comments allowed. Every host path (a file, an inline document, an import) comes through here. Strict: an unknown key or format, a missing member, an empty `language`, a bad entry or a word in both lists is a `bad_request` naming it.
     pub fn from_text(text: &str) -> Result<Self, ErrorBody> {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let value: serde_json::Value =
-            serde_json::from_str(text).map_err(|e| refuse(format!("word lists: not JSON: {e}")))?;
-        Self::from_value(value)
-    }
-
-    /// [`Self::from_text`] for a document already parsed. Strict: an unknown member or format, an empty `language`, a bad entry or a word in both lists is a `bad_request` naming it.
-    pub fn from_value(value: serde_json::Value) -> Result<Self, ErrorBody> {
+            basic_toml::from_str(text).map_err(|e| refuse(format!("word lists: not TOML: {e}")))?;
         match value.get("format").and_then(serde_json::Value::as_str) {
             Some(WORD_LISTS_FORMAT) => {}
             Some(other) => {
@@ -92,8 +94,18 @@ impl WordListsDocument {
             )))
             }
         }
-        let mut document: Self = serde_path_to_error::deserialize(value)
+        let raw: Raw = serde_path_to_error::deserialize(value)
             .map_err(|e| refuse(format!("word lists: {e}")))?;
+        Self::from_raw(raw)
+    }
+
+    fn from_raw(raw: Raw) -> Result<Self, ErrorBody> {
+        let mut document = Self {
+            format: WORD_LISTS_FORMAT.to_string(),
+            language: raw.language,
+            accepted: raw.accepted,
+            ignored: raw.ignored,
+        };
         if document.language.trim().is_empty() {
             return Err(refuse("word lists: \"language\" is empty").with_field("language", ""));
         }
@@ -118,9 +130,9 @@ impl WordListsDocument {
         Ok(document)
     }
 
-    /// The canonical bytes: compact JSON of the normalized document. [`Self::sha256`] hashes them, so one document has one identity whether it came from a file or the wire.
+    /// The canonical bytes: the canonical file text of the normalized document ([`Self::to_file_text`], no comments). [`Self::sha256`] hashes them, so one document has one identity whatever its comments, order or layout.
     pub fn canonical_bytes(&self) -> Vec<u8> {
-        serde_json::to_vec(self).expect("a word-lists document serializes")
+        self.to_file_text().into_bytes()
     }
 
     /// SHA-256 hex of [`Self::canonical_bytes`]: the part of a cache key that changes when the lists do.
@@ -131,13 +143,42 @@ impl WordListsDocument {
             .collect()
     }
 
-    /// The document as the file `import-fieldworks-words` writes: pretty JSON and a newline, a pure function of the document.
+    /// The canonical TOML: `format`, `language`, then each non-empty list as an array with one word per line, a trailing comma and a newline at the end; an empty list is `[]`. A pure function of the document, so a diff shows only the words that changed.
     pub fn to_file_text(&self) -> String {
-        let mut text =
-            serde_json::to_string_pretty(self).expect("a word-lists document serializes");
-        text.push('\n');
+        let mut text = format!(
+            "format = {}\nlanguage = {}\n",
+            toml_string(&self.format),
+            toml_string(&self.language)
+        );
+        for (name, words) in [("accepted", &self.accepted), ("ignored", &self.ignored)] {
+            if words.is_empty() {
+                text.push_str(&format!("{name} = []\n"));
+                continue;
+            }
+            text.push_str(&format!("{name} = [\n"));
+            for word in words {
+                text.push_str(&format!("  {},\n", toml_string(word)));
+            }
+            text.push_str("]\n");
+        }
         text
     }
+}
+
+/// A TOML basic string: quote, backslash and control characters escaped, everything else literal.
+fn toml_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04X}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 #[cfg(test)]

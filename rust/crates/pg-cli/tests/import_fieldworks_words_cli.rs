@@ -1,4 +1,4 @@
-//! `import-fieldworks-words`: a FieldWorks added-word `.dic` becomes the accepted list of a new `pangloss-word-lists/v1` document, and a bad input is a named error, never an empty list.
+//! `import-fieldworks-words`: a FieldWorks added-word `.dic` becomes the accepted list of a new `pangloss-word-lists/v2` document, and a bad input is a named error, never an empty list.
 
 use std::path::Path;
 use std::process::{Command, Output};
@@ -33,19 +33,14 @@ fn writes_the_words_as_a_canonical_accepted_list() {
     let dir = tempfile::tempdir().unwrap();
     let dic = dir.path().join("swh.dic");
     std::fs::write(&dic, DIC).unwrap();
-    let out = dir.path().join("swh.words.json");
+    let out = dir.path().join("swh.words.toml");
     let o = import(&["--language", "swh", "--dic", dic.to_str().unwrap()], &out);
     assert!(o.status.success(), "{}", stderr(&o));
     let text = std::fs::read_to_string(&out).unwrap();
-    assert!(text.ends_with("}\n"));
-    let doc: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(doc["format"], "pangloss-word-lists/v1");
-    assert_eq!(doc["language"], "swh");
     assert_eq!(
-        doc["accepted"],
-        serde_json::json!(["chenchihi", "embunduki", "na/me"])
+        text,
+        "format = \"pangloss-word-lists/v2\"\nlanguage = \"swh\"\naccepted = [\n  \"chenchihi\",\n  \"embunduki\",\n  \"na/me\",\n]\nignored = []\n"
     );
-    assert_eq!(doc["ignored"], serde_json::json!([]));
 }
 
 #[test]
@@ -53,7 +48,7 @@ fn an_existing_output_is_never_replaced() {
     let dir = tempfile::tempdir().unwrap();
     let dic = dir.path().join("swh.dic");
     std::fs::write(&dic, DIC).unwrap();
-    let out = dir.path().join("kept.json");
+    let out = dir.path().join("kept.toml");
     std::fs::write(&out, "mine").unwrap();
     let o = import(&["--language", "swh", "--dic", dic.to_str().unwrap()], &out);
     assert_eq!(o.status.code(), Some(1));
@@ -70,7 +65,7 @@ fn a_folder_is_searched_by_the_tag_chain() {
     )
     .unwrap();
     std::fs::write(dir.path().join("ngq.dic"), DIC).unwrap();
-    let out = dir.path().join("fil.words.json");
+    let out = dir.path().join("fil.words.toml");
     let o = import(
         &[
             "--language",
@@ -81,16 +76,17 @@ fn a_folder_is_searched_by_the_tag_chain() {
         &out,
     );
     assert!(o.status.success(), "{}", stderr(&o));
-    let doc: Value = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
-    assert_eq!(doc["language"], "fil-Latn-PH");
-    assert_eq!(doc["accepted"], serde_json::json!(["bahay"]));
+    let doc =
+        pg_service::WordListsDocument::from_text(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    assert_eq!(doc.language, "fil-Latn-PH");
+    assert_eq!(doc.accepted, ["bahay"]);
 }
 
 #[test]
 fn a_language_with_no_dictionary_is_a_named_error() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("ngq.dic"), DIC).unwrap();
-    let out = dir.path().join("o.json");
+    let out = dir.path().join("o.toml");
     let o = import(
         &["--language", "swh", "--dir", dir.path().to_str().unwrap()],
         &out,
@@ -107,7 +103,7 @@ fn a_language_with_no_dictionary_is_a_named_error() {
 #[test]
 fn an_unreadable_or_malformed_dictionary_is_a_named_error_not_an_empty_list() {
     let dir = tempfile::tempdir().unwrap();
-    let out = dir.path().join("o.json");
+    let out = dir.path().join("o.toml");
     let missing = dir.path().join("none.dic");
     let o = import(
         &["--language", "swh", "--dic", missing.to_str().unwrap()],
@@ -144,7 +140,7 @@ fn an_unreadable_or_malformed_dictionary_is_a_named_error_not_an_empty_list() {
 #[test]
 fn flags_are_checked() {
     let dir = tempfile::tempdir().unwrap();
-    let out = dir.path().join("o.json");
+    let out = dir.path().join("o.toml");
     let o = import(&["--dic", "x.dic"], &out);
     assert_eq!(o.status.code(), Some(2));
     let o = import(&["--language", "swh", "--dic", "a.dic", "--dir", "d"], &out);
@@ -162,7 +158,7 @@ fn flags_are_checked() {
 #[test]
 fn json_failure_is_one_error_document() {
     let dir = tempfile::tempdir().unwrap();
-    let out = dir.path().join("o.json");
+    let out = dir.path().join("o.toml");
     let dic = dir.path().join("empty.dic");
     std::fs::write(&dic, "").unwrap();
     let o = import(
@@ -184,7 +180,7 @@ fn json_result_names_each_left_out_entry_by_line() {
     let dir = tempfile::tempdir().unwrap();
     let dic = dir.path().join("swh.dic");
     std::fs::write(&dic, "2\nXXPatternWordDoNotDeleteXX\nkitabu\na\\ b\n").unwrap();
-    let out = dir.path().join("o.json");
+    let out = dir.path().join("o.toml");
     let o = import(
         &[
             "--language",

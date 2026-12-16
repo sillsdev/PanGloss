@@ -3666,16 +3666,12 @@
           "description": "A `wordLists` request: exactly one of `document` and `path`.",
           "properties": {
             "document": {
-              "anyOf": [
-                {
-                  "$ref": "#/definitions/WordListsDocument"
-                },
-                {
-                  "type": "null"
-                }
-              ],
               "default": null,
-              "description": "The whole `pangloss-word-lists/v1` document, inline: `{format, language, accepted, ignored}`. An empty one clears the language's lists."
+              "description": "The whole `pangloss-word-lists/v2` document inline, as one string of TOML text: the text a file would hold. A language with empty lists clears them.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
@@ -3705,7 +3701,7 @@
             },
             "path": {
               "default": null,
-              "description": "A file holding the same document as UTF-8 JSON: a regular file of at most 16 MiB, read when the request runs.",
+              "description": "A file holding the same document as UTF-8 TOML: a regular file of at most 16 MiB, read when the request runs.",
               "type": [
                 "string",
                 "null"
@@ -5877,40 +5873,6 @@
         "accepted",
         "ignored",
         "changed"
-      ],
-      "type": "object"
-    },
-    "WordListsDocument": {
-      "additionalProperties": false,
-      "description": "A `pangloss-word-lists/v1` document: one language's accepted and ignored words.",
-      "properties": {
-        "accepted": {
-          "description": "Words the person accepted as correct, NFD, sorted, no duplicates.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "format": {
-          "type": "string"
-        },
-        "ignored": {
-          "description": "Words the person asked not to be flagged, NFD, sorted, no duplicates.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "language": {
-          "description": "The language tag the lists bind to, compared whole and ASCII case-insensitively like a dictionary pack's.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "format",
-        "language",
-        "accepted",
-        "ignored"
       ],
       "type": "object"
     },

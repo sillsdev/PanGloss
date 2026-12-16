@@ -45,31 +45,68 @@ fn an_empty_entry_or_one_with_whitespace_is_refused() {
     assert!(doc(&[" lead"], &[]).is_err());
 }
 
+const HEAD: &str = "format = \"pangloss-word-lists/v2\"\nlanguage = \"swh\"\n";
+
+fn read(body: &str) -> Result<WordListsDocument, ErrorBody> {
+    WordListsDocument::from_text(&format!("{HEAD}{body}"))
+}
+
 #[test]
-fn the_reader_refuses_an_unknown_member_format_or_empty_language() {
-    let read = WordListsDocument::from_text;
-    assert!(read(
-        r#"{"format":"pangloss-word-lists/v1","language":"swh","accepted":[],"ignored":[],"x":1}"#
+fn the_reader_refuses_an_unknown_key_naming_it() {
+    let e = read("accepted = []\nignored = []\nextra = 1\n").unwrap_err();
+    assert!(e.message.contains("extra"), "{}", e.message);
+}
+
+#[test]
+fn the_reader_refuses_a_missing_member_naming_it() {
+    let e = read("accepted = []\n").unwrap_err();
+    assert!(e.message.contains("ignored"), "{}", e.message);
+}
+
+#[test]
+fn the_reader_refuses_an_empty_language_and_non_toml() {
+    let empty =
+        "format = \"pangloss-word-lists/v2\"\nlanguage = \" \"\naccepted = []\nignored = []\n";
+    assert!(WordListsDocument::from_text(empty).is_err());
+    let e = WordListsDocument::from_text("{\"format\": 1}").unwrap_err();
+    assert!(e.message.contains("not TOML"), "{}", e.message);
+}
+
+#[test]
+fn the_reader_refuses_a_whitespace_or_empty_entry_and_a_word_in_both() {
+    assert!(read("accepted = [\"a b\"]\nignored = []\n").is_err());
+    assert!(read("accepted = [\"\"]\nignored = []\n").is_err());
+    let e = read("accepted = [\"kitabu\"]\nignored = [\"kitabu\"]\n").unwrap_err();
+    assert!(e.message.contains("both"), "{}", e.message);
+}
+
+#[test]
+fn comments_blank_lines_and_layout_are_read_and_do_not_change_the_hash() {
+    let commented = read(
+        "# words accepted as correct\naccepted = [\n  \"zeta\", # last\n  \"alpha\",\n]\n\n# not words of the language\nignored = [\"Bwana\"]\n",
     )
-    .is_err());
-    assert!(read(
-        r#"{"format":"pangloss-word-lists/v2","language":"swh","accepted":[],"ignored":[]}"#
-    )
-    .unwrap_err()
-    .message
-    .contains("v2"));
-    assert!(read(
-        r#"{"format":"pangloss-word-lists/v1","language":" ","accepted":[],"ignored":[]}"#
-    )
-    .is_err());
-    assert!(read(r#"{"format":"pangloss-word-lists/v1","language":"swh","accepted":[]}"#).is_err());
-    assert!(read("not json").unwrap_err().message.contains("not JSON"));
+    .unwrap();
+    assert_eq!(commented.accepted, ["alpha", "zeta"]);
+    assert_eq!(commented.ignored, ["Bwana"]);
+    assert_eq!(
+        commented.sha256(),
+        doc(&["alpha", "zeta"], &["Bwana"]).unwrap().sha256()
+    );
+}
+
+#[test]
+fn the_file_text_is_canonical_toml_one_word_per_line() {
+    let d = doc(&["kitabu", "alpha"], &[]).unwrap();
+    assert_eq!(
+        d.to_file_text(),
+        "format = \"pangloss-word-lists/v2\"\nlanguage = \"swh\"\naccepted = [\n  \"alpha\",\n  \"kitabu\",\n]\nignored = []\n"
+    );
+    assert_eq!(d.canonical_bytes(), d.to_file_text().into_bytes());
 }
 
 #[test]
 fn the_file_text_reads_back_to_the_same_document() {
-    let d = doc(&["kitabu"], &["Bwana"]).unwrap();
-    assert!(d.to_file_text().ends_with("}\n"));
+    let d = doc(&["kitabu", "q\"uo\\te"], &["Bwana"]).unwrap();
     assert_eq!(WordListsDocument::from_text(&d.to_file_text()).unwrap(), d);
 }
 
@@ -79,16 +116,17 @@ fn an_empty_document_is_valid() {
 }
 
 #[test]
-fn another_version_with_another_shape_names_both_versions() {
-    let e =
-        WordListsDocument::from_text(r#"{"format":"pangloss-word-lists/v2","lists":{"swh":[]}}"#)
-            .unwrap_err();
+fn another_version_or_a_missing_format_is_refused_naming_it() {
+    let e = WordListsDocument::from_text(
+        "format = \"pangloss-word-lists/v1\"\nlanguage = \"swh\"\naccepted = []\nignored = []\n",
+    )
+    .unwrap_err();
     assert!(
-        e.message.contains("v2") && e.message.contains("v1"),
+        e.message.contains("v1") && e.message.contains("v2"),
         "{}",
         e.message
     );
-    let e = WordListsDocument::from_text(r#"{"language":"swh"}"#).unwrap_err();
+    let e = WordListsDocument::from_text("language = \"swh\"\n").unwrap_err();
     assert!(e.message.contains("\"format\""), "{}", e.message);
 }
 

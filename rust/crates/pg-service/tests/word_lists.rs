@@ -29,16 +29,23 @@ fn ask(session: &Session, op: &str, fields: Value) -> Value {
     serde_json::to_value(response).unwrap()
 }
 
+/// The text of a document a reader refuses (a word in both lists), written by hand.
+fn both_lists_text(accepted: &[&str], ignored: &[&str]) -> String {
+    let list = |words: &[&str]| format!("{words:?}");
+    format!(
+        "format = \"pangloss-word-lists/v2\"\nlanguage = \"xx\"\naccepted = {}\nignored = {}\n",
+        list(accepted),
+        list(ignored)
+    )
+}
+
 fn lists(session: &Session, accepted: &[&str], ignored: &[&str]) -> Value {
     ask(
         session,
         "wordLists",
-        json!({"document": {
-            "format": "pangloss-word-lists/v1",
-            "language": "xx",
-            "accepted": accepted,
-            "ignored": ignored,
-        }}),
+        json!({"document": pg_service::WordListsDocument::from_lists(
+            "xx", accepted.iter().copied(), ignored.iter().copied()
+        ).map(|d| d.to_file_text()).unwrap_or_else(|_| both_lists_text(accepted, ignored))}),
     )
 }
 
@@ -114,15 +121,26 @@ fn a_hostile_document_is_refused_and_leaves_the_lists_as_they_were() {
     let wrong = ask(
         &session,
         "wordLists",
-        json!({"document": {"format": "other/v9", "language": "xx", "accepted": [], "ignored": []}}),
+        json!({"document": "format = \"other/v9\"\nlanguage = \"xx\"\naccepted = []\nignored = []\n"}),
     );
     assert_eq!(wrong["code"], "bad_request", "{wrong}");
+    let json_text = ask(
+        &session,
+        "wordLists",
+        json!({"document": "{\"format\": 1}"}),
+    );
+    assert!(
+        json_text["message"].as_str().unwrap().contains("not TOML"),
+        "{json_text}"
+    );
+    let object = ask(&session, "wordLists", json!({"document": {"format": "x"}}));
+    assert_eq!(object["code"], "bad_request", "{object}");
     let neither = ask(&session, "wordLists", json!({}));
     assert_eq!(neither["code"], "bad_request");
     let missing = ask(
         &session,
         "wordLists",
-        json!({"path": "/nonexistent/word-lists.json"}),
+        json!({"path": "/nonexistent/word-lists.toml"}),
     );
     assert_eq!(missing["reason"], "unreadable", "{missing}");
     assert_eq!(check(&session, "zzqx")["status"], "accepted");
@@ -484,11 +502,11 @@ fn thirty_thousand_fieldworks_marks_do_not_hide_an_accepted_word() {
 fn suggest_with_a_2m_word_list_stays_near_20_ms() {
     let session = session();
     let words: Vec<String> = (0..1_350_000).map(|i| format!("w{i:07}")).collect();
-    let document = json!({
-        "format": "pangloss-word-lists/v1", "language": "xx", "accepted": words, "ignored": []
-    });
-    let path = std::env::temp_dir().join(format!("pg-2m-{}.json", std::process::id()));
-    std::fs::write(&path, document.to_string()).unwrap();
+    let document =
+        pg_service::WordListsDocument::from_lists("xx", words.iter().map(String::as_str), [])
+            .unwrap();
+    let path = std::env::temp_dir().join(format!("pg-2m-{}.toml", std::process::id()));
+    std::fs::write(&path, document.to_file_text()).unwrap();
     let loaded = ask(
         &session,
         "wordLists",
