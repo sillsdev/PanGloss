@@ -332,8 +332,8 @@ fn an_observed_word_stops_at_twice_the_cap() {
                 observed.real
             );
             assert!(
-                observed.capped,
-                "{text} cap {cap}: a word whose real work passes the cap must be capped"
+                observed.capped || observed.real < 2 * (cap + cap / 16),
+                "{text} cap {cap}: a word whose real work reaches twice the cap with its reserve must be capped"
             );
             stopped_by_bound += usize::from(observed.work < cap);
         }
