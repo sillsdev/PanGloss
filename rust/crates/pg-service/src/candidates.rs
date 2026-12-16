@@ -83,7 +83,10 @@ fn strip(unit: &str) -> &str {
 /// The letters edits may use: lowercase NFD units, in a fixed order.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Alphabet {
+    /// The units from the grammar's segments and exemplars, then the ones only its forms attest; each part sorted.
     units: Vec<String>,
+    /// Where the attested-only units start in `units`.
+    attested_from: usize,
     by_base: HashMap<char, Vec<String>>,
 }
 
@@ -111,7 +114,7 @@ impl Alphabet {
         forms: impl IntoIterator<Item = &'a str>,
     ) -> Self {
         let mut seen = HashSet::new();
-        let mut all: Vec<String> = Vec::new();
+        let (mut listed, mut attested_only): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
         for (entry, attested) in entries
             .into_iter()
             .map(|e| (e, false))
@@ -128,17 +131,21 @@ impl Alphabet {
                     continue;
                 }
                 if seen.insert(unit.to_string()) {
-                    all.push(unit.to_string());
+                    if attested { &mut attested_only } else { &mut listed }.push(unit.to_string());
                 }
             }
         }
-        all.sort();
+        listed.sort();
+        attested_only.sort();
+        let attested_from = listed.len();
+        let all: Vec<String> = listed.into_iter().chain(attested_only).collect();
         let mut by_base: HashMap<char, Vec<String>> = HashMap::new();
         for unit in &all {
             by_base.entry(base_of(unit)).or_default().push(unit.clone());
         }
         Self {
             units: all,
+            attested_from,
             by_base,
         }
     }
@@ -286,27 +293,31 @@ pub(crate) fn edit1_with<'a>(
             emit(join(&kept), EditOp::Delete { unit: row[i] });
         }
     }
-    for i in 0..row.len() {
-        let was = base_of(row[i]);
-        for unit in &alphabet.units {
-            if base_of(unit) != was {
-                let mut changed = row.to_vec();
-                changed[i] = unit;
-                emit(
-                    join(&changed),
-                    EditOp::Substitute {
-                        from: row[i],
-                        to: unit,
-                    },
-                );
+    // The letters the grammar lists come first, so a longer alphabet never delays a candidate the shorter one made; the attested-only units follow.
+    let (listed, attested) = alphabet.units.split_at(alphabet.attested_from);
+    for pass in [listed, attested] {
+        for i in 0..row.len() {
+            let was = base_of(row[i]);
+            for unit in pass {
+                if base_of(unit) != was {
+                    let mut changed = row.to_vec();
+                    changed[i] = unit;
+                    emit(
+                        join(&changed),
+                        EditOp::Substitute {
+                            from: row[i],
+                            to: unit,
+                        },
+                    );
+                }
             }
         }
-    }
-    for i in 0..=row.len() {
-        for unit in &alphabet.units {
-            let mut grown = row.to_vec();
-            grown.insert(i, unit);
-            emit(join(&grown), EditOp::Insert { unit });
+        for i in 0..=row.len() {
+            for unit in pass {
+                let mut grown = row.to_vec();
+                grown.insert(i, unit);
+                emit(join(&grown), EditOp::Insert { unit });
+            }
         }
     }
 }

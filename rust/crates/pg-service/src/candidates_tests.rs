@@ -508,3 +508,26 @@ fn a_unit_the_forms_attest_enters_the_alphabet_and_a_lone_mark_does_not() {
     );
     assert_eq!(attested.unit_count(), 3);
 }
+
+#[test]
+fn attested_units_come_after_every_candidate_the_listed_letters_make() {
+    let listed = Alphabet::new(["a", "b", "t"]);
+    let attested = Alphabet::with_attested(["a", "b", "t"], ["t\u{301}", "b\u{323}"]);
+    let row = units("bat");
+    let small = edit1(&row, &listed);
+    let large = edit1(&row, &attested);
+    let kept: Vec<&String> = large
+        .iter()
+        .filter(|w| !w.contains('\u{301}') && !w.contains('\u{323}'))
+        .collect();
+    assert_eq!(kept, small.iter().collect::<Vec<_>>());
+    let first_extra = large
+        .iter()
+        .position(|w| w.contains('\u{301}') || w.contains('\u{323}'))
+        .unwrap();
+    assert!(
+        first_extra >= small.len(),
+        "{first_extra} < {}",
+        small.len()
+    );
+}
