@@ -163,7 +163,9 @@ fn pick(
     not: Option<&str>,
 ) -> Option<String> {
     let live = |p: Vec<(String, u32)>| -> Vec<(String, u32)> {
-        p.into_iter().filter(|(c, _)| Some(c.as_str()) != not).collect()
+        p.into_iter()
+            .filter(|(c, _)| Some(c.as_str()) != not)
+            .collect()
     };
     let mut pool = live(pool);
     if pool.is_empty() {
@@ -204,7 +206,12 @@ fn one_edit(
         2 => {
             let i = rng.below(w.len() + 1);
             let beside = if i > 0 { w.get(i - 1) } else { w.get(i) };
-            if let Some(u) = pick(rng, pool(beside.map(String::as_str), alphabet), alphabet, None) {
+            if let Some(u) = pick(
+                rng,
+                pool(beside.map(String::as_str), alphabet),
+                alphabet,
+                None,
+            ) {
                 w.insert(i, u);
             }
         }
@@ -864,9 +871,7 @@ fn measure(
         let mut cands: Vec<String> = list
             .drain(..)
             .map(|w| w.nfc().collect::<String>())
-            .filter(|w| {
-                (cfg.min_len..=cfg.max_len).contains(&units(w).len()) && is_word_text(w)
-            })
+            .filter(|w| (cfg.min_len..=cfg.max_len).contains(&units(w).len()) && is_word_text(w))
             .filter(|w| seen.insert(w.clone()))
             .collect();
         for i in (1..cands.len()).rev() {
@@ -1285,9 +1290,15 @@ fn adjacency_fixture_is_symmetric_and_has_the_three_layouts() {
         let table = &adjacency()[layout];
         assert!(table.len() >= 26 || layout == "tamil99", "{layout}");
         for (key, near) in table {
-            assert!(!near.contains(key), "{layout} {key} is not its own neighbour");
+            assert!(
+                !near.contains(key),
+                "{layout} {key} is not its own neighbour"
+            );
             for n in near {
-                assert!(table[n].contains(key), "{layout}: {key} and {n} touch one way only");
+                assert!(
+                    table[n].contains(key),
+                    "{layout}: {key} and {n} touch one way only"
+                );
             }
         }
     }
@@ -1312,7 +1323,13 @@ fn keyboard_pool_slips_to_a_touching_key_and_keeps_marks() {
     // A key the layout does not have falls back to uniform in `pick`.
     let alphabet = vec!["x".to_string(), "y".to_string()];
     let mut rng = Rng(3);
-    assert!(pick(&mut rng, qwerty_pool(Some("\u{0B95}"), &alphabet), &alphabet, None).is_some());
+    assert!(pick(
+        &mut rng,
+        qwerty_pool(Some("\u{0B95}"), &alphabet),
+        &alphabet,
+        None
+    )
+    .is_some());
 }
 
 #[test]
@@ -1365,7 +1382,9 @@ fn keyboard_stream_repeats_its_numbers_for_a_seed() {
             "swh",
         )
         .iter()
-        .flat_map(|r| [&r.e1, &r.e2].map(|t| (t.n, t.top1, t.top5, t.rank_sum, t.ranked, t.no_swap)))
+        .flat_map(|r| {
+            [&r.e1, &r.e2].map(|t| (t.n, t.top1, t.top5, t.rank_sum, t.ranked, t.no_swap))
+        })
         .collect::<Vec<_>>()
     };
     let first = run(11, None);
