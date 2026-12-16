@@ -385,6 +385,13 @@ pub(super) fn guided_synth(
             o.mrule_app_index -= 1;
         }
         if is_compound {
+            // The trail's slot for a compound stays unspecified, so the rule that consumed this member is recorded on the member. Two compounding rules that join the same shapes then stay two words. C# merges them here (Morpher.GenerateWords seeds a null rule, Word.MorphologicalRuleApplied never writes `_mruleApps`, `ValueEquals` leaves the syntactic features out), so its generate loses a word that its own ParseWord accepts; PanGloss keeps it (confirmed by running C# at the pinned Machine; #1142).
+            if let Some(member) = usize::try_from(w.non_head_app_index)
+                .ok()
+                .and_then(|at| o.non_heads_mut().get_mut(at))
+            {
+                member.trail.push(Some(id), None);
+            }
             o.non_head_app_index -= 1;
         }
         if let Some(recorder) = trace.mode().recorder() {

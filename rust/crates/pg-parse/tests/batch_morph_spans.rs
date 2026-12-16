@@ -915,27 +915,7 @@ fn batch_spans_equal_generate_spans_on_every_fixture_parse() {
     );
     unexplained("unseedable", &sweep.unseedable);
     unexplained("no assignment of non-heads matched", &sweep.no_assignment);
-    // Readings the parser accepts but `generate` does not reproduce, each with its open issue; an entry that no longer occurs fails, so the fixing PR deletes it.
-    const KNOWN_NO_SURFACE: &[(&str, &str)] = &[
-        // PanGloss#1142
-        (
-            "machine:edge-cases/compound-member-stated-plural: ŝûüÿúŝúú: ",
-            "PanGloss#1142",
-        ),
-    ];
-    for (prefix, issue) in KNOWN_NO_SURFACE {
-        assert!(
-            sweep.no_surface.iter().any(|l| l.starts_with(prefix)),
-            "{issue}: no reading of `{prefix}` lacks a generated surface any more; delete its entry"
-        );
-    }
-    let unlisted: Vec<String> = sweep
-        .no_surface
-        .iter()
-        .filter(|l| !KNOWN_NO_SURFACE.iter().any(|(p, _)| l.starts_with(p)))
-        .cloned()
-        .collect();
-    unexplained("generate made no such surface", &unlisted);
+    unexplained("generate made no such surface", &sweep.no_surface);
     unexplained("surface without spans", &sweep.surface_without_spans);
     unexplained("projection failures", &sweep.projection_failures);
     for (exclusion, count) in &sweep.excluded {

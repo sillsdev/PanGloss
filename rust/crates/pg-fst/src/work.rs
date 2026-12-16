@@ -465,6 +465,16 @@ pub fn release_retained(bytes: usize) {
     });
 }
 
+/// Whether the installed budget is suspended, so work done now is not charged.
+pub fn suspended() -> bool {
+    ACTIVE.with(|active| {
+        active
+            .borrow()
+            .as_ref()
+            .is_some_and(|b| b.0.step.get() == 0)
+    })
+}
+
 /// Poll the installed search budget without charging another unit.
 pub fn stopped() -> bool {
     ACTIVE.with(|active| active.borrow().as_ref().is_some_and(WorkBudget::stopped))
