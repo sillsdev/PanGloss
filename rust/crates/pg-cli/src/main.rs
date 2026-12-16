@@ -407,10 +407,7 @@ fn run() -> ExitCode {
     }
     force_allocation_failure_for_test();
     match args.get(1).map(String::as_str) {
-        Some("--version") | Some("-V") => {
-            build_info::print_version();
-            ExitCode::SUCCESS
-        }
+        Some("--version") | Some("-V") => build_info::print_version(),
         Some("--describe") => surface::run_describe(&args[2..]),
         Some("describe") => surface::top_usage_error(
             "the `describe` subcommand was removed: run `pangloss --describe`",
