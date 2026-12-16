@@ -229,6 +229,7 @@ fn a_kmx_answers_its_table_and_says_what_it_recovered() {
     );
     assert_eq!(answer["kmx"]["keysRecovered"], 169, "{answer}");
     assert_eq!(answer["kmx"]["layersNotRecovered"], json!([]));
+    assert!(answer["kmx"]["keysNotRecovered"].is_number(), "{answer}");
     let wire: CostTableWire = serde_json::from_value(answer["costTable"].clone()).unwrap();
     wire.validate().unwrap();
     // The table is a plain costTable: suggest takes it.

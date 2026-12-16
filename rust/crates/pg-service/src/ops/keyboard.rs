@@ -140,6 +140,8 @@ pub struct KeyboardCostTableAnswer {
 pub struct KmxRecovery {
     /// Keys (layer and ISO position) a rule of the file typed; keys with no rule type their US character and are not counted.
     pub keys_recovered: usize,
+    /// Keys a rule targeted but none typed plainly (deadkey, context, several letters): left out of the table, not given a US letter.
+    pub keys_not_recovered: usize,
     /// Layers with at least one recovered key (`base`, `shift`, `altgr`, `altgr-shift`).
     pub layers_recovered: Vec<String>,
     /// Layers no rule filled. Base and Shift still type their US characters; AltGr layers are empty.
@@ -175,6 +177,12 @@ fn recovery(report: &pg_keyboard::KmxReport) -> KmxRecovery {
             report.deadkey_rules, report.context_rules
         ));
     }
+    if report.keys_not_recovered > 0 {
+        notes.push(format!(
+            "{} keys had rules but none that types one letter, so they are left out of the table",
+            report.keys_not_recovered
+        ));
+    }
     if report.other_skipped_rules > 0 {
         notes.push(format!(
             "{} other rules were skipped (Caps Lock state, unmodelled modifiers, keys with no ISO position, mnemonic rules, several-grapheme outputs)",
@@ -194,6 +202,7 @@ fn recovery(report: &pg_keyboard::KmxReport) -> KmxRecovery {
     }
     KmxRecovery {
         keys_recovered: report.keys_recovered,
+        keys_not_recovered: report.keys_not_recovered,
         layers_recovered: report
             .layers_recovered
             .iter()
