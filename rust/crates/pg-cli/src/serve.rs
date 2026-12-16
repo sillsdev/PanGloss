@@ -204,7 +204,7 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    // Warm the screen in the background so the first `screen` or `suggest` finds it built or building (#1179).
+    // Warm the screen in the background so the first `screen` or `suggest` finds it built or building (#1179, #1327).
     #[cfg(feature = "foma-tools")]
     session.prebuild_screen();
 

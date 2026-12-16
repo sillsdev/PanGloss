@@ -145,6 +145,27 @@ impl ScreenBuilds {
         }
     }
 
+    /// The screen if built, `None` while a warm-up already under way builds it; never waits for that warm-up. A host that
+    /// started no warm-up ([`ScreenBuilds::prebuild`]: the C ABI, a browser session, a test) builds here, as wasm always does,
+    /// so the answer is `Used` or `Refused` and never `Building`: with nothing building, a later ask would find nothing new.
+    pub(crate) fn peek(self: &Arc<Self>) -> Result<Option<&ScreenSession>, ScreenWaitError> {
+        #[cfg(target_arch = "wasm32")]
+        return self.get(&Interrupt::never()).map(Some);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(built) = self.screen.cell.get() {
+                return Ok(Some(built));
+            }
+            let phase = lock(&self.screen.phase).clone();
+            match phase {
+                Phase::Idle => self.get(&Interrupt::never()).map(Some),
+                Phase::Building | Phase::Built => Ok(self.screen.cell.get()),
+                Phase::Stopped(reason) => Err(ScreenWaitError::Interrupted(reason)),
+                Phase::Failed(why) => Err(ScreenWaitError::BuildFailed(why)),
+            }
+        }
+    }
+
     /// The screen, starting its build if none has started. Waits while it builds, until `interrupt` names a reason:
     /// that is this request's, and the build goes on.
     pub(crate) fn get<'a>(

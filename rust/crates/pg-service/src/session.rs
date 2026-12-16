@@ -594,6 +594,16 @@ impl Session {
         self.screens.get(interrupt)
     }
 
+    /// The screen if it is built, without waiting for a warm-up under way: `None` while that build runs. A host that never
+    /// called [`Session::prebuild_screen`] builds here on first use (as a target without threads always does), so its answer is
+    /// the screen or its refusal, never "still building".
+    #[cfg(feature = "screen")]
+    pub fn screen_now(
+        &self,
+    ) -> Result<Option<&crate::screen::ScreenSession>, crate::screen::ScreenWaitError> {
+        self.screens.peek()
+    }
+
     /// Makes the screen's build add the template stage (`screen --template-stage on`). Call it before the first
     /// `screen` or `prebuild_screen`; a build already started stays plain.
     #[cfg(feature = "screen")]

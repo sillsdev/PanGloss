@@ -14,6 +14,7 @@ use web_time::{Duration, Instant};
 
 use super::check::{judge, judge_dictionary, validate_languages, CasePolicy, Verdicts};
 use super::suggest_dictionary;
+use super::suggest_screen::screen_state;
 use crate::bounds::Bounds;
 use crate::candidates::{self, Alphabet, Candidate, Kind, Tier2};
 use crate::cost_table::{self, CostTable, CostTableWire};
@@ -213,46 +214,10 @@ pub struct SuggestGroup {
     pub screened_out: u64,
 }
 
-/// Whether the candidate screen backed the search.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "lowercase")]
-pub enum ScreenState {
-    Used,
-    Unavailable,
-    Refused,
-}
+pub use super::suggest_screen::ScreenState;
 
 /// Most edits a search makes without the screen.
 const MAX_EDITS_WITHOUT_SCREEN: u64 = 1;
-
-/// The screen's state: `Unavailable` when the session's background build is not done by the request's own deadline; the build goes on.
-fn screen_state(
-    session: &Session,
-    bounds: &Bounds,
-    timeout: Duration,
-) -> Result<ScreenState, ErrorBody> {
-    // The screen knows the grammar's own roots only; a supplied root would be screened out of a word it makes valid.
-    if session.lexicon_has_roots() {
-        return Ok(ScreenState::Unavailable);
-    }
-    #[cfg(feature = "screen")]
-    {
-        match session.screen(&bounds.interrupt_within(timeout)) {
-            Ok(screen) if screen.refusal().is_some() => Ok(ScreenState::Refused),
-            Ok(_) => Ok(ScreenState::Used),
-            Err(crate::screen::ScreenWaitError::Interrupted(_)) => Ok(ScreenState::Unavailable),
-            Err(crate::screen::ScreenWaitError::BuildFailed(why)) => {
-                Err(ErrorBody::new(ErrorCode::Internal, why))
-            }
-        }
-    }
-    #[cfg(not(feature = "screen"))]
-    {
-        let _ = (session, bounds, timeout);
-        Ok(ScreenState::Unavailable)
-    }
-}
 
 /// The answer to `suggest`.
 #[derive(Debug, Clone, Serialize)]
@@ -261,7 +226,7 @@ fn screen_state(
 pub struct SuggestAnswer {
     /// The word in NFC.
     pub word: String,
-    /// `used`, or `unavailable` (a build without the screen) or `refused` (the grammar's layers); the last two cap edits at 1. Describes the grammar screen only: absent when no language of the answer is a grammar's, and a client must not read absence as "slow".
+    /// Why the screen did or did not back the search: `used`, or `building` (the background build is not done; the answer did not wait), `absent` (a build without the screen), `refused` (the grammar's layers), `rootsSupplied` (the lexicon holds supplied roots) or `failed` (the build thread died); every state but `used` caps edits at 1. Describes the grammar screen only: absent when no language of the answer is a grammar's, and a client must not read absence as "slow".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screen: Option<ScreenState>,
     /// The most edits any group's search made (each group's own is `results[].maxEditsApplied`).
@@ -997,8 +962,7 @@ fn run_pooled(
         || held
             .iter()
             .any(|(_, source)| matches!(source, SpellingSource::Grammar)))
-    .then(|| screen_state(session, bounds, timeout))
-    .transpose()?;
+    .then(|| screen_state(session));
     let costing = match &request.cost_table {
         Some(wire) => {
             let table = wire
@@ -1038,7 +1002,7 @@ fn run_pooled(
                 request,
                 bounds,
                 Screening {
-                    state: screen.unwrap_or(ScreenState::Unavailable),
+                    state: screen.unwrap_or(ScreenState::Absent),
                     ball: use_ball,
                     stage: stage.as_ref(),
                 },
@@ -1171,7 +1135,7 @@ mod tests {
 
     #[cfg(feature = "screen")]
     mod screen {
-        use pg_cascade::{Interrupt, InterruptReason};
+        use pg_cascade::Interrupt;
         use pg_parse::EngineConfig;
         use serde_json::{json, Value};
 
@@ -1184,7 +1148,10 @@ mod tests {
         const GRAMMAR: &str = include_str!("../../tests/data/screen-guess-roots-grammar.xml");
 
         fn guessing(config: EngineConfig) -> Session {
-            Session::open_hc_xml(GRAMMAR, config.with_guess(Some(true))).unwrap()
+            let session = Session::open_hc_xml(GRAMMAR, config.with_guess(Some(true))).unwrap();
+            // A suggest never waits for the build, so a test that wants the screen builds it first.
+            session.screen(&pg_cascade::Interrupt::never()).unwrap();
+            session
         }
 
         fn ask(session: &Session, fields: Value) -> Value {
@@ -1265,6 +1232,7 @@ mod tests {
             assert!(no.iter().any(|n| *n), "the screen says no to some words");
 
             // suggest asks that screen, so it is used and edit 2 stays open
+            session.screen(&Interrupt::never()).unwrap();
             let answer = ask(&session, json!({"word": "kt", "maxEdits": 2}));
             assert_eq!(answer["screen"], "used", "{answer}");
             assert_eq!(answer["maxEditsApplied"], 2, "{answer}");
@@ -1274,6 +1242,7 @@ mod tests {
         #[test]
         fn a_supplied_root_stands_the_screen_down_on_a_guessing_session_too() {
             let session = guessing(EngineConfig::cli());
+            session.screen(&Interrupt::never()).unwrap();
             assert_eq!(ask(&session, json!({"word": "tak"}))["screen"], "used");
             let lexicon = session.lexicon().unwrap();
             let signature = lexicon.catalog().signatures()[0].id.clone();
@@ -1286,7 +1255,7 @@ mod tests {
                 })
                 .unwrap();
             let answer = ask(&session, json!({"word": "tk", "maxEdits": 2}));
-            assert_eq!(answer["screen"], "unavailable", "{answer}");
+            assert_eq!(answer["screen"], "rootsSupplied", "{answer}");
             assert_eq!(answer["maxEditsApplied"], 1, "{answer}");
             assert_eq!(
                 answer["results"][0]["suggestions"][0]["word"], "tak",
@@ -1294,24 +1263,70 @@ mod tests {
             );
         }
 
+        /// A session as `serve` has it: the screen's warm-up started, not finished.
+        fn cold() -> Session {
+            let session =
+                Session::open_hc_xml(GRAMMAR, EngineConfig::cli().with_guess(Some(true))).unwrap();
+            session.prebuild_screen();
+            session
+        }
+
         #[test]
-        fn a_request_stopped_during_the_build_leaves_it_running_for_the_next_suggest() {
-            let session = guessing(EngineConfig::cli());
-            let stopped = Interrupt::from_poll(|| Some(InterruptReason::Deadline));
-            assert!(matches!(
-                session.screen(&stopped),
-                Err(crate::screen::ScreenWaitError::Interrupted(
-                    InterruptReason::Deadline
-                ))
-            ));
+        fn a_host_without_a_warm_up_builds_on_first_use_and_never_says_building() {
+            let session =
+                Session::open_hc_xml(GRAMMAR, EngineConfig::cli().with_guess(Some(true))).unwrap();
             let answer = ask(&session, json!({"word": "kt", "maxEdits": 2}));
             assert_eq!(answer["screen"], "used", "{answer}");
             assert_eq!(answer["maxEditsApplied"], 2, "{answer}");
-            assert!(session
-                .screen(&Interrupt::never())
-                .unwrap()
-                .refusal()
-                .is_none());
+        }
+
+        #[test]
+        fn a_suggest_during_the_build_says_building_and_caps_edits_at_one() {
+            let session = cold();
+            session.screen_builds().probe.hold_build(true);
+            let answer = ask(&session, json!({"word": "kt", "maxEdits": 2}));
+            assert_eq!(answer["screen"], "building", "{answer}");
+            assert_eq!(answer["maxEditsApplied"], 1, "{answer}");
+            session.screen_builds().probe.hold_build(false);
+            session.screen(&Interrupt::never()).unwrap();
+            let answer = ask(&session, json!({"word": "kt", "maxEdits": 2}));
+            assert_eq!(answer["screen"], "used", "{answer}");
+        }
+
+        #[test]
+        fn a_build_that_panicked_is_reported_failed_on_every_suggest() {
+            let session = cold();
+            session
+                .screen_builds()
+                .probe
+                .panic_build
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            let first = ask(&session, json!({"word": "kt", "maxEdits": 2}));
+            // the build thread may still be starting; a later ask finds its failure kept
+            assert!(
+                ["building", "failed"].contains(&first["screen"].as_str().unwrap()),
+                "{first}"
+            );
+            assert!(session.screen(&Interrupt::never()).is_err());
+            for _ in 0..2 {
+                let answer = ask(&session, json!({"word": "kt", "maxEdits": 2}));
+                assert_eq!(answer["screen"], "failed", "{answer}");
+                assert_eq!(answer["maxEditsApplied"], 1, "{answer}");
+            }
+        }
+
+        #[test]
+        fn a_suggest_never_waits_for_the_build_and_the_next_finds_the_screen() {
+            let session = cold();
+            let first = ask(&session, json!({"word": "kt", "maxEdits": 2}));
+            assert!(
+                ["building", "used"].contains(&first["screen"].as_str().unwrap()),
+                "{first}"
+            );
+            session.screen(&Interrupt::never()).unwrap();
+            let answer = ask(&session, json!({"word": "kt", "maxEdits": 2}));
+            assert_eq!(answer["screen"], "used", "{answer}");
+            assert_eq!(answer["maxEditsApplied"], 2, "{answer}");
         }
 
         #[test]

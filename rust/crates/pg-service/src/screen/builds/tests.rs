@@ -21,6 +21,11 @@ pub(crate) struct Probe {
 }
 
 impl Probe {
+    /// Holds (or releases) the build at its polls, for a test outside this module.
+    pub(crate) fn hold_build(&self, on: bool) {
+        self.held.store(on, Ordering::SeqCst);
+    }
+
     /// Blocks the build at its polls while a test holds it, until the session closes.
     pub(crate) fn hold(&self, closed: &AtomicBool) {
         assert!(!self.panic_build.load(Ordering::SeqCst), "test build panic");

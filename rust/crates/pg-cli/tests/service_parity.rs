@@ -39,6 +39,8 @@ fn response_without_host_fields(text: &str) -> serde_json::Value {
     let mut response: serde_json::Value = serde_json::from_str(text).unwrap();
     if let Some(object) = response.as_object_mut() {
         object.remove("configHash");
+        // Whether the background screen build is done is host timing, not part of the contract.
+        object.remove("screen");
     }
     response
 }

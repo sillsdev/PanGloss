@@ -693,7 +693,7 @@ export type SuggestionKind = "script" | "case" | "diacritic" | "edit";
 /**
  * Whether the candidate screen backed the search.
  */
-export type ScreenState = "used" | "unavailable" | "refused";
+export type ScreenState = "used" | "building" | "absent" | "refused" | "rootsSupplied" | "failed";
 /**
  * The answer to `stems`: a proposals batch, or the one preview.
  */
@@ -1754,7 +1754,7 @@ export interface SuggestAnswer {
    */
   results: SuggestGroup[];
   /**
-   * `used`, or `unavailable` (a build without the screen) or `refused` (the grammar's layers); the last two cap edits at 1. Describes the grammar screen only: absent when no language of the answer is a grammar's, and a client must not read absence as "slow".
+   * Why the screen did or did not back the search: `used`, or `building` (the background build is not done; the answer did not wait), `absent` (a build without the screen), `refused` (the grammar's layers), `rootsSupplied` (the lexicon holds supplied roots) or `failed` (the build thread died); every state but `used` caps edits at 1. Describes the grammar screen only: absent when no language of the answer is a grammar's, and a client must not read absence as "slow".
    */
   screen?: ScreenState | null;
   /**

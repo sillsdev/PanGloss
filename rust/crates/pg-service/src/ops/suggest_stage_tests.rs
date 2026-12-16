@@ -158,7 +158,7 @@ fn search_of<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search
         session,
         bounds,
         language: None,
-        screen: ScreenState::Unavailable,
+        screen: ScreenState::Absent,
         started: Instant::now(),
         timeout: Duration::from_secs(5),
         max,
