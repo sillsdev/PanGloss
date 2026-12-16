@@ -391,7 +391,9 @@ jobs:
             qemu-arm) run=(qemu-arm -L /usr/arm-linux-gnueabihf) ;;
           esac
 
-          actual="$(${run[@]+"${run[@]}"} "$smoke_binary" --version | head -n 1)"
+          # Capture the whole output, then take the first line in the shell: piping into head closes the pipe early and pipefail turns the binary's SIGPIPE exit (141) into a step failure.
+          out="$(${run[@]+"${run[@]}"} "$smoke_binary" --version)"
+          actual="${out%%$'\n'*}"
           expected="pangloss $RELEASE_VERSION"
           if [[ "$actual" != "$expected" ]]; then
             echo "::error::expected '$expected', got '$actual'"
