@@ -558,6 +558,7 @@ fn suggest_with_a_10k_word_list_stays_inside_the_budget() {
         cuts.get()
     );
     assert!(p99 < 1000.0, "p99 {p99} ms");
+}
 
 #[test]
 fn a_listed_word_in_another_script_is_accepted_or_ignored_not_other_script() {
