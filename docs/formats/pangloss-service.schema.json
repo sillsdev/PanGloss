@@ -1521,6 +1521,21 @@
       ],
       "type": "object"
     },
+    "HyphenMode": {
+      "description": "What a hyphen does to a word in a `words` request.",
+      "oneOf": [
+        {
+          "const": "end",
+          "description": "A hyphen ends a word, unless the writing system lists it as a letter. The default.",
+          "type": "string"
+        },
+        {
+          "const": "join",
+          "description": "One hyphen directly between two word-forming characters stays inside the word (`rata-rata`, `a-b-c`).",
+          "type": "string"
+        }
+      ]
+    },
     "InactiveEntry": {
       "description": "An entry the document carries that the grammar cannot use: it stays in the lexicon and adds no root.",
       "properties": {
@@ -2887,6 +2902,18 @@
                 "array",
                 "null"
               ]
+            },
+            "hyphens": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/HyphenMode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "`words` only. `join` keeps one hyphen (U+002D, U+2010, U+2011) between two word-forming characters inside the word; `end`, the default when absent, ends the word there. A hyphen the writing system lists is a letter either way."
             },
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
