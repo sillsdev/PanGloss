@@ -75,6 +75,15 @@ fn tokens(counts: &Counts) -> f64 {
 impl Training {
     /// Reads `stats` against `session`'s grammar.
     pub fn load(session: &Session, stats: &MorphemeStats) -> Result<Self, LoadError> {
+        Self::load_within(session, stats, MAX_INVENTORY)
+    }
+
+    /// [`Self::load`] for a grammar of at most `limit` morphemes and groups.
+    pub(crate) fn load_within(
+        session: &Session,
+        stats: &MorphemeStats,
+        limit: usize,
+    ) -> Result<Self, LoadError> {
         if stats.schema != SCHEMA || stats.schema_version != SCHEMA_VERSION {
             return Err(LoadError::Format(format!(
                 "the document is not {SCHEMA} version {SCHEMA_VERSION}"
@@ -88,7 +97,7 @@ impl Training {
         }
         let inventory = Inventory::of(session.grammar()).map_err(LoadError::Format)?;
         let size = inventory.morphemes.len() + inventory.groups.len();
-        if size > MAX_INVENTORY {
+        if size > limit {
             return Err(LoadError::TooLarge { size });
         }
         if stats.inventory_digest != inventory.digest {
@@ -181,6 +190,11 @@ impl Training {
                 parsed_tokens: stats.totals.parsed_tokens,
             },
         })
+    }
+
+    /// How many morphemes a cost is held for: the grammar's, whatever the document held.
+    pub fn held(&self) -> usize {
+        self.costs.len()
     }
 
     /// What the document said about itself.
