@@ -13,8 +13,11 @@ pub(crate) fn print_version() -> std::process::ExitCode {
             std::process::ExitCode::SUCCESS
         }
         Err(error) => {
-            eprintln!("--version: {error}");
-            std::process::ExitCode::FAILURE
+            let error = crate::cli_error::CliError::new(
+                crate::cli_error::INTERNAL,
+                format!("could not write the version to stdout: {error}"),
+            );
+            crate::cli_error::report("--version", false, &error)
         }
     }
 }

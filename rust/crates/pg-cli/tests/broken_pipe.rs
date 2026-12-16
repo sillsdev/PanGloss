@@ -71,5 +71,8 @@ fn version_to_a_full_device_reports_the_error_and_fails() {
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "stderr: {stderr}");
-    assert!(stderr.contains("--version:"), "stderr: {stderr}");
+    assert!(
+        stderr.contains("could not write the version"),
+        "stderr: {stderr}"
+    );
 }
