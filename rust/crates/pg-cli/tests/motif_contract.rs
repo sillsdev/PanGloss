@@ -12,7 +12,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 const BIN: &str = env!("CARGO_BIN_EXE_pangloss");
-/// Setting this to a reason rewrites every `expect` and writes the reason to its own file under `changes/`.
+/// Setting this to a reason rewrites every `expect` and writes the reason and the changed fixture names to its own file under `contract-changes/`.
 const REGENERATE: &str = "MOTIF_CONTRACT_REGENERATE";
 /// String values under these keys are part of the contract, not just their type.
 const PINNED_STRING_KEYS: &[&str] = &["schema", "type", "op", "binary"];
@@ -406,6 +406,7 @@ fn load(file: &Path) -> Value {
 }
 
 fn regenerate(reason: &str) {
+    let mut changed = Vec::new();
     for file in scenario_files() {
         let mut doc = load(&file);
         let ws = Workspace::new();
@@ -415,13 +416,16 @@ fn regenerate(reason: &str) {
         }
         let mut text = serde_json::to_string_pretty(&doc).unwrap();
         text.push('\n');
+        if std::fs::read_to_string(&file).unwrap() != text {
+            changed.push(file.file_name().unwrap().to_string_lossy().into_owned());
+        }
         std::fs::write(&file, text).unwrap();
     }
-    let changes = contract_dir().join("changes");
+    let changes = contract_dir().join("contract-changes");
     std::fs::create_dir_all(&changes).unwrap();
     std::fs::write(
         changes.join(change_file_name(reason)),
-        format!("{reason}\n"),
+        format!("{reason}\n\nFixtures: {}\n", changed.join(", ")),
     )
     .unwrap();
 }

@@ -30,7 +30,7 @@ bytes against the version Motif pins (the contract test below), so a reviewer is
 ## The contract test
 
 - `rust/crates/pg-cli/tests/contract/motif/` holds a fixture for each PanGloss call Motif makes (argv or serve request): the
-  minimal expected response shape plus the format ids pinned, every step must equal what the binary produces, and `changes/` holds one file per fixture change. The fixtures ship
+  minimal expected response shape plus the format ids pinned, every step must equal what the binary produces, and `contract-changes/` holds one file per fixture change. The fixtures ship
   with each tag, and Motif validates `FakePanGloss` against the same files.
 - The PanGloss test runs the built binary on a tiny synthetic grammar, validates the response, asserts `--describe` lists every
   flag, op and field in the contract and asserts default bytes of the pinned formats.
