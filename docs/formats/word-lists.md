@@ -1,6 +1,6 @@
 # Word lists: `pangloss-word-lists/v1`
 
-The words a person accepted as correct and the words they asked not to be flagged, one document per language. A host stores the file; PanGloss defines what it means. This page covers the document and the FieldWorks import. A serve op that loads it into a session, and how `check` and `suggest` use it, are specified when that op lands (PanGloss #1328).
+The words a person accepted as correct and the words they asked not to be flagged, one document per language. A host stores the file; PanGloss defines what it means. This page covers the document and the FieldWorks import. The serve op that loads it into a session, and how `check` and `suggest` use it, are in [serve-protocol.md](serve-protocol.md), "Op `wordLists`" (PanGloss #1328).
 
 ## The document
 
