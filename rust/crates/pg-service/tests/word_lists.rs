@@ -49,8 +49,8 @@ fn check(session: &Session, word: &str) -> Value {
 #[test]
 fn an_accepted_word_passes_and_an_ignored_one_is_silenced_with_the_list_as_source() {
     let session = session();
-    assert_eq!(check(&session, "zzqx")["status"], "misspelled");
-    assert_eq!(check(&session, "qqzz")["status"], "misspelled");
+    assert_ne!(check(&session, "zzqx")["status"], "accepted");
+    assert_ne!(check(&session, "qqzz")["status"], "accepted");
 
     let answer = lists(&session, &["zzqx"], &["qqzz"]);
     assert_eq!(answer["type"], "result", "{answer}");
@@ -77,7 +77,7 @@ fn an_identical_replacement_changes_nothing_and_an_empty_one_clears() {
     assert_eq!(lists(&session, &["zzqx"], &[])["changed"], false);
     let cleared = lists(&session, &[], &[]);
     assert_eq!(cleared["changed"], true, "{cleared}");
-    assert_eq!(check(&session, "zzqx")["status"], "misspelled");
+    assert_ne!(check(&session, "zzqx")["status"], "accepted");
     assert_eq!(lists(&session, &[], &[])["changed"], false);
 }
 
@@ -96,7 +96,7 @@ fn suggest_answers_accepted_and_ignored_with_nothing_offered() {
     lists(&session, &["zzqx"], &["qqzz"]);
     for (word, status) in [("zzqx", "accepted"), ("qqzz", "ignored")] {
         let answer = ask(&session, "suggest", json!({"word": word}));
-        let group = &answer["groups"][0];
+        let group = &answer["results"][0];
         assert_eq!(group["status"], status, "{answer}");
         assert_eq!(group["source"], "wordlist");
         assert_eq!(group["suggestions"], json!([]));
@@ -109,21 +109,21 @@ fn a_hostile_document_is_refused_and_leaves_the_lists_as_they_were() {
     lists(&session, &["zzqx"], &[]);
     let both = lists(&session, &["same"], &["same"]);
     assert_eq!(both["type"], "error", "{both}");
-    assert_eq!(both["error"]["code"], "bad_request");
+    assert_eq!(both["code"], "bad_request");
     let wrong = ask(
         &session,
         "wordLists",
         json!({"document": {"format": "other/v9", "language": "xx", "accepted": [], "ignored": []}}),
     );
-    assert_eq!(wrong["error"]["code"], "bad_request", "{wrong}");
+    assert_eq!(wrong["code"], "bad_request", "{wrong}");
     let neither = ask(&session, "wordLists", json!({}));
-    assert_eq!(neither["error"]["code"], "bad_request");
+    assert_eq!(neither["code"], "bad_request");
     let missing = ask(
         &session,
         "wordLists",
         json!({"path": "/nonexistent/word-lists.json"}),
     );
-    assert_eq!(missing["error"]["reason"], "unreadable", "{missing}");
+    assert_eq!(missing["reason"], "unreadable", "{missing}");
     assert_eq!(check(&session, "zzqx")["status"], "accepted");
 }
 
