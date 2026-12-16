@@ -205,8 +205,11 @@ pub mod build {
                 }
                 for &v in alpha {
                     if substitutes
-                        && v != u
-                        && (letters[v as usize].1 || letters[v as usize].0 != letters[u as usize].0)
+                        && pg_grammar::letter_edit::may_replace(
+                            v == u,
+                            letters[v as usize].1,
+                            letters[v as usize].0 == letters[u as usize].0,
+                        )
                     {
                         arcs[id(s, 0) as usize].push((v, id(t as usize, 1)));
                     }

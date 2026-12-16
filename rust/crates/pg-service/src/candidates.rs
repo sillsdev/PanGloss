@@ -337,7 +337,11 @@ fn substitute_and_insert<'a, I: Iterator<Item = (&'a String, bool)> + Clone>(
     for i in 0..row.len() {
         let was = row[i];
         for (unit, attested) in pass.clone() {
-            if unit != row[i] && (attested || !bare_chars(unit).eq(bare_chars(was))) {
+            if pg_grammar::letter_edit::may_replace(
+                unit == row[i],
+                attested,
+                bare_chars(unit).eq(bare_chars(was)),
+            ) {
                 let mut changed = row.to_vec();
                 changed[i] = unit;
                 emit(
