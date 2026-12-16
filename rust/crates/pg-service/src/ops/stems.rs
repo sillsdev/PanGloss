@@ -406,26 +406,38 @@ impl Run<'_> {
     }
 }
 
-/// The reading as the wire writes it.
-fn stem_parse(session: &Session, stem: &str, analysis: &WordAnalysis) -> StemParse {
+/// The reading as the wire writes it: each affix by its authored morpheme key; the stem is the root. Returns an error for a morpheme with no key.
+fn stem_parse(
+    session: &Session,
+    stem: &str,
+    analysis: &WordAnalysis,
+) -> Result<StemParse, ErrorBody> {
     let grammar = session.grammar();
-    let mut morphemes: Vec<String> = analysis
-        .morpheme_ids
-        .iter()
-        .map(|&id| match grammar.morphemes.get(id as usize) {
-            Some(morpheme) => morpheme.morph_id.clone().unwrap_or_default(),
-            None => stem.to_string(),
-        })
-        .collect();
     let root_index = u32::try_from(analysis.root_morpheme_index).ok();
-    // The added stem is the reading's root, whatever morpheme id the engine gave the preview root.
-    if let Some(slot) = root_index.and_then(|i| morphemes.get_mut(i as usize)) {
-        *slot = stem.nfc().collect();
+    let mut morphemes: Vec<String> = Vec::with_capacity(analysis.morpheme_ids.len());
+    for (at, &id) in analysis.morpheme_ids.iter().enumerate() {
+        // The added stem is the reading's root, whatever morpheme id the engine gave the preview root.
+        if root_index == Some(at as u32) {
+            morphemes.push(stem.nfc().collect());
+            continue;
+        }
+        match grammar.morphemes.get(id as usize) {
+            Some(morpheme) if !morpheme.xml_key.is_empty() => {
+                morphemes.push(morpheme.xml_key.clone());
+            }
+            Some(_) => {
+                return Err(ErrorBody::new(
+                    ErrorCode::Internal,
+                    format!("morpheme {id} of this grammar has no authored key, so the reading of {stem:?} cannot name it"),
+                ))
+            }
+            None => morphemes.push(stem.to_string()),
+        }
     }
-    StemParse {
+    Ok(StemParse {
         morphemes,
         root_index,
-    }
+    })
 }
 
 /// The preview root a reading used, if it used one.
@@ -568,7 +580,7 @@ fn propose(
         if !writable(session.grammar(), &stem) {
             continue;
         }
-        let parse = stem_parse(session, &stem, analysis);
+        let parse = stem_parse(session, &stem, analysis)?;
         let key = (stem.clone(), class.id.clone());
         if best
             .get(&key)
@@ -724,6 +736,8 @@ fn preview(
             preview_choice(analysis).is_some_and(|(s, used)| s == stem && used == id)
         })
         .map(|analysis| stem_parse(session, &stem, analysis))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
         .min_by_key(|parse| parse.morphemes.len());
     Ok(answer(run, parse))
 }
