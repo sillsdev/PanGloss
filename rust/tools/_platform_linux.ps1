@@ -252,25 +252,15 @@ function global:Use-LinuxSccache {
     $oldIdle = $env:SCCACHE_IDLE_TIMEOUT
     try {
         $env:RUSTC_WRAPPER = $sccacheExe
-        # Whichever pg.ps1 first starts the shared daemon sets its environment: pin the idle timeout with the dir and size below.
+        # Whichever pg.ps1 first starts the shared daemon sets its environment: pin the idle timeout with the dir and size (the size comes from stile, see Import-StileSccacheEnv).
         if (-not $env:SCCACHE_IDLE_TIMEOUT) { $env:SCCACHE_IDLE_TIMEOUT = '0' }
         if (-not $env:SCCACHE_DIR -and $env:PANGLOSS_CARGO_CACHE_ROOT) {
             if (-not [System.IO.Path]::IsPathRooted($env:PANGLOSS_CARGO_CACHE_ROOT)) { throw "PANGLOSS_CARGO_CACHE_ROOT must be an absolute path: $($env:PANGLOSS_CARGO_CACHE_ROOT)" }
             $env:SCCACHE_DIR = $env:PANGLOSS_CARGO_CACHE_ROOT.TrimEnd('/') + '/sccache'
         }
-        # One cache for every worktree of this user: pin sccache's own default location so the size cap below applies to it too.
-        if (-not $env:SCCACHE_DIR) {
-            $cacheHome = if ($env:XDG_CACHE_HOME -and [System.IO.Path]::IsPathRooted($env:XDG_CACHE_HOME)) { $env:XDG_CACHE_HOME } elseif ($env:HOME) { $env:HOME.TrimEnd('/') + '/.cache' } else { $null }
-            if ($cacheHome) { $env:SCCACHE_DIR = $cacheHome.TrimEnd('/') + '/sccache' }
-        }
         if ($env:SCCACHE_DIR) {
             if (-not [System.IO.Path]::IsPathRooted($env:SCCACHE_DIR)) { throw "SCCACHE_DIR must be an absolute path: $($env:SCCACHE_DIR)" }
             & $DirectoryCreator $env:SCCACHE_DIR
-        }
-        if (-not $env:SCCACHE_CACHE_SIZE -and $env:SCCACHE_DIR) {
-            $freeGB = Get-LinuxFreeSpaceGB -Path $env:SCCACHE_DIR
-            $sizeGB = if ($null -ne $freeGB) { [Math]::Min(150, [Math]::Max(20, [Math]::Floor($freeGB / 10))) } else { 20 }
-            $env:SCCACHE_CACHE_SIZE = "${sizeGB}G"
         }
         return $true
     } catch {
