@@ -123,12 +123,13 @@ pub mod build {
         raw.saturating_mul(8)
     }
 
-    /// The words within `k` edits of `word`, or `None` when a round would build more than `max_bytes`.
+    /// The words within `k` edits of `word`, or `None` when a round would build more than `max_bytes`. `letter` says, for one unit, its same-letter class and whether it may replace a unit of its own class: a substitution of `u` by `v` is an edit when `v` differs from `u` and either may do so or their classes differ.
     pub fn edit_ball(
         word: &[Vec<Token>],
         alphabet: &[Vec<Token>],
         k: u8,
         max_bytes: u64,
+        letter: &dyn Fn(&[Token]) -> (u32, bool),
     ) -> Option<Ball> {
         let mut table: Vec<Vec<Token>> = Vec::new();
         let mut index: FxHashMap<Vec<Token>, u32> = FxHashMap::default();
@@ -158,24 +159,24 @@ pub mod build {
         } else {
             k
         };
+        let letters: Vec<(u32, bool)> = table.iter().map(|u| letter(u)).collect();
         for _ in 0..k {
             if round_bytes(&nfa, alpha.len()) > max_bytes {
                 return None;
             }
-            nfa = edit1(&nfa, &alpha, &table);
+            nfa = edit1(&nfa, &alpha, &table, &letters);
         }
         let ball = expand(&nfa, &table);
         let arcs: u64 = ball.arcs.iter().map(|r| r.len() as u64).sum();
         (arcs * 8 + ball.finals.len() as u64 * 32 <= max_bytes).then_some(ball)
     }
 
-    fn edit1(n: &UnitNfa, alpha: &[u32], table: &[Vec<Token>]) -> UnitNfa {
+    fn edit1(n: &UnitNfa, alpha: &[u32], table: &[Vec<Token>], letters: &[(u32, bool)]) -> UnitNfa {
         let ns = n.arcs.len();
         let id = |s: usize, c: usize| (s * 2 + c) as u32;
         let mut arcs: Vec<Vec<(u32, u32)>> = vec![Vec::new(); ns * 2];
         let mut finals: Vec<bool> = (0..ns * 2).map(|i| n.finals[i / 2]).collect();
         let mut eps1: Vec<Vec<u32>> = vec![Vec::new(); ns * 2];
-        let base = |u: u32| table[u as usize][0];
         let mut mid: FxHashMap<(u32, u32), u32> = FxHashMap::default();
         for s in 0..ns {
             for c in 0..2 {
@@ -203,7 +204,10 @@ pub mod build {
                     eps1[id(s, 0) as usize].push(id(t as usize, 1));
                 }
                 for &v in alpha {
-                    if substitutes && base(v) != base(u) {
+                    if substitutes
+                        && v != u
+                        && (letters[v as usize].1 || letters[v as usize].0 != letters[u as usize].0)
+                    {
                         arcs[id(s, 0) as usize].push((v, id(t as usize, 1)));
                     }
                 }

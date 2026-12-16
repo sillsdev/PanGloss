@@ -11,7 +11,13 @@ fn units(word: &[Token]) -> Vec<Vec<Token>> {
 }
 
 pub(super) fn ball(w: &[Token], uni: u32, k: u8) -> Ball {
-    ball_build::edit_ball(&units(w), &alphabet(uni), k, u64::MAX).expect("an unbounded build")
+    ball_build::edit_ball(&units(w), &alphabet(uni), k, u64::MAX, &first_token)
+        .expect("an unbounded build")
+}
+
+/// The default letter rule: a unit's class is its first token and none may replace its own class.
+fn first_token(u: &[Token]) -> (u32, bool) {
+    (u[0], false)
 }
 
 fn alphabet(uni: u32) -> Vec<Vec<Token>> {
@@ -182,7 +188,8 @@ fn a_token_outside_the_alphabet_is_undecided() {
     let (uni, built) = built_stack(&mut rng, 0);
     let refs: Vec<&dyn Layer> = built.iter().map(|b| b as &dyn Layer).collect();
     let mut screen = Screen::new(&refs, ScreenCaps::default());
-    let ball = ball_build::edit_ball(&units(&[0]), &alphabet(uni + 1), 1, u64::MAX).unwrap();
+    let ball =
+        ball_build::edit_ball(&units(&[0]), &alphabet(uni + 1), 1, u64::MAX, &first_token).unwrap();
     assert!(matches!(
         screen.screen_ball(&ball, &mut |_| false),
         BallOutcome::Undecided(ScreenReason::TokenOutsideAlphabet)
@@ -258,7 +265,7 @@ fn marked_units_move_whole_and_same_base_units_are_not_substitutes() {
         vec![vec![2]],
     ] {
         for k in 1..=2u8 {
-            let got = ball_build::edit_ball(&w, &alpha, k, u64::MAX).unwrap();
+            let got = ball_build::edit_ball(&w, &alpha, k, u64::MAX, &first_token).unwrap();
             let got: BTreeSet<Vec<Token>> = strings_of(&got)
                 .into_iter()
                 .filter(|s| !s.is_empty())
@@ -375,8 +382,8 @@ fn a_cap_in_the_forward_pass_is_undecided_never_an_empty_answer() {
 fn a_ball_that_does_not_fit_the_bytes_is_not_built() {
     let mut rng = Rng(0xb17e);
     let w = random_word(&mut rng, 4);
-    assert!(ball_build::edit_ball(&units(&w), &alphabet(4), 2, 100).is_none());
-    assert!(ball_build::edit_ball(&units(&w), &alphabet(4), 2, 1 << 30).is_some());
+    assert!(ball_build::edit_ball(&units(&w), &alphabet(4), 2, 100, &first_token).is_none());
+    assert!(ball_build::edit_ball(&units(&w), &alphabet(4), 2, 1 << 30, &first_token).is_some());
 }
 
 #[test]

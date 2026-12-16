@@ -251,3 +251,39 @@ fn the_ball_agrees_with_the_string_path_over_a_letter_plus_mark_unit() {
         assert_eq!(got, want, "{word}");
     }
 }
+
+#[test]
+fn the_ball_keeps_a_word_one_unit_that_carries_its_own_mark_away() {
+    // A final pulli is attested only by the root, and U+0B94 is two pieces; each is one substitution that the string path makes.
+    let g = Arc::new(pg_grammar::load(include_str!("../../tests/data/suggest-marks.xml")).unwrap());
+    let session = crate::Session::open(
+        g,
+        crate::GrammarSource {
+            semantic_hash: "cd".repeat(32),
+            writing_system_digest: None,
+        },
+        pg_parse::EngineConfig::cli(),
+        crate::LoadReport::default(),
+    );
+    let alphabet = crate::ops::suggest::alphabet_of(&session);
+    let screen = session.screen(&pg_cascade::Interrupt::never()).unwrap();
+    let cancel = CancelToken::new();
+    let bounds = Bounds::unbounded(&cancel);
+    for (typo, intended) in [
+        (
+            "\u{b95}\u{baa}\u{bcd}\u{baa}\u{bb2}",
+            "\u{b95}\u{baa}\u{bcd}\u{baa}\u{bb2}\u{bcd}",
+        ),
+        ("\u{b92}\u{baa}", "\u{b92}\u{bd7}\u{baa}"),
+    ] {
+        let found = screen.survivors(typo, 1, &alphabet, &bounds, Duration::from_secs(60));
+        let Survivors::Words(found) = found else {
+            panic!("an uncapped ball is decided: {typo:?} {found:?}");
+        };
+        assert!(
+            found.words.iter().any(|w| w == intended),
+            "{typo:?} ball lost {intended:?}: {:?}",
+            found.words
+        );
+    }
+}

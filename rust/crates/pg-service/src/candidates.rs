@@ -76,7 +76,7 @@ fn base_of(unit: &str) -> char {
 }
 
 /// The unit without its combining marks. A decomposition piece that is no mark stays, so a vowel sign such as U+0BCA is not cut down to U+0BC6.
-fn strip(unit: &str) -> String {
+pub(crate) fn strip(unit: &str) -> String {
     bare_chars(unit).collect()
 }
 
@@ -104,6 +104,12 @@ impl Alphabet {
     #[cfg(feature = "screen")]
     pub(crate) fn unit_list(&self) -> &[String] {
         &self.units
+    }
+
+    /// The units only the grammar's forms attest; they may replace a letter of the same base.
+    #[cfg(feature = "screen")]
+    pub(crate) fn attested_list(&self) -> &[String] {
+        &self.units[self.attested_from..]
     }
 
     #[cfg(test)]
