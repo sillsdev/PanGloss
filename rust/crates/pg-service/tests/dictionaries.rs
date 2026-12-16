@@ -516,7 +516,14 @@ fn a_dictionary_group_offers_vouched_edit_1_then_edit_2_words_before_the_pack_an
         "{answer}"
     );
     // A list over the cap says so on the dictionary group too.
-    let mut long: Vec<String> = (0..=20_000).map(|i| format!("a{i:06}")).collect();
+    let mut long: Vec<String> = (0..=20_000)
+        .map(|i| {
+            format!("{i:05}")
+                .chars()
+                .map(|d| (b'a' + d as u8 - b'0') as char)
+                .collect()
+        })
+        .collect();
     long.push("wxrd".to_string());
     let refs: Vec<&str> = long.iter().map(String::as_str).collect();
     lists_for(&session, &refs);

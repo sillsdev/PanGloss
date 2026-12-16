@@ -397,7 +397,14 @@ fn a_vouched_edit_1_word_goes_before_a_cheaper_grammar_edit_1_word_under_a_cost_
 #[test]
 fn a_list_longer_than_the_scan_cap_is_cut_in_sorted_order_and_the_answer_says_so() {
     let session = session();
-    let mut words: Vec<String> = (0..=20_000).map(|i| format!("a{i:06}")).collect();
+    let mut words: Vec<String> = (0..=20_000)
+        .map(|i| {
+            format!("{i:05}")
+                .chars()
+                .map(|d| (b'a' + d as u8 - b'0') as char)
+                .collect()
+        })
+        .collect();
     words.push("milk".to_string());
     let refs: Vec<&str> = words.iter().map(String::as_str).collect();
     lists(&session, &refs, &[]);
@@ -423,6 +430,46 @@ fn a_list_longer_than_the_scan_cap_is_cut_in_sorted_order_and_the_answer_says_so
         .contains("word_list_scan_cut"));
     assert!(
         offered(&answer).iter().any(|(w, _)| w == "milk"),
+        "{answer}"
+    );
+}
+
+/// A FieldWorks project can mark tens of thousands of words correct; they never push the person's own accepted words past the scan cap.
+#[test]
+fn thirty_thousand_fieldworks_marks_do_not_hide_an_accepted_word() {
+    use pg_service::SpellingMark::Approved;
+    let session = session();
+    let marked: Vec<String> = (0..30_000usize)
+        .map(|i| {
+            let mut n = i;
+            (0..4)
+                .map(|_| {
+                    let c = (b'a' + (n % 26) as u8) as char;
+                    n /= 26;
+                    c
+                })
+                .collect()
+        })
+        .collect();
+    let marks = pg_service::SpellingMarks::bind(
+        &session,
+        vec![pg_service::MarksDocument::from_marks(
+            "xx",
+            None,
+            marked.iter().map(|w| (w.as_str(), Approved)),
+        )],
+    )
+    .unwrap();
+    lists(&session, &["milk"], &[]);
+    let answer = ask_marked(&session, &marks, "suggest", json!({"word": "milo"}));
+    assert!(
+        offered(&answer).iter().any(|(w, _)| w == "milk"),
+        "{answer}"
+    );
+    assert!(
+        answer["results"][0]["limits"]
+            .to_string()
+            .contains("word_list_scan_cut"),
         "{answer}"
     );
 }

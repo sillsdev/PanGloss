@@ -9,7 +9,7 @@ use crate::bounds::Bounds;
 use crate::cost_table::UNIT;
 use crate::Source;
 
-/// The most words one scan looks at (about 0.5 microseconds each, so about 10 ms): the words are taken in a fixed order, FieldWorks marks then the accepted list, each sorted, so the same request gives the same answer on any machine. A longer list is cut and the answer says `word_list_scan_cut`.
+/// The most words one scan looks at (about 0.5 microseconds each, so about 10 ms); only a word within `max_edits` of the request's length counts. The words are taken in a fixed order, the accepted list then the FieldWorks marks, each sorted, so the same request gives the same answer on any machine. A longer list is cut and the answer says `word_list_scan_cut`.
 pub(super) const SCAN_WORDS: usize = 20_000;
 
 /// The limit code a cut scan notes.
@@ -85,12 +85,20 @@ pub(super) fn scan(
     base_into(&mut wanted, word);
     let mut rows: [Vec<usize>; 3] = Default::default();
     let mut found: Vec<Suggestion> = Vec::new();
-    for (at, (form, source)) in approved.chain(accepted).enumerate() {
-        if at >= SCAN_WORDS || (at % 256 == 0 && bounds.is_cancelled()) {
+    let mut looked_at = 0;
+    for (at, (form, source)) in accepted.chain(approved).enumerate() {
+        if at % 256 == 0 && bounds.is_cancelled() {
             return (finish(found), true);
         }
-        // Most of a long list is out of reach: decide that on reused buffers, before any allocation.
+        // Most of a long list is out of reach: decide that on reused buffers, before any allocation. A word outside the length window uses none of the budget.
         base_into(&mut theirs, form);
+        if theirs.len().abs_diff(wanted.len()) as u64 > max_edits {
+            continue;
+        }
+        if looked_at >= SCAN_WORDS {
+            return (finish(found), true);
+        }
+        looked_at += 1;
         if form == word || !within(&wanted, &theirs, max_edits as usize, &mut rows) {
             continue;
         }
