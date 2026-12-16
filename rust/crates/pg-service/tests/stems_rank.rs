@@ -166,3 +166,75 @@ fn a_limited_answer_is_the_head_of_the_full_answer() {
         "the stop never fired: {counts:?}"
     );
 }
+
+/// A stem added to the session counts as a root: the model after the revision change holds it, and the one before did not.
+#[test]
+fn an_added_root_changes_the_model_after_the_revision_changes() {
+    let session = session(&with_roots(30, &[]));
+    let lexicon = session.lexicon().unwrap();
+    let before = lexicon.stem_shape();
+    let again = lexicon.stem_shape();
+    assert!(std::sync::Arc::ptr_eq(&before, &again));
+    let signature = lexicon.catalog().signatures()[0].id.clone();
+    lexicon
+        .add(pg_lexicon::AddRequest {
+            stem: "gdadadadadaa".into(),
+            gloss: String::new(),
+            signatures: vec![signature],
+            expected_revision: None,
+        })
+        .unwrap();
+    let after = lexicon.stem_shape();
+    assert_eq!(after.roots(), before.roots() + 1);
+    assert!(after.cost("gdadadadadaa") < before.cost("gdadadadadaa"));
+}
+
+/// Stems in a script whose vowel signs are combining marks: each mark is a symbol of its own, and a root-like stem costs less than a scrambled one.
+#[test]
+fn a_script_with_combining_marks_is_modelled_symbol_by_symbol() {
+    let roots = ["கடல்", "மலர்", "நதி", "மரம்", "வீடு", "பூனை", "கதை", "நாடு"];
+    let shape = pg_lexicon::StemShape::from_roots(roots);
+    assert_eq!(shape.roots(), roots.len());
+    assert!(shape.cost("கடல்") < shape.cost("்ல்கட"));
+    assert!(shape.cost("மலர்") < shape.cost("மலர்மலர்மலர்"));
+}
+
+/// The model learns from stem, bound stem and root entries only: a particle, however many there are, leaves it unchanged.
+#[test]
+fn a_particle_entry_does_not_change_the_model() {
+    use pg_snapshot::morphology::MorphType;
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/check-spelling.fwdata");
+    let load = || {
+        pg_load::load(
+            pg_load::Source::Path(&path),
+            &pg_load::LoadOptions::default(),
+        )
+        .expect("the FieldWorks fixture loads")
+        .grammar
+    };
+    let load_owned = || std::sync::Arc::try_unwrap(load()).expect("one owner");
+    let whole = pg_lexicon::StemShape::of_grammar(&load(), std::iter::empty());
+    let mut grammar = load_owned();
+    let kept = grammar
+        .entries
+        .iter()
+        .position(|e| e.is_root_morph() && !e.allomorphs.is_empty())
+        .unwrap();
+    for (at, entry) in grammar.entries.iter_mut().enumerate() {
+        if at != kept {
+            entry.lexeme_morph_type = Some(MorphType::Particle);
+        }
+    }
+    let one = pg_lexicon::StemShape::of_grammar(&grammar, std::iter::empty());
+    let text = grammar.entries[kept].allomorphs[0].shape.text.clone();
+    let alone = pg_lexicon::StemShape::from_roots([text.as_str()]);
+    assert!(whole.roots() > 1);
+    assert_eq!(one.roots(), 1);
+    for probe in [text.as_str(), "zzz", ""] {
+        assert!(
+            (one.cost(probe) - alone.cost(probe)).abs() < 1e-12,
+            "{probe}"
+        );
+    }
+}
