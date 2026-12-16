@@ -17,7 +17,7 @@ pangloss morpheme-stats grammar.xml bible.txt --out stats.json
 
 ## Readings and ambiguity
 
-A reading is counted by its roots and its affixes. A reading with one root whose stem class the grammar names is a **single** reading; one with several such roots is a **compound** reading; a root no stem class describes (for example one with only environment-bound allomorphs) adds no row. A reading that adds no row still takes its share of the word.
+A reading is counted by its roots and its affixes. A reading with one root is a **single** reading; one with several roots is a **compound** reading. A root no stem class describes (for example one with only environment-bound allomorphs) belongs to one shared class with the key `""` (no class), which is listed in `classes` only when the grammar has such roots, and counted and scored like any other class; a grammar with no stem classes at all then works from its root and affix counts alone.
 
 A word with `n` distinct readings gives each reading `1/n` of its type. Counts are integers in units of `1 / splitScale` (`splitScale` is 720720, the least common multiple of 1 to 16), so a split over up to 16 readings is exact and the document does not depend on floating point or summing order. When `n` does not divide `splitScale` (it first fails at 17), each reading gets `splitScale / n` rounded down and the remaining units go one each to the first readings in sorted order, so the shares always add to exactly `splitScale`.
 

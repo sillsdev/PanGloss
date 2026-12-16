@@ -84,7 +84,7 @@ pub fn describe() -> Value {
         "answer": ["loaded", "sourceSha256", "classRows", "rootRows", "parsedTypes", "changed"],
         "errors": ERROR_CODES,
         "reasons": ["unreadable", "document", "inventory_digest", "row", "too_large"],
-        "limits": {"documentBytes": MAX_DOCUMENT_BYTES, "inventory": MAX_INVENTORY, "maxPenalty": crate::suggest_weights::SuggestWeights::default_weights().frequency.max_penalty as f64 / crate::cost_table::UNIT as f64},
+        "limits": {"documentBytes": MAX_DOCUMENT_BYTES, "inventory": MAX_INVENTORY},
     })
 }
 

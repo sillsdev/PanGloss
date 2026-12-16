@@ -19,8 +19,7 @@ fn the_default_file_is_the_built_in() {
     assert_eq!(&file, SuggestWeights::default_weights().as_ref());
     assert_eq!(file.language(), DEFAULT_LANGUAGE);
     assert!(file.edits_are_flat());
-    assert!(file.stages_are_ordered(false, UNIT));
-    assert!(file.stages_are_ordered(true, UNIT));
+    assert!(file.stages_are_ordered(UNIT));
 }
 
 #[test]
@@ -32,12 +31,10 @@ fn the_default_scores_are_the_ones_that_gave_the_old_order() {
     assert_eq!(w.score(SuggestionKind::Case, 0, 0, false), 0);
     assert_eq!(w.score(SuggestionKind::Script, 0, 0, true), 0);
     // One edit at the dearest price is still below the cheapest two-edit score.
-    assert!(
-        w.score(edit, 1, 100 * UNIT, false) + w.frequency.max_penalty < w.score(edit, 2, 0, false)
-    );
+    assert!(w.score(edit, 1, 100 * UNIT, false) < w.score(edit, 2, 0, false));
     assert_eq!(w.vouched(edit, 2), 101 * UNIT);
     assert_eq!(w.vouched(edit, 1), 0);
-    assert_eq!(w.frequency.max_penalty, UNIT - 1);
+    assert_eq!(w.frequency.units_per_nat, 0.05 * UNIT as f64);
 }
 
 #[test]
@@ -106,11 +103,8 @@ fn an_unknown_key_is_named() {
 fn a_wrong_type_is_named() {
     let message = refused(&DEFAULT.replace("sub = 1.0", "sub = \"high\""));
     assert!(message.contains("sub"), "{message}");
-    let message = refused(&DEFAULT.replace(
-        "stays_inside_cost_step = true",
-        "stays_inside_cost_step = 1",
-    ));
-    assert!(message.contains("stays_inside_cost_step"), "{message}");
+    let message = refused(&DEFAULT.replace("units_per_nat = 0.05", "units_per_nat = \"high\""));
+    assert!(message.contains("units_per_nat"), "{message}");
 }
 
 #[test]
@@ -120,14 +114,9 @@ fn a_value_out_of_range_is_named() {
         ("sub = 1.0", "sub = 101.0", "edit.sub"),
         ("scale = 1.0", "scale = nan", "decimal"),
         (
-            "unseen_floor = 0.5",
-            "unseen_floor = 0.0",
-            "frequency.unseen_floor",
-        ),
-        (
-            "unseen_group_share = 0.25",
-            "unseen_group_share = 2.0",
-            "frequency.unseen_group_share",
+            "units_per_nat = 0.05",
+            "units_per_nat = 11.0",
+            "frequency.units_per_nat",
         ),
     ] {
         let message = refused(&DEFAULT.replace(from, to));
@@ -147,7 +136,7 @@ fn a_two_edit_offset_below_the_one_edit_ceiling_lets_a_cheap_two_edit_win() {
     let tuned =
         SuggestWeights::from_text(&DEFAULT.replace("edit2_offset = 101.0", "edit2_offset = 0.5"))
             .unwrap();
-    assert!(!tuned.stages_are_ordered(false, UNIT));
+    assert!(!tuned.stages_are_ordered(UNIT));
     let edit = SuggestionKind::Edit;
     assert!(tuned.score(edit, 2, 2 * UNIT / 10, false) < tuned.score(edit, 1, 5 * UNIT, false));
 }
@@ -226,48 +215,47 @@ fn held_with(from: &str, to: &str) -> SuggestWeights {
 }
 
 #[test]
-fn counts_that_may_pass_a_dearer_word_forbid_stopping_early() {
-    let loose = held_with(
-        "stays_inside_cost_step = true",
-        "stays_inside_cost_step = false",
-    );
-    assert!(loose.stages_are_ordered(false, UNIT));
-    assert!(!loose.stages_are_ordered(true, UNIT));
-    let free = SuggestWeights::from_text(
-        &DEFAULT
-            .replace("max_penalty = 0.999999", "max_penalty = 0.0")
-            .replace(
-                "stays_inside_cost_step = true",
-                "stays_inside_cost_step = false",
-            ),
-    )
-    .unwrap();
-    assert!(free.stages_are_ordered(true, UNIT));
-}
-
-#[test]
-fn a_variant_that_costs_a_whole_edit_is_unordered_once_counts_can_tie_it() {
+fn a_variant_that_costs_a_whole_edit_is_ordered_until_a_cheaper_edit_exists() {
     let dear = held_with("case = 0.0", "case = 1.0");
-    assert!(dear.stages_are_ordered(false, UNIT));
-    assert!(!dear.stages_are_ordered(true, UNIT));
-    // A one-edit price below the variant cost can outrank the variant.
-    assert!(!dear.stages_are_ordered(false, UNIT / 2));
+    assert!(dear.stages_are_ordered(UNIT));
+    assert!(!dear.stages_are_ordered(UNIT / 2));
 }
 
 #[test]
 fn a_dear_script_cost_or_a_keyboard_scale_moves_the_bound() {
     let swapped = held_with("script = 0.0", "script = 2.0");
-    assert!(!swapped.stages_are_ordered(false, UNIT));
+    assert!(!swapped.stages_are_ordered(UNIT));
     let scaled = held_with("scale = 1.0", "scale = 2.0");
-    assert!(!scaled.stages_are_ordered(false, UNIT));
+    assert!(!scaled.stages_are_ordered(UNIT));
 }
 
 #[test]
-fn counts_are_in_the_bound_even_when_the_step_clamp_is_on() {
-    // A 99-cost edit with up to 5.0 of counts reaches 104, above an unseen two-edit word at 101.2.
-    let five = held_with("max_penalty = 0.999999", "max_penalty = 5.0");
-    assert!(five.stages_are_ordered(false, UNIT));
-    assert!(!five.stages_are_ordered(true, UNIT));
-    // The default's penalty stays under one edit, so counts held keep the early stop.
-    assert!(SuggestWeights::default_weights().stages_are_ordered(true, UNIT));
+fn the_stage_floors_are_what_an_unseen_word_can_score_with_no_counts_added() {
+    let w = SuggestWeights::default_weights();
+    assert_eq!(w.stage_floors(UNIT), [0, UNIT, 102 * UNIT]);
+    let tuned = held_with("edit2_offset = 101.0", "edit2_offset = 0.5");
+    assert_eq!(tuned.stage_floors(UNIT)[2], UNIT / 2 + UNIT);
+}
+
+#[test]
+fn the_removed_frequency_keys_are_refused_by_name() {
+    for key in [
+        "max_penalty = 0.999999",
+        "unseen_floor = 0.5",
+        "unseen_group_share = 0.25",
+        "stays_inside_cost_step = true",
+    ] {
+        let message = refused(&DEFAULT.replace(
+            "units_per_nat = 0.05",
+            &format!("units_per_nat = 0.05\n{key}"),
+        ));
+        let name = key.split(' ').next().unwrap();
+        assert!(message.contains(name), "{name}: {message}");
+    }
+}
+
+#[test]
+fn zero_nats_weigh_nothing() {
+    assert!(SuggestWeights::default_weights().counts_weigh());
+    assert!(!held_with("units_per_nat = 0.05", "units_per_nat = 0.0").counts_weigh());
 }

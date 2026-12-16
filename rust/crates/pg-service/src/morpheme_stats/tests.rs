@@ -290,3 +290,29 @@ fn a_verdicts_morpheme_ids_are_the_inventorys_ordinals_for_roots_and_affixes() {
         .iter()
         .any(|&id| inventory.morphemes[id as usize].key == "rDer")));
 }
+
+#[test]
+fn roots_no_stem_class_describes_share_one_class_with_an_ordinary_row() {
+    let xml = include_str!("../../tests/data/suggest-diacritic.xml");
+    let session = Session::open_hc_xml(xml, EngineConfig::cli()).unwrap();
+    let stats = count(&session, &["fom fom vem\n"], 1).unwrap();
+    let none = stats
+        .classes
+        .iter()
+        .position(|c| c == inventory::NO_CLASS_KEY)
+        .expect("the grammar has roots no stem class describes") as u32;
+    assert_eq!(stats.single_readings, 2 * W);
+    let totals: Vec<(&str, u64)> = stats
+        .root_totals
+        .iter()
+        .map(|&(root, n)| (stats.roots[root as usize].as_str(), n))
+        .collect();
+    assert_eq!(totals, [("eFom", W), ("eVem", W)]);
+    let held: u64 = stats
+        .class_rows
+        .iter()
+        .filter(|(class, _)| *class == none)
+        .flat_map(|(_, rows)| rows.iter().map(|&(_, n)| n))
+        .sum();
+    assert_eq!(held, W, "fom has no stem class and vem has one");
+}

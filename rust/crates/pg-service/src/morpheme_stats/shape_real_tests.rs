@@ -124,3 +124,49 @@ fn real_counts_load_and_score_like_the_python_reference() {
     }
     std::fs::write(format!("{dir}/report.txt"), report).unwrap();
 }
+
+#[test]
+fn real_grammars_report_their_roots_no_class_describes() {
+    let Ok(dir) = std::env::var("PG_SHAPE_SNAP_DIR") else {
+        return;
+    };
+    let mut report = String::new();
+    for lang in ["tam", "sme", "swh"] {
+        let path = std::path::PathBuf::from(format!("{dir}/{lang}/{lang}.snap.json"));
+        let loaded = pg_load::load(
+            pg_load::Source::Path(&path),
+            &pg_load::LoadOptions::default(),
+        )
+        .unwrap();
+        let snapshot = loaded
+            .snapshot
+            .expect("a snapshot load returns its snapshot");
+        let metadata = crate::rich_trace::metadata_from_snapshot(snapshot, "snapshot");
+        let source = crate::session::GrammarSource {
+            semantic_hash: metadata.grammar_hash.clone().expect("a snapshot hashes"),
+            writing_system_digest: metadata.writing_system_digest.clone(),
+        };
+        let session = crate::Session::open(
+            loaded.grammar,
+            source,
+            pg_parse::EngineConfig::cli(),
+            crate::session::LoadReport {
+                metadata,
+                ..Default::default()
+            },
+        );
+        let inventory = super::inventory::Inventory::of(session.grammar()).unwrap();
+        let ids = &inventory.shape;
+        let none = ids
+            .classes
+            .iter()
+            .position(|k| k == super::inventory::NO_CLASS_KEY);
+        let classless = none.map_or(0, |c| ids.lexicon.class_size(c as u32));
+        let named = ids.classes.len() - usize::from(none.is_some());
+        report += &format!(
+            "{lang}: roots {}, stem classes {named}, roots in no class {classless}\n",
+            ids.roots.len()
+        );
+    }
+    std::fs::write(format!("{dir}/classless-report.txt"), report).unwrap();
+}

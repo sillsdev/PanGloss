@@ -65,6 +65,11 @@ impl ShapeLexicon {
         })
     }
 
+    /// How many roots the grammar has in `class`.
+    pub fn class_size(&self, class: u32) -> u32 {
+        self.class_size[class as usize]
+    }
+
     pub fn classes(&self) -> usize {
         self.class_size.len()
     }

@@ -11,7 +11,7 @@ use crate::envelope::{ErrorBody, ErrorCode};
 pub(crate) enum Value {
     Text(String),
     Number(f64),
-    Flag(bool),
+    Flag,
     List(Vec<String>),
 }
 
@@ -60,7 +60,7 @@ fn scalar(what: &str, text: &str, raw: Raw<'_>, span: Span) -> Result<Scalar, Er
     }
     Ok(match kind {
         ScalarKind::String => Scalar::Value(Value::Text(out)),
-        ScalarKind::Boolean(b) => Scalar::Value(Value::Flag(b)),
+        ScalarKind::Boolean(_) => Scalar::Value(Value::Flag),
         // serde_json's number parser: already in the wasm build, unlike core's.
         ScalarKind::Float | ScalarKind::Integer(IntegerRadix::Dec) => {
             match serde_json::from_str::<f64>(out.strip_prefix('+').unwrap_or(&out)) {
@@ -254,11 +254,6 @@ impl Doc {
         self.fail(at, format!("\"{path}\" must be {want}"))
     }
 
-    /// Where `path` was written, or 0 when it was not.
-    pub(crate) fn at(&self, path: &str) -> usize {
-        self.entries.get(path).map_or(0, |(_, at)| *at)
-    }
-
     pub(crate) fn has(&self, path: &str) -> bool {
         self.entries.contains_key(path)
     }
@@ -282,13 +277,6 @@ impl Doc {
         match self.take(path)? {
             (Value::Number(n), at) => Ok((n, at)),
             (_, at) => Err(self.wrong(path, at, "a number")),
-        }
-    }
-
-    pub(crate) fn flag(&mut self, path: &str) -> Result<bool, ErrorBody> {
-        match self.take(path)? {
-            (Value::Flag(b), _) => Ok(b),
-            (_, at) => Err(self.wrong(path, at, "true or false")),
         }
     }
 

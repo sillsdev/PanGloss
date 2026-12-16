@@ -161,6 +161,10 @@ fn a_deadline_that_cuts_the_pool_loses_only_the_costliest() {
         training: None,
         weights: crate::suggest_weights::SuggestWeights::default_weights(),
         ordered: true,
+        floors: crate::suggest_weights::SuggestWeights::default_weights()
+            .stage_floors(crate::cost_table::UNIT),
+        stage_now: 0,
+        max_cost: None,
         penalty: 0,
         #[cfg(feature = "screen")]
         use_ball: false,
@@ -268,6 +272,10 @@ fn search<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search<'a
         training: None,
         weights: crate::suggest_weights::SuggestWeights::default_weights(),
         ordered: true,
+        floors: crate::suggest_weights::SuggestWeights::default_weights()
+            .stage_floors(crate::cost_table::UNIT),
+        stage_now: 0,
+        max_cost: None,
         penalty: 0,
         #[cfg(feature = "screen")]
         use_ball: false,

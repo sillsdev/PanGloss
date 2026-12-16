@@ -31,20 +31,14 @@ const TABLES: [&str; 6] = [
 /// Largest offset or scale a file may name.
 const MAX_OFFSET: f64 = 10_000.0;
 const MAX_SCALE: f64 = 100.0;
+/// Largest `frequency.units_per_nat`: 10 edits a nat is already two edits of swing for a word of a few nats.
+const MAX_NATS: f64 = 10.0;
 
-/// The `[frequency]` section: what morpheme counts add to a score.
+/// The `[frequency]` section: what the word-shape counts add to a score.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Frequency {
-    /// The cost of one nat of surprise, in `UNIT`s.
+    /// The cost of one nat of a word's surprise, in `UNIT`s.
     pub units_per_nat: f64,
-    /// The most counts may add, in `UNIT`s.
-    pub max_penalty: u64,
-    /// Tokens an unseen morpheme counts as when its group gives no better.
-    pub unseen_floor: f64,
-    /// The share of its group's mean count an unseen morpheme counts as.
-    pub unseen_group_share: f64,
-    /// A penalty never lifts a word past the next higher distinct score of the answer.
-    pub stays_inside_cost_step: bool,
 }
 
 /// One validated weights file.
@@ -92,15 +86,6 @@ fn number(doc: &mut Doc, name: &str, at_most: f64) -> Result<f64, ErrorBody> {
     Ok(value + 0.0)
 }
 
-fn positive(doc: &mut Doc, name: &str, at_most: f64) -> Result<f64, ErrorBody> {
-    let at = doc.at(name);
-    let value = number(doc, name, at_most)?;
-    if value == 0.0 {
-        return Err(doc.fail(at, format!("\"{name}\" must be above 0")));
-    }
-    Ok(value)
-}
-
 impl SuggestWeights {
     /// The one reader of weights text: TOML, comments allowed, strict. An unknown key or `format`, a missing key or table, a wrong type or a value out of range is a `bad_request` naming it.
     pub fn from_text(text: &str) -> Result<Self, ErrorBody> {
@@ -140,11 +125,7 @@ impl SuggestWeights {
             ],
             vouched_scale: number(d, "wordlist.vouched_cost_scale", MAX_SCALE)?,
             frequency: Frequency {
-                units_per_nat: number(d, "frequency.units_per_nat", MAX_SCALE)? * UNIT as f64,
-                max_penalty: units(number(d, "frequency.max_penalty", MAX_COST)?),
-                unseen_floor: positive(d, "frequency.unseen_floor", f64::from(u32::MAX))?,
-                unseen_group_share: number(d, "frequency.unseen_group_share", 1.0)?,
-                stays_inside_cost_step: d.flag("frequency.stays_inside_cost_step")?,
+                units_per_nat: number(d, "frequency.units_per_nat", MAX_NATS)? * UNIT as f64,
             },
             scale: number(d, "keyboard.scale", MAX_SCALE)?,
             id: String::new(),
@@ -161,13 +142,7 @@ impl SuggestWeights {
             [self.case, self.diacritic, self.script],
             self.offset,
             self.vouched_scale.to_bits(),
-            (
-                self.frequency.units_per_nat.to_bits(),
-                self.frequency.max_penalty,
-                self.frequency.unseen_floor.to_bits(),
-                self.frequency.unseen_group_share.to_bits(),
-                self.frequency.stays_inside_cost_step
-            ),
+            self.frequency.units_per_nat.to_bits(),
             self.scale.to_bits(),
         );
         self.id = format!("{:x}", Sha256::digest(canonical.as_bytes()));
@@ -243,28 +218,30 @@ impl SuggestWeights {
         self.score(kind, edits, max_cost, swapped)
     }
 
-    /// Whether the search's stages (swap, variants, edit-1, edit-2) rank strictly in that order, so a search that has `max` suggestions of an earlier stage may stop: the score of anything it has not seen is at least `offset + variant cost` of its stage, and the score of what it has is at most that of its own stage plus what counts add. `held` is whether morpheme counts are loaded; `min_edit` is the cheapest single edit, in `UNIT`s, of the table or prices the search uses.
-    ///
-    /// Counts add up to `max_penalty` and, with `stays_inside_cost_step` off, may carry a word past a dearer one of its own stage, so no stop is safe then. With it on they only reorder equal scores, and a tie with a later stage is no longer safe to stop on.
-    pub(crate) fn stages_are_ordered(&self, held: bool, min_edit: u64) -> bool {
+    /// Whether the search's stages (swap, variants, edit-1, edit-2) rank strictly in that order, so a search that has `max` suggestions of an earlier stage may stop: the score of anything it has not seen is at least `offset + variant cost` of its stage, and the score of what it has is at most that of its own stage. `min_edit` is the cheapest single edit, in `UNIT`s, of the table or prices the search uses. A search that holds counts uses [`Self::stage_floors`] instead.
+    pub(crate) fn stages_are_ordered(&self, min_edit: u64) -> bool {
         #[cfg(test)]
         if tests::NO_EARLY_STOP.with(std::cell::Cell::get) {
             return false;
         }
-        if held && !self.frequency.stays_inside_cost_step && self.frequency.max_penalty > 0 {
-            return false;
-        }
-        // What counts may add to any word, however the step clamp falls: the clamp bounds a word by the next score *found*, not by one unseen.
-        let penalty = if held { self.frequency.max_penalty } else { 0 };
-        let variants_up = self.case.max(self.diacritic) + self.script + penalty;
+        let variants_up = self.case.max(self.diacritic) + self.script;
         let edit1_low = self.offset[1] + self.scaled(min_edit);
-        let edit1_up = self.offset[1] + self.scaled(units(MAX_COST)) + self.script + penalty;
-        let variants_first = if held {
-            variants_up < edit1_low
-        } else {
-            variants_up <= edit1_low
-        };
-        variants_first && edit1_up < self.offset[2]
+        let edit1_up = self.offset[1] + self.scaled(units(MAX_COST)) + self.script;
+        variants_up <= edit1_low && edit1_up < self.offset[2]
+    }
+
+    /// The lowest score a candidate of each stage (variants, edit-1, edit-2) can have before counts add to it, which is the most an unseen candidate can hope for since a word's surprise is never below 0.
+    pub(crate) fn stage_floors(&self, min_edit: u64) -> [u64; 3] {
+        [
+            self.case.min(self.diacritic),
+            self.offset[1] + self.scaled(min_edit),
+            self.offset[2] + self.scaled(min_edit),
+        ]
+    }
+
+    /// Whether counts are held and weigh anything.
+    pub(crate) fn counts_weigh(&self) -> bool {
+        self.frequency.units_per_nat > 0.0
     }
 }
 

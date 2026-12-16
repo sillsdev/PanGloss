@@ -34,11 +34,15 @@ pub(super) struct Inventory {
     pub shape: ShapeIds,
 }
 
+/// The class key of the roots no stem class describes: one shared class, present only when the grammar has such roots.
+pub(super) const NO_CLASS_KEY: &str = "";
+const NO_CLASS: u32 = u32::MAX;
+
 /// What a morpheme ordinal is to the shape statistics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Role {
-    /// A root, by dense id, with the dense id of its stem class when a class describes it.
-    Root { id: u32, class: Option<u32> },
+    /// A root, by dense id, with the dense id of its stem class, or of the shared class of roots no class describes.
+    Root { id: u32, class: u32 },
     /// An affix, by dense id.
     Affix(u32),
 }
@@ -74,7 +78,8 @@ impl ShapeIds {
                 let class = def
                     .groups
                     .iter()
-                    .find_map(|g| class_of_group.get(g).copied());
+                    .find_map(|g| class_of_group.get(g).copied())
+                    .unwrap_or(NO_CLASS);
                 let id = *root_ids.entry(&def.key).or_insert_with(|| {
                     roots.push(def.key.clone());
                     root_class.push(class);
@@ -100,16 +105,24 @@ impl ShapeIds {
             };
             roles.push(role);
         }
+        if root_class.contains(&NO_CLASS) {
+            let none = classes.len() as u32;
+            classes.push(NO_CLASS_KEY.to_string());
+            for c in root_class.iter_mut().filter(|c| **c == NO_CLASS) {
+                *c = none;
+            }
+            for role in roles.iter_mut() {
+                if let Role::Root { class, .. } = role {
+                    if *class == NO_CLASS {
+                        *class = none;
+                    }
+                }
+            }
+        }
         let mut class_size = vec![0u32; classes.len()];
-        for c in root_class.iter().flatten() {
+        for c in &root_class {
             class_size[*c as usize] += 1;
         }
-        // A root no class describes is never scored; any class id will do for it.
-        let root_class = if classes.is_empty() {
-            Vec::new()
-        } else {
-            root_class.iter().map(|c| c.unwrap_or(0)).collect()
-        };
         let lexicon =
             ShapeLexicon::new(class_size, root_class, affix_slot).map_err(|e| e.to_string())?;
         Ok(Self {

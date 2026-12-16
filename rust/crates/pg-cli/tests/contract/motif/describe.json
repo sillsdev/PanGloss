@@ -2166,8 +2166,7 @@
                 ],
                 "limits": {
                   "documentBytes": 16777216,
-                  "inventory": 2000000,
-                  "maxPenalty": 0.999999
+                  "inventory": 2000000
                 },
                 "readOnly": false,
                 "reasons": [

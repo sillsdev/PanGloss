@@ -108,16 +108,10 @@ fn weights(rng: &mut Rng) -> String {
         "edit2_offset",
         rng.pick(&["0.0", "2.0", "101.0", "101.0", "5000.0"]),
     );
-    text = set(&text, "units_per_nat", rng.pick(&["0.05", "0.05", "100.0"]));
     text = set(
         &text,
-        "max_penalty",
-        rng.pick(&["0.0", "0.999999", "5.0", "5.0", "100.0"]),
-    );
-    text = set(
-        &text,
-        "stays_inside_cost_step",
-        rng.pick(&["true", "true", "false"]),
+        "units_per_nat",
+        rng.pick(&["0.0", "0.05", "0.05", "1.0", "10.0"]),
     );
     set(&text, "scale", rng.pick(&["1.0", "1.0", "0.5", "2.0"]))
 }
@@ -166,6 +160,7 @@ fn suggestions(reply: &Value) -> Value {
 fn stopping_at_max_gives_the_answer_of_a_search_that_cannot_stop() {
     let session = session();
     let mut stopped_early = 0;
+    let mut two_beat_one = 0;
     for seed in 1..=SEEDS {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let file = weights(&mut rng);
@@ -210,6 +205,10 @@ fn stopping_at_max_gives_the_answer_of_a_search_that_cannot_stop() {
             }
         }
     }
+    assert!(
+        two_beat_one > 0,
+        "no counted request ranked a two-edit word ahead of a one-edit word"
+    );
     assert!(
         stopped_early > 0,
         "no request stopped early: the property saw nothing"

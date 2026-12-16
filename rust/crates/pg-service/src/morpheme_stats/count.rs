@@ -118,7 +118,7 @@ fn count_word(
     }
 }
 
-/// Adds one reading's morphemes in order: one root is a single reading, more are a compound; a root no class describes counts nothing.
+/// Adds one reading's morphemes in order: one root is a single reading, more are a compound.
 fn credit(shape: &mut ShapeCounts, inventory: &Inventory, ids: &[u32], units: u64) {
     let mut roots = Vec::new();
     let mut affixes = Vec::new();
@@ -131,9 +131,8 @@ fn credit(shape: &mut ShapeCounts, inventory: &Inventory, ids: &[u32], units: u6
     }
     match roots.as_slice() {
         [] => {}
-        [(root, Some(class))] => shape.add_single(*class, Some(*root), &affixes, units),
-        many if many.iter().all(|r| r.1.is_some()) => shape.add_compound(units),
-        _ => {}
+        [(root, class)] => shape.add_single(*class, Some(*root), &affixes, units),
+        _ => shape.add_compound(units),
     }
 }
 

@@ -151,16 +151,17 @@ impl Training {
         )
     }
 
-    /// What a candidate's counts add to its cost, in cost units: the surprise of its word over its readings at `units_per_nat`, at most the weights' `max_penalty`. A candidate with no scorable reading, which no accepted word lacks, takes the most.
+    /// What a word's counts add to its score, in cost units: its surprise at `weights.units_per_nat`. 0 for a word none of whose readings can be scored (a supplied or guessed root, which has no key in the document).
     pub fn penalty<'a>(
         &self,
         readings: impl IntoIterator<Item = &'a [u32]>,
         weights: &Frequency,
     ) -> u64 {
-        self.penalty_surprise(readings)
-            .map_or(weights.max_penalty, |nats| {
-                ((nats * weights.units_per_nat).round() as u64).min(weights.max_penalty)
-            })
+        self.penalty_surprise(readings).map_or(0, |nats| {
+            (nats.max(0.0) * weights.units_per_nat)
+                .round()
+                .min(f64::from(u32::MAX)) as u64
+        })
     }
 
     fn reading_of(&self, ids: &[u32]) -> Option<(Vec<ShapeRoot>, Vec<u32>)> {
@@ -168,8 +169,7 @@ impl Training {
         let mut affixes = Vec::new();
         for &id in ids {
             match self.roles.get(id as usize)? {
-                Role::Root { id, class: Some(_) } => roots.push(ShapeRoot::Lexical(*id)),
-                Role::Root { class: None, .. } => return None,
+                Role::Root { id, .. } => roots.push(ShapeRoot::Lexical(*id)),
                 Role::Affix(id) => affixes.push(*id),
             }
         }

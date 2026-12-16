@@ -386,7 +386,7 @@ pub enum AnswerBody {
     #[cfg(feature = "screen")]
     Screen(ScreenAnswer),
     #[cfg(feature = "keyboard")]
-    KeyboardCostTable(KeyboardCostTableAnswer),
+    KeyboardCostTable(Box<KeyboardCostTableAnswer>),
 }
 
 /// The transport's goodbye.

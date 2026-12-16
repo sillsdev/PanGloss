@@ -185,7 +185,7 @@ fn tried(answer: &Value) -> u64 {
 
 #[cfg(feature = "screen")]
 #[test]
-fn counts_that_can_pass_a_dearer_word_keep_the_search_from_stopping_at_max() {
+fn counts_stop_the_search_at_max_only_when_no_unseen_word_can_beat_what_is_held() {
     let session = dada_session();
     let doc =
         pg_service::morpheme_stats::count_texts(&session, ["dada dada dada da\n".as_bytes()], 1)
@@ -195,14 +195,11 @@ fn counts_that_can_pass_a_dearer_word_keep_the_search_from_stopping_at_max() {
         "morphemeStats",
         json!({"document": serde_json::to_value(doc).unwrap()}),
     );
-    let loose = tuned(
-        "stays_inside_cost_step = true",
-        "stays_inside_cost_step = false",
-    )
-    .replace("max_penalty = 0.999999", "max_penalty = 100.0");
+    let lowered = tuned("units_per_nat = 0.05", "units_per_nat = 10.0")
+        .replace("edit2_offset = 101.0", "edit2_offset = 0.0");
     for (label, file, stops) in [
         ("default", DEFAULT.to_string(), true),
-        ("loose", loose, false),
+        ("lowered", lowered, false),
     ] {
         let ask_n = |n: u64| {
             ask(
