@@ -226,6 +226,8 @@ pub struct WordBudget {
     /// Bytes the template batteries' replay logs hold now and at most; see `analyzer::twins`.
     twin_bytes: Cell<usize>,
     twin_peak: Cell<usize>,
+    /// Replay-log reservations refused (the 256 KiB cap, the word-cap share or the search's headroom): each is a class that searched as before.
+    twin_refused: Cell<usize>,
 }
 
 /// The replay logs of one word's template batteries hold at most this many accounted bytes together.
@@ -259,10 +261,15 @@ impl WordBudget {
             analysis_capped: Cell::new(false),
             twin_bytes: Cell::new(0),
             twin_peak: Cell::new(0),
+            twin_refused: Cell::new(0),
         }
     }
 
     /// The most bytes template-battery replay logs ever held at once for this word.
+    pub fn twin_refused(&self) -> usize {
+        self.twin_refused.get()
+    }
+
     pub fn twin_peak_bytes(&self) -> usize {
         self.twin_peak.get()
     }
@@ -276,6 +283,7 @@ impl WordBudget {
         };
         if held > room || (self.work.word_cap().is_some() && !self.work.try_charge_optional(bytes))
         {
+            self.twin_refused.set(self.twin_refused.get() + 1);
             return false;
         }
         self.twin_bytes.set(held);

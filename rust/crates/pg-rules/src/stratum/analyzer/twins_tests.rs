@@ -75,6 +75,7 @@ struct Run {
     work: usize,
     real: usize,
     peak: usize,
+    refused: usize,
 }
 
 fn run(
@@ -125,6 +126,7 @@ fn run_observed(
         work: budget.work_steps(),
         real: budget.work_steps() + budget.counted_free_units(),
         peak: budget.twin_peak_bytes(),
+        refused: budget.twin_refused(),
     }
 }
 
@@ -207,12 +209,15 @@ fn a_log_never_puts_a_word_over_its_memory_cap_the_search_stays_under() {
         metered(true, peak * 2).peak > 0,
         "a log must be kept just above the peak"
     );
+    let mut refusals = 0;
     for cap in (peak / 2..=peak * 2)
         .step_by((peak / 64).max(1))
         .chain([peak - 1, peak, peak + 1])
     {
         let off = metered(false, cap);
         let on = metered(true, cap);
+        assert_eq!(off.refused, 0, "word cap {cap}");
+        refusals += on.refused;
         assert!(
             !on.word_capped || off.word_capped,
             "word cap {cap}, peak {peak}"
@@ -221,6 +226,10 @@ fn a_log_never_puts_a_word_over_its_memory_cap_the_search_stays_under() {
             assert_eq!(on.words, off.words, "word cap {cap}");
         }
     }
+    assert!(
+        refusals > 0,
+        "a word cap below the log's need must count a refusal"
+    );
 }
 
 /// An observed run (a stats collector is installed) re-runs a twin for real, so it reports the same analyses and the same work steps as the ordinary replay, and the real run stays bounded.

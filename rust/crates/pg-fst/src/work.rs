@@ -65,7 +65,7 @@ pub const DEFAULT_RETAINED_CAP_BYTES: usize = 256 * 1024 * 1024;
 /// Reservations between clock reads: a read costs about 90 instructions, and a timeout overshoots by at most this many units.
 const DEADLINE_POLL_INTERVAL: usize = 64;
 
-/// Work spent plus free work of `suspend_counted` guards may reach this multiple of the cap.
+/// Work spent plus free work of `suspend_counted` guards may reach this multiple of the cap. Only the twin rerun's own reservations count: free work under a nested ordinary `suspend` (compound, validity, shape graph) is not counted, so it is bounded by deadline and cancel alone, as it is on main.
 const SUSPENDED_CAP_FACTOR: usize = 2;
 
 thread_local! {
