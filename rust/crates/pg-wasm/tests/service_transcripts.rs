@@ -38,7 +38,7 @@ impl transcript::Adapter for Wasm {
     }
 
     fn send(&mut self, line: &str) -> String {
-        self.grammar.call(line)
+        self.grammar.call(line, None)
     }
 }
 
@@ -156,7 +156,7 @@ fn marks_stay_out_of_the_identity_and_change_the_check_answer() {
     assert_eq!(plain.grammar.grammar_id(), marked.grammar.grammar_id());
     let request = r#"{"id":"1","op":"check","checks":[{"word":"vem"}]}"#;
     let answer = |wasm: &Wasm| {
-        serde_json::from_str::<serde_json::Value>(&wasm.grammar.call(request)).unwrap()
+        serde_json::from_str::<serde_json::Value>(&wasm.grammar.call(request, None)).unwrap()
     };
     assert_eq!(answer(&plain)["results"][0]["status"], "accepted");
     assert_eq!(answer(&marked)["results"][0]["status"], "misspelled");
@@ -193,7 +193,7 @@ fn sources_that_cannot_be_held_are_refused_and_a_bad_call_is_a_response() {
     assert!(typed.message.starts_with("withSources: "));
     assert!(typed.details.is_object());
     let wasm = Wasm::open(&xml);
-    let response: serde_json::Value = serde_json::from_str(&wasm.grammar.call("{")).unwrap();
+    let response: serde_json::Value = serde_json::from_str(&wasm.grammar.call("{", None)).unwrap();
     assert_eq!(response["type"], "error");
     assert_eq!(response["code"], "malformed_json");
 }

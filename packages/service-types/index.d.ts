@@ -316,6 +316,10 @@ export type Request =
        */
       costTable?: CostTableWire | null;
       /**
+       * Ask for a first answer: after this many milliseconds, if the search is still running, a `partial` frame carries the suggestions found so far (at most `maxSuggestions` per language), `stage` 1, and the final `result` (`stage` 2) follows for the same `id`. Replace the partial's list with the final one, never append: with a `costTable` the final may re-cost, reorder and drop edit-1 suggestions the partial showed; without one each partial list is a prefix of the final. 1 to 9999 and less than `timeoutMs`. Absent means one response. `ready.suggestStaging` says what PanGloss recommends.
+       */
+      firstAnswerMs?: number | null;
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
@@ -553,6 +557,9 @@ export type Response =
   | (Answer & {
       type: "result";
     })
+  | (Answer & {
+      type: "partial";
+    })
   | (ErrorBody & {
       type: "error";
     })
@@ -631,7 +638,8 @@ export type StopReason =
   | "seed_limit"
   | "max_suggestions"
   | "max_choices"
-  | "classes_capped";
+  | "classes_capped"
+  | "stage";
 /**
  * What a natural class lists.
  */
@@ -788,6 +796,10 @@ export interface Ready {
    * The spelling-marks documents the service holds, one per language, in the order given; absent when it holds none. They are no part of `grammarId` or `configHash`, so a host that caches final `check` answers keys on each `sourceSha256`.
    */
   spellingMarks?: SpellingMarksEntry[];
+  /**
+   * The `suggest` staging PanGloss recommends an app asks for, as `firstAnswerMs` and `timeoutMs`. Apps send these and hold no numbers of their own.
+   */
+  suggestStaging: SuggestStaging;
   timing?: LoadTiming | null;
   type: ReadyType;
   /**
@@ -887,6 +899,13 @@ export interface SpellingMarksEntry {
    * SHA-256 hex of the document's canonical bytes. A host that caches final `check` answers keys on it, since the marks are no part of `grammarId` or `configHash`.
    */
   sourceSha256: string;
+}
+/**
+ * The staging of a `suggest` request that PanGloss recommends: the first answer at `firstAnswerMs`, the final one by `timeoutMs`.
+ */
+export interface SuggestStaging {
+  firstAnswerMs: number;
+  timeoutMs: number;
 }
 /**
  * Wall-clock milliseconds the loader spent, shown in `ready` and per answer only under `--timing`.
@@ -1730,6 +1749,10 @@ export interface SuggestAnswer {
    * `used`, or `unavailable` (a build without the screen) or `refused` (the grammar's layers); the last two cap edits at 1. Describes the grammar screen only: absent when no language of the answer is a grammar's, and a client must not read absence as "slow".
    */
   screen?: ScreenState | null;
+  /**
+   * 1 on a `partial` frame, 2 on the final `result` of a request that sent `firstAnswerMs`; absent otherwise.
+   */
+  stage?: number | null;
   /**
    * The word in NFC.
    */

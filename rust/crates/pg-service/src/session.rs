@@ -148,6 +148,8 @@ pub struct Session {
     lexicon_source: String,
     /// Word verdicts for the lexicon revision they were computed at; see [`crate::verdict`].
     pub(crate) verdicts: Mutex<crate::verdict::VerdictCache>,
+    /// Finished `suggest` answers; see [`crate::suggest_cache`].
+    pub(crate) suggestions: Mutex<crate::suggest_cache::SuggestCache>,
     config: EngineConfig,
     opts: ParseOptions,
     report: LoadReport,
@@ -253,6 +255,7 @@ impl Session {
             lexicon: OnceLock::new(),
             lexicon_source: source.semantic_hash,
             verdicts: Mutex::new(crate::verdict::VerdictCache::default()),
+            suggestions: Mutex::new(crate::suggest_cache::SuggestCache::default()),
             config,
             report,
             engine,
@@ -539,6 +542,7 @@ impl Session {
                 .map(str::to_string)
                 .collect(),
             limits: self.ceilings,
+            suggest_staging: SuggestStaging::recommended(),
             writing_systems: WritingSystems::from_metadata(&self.report.metadata),
             dictionaries: self
                 .dictionaries
@@ -666,6 +670,8 @@ pub struct Ready {
     pub capabilities: Vec<String>,
     /// The per-word ceilings every request runs under.
     pub limits: Limits,
+    /// The `suggest` staging PanGloss recommends an app asks for, as `firstAnswerMs` and `timeoutMs`. Apps send these and hold no numbers of their own.
+    pub suggest_staging: SuggestStaging,
     /// The project's current vernacular and analysis writing systems, for display. Not part of `grammarId`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub writing_systems: Option<WritingSystems>,
@@ -677,6 +683,25 @@ pub struct Ready {
     pub spelling_marks: Vec<crate::SpellingMarksEntry>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timing: Option<LoadTiming>,
+}
+
+/// The staging of a `suggest` request that PanGloss recommends: the first answer at `firstAnswerMs`, the final one by `timeoutMs`.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestStaging {
+    pub first_answer_ms: u64,
+    pub timeout_ms: u64,
+}
+
+impl SuggestStaging {
+    fn recommended() -> Self {
+        use crate::ops::suggest::stage::{RECOMMENDED_FIRST_ANSWER_MS, RECOMMENDED_TIMEOUT_MS};
+        Self {
+            first_answer_ms: RECOMMENDED_FIRST_ANSWER_MS,
+            timeout_ms: RECOMMENDED_TIMEOUT_MS,
+        }
+    }
 }
 
 impl Ready {

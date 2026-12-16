@@ -159,6 +159,29 @@ pub struct Bounds {
     started: web_time::Instant,
     /// The marks of the service this request arrived on, empty when it holds none.
     marks: crate::SpellingMarks,
+    /// Where an op sends a `partial` frame, when the call has a sink; `None` means the op sends none.
+    partial: Option<PartialSink>,
+}
+
+/// The frame sink of one call: an op hands it the answer-so-far and the adapter writes it as a `partial` frame. It is
+/// the one place a frame leaves the core before the final response; serve, WASM and the C ABI differ only in what they pass.
+#[derive(Clone)]
+pub struct PartialSink(std::sync::Arc<dyn Fn(crate::AnswerBody) + Send + Sync>);
+
+impl PartialSink {
+    pub(crate) fn new(send: impl Fn(crate::AnswerBody) + Send + Sync + 'static) -> Self {
+        Self(std::sync::Arc::new(send))
+    }
+
+    pub(crate) fn send(&self, body: crate::AnswerBody) {
+        (self.0)(body);
+    }
+}
+
+impl std::fmt::Debug for PartialSink {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("PartialSink")
+    }
 }
 
 fn out_of_range(field: &str, least: u64, hard: Option<u64>) -> ErrorBody {
@@ -205,7 +228,19 @@ impl Bounds {
             cancel: cancel.clone(),
             started: web_time::Instant::now(),
             marks: crate::SpellingMarks::default(),
+            partial: None,
         })
+    }
+
+    /// These bounds, with the sink the call's partial frames go to.
+    pub(crate) fn with_partial(mut self, sink: Option<PartialSink>) -> Self {
+        self.partial = sink;
+        self
+    }
+
+    /// The sink for this call's partial frames, when its caller takes them.
+    pub(crate) fn partial(&self) -> Option<&PartialSink> {
+        self.partial.as_ref()
     }
 
     /// These bounds, carrying the marks of the service the request arrived on.

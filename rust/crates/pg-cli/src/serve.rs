@@ -417,13 +417,16 @@ fn handle_line(session: &Session, marks: &pg_service::SpellingMarks, line: &str)
     }
     let cancel = CancelToken::new();
     let response = match Request::from_line(line) {
-        Ok(request) => pg_service::handle(
+        Ok(request) => pg_service::handle_framed(
             session,
             request,
             &CallCtx {
                 cancel: &cancel,
                 marks: Some(marks),
             },
+            Some(Box::new(|frame| {
+                let _ = emit(&frame);
+            })),
         ),
         Err(refused) => *refused,
     };

@@ -1,6 +1,6 @@
 # Acceptance transcript for the `lexicon` op (#1085): replace the session's added stems, and every refusal it names.
 # project: ../../tools/fixtures/supplied-lexicon-host-smoke.xml
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any"}
 
 # requires: lexicon
 # a document of schema 1 and one with no schema version are each refused

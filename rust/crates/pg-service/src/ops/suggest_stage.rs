@@ -1,0 +1,299 @@
+//! Staged `suggest`: the first-answer frame and the finished-answer cache.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+
+use web_time::{Duration, Instant};
+
+use super::{
+    ScreenState, Search, Source, StopReason, SuggestAnswer, SuggestGroup, SuggestRequest,
+    SuggestStatus,
+};
+use crate::bounds::{Bounds, PartialSink};
+use crate::suggest_cache::SuggestKey;
+use crate::{AnswerBody, Session};
+
+/// The `firstAnswerMs` that `ready.suggestStaging` recommends.
+pub const RECOMMENDED_FIRST_ANSWER_MS: u64 = 1_000;
+/// The `timeoutMs` that `ready.suggestStaging` recommends.
+pub const RECOMMENDED_TIMEOUT_MS: u64 = 3_000;
+
+/// What a `partial` frame is built from: the groups the search has published so far.
+struct State {
+    sent: bool,
+    done: bool,
+    screen: Option<ScreenState>,
+    prior: Vec<SuggestGroup>,
+    current: Option<SuggestGroup>,
+}
+
+struct Shared {
+    at: Duration,
+    started: Instant,
+    sink: PartialSink,
+    word: String,
+    state: Mutex<State>,
+    /// `State::sent`, readable without the lock on the search's hot path.
+    sent: AtomicBool,
+    /// The request's cancel flag: a cancelled request sends no `partial`.
+    cancel: pg_fst::work::CancelFlag,
+    #[cfg(test)]
+    skew: Duration,
+    /// Test only: the skew counts once the search has published this many suggestions (0: at once), so the first poll after it sends a partial that has them.
+    #[cfg(test)]
+    skew_from_found: usize,
+    #[cfg(test)]
+    skewed: AtomicBool,
+    wake: Condvar,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What the next `Stage::of` on this thread adds to the clock, and, if not 0, how many suggestions the search must have published before it counts; per thread, so tests sharing a process do not meet.
+    static SKEW: std::cell::Cell<(u64, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+impl Shared {
+    fn elapsed(&self) -> Duration {
+        #[cfg(test)]
+        let skew = if self.skew_from_found > 0 && !self.skewed.load(Ordering::Relaxed) {
+            Duration::ZERO
+        } else {
+            self.skew
+        };
+        #[cfg(not(test))]
+        let skew = Duration::ZERO;
+        self.started.elapsed() + skew
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Sends stage 1 if it is due and not yet sent, under the lock, so `finish` waits for a frame in flight.
+    fn emit_if_due(&self) {
+        let mut state = self.lock();
+        if state.sent
+            || state.done
+            || self.cancel.load(Ordering::Relaxed)
+            || self.elapsed() < self.at
+        {
+            return;
+        }
+        state.sent = true;
+        self.sent.store(true, Ordering::Relaxed);
+        let mut results = state.prior.clone();
+        results.extend(state.current.clone());
+        let max_edits_applied = results
+            .iter()
+            .map(|g| g.max_edits_applied)
+            .max()
+            .unwrap_or(0);
+        self.sink.send(AnswerBody::Suggest(SuggestAnswer {
+            word: self.word.clone(),
+            screen: state.screen,
+            max_edits_applied,
+            results,
+            stage: Some(1),
+        }));
+    }
+
+    fn finish(&self) {
+        self.lock().done = true;
+        self.wake.notify_all();
+    }
+
+    /// The timer thread: sleeps to `firstAnswerMs` whatever the search is doing, then sends stage 1.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn keep_time(&self) {
+        let mut state = self.lock();
+        while !state.sent && !state.done {
+            let left = self.at.saturating_sub(self.elapsed());
+            if left.is_zero() {
+                drop(state);
+                self.emit_if_due();
+                return;
+            }
+            state = self
+                .wake
+                .wait_timeout(state, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+}
+
+/// One request's stage-1 state: a timer sends it at `firstAnswerMs`, or the search's next poll where no thread exists.
+pub(super) struct Stage {
+    shared: Arc<Shared>,
+    timer: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Stage {
+    /// `None` unless the request asked for a first answer and the call can carry one.
+    pub(super) fn of(request: &SuggestRequest, bounds: &Bounds, word: String) -> Option<Self> {
+        let shared = Arc::new(Shared {
+            at: Duration::from_millis(request.first_answer_ms?),
+            started: Instant::now(),
+            sink: bounds.partial()?.clone(),
+            word,
+            state: Mutex::new(State {
+                sent: false,
+                done: false,
+                screen: None,
+                prior: Vec::new(),
+                current: None,
+            }),
+            sent: AtomicBool::new(false),
+            cancel: bounds.cancel_flag(),
+            #[cfg(test)]
+            skew: Duration::from_millis(SKEW.with(|skew| skew.get().0)),
+            #[cfg(test)]
+            skew_from_found: SKEW.with(|skew| skew.get().1),
+            #[cfg(test)]
+            skewed: AtomicBool::new(false),
+            wake: Condvar::new(),
+        });
+        shared.emit_if_due();
+        #[cfg(not(target_arch = "wasm32"))]
+        let timer = {
+            let timed = Arc::clone(&shared);
+            std::thread::Builder::new()
+                .name("suggest-stage".to_string())
+                .spawn(move || timed.keep_time())
+                .ok()
+        };
+        #[cfg(target_arch = "wasm32")]
+        let timer = None;
+        Some(Self { shared, timer })
+    }
+
+    pub(super) fn set_screen(&self, screen: Option<ScreenState>) {
+        self.shared.lock().screen = screen;
+    }
+
+    /// The running group as it stands.
+    pub(super) fn publish(&self, group: SuggestGroup) {
+        #[cfg(test)]
+        if group.suggestions.len() >= self.shared.skew_from_found {
+            self.shared.skewed.store(true, Ordering::Relaxed);
+        }
+        self.shared.lock().current = Some(group);
+    }
+
+    /// A language's finished group, kept for the snapshot of the languages after it.
+    pub(super) fn finished(&self, group: &SuggestGroup) {
+        let mut state = self.shared.lock();
+        state.current = None;
+        state.prior.push(group.clone());
+    }
+
+    /// Whether `firstAnswerMs` has passed with stage 1 not yet sent: the search publishes, then calls `emit`.
+    pub(super) fn due(&self) -> bool {
+        self.shared.elapsed() >= self.shared.at && !self.shared.sent.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn emit(&self) {
+        self.shared.emit_if_due();
+    }
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        self.shared.finish();
+        if let Some(timer) = self.timer.take() {
+            let _ = timer.join();
+        }
+    }
+}
+
+impl Search<'_> {
+    /// The group as it stands, for a `partial` frame: not complete, stopped by `stage`.
+    pub(super) fn snapshot(&self) -> SuggestGroup {
+        SuggestGroup {
+            language: self.language.clone(),
+            source: Source::Grammar,
+            status: if self.found.is_empty() {
+                SuggestStatus::None
+            } else {
+                SuggestStatus::Suggestions
+            },
+            max_edits_applied: self.max_edits,
+            // The costed search runs on past `max` while it settles the order, and cuts to `max` only then; a partial never shows more than the final can.
+            suggestions: self.found.iter().take(self.max).cloned().collect(),
+            complete: false,
+            stop_reason: Some(StopReason::Stage),
+            limits: self.limits.clone(),
+            candidates_tried: self.tried,
+            verified: self.verified,
+            screened_out: self.screened_out,
+        }
+    }
+
+    /// Hands the stage timer what this group has found, so a `partial` frame never waits on the search.
+    pub(super) fn publish(&self) {
+        if let Some(stage) = self.stage {
+            stage.publish(self.snapshot());
+        }
+    }
+}
+
+/// The cache key of `request`: spelling marks are keyed by their documents' hashes, a cost table by its id and version.
+pub(super) fn key_of(session: &Session, request: &SuggestRequest, bounds: &Bounds) -> SuggestKey {
+    use unicode_normalization::UnicodeNormalization;
+    SuggestKey {
+        grammar_id: session.grammar_id().to_string(),
+        config_hash: session.config_hash().to_string(),
+        revision: session.parse_view().0,
+        word: request.word.nfd().collect(),
+        languages: request.languages.clone(),
+        max_suggestions: request
+            .max_suggestions
+            .unwrap_or(super::DEFAULT_SUGGESTIONS),
+        max_edits: request.max_edits.unwrap_or(super::MAX_EDITS),
+        cost_table: request
+            .cost_table
+            .as_ref()
+            .map(|table| format!("{}@{}", table.id, table.version)),
+        max_cost_bits: request.max_cost.map(f64::to_bits),
+        marks: bounds
+            .marks()
+            .entries()
+            .into_iter()
+            .map(|entry| format!("{}:{}", entry.language, entry.source_sha256))
+            .collect(),
+    }
+}
+
+/// Whether a fresh search would repeat `answer`: every group finished with no limit noted and no screen build is still running.
+pub(super) fn cacheable(answer: &SuggestAnswer) -> bool {
+    answer
+        .results
+        .iter()
+        .all(|group| group.complete && group.limits.is_empty())
+        && match answer.screen {
+            None | Some(ScreenState::Used | ScreenState::Refused) => true,
+            Some(ScreenState::Unavailable) => !cfg!(feature = "screen"),
+        }
+}
+
+/// The cached answer for `key`, as this request's final frame.
+pub(super) fn lookup(session: &Session, key: &SuggestKey) -> Option<Arc<SuggestAnswer>> {
+    session
+        .suggestions
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(key)
+}
+
+pub(super) fn keep(session: &Session, key: SuggestKey, answer: &SuggestAnswer) {
+    session
+        .suggestions
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(key, Arc::new(answer.clone()));
+}
+
+#[cfg(test)]
+#[path = "suggest_stage_tests.rs"]
+mod tests;

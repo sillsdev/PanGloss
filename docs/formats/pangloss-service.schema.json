@@ -2358,6 +2358,14 @@
           },
           "type": "array"
         },
+        "suggestStaging": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/SuggestStaging"
+            }
+          ],
+          "description": "The `suggest` staging PanGloss recommends an app asks for, as `firstAnswerMs` and `timeoutMs`. Apps send these and hold no numbers of their own."
+        },
         "timing": {
           "anyOf": [
             {
@@ -2394,7 +2402,8 @@
         "grammarIdParts",
         "configHash",
         "capabilities",
-        "limits"
+        "limits",
+        "suggestStaging"
       ],
       "type": "object"
     },
@@ -3075,6 +3084,16 @@
               "default": null,
               "description": "A `pangloss.costTable/1` document (`docs/formats/cost-table.md`). With it, a grammar group's edit candidates are tried edit-1 first and then edit-2, cheapest first inside each, so the table never lifts an edit-2 word above an edit-1 word. A dictionary group ignores it. Absent means every edit costs 1.0. Every suggestion carries `cost` either way."
             },
+            "firstAnswerMs": {
+              "default": null,
+              "description": "Ask for a first answer: after this many milliseconds, if the search is still running, a `partial` frame carries the suggestions found so far (at most `maxSuggestions` per language), `stage` 1, and the final `result` (`stage` 2) follows for the same `id`. Replace the partial's list with the final one, never append: with a `costTable` the final may re-cost, reorder and drop edit-1 suggestions the partial showed; without one each partial list is a prefix of the final. 1 to 9999 and less than `timeoutMs`. Absent means one response. `ready.suggestStaging` says what PanGloss recommends.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
@@ -3514,6 +3533,24 @@
           "properties": {
             "type": {
               "const": "result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Answer"
+            }
+          ],
+          "description": "A first answer to a request that asked for one (`suggest` with `firstAnswerMs`); the request's final `result` or `error`, with the same `id`, follows. Never sent unless the request asked.",
+          "properties": {
+            "type": {
+              "const": "partial",
               "type": "string"
             }
           },
@@ -4750,6 +4787,11 @@
           "const": "classes_capped",
           "description": "`stems`: more (analysis word, class) pairs were possible than one proposal tries.",
           "type": "string"
+        },
+        {
+          "const": "stage",
+          "description": "`suggest`: a `partial` frame sent while the search goes on; the final `result` for the same `id` follows.",
+          "type": "string"
         }
       ]
     },
@@ -4779,6 +4821,16 @@
             }
           ],
           "description": "`used`, or `unavailable` (a build without the screen) or `refused` (the grammar's layers); the last two cap edits at 1. Describes the grammar screen only: absent when no language of the answer is a grammar's, and a client must not read absence as \"slow\"."
+        },
+        "stage": {
+          "description": "1 on a `partial` frame, 2 on the final `result` of a request that sent `firstAnswerMs`; absent otherwise.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "word": {
           "description": "The word in NFC.",
@@ -4876,6 +4928,26 @@
         "candidatesTried",
         "verified",
         "screenedOut"
+      ],
+      "type": "object"
+    },
+    "SuggestStaging": {
+      "description": "The staging of a `suggest` request that PanGloss recommends: the first answer at `firstAnswerMs`, the final one by `timeoutMs`.",
+      "properties": {
+        "firstAnswerMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timeoutMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "firstAnswerMs",
+        "timeoutMs"
       ],
       "type": "object"
     },

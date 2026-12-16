@@ -1,5 +1,5 @@
 # Vern acceptance transcript for #911, replayed against the trace-family grammar (plain HC XML: no writing systems, so any language tag names the session's grammar).
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","capabilities":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any"}
 
 # requires: check
 # one status per check, in order; a repeated wordform is asked of the grammar once
