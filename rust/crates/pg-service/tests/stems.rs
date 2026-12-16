@@ -4,12 +4,12 @@ use pg_parse::EngineConfig;
 use pg_service::{CallCtx, CancelToken, GrammarSource, LoadReport, Request, Session};
 use serde_json::{json, Value};
 
-const GUESSING: &str = include_str!("data/stems-guess.xml");
+pub(crate) const GUESSING: &str = include_str!("data/stems-guess.xml");
 const TWO_STRATA: &str = include_str!("data/stems-two-strata.xml");
 const DELETION: &str = include_str!("data/stems-deletion.xml");
 const LEVELS: &str = include_str!("data/stems-levels.xml");
 
-fn session(xml: &str) -> Session {
+pub(crate) fn session(xml: &str) -> Session {
     let grammar = std::sync::Arc::new(pg_grammar::load(xml).expect("fixture grammar loads"));
     Session::open(
         grammar,
@@ -40,7 +40,7 @@ fn ask_with(session: &Session, op: &str, fields: Value, cancel: &CancelToken) ->
     serde_json::to_value(response).unwrap()
 }
 
-fn ask(session: &Session, op: &str, fields: Value) -> Value {
+pub(crate) fn ask(session: &Session, op: &str, fields: Value) -> Value {
     ask_with(session, op, fields, &CancelToken::new())
 }
 
@@ -74,7 +74,7 @@ fn choices(answer: &Value) -> Vec<Value> {
 }
 
 /// The answer's choices as the wire carries them: one per stem, with its ranked `classes`.
-fn proposals(answer: &Value) -> &Vec<Value> {
+pub(crate) fn proposals(answer: &Value) -> &Vec<Value> {
     answer["choices"]
         .as_array()
         .unwrap_or_else(|| panic!("no choices: {answer}"))
@@ -573,7 +573,7 @@ fn the_preview_picks_the_same_reading_a_proposal_does() {
 }
 
 /// The grammar with `classes` extra noun classes (one per distinct set of MPR features) and `suffixes` suffix rules (`d`, `dd`, ...).
-fn grown(classes: usize, suffixes: usize) -> String {
+pub(crate) fn grown(classes: usize, suffixes: usize) -> String {
     let mut xml = GUESSING.replacen(
         "</PartsOfSpeech>",
         "</PartsOfSpeech><MorphologicalPhonologicalRuleFeatures>\
@@ -1065,7 +1065,7 @@ fn a_proposed_stem_uses_the_vowel_sign_the_word_was_typed_with() {
     }
 }
 
-fn stems_of(answer: &Value) -> Vec<&str> {
+pub(crate) fn stems_of(answer: &Value) -> Vec<&str> {
     proposals(&answer["results"][0])
         .iter()
         .map(|c| c["stem"].as_str().unwrap())

@@ -22,6 +22,8 @@ mod screen_stop;
 mod segment;
 #[path = "../stems.rs"]
 mod stems;
+#[path = "../stems_rank.rs"]
+mod stems_rank;
 #[path = "../suggest.rs"]
 mod suggest;
 #[path = "../suggest_marks.rs"]
