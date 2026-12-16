@@ -1,11 +1,9 @@
-//! Morpheme and group counts of texts (#1338): how often each morpheme, part of speech, inflection class,
-//! stem class, affix slot and exception feature of a grammar occurs.
+//! Word-shape counts of texts (#1389): how often each stem class and each root occurs with each exact sequence of affixes.
 //!
-//! Every distinct word is parsed once, however often it occurs. A word with several distinct readings splits its
-//! count equally over them, in integer units of `1 / SPLIT_SCALE`, and the count of words with one reading is kept
-//! beside it. Words the grammar does not analyse add to no row; `totals` says how many there were. Counts are
-//! integers, so the document is the same bytes at any thread count, and the counts of two sets of texts add.
-//! The module holds no cache: a word is parsed, counted and forgotten.
+//! Every distinct word is parsed once, however often it occurs. A word with several distinct readings splits its type
+//! over them in integer units of `1 / SPLIT_SCALE`. Words the grammar does not analyse add to no row; `totals` says how many
+//! there were. Counts are integers, so the document is the same bytes at any thread count, and the counts of two sets of
+//! texts add. The module holds no cache: a word is parsed, counted and forgotten.
 
 mod count;
 mod document;
@@ -22,9 +20,7 @@ use std::collections::BTreeMap;
 use pg_analyzer::{segment_words, Joining};
 use unicode_normalization::UnicodeNormalization;
 
-pub use document::{
-    Counts, GroupRow, MorphemeRow, MorphemeStats, Totals, SCHEMA, SCHEMA_VERSION, SPLIT_SCALE,
-};
+pub use document::{MorphemeStats, Totals, SCHEMA, SCHEMA_VERSION, SPLIT_SCALE};
 pub use shape::{Shape, ShapeCounts, ShapeError, ShapeLexicon, ShapeReading, ShapeRoot};
 pub use training::{LoadError, Loaded, Training, MAX_INVENTORY};
 
