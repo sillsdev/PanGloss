@@ -1302,7 +1302,8 @@
                 "sources": [
                   "grammar",
                   "dictionary",
-                  "fieldworks"
+                  "fieldworks",
+                  "wordlist"
                 ],
                 "statuses": [
                   "accepted",
@@ -1311,7 +1312,8 @@
                   "mixed",
                   "incomplete",
                   "skipped",
-                  "wrong-script"
+                  "wrong-script",
+                  "ignored"
                 ],
                 "stopReasons": [
                   "cancelled"
@@ -2059,6 +2061,30 @@
                   "work_limit",
                   "stage"
                 ],
+                "version": 1
+              },
+              "wordLists": {
+                "answer": [
+                  "language",
+                  "sourceSha256",
+                  "accepted",
+                  "ignored",
+                  "changed"
+                ],
+                "documentFormat": "pangloss-word-lists/v1",
+                "errors": [
+                  "bad_request",
+                  "internal"
+                ],
+                "limits": {
+                  "documentBytes": 16777216
+                },
+                "readOnly": false,
+                "request": [
+                  "document",
+                  "path"
+                ],
+                "serveOnly": false,
                 "version": 1
               }
             },
