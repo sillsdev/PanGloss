@@ -30,7 +30,7 @@ struct Config {
     keyboard: Option<String>,
     /// Also run every stream with the keyboard `costTable` of the layout the `keyboard` stream types on, interleaved request by request with the arm without it (#1052 slice 1).
     table: bool,
-    /// Training counts for `suggest` (#1341): a JSON object of word to count, or a TSV of word and count. A second `serve` holds the counts built from it and answers every typo beside the first, which holds none.
+    /// Training counts for `suggest` (#1341): a JSON object of word to count, or a TSV of word and count. The same `serve` answers every typo twice, once holding counts built from it and once holding none.
     counts_from: Option<PathBuf>,
     /// With counts, only words whose hash falls in one of this many buckets are typo targets, and they are left out of the counting: held-out words. 0 holds nothing out.
     holdout: u64,
@@ -918,7 +918,7 @@ fn run_tier(
     rng: &mut Rng,
     alphabet: &[String],
     pool: SubstitutionPool,
-    mut counted: Option<&mut Serve>,
+    counted: Option<&Path>,
 ) -> Vec<Tier> {
     let mut tiers: Vec<Tier> = arms
         .iter()
@@ -962,7 +962,6 @@ fn run_tier(
         order.rotate_left(asked % arms.len());
         for i in order {
             let (arm, tier) = (&arms[i], &mut tiers[i]);
-            let started = Instant::now();
             let mut req = json!({"op":"suggest","word":typo,"maxEdits":edits,"timeoutMs":cfg.timeout_ms,"maxSuggestions":MAX_SUGGESTIONS});
             if arm.baseline {
                 req["phonetic"] = json!(false);
@@ -970,11 +969,18 @@ fn run_tier(
             if let Some((table, _)) = &arm.table {
                 req["costTable"] = table.clone();
             }
-            let a = match (arm.counts, counted.as_deref_mut()) {
-                (true, Some(other)) => other.ask(req),
-                _ => serve.ask(req),
-            };
+            let held = counted.filter(|_| arm.counts);
+            if let Some(stats) = held {
+                let a = serve.ask(json!({"op":"morphemeStats","path":stats.to_string_lossy()}));
+                assert!(a["loaded"] == true, "morphemeStats refused: {a}");
+            }
+            // The clock runs on the request alone: loading and clearing the counts is not timed.
+            let started = Instant::now();
+            let a = serve.ask(req);
             let ms = started.elapsed().as_secs_f64() * 1000.0;
+            if held.is_some() {
+                serve.ask(json!({"op":"morphemeStats","clear":true}));
+            }
             record(tier, &a, ms, original, tag.as_deref());
         }
     }
@@ -1156,21 +1162,17 @@ fn measure(
             ),
         }
     }
-    let mut counted = cfg.counts_from.as_ref().map(|_| {
+    // One session answers both arms: the counts arm loads the document before its request and clears it after, so the arms differ in nothing else.
+    let counted = cfg.counts_from.as_ref().map(|_| {
         let stats = build_counts(project, cfg);
-        let mut other = Serve::start(project);
-        if std::env::var("SPELLER_MEASURE_CONTROL").is_ok() {
-            // A control: the second session holds no counts, so any gap between the arms is the second process, not the counts.
-            return other;
-        }
-        let a = other.ask(json!({"op":"morphemeStats","path":stats.to_string_lossy()}));
+        let a = serve.ask(json!({"op":"morphemeStats","path":stats.to_string_lossy()}));
         println!(
             "{name}: counts loaded, {} morphemes, {} groups, {} parsed tokens",
             a["morphemes"], a["groups"], a["parsedTokens"]
         );
         assert!(a["loaded"] == true, "morphemeStats refused: {a}");
-        std::fs::remove_file(&stats).ok();
-        other
+        serve.ask(json!({"op":"morphemeStats","clear":true}));
+        stats
     });
     if counted.is_some() {
         arms.push(Arm {
@@ -1199,7 +1201,7 @@ fn measure(
             &mut rng,
             &alphabet,
             pool,
-            counted.as_mut(),
+            counted.as_deref(),
         );
         let e2s = run_tier(
             &mut serve,
@@ -1212,7 +1214,7 @@ fn measure(
             &mut rng,
             &alphabet,
             pool,
-            counted.as_mut(),
+            counted.as_deref(),
         );
         for ((arm, e1), e2) in arms.iter().zip(e1s).zip(e2s) {
             for (label, t) in [("E1", &e1), ("E2", &e2)] {
@@ -1242,6 +1244,9 @@ fn measure(
                 load_end: load_one_minute(),
             });
         }
+    }
+    if let Some(stats) = &counted {
+        std::fs::remove_file(stats).ok();
     }
     rows
 }
