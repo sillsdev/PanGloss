@@ -56,12 +56,21 @@ pub(crate) struct Analysis {
     pub(crate) unmapped: Vec<ForeignLetter>,
     /// The word as sent with the swaps made, otherwise as sent.
     pub(crate) mapped: String,
+    /// Letters of a script the inventory uses (in it or not): the word is not wholly another script while any exist.
+    own_letters: usize,
+    /// Letters of a script the inventory does not use.
+    foreign_letters: usize,
 }
 
 impl Analysis {
     /// Whether the swaps make a candidate repair: at least one, and no foreign letter left.
     pub(crate) fn has_candidate_fix(&self) -> bool {
         !self.changes.is_empty() && self.unmapped.is_empty()
+    }
+
+    /// Whether every letter is of a script the inventory lacks and one has no look-alike; Common and Inherited characters are not letters.
+    pub(crate) fn wholly_other_script(&self) -> bool {
+        self.foreign_letters > 0 && self.own_letters == 0 && !self.unmapped.is_empty()
     }
 
     /// The repair, once the grammar has accepted the mapped word.
@@ -204,10 +213,23 @@ impl Inventory {
             return analysis;
         }
         for (at, c) in sent.chars().enumerate() {
-            let Standing::Foreign(script) = self.standing(c) else {
-                analysis.mapped.push(c);
-                continue;
+            let script = match self.standing(c) {
+                Standing::Foreign(script) => script,
+                Standing::SameScript => {
+                    analysis.own_letters += 1;
+                    analysis.mapped.push(c);
+                    continue;
+                }
+                Standing::Fine => {
+                    if c.is_alphabetic() && scripts_of(c.nfd().next().unwrap_or(c)).next().is_some()
+                    {
+                        analysis.own_letters += 1;
+                    }
+                    analysis.mapped.push(c);
+                    continue;
+                }
             };
+            analysis.foreign_letters += 1;
             // A precomposed letter maps by its base and keeps its marks.
             let mut parts = c.nfd();
             let base = parts.next().unwrap_or(c);

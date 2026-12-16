@@ -111,3 +111,61 @@ fn a_precomposed_foreign_letter_maps_by_its_base_and_keeps_its_mark() {
     assert_eq!(a.mapped, "ke\u{308}");
     assert_eq!(a.into_fix().word, "k\u{eb}");
 }
+
+fn tamil() -> Inventory {
+    Inventory::new(["\u{b95}", "\u{bae}", "\u{bb2}", "\u{bbe}", "\u{bcd}"])
+}
+
+#[test]
+fn a_latin_word_in_a_tamil_inventory_is_wholly_another_script() {
+    assert!(tamil().analyse("hello").wholly_other_script());
+}
+
+#[test]
+fn a_tamil_word_in_a_latin_inventory_is_wholly_another_script() {
+    assert!(latin()
+        .analyse("\u{b95}\u{bae}\u{bb2}")
+        .wholly_other_script());
+}
+
+#[test]
+fn a_word_mixing_scripts_is_not_wholly_another() {
+    assert!(!tamil().analyse("\u{b95}x\u{bae}").wholly_other_script());
+    assert!(!latin().analyse("k\u{3bb}m").wholly_other_script());
+}
+
+#[test]
+fn digits_and_punctuation_neither_make_a_word_other_nor_save_it() {
+    assert!(!latin().analyse("123").wholly_other_script());
+    assert!(!latin().analyse("12-3").wholly_other_script());
+    // Common characters beside a foreign word do not stop it being wholly another script.
+    assert!(latin()
+        .analyse("\u{3bb}\u{3bf}\u{3b3}-12")
+        .wholly_other_script());
+    // Common characters beside an own-script letter keep it ours.
+    assert!(!latin().analyse("k1").wholly_other_script());
+}
+
+#[test]
+fn a_word_of_only_marks_is_not_another_script() {
+    assert!(!latin().analyse("\u{301}\u{323}").wholly_other_script());
+}
+
+#[test]
+fn a_whole_word_of_look_alikes_is_left_to_the_fix_path() {
+    // Every letter swaps, so a swap decides it; only a word with a letter that swaps to nothing is other-script.
+    assert!(!latin()
+        .analyse("\u{430}\u{435}\u{43e}")
+        .wholly_other_script());
+    assert!(latin()
+        .analyse("\u{43f}\u{440}\u{438}")
+        .wholly_other_script());
+}
+
+#[test]
+fn a_letter_shared_with_the_inventory_script_is_not_another_script() {
+    // U+11303 is Grantha by Script but its Script_Extensions include Tamil, so in a Tamil inventory it is one of the language's scripts.
+    assert!(!tamil().analyse("\u{11303}").wholly_other_script());
+    // In a Latin inventory the same letter is another script.
+    assert!(latin().analyse("\u{11303}").foreign_letters > 0);
+}

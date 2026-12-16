@@ -192,6 +192,21 @@ fn the_order_and_any_accept_rule_hold_across_different_languages() {
 }
 
 #[test]
+fn other_script_is_the_grammars_judgement_even_when_a_dictionary_answers_first() {
+    let session = open(&["qaa"])
+        .with_dictionaries(vec![pack("xx", XX_DIC)])
+        .unwrap();
+    let answer = ask(
+        &session,
+        json!({"languages": ["xx", "qaa"], "checks": [{"word": "\u{3bb}\u{3bf}\u{3b3}\u{3bf}\u{3c2}"}]}),
+    );
+    let result = &answer["results"][0];
+    assert_eq!(result["status"], "other-script", "{answer}");
+    assert_eq!(result["language"], "qaa", "{answer}");
+    assert_eq!(result["source"], "grammar", "{answer}");
+}
+
+#[test]
 fn a_dictionary_takes_the_case_policy_and_the_grammar_with_no_writing_systems_keeps_every_other_tag(
 ) {
     let session = open(&[])

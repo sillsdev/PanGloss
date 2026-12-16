@@ -38,6 +38,8 @@ pub enum Status {
     WrongScript,
     /// The person asked for this word not to be flagged: it is neither right nor wrong, and nothing is offered for it.
     Ignored,
+    /// The grammar rejects the word and every letter of it is in a script the language does not use, with no look-alike swap that makes it a word (a foreign word, not a misspelling).
+    OtherScript,
 }
 
 /// The analyses a grammar and a lexicon revision give one exact wordform.

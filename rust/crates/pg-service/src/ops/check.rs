@@ -219,7 +219,7 @@ pub fn describe() -> Value {
         "check": CHECK_FIELDS,
         "sources": ["grammar", "dictionary", "fieldworks", "wordlist"],
         "forms": ["written", "lowercase"],
-        "statuses": ["accepted", "misspelled", "unknown-language", "mixed", "incomplete", "skipped", "wrong-script", "ignored"],
+        "statuses": ["accepted", "misspelled", "unknown-language", "mixed", "incomplete", "skipped", "wrong-script", "ignored", "other-script"],
         "casePolicies": ["written-then-lower", "exact"],
         "errors": ERROR_CODES,
         "stopReasons": StopReason::codes(&[StopReason::Cancelled]),
@@ -662,6 +662,14 @@ fn flag_script(
         {
             answer.limits.push(SCRIPT_CHECK_INCOMPLETE.to_string());
         }
+    }
+    if analysis.wholly_other_script() {
+        // A judgement about the language's script, so the grammar's, whichever source answered first.
+        answer.status = Status::OtherScript;
+        answer.language = language;
+        answer.source = Some(Source::Grammar);
+        answer.form = None;
+        answer.limits.clear();
     }
     answer.foreign_letters = analysis.unmapped;
 }

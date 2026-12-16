@@ -558,4 +558,21 @@ fn suggest_with_a_10k_word_list_stays_inside_the_budget() {
         cuts.get()
     );
     assert!(p99 < 1000.0, "p99 {p99} ms");
+
+#[test]
+fn a_listed_word_in_another_script_is_accepted_or_ignored_not_other_script() {
+    let session = session();
+    let greek = "\u{3bb}\u{3bf}\u{3b3}\u{3bf}\u{3c2}";
+    let greek_two = "\u{3bb}\u{3ac}\u{3b8}\u{3bf}\u{3c2}";
+    assert_eq!(check(&session, greek)["status"], "other-script");
+    assert_eq!(check(&session, greek_two)["status"], "other-script");
+
+    lists(&session, &[greek], &[greek_two]);
+    let accepted = check(&session, greek);
+    assert_eq!(accepted["status"], "accepted", "{accepted}");
+    assert_eq!(accepted["source"], "wordlist");
+    assert!(accepted.get("foreignLetters").is_none(), "{accepted}");
+    let ignored = check(&session, greek_two);
+    assert_eq!(ignored["status"], "ignored", "{ignored}");
+    assert_eq!(ignored["source"], "wordlist");
 }
