@@ -1262,8 +1262,33 @@ function Get-SccacheExe {
     return $p
 }
 
+function Import-StileSccacheEnv {
+    <#
+      .DESCRIPTION
+      When `stile` is on PATH, SCCACHE_DIR, SCCACHE_CACHE_SIZE and SCCACHE_SERVER_PORT come from `stile build-env --shell`
+      (lines `export NAME='value'`), so every pg.ps1 run starts the shared server with the machine file's cap. Without stile
+      the variables stay as the caller set them and sccache's own defaults apply. A variable the caller already set is kept; stile fills only the unset ones. -StileRunner is a test seam: it returns the
+      build-env text, or $null for "stile is absent".
+    #>
+    param([scriptblock]$StileRunner = {
+        $stile = Get-Command stile -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $stile) { return $null }
+        $out = (& $stile.Source build-env --shell 2>&1 | Out-String)
+        if ($LASTEXITCODE -ne 0) { throw "stile build-env --shell failed (exit $LASTEXITCODE): $out" }
+        return $out
+    })
+    $envText = & $StileRunner
+    if ($null -eq $envText) { return }
+    foreach ($name in 'SCCACHE_DIR', 'SCCACHE_CACHE_SIZE', 'SCCACHE_SERVER_PORT') {
+        if ($envText -notmatch "(?m)^export $name='([^']*)'\s*$") { throw "stile build-env --shell printed no $name line" }
+        # A caller-set value wins; stile fills only what is unset.
+        if ([string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($name))) { [Environment]::SetEnvironmentVariable($name, $Matches[1]) }
+    }
+}
+
 function Use-Sccache {
-    param([scriptblock]$CommandResolver, [scriptblock]$DirectoryCreator)
+    param([scriptblock]$CommandResolver, [scriptblock]$DirectoryCreator, [scriptblock]$StileRunner)
+    if ($PSBoundParameters.ContainsKey('StileRunner')) { Import-StileSccacheEnv -StileRunner $StileRunner } else { Import-StileSccacheEnv }
     [void](Get-SccacheServerPort)  # a malformed SCCACHE_SERVER_PORT fails here, loudly, before any server is started
     if ($global:PanGlossPlatformAdapter.Platform -eq 'Linux') {
         $args = @{}
@@ -1281,12 +1306,6 @@ function Use-Sccache {
     # Deliberately on the HDD root: a cache hit is one blob read, so capacity matters more than seek time here.
     if (-not $env:SCCACHE_DIR) { $env:SCCACHE_DIR = Join-Path $script:HddCacheRoot 'sccache' }
     New-Item -ItemType Directory -Force -Path $env:SCCACHE_DIR | Out-Null
-    if (-not $env:SCCACHE_CACHE_SIZE) {
-        # Proportional to free space, not sccache's flat 10GiB default -- many worktrees share one server.
-        $freeGB = Get-FreeSpaceGB $script:HddCacheRoot
-        $sizeGB = if ($null -ne $freeGB) { [Math]::Min(150, [Math]::Max(20, [Math]::Floor($freeGB / 10))) } else { 20 }
-        $env:SCCACHE_CACHE_SIZE = "${sizeGB}G"
-    }
     return $true
 }
 
