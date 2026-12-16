@@ -201,3 +201,19 @@ fn a_language_tag_is_read_in_any_case_and_a_malformed_one_names_nothing() {
         pg_keyboard::layout_ids().len()
     );
 }
+
+/// The CLDR Tamil, Bengali, Malayalam and Kannada layouts type letters that are one code point in NFC and two in NFD; they are keys of the table.
+#[test]
+fn composed_vowel_signs_of_the_indic_layouts_are_table_keys() {
+    for (id, letter) in [
+        ("ta-windows", "\u{bca}"),
+        ("ta-windows", "\u{bcc}"),
+        ("bn-windows", "\u{9cb}"),
+        ("ml-windows", "\u{d4a}"),
+        ("kn-windows", "\u{cca}"),
+    ] {
+        let t = table(id);
+        assert!(t["ins"][letter].is_number(), "{id}: {letter:?} is not a key");
+        assert!(t["sub"][letter].as_object().is_some_and(|r| !r.is_empty()), "{id}: {letter:?} has no neighbour");
+    }
+}
