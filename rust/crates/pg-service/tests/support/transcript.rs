@@ -69,6 +69,7 @@ const KNOWN_TAGS: &[&str] = &[
     "lexicon",
     "cancel",
     "screen",
+    "keyboardCostTable",
     "lexicon-calls",
     "spellingMarks",
 ];

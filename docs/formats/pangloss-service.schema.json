@@ -290,6 +290,23 @@
             "op"
           ],
           "type": "object"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/KeyboardCostTableAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "keyboardCostTable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -618,6 +635,26 @@
         "language"
       ],
       "type": "object"
+    },
+    "ChosenBy": {
+      "description": "What picked the layout.",
+      "oneOf": [
+        {
+          "const": "layout",
+          "description": "The request's `layout`.",
+          "type": "string"
+        },
+        {
+          "const": "language",
+          "description": "The request's `language`.",
+          "type": "string"
+        },
+        {
+          "const": "default",
+          "description": "The request named neither: US QWERTY.",
+          "type": "string"
+        }
+      ]
     },
     "ClassEntry": {
       "description": "One natural class.",
@@ -1380,6 +1417,11 @@
           "type": "string"
         },
         {
+          "const": "unknown_keyboard",
+          "description": "`keyboardCostTable`: `layout` names no embedded layout, or `language` no mapped language (`field` says which).",
+          "type": "string"
+        },
+        {
           "const": "lexicon_unreadable",
           "description": "`lexicon`: the `path` cannot be read, or is larger than 16 MiB.",
           "type": "string"
@@ -1689,6 +1731,47 @@
         "complete",
         "classes",
         "features"
+      ],
+      "type": "object"
+    },
+    "KeyboardCostTableAnswer": {
+      "description": "The answer to `keyboardCostTable`.",
+      "properties": {
+        "chosenBy": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ChosenBy"
+            }
+          ],
+          "description": "What picked it."
+        },
+        "costTable": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/CostTableWire"
+            }
+          ],
+          "description": "The table, ready for `suggest`'s `costTable`."
+        },
+        "layout": {
+          "description": "The layout id the table was built from.",
+          "type": "string"
+        },
+        "layoutName": {
+          "description": "The layout's CLDR name.",
+          "type": "string"
+        },
+        "uncertain": {
+          "description": "A `language` pick the map marks as a guess a person should confirm; always false for `layout` and the default.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "costTable",
+        "layout",
+        "layoutName",
+        "chosenBy",
+        "uncertain"
       ],
       "type": "object"
     },
@@ -3944,6 +4027,77 @@
           "required": [
             "op",
             "words",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A `keyboardCostTable` request: at most one of `layout` and `language`; neither means US QWERTY.",
+          "properties": {
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "language": {
+              "default": null,
+              "description": "A BCP 47 tag; PanGloss picks that language's default layout (full tag, then language-region, then language). Not with `layout`. A tag with no layout is `unknown_keyboard`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "layout": {
+              "default": null,
+              "description": "A CLDR layout id, as listed in `interfaces.serveOps.keyboardCostTable.layouts` of `pangloss --describe` (`fr-windows`, `de-osx`). Not with `language`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "keyboardCostTable",
+              "type": "string"
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
             "id"
           ],
           "type": "object"

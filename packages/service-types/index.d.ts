@@ -582,6 +582,38 @@ export type Request =
        * The wordforms, in the order the rows come back; at most 100,000, none blank.
        */
       words: string[];
+    }
+  | {
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * A BCP 47 tag; PanGloss picks that language's default layout (full tag, then language-region, then language). Not with `layout`. A tag with no layout is `unknown_keyboard`.
+       */
+      language?: string | null;
+      /**
+       * A CLDR layout id, as listed in `interfaces.serveOps.keyboardCostTable.layouts` of `pangloss --describe` (`fr-windows`, `de-osx`). Not with `language`.
+       */
+      layout?: string | null;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      op: "keyboardCostTable";
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
     };
 /**
  * How a segment is tested against a pattern.
@@ -702,6 +734,9 @@ export type Answer1 =
     })
   | (ScreenAnswer & {
       op: "screen";
+    })
+  | (KeyboardCostTableAnswer & {
+      op: "keyboardCostTable";
     });
 /**
  * The `status` of a parse. Timeout counts are wall-clock dependent, so a `TIMEOUT` word is not reproducible.
@@ -801,6 +836,10 @@ export type CancelState = "running" | "pending" | "finished";
  */
 export type Verdict = "yes" | "no" | "undecided";
 /**
+ * What picked the layout.
+ */
+export type ChosenBy = "layout" | "language" | "default";
+/**
  * The closed set of error codes; one table with `docs/formats/error.md`. Adding a code is additive.
  */
 export type ErrorCode =
@@ -831,6 +870,7 @@ export type ErrorCode =
   | "unknown_form"
   | "unsupported_schema_version"
   | "lexicon_unavailable"
+  | "unknown_keyboard"
   | "lexicon_unreadable"
   | "lexicon_schema_unsupported"
   | "lexicon_invalid"
@@ -2378,6 +2418,31 @@ export interface ScreenCounters {
   preimages: number;
   steps: number;
   tableBytes: number;
+}
+/**
+ * The answer to `keyboardCostTable`.
+ */
+export interface KeyboardCostTableAnswer {
+  /**
+   * What picked it.
+   */
+  chosenBy: ChosenBy;
+  /**
+   * The table, ready for `suggest`'s `costTable`.
+   */
+  costTable: CostTableWire;
+  /**
+   * The layout id the table was built from.
+   */
+  layout: string;
+  /**
+   * The layout's CLDR name.
+   */
+  layoutName: string;
+  /**
+   * A `language` pick the map marks as a guess a person should confirm; always false for `layout` and the default.
+   */
+  uncertain: boolean;
 }
 /**
  * A refusal or a failure. A stopped but honest run is a `result`, never this.

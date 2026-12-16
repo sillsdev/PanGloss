@@ -119,6 +119,7 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
         ("analyze-text", "--pack") => repeated(TEXT),
         ("export-spelling-marks" | "import-fieldworks-words", "--language") => TEXT,
         ("import-fieldworks-words", "--dic" | "--dir") => TEXT,
+        ("keyboard-cost-table", "--layout" | "--language") => TEXT,
         ("generate", "--out" | "--append" | "--max-rows" | "--start-line" | "--trace-all") => {
             at(by_name(flag)?, Level::Experimental)
         }
@@ -243,7 +244,12 @@ pub(crate) fn command_level(command: &str) -> Option<Level> {
         "batch" | "parse" | "serve" | "import" | "facts" | "grammar-health" | "stats"
         | "stats-cache" | "phonology-examples" | "generate" | "why-not" => Stable,
         "export-hc-xml" | "export-spelling-marks" | "import-fieldworks-words" => Experimental,
-        "analyze-text" | "cost-compare" | "morpheme-stats" | "readings-histogram" | "screen"
+        "analyze-text"
+        | "cost-compare"
+        | "keyboard-cost-table"
+        | "morpheme-stats"
+        | "readings-histogram"
+        | "screen"
         | "cost-calibrate" => Experimental,
         _ => return None,
     })
@@ -433,6 +439,12 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
             OK_OR_FAIL,
             &["usage", "grammar_load_failed", "bad_request", "not_implemented", "output_unwritable", "internal"],
             Some("pangloss screen grammar.xml wordforms.tsv --out rows.jsonl --summary-out summary.json"),
+        ),
+        "keyboard-cost-table" => row(
+            &[f::COST_TABLE],
+            OK_OR_FAIL,
+            &["usage", "bad_request", "unknown_keyboard", "output_unwritable", "internal"],
+            Some("pangloss keyboard-cost-table --language fr --out fr.costTable.json"),
         ),
         "stats-cache" => row(&[], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         _ => row(&[], OK_OR_FAIL, &[], None),

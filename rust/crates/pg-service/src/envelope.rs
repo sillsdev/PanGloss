@@ -8,6 +8,8 @@ use crate::ops::check::{CheckAnswer, CheckRequest};
 use crate::ops::effects::{EffectsAnswer, EffectsRequest};
 use crate::ops::generate::{GenerateAnswer, GenerateRequest};
 use crate::ops::inventory::{InventoryAnswer, InventoryRequest};
+#[cfg(feature = "keyboard")]
+use crate::ops::keyboard::{KeyboardCostTableAnswer, KeyboardCostTableRequest};
 use crate::ops::lexicon::{LexiconAnswer, LexiconRequest};
 use crate::ops::match_::{MatchAnswer, MatchRequest};
 use crate::ops::morpheme_stats::{MorphemeStatsAnswer, MorphemeStatsRequest};
@@ -65,6 +67,8 @@ pub enum Op {
     Cancel(CancelRequest),
     #[cfg(feature = "screen")]
     Screen(ScreenRequest),
+    #[cfg(feature = "keyboard")]
+    KeyboardCostTable(KeyboardCostTableRequest),
 }
 
 /// `cancel`: stop the request named `target`. A cancel is answered at once and the stop is the target's own answer.
@@ -124,6 +128,8 @@ impl Op {
         "cancel",
         #[cfg(feature = "screen")]
         "screen",
+        #[cfg(feature = "keyboard")]
+        "keyboardCostTable",
     ];
 
     /// What an `internal` error says when this op panics.
@@ -144,6 +150,8 @@ impl Op {
             Self::Cancel(_) => "cancel panicked; see stderr",
             #[cfg(feature = "screen")]
             Self::Screen(_) => "screen panicked; see stderr",
+            #[cfg(feature = "keyboard")]
+            Self::KeyboardCostTable(_) => "keyboard cost table builder panicked; see stderr",
         }
     }
 
@@ -173,6 +181,8 @@ impl Op {
             "cancel" => Self::Cancel(read(fields)?),
             #[cfg(feature = "screen")]
             "screen" => Self::Screen(read(fields)?),
+            #[cfg(feature = "keyboard")]
+            "keyboardCostTable" => Self::KeyboardCostTable(read(fields)?),
             other => unreachable!("{other} is not in Op::NAMES"),
         })
     }
@@ -375,6 +385,8 @@ pub enum AnswerBody {
     Cancel(CancelAnswer),
     #[cfg(feature = "screen")]
     Screen(ScreenAnswer),
+    #[cfg(feature = "keyboard")]
+    KeyboardCostTable(KeyboardCostTableAnswer),
 }
 
 /// The transport's goodbye.
@@ -494,6 +506,8 @@ pub enum ErrorCode {
     UnsupportedSchemaVersion,
     /// `stems`, `lexicon`: the grammar cannot hold a lexicon of added stems, so it has no classes to add them in.
     LexiconUnavailable,
+    /// `keyboardCostTable`: `layout` names no embedded layout, or `language` no mapped language (`field` says which).
+    UnknownKeyboard,
     /// `lexicon`: the `path` cannot be read, or is larger than 16 MiB.
     LexiconUnreadable,
     /// `lexicon`: the document's `schemaVersion` is not the one this server reads (2), or is absent.

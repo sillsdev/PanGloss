@@ -239,6 +239,29 @@
             {
               "flags": [
                 {
+                  "name": "--layout",
+                  "takes_value": true
+                },
+                {
+                  "name": "--language",
+                  "takes_value": true
+                },
+                {
+                  "name": "--out",
+                  "takes_value": true
+                },
+                {
+                  "name": "--json",
+                  "takes_value": false
+                }
+              ],
+              "hidden": false,
+              "name": "keyboard-cost-table",
+              "positionals": []
+            },
+            {
+              "flags": [
+                {
                   "name": "--json",
                   "takes_value": false
                 }
@@ -1714,6 +1737,275 @@
                 ],
                 "version": 1,
                 "work": "one unit per class, per feature value and per stem class listed"
+              },
+              "keyboardCostTable": {
+                "answer": [
+                  "costTable",
+                  "layout",
+                  "layoutName",
+                  "chosenBy",
+                  "uncertain"
+                ],
+                "cliTwin": "keyboard-cost-table",
+                "default": "en-windows",
+                "errors": [
+                  "bad_request",
+                  "unknown_keyboard",
+                  "internal"
+                ],
+                "layouts": [
+                  {
+                    "id": "ar-osx",
+                    "name": "Arabic"
+                  },
+                  {
+                    "id": "ar-windows",
+                    "name": "Arabic (101)"
+                  },
+                  {
+                    "id": "ar-windows-azerty",
+                    "name": "Arabic (102) AZERTY"
+                  },
+                  {
+                    "id": "bn-windows",
+                    "name": "Bengali - INSCRIPT"
+                  },
+                  {
+                    "id": "cs-windows",
+                    "name": "Czech"
+                  },
+                  {
+                    "id": "da-windows",
+                    "name": "Danish"
+                  },
+                  {
+                    "id": "de-CH-windows",
+                    "name": "Swiss German"
+                  },
+                  {
+                    "id": "de-osx",
+                    "name": "German"
+                  },
+                  {
+                    "id": "de-windows",
+                    "name": "German"
+                  },
+                  {
+                    "id": "el-windows",
+                    "name": "Greek"
+                  },
+                  {
+                    "id": "en-GB-windows",
+                    "name": "United Kingdom"
+                  },
+                  {
+                    "id": "en-IN-windows",
+                    "name": "English (India)"
+                  },
+                  {
+                    "id": "en-osx",
+                    "name": "U.S."
+                  },
+                  {
+                    "id": "en-windows",
+                    "name": "US"
+                  },
+                  {
+                    "id": "es-419-windows",
+                    "name": "Latin American"
+                  },
+                  {
+                    "id": "es-osx",
+                    "name": "Spanish"
+                  },
+                  {
+                    "id": "es-windows",
+                    "name": "Spanish"
+                  },
+                  {
+                    "id": "fa-windows",
+                    "name": "Persian"
+                  },
+                  {
+                    "id": "fi-windows",
+                    "name": "Finnish"
+                  },
+                  {
+                    "id": "fr-BE-windows",
+                    "name": "Belgian French"
+                  },
+                  {
+                    "id": "fr-CA-windows",
+                    "name": "Canadian Multilingual Standard"
+                  },
+                  {
+                    "id": "fr-CH-windows",
+                    "name": "Swiss French"
+                  },
+                  {
+                    "id": "fr-osx",
+                    "name": "French"
+                  },
+                  {
+                    "id": "fr-windows",
+                    "name": "French"
+                  },
+                  {
+                    "id": "gu-windows",
+                    "name": "Gujarati"
+                  },
+                  {
+                    "id": "ha-windows",
+                    "name": "Hausa"
+                  },
+                  {
+                    "id": "he-windows",
+                    "name": "Hebrew"
+                  },
+                  {
+                    "id": "hi-windows",
+                    "name": "Devanagari - INSCRIPT"
+                  },
+                  {
+                    "id": "hu-windows",
+                    "name": "Hungarian"
+                  },
+                  {
+                    "id": "ig-windows",
+                    "name": "Igbo"
+                  },
+                  {
+                    "id": "it-osx",
+                    "name": "Italian"
+                  },
+                  {
+                    "id": "it-windows",
+                    "name": "Italian"
+                  },
+                  {
+                    "id": "ja-windows",
+                    "name": "Japanese"
+                  },
+                  {
+                    "id": "kn-windows",
+                    "name": "Kannada"
+                  },
+                  {
+                    "id": "ko-windows",
+                    "name": "Korean"
+                  },
+                  {
+                    "id": "ml-windows",
+                    "name": "Malayalam"
+                  },
+                  {
+                    "id": "mr-windows",
+                    "name": "Marathi"
+                  },
+                  {
+                    "id": "nb-windows",
+                    "name": "Norwegian"
+                  },
+                  {
+                    "id": "ne-windows",
+                    "name": "Nepali"
+                  },
+                  {
+                    "id": "nl-BE-windows",
+                    "name": "Belgian (Comma)"
+                  },
+                  {
+                    "id": "nl-windows",
+                    "name": "Dutch"
+                  },
+                  {
+                    "id": "pl-windows",
+                    "name": "Polish (214)"
+                  },
+                  {
+                    "id": "pt-PT-windows",
+                    "name": "Portuguese"
+                  },
+                  {
+                    "id": "pt-osx",
+                    "name": "Brazilian"
+                  },
+                  {
+                    "id": "pt-windows",
+                    "name": "Portuguese (Brazil ABNT)"
+                  },
+                  {
+                    "id": "ro-windows",
+                    "name": "Romanian (Standard)"
+                  },
+                  {
+                    "id": "ru-osx",
+                    "name": "Russian"
+                  },
+                  {
+                    "id": "ru-windows",
+                    "name": "Russian"
+                  },
+                  {
+                    "id": "sv-windows",
+                    "name": "Swedish"
+                  },
+                  {
+                    "id": "ta-windows",
+                    "name": "Tamil"
+                  },
+                  {
+                    "id": "te-windows",
+                    "name": "Telugu"
+                  },
+                  {
+                    "id": "th-windows",
+                    "name": "Thai Kedmanee"
+                  },
+                  {
+                    "id": "tr-windows",
+                    "name": "Turkish Q"
+                  },
+                  {
+                    "id": "tr-windows-legacy",
+                    "name": "Turkish F"
+                  },
+                  {
+                    "id": "uk-windows",
+                    "name": "Ukrainian"
+                  },
+                  {
+                    "id": "ur-windows",
+                    "name": "Urdu"
+                  },
+                  {
+                    "id": "vi-windows",
+                    "name": "Vietnamese"
+                  },
+                  {
+                    "id": "wo-windows",
+                    "name": "Wolof"
+                  },
+                  {
+                    "id": "yo-windows",
+                    "name": "Yoruba"
+                  },
+                  {
+                    "id": "zh-windows",
+                    "name": "Chinese (Simplified) - US"
+                  }
+                ],
+                "readOnly": true,
+                "request": [
+                  "layout",
+                  "language"
+                ],
+                "serveOnly": false,
+                "tableFormat": {
+                  "schema": "pangloss.costTable",
+                  "schemaVersion": 1
+                },
+                "version": 1
               },
               "lexicon": {
                 "answer": [

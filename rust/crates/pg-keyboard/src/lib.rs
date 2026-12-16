@@ -16,6 +16,7 @@ mod layouts;
 mod table;
 
 pub use layouts::{
-    default_layout_id, layout, layout_for_language, layout_ids, Layer, Layout, LayoutChoice,
+    default_layout_id, layout, layout_for_language, layout_ids, layout_list, Layer, Layout,
+    LayoutChoice,
 };
 pub use table::{build_cost_table, key_grapheme, table_key, CostTable, DefaultCosts};

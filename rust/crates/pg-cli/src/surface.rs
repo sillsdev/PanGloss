@@ -2,6 +2,7 @@
 //! The dispatch table `main.rs::run` looks up by name, and the source `pangloss --describe` renders as JSON.
 
 mod import_words;
+mod keyboard_cost_table;
 mod morpheme_stats;
 
 use std::process::ExitCode;
@@ -68,6 +69,9 @@ fn dispatch_analyze_text(args: &[String]) -> ExitCode {
 }
 fn dispatch_batch(args: &[String]) -> ExitCode {
     dispatch("batch", args, crate::run_batch)
+}
+fn dispatch_keyboard_cost_table(args: &[String]) -> ExitCode {
+    dispatch("keyboard-cost-table", args, keyboard_cost_table::run)
 }
 fn dispatch_cost_compare(args: &[String]) -> ExitCode {
     dispatch("cost-compare", args, crate::cost_compare::run_cost_compare)
@@ -927,6 +931,14 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         positionals: &["grammar", "words.txt"],
         flags: BATCH_FLAGS,
         handler: dispatch_batch,
+    },
+    CommandSpec {
+        name: "keyboard-cost-table",
+        summary: "Write the pangloss.costTable/1 of a keyboard layout (a CLDR layout id, a language's default layout, or US QWERTY) for suggest's costTable; the same table as the serve op keyboardCostTable.",
+        hidden: false,
+        positionals: &[],
+        flags: keyboard_cost_table::FLAGS,
+        handler: dispatch_keyboard_cost_table,
     },
     CommandSpec {
         name: "cost-compare",

@@ -186,3 +186,18 @@ fn golden_tables_for_en_us_fr_and_de() {
         );
     }
 }
+
+#[test]
+fn a_language_tag_is_read_in_any_case_and_a_malformed_one_names_nothing() {
+    assert_eq!(
+        pg_keyboard::layout_for_language("FR-ca").unwrap().id,
+        pg_keyboard::layout_for_language("fr-CA").unwrap().id
+    );
+    assert!(pg_keyboard::layout_for_language("fr--CA").is_none());
+    assert!(pg_keyboard::layout_for_language("").is_none());
+    assert!(pg_keyboard::layout_for_language("not a tag").is_none());
+    assert_eq!(
+        pg_keyboard::layout_list().len(),
+        pg_keyboard::layout_ids().len()
+    );
+}

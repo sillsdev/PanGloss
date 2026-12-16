@@ -13,19 +13,22 @@ path = "tests/harnesses/all.rs"
 [[example]]
 name = "gen_schema"
 path = "examples/gen_schema.rs"
-required-features = ["schema", "screen"]
+required-features = ["schema", "screen", "keyboard"]
 
 [features]
 # The JSON Schema of the contract (`docs/formats/pangloss-service.schema.json`). Off for the wasm build, which carries no derive code for it.
 schema = ["dep:schemars", "pg-lexicon/schema"]
 # The `screen` op: the FST-only yes/no/undecided answer, which needs the cascade builder and so `foma`. Off for the wasm build; hosts that want it turn it on.
 screen = ["dep:pg-foma", "dep:pg-cascade"]
+# The `keyboardCostTable` op: the CLDR layouts (about 140 KB) embedded in the binary. Off for the wasm build, which would carry them for nothing; hosts that want it turn it on.
+keyboard = ["dep:pg-keyboard"]
 
 [dependencies]
 pg-analyzer.workspace = true
 pg-featstruct.workspace = true
 pg-foma = { workspace = true, optional = true }
 pg-cascade = { workspace = true, optional = true }
+pg-keyboard = { workspace = true, optional = true }
 pg-fst.workspace = true
 pg-grammar.workspace = true
 # The one source-to-Grammar entry; no FieldWorks importer here, so the wasm graph stays free of it (#972).
@@ -53,12 +56,10 @@ libc.workspace = true
 windows-sys = { version = "0.61.2", features = ["Win32_System_Threading"] }
 
 [dev-dependencies]
-# The keyboard tables are what `costTable` carries; the tests send every embedded layout through `validate` (#1052).
-pg-keyboard.workspace = true
 # Tests compile fixtures through the shared `compile::test_support` helpers.
 pg-grammar = { workspace = true, features = ["test-support"] }
 # The tests read the schema, so they build the crate with its `schema` feature on. `screen` stays off here: a dev-dependency feature would put `pg-foma` in the wasm32 graph the dependency tests read.
-pg-service = { path = ".", features = ["schema"] }
+pg-service = { path = ".", features = ["schema", "keyboard"] }
 # The stems tests count wildcard parser builds (#1256).
 pg-lexicon = { workspace = true, features = ["test-hooks"] }
 # The moved trace-details tests read FieldWorks fixtures and the conformance suite.

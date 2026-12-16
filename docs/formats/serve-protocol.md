@@ -138,10 +138,11 @@ The process keeps running after every `error`.
 |---|---|
 | `malformed_json` | the line is not valid JSON, or not valid UTF-8; `id` is `null` |
 | `bad_request` | not an object, or `id`, `op` or `word` (empty counts) missing or of the wrong type, `schemaVersion` not a non-negative integer, any field of the op present and mistyped, an unknown field, `morphSpans` without `analyses`, `analyses` with `traceDetails`, `ruleTrace` or `ruleCosts`, or `ruleCosts` present and not a boolean or positive integer; the message names the field; `id` is `null` when it could not be read |
-| `unknown_op` | `op` is a string other than `parse`, `generate`, `inventory`, `match`, `effects`, `segment`, `check`, `suggest`, `stems`, `lexicon`, `wordLists`, `morphemeStats`, `screen` (a server built with it) or `shutdown` |
+| `unknown_op` | `op` is a string other than `parse`, `generate`, `inventory`, `match`, `effects`, `segment`, `check`, `suggest`, `stems`, `lexicon`, `wordLists`, `morphemeStats`, `keyboardCostTable` (a server built with it), `screen` (a server built with it) or `shutdown` |
 | `unsupported_version` | the request's `schemaVersion` is greater than the server's |
 | `request_too_large` | the line exceeds 1,048,576 bytes (newline excluded); the line is discarded, `id` is `null` |
 | `render_failed` | the trace document could not be built (the cold command would exit 1 with no output) |
+| `unknown_keyboard` | `keyboardCostTable`: `layout` names no embedded layout, or `language` no language the layout map holds or is not a BCP 47 tag; the member `field` is `layout` or `language`, and `hint` says where the valid layouts are. Retrying the same request changes nothing. |
 | `lexicon_unavailable` | `stems`, either mode, and `lexicon`: the grammar cannot hold a lexicon, so no class can be formed (for example an entry with two parts of speech); the message names the cause and `id` is echoed. Retrying changes nothing: a client hides the added-stem menu for this grammar. |
 | `lexicon_unreadable` | `lexicon`: the `path` cannot be read, or the file is over 16 MiB or not a regular file; the message names the path and the cause |
 | `lexicon_schema_unsupported` | `lexicon`: the document's `schemaVersion` is absent or not 2; `supported` is 2. There is no reader for schema 1: write the lexicon again |
@@ -413,6 +414,22 @@ A language whose one spelling source is a Hunspell pack (see "Dictionary packs")
 - **Answer.** The lexicon's own report, with the names `hc_lexicon_import_json` uses: `revision`; `changed`; `exactMatch`; `compatibleMigration`; `inactiveEntries`, the ids of entries the grammar cannot use (an invalid shape, a class the grammar no longer has); `supersededEntries`, ids promoted into the official grammar. Then `grammarFingerprint`, the exact `sourceGrammarFingerprint` a LexiconDocument for this session's current grammar carries: store this in `sourceGrammarFingerprint` when writing the roots file, and the next load answers `exactMatch` true and `compatibleMigration` false. It is computed by the one function `import_document` compares with, from the grammar's full semantic hash (not the 32-hex `ready.grammarIdParts.semantic`), and `ready` is unchanged. Then `entryCount`, the entries in the document whatever their state (superseded entries count here and are not in `inactive`), and `inactive`, the same entries as `{id, stem, diagnostics}`, at most 100 in entry-id order, with `truncated: true` when the list is cut. An inactive entry stays in the lexicon and adds no root.
 - **Atomic.** A refused document leaves the lexicon as it was. A `check`, `parse` or `stems` running while a replace lands sees the old lexicon or the new one, never a mix: each request reads one revision.
 - **Refusals.** `bad_request` for neither or both of `document` and `path`, a `document` that is not a string, an empty `path` or an unknown field; then `lexicon_unreadable`, `lexicon_schema_unsupported`, `lexicon_invalid` and `lexicon_grammar_mismatch` (table above); nothing else is refused. A grammar that cannot hold added stems is `lexicon_unavailable`.
+
+## Op `keyboardCostTable`: the cost table of a keyboard layout
+
+`interfaces.serveOps.keyboardCostTable` in `pangloss --describe` declares the op, with the `layouts` it can answer (`id` and CLDR `name`) and the `default`; `ready.capabilities` lists `keyboardCostTable` on a server built with it (`pangloss`, not the browser wasm: the 60 embedded CLDR layouts are not in that build). It is read-only, reads no grammar and no project, and runs in the service dispatcher. The CLI twin is `pangloss keyboard-cost-table`, which writes the same table. #1052.
+
+```
+{"id":"k1","op":"keyboardCostTable","language":"fr"}
+{"id":"k1","type":"result","op":"keyboardCostTable","costTable":{"schema":"pangloss.costTable","schemaVersion":1,"id":"cldr:fr-t-k0-windows@42",...},"layout":"fr-windows","layoutName":"French","chosenBy":"language","uncertain":false}
+```
+
+- **Request.** `layout`, a CLDR layout id (the `layouts` of `--describe`), or `language`, a BCP 47 tag in any case whose default layout is used (full tag, then language-region, then language). At most one of them. **Neither means US QWERTY (`en-windows`)**: an explicit decision (owner, 2026-12-09), reported as `chosenBy: "default"` so a host can show the guess and let a person override it.
+- **Answer.** `costTable` is a `pangloss.costTable/1` document ([cost-table.md](cost-table.md)): put it in `suggest`'s `costTable` unchanged. `layout` and `layoutName` say which layout was used; `chosenBy` is `layout`, `language` or `default`; `uncertain` is true when the language map marks its pick as a guess a person should confirm (Portuguese is Brazilian ABNT2, for example). The table holds typing-slip priors: a key beside the intended one costs 0.5 to 0.75 by distance, the same key on another layer 0.6, a grapheme the layout types 0.6 to drop or add; everything else keeps the default. It orders candidates within a tier only, as any cost table does.
+- **Same bytes in serve and the CLI.** The CLI prints the `costTable` member as one JSON line (stdout), without `layout`, `chosenBy` or `uncertain`, which only the serve answer carries, and a test compares it with the serve answer byte for byte.
+- **Refusals.** `unknown_keyboard` with `field` `layout` or `language` for an id or tag with no layout (a language such as Swahili has no CLDR layout: name one with `layout`, or send neither field). `bad_request` for both fields, an empty one, one over 64 characters, a mistyped one or an unknown field.
+- **Not cached, not stateful.** Nothing is kept between requests; a host that wants a cache keys it on the answer's `layout` and the engine version.
+- **Why a new op.** It has its own inputs and answer shape and needs no grammar; `suggest` takes the table and does not build it (a keyboard field on `suggest` would need a table cache keyed by keyboard), and `--describe` can list the layouts but cannot answer a table.
 
 ## Op `wordLists`: replace a language's accepted and ignored words
 
