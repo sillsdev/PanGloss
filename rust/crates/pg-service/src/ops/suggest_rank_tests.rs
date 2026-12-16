@@ -324,6 +324,7 @@ fn a_penalty_stops_below_the_next_distinct_cost_and_at_max_cost() {
             stop_reason: None,
             limits: Vec::new(),
             candidates_tried: 4,
+            candidates_made: 0,
             verified: 4,
             screened_out: 0,
         }],
@@ -397,6 +398,7 @@ fn counts_never_move_a_candidate_across_a_tier_even_when_a_table_prices_edit_2_l
             stop_reason: None,
             limits: Vec::new(),
             candidates_tried: 2,
+            candidates_made: 0,
             verified: 2,
             screened_out: 0,
         }],
@@ -429,4 +431,69 @@ fn with_a_cost_table_and_two_edits_counts_keep_the_tier_order() {
     assert!(before.windows(2).all(|w| w[0] <= w[1]), "{before:?}");
     load(&session, "fom fom fom fom\n");
     assert_eq!(tiers(&session), before);
+}
+
+#[test]
+fn after_the_tier_floor_counts_keep_cost_order_equal_to_the_order_sent_within_max_cost() {
+    use super::super::{
+        raise_to_tier_floor, SuggestAnswer, SuggestGroup, SuggestStatus, Suggestion,
+    };
+    let suggestion = |word: &str, edits, cost_units, penalty_units| Suggestion {
+        word: word.to_string(),
+        kind: SuggestionKind::Edit,
+        edits,
+        changes: Vec::new(),
+        source: None,
+        cost_units,
+        penalty_units,
+    };
+    for max_cost in [None, Some(1_000_000)] {
+        // A cheap edit-2 and an edit-1 the table prices dearer; the floor lifts the edit-2 to the edit-1 top.
+        let mut found = vec![
+            suggestion("a", 1, 200_000, 400_000),
+            suggestion("b", 1, 800_000, 400_000),
+            suggestion("c", 2, 300_000, 0),
+            suggestion("d", 2, 800_000, 400_000),
+            suggestion("e", 2, 1_200_000, 100_000),
+        ];
+        raise_to_tier_floor(&mut found);
+        let mut answer = SuggestAnswer {
+            word: "x".into(),
+            screen: None,
+            max_edits_applied: 2,
+            results: vec![SuggestGroup {
+                language: None,
+                source: crate::Source::Grammar,
+                status: SuggestStatus::Suggestions,
+                max_edits_applied: 2,
+                suggestions: found,
+                complete: true,
+                stop_reason: None,
+                limits: Vec::new(),
+                candidates_tried: 5,
+                candidates_made: 0,
+                verified: 5,
+                screened_out: 0,
+            }],
+            stage: None,
+        };
+        super::rank(&mut answer, max_cost);
+        let sent: Vec<(u8, u64)> = answer.results[0]
+            .suggestions
+            .iter()
+            .map(|s| (s.edits, s.cost_units))
+            .collect();
+        assert!(sent.windows(2).all(|w| w[0].0 <= w[1].0), "tiers: {sent:?}");
+        assert!(
+            sent.windows(2).all(|w| w[0].1 <= w[1].1),
+            "cost order: {sent:?}"
+        );
+        if let Some(m) = max_cost {
+            assert!(
+                sent.iter()
+                    .all(|s| s.1 <= m.max(800_000) || s.1 == 1_200_000),
+                "{sent:?}"
+            );
+        }
+    }
 }

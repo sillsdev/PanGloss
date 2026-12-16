@@ -25,6 +25,12 @@ fn tier(kind: SuggestionKind, edits: u8) -> u8 {
     }
 }
 
+/// `rank` on an answer, returned.
+pub(super) fn ranked(mut answer: SuggestAnswer, max_cost: Option<u64>) -> SuggestAnswer {
+    rank(&mut answer, max_cost);
+    answer
+}
+
 /// Adds each grammar suggestion's penalty to its cost without letting it reach the next distinct cost in the response or pass `max_cost`, then orders the group by tier and the new cost, stably; a count never moves a candidate across a tier.
 pub(super) fn rank(answer: &mut SuggestAnswer, max_cost: Option<u64>) {
     for group in &mut answer.results {
@@ -35,6 +41,15 @@ pub(super) fn rank(answer: &mut SuggestAnswer, max_cost: Option<u64>) {
         let mut bases: Vec<u64> = group.suggestions.iter().map(|s| s.cost_units).collect();
         bases.sort_unstable();
         bases.dedup();
+        // The cheapest base in each higher tier: a penalty never lifts a candidate past it (the tier floor makes it at least this tier's top base).
+        let mut above = [u64::MAX; 8];
+        for s in &group.suggestions {
+            let t = usize::from(tier(s.kind, s.edits)).min(7);
+            above[t] = above[t].min(s.cost_units);
+        }
+        for t in (0..7).rev() {
+            above[t] = above[t].min(above[t + 1]);
+        }
         for s in &mut group.suggestions {
             if s.kind == SuggestionKind::Script {
                 continue;
@@ -43,7 +58,8 @@ pub(super) fn rank(answer: &mut SuggestAnswer, max_cost: Option<u64>) {
             let room = bases
                 .get(next)
                 .map_or(u64::MAX, |&b| b.saturating_sub(1))
-                .min(max_cost.unwrap_or(u64::MAX));
+                .min(max_cost.unwrap_or(u64::MAX))
+                .min(above[(usize::from(tier(s.kind, s.edits)) + 1).min(7)]);
             s.cost_units = s
                 .cost_units
                 .saturating_add(s.penalty_units)

@@ -329,7 +329,6 @@ struct Screening<'a> {
     state: ScreenState,
     /// Whether the edit tiers may use the ball screen; off, they are screened candidate by candidate.
     ball: bool,
-    /// The training counts this request holds, taken once for its key, its search and its ranking.
     training: Option<&'a crate::morpheme_stats::Training>,
 }
 
@@ -362,9 +361,7 @@ struct Search<'a> {
     swaps: Vec<ScriptChange>,
     /// The first-answer state, when the request asked for one.
     stage: Option<&'a stage::Stage>,
-    /// The training counts the request holds.
     training: Option<&'a crate::morpheme_stats::Training>,
-    /// What they add for the candidate `verify` accepted last.
     penalty: u64,
     /// The edits this group's search makes, for a snapshot's `maxEditsApplied`.
     max_edits: u64,
@@ -874,8 +871,7 @@ pub(crate) fn run(
     request: &SuggestRequest,
     bounds: &Bounds,
 ) -> Result<SuggestAnswer, ErrorBody> {
-    let training = session.training();
-    run_with_training(session, request, bounds, training.as_deref())
+    run_with_training(session, request, bounds, session.training().as_deref())
 }
 
 /// `run` with the training counts it holds named: one set for the key, the search and the ranking, whatever a load or clear does meanwhile.
@@ -886,11 +882,7 @@ fn run_with_training(
     training: Option<&crate::morpheme_stats::Training>,
 ) -> Result<SuggestAnswer, ErrorBody> {
     let key = stage::key_of(session, request, bounds, training.map_or(0, |t| t.id()));
-    let max_cost = request.max_cost.map(CostTable::units_of);
-    let ranked = |mut answer: SuggestAnswer| {
-        rank::rank(&mut answer, max_cost);
-        answer
-    };
+    let ranked = |answer| rank::ranked(answer, request.max_cost.map(CostTable::units_of));
     // A cancelled request is answered by the search, which stops at once, never by a hit.
     if let Some(hit) = stage::lookup(session, &key).filter(|_| !bounds.is_cancelled()) {
         return Ok(ranked(SuggestAnswer {

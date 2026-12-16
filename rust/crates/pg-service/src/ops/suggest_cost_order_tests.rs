@@ -497,6 +497,7 @@ fn a_tier_floor_keeps_cost_monotone_across_tiers() {
         changes: Vec::new(),
         source: None,
         cost_units,
+        penalty_units: 0,
     };
     let mut found = vec![
         make(1, 500),
