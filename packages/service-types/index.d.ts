@@ -453,6 +453,38 @@ export type Request =
     }
   | {
       /**
+       * The whole `pangloss-word-lists/v1` document, inline: `{format, language, accepted, ignored}`. An empty one clears the language's lists.
+       */
+      document?: WordListsDocument | null;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      op: "wordLists";
+      /**
+       * A file holding the same document as UTF-8 JSON: a regular file of at most 16 MiB, read when the request runs.
+       */
+      path?: string | null;
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+    }
+  | {
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
@@ -619,6 +651,9 @@ export type Answer1 =
   | (LexiconAnswer & {
       op: "lexicon";
     })
+  | (WordListsAnswer & {
+      op: "wordLists";
+    })
   | (CancelAnswer & {
       op: "cancel";
     })
@@ -675,17 +710,17 @@ export type CaseForm = "written" | "lowercase";
 /**
  * Which kind of resource answered a check: the language's one spelling source.
  */
-export type Source = "grammar" | "dictionary" | "fieldworks";
+export type Source = "grammar" | "dictionary" | "fieldworks" | "wordlist";
 /**
  * What a check concludes. The vocabulary is the resident `check` op's (#911): a word verdict produces `accepted`,
  * `misspelled` and `incomplete`; the others describe a span or a text, and are the vocabulary's, not this module's.
  */
 export type Status =
-  "accepted" | "misspelled" | "unknown-language" | "mixed" | "incomplete" | "skipped" | "wrong-script";
+  "accepted" | "misspelled" | "unknown-language" | "mixed" | "incomplete" | "skipped" | "wrong-script" | "ignored";
 /**
  * What one language's search came to.
  */
-export type SuggestStatus = "suggestions" | "none" | "accepted" | "unknown-language";
+export type SuggestStatus = "suggestions" | "none" | "accepted" | "ignored" | "unknown-language";
 /**
  * What kind of change a suggestion is.
  */
@@ -1116,6 +1151,24 @@ export interface CanonicalFeature {
 export interface AuthoredRef {
   id: string;
   label: string;
+}
+/**
+ * A `pangloss-word-lists/v1` document: one language's accepted and ignored words.
+ */
+export interface WordListsDocument {
+  /**
+   * Words the person accepted as correct, NFD, sorted, no duplicates.
+   */
+  accepted: string[];
+  format: string;
+  /**
+   * Words the person asked not to be flagged, NFD, sorted, no duplicates.
+   */
+  ignored: string[];
+  /**
+   * The language tag the lists bind to, compared whole and ASCII case-insensitively like a dictionary pack's.
+   */
+  language: string;
 }
 /**
  * One query: a name and the grammar objects whose use it asks about.
@@ -2021,6 +2074,25 @@ export interface InactiveEntry {
   diagnostics: string[];
   id: string;
   stem: string;
+}
+/**
+ * The answer to `wordLists`.
+ */
+export interface WordListsAnswer {
+  accepted: number;
+  /**
+   * False when the language already held exactly these lists (or none, for an empty document).
+   */
+  changed: boolean;
+  ignored: number;
+  /**
+   * The language the lists bind to, as the session writes it.
+   */
+  language: string;
+  /**
+   * The hash of the document read, the canonical form of its lists.
+   */
+  sourceSha256: string;
 }
 /**
  * The answer to `cancel`.

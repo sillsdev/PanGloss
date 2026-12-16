@@ -226,6 +226,23 @@
         {
           "allOf": [
             {
+              "$ref": "#/definitions/WordListsAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "wordLists",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
               "$ref": "#/definitions/CancelAnswer"
             }
           ],
@@ -3414,6 +3431,81 @@
         },
         {
           "additionalProperties": false,
+          "description": "A `wordLists` request: exactly one of `document` and `path`.",
+          "properties": {
+            "document": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/WordListsDocument"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The whole `pangloss-word-lists/v1` document, inline: `{format, language, accepted, ignored}`. An empty one clears the language's lists."
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "wordLists",
+              "type": "string"
+            },
+            "path": {
+              "default": null,
+              "description": "A file holding the same document as UTF-8 JSON: a regular file of at most 16 MiB, read when the request runs.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "`cancel`: stop the request named `target`. A cancel is answered at once and the stop is the target's own answer.",
           "properties": {
             "id": {
@@ -4221,6 +4313,11 @@
           "const": "fieldworks",
           "description": "A person's FieldWorks `SpellingStatus` on the wordform, which outranks the grammar.",
           "type": "string"
+        },
+        {
+          "const": "wordlist",
+          "description": "A person's accepted or ignored word (`wordLists`), which outranks the grammar.",
+          "type": "string"
         }
       ]
     },
@@ -4330,6 +4427,11 @@
         {
           "const": "wrong-script",
           "description": "The grammar rejects the word as sent but accepts it with its look-alike letters from another script replaced.",
+          "type": "string"
+        },
+        {
+          "const": "ignored",
+          "description": "The person asked for this word not to be flagged: it is neither right nor wrong, and nothing is offered for it.",
           "type": "string"
         }
       ]
@@ -5023,6 +5125,11 @@
           "type": "string"
         },
         {
+          "const": "ignored",
+          "description": "A person asked for this word not to be flagged; nothing is offered for it.",
+          "type": "string"
+        },
+        {
           "const": "unknown-language",
           "description": "No language of the request is one this session holds.",
           "type": "string"
@@ -5325,6 +5432,75 @@
         "start",
         "end",
         "text"
+      ],
+      "type": "object"
+    },
+    "WordListsAnswer": {
+      "description": "The answer to `wordLists`.",
+      "properties": {
+        "accepted": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "changed": {
+          "description": "False when the language already held exactly these lists (or none, for an empty document).",
+          "type": "boolean"
+        },
+        "ignored": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "language": {
+          "description": "The language the lists bind to, as the session writes it.",
+          "type": "string"
+        },
+        "sourceSha256": {
+          "description": "The hash of the document read, the canonical form of its lists.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "language",
+        "sourceSha256",
+        "accepted",
+        "ignored",
+        "changed"
+      ],
+      "type": "object"
+    },
+    "WordListsDocument": {
+      "additionalProperties": false,
+      "description": "A `pangloss-word-lists/v1` document: one language's accepted and ignored words.",
+      "properties": {
+        "accepted": {
+          "description": "Words the person accepted as correct, NFD, sorted, no duplicates.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "format": {
+          "type": "string"
+        },
+        "ignored": {
+          "description": "Words the person asked not to be flagged, NFD, sorted, no duplicates.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "language": {
+          "description": "The language tag the lists bind to, compared whole and ASCII case-insensitively like a dictionary pack's.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "format",
+        "language",
+        "accepted",
+        "ignored"
       ],
       "type": "object"
     },
