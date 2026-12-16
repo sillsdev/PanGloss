@@ -30,6 +30,8 @@ struct Config {
     keyboard: Option<String>,
     /// Also run every stream with the keyboard `costTable` of the layout the `keyboard` stream types on, interleaved request by request with the arm without it (#1052 slice 1).
     table: bool,
+    /// Also run a table that costs every edit 1.0 (`SPELLER_MEASURE_UNIT_TABLE`): the costed search with nothing cheaper than the default, which separates the costed path's own price from the price of 0.5-cost neighbours.
+    unit_table: bool,
     /// `maxCandidates` on every request (`SPELLER_MEASURE_MAX_CANDIDATES`, 0 = none): a work bound that does not depend on the clock.
     max_candidates: u64,
 }
@@ -56,6 +58,7 @@ impl Config {
             baseline: num("SPELLER_MEASURE_BASELINE", 0) != 0,
             keyboard: std::env::var("SPELLER_MEASURE_KEYBOARD").ok(),
             table: num("SPELLER_MEASURE_TABLE", 0) != 0,
+            unit_table: num("SPELLER_MEASURE_UNIT_TABLE", 0) != 0,
             max_candidates: num("SPELLER_MEASURE_MAX_CANDIDATES", 0),
         }
     }
@@ -1078,6 +1081,15 @@ fn measure(
             ),
         }
     }
+    if cfg.unit_table {
+        arms.push(Arm {
+            baseline: false,
+            table: Some((
+                json!({"schema":"pangloss.costTable","schemaVersion":1,"id":"unit","version":"1","source":"user"}),
+                "user:unit".to_string(),
+            )),
+        });
+    }
     let mut rows = Vec::new();
     for (index, &stream) in streams.iter().enumerate() {
         // Reseeded per stream so a stream's typos do not depend on which streams ran before it; every arm asks the same typos.
@@ -1264,7 +1276,13 @@ fn table_comparison(rows: &[GrammarRow]) -> String {
             continue;
         };
         for (label, a, b) in [("1", &without.e1, &with.e1), ("2", &without.e2, &with.e2)] {
-            out += &paired_row(&with.name, &with.stream.label(), label, a, b);
+            out += &paired_row(
+                &format!("{} {}", with.name, with.table.as_deref().unwrap_or("")),
+                &with.stream.label(),
+                label,
+                a,
+                b,
+            );
         }
     }
     format!(
