@@ -12,11 +12,9 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 const BIN: &str = env!("CARGO_BIN_EXE_pangloss");
-/// Setting this to a reason rewrites every `expect`, refreshes `fixtures.sha256` and writes the reason to its own file under `changes/`.
+/// Setting this to a reason rewrites every `expect` and writes the reason to its own file under `changes/`.
 const REGENERATE: &str = "MOTIF_CONTRACT_REGENERATE";
 /// String values under these keys are part of the contract, not just their type.
-/// Per-fixture digests; the guard compares them with the fixtures on disk.
-const DIGESTS: &str = "fixtures.sha256";
 const PINNED_STRING_KEYS: &[&str] = &["schema", "type", "op", "binary"];
 
 fn crate_dir() -> PathBuf {
@@ -377,23 +375,6 @@ fn run_step(step: &Value, ws: &Workspace) -> Value {
     Value::Object(out)
 }
 
-/// One `<sha256>  <file name>` line per fixture, so a change to one fixture rewrites only its own line.
-fn fixture_digest_lines() -> Vec<String> {
-    scenario_files()
-        .iter()
-        .map(|file| {
-            let text = std::fs::read_to_string(file)
-                .unwrap()
-                .replace("\r\n", "\n");
-            let digest: String = Sha256::digest(text.as_bytes())
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect();
-            format!("{digest}  {}", file.file_name().unwrap().to_string_lossy())
-        })
-        .collect()
-}
-
 /// A file name no other regeneration shares: the reason's words plus a hash of the whole reason.
 fn change_file_name(reason: &str) -> String {
     let slug: String = reason
@@ -436,12 +417,13 @@ fn regenerate(reason: &str) {
         text.push('\n');
         std::fs::write(&file, text).unwrap();
     }
-    let mut digests = fixture_digest_lines().join("\n");
-    digests.push('\n');
-    std::fs::write(contract_dir().join(DIGESTS), digests).unwrap();
     let changes = contract_dir().join("changes");
     std::fs::create_dir_all(&changes).unwrap();
-    std::fs::write(changes.join(change_file_name(reason)), format!("{reason}\n")).unwrap();
+    std::fs::write(
+        changes.join(change_file_name(reason)),
+        format!("{reason}\n"),
+    )
+    .unwrap();
 }
 
 #[cfg(feature = "foma-tools")]
@@ -474,12 +456,10 @@ fn motif_contract_fixtures_match_the_shipped_binary() {
                     step["name"].as_str().unwrap()
                 ));
             }
-            // The subset check lets an added `--describe` key through, so this step must equal its pin.
-            if step.get("stdout").and_then(Value::as_str) == Some("describe")
-                && step["expect"] != observed
-            {
+            // A fixture is whatever the regenerate command wrote, so every step must equal its pin: a hand edit that loosens one fails here.
+            if step["expect"] != observed {
                 problems.push(format!(
-                    "{scenario}/{}: the pinned --describe is stale; regenerate it ({REGENERATE})",
+                    "{scenario}/{}: the pin is not what the binary produces; regenerate it ({REGENERATE})",
                     step["name"].as_str().unwrap()
                 ));
             }
@@ -491,31 +471,6 @@ fn motif_contract_fixtures_match_the_shipped_binary() {
          contract change: follow tests/contract/motif/README.md.\n{}",
         problems.len(),
         problems.join("\n")
-    );
-}
-
-#[test]
-fn fixtures_were_changed_only_through_the_regenerate_command() {
-    if std::env::var_os(REGENERATE).is_some() {
-        return;
-    }
-    let recorded: Vec<String> = std::fs::read_to_string(contract_dir().join(DIGESTS))
-        .unwrap()
-        .lines()
-        .map(str::to_owned)
-        .collect();
-    let actual = fixture_digest_lines();
-    let mut stale: Vec<&String> = actual.iter().filter(|l| !recorded.contains(l)).collect();
-    stale.extend(recorded.iter().filter(|l| !actual.contains(l)));
-    assert!(
-        stale.is_empty(),
-        "the fixtures under tests/contract/motif/ do not match {DIGESTS} (differing lines: {stale:?}). \
-         Edit them only by running `{REGENERATE}=\"<reason>\" pg.ps1 -Mode test -Package pg-cli -TestTarget motif_contract --features pg-cli/foma-tools`, \
-         which records the reason under changes/; see tests/contract/motif/README.md."
-    );
-    assert!(
-        std::fs::read_dir(contract_dir().join("changes")).is_ok_and(|d| d.count() > 0),
-        "tests/contract/motif/changes/ records at least the initial fixtures"
     );
 }
 

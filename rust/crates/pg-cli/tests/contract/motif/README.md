@@ -30,7 +30,7 @@ A failure here means Motif would break. Either undo the change or make it a deli
 2. Regenerate: `MOTIF_CONTRACT_REGENERATE="<reason, naming the fragment>"` set, then
    `pwsh -NoProfile -File rust/tools/pg.ps1 -Mode test -Package pg-cli -TestTarget motif_contract --features pg-cli/foma-tools`
    (the comparison runs only in a `foma-tools` build, the feature set of the shipped binary: `--describe` reports `screenPrefilter` from what was compiled in, and the pin is the release value).
-   It refuses to run when `CI` is set. It rewrites every `expect`, refreshes each fixture's line in `fixtures.sha256` and writes the reason to its own file under `changes/`. Nothing is appended to a shared file, so two PRs that change different fixtures merge without a conflict.
+   It refuses to run when `CI` is set. It rewrites every `expect`, writes the reason to its own file under `changes/`. Nothing is appended to a shared file, so two PRs that change different fixtures merge without a conflict.
 3. Review the fixture diff as the contract diff. Editing a fixture by hand fails
-   `fixtures_were_changed_only_through_the_regenerate_command`; adding a step means writing its argv,
+   `motif_contract_fixtures_match_the_shipped_binary`, which requires every step to equal its pin; adding a step means writing its argv,
    then regenerating.
