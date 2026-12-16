@@ -2134,7 +2134,7 @@ export interface StemsBatch {
  */
 export interface StemsAnswer {
   /**
-   * A proposal: one choice per stem, every one found (at most `limit` when the request names it), best first: fewest morphemes, then the most entries in its best class, then the class id, then the stem. A preview: the one stem, with the one class, when the word parses with them, else empty.
+   * A proposal: one choice per stem, every one found (at most `limit` when the request names it), best first by the score of its best row, then the class id, then the stem. A preview: the one stem, with the one class, when the word parses with them, else empty.
    */
   choices: StemChoice[];
   /**
@@ -2172,7 +2172,7 @@ export interface StemsAnswer {
  */
 export interface StemChoice {
   /**
-   * The classes under which the word parses with this stem, best first (fewest morphemes, then the class most entries have, then the class id), as the roots file (`LexiconDocument.signatures`) holds each so the entry can be written as it is. Saving writes one of them; the host picks. Never empty. A proposal stopped early by `limit` may list fewer classes for its stem than a full search finds.
+   * The classes under which the word parses with this stem, best first by the row score (see `stems_rank`: morphemes, class size, how root-like the stem looks), as the roots file (`LexiconDocument.signatures`) holds each so the entry can be written as it is. Saving writes one of them; the host picks. Never empty. A proposal stopped early by `limit` may list fewer classes for its stem than a full search finds.
    */
   classes: StemClass[];
   /**
@@ -2217,7 +2217,7 @@ export interface StemParse {
  */
 export interface StemsPreview {
   /**
-   * A proposal: one choice per stem, every one found (at most `limit` when the request names it), best first: fewest morphemes, then the most entries in its best class, then the class id, then the stem. A preview: the one stem, with the one class, when the word parses with them, else empty.
+   * A proposal: one choice per stem, every one found (at most `limit` when the request names it), best first by the score of its best row, then the class id, then the stem. A preview: the one stem, with the one class, when the word parses with them, else empty.
    */
   choices: StemChoice[];
   /**
