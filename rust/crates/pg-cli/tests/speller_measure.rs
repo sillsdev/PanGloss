@@ -707,6 +707,9 @@ impl Drop for Serve {
     }
 }
 
+/// One typo's outcome for an arm: its index, top-1 and top-5 hits and latency in ms.
+type PerTypo = (usize, bool, bool, f64);
+
 #[derive(Default)]
 struct Tier {
     n: usize,
@@ -722,7 +725,7 @@ struct Tier {
     /// Sum of `candidatesMade`, the edits a costed search generated and priced.
     made: u64,
     /// Per typo, in the order asked: its index, top-1 and top-5 hits and latency, for paired differences between arms.
-    per_typo: Vec<(usize, bool, bool, f64)>,
+    per_typo: Vec<PerTypo>,
     more_behind: usize,
     skipped: usize,
     tried: u64,
@@ -1218,9 +1221,9 @@ fn arm_label(r: &GrammarRow) -> String {
 
 /// One row of paired differences: the typos both arms answered, the mean top-1 difference with its 95% interval, each arm's top-1 standard error, top-5 typos gained and lost, and the p50 change; judged only when neither arm stopped on the deadline or the work cap for 2% or more of its requests.
 fn paired_row(name: &str, stream: &str, edits: &str, a: &Tier, b: &Tier) -> String {
-    let by_index: std::collections::HashMap<usize, &(usize, bool, bool, f64)> =
+    let by_index: std::collections::HashMap<usize, &PerTypo> =
         a.per_typo.iter().map(|t| (t.0, t)).collect();
-    let pairs: Vec<(&(usize, bool, bool, f64), &(usize, bool, bool, f64))> = b
+    let pairs: Vec<(&PerTypo, &PerTypo)> = b
         .per_typo
         .iter()
         .filter_map(|t| by_index.get(&t.0).map(|u| (*u, t)))
@@ -1250,6 +1253,14 @@ fn paired_row(name: &str, stream: &str, edits: &str, a: &Tier, b: &Tier) -> Stri
     let (p50a, p50b) = (p50(a), p50(b));
     let stopped = |t: &Tier| (t.deadline + t.work_cap) as f64 / t.n.max(1) as f64;
     let judged = stopped(a) < 0.02 && stopped(b) < 0.02;
+    let per = |sum: u64, t: &Tier| sum / t.n.max(1) as u64;
+    let tried = format!(
+        "{} / {}, verified {} / {}",
+        per(a.tried, a),
+        per(b.tried, b),
+        per(a.verified, a),
+        per(b.verified, b)
+    );
     format!(
         "| {name} | {stream} | {edits} | {} | {mean:+.1} ({:+.1} to {:+.1}) | {:.1} / {:.1} | {gained} / {lost} | {:+.1}% | {} / {} | {} | {} | {} |\n",
         pairs.len(),
@@ -1261,13 +1272,7 @@ fn paired_row(name: &str, stream: &str, edits: &str, a: &Tier, b: &Tier) -> Stri
         pct(a.deadline + a.work_cap, a.n),
         pct(b.deadline + b.work_cap, b.n),
         b.made / b.n.max(1) as u64,
-        format!(
-            "{} / {}, verified {} / {}",
-            a.tried / a.n.max(1) as u64,
-            b.tried / b.n.max(1) as u64,
-            a.verified / a.n.max(1) as u64,
-            b.verified / b.n.max(1) as u64
-        ),
+        tried,
         if judged { "yes" } else { "no" },
     )
 }
