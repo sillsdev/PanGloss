@@ -1,3 +1,3 @@
 adds the morpheme-stats command (#1338)
 
-Fixtures: 
+Fixtures: describe.json
