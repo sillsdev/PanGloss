@@ -63,7 +63,9 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     let kmx_flags = ["--kmx-id", "--kmx-version", "--kmx-report"];
     if kmx_path.is_none() {
         if let Some(flag) = kmx_flags.iter().find(|f| parsed.value(f).is_some()) {
-            return Err(crate::cli_error::bad_request(format!("{flag} goes with --kmx only")));
+            return Err(crate::cli_error::bad_request(format!(
+                "{flag} goes with --kmx only"
+            )));
         }
     }
     let request = KeyboardCostTableRequest {
@@ -97,8 +99,8 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     }
     .map_err(refused)?;
     if let (Some(path), Some(report)) = (parsed.value("--kmx-report"), &answer.kmx) {
-        let text = serde_json::to_string(report)
-            .map_err(|e| crate::cli_error::typed("internal", e))?;
+        let text =
+            serde_json::to_string(report).map_err(|e| crate::cli_error::typed("internal", e))?;
         std::fs::write(path, format!("{text}\n"))
             .map_err(|e| crate::cli_error::typed("output_unwritable", format!("{path}: {e}")))?;
     }

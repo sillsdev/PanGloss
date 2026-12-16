@@ -13,7 +13,14 @@ use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
 pub const MAX_KMX_BYTES: usize = pg_keyboard::MAX_KMX_BYTES;
 const VERSION: u32 = 1;
 const REQUEST_FIELDS: [&str; 5] = ["layout", "language", "kmx", "keyboardId", "keyboardVersion"];
-const ANSWER_FIELDS: [&str; 6] = ["costTable", "layout", "layoutName", "chosenBy", "uncertain", "kmx"];
+const ANSWER_FIELDS: [&str; 6] = [
+    "costTable",
+    "layout",
+    "layoutName",
+    "chosenBy",
+    "uncertain",
+    "kmx",
+];
 const ERROR_CODES: [&str; 3] = ["bad_request", "unknown_keyboard", "internal"];
 /// The longest `layout` or `language` the op reads, in characters; a longer one cannot name anything.
 const MAX_NAME_CHARS: usize = 64;
@@ -59,7 +66,10 @@ impl OpRequest for KeyboardCostTableRequest {
                 }
             }
         }
-        for (field, value) in [("keyboardId", &self.keyboard_id), ("keyboardVersion", &self.keyboard_version)] {
+        for (field, value) in [
+            ("keyboardId", &self.keyboard_id),
+            ("keyboardVersion", &self.keyboard_version),
+        ] {
             if let Some(refusal) = value.as_deref().and_then(|t| name_refusal(field, t)) {
                 return Err(refusal);
             }
@@ -184,8 +194,16 @@ fn recovery(report: &pg_keyboard::KmxReport) -> KmxRecovery {
     }
     KmxRecovery {
         keys_recovered: report.keys_recovered,
-        layers_recovered: report.layers_recovered.iter().map(|l| layer_name(*l)).collect(),
-        layers_not_recovered: report.layers_not_recovered.iter().map(|l| layer_name(*l)).collect(),
+        layers_recovered: report
+            .layers_recovered
+            .iter()
+            .map(|l| layer_name(*l))
+            .collect(),
+        layers_not_recovered: report
+            .layers_not_recovered
+            .iter()
+            .map(|l| layer_name(*l))
+            .collect(),
         deadkey_rules: report.deadkey_rules,
         context_rules: report.context_rules,
         other_skipped_rules: report.other_skipped_rules,
@@ -209,7 +227,11 @@ fn unknown(field: &str, name: &str, hint: String) -> ErrorBody {
 
 /// The op's whole behaviour; the CLI twin calls this too. It reads nothing from a session.
 pub fn answer(request: &KeyboardCostTableRequest) -> Result<KeyboardCostTableAnswer, ErrorBody> {
-    if let (Some(text), Some(id), Some(version)) = (&request.kmx, &request.keyboard_id, &request.keyboard_version) {
+    if let (Some(text), Some(id), Some(version)) = (
+        &request.kmx,
+        &request.keyboard_id,
+        &request.keyboard_version,
+    ) {
         let bytes = pg_keyboard::decode_base64(text).map_err(kmx_refused)?;
         return answer_kmx(&bytes, id, version);
     }
@@ -275,7 +297,9 @@ pub fn name_refusal(field: &str, text: &str) -> Option<String> {
         return Some(format!("\"{field}\" must not be empty"));
     }
     if text.chars().count() > MAX_NAME_CHARS {
-        return Some(format!("\"{field}\" must be at most {MAX_NAME_CHARS} characters"));
+        return Some(format!(
+            "\"{field}\" must be at most {MAX_NAME_CHARS} characters"
+        ));
     }
     text.chars()
         .any(|c| c.is_control() || c == '@')

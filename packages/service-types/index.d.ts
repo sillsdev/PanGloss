@@ -589,6 +589,18 @@ export type Request =
        */
       id: string;
       /**
+       * The keyboard's id (`sil_cameroon_qwerty`), for the table's `source` (`keyman:<id>@<version>`). Only with `kmx`. Not `id`, which is the request's correlation id.
+       */
+      keyboardId?: string | null;
+      /**
+       * The keyboard's version (`6.1.3`), for the table's `source`. Only with `kmx`.
+       */
+      keyboardVersion?: string | null;
+      /**
+       * A compiled Keyman keyboard (`.kmx`) as standard padded base64, at most 512 KiB decoded. The caller unzips a `.kmp`; PanGloss never reads one. Needs `id` and `version`; not with `layout` or `language`. Base, Shift and AltGr plain-key rules are read; deadkeys and multi-key sequences are skipped and counted in the answer's `kmx`.
+       */
+      kmx?: string | null;
+      /**
        * A BCP 47 tag; PanGloss picks that language's default layout (full tag, then language-region, then language). Not with `layout`. A tag with no layout is `unknown_keyboard`.
        */
       language?: string | null;
@@ -838,7 +850,7 @@ export type Verdict = "yes" | "no" | "undecided";
 /**
  * What picked the layout.
  */
-export type ChosenBy = "layout" | "language" | "default";
+export type ChosenBy = "layout" | "language" | "kmx" | "default";
 /**
  * The closed set of error codes; one table with `docs/formats/error.md`. Adding a code is additive.
  */
@@ -2432,6 +2444,10 @@ export interface KeyboardCostTableAnswer {
    */
   costTable: CostTableWire;
   /**
+   * What was read from a `kmx`; absent for the other picks.
+   */
+  kmx?: KmxRecovery | null;
+  /**
    * The layout id the table was built from.
    */
   layout: string;
@@ -2440,9 +2456,42 @@ export interface KeyboardCostTableAnswer {
    */
   layoutName: string;
   /**
-   * A `language` pick the map marks as a guess a person should confirm; always false for `layout` and the default.
+   * A `language` pick the map marks as a guess a person should confirm; always false for `layout`, `kmx` and the default.
    */
   uncertain: boolean;
+}
+/**
+ * What the `.kmx` reader recovered and left out.
+ */
+export interface KmxRecovery {
+  /**
+   * Rules that need earlier keystrokes, skipped.
+   */
+  contextRules: number;
+  /**
+   * Rules that type a deadkey (slice 5 reads these), skipped.
+   */
+  deadkeyRules: number;
+  /**
+   * Keys (layer and ISO position) a rule of the file typed; keys with no rule type their US character and are not counted.
+   */
+  keysRecovered: number;
+  /**
+   * Layers no rule filled. Base and Shift still type their US characters; AltGr layers are empty.
+   */
+  layersNotRecovered: string[];
+  /**
+   * Layers with at least one recovered key (`base`, `shift`, `altgr`, `altgr-shift`).
+   */
+  layersRecovered: string[];
+  /**
+   * One plain sentence per thing left out.
+   */
+  notes: string[];
+  /**
+   * Rules skipped for another reason: Caps Lock state, an unmodelled modifier, a key with no ISO position, a mnemonic rule, an output of several graphemes.
+   */
+  otherSkippedRules: number;
 }
 /**
  * A refusal or a failure. A stopped but honest run is a `result`, never this.

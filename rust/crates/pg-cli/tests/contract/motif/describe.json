@@ -247,6 +247,22 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--kmx",
+                  "takes_value": true
+                },
+                {
+                  "name": "--kmx-id",
+                  "takes_value": true
+                },
+                {
+                  "name": "--kmx-version",
+                  "takes_value": true
+                },
+                {
+                  "name": "--kmx-report",
+                  "takes_value": true
+                },
+                {
                   "name": "--out",
                   "takes_value": true
                 },
@@ -1744,7 +1760,8 @@
                   "layout",
                   "layoutName",
                   "chosenBy",
-                  "uncertain"
+                  "uncertain",
+                  "kmx"
                 ],
                 "cliTwin": "keyboard-cost-table",
                 "default": "en-windows",
@@ -1998,7 +2015,10 @@
                 "readOnly": true,
                 "request": [
                   "layout",
-                  "language"
+                  "language",
+                  "kmx",
+                  "keyboardId",
+                  "keyboardVersion"
                 ],
                 "serveOnly": false,
                 "tableFormat": {

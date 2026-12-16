@@ -224,14 +224,41 @@ fn a_kmx_gives_the_same_table_in_serve_and_the_cli() {
 fn the_cli_refuses_a_bad_kmx_invocation() {
     let missing = std::env::temp_dir().join("no-such-keyboard.kmx");
     let not_kmx = std::env::temp_dir().join(format!("not-kmx-{}.kmx", std::process::id()));
-    std::fs::write(&not_kmx, b"hello, this is no keyboard, only some text bytes of padding..............").unwrap();
+    std::fs::write(
+        &not_kmx,
+        b"hello, this is no keyboard, only some text bytes of padding..............",
+    )
+    .unwrap();
     for args in [
         vec!["--kmx", CAMEROON],
         vec!["--kmx", CAMEROON, "--kmx-id", "k"],
         vec!["--kmx-id", "k"],
-        vec!["--kmx", CAMEROON, "--kmx-id", "k", "--kmx-version", "1", "--layout", "en-windows"],
-        vec!["--kmx", missing.to_str().unwrap(), "--kmx-id", "k", "--kmx-version", "1"],
-        vec!["--kmx", not_kmx.to_str().unwrap(), "--kmx-id", "k", "--kmx-version", "1"],
+        vec![
+            "--kmx",
+            CAMEROON,
+            "--kmx-id",
+            "k",
+            "--kmx-version",
+            "1",
+            "--layout",
+            "en-windows",
+        ],
+        vec![
+            "--kmx",
+            missing.to_str().unwrap(),
+            "--kmx-id",
+            "k",
+            "--kmx-version",
+            "1",
+        ],
+        vec![
+            "--kmx",
+            not_kmx.to_str().unwrap(),
+            "--kmx-id",
+            "k",
+            "--kmx-version",
+            "1",
+        ],
     ] {
         let mut full = args.clone();
         full.push("--json");

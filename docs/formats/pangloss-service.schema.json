@@ -650,8 +650,13 @@
           "type": "string"
         },
         {
+          "const": "kmx",
+          "description": "The request's `kmx`.",
+          "type": "string"
+        },
+        {
           "const": "default",
-          "description": "The request named neither: US QWERTY.",
+          "description": "The request named none: US QWERTY.",
           "type": "string"
         }
       ]
@@ -1753,6 +1758,17 @@
           ],
           "description": "The table, ready for `suggest`'s `costTable`."
         },
+        "kmx": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/KmxRecovery"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What was read from a `kmx`; absent for the other picks."
+        },
         "layout": {
           "description": "The layout id the table was built from.",
           "type": "string"
@@ -1762,7 +1778,7 @@
           "type": "string"
         },
         "uncertain": {
-          "description": "A `language` pick the map marks as a guess a person should confirm; always false for `layout` and the default.",
+          "description": "A `language` pick the map marks as a guess a person should confirm; always false for `layout`, `kmx` and the default.",
           "type": "boolean"
         }
       },
@@ -1772,6 +1788,66 @@
         "layoutName",
         "chosenBy",
         "uncertain"
+      ],
+      "type": "object"
+    },
+    "KmxRecovery": {
+      "description": "What the `.kmx` reader recovered and left out.",
+      "properties": {
+        "contextRules": {
+          "description": "Rules that need earlier keystrokes, skipped.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "deadkeyRules": {
+          "description": "Rules that type a deadkey (slice 5 reads these), skipped.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "keysRecovered": {
+          "description": "Keys (layer and ISO position) a rule of the file typed; keys with no rule type their US character and are not counted.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "layersNotRecovered": {
+          "description": "Layers no rule filled. Base and Shift still type their US characters; AltGr layers are empty.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "layersRecovered": {
+          "description": "Layers with at least one recovered key (`base`, `shift`, `altgr`, `altgr-shift`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "notes": {
+          "description": "One plain sentence per thing left out.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "otherSkippedRules": {
+          "description": "Rules skipped for another reason: Caps Lock state, an unmodelled modifier, a key with no ISO position, a mnemonic rule, an output of several graphemes.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "keysRecovered",
+        "layersRecovered",
+        "layersNotRecovered",
+        "deadkeyRules",
+        "contextRules",
+        "otherSkippedRules",
+        "notes"
       ],
       "type": "object"
     },
@@ -4033,11 +4109,35 @@
         },
         {
           "additionalProperties": false,
-          "description": "A `keyboardCostTable` request: at most one of `layout` and `language`; neither means US QWERTY. The wasm and ffi builds lack the op and answer `unknown_op`.",
+          "description": "A `keyboardCostTable` request: at most one of `layout`, `language` and `kmx`; none means US QWERTY. The wasm and ffi builds lack the op and answer `unknown_op`.",
           "properties": {
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
+            },
+            "keyboardId": {
+              "default": null,
+              "description": "The keyboard's id (`sil_cameroon_qwerty`), for the table's `source` (`keyman:<id>@<version>`). Only with `kmx`. Not `id`, which is the request's correlation id.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "keyboardVersion": {
+              "default": null,
+              "description": "The keyboard's version (`6.1.3`), for the table's `source`. Only with `kmx`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kmx": {
+              "default": null,
+              "description": "A compiled Keyman keyboard (`.kmx`) as standard padded base64, at most 512 KiB decoded. The caller unzips a `.kmp`; PanGloss never reads one. Needs `id` and `version`; not with `layout` or `language`. Base, Shift and AltGr plain-key rules are read; deadkeys and multi-key sequences are skipped and counted in the answer's `kmx`.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "language": {
               "default": null,

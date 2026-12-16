@@ -240,14 +240,20 @@ fn a_kmx_answers_its_table_and_says_what_it_recovered() {
 
 #[test]
 fn a_keyboard_with_no_plain_rules_names_what_it_could_not_recover() {
-    let answer = op(&session(), json!({"kmx": base64(IPA), "keyboardId": "sil_ipa", "keyboardVersion": "2"}));
+    let answer = op(
+        &session(),
+        json!({"kmx": base64(IPA), "keyboardId": "sil_ipa", "keyboardVersion": "2"}),
+    );
     assert_eq!(answer["type"], "result", "{answer}");
     assert_eq!(answer["kmx"]["keysRecovered"], 0);
     assert_eq!(
         answer["kmx"]["layersNotRecovered"],
         json!(["base", "shift", "altgr", "altgr-shift"])
     );
-    assert!(answer["kmx"]["notes"].as_array().unwrap().len() >= 2, "{answer}");
+    assert!(
+        answer["kmx"]["notes"].as_array().unwrap().len() >= 2,
+        "{answer}"
+    );
 }
 
 #[test]

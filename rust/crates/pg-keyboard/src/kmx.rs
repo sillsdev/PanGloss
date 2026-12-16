@@ -1,5 +1,5 @@
-//! A reader for the base, Shift and AltGr layers of a compiled Keyman keyboard (`.kmx`), written from keymanapp/keyman
-//! `docs/file-formats/kmx-file-format.md` (`COMP_KEYBOARD`, `COMP_GROUP`, `COMP_KEY`). No third-party code is adapted.
+//! A reader for the base, Shift and AltGr layers of a compiled Keyman keyboard (`.kmx`), written from the keymanapp/keyman
+//! kmx file-format document (`COMP_KEYBOARD`, `COMP_GROUP`, `COMP_KEY`). No third-party code is adapted.
 //!
 //! The bytes are untrusted. The input is capped ([`MAX_KMX_BYTES`]), every offset and count is checked against the file
 //! before it is followed, every loop is bounded by what the file can hold, and nothing is allocated from a length field.
@@ -252,9 +252,10 @@ pub fn read_kmx(data: &[u8], id: &str, version: &str) -> Result<KmxKeyboard, Kmx
                 report.other_skipped_rules += 1;
                 continue;
             };
-            let slot = layers.entry(layer).or_default();
-            if !slot.contains_key(&iso) {
-                slot.insert(iso, typed);
+            if let std::collections::btree_map::Entry::Vacant(v) =
+                layers.entry(layer).or_default().entry(iso)
+            {
+                v.insert(typed);
                 report.keys_recovered += 1;
             }
         }
@@ -301,7 +302,7 @@ pub fn decode_base64(text: &str) -> Result<Vec<u8>, KmxError> {
             "the keyboard is larger than {MAX_KMX_BYTES} bytes once decoded"
         ));
     }
-    if bytes.len() % 4 != 0 {
+    if !bytes.len().is_multiple_of(4) {
         return bad("the base64 text is not padded to a multiple of 4 characters");
     }
     let value = |c: u8| -> Result<u32, KmxError> {
@@ -319,7 +320,7 @@ pub fn decode_base64(text: &str) -> Result<Vec<u8>, KmxError> {
     };
     let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
     let chunks = bytes.len() / 4;
-    for (i, quad) in bytes.chunks_exact(4).enumerate() {
+    for (i, quad) in bytes.as_chunks::<4>().0.iter().enumerate() {
         let pad = if i + 1 == chunks {
             quad.iter().rev().take_while(|&&c| c == b'=').count()
         } else {
