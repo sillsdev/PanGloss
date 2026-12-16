@@ -54,8 +54,7 @@ pub fn scan_runs(text: &str, forming: &[bool], joining: Joining) -> Vec<Occurren
                 Joining::JoinersAndHyphens => {
                     joins_words(chars[i].1) || HYPHENS.contains(&chars[i].1)
                 }
-            }
-                && i > 0
+            } && i > 0
                 && forming[i - 1]
                 && forming.get(i + 1).copied().unwrap_or(false))
     };
@@ -94,7 +93,10 @@ mod tests {
     }
 
     fn words(text: &str, p: &SegmentationProfile) -> Vec<String> {
-        segment_words(text, p, Joining::Joiners).into_iter().map(|o| o.text).collect()
+        segment_words(text, p, Joining::Joiners)
+            .into_iter()
+            .map(|o| o.text)
+            .collect()
     }
 
     #[test]

@@ -15,7 +15,9 @@ pub use detect::{
     MIN_NGRAM_COVERAGE_PERCENT, MIN_NGRAM_MARGIN_PERCENT,
 };
 pub use dictionary::{DictionaryIdentity, DictionaryPack};
-pub use segment::{is_word_forming, joins_words, scan_runs, segment_words, Joining, HYPHENS, JOINERS};
+pub use segment::{
+    is_word_forming, joins_words, scan_runs, segment_words, Joining, HYPHENS, JOINERS,
+};
 use serde::{Deserialize, Serialize};
 pub use statistics::{LanguageCounts, Pair, Statistics};
 pub use text::{

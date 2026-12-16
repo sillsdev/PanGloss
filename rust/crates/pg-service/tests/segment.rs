@@ -384,7 +384,10 @@ fn hyphens_join_only_when_asked_and_offsets_stay_in_the_original_text() {
         let text = "rata-rata a--b -a b- a-b-c \u{1d49c}-\u{1d49c} a\u{2013}b";
         // Absent and "end" are today's output.
         let absent = ask(s, json!({"mode":"words","text":text}));
-        assert_eq!(absent, ask(s, json!({"mode":"words","text":text,"hyphens":"end"})));
+        assert_eq!(
+            absent,
+            ask(s, json!({"mode":"words","text":text,"hyphens":"end"}))
+        );
         assert_eq!(words(&absent)[0], (0, 4, "rata".to_string()));
         let r = ask(s, json!({"mode":"words","text":text,"hyphens":"join"}));
         assert_eq!(
@@ -402,7 +405,10 @@ fn hyphens_join_only_when_asked_and_offsets_stay_in_the_original_text() {
             ]
         );
         // NFD text: the combining mark is a letter, so the hyphen sits between two word-forming characters.
-        let r = ask(s, json!({"mode":"words","text":"e\u{301}-e\u{301}","hyphens":"join"}));
+        let r = ask(
+            s,
+            json!({"mode":"words","text":"e\u{301}-e\u{301}","hyphens":"join"}),
+        );
         assert_eq!(words(&r), [(0, 5, "e\u{301}-e\u{301}".to_string())]);
     });
 }
