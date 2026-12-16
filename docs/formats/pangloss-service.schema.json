@@ -4433,6 +4433,11 @@
           "const": "ignored",
           "description": "The person asked for this word not to be flagged: it is neither right nor wrong, and nothing is offered for it.",
           "type": "string"
+        },
+        {
+          "const": "other-script",
+          "description": "The grammar rejects the word and every letter of it is in a script the language does not use, with no look-alike swap that makes it a word (a foreign word, not a misspelling).",
+          "type": "string"
         }
       ]
     },

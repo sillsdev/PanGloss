@@ -716,7 +716,15 @@ export type Source = "grammar" | "dictionary" | "fieldworks" | "wordlist";
  * `misspelled` and `incomplete`; the others describe a span or a text, and are the vocabulary's, not this module's.
  */
 export type Status =
-  "accepted" | "misspelled" | "unknown-language" | "mixed" | "incomplete" | "skipped" | "wrong-script" | "ignored";
+  | "accepted"
+  | "misspelled"
+  | "unknown-language"
+  | "mixed"
+  | "incomplete"
+  | "skipped"
+  | "wrong-script"
+  | "ignored"
+  | "other-script";
 /**
  * What one language's search came to.
  */
