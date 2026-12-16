@@ -20,9 +20,9 @@ use super::check::CaseForm;
 use super::suggest::{limit_code, DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS, MAX_WORD_CHARS};
 use crate::bounds::Bounds;
 use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
+use crate::morpheme_stats::Training;
 use crate::session::Session;
 use crate::StopReason;
-use crate::morpheme_stats::Training;
 
 const VERSION: u32 = 1;
 const REQUEST_FIELDS: [&str; 6] = ["words", "limit", "word", "stem", "class", "timeoutMs"];
@@ -328,6 +328,8 @@ struct Run<'a> {
     timeout: Duration,
     stop: Option<StopReason>,
     limits: Vec<String>,
+    /// The counts the request holds, one snapshot for all its words.
+    training: Option<&'a Training>,
 }
 
 impl Run<'_> {
@@ -530,7 +532,6 @@ fn propose(
     form: CaseForm,
     limit: Option<usize>,
     morpher: &Morpher,
-    training: Option<&Training>,
 ) -> Result<StemsAnswer, ErrorBody> {
     let answer = |run: &Run<'_>,
                   status,
@@ -588,7 +589,7 @@ fn propose(
         }
         let parse = stem_parse(session, &stem, analysis);
         let key = (stem.clone(), class.id.clone());
-        let affix_cost = affix_cost(training, analysis);
+        let affix_cost = affix_cost(run.training, analysis);
         if best.get(&key).is_some_and(|kept| {
             (kept.parse.morphemes.len(), kept.affix_cost) <= (parse.morphemes.len(), affix_cost)
         }) {
@@ -754,6 +755,8 @@ pub(crate) fn run(
     request: &StemsRequest,
     bounds: &Bounds,
 ) -> Result<StemsBody, ErrorBody> {
+    // One snapshot of the counts serves every word of the request.
+    let training = session.training();
     let started = Instant::now();
     let timeout = Duration::from_millis(request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
     let new_run = || Run {
@@ -762,6 +765,7 @@ pub(crate) fn run(
         timeout,
         stop: None,
         limits: Vec::new(),
+        training: training.as_deref(),
     };
     // A grammar that cannot hold a lexicon is refused before any parse is spent on it.
     let lexicon = session.lexicon().map_err(lexicon_error)?;
@@ -780,8 +784,6 @@ pub(crate) fn run(
     let wildcards = lexicon
         .wildcard_morpher(MAX_WILDCARD_SYNTH)
         .map_err(lexicon_error)?;
-    // One snapshot of the counts serves every word of the request.
-    let training = session.training();
     let mut results = Vec::with_capacity(words.len());
     let mut stop = None;
     for text in words {
@@ -798,7 +800,7 @@ pub(crate) fn run(
         }
         let nfd: String = text.nfd().collect();
         let (word, form) = searched_form(&mut run, &morpher, &nfd);
-        let answer = propose(session, lexicon, &mut run, &word, form, limit, &wildcards, training.as_deref())?;
+        let answer = propose(session, lexicon, &mut run, &word, form, limit, &wildcards)?;
         // A word cut short by the request's own deadline or a cancel is not finished: the client resumes at it.
         if matches!(run.stop, Some(StopReason::Deadline | StopReason::Cancelled)) {
             match run.request_ended() {
