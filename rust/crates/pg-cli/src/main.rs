@@ -91,6 +91,7 @@ mod test_scratch;
 #[cfg(test)]
 mod test_support;
 mod without;
+mod worker;
 use output_paths::{
     path_key, reject_analysis_path_collisions, reject_frozen_stats_path_collisions,
     reject_tsv_path_collisions, same_path,
@@ -396,13 +397,7 @@ fn main() -> ExitCode {
             }
         };
     }
-    // The analysis cascade recurses to the depth of a word's unapplication chain, which on heavy corpus words exceeds the default 8 MiB main-thread stack, so the whole batch runs on a worker thread with a generous stack.
-    std::thread::Builder::new()
-        .stack_size(pg_service::WORKER_STACK_BYTES)
-        .spawn(run)
-        .expect("spawn worker")
-        .join()
-        .expect("worker panicked")
+    worker::run_on_worker(run)
 }
 
 fn run() -> ExitCode {
