@@ -40,11 +40,17 @@ fn batch_into_a_reader_that_closes_after_one_line_exits_quietly() {
 /// The release smoke step runs `pangloss --version | head -n 1` under `set -o pipefail`.
 #[test]
 fn version_piped_into_head_passes_under_pipefail() {
-    let status = Command::new("bash")
+    let output = Command::new("bash")
         .arg("-c")
         .arg(r#"set -euo pipefail; out="$("$0" --version | head -n 1)"; [[ "$out" == pangloss\ * ]]"#)
         .arg(env!("CARGO_BIN_EXE_pangloss"))
-        .status()
+        .stderr(Stdio::piped())
+        .output()
         .unwrap();
-    assert!(status.success());
+    let status = output.status;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        status.success(),
+        "exit status {status:?} (141 = the CLI died of SIGPIPE), stderr: {stderr}"
+    );
 }
