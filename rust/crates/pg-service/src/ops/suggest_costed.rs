@@ -41,6 +41,7 @@ impl Search<'_> {
             },
         );
         let (edit1, edit2): (Vec<Candidate>, Vec<Candidate>) = if split {
+            self.made += first.generated;
             (first.candidates, Vec::new())
         } else {
             self.note_pool(&first);
@@ -67,6 +68,7 @@ impl Search<'_> {
             Instant::now() + self.remaining() / 2,
             self.verified,
         );
+        let first_made = self.made;
         let pool = candidates::costed(
             word,
             alphabet,
@@ -79,6 +81,8 @@ impl Search<'_> {
                     || generation_cut(verified)
             },
         );
+        // The pool made edit-1 again; `made` already has it from the first pool.
+        self.made = self.made.saturating_sub(first_made);
         self.note_pool(&pool);
         let (edit1, edit2): (Vec<Candidate>, Vec<Candidate>) =
             pool.candidates.into_iter().partition(|c| c.edits == 1);

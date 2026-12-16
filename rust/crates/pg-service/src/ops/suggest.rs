@@ -24,7 +24,7 @@ use crate::verdict::Status;
 use crate::{ScriptChange, Source, StopReason};
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 9] = [
+const REQUEST_FIELDS: [&str; 8] = [
     "word",
     "languages",
     "maxSuggestions",
@@ -33,7 +33,6 @@ const REQUEST_FIELDS: [&str; 9] = [
     "costTable",
     "maxCost",
     "firstAnswerMs",
-    "maxCandidates",
 ];
 const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
 /// Longest word, in characters, a request may name; edit candidates grow with its length.
@@ -50,8 +49,6 @@ pub const MAX_TIMEOUT_MS: u64 = 10_000;
 pub const DEFAULT_TIMEOUT_MS: u64 = 1_000;
 /// The largest `maxCost`: two edits at the table's largest cost.
 pub const MAX_MAX_COST: f64 = 2.0 * cost_table::MAX_COST;
-/// The largest `maxCandidates`.
-pub const MAX_CANDIDATES: u64 = 1_000_000_000;
 /// Candidates screened and then verified as one batch.
 const CHUNK: usize = 64;
 
@@ -83,9 +80,6 @@ pub struct SuggestRequest {
     /// Ask for a first answer: after this many milliseconds, if the search is still running, a `partial` frame carries the suggestions found so far (at most `maxSuggestions` per language), `stage` 1, and the final `result` (`stage` 2) follows for the same `id`. Replace the partial's list with the final one, never append: with a `costTable` the final may re-cost, reorder and drop edit-1 suggestions the partial showed; without one each partial list is a prefix of the final. 1 to 9999 and less than `timeoutMs`. Absent means one response. `ready.suggestStaging` says what PanGloss recommends.
     #[serde(default)]
     pub first_answer_ms: Option<u64>,
-    /// A work bound that does not depend on the clock: the search stops with `work_limit` once it has tried this many candidates, and a `costTable` pool stops making edit-2 candidates once it has made this many edits. 1 to 1000000000; absent is no bound. The same request gives the same answer on every run, which `timeoutMs` cannot promise.
-    #[serde(default)]
-    pub max_candidates: Option<u64>,
 }
 
 fn out_of_range(field: &str, least: u64, most: u64) -> String {
@@ -114,7 +108,6 @@ impl OpRequest for SuggestRequest {
         in_range("maxSuggestions", self.max_suggestions, 1, MAX_SUGGESTIONS)?;
         in_range("maxEdits", self.max_edits, 0, MAX_EDITS)?;
         in_range("timeoutMs", self.timeout_ms, 1, MAX_TIMEOUT_MS)?;
-        in_range("maxCandidates", self.max_candidates, 1, MAX_CANDIDATES)?;
         if let Some(table) = &self.cost_table {
             table.validate()?;
         }
@@ -212,10 +205,10 @@ pub struct SuggestGroup {
     pub suggestions: Vec<Suggestion>,
     /// True when every candidate the request allowed was tried.
     pub complete: bool,
-    /// Why the search stopped early: `deadline`, `cancelled`, `max_suggestions`, or `work_limit` (a `costTable` request's candidate pool reached its cap, `cost_candidates_capped`). A pool whose generation ran out of time (`cost_generation_stopped`) says `deadline`.
+    /// Why the search stopped early: `deadline`, `cancelled`, `max_suggestions`, or `work_limit` (the request's `maxWork` candidates were tried or made, or a `costTable` request's candidate pool reached its cap, `cost_candidates_capped`). A pool whose generation ran out of time (`cost_generation_stopped`) says `deadline`, or `cancelled` after a cancel.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<StopReason>,
-    /// What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`, `cost_candidates_capped` (the candidate pool of a `costTable` request reached its cap) and `cost_generation_stopped` (edit-2 generation ran out of half the time left once edit-1 was verified); and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (the edit-1 ball overran its share of the time) or `ball_undecided`.
+    /// What cut a candidate verification or the candidate list short: `capped`, `capture_capped`, `timed_out`, `diacritic_variants_capped`, `cost_candidates_capped` (the candidate pool of a `costTable` request reached its cap) and `cost_generation_stopped` (edit-2 generation ran out of half the time left once edit-1 was verified, was cancelled, or made `maxWork` edits); and why an edit tier fell back to screening candidate by candidate: `ball_capped` (a screen cap), `ball_off_alphabet` (the word, or at two edits an alphabet letter, has no tape symbol), `ball_stopped` (the edit-1 ball overran its share of the time) or `ball_undecided`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limits: Vec<String>,
     /// Candidates the search reached, screened out or verified.
@@ -224,9 +217,9 @@ pub struct SuggestGroup {
     pub verified: u64,
     /// Candidates the screen proved unparsable; 0 on a build without it.
     pub screened_out: u64,
-    /// Edit candidates a `costTable` search made and priced, each with one table lookup; 0 without a table.
+    /// The edit candidates a `costTable` search generated and priced (each with one table lookup), edit-1 once and edit-2 after it: the count `maxWork` bounds. A measurement, absent without a `costTable`.
     #[serde(default, skip_serializing_if = "is_zero")]
-    pub candidates_made: u64,
+    pub work_steps: u64,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -340,7 +333,7 @@ struct Search<'a> {
     found: Vec<Suggestion>,
     limits: Vec<String>,
     tried: u64,
-    /// The request's `maxCandidates`.
+    /// The request's `maxWork`, in candidates generated.
     work: Option<u64>,
     verified: u64,
     screened_out: u64,
@@ -695,7 +688,7 @@ fn search_language(
     let mut search = Search::new(session, bounds, screening, started, timeout, max);
     search.language.clone_from(&language);
     search.max_edits = max_edits;
-    search.work = request.max_candidates;
+    search.work = bounds.requested_work().map(|w| w as u64);
     search.publish();
     let group = |mut search: Search<'_>, status: SuggestStatus| {
         // A word that needs no fix pays no scan.
@@ -730,7 +723,7 @@ fn search_language(
             candidates_tried: search.tried,
             verified: search.verified,
             screened_out: search.screened_out,
-            candidates_made: search.made,
+            work_steps: search.made,
         }
     };
 
@@ -940,7 +933,7 @@ fn run_pooled(
             candidates_tried: 0,
             verified: 0,
             screened_out: 0,
-            candidates_made: 0,
+            work_steps: 0,
         });
     }
     for (language, source) in held {

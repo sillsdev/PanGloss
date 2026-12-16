@@ -433,9 +433,9 @@ fn a_max_cost_request_with_a_spent_timeout_returns_at_once() {
     assert_eq!(search.stop, Some(StopReason::Deadline));
 }
 
-/// `maxCandidates` ends a costed search by count, not by the clock: the same answer every run, and `work_limit` says why.
+/// `maxWork` ends a costed search by count, not by the clock: the same answer every run, and `work_limit` says why.
 #[test]
-fn max_candidates_stops_a_costed_search_by_count() {
+fn max_work_stops_a_costed_search_by_count() {
     let session = session();
     let costing = costing();
     let token = CancelToken::new();
@@ -457,4 +457,27 @@ fn max_candidates_stops_a_costed_search_by_count() {
     assert!(limits.contains(&"cost_generation_stopped".to_string()));
     assert!(!few.is_empty() && few.len() < all.len(), "{few:?}");
     assert_eq!(run(Some(200)).0, few);
+}
+
+/// `workSteps` counts each edit once: the split path (edit-1 pool, then a pool that makes edit-1 again) reports what the one-pool path does.
+#[test]
+fn made_counts_edit_1_once_in_the_split_path() {
+    let session = session();
+    let token = CancelToken::new();
+    let bounds = Bounds::unbounded(&token);
+    let alphabet = super::alphabet_of(&session);
+    let seen = std::collections::HashSet::from(["vom".to_string()]);
+    let made = |max_cost: Option<u64>| {
+        let mut costing = costing();
+        costing.max_cost = max_cost;
+        let mut search = search(&session, &bounds, 50);
+        search.run_costed(("vom", &alphabet, &seen), (&costing, 2), &mut |_| false);
+        search.made
+    };
+    let (split, one_pool) = (
+        made(None),
+        made(Some(crate::cost_table::CostTable::units_of(200.0))),
+    );
+    assert!(split > 100, "{split}");
+    assert_eq!(split, one_pool);
 }
