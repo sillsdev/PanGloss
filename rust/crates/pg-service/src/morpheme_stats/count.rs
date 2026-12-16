@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use pg_parse::{ParseOptions, ParseOutcome};
+use pg_parse::ParseOptions;
 use unicode_normalization::UnicodeNormalization;
 
 use super::document::{Counts, GroupRow, MorphemeRow, MorphemeStats, Totals, SPLIT_SCALE};
