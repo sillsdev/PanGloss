@@ -171,7 +171,7 @@ pub struct StemParse {
 pub struct StemChoice {
     /// The stem, in NFC.
     pub stem: String,
-    /// The classes under which the word parses with this stem, best first (fewest morphemes, then, with counts held, the commonest affixes, then the class most entries have, then the class id), as the roots file (`LexiconDocument.signatures`) holds each so the entry can be written as it is. Saving writes one of them; the host picks. Never empty. A proposal stopped early by `limit` may list fewer classes for its stem than a full search finds.
+    /// The classes under which the word parses with this stem, best first (fewest morphemes, then the class most entries have, then, with counts held, the commonest affixes, then the class id), as the roots file (`LexiconDocument.signatures`) holds each so the entry can be written as it is. Saving writes one of them; the host picks. Never empty. A proposal stopped early by `limit` may list fewer classes for its stem than a full search finds.
     pub classes: Vec<StemClass>,
     /// The parse with the first class.
     pub parse: StemParse,
@@ -262,7 +262,7 @@ pub struct StemsAnswer {
     /// Why there is nothing to add, when `status` is `accepted`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<StemsReason>,
-    /// A proposal: one choice per stem, every one found (at most `limit` when the request names it), best first: fewest morphemes, then (with `morphemeStats` counts held) the affixes the counts say are commonest, then the most entries in its best class, then the class id, then the stem. With no counts held the order is the one without that step. A preview: the one stem, with the one class, when the word parses with them, else empty.
+    /// A proposal: one choice per stem, every one found (at most `limit` when the request names it), best first: fewest morphemes, then the most entries in its best class, then (with `morphemeStats` counts held) the affixes the counts say are commonest, then the class id, then the stem. With no counts held the order is the one without that step. A preview: the one stem, with the one class, when the word parses with them, else empty.
     pub choices: Vec<StemChoice>,
     /// True when the search finished.
     pub complete: bool,
@@ -604,20 +604,20 @@ fn propose(
             },
         );
     }
-    // One choice per stem: its classes ranked best first (fewest morphemes, then the cheapest affixes by the held counts, then the class most entries have, then the class id), the parse of the best. The whole word as the stem is just a stem whose classes are those that parse it whole (#1256). `best` already holds one entry per (stem, class), so two patterns offering the same pair were merged.
+    // One choice per stem: its classes ranked best first (fewest morphemes, then the class most entries have, then the cheapest affixes by the held counts, then the class id), the parse of the best. The whole word as the stem is just a stem whose classes are those that parse it whole (#1256). `best` already holds one entry per (stem, class), so two patterns offering the same pair were merged.
     let mut pairs: Vec<Ranked> = best.into_values().collect();
     pairs.sort_by(|a, b| {
         a.parse
             .morphemes
             .len()
             .cmp(&b.parse.morphemes.len())
-            .then(a.affix_cost.cmp(&b.affix_cost))
             .then(
                 b.class
                     .signature
                     .entry_count
                     .cmp(&a.class.signature.entry_count),
             )
+            .then(a.affix_cost.cmp(&b.affix_cost))
             .then(a.class.signature.id.cmp(&b.class.signature.id))
             .then(a.stem.cmp(&b.stem))
     });

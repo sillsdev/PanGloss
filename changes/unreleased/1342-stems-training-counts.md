@@ -1,0 +1,1 @@
+- `stems` breaks a tie between choices with as many morphemes and as many class entries by how common the affixes are in the `morphemeStats` counts the session holds; with none held the order is as before (#1342)
