@@ -131,7 +131,7 @@ fn table(rng: &mut Rng) -> Value {
     let (mut sub, mut ins, mut del, trans, mut dx, mut xa) =
         (cost(), cost(), cost(), cost(), cost(), cost());
     // One seed in three prices a deletion at the top and everything else at nothing: `dax` to `da` is dear and to `dada` is cheap.
-    if rng.next() % 3 == 0 {
+    if rng.next().is_multiple_of(3) {
         (sub, ins, del, dx, xa) = (0.0, 0.0, 99.0, 0.0, 0.0);
     }
     json!({"schema": "pangloss.costTable", "schemaVersion": 1, "id": "t", "version": "1", "source": "user",
@@ -165,12 +165,12 @@ fn suggestions(reply: &Value) -> Value {
 #[test]
 fn stopping_at_max_gives_the_answer_of_a_search_that_cannot_stop() {
     let session = session();
-    let (mut stopped_early, mut counted) = (0, false);
+    let mut stopped_early = 0;
     for seed in 1..=SEEDS {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let file = weights(&mut rng);
-        let costed = rng.next() % 2 == 0;
-        counted = rng.next() % 2 == 0;
+        let costed = rng.next().is_multiple_of(2);
+        let counted = rng.next().is_multiple_of(2);
         if counted {
             let doc = crate::morpheme_stats::count_texts(
                 &session,
@@ -210,7 +210,6 @@ fn stopping_at_max_gives_the_answer_of_a_search_that_cannot_stop() {
             }
         }
     }
-    let _ = counted;
     assert!(
         stopped_early > 0,
         "no request stopped early: the property saw nothing"
