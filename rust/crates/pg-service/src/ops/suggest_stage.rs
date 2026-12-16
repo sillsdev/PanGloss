@@ -260,6 +260,7 @@ pub(super) fn key_of(session: &Session, request: &SuggestRequest, bounds: &Bound
             .as_ref()
             .map(|table| format!("{}@{}", table.id, table.version)),
         max_cost_bits: request.max_cost.map(f64::to_bits),
+        readings: session.training().is_some(),
         marks: bounds
             .marks()
             .entries()

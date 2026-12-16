@@ -23,6 +23,8 @@ pub struct SuggestKey {
     pub max_edits: u64,
     pub cost_table: Option<String>,
     pub max_cost_bits: Option<u64>,
+    /// Whether the answer carries each suggestion's readings, which it does only while the session holds training counts.
+    pub readings: bool,
     pub marks: Vec<String>,
 }
 
@@ -47,7 +49,7 @@ fn weigh(key: &SuggestKey, answer: &SuggestAnswer) -> usize {
         .results
         .iter()
         .flat_map(|group| &group.suggestions)
-        .map(|s| s.word.len() + 64)
+        .map(|s| s.word.len() + 64 + s.evidence.iter().map(|r| 24 + 4 * r.len()).sum::<usize>())
         .sum();
     key.word.len() + key.grammar_id.len() + key.config_hash.len() + 256 + suggestions
 }
@@ -133,6 +135,7 @@ mod tests {
             max_edits: 2,
             cost_table: None,
             max_cost_bits: None,
+            readings: false,
             marks: Vec::new(),
         }
     }

@@ -6,6 +6,7 @@ pub mod generate;
 pub mod inventory;
 pub mod lexicon;
 pub mod match_;
+pub mod morpheme_stats;
 pub mod parse;
 #[cfg(feature = "screen")]
 pub mod screen;

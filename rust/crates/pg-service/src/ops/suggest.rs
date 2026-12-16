@@ -165,6 +165,10 @@ pub struct Suggestion {
     #[serde(rename = "cost", serialize_with = "serialize_cost")]
     #[cfg_attr(feature = "schema", schemars(with = "f64"))]
     pub cost_units: u64,
+    /// The morphemes of each reading the grammar gave this word, kept when the session holds training counts so a reply can be ranked from them; never sent.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub(crate) evidence: Vec<crate::morpheme_stats::Reading>,
 }
 
 fn serialize_cost<S: serde::Serializer>(cost: &u64, out: S) -> Result<S::Ok, S::Error> {
@@ -339,6 +343,10 @@ struct Search<'a> {
     swaps: Vec<ScriptChange>,
     /// The first-answer state, when the request asked for one.
     stage: Option<&'a stage::Stage>,
+    /// Whether to keep each accepted candidate's readings (the session holds training counts).
+    keep_readings: bool,
+    /// The readings of the candidate `verify` accepted last.
+    readings: Vec<crate::morpheme_stats::Reading>,
     /// The edits this group's search makes, for a snapshot's `maxEditsApplied`.
     max_edits: u64,
     #[cfg(feature = "screen")]
@@ -378,6 +386,8 @@ impl<'a> Search<'a> {
             settle: None,
             swaps: Vec::new(),
             stage: screening.stage,
+            keep_readings: session.training().is_some(),
+            readings: Vec::new(),
             max_edits: 0,
             #[cfg(feature = "screen")]
             use_ball: screening.ball,
@@ -533,6 +543,9 @@ impl<'a> Search<'a> {
                 }
             }
         }
+        if self.keep_readings && verdict.status == Status::Accepted {
+            self.readings = rank::evidence_of(&verdict);
+        }
         Some(verdict.status == Status::Accepted)
     }
 
@@ -556,6 +569,7 @@ impl<'a> Search<'a> {
                 changes: self.swaps.clone(),
                 source: None,
                 cost_units: 0,
+                evidence: std::mem::take(&mut self.readings),
             });
             if self.found.len() >= self.max {
                 self.more_after_full = true;
@@ -608,6 +622,7 @@ impl<'a> Search<'a> {
                     changes: self.swaps.clone(),
                     source: None,
                     cost_units: candidate.cost,
+                    evidence: std::mem::take(&mut self.readings),
                 });
                 self.publish();
                 if self.found.len() >= self.max {
@@ -819,18 +834,25 @@ pub(crate) fn run(
     bounds: &Bounds,
 ) -> Result<SuggestAnswer, ErrorBody> {
     let key = stage::key_of(session, request, bounds);
+    let training = session.training();
+    let ranked = |mut answer: SuggestAnswer| {
+        if let Some(training) = &training {
+            rank::rank(training, &mut answer);
+        }
+        answer
+    };
     // A cancelled request is answered by the search, which stops at once, never by a hit.
     if let Some(hit) = stage::lookup(session, &key).filter(|_| !bounds.is_cancelled()) {
-        return Ok(SuggestAnswer {
+        return Ok(ranked(SuggestAnswer {
             stage: request.first_answer_ms.map(|_| 2),
             ..(*hit).clone()
-        });
+        }));
     }
     let answer = run_with(session, request, bounds, true)?;
     if stage::cacheable(&answer) {
         stage::keep(session, key, &answer);
     }
-    Ok(answer)
+    Ok(ranked(answer))
 }
 
 /// `run`, with the ball screen on or off; off is the candidate-at-a-time path a test compares it with.
@@ -964,6 +986,9 @@ fn run_pooled(
 
 #[path = "suggest_stage.rs"]
 pub(crate) mod stage;
+
+#[path = "suggest_rank.rs"]
+mod rank;
 
 #[cfg(test)]
 #[path = "suggest_cost_order_tests.rs"]
@@ -1360,6 +1385,7 @@ mod tests {
                 changes: Vec::new(),
                 source: None,
                 cost_units: 0,
+                evidence: Vec::new(),
             });
             search.ball_screen("kt", &alphabet(&session), 2, std::time::Duration::MAX);
             assert!(search.ball.is_none());

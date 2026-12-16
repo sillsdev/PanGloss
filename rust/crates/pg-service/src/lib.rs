@@ -163,6 +163,9 @@ pub fn handle_framed(
             Op::WordLists(lists) => {
                 ops::word_lists::run(session, &lists, bounds).map(AnswerBody::WordLists)
             }
+            Op::MorphemeStats(stats) => {
+                ops::morpheme_stats::run(session, &stats, bounds).map(AnswerBody::MorphemeStats)
+            }
             #[cfg(feature = "screen")]
             Op::Screen(screen) => {
                 ops::screen::run(session, &screen, bounds).map(AnswerBody::Screen)

@@ -76,35 +76,37 @@ pub fn describe() -> Value {
     })
 }
 
-fn unreadable(path: &str, why: impl std::fmt::Display) -> ErrorBody {
+fn unreadable(what: &str, path: &str, why: impl std::fmt::Display) -> ErrorBody {
     ErrorBody::new(
         ErrorCode::BadRequest,
-        format!("cannot read word lists file {path}: {why}"),
+        format!("cannot read {what} file {path}: {why}"),
     )
     .with_field("reason", "unreadable")
 }
 
-fn read_text(path: &str) -> Result<String, ErrorBody> {
+/// A regular file of at most [`MAX_DOCUMENT_BYTES`] as UTF-8; `what` names the document in a refusal.
+pub(super) fn read_text(what: &str, path: &str) -> Result<String, ErrorBody> {
+    let unreadable = |path: &str, why: &dyn std::fmt::Display| unreadable(what, path, why);
     // Stat first: opening a FIFO blocks until a writer appears.
-    let stat = std::fs::metadata(path).map_err(|e| unreadable(path, e))?;
+    let stat = std::fs::metadata(path).map_err(|e| unreadable(path, &e))?;
     if !stat.is_file() {
-        return Err(unreadable(path, "it is not a regular file"));
+        return Err(unreadable(path, &"it is not a regular file"));
     }
-    let file = std::fs::File::open(path).map_err(|e| unreadable(path, e))?;
-    if !file.metadata().map_err(|e| unreadable(path, e))?.is_file() {
-        return Err(unreadable(path, "it is not a regular file"));
+    let file = std::fs::File::open(path).map_err(|e| unreadable(path, &e))?;
+    if !file.metadata().map_err(|e| unreadable(path, &e))?.is_file() {
+        return Err(unreadable(path, &"it is not a regular file"));
     }
     let mut bytes = Vec::new();
     file.take(MAX_DOCUMENT_BYTES + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| unreadable(path, e))?;
+        .map_err(|e| unreadable(path, &e))?;
     if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
         return Err(unreadable(
             path,
-            format!("it is over {MAX_DOCUMENT_BYTES} bytes"),
+            &format!("it is over {MAX_DOCUMENT_BYTES} bytes"),
         ));
     }
-    String::from_utf8(bytes).map_err(|e| unreadable(path, e))
+    String::from_utf8(bytes).map_err(|e| unreadable(path, &e))
 }
 
 /// Answers one `wordLists` request.
@@ -115,7 +117,7 @@ pub(crate) fn run(
 ) -> Result<WordListsAnswer, ErrorBody> {
     let document = match (&request.document, &request.path) {
         (Some(value), _) => WordListsDocument::from_value(value.clone())?,
-        (None, Some(path)) => WordListsDocument::from_text(&read_text(path)?)?,
+        (None, Some(path)) => WordListsDocument::from_text(&read_text("word lists", path)?)?,
         (None, None) => unreachable!("validate sent one of the two"),
     };
     let Some((own, source)) = session.spelling_source(&document.language) else {

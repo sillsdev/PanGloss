@@ -635,6 +635,84 @@ fn words_file(path: &Path) -> Vec<String> {
         .collect()
 }
 
+/// FNV-1a over the NFC bytes: which held-out bucket a word is in, the same on every run.
+fn held_out(word: &str, cfg: &Config) -> bool {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in word.nfc().collect::<String>().bytes() {
+        h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+    }
+    cfg.holdout > 0 && h % cfg.holdout == 0
+}
+
+/// Whether `word` may be a typo target: with counts and a hold-out, only a held-out word.
+fn is_target(word: &str, cfg: &Config) -> bool {
+    cfg.counts_from.is_none() || cfg.holdout == 0 || held_out(word, cfg)
+}
+
+/// The words and counts of the counts source, held-out words dropped, scaled down (each count rounded up) to at most five million tokens.
+fn training_words(cfg: &Config) -> Vec<(String, u64)> {
+    let path = cfg.counts_from.as_ref().expect("counts source");
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read counts source: {e}"));
+    let mut words: Vec<(String, u64)> = if path.extension().is_some_and(|e| e == "json") {
+        let map: serde_json::Map<String, Value> =
+            serde_json::from_str(&text).expect("a JSON object of word to count");
+        map.into_iter()
+            .filter_map(|(w, n)| n.as_u64().map(|n| (w, n)))
+            .collect()
+    } else {
+        text.lines()
+            .filter_map(|l| {
+                let (w, n) = l.split_once('\t')?;
+                Some((w.to_string(), n.trim().parse().ok()?))
+            })
+            .collect()
+    };
+    words.retain(|(w, _)| !held_out(w, cfg));
+    let total: u64 = words.iter().map(|(_, n)| n).sum();
+    let factor = total.div_ceil(5_000_000).max(1);
+    for (_, n) in &mut words {
+        *n = n.div_ceil(factor);
+    }
+    println!(
+        "counts source: {} types after hold-out, {} tokens, scaled by 1/{factor}",
+        words.len(),
+        total
+    );
+    words.sort();
+    words
+}
+
+/// Counts the training words with `pangloss morpheme-stats` and returns the document's path.
+fn build_counts(project: &Path, cfg: &Config) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("speller-measure-counts-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = dir.join("training.txt");
+    let mut out = std::io::BufWriter::new(std::fs::File::create(&text).unwrap());
+    for (word, n) in training_words(cfg) {
+        let mut left = n;
+        while left > 0 {
+            let each = left.min(40);
+            writeln!(out, "{}", vec![word.as_str(); each as usize].join(" ")).unwrap();
+            left -= each;
+        }
+    }
+    drop(out);
+    let stats = dir.join("stats.json");
+    let bin = std::env::var("SPELLER_MEASURE_BIN").unwrap_or_else(|_| BIN.to_string());
+    let status = Command::new(bin)
+        .arg("morpheme-stats")
+        .arg(project)
+        .arg(&text)
+        .arg("--out")
+        .arg(&stats)
+        .args(["--threads", "4"])
+        .status()
+        .expect("run pangloss morpheme-stats");
+    assert!(status.success(), "morpheme-stats failed");
+    std::fs::remove_file(&text).ok();
+    stats
+}
+
 struct Serve {
     child: Child,
     stdin: ChildStdin,
@@ -883,6 +961,7 @@ fn run_tier(
             let ms = started.elapsed().as_secs_f64() * 1000.0;
             record(tier, &a, ms, original, tag.as_deref());
         }
+        side.latencies_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
     }
     for tier in &mut tiers {
         tier.latencies_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
@@ -933,6 +1012,7 @@ fn measure(
             .drain(..)
             .map(|w| w.nfc().collect::<String>())
             .filter(|w| (cfg.min_len..=cfg.max_len).contains(&units(w).len()) && is_word_text(w))
+            .filter(|w| is_target(w, cfg))
             .filter(|w| seen.insert(w.clone()))
             .collect();
         for i in (1..cands.len()).rev() {
@@ -991,6 +1071,7 @@ fn measure(
             let mut pairs: Vec<&RealTypo> = list
                 .iter()
                 .filter(|r| (cfg.min_len..=cfg.max_len).contains(&units(&r.correct).len()))
+                .filter(|r| is_target(&r.correct, cfg))
                 .filter(|r| seen_pairs.insert((r.typo.clone(), r.correct.clone())))
                 .collect();
             for i in (1..pairs.len()).rev() {
@@ -1086,6 +1167,20 @@ fn measure(
                         .chain(t.unavailable_at.iter().rev().take(2))
                         .collect::<Vec<_>>()
                 );
+            }
+            if with_counts.is_some() {
+                rows.push(GrammarRow {
+                    name: name.to_string(),
+                    stream,
+                    baseline,
+                    counts: true,
+                    accepted_corpus: accepted.iter().filter(|(_, c)| *c).count(),
+                    accepted_stem: accepted.iter().filter(|(_, c)| !*c).count(),
+                    e1: c1,
+                    e2: c2,
+                    load_start: load_start.clone(),
+                    load_end: load_end_at(()),
+                });
             }
             rows.push(GrammarRow {
                 name: name.to_string(),

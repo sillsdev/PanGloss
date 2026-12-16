@@ -10,6 +10,7 @@ use crate::ops::generate::{GenerateAnswer, GenerateRequest};
 use crate::ops::inventory::{InventoryAnswer, InventoryRequest};
 use crate::ops::lexicon::{LexiconAnswer, LexiconRequest};
 use crate::ops::match_::{MatchAnswer, MatchRequest};
+use crate::ops::morpheme_stats::{MorphemeStatsAnswer, MorphemeStatsRequest};
 use crate::ops::parse::{ParseAnswer, ParseRequest};
 #[cfg(feature = "screen")]
 use crate::ops::screen::{ScreenAnswer, ScreenRequest};
@@ -60,6 +61,7 @@ pub enum Op {
     Stems(StemsRequest),
     Lexicon(LexiconRequest),
     WordLists(WordListsRequest),
+    MorphemeStats(MorphemeStatsRequest),
     Cancel(CancelRequest),
     #[cfg(feature = "screen")]
     Screen(ScreenRequest),
@@ -118,6 +120,7 @@ impl Op {
         "stems",
         "lexicon",
         "wordLists",
+        "morphemeStats",
         "cancel",
         #[cfg(feature = "screen")]
         "screen",
@@ -137,6 +140,7 @@ impl Op {
             Self::Stems(_) => "stem proposer panicked; see stderr",
             Self::Lexicon(_) => "lexicon replacement panicked; see stderr",
             Self::WordLists(_) => "word lists replacement panicked; see stderr",
+            Self::MorphemeStats(_) => "morpheme stats loading panicked; see stderr",
             Self::Cancel(_) => "cancel panicked; see stderr",
             #[cfg(feature = "screen")]
             Self::Screen(_) => "screen panicked; see stderr",
@@ -165,6 +169,7 @@ impl Op {
             "stems" => Self::Stems(read(fields)?),
             "lexicon" => Self::Lexicon(read(fields)?),
             "wordLists" => Self::WordLists(read(fields)?),
+            "morphemeStats" => Self::MorphemeStats(read(fields)?),
             "cancel" => Self::Cancel(read(fields)?),
             #[cfg(feature = "screen")]
             "screen" => Self::Screen(read(fields)?),
@@ -366,6 +371,7 @@ pub enum AnswerBody {
     Stems(StemsBody),
     Lexicon(LexiconAnswer),
     WordLists(WordListsAnswer),
+    MorphemeStats(MorphemeStatsAnswer),
     Cancel(CancelAnswer),
     #[cfg(feature = "screen")]
     Screen(ScreenAnswer),

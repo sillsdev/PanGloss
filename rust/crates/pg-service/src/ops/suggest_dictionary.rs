@@ -19,6 +19,8 @@ use crate::envelope::{ErrorBody, ErrorCode};
 use crate::{Source, StopReason};
 
 use crate::cost_table::UNIT;
+use crate::envelope::{ErrorBody, ErrorCode};
+use crate::{Source, StopReason};
 
 /// What the pack's search came to, before the group is made.
 pub(super) struct Found {
@@ -105,6 +107,7 @@ pub(super) fn search(pack: &DictionaryPack, word: &str, cap: u64, max: usize) ->
                 SuggestionKind::Edit => u64::from(edits.min(u8::MAX as usize) as u8) * UNIT,
                 _ => 0,
             },
+            evidence: Vec::new(),
         });
     }
     let tried = kept.len() as u64;
