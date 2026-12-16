@@ -52,6 +52,8 @@ libc.workspace = true
 windows-sys = { version = "0.61.2", features = ["Win32_System_Threading"] }
 
 [dev-dependencies]
+# The keyboard tables are what `costTable` carries; the tests send every embedded layout through `validate` (#1052).
+pg-keyboard.workspace = true
 # Tests compile fixtures through the shared `compile::test_support` helpers.
 pg-grammar = { workspace = true, features = ["test-support"] }
 # The tests read the schema, so they build the crate with its `schema` feature on. `screen` stays off here: a dev-dependency feature would put `pg-foma` in the wasm32 graph the dependency tests read.

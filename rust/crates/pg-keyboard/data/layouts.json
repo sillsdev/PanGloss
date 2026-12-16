@@ -1,0 +1,234 @@
+{
+  "_comment": "BCP 47 -> layout id. Lookup tries the full tag, then language-region, then language; no match means US QWERTY (en-windows). `uncertain` marks picks a person should confirm. `layouts` lists every layout bundled (the generator reads only these). Languages without a CLDR release-42 layout (for example sw, id, ms, fil, am) fall to US QWERTY.",
+  "default": "en-windows",
+  "languages": {
+    "en": {
+      "layout": "en-windows"
+    },
+    "en-GB": {
+      "layout": "en-GB-windows"
+    },
+    "en-IN": {
+      "layout": "en-IN-windows"
+    },
+    "es": {
+      "layout": "es-windows"
+    },
+    "es-419": {
+      "layout": "es-419-windows"
+    },
+    "fr": {
+      "layout": "fr-windows"
+    },
+    "fr-CA": {
+      "layout": "fr-CA-windows"
+    },
+    "fr-CH": {
+      "layout": "fr-CH-windows"
+    },
+    "fr-BE": {
+      "layout": "fr-BE-windows"
+    },
+    "de": {
+      "layout": "de-windows"
+    },
+    "de-CH": {
+      "layout": "de-CH-windows"
+    },
+    "pt": {
+      "layout": "pt-windows",
+      "uncertain": true,
+      "note": "Brazilian ABNT2; Portuguese in Brazil. pt-PT is mapped separately."
+    },
+    "pt-PT": {
+      "layout": "pt-PT-windows"
+    },
+    "it": {
+      "layout": "it-windows"
+    },
+    "nl": {
+      "layout": "nl-windows"
+    },
+    "nl-BE": {
+      "layout": "nl-BE-windows"
+    },
+    "ru": {
+      "layout": "ru-windows"
+    },
+    "uk": {
+      "layout": "uk-windows"
+    },
+    "ar": {
+      "layout": "ar-windows",
+      "uncertain": true,
+      "note": "Arabic 101; AZERTY is common in the Maghreb (ar-windows-azerty)."
+    },
+    "fa": {
+      "layout": "fa-windows"
+    },
+    "he": {
+      "layout": "he-windows"
+    },
+    "ur": {
+      "layout": "ur-windows"
+    },
+    "hi": {
+      "layout": "hi-windows"
+    },
+    "bn": {
+      "layout": "bn-windows"
+    },
+    "ta": {
+      "layout": "ta-windows",
+      "uncertain": true,
+      "note": "Tamil 99 vs older typewriter layouts."
+    },
+    "te": {
+      "layout": "te-windows"
+    },
+    "mr": {
+      "layout": "mr-windows"
+    },
+    "gu": {
+      "layout": "gu-windows"
+    },
+    "kn": {
+      "layout": "kn-windows"
+    },
+    "ml": {
+      "layout": "ml-windows"
+    },
+    "ne": {
+      "layout": "ne-windows"
+    },
+    "tr": {
+      "layout": "tr-windows",
+      "uncertain": true,
+      "note": "Turkish Q; Turkish F is tr-windows-legacy."
+    },
+    "pl": {
+      "layout": "pl-windows"
+    },
+    "cs": {
+      "layout": "cs-windows"
+    },
+    "hu": {
+      "layout": "hu-windows"
+    },
+    "ro": {
+      "layout": "ro-windows"
+    },
+    "el": {
+      "layout": "el-windows"
+    },
+    "sv": {
+      "layout": "sv-windows"
+    },
+    "nb": {
+      "layout": "nb-windows"
+    },
+    "da": {
+      "layout": "da-windows"
+    },
+    "fi": {
+      "layout": "fi-windows"
+    },
+    "th": {
+      "layout": "th-windows"
+    },
+    "vi": {
+      "layout": "vi-windows",
+      "uncertain": true,
+      "note": "Many Vietnamese writers type Telex on a US layout."
+    },
+    "ja": {
+      "layout": "ja-windows",
+      "uncertain": true,
+      "note": "Romaji input on a US layout is common."
+    },
+    "ko": {
+      "layout": "ko-windows",
+      "uncertain": true,
+      "note": "Hangul 2-set; keys are jamo, so adjacency is of jamo."
+    },
+    "zh": {
+      "layout": "zh-windows",
+      "uncertain": true,
+      "note": "Pinyin is usually typed on a US layout; the layout holds Latin keys."
+    },
+    "ha": {
+      "layout": "ha-windows"
+    },
+    "yo": {
+      "layout": "yo-windows"
+    },
+    "ig": {
+      "layout": "ig-windows"
+    },
+    "wo": {
+      "layout": "wo-windows"
+    }
+  },
+  "layouts": [
+    "ar-osx",
+    "ar-windows",
+    "ar-windows-azerty",
+    "bn-windows",
+    "cs-windows",
+    "da-windows",
+    "de-CH-windows",
+    "de-osx",
+    "de-windows",
+    "el-windows",
+    "en-GB-windows",
+    "en-IN-windows",
+    "en-osx",
+    "en-windows",
+    "es-419-windows",
+    "es-osx",
+    "es-windows",
+    "fa-windows",
+    "fi-windows",
+    "fr-BE-windows",
+    "fr-CA-windows",
+    "fr-CH-windows",
+    "fr-osx",
+    "fr-windows",
+    "gu-windows",
+    "ha-windows",
+    "he-windows",
+    "hi-windows",
+    "hu-windows",
+    "ig-windows",
+    "it-osx",
+    "it-windows",
+    "ja-windows",
+    "kn-windows",
+    "ko-windows",
+    "ml-windows",
+    "mr-windows",
+    "nb-windows",
+    "ne-windows",
+    "nl-BE-windows",
+    "nl-windows",
+    "pl-windows",
+    "pt-PT-windows",
+    "pt-osx",
+    "pt-windows",
+    "ro-windows",
+    "ru-osx",
+    "ru-windows",
+    "sv-windows",
+    "ta-windows",
+    "te-windows",
+    "th-windows",
+    "tr-windows",
+    "tr-windows-legacy",
+    "uk-windows",
+    "ur-windows",
+    "vi-windows",
+    "wo-windows",
+    "yo-windows",
+    "zh-windows"
+  ]
+}

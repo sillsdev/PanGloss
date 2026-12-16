@@ -1055,6 +1055,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pg-keyboard"
+version = "0.43.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "pg-lexicon"
 version = "0.43.2"
 dependencies = [

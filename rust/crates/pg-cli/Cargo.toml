@@ -83,6 +83,8 @@ unicode-normalization.workspace = true
 mimalloc.workspace = true
 
 [dev-dependencies]
+# The speller measurement's table arm builds its cost table here (#1052).
+pg-keyboard.workspace = true
 # `tests/service_parity.rs` sends one request set through serve, the C ABI and the browser binding.
 pg-ffi = { path = "../pg-ffi" }
 pg-wasm = { path = "../pg-wasm" }
