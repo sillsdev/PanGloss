@@ -7,8 +7,8 @@
 //! This crate holds no engine code: it reads the CLDR release-42 layouts embedded in the binary (Unicode licence in
 //! `UNICODE-LICENSE.txt`) and returns a plain table. `pg-service` validates the table when `suggest` receives it.
 //!
-//! The layout data is `data/layouts.generated.json`, produced from the CLDR `keyboards/{windows,osx}` XML by vern's
-//! `scripts/gen-keyboard-layouts.mjs` (tag `release-42`, commit `f800890ea86482c2eb5f73224897f4a8bc0b653a`).
+//! The layout data is `data/layouts.generated.json`, produced by `tools/gen-keyboard-layouts.js` from the CLDR release-42
+//! `keyboards/{windows,osx}` XML named by URL and sha256 in `data/cldr-pins.json`; CI checks it reproduces byte for byte.
 
 pub mod costs;
 pub mod grid;
