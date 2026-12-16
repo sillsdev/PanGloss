@@ -6,6 +6,10 @@ pub(crate) fn embedded_build_info() -> &'static str {
 
 /// `--version`: the release on the first line, which release smoke tests compare, then the build id.
 pub(crate) fn print_version() {
-    println!("pangloss {}", env!("CARGO_PKG_VERSION"));
-    println!("build {}", embedded_build_info());
+    // One write: a reader that stops after the first line (`| head -n 1`) must never see the second line fail separately.
+    println!(
+        "pangloss {}\nbuild {}",
+        env!("CARGO_PKG_VERSION"),
+        embedded_build_info()
+    );
 }

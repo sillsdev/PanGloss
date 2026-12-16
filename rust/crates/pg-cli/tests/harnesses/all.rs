@@ -7,6 +7,9 @@ mod analyze_text_cli;
 mod authored_generate_request;
 #[path = "../batch_engine.rs"]
 mod batch_engine;
+#[cfg(unix)]
+#[path = "../broken_pipe.rs"]
+mod broken_pipe;
 #[path = "../build_context_provenance.rs"]
 mod build_context_provenance;
 #[path = "../compile_errors_contract.rs"]

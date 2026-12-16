@@ -148,6 +148,20 @@ fn record(size: usize, buffer: &mut [u8]) -> usize {
     out.len
 }
 
+/// Restores SIGPIPE's default disposition (Rust's runtime ignores it), so a closed stdout pipe ends the process quietly, as it does for other Unix tools, instead of panicking inside `println!`. A no-op off Unix.
+#[cfg(unix)]
+pub fn die_quietly_on_broken_pipe() {
+    // SAFETY: `signal(2)` with `SIG_DFL` installs no handler code and is called before any other thread starts.
+    #[allow(unsafe_code)]
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+}
+
+/// See the Unix version; Windows has no SIGPIPE.
+#[cfg(not(unix))]
+pub fn die_quietly_on_broken_pipe() {}
+
 #[cfg(unix)]
 fn write_stderr(mut bytes: &[u8]) {
     // A signal can interrupt the write; retry a bounded number of times so the loop ends.
