@@ -393,9 +393,9 @@ impl WordBudget {
         self.work.used()
     }
 
-    /// Work done for free while charges were suspended, which with `work_steps` is the word's real work.
-    pub fn suspended_units(&self) -> usize {
-        self.work.suspended()
+    /// Free work of repeated searches (twins rerun under an observer), which with `work_steps` is the word's real work on that path.
+    pub fn counted_free_units(&self) -> usize {
+        self.work.counted_free()
     }
 }
 

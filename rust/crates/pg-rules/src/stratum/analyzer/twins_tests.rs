@@ -123,7 +123,7 @@ fn run_observed(
         capped: out.capped,
         word_capped: budget.word_capped(),
         work: budget.work_steps(),
-        real: budget.work_steps() + budget.suspended_units(),
+        real: budget.work_steps() + budget.counted_free_units(),
         peak: budget.twin_peak_bytes(),
     }
 }

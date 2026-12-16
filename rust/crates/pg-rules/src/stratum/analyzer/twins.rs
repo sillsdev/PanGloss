@@ -267,7 +267,8 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                     }
                 }
                 if self.observed() {
-                    let _free = pg_fst::work::active_budget().map(|budget| budget.suspend());
+                    let _free =
+                        pg_fst::work::active_budget().map(|budget| budget.suspend_counted());
                     self.run_member(t, changed, sink);
                 } else {
                     for entry in &log.entries {
