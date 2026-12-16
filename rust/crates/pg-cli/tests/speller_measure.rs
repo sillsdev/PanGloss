@@ -28,6 +28,8 @@ struct Config {
     baseline: bool,
     /// The layout the `keyboard` stream types on: `qwerty`, `azerty` or `tamil99`; by default `tamil99` for a `tam` grammar and `qwerty` for any other.
     keyboard: Option<String>,
+    /// Also run every stream with the keyboard `costTable` of the layout the `keyboard` stream types on, interleaved request by request with the arm without it (#1052 slice 1).
+    table: bool,
 }
 
 impl Config {
@@ -42,10 +44,16 @@ impl Config {
             accepted_words: num("SPELLER_MEASURE_WORDS", 500) as usize,
             min_len: num("SPELLER_MEASURE_MIN_LEN", 4) as usize,
             max_len: num("SPELLER_MEASURE_MAX_LEN", 14) as usize,
-            timeout_ms: num("SPELLER_MEASURE_TIMEOUT_MS", 10_000),
+            // No-deadline mode asks for the longest timeout the engine allows (10 s), so a deadline stop is rare; the deadline column says how rare.
+            timeout_ms: if num("SPELLER_MEASURE_NO_DEADLINE", 0) != 0 {
+                10_000
+            } else {
+                num("SPELLER_MEASURE_TIMEOUT_MS", 10_000)
+            },
             seed: num("SPELLER_MEASURE_SEED", 1059),
             baseline: num("SPELLER_MEASURE_BASELINE", 0) != 0,
             keyboard: std::env::var("SPELLER_MEASURE_KEYBOARD").ok(),
+            table: num("SPELLER_MEASURE_TABLE", 0) != 0,
         }
     }
 }
@@ -729,6 +737,8 @@ struct GrammarRow {
     stream: Stream,
     /// True for the run with `phonetic: false`.
     baseline: bool,
+    /// The `source` of the keyboard cost table the run sent; `None` for a run without one.
+    table: Option<String>,
     accepted_corpus: usize,
     accepted_stem: usize,
     e1: Tier,
@@ -743,6 +753,69 @@ struct Case {
     recorded: Option<(String, String)>,
 }
 
+/// One way to ask for the same typo: the main run, the run without the phonetic tiers, or the run with a keyboard cost table. Arms run request by request on one typo, so they see the same load and the same words.
+#[derive(Clone)]
+struct Arm {
+    baseline: bool,
+    /// The `costTable` the arm sends and its `source`.
+    table: Option<(Value, String)>,
+}
+
+/// Counts one answer into the tier of its arm.
+fn record(tier: &mut Tier, a: &Value, ms: f64, original: &str, tag: Option<&str>) {
+    let Some(group) = a["results"].get(0) else {
+        tier.skipped += 1;
+        return;
+    };
+    tier.n += 1;
+    tier.latencies_ms.push(ms);
+    tier.screen_used += usize::from(a["screen"] == "used");
+    tier.screen_refused += usize::from(a["screen"] == "refused");
+    if a["screen"] == "building" {
+        tier.unavailable_at.push(tier.n - 1);
+    }
+    tier.edits_applied_min = tier
+        .edits_applied_min
+        .min(a["maxEditsApplied"].as_u64().unwrap_or(0));
+    let stopped_on_deadline = group["stopReason"] == "deadline";
+    tier.deadline += usize::from(stopped_on_deadline);
+    tier.more_behind += usize::from(group["complete"] != true && !stopped_on_deadline);
+    tier.tried += group["candidatesTried"].as_u64().unwrap_or(0);
+    tier.screened_out += group["screenedOut"].as_u64().unwrap_or(0);
+    tier.verified += group["verified"].as_u64().unwrap_or(0);
+    let suggestions: Vec<&Value> = group["suggestions"]
+        .as_array()
+        .map(|s| s.iter().collect())
+        .unwrap_or_default();
+    let at = suggestions.iter().position(|x| {
+        x["word"]
+            .as_str()
+            .is_some_and(|w| w.nfc().eq(original.nfc()))
+    });
+    if let Some(i) = at.filter(|i| *i < 5) {
+        let s = suggestions[i];
+        let key = format!(
+            "{}-{}",
+            s["kind"].as_str().unwrap_or("?"),
+            s["edits"].as_u64().unwrap_or(0)
+        );
+        *tier.found_by.entry(key).or_default() += 1;
+    }
+    if let Some(i) = at {
+        tier.rank_sum += i + 1;
+        tier.ranked += 1;
+    }
+    tier.top1 += usize::from(at == Some(0));
+    tier.top5 += usize::from(at.is_some_and(|i| i < 5));
+    if let Some(tag) = tag {
+        let c = tier.by_tag.entry(tag.to_string()).or_default();
+        c[0] += 1;
+        c[1] += usize::from(at == Some(0));
+        c[2] += usize::from(at.is_some_and(|i| i < 5));
+    }
+}
+
+/// One tier per arm. Every typo is asked once per arm, in arm order, before the next typo is made.
 #[allow(clippy::too_many_arguments)]
 fn run_tier(
     serve: &mut Serve,
@@ -750,16 +823,20 @@ fn run_tier(
     stream: Stream,
     typist: &Typist,
     edits: u64,
-    baseline: bool,
+    arms: &[Arm],
     cfg: &Config,
     rng: &mut Rng,
     alphabet: &[String],
     pool: SubstitutionPool,
-) -> Tier {
-    let mut tier = Tier {
-        edits_applied_min: u64::MAX,
-        ..Default::default()
-    };
+) -> Vec<Tier> {
+    let mut tiers: Vec<Tier> = arms
+        .iter()
+        .map(|_| Tier {
+            edits_applied_min: u64::MAX,
+            ..Default::default()
+        })
+        .collect();
+    let mut asked = 0;
     for case in cases {
         let original = &case.original;
         let chars = units(original);
@@ -771,7 +848,7 @@ fn run_tier(
                 None => match typist.typo(stream, rng, &chars, edits, alphabet, pool) {
                     Some(t) => t,
                     None => {
-                        tier.no_swap += 1;
+                        tiers.iter_mut().for_each(|t| t.no_swap += 1);
                         break;
                     }
                 },
@@ -788,66 +865,47 @@ fn run_tier(
             }
         }
         let Some(typo) = typo else { continue };
-        let started = Instant::now();
-        let mut req = json!({"op":"suggest","word":typo,"maxEdits":edits,"timeoutMs":cfg.timeout_ms,"maxSuggestions":MAX_SUGGESTIONS});
-        if baseline {
-            req["phonetic"] = json!(false);
-        }
-        let a = serve.ask(req);
-        let ms = started.elapsed().as_secs_f64() * 1000.0;
-        let Some(group) = a["results"].get(0) else {
-            tier.skipped += 1;
-            continue;
-        };
-        tier.n += 1;
-        tier.latencies_ms.push(ms);
-        tier.screen_used += usize::from(a["screen"] == "used");
-        tier.screen_refused += usize::from(a["screen"] == "refused");
-        if a["screen"] == "building" {
-            tier.unavailable_at.push(tier.n - 1);
-        }
-        tier.edits_applied_min = tier
-            .edits_applied_min
-            .min(a["maxEditsApplied"].as_u64().unwrap_or(0));
-        let stopped_on_deadline = group["stopReason"] == "deadline";
-        tier.deadline += usize::from(stopped_on_deadline);
-        tier.more_behind += usize::from(group["complete"] != true && !stopped_on_deadline);
-        tier.tried += group["candidatesTried"].as_u64().unwrap_or(0);
-        tier.screened_out += group["screenedOut"].as_u64().unwrap_or(0);
-        tier.verified += group["verified"].as_u64().unwrap_or(0);
-        let suggestions: Vec<&Value> = group["suggestions"]
-            .as_array()
-            .map(|s| s.iter().collect())
-            .unwrap_or_default();
-        let at = suggestions.iter().position(|x| {
-            x["word"]
-                .as_str()
-                .is_some_and(|w| w.nfc().eq(original.nfc()))
-        });
-        if let Some(i) = at.filter(|i| *i < 5) {
-            let s = suggestions[i];
-            let key = format!(
-                "{}-{}",
-                s["kind"].as_str().unwrap_or("?"),
-                s["edits"].as_u64().unwrap_or(0)
-            );
-            *tier.found_by.entry(key).or_default() += 1;
-        }
-        if let Some(i) = at {
-            tier.rank_sum += i + 1;
-            tier.ranked += 1;
-        }
-        tier.top1 += usize::from(at == Some(0));
-        tier.top5 += usize::from(at.is_some_and(|i| i < 5));
-        if let Some(tag) = tag {
-            let c = tier.by_tag.entry(tag).or_default();
-            c[0] += 1;
-            c[1] += usize::from(at == Some(0));
-            c[2] += usize::from(at.is_some_and(|i| i < 5));
+        // The arms alternate who goes first, so load drift and warm-up fall on both equally.
+        asked += 1;
+        let mut order: Vec<usize> = (0..arms.len()).collect();
+        order.rotate_left(asked % arms.len());
+        for i in order {
+            let (arm, tier) = (&arms[i], &mut tiers[i]);
+            let started = Instant::now();
+            let mut req = json!({"op":"suggest","word":typo,"maxEdits":edits,"timeoutMs":cfg.timeout_ms,"maxSuggestions":MAX_SUGGESTIONS});
+            if arm.baseline {
+                req["phonetic"] = json!(false);
+            }
+            if let Some((table, _)) = &arm.table {
+                req["costTable"] = table.clone();
+            }
+            let a = serve.ask(req);
+            let ms = started.elapsed().as_secs_f64() * 1000.0;
+            record(tier, &a, ms, original, tag.as_deref());
         }
     }
-    tier.latencies_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    tier
+    for tier in &mut tiers {
+        tier.latencies_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    }
+    tiers
+}
+
+/// The keyboard cost table for the layout the `keyboard` stream types on, built by `pg-keyboard`, and its `source`. `None` for Tamil99: no Tamil99 table exists yet, so a `tam` grammar has no table arm (the stream's typist is independent of the builder either way).
+fn keyboard_table(cfg: &Config, lang: &str) -> Option<(Value, String)> {
+    let layout =
+        match cfg
+            .keyboard
+            .as_deref()
+            .unwrap_or(if lang == "tam" { "tamil99" } else { "qwerty" })
+        {
+            "qwerty" => "en-windows",
+            "azerty" => "fr-windows",
+            _ => return None,
+        };
+    let table =
+        pg_keyboard::build_cost_table(&pg_keyboard::layout(layout).expect("embedded layout"));
+    let source = table.source.clone();
+    Some((serde_json::to_value(table).unwrap(), source))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -963,7 +1021,6 @@ fn measure(
         .filter(|s| *s != Stream::Real || real.is_some())
         .collect();
     let streams = &streams[..];
-    let load_end_at = |_: ()| load_one_minute();
     // The `phonetic` request field exists only in an engine with the phonetic tiers; without it the baseline cannot be told from the main run, so it is skipped with a message and never fails.
     let baseline_ok = cfg.baseline
         && !originals.is_empty()
@@ -980,26 +1037,43 @@ fn measure(
                 panic!("the phonetic: false probe failed for another reason: {probe}");
             }
         };
-    let mut variants = vec![false];
+    let mut arms = vec![Arm {
+        baseline: false,
+        table: None,
+    }];
     if baseline_ok {
-        variants.push(true);
+        arms.push(Arm {
+            baseline: true,
+            table: None,
+        });
+    }
+    if cfg.table {
+        match keyboard_table(cfg, lang) {
+            Some(table) => arms.push(Arm {
+                baseline: false,
+                table: Some(table),
+            }),
+            None => println!(
+                "{name}: no table arm, there is no table for this keyboard (Tamil99 has none yet)"
+            ),
+        }
     }
     let mut rows = Vec::new();
     for (index, &stream) in streams.iter().enumerate() {
-        for &baseline in &variants {
-            // Reseeded per stream so a stream's typos do not depend on which streams ran before it; the baseline replays the same typos.
-            rng = Rng(cfg.seed ^ (index as u64 + 1).wrapping_mul(0x9E37_79B9));
-            let cases = if stream == Stream::Real {
-                &recorded
-            } else {
-                &generated
-            };
-            let e1 = run_tier(
-                &mut serve, cases, stream, &typist, 1, baseline, cfg, &mut rng, &alphabet, pool,
-            );
-            let e2 = run_tier(
-                &mut serve, cases, stream, &typist, 2, baseline, cfg, &mut rng, &alphabet, pool,
-            );
+        // Reseeded per stream so a stream's typos do not depend on which streams ran before it; every arm asks the same typos.
+        rng = Rng(cfg.seed ^ (index as u64 + 1).wrapping_mul(0x9E37_79B9));
+        let cases = if stream == Stream::Real {
+            &recorded
+        } else {
+            &generated
+        };
+        let e1s = run_tier(
+            &mut serve, cases, stream, &typist, 1, &arms, cfg, &mut rng, &alphabet, pool,
+        );
+        let e2s = run_tier(
+            &mut serve, cases, stream, &typist, 2, &arms, cfg, &mut rng, &alphabet, pool,
+        );
+        for ((arm, e1), e2) in arms.iter().zip(e1s).zip(e2s) {
             for (label, t) in [("E1", &e1), ("E2", &e2)] {
                 println!(
                     "{name} {} {label}: screen unavailable {} of {} at request positions {:?}",
@@ -1016,13 +1090,14 @@ fn measure(
             rows.push(GrammarRow {
                 name: name.to_string(),
                 stream,
-                baseline,
+                baseline: arm.baseline,
+                table: arm.table.as_ref().map(|(_, source)| source.clone()),
                 accepted_corpus: accepted.iter().filter(|(_, c)| *c).count(),
                 accepted_stem: accepted.iter().filter(|(_, c)| !*c).count(),
                 e1,
                 e2,
                 load_start: load_start.clone(),
-                load_end: load_end_at(()),
+                load_end: load_one_minute(),
             });
         }
     }
@@ -1071,20 +1146,61 @@ fn main_commit() -> String {
         .unwrap_or_else(|| "unknown".to_string())
 }
 
+/// What marks a row that is not the main run.
+fn arm_label(r: &GrammarRow) -> String {
+    match (&r.table, r.baseline) {
+        (Some(source), _) => format!(" [table {source}]"),
+        (None, true) => " [phonetic: false]".to_string(),
+        (None, false) => String::new(),
+    }
+}
+
+/// For each run with a table, its numbers beside the same grammar, stream and edits without one: top-1, top-5, p50 and the deadline rate of both arms, which the arms measured request by request.
+fn table_comparison(rows: &[GrammarRow]) -> String {
+    let mut out = String::new();
+    for with in rows.iter().filter(|r| r.table.is_some()) {
+        let Some(without) = rows.iter().find(|r| {
+            r.name == with.name && r.stream == with.stream && r.table.is_none() && !r.baseline
+        }) else {
+            continue;
+        };
+        for (label, a, b) in [("1", &without.e1, &with.e1), ("2", &without.e2, &with.e2)] {
+            let p50 = |t: &Tier| percentile(&t.latencies_ms, 0.5);
+            let (p50a, p50b) = (p50(a), p50(b));
+            out += &format!(
+                "| {} | {} | {} | {} | {} | {} | {} | {} | {:.0} | {:.0} | {:+.1}% | {} | {} |\n",
+                with.name,
+                with.stream.label(),
+                label,
+                b.n,
+                pct(a.top1, a.n),
+                pct(b.top1, b.n),
+                pct(a.top5, a.n),
+                pct(b.top5, b.n),
+                p50a,
+                p50b,
+                100.0 * (p50b - p50a) / p50a,
+                pct(a.deadline, a.n),
+                pct(b.deadline, b.n),
+            );
+        }
+    }
+    if out.is_empty() {
+        return out;
+    }
+    format!(
+        "\n## Keyboard cost table against none\n\nEach typo was asked twice back to back, in alternating order, once without a `costTable` and once with the table of the layout the `keyboard` stream types on (QWERTY: en-windows; AZERTY: fr-windows; no table for Tamil99). Judge a row only when both deadline rates are about 0%: a search the deadline cut short loses candidates in a load-dependent way.\n\n| grammar | stream | edits | typos | top-1 without | top-1 with | top-5 without | top-5 with | p50 ms without | p50 ms with | p50 change | deadline without | deadline with |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n{out}"
+    )
+}
+
 fn render(rows: &[GrammarRow], cfg: &Config) -> String {
     let cores = std::thread::available_parallelism().map_or(0, |n| n.get());
     let mut out = format!(
-        "# Speller measurement (#1059)\n\nCounts and timings only; no word forms. Measured on the PanGloss main commit `{}` (this branch's merge base). Grammars are measured one at a time against `pangloss serve` defaults, on a {cores}-core host that was not idle: the `load` column is the 1-minute load average when that grammar started and finished, and absolute ms are inflated by it. Seed {}, request timeout {} ms, at most {MAX_SUGGESTIONS} suggestions, one warm-up request per grammar so the screen is built, uniform typo weights except the `keyboard` stream. An edit is one unit, a base letter with its marks (a Tamil consonant with its pulli is one unit), and the distance is counted over units (#1351). `mean rank` is the mean 1-based rank of the target over the requests that returned it.\n\n- Streams: `keyboard` slips a key for a neighbour on a hand-written QWERTY, AZERTY or Tamil99 adjacency fixture (Tamil99 for a `tam` grammar, else QWERTY, or `SPELLER_MEASURE_KEYBOARD`), written independently of any cost-table builder; `uniform` is the control; `own-pairs` swaps by the grammar's own phonetic pairs (a coverage ceiling); `phonetic` swaps by a test-only table of sound neighbours whose digraph and doubled-vowel rows (sh, ch, ph, th, kh, ng, aa, ee, oo) overlap the grammar's multigraph and geminate pair sources and whose sources are: {SOUND_NEIGHBOUR_SOURCES}; `mixed` is a phonetic swap, half the time plus a uniform edit; `real` replays recorded North Sami misspellings and runs only on a grammar tagged `sme`. A multigraph swap is two character edits, so at edits 1 the `phonetic`, `own-pairs` and `mixed` rows hold only single-character swaps. `no swap` counts words the stream had no applicable change for (no typo made); it is the part of the sample that did not shrink silently.\n- `deadline`: the search stopped on the request timeout. `more behind`: it stopped incomplete for another reason, in practice a full suggestion list with more candidates behind it. A search that neither stopped is complete.\n- `screen rejection` is screened-out over candidates reached before the search stopped, including case and diacritic candidates; on a search the deadline cut short it describes the cheap prefix of the candidate order.\n- `budget p50` compares the p50 with the #919 budget (E1 0.3 s, E2 1 s); with the timeout above the budget, a deadline-bound search is distinguishable from a slow one.\n\n",
+        "# Speller measurement (#1059)\n\nCounts and timings only; no word forms. Measured on the PanGloss main commit `{}` (this branch's merge base). Grammars are measured one at a time against `pangloss serve` defaults, on a {cores}-core host that was not idle: the `load` column is the 1-minute load average when that grammar started and finished, and absolute ms are inflated by it. Seed {}, request timeout {} ms, at most {MAX_SUGGESTIONS} suggestions, one warm-up request per grammar so the screen is built, uniform typo weights except the `keyboard` stream. An edit is one unit, a base letter with its marks (a Tamil consonant with its pulli is one unit), and the distance is counted over units (#1351). `mean rank` is the mean 1-based rank of the target over the requests that returned it.\n\n- Streams: `keyboard` slips a key for a neighbour on a hand-written QWERTY, AZERTY or Tamil99 adjacency fixture (Tamil99 for a `tam` grammar, else QWERTY, or `SPELLER_MEASURE_KEYBOARD`), written independently of any cost-table builder (Tamil99 slips cover consonants, vowels, the vowel signs ா ி ீ ு ூ ெ ே ை and the length mark ௗ, which with them also stand for the two-part vowels ொ ோ ௌ, each an NFD pair of units); `uniform` is the control; `own-pairs` swaps by the grammar's own phonetic pairs (a coverage ceiling); `phonetic` swaps by a test-only table of sound neighbours whose digraph and doubled-vowel rows (sh, ch, ph, th, kh, ng, aa, ee, oo) overlap the grammar's multigraph and geminate pair sources and whose sources are: {SOUND_NEIGHBOUR_SOURCES}; `mixed` is a phonetic swap, half the time plus a uniform edit; `real` replays recorded North Sami misspellings and runs only on a grammar tagged `sme`. A multigraph swap is two character edits, so at edits 1 the `phonetic`, `own-pairs` and `mixed` rows hold only single-character swaps. `no swap` counts words the stream had no applicable change for (no typo made); it is the part of the sample that did not shrink silently.\n- `deadline`: the search stopped on the request timeout. `more behind`: it stopped incomplete for another reason, in practice a full suggestion list with more candidates behind it. A search that neither stopped is complete.\n- `screen rejection` is screened-out over candidates reached before the search stopped, including case and diacritic candidates; on a search the deadline cut short it describes the cheap prefix of the candidate order.\n- `budget p50` compares the p50 with the #919 budget (E1 0.3 s, E2 1 s); with the timeout above the budget, a deadline-bound search is distinguishable from a slow one.\n\n",
         main_commit(), cfg.seed, cfg.timeout_ms
     );
     out += "| grammar | stream | edits | accepted words (corpus/stem) | typos | no swap | top-1 | top-5 | mean rank | p50 ms | p99 ms | deadline | more behind | skipped | screen used | screen unavailable | screen refused | screen rejection | budget p50 | load |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n";
-    let stream_label = |r: &GrammarRow| {
-        format!(
-            "{}{}",
-            r.stream.label(),
-            if r.baseline { " [phonetic: false]" } else { "" }
-        )
-    };
+    let stream_label = |r: &GrammarRow| format!("{}{}", r.stream.label(), arm_label(r));
     for r in rows {
         for (label, t, budget) in [("1", &r.e1, BUDGET_E1_MS), ("2", &r.e2, BUDGET_E2_MS)] {
             let p50 = percentile(&t.latencies_ms, 0.5);
@@ -1114,7 +1230,7 @@ fn render(rows: &[GrammarRow], cfg: &Config) -> String {
         }
     }
     for r in rows.iter().filter(|r| r.stream == Stream::Real) {
-        out += &format!("\n## Real misspellings by error group: {}{}\n\nGradation is consonant gradation (kpt/gbd and double-consonant tags); vowel substitution is the `_vowel` tags. Both are also in the per-tag table below.\n\n| edits | group | typos | top-1 | top-5 |\n|---|---|---|---|---|\n", r.name, if r.baseline { " [phonetic: false]" } else { "" });
+        out += &format!("\n## Real misspellings by error group: {}{}\n\nGradation is consonant gradation (kpt/gbd and double-consonant tags); vowel substitution is the `_vowel` tags. Both are also in the per-tag table below.\n\n| edits | group | typos | top-1 | top-5 |\n|---|---|---|---|---|\n", r.name, arm_label(r));
         for (label, t) in [("1", &r.e1), ("2", &r.e2)] {
             for (group, test) in [
                 ("gradation", is_gradation_tag as fn(&str) -> bool),
@@ -1132,7 +1248,7 @@ fn render(rows: &[GrammarRow], cfg: &Config) -> String {
                 );
             }
         }
-        out += &format!("\n## Real misspellings by error tag: {}{}\n\n| edits | tag | typos | top-1 | top-5 |\n|---|---|---|---|---|\n", r.name, if r.baseline { " [phonetic: false]" } else { "" });
+        out += &format!("\n## Real misspellings by error tag: {}{}\n\n| edits | tag | typos | top-1 | top-5 |\n|---|---|---|---|---|\n", r.name, arm_label(r));
         for (label, t) in [("1", &r.e1), ("2", &r.e2)] {
             for (tag, [n, top1, top5]) in &t.by_tag {
                 out += &format!(
@@ -1143,6 +1259,7 @@ fn render(rows: &[GrammarRow], cfg: &Config) -> String {
             }
         }
     }
+    out += &table_comparison(rows);
     out
 }
 
@@ -1182,6 +1299,7 @@ fn speller_measure_harness_runs_on_the_fixture_grammar() {
         seed: 7,
         baseline: true,
         keyboard: None,
+        table: true,
     };
     let real = parse_real_typos(
         "# comment\nkt\tkat\t#_del1\nkaat\tkat\t#_add1\ntkaa\ttaka\t#_trans\nnone\ttaka\n",
@@ -1215,6 +1333,39 @@ fn speller_measure_harness_runs_on_the_fixture_grammar() {
     assert!(by(Stream::Phonetic).e1.n + by(Stream::Phonetic).e2.n > 0);
     assert!(by(Stream::Keyboard).e1.n > 0, "keyboard slips make typos");
     assert!(render(&rows, &cfg).contains("| fixture | uniform | 1 |"));
+    // The table arm asks the same typos as the main arm, so both count the same requests.
+    let with = rows
+        .iter()
+        .find(|r| r.stream == Stream::Keyboard && r.table.is_some())
+        .expect("a table arm runs");
+    assert_eq!(with.table.as_deref(), Some("cldr:en-t-k0-windows"));
+    assert_eq!(with.e1.n, by(Stream::Keyboard).e1.n);
+    assert!(render(&rows, &cfg).contains("## Keyboard cost table against none"));
+}
+
+#[test]
+fn tamil99_has_no_table_arm_and_has_sign_keys() {
+    let cfg = Config {
+        accepted_words: 6,
+        min_len: 3,
+        max_len: 14,
+        timeout_ms: 5000,
+        seed: 7,
+        baseline: false,
+        keyboard: None,
+        table: true,
+    };
+    assert!(keyboard_table(&cfg, "tam").is_none());
+    assert!(keyboard_table(&cfg, "swh").is_some());
+    // Vowel signs and the parts of two-part vowels slip to the sign of the key beside their vowel's.
+    for sign in [
+        '\u{0BBE}', '\u{0BBF}', '\u{0BC0}', '\u{0BC1}', '\u{0BC2}', '\u{0BC6}', '\u{0BC7}',
+        '\u{0BC8}', '\u{0BD7}',
+    ] {
+        let slips = adjacent_pool("tamil99", Some(&sign.to_string()));
+        assert!(!slips.is_empty(), "{sign:?} has no neighbour");
+    }
+    assert!(near("tamil99", '\u{0BC6}').contains(&'\u{0BC7}'));
 }
 
 #[test]
@@ -1254,6 +1405,7 @@ fn real_stream_runs_only_on_the_sme_tag() {
         seed: 7,
         baseline: false,
         keyboard: None,
+        table: false,
     };
     let real = parse_real_typos("kt\tkat\t#_del1\n");
     let rows = measure(
@@ -1373,6 +1525,7 @@ fn keyboard_stream_repeats_its_numbers_for_a_seed() {
             seed,
             baseline: false,
             keyboard: keyboard.map(str::to_string),
+            table: false,
         };
         measure(
             "fixture",
@@ -1407,7 +1560,7 @@ fn stream_names_parse() {
 }
 
 #[test]
-#[ignore = "lane measurement of local grammars; streams: SPELLER_MEASURE_STREAMS=uniform,own-pairs,phonetic,mixed,real,keyboard (keyboard layout: SPELLER_MEASURE_KEYBOARD=qwerty|azerty|tamil99; real fetches the typo list by rust/tools/fetch-sme-typos.ps1, or reads SPELLER_MEASURE_REAL_TYPOS; it skips with a message when neither works); SPELLER_MEASURE_BASELINE=1 also runs every stream with phonetic: false; real runs only on a grammar whose language tag is sme, as name or name@lang; runner: SPELLER_MEASURE=tam=<fwdata>,swh=<fwdata>,sme=<fwdata>:<words.tsv> rust/tools/pg.ps1 -Mode test -Package pg-cli -Filter speller_measure_rig --features pg-cli/foma-tools -- --ignored"]
+#[ignore = "lane measurement of local grammars; streams: SPELLER_MEASURE_STREAMS=uniform,own-pairs,phonetic,mixed,real,keyboard (keyboard layout: SPELLER_MEASURE_KEYBOARD=qwerty|azerty|tamil99; real fetches the typo list by rust/tools/fetch-sme-typos.ps1, or reads SPELLER_MEASURE_REAL_TYPOS; it skips with a message when neither works); SPELLER_MEASURE_BASELINE=1 also runs every stream with phonetic: false; SPELLER_MEASURE_TABLE=1 also asks every typo with the keyboard cost table of the stream's layout (not for tamil99), request by request beside the run without; SPELLER_MEASURE_NO_DEADLINE=1 sets the 10 s request timeout (the most the engine allows); real runs only on a grammar whose language tag is sme, as name or name@lang; runner: SPELLER_MEASURE=tam=<fwdata>,swh=<fwdata>,sme=<fwdata>:<words.tsv> rust/tools/pg.ps1 -Mode test -Package pg-cli -Filter speller_measure_rig --features pg-cli/foma-tools -- --ignored"]
 fn speller_measure_rig() {
     let spec = std::env::var("SPELLER_MEASURE").expect("SPELLER_MEASURE=name=path[:words.tsv],...");
     let cfg = Config::from_env();

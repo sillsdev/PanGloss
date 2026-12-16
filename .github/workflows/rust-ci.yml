@@ -294,6 +294,10 @@ jobs:
       - name: Shipped wasm passes the smoke and stays within its brotli size budget
         working-directory: rust
         run: bash tools/wasm-size-budget.sh check
+      # The embedded keyboard layouts must reproduce from the pinned CLDR release-42 files (#1052).
+      - name: Keyboard layout data reproduces from the pinned CLDR files
+        working-directory: rust
+        run: node tools/gen-keyboard-layouts.js --check
       # The live cascade runtime must build for the browser without the compiler (ADR 0019).
       - name: Cascade runtime builds for wasm32
         working-directory: rust

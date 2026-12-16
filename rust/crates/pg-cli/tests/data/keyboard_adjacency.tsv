@@ -72,7 +72,7 @@ tamil99	க	எபளறஙல
 tamil99	ப	கமறனலர
 tamil99	ம	பதனடரய
 tamil99	த	மநடணயழ
-tamil99	ந	தசணழ
+tamil99	ந	தசணழய
 tamil99	ச	ந
 tamil99	ஔ	ஓஅஇ
 tamil99	ஓ	ஔஒஇஉ
@@ -81,5 +81,15 @@ tamil99	வ	ஒஙஎ
 tamil99	ங	வலஎக
 tamil99	ல	ஙரகப
 tamil99	ர	லயபம
-tamil99	ய	ரழமத
+tamil99	ய	ரழமதந
 tamil99	ழ	யதந
+# Tamil99 vowel signs share the key of their vowel (ா ஆ, ி இ, ீ ஈ, ு உ, ூ ஊ, ெ எ, ே ஏ, ை ஐ, ௗ ஔ), so two signs touch when their vowel keys do. The two-part vowels ொ ோ ௌ are NFD pairs (ெ+ா, ே+ா, ெ+ௗ): each component slips on its own key. Signs touch signs only, which keeps the table symmetric.
+tamil99	ா	ீ
+tamil99	ி	ீுூௗ
+tamil99	ீ	ாிூ
+tamil99	ு	ிூை
+tamil99	ூ	ிீுை
+tamil99	ெ	ே
+tamil99	ே	ெை
+tamil99	ை	ுூே
+tamil99	ௗ	ி

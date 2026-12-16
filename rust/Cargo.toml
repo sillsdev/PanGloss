@@ -5,6 +5,7 @@ resolver = "2"
 members = [
     "crates/pg-comment-hygiene",
     "crates/pg-cost",
+    "crates/pg-keyboard",
     "crates/pg-grammar-model",
     "crates/pg-grammar",
     "crates/pg-featstruct",
@@ -40,6 +41,7 @@ members = [
 default-members = [
     "crates/pg-comment-hygiene",
     "crates/pg-cost",
+    "crates/pg-keyboard",
     "crates/pg-grammar-model",
     "crates/pg-grammar",
     "crates/pg-featstruct",
@@ -166,6 +168,7 @@ pg-analyzer = { path = "crates/pg-analyzer" }
 pg-grammar = { path = "crates/pg-grammar" }
 pg-grammar-model = { path = "crates/pg-grammar-model" }
 pg-cost = { path = "crates/pg-cost" }
+pg-keyboard = { path = "crates/pg-keyboard" }
 pg-featstruct = { path = "crates/pg-featstruct" }
 pg-shape = { path = "crates/pg-shape" }
 # The compiler's report vocabulary as plain data (health findings, backend compatibility-report
