@@ -1,0 +1,57 @@
+# `pangloss-suggest-weights/v1`
+
+Every number that orders a `suggest` answer lives in one TOML file. A suggestion's `cost` is its score; lower ranks first, and a client sorts by `cost` alone. The built-in default is `rust/crates/pg-service/weights/default.toml`, compiled into the binary and commented key by key; it gives the order PanGloss had before weights existed. No weights are learned at run time: a file is tuned offline and ships with PanGloss (#1384).
+
+## Choosing a file
+
+- A request with neither field below uses the shipped file for each group's language: the file whose `language` equals the group's tag (ASCII case-insensitively), else the tag with its last subtag dropped, and so on, else the built-in default. Only the default ships so far.
+- `suggestWeights` is a whole file inline, as TOML text. `suggestWeightsPath` is a file of at most 16 MiB read when the request runs. A host's file ranks every language of the request. Send at most one of the two.
+- The weights' identity (a SHA-256 of the values, so comments and layout do not matter) is part of the suggest cache key.
+
+## The score
+
+```
+score = edit offset (by edit count) + variant cost + keyboard scale * (sum of the edits' costs) + script cost (when made from a swapped word)
+      + count penalty (grammar words, when a morphemeStats document is held)
+```
+
+Case, diacritic and script suggestions have 0 edits. The sum of the edits' costs is the request's `costTable` price, or the `[edit]` prices without one. `maxCost` bounds that sum before the scale, offsets and penalty. Edit offsets and scores are in cost units of one edit.
+
+A vouched word (a person's accepted list or a FieldWorks `correct` mark) scores its offset plus its edit count times `vouched_cost_scale`. At the default 0 it ranks ahead of every grammar word with the same edit count.
+
+Equal scores keep the search's order: script, case, diacritic, vouched words, then the grammar's candidates (by `costTable` price, then word). The stems class order and a dictionary group's pack order are not weights.
+
+### Overlapping tiers
+
+At the default `edit2_offset` of 101 (more than the dearest single edit, 100) no two-edit suggestion outranks a one-edit one, and a search ends as soon as it has `maxSuggestions`. A file that lowers an offset or sets a variant cost above the one-edit offset lets a cheap suggestion of a later stage outrank an earlier one; the search then runs to the end of its candidates (its deadline or `maxCandidates`) and `maxSuggestions` cuts the sorted result.
+
+## Keys
+
+Every key is required; an unknown key, a missing key or table, a wrong type or a value out of range is a `bad_request` that names it. `format` must be `pangloss-suggest-weights/v1`. Numbers are from 0 up; a cost is at most 100, an offset at most 10000, a scale at most 100.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `language` | `default` | BCP 47 tag the file is for |
+| `edit.sub`, `edit.ins`, `edit.del`, `edit.trans` | 1.0 each | prices of an edit for a request with no `costTable`; any other value than 1.0 makes the search price edits one by one |
+| `variant.case`, `variant.diacritic` | 0.0 | cost of a case or diacritic variant |
+| `variant.script` | 0.0 | added once to every suggestion made from a script-swapped word |
+| `tier.edit1_offset`, `tier.edit2_offset` | 0.0, 101.0 | added by edit count |
+| `wordlist.vouched_cost_scale` | 0.0 | multiplies a vouched word's edit cost |
+| `frequency.units_per_nat` | 0.05 | cost of a nat of morpheme surprise |
+| `frequency.max_penalty` | 0.999999 | most counts may add |
+| `frequency.unseen_floor` | 0.5 | token count an unseen morpheme counts as, at least; above 0 |
+| `frequency.unseen_group_share` | 0.25 | an unseen morpheme counts as this share of its group's mean (0 to 1) |
+| `frequency.stays_inside_cost_step` | true | a penalty never reaches the next higher distinct score of the answer |
+| `keyboard.scale` | 1.0 | multiplies every `costTable` price when scoring |
+
+The keyboard `costTable` stays its own document ([cost-table.md](cost-table.md)): it is per layout and generated. This file holds only `keyboard.scale`; the priors that generate a table live in `pg-keyboard`.
+
+## What changed on the wire
+
+`cost` is now the score. A two-edit suggestion's `cost` includes `tier.edit2_offset`, and a vouched word's `cost` is its offset plus the scaled edit cost, so a default answer's order is unchanged and these `cost` values differ from before. The tier-floor raise of a `costTable` answer is gone: offsets keep `cost` monotone in the order sent.
+
+vern reads no `cost` and Motif does not call `suggest` (checked on both `main`s, 2026-12-16). A client that read `cost > 1` as poor, or compared `cost` with `maxCost`, would see two-edit suggestions at 101 or more.
+
+## When the search stops at `maxSuggestions`
+
+The search stops once it holds `maxSuggestions` suggestions only when no word it has not seen can outrank them under these weights: every stage's lowest possible score (its offset, variant cost and cheapest edit) is above the highest score of the stage before (its offset, variant cost, `variant.script`, and a dearest edit scaled by `keyboard.scale`), and loaded morpheme counts cannot carry a word past a dearer one (`frequency.stays_inside_cost_step` true, or `frequency.max_penalty` 0). Otherwise the search runs through every candidate and keeps the best `maxSuggestions`, which costs time.

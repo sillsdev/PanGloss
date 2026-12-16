@@ -26,6 +26,10 @@ mod stems;
 mod suggest;
 #[path = "../suggest_marks.rs"]
 mod suggest_marks;
+#[path = "../suggest_order_golden.rs"]
+mod suggest_order_golden;
+#[path = "../suggest_weights.rs"]
+mod suggest_weights;
 #[path = "../transcripts.rs"]
 mod transcripts;
 #[path = "../verdict.rs"]

@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use crate::bounds::Bounds;
 use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
 use crate::morpheme_stats::{
-    LoadError, MorphemeStats, Training, MAX_INVENTORY, MAX_PENALTY, SCHEMA, SCHEMA_VERSION,
+    LoadError, MorphemeStats, Training, MAX_INVENTORY, SCHEMA, SCHEMA_VERSION,
 };
 use crate::session::Session;
 
@@ -84,7 +84,7 @@ pub fn describe() -> Value {
         "answer": ["loaded", "sourceSha256", "morphemes", "groups", "parsedTokens", "changed"],
         "errors": ERROR_CODES,
         "reasons": ["unreadable", "document", "inventory_digest", "row", "too_large"],
-        "limits": {"documentBytes": MAX_DOCUMENT_BYTES, "inventory": MAX_INVENTORY, "maxPenalty": MAX_PENALTY as f64 / crate::cost_table::UNIT as f64},
+        "limits": {"documentBytes": MAX_DOCUMENT_BYTES, "inventory": MAX_INVENTORY, "maxPenalty": crate::suggest_weights::SuggestWeights::default_weights().frequency.max_penalty as f64 / crate::cost_table::UNIT as f64},
     })
 }
 

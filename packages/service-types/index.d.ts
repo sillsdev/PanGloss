@@ -316,7 +316,7 @@ export type Request =
     }
   | {
       /**
-       * A `pangloss.costTable/1` document (`docs/formats/cost-table.md`). With it, a grammar group's edit candidates are tried edit-1 first and then edit-2, cheapest first inside each, so the table never lifts an edit-2 word above an edit-1 word. A dictionary group ignores it. Absent means every edit costs 1.0. Every suggestion carries `cost` either way.
+       * A `pangloss.costTable/1` document (`docs/formats/cost-table.md`). With it, a grammar group's edit candidates are tried edit-1 first and then edit-2, cheapest first inside each; the default weights add 101 to an edit-2 score, so the table never lifts an edit-2 word above an edit-1 word. A dictionary group ignores it. Absent means every edit costs 1.0. Every suggestion carries `cost` either way.
        */
       costTable?: CostTableWire | null;
       /**
@@ -361,6 +361,14 @@ export type Request =
        * `unsupported_version`.
        */
       schemaVersion?: number | null;
+      /**
+       * A whole `pangloss-suggest-weights/v1` file inline, as TOML text (`docs/formats/suggest-weights.md`): every number that orders the answer. It ranks every language of the request. Absent means the shipped file for each group's language, the built-in default for a language with none. Not with `suggestWeightsPath`.
+       */
+      suggestWeights?: string | null;
+      /**
+       * A file holding the same weights as UTF-8 TOML, a regular file of at most 16 MiB, read when the request runs. Not with `suggestWeights`.
+       */
+      suggestWeightsPath?: string | null;
       /**
        * Total wall clock for the whole request in milliseconds, 1 to 10000; absent is 1000.
        */
@@ -2052,7 +2060,7 @@ export interface SuggestGroup {
    */
   stopReason?: StopReason | null;
   /**
-   * A grammar's, by tier (case and diacritic, edit-1, edit-2), then `cost`, then word with a `costTable`, or generation order without one (every edit costs the same inside a tier). A dictionary's: the pack's order with candidates containing whitespace after every single-word candidate.
+   * A grammar's, by `cost`; a tie keeps the search's order, which is by kind and edits, then word with a `costTable` or generation order without one. A dictionary's: the pack's order with candidates containing whitespace after every single-word candidate.
    */
   suggestions: Suggestion[];
   /**
@@ -2069,7 +2077,7 @@ export interface Suggestion {
    */
   changes?: ScriptChange[];
   /**
-   * Total cost of the suggestion, always present; lower is better. Case and diacritic variants cost 0. An edit costs the sum of its edits' costs in the request's `costTable`, or 1.0 per edit without one. With a `costTable` an edit-k suggestion costs at least the largest cost among the edit-(k-1) suggestions in the answer (the tier floor), so sorting by `cost` gives the order sent. For a dictionary group `cost` is not a sort key: the pack's order stands.
+   * The suggestion's score, always present; lower is better, and sorting by `cost` gives the order sent. It is the weights' offset for its edit count, the total of its edits' costs (a `costTable`'s, or 1.0 per edit without one), the weights' variant cost, and what morpheme counts add (`docs/formats/suggest-weights.md`). With the default weights a case or diacritic variant costs 0, a one-edit suggestion its edits' costs, a two-edit suggestion 101 more, and a person's own word its offset alone. For a dictionary group `cost` is not a sort key: the pack's order stands.
    */
   cost: number;
   /**

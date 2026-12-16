@@ -243,12 +243,13 @@ impl Search<'_> {
     }
 }
 
-/// The cache key of `request`: spelling marks are keyed by their documents' hashes, a cost table by its id and version.
+/// The cache key of `request`: spelling marks are keyed by their documents' hashes, a cost table by its id and version, the weights by their identity.
 pub(super) fn key_of(
     session: &Session,
     request: &SuggestRequest,
     bounds: &Bounds,
     training: u64,
+    weights: &crate::suggest_weights::Weights,
 ) -> SuggestKey {
     use unicode_normalization::UnicodeNormalization;
     SuggestKey {
@@ -268,6 +269,7 @@ pub(super) fn key_of(
         max_cost_bits: request.max_cost.map(f64::to_bits),
         max_candidates: request.max_candidates,
         training,
+        weights: weights.identity(),
         marks: bounds
             .marks()
             .entries()

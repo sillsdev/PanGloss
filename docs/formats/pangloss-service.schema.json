@@ -3431,7 +3431,7 @@
                 }
               ],
               "default": null,
-              "description": "A `pangloss.costTable/1` document (`docs/formats/cost-table.md`). With it, a grammar group's edit candidates are tried edit-1 first and then edit-2, cheapest first inside each, so the table never lifts an edit-2 word above an edit-1 word. A dictionary group ignores it. Absent means every edit costs 1.0. Every suggestion carries `cost` either way."
+              "description": "A `pangloss.costTable/1` document (`docs/formats/cost-table.md`). With it, a grammar group's edit candidates are tried edit-1 first and then edit-2, cheapest first inside each; the default weights add 101 to an edit-2 score, so the table never lifts an edit-2 word above an edit-1 word. A dictionary group ignores it. Absent means every edit costs 1.0. Every suggestion carries `cost` either way."
             },
             "firstAnswerMs": {
               "default": null,
@@ -3525,6 +3525,22 @@
               "minimum": 0,
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "suggestWeights": {
+              "default": null,
+              "description": "A whole `pangloss-suggest-weights/v1` file inline, as TOML text (`docs/formats/suggest-weights.md`): every number that orders the answer. It ranks every language of the request. Absent means the shipped file for each group's language, the built-in default for a language with none. Not with `suggestWeightsPath`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "suggestWeightsPath": {
+              "default": null,
+              "description": "A file holding the same weights as UTF-8 TOML, a regular file of at most 16 MiB, read when the request runs. Not with `suggestWeights`.",
+              "type": [
+                "string",
                 "null"
               ]
             },
@@ -5537,7 +5553,7 @@
           "description": "Why the search stopped early: `deadline`, `cancelled`, `max_suggestions`, or `work_limit` (the request's `maxCandidates` candidates were tried or made, or a `costTable` request's candidate pool reached its cap, `cost_candidates_capped`). A pool whose generation ran out of time (`cost_generation_stopped`) says `deadline`, or `cancelled` after a cancel."
         },
         "suggestions": {
-          "description": "A grammar's, by tier (case and diacritic, edit-1, edit-2), then `cost`, then word with a `costTable`, or generation order without one (every edit costs the same inside a tier). A dictionary's: the pack's order with candidates containing whitespace after every single-word candidate.",
+          "description": "A grammar's, by `cost`; a tie keeps the search's order, which is by kind and edits, then word with a `costTable` or generation order without one. A dictionary's: the pack's order with candidates containing whitespace after every single-word candidate.",
           "items": {
             "$ref": "#/definitions/Suggestion"
           },
@@ -5623,7 +5639,7 @@
           "type": "array"
         },
         "cost": {
-          "description": "Total cost of the suggestion, always present; lower is better. Case and diacritic variants cost 0. An edit costs the sum of its edits' costs in the request's `costTable`, or 1.0 per edit without one. With a `costTable` an edit-k suggestion costs at least the largest cost among the edit-(k-1) suggestions in the answer (the tier floor), so sorting by `cost` gives the order sent. For a dictionary group `cost` is not a sort key: the pack's order stands.",
+          "description": "The suggestion's score, always present; lower is better, and sorting by `cost` gives the order sent. It is the weights' offset for its edit count, the total of its edits' costs (a `costTable`'s, or 1.0 per edit without one), the weights' variant cost, and what morpheme counts add (`docs/formats/suggest-weights.md`). With the default weights a case or diacritic variant costs 0, a one-edit suggestion its edits' costs, a two-edit suggestion 101 more, and a person's own word its offset alone. For a dictionary group `cost` is not a sort key: the pack's order stands.",
           "format": "double",
           "type": "number"
         },

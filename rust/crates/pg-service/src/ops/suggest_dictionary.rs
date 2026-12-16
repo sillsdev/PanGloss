@@ -126,6 +126,7 @@ pub(super) fn search_dictionary(
     started: Instant,
     timeout: Duration,
     language: String,
+    weights: &crate::suggest_weights::SuggestWeights,
 ) -> Result<SuggestGroup, ErrorBody> {
     let cap = request
         .max_edits
@@ -202,7 +203,7 @@ pub(super) fn search_dictionary(
     found
         .suggestions
         .retain(|s| !super::check::never_offered(bounds, Some(&language), &s.word));
-    let (vouched, scan_cut) = suggest_words::scan(bounds, Some(&language), &word, cap);
+    let (vouched, scan_cut) = suggest_words::scan(bounds, Some(&language), &word, cap, weights);
     let stop_reason = if suggest_words::prepend(&mut found.suggestions, &vouched, max) {
         stop_reason.or(Some(StopReason::MaxSuggestions))
     } else {

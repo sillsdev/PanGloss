@@ -165,7 +165,7 @@ fn the_reader_refuses_other_toml_shapes_naming_the_key_or_position() {
             &["\"accepted\"", "array of strings"],
         ),
         ("accepted = []\nignored = []\n[t]\n", &["a table", "line 5"]),
-        ("accepted = []\nignored = []\n[[t]]\n", &["a table"]),
+        ("accepted = []\nignored = []\n[[t]]\n", &["table"]),
         (
             "accepted = []\nignored = []\na.b = 1\n",
             &["dotted key", "line 5"],
@@ -189,7 +189,7 @@ fn the_reader_refuses_other_toml_shapes_naming_the_key_or_position() {
         ("accepted = [1979-05-27]\nignored = []\n", &["not a string"]),
         (
             "accepted = []\nignored = []\nwhen = 1979-05-27\n",
-            &["\"when\"", "unknown key"],
+            &["\"when\""],
         ),
     ] {
         let e = read(body).unwrap_err();

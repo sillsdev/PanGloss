@@ -384,6 +384,8 @@ function Get-TestSourceCrateSpecs {
             'stems.rs'
             'suggest.rs'
             'suggest_marks.rs'
+            'suggest_order_golden.rs'
+            'suggest_weights.rs'
             'transcripts.rs'
             'verdict.rs'
             'word_lists.rs'

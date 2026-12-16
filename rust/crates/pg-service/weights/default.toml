@@ -1,0 +1,64 @@
+# pangloss-suggest-weights/v1: every number that orders a `suggest` answer. Format and meaning: docs/formats/suggest-weights.md.
+# A suggestion's `cost` is its score, and a lower score ranks first. Every value is a number of at least 0; a cost is in
+# whole edits (1.0 is the price of one substituted letter).
+# This file is the built-in default. It reproduces the order of PanGloss before weights existed.
+
+format = "pangloss-suggest-weights/v1"
+# The BCP 47 tag this file is for, or "default" for the built-in. A shipped per-language file is chosen by this tag.
+language = "default"
+
+# What one edit costs when the request sends no costTable. A costTable names its own prices and keeps its own
+# defaults (its `defaultCosts.trans` is 0.8 when absent), so these four apply only to a request without one.
+# Any value other than 1.0 makes a table-less search price edits one by one, as a costTable search does.
+[edit]
+# Replacing one letter with another.
+sub = 1.0
+# An extra letter typed.
+ins = 1.0
+# A letter left out.
+del = 1.0
+# Two neighbouring letters swapped. 1.0, not the costTable's 0.8, so a table-less answer is unchanged.
+trans = 1.0
+
+# What a suggestion costs for being a variant of the word and not an edit of it.
+[variant]
+# The word in another case.
+case = 0.0
+# The word with other diacritics.
+diacritic = 0.0
+# The word with its wrong-script letters swapped. Added once to every suggestion made from the swapped word, never per letter.
+script = 0.0
+
+# Added to the score by the number of edits, so a suggestion ranks by its edit count first and by its edits' costs after.
+# 101 is more than the dearest single edit (100), so a two-edit suggestion never outranks a one-edit one. A tuned file
+# may lower edit2_offset to let a cheap two-edit suggestion beat an expensive one-edit one; the search then runs to
+# the end of its candidates instead of stopping at maxSuggestions.
+[tier]
+# Added to every one-edit suggestion.
+edit1_offset = 0.0
+# Added to every two-edit suggestion.
+edit2_offset = 101.0
+
+# Words a person vouches for: their accepted list and FieldWorks `correct` marks.
+[wordlist]
+# Multiplies the edit cost of a vouched word. 0 puts it ahead of every grammar word with the same edit count.
+vouched_cost_scale = 0.0
+
+# What the morpheme counts of a `morphemeStats` document add to a grammar suggestion's score. Unused without one.
+[frequency]
+# The cost of one nat (the natural-log unit) of a morpheme's surprise.
+units_per_nat = 0.05
+# The most a word's counts may add. Below 1.0 keeps counts from costing a client a whole edit.
+max_penalty = 0.999999
+# The token count an unseen morpheme is treated as having when its group gives no better.
+unseen_floor = 0.5
+# An unseen morpheme counts as this share of its group's mean count.
+unseen_group_share = 0.25
+# true: counts only order words whose edit costs tie. A word's count penalty never lifts it past the next
+# higher distinct score in the answer. false lets a rare word fall behind a dearer one.
+stays_inside_cost_step = true
+
+# How a keyboard costTable is scored. The costTable is its own document (docs/formats/cost-table.md), per layout and generated.
+[keyboard]
+# Multiplies every costTable price when a suggestion is scored. `maxCost` still bounds the unscaled sum.
+scale = 1.0

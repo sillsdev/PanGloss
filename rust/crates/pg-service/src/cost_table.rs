@@ -291,6 +291,21 @@ impl CostTableWire {
 }
 
 impl CostTable {
+    /// A table that lists nothing: every substitution, extra letter, missing letter and swap costs the given number of [`UNIT`]s.
+    pub(crate) fn flat([sub, ins, del, trans]: [u64; 4]) -> Self {
+        Self {
+            default_sub: sub,
+            default_ins: ins,
+            default_del: del,
+            default_trans: trans,
+            ids: HashMap::new(),
+            sub: HashMap::new(),
+            ins: HashMap::new(),
+            del: HashMap::new(),
+            trans: HashMap::new(),
+        }
+    }
+
     /// The number of `unit`, assigning the next one when the table has not seen it.
     fn id_of(&mut self, unit: &str) -> u32 {
         let next = self.ids.len() as u32;

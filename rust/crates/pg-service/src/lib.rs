@@ -38,12 +38,13 @@ mod spelling_marks;
 mod spelling_overlay;
 pub mod stop;
 mod suggest_cache;
+pub mod suggest_weights;
+mod toml_doc;
 pub mod trace_render;
 pub mod verdict;
 mod verdict_cache;
 mod wire;
 mod word_lists;
-mod word_lists_toml;
 
 pub use bounds::{Bounds, CallCtx, CancelState, CancelToken, Inflight, PartialSink};
 pub use envelope::{
