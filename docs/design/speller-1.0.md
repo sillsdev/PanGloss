@@ -85,8 +85,8 @@ Dictionary sources use Spellbook's own suggest.
 
 ## The cost table boundary
 
-The Cost table is the only thing PanGloss knows about keyboards, and it knows it as numbers
-(ADR 0022). The format is `pangloss.costTable/1`: sparse weighted edits for substitution, insertion,
+PanGloss reaches keyboard knowledge only through the Cost table: it builds the table from a keyboard and
+`suggest` consumes it as numbers (ADR 0022 for the format, ADR 0023 for who builds it). The format is `pangloss.costTable/1`: sparse weighted edits for substitution, insertion,
 deletion and transposition, asymmetric, keyed by grapheme, with default costs, a version and a source.
 `suggest` takes the table inline and caches it by content hash. Diacritic and wrong-script equivalences are
 built into PanGloss and are not in the table. Later, typing data converts into the same table, and the
@@ -94,13 +94,14 @@ built into PanGloss and are not in the table. Later, typing data converts into t
 
 ## Keyboards
 
-vern owns all keyboard logic ([#1052](https://github.com/sillsdev/PanGloss/issues/1052)) and sends
-PanGloss one cost table per project.
+PanGloss builds the keyboard cost table (ADR 0023, [#1052](https://github.com/sillsdev/PanGloss/issues/1052));
+vern finds the keyboard and sends its id or its `.kmx` bytes, and passes the returned table to `suggest`
+once per project. Spelling logic and its data live in PanGloss; vern is plumbing.
 
-- Prefab layouts come from CLDR release-42 data, chosen by detected language; a language with no layout
-  uses US QWERTY.
-- The user can import a Keyman keyboard; vern reads base, Shift and AltGr layers from the compiled `.kmx`
-  in the package.
+- Prefab layouts are CLDR release-42 data embedded in PanGloss, chosen by layout id or language tag; a
+  language with no layout uses US QWERTY.
+- The user can import a Keyman keyboard; vern unzips the `.kmp` and sends the compiled `.kmx`, and PanGloss
+  reads base, Shift and AltGr layers from it.
 - Diacritic variants are not in the table: PanGloss generates them itself, with their own built-in low cost (zero today).
 - The default, US QWERTY when nothing is known, is shown in status and can be overridden. The keyboard
   actually in use cannot be detected, so the override stays visible.
