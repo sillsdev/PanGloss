@@ -153,6 +153,7 @@ fn push_entry(g: &mut Grammar, syn_fs: FsId, mpr: &MprSet) -> LexEntryId {
         partial_reason: None,
         allomorphs: vec![],
         family: None,
+        lexeme_morph_type: None,
     });
     id
 }

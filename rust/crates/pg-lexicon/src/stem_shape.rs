@@ -91,11 +91,12 @@ impl StemShape {
         shape
     }
 
-    /// The model of a grammar's lexical entries, with `added` stems counted as roots.
+    /// The model of a grammar's stem, bound stem and root entries (every entry of an HC XML grammar, which has no morph type), with `added` stems counted as roots.
     pub fn of_grammar<'a>(grammar: &'a Grammar, added: impl IntoIterator<Item = &'a str>) -> Self {
         let own = grammar
             .entries
             .iter()
+            .filter(|entry| entry.is_root_morph())
             .filter_map(|entry| entry.allomorphs.first())
             .map(|allomorph| allomorph.shape.text.as_str());
         Self::from_roots(own.chain(added))

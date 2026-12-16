@@ -2276,7 +2276,6 @@ fn try_load_lex_entry(
             Err(e) => return Err(e),
         }
     }
-
     if allomorphs.is_empty() {
         return Ok(None);
     }
@@ -2305,6 +2304,7 @@ fn try_load_lex_entry(
         partial_reason: partial.then_some(PartialMorphemeReason::StemWithoutCategory),
         allomorphs,
         family,
+        lexeme_morph_type: None,
     });
     if let Some(fam) = family {
         acc.families[fam.0 as usize].entries.push(lex_id);
