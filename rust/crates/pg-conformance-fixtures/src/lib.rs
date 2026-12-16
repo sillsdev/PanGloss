@@ -463,12 +463,7 @@ fn isolate_cell(xml: &str, keep: &str) -> String {
         start
             .attributes()
             .flatten()
-            .find(|a| {
-                matches!(
-                    a.key.as_ref(),
-                    b"id" | b"primaryMorpheme" | b"primaryAllomorph"
-                )
-            })
+            .find(|a| a.key.as_ref() == b"id" || a.key.as_ref().starts_with(b"primary"))
             .map(|a| String::from_utf8_lossy(&a.value).into_owned())
     }
     // A suffix shared by several ids is a cell's; a lone `_` inside a base id is not.
