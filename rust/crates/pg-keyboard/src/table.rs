@@ -82,17 +82,14 @@ fn is_format(c: char) -> bool {
     matches!(c as u32, 0x00AD | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0xFEFF)
 }
 
-/// The key `suggest` accepts for a typed grapheme: one unit, NFC, equal to its own lowercase. A grapheme that does not
-/// lowercase to one unit is dropped.
+/// The key `suggest` accepts for a grapheme: one unit, NFC, its own lowercase.
 pub fn table_key(g: &str) -> Option<String> {
     let lower: String = g.nfc().collect::<String>().to_lowercase().nfc().collect();
     let nfd: String = lower.nfd().collect();
     (is_one_unit(&nfd) && lower.to_lowercase() == lower).then_some(lower)
 }
 
-/// The cost table of a layout: neighbours on the same layer cost [`costs::SUB_ADJACENT`] scaled by distance, the same
-/// physical key on another layer costs [`costs::LAYER_SWITCH`], every typeable grapheme gets the cheaper
-/// [`costs::INDEL_KEYED`], and transposition keeps the default. Where a pair arises twice the cheaper cost wins.
+/// Neighbours cost [`costs::SUB_ADJACENT`] by distance, a layer slip [`costs::LAYER_SWITCH`], keyed indels [`costs::INDEL_KEYED`].
 pub fn build_cost_table(layout: &Layout) -> CostTable {
     let mut sub: BTreeMap<String, BTreeMap<String, f64>> = BTreeMap::new();
     let mut ins = BTreeMap::new();

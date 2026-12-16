@@ -135,8 +135,7 @@ fn cldr_name(id: &str) -> String {
     }
 }
 
-/// The layout `layouts.json` names for a BCP 47 tag: the full tag, then shorter prefixes down to the language.
-/// `None` means no layout is named; the caller falls back to [`default_layout_id`].
+/// The layout `layouts.json` names for a BCP 47 tag, longest prefix first; `None` means the caller uses [`default_layout_id`].
 pub fn layout_for_language(tag: &str) -> Option<LayoutChoice> {
     let parts: Vec<&str> = tag.split('-').collect();
     for n in (1..=parts.len()).rev() {
