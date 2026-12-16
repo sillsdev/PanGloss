@@ -3585,8 +3585,7 @@ function Invoke-PgUnderStileRun {
     $stileArgs = @('run', '--class', $Class, '--name', "pg-$Mode", '--', 'pwsh', '-NoProfile', '-File', $ScriptPath) + @(ConvertTo-PgArgumentList -Bound $Bound)
     Write-Host "[pg] stile run --class $Class for -Mode $Mode"
     $env:PANGLOSS_ADMITTED = '1'
-    # The child's output is passed on, not collected: `$code = & stile ...` swallowed it when stile's stdout was a pipe or a file,
-    # so a redirected caller saw only these two lines (#1346). The only [int] the runner emits is the exit code.
+    # Pass the child's output on; `$code = & stile ...` swallowed it (#1346). The one [int] the runner emits is the exit code.
     $code = 1
     try {
         & $Runner $stileArgs | ForEach-Object {

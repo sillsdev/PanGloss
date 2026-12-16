@@ -347,8 +347,7 @@ if ($Mode -eq 'preland') {
         $passed = Find-PrelandReceipt -Key $prelandKey
         if ($passed) { Write-Host "preland already passed for $($passed.head) at $($passed.ts) (-Force reruns)"; exit 0 }
     }
-    # The outer process logs no run row: only the re-run under stile (or the in-process run) does, so each run has one row.
-    # The outer process keeps the inner output (passed through to its own) as the saved report and ends with a line naming the verdict (#1346).
+    # The outer logs no run row (the re-run does); it saves the inner output as the report and ends with the verdict line (#1346).
     $prelandLines = [System.Collections.Generic.List[string]]::new()
     $prelandHead = (& git -C (Get-RepoRoot) rev-parse HEAD 2>$null | Out-String).Trim()
     $prelandCommand = "pg.ps1 $((ConvertTo-PgArgumentList -Bound $PSBoundParameters) -join ' ')"

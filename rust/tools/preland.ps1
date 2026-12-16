@@ -166,8 +166,7 @@ function Get-PgCliGateArgs {
     @('-Mode', 'test', '--package=pg-cli', '--features', 'pg-cli/foma-tools', '--profile', 'ci')
 }
 
-# pg-cli's motif_contract test compares the shipped binary's --describe output and is compiled out without pg-cli/foma-tools (#1346).
-# focused-tests builds pg-cli without that feature, so it passes there while CI's FST job fails; this step runs it with the feature.
+# motif_contract compiles out without pg-cli/foma-tools, which focused-tests omits, so it passed here and failed in CI (#1346).
 $script:PrelandMotifContractRoots = @('rust/crates/pg-cli/', 'rust/crates/pg-service/')
 $script:PrelandMotifContractArgs = @('-Mode', 'test', '-Package', 'pg-cli', '-TestTarget', 'motif_contract', '--features', 'pg-cli/foma-tools')
 function Get-PrelandMotifContractGate {
