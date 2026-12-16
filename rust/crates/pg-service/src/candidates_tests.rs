@@ -21,7 +21,7 @@ fn units_keep_a_base_with_its_marks() {
 fn the_alphabet_is_lowercase_nfd_units_without_bare_marks() {
     let a = alphabet(&["A", "\u{e9}", "ng", "\u{301}", " "]);
     assert_eq!(a.units, ["a", "e\u{301}", "g", "n"]);
-    assert_eq!(a.by_base[&'e'], ["e\u{301}"]);
+    assert_eq!(a.by_base["e"], ["e\u{301}"]);
 }
 
 #[test]

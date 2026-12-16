@@ -75,9 +75,15 @@ fn base_of(unit: &str) -> char {
     unit.chars().next().expect("a unit is not empty")
 }
 
-fn strip(unit: &str) -> &str {
-    let first = base_of(unit).len_utf8();
-    &unit[..first]
+/// The unit without its combining marks. A decomposition piece that is no mark stays, so a vowel sign such as U+0BCA is not cut down to U+0BC6.
+fn strip(unit: &str) -> String {
+    bare_chars(unit).collect()
+}
+
+fn bare_chars(unit: &str) -> impl Iterator<Item = char> + '_ {
+    let mut chars = unit.chars();
+    let first = chars.next().expect("a unit is not empty");
+    std::iter::once(first).chain(chars.filter(|c| !is_mark(*c)))
 }
 
 /// The letters edits may use: lowercase NFD units, in a fixed order.
@@ -87,7 +93,7 @@ pub(crate) struct Alphabet {
     units: Vec<String>,
     /// Where the attested-only units start in `units`.
     attested_from: usize,
-    by_base: HashMap<char, Vec<String>>,
+    by_base: HashMap<String, Vec<String>>,
 }
 
 impl Alphabet {
@@ -141,9 +147,9 @@ impl Alphabet {
         let attested_from = listed.len();
         let all: Vec<String> = listed.into_iter().chain(attested_only).collect();
         // Case and diacritic variants swap only the listed units, so a grammar's attested pulli never multiplies them.
-        let mut by_base: HashMap<char, Vec<String>> = HashMap::new();
+        let mut by_base: HashMap<String, Vec<String>> = HashMap::new();
         for unit in &all[..attested_from] {
-            by_base.entry(base_of(unit)).or_default().push(unit.clone());
+            by_base.entry(strip(unit)).or_default().push(unit.clone());
         }
         Self {
             units: all,
@@ -179,17 +185,17 @@ pub(crate) fn tier0(word: &str, alphabet: &Alphabet) -> (Vec<Candidate>, bool) {
         }
     }
     let row = units(&lower);
-    let stripped: String = row.iter().map(|u| strip(u)).collect();
-    add(&mut out, stripped, Kind::Diacritic);
+    let bares: Vec<String> = row.iter().map(|u| strip(u)).collect();
+    add(&mut out, bares.concat(), Kind::Diacritic);
     let variants: Vec<Vec<&str>> = row
         .iter()
-        .map(|unit| {
+        .zip(&bares)
+        .map(|(unit, bare)| {
             let mut v: Vec<&str> = Vec::new();
-            let bare = strip(unit);
-            if bare != *unit {
+            if bare != unit {
                 v.push(bare);
             }
-            for other in alphabet.by_base.get(&base_of(unit)).into_iter().flatten() {
+            for other in alphabet.by_base.get(bare).into_iter().flatten() {
                 if other != unit && !v.contains(&other.as_str()) {
                     v.push(other);
                 }
@@ -309,9 +315,9 @@ fn substitute_and_insert<'a, I: Iterator<Item = (&'a String, bool)> + Clone>(
 ) {
     let join = |parts: &[&str]| parts.concat();
     for i in 0..row.len() {
-        let was = base_of(row[i]);
+        let was = row[i];
         for (unit, attested) in pass.clone() {
-            if unit != row[i] && (attested || base_of(unit) != was) {
+            if unit != row[i] && (attested || !bare_chars(unit).eq(bare_chars(was))) {
                 let mut changed = row.to_vec();
                 changed[i] = unit;
                 emit(
