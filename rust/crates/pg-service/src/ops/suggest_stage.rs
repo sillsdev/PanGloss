@@ -175,10 +175,14 @@ impl Stage {
     /// The running group as it stands.
     pub(super) fn publish(&self, group: SuggestGroup) {
         #[cfg(test)]
-        if group.suggestions.len() >= self.shared.skew_from_found {
-            self.shared.skewed.store(true, Ordering::Relaxed);
-        }
+        let reached = group.suggestions.len() >= self.shared.skew_from_found;
         self.shared.lock().current = Some(group);
+        // Test only: the skew counts from this publish, so the frame goes out now with this group, not at a timer's whim.
+        #[cfg(test)]
+        if reached && self.shared.skew_from_found > 0 {
+            self.shared.skewed.store(true, Ordering::Relaxed);
+            self.shared.emit_if_due();
+        }
     }
 
     /// A language's finished group, kept for the snapshot of the languages after it.
