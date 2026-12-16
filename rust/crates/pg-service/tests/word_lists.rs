@@ -304,8 +304,12 @@ fn list_words_rank_with_grammar_words_by_kind_then_edits_then_cost() {
     );
     // Equal rank (edit 1, cost 1): the person's word first, then the grammar's.
     assert!(at("milk") < at("milu"), "{words:?}");
-    // Edit 2 is out of reach without the screen: the group caps at edit 1, the list with it.
-    assert!(!words.contains(&"mxlk".to_string()), "{words:?}");
+    // Without the screen the group caps at edit 1 and the list with it; with the screen (the `screen` feature builds it) edit 2 opens, and the vouched edit-2 word follows every edit-1 word.
+    if answer["results"][0]["maxEditsApplied"] == 1 {
+        assert!(!words.contains(&"mxlk".to_string()), "{words:?}");
+    } else {
+        assert!(at("milu") < at("mxlk"), "{words:?}");
+    }
 }
 
 #[test]
