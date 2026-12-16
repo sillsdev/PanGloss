@@ -10,6 +10,8 @@ mod document;
 mod inventory;
 mod shape;
 #[cfg(test)]
+mod shape_real_tests;
+#[cfg(test)]
 mod shape_tests;
 #[cfg(test)]
 mod tests;
