@@ -365,8 +365,7 @@ if ($Mode -eq 'preland') {
     if ($All) { $prelandArgs += '-All' }
     # Under the wrapper (PANGLOSS_ADMITTED) the outer process saves the report; here, with no outer, this process does.
     $keepReport = $env:PANGLOSS_ADMITTED -ne '1'
-    # Preland's child cargo runs are one-shot gates: incremental state (about 8 GiB per worktree under pg-test-local) is never reused by them.
-    # Interactive -Mode test/build keep it. CI already sets CARGO_INCREMENTAL=0 (.github/actions/sccache).
+    # Gate builds never reuse incremental state (about 8 GiB per worktree); interactive modes keep it.
     $env:CARGO_INCREMENTAL = '0'
     & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'preland.ps1') @prelandArgs 2>&1 | ForEach-Object { Write-Host "$_"; if ($keepReport) { $prelandLines.Add("$_") } }
     $prelandCode = $LASTEXITCODE
