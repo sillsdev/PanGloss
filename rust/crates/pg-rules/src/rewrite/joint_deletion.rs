@@ -267,3 +267,43 @@ fn pair_members(pairs: &[(usize, usize)]) -> Vec<usize> {
     idx.dedup();
     idx
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pairs_of(case: &'static str, cell: Option<&'static str>) -> Vec<Vec<(usize, usize)>> {
+        let grammar = match cell {
+            Some(suffix) => pg_conformance_fixtures::SuiteCell {
+                case,
+                suffix,
+                letters: &[],
+            }
+            .load_grammar(),
+            None => pg_conformance_fixtures::require_fixture("edge-cases", case).load_grammar(),
+        };
+        let table = &grammar.char_tables[0];
+        grammar
+            .prules
+            .iter()
+            .filter_map(|p| match p {
+                pg_grammar_model::model::PhonRuleDef::Rewrite(r) => {
+                    Some(joint_pairs(&grammar, table, r))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_underspecified_syncope_rule_does_not_qualify() {
+        let all = pairs_of("syncope-redup-optional-vowel-lattice", None);
+        assert!(!all.is_empty() && all.iter().all(Vec::is_empty), "{all:?}");
+    }
+
+    #[test]
+    fn the_xsub_rule_qualifies_in_the_order_its_contexts_allow() {
+        let all = pairs_of("convergent-deletion-optional-reduplication", Some("xsub"));
+        assert!(all.iter().any(|p| p == &[(0, 1)]), "{all:?}");
+    }
+}
