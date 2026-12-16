@@ -1057,7 +1057,7 @@ dependencies = [
 
 [[package]]
 name = "pg-keyboard"
-version = "0.43.0"
+version = "0.43.2"
 dependencies = [
  "serde",
  "serde_json",
