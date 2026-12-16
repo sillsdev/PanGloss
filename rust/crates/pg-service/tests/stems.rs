@@ -1309,3 +1309,60 @@ fn a_preview_carries_class_info_and_a_reply_without_choices_carries_an_empty_map
     assert!(choices(&accepted["results"][0]).is_empty(), "{accepted}");
     assert_eq!(accepted["classInfo"], json!({}), "{accepted}");
 }
+
+/// The stems of the answer's choices, in order.
+fn stem_order(answer: &Value) -> Vec<String> {
+    proposals(answer)
+        .iter()
+        .map(|c| c["stem"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// The stems of the first word's choices that carry a suffix, in order.
+fn suffixed(answer: &Value) -> Vec<String> {
+    proposals(&answer["results"][0])
+        .iter()
+        .filter(|c| c["parse"]["morphemes"].as_array().unwrap().len() > 1)
+        .map(|c| c["stem"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Counts of a text the grammar parses: `gad` is the root `ga` with the suffix `d` (`ed_suffix`), `gadd` with `S2`.
+fn load_counts(session: &Session, text: &str) {
+    let stats = pg_service::morpheme_stats::count_texts(session, [text.as_bytes()], 1).unwrap();
+    let answer = ask(
+        session,
+        "morphemeStats",
+        json!({"document": serde_json::to_value(stats).unwrap()}),
+    );
+    assert_eq!(answer["loaded"], true, "{answer}");
+}
+
+#[test]
+fn counts_break_a_tie_between_equal_readings_and_clearing_them_restores_the_order() {
+    let session = session(&grown(0, 1));
+    let before = ask(&session, "stems", json!({"words": ["dadd"]}));
+    assert_eq!(suffixed(&before), ["da", "dad"], "{before}");
+    load_counts(&session, &"gad ".repeat(40));
+    let counted = ask(&session, "stems", json!({"words": ["dadd"]}));
+    assert_eq!(suffixed(&counted), ["dad", "da"], "{counted}");
+    // The primary key stays strict: the whole word, with one morpheme, is still first for a word it fits.
+    let whole = ask(&session, "stems", json!({"words": ["dad"]}));
+    assert_eq!(stem_order(&whole["results"][0])[0], "dad", "{whole}");
+    ask(&session, "morphemeStats", json!({"clear": true}));
+    let cleared = ask(&session, "stems", json!({"words": ["dadd"]}));
+    assert_eq!(cleared, before);
+}
+
+#[test]
+fn with_no_counts_held_every_answer_is_the_one_a_session_that_never_loaded_any_gives() {
+    let fresh = session(&grown(3, 2));
+    let used = session(&grown(3, 2));
+    load_counts(&used, &"gad gadd ".repeat(10));
+    ask(&used, "morphemeStats", json!({"clear": true}));
+    for word in ["dad", "dadd", "daddd", "tuzt"] {
+        let a = ask(&fresh, "stems", json!({"words": [word]}));
+        let b = ask(&used, "stems", json!({"words": [word]}));
+        assert_eq!(a, b, "{word}");
+    }
+}

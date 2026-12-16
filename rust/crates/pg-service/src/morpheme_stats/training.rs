@@ -215,18 +215,19 @@ impl Training {
         self.id
     }
 
+    /// The summed cost of one reading's morphemes, in cost units, unclamped: how much less usual a reading is than another, as `stems` breaks ties between readings with as many morphemes (#1342).
+    pub fn reading_cost(&self, reading: impl IntoIterator<Item = u32>) -> u64 {
+        reading
+            .into_iter()
+            .map(|id| u64::from(self.costs.get(id as usize).copied().unwrap_or(self.unseen)))
+            .sum()
+    }
+
     /// What a candidate's counts add to its cost, in cost units: the cost of its commonest reading, at most [`MAX_PENALTY`]. A candidate with no reading, which no accepted word lacks, takes the most.
     pub fn penalty<'a>(&self, readings: impl IntoIterator<Item = &'a [u32]>) -> u64 {
         readings
             .into_iter()
-            .map(|reading| {
-                reading
-                    .iter()
-                    .map(|&id| {
-                        u64::from(self.costs.get(id as usize).copied().unwrap_or(self.unseen))
-                    })
-                    .sum::<u64>()
-            })
+            .map(|reading| self.reading_cost(reading.iter().copied()))
             .min()
             .map_or(MAX_PENALTY, |sum| sum.min(MAX_PENALTY))
     }

@@ -22,6 +22,7 @@ use crate::bounds::Bounds;
 use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
 use crate::session::Session;
 use crate::StopReason;
+use crate::morpheme_stats::Training;
 
 const VERSION: u32 = 1;
 const REQUEST_FIELDS: [&str; 6] = ["words", "limit", "word", "stem", "class", "timeoutMs"];
@@ -170,7 +171,7 @@ pub struct StemParse {
 pub struct StemChoice {
     /// The stem, in NFC.
     pub stem: String,
-    /// The classes under which the word parses with this stem, best first (fewest morphemes, then the class most entries have, then the class id), as the roots file (`LexiconDocument.signatures`) holds each so the entry can be written as it is. Saving writes one of them; the host picks. Never empty. A proposal stopped early by `limit` may list fewer classes for its stem than a full search finds.
+    /// The classes under which the word parses with this stem, best first (fewest morphemes, then, with counts held, the commonest affixes, then the class most entries have, then the class id), as the roots file (`LexiconDocument.signatures`) holds each so the entry can be written as it is. Saving writes one of them; the host picks. Never empty. A proposal stopped early by `limit` may list fewer classes for its stem than a full search finds.
     pub classes: Vec<StemClass>,
     /// The parse with the first class.
     pub parse: StemParse,
@@ -261,7 +262,7 @@ pub struct StemsAnswer {
     /// Why there is nothing to add, when `status` is `accepted`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<StemsReason>,
-    /// A proposal: one choice per stem, every one found (at most `limit` when the request names it), best first: fewest morphemes, then the most entries in its best class, then the class id, then the stem. A preview: the one stem, with the one class, when the word parses with them, else empty.
+    /// A proposal: one choice per stem, every one found (at most `limit` when the request names it), best first: fewest morphemes, then (with `morphemeStats` counts held) the affixes the counts say are commonest, then the most entries in its best class, then the class id, then the stem. With no counts held the order is the one without that step. A preview: the one stem, with the one class, when the word parses with them, else empty.
     pub choices: Vec<StemChoice>,
     /// True when the search finished.
     pub complete: bool,
@@ -479,6 +480,22 @@ struct Ranked {
     stem: String,
     class: StemClass,
     parse: StemParse,
+    /// What the held counts say the reading's affixes cost, in cost units; 0 with no counts held.
+    affix_cost: u64,
+}
+
+/// What `training` says the affixes of `analysis` cost: its morphemes but the root, which the word's own stem stands for. 0 with no counts.
+fn affix_cost(training: Option<&Training>, analysis: &WordAnalysis) -> u64 {
+    let Some(training) = training else { return 0 };
+    let root = usize::try_from(analysis.root_morpheme_index).ok();
+    training.reading_cost(
+        analysis
+            .morpheme_ids
+            .iter()
+            .enumerate()
+            .filter(|&(at, _)| Some(at) != root)
+            .map(|(_, &id)| id),
+    )
 }
 
 /// A reading's stem and class: a wildcard root's stem and class, or an authored lexical pattern's guess in the exact class of the pattern's entry when the catalog holds that class. A guess from a pattern whose class the catalog lacks gives none: every wildcard of its part of speech covers the stem.
@@ -513,6 +530,7 @@ fn propose(
     form: CaseForm,
     limit: Option<usize>,
     morpher: &Morpher,
+    training: Option<&Training>,
 ) -> Result<StemsAnswer, ErrorBody> {
     let answer = |run: &Run<'_>,
                   status,
@@ -570,10 +588,10 @@ fn propose(
         }
         let parse = stem_parse(session, &stem, analysis);
         let key = (stem.clone(), class.id.clone());
-        if best
-            .get(&key)
-            .is_some_and(|kept| kept.parse.morphemes.len() <= parse.morphemes.len())
-        {
+        let affix_cost = affix_cost(training, analysis);
+        if best.get(&key).is_some_and(|kept| {
+            (kept.parse.morphemes.len(), kept.affix_cost) <= (parse.morphemes.len(), affix_cost)
+        }) {
             continue;
         }
         best.insert(
@@ -582,16 +600,18 @@ fn propose(
                 stem: stem.nfc().collect(),
                 class: StemClass::new(session.grammar(), class.clone()),
                 parse,
+                affix_cost,
             },
         );
     }
-    // One choice per stem: its classes ranked best first (fewest morphemes, then the class most entries have, then the class id), the parse of the best. The whole word as the stem is just a stem whose classes are those that parse it whole (#1256). `best` already holds one entry per (stem, class), so two patterns offering the same pair were merged.
+    // One choice per stem: its classes ranked best first (fewest morphemes, then the cheapest affixes by the held counts, then the class most entries have, then the class id), the parse of the best. The whole word as the stem is just a stem whose classes are those that parse it whole (#1256). `best` already holds one entry per (stem, class), so two patterns offering the same pair were merged.
     let mut pairs: Vec<Ranked> = best.into_values().collect();
     pairs.sort_by(|a, b| {
         a.parse
             .morphemes
             .len()
             .cmp(&b.parse.morphemes.len())
+            .then(a.affix_cost.cmp(&b.affix_cost))
             .then(
                 b.class
                     .signature
@@ -760,6 +780,8 @@ pub(crate) fn run(
     let wildcards = lexicon
         .wildcard_morpher(MAX_WILDCARD_SYNTH)
         .map_err(lexicon_error)?;
+    // One snapshot of the counts serves every word of the request.
+    let training = session.training();
     let mut results = Vec::with_capacity(words.len());
     let mut stop = None;
     for text in words {
@@ -776,7 +798,7 @@ pub(crate) fn run(
         }
         let nfd: String = text.nfd().collect();
         let (word, form) = searched_form(&mut run, &morpher, &nfd);
-        let answer = propose(session, lexicon, &mut run, &word, form, limit, &wildcards)?;
+        let answer = propose(session, lexicon, &mut run, &word, form, limit, &wildcards, training.as_deref())?;
         // A word cut short by the request's own deadline or a cancel is not finished: the client resumes at it.
         if matches!(run.stop, Some(StopReason::Deadline | StopReason::Cancelled)) {
             match run.request_ended() {
