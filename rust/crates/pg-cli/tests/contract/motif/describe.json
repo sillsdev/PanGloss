@@ -2018,6 +2018,7 @@
                   "script"
                 ],
                 "limits": {
+                  "attestedUnits": 64,
                   "costCandidates": 250000,
                   "costTableEntries": 20000,
                   "costTablesKept": 8,

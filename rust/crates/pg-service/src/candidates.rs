@@ -86,6 +86,9 @@ fn bare_chars(unit: &str) -> impl Iterator<Item = char> + '_ {
     std::iter::once(first).chain(chars.filter(|c| !is_mark(*c)))
 }
 
+/// The most attested-only units an alphabet keeps. Tamil's lexicon attests 21; a script with a virama (Devanagari) needs about 40 consonant-plus-mark units, so 64 keeps every unit of those scripts. Each unit adds about two candidates per letter position to every edit-1 pass, so 64 units cost a ten-letter word about 1,300 candidates, the size of the listed alphabet's own pass; a lexicon of thousands of distinct letters (CJK) is cut to the 64 most frequent.
+pub(crate) const ATTESTED_CAP: usize = 64;
+
 /// The letters edits may use: lowercase NFD units, in a fixed order.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Alphabet {
@@ -121,6 +124,7 @@ impl Alphabet {
     ) -> Self {
         let mut seen = HashSet::new();
         let (mut listed, mut attested_only): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+        let mut counts: HashMap<String, usize> = HashMap::new();
         for (entry, attested) in entries
             .into_iter()
             .map(|e| (e, false))
@@ -138,15 +142,21 @@ impl Alphabet {
                 }
                 if seen.insert(unit.to_string()) {
                     if attested {
-                        &mut attested_only
+                        counts.insert(unit.to_string(), 1);
+                        attested_only.push(unit.to_string());
                     } else {
-                        &mut listed
+                        listed.push(unit.to_string());
                     }
-                    .push(unit.to_string());
+                } else if attested {
+                    if let Some(n) = counts.get_mut(unit) {
+                        *n += 1;
+                    }
                 }
             }
         }
         listed.sort();
+        attested_only.sort_by(|a, b| counts[b].cmp(&counts[a]).then_with(|| a.cmp(b)));
+        attested_only.truncate(ATTESTED_CAP);
         attested_only.sort();
         let attested_from = listed.len();
         let all: Vec<String> = listed.into_iter().chain(attested_only).collect();

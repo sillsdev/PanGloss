@@ -262,6 +262,7 @@ pub fn describe() -> Value {
             "timeoutMs": MAX_TIMEOUT_MS,
             "wordChars": MAX_WORD_CHARS,
             "diacriticVariants": candidates::DIACRITIC_CAP,
+            "attestedUnits": candidates::ATTESTED_CAP,
             "maxEditsWithoutScreen": MAX_EDITS_WITHOUT_SCREEN,
             "maxCost": MAX_MAX_COST,
             "costTableEntries": cost_table::MAX_ENTRIES,
@@ -280,18 +281,18 @@ pub fn describe() -> Value {
 }
 
 /// The letters edits draw from: the grammar's segment representations, the project's exemplar characters, and the letter-plus-mark units its own forms use.
-pub(crate) fn alphabet_of(session: &Session) -> Alphabet {
+pub(crate) fn alphabet_of(session: &Session) -> std::borrow::Cow<'_, Alphabet> {
     #[cfg(not(test))]
-    return Alphabet::with_attested(
-        crate::script::entries(session),
-        crate::script::lexicon_forms(session),
-    );
+    return std::borrow::Cow::Borrowed(session.alphabet());
     #[cfg(test)]
     {
         let extra = tests::EXTRA_LETTERS.with(|letters| letters.borrow().clone());
         let mut entries = crate::script::entries(session);
         entries.extend(extra.iter().map(String::as_str));
-        Alphabet::with_attested(entries, crate::script::lexicon_forms(session))
+        std::borrow::Cow::Owned(Alphabet::with_attested(
+            entries,
+            crate::script::lexicon_forms(session),
+        ))
     }
 }
 
@@ -1327,7 +1328,7 @@ mod tests {
         }
 
         fn alphabet(session: &Session) -> crate::candidates::Alphabet {
-            super::super::alphabet_of(session)
+            super::super::alphabet_of(session).into_owned()
         }
 
         #[test]

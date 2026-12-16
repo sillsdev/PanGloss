@@ -562,3 +562,53 @@ fn an_attested_pulli_can_be_added_by_one_substitution() {
         "{got:?}"
     );
 }
+
+const FROZEN_ENTRIES: &[&str] = &[
+    "க", "ப", "ல", "வ", "ை", "ஒ", "ௗ", "ஔ", "ெ", "ொ", "ே", "ோ", "ா", "்", "a", "c", "f", "e",
+    "\u{e9}", "\u{e8}", "i", "g", "s", "\u{161}", "z", "\u{17e}", "d", "\u{111}",
+];
+const FROZEN_WORDS: &[&str] = &[
+    "\u{b95}\u{bca}\u{bb2}\u{bcd}",
+    "\u{b95}\u{bcb}\u{bb2}\u{bcd}",
+    "\u{b94}\u{bb5}\u{bc8}",
+    "\u{b95}\u{baa}\u{bcd}\u{baa}\u{bb2}\u{bcd}",
+    "caf\u{e9}",
+    "\u{c1}igi",
+    "\u{161}addu",
+];
+
+/// What `tier0` produced on main (before letter-plus-mark units), one list per word above; it must not move.
+const FROZEN_TIER0: [&[&str]; 7] = [
+    &["கெ\u{bbe}ல"],
+    &["கே\u{bbe}ல"],
+    &[],
+    &["கபபல", "கபபல\u{bcd}", "கப\u{bcd}பல"],
+    &["Cafe\u{301}", "cafe", "cafe\u{300}"],
+    &["a\u{301}igi", "aigi"],
+    &["S\u{30c}addu", "saddu"],
+];
+
+#[test]
+fn tier0_is_what_main_produced_for_vowel_signs_a_two_piece_letter_pulli_latin_and_sami() {
+    let a = alphabet(FROZEN_ENTRIES);
+    for (word, want) in FROZEN_WORDS.iter().zip(FROZEN_TIER0) {
+        let (c, _) = tier0(word, &a);
+        assert_eq!(words(&c), want, "tier 0 of {word:?}");
+    }
+}
+
+#[test]
+fn a_huge_lexicon_adds_only_its_most_frequent_attested_units() {
+    let forms: Vec<String> = (0..3000u32)
+        .map(|i| char::from_u32(0x4E00 + i).unwrap().to_string())
+        .collect();
+    let last = forms[2999].clone();
+    let mut all: Vec<&str> = forms.iter().map(String::as_str).collect();
+    all.extend([last.as_str(); 3]);
+    let a = Alphabet::with_attested(["a"], all);
+    assert_eq!(a.unit_count(), 1 + ATTESTED_CAP);
+    assert!(
+        a.units.contains(&last),
+        "the most frequent unit survives even when it sorts last"
+    );
+}
