@@ -557,7 +557,7 @@ fn generate_pos(order: &str, non_heads: &[&str], with_suffix: bool) -> Vec<Strin
     words
 }
 
-/// The word is whole-word parseable and generate must reproduce it: parse accepts `monpetuu` through the second rule, so generate keeps that rule whichever comes first (a divergence from C#, whose generate loses it when `rA` is listed first, machine report in `_briefs/pangloss/machine-1142.md`).
+/// The word is whole-word parseable and generate must reproduce it: parse accepts `monpetuu` through the second rule, so generate keeps that rule whichever comes first (a divergence from C#, whose generate loses it when `rA` is listed first, PanGloss#1142).
 #[test]
 fn generation_keeps_rules_that_differ_only_in_output() {
     assert!(
