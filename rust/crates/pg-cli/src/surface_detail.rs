@@ -243,9 +243,8 @@ pub(crate) fn command_level(command: &str) -> Option<Level> {
         "batch" | "parse" | "serve" | "import" | "facts" | "grammar-health" | "stats"
         | "stats-cache" | "phonology-examples" | "generate" | "why-not" => Stable,
         "export-hc-xml" | "export-spelling-marks" | "import-fieldworks-words" => Experimental,
-        "analyze-text" | "cost-compare" | "readings-histogram" | "screen" | "cost-calibrate" => {
-            Experimental
-        }
+        "analyze-text" | "cost-compare" | "morpheme-stats" | "readings-histogram" | "screen"
+        | "cost-calibrate" => Experimental,
         _ => return None,
     })
 }
@@ -423,6 +422,7 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
             None,
         ),
         "cost-compare" => row(&[f::COST_COMPARE], OK_FAIL_PREREQUISITE, &["usage", "missing_prerequisite", "internal"], None),
+        "morpheme-stats" => row(&[f::MORPHEME_STATS, f::DIAGNOSTICS], OK_OR_FAIL, &["usage", "grammar_load_failed", "bad_request", "output_unwritable", "internal"], Some("pangloss morpheme-stats grammar.xml text.txt --out stats.json")),
         "readings-histogram" => row(&[f::READINGS_HISTOGRAM, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         "analyze-text" => row(&[f::TEXT_ANALYSIS, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),
         "phonology-examples" => row(&[f::PHONOLOGY_EXAMPLES, f::DIAGNOSTICS], OK_OR_FAIL, JSON_ERRORS_GRAMMAR, None),

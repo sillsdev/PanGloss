@@ -257,6 +257,44 @@
                   "takes_value": false
                 },
                 {
+                  "name": "--out",
+                  "takes_value": true
+                },
+                {
+                  "name": "--threads",
+                  "takes_value": true
+                },
+                {
+                  "name": "--work-cap",
+                  "takes_value": true
+                },
+                {
+                  "name": "--word-mem-cap-mib",
+                  "takes_value": true
+                },
+                {
+                  "name": "--word-timeout-ms",
+                  "takes_value": true
+                },
+                {
+                  "name": "--diagnostics-out",
+                  "takes_value": true
+                }
+              ],
+              "hidden": false,
+              "name": "morpheme-stats",
+              "positionals": [
+                "grammar",
+                "text-file..."
+              ]
+            },
+            {
+              "flags": [
+                {
+                  "name": "--json",
+                  "takes_value": false
+                },
+                {
                   "name": "--grammar",
                   "takes_value": true
                 },

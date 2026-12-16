@@ -75,6 +75,10 @@ pub(crate) const STATS_MANIFEST: Format = doc(
     crate::stats_manifest::SCHEMA_VERSION,
 );
 pub(crate) const COST_COMPARE: Format = doc("pangloss.cost-compare", 1);
+pub(crate) const MORPHEME_STATS: Format = doc(
+    pg_service::morpheme_stats::SCHEMA,
+    pg_service::morpheme_stats::SCHEMA_VERSION,
+);
 pub(crate) const READINGS_HISTOGRAM: Format = doc("pangloss.readings-histogram", 1);
 pub(crate) const PHONOLOGY_EXAMPLES: Format = doc("pangloss.phonology-examples", 3);
 #[cfg(feature = "foma-tools")]

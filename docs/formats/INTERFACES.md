@@ -34,6 +34,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `why-not` | first failing constraint | 0.28.0 | `pangloss.whynot` 2, `pangloss.whynot-rows` 1 ([why-not.md](why-not.md)) | M | stable |
 | `analyze-text` | segment text, Language Pack evidence (`--dictionary`, `--max-suggestion-chars`) | 0.17.0 | `pangloss.text-analysis` 3 (`docs/text-analysis-format.md`) | none | experimental |
 | `cost-compare`, `readings-histogram` | compare batch TSVs | 0.13.0 | `pangloss.cost-compare` 1, `pangloss.readings-histogram` 1 | D | experimental |
+| `morpheme-stats` | count morphemes and groups of text files (#1338) | unreleased | `pangloss.morpheme-stats` 1 ([morpheme-stats.md](morpheme-stats.md)); main output `--out <path>` | none yet (spelling ranking, #1337) | experimental |
 | `screen` | FST-only yes/no/undecided per wordform | 0.37.0 | `pangloss.screen` 2, `pangloss.screen-row` 2 ([screen.md](screen.md)); main output `--out <path>`; `--summary-out` | M | experimental |
 | `--describe` | machine-readable surface (the `describe` subcommand was removed) | 0.3.0 | `pangloss.describe` 2 | M (capability gate) | stable |
 | `--version`, `-V` | version | 0.1.0 | text | M | stable |
@@ -61,6 +62,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | screen (foma-tools builds) | `--summary-out`, `--morphemes`, `--query`, `--deadline-ms`, `--template-stage` (unreleased, #1170) | 0.37.0 | M | experimental |
 | why-not | `--expect`, `--expect-guid`, `--expect-json`, `--allomorphs`, `--json` | 0.28.0 | M | stable |
 | stats | `--group`, `--kind`, `--object`, `--stratum`, `--direction`, `--word`, `--top`, `--sort`, `--exclude-censored`, `--wide`, `--by-kind`, `--json`, `--cache`, `--out` | 0.14.0 | M (`--group`, `--json`, `--cache`, `--out`) | stable |
+| morpheme-stats | `--out`, `--threads`, `--work-cap`, `--word-mem-cap-mib`, `--word-timeout-ms` | unreleased | none yet (#1337) | experimental |
 | readings-histogram | `--grammar`, `--limit` | unreleased | Motif caller planned (#396) | experimental |
 | diagnostics out (`batch`, `parse`, `generate`, `why-not`, `import`, `analyze-text`, `phonology-examples`, `readings-histogram`, foma-tools commands) | `--diagnostics-out` | unreleased | none (no caller yet) | experimental |
 | export-hc-xml | `--out`, `--json` | 0.35.7 | D, L | experimental |
@@ -121,6 +123,7 @@ Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaV
 | phonology examples | `pangloss.phonology-examples` | 3 | json | |
 | cost-compare | `pangloss.cost-compare` | 1 | json | |
 | readings-histogram | `pangloss.readings-histogram` | 1 | json | |
+| morpheme stats | `pangloss.morpheme-stats` | 1 | json | [morpheme-stats.md](morpheme-stats.md) |
 | error document | `pangloss.error` | 1 | json | [error.md](error.md) |
 | describe | `pangloss.describe` | 2 | json | this file |
 | screen | `pangloss.screen`, rows `pangloss.screen-row` | 2, 2 | json, jsonl | [screen.md](screen.md) |
@@ -139,6 +142,7 @@ Every command exits by the table in [error.md](error.md): 0 ran (honest non-answ
 | `import-fieldworks-words` | 0, 1, 2 | `usage`, `bad_request`, `dictionary_not_found`, `dictionary_unreadable`, `dictionary_malformed`, `output_unwritable` |
 | `export-hc-xml` | 0, 1, 2 | `usage`, `bad_request`, plus its typed refusal codes (`snapshot_unreadable`, `affix_process_unsupported`, ...; see `--describe`) |
 | `cost-compare` | 0, 1, 2, 3 | `usage`, `missing_prerequisite`, `internal` |
+| `morpheme-stats` | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `output_unwritable`, `internal` |
 | `readings-histogram` | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `internal` |
 | `screen` (foma-tools builds) | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `not_implemented`, `output_unwritable`, `internal`; the document is also written to `--summary-out` |
 

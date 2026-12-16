@@ -247,6 +247,7 @@ function Get-TestSourceCrateSpecs {
             'import_fieldworks_words_cli.rs'
             'inferred_segment_engine_parity_gate.rs'
             'ignored_tests_name_a_runner.rs'
+            'morpheme_stats_cli.rs'
             'motif_contract.rs'
             'reserved_word_boundary.rs'
             'result_cache_cli.rs'

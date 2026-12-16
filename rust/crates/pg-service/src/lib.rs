@@ -24,6 +24,7 @@ pub mod cost_table;
 pub mod envelope;
 pub mod fieldworks_dic;
 mod held_word_lists;
+pub mod morpheme_stats;
 pub mod ops;
 pub mod readings;
 pub mod rich_trace;

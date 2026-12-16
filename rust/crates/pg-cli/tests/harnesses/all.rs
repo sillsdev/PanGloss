@@ -43,6 +43,8 @@ mod guesser_conformance_gate;
 mod import_fieldworks_words_cli;
 #[path = "../inferred_segment_engine_parity_gate.rs"]
 mod inferred_segment_engine_parity_gate;
+#[path = "../morpheme_stats_cli.rs"]
+mod morpheme_stats_cli;
 #[path = "../motif_contract.rs"]
 mod motif_contract;
 #[cfg(any(unix, windows))]
