@@ -104,10 +104,12 @@ jobs:
             if ! arch -x86_64 /usr/bin/true >/dev/null 2>&1; then
               sudo softwareupdate --install-rosetta --agree-to-license
             fi
-            actual="$(arch -x86_64 "$smoke_binary" --version | head -n 1)"
+            out="$(arch -x86_64 "$smoke_binary" --version)"
           else
-            actual="$("$smoke_binary" --version | head -n 1)"
+            out="$("$smoke_binary" --version)"
           fi
+          # Take the first line in the shell: piping into head closes the pipe early and pipefail fails the step on SIGPIPE (141).
+          actual="${out%%$'\n'*}"
           expected="pangloss $version"
           if [[ "$actual" != "$expected" ]]; then
             echo "::error::expected '$expected', got '$actual'"
