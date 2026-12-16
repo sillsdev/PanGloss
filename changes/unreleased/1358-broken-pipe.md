@@ -1,1 +1,0 @@
-- `pangloss ... | head` now ends quietly when its stdout pipe closes, and a panic on the worker thread is reported once with exit code 70 instead of panicking again (#1358)

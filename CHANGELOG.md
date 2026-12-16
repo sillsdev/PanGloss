@@ -5,6 +5,14 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.43.1
+
+Released 2026-12-15.
+
+- `pangloss import-fieldworks-words` reads a FieldWorks added-word `.dic` and writes its words as the accepted list of a new `pangloss-word-lists/v1` document; the format is in `docs/formats/word-lists.md`, and no op loads it yet (#1328)
+- `segment` with `mode: "words"` takes `hyphens: "join"`: one hyphen (U+002D, U+2010, U+2011) between two word-forming characters stays inside the word (`rata-rata`, `a-b-c`), so a client no longer re-joins hyphenated words itself. Leaving `hyphens` out keeps today's output, and `analyze-text` is unchanged. `describe` lists the field under `interfaces.serveOps.segment.hyphens`.
+- `pangloss ... | head` now ends quietly when its stdout pipe closes, and a panic on the worker thread is reported once with exit code 70 instead of panicking again (#1358)
+
 ## 0.43.0
 
 Released 2026-12-15.
