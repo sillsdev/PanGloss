@@ -12,9 +12,9 @@ use serde_json::{json, Value};
 use unicode_normalization::UnicodeNormalization;
 use web_time::{Duration, Instant};
 
-use super::check::{judge, judge_dictionary, validate_languages, CasePolicy, Verdicts};
-use super::suggest_dictionary;
+use super::check::{judge, validate_languages, Verdicts};
 use super::suggest_screen::screen_state;
+use super::{suggest_dictionary, suggest_words};
 use crate::bounds::Bounds;
 use crate::candidates::{self, Alphabet, Candidate, Kind, Tier2};
 use crate::cost_table::{self, CostTable, CostTableWire};
@@ -158,6 +158,9 @@ pub struct Suggestion {
     /// The wrong-script letters of the word as sent that this suggestion replaces, which cost nothing. Absent when the word has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<ScriptChange>,
+    /// Who vouches for the word when a person does: `wordlist` (their accepted list) or `fieldworks` (a FieldWorks `correct` mark). Absent for a word the grammar or the dictionary found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Source>,
     /// Total cost of the suggestion, always present; lower is better. Case and diacritic variants cost 0. An edit costs the sum of its edits' costs in the request's `costTable`, or 1.0 per edit without one. For a dictionary group `cost` is not a sort key: the pack's order stands.
     #[serde(rename = "cost", serialize_with = "serialize_cost")]
     #[cfg_attr(feature = "schema", schemars(with = "f64"))]
@@ -547,6 +550,7 @@ impl<'a> Search<'a> {
                 kind: SuggestionKind::Script,
                 edits: 0,
                 changes: self.swaps.clone(),
+                source: None,
                 cost_units: 0,
             });
             if self.found.len() >= self.max {
@@ -598,6 +602,7 @@ impl<'a> Search<'a> {
                     },
                     edits: candidate.edits,
                     changes: self.swaps.clone(),
+                    source: None,
                     cost_units: candidate.cost,
                 });
                 self.publish();
@@ -666,7 +671,17 @@ fn search_language(
     search.language.clone_from(&language);
     search.max_edits = max_edits;
     search.publish();
-    let group = |search: Search<'_>, status: SuggestStatus| {
+    let group = |mut search: Search<'_>, status: SuggestStatus| {
+        // A word that needs no fix pays no scan.
+        if !matches!(status, SuggestStatus::Accepted | SuggestStatus::Ignored) {
+            let (vouched, scan_cut) =
+                suggest_words::scan(bounds, language.as_deref(), &request.word, max_edits);
+            if scan_cut {
+                search.note(suggest_words::SCAN_CUT.to_string());
+            }
+            let max = search.max;
+            search.more_after_full |= suggest_words::merge(&mut search.found, &vouched, max);
+        }
         let stop_reason = search
             .stop
             .or(search.pool_cut)
@@ -785,105 +800,12 @@ fn search_language(
 }
 
 /// The group status of a word a person or the source already decided: accepted and ignored words need no suggestion.
-fn finished_status(status: Status) -> Option<SuggestStatus> {
+pub(super) fn finished_status(status: Status) -> Option<SuggestStatus> {
     match status {
         Status::Accepted => Some(SuggestStatus::Accepted),
         Status::Ignored => Some(SuggestStatus::Ignored),
         _ => None,
     }
-}
-
-/// One dictionary language's answer: the pack's suggestions, filtered and ranked by `suggest_dictionary`.
-fn search_dictionary(
-    pack: &pg_analyzer::DictionaryPack,
-    request: &SuggestRequest,
-    bounds: &Bounds,
-    started: Instant,
-    timeout: Duration,
-    language: String,
-) -> Result<SuggestGroup, ErrorBody> {
-    let cap = request
-        .max_edits
-        .unwrap_or(MAX_EDITS)
-        .min(pack.max_edit_distance() as u64);
-    let max = request.max_suggestions.unwrap_or(DEFAULT_SUGGESTIONS) as usize;
-    let word: String = request.word.nfc().collect();
-    let group = |status, suggestions, stop_reason: Option<StopReason>, tried| SuggestGroup {
-        language: Some(language.clone()),
-        source: Source::Dictionary,
-        status,
-        max_edits_applied: cap,
-        suggestions,
-        complete: stop_reason.is_none(),
-        stop_reason,
-        limits: Vec::new(),
-        candidates_tried: tried,
-        verified: 0,
-        screened_out: 0,
-    };
-    // A person's mark decides as `check` does: approved needs no fix, rejected gets fixes even if the pack accepts it.
-    let nfd_word: String = request.word.nfd().collect();
-    let decided = super::check::judge_marked(
-        bounds.marks(),
-        bounds.lists(),
-        Some(&language),
-        &mut HashSet::new(),
-        &nfd_word,
-        CasePolicy::WrittenThenLower,
-    );
-    let status = decided.as_ref().map_or_else(
-        || judge_dictionary(pack, &word, CasePolicy::WrittenThenLower).status,
-        |judged| judged.status,
-    );
-    if let Some(finished) = finished_status(status) {
-        let mut done = group(finished, Vec::new(), None, 0);
-        if let Some(by) = decided.and_then(|judged| judged.by) {
-            done.source = by;
-        }
-        return Ok(done);
-    }
-    // Spellbook's search cannot be interrupted: a stop is only honest before it starts.
-    let stop = if bounds.is_cancelled() {
-        Some(StopReason::Cancelled)
-    } else if timeout.saturating_sub(started.elapsed()).is_zero() {
-        Some(StopReason::Deadline)
-    } else {
-        None
-    };
-    if stop.is_some() {
-        return Ok(group(SuggestStatus::None, Vec::new(), stop, 0));
-    }
-    let Some(found) = suggest_dictionary::search(pack, &word, cap, max) else {
-        return Err(ErrorBody::new(
-            ErrorCode::Internal,
-            format!(
-                "the dictionary for \"{language}\" refused a word that validation allowed ({} characters)",
-                word.chars().count()
-            ),
-        ));
-    };
-    // Spellbook cannot be interrupted, so an overrun is reported after the fact with its candidates kept.
-    let stop_reason = if started.elapsed() > timeout {
-        Some(StopReason::Deadline)
-    } else {
-        found.more_after_full.then_some(StopReason::MaxSuggestions)
-    };
-    // A wordform a person marked incorrect or ignored is never a correction.
-    let mut found = found;
-    found
-        .suggestions
-        .retain(|s| !super::check::never_offered(bounds, Some(&language), &s.word));
-    let status = if found.suggestions.is_empty() {
-        SuggestStatus::None
-    } else {
-        SuggestStatus::Suggestions
-    };
-    Ok(group(
-        status,
-        found.suggestions,
-        stop_reason,
-        found.candidates_tried,
-    ))
 }
 
 /// Answers one `suggest` request.
@@ -1008,7 +930,7 @@ fn run_pooled(
                 language,
                 costing.as_ref(),
             ),
-            SpellingSource::Dictionary(pack) => search_dictionary(
+            SpellingSource::Dictionary(pack) => suggest_dictionary::search_dictionary(
                 pack,
                 request,
                 bounds,
@@ -1427,6 +1349,7 @@ mod tests {
                 kind: super::super::SuggestionKind::Case,
                 edits: 0,
                 changes: Vec::new(),
+                source: None,
                 cost_units: 0,
             });
             search.ball_screen("kt", &alphabet(&session), 2, std::time::Duration::MAX);

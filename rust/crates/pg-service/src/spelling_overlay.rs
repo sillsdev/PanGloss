@@ -1,6 +1,6 @@
 //! The FieldWorks `SpellingStatus` overlay: what a person already decided about a wordform, held by the session and applied by `check` after the source's verdict. Read-only; nothing here is written back.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use unicode_normalization::UnicodeNormalization;
 
@@ -14,7 +14,8 @@ pub enum SpellingMark {
 /// The wordforms a person approved or rejected, keyed on their NFD form like the verdict cache.
 #[derive(Debug, Clone, Default)]
 pub struct SpellingOverlay {
-    approved: HashSet<String>,
+    /// Sorted, so a scan takes the words in the same order everywhere.
+    approved: BTreeSet<String>,
     rejected: HashSet<String>,
 }
 
@@ -30,6 +31,11 @@ impl SpellingOverlay {
             };
         }
         overlay
+    }
+
+    /// The NFD forms a person approved.
+    pub(crate) fn approved(&self) -> impl Iterator<Item = &str> {
+        self.approved.iter().map(String::as_str)
     }
 
     /// The decision on an NFD `form`, if a person made one.

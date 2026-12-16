@@ -3,6 +3,7 @@
 use pg_parse::EngineConfig;
 use pg_service::{CallCtx, CancelToken, Request, Session};
 use serde_json::{json, Value};
+use unicode_normalization::UnicodeNormalization;
 
 const TOY_XML: &str = include_str!("../../../tools/fixtures/supplied-lexicon-host-smoke.xml");
 
@@ -251,4 +252,310 @@ fn an_ignored_word_is_never_offered_as_a_suggestion() {
     );
     lists(&session, &[], &["milu"]);
     assert!(!offered(&session).contains(&"milu".to_string()));
+}
+
+fn offered(answer: &Value) -> Vec<(String, Value)> {
+    answer["results"][0]["suggestions"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no suggestions: {answer}"))
+        .iter()
+        .map(|s| (s["word"].as_str().unwrap().to_string(), s["source"].clone()))
+        .collect()
+}
+
+#[test]
+fn accepted_words_are_offered_with_their_source_and_grammar_words_carry_none() {
+    let session = session();
+    lists(&session, &["milk", "mil"], &[]);
+    let answer = ask(&session, "suggest", json!({"word": "milo"}));
+    let got = offered(&answer);
+    let find = |w: &str| got.iter().find(|(word, _)| word == w).cloned();
+    assert_eq!(find("milk").unwrap().1, "wordlist", "{answer}");
+    assert_eq!(find("mil").unwrap().1, "wordlist", "{answer}");
+    assert_eq!(find("milu").unwrap().1, Value::Null, "{answer}");
+    assert_eq!(answer["results"][0]["status"], "suggestions");
+}
+
+/// The rank: (kind, edits, cost) as for every suggestion; a vouched word goes before a grammar word of an equal rank, and after one of a lower rank.
+#[test]
+fn list_words_rank_with_grammar_words_by_kind_then_edits_then_cost() {
+    let session = session();
+    // milo: grammar edit-1 is milu. Listed: a case variant, a diacritic variant, an edit-1 word, an edit-2 word.
+    lists(&session, &["Milo", "milo\u{301}", "milk", "mxlk"], &[]);
+    let answer = ask(
+        &session,
+        "suggest",
+        json!({"word": "milo", "maxSuggestions": 20}),
+    );
+    let words: Vec<String> = offered(&answer).into_iter().map(|(w, _)| w).collect();
+    let at = |w: &str| {
+        words
+            .iter()
+            .position(|x| x == w)
+            .unwrap_or_else(|| panic!("{w} in {words:?}"))
+    };
+    assert!(
+        at("Milo") < at("milo\u{301}".nfc().collect::<String>().as_str()),
+        "{words:?}"
+    );
+    assert!(
+        at("milo\u{301}".nfc().collect::<String>().as_str()) < at("milk"),
+        "{words:?}"
+    );
+    // Equal rank (edit 1, cost 1): the person's word first, then the grammar's.
+    assert!(at("milk") < at("milu"), "{words:?}");
+    // Without the screen the group caps at edit 1 and the list with it; with the screen (the `screen` feature builds it) edit 2 opens, and the vouched edit-2 word follows every edit-1 word.
+    if answer["results"][0]["maxEditsApplied"] == 1 {
+        assert!(!words.contains(&"mxlk".to_string()), "{words:?}");
+    } else {
+        assert!(at("milu") < at("mxlk"), "{words:?}");
+    }
+}
+
+#[test]
+fn a_word_the_grammar_and_the_list_both_offer_appears_once_with_the_source() {
+    let session = session();
+    lists(&session, &["milu"], &[]);
+    let answer = ask(&session, "suggest", json!({"word": "milo"}));
+    let got = offered(&answer);
+    assert_eq!(
+        got.iter().filter(|(w, _)| w == "milu").count(),
+        1,
+        "{answer}"
+    );
+    assert_eq!(got.iter().find(|(w, _)| w == "milu").unwrap().1, "wordlist");
+}
+
+#[test]
+fn the_list_words_count_against_max_suggestions_and_the_cut_is_said() {
+    let session = session();
+    lists(&session, &["milk", "mild"], &[]);
+    let answer = ask(
+        &session,
+        "suggest",
+        json!({"word": "milo", "maxSuggestions": 1}),
+    );
+    assert_eq!(
+        offered(&answer),
+        vec![("mild".to_string(), json!("wordlist"))],
+        "{answer}"
+    );
+    assert_eq!(
+        answer["results"][0]["stopReason"], "max_suggestions",
+        "{answer}"
+    );
+}
+
+#[test]
+fn fieldworks_correct_words_are_offered_and_incorrect_ones_never() {
+    use pg_service::SpellingMark::{Approved, Rejected};
+    let session = session();
+    let marks = pg_service::SpellingMarks::bind(
+        &session,
+        vec![pg_service::MarksDocument::from_marks(
+            "xx",
+            None,
+            [("milk", Approved), ("mild", Rejected)],
+        )],
+    )
+    .unwrap();
+    lists(&session, &["mild", "mill"], &[]);
+    let answer = ask_marked(&session, &marks, "suggest", json!({"word": "milo"}));
+    let got = offered(&answer);
+    assert_eq!(
+        got.iter().find(|(w, _)| w == "milk").unwrap().1,
+        "fieldworks",
+        "{answer}"
+    );
+    // Marked incorrect by FieldWorks, accepted by the user: FieldWorks wins, never offered.
+    assert!(got.iter().all(|(w, _)| w != "mild"), "{answer}");
+    assert_eq!(got.iter().find(|(w, _)| w == "mill").unwrap().1, "wordlist");
+}
+
+/// A grammar edit-1 priced 0.3 by a cost table still comes after the person's edit-1 word: a vouched word sorts by (kind, edits) only.
+#[test]
+fn a_vouched_edit_1_word_goes_before_a_cheaper_grammar_edit_1_word_under_a_cost_table() {
+    let session = session();
+    lists(&session, &["milk"], &[]);
+    let table = json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "t", "version": "1",
+        "source": "user", "sub": {"u": {"o": 0.3}}
+    });
+    let answer = ask(
+        &session,
+        "suggest",
+        json!({"word": "milo", "maxSuggestions": 20, "costTable": table}),
+    );
+    let suggestions = answer["results"][0]["suggestions"].as_array().unwrap();
+    let milu = suggestions.iter().find(|s| s["word"] == "milu").unwrap();
+    assert!(milu["cost"].as_f64().unwrap() < 1.0, "{answer}");
+    let words: Vec<&str> = suggestions
+        .iter()
+        .map(|s| s["word"].as_str().unwrap())
+        .collect();
+    let at = |w: &str| words.iter().position(|x| *x == w).unwrap();
+    assert!(at("milk") < at("milu"), "{answer}");
+}
+
+/// A list longer than the scan cap is cut at the same word on any machine, and the answer says so.
+#[test]
+fn a_list_longer_than_the_scan_cap_is_cut_in_sorted_order_and_the_answer_says_so() {
+    let session = session();
+    let mut words: Vec<String> = (0..=20_000)
+        .map(|i| {
+            format!("{i:05}")
+                .chars()
+                .map(|d| (b'a' + d as u8 - b'0') as char)
+                .collect()
+        })
+        .collect();
+    words.push("milk".to_string());
+    let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+    lists(&session, &refs, &[]);
+    let answer = ask(&session, "suggest", json!({"word": "milo"}));
+    let group = &answer["results"][0];
+    assert!(
+        group["limits"].to_string().contains("word_list_scan_cut"),
+        "{answer}"
+    );
+    // "milk" sorts after the cap: not scanned, never offered.
+    assert!(
+        offered(&answer).iter().all(|(w, _)| w != "milk"),
+        "{answer}"
+    );
+    // A list within the cap is scanned whole.
+    let mut short = words[..100].to_vec();
+    short.push("milk".to_string());
+    let refs: Vec<&str> = short.iter().map(String::as_str).collect();
+    lists(&session, &refs, &[]);
+    let answer = ask(&session, "suggest", json!({"word": "milo"}));
+    assert!(!answer["results"][0]["limits"]
+        .to_string()
+        .contains("word_list_scan_cut"));
+    assert!(
+        offered(&answer).iter().any(|(w, _)| w == "milk"),
+        "{answer}"
+    );
+}
+
+/// A FieldWorks project can mark tens of thousands of words correct; they never push the person's own accepted words past the scan cap.
+#[test]
+fn thirty_thousand_fieldworks_marks_do_not_hide_an_accepted_word() {
+    use pg_service::SpellingMark::Approved;
+    let session = session();
+    let marked: Vec<String> = (0..30_000usize)
+        .map(|i| {
+            let mut n = i;
+            (0..4)
+                .map(|_| {
+                    let c = (b'a' + (n % 26) as u8) as char;
+                    n /= 26;
+                    c
+                })
+                .collect()
+        })
+        .collect();
+    let marks = pg_service::SpellingMarks::bind(
+        &session,
+        vec![pg_service::MarksDocument::from_marks(
+            "xx",
+            None,
+            marked.iter().map(|w| (w.as_str(), Approved)),
+        )],
+    )
+    .unwrap();
+    lists(&session, &["milk"], &[]);
+    let answer = ask_marked(&session, &marks, "suggest", json!({"word": "milo"}));
+    assert!(
+        offered(&answer).iter().any(|(w, _)| w == "milk"),
+        "{answer}"
+    );
+    assert!(
+        answer["results"][0]["limits"]
+            .to_string()
+            .contains("word_list_scan_cut"),
+        "{answer}"
+    );
+}
+
+/// Measures `suggest` with a list far over the scan cap (the largest a document holds); run with `--ignored --nocapture`.
+#[test]
+#[ignore = "a timing measurement; runner: cargo nextest run -p pg-service --cargo-profile pg-test-local --run-ignored only -E 'test(suggest_with_a_2m)' --no-capture"]
+fn suggest_with_a_2m_word_list_stays_near_20_ms() {
+    let session = session();
+    let words: Vec<String> = (0..1_350_000).map(|i| format!("w{i:07}")).collect();
+    let document = json!({
+        "format": "pangloss-word-lists/v1", "language": "xx", "accepted": words, "ignored": []
+    });
+    let path = std::env::temp_dir().join(format!("pg-2m-{}.json", std::process::id()));
+    std::fs::write(&path, document.to_string()).unwrap();
+    let loaded = ask(
+        &session,
+        "wordLists",
+        json!({"path": path.to_str().unwrap()}),
+    );
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(loaded["type"], "result", "{loaded}");
+    let mut millis: Vec<f64> = Vec::new();
+    for i in 0..300 {
+        let word = format!("x{:07}", 1_300_000 + i * 13);
+        let started = std::time::Instant::now();
+        let answer = ask(&session, "suggest", json!({"word": word}));
+        millis.push(started.elapsed().as_secs_f64() * 1000.0);
+        assert!(answer["results"][0]["limits"]
+            .to_string()
+            .contains("word_list_scan_cut"));
+    }
+    millis.sort_by(f64::total_cmp);
+    println!(
+        "suggest with a 1.35M list: p50 {:.2} ms, p99 {:.2} ms",
+        millis[150], millis[296]
+    );
+}
+
+/// Measures the cost of a 10,000-word list on `suggest`; run with `--ignored --nocapture`.
+#[test]
+#[ignore = "a timing measurement; runner: cargo nextest run -p pg-service --cargo-profile pg-test-local --run-ignored only -E 'test(suggest_with_a_10k)' --no-capture"]
+fn suggest_with_a_10k_word_list_stays_inside_the_budget() {
+    let session = session();
+    let words: Vec<String> = (0..10_000)
+        .map(|i| {
+            format!(
+                "{}{}{}",
+                ["mi", "ka", "to", "su"][i % 4],
+                i,
+                ["lo", "ku"][i % 2]
+            )
+        })
+        .collect();
+    let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+    let cuts = std::cell::Cell::new(0);
+    let measure = |session: &Session| {
+        let mut millis: Vec<f64> = Vec::new();
+        for i in 0..300 {
+            // Vary the word so the answer cache never serves the repeat.
+            let word = format!("mi{}lo", 9000 + (i * 7) % 1000);
+            let started = std::time::Instant::now();
+            let answer = ask(session, "suggest", json!({"word": word}));
+            millis.push(started.elapsed().as_secs_f64() * 1000.0);
+            assert_eq!(answer["type"], "result");
+            if answer["results"][0]["limits"]
+                .to_string()
+                .contains("word_list_scan_cut")
+            {
+                cuts.set(cuts.get() + 1);
+            }
+        }
+        millis.sort_by(f64::total_cmp);
+        (millis[150], millis[296])
+    };
+    let (base50, base99) = measure(&session);
+    lists(&session, &refs, &[]);
+    let (p50, p99) = measure(&session);
+    println!("suggest without a list: p50 {base50:.2} ms, p99 {base99:.2} ms");
+    println!(
+        "suggest with 10k list words: p50 {p50:.2} ms, p99 {p99:.2} ms, scans cut: {}",
+        cuts.get()
+    );
+    assert!(p99 < 1000.0, "p99 {p99} ms");
 }

@@ -1,6 +1,6 @@
 //! The word lists a session holds: per language, the words a person accepted and the words they asked not to be flagged. A request reads one [`HeldWordLists`] snapshot, so a `wordLists` replacing a language never shows half of a list.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use crate::word_lists::WordListsDocument;
@@ -19,7 +19,8 @@ struct Lists {
     /// The lists bind to the grammar, which checks no named language, so they answer whichever tag it is asked under.
     grammar: bool,
     sha256: String,
-    accepted: HashSet<String>,
+    /// Sorted, so a scan takes the words in the same order everywhere.
+    accepted: BTreeSet<String>,
     ignored: HashSet<String>,
 }
 
@@ -75,6 +76,13 @@ impl HeldWordLists {
             None => self.0.iter().find(|l| l.grammar),
         }
         .map(Arc::as_ref)
+    }
+
+    /// The NFD words the person accepted for `language`.
+    pub(crate) fn accepted(&self, language: Option<&str>) -> impl Iterator<Item = &str> {
+        self.lists_of(language)
+            .into_iter()
+            .flat_map(|l| l.accepted.iter().map(String::as_str))
     }
 
     /// What the lists of `language` say about NFD `word`, and whether the lowercase form (asked when `lower_too`) was the one found. Ignored outranks accepted when the two forms are listed differently.

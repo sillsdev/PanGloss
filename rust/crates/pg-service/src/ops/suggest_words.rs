@@ -1,0 +1,324 @@
+//! The words a person vouches for as suggestions: their accepted list and the FieldWorks `correct` marks. A bounded scan of those words, with no grammar call, so the screen cannot drop one. Rank and cap: serve-protocol.md, "Op `wordLists`".
+
+use unicode_normalization::char::is_combining_mark;
+use unicode_normalization::UnicodeNormalization;
+
+use super::suggest::{Suggestion, SuggestionKind};
+use super::suggest_dictionary::classify;
+use crate::bounds::Bounds;
+use crate::cost_table::UNIT;
+use crate::Source;
+
+/// The most words one scan looks at (about 0.5 microseconds each, so about 10 ms); only a word within `max_edits` of the request's length counts. The words are taken in a fixed order, the accepted list then the FieldWorks marks, each sorted, so the same request gives the same answer on any machine. A longer list is cut and the answer says `word_list_scan_cut`.
+pub(super) const SCAN_WORDS: usize = 20_000;
+
+/// The limit code a cut scan notes.
+pub(super) const SCAN_CUT: &str = "word_list_scan_cut";
+
+/// Where a kind sorts: the wire order of an answer.
+fn rank(kind: SuggestionKind) -> u8 {
+    match kind {
+        SuggestionKind::Script => 0,
+        SuggestionKind::Case => 1,
+        SuggestionKind::Diacritic => 2,
+        SuggestionKind::Edit => 3,
+    }
+}
+
+/// Where a vouched word sorts: kind, then edits. Cost is left out: a list word has no cost table, and the person's own word goes before a grammar word of equal (kind, edits) whatever the grammar priced it.
+fn key(s: &Suggestion) -> (u8, u8) {
+    (rank(s.kind), s.edits)
+}
+
+/// The base letters of an NFD word, lowercased, into `out`: what `edits` counts over.
+fn base_into(out: &mut Vec<char>, nfd: &str) {
+    out.clear();
+    out.extend(
+        nfd.chars()
+            .flat_map(char::to_lowercase)
+            .filter(|c| !is_combining_mark(*c)),
+    );
+}
+
+/// Whether the optimal-string-alignment distance of `a` and `b` is at most `cap`; leaves as soon as every cell of a row is over it. `rows` is scratch space the caller reuses.
+fn within(a: &[char], b: &[char], cap: usize, rows: &mut [Vec<usize>; 3]) -> bool {
+    if a.len().abs_diff(b.len()) > cap {
+        return false;
+    }
+    let [prev2, prev, cur] = rows;
+    prev.clear();
+    prev.extend(0..=b.len());
+    prev2.clear();
+    for i in 1..=a.len() {
+        cur.clear();
+        cur.push(i);
+        for j in 1..=b.len() {
+            let same = usize::from(a[i - 1] != b[j - 1]);
+            let mut best = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + same);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(prev2[j - 2] + 1);
+            }
+            cur.push(best);
+        }
+        if cur.iter().all(|d| *d > cap) {
+            return false;
+        }
+        std::mem::swap(prev2, prev);
+        std::mem::swap(prev, cur);
+    }
+    prev[b.len()] <= cap
+}
+
+/// The vouched words within `max_edits` of NFD `word`, best first: by (kind, edits, word). A word vouched for by both a FieldWorks mark and the list says `fieldworks`. The scan stops at the request's cancel and after `SCAN_WORDS` words; the `bool` says it was cut.
+pub(super) fn scan(
+    bounds: &Bounds,
+    language: Option<&str>,
+    word: &str,
+    max_edits: u64,
+) -> (Vec<Suggestion>, bool) {
+    let lists = bounds.lists();
+    let marks = bounds.marks();
+    let approved = marks.approved(language).map(|w| (w, Source::Fieldworks));
+    let accepted = lists.accepted(language).map(|w| (w, Source::Wordlist));
+    let nfc_word: String = word.nfc().collect();
+    let (mut wanted, mut theirs) = (Vec::new(), Vec::new());
+    base_into(&mut wanted, word);
+    let mut rows: [Vec<usize>; 3] = Default::default();
+    let mut found: Vec<Suggestion> = Vec::new();
+    let mut looked_at = 0;
+    for (at, (form, source)) in accepted.chain(approved).enumerate() {
+        if at % 256 == 0 && bounds.is_cancelled() {
+            return (finish(found), true);
+        }
+        // Most of a long list is out of reach: decide that on reused buffers, before any allocation. A word outside the length window uses none of the budget.
+        base_into(&mut theirs, form);
+        if theirs.len().abs_diff(wanted.len()) as u64 > max_edits {
+            continue;
+        }
+        if looked_at >= SCAN_WORDS {
+            return (finish(found), true);
+        }
+        looked_at += 1;
+        if form == word || !within(&wanted, &theirs, max_edits as usize, &mut rows) {
+            continue;
+        }
+        let candidate: String = form.nfc().collect();
+        let (kind, edits) = classify(&nfc_word, &candidate);
+        if edits as u64 > max_edits || super::check::never_offered(bounds, language, form) {
+            continue;
+        }
+        let edits = edits.min(usize::from(u8::MAX)) as u8;
+        found.push(Suggestion {
+            word: candidate,
+            kind,
+            edits,
+            changes: Vec::new(),
+            source: Some(source),
+            cost_units: if kind == SuggestionKind::Edit {
+                u64::from(edits) * UNIT
+            } else {
+                0
+            },
+        });
+    }
+    (finish(found), false)
+}
+
+/// Sorts by (kind, edits, word); a word in both sources keeps the FieldWorks one, which comes first.
+fn finish(mut found: Vec<Suggestion>) -> Vec<Suggestion> {
+    found.sort_by(|a, b| key(a).cmp(&key(b)).then_with(|| a.word.cmp(&b.word)));
+    found.dedup_by(|later, earlier| later.word == earlier.word);
+    found
+}
+
+/// Merges the vouched words into a search's `found`, which is already in order. A vouched word goes before a found one of equal (kind, edits), whatever its cost: the person's own word is the likelier. A found word the person also vouches for keeps its place and gains the `source`. Keeps `max`; returns whether a word was cut.
+pub(super) fn merge(found: &mut Vec<Suggestion>, vouched: &[Suggestion], max: usize) -> bool {
+    for word in vouched {
+        if let Some(own) = found.iter_mut().find(|s| s.word == word.word) {
+            own.source = word.source;
+        }
+    }
+    let fresh: Vec<&Suggestion> = vouched
+        .iter()
+        .filter(|v| !found.iter().any(|s| s.word == v.word))
+        .collect();
+    let mut own = std::mem::take(found).into_iter().peekable();
+    let mut merged = Vec::new();
+    for word in fresh {
+        while own.peek().is_some_and(|s| key(s) < key(word)) {
+            merged.extend(own.next());
+        }
+        merged.push(word.clone());
+    }
+    merged.extend(own);
+    let cut = merged.len() > max;
+    merged.truncate(max);
+    *found = merged;
+    cut
+}
+
+/// Puts the vouched words before a dictionary's own, which keep the pack's order: a pack's order is no rank to merge by. A pack word the person also vouches for moves up and gains the `source`. Keeps `max`; returns whether a word was cut.
+pub(super) fn prepend(found: &mut Vec<Suggestion>, vouched: &[Suggestion], max: usize) -> bool {
+    found.retain(|s| !vouched.iter().any(|v| v.word == s.word));
+    found.splice(0..0, vouched.iter().cloned());
+    let cut = found.len() > max;
+    found.truncate(max);
+    cut
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(word: &str, kind: SuggestionKind, edits: u8, source: Option<Source>) -> Suggestion {
+        Suggestion {
+            word: word.to_string(),
+            kind,
+            edits,
+            changes: Vec::new(),
+            source,
+            cost_units: u64::from(edits) * UNIT,
+        }
+    }
+
+    fn words(found: &[Suggestion]) -> Vec<&str> {
+        found.iter().map(|x| x.word.as_str()).collect()
+    }
+
+    #[test]
+    fn the_bounded_distance_agrees_with_the_classifier() {
+        let words = [
+            "milo",
+            "Milo",
+            "mil\u{f3}",
+            "milu",
+            "mlio",
+            "mi",
+            "m",
+            "milooo",
+            "kolo",
+            "tanu",
+            "tnau",
+            "cafe\u{301}",
+            "cafe",
+            "CAFE",
+            "",
+        ];
+        let mut rows: [Vec<usize>; 3] = Default::default();
+        for a in words {
+            for b in words {
+                let (mut x, mut y) = (Vec::new(), Vec::new());
+                base_into(&mut x, &a.nfd().collect::<String>());
+                base_into(&mut y, &b.nfd().collect::<String>());
+                for cap in 0..=2 {
+                    let edits = if a.is_empty() || b.is_empty() {
+                        None
+                    } else {
+                        Some(classify(a, b).1)
+                    };
+                    if let Some(edits) = edits {
+                        assert_eq!(
+                            within(&x, &y, cap, &mut rows),
+                            edits <= cap,
+                            "{a:?} {b:?} {cap}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_bounded_distance_agrees_with_the_classifier_on_every_short_word_over_two_letters() {
+        let mut all = Vec::new();
+        for len in 1..=4usize {
+            for n in 0..2usize.pow(len as u32) {
+                all.push(
+                    (0..len)
+                        .map(|i| if n >> i & 1 == 0 { 'a' } else { 'b' })
+                        .collect::<String>(),
+                );
+            }
+        }
+        let mut rows: [Vec<usize>; 3] = Default::default();
+        let (mut x, mut y) = (Vec::new(), Vec::new());
+        for a in &all {
+            for b in &all {
+                base_into(&mut x, a);
+                base_into(&mut y, b);
+                let edits = classify(a, b).1;
+                for cap in 0..=3 {
+                    assert_eq!(
+                        within(&x, &y, cap, &mut rows),
+                        edits <= cap,
+                        "{a} {b} {cap}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_vouched_word_ranks_by_kind_then_edits_and_wins_a_tie() {
+        let list = Some(Source::Wordlist);
+        let mut found = vec![
+            s("g-case", SuggestionKind::Case, 0, None),
+            s("g-edit1", SuggestionKind::Edit, 1, None),
+            s("g-edit2", SuggestionKind::Edit, 2, None),
+        ];
+        let vouched = vec![
+            s("l-dia", SuggestionKind::Diacritic, 0, list),
+            s("l-edit1", SuggestionKind::Edit, 1, list),
+            s("l-edit2", SuggestionKind::Edit, 2, list),
+        ];
+        let cut = merge(&mut found, &vouched, 10);
+        assert!(!cut);
+        assert_eq!(
+            words(&found),
+            ["g-case", "l-dia", "l-edit1", "g-edit1", "l-edit2", "g-edit2"]
+        );
+    }
+
+    #[test]
+    fn a_vouched_word_goes_before_a_grammar_word_of_equal_kind_and_edits_whatever_the_grammar_priced_it(
+    ) {
+        let mut cheap = s("g-cheap", SuggestionKind::Edit, 1, None);
+        cheap.cost_units = UNIT * 3 / 10;
+        let mut dear = s("g-dear", SuggestionKind::Edit, 1, None);
+        dear.cost_units = UNIT * 14 / 10;
+        let mut found = vec![cheap, dear];
+        let vouched = vec![s("l", SuggestionKind::Edit, 1, Some(Source::Wordlist))];
+        merge(&mut found, &vouched, 10);
+        assert_eq!(words(&found), ["l", "g-cheap", "g-dear"]);
+    }
+
+    #[test]
+    fn a_word_both_find_keeps_its_place_and_gains_the_source_and_the_cap_cuts_the_tail() {
+        let mut found = vec![
+            s("a", SuggestionKind::Edit, 1, None),
+            s("b", SuggestionKind::Edit, 2, None),
+        ];
+        let vouched = vec![s("a", SuggestionKind::Edit, 1, Some(Source::Fieldworks))];
+        assert!(!merge(&mut found, &vouched, 2));
+        assert_eq!(words(&found), ["a", "b"]);
+        assert_eq!(found[0].source, Some(Source::Fieldworks));
+        let vouched = vec![s("z", SuggestionKind::Case, 0, Some(Source::Wordlist))];
+        assert!(merge(&mut found, &vouched, 2));
+        assert_eq!(words(&found), ["z", "a"]);
+    }
+
+    #[test]
+    fn a_dictionary_keeps_its_order_after_the_vouched_words() {
+        let mut found = vec![
+            s("p1", SuggestionKind::Edit, 2, None),
+            s("p2", SuggestionKind::Edit, 1, None),
+        ];
+        let vouched = vec![
+            s("p2", SuggestionKind::Edit, 1, Some(Source::Wordlist)),
+            s("q", SuggestionKind::Edit, 1, Some(Source::Wordlist)),
+        ];
+        assert!(!prepend(&mut found, &vouched, 3));
+        assert_eq!(words(&found), ["p2", "q", "p1"]);
+        assert_eq!(found[0].source, Some(Source::Wordlist));
+    }
+}

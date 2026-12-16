@@ -152,6 +152,32 @@ fn a_partial_is_a_prefix_of_the_final_answer_for_each_language() {
     }
 }
 
+#[test]
+fn a_partial_shows_grammar_words_only_and_the_final_adds_the_vouched_ones() {
+    let session = session();
+    let document =
+        crate::WordListsDocument::from_lists("xx", ["kez"], std::iter::empty::<&str>()).unwrap();
+    session.replace_word_lists("xx", true, &document);
+    let _due = Due::after_suggestions(1);
+    let (frames, last) = ask(
+        &session,
+        json!({"word": "kem", "firstAnswerMs": 5, "timeoutMs": 2000, "maxSuggestions": 20}),
+    );
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    let sourced = |frame: &Value| {
+        frame["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|g| g["suggestions"].as_array().unwrap().clone())
+            .filter(|s| s.get("source").is_some())
+            .count()
+    };
+    // With the screen build the partial can go before any group exists; it never carries a vouched word either way.
+    assert_eq!(sourced(&frames[0]), 0, "{frames:?}");
+    assert_eq!(sourced(&last), 1, "{last}");
+}
+
 /// A search over the fixture grammar for at most `max` suggestions.
 fn search_of<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search<'a> {
     Search {
@@ -270,6 +296,7 @@ fn a_partial_never_lists_more_than_max_suggestions() {
             kind: super::super::SuggestionKind::Edit,
             edits: 1,
             changes: Vec::new(),
+            source: None,
             cost_units: 0,
         });
     }

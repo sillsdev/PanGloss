@@ -1883,6 +1883,10 @@ export interface Suggestion {
   edits: number;
   kind: SuggestionKind;
   /**
+   * Who vouches for the word when a person does: `wordlist` (their accepted list) or `fieldworks` (a FieldWorks `correct` mark). Absent for a word the grammar or the dictionary found.
+   */
+  source?: Source | null;
+  /**
    * The suggested word, in NFC.
    */
   word: string;
