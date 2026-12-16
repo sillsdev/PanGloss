@@ -130,4 +130,17 @@ Test-Case 'a failing preland under a stile run wrapper still shows the inner rep
     Assert-True ((@($text | Where-Object { $_.Trim() })[-1]) -match 'exit 43.*TIMED OUT') 'last line from the outer process'
 }
 
+Test-Case 'pruning keeps the 20 newest reports by write time, whatever their names sort like' {
+    $dir = Join-Path $work 'prune-reports'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    # Old files get names that sort last; recent files get names that sort first.
+    foreach ($i in 1..5) { $f = Join-Path $dir "preland-zzzzzzzz-old$i.log"; Set-Content -LiteralPath $f -Value 'old'; (Get-Item -LiteralPath $f).LastWriteTime = [DateTime]::Now.AddDays(-10 - $i) }
+    foreach ($i in 1..20) { $f = Join-Path $dir ("preland-aaaaaaaa-new{0:d2}.log" -f $i); Set-Content -LiteralPath $f -Value 'new'; (Get-Item -LiteralPath $f).LastWriteTime = [DateTime]::Now.AddMinutes(-$i) }
+    $path = Save-PrelandReport -Lines @('x') -ExitCode 0 -Head 'abcdef0123456789' -Dir $dir
+    $left = @(Get-ChildItem -LiteralPath $dir -Filter 'preland-*.log')
+    Assert-Equal 20 $left.Count 'pruned to 20'
+    Assert-Equal 0 @($left | Where-Object { $_.Name -like 'preland-zzzzzzzz-*' }).Count 'the old files are the ones removed'
+    Assert-True (Test-Path -LiteralPath $path) 'the new report is kept'
+}
+
 Write-TestSummary

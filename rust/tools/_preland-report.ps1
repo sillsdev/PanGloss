@@ -83,7 +83,7 @@ function Save-PrelandReport {
         $body = @($Lines | ForEach-Object { ConvertTo-PrelandReportLine -Line $_ })
         Set-Content -LiteralPath $path -Value @($header + $body) -Encoding utf8
         Copy-Item -LiteralPath $path -Destination (Join-Path $Dir 'latest.log') -Force
-        $old = @(Get-ChildItem -LiteralPath $Dir -Filter 'preland-*.log' | Sort-Object Name -Descending | Select-Object -Skip $script:PrelandReportKeep)
+        $old = @(Get-ChildItem -LiteralPath $Dir -Filter 'preland-*.log' | Sort-Object LastWriteTime -Descending | Select-Object -Skip $script:PrelandReportKeep)
         $old | Remove-Item -Force -ErrorAction SilentlyContinue
         return $path
     } catch { return $null }
