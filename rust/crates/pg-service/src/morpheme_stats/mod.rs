@@ -10,6 +10,9 @@
 mod count;
 mod document;
 mod inventory;
+mod shape;
+#[cfg(test)]
+mod shape_tests;
 #[cfg(test)]
 mod tests;
 mod training;
@@ -22,6 +25,7 @@ use unicode_normalization::UnicodeNormalization;
 pub use document::{
     Counts, GroupRow, MorphemeRow, MorphemeStats, Totals, SCHEMA, SCHEMA_VERSION, SPLIT_SCALE,
 };
+pub use shape::{Shape, ShapeCounts, ShapeError, ShapeLexicon, ShapeReading, ShapeRoot};
 pub use training::{LoadError, Loaded, Training, MAX_INVENTORY};
 
 use crate::Session;
