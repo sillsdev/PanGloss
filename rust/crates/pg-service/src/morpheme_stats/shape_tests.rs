@@ -380,7 +380,8 @@ fn an_swh_shaped_table_loads_in_under_ten_megabytes() {
     let mut counts = ShapeCounts::new();
     for _ in 0..250_000 {
         let r = rng.next(5_400) as u32 * 5 + 1;
-        let seq = &pool[rng.next(33_500) as usize];
+        let class = root_class[r as usize] as u64;
+        let seq = &pool[((class * 419 + rng.next(700)) % 33_500) as usize];
         counts.add_single(root_class[r as usize], Some(r), seq, W);
     }
     let shape = Shape::new(
