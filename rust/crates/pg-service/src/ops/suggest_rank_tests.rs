@@ -258,14 +258,15 @@ fn a_document_of_another_grammar_is_refused_and_the_counts_held_stay() {
 fn a_row_the_grammar_lacks_or_repeats_is_refused() {
     let session = open(XML);
     let mut doc = stats_of(&session, "fom fom\n");
-    let row = doc["morphemes"][0].clone();
-    let mut stranger = row.clone();
-    stranger["key"] = json!("noSuchMorpheme");
-    doc["morphemes"].as_array_mut().unwrap().push(stranger);
+    doc["roots"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("~noSuchRoot"));
     let unknown = ask(&session, "morphemeStats", json!({"document": doc.clone()}));
     assert_eq!(unknown["reason"], "row", "{unknown}");
-    doc["morphemes"].as_array_mut().unwrap().pop();
-    doc["morphemes"].as_array_mut().unwrap().push(row);
+    doc["roots"].as_array_mut().unwrap().pop();
+    let first = doc["roots"][0].clone();
+    doc["roots"].as_array_mut().unwrap().push(first);
     let twice = ask(&session, "morphemeStats", json!({"document": doc}));
     assert_eq!(twice["reason"], "row", "{twice}");
     assert!(session.training().is_none());
@@ -275,7 +276,7 @@ fn a_row_the_grammar_lacks_or_repeats_is_refused() {
 fn another_schema_version_is_refused() {
     let session = open(XML);
     let mut doc = stats_of(&session, "fom\n");
-    doc["schemaVersion"] = json!(2);
+    doc["schemaVersion"] = json!(3);
     let refused = ask(&session, "morphemeStats", json!({"document": doc}));
     assert_eq!(refused["reason"], "document", "{refused}");
 }

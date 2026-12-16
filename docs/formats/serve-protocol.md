@@ -459,13 +459,13 @@ A language whose one spelling source is a Hunspell pack (see "Dictionary packs")
 
 ```
 {"id":"1","op":"morphemeStats","path":"/work/vern/swh.morpheme-stats.json"}
-{"id":"1","type":"result","op":"morphemeStats","loaded":true,"sourceSha256":"...","morphemes":4210,"groups":96,"parsedTokens":151002,"changed":true}
+{"id":"1","type":"result","op":"morphemeStats","loaded":true,"sourceSha256":"...","classRows":812,"rootRows":3390,"parsedTypes":41022,"changed":true}
 ```
 
-- **The document** is `pangloss.morpheme-stats` 1 ([morpheme-stats.md](morpheme-stats.md)), written by `pangloss morpheme-stats`, sent inline as `document` or as the `path` of a UTF-8 JSON file of at most 16 MiB. Exactly one of `document`, `path` and `clear: true`. `clear` drops the counts, after which `suggest` orders by edit cost alone.
-- **The inventory digest** must be the session grammar's own, else the request is `bad_request` with `reason: "inventory_digest"` and the session keeps the counts it had. A grammar edit that leaves the morphemes and classes alone keeps the digest, and the counts stay valid. Other refusals carry `reason`: `unreadable` (file), `document` (not this schema or version, not JSON of this shape), `row` (a morpheme or group the grammar lacks, or one listed twice) and `too_large` (a grammar of over 2,000,000 morphemes and groups).
-- **What is held.** One cost per morpheme of the grammar, so the size is bounded by the grammar's inventory and never by the document or the text it came from. The document itself is not kept.
-- **Answer.** `loaded`, `sourceSha256` (of the bytes read), the row counts, `parsedTokens` and `changed` (false when the session already held the same costs).
+- **The document** is `pangloss.morpheme-stats` 2 ([morpheme-stats.md](morpheme-stats.md)), written by `pangloss morpheme-stats`, sent inline as `document` or as the `path` of a UTF-8 JSON file of at most 16 MiB. Exactly one of `document`, `path` and `clear: true`. `clear` drops the counts, after which `suggest` orders by edit cost alone.
+- **The inventory digest** must be the session grammar's own, else the request is `bad_request` with `reason: "inventory_digest"` and the session keeps the counts it had. A grammar edit that leaves the morphemes and classes alone keeps the digest, and the counts stay valid. Other refusals carry `reason`: `unreadable` (file), `document` (not this schema or version, not JSON of this shape), `row` (a class, root or affix the grammar lacks, a position past a key list, a zero count or a repeated row) and `too_large` (a grammar of over 2,000,000 morphemes and groups).
+- **What is held.** The word-shape tables the document counts, derived at load; the document itself is not kept.
+- **Answer.** `loaded`, `sourceSha256` (of the bytes read), `classRows` and `rootRows` (how many), `parsedTypes` and `changed` (false when the session already held the same tables).
 - **Use.** `suggest` only (see **Training counts** there). `check`, `parse` and every other op ignore the counts, and counts never accept, reject or hide a word.
 
 ## Bounds and cancel

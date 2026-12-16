@@ -157,9 +157,10 @@ impl Training {
         readings: impl IntoIterator<Item = &'a [u32]>,
         weights: &Frequency,
     ) -> u64 {
-        self.penalty_surprise(readings).map_or(weights.max_penalty, |nats| {
-            ((nats * weights.units_per_nat).round() as u64).min(weights.max_penalty)
-        })
+        self.penalty_surprise(readings)
+            .map_or(weights.max_penalty, |nats| {
+                ((nats * weights.units_per_nat).round() as u64).min(weights.max_penalty)
+            })
     }
 
     fn reading_of(&self, ids: &[u32]) -> Option<(Vec<ShapeRoot>, Vec<u32>)> {
