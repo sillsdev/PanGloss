@@ -21,7 +21,7 @@ use crate::cost_table::{self, CostTable, CostTableWire};
 use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
 use crate::session::{Session, SpellingSource};
 use crate::verdict::Status;
-use crate::{ScriptChange, Source, SpellingMark, StopReason};
+use crate::{ScriptChange, Source, StopReason};
 
 const VERSION: u32 = 1;
 const REQUEST_FIELDS: [&str; 8] = [
@@ -504,14 +504,8 @@ impl<'a> Search<'a> {
         if self.stop_now() {
             return None;
         }
-        // A wordform a person marked incorrect is never a correction.
-        let nfd: String = candidate.word.nfd().collect();
-        if let Some((SpellingMark::Rejected, _)) = super::check::spelling_mark(
-            self.bounds.marks(),
-            self.language.as_deref(),
-            &nfd,
-            super::check::CasePolicy::WrittenThenLower,
-        ) {
+        // A wordform a person marked incorrect or ignored is never a correction.
+        if super::check::never_offered(self.bounds, self.language.as_deref(), &candidate.word) {
             return Some(false);
         }
         let bounds = self.bounds.within(self.remaining());
@@ -703,7 +697,7 @@ fn search_language(
     let mut verdicts = Verdicts {
         session,
         bounds: &first,
-        lists: session.word_lists(),
+        lists: bounds.lists().clone(),
         seen: HashMap::new(),
         cancelled: false,
     };
@@ -801,7 +795,6 @@ fn finished_status(status: Status) -> Option<SuggestStatus> {
 
 /// One dictionary language's answer: the pack's suggestions, filtered and ranked by `suggest_dictionary`.
 fn search_dictionary(
-    session: &Session,
     pack: &pg_analyzer::DictionaryPack,
     request: &SuggestRequest,
     bounds: &Bounds,
@@ -832,7 +825,7 @@ fn search_dictionary(
     let nfd_word: String = request.word.nfd().collect();
     let decided = super::check::judge_marked(
         bounds.marks(),
-        &session.word_lists(),
+        bounds.lists(),
         Some(&language),
         &mut HashSet::new(),
         &nfd_word,
@@ -875,20 +868,11 @@ fn search_dictionary(
     } else {
         found.more_after_full.then_some(StopReason::MaxSuggestions)
     };
-    // A wordform a person marked incorrect is never a correction.
+    // A wordform a person marked incorrect or ignored is never a correction.
     let mut found = found;
-    found.suggestions.retain(|s| {
-        let nfd: String = s.word.nfd().collect();
-        !matches!(
-            super::check::spelling_mark(
-                bounds.marks(),
-                Some(&language),
-                &nfd,
-                CasePolicy::WrittenThenLower
-            ),
-            Some((SpellingMark::Rejected, _))
-        )
-    });
+    found
+        .suggestions
+        .retain(|s| !super::check::never_offered(bounds, Some(&language), &s.word));
     let status = if found.suggestions.is_empty() {
         SuggestStatus::None
     } else {
@@ -1025,7 +1009,6 @@ fn run_pooled(
                 costing.as_ref(),
             ),
             SpellingSource::Dictionary(pack) => search_dictionary(
-                session,
                 pack,
                 request,
                 bounds,

@@ -159,6 +159,8 @@ pub struct Bounds {
     started: web_time::Instant,
     /// The marks of the service this request arrived on, empty when it holds none.
     marks: crate::SpellingMarks,
+    /// The word lists as they were when the request began: the one snapshot a cache key and the search both read.
+    lists: crate::HeldWordLists,
     /// Where an op sends a `partial` frame, when the call has a sink; `None` means the op sends none.
     partial: Option<PartialSink>,
 }
@@ -228,6 +230,7 @@ impl Bounds {
             cancel: cancel.clone(),
             started: web_time::Instant::now(),
             marks: crate::SpellingMarks::default(),
+            lists: crate::HeldWordLists::default(),
             partial: None,
         })
     }
@@ -249,6 +252,17 @@ impl Bounds {
             self.marks = marks.clone();
         }
         self
+    }
+
+    /// These bounds, carrying the one word-list snapshot the request reads.
+    pub(crate) fn with_lists(mut self, lists: crate::HeldWordLists) -> Self {
+        self.lists = lists;
+        self
+    }
+
+    /// The word lists as they were when the request began.
+    pub(crate) fn lists(&self) -> &crate::HeldWordLists {
+        &self.lists
     }
 
     /// The spelling marks the request's service holds.

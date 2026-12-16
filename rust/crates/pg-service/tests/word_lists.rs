@@ -136,3 +136,119 @@ fn the_ready_record_lists_the_op() {
         .iter()
         .any(|c| c == "wordLists"));
 }
+
+fn ask_marked(
+    session: &Session,
+    marks: &pg_service::SpellingMarks,
+    op: &str,
+    fields: Value,
+) -> Value {
+    let mut line = fields;
+    line["id"] = json!("m");
+    line["op"] = json!(op);
+    let response = pg_service::handle(
+        session,
+        Request::from_value(line).expect("a valid request"),
+        &CallCtx {
+            cancel: &CancelToken::new(),
+            marks: Some(marks),
+        },
+    );
+    serde_json::to_value(response).unwrap()
+}
+
+/// Every conflict pair of the precedence, with real FieldWorks marks loaded, asked through `check` and `suggest`.
+#[test]
+fn each_conflict_pair_of_the_precedence_is_decided_as_the_design_says() {
+    use pg_service::SpellingMark::{Approved, Rejected};
+    let session = session();
+    let marks = pg_service::SpellingMarks::bind(
+        &session,
+        vec![pg_service::MarksDocument::from_marks(
+            "xx",
+            None,
+            [
+                ("wrongacc", Rejected),
+                ("rightacc", Approved),
+                ("wrongign", Rejected),
+                ("rightign", Approved),
+            ],
+        )],
+    )
+    .expect("the language has a source");
+    let answer = lists(
+        &session,
+        &["wrongacc", "rightacc", "Mixedcase"],
+        &["wrongign", "rightign", "mixedcase"],
+    );
+    assert_eq!(answer["type"], "result", "{answer}");
+    // (word, status, source)
+    let expected = [
+        // FieldWorks incorrect beats the user's accepted.
+        ("wrongacc", "misspelled", "fieldworks"),
+        // The two agree; the FieldWorks mark is the one named.
+        ("rightacc", "accepted", "fieldworks"),
+        // The user's ignored beats FieldWorks incorrect and FieldWorks correct.
+        ("wrongign", "ignored", "wordlist"),
+        ("rightign", "ignored", "wordlist"),
+        // The written form accepted, the lowercase form ignored: ignored wins.
+        ("Mixedcase", "ignored", "wordlist"),
+    ];
+    for (word, status, source) in expected {
+        let checked = ask_marked(
+            &session,
+            &marks,
+            "check",
+            json!({"checks": [{"word": word}]}),
+        );
+        assert_eq!(checked["results"][0]["status"], status, "{word}: {checked}");
+        assert_eq!(checked["results"][0]["source"], source, "{word}: {checked}");
+        let suggested = ask_marked(&session, &marks, "suggest", json!({"word": word}));
+        let group = &suggested["results"][0];
+        if status == "misspelled" {
+            assert_ne!(group["status"], "accepted", "{word}: {suggested}");
+            assert_ne!(group["status"], "ignored", "{word}: {suggested}");
+        } else {
+            assert_eq!(group["status"], status, "{word}: {suggested}");
+            assert_eq!(group["source"], source, "{word}: {suggested}");
+            assert_eq!(group["suggestions"], json!([]), "{word}: {suggested}");
+        }
+    }
+}
+
+#[test]
+fn replacing_a_list_changes_a_cached_suggest_answer() {
+    let session = session();
+    let status =
+        |s: &Session| ask(s, "suggest", json!({"word": "zzqx"}))["results"][0]["status"].clone();
+    let before = status(&session);
+    assert_ne!(before, "accepted");
+    // The answer is now cached; a changed list is a different key.
+    assert_eq!(status(&session), before);
+    lists(&session, &["zzqx"], &[]);
+    assert_eq!(status(&session), "accepted");
+    lists(&session, &[], &["zzqx"]);
+    assert_eq!(status(&session), "ignored");
+    lists(&session, &[], &[]);
+    assert_eq!(status(&session), before);
+}
+
+#[test]
+fn an_ignored_word_is_never_offered_as_a_suggestion() {
+    let session = session();
+    let offered = |s: &Session| -> Vec<String> {
+        ask(s, "suggest", json!({"word": "milo"}))["results"][0]["suggestions"]
+            .as_array()
+            .expect("suggestions")
+            .iter()
+            .map(|x| x["word"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert!(
+        offered(&session).contains(&"milu".to_string()),
+        "{:?}",
+        offered(&session)
+    );
+    lists(&session, &[], &["milu"]);
+    assert!(!offered(&session).contains(&"milu".to_string()));
+}

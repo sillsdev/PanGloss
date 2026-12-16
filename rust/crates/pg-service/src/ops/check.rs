@@ -371,6 +371,19 @@ pub(crate) fn spelling_mark(
         })
 }
 
+/// Whether a person's decision keeps `word` from ever being offered as a correction: a FieldWorks `incorrect` mark or an entry of the user's `ignored` list.
+pub(crate) fn never_offered(bounds: &Bounds, language: Option<&str>, word: &str) -> bool {
+    let nfd: String = word.nfd().collect();
+    let policy = CasePolicy::WrittenThenLower;
+    matches!(
+        spelling_mark(bounds.marks(), language, &nfd, policy),
+        Some((SpellingMark::Rejected, _))
+    ) || matches!(
+        bounds.lists().lookup(language, &nfd, true),
+        Some((Listed::Ignored, _))
+    )
+}
+
 /// What a person's decisions make of a word: a decided word is answered by them alone, whatever source the language has, so they are looked up first and the source is never asked. An ignored word is silenced; else a FieldWorks `incorrect` mark; else an accepted word (a `correct` mark or the user's list). `marked` collects the NFD words decided this way, which `wordforms` still counts.
 pub(crate) fn judge_marked(
     marks: &crate::SpellingMarks,
@@ -663,7 +676,7 @@ pub(crate) fn run(
     let mut verdicts = Verdicts {
         session,
         bounds,
-        lists: session.word_lists(),
+        lists: bounds.lists().clone(),
         seen: HashMap::new(),
         cancelled: false,
     };

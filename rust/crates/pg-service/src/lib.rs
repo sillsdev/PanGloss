@@ -214,6 +214,7 @@ fn bounded<T>(
     };
     let bounds = Bounds::of_session(session, limits, work_ceiling, ctx.cancel)?
         .with_marks(ctx.marks)
+        .with_lists(session.word_lists())
         .with_partial(sink);
     match catch_unwind(AssertUnwindSafe(|| op(&bounds))) {
         Ok(result) => result,

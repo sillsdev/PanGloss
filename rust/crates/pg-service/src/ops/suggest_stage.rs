@@ -261,7 +261,7 @@ pub(super) fn key_of(session: &Session, request: &SuggestRequest, bounds: &Bound
             .entries()
             .into_iter()
             .map(|entry| format!("{}:{}", entry.language, entry.source_sha256))
-            .chain(session.word_lists().identities())
+            .chain(bounds.lists().identities())
             .collect(),
     }
 }
