@@ -270,6 +270,7 @@ fn a_partial_never_lists_more_than_max_suggestions() {
             kind: super::super::SuggestionKind::Edit,
             edits: 1,
             changes: Vec::new(),
+            source: None,
             cost_units: 0,
         });
     }

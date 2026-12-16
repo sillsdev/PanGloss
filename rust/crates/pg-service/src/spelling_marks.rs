@@ -263,6 +263,13 @@ impl SpellingMarks {
         }
     }
 
+    /// The NFD forms marked correct for `language`.
+    pub(crate) fn approved(&self, language: Option<&str>) -> impl Iterator<Item = &str> {
+        self.overlay_of(language)
+            .into_iter()
+            .flat_map(SpellingOverlay::approved)
+    }
+
     /// The decision on an NFD `word` in `language`, if a person made one: the written form's mark first, then the lowercase form's when `lower_too`.
     pub(crate) fn mark_of(
         &self,

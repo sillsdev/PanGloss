@@ -32,6 +32,11 @@ impl SpellingOverlay {
         overlay
     }
 
+    /// The NFD forms a person approved.
+    pub(crate) fn approved(&self) -> impl Iterator<Item = &str> {
+        self.approved.iter().map(String::as_str)
+    }
+
     /// The decision on an NFD `form`, if a person made one.
     pub(crate) fn mark_of(&self, form: &str) -> Option<SpellingMark> {
         if self.rejected.contains(form) {

@@ -77,6 +77,13 @@ impl HeldWordLists {
         .map(Arc::as_ref)
     }
 
+    /// The NFD words the person accepted for `language`.
+    pub(crate) fn accepted(&self, language: Option<&str>) -> impl Iterator<Item = &str> {
+        self.lists_of(language)
+            .into_iter()
+            .flat_map(|l| l.accepted.iter().map(String::as_str))
+    }
+
     /// What the lists of `language` say about NFD `word`, and whether the lowercase form (asked when `lower_too`) was the one found. Ignored outranks accepted when the two forms are listed differently.
     pub(crate) fn lookup(
         &self,

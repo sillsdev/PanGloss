@@ -4,7 +4,20 @@ use pg_analyzer::DictionaryPack;
 use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 
-use super::suggest::{Suggestion, SuggestionKind};
+use std::collections::HashSet;
+
+use web_time::{Duration, Instant};
+
+use super::check::{judge_dictionary, CasePolicy};
+use super::suggest::{
+    finished_status, SuggestGroup, SuggestRequest, SuggestStatus, Suggestion, SuggestionKind,
+    DEFAULT_SUGGESTIONS, MAX_EDITS,
+};
+use super::suggest_words;
+use crate::bounds::Bounds;
+use crate::envelope::{ErrorBody, ErrorCode};
+use crate::{Source, StopReason};
+
 use crate::cost_table::UNIT;
 
 /// What the pack's search came to, before the group is made.
@@ -49,7 +62,7 @@ fn distance(a: &[char], b: &[char]) -> usize {
 }
 
 /// A candidate's kind and edits: `case` or `diacritic` cost 0, anything else is an `edit` over base letters.
-fn classify(word: &str, candidate: &str) -> (SuggestionKind, usize) {
+pub(super) fn classify(word: &str, candidate: &str) -> (SuggestionKind, usize) {
     let (from, to) = (base_letters(word), base_letters(candidate));
     if from == to {
         let kind = if word.to_lowercase().nfd().eq(candidate.to_lowercase().nfd()) {
@@ -87,6 +100,7 @@ pub(super) fn search(pack: &DictionaryPack, word: &str, cap: u64, max: usize) ->
             kind,
             edits: edits.min(u8::MAX as usize) as u8,
             changes: Vec::new(),
+            source: None,
             cost_units: match kind {
                 SuggestionKind::Edit => u64::from(edits.min(u8::MAX as usize) as u8) * UNIT,
                 _ => 0,
@@ -102,6 +116,105 @@ pub(super) fn search(pack: &DictionaryPack, word: &str, cap: u64, max: usize) ->
         candidates_tried: tried,
         more_after_full,
     })
+}
+
+/// One dictionary language's answer: the pack's suggestions, filtered and ranked by `suggest_dictionary`.
+pub(super) fn search_dictionary(
+    pack: &pg_analyzer::DictionaryPack,
+    request: &SuggestRequest,
+    bounds: &Bounds,
+    started: Instant,
+    timeout: Duration,
+    language: String,
+) -> Result<SuggestGroup, ErrorBody> {
+    let cap = request
+        .max_edits
+        .unwrap_or(MAX_EDITS)
+        .min(pack.max_edit_distance() as u64);
+    let max = request.max_suggestions.unwrap_or(DEFAULT_SUGGESTIONS) as usize;
+    let word: String = request.word.nfc().collect();
+    let group = |status, suggestions, stop_reason: Option<StopReason>, tried| SuggestGroup {
+        language: Some(language.clone()),
+        source: Source::Dictionary,
+        status,
+        max_edits_applied: cap,
+        suggestions,
+        complete: stop_reason.is_none(),
+        stop_reason,
+        limits: Vec::new(),
+        candidates_tried: tried,
+        verified: 0,
+        screened_out: 0,
+    };
+    // A person's mark decides as `check` does: approved needs no fix, rejected gets fixes even if the pack accepts it.
+    let nfd_word: String = request.word.nfd().collect();
+    let decided = super::check::judge_marked(
+        bounds.marks(),
+        bounds.lists(),
+        Some(&language),
+        &mut HashSet::new(),
+        &nfd_word,
+        CasePolicy::WrittenThenLower,
+    );
+    let status = decided.as_ref().map_or_else(
+        || judge_dictionary(pack, &word, CasePolicy::WrittenThenLower).status,
+        |judged| judged.status,
+    );
+    if let Some(finished) = finished_status(status) {
+        let mut done = group(finished, Vec::new(), None, 0);
+        if let Some(by) = decided.and_then(|judged| judged.by) {
+            done.source = by;
+        }
+        return Ok(done);
+    }
+    // Spellbook's search cannot be interrupted: a stop is only honest before it starts.
+    let stop = if bounds.is_cancelled() {
+        Some(StopReason::Cancelled)
+    } else if timeout.saturating_sub(started.elapsed()).is_zero() {
+        Some(StopReason::Deadline)
+    } else {
+        None
+    };
+    if stop.is_some() {
+        return Ok(group(SuggestStatus::None, Vec::new(), stop, 0));
+    }
+    let Some(found) = search(pack, &word, cap, max) else {
+        return Err(ErrorBody::new(
+            ErrorCode::Internal,
+            format!(
+                "the dictionary for \"{language}\" refused a word that validation allowed ({} characters)",
+                word.chars().count()
+            ),
+        ));
+    };
+    // Spellbook cannot be interrupted, so an overrun is reported after the fact with its candidates kept.
+    let stop_reason = if started.elapsed() > timeout {
+        Some(StopReason::Deadline)
+    } else {
+        found.more_after_full.then_some(StopReason::MaxSuggestions)
+    };
+    // A wordform a person marked incorrect or ignored is never a correction.
+    let mut found = found;
+    found
+        .suggestions
+        .retain(|s| !super::check::never_offered(bounds, Some(&language), &s.word));
+    let (vouched, _) = suggest_words::scan(bounds, Some(&language), &word, cap);
+    let stop_reason = if suggest_words::prepend(&mut found.suggestions, &vouched, max) {
+        stop_reason.or(Some(StopReason::MaxSuggestions))
+    } else {
+        stop_reason
+    };
+    let status = if found.suggestions.is_empty() {
+        SuggestStatus::None
+    } else {
+        SuggestStatus::Suggestions
+    };
+    Ok(group(
+        status,
+        found.suggestions,
+        stop_reason,
+        found.candidates_tried,
+    ))
 }
 
 #[cfg(test)]
