@@ -160,6 +160,63 @@ fn probing_a_mixed_rule_keeps_deleted_nodes_and_matches_synthesis() {
     }
 }
 
+/// A three-node simultaneous feature focus pairs its output with the nodes it matched, not with every node of the span (sillsdev/machine#691, PanGloss#1245): a probe-deleted `x` inside the span takes no output.
+#[test]
+fn probing_a_three_node_feature_focus_skips_a_deleted_node_inside_its_span() {
+    let xml = pg_conformance_fixtures::require_fixture(
+        "edge-cases",
+        "simultaneous-rule-deleted-node-shift",
+    )
+    .load_grammar_xml();
+    let g = pg_grammar::load(&xml).unwrap();
+    let cache = crate::cache::RuleCache::build(&g);
+    let table = &g.char_tables[0];
+    let rewrite = |index: usize| {
+        let pg_grammar_model::model::PhonRuleDef::Rewrite(rule) = &g.prules[index] else {
+            panic!("rewrite rule")
+        };
+        rule
+    };
+    let plain = crate::shape_feat::segment_with_features(&g, table, "ppp").unwrap();
+    let expected = synthesize(&g, rewrite(1), &plain).pop().unwrap();
+    for root in ["ppxp", "pxpp"] {
+        let input = crate::shape_feat::segment_with_features(&g, table, root).unwrap();
+        let mut ms = MutShape::for_rewrite(&g, table, &input);
+        for index in 0..2 {
+            assert!(matches!(
+                probe_apply_rule_cached(
+                    &g,
+                    PRuleId(index as u32),
+                    rewrite(index),
+                    &mut ms,
+                    &cache,
+                    &FeatureStruct::EMPTY,
+                    &MprSet::EMPTY
+                ),
+                ProbeOutcome::Applied
+            ));
+        }
+        assert_eq!(ms.nodes.iter().filter(|n| n.deleted).count(), 1, "{root}");
+        let live: Vec<_> = ms.nodes.iter().filter(|n| !n.deleted).collect();
+        let width = g.phon_features.len();
+        let interior: Vec<_> = (0..expected.len())
+            .filter(|&i| expected.kind(i) == NodeKind::Segment)
+            .collect();
+        let live: Vec<_> = live
+            .into_iter()
+            .filter(|n| n.kind == NodeKind::Segment)
+            .collect();
+        assert_eq!(live.len(), interior.len(), "{root}");
+        for (node, &i) in live.iter().zip(&interior) {
+            assert_eq!(
+                node.lanes[..width],
+                expected.node_lanes(i)[..width],
+                "{root} position {i}"
+            );
+        }
+    }
+}
+
 #[test]
 fn feeding_uses_the_same_result_for_plain_cached_and_traced_synthesis() {
     use crate::trace::{TraceSink, TreeTraceSink};

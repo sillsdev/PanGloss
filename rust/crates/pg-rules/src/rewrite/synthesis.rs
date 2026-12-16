@@ -326,12 +326,8 @@ pub(super) fn apply_synthesis_site(
     let last = *site.nodes.last().unwrap();
     match prepared.kind {
         Kind::Feature => {
-            let nodes: Vec<_> = if rule.mode == RewriteMode::Simultaneous {
-                (first..=last).take(sr.rhs.nodes.len()).collect()
-            } else {
-                site.nodes.clone()
-            };
-            for (k, &node) in nodes.iter().enumerate() {
+            // Each output pairs with the node its own focus position matched; a probe-deleted node inside the span takes none (sillsdev/machine#691).
+            for (k, &node) in site.nodes.iter().enumerate() {
                 for &(f, bits) in &prepared.rhs_pins[k] {
                     ms.nodes[node]
                         .unresolved_variables
