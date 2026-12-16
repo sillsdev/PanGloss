@@ -165,7 +165,7 @@ fn nested_suspensions_share_one_per_word_bound() {
     let outer = budget.suspend_counted();
     let mut granted = (0..6).take_while(|_| budget.consume()).count();
     {
-        let _inner = budget.suspend();
+        let _inner = budget.suspend_counted();
         granted += (0..100).take_while(|_| budget.consume()).count();
     }
     drop(outer);
@@ -211,4 +211,17 @@ fn free_work_leaves_spent_work_only_the_room_up_to_twice_the_cap() {
     assert_eq!(granted, 5);
     assert!(budget.capped());
     assert_eq!(budget.used() + budget.counted_free(), 20);
+}
+
+#[test]
+fn an_ordinary_suspension_inside_a_counted_one_is_not_counted() {
+    let budget = WorkBudget::new(10);
+    let _outer = budget.suspend_counted();
+    assert!((0..5).all(|_| budget.consume()));
+    {
+        let _plain = budget.suspend();
+        assert!((0..1000).all(|_| budget.consume()));
+    }
+    assert!((0..5).all(|_| budget.consume()));
+    assert_eq!(budget.counted_free(), 10);
 }
