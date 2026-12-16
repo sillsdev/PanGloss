@@ -12,9 +12,11 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 const BIN: &str = env!("CARGO_BIN_EXE_pangloss");
-/// Setting this to a reason rewrites every `expect` and appends the reason and fixture digest to `CHANGES.md`.
+/// Setting this to a reason rewrites every `expect`, refreshes `fixtures.sha256` and writes the reason to its own file under `changes/`.
 const REGENERATE: &str = "MOTIF_CONTRACT_REGENERATE";
 /// String values under these keys are part of the contract, not just their type.
+/// Per-fixture digests; the guard compares them with the fixtures on disk.
+const DIGESTS: &str = "fixtures.sha256";
 const PINNED_STRING_KEYS: &[&str] = &["schema", "type", "op", "binary"];
 
 fn crate_dir() -> PathBuf {
@@ -375,22 +377,46 @@ fn run_step(step: &Value, ws: &Workspace) -> Value {
     Value::Object(out)
 }
 
-fn fixture_digest() -> String {
-    let mut hasher = Sha256::new();
-    for file in scenario_files() {
-        hasher.update(file.file_name().unwrap().to_string_lossy().as_bytes());
-        hasher.update([0]);
-        let text = std::fs::read_to_string(&file)
-            .unwrap()
-            .replace("\r\n", "\n");
-        hasher.update(text.as_bytes());
-        hasher.update([0]);
-    }
-    hasher
-        .finalize()
+/// One `<sha256>  <file name>` line per fixture, so a change to one fixture rewrites only its own line.
+fn fixture_digest_lines() -> Vec<String> {
+    scenario_files()
         .iter()
-        .map(|b| format!("{b:02x}"))
+        .map(|file| {
+            let text = std::fs::read_to_string(file)
+                .unwrap()
+                .replace("\r\n", "\n");
+            let digest: String = Sha256::digest(text.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            format!("{digest}  {}", file.file_name().unwrap().to_string_lossy())
+        })
         .collect()
+}
+
+/// A file name no other regeneration shares: the reason's words plus a hash of the whole reason.
+fn change_file_name(reason: &str) -> String {
+    let slug: String = reason
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .split('-')
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    let slug: String = slug.chars().take(60).collect();
+    let hash: String = Sha256::digest(reason.as_bytes())
+        .iter()
+        .take(4)
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("{}-{hash}.md", slug.trim_end_matches('-'))
 }
 
 fn load(file: &Path) -> Value {
@@ -410,16 +436,12 @@ fn regenerate(reason: &str) {
         text.push('\n');
         std::fs::write(&file, text).unwrap();
     }
-    let ledger = contract_dir().join("CHANGES.md");
-    let mut text = std::fs::read_to_string(&ledger).unwrap();
-    if !text.ends_with('\n') {
-        text.push('\n');
-    }
-    text.push_str(&format!(
-        "- {reason} (fixtures sha256 {})\n",
-        fixture_digest()
-    ));
-    std::fs::write(&ledger, text).unwrap();
+    let mut digests = fixture_digest_lines().join("\n");
+    digests.push('\n');
+    std::fs::write(contract_dir().join(DIGESTS), digests).unwrap();
+    let changes = contract_dir().join("changes");
+    std::fs::create_dir_all(&changes).unwrap();
+    std::fs::write(changes.join(change_file_name(reason)), format!("{reason}\n")).unwrap();
 }
 
 #[cfg(feature = "foma-tools")]
@@ -477,18 +499,23 @@ fn fixtures_were_changed_only_through_the_regenerate_command() {
     if std::env::var_os(REGENERATE).is_some() {
         return;
     }
-    let ledger = std::fs::read_to_string(contract_dir().join("CHANGES.md")).unwrap();
-    let last = ledger
+    let recorded: Vec<String> = std::fs::read_to_string(contract_dir().join(DIGESTS))
+        .unwrap()
         .lines()
-        .rev()
-        .find(|l| l.starts_with("- "))
-        .expect("CHANGES.md records at least the initial fixtures");
-    let digest = fixture_digest();
+        .map(str::to_owned)
+        .collect();
+    let actual = fixture_digest_lines();
+    let mut stale: Vec<&String> = actual.iter().filter(|l| !recorded.contains(l)).collect();
+    stale.extend(recorded.iter().filter(|l| !actual.contains(l)));
     assert!(
-        last.contains(&format!("sha256 {digest}")),
-        "the fixtures under tests/contract/motif/ do not match the last CHANGES.md entry (digest {digest}). \
+        stale.is_empty(),
+        "the fixtures under tests/contract/motif/ do not match {DIGESTS} (differing lines: {stale:?}). \
          Edit them only by running `{REGENERATE}=\"<reason>\" pg.ps1 -Mode test -Package pg-cli -TestTarget motif_contract --features pg-cli/foma-tools`, \
-         which records the reason; see tests/contract/motif/README.md."
+         which records the reason under changes/; see tests/contract/motif/README.md."
+    );
+    assert!(
+        std::fs::read_dir(contract_dir().join("changes")).is_ok_and(|d| d.count() > 0),
+        "tests/contract/motif/changes/ records at least the initial fixtures"
     );
 }
 
