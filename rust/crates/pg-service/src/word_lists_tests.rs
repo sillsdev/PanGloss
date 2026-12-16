@@ -150,19 +150,86 @@ fn a_word_twice_in_one_list_is_kept_once() {
 }
 
 #[test]
-fn the_reader_refuses_other_toml_shapes_with_a_position() {
-    for (body, needle) in [
-        ("accepted = [1]\nignored = []\n", "line 3"),
-        ("accepted = []\nignored = \"x\"\n", "an array of strings"),
-        ("accepted = []\nignored = []\n[t]\n", "a table"),
-        ("accepted = []\nignored = []\na.b = 1\n", "a dotted key"),
-        ("accepted = []\naccepted = []\nignored = []\n", "twice"),
-        ("accepted = [\"a\"\nignored = []\n", "line"),
-        ("accepted = [\"bad\\q\"]\nignored = []\n", "line 3"),
+fn the_reader_refuses_other_toml_shapes_naming_the_key_or_position() {
+    for (body, needles) in [
+        (
+            "accepted = [1]\nignored = []\n",
+            &["line 3", "not a string"][..],
+        ),
+        (
+            "accepted = []\nignored = \"x\"\n",
+            &["\"ignored\"", "array of strings"],
+        ),
+        (
+            "accepted = 5\nignored = []\n",
+            &["\"accepted\"", "array of strings"],
+        ),
+        ("accepted = []\nignored = []\n[t]\n", &["a table", "line 5"]),
+        ("accepted = []\nignored = []\n[[t]]\n", &["a table"]),
+        (
+            "accepted = []\nignored = []\na.b = 1\n",
+            &["dotted key", "line 5"],
+        ),
+        (
+            "accepted = []\naccepted = []\nignored = []\n",
+            &["\"accepted\"", "twice"],
+        ),
+        (
+            "accepted = []\nignored = []\nignored = []\n",
+            &["\"ignored\"", "twice"],
+        ),
+        ("accepted = [\"a\"\nignored = []\n", &["line"]),
+        ("accepted = [\"bad\\q\"]\nignored = []\n", &["line 3"]),
+        (
+            "accepted = [{a = \"x\"}]\nignored = []\n",
+            &["inline table"],
+        ),
+        ("accepted = []\nignored = {}\n", &["inline table"]),
+        ("accepted = [[\"a\"]]\nignored = []\n", &["nested array"]),
+        ("accepted = [1979-05-27]\nignored = []\n", &["not a string"]),
+        (
+            "accepted = []\nignored = []\nwhen = 1979-05-27\n",
+            &["\"when\"", "unknown key"],
+        ),
     ] {
         let e = read(body).unwrap_err();
-        assert!(e.message.contains(needle), "{body:?}: {}", e.message);
+        for needle in needles {
+            assert!(
+                e.message.contains(needle),
+                "{body:?} lacks {needle:?}: {}",
+                e.message
+            );
+        }
     }
+    let e = WordListsDocument::from_text(
+        "format = \"pangloss-word-lists/v2\"\nformat = \"x\"\nlanguage = \"s\"\naccepted = []\nignored = []\n",
+    )
+    .unwrap_err();
+    assert!(
+        e.message.contains("\"format\"") && e.message.contains("twice"),
+        "{}",
+        e.message
+    );
+}
+
+#[test]
+fn the_reader_accepts_every_toml_spelling_of_the_same_lists() {
+    let want = read("accepted = [\"a\", \"b\"]\nignored = [\"c\"]\n").unwrap();
+    for body in [
+        "accepted = [\"a\", \"b\",]\nignored = [\"c\",]\n",
+        "accepted = [ # open\n  \"a\", # one\n  # whole-line comment\n\n  'b',\n  # before close\n]\nignored = [\n  \"\"\"c\"\"\"\n]\n",
+        "accepted = ['a', '''b''']\nignored = ['c']\n",
+        "\"accepted\" = [\"a\", \"\\u0062\"]\n'ignored' = [\"c\"]\n",
+        "ignored = [\"c\"] # trailing\n# lead\naccepted = [\"b\", \"a\"]",
+        "accepted = [\"a\",\r\n \"b\"\r\n]\r\nignored = [\"c\"]\r\n",
+    ] {
+        assert_eq!(read(body).unwrap(), want, "{body:?}");
+    }
+    let multi = WordListsDocument::from_text(
+        "format = \"\"\"pangloss-word-lists/v2\"\"\"\nlanguage = \"swh\"\naccepted = []\nignored = []\n",
+    )
+    .unwrap();
+    assert_eq!(multi.language, "swh");
 }
 
 #[test]
