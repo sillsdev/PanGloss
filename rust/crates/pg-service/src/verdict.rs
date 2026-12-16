@@ -36,6 +36,8 @@ pub enum Status {
     Skipped,
     /// The grammar rejects the word as sent but accepts it with its look-alike letters from another script replaced.
     WrongScript,
+    /// The person asked for this word not to be flagged: it is neither right nor wrong, and nothing is offered for it.
+    Ignored,
 }
 
 /// The analyses a grammar and a lexicon revision give one exact wordform.

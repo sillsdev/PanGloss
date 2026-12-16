@@ -26,3 +26,5 @@ mod suggest;
 mod transcripts;
 #[path = "../verdict.rs"]
 mod verdict;
+#[path = "../word_lists.rs"]
+mod word_lists;

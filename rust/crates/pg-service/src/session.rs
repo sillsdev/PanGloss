@@ -1,6 +1,6 @@
 //! What the core holds between requests, and the `ready` record it announces.
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use pg_analyzer::{DictionaryPack, SegmentationProfile};
 use pg_grammar::model::Grammar;
@@ -150,6 +150,8 @@ pub struct Session {
     pub(crate) verdicts: Mutex<crate::verdict::VerdictCache>,
     /// Finished `suggest` answers; see [`crate::suggest_cache`].
     pub(crate) suggestions: Mutex<crate::suggest_cache::SuggestCache>,
+    /// A person's accepted and ignored words, replaced by `wordLists`. Never part of a cache key of the verdict cache: they are read after it.
+    word_lists: RwLock<crate::held_word_lists::HeldWordLists>,
     config: EngineConfig,
     opts: ParseOptions,
     report: LoadReport,
@@ -256,6 +258,7 @@ impl Session {
             lexicon_source: source.semantic_hash,
             verdicts: Mutex::new(crate::verdict::VerdictCache::default()),
             suggestions: Mutex::new(crate::suggest_cache::SuggestCache::default()),
+            word_lists: RwLock::default(),
             config,
             report,
             engine,
@@ -381,6 +384,31 @@ impl Session {
     /// The Hunspell packs this session holds.
     pub fn dictionaries(&self) -> &[DictionaryPack] {
         &self.dictionaries
+    }
+
+    /// The word lists held now, one snapshot: a request reads this once.
+    pub fn word_lists(&self) -> crate::held_word_lists::HeldWordLists {
+        self.word_lists
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Replaces the lists of `language` (an empty document clears them), under one write lock so two replacements never interleave. Returns the hash held for the language before and after.
+    pub(crate) fn replace_word_lists(
+        &self,
+        language: &str,
+        grammar: bool,
+        document: &crate::WordListsDocument,
+    ) -> (Option<String>, Option<String>) {
+        let mut held = self
+            .word_lists
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let before = held.sha256_of(language).map(str::to_string);
+        *held = held.with(language, grammar, document);
+        let after = held.sha256_of(language).map(str::to_string);
+        (before, after)
     }
 
     /// The one spelling source for `tag`, with the language as the session writes it: a held dictionary, else the grammar when it checks that language.
@@ -760,6 +788,8 @@ pub enum Source {
     Dictionary,
     /// A person's FieldWorks `SpellingStatus` on the wordform, which outranks the grammar.
     Fieldworks,
+    /// A person's accepted or ignored word (`wordLists`), which outranks the grammar.
+    Wordlist,
 }
 
 /// The project's writing systems in project order, the first of each list marked `default`.

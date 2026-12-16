@@ -23,6 +23,7 @@ mod candidates;
 pub mod cost_table;
 pub mod envelope;
 pub mod fieldworks_dic;
+mod held_word_lists;
 pub mod ops;
 pub mod readings;
 pub mod rich_trace;
@@ -47,6 +48,7 @@ pub use envelope::{
     Answer, AnswerBody, Bye, CancelAnswer, CancelRequest, ErrorBody, ErrorCode, Limits, Op,
     OpRequest, Request, Response, SCHEMA, SCHEMA_VERSION,
 };
+pub use held_word_lists::HeldWordLists;
 pub use script::{ForeignLetter, ScriptChange, ScriptFix};
 pub use session::{
     DictionaryEntry, Direction, Engine, GrammarIdParts, GrammarSource, LoadReport, LoadTiming,
@@ -157,6 +159,9 @@ pub fn handle_framed(
             Op::Lexicon(lexicon) => {
                 ops::lexicon::run(session, &lexicon, bounds).map(AnswerBody::Lexicon)
             }
+            Op::WordLists(lists) => {
+                ops::word_lists::run(session, &lists, bounds).map(AnswerBody::WordLists)
+            }
             #[cfg(feature = "screen")]
             Op::Screen(screen) => {
                 ops::screen::run(session, &screen, bounds).map(AnswerBody::Screen)
@@ -209,6 +214,7 @@ fn bounded<T>(
     };
     let bounds = Bounds::of_session(session, limits, work_ceiling, ctx.cancel)?
         .with_marks(ctx.marks)
+        .with_lists(session.word_lists())
         .with_partial(sink);
     match catch_unwind(AssertUnwindSafe(|| op(&bounds))) {
         Ok(result) => result,

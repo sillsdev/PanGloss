@@ -382,6 +382,7 @@ function Get-TestSourceCrateSpecs {
             'suggest.rs'
             'transcripts.rs'
             'verdict.rs'
+            'word_lists.rs'
         )
     }
 )

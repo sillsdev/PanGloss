@@ -14,6 +14,7 @@ pub mod stems;
 pub mod suggest;
 mod suggest_dictionary;
 mod suggest_screen;
+pub mod word_lists;
 
 #[cfg(test)]
 mod tests_support {

@@ -13,6 +13,7 @@ pub const WORD_LISTS_FORMAT: &str = "pangloss-word-lists/v1";
 
 /// A `pangloss-word-lists/v1` document: one language's accepted and ignored words.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WordListsDocument {
     pub format: String,

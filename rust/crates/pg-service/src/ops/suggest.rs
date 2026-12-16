@@ -21,7 +21,7 @@ use crate::cost_table::{self, CostTable, CostTableWire};
 use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
 use crate::session::{Session, SpellingSource};
 use crate::verdict::Status;
-use crate::{ScriptChange, Source, SpellingMark, StopReason};
+use crate::{ScriptChange, Source, StopReason};
 
 const VERSION: u32 = 1;
 const REQUEST_FIELDS: [&str; 8] = [
@@ -179,6 +179,8 @@ pub enum SuggestStatus {
     None,
     /// The grammar accepts the word, so there is nothing to suggest.
     Accepted,
+    /// A person asked for this word not to be flagged; nothing is offered for it.
+    Ignored,
     /// No language of the request is one this session holds.
     UnknownLanguage,
 }
@@ -502,14 +504,8 @@ impl<'a> Search<'a> {
         if self.stop_now() {
             return None;
         }
-        // A wordform a person marked incorrect is never a correction.
-        let nfd: String = candidate.word.nfd().collect();
-        if let Some((SpellingMark::Rejected, _)) = super::check::spelling_mark(
-            self.bounds.marks(),
-            self.language.as_deref(),
-            &nfd,
-            super::check::CasePolicy::WrittenThenLower,
-        ) {
+        // A wordform a person marked incorrect or ignored is never a correction.
+        if super::check::never_offered(self.bounds, self.language.as_deref(), &candidate.word) {
             return Some(false);
         }
         let bounds = self.bounds.within(self.remaining());
@@ -677,7 +673,7 @@ fn search_language(
             .or(search.more_after_full.then_some(StopReason::MaxSuggestions));
         let complete = stop_reason.is_none();
         let status = match status {
-            SuggestStatus::Accepted => status,
+            SuggestStatus::Accepted | SuggestStatus::Ignored => status,
             _ if search.found.is_empty() => SuggestStatus::None,
             _ => SuggestStatus::Suggestions,
         };
@@ -701,35 +697,37 @@ fn search_language(
     let mut verdicts = Verdicts {
         session,
         bounds: &first,
+        lists: bounds.lists().clone(),
         seen: HashMap::new(),
         cancelled: false,
     };
     // A person's FieldWorks mark decides as `check` does: approved needs no fix, rejected gets fixes even if it parses.
     let nfd_word: String = request.word.nfd().collect();
-    let mark = super::check::spelling_mark(
+    let decided = super::check::judge_marked(
         bounds.marks(),
+        &verdicts.lists,
         language.as_deref(),
+        &mut HashSet::new(),
         &nfd_word,
         super::check::CasePolicy::WrittenThenLower,
     );
-    let accepted = match mark {
-        Some((mark, _)) => mark == SpellingMark::Approved,
-        None => {
+    let status = decided.as_ref().map_or_else(
+        || {
             judge(
                 &mut verdicts,
                 &request.word,
                 super::check::CasePolicy::WrittenThenLower,
             )
             .status
-                == Status::Accepted
+        },
+        |judged| judged.status,
+    );
+    if let Some(finished) = finished_status(status) {
+        let mut done = group(search, finished);
+        if let Some(by) = decided.and_then(|judged| judged.by) {
+            done.source = by;
         }
-    };
-    if accepted {
-        let mut accepted = group(search, SuggestStatus::Accepted);
-        if mark.is_some() {
-            accepted.source = Source::Fieldworks;
-        }
-        return accepted;
+        return done;
     }
     if verdicts.cancelled {
         search.stop = Some(StopReason::Cancelled);
@@ -786,6 +784,15 @@ fn search_language(
     group(search, status)
 }
 
+/// The group status of a word a person or the source already decided: accepted and ignored words need no suggestion.
+fn finished_status(status: Status) -> Option<SuggestStatus> {
+    match status {
+        Status::Accepted => Some(SuggestStatus::Accepted),
+        Status::Ignored => Some(SuggestStatus::Ignored),
+        _ => None,
+    }
+}
+
 /// One dictionary language's answer: the pack's suggestions, filtered and ranked by `suggest_dictionary`.
 fn search_dictionary(
     pack: &pg_analyzer::DictionaryPack,
@@ -816,24 +823,24 @@ fn search_dictionary(
     };
     // A person's mark decides as `check` does: approved needs no fix, rejected gets fixes even if the pack accepts it.
     let nfd_word: String = request.word.nfd().collect();
-    let mark = super::check::spelling_mark(
+    let decided = super::check::judge_marked(
         bounds.marks(),
+        bounds.lists(),
         Some(&language),
+        &mut HashSet::new(),
         &nfd_word,
         CasePolicy::WrittenThenLower,
     );
-    let accepted = match mark {
-        Some((mark, _)) => mark == SpellingMark::Approved,
-        None => {
-            judge_dictionary(pack, &word, CasePolicy::WrittenThenLower).status == Status::Accepted
+    let status = decided.as_ref().map_or_else(
+        || judge_dictionary(pack, &word, CasePolicy::WrittenThenLower).status,
+        |judged| judged.status,
+    );
+    if let Some(finished) = finished_status(status) {
+        let mut done = group(finished, Vec::new(), None, 0);
+        if let Some(by) = decided.and_then(|judged| judged.by) {
+            done.source = by;
         }
-    };
-    if accepted {
-        let mut accepted = group(SuggestStatus::Accepted, Vec::new(), None, 0);
-        if mark.is_some() {
-            accepted.source = Source::Fieldworks;
-        }
-        return Ok(accepted);
+        return Ok(done);
     }
     // Spellbook's search cannot be interrupted: a stop is only honest before it starts.
     let stop = if bounds.is_cancelled() {
@@ -861,20 +868,11 @@ fn search_dictionary(
     } else {
         found.more_after_full.then_some(StopReason::MaxSuggestions)
     };
-    // A wordform a person marked incorrect is never a correction.
+    // A wordform a person marked incorrect or ignored is never a correction.
     let mut found = found;
-    found.suggestions.retain(|s| {
-        let nfd: String = s.word.nfd().collect();
-        !matches!(
-            super::check::spelling_mark(
-                bounds.marks(),
-                Some(&language),
-                &nfd,
-                CasePolicy::WrittenThenLower
-            ),
-            Some((SpellingMark::Rejected, _))
-        )
-    });
+    found
+        .suggestions
+        .retain(|s| !super::check::never_offered(bounds, Some(&language), &s.word));
     let status = if found.suggestions.is_empty() {
         SuggestStatus::None
     } else {

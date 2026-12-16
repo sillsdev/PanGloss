@@ -191,6 +191,7 @@ pub(super) fn interfaces() -> InterfacesDescribe {
                 "suggest": pg_service::ops::suggest::describe(),
                 "stems": pg_service::ops::stems::describe(),
                 "lexicon": pg_service::ops::lexicon::describe(),
+                "wordLists": pg_service::ops::word_lists::describe(),
             });
             #[cfg(feature = "foma-tools")]
             {

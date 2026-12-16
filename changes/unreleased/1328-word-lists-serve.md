@@ -1,0 +1,1 @@
+- `serve` has a `wordLists` op that holds a person's accepted and ignored words per language: `check` answers them `accepted` or the new status `ignored` with `source: "wordlist"`, and `suggest` offers nothing for them; a FieldWorks `incorrect` mark still wins (#1328)
