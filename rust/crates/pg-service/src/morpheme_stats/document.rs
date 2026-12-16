@@ -13,6 +13,7 @@ pub const SPLIT_SCALE: u64 = 720_720;
 
 /// What one morpheme or group was counted as. Split counts are in units of `1 / splitScale`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Counts {
     /// Occurrences, each word's tokens split equally over its distinct readings.
@@ -36,6 +37,7 @@ impl Counts {
 
 /// One morpheme of the grammar and its counts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MorphemeRow {
     /// The morpheme's authored key: the MSA GUID of a FieldWorks project, the `id` of a HermitCrab XML grammar.
@@ -50,6 +52,7 @@ pub struct MorphemeRow {
 
 /// One group the grammar defines and its counts. A group is counted once per reading that has it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GroupRow {
     /// `pos`, `stemClass`, `inflectionClass`, `exceptionFeature` or `affixSlot`.
@@ -64,6 +67,7 @@ pub struct GroupRow {
 
 /// How many words there were and what became of them. A type is a distinct word of one text.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Totals {
     pub tokens: u64,
@@ -99,6 +103,7 @@ impl Totals {
 
 /// The counts of one or more texts, bound to the morpheme and class inventory they refer to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MorphemeStats {
     pub schema: String,

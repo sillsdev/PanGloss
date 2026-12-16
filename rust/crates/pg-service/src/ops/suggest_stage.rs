@@ -244,7 +244,12 @@ impl Search<'_> {
 }
 
 /// The cache key of `request`: spelling marks are keyed by their documents' hashes, a cost table by its id and version.
-pub(super) fn key_of(session: &Session, request: &SuggestRequest, bounds: &Bounds) -> SuggestKey {
+pub(super) fn key_of(
+    session: &Session,
+    request: &SuggestRequest,
+    bounds: &Bounds,
+    training: u64,
+) -> SuggestKey {
     use unicode_normalization::UnicodeNormalization;
     SuggestKey {
         grammar_id: session.grammar_id().to_string(),
@@ -262,6 +267,7 @@ pub(super) fn key_of(session: &Session, request: &SuggestRequest, bounds: &Bound
             .map(|table| format!("{}@{}", table.id, table.version)),
         max_cost_bits: request.max_cost.map(f64::to_bits),
         max_candidates: request.max_candidates,
+        training,
         marks: bounds
             .marks()
             .entries()

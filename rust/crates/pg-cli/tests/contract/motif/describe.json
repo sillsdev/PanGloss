@@ -1837,6 +1837,42 @@
                 ],
                 "zeroWidth": "reported: a pattern that can match the empty string reports an empty match at every position its anchors allow"
               },
+              "morphemeStats": {
+                "answer": [
+                  "loaded",
+                  "sourceSha256",
+                  "morphemes",
+                  "groups",
+                  "parsedTokens",
+                  "changed"
+                ],
+                "documentSchema": "pangloss.morpheme-stats",
+                "documentSchemaVersion": 1,
+                "errors": [
+                  "bad_request",
+                  "internal"
+                ],
+                "limits": {
+                  "documentBytes": 16777216,
+                  "inventory": 2000000,
+                  "maxPenalty": 0.999999
+                },
+                "readOnly": false,
+                "reasons": [
+                  "unreadable",
+                  "document",
+                  "inventory_digest",
+                  "row",
+                  "too_large"
+                ],
+                "request": [
+                  "document",
+                  "path",
+                  "clear"
+                ],
+                "serveOnly": false,
+                "version": 1
+              },
               "parse": {
                 "analyses": "true adds top-level analyses and unavailable members: the readings of a pangloss.parse-analysis row (docs/parse-analysis-format.md), the same values pangloss batch --analyses writes for the word, with no trace tree built. It cannot be combined with traceDetails, ruleTrace or ruleCosts",
                 "defaultAnalyses": false,

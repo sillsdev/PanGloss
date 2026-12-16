@@ -119,6 +119,7 @@ pub(super) fn scan(
             } else {
                 0
             },
+            penalty_units: 0,
         });
     }
     (finish(found), false)
@@ -178,6 +179,7 @@ mod tests {
             changes: Vec::new(),
             source,
             cost_units: u64::from(edits) * UNIT,
+            penalty_units: 0,
         }
     }
 
