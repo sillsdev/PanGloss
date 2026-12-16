@@ -793,6 +793,8 @@ struct Tier {
     rank_sum: usize,
     ranked: usize,
     latencies_ms: Vec<f64>,
+    /// The latencies of the requests this arm was asked first on a typo: the session's verdict cache is cold for them, where an arm asked second finds the candidates the first just checked.
+    first_ms: Vec<f64>,
     deadline: usize,
     more_behind: usize,
     skipped: usize,
@@ -960,7 +962,7 @@ fn run_tier(
         asked += 1;
         let mut order: Vec<usize> = (0..arms.len()).collect();
         order.rotate_left(asked % arms.len());
-        for i in order {
+        for (place, i) in order.into_iter().enumerate() {
             let (arm, tier) = (&arms[i], &mut tiers[i]);
             let mut req = json!({"op":"suggest","word":typo,"maxEdits":edits,"timeoutMs":cfg.timeout_ms,"maxSuggestions":MAX_SUGGESTIONS});
             if arm.baseline {
@@ -982,10 +984,14 @@ fn run_tier(
                 serve.ask(json!({"op":"morphemeStats","clear":true}));
             }
             record(tier, &a, ms, original, tag.as_deref());
+            if place == 0 {
+                tier.first_ms.push(ms);
+            }
         }
     }
     for tier in &mut tiers {
         tier.latencies_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        tier.first_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
     }
     tiers
 }
@@ -1361,10 +1367,10 @@ fn counts_comparison(rows: &[GrammarRow]) -> String {
             continue;
         };
         for (label, a, b) in [("1", &without.e1, &with.e1), ("2", &without.e2, &with.e2)] {
-            let p50 = |t: &Tier| percentile(&t.latencies_ms, 0.5);
+            let p50 = |t: &Tier| percentile(&t.first_ms, 0.5);
             let (p50a, p50b) = (p50(a), p50(b));
             out += &format!(
-                "| {} | {} | {} | {} | {} | {} | {} | {} | {:.0} | {:.0} | {:+.1}% | {} | {} |\n",
+                "| {} | {} | {} | {} | {} | {} | {} | {} | {:.1} | {:.1} | {:+.1}% | {} | {} |\n",
                 with.name,
                 with.stream.label(),
                 label,
@@ -1385,7 +1391,7 @@ fn counts_comparison(rows: &[GrammarRow]) -> String {
         return out;
     }
     format!(
-        "\n## Training counts against none\n\nEach typo was asked twice, in alternating order, of a session holding no counts and of one holding `morphemeStats` built from the language's own text, with the held-out words (the typo targets) left out of the counting. Judge a row only when both deadline rates are about 0%.\n\n| grammar | stream | edits | typos | top-1 without | top-1 with | top-5 without | top-5 with | p50 ms without | p50 ms with | p50 change | deadline without | deadline with |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n{out}"
+        "\n## Training counts against none\n\nEach typo was asked twice, in alternating order, of a session holding no counts and of one holding `morphemeStats` built from the language's own text, with the held-out words (the typo targets) left out of the counting. Both arms ask one session, so the second arm of a typo finds its candidates in the session's verdict cache; the p50 columns count only the requests each arm was asked first, which are cold. Judge a row only when both deadline rates are about 0%.\n\n| grammar | stream | edits | typos | top-1 without | top-1 with | top-5 without | top-5 with | p50 ms first without | p50 ms first with | p50 change | deadline without | deadline with |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n{out}"
     )
 }
 
