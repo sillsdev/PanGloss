@@ -485,6 +485,10 @@
             "loadMs": "integer",
             "schema": "pangloss.serve",
             "schemaVersion": 4,
+            "suggestStaging": {
+              "firstAnswerMs": "integer",
+              "timeoutMs": "integer"
+            },
             "type": "ready",
             "writingSystems": {
               "analysis": [
@@ -657,6 +661,10 @@
             "loadMs": "integer",
             "schema": "pangloss.serve",
             "schemaVersion": 4,
+            "suggestStaging": {
+              "firstAnswerMs": "integer",
+              "timeoutMs": "integer"
+            },
             "type": "ready"
           }
         }

@@ -94,6 +94,25 @@ function checkWasmAuthoredText() {
     JSON.stringify(unknownCombining));
 }
 
+// A staged `suggest`: `call(request, onPartial)` hands each `partial` frame to the callback and returns the final `result`; `call(request)` alone is unchanged.
+// The smoke cannot force a partial (the browser build sends it at the search's first poll after firstAnswerMs), so any frame that arrives is checked and none is required.
+function checkWasmStagedSuggest() {
+  const xml = fs.readFileSync(path.join(ROOT, "crates/pg-service/tests/data/suggest-diacritic.xml"), "utf8");
+  const request = {id: "7", op: "suggest", word: "kem", timeoutMs: 3000};
+  const plain = JSON.parse(new pkg.PanGlossGrammar(xml).call(JSON.stringify(request)));
+  check("call(request) with one argument answers one result without a stage",
+    plain.type === "result" && plain.id === "7" && plain.stage === undefined, JSON.stringify(plain).slice(0, 160));
+  const frames = [];
+  const staged = JSON.parse(new pkg.PanGlossGrammar(xml).call(
+    JSON.stringify({...request, firstAnswerMs: 1}), frame => frames.push(JSON.parse(frame))));
+  check("call(request, onPartial) returns the final result at stage 2",
+    staged.type === "result" && staged.id === "7" && staged.stage === 2, JSON.stringify(staged).slice(0, 160));
+  check("every frame onPartial received is a suggest partial with the request id at stage 1",
+    frames.every(f => f.type === "partial" && f.id === "7" && f.op === "suggest" && f.stage === 1), `${frames.length} frame(s)`);
+  check("the final answer is the unstaged answer's suggestions",
+    JSON.stringify(staged.results.map(g => g.suggestions)) === JSON.stringify(plain.results.map(g => g.suggestions)));
+}
+
 function checkWasmSpellingMarks() {
   const xml = fs.readFileSync(path.join(ROOT, "crates/pg-parse/tests/data/trace-family.xml"), "utf8");
   const marks = fs.readFileSync(path.join(ROOT, "crates/pg-service/tests/data/marks-trace-family.pgmarks.json"), "utf8");
@@ -120,6 +139,7 @@ try {
   console.log("start() ok (module loaded, panic hook installed)");
   checkWasmAuthoredText();
   checkWasmSpellingMarks();
+  checkWasmStagedSuggest();
 
   const runtime = new pkg.PanGlossGrammar(BINDING_FIXTURE.grammarXml);
   const catalog = runtime.classCatalog();

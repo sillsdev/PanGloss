@@ -13,7 +13,7 @@ const EXPECTED = {
   },
   PanGlossGrammar: {
     addSuppliedEntry: "addSuppliedEntry\\(request: any\\): any;",
-    call: "call\\(request_json: string\\): string;",
+    call: "call\\(request_json: string, on_partial\\?: Function \\| null\\): string;",
     classCatalog: "classCatalog\\(\\): any;",
     classificationMatrix: "classificationMatrix\\(request: any\\): any;",
     clearSuppliedEntries: "clearSuppliedEntries\\(request: any\\): any;",
