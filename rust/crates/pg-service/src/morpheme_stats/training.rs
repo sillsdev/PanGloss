@@ -163,8 +163,17 @@ impl Training {
                 },
             )
             .collect();
-        let tune = |name: &str, default: f64| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default); // TUNING-TEMP
-        let (units_per_nat, group_share, floor_tokens) = (tune("PG_T_NAT", UNITS_PER_NAT / UNIT as f64) * UNIT as f64, tune("PG_T_GROUP", GROUP_SHARE), tune("PG_T_FLOOR", FLOOR_TOKENS)); // TUNING-TEMP
+        let tune = |name: &str, default: f64| {
+            std::env::var(name)
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(default)
+        }; // TUNING-TEMP
+        let (units_per_nat, group_share, floor_tokens) = (
+            tune("PG_T_NAT", UNITS_PER_NAT / UNIT as f64) * UNIT as f64,
+            tune("PG_T_GROUP", GROUP_SHARE),
+            tune("PG_T_FLOOR", FLOOR_TOKENS),
+        ); // TUNING-TEMP
         let total = (stats.totals.parsed_tokens as f64).max(1.0);
         let cost = |count: f64| {
             let nats = (total / count.max(floor_tokens)).ln().max(0.0);
