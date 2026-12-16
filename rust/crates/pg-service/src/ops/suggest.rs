@@ -1189,8 +1189,14 @@ mod tests {
 
         /// A session as `serve` has it: the screen's warm-up started, not finished.
         fn cold() -> Session {
+            cold_with(|_| {})
+        }
+
+        /// As [`cold`], with `arm` run on the session before the build starts, so a fast machine cannot finish it first.
+        fn cold_with(arm: impl FnOnce(&Session)) -> Session {
             let session =
                 Session::open_hc_xml(GRAMMAR, EngineConfig::cli().with_guess(Some(true))).unwrap();
+            arm(&session);
             session.prebuild_screen();
             session
         }
@@ -1206,8 +1212,7 @@ mod tests {
 
         #[test]
         fn a_suggest_during_the_build_says_building_and_caps_edits_at_one() {
-            let session = cold();
-            session.screen_builds().probe.hold_build(true);
+            let session = cold_with(|s| s.screen_builds().probe.hold_build(true));
             let answer = ask(&session, json!({"word": "kt", "maxEdits": 2}));
             assert_eq!(answer["screen"], "building", "{answer}");
             assert_eq!(answer["maxEditsApplied"], 1, "{answer}");
@@ -1219,12 +1224,12 @@ mod tests {
 
         #[test]
         fn a_build_that_panicked_is_reported_failed_on_every_suggest() {
-            let session = cold();
-            session
-                .screen_builds()
-                .probe
-                .panic_build
-                .store(true, std::sync::atomic::Ordering::SeqCst);
+            let session = cold_with(|s| {
+                s.screen_builds()
+                    .probe
+                    .panic_build
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+            });
             let first = ask(&session, json!({"word": "kt", "maxEdits": 2}));
             // the build thread may still be starting; a later ask finds its failure kept
             assert!(
