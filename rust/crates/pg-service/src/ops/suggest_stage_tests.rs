@@ -13,11 +13,7 @@ fn session() -> Session {
     Session::open_hc_xml(GRAMMAR, EngineConfig::cli().with_work_cap(5_000_000)).unwrap()
 }
 
-/// Makes `firstAnswerMs` due the moment a request starts, so a partial frame is certain without a slow word.
-///
-/// `after_suggestions` is for tests that need the partial to carry a group: ask with `FIRST_LATE` as `firstAnswerMs`, so the
-/// wall clock alone never makes it due (a slow machine, or a wait for the screen build, would send it before any group
-/// exists), and only the skew does, once the search has published.
+/// Makes `firstAnswerMs` due at once (`now`) or once the search has published (`after_suggestions`, asked with `FIRST_LATE`).
 struct Due;
 
 impl Due {
@@ -259,9 +255,10 @@ fn with_a_cost_table_the_final_may_reorder_what_the_partial_showed_and_is_the_un
             .unwrap()
             .push(serde_json::to_value(body).unwrap());
     })));
-    let request: SuggestRequest =
-        serde_json::from_value(json!({"word": "vom", "firstAnswerMs": FIRST_LATE, "timeoutMs": 10_000}))
-            .unwrap();
+    let request: SuggestRequest = serde_json::from_value(
+        json!({"word": "vom", "firstAnswerMs": FIRST_LATE, "timeoutMs": 10_000}),
+    )
+    .unwrap();
     let _due = Due::after_suggestions(2);
     let stage = Stage::of(&request, &bounds, "vom".to_string()).unwrap();
     let mut staged = search_of(&session, &bounds, 10);
