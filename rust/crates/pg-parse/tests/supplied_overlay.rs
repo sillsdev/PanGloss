@@ -686,12 +686,29 @@ fn settled_parse(
     settle: usize,
     word: &str,
 ) -> pg_parse::ParseOutcome {
-    wildcard_morpher(g, classes, 100).parse_word_opts(
-        word,
-        &ParseOptions::default()
-            .with_guess_root(true)
-            .with_settle(settle),
-    )
+    guess_settled(&wildcard_morpher(g, classes, 100), word, settle)
+}
+
+/// Ranks by morpheme count, the order the stop was first written for.
+struct FewestMorphemes;
+
+impl pg_parse::SettleRank for FewestMorphemes {
+    fn score(&self, _stem: &str, _realization_id: &str, morphemes: usize) -> f64 {
+        morphemes as f64
+    }
+    fn lower_bound(&self, floor: usize) -> f64 {
+        floor as f64
+    }
+}
+
+fn guess_settled(morpher: &Morpher, word: &str, settle: usize) -> pg_parse::ParseOutcome {
+    morpher
+        .parse_word_run(
+            word,
+            &ParseOptions::default().with_guess_root(true),
+            &pg_parse::ParseRun::default().settle(settle, &FewestMorphemes),
+        )
+        .0
 }
 
 fn stem_classes(out: &pg_parse::ParseOutcome) -> Vec<(String, String)> {
@@ -933,10 +950,9 @@ fn settling_ignores_stems_the_caller_does_not_offer() {
         };
         Morpher::new_with_overlay(g.clone(), 100_000, std::sync::Arc::new(overlay))
     };
-    let guess = ParseOptions::default().with_guess_root(true).with_settle(1);
-    let counted = morpher(false).parse_word_opts("xcccb", &guess);
+    let counted = guess_settled(&morpher(false), "xcccb", 1);
     assert!(counted.wildcard.settled_early, "{:?}", counted.wildcard);
-    let filtered = morpher(true).parse_word_opts("xcccb", &guess);
+    let filtered = guess_settled(&morpher(true), "xcccb", 1);
     assert!(
         filtered.wildcard.tried > counted.wildcard.tried,
         "{:?} then {:?}",

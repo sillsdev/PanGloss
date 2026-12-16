@@ -1,8 +1,8 @@
 use crate::{
     AddRequest, ClassCatalog, ClassInfo, ClassSignature, Clock, EntryAuthority, EntryId,
     ExpectedRevision, IdSource, MutationResult, OsIdSource, RemoveRequest, Revision,
-    SetAuthorityRequest, SetGlossLanguageRequest, SignatureId, StructuredError, SuppliedEntry,
-    UpdateRequest, UtcClock, ValidationState,
+    SetAuthorityRequest, SetGlossLanguageRequest, SignatureId, StemShape, StructuredError,
+    SuppliedEntry, UpdateRequest, UtcClock, ValidationState,
 };
 use pg_grammar::model::Grammar;
 use pg_parse::{Morpher, ParseOutcome, RootAuthority, SuppliedRoot, SuppliedRootOverlay};
@@ -119,6 +119,8 @@ pub struct SuppliedLexiconRuntime {
     wildcard_engine: Mutex<Option<(Revision, Arc<Morpher>)>>,
     /// The class infos of one revision: a table built from the catalog and the active added stems when the revision first asks, replaced when it moves. A per-revision artifact, not a memo; bounded by three roots per class.
     class_infos: Mutex<Option<(Revision, ClassInfos)>>,
+    /// How root-like a stem looks: a model of the grammar's roots and the active added stems, built when a revision first asks and replaced when it moves; size-bounded.
+    stem_shape: Mutex<Option<(Revision, Arc<StemShape>)>>,
     /// How many wildcard parsers were built, for the test that one serves many requests.
     #[cfg(any(test, feature = "test-hooks"))]
     wildcard_builds: std::sync::atomic::AtomicUsize,
@@ -200,6 +202,7 @@ impl SuppliedLexiconRuntime {
             engine: Mutex::new(None),
             wildcard_engine: Mutex::new(None),
             class_infos: Mutex::new(None),
+            stem_shape: Mutex::new(None),
             #[cfg(any(test, feature = "test-hooks"))]
             wildcard_builds: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(any(test, feature = "test-hooks"))]
@@ -287,7 +290,7 @@ impl SuppliedLexiconRuntime {
     /// class. Wildcards live only on the returned parser's overlay, so the lexicon, its revision, `configHash` and every
     /// cached verdict are untouched. Classes are ordered most entries first, then by id, and at most `max_synthesis`
     /// (analysis word, class) syntheses are tried per parse. The parse stops early once `settle` stems that `offers` accepts
-    /// can no longer be outranked (`ParseOptions::settle`, set per parse) and an unwritable stem never counts toward that
+    /// can no longer be outranked (`ParseRun::settle`, set per parse) and an unwritable stem never counts toward that
     /// stop. Each reading's root carries [`PREVIEW_ENTRY_ID`], and [`preview_root`] names its class.
     ///
     /// The parser is built once per lexicon revision and shared: a later call at the same revision gets the same
@@ -377,6 +380,29 @@ impl SuppliedLexiconRuntime {
         );
         *cached = Some((snapshot.revision().clone(), Arc::clone(&infos)));
         infos
+    }
+
+    /// The model of how root-like a stem is at the current lexicon revision: the grammar's roots, then the active added stems. Built once per revision and shared.
+    pub fn stem_shape(&self) -> Arc<StemShape> {
+        let snapshot = self.snapshot();
+        let mut cached = self
+            .stem_shape
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((revision, shape)) = cached.as_ref() {
+            if revision == snapshot.revision() {
+                return Arc::clone(shape);
+            }
+        }
+        let shape = Arc::new(StemShape::of_grammar(
+            &self.grammar,
+            snapshot
+                .roots
+                .values()
+                .map(|root| root.lexical_spelling.as_str()),
+        ));
+        *cached = Some((snapshot.revision().clone(), Arc::clone(&shape)));
+        shape
     }
 
     /// How many wildcard parsers this runtime has built.

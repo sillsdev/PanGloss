@@ -7,6 +7,7 @@ pub mod overrides;
 pub mod runtime;
 pub mod shape;
 pub mod signature;
+pub mod stem_shape;
 pub mod store;
 
 pub use classification::*;
@@ -18,4 +19,5 @@ pub use signature::{
     AuthoredRef, CanonicalFeature, CanonicalFeatureValue, ClassCatalog, ClassInfo, ClassPart,
     ClassPartKind, ClassSignature, ResolvedSignature, SignatureId,
 };
+pub use stem_shape::StemShape;
 pub use store::*;

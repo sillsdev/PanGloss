@@ -10,13 +10,14 @@ use std::collections::{BTreeMap, HashMap};
 use pg_lexicon::{
     preview_root, ClassInfo, ClassSignature, PreviewCandidate, SignatureId, SuppliedLexiconRuntime,
 };
-use pg_parse::{Morpher, ParseOptions, ParseOutcome, ParseRun, WordAnalysis};
+use pg_parse::{Morpher, ParseOptions, ParseOutcome, ParseRun, SettleRank, WordAnalysis};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use unicode_normalization::UnicodeNormalization;
 use web_time::{Duration, Instant};
 
 use super::check::CaseForm;
+use super::stems_rank::StemRanker;
 use super::suggest::{limit_code, DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS, MAX_WORD_CHARS};
 use crate::bounds::Bounds;
 use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
@@ -170,7 +171,7 @@ pub struct StemParse {
 pub struct StemChoice {
     /// The stem, in NFC.
     pub stem: String,
-    /// The classes under which the word parses with this stem, best first (fewest morphemes, then the class most entries have, then the class id), as the roots file (`LexiconDocument.signatures`) holds each so the entry can be written as it is. Saving writes one of them; the host picks. Never empty. A proposal stopped early by `limit` may list fewer classes for its stem than a full search finds.
+    /// The classes under which the word parses with this stem, best first by the row score (see `stems_rank`: morphemes, class size, how root-like the stem looks), as the roots file (`LexiconDocument.signatures`) holds each so the entry can be written as it is. Saving writes one of them; the host picks. Never empty. A proposal stopped early by `limit` may list fewer classes for its stem than a full search finds.
     pub classes: Vec<StemClass>,
     /// The parse with the first class.
     pub parse: StemParse,
@@ -261,7 +262,7 @@ pub struct StemsAnswer {
     /// Why there is nothing to add, when `status` is `accepted`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<StemsReason>,
-    /// A proposal: one choice per stem, every one found (at most `limit` when the request names it), best first: fewest morphemes, then the most entries in its best class, then the class id, then the stem. A preview: the one stem, with the one class, when the word parses with them, else empty.
+    /// A proposal: one choice per stem, every one found (at most `limit` when the request names it), best first by the score of its best row, then the class id, then the stem. A preview: the one stem, with the one class, when the word parses with them, else empty.
     pub choices: Vec<StemChoice>,
     /// True when the search finished.
     pub complete: bool,
@@ -369,13 +370,17 @@ impl Run<'_> {
         morpher: &Morpher,
         word: &str,
         opts: &ParseOptions,
+        settle: Option<(usize, &dyn SettleRank)>,
     ) -> Option<ParseOutcome> {
         if self.stop_now() {
             return None;
         }
         let bounds = self.bounds.within(self.remaining());
         let budget = morpher.bounded_word_budget(&bounds.run_bounds());
-        let run = ParseRun::default().budget(&budget);
+        let mut run = ParseRun::default().budget(&budget);
+        if let Some((count, rank)) = settle {
+            run = run.settle(count, rank);
+        }
         let (outcome, _) = morpher.parse_word_run(word, opts, &run);
         if budget.cancelled() {
             self.stop = Some(StopReason::Cancelled);
@@ -474,7 +479,7 @@ fn searched_form(run: &mut Run<'_>, morpher: &Morpher, word: &str) -> (String, C
         return (word.to_string(), CaseForm::Written);
     }
     // The shape check is the parse's own first step, so one cheap probe tells which form the orthography holds.
-    match run.parse(morpher, word, &ParseOptions::default()) {
+    match run.parse(morpher, word, &ParseOptions::default(), None) {
         Some(outcome) if outcome.invalid_shape => (lower, CaseForm::Lowercase),
         _ => (word.to_string(), CaseForm::Written),
     }
@@ -521,10 +526,9 @@ fn propose(
     session: &Session,
     lexicon: &SuppliedLexiconRuntime,
     run: &mut Run<'_>,
-    word: &str,
-    form: CaseForm,
+    (word, form): (&str, CaseForm),
     limit: Option<usize>,
-    morpher: &Morpher,
+    (morpher, ranker): (&Morpher, &StemRanker),
 ) -> Result<StemsAnswer, ErrorBody> {
     let answer = |run: &Run<'_>,
                   status,
@@ -542,10 +546,10 @@ fn propose(
         limits: run.limits.clone(),
         classes_not_tried: (not_tried > 0).then_some(not_tried),
     };
-    let guess = ParseOptions::default()
-        .with_guess_root(true)
-        .with_settle(limit.unwrap_or(0));
-    let Some(outcome) = run.parse(morpher, word, &guess) else {
+    let guess = ParseOptions::default().with_guess_root(true);
+    let rank = ranker.for_word(word);
+    let settle = limit.map(|limit| (limit, &rank as &dyn SettleRank));
+    let Some(outcome) = run.parse(morpher, word, &guess, settle) else {
         return Ok(answer(run, StemsStatus::None, None, Vec::new(), false, 0));
     };
     if !outcome.structured.is_empty() && !outcome.guessed {
@@ -597,25 +601,27 @@ fn propose(
             },
         );
     }
-    // One choice per stem: its classes ranked best first (fewest morphemes, then the class most entries have, then the class id), the parse of the best. The whole word as the stem is just a stem whose classes are those that parse it whole (#1256). `best` already holds one entry per (stem, class), so two patterns offering the same pair were merged.
-    let mut pairs: Vec<Ranked> = best.into_values().collect();
-    pairs.sort_by(|a, b| {
-        a.parse
-            .morphemes
-            .len()
-            .cmp(&b.parse.morphemes.len())
-            .then(
-                b.class
-                    .signature
-                    .entry_count
-                    .cmp(&a.class.signature.entry_count),
-            )
+    // One choice per stem: its classes ranked best first by one weighted score (`stems_rank`), the parse of the best. The whole word as the stem is just a stem whose classes are those that parse it whole (#1256). `best` already holds one entry per (stem, class), so two patterns offering the same pair were merged.
+    let rank_of = |pair: &Ranked| {
+        rank.row_score(
+            &pair.stem,
+            pair.class.signature.id.as_str(),
+            pair.parse.morphemes.len(),
+        )
+    };
+    let mut pairs: Vec<(f64, Ranked)> = best
+        .into_values()
+        .map(|pair| (rank_of(&pair), pair))
+        .collect();
+    pairs.sort_by(|(a_score, a), (b_score, b)| {
+        a_score
+            .total_cmp(b_score)
             .then(a.class.signature.id.cmp(&b.class.signature.id))
             .then(a.stem.cmp(&b.stem))
     });
     let mut choices: Vec<StemChoice> = Vec::new();
     let mut at: HashMap<String, usize> = HashMap::new();
-    for pair in pairs {
+    for (_, pair) in pairs {
         match at.get(&pair.stem) {
             Some(&index) => choices[index].classes.push(pair.class),
             None => {
@@ -726,7 +732,7 @@ fn preview(
     let morpher = lexicon
         .preview_morpher(&[candidate])
         .map_err(preview_error)?;
-    let Some(outcome) = run.parse(&morpher, word, &ParseOptions::default()) else {
+    let Some(outcome) = run.parse(&morpher, word, &ParseOptions::default(), None) else {
         return Ok(answer(run, None));
     };
     let parse = outcome
@@ -774,6 +780,7 @@ pub(crate) fn run(
     let wildcards = lexicon
         .wildcard_morpher(MAX_WILDCARD_SYNTH)
         .map_err(lexicon_error)?;
+    let ranker = StemRanker::new(lexicon);
     let mut results = Vec::with_capacity(words.len());
     let mut stop = None;
     for text in words {
@@ -790,7 +797,14 @@ pub(crate) fn run(
         }
         let nfd: String = text.nfd().collect();
         let (word, form) = searched_form(&mut run, &morpher, &nfd);
-        let answer = propose(session, lexicon, &mut run, &word, form, limit, &wildcards)?;
+        let answer = propose(
+            session,
+            lexicon,
+            &mut run,
+            (&word, form),
+            limit,
+            (&wildcards, &ranker),
+        )?;
         // A word cut short by the request's own deadline or a cancel is not finished: the client resumes at it.
         if matches!(run.stop, Some(StopReason::Deadline | StopReason::Cancelled)) {
             match run.request_ended() {

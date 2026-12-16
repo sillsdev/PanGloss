@@ -124,7 +124,7 @@ impl SuppliedRootOverlay {
         Ok(self)
     }
 
-    /// Only a stem `offers` accepts counts toward the early stop (see `ParseOptions::settle`), so the stop never rests on
+    /// Only a stem `offers` accepts counts toward the early stop (see `ParseRun::settle`), so the stop never rests on
     /// choices the caller then drops. Without it every stem counts.
     #[must_use]
     pub fn offering(mut self, offers: impl Fn(&str) -> bool + Send + Sync + 'static) -> Self {

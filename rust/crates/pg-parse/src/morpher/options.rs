@@ -27,8 +27,6 @@ pub struct ParseOptions {
     pub morph_spans: bool,
     /// Record each rule synthesis applies so `Morpher::parse_word_run` can name them per reading, in firing order.
     pub rules_fired: bool,
-    /// A wildcard guessing parse stops once this many distinct stems can no longer be outranked: each has fewer morphemes than the fewest any analysis word still to be tried can give, so none of those words can rank above it. A tie is never settled. Only a stem the overlay's `offering` filter accepts counts. 0 never stops early. A per-call setting, so one wildcard parser serves every `limit`.
-    pub settle: usize,
 }
 
 /// The opt-in per-reading reports of `Morpher::parse_word_run`; a report not asked for is an empty vector, and one asked for is parallel to `ParseOutcome::structured`.
@@ -65,11 +63,6 @@ impl ParseOptions {
         self
     }
 
-    pub fn with_settle(mut self, settle: usize) -> Self {
-        self.settle = settle;
-        self
-    }
-
     pub fn with_guess_only(mut self, guess_only: bool) -> Self {
         self.guess_only = guess_only;
         if guess_only {
@@ -89,6 +82,24 @@ pub struct ParseRun<'a> {
     pub(super) rule_filter: Option<pg_rules::stratum::RuleFilter<'a>>,
     pub(super) stats: Option<&'a StatsCollector>,
     pub(super) budget: Option<&'a WordBudget>,
+    pub(super) settle: Option<Settle<'a>>,
+}
+
+/// How a wildcard guessing parse ranks the stems it finds, so it can stop once enough of them can no longer be outranked.
+/// A lower score ranks first. `lower_bound(floor)` must be at most the score of every reading of every analysis word still
+/// to be tried, whose readings all have at least `floor` morphemes; a stem is settled only when its score is strictly below it.
+pub trait SettleRank: Sync {
+    /// The score of one reading of `stem` (as the engine spells it) under the wildcard root `realization_id`, with `morphemes` morphemes.
+    fn score(&self, stem: &str, realization_id: &str, morphemes: usize) -> f64;
+    /// A bound no reading with at least `floor` morphemes goes below.
+    fn lower_bound(&self, floor: usize) -> f64;
+}
+
+/// A stop count and the order it is judged in.
+#[derive(Clone, Copy)]
+pub(super) struct Settle<'a> {
+    pub(super) count: usize,
+    pub(super) rank: &'a dyn SettleRank,
 }
 
 /// Where the search reports its steps: the legacy tree trace or a decision observer, never both.
@@ -126,6 +137,14 @@ impl<'a> ParseRun<'a> {
     /// Count this parse's work into `stats` (`Morpher::stats_collector`); every other parse pays nothing for it.
     pub fn stats(mut self, stats: &'a StatsCollector) -> Self {
         self.stats = Some(stats);
+        self
+    }
+
+    /// A wildcard guessing parse stops once `count` distinct stems can no longer be outranked under `rank`: each scores strictly
+    /// below the bound on every analysis word still to be tried, so none of those can rank above it. A tie is never settled.
+    /// Only a stem the overlay's `offering` filter accepts counts. A `count` of 0 never stops early. Per call, so one wildcard parser serves every `limit`.
+    pub fn settle(mut self, count: usize, rank: &'a dyn SettleRank) -> Self {
+        self.settle = (count > 0).then_some(Settle { count, rank });
         self
     }
 
