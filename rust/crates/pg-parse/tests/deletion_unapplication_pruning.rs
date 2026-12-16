@@ -275,3 +275,21 @@ fn a_root_of_an_inner_stratum_is_not_limited_by_the_outer_stratums_pin() {
     let grammar = std::sync::Arc::new(pg_grammar::load(PINNED_OUTER_STRATUM).unwrap());
     assert_eq!(root_ids(&grammar, "aa", true), ["ABA", "APA"]);
 }
+
+/// One simultaneous rule deletes `a` after `p` before `a` and `a` after `a` before `k`, so the root `paak` loses both `a` at once and surfaces as `pk`; each `a` is the other's context, so no single restored `a` recovers it. The joint pass puts back the pair (suite fixture `convergent-deletion-optional-reduplication`, cell `xsub`: `pk` spelled `êé`, its control `pak` `êæé`; PanGloss#1135, sillsdev/machine#679).
+#[test]
+fn two_subrules_that_each_need_the_others_deleted_segment_are_undone_together() {
+    let cell = pg_conformance_fixtures::SuiteCell {
+        case: "convergent-deletion-optional-reduplication",
+        suffix: "xsub",
+        letters: &[],
+    };
+    let grammar = std::sync::Arc::new(cell.load_grammar());
+    for default in [true, false] {
+        assert_eq!(root_ids(&grammar, "êé", default), ["PAAK_xsub"]);
+        assert_eq!(
+            root_ids(&grammar, "êæé", default),
+            ["PAAAK_xsub", "PAK_xsub"]
+        );
+    }
+}

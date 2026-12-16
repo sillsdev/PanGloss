@@ -326,6 +326,38 @@ pub(super) fn redundant_deletion_gap(
     !left_binds && fails_mandatory(segs, gap, false) && !fails_mandatory(segs, gap, true)
 }
 
+/// The optional copies deletion subrule `sr` puts back at a gap: one per LHS node, a star when the deletion can run, pinned to the spellings the target can enter its stratum with.
+pub(super) fn deletion_copies(
+    g: &Grammar,
+    table: &CharDefTable,
+    rule: &RewriteRuleDef,
+    sr: &RewriteSubruleDef,
+    bound: Option<StarBound>,
+) -> Vec<MutNode> {
+    let star = bound.is_some();
+    let run = bound.is_some_and(|b| b.run);
+    let pin = bound
+        .filter(|b| !b.group)
+        .and_then(|b| b.ids)
+        .map(|m| pg_shape::CdBits::from_ids((0..64u32).filter(|i| m >> i & 1 != 0)));
+    rule.lhs
+        .nodes
+        .iter()
+        .map(|n| with_class_identity(g, table, n, new_seg_node(g, table, n, true))) // re-inserted deleted segment is OPTIONAL
+        .map(|mut n| {
+            n.iterative = star && run; // a one-segment deletion re-inserts any number of copies
+            n.restored_by = std::ptr::from_ref(sr) as usize;
+            // The copy stands for a segment that entered the stratum with one of these spellings.
+            if let Some(ids) = &pin {
+                n.char_def = pg_shape::NO_CHAR_DEF;
+                n.cd_set = CdSet::Members(ids.clone());
+                n.pinned = true;
+            }
+            n
+        })
+        .collect()
+}
+
 /// The empty-RHS branch of C#'s narrowing analysis: match a single site node, then re-insert the LHS segments as **optional** after it; sites are collected against the un-mutated shape and applied descending. With `prune` (Machine's `RemoveRedundantDeletionUnapplications`) a one-subrule rule with a one-node LHS skips the sites [`redundant_deletion_gap`] finds redundant.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn ana_narrow_deletion(
@@ -342,30 +374,9 @@ pub(super) fn ana_narrow_deletion(
         sr.rhs.nodes.is_empty(),
         "ana_narrow_deletion is the IsTargetEmpty branch only"
     );
-    let star = bound.is_some();
     let group = bound.is_some_and(|b| b.group);
-    let run = bound.is_some_and(|b| b.run);
-    let pin = bound
-        .filter(|b| !b.group)
-        .and_then(|b| b.ids)
-        .map(|m| pg_shape::CdBits::from_ids((0..64u32).filter(|i| m >> i & 1 != 0)));
-    let lhs_nodes: Vec<MutNode> = rule
-        .lhs
-        .nodes
-        .iter()
-        .map(|n| with_class_identity(g, table, n, new_seg_node(g, table, n, true))) // re-inserted deleted segment is OPTIONAL
-        .map(|mut n| {
-            n.iterative = star && run; // a one-segment deletion re-inserts any number of copies
-            n.restored_by = std::ptr::from_ref(sr) as usize;
-            // The copy stands for a segment that entered the stratum with one of these spellings.
-            if let Some(ids) = &pin {
-                n.char_def = pg_shape::NO_CHAR_DEF;
-                n.cd_set = CdSet::Members(ids.clone());
-                n.pinned = true;
-            }
-            n
-        })
-        .collect();
+    let star = bound.is_some();
+    let lhs_nodes = deletion_copies(g, table, rule, sr, bound);
     // A run-capable group deletion puts back one star over the group's segments.
     let lhs_nodes = if group {
         vec![super::deletion_star::group_star_node(table, &lhs_nodes)]
@@ -490,7 +501,12 @@ fn restored_next_to(nodes: &[MutNode], at: usize, copy: &MutNode) -> bool {
 }
 
 /// Whether the copies this rule application restored around `at` (one place of its input) hold one that subrule `by` restored and `like` accepts.
-fn own_copy_at(nodes: &[MutNode], at: usize, by: usize, like: impl Fn(&MutNode) -> bool) -> bool {
+pub(super) fn own_copy_at(
+    nodes: &[MutNode],
+    at: usize,
+    by: usize,
+    like: impl Fn(&MutNode) -> bool,
+) -> bool {
     let restored = |n: &&MutNode| {
         n.deleted || (n.kind == NodeKind::Segment && n.optional && n.restored_by != 0)
     };
