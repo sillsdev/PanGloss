@@ -37,10 +37,6 @@ name = "shape_graph_heap"
 path = "tests/shape_graph_heap.rs"
 
 [[test]]
-name = "twin_log_heap"
-path = "tests/twin_log_heap.rs"
-
-[[test]]
 name = "trail_cost"
 path = "tests/trail_cost.rs"
 

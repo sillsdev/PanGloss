@@ -2,7 +2,7 @@
 
 use super::{StratumAnalyzer, WordSink};
 use crate::battery::BatteryWord;
-use crate::stratum::{WordBudget, TWIN_SUSPENDED_FACTOR};
+use crate::stratum::WordBudget;
 use crate::trail::{Trail, TrailStep};
 use crate::word::bytes::estimate_word_bytes;
 use crate::word::Word;
@@ -267,10 +267,7 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                     }
                 }
                 if self.observed() {
-                    let _free = pg_fst::work::active_budget().map(|budget| {
-                        let bound = budget.cap().saturating_mul(TWIN_SUSPENDED_FACTOR);
-                        budget.suspend_bounded(bound)
-                    });
+                    let _free = pg_fst::work::active_budget().map(|budget| budget.suspend());
                     self.run_member(t, changed, sink);
                 } else {
                     for entry in &log.entries {

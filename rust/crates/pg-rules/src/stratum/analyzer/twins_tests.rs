@@ -73,6 +73,7 @@ struct Run {
     capped: bool,
     word_capped: bool,
     work: usize,
+    real: usize,
     peak: usize,
 }
 
@@ -122,6 +123,7 @@ fn run_observed(
         capped: out.capped,
         word_capped: budget.word_capped(),
         work: budget.work_steps(),
+        real: budget.work_steps() + budget.suspended_units(),
         peak: budget.twin_peak_bytes(),
     }
 }
@@ -311,4 +313,33 @@ fn twins_that_differ_in_a_required_environment_replay_exactly() {
         &[(r#"<MorphologicalSubrule id="mrT1">"#, excl)],
     );
     assert!(free_first > 0 && excluded_first > 0);
+}
+
+/// Under an observer a word's real work, spent and free, never passes twice its cap (with the confirmation reserve on top of it), and past it the word stops as capped at the cap's place.
+#[test]
+fn an_observed_word_stops_at_twice_the_cap() {
+    let (g, cache) = fixture();
+    let mut stopped_by_bound = 0;
+    for text in ["amimidt", "mitidt", "mitimidtd"] {
+        let free = run(&g, &cache, text, false, usize::MAX, None);
+        for divisor in [2usize, 3, 5, 9] {
+            let cap = free.work / divisor;
+            let stats = crate::stats::StatsCollector::new(&g);
+            let observed = run_observed(&g, &cache, text, true, cap, None, Some(&stats));
+            assert!(
+                observed.real <= 2 * (cap + cap / 16) + 1,
+                "{text} cap {cap}: real {}",
+                observed.real
+            );
+            assert!(
+                observed.capped,
+                "{text} cap {cap}: a word whose real work passes the cap must be capped"
+            );
+            stopped_by_bound += usize::from(observed.work < cap);
+        }
+    }
+    assert!(
+        stopped_by_bound > 0,
+        "no word was stopped by the bound on free work"
+    );
 }

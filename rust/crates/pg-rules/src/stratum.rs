@@ -231,9 +231,6 @@ pub struct WordBudget {
 /// The replay logs of one word's template batteries hold at most this many accounted bytes together.
 pub(crate) const TWIN_MAX_BYTES: usize = 1 << 20;
 
-/// Work done for free to re-run a twin under an observer may reach this multiple of the word's work cap.
-pub(crate) const TWIN_SUSPENDED_FACTOR: usize = 2;
-
 /// The reserve is this fraction of the work cap; it sits on top of the cap, for confirming candidates analysis had already found.
 const CONFIRMATION_RESERVE_DIVISOR: usize = 16;
 
@@ -394,6 +391,11 @@ impl WordBudget {
     /// Total work reserved, never exceeding the cap plus its reserve.
     pub fn work_steps(&self) -> usize {
         self.work.used()
+    }
+
+    /// Work done for free while charges were suspended, which with `work_steps` is the word's real work.
+    pub fn suspended_units(&self) -> usize {
+        self.work.suspended()
     }
 }
 

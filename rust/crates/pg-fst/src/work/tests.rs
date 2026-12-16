@@ -119,46 +119,84 @@ fn suspended_reservations_check_the_stops_but_spend_nothing_until_the_guard_drop
     assert!(budget.consume());
     {
         let _suspended = budget.suspend();
-        for _ in 0..50 {
+        for _ in 0..4 {
             assert!(budget.consume());
         }
         assert_eq!(budget.used(), 1);
     }
     assert!(budget.consume());
-    assert!(budget.consume());
     assert!(!budget.consume());
-    assert_eq!(budget.used(), 3);
+    assert_eq!(budget.used(), 2);
 }
 
 #[test]
-fn bounded_suspended_reservations_stop_as_capped_at_their_bound_and_restore_the_caller() {
-    let budget = WorkBudget::new(100);
-    {
-        let _suspended = budget.suspend_bounded(10);
-        let granted = (0..50).take_while(|_| budget.consume()).count();
-        assert_eq!(granted, 10);
-        assert!(budget.capped());
-        assert_eq!(budget.used(), 0);
+fn suspended_work_stops_as_capped_when_it_and_the_spent_work_reach_twice_the_cap() {
+    let budget = WorkBudget::new(10);
+    for _ in 0..4 {
+        assert!(budget.consume());
     }
-    let outer = WorkBudget::new(100);
-    {
-        let _tight = outer.suspend_bounded(5);
-        let _loose = outer.suspend_bounded(500);
-        assert_eq!((0..50).take_while(|_| outer.consume()).count(), 5);
-    }
-    let after = WorkBudget::new(100);
-    drop(after.suspend_bounded(1));
-    let _unbounded = after.suspend();
-    assert_eq!((0..50).take_while(|_| after.consume()).count(), 50);
+    let granted = {
+        let _suspended = budget.suspend();
+        (0..100).take_while(|_| budget.consume()).count()
+    };
+    assert_eq!(granted, 16);
+    assert!(budget.capped());
+    assert_eq!(budget.used(), 4);
+    assert_eq!(budget.suspended(), 16);
 }
 
 #[test]
-fn a_deadline_stops_bounded_suspended_reservations() {
+fn nested_suspensions_share_one_per_word_bound() {
+    let budget = WorkBudget::new(10);
+    assert!(budget.consume());
+    assert!(budget.consume());
+    let outer = budget.suspend();
+    let mut granted = (0..6).take_while(|_| budget.consume()).count();
+    {
+        let _inner = budget.suspend();
+        granted += (0..100).take_while(|_| budget.consume()).count();
+    }
+    drop(outer);
+    assert_eq!(granted, 18);
+    assert!(budget.capped());
+    assert_eq!(budget.used(), 2);
+}
+
+#[test]
+fn a_deadline_stops_suspended_reservations() {
     let budget = budget_past_its_deadline_mid_interval();
-    let _suspended = budget.suspend_bounded(1_000_000);
+    let _suspended = budget.suspend();
     let granted = (0..DEADLINE_POLL_INTERVAL * 2)
         .take_while(|_| budget.consume())
         .count();
     assert!(granted <= DEADLINE_POLL_INTERVAL, "granted {granted}");
     assert!(budget.timed_out());
+}
+
+#[test]
+fn a_cancel_flag_stops_suspended_reservations() {
+    let budget = WorkBudget::new(1_000_000);
+    let flag: CancelFlag = Arc::new(AtomicBool::new(false));
+    let budget = budget.with_cancel(Some(flag.clone()));
+    let _suspended = budget.suspend();
+    assert!((0..200).all(|_| budget.consume()));
+    flag.store(true, Ordering::Relaxed);
+    let granted = (0..DEADLINE_POLL_INTERVAL * 2)
+        .take_while(|_| budget.consume())
+        .count();
+    assert!(granted <= DEADLINE_POLL_INTERVAL, "granted {granted}");
+    assert!(budget.cancelled());
+}
+
+#[test]
+fn free_work_leaves_spent_work_only_the_room_up_to_twice_the_cap() {
+    let budget = WorkBudget::new(10);
+    {
+        let _suspended = budget.suspend();
+        assert!((0..15).all(|_| budget.consume()));
+    }
+    let granted = (0..100).take_while(|_| budget.consume()).count();
+    assert_eq!(granted, 5);
+    assert!(budget.capped());
+    assert_eq!(budget.used() + budget.suspended(), 20);
 }

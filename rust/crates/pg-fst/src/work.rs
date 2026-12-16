@@ -12,6 +12,8 @@ pub struct WorkBudget(Rc<State>);
 
 struct State {
     cap: usize,
+    /// The used count the search stops at: the cap, lowered after free work so that spent and free work together stay under twice the cap.
+    stop_at: Cell<usize>,
     used: Cell<usize>,
     capped: Cell<bool>,
     deadline: Cell<Option<Instant>>,
@@ -30,8 +32,6 @@ struct State {
     step: Cell<usize>,
     /// Reservations made while work was suspended: they spend nothing but are counted, so suspended work can be bounded.
     suspended_units: Cell<usize>,
-    /// Suspended reservations allowed before the search is stopped as capped (`usize::MAX` = no bound).
-    suspended_limit: Cell<usize>,
     /// A flag another thread (or the host) sets to stop this search; read where the deadline is.
     cancel: RefCell<Option<CancelFlag>>,
     cancelled: Cell<bool>,
@@ -61,6 +61,9 @@ pub const DEFAULT_RETAINED_CAP_BYTES: usize = 256 * 1024 * 1024;
 /// Reservations between clock reads: a read costs about 90 instructions, and a timeout overshoots by at most this many units.
 const DEADLINE_POLL_INTERVAL: usize = 64;
 
+/// Work done for free while work is suspended, plus work spent, may reach this multiple of the cap.
+const SUSPENDED_CAP_FACTOR: usize = 2;
+
 thread_local! {
     static ACTIVE: RefCell<Option<WorkBudget>> = const { RefCell::new(None) };
     static ACTIVE_KEY: Cell<usize> = const { Cell::new(0) };
@@ -70,6 +73,7 @@ impl WorkBudget {
     pub fn new(cap: usize) -> Self {
         let budget = Self(Rc::new(State {
             cap,
+            stop_at: Cell::new(cap),
             used: Cell::new(0),
             capped: Cell::new(false),
             deadline: Cell::new(None),
@@ -84,7 +88,6 @@ impl WorkBudget {
             word_optional: Cell::new(0),
             step: Cell::new(1),
             suspended_units: Cell::new(0),
-            suspended_limit: Cell::new(usize::MAX),
             cancel: RefCell::new(None),
             cancelled: Cell::new(false),
         }));
@@ -264,14 +267,16 @@ impl WorkBudget {
         true
     }
 
-    /// A reservation while work is suspended: nothing is spent, the unit is counted against the suspension's bound, and the deadline and cancel flag are polled on the suspended count, which keeps moving where `used` does not.
+    /// A reservation while work is suspended: nothing is spent, but the unit is counted, and the word stops as capped, exactly as at the cap, once the work spent and the work done for free together reach twice the cap. The deadline and cancel flag are polled on the suspended count, which keeps moving where `used` does not.
     fn consume_suspended(&self) -> bool {
         let units = self.0.suspended_units.get();
-        self.0.suspended_units.set(units.saturating_add(1));
-        if units >= self.0.suspended_limit.get() {
+        if self.0.used.get().saturating_add(units)
+            >= self.0.cap.saturating_mul(SUSPENDED_CAP_FACTOR)
+        {
             self.0.capped.set(true);
             return false;
         }
+        self.0.suspended_units.set(units.saturating_add(1));
         if units.is_multiple_of(DEADLINE_POLL_INTERVAL) {
             !self.stopped()
         } else {
@@ -279,21 +284,9 @@ impl WorkBudget {
         }
     }
 
-    /// `suspend`, bounded: once the suspended work reserves `units` more reservations the search stops as capped, so work done for free still cannot run past a stated multiple of the cap. Nested suspensions keep the tighter bound.
-    pub fn suspend_bounded(&self, units: usize) -> SuspendedWork {
-        let previous_limit = self.0.suspended_limit.get();
-        let bound = self.0.suspended_units.get().saturating_add(units);
-        self.0.suspended_limit.set(previous_limit.min(bound));
-        SuspendedWork {
-            budget: self.clone(),
-            previous: self.0.step.replace(0),
-            previous_limit,
-        }
-    }
-
-    /// The step cap this budget stops at.
-    pub fn cap(&self) -> usize {
-        self.0.cap
+    /// Reservations made while work was suspended; with `used` they are the word's real work.
+    pub fn suspended(&self) -> usize {
+        self.0.suspended_units.get()
     }
 
     /// Run synchronous work that reserves units without spending any, until the guard drops: a caller that has already paid a stored cost for work it must still carry out, so an observer sees every event of the real search while the total stays that of the stored cost. Reservations still check the stops.
@@ -301,7 +294,6 @@ impl WorkBudget {
         SuspendedWork {
             budget: self.clone(),
             previous: self.0.step.replace(0),
-            previous_limit: self.0.suspended_limit.get(),
         }
     }
 
@@ -333,7 +325,7 @@ impl WorkBudget {
         if self.0.capped.get() || self.0.timed_out.get() {
             return true;
         }
-        if self.0.used.get() >= self.0.cap {
+        if self.0.used.get() >= self.0.stop_at.get() {
             self.0.capped.set(true);
             return true;
         }
@@ -451,13 +443,17 @@ impl Drop for WordMemory {
 pub struct SuspendedWork {
     budget: WorkBudget,
     previous: usize,
-    previous_limit: usize,
 }
 
 impl Drop for SuspendedWork {
     fn drop(&mut self) {
-        self.budget.0.step.set(self.previous);
-        self.budget.0.suspended_limit.set(self.previous_limit);
+        let state = &self.budget.0;
+        state.step.set(self.previous);
+        let room = state
+            .cap
+            .saturating_mul(SUSPENDED_CAP_FACTOR)
+            .saturating_sub(state.suspended_units.get());
+        state.stop_at.set(state.stop_at.get().min(room));
     }
 }
 
