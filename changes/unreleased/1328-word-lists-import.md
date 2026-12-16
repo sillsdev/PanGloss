@@ -1,0 +1,1 @@
+- `pangloss import-fieldworks-words` reads a FieldWorks added-word `.dic` and writes its words as the accepted list of a new `pangloss-word-lists/v1` document; the format is in `docs/formats/word-lists.md`, and no op loads it yet (#1328)

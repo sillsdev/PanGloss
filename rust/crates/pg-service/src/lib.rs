@@ -22,6 +22,7 @@ pub mod bounds;
 mod candidates;
 pub mod cost_table;
 pub mod envelope;
+pub mod fieldworks_dic;
 pub mod ops;
 pub mod readings;
 pub mod rich_trace;
@@ -39,6 +40,7 @@ pub mod trace_render;
 pub mod verdict;
 mod verdict_cache;
 mod wire;
+mod word_lists;
 
 pub use bounds::{Bounds, CallCtx, CancelState, CancelToken, Inflight, PartialSink};
 pub use envelope::{
@@ -56,6 +58,7 @@ pub use spelling_marks::{
 pub use spelling_overlay::SpellingMark;
 pub use stop::StopReason;
 pub use verdict::{OfficialOutcome, Status, WordVerdict};
+pub use word_lists::{WordListsDocument, WORD_LISTS_FORMAT};
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 

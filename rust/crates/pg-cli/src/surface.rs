@@ -1,6 +1,8 @@
 #![allow(clippy::print_stderr, clippy::disallowed_methods)]
 //! The dispatch table `main.rs::run` looks up by name, and the source `pangloss --describe` renders as JSON.
 
+mod import_words;
+
 use std::process::ExitCode;
 
 use serde::Serialize;
@@ -104,6 +106,14 @@ fn dispatch_export_spelling_marks(args: &[String]) -> ExitCode {
         "export-spelling-marks",
         args,
         crate::serve::spelling_marks::export,
+    )
+}
+
+fn dispatch_import_fieldworks_words(args: &[String]) -> ExitCode {
+    dispatch(
+        "import-fieldworks-words",
+        args,
+        import_words::run_import_words,
     )
 }
 
@@ -598,6 +608,34 @@ const EXPORT_SPELLING_MARKS_FLAGS: &[FlagSpec] = &[
     crate::cli_error::FAILURE_JSON_FLAG,
 ];
 
+const IMPORT_FIELDWORKS_WORDS_FLAGS: &[FlagSpec] = &[
+    FlagSpec {
+        name: "--language",
+        takes_value: true,
+        summary: "the language tag the word lists bind to, and the language whose dictionary --dir looks for (required)",
+    },
+    FlagSpec {
+        name: "--dic",
+        takes_value: true,
+        summary: "the FieldWorks added-word .dic file to read; not with --dir",
+    },
+    FlagSpec {
+        name: "--dir",
+        takes_value: true,
+        summary: "the folder of FieldWorks .dic files (fil_Latn_PH.dic): the file whose tag equals --language, else the nearest shorter tag. Without --dic and --dir, Windows reads %APPDATA%\\hunspell",
+    },
+    FlagSpec {
+        name: "--out",
+        takes_value: true,
+        summary: "the new file to write the pangloss-word-lists/v1 document to (required); an existing file is never replaced",
+    },
+    FlagSpec {
+        name: "--json",
+        takes_value: false,
+        summary: "write one pangloss.import-fieldworks-words result object to stdout (the words written, the entries left out with their line numbers); a failure is one pangloss.error document",
+    },
+];
+
 const FACTS_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--out",
@@ -936,6 +974,14 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         positionals: &["project.fwdata"],
         flags: EXPORT_SPELLING_MARKS_FLAGS,
         handler: dispatch_export_spelling_marks,
+    },
+    CommandSpec {
+        name: "import-fieldworks-words",
+        summary: "Write a FieldWorks added-word .dic as the accepted words of a pangloss-word-lists/v1 document.",
+        hidden: false,
+        positionals: &[],
+        flags: IMPORT_FIELDWORKS_WORDS_FLAGS,
+        handler: dispatch_import_fieldworks_words,
     },
     CommandSpec {
         name: "facts",

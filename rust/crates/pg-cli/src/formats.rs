@@ -65,6 +65,9 @@ pub(crate) const FACTS_RESULT: Format = doc("pangloss.facts-result", 1);
 pub(crate) const EXPORT_HC_XML: Format = doc("pangloss.export-hc-xml", 1);
 /// A marks document names itself by `format`, `pangloss-spelling-marks/v1`, so the declared id is the family name and the version is the `v1`.
 pub(crate) const SPELLING_MARKS: Format = doc("pangloss-spelling-marks", 1);
+/// A word-lists document names itself by `format`, `pangloss-word-lists/v1`, as a marks document does.
+pub(crate) const WORD_LISTS: Format = doc("pangloss-word-lists", 1);
+pub(crate) const IMPORT_WORDS_RESULT: Format = doc("pangloss.import-fieldworks-words", 1);
 pub(crate) const SNAPSHOT: Format = doc(pg_snapshot::SCHEMA, pg_snapshot::SCHEMA_VERSION);
 pub(crate) const TEXT_ANALYSIS: Format = doc(pg_analyzer::SCHEMA, pg_analyzer::SCHEMA_VERSION);
 pub(crate) const STATS_MANIFEST: Format = doc(

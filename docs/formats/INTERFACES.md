@@ -23,6 +23,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `serve` | resident parser, JSONL on stdin and stdout; `ready` and every `result` carry `grammarId` and `configHash` (#910) | 0.3.1 | `pangloss.serve` 4, JSONL ([serve-protocol.md](serve-protocol.md)) | M | stable |
 | `import` | fwdata or fwbackup to snapshot | 0.3.0 | `pangloss.snapshot` 4; output `--out <path>` | M | stable |
 | `export-spelling-marks` | FieldWorks project to a `pangloss-spelling-marks/v1` document of its correct and incorrect wordforms | next release | `pangloss-spelling-marks` 1 ([spelling-marks.md](spelling-marks.md)) | V (via serve) | experimental |
+| `import-fieldworks-words` | FieldWorks added-word `.dic` to the accepted words of a `pangloss-word-lists/v1` document | next release | `pangloss-word-lists` 1 ([word-lists.md](word-lists.md)) | V (planned) | experimental |
 | `export-hc-xml` | snapshot to the HC XML the C# loader reads; refuses what XML cannot say | 0.35.7 | `pangloss.export-hc-xml` 1 ([export-hc-xml.md](export-hc-xml.md)) | D, L | experimental |
 | `facts` | snapshot to facts.sqlite | 0.7.0 | `pangloss.facts-result` 1; facts.sqlite 10, context 1, `pangloss.batch-stats-manifest` 3 | M | stable |
 | `grammar-health` | health report JSON | 0.3.0 | `pangloss.grammar-health` 6; output `--out <path>` | M (CLI) | stable |
@@ -63,6 +64,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | readings-histogram | `--grammar`, `--limit` | unreleased | Motif caller planned (#396) | experimental |
 | diagnostics out (`batch`, `parse`, `generate`, `why-not`, `import`, `analyze-text`, `phonology-examples`, `readings-histogram`, foma-tools commands) | `--diagnostics-out` | unreleased | none (no caller yet) | experimental |
 | export-hc-xml | `--out`, `--json` | 0.35.7 | D, L | experimental |
+| import-fieldworks-words | `--language`, `--dic`, `--dir`, `--out`, `--json` | next release | V (planned) | experimental |
 | export-spelling-marks | `--out`, `--language` | next release | V | experimental |
 | facts | `--out`, `--context`, `--stats`, `--stats-manifest`, `--light`, `--json` | | M | stable |
 
@@ -111,6 +113,8 @@ Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaV
 | facts result | `pangloss.facts-result` | 1 | json | `docs/grammar-facts-format.md` |
 | export-hc-xml | `pangloss.export-hc-xml` | 1 | json | [export-hc-xml.md](export-hc-xml.md) |
 | export-spelling-marks | `pangloss-spelling-marks` | 1 | json | [spelling-marks.md](spelling-marks.md) |
+| import-fieldworks-words | `pangloss-word-lists` | 1 | json | [word-lists.md](word-lists.md) |
+| import-fieldworks-words result | `pangloss.import-fieldworks-words` | 1 | json | [word-lists.md](word-lists.md) |
 | snapshot | `pangloss.snapshot` | 4 | json | `docs/snapshot-format.md` |
 | text analysis | `pangloss.text-analysis` | 3 | json | `docs/text-analysis-format.md` |
 | phonology examples | `pangloss.phonology-examples` | 3 | json | |
@@ -131,6 +135,7 @@ Every command exits by the table in [error.md](error.md): 0 ran (honest non-answ
 | `stats` | 0, 1, 2, 3 (3: the cache holds no per-object facts) | `usage`, `missing_prerequisite`, `internal` |
 | `facts` | 0, 1, 2, 3 | `usage`, `missing_prerequisite`, plus its typed codes (`invalid_context`, `output_exists`, `model_mismatch`, ...; see `--describe`) |
 | `export-spelling-marks` | 0, 1, 2 | `usage`, `bad_request`, `snapshot_unreadable`, `output_unwritable` |
+| `import-fieldworks-words` | 0, 1, 2 | `usage`, `bad_request`, `dictionary_not_found`, `dictionary_unreadable`, `dictionary_malformed`, `output_unwritable` |
 | `export-hc-xml` | 0, 1, 2 | `usage`, `bad_request`, plus its typed refusal codes (`snapshot_unreadable`, `affix_process_unsupported`, ...; see `--describe`) |
 | `cost-compare` | 0, 1, 2, 3 | `usage`, `missing_prerequisite`, `internal` |
 | `readings-histogram` | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `internal` |
