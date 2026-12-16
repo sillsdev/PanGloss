@@ -50,7 +50,10 @@ mod tests {
         });
         super::write_version(&mut out).unwrap();
         let inner = out.get_ref();
-        assert_eq!(inner.writes, 1, "two writes let a closed pipe split the output");
+        assert_eq!(
+            inner.writes, 1,
+            "two writes let a closed pipe split the output"
+        );
         let text = String::from_utf8(inner.bytes.clone()).unwrap();
         assert!(text.starts_with("pangloss "), "{text}");
         assert_eq!(text.lines().count(), 2, "{text}");
