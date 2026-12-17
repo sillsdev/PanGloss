@@ -30,6 +30,18 @@ impl std::fmt::Display for ShapeError {
 
 impl std::error::Error for ShapeError {}
 
+fn overflow() -> ShapeError {
+    ShapeError::Range("the counts are too large to add up (a total passes 2^64)".to_string())
+}
+
+fn plus(a: u64, b: u64) -> Result<u64, ShapeError> {
+    a.checked_add(b).ok_or_else(overflow)
+}
+
+fn total_of(counts: impl IntoIterator<Item = u64>) -> Result<u64, ShapeError> {
+    counts.into_iter().try_fold(0u64, plus)
+}
+
 /// What the grammar says about its classes, roots and affixes, by dense id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShapeLexicon {
@@ -154,21 +166,27 @@ impl ShapeCounts {
         self.compound_readings += units;
     }
 
-    /// The counts of both, which is what counting the two texts together gives.
-    pub fn add(&mut self, other: &ShapeCounts) {
+    /// The counts of both, which is what counting the two texts together gives; refused, with nothing changed, when a count would pass 2^64.
+    pub fn add(&mut self, other: &ShapeCounts) -> Result<(), ShapeError> {
+        let mut sum = self.clone();
         for (&(class, seq), &n) in &other.class_rows {
-            let id = self.seq_id(&other.seqs[seq as usize]);
-            *self.class_rows.entry((class, id)).or_default() += n;
+            let id = sum.seq_id(&other.seqs[seq as usize]);
+            let at = sum.class_rows.entry((class, id)).or_default();
+            *at = plus(*at, n)?;
         }
         for (&(root, seq), &n) in &other.root_rows {
-            let id = self.seq_id(&other.seqs[seq as usize]);
-            *self.root_rows.entry((root, id)).or_default() += n;
+            let id = sum.seq_id(&other.seqs[seq as usize]);
+            let at = sum.root_rows.entry((root, id)).or_default();
+            *at = plus(*at, n)?;
         }
         for (&root, &n) in &other.root_totals {
-            *self.root_totals.entry(root).or_default() += n;
+            let at = sum.root_totals.entry(root).or_default();
+            *at = plus(*at, n)?;
         }
-        self.compound_readings += other.compound_readings;
-        self.single_readings += other.single_readings;
+        sum.compound_readings = plus(sum.compound_readings, other.compound_readings)?;
+        sum.single_readings = plus(sum.single_readings, other.single_readings)?;
+        *self = sum;
+        Ok(())
     }
 
     /// Removes `other`, which must be contained in `self`: nothing changes when any count would go below zero. A row that reaches zero is deleted.
@@ -422,7 +440,7 @@ impl Shape {
             for &(seq, n) in rows.iter() {
                 class_seq.push(seq);
                 class_cnt.push(n);
-                total += n;
+                total = plus(total, n)?;
                 let pattern = seq_pattern[seq as usize];
                 let node = pattern_nodes
                     .entry((class as u32, pattern))
@@ -433,11 +451,11 @@ impl Shape {
                 if node.outcomes == 0 {
                     patterns_here += 1;
                 }
-                node.total += n;
+                node.total = plus(node.total, n)?;
                 node.outcomes += 1;
                 let (a, b) = (seq_off[seq as usize], seq_off[seq as usize + 1]);
                 for &x in &seq_flat[a as usize..b as usize] {
-                    affix_units[x as usize] += n;
+                    affix_units[x as usize] = plus(affix_units[x as usize], n)?;
                 }
             }
             classes.push(ClassNode {
@@ -449,7 +467,7 @@ impl Shape {
                 roots: 0,
             });
         }
-        let readings_total: u64 = classes.iter().map(|c| c.total).sum();
+        let readings_total = total_of(classes.iter().map(|c| c.total))?;
         let classes_seen = classes.iter().filter(|c| c.total > 0).count() as u32;
 
         let mut rows_by_root: BTreeMap<u32, Vec<(u32, u64)>> = BTreeMap::new();
@@ -473,14 +491,22 @@ impl Shape {
             roots.push(RootNode {
                 id: root,
                 total,
-                rows_total: rows.iter().map(|r| r.1).sum(),
+                rows_total: total_of(rows.iter().map(|r| r.1))?,
                 off,
                 len: rows.len() as u32,
             });
             let node = &mut classes[lexicon.root_class[root as usize] as usize];
-            node.root_total += total;
+            node.root_total = plus(node.root_total, total)?;
             node.roots += 1;
         }
+        classes.push(ClassNode {
+            total: 0,
+            patterns: 0,
+            off: class_seq.len() as u32,
+            len: 0,
+            root_total: 0,
+            roots: 0,
+        });
         if let Some((&root, _)) = rows_by_root.iter().next() {
             return Err(ShapeError::Range(format!(
                 "root {root} has rows but no total"
@@ -488,7 +514,7 @@ impl Shape {
         }
 
         let end_units = readings_total;
-        let mass: u64 = affix_units.iter().sum();
+        let mass = total_of(affix_units.iter().copied())?;
         let v = lexicon.affixes() as f64;
         let base_total = real(mass) + real(end_units) + ALPHA * (v + 1.0);
         let affix_mass: Vec<f64> = affix_units
@@ -497,7 +523,8 @@ impl Shape {
             .collect();
         let mut slot_units = vec![0u64; lexicon.slot_size.len()];
         for (x, &m) in affix_units.iter().enumerate() {
-            slot_units[lexicon.affix_slot[x] as usize] += m;
+            let slot = &mut slot_units[lexicon.affix_slot[x] as usize];
+            *slot = plus(*slot, m)?;
         }
         let slot_mass: Vec<f64> = slot_units
             .iter()
@@ -599,6 +626,11 @@ impl Shape {
             .fold(self.end_mass, |p, &s| p * self.slot_mass[s as usize])
     }
 
+    /// The class of an Added stem whose class cannot be named: one past the grammar's classes, with no counts.
+    pub fn unseen_class(&self) -> u32 {
+        self.lexicon.classes() as u32
+    }
+
     /// `P(class)`: Witten-Bell over the classes, backing off to uniform.
     pub fn p_class(&self, class: u32) -> f64 {
         let k = self.lexicon.classes() as f64;
@@ -613,7 +645,9 @@ impl Shape {
     /// `P(root | class)`: Witten-Bell over the class's roots, backing off to uniform over its `|C|` roots.
     pub fn p_root(&self, class: u32, root: ShapeRoot) -> f64 {
         let node = &self.classes[class as usize];
-        let size = f64::from(self.lexicon.class_size[class as usize])
+        let named = self.lexicon.class_size.get(class as usize).copied();
+        let added = u32::from(matches!(root, ShapeRoot::Added { .. }));
+        let size = (f64::from(named.unwrap_or(0) + added))
             .max(f64::from(node.roots))
             .max(1.0);
         let n = real(node.root_total);

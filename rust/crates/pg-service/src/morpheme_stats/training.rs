@@ -51,6 +51,10 @@ pub struct Loaded {
 pub struct Training {
     /// Names this document in the answer cache: a new load is a new id.
     id: u64,
+    /// A hash of the document's content: two loads of the same document are equal.
+    content: u64,
+    /// The class an Added stem is counted in: the shared "no class" class, or the unseen class.
+    added_class: u32,
     shape: Shape,
     roles: Vec<Role>,
     loaded: Loaded,
@@ -58,7 +62,7 @@ pub struct Training {
 
 impl PartialEq for Training {
     fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
+        self.content == other.content
     }
 }
 
@@ -103,7 +107,22 @@ impl Training {
         let counts = stats.to_counts(&keys).map_err(LoadError::Row)?;
         let shape =
             Shape::new(&counts, ids.lexicon.clone()).map_err(|e| LoadError::Row(e.to_string()))?;
+        let content = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::hash::DefaultHasher::new();
+            serde_json::to_vec(stats)
+                .map_err(|e| LoadError::Format(e.to_string()))?
+                .hash(&mut hasher);
+            hasher.finish()
+        };
+        let added_class = ids
+            .classes
+            .iter()
+            .position(|key| key == super::inventory::NO_CLASS_KEY)
+            .map_or_else(|| shape.unseen_class(), |at| at as u32);
         Ok(Self {
+            content,
+            added_class,
             id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             shape,
             roles: inventory.shape.roles,
@@ -151,7 +170,7 @@ impl Training {
         )
     }
 
-    /// What a word's counts add to its score, in cost units: its surprise at `weights.units_per_nat`. 0 for a word none of whose readings can be scored (a supplied or guessed root, which has no key in the document).
+    /// What a word's counts add to its score, in cost units: its surprise at `weights.units_per_nat`. 0 for a word none of whose readings can be scored. A supplied (Added) root is scored with a root count of 0 in the shared no-class class, or in an unseen class when the grammar has no roots outside a stem class; a guessed root is never passed.
     pub fn penalty<'a>(
         &self,
         readings: impl IntoIterator<Item = &'a [u32]>,
@@ -168,6 +187,12 @@ impl Training {
         let mut roots = Vec::new();
         let mut affixes = Vec::new();
         for &id in ids {
+            if id == u32::MAX {
+                roots.push(ShapeRoot::Added {
+                    class: self.added_class,
+                });
+                continue;
+            }
             match self.roles.get(id as usize)? {
                 Role::Root { id, .. } => roots.push(ShapeRoot::Lexical(*id)),
                 Role::Affix(id) => affixes.push(*id),

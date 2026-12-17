@@ -288,3 +288,74 @@ fn the_held_size_is_the_grammars_inventory_and_a_larger_grammar_is_refused() {
         "{refused}"
     );
 }
+
+#[test]
+fn a_word_of_an_added_stem_does_not_outrank_an_equal_edit_word_with_a_well_attested_root() {
+    let session = open(XML);
+    let lexicon = session.lexicon().expect("the fixture has a lexicon");
+    let signature = lexicon.catalog().signatures()[0].id.clone();
+    lexicon
+        .add(pg_lexicon::AddRequest {
+            stem: "vum".into(),
+            gloss: String::new(),
+            signatures: vec![signature],
+            expected_revision: None,
+        })
+        .unwrap();
+    load(&session, "vem fom kib zod vem tay\n");
+    let ranked = suggestions(&vom(&session));
+    let cost = |w: &str| ranked.iter().find(|(word, _)| word == w).map(|s| s.1);
+    let (added, attested) = (cost("vum").expect("added"), cost("vem").expect("vem"));
+    assert!(added > attested, "{ranked:?}");
+    assert!(
+        added > 1.0,
+        "the added stem pays a shape surprise: {ranked:?}"
+    );
+}
+
+#[test]
+fn loading_the_same_document_again_changes_nothing() {
+    let session = open(XML);
+    let doc = stats_of(&session, "fom fom vem\n");
+    let first = ask(&session, "morphemeStats", json!({"document": doc.clone()}));
+    assert_eq!(first["changed"], true, "{first}");
+    let again = ask(&session, "morphemeStats", json!({"document": doc}));
+    assert_eq!(again["changed"], false, "{again}");
+}
+
+#[test]
+fn a_repeated_row_or_total_is_refused() {
+    let session = open(XML);
+    let doc = stats_of(&session, "fom fom vem\n");
+    for (table, what) in [
+        ("classRows", "class row"),
+        ("rootRows", "root row"),
+        ("rootTotals", "root total"),
+    ] {
+        let mut bad = doc.clone();
+        let rows = bad[table].as_array_mut().unwrap();
+        if table == "rootTotals" {
+            let first = rows[0].clone();
+            rows.push(first);
+        } else {
+            let entry = rows[0].as_array_mut().unwrap();
+            let pair = entry[1].as_array().unwrap()[0].clone();
+            entry[1].as_array_mut().unwrap().push(pair);
+        }
+        let refused = ask(&session, "morphemeStats", json!({"document": bad}));
+        assert_eq!(refused["reason"], "row", "{what}: {refused}");
+    }
+    assert!(session.training().is_none());
+}
+
+#[test]
+fn a_document_whose_counts_overflow_is_refused() {
+    let session = open(XML);
+    let mut doc = stats_of(&session, "fom fom vem\n");
+    let huge = u64::MAX - 1;
+    doc["classRows"][0][1][0][1] = json!(huge);
+    doc["classRows"][1][1][0][1] = json!(huge);
+    let refused = ask(&session, "morphemeStats", json!({"document": doc}));
+    assert_eq!(refused["reason"], "row", "{refused}");
+    assert!(session.training().is_none());
+}

@@ -223,6 +223,12 @@ impl MorphemeStats {
                     .collect()
             })
             .collect::<Result<_, String>>()?;
+        let mut listed = HashSet::new();
+        for seq in &seqs {
+            if !listed.insert(seq) {
+                return Err("an affix sequence is listed twice".to_string());
+            }
+        }
         let mut counts = ShapeCounts::new();
         counts.set_readings(self.compound_readings, self.single_readings);
         let mut seen = HashSet::new();
@@ -233,7 +239,11 @@ impl MorphemeStats {
             if !seen.insert(class) {
                 return Err(format!("class rows of class {class} are listed twice"));
             }
+            let mut once = HashSet::new();
             for &(seq, n) in rows {
+                if !once.insert(seq) {
+                    return Err(format!("class {class} lists sequence index {seq} twice"));
+                }
                 let seq = seqs
                     .get(seq as usize)
                     .ok_or_else(|| format!("a class row names sequence index {seq}"))?;
@@ -243,10 +253,14 @@ impl MorphemeStats {
                 counts.set_class_row(class, seq, n);
             }
         }
+        let mut totalled = HashSet::new();
         for &(root, n) in &self.root_totals {
             let root = *roots
                 .get(root as usize)
                 .ok_or_else(|| format!("a root total names root index {root}"))?;
+            if !totalled.insert(root) {
+                return Err(format!("root {root} has two totals"));
+            }
             if n == 0 {
                 return Err("a root total is zero".to_string());
             }
@@ -260,7 +274,11 @@ impl MorphemeStats {
             if !seen.insert(root) {
                 return Err(format!("root rows of root {root} are listed twice"));
             }
+            let mut once = HashSet::new();
             for &(seq, n) in rows {
+                if !once.insert(seq) {
+                    return Err(format!("root {root} lists sequence index {seq} twice"));
+                }
                 let seq = seqs
                     .get(seq as usize)
                     .ok_or_else(|| format!("a root row names sequence index {seq}"))?;
@@ -291,7 +309,9 @@ impl MorphemeStats {
         let roots = union(&self.roots, &other.roots);
         let ids = KeyIds::of(&classes, &affixes, &roots);
         let mut counts = self.to_counts(&ids)?;
-        counts.add(&other.to_counts(&ids)?);
+        counts
+            .add(&other.to_counts(&ids)?)
+            .map_err(|e| e.to_string())?;
         let mut totals = self.totals;
         totals.add(&other.totals);
         *self = Self::from_counts(

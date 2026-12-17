@@ -167,15 +167,14 @@ fn stopping_at_max_gives_the_answer_of_a_search_that_cannot_stop() {
         let costed = rng.next().is_multiple_of(2);
         let counted = rng.next().is_multiple_of(2);
         if counted {
-            let doc = crate::morpheme_stats::count_texts(
-                &session,
-                [
-                    rng.pick(&["dada dada dada da\n", "dada dada\n", "da da da\n"])
-                        .as_bytes(),
-                ],
-                1,
-            )
-            .unwrap();
+            // Each word is a text of its own, so its count is its number of texts: a spread wide enough to move a word across an edit tier at a high `units_per_nat`.
+            let (many, few) = (
+                (rng.next() % 60) as usize + 1,
+                (rng.next() % 3) as usize + 1,
+            );
+            let mut texts: Vec<&[u8]> = vec![b"dada"; many];
+            texts.extend(vec![b"da".as_slice(); few]);
+            let doc = crate::morpheme_stats::count_texts(&session, texts, 1).unwrap();
             ask(
                 &session,
                 "morphemeStats",

@@ -40,6 +40,8 @@ pub enum CountError {
     Read { text: usize, error: std::io::Error },
     /// The grammar's inventory could not be built.
     Inventory(String),
+    /// A count passed 2^64.
+    Overflow(String),
 }
 
 impl std::fmt::Display for CountError {
@@ -51,7 +53,7 @@ impl std::fmt::Display for CountError {
                 text + 1
             ),
             Self::Read { text, error } => write!(f, "text {}: {error}", text + 1),
-            Self::Inventory(message) => f.write_str(message),
+            Self::Inventory(message) | Self::Overflow(message) => f.write_str(message),
         }
     }
 }
@@ -104,7 +106,5 @@ fn count_texts_limited<R: std::io::BufRead>(
             words.entry(word).or_default().push((index, tokens));
         }
     }
-    Ok(count::count_words(
-        session, &inventory, &words, count, threads,
-    ))
+    count::count_words(session, &inventory, &words, count, threads)
 }

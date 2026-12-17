@@ -21,7 +21,7 @@ A reading is counted by its roots and its affixes. A reading with one root is a 
 
 A word with `n` distinct readings gives each reading `1/n` of its type. Counts are integers in units of `1 / splitScale` (`splitScale` is 720720, the least common multiple of 1 to 16), so a split over up to 16 readings is exact and the document does not depend on floating point or summing order. When `n` does not divide `splitScale` (it first fails at 17), each reading gets `splitScale / n` rounded down and the remaining units go one each to the first readings in sorted order, so the shares always add to exactly `splitScale`.
 
-A single reading of root `r` of class `c` with affix sequence `a` adds its share to the class row `(c, a)`, the root row `(r, a)` and the root total of `r`, and one share to `singleReadings`. A compound reading adds its share to `compoundReadings` only. A stem the user added to the session has no root key; it adds to the class row only.
+A single reading of root `r` of class `c` with affix sequence `a` adds its share to the class row `(c, a)`, the root row `(r, a)` and the root total of `r`, and one share to `singleReadings`. A compound reading adds its share to `compoundReadings` only. A stem the user added to the session has no root key, so counting skips its readings; when ranking, its reading is scored with a root count of 0 in the shared no-class class (or in an empty unseen class when the grammar has no such roots), and the stem counts in that class's size. A repeated row, a repeated root total, or counts whose sum passes 2^64 refuse the document.
 
 ## Document
 

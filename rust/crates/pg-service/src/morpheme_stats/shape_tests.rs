@@ -60,7 +60,7 @@ fn the_toy_example_matches_the_hand_computed_fractions() {
 
 #[test]
 fn an_added_stem_counts_in_the_class_size_and_has_no_history() {
-    let shape = Shape::new(&toy_counts(), toy_lexicon(4)).unwrap();
+    let shape = Shape::new(&toy_counts(), toy_lexicon(3)).unwrap();
     let added = ShapeRoot::Added { class: 0 };
     close(chain(&shape, added, &[0]), frac(59059, 3696640));
     close(shape.p_root(0, added), frac(1, 16));
@@ -307,7 +307,7 @@ fn some_counts(seed: u64) -> ShapeCounts {
 fn add_then_sub_restores_the_counts_and_a_sum_equals_counting_together() {
     let (a, b) = (some_counts(11), some_counts(12));
     let mut sum = a.clone();
-    sum.add(&b);
+    sum.add(&b).unwrap();
     let mut together = ShapeCounts::new();
     for part in [&a, &b] {
         for (c, s, n) in part.class_rows() {
@@ -323,7 +323,7 @@ fn add_then_sub_restores_the_counts_and_a_sum_equals_counting_together() {
     let rows = |c: &ShapeCounts| c.class_rows().count();
     assert!(rows(&sum) <= rows(&a) + rows(&b));
     let mut twice = a.clone();
-    twice.add(&a);
+    twice.add(&a).unwrap();
     assert_eq!(rows(&twice), rows(&a));
 }
 
@@ -361,7 +361,7 @@ fn an_id_outside_the_lexicon_is_refused_naming_it() {
 }
 
 #[test]
-fn an_swh_shaped_table_loads_in_under_ten_megabytes() {
+fn an_swh_shaped_table_holds_in_under_ten_megabytes_by_the_capacity_estimate() {
     let mut rng = Rng(99);
     let (roots, classes, affixes) = (30_000u32, 400u32, 600u32);
     let root_class: Vec<u32> = (0..roots).map(|r| r % classes).collect();
@@ -392,4 +392,19 @@ fn an_swh_shaped_table_loads_in_under_ten_megabytes() {
     let bytes = shape.heap_bytes();
     eprintln!("swh-shaped table: {} MB", bytes as f64 / 1e6);
     assert!(bytes < 10_000_000, "{bytes}");
+}
+
+#[test]
+fn counts_that_pass_two_to_the_64_are_refused_not_wrapped() {
+    let mut c = ShapeCounts::new();
+    c.set_class_row(0, &[0], u64::MAX - 1);
+    c.set_class_row(0, &[], 5);
+    let error = Shape::new(&c, toy_lexicon(3)).unwrap_err();
+    assert!(error.to_string().contains("too large"), "{error}");
+    let mut big = ShapeCounts::new();
+    big.set_class_row(0, &[0], u64::MAX - 1);
+    let mut more = ShapeCounts::new();
+    more.set_class_row(0, &[0], 2);
+    assert!(big.add(&more).is_err());
+    assert_eq!(big.class_rows().count(), 1);
 }

@@ -1,5 +1,6 @@
 //! Parsing each distinct word once and adding its counts.
 
+use crate::morpheme_stats::CountError;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -39,9 +40,12 @@ impl Tally {
         }
     }
 
-    fn add(&mut self, other: &Tally) {
-        self.shape.add(&other.shape);
+    fn add(&mut self, other: &Tally) -> Result<(), CountError> {
+        self.shape
+            .add(&other.shape)
+            .map_err(|e| CountError::Overflow(e.to_string()))?;
         self.totals.add(&other.totals);
+        Ok(())
     }
 }
 
@@ -143,7 +147,7 @@ pub(super) fn count_words(
     words: &BTreeMap<String, Occurrences>,
     texts: u64,
     threads: usize,
-) -> MorphemeStats {
+) -> Result<MorphemeStats, CountError> {
     let list: Vec<(&String, &Occurrences)> = words.iter().collect();
     let next = AtomicUsize::new(0);
     let work = || {
@@ -157,7 +161,7 @@ pub(super) fn count_words(
         }
     };
     let mut total = Tally::new();
-    std::thread::scope(|scope| {
+    std::thread::scope(|scope| -> Result<(), CountError> {
         let handles: Vec<_> = (0..threads.max(1))
             .map(|_| {
                 std::thread::Builder::new()
@@ -168,12 +172,13 @@ pub(super) fn count_words(
             .collect();
         for handle in handles {
             match handle.join() {
-                Ok(tally) => total.add(&tally),
+                Ok(tally) => total.add(&tally)?,
                 Err(panic) => std::panic::resume_unwind(panic),
             }
         }
-    });
-    document(inventory, &total, texts)
+        Ok(())
+    })?;
+    Ok(document(inventory, &total, texts))
 }
 
 fn document(inventory: &Inventory, tally: &Tally, texts: u64) -> MorphemeStats {
