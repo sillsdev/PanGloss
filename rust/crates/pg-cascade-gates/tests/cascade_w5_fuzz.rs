@@ -208,10 +208,7 @@ parts::fuzz_part_tests! {
 }
 
 /// Seeds whose words the analyzer cannot decide, and which the fuzz gate lets through (`cascade_fuzz/allowance.rs`): #685 (steps) and #1171/#1173 (bytes).
-const KNOWN_BUDGET_STOPS: [(u64, &[&str]); 2] = [
-    (394_931, &["aa", "sa"]),
-    (395_403, &["aa", "sa", "psa", "psapsa"]),
-];
+const KNOWN_BUDGET_STOPS: [(u64, &[&str]); 1] = [(395_403, &["psapsa"])];
 
 /// Fails once a word the allowance covers is decided, so that fixing #685, #1171 and #1173 removes the allowance.
 #[test]
