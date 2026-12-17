@@ -595,7 +595,11 @@ impl<'a> WildcardGuess<'a> {
         floor: usize,
     ) -> Option<f64> {
         let at = self.skip_unapplied(lane)?;
-        Some(rank.order(&self.stems[lane].text, &self.roots[at].realization_id, floor))
+        Some(rank.order(
+            &self.stems[lane].text,
+            &self.roots[at].realization_id,
+            floor,
+        ))
     }
 
     /// The next class index of the lane that applies, moving the lane's cursor to it.

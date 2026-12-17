@@ -476,7 +476,16 @@ impl Morpher {
             let mut all: Vec<(usize, Word)> = results
                 .iter()
                 .flat_map(Canonicals::words)
-                .map(|w| (if wildcards.is_some() { self.morpheme_floor(&w) } else { 0 }, w))
+                .map(|w| {
+                    (
+                        if wildcards.is_some() {
+                            self.morpheme_floor(&w)
+                        } else {
+                            0
+                        },
+                        w,
+                    )
+                })
                 .collect();
             if wildcards.is_some() {
                 all.sort_by_key(|(floor, _)| *floor);
@@ -503,7 +512,8 @@ impl Morpher {
             let mut touched = vec![false; all.len()];
             let mut built = 0usize;
             let mut plain_at = 0usize;
-            let mut heap: std::collections::BinaryHeap<std::cmp::Reverse<Pair>> = Default::default();
+            let mut heap: std::collections::BinaryHeap<std::cmp::Reverse<Pair>> =
+                Default::default();
             // Authored guesses of an analysis word just reached, tried before its wildcard pairs.
             let mut pending: std::collections::VecDeque<(usize, Word)> = Default::default();
             let mut current_key: Option<(String, String)>;
@@ -511,22 +521,7 @@ impl Morpher {
                 let (aw_i, synthesis_word) = if let Some((aw_i, word)) = pending.pop_front() {
                     current_key = None;
                     (aw_i, word)
-                } else if wildcards.is_none() {
-                    // No wildcards: the analysis words in order, each one's authored guesses.
-                    let Some(next) = (plain_at < all.len()).then_some(plain_at) else {
-                        break;
-                    };
-                    plain_at += 1;
-                    touched[next] = true;
-                    let Some(words) = self.reach_analysis_word(
-                        &all[next].1, word, opts, wildcards, (trace, root), (stats, recorder, budget),
-                    ) else {
-                        break;
-                    };
-                    pending.extend(words.into_iter().map(|w| (next, w)));
-                    continue;
-                } else {
-                    let wild = wildcards.expect("checked above");
+                } else if let Some(wild) = wildcards {
                     while let Some((floor, aw)) = all.get(built) {
                         let best = heap.peek().map(|top| top.0.score);
                         if best.is_some_and(|best| best < rank.order_bound(*floor)) {
@@ -543,7 +538,11 @@ impl Morpher {
                         );
                         for lane in 0..guess.lanes() {
                             if let Some(score) = guess.lane_head(lane, rank, *floor) {
-                                heap.push(std::cmp::Reverse(Pair { score, aw: built, lane }));
+                                heap.push(std::cmp::Reverse(Pair {
+                                    score,
+                                    aw: built,
+                                    lane,
+                                }));
                             }
                         }
                         guesses[built] = Some(guess);
@@ -558,7 +557,12 @@ impl Morpher {
                         wildcard_unwritable += guess.unwritable;
                         wildcard_hidden_left_out |= guess.hidden_left_out;
                         let Some(words) = self.reach_analysis_word(
-                            &all[top.aw].1, word, opts, wildcards, (trace, root), (stats, recorder, budget),
+                            &all[top.aw].1,
+                            word,
+                            opts,
+                            wildcards,
+                            (trace, root),
+                            (stats, recorder, budget),
                         ) else {
                             break;
                         };
@@ -627,100 +631,117 @@ impl Morpher {
                         heap.push(std::cmp::Reverse(Pair { score, ..top }));
                     }
                     (top.aw, word)
+                } else {
+                    // No wildcards: the analysis words in order, each one's authored guesses.
+                    let Some(next) = (plain_at < all.len()).then_some(plain_at) else {
+                        break;
+                    };
+                    plain_at += 1;
+                    touched[next] = true;
+                    let Some(words) = self.reach_analysis_word(
+                        &all[next].1,
+                        word,
+                        opts,
+                        wildcards,
+                        (trace, root),
+                        (stats, recorder, budget),
+                    ) else {
+                        break;
+                    };
+                    pending.extend(words.into_iter().map(|w| (next, w)));
+                    continue;
                 };
                 let aw = &all[aw_i].1;
                 let floor = all[aw_i].0;
+                if !consume_parser_work(
+                    stats,
+                    ParserWork::CandidateExpansion,
+                    synthesis_word.stratum,
+                    Direction::Synthesis,
+                ) {
+                    record_cut(recorder, budget, &synthesis_word);
+                    break 'words;
+                }
+                let expanded = recorder.map_or_else(
+                    || synthesis_word.expand_alternatives(),
+                    |recorder| synthesis_word.expand_alternatives_observed(recorder),
+                );
+                alt_yield::record_expansion(expanded.len());
+                for alt in expanded {
+                    if opts.partials != 0 {
+                        self.prepare_partial_seed(aw, &alt.trail);
+                    }
                     if !consume_parser_work(
                         stats,
                         ParserWork::CandidateExpansion,
-                        synthesis_word.stratum,
+                        alt.stratum,
                         Direction::Synthesis,
                     ) {
-                        record_cut(recorder, budget, &synthesis_word);
-                        break 'words;
+                        record_cut(recorder, budget, &alt);
+                        break;
                     }
-                    let expanded = recorder.map_or_else(
-                        || synthesis_word.expand_alternatives(),
-                        |recorder| synthesis_word.expand_alternatives_observed(recorder),
+                    let seed = recorder.map(|_| alt.clone());
+                    let produced = self.synthesis_pipeline_traced(
+                        alt,
+                        trace,
+                        root,
+                        budget,
+                        stats,
+                        FinalTemplateSynthesisPolicy {
+                            always_enforce: self.always_enforce_final_templates,
+                        },
                     );
-                    alt_yield::record_expansion(expanded.len());
-                    for alt in expanded {
-                        if opts.partials != 0 {
-                            self.prepare_partial_seed(aw, &alt.trail);
+                    if let Some(seed) = seed.filter(|_| produced.is_empty()) {
+                        if budget.search_stopped() {
+                            record_cut(recorder, budget, &seed);
                         }
-                        if !consume_parser_work(
-                            stats,
-                            ParserWork::CandidateExpansion,
-                            alt.stratum,
-                            Direction::Synthesis,
-                        ) {
-                            record_cut(recorder, budget, &alt);
+                    }
+                    for vw in produced {
+                        if pg_fst::work::stopped() {
+                            record_cut(recorder, budget, &vw);
                             break;
                         }
-                        let seed = recorder.map(|_| alt.clone());
-                        let produced = self.synthesis_pipeline_traced(
-                            alt,
-                            trace,
-                            root,
-                            budget,
-                            stats,
-                            FinalTemplateSynthesisPolicy {
-                                always_enforce: self.always_enforce_final_templates,
-                            },
-                        );
-                        if let Some(seed) = seed.filter(|_| produced.is_empty()) {
-                            if budget.search_stopped() {
-                                record_cut(recorder, budget, &seed);
+                        candidates_generated += 1;
+                        if self.is_word_valid_traced_with_stats(&vw, trace, root, stats)
+                            && self.is_match_traced(&vw, word, trace, root, stats)
+                        {
+                            if alt_yield::enabled() {
+                                if let Ok(id) = AnalysisIdentity::project(
+                                    &self.structured_analysis(&vw, true),
+                                    g,
+                                ) {
+                                    alt_yield::record_identity(id);
+                                }
                             }
-                        }
-                        for vw in produced {
                             if pg_fst::work::stopped() {
                                 record_cut(recorder, budget, &vw);
                                 break;
                             }
-                            candidates_generated += 1;
-                            if self.is_word_valid_traced_with_stats(&vw, trace, root, stats)
-                                && self.is_match_traced(&vw, word, trace, root, stats)
-                            {
-                                if alt_yield::enabled() {
-                                    if let Ok(id) = AnalysisIdentity::project(
-                                        &self.structured_analysis(&vw, true),
-                                        g,
-                                    ) {
-                                        alt_yield::record_identity(id);
-                                    }
-                                }
-                                if pg_fst::work::stopped() {
-                                    record_cut(recorder, budget, &vw);
-                                    break;
-                                }
-                                // No dedup here, unlike the normal path: a plain `Vec`, not a `WordKey`-deduped `WordSet`.
-                                if let Some(settle) = settle {
-                                    if let Some((stem, realization_id)) =
-                                        current_key.as_ref().filter(|(stem, _)| {
-                                            stem_filter.is_none_or(|f| f.offers(stem))
-                                        })
-                                    {
-                                        let morphemes = self.allomorphs_in_morph_order(&vw).len();
-                                        debug_assert!(
+                            // No dedup here, unlike the normal path: a plain `Vec`, not a `WordKey`-deduped `WordSet`.
+                            if let Some(settle) = settle {
+                                if let Some((stem, realization_id)) = current_key
+                                    .as_ref()
+                                    .filter(|(stem, _)| stem_filter.is_none_or(|f| f.offers(stem)))
+                                {
+                                    let morphemes = self.allomorphs_in_morph_order(&vw).len();
+                                    debug_assert!(
                                             morphemes >= floor,
                                             "a reading has fewer morphemes than its analysis word's floor"
                                         );
-                                        let score =
-                                            settle.rank.score(stem, realization_id, morphemes);
-                                        settled_stale = true;
-                                        found
-                                            .entry(stem.clone())
-                                            .and_modify(|best| *best = best.min(score))
-                                            .or_insert(score);
-                                    }
+                                    let score = settle.rank.score(stem, realization_id, morphemes);
+                                    settled_stale = true;
+                                    found
+                                        .entry(stem.clone())
+                                        .and_modify(|best| *best = best.min(score))
+                                        .or_insert(score);
                                 }
-                                guess_matches.push(vw);
-                            } else if pg_fst::work::stopped() {
-                                record_cut(recorder, budget, &vw);
                             }
+                            guess_matches.push(vw);
+                        } else if pg_fst::work::stopped() {
+                            record_cut(recorder, budget, &vw);
                         }
                     }
+                }
             }
             // Descending by morph count; a stable sort deliberately strengthens C#'s unstable `List.Sort` into deterministic tie order.
             guess_matches.sort_by_key(|w| std::cmp::Reverse(w.morphs.len()));

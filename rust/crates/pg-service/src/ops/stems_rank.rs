@@ -143,7 +143,11 @@ impl SettleRank for WordRank<'_> {
         let stem: String = stem.nfc().collect();
         let cost = r.shape.cost(&stem);
         let per_char = cost / stem.chars().count().max(1) as f64;
-        let whole = if stem == self.word { w.order_whole_word } else { 0.0 };
+        let whole = if stem == self.word {
+            w.order_whole_word
+        } else {
+            0.0
+        };
         r.morpheme * floor as f64
             + w.class * class
             + r.shape_weight * (w.order_shape * cost + w.order_per_char * per_char)

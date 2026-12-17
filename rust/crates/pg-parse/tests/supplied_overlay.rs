@@ -737,7 +737,12 @@ impl pg_parse::SettleRank for ClassMajor {
         morphemes as f64
     }
     fn order(&self, _stem: &str, realization_id: &str, floor: usize) -> f64 {
-        let class: usize = realization_id.rsplit("sig").next().unwrap().parse().unwrap();
+        let class: usize = realization_id
+            .rsplit("sig")
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
         floor as f64 * 100.0 + class as f64
     }
     fn order_bound(&self, floor: usize) -> f64 {
@@ -776,7 +781,10 @@ fn a_cap_spends_its_tries_in_the_order_of_the_rank_across_analysis_words() {
     // The bare word (no reading: its slot is required) takes five tries; of fifteen pairs, eight are left.
     assert_eq!(by_class.wildcard.not_tried, 8);
     let by_word = capped_parse(&FewestMorphemes, 7);
-    let classes: Vec<_> = stem_classes(&by_word).into_iter().map(|(_, class)| class).collect();
+    let classes: Vec<_> = stem_classes(&by_word)
+        .into_iter()
+        .map(|(_, class)| class)
+        .collect();
     assert_eq!(classes.len(), 2, "{:?}", by_word.wildcard);
     assert_ne!(classes[0], classes[1], "one word, two classes: {classes:?}");
     // The order is the same on every run.
