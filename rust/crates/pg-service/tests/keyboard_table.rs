@@ -302,3 +302,77 @@ fn kmx_is_exclusive_and_needs_its_id_and_version() {
         assert_eq!(answer["code"], "bad_request", "{fields}: {answer}");
     }
 }
+
+#[test]
+fn kannada_vowel_sign_oo_is_one_unit_and_gets_its_neighbour_cost() {
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>Kn</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="s0"><Representations><Representation>&#xC95;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s1"><Representations><Representation>&#xCCB;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s2"><Representations><Representation>&#xCC7;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s3"><Representations><Representation>&#xCBF;</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="linear" morphologicalRules="">
+        <Name>Main</Name>
+        <MorphologicalRuleDefinitions></MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="e0" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="a0"><PhoneticShape>&#xC95;&#xCCB;</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>M0</MorphemeId>
+          </LexicalEntry>
+          <LexicalEntry id="e1" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="a1"><PhoneticShape>&#xC95;&#xCBF;</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>M1</MorphemeId>
+          </LexicalEntry>
+        </LexicalEntries>
+        <MorphologicalRules></MorphologicalRules>
+        <PhonologicalRules></PhonologicalRules>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+    let grammar = std::sync::Arc::new(pg_grammar::load(xml).expect("kannada fixture loads"));
+    let session = Session::open(
+        grammar,
+        GrammarSource {
+            semantic_hash: "kn".repeat(32),
+            writing_system_digest: None,
+        },
+        EngineConfig::cli().with_work_cap(5_000_000),
+        LoadReport::default(),
+    );
+    // On kn-windows, C01 (ೋ) and C02 (ೇ) are adjacent, while D03 (ಿ) is far.
+    let answer = ask(
+        &session,
+        json!({
+            "id": "s",
+            "op": "suggest",
+            "word": "\u{c95}\u{cc7}",
+            "maxEdits": 1,
+            "maxSuggestions": 10,
+            "costTable": table("kn-windows"),
+        }),
+    );
+    let suggestions = answer["results"][0]["suggestions"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no suggestions: {answer}"));
+    let oo = suggestions
+        .iter()
+        .find(|s| s["word"].as_str() == Some("\u{c95}\u{ccb}"))
+        .unwrap_or_else(|| panic!("missing ಕೋ in {suggestions:?}"));
+    let ii = suggestions
+        .iter()
+        .find(|s| s["word"].as_str() == Some("\u{c95}\u{cbf}"))
+        .unwrap_or_else(|| panic!("missing ಕಿ in {suggestions:?}"));
+    assert_eq!(oo["cost"].as_f64(), Some(0.5), "{suggestions:?}");
+    assert_eq!(ii["cost"].as_f64(), Some(1.0), "{suggestions:?}");
+}

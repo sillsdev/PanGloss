@@ -211,6 +211,7 @@ fn composed_vowel_signs_of_the_indic_layouts_are_table_keys() {
         ("bn-windows", "\u{9cb}"),
         ("ml-windows", "\u{d4a}"),
         ("kn-windows", "\u{cca}"),
+        ("kn-windows", "\u{ccb}"),
     ] {
         let t = table(id);
         assert!(

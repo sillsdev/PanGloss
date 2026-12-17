@@ -236,6 +236,7 @@ fn a_neighbouring_key_slip_on_a_composed_vowel_sign_is_cheap() {
     for (first, second, word) in [
         ("\u{bca}", "\u{bcb}", "\u{b95}\u{bca}"),
         ("\u{9cb}", "\u{9cc}", "\u{995}\u{9cb}"),
+        ("\u{ccb}", "\u{cc7}", "\u{c95}\u{ccb}"),
     ] {
         let keys = [("D01", first), ("D02", second), ("D03", "k")];
         let layout = Layout {
@@ -277,5 +278,60 @@ fn a_neighbouring_key_slip_on_a_composed_vowel_sign_is_cheap() {
             table.cost(EditOp::Delete { unit: letter })
                 < table.cost(EditOp::Delete { unit: "\u{e9}" })
         );
+    }
+}
+
+#[test]
+fn pg_keyboard_and_candidates_agree_on_one_unit() {
+    use unicode_normalization::UnicodeNormalization;
+    let is_format = |c: char| {
+        matches!(
+            c as u32,
+            0x00AD | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0xFEFF
+        )
+    };
+    for id in pg_keyboard::layout_ids() {
+        let layout = pg_keyboard::layout(id).unwrap();
+        for map in layout.layers.values() {
+            for typed in map.values() {
+                let nfc: String = typed.nfc().collect();
+                let nfd: String = nfc.nfd().collect();
+                let shared = pg_grammar::letter_edit::is_one_unit(&nfd);
+                let search = crate::candidates::units(&nfd).len() == 1;
+                assert_eq!(shared, search, "{id}: {typed:?} (nfd {nfd:?})");
+                if nfc.is_empty()
+                    || nfc
+                        .chars()
+                        .any(|c| c.is_control() || c.is_whitespace() || is_format(c))
+                {
+                    continue;
+                }
+                let kb = pg_keyboard::key_grapheme(typed).is_some();
+                assert_eq!(
+                    kb, search,
+                    "{id}: {typed:?} (nfd {nfd:?}) kb={kb} search={search}"
+                );
+            }
+        }
+    }
+    for (sample, want) in [
+        ("\u{ccb}", true),           // Kannada ೋ (3-piece NFD)
+        ("\u{cca}", true),           // Kannada ೊ (2-piece NFD)
+        ("\u{b94}", true),           // Tamil ஔ (2-piece NFD)
+        ("\u{bca}", true),           // Tamil ொ
+        ("\u{9cb}", true),           // Bengali ো
+        ("\u{d4a}", true),           // Malayalam ൊ
+        ("\u{b95}\u{bcd}", true),    // Tamil consonant + pulli
+        ("e\u{323}\u{302}", true),   // stacked marks
+        ("\u{1100}\u{1161}", false), // Hangul jamo
+        ("\u{c95}\u{ccb}", false),   // Kannada consonant + vowel sign
+        ("ab", false),
+        ("", false),
+    ] {
+        let nfd: String = sample.nfd().collect();
+        let search = crate::candidates::units(&nfd).len() == 1;
+        let kb = pg_keyboard::key_grapheme(sample).is_some();
+        assert_eq!(search, want, "search on {sample:?}");
+        assert_eq!(kb, want, "pg-keyboard on {sample:?}");
     }
 }
