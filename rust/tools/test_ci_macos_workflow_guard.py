@@ -108,6 +108,71 @@ jobs:
             errs = guard.check_workflow("sneaky.yml", wf)
             self.assertTrue(errs, f"expected detection for {jobs_block!r}")
 
+    def test_detects_macos_in_multiline_runs_on_mapping(self):
+        for jobs_block in (
+            "jobs:\n  s:\n    runs-on:\n      group: my-runners\n      labels:\n        - macos-15\n",
+            "jobs:\n  s:\n    runs-on:\n      group: my-runners\n      labels: [self-hosted, macos-15]\n",
+            "jobs:\n  s:\n    runs-on:\n      group: macos-runners\n",
+            "jobs:\n  s:\n    runs-on:\n    - self-hosted\n    - macos-15\n",
+        ):
+            wf = "on:\n  pull_request:\n" + jobs_block
+            errs = guard.check_workflow("sneaky.yml", wf)
+            self.assertTrue(errs, f"expected detection for {jobs_block!r}")
+
+        ubuntu_group = (
+            "on:\n  pull_request:\njobs:\n  s:\n    runs-on:\n"
+            "      group: ubuntu-runners\n      labels:\n        - ubuntu-latest\n"
+        )
+        self.assertEqual(guard.check_workflow("ubuntu-group.yml", ubuntu_group), [])
+
+    def test_detects_macos_in_workflow_call_with_arbitrary_keys(self):
+        for jobs_block in (
+            "jobs:\n  call:\n    uses: ./.github/workflows/callee.yml\n    with:\n      platform: macos-15\n",
+            (
+                "jobs:\n  call:\n    uses: ./.github/workflows/callee.yml\n    with:\n"
+                "      targets:\n        - ubuntu-latest\n        - macos-arm64\n"
+            ),
+            "jobs:\n  call:\n    uses: ./.github/workflows/callee.yml\n    with: { custom-host: macos-14 }\n",
+        ):
+            wf = "on:\n  pull_request:\n" + jobs_block
+            errs = guard.check_workflow("caller.yml", wf)
+            self.assertTrue(errs, f"expected detection for {jobs_block!r}")
+
+        ubuntu_caller = (
+            "on:\n  pull_request:\njobs:\n  call:\n    uses: ./.github/workflows/callee.yml\n"
+            "    with:\n      platform: ubuntu-latest\n"
+        )
+        self.assertEqual(guard.check_workflow("ubuntu-caller.yml", ubuntu_caller), [])
+
+        step_with_only = (
+            "on:\n  pull_request:\njobs:\n  build:\n    runs-on: ubuntu-latest\n"
+            "    steps:\n      - uses: actions/upload-artifact@v4\n"
+            "        with:\n          name: macos-15-notes\n"
+        )
+        self.assertEqual(guard.check_workflow("step-with.yml", step_with_only), [])
+
+        step_then_caller = (
+            step_with_only
+            + "  call:\n    uses: ./.github/workflows/callee.yml\n    with:\n      platform: macos-15\n"
+        )
+        self.assertTrue(guard.check_workflow("step-then-caller.yml", step_then_caller))
+
+    def test_unindented_schedule_cron_still_enforces_daily_limit(self):
+        valid_unindented = (
+            "on:\n"
+            "  schedule:\n"
+            "  - cron: '47 6 * * *'\n"
+            "  workflow_dispatch:\n"
+            "jobs:\n"
+            "  smoke:\n"
+            "    runs-on: macos-15\n"
+        )
+        self.assertEqual(guard.check_workflow("macos-smoke.yml", valid_unindented), [])
+        bad_unindented = valid_unindented.replace("47 6 * * *", "0 */6 * * *")
+        errs = guard.check_workflow("macos-smoke.yml", bad_unindented)
+        self.assertTrue(errs)
+        self.assertIn("non-fixed", errs[0])
+
     def test_rejects_multiple_cron_entries_or_subdaily_cron(self):
         two_crons = self.VALID_MACOS.replace(
             "    - cron: '47 6 * * *'\n",
