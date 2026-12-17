@@ -1,1 +1,0 @@
-- `stems` spends its 512 tries on the likeliest (analysis word, class) pairs first instead of one analysis word at a time, so it offers the right root for far more words that hit the cap (#1395)

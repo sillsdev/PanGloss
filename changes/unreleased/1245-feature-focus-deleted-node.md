@@ -1,1 +1,0 @@
-- A simultaneous feature rule with three or more focus nodes no longer shifts its output onto the wrong node when an earlier rule deleted a node inside the matched span (#1245)

@@ -1,1 +1,0 @@
-- `serve` has a `morphemeStats` op that holds training counts (a `pangloss.morpheme-stats` 1 document of this grammar), and `suggest` then adds a penalty of under one edit to each suggestion's `cost` from how common its morphemes are; tiers stay strict, nothing is added or removed, and with no counts held every answer is as before (#1341)
