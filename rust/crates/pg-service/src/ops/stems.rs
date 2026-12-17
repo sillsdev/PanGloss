@@ -548,7 +548,7 @@ fn propose(
     };
     let guess = ParseOptions::default().with_guess_root(true);
     let rank = ranker.for_word(word);
-    let settle = limit.map(|limit| (limit, &rank as &dyn SettleRank));
+    let settle = Some((limit.unwrap_or(0), &rank as &dyn SettleRank));
     let Some(outcome) = run.parse(morpher, word, &guess, settle) else {
         return Ok(answer(run, StemsStatus::None, None, Vec::new(), false, 0));
     };

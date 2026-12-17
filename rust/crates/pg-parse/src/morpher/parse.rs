@@ -1,8 +1,9 @@
 //! The parse entry points and the search they drive: segment, analyze, look up, synthesize, filter.
 
-use super::options::{ParseOptions, ParseRun, ReadingReports, RunSink, Settle};
+use super::options::{ParseOptions, ParseRun, ReadingReports, RunSink, Settle, SettleRank};
 use super::outcome::{empty_outcome, ParseOutcome, WildcardReport};
 use super::trace::{consume_parser_work, record_cut, record_stratum_cut};
+use super::wildcard_order::{FloorOnly, Pair};
 use super::*;
 
 type ParseSelection<'a> = (
@@ -471,230 +472,296 @@ impl Morpher {
                 .as_deref()
                 .map(SuppliedRootOverlay::wildcards)
                 .filter(|w| !w.roots.is_empty());
-            // With wildcards, the analysis words that can give the fewest morphemes come first, so a cap leaves the likeliest readings tried.
-            let mut analysis_words: Box<dyn Iterator<Item = (usize, Word)> + '_> =
-                if wildcards.is_some() {
-                    let mut all: Vec<(usize, Word)> = results
-                        .iter()
-                        .flat_map(Canonicals::words)
-                        .map(|w| (self.morpheme_floor(&w), w))
-                        .collect();
-                    all.sort_by_key(|(floor, _)| *floor);
-                    Box::new(all.into_iter())
-                } else {
-                    Box::new(results.iter().flat_map(Canonicals::words).map(|w| (0, w)))
-                };
-            // A wildcard stem is settled once its best reading scores strictly below the bound on every analysis word still to be tried (`SettleRank`), so nothing later outranks it and a tie is never settled. `found` holds the best score seen per stem the caller offers. It counts stems, not (stem, class) pairs: one stem in five classes is one choice to offer, and counting it five times stopped the search before any segmenting stem was tried (#1256). Every class of one analysis word is tried before the stop is checked, so the classes of a settled stem are all found.
+            // The analysis words, fewest morphemes first when there are wildcards, so a cap leaves the likeliest readings tried.
+            let mut all: Vec<(usize, Word)> = results
+                .iter()
+                .flat_map(Canonicals::words)
+                .map(|w| {
+                    (
+                        if wildcards.is_some() {
+                            self.morpheme_floor(&w)
+                        } else {
+                            0
+                        },
+                        w,
+                    )
+                })
+                .collect();
+            if wildcards.is_some() {
+                all.sort_by_key(|(floor, _)| *floor);
+            }
+            let rank: &dyn SettleRank = settle.map_or(&FloorOnly, |s| s.rank);
+            let settle_count = settle.map_or(0, |s| s.count);
+            // A wildcard stem is settled once its best reading scores strictly below the bound on every (analysis word, class) pair still to be tried (`SettleRank`), so nothing later outranks it and a tie is never settled. `found` holds the best score seen per stem the caller offers. It counts stems, not (stem, class) pairs: one stem in five classes is one choice to offer, and counting it five times stopped the search before any segmenting stem was tried (#1256). Once enough stems are settled, the other classes of the settled stems are still tried, so each is offered with all its classes.
             let stem_filter = wildcards.and_then(|w| w.stem_filter.as_ref());
             let mut found: std::collections::HashMap<String, f64> = Default::default();
             let mut settled_early = false;
-            // `found` changed or the floor rose since the settled count was last taken.
+            let mut draining = false;
+            // `found` changed or the bound moved since the settled count was last taken.
             let mut settled_stale = true;
-            let mut settled_floor = 0usize;
+            let mut settled_bound = f64::NAN;
             let mut settled_count = 0usize;
             let mut wildcard_tried = 0usize;
             let mut hidden_tried = 0usize;
             let mut wildcard_not_tried = 0usize;
             let mut wildcard_unwritable = 0usize;
             let mut wildcard_hidden_left_out = false;
-            'words: while let Some((floor, aw)) = analysis_words.next() {
-                let aw = &aw;
-                if let Some(settle) = settle {
-                    if settled_stale || floor != settled_floor {
-                        settled_floor = floor;
-                        let bound = settle.rank.lower_bound(floor);
-                        settled_count = found.values().filter(|&&score| score < bound).count();
-                        settled_stale = false;
+            // Wildcard syntheses are tried in the order of the score each would have with the fewest morphemes its analysis word allows (`SettleRank::score`): one lane per (analysis word, stem text) holds its classes in the order given, which never lowers that score, and a heap merges the lanes, so the likeliest (word, class) pairs come first whichever analysis word they sit on. An analysis word's lanes are built when the bound on all its pairs reaches the heap's best.
+            let mut guesses: Vec<Option<guess::WildcardGuess>> = Vec::new();
+            guesses.resize_with(all.len(), || None);
+            let mut touched = vec![false; all.len()];
+            let mut built = 0usize;
+            let mut plain_at = 0usize;
+            let mut heap: std::collections::BinaryHeap<std::cmp::Reverse<Pair>> =
+                Default::default();
+            // Authored guesses of an analysis word just reached, tried before its wildcard pairs.
+            let mut pending: std::collections::VecDeque<(usize, Word)> = Default::default();
+            let mut current_key: Option<(String, String)>;
+            'words: loop {
+                let (aw_i, synthesis_word) = if let Some((aw_i, word)) = pending.pop_front() {
+                    current_key = None;
+                    (aw_i, word)
+                } else if let Some(wild) = wildcards {
+                    while let Some((floor, aw)) = all.get(built) {
+                        let best = heap.peek().map(|top| top.0.score);
+                        if best.is_some_and(|best| best < rank.order_bound(*floor)) {
+                            break;
+                        }
+                        let mut guess = guess::WildcardGuess::new(
+                            g,
+                            &wild.roots,
+                            aw,
+                            word,
+                            wild.hidden_stem.as_ref(),
+                            trace,
+                            root,
+                        );
+                        for lane in 0..guess.lanes() {
+                            if let Some(score) = guess.lane_head(lane, rank, *floor) {
+                                heap.push(std::cmp::Reverse(Pair {
+                                    score,
+                                    aw: built,
+                                    lane,
+                                }));
+                            }
+                        }
+                        // An analysis word with no class to try still gets its authored guesses.
+                        if (0..guess.lanes()).all(|lane| guess.lane_remaining(lane) == 0) {
+                            touched[built] = true;
+                            wildcard_unwritable += guess.unwritable;
+                            wildcard_hidden_left_out |= guess.hidden_left_out;
+                            let Some(words) = self.reach_analysis_word(
+                                aw,
+                                word,
+                                opts,
+                                wildcards,
+                                (trace, root),
+                                (stats, recorder, budget),
+                            ) else {
+                                break 'words;
+                            };
+                            pending.extend(words.into_iter().map(|w| (built, w)));
+                        }
+                        guesses[built] = Some(guess);
+                        built += 1;
+                        if !pending.is_empty() {
+                            continue 'words;
+                        }
                     }
-                    if settled_count >= settle.count {
-                        settled_early = true;
+                    let Some(top) = heap.peek().map(|top| top.0) else {
                         break;
+                    };
+                    if !touched[top.aw] {
+                        touched[top.aw] = true;
+                        let guess = guesses[top.aw].as_ref().expect("built");
+                        wildcard_unwritable += guess.unwritable;
+                        wildcard_hidden_left_out |= guess.hidden_left_out;
+                        let Some(words) = self.reach_analysis_word(
+                            &all[top.aw].1,
+                            word,
+                            opts,
+                            wildcards,
+                            (trace, root),
+                            (stats, recorder, budget),
+                        ) else {
+                            break;
+                        };
+                        pending.extend(words.into_iter().map(|w| (top.aw, w)));
+                        continue;
                     }
-                }
-                if opts.partials != 0 {
-                    self.prepare_partial_seed(aw, &aw.trail);
-                }
+                    if settle_count > 0 && !draining && found.len() >= settle_count {
+                        // The least morphemes any pair still to be tried can have.
+                        let floor = heap
+                            .iter()
+                            .map(|pair| all[pair.0.aw].0)
+                            .chain(all.get(built).map(|(floor, _)| *floor))
+                            .min()
+                            .unwrap_or(0);
+                        let bound = rank.lower_bound(floor);
+                        if settled_stale || settled_bound != bound {
+                            settled_bound = bound;
+                            settled_count = found.values().filter(|&&s| s < bound).count();
+                            settled_stale = false;
+                        }
+                        if settled_count >= settle_count {
+                            settled_early = true;
+                            draining = true;
+                        }
+                    }
+                    heap.pop();
+                    let guess = guesses[top.aw].as_mut().expect("built");
+                    if draining && !found.contains_key(guess.lane_stem(top.lane)) {
+                        continue;
+                    }
+                    let cap = wild.max_synthesis;
+                    if guess.lane_hidden(top.lane) {
+                        // Stems that keep hidden segments have a budget of their own, so they never cost the visible stems their tries.
+                        if hidden_tried >= cap {
+                            wildcard_not_tried += guess.lane_remaining(top.lane);
+                            continue;
+                        }
+                    } else if wildcard_tried >= cap {
+                        wildcard_not_tried += guess.lane_remaining(top.lane);
+                        for rest in heap.iter() {
+                            let rest = rest.0;
+                            wildcard_not_tried += guesses[rest.aw]
+                                .as_ref()
+                                .map_or(0, |gs| gs.lane_remaining(rest.lane));
+                        }
+                        for (_, rest) in &all[built..] {
+                            wildcard_not_tried += wild
+                                .roots
+                                .iter()
+                                .filter(|r| guess::WildcardGuess::applies(r, rest))
+                                .count();
+                        }
+                        break 'words;
+                    }
+                    let Some(word) = guess.lane_next(top.lane) else {
+                        continue;
+                    };
+                    if guess.last_hidden {
+                        hidden_tried += 1;
+                    } else {
+                        wildcard_tried += 1;
+                    }
+                    current_key = guess.last.clone();
+                    if let Some(score) = guess.lane_head(top.lane, rank, all[top.aw].0) {
+                        debug_assert!(score >= top.score, "classes must not lower a lane's score");
+                        heap.push(std::cmp::Reverse(Pair { score, ..top }));
+                    }
+                    (top.aw, word)
+                } else {
+                    // No wildcards: the analysis words in order, each one's authored guesses.
+                    let Some(next) = (plain_at < all.len()).then_some(plain_at) else {
+                        break;
+                    };
+                    plain_at += 1;
+                    touched[next] = true;
+                    let Some(words) = self.reach_analysis_word(
+                        &all[next].1,
+                        word,
+                        opts,
+                        wildcards,
+                        (trace, root),
+                        (stats, recorder, budget),
+                    ) else {
+                        break;
+                    };
+                    pending.extend(words.into_iter().map(|w| (next, w)));
+                    continue;
+                };
+                let aw = &all[aw_i].1;
+                let floor = all[aw_i].0;
                 if !consume_parser_work(
                     stats,
                     ParserWork::CandidateExpansion,
-                    aw.stratum,
-                    Direction::Analysis,
+                    synthesis_word.stratum,
+                    Direction::Synthesis,
                 ) {
-                    record_cut(recorder, budget, aw);
-                    break;
+                    record_cut(recorder, budget, &synthesis_word);
+                    // The rest of this analysis word is given up, and the search goes on to the next one.
+                    pending.retain(|(i, _)| *i != aw_i);
+                    heap.retain(|pair| pair.0.aw != aw_i);
+                    continue 'words;
                 }
-                if let Some(stats) = stats {
-                    stats.record_guesser_attempt(aw.stratum, aw.shape.len() as u64);
-                }
-                // `HC_ALT_YIELD=1`: this canonical's stashed alternatives count (docs/research/alt-yield.md).
-                alt_yield::record_canonical(aw.alternatives.len());
-                // C#'s `.Distinct()` here is a documented no-op (fresh clones, no `Equals` override), so consuming `guess::lexical_guess`'s output directly is faithful.
-                let authored_guesses = {
-                    let _guesser_time = stats.map(|stats| {
-                        stats.time_enter(
-                            pg_rules::stats::ObjectKind::Guesser,
-                            aw.stratum,
-                            0,
-                            pg_rules::stats::ALLOMORPH_NONE,
-                            pg_rules::stats::Direction::Analysis,
-                        )
-                    });
-                    if self.lexical_patterns.is_empty() {
-                        Vec::new()
-                    } else {
-                        guess::lexical_guess(
-                            g,
-                            &self.lexical_patterns,
-                            aw,
-                            wildcards.map_or(guess::GuessSpelling::FIRST_REPRESENTATION, |_| {
-                                guess::GuessSpelling::as_typed(word)
-                            }),
-                            trace,
-                            root,
-                        )
+                let expanded = recorder.map_or_else(
+                    || synthesis_word.expand_alternatives(),
+                    |recorder| synthesis_word.expand_alternatives_observed(recorder),
+                );
+                alt_yield::record_expansion(expanded.len());
+                for alt in expanded {
+                    if opts.partials != 0 {
+                        self.prepare_partial_seed(aw, &alt.trail);
                     }
-                };
-                let mut authored_guesses = authored_guesses.into_iter();
-                let mut wildcard_guess = wildcards.map(|w| {
-                    guess::WildcardGuess::new(
-                        g,
-                        &w.roots,
-                        aw,
-                        word,
-                        w.hidden_stem.as_ref(),
-                        trace,
-                        root,
-                    )
-                });
-                wildcard_unwritable += wildcard_guess.as_ref().map_or(0, |w| w.unwritable);
-                wildcard_hidden_left_out |=
-                    wildcard_guess.as_ref().is_some_and(|w| w.hidden_left_out);
-                let mut current_key: Option<(String, String)> = None;
-                loop {
-                    let synthesis_word = if let Some(word) = authored_guesses.next() {
-                        word
-                    } else if let Some(wild) = wildcard_guess.as_mut() {
-                        let cap = wildcards.map_or(usize::MAX, |w| w.max_synthesis);
-                        if wild.next_is_hidden() {
-                            // Stems that keep hidden segments have a budget of their own, so they never cost the visible stems their tries.
-                            if hidden_tried >= cap {
-                                wildcard_not_tried += wild.remaining();
-                                break;
-                            }
-                        } else if wildcard_tried >= cap {
-                            wildcard_not_tried += wild.remaining();
-                            for (_, rest) in analysis_words.by_ref() {
-                                wildcard_not_tried += wildcards.map_or(0, |w| {
-                                    w.roots
-                                        .iter()
-                                        .filter(|r| guess::WildcardGuess::applies(r, &rest))
-                                        .count()
-                                });
-                            }
-                            break 'words;
-                        }
-                        let Some(word) = wild.next_word() else {
-                            break;
-                        };
-                        if wild.last_hidden {
-                            hidden_tried += 1;
-                        } else {
-                            wildcard_tried += 1;
-                        }
-                        current_key = wild.last.clone();
-                        word
-                    } else {
-                        break;
-                    };
                     if !consume_parser_work(
                         stats,
                         ParserWork::CandidateExpansion,
-                        synthesis_word.stratum,
+                        alt.stratum,
                         Direction::Synthesis,
                     ) {
-                        record_cut(recorder, budget, &synthesis_word);
+                        record_cut(recorder, budget, &alt);
                         break;
                     }
-                    let expanded = recorder.map_or_else(
-                        || synthesis_word.expand_alternatives(),
-                        |recorder| synthesis_word.expand_alternatives_observed(recorder),
+                    let seed = recorder.map(|_| alt.clone());
+                    let produced = self.synthesis_pipeline_traced(
+                        alt,
+                        trace,
+                        root,
+                        budget,
+                        stats,
+                        FinalTemplateSynthesisPolicy {
+                            always_enforce: self.always_enforce_final_templates,
+                        },
                     );
-                    alt_yield::record_expansion(expanded.len());
-                    for alt in expanded {
-                        if opts.partials != 0 {
-                            self.prepare_partial_seed(aw, &alt.trail);
+                    if let Some(seed) = seed.filter(|_| produced.is_empty()) {
+                        if budget.search_stopped() {
+                            record_cut(recorder, budget, &seed);
                         }
-                        if !consume_parser_work(
-                            stats,
-                            ParserWork::CandidateExpansion,
-                            alt.stratum,
-                            Direction::Synthesis,
-                        ) {
-                            record_cut(recorder, budget, &alt);
+                    }
+                    for vw in produced {
+                        if pg_fst::work::stopped() {
+                            record_cut(recorder, budget, &vw);
                             break;
                         }
-                        let seed = recorder.map(|_| alt.clone());
-                        let produced = self.synthesis_pipeline_traced(
-                            alt,
-                            trace,
-                            root,
-                            budget,
-                            stats,
-                            FinalTemplateSynthesisPolicy {
-                                always_enforce: self.always_enforce_final_templates,
-                            },
-                        );
-                        if let Some(seed) = seed.filter(|_| produced.is_empty()) {
-                            if budget.search_stopped() {
-                                record_cut(recorder, budget, &seed);
+                        candidates_generated += 1;
+                        if self.is_word_valid_traced_with_stats(&vw, trace, root, stats)
+                            && self.is_match_traced(&vw, word, trace, root, stats)
+                        {
+                            if alt_yield::enabled() {
+                                if let Ok(id) = AnalysisIdentity::project(
+                                    &self.structured_analysis(&vw, true),
+                                    g,
+                                ) {
+                                    alt_yield::record_identity(id);
+                                }
                             }
-                        }
-                        for vw in produced {
                             if pg_fst::work::stopped() {
                                 record_cut(recorder, budget, &vw);
                                 break;
                             }
-                            candidates_generated += 1;
-                            if self.is_word_valid_traced_with_stats(&vw, trace, root, stats)
-                                && self.is_match_traced(&vw, word, trace, root, stats)
-                            {
-                                if alt_yield::enabled() {
-                                    if let Ok(id) = AnalysisIdentity::project(
-                                        &self.structured_analysis(&vw, true),
-                                        g,
-                                    ) {
-                                        alt_yield::record_identity(id);
-                                    }
-                                }
-                                if pg_fst::work::stopped() {
-                                    record_cut(recorder, budget, &vw);
-                                    break;
-                                }
-                                // No dedup here, unlike the normal path: a plain `Vec`, not a `WordKey`-deduped `WordSet`.
-                                if let Some(settle) = settle {
-                                    if let Some((stem, realization_id)) =
-                                        current_key.as_ref().filter(|(stem, _)| {
-                                            stem_filter.is_none_or(|f| f.offers(stem))
-                                        })
-                                    {
-                                        let morphemes = self.allomorphs_in_morph_order(&vw).len();
-                                        debug_assert!(
+                            // No dedup here, unlike the normal path: a plain `Vec`, not a `WordKey`-deduped `WordSet`.
+                            if let Some(settle) = settle {
+                                if let Some((stem, realization_id)) = current_key
+                                    .as_ref()
+                                    .filter(|(stem, _)| stem_filter.is_none_or(|f| f.offers(stem)))
+                                {
+                                    let morphemes = self.allomorphs_in_morph_order(&vw).len();
+                                    debug_assert!(
                                             morphemes >= floor,
                                             "a reading has fewer morphemes than its analysis word's floor"
                                         );
-                                        let score =
-                                            settle.rank.score(stem, realization_id, morphemes);
-                                        settled_stale = true;
-                                        found
-                                            .entry(stem.clone())
-                                            .and_modify(|best| *best = best.min(score))
-                                            .or_insert(score);
-                                    }
+                                    let score = settle.rank.score(stem, realization_id, morphemes);
+                                    settled_stale = true;
+                                    found
+                                        .entry(stem.clone())
+                                        .and_modify(|best| *best = best.min(score))
+                                        .or_insert(score);
                                 }
-                                guess_matches.push(vw);
-                            } else if pg_fst::work::stopped() {
-                                record_cut(recorder, budget, &vw);
                             }
+                            guess_matches.push(vw);
+                        } else if pg_fst::work::stopped() {
+                            record_cut(recorder, budget, &vw);
                         }
                     }
                 }
