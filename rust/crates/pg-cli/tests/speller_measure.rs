@@ -32,10 +32,14 @@ struct Config {
     table: bool,
     /// Also run a table that costs every edit 1.0 (`SPELLER_MEASURE_UNIT_TABLE`): the costed search with nothing cheaper than the default, which separates the costed path's own price from the price of 0.5-cost neighbours.
     unit_table: bool,
+    /// Whether to measure one-edit typos (`SPELLER_MEASURE_E1`, default on); off, the E1 rows are empty.
+    edit_one: bool,
     /// Whether to measure two-edit typos (`SPELLER_MEASURE_E2`, default on); off, the E2 rows are empty.
     edit_two: bool,
     /// `maxCandidates` on every request (`SPELLER_MEASURE_MAX_CANDIDATES`, 0 = none): a work bound that does not depend on the clock.
     max_candidates: u64,
+    /// The counts arm and the split its words come from (#1389).
+    counts: CountsCfg,
 }
 
 impl Config {
@@ -61,10 +65,199 @@ impl Config {
             keyboard: std::env::var("SPELLER_MEASURE_KEYBOARD").ok(),
             table: num("SPELLER_MEASURE_TABLE", 0) != 0,
             unit_table: num("SPELLER_MEASURE_UNIT_TABLE", 0) != 0,
+            edit_one: num("SPELLER_MEASURE_E1", 1) != 0,
             edit_two: num("SPELLER_MEASURE_E2", 1) != 0,
             max_candidates: num("SPELLER_MEASURE_MAX_CANDIDATES", 0),
+            counts: CountsCfg::from_env(),
         }
     }
+}
+
+/// Which part of the held-out words the typo targets are drawn from. The two parts never share a word, so a weight sweep tunes on `Tune` and the final report is read on `Report`.
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
+enum Part {
+    Tune,
+    #[default]
+    Report,
+}
+
+/// The counts arm (#1389): the same requests with and without a morpheme-stats document, and with a given weights file. The document is whatever the binary under test writes and reads, so the harness does not depend on its version.
+#[derive(Clone, Debug)]
+struct CountsCfg {
+    /// Word types with token counts (`word<TAB>count` rows, or a JSON object of word to count) that are split into a training part and held-out words.
+    split: Option<PathBuf>,
+    /// Seed of the split; recorded in the report.
+    split_seed: u64,
+    /// Percent of every word's tokens held out of training.
+    held_out_pct: u64,
+    /// Percent of the held-out word types that belong to the tuning part.
+    tune_pct: u64,
+    /// The part the targets are drawn from.
+    part: Part,
+    /// A ready counts document, used instead of building one from the training part.
+    counts_from: Option<PathBuf>,
+    /// A `pangloss-suggest-weights/v1` file sent with the counts arm's requests; the arm without counts keeps the default.
+    weights: Option<PathBuf>,
+    /// Where the training text and counts document are written; the run's output directory when absent.
+    dir: Option<PathBuf>,
+}
+
+impl Default for CountsCfg {
+    fn default() -> Self {
+        CountsCfg {
+            split: None,
+            split_seed: 1389,
+            held_out_pct: 20,
+            tune_pct: 25,
+            part: Part::Report,
+            counts_from: None,
+            weights: None,
+            dir: None,
+        }
+    }
+}
+
+impl CountsCfg {
+    fn from_env() -> CountsCfg {
+        let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        let num = |k: &str, d: u64| var(k).and_then(|v| v.parse().ok()).unwrap_or(d);
+        let d = CountsCfg::default();
+        CountsCfg {
+            split: var("SPELLER_MEASURE_SPLIT").map(PathBuf::from),
+            split_seed: num("SPELLER_MEASURE_SPLIT_SEED", d.split_seed),
+            held_out_pct: num("SPELLER_MEASURE_HELD_OUT_PCT", d.held_out_pct),
+            tune_pct: num("SPELLER_MEASURE_TUNE_PCT", d.tune_pct),
+            part: match var("SPELLER_MEASURE_SPLIT_PART").as_deref() {
+                None | Some("report") => Part::Report,
+                Some("tune") => Part::Tune,
+                Some(other) => {
+                    panic!("SPELLER_MEASURE_SPLIT_PART is report or tune, not {other:?}")
+                }
+            },
+            counts_from: var("SPELLER_MEASURE_COUNTS_FROM").map(PathBuf::from),
+            weights: var("SPELLER_MEASURE_WEIGHTS").map(PathBuf::from),
+            dir: None,
+        }
+    }
+}
+
+/// Word types and token counts from `word<TAB>count` rows (a header or a row without a count is skipped) or a JSON object of word to count, in NFC, counts of equal words added, sorted by word.
+fn read_types(path: &Path) -> Vec<(String, u64)> {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read types file: {e}"));
+    let mut merged: std::collections::BTreeMap<String, u64> = Default::default();
+    if path.extension().is_some_and(|e| e == "json") {
+        let v: Value = serde_json::from_str(&text).expect("types JSON");
+        for (w, c) in v.as_object().expect("types JSON is an object") {
+            // A weight may be fractional; a token count is its rounded value, at least 1.
+            let c = c.as_f64().unwrap_or(0.0).round().max(1.0) as u64;
+            *merged.entry(w.nfc().collect()).or_default() += c;
+        }
+    } else {
+        for line in text.lines() {
+            let mut f = line.split('\t');
+            if let (Some(w), Some(c)) = (f.next(), f.next()) {
+                if let (false, Ok(c)) = (w.is_empty(), c.trim().parse::<u64>()) {
+                    *merged.entry(w.nfc().collect()).or_default() += c;
+                }
+            }
+        }
+    }
+    merged.into_iter().collect()
+}
+
+/// FNV-1a of a word, the per-word half of a split seed.
+fn fnv(word: &str) -> u64 {
+    word.bytes().fold(0xCBF2_9CE4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01B3)
+    })
+}
+
+/// The words of one split: the training tokens, and the held-out words of the chosen part, those with no training token (`unseen`) and those with some (`seen`).
+#[derive(Debug, Default)]
+struct Split {
+    /// Training tokens per word type, for the counts document.
+    train: Vec<(String, u64)>,
+    unseen: Vec<String>,
+    seen: Vec<String>,
+    /// Held-out word types over both parts, and tokens held out.
+    held_types: usize,
+    held_tokens: u64,
+    /// Word types of the tuning part and of the report part.
+    tune_types: usize,
+    report_types: usize,
+}
+
+/// Each token of a type goes to the held-out side with probability `held_out_pct`, drawn from the word and the seed alone, so the split repeats and does not depend on file order. A type with a held-out token is a held-out word; it is `seen` when it also has a training token. Held-out types are then dealt to the tuning part (`tune_pct` percent, by a second hash) or the report part, and only `part`'s words become targets.
+fn split_types(types: &[(String, u64)], cfg: &CountsCfg) -> Split {
+    let mut s = Split::default();
+    for (word, count) in types {
+        let mut rng = Rng(fnv(word) ^ cfg.split_seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let held = (0..*count)
+            .filter(|_| rng.next() % 100 < cfg.held_out_pct)
+            .count() as u64;
+        if count - held > 0 {
+            s.train.push((word.clone(), count - held));
+        }
+        if held == 0 {
+            continue;
+        }
+        s.held_types += 1;
+        s.held_tokens += held;
+        let mut deal = Rng(fnv(word) ^ !cfg.split_seed);
+        let tune = deal.next() % 100 < cfg.tune_pct;
+        if tune {
+            s.tune_types += 1;
+        } else {
+            s.report_types += 1;
+        }
+        if tune == (cfg.part == Part::Tune) {
+            if count - held > 0 {
+                s.seen.push(word.clone());
+            } else {
+                s.unseen.push(word.clone());
+            }
+        }
+    }
+    s
+}
+
+/// Writes the training tokens as text (a word repeated by its count, 64 words to a line) and has the binary under test count them into a document. Returns the document's path.
+fn build_counts_doc(project: &Path, train: &[(String, u64)], dir: &Path, name: &str) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let text = dir.join(format!("train-{name}.txt"));
+    let doc = dir.join(format!("counts-{name}.json"));
+    let mut out = std::io::BufWriter::new(std::fs::File::create(&text).unwrap());
+    let mut on_line = 0;
+    for (w, c) in train {
+        for _ in 0..*c {
+            write!(out, "{}{w}", if on_line == 0 { "" } else { " " }).unwrap();
+            on_line += 1;
+            if on_line == 64 {
+                writeln!(out).unwrap();
+                on_line = 0;
+            }
+        }
+    }
+    writeln!(out).unwrap();
+    drop(out);
+    let bin = std::env::var("SPELLER_MEASURE_BIN").unwrap_or_else(|_| BIN.to_string());
+    let status = Command::new(bin)
+        .arg("morpheme-stats")
+        .arg(project)
+        .arg(&text)
+        .arg("--out")
+        .arg(&doc)
+        .stdout(Stdio::null())
+        .status()
+        .expect("run pangloss morpheme-stats");
+    assert!(status.success(), "pangloss morpheme-stats failed");
+    doc
+}
+
+/// Facts about the counts runs, printed in the report header: figures only.
+fn counts_info() -> &'static std::sync::Mutex<Vec<String>> {
+    static INFO: OnceLock<std::sync::Mutex<Vec<String>>> = OnceLock::new();
+    INFO.get_or_init(Default::default)
 }
 
 /// Seeded splitmix64, so a run repeats.
@@ -728,6 +921,8 @@ struct Tier {
     per_typo: Vec<PerTypo>,
     more_behind: usize,
     skipped: usize,
+    /// Requests that answered with no suggestion at all.
+    no_answer: usize,
     tried: u64,
     screened_out: u64,
     verified: u64,
@@ -757,6 +952,10 @@ struct GrammarRow {
     baseline: bool,
     /// The `source` of the keyboard cost table the run sent; `None` for a run without one.
     table: Option<String>,
+    /// For the counts arm, the weights file it ran with (`default` when none); `None` for a run without counts.
+    counts: Option<String>,
+    /// `unseen` or `seen` when the targets come from a split (#1389); empty otherwise.
+    population: String,
     accepted_corpus: usize,
     accepted_stem: usize,
     e1: Tier,
@@ -777,6 +976,10 @@ struct Arm {
     baseline: bool,
     /// The `costTable` the arm sends and its `source`.
     table: Option<(Value, String)>,
+    /// A counts document the arm's session loads before the first request (#1389).
+    counts: Option<PathBuf>,
+    /// A weights file the arm's requests name.
+    weights: Option<PathBuf>,
 }
 
 /// Counts one answer into the tier of its arm.
@@ -793,6 +996,7 @@ fn record(
         return;
     };
     tier.n += 1;
+    tier.no_answer += usize::from(group["suggestions"].as_array().is_none_or(Vec::is_empty));
     tier.latencies_ms.push(ms);
     tier.screen_used += usize::from(a["screen"] == "used");
     tier.screen_refused += usize::from(a["screen"] == "refused");
@@ -897,6 +1101,12 @@ fn run_tier(
         let Some(typo) = typo else { continue };
         // The arms alternate who goes first, so load drift and warm-up fall on both equally.
         asked += 1;
+        if asked % 250 == 0 {
+            println!(
+                "progress: {} edits {edits}: {asked} typos asked",
+                stream.name()
+            );
+        }
         let mut order: Vec<usize> = (0..arms.len()).collect();
         order.rotate_left(asked % arms.len());
         for i in order {
@@ -911,6 +1121,9 @@ fn run_tier(
             }
             if let Some((table, _)) = &arm.table {
                 req["costTable"] = table.clone();
+            }
+            if let Some(weights) = &arm.weights {
+                req["suggestWeightsPath"] = json!(weights.to_string_lossy());
             }
             let a = arm_serves[i].ask(req);
             let ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -952,14 +1165,56 @@ fn measure(
     real: Option<&[RealTypo]>,
     lang: &str,
 ) -> Vec<GrammarRow> {
-    let (mut corpus, mut stems) = match words_path {
-        Some(p) => (words_file(p), Vec::new()),
-        None => project_words(project),
+    let split = cfg
+        .counts
+        .split
+        .as_ref()
+        .map(|p| split_types(&read_types(p), &cfg.counts));
+    let (mut corpus, mut stems) = match (&split, words_path) {
+        // Targets of a split come from its held-out words alone.
+        (Some(_), _) => (Vec::new(), Vec::new()),
+        (None, Some(p)) => (words_file(p), Vec::new()),
+        (None, None) => project_words(project),
     };
     let load_start = load_one_minute();
     let mut rng = Rng(cfg.seed);
     let mut serve = Serve::start(project);
     let mut accepted: Vec<(String, bool)> = Vec::new();
+    // The accepted held-out words of each population, in the order drawn.
+    let mut pools: Vec<(&str, Vec<String>)> = Vec::new();
+    if let Some(s) = &split {
+        for (label, list) in [("unseen", &s.unseen), ("seen", &s.seen)] {
+            let mut cands: Vec<String> = list
+                .iter()
+                .filter(|w| {
+                    (cfg.min_len..=cfg.max_len).contains(&units(w).len()) && is_word_text(w)
+                })
+                .cloned()
+                .collect();
+            for i in (1..cands.len()).rev() {
+                cands.swap(i, rng.below(i + 1));
+            }
+            let mut got = Vec::new();
+            for batch in cands.chunks(64) {
+                if got.len() >= cfg.accepted_words {
+                    break;
+                }
+                for (w, ok) in batch.iter().zip(serve.accepted(batch)) {
+                    if ok && got.len() < cfg.accepted_words {
+                        got.push(w.clone());
+                    }
+                }
+            }
+            accepted.extend(got.iter().map(|w| (w.clone(), true)));
+            println!(
+                "{name}: split {label}: {} held-out words, {} drawn from them, {} accepted by the grammar",
+                list.len(),
+                cands.len(),
+                got.len()
+            );
+            pools.push((label, got));
+        }
+    }
     let mut seen = HashSet::new();
     for (list, is_corpus) in [(&mut corpus, true), (&mut stems, false)] {
         let mut cands: Vec<String> = list
@@ -1011,42 +1266,69 @@ fn measure(
         neighbours: sound_neighbour_swaps(),
         keyboard: keyboard_pool(cfg, lang),
     };
-    let generated: Vec<Case> = originals
-        .iter()
-        .map(|o| Case {
-            original: o.clone(),
-            recorded: None,
-        })
-        .collect();
-    let recorded: Vec<Case> = match (streams.contains(&Stream::Real), real) {
-        (true, Some(list)) => {
-            let mut seen_pairs = HashSet::new();
-            let mut pairs: Vec<&RealTypo> = list
-                .iter()
-                .filter(|r| (cfg.min_len..=cfg.max_len).contains(&units(&r.correct).len()))
-                .filter(|r| seen_pairs.insert((r.typo.clone(), r.correct.clone())))
-                .collect();
-            for i in (1..pairs.len()).rev() {
-                pairs.swap(i, rng.below(i + 1));
-            }
-            let mut cases = Vec::new();
-            for batch in pairs.chunks(64) {
-                if cases.len() >= cfg.accepted_words {
-                    break;
+    let generated_of = |words: &[String]| -> Vec<Case> {
+        words
+            .iter()
+            .map(|o| Case {
+                original: o.clone(),
+                recorded: None,
+            })
+            .collect()
+    };
+    // Recorded misspellings whose correct word passes `keep`; shuffled by the run's seed.
+    let mut recorded_of = |keep: &dyn Fn(&str) -> bool, serve: &mut Serve| -> Vec<Case> {
+        match (streams.contains(&Stream::Real), real) {
+            (true, Some(list)) => {
+                let mut seen_pairs = HashSet::new();
+                let mut pairs: Vec<&RealTypo> = list
+                    .iter()
+                    .filter(|r| (cfg.min_len..=cfg.max_len).contains(&units(&r.correct).len()))
+                    .filter(|r| keep(&r.correct))
+                    .filter(|r| seen_pairs.insert((r.typo.clone(), r.correct.clone())))
+                    .collect();
+                for i in (1..pairs.len()).rev() {
+                    pairs.swap(i, rng.below(i + 1));
                 }
-                let words: Vec<String> = batch.iter().map(|r| r.correct.clone()).collect();
-                for (r, ok) in batch.iter().zip(serve.accepted(&words)) {
-                    if ok && cases.len() < cfg.accepted_words {
-                        cases.push(Case {
-                            original: r.correct.clone(),
-                            recorded: Some((r.typo.clone(), r.tag.clone())),
-                        });
+                let mut cases = Vec::new();
+                for batch in pairs.chunks(64) {
+                    if cases.len() >= cfg.accepted_words {
+                        break;
+                    }
+                    let words: Vec<String> = batch.iter().map(|r| r.correct.clone()).collect();
+                    for (r, ok) in batch.iter().zip(serve.accepted(&words)) {
+                        if ok && cases.len() < cfg.accepted_words {
+                            cases.push(Case {
+                                original: r.correct.clone(),
+                                recorded: Some((r.typo.clone(), r.tag.clone())),
+                            });
+                        }
                     }
                 }
+                cases
             }
-            cases
+            _ => Vec::new(),
         }
-        _ => Vec::new(),
+    };
+    // One population per row group: the whole sample, or the held-out words with and without a training token.
+    let populations: Vec<(String, Vec<Case>, Vec<Case>)> = match &split {
+        None => {
+            let recorded = recorded_of(&|_| true, &mut serve);
+            vec![(String::new(), generated_of(&originals), recorded)]
+        }
+        Some(s) => [("unseen", &s.unseen), ("seen", &s.seen)]
+            .into_iter()
+            .map(|(label, words)| {
+                let members: HashSet<&str> = words.iter().map(String::as_str).collect();
+                let recorded = recorded_of(&|w| members.contains(w), &mut serve);
+                let drawn = pools.iter().find(|(l, _)| *l == label).unwrap();
+                println!(
+                    "{name}: split {label}: {} generated targets, {} recorded targets",
+                    drawn.1.len(),
+                    recorded.len()
+                );
+                (label.to_string(), generated_of(&drawn.1), recorded)
+            })
+            .collect(),
     };
     let streams: Vec<Stream> = streams
         .iter()
@@ -1070,14 +1352,55 @@ fn measure(
                 panic!("the phonetic: false probe failed for another reason: {probe}");
             }
         };
+    // The counts document: a ready one, else counted by the binary under test from the training part of the split.
+    let counts_doc: Option<PathBuf> = match (&cfg.counts.counts_from, &split) {
+        (Some(doc), _) => Some(doc.clone()),
+        (None, Some(s)) => {
+            let doc = build_counts_doc(
+                project,
+                &s.train,
+                &cfg.counts.dir.clone().unwrap_or_else(out_dir),
+                name,
+            );
+            println!("{name}: counts document built from the training part");
+            Some(doc)
+        }
+        (None, None) => None,
+    };
+    if let Some(s) = &split {
+        let tokens: u64 = s.train.iter().map(|(_, c)| c).sum();
+        counts_info().lock().unwrap().push(format!(
+            "| {name} | {} | {} / {} | {} | {} | {} / {} | {} |",
+            tokens,
+            s.train.len(),
+            s.held_types,
+            s.held_tokens,
+            if cfg.counts.part == Part::Tune {
+                "tune"
+            } else {
+                "report"
+            },
+            s.tune_types,
+            s.report_types,
+            pools
+                .iter()
+                .map(|(l, w)| format!("{l} {}", w.len()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
     let mut arms = vec![Arm {
         baseline: false,
         table: None,
+        counts: None,
+        weights: None,
     }];
     if baseline_ok {
         arms.push(Arm {
             baseline: true,
             table: None,
+            counts: None,
+            weights: None,
         });
     }
     if cfg.table {
@@ -1085,6 +1408,8 @@ fn measure(
             Some(table) => arms.push(Arm {
                 baseline: false,
                 table: Some(table),
+                counts: None,
+                weights: None,
             }),
             None => println!(
                 "{name}: no table arm, there is no table for this keyboard (Tamil99 has none yet)"
@@ -1098,71 +1423,118 @@ fn measure(
                 json!({"schema":"pangloss.costTable","schemaVersion":1,"id":"unit","version":"1","source":"user"}),
                 "user:unit".to_string(),
             )),
+            counts: None,
+            weights: None,
+        });
+    }
+    if let Some(doc) = &counts_doc {
+        arms.push(Arm {
+            baseline: false,
+            table: None,
+            counts: Some(doc.clone()),
+            weights: cfg.counts.weights.clone(),
         });
     }
     // One serve per arm, so no arm's word verdicts warm another's: a shared session lets whichever arm asks first pay for every verification and the rest read them from the verdict cache.
     let mut arm_serves: Vec<Serve> = arms.iter().map(|_| Serve::start(project)).collect();
-    let mut rows = Vec::new();
-    for (index, &stream) in streams.iter().enumerate() {
-        // Reseeded per stream so a stream's typos do not depend on which streams ran before it; every arm asks the same typos.
-        rng = Rng(cfg.seed ^ (index as u64 + 1).wrapping_mul(0x9E37_79B9));
-        let cases = if stream == Stream::Real {
-            &recorded
-        } else {
-            &generated
-        };
-        let e1s = run_tier(
-            &mut serve,
-            &mut arm_serves,
-            cases,
-            stream,
-            &typist,
-            1,
-            &arms,
-            cfg,
-            &mut rng,
-            &alphabet,
-            pool,
-        );
-        let e2s = run_tier(
-            &mut serve,
-            &mut arm_serves,
-            if cfg.edit_two { cases } else { &[] },
-            stream,
-            &typist,
-            2,
-            &arms,
-            cfg,
-            &mut rng,
-            &alphabet,
-            pool,
-        );
-        for ((arm, e1), e2) in arms.iter().zip(e1s).zip(e2s) {
-            for (label, t) in [("E1", &e1), ("E2", &e2)] {
-                println!(
-                    "{name} {} {label}: screen unavailable {} of {} at request positions {:?}",
-                    stream.label(),
-                    t.unavailable_at.len(),
-                    t.n,
-                    t.unavailable_at
-                        .iter()
-                        .take(5)
-                        .chain(t.unavailable_at.iter().rev().take(2))
-                        .collect::<Vec<_>>()
-                );
+    for (arm, arm_serve) in arms.iter().zip(&mut arm_serves) {
+        if let Some(doc) = &arm.counts {
+            let loaded = arm_serve.ask(json!({"op":"morphemeStats","path":doc.to_string_lossy()}));
+            assert_eq!(
+                loaded["loaded"], true,
+                "the counts document did not load: {}",
+                loaded["code"]
+            );
+            println!(
+                "{name}: counts loaded: {} morphemes, {} groups, {} parsed tokens",
+                loaded["morphemes"], loaded["groups"], loaded["parsedTokens"]
+            );
+        }
+        // Every arm's session builds its own screen before its first measured request, so no arm pays for it inside a timing.
+        if let Some(first) = originals.first() {
+            for _ in 0..600 {
+                let warm = arm_serve
+                    .ask(json!({"op":"suggest","word":first,"maxEdits":1,"timeoutMs":10000}));
+                if warm["screen"] != "building" {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
             }
-            rows.push(GrammarRow {
-                name: name.to_string(),
+        }
+    }
+    let mut rows = Vec::new();
+    for (population, generated, recorded) in &populations {
+        for (index, &stream) in streams.iter().enumerate() {
+            // Reseeded per stream so a stream's typos do not depend on which streams ran before it; every arm asks the same typos.
+            rng = Rng(cfg.seed ^ (index as u64 + 1).wrapping_mul(0x9E37_79B9));
+            let cases = if stream == Stream::Real {
+                recorded
+            } else {
+                generated
+            };
+            let e1s = run_tier(
+                &mut serve,
+                &mut arm_serves,
+                if cfg.edit_one { cases } else { &[] },
                 stream,
-                baseline: arm.baseline,
-                table: arm.table.as_ref().map(|(_, source)| source.clone()),
-                accepted_corpus: accepted.iter().filter(|(_, c)| *c).count(),
-                accepted_stem: accepted.iter().filter(|(_, c)| !*c).count(),
-                e1,
-                e2,
-                load_start: load_start.clone(),
-                load_end: load_one_minute(),
-            });
+                &typist,
+                1,
+                &arms,
+                cfg,
+                &mut rng,
+                &alphabet,
+                pool,
+            );
+            let e2s = run_tier(
+                &mut serve,
+                &mut arm_serves,
+                if cfg.edit_two { cases } else { &[] },
+                stream,
+                &typist,
+                2,
+                &arms,
+                cfg,
+                &mut rng,
+                &alphabet,
+                pool,
+            );
+            for ((arm, e1), e2) in arms.iter().zip(e1s).zip(e2s) {
+                for (label, t) in [("E1", &e1), ("E2", &e2)] {
+                    println!(
+                        "{name} {} {label}: screen unavailable {} of {} at request positions {:?}",
+                        stream.label(),
+                        t.unavailable_at.len(),
+                        t.n,
+                        t.unavailable_at
+                            .iter()
+                            .take(5)
+                            .chain(t.unavailable_at.iter().rev().take(2))
+                            .collect::<Vec<_>>()
+                    );
+                }
+                rows.push(GrammarRow {
+                    name: name.to_string(),
+                    stream,
+                    baseline: arm.baseline,
+                    table: arm.table.as_ref().map(|(_, source)| source.clone()),
+                    counts: arm.counts.as_ref().map(|_| {
+                        cfg.counts
+                            .weights
+                            .as_ref()
+                            .and_then(|w| w.file_name())
+                            .map_or("default weights".to_string(), |f| {
+                                format!("weights {}", f.to_string_lossy())
+                            })
+                    }),
+                    population: population.clone(),
+                    accepted_corpus: accepted.iter().filter(|(_, c)| *c).count(),
+                    accepted_stem: accepted.iter().filter(|(_, c)| !*c).count(),
+                    e1,
+                    e2,
+                    load_start: load_start.clone(),
+                    load_end: load_one_minute(),
+                });
+            }
         }
     }
     rows
@@ -1212,10 +1584,16 @@ fn main_commit() -> String {
 
 /// What marks a row that is not the main run.
 fn arm_label(r: &GrammarRow) -> String {
-    match (&r.table, r.baseline) {
-        (Some(source), _) => format!(" [table {source}]"),
-        (None, true) => " [phonetic: false]".to_string(),
-        (None, false) => String::new(),
+    let arm = match (&r.table, &r.counts, r.baseline) {
+        (Some(source), _, _) => format!(" [table {source}]"),
+        (None, Some(weights), _) => format!(" [counts, {weights}]"),
+        (None, None, true) => " [phonetic: false]".to_string(),
+        (None, None, false) => String::new(),
+    };
+    if r.population.is_empty() {
+        arm
+    } else {
+        format!("{arm} ({} words)", r.population)
     }
 }
 
@@ -1282,7 +1660,12 @@ fn table_comparison(rows: &[GrammarRow]) -> String {
     let mut out = String::new();
     for with in rows.iter().filter(|r| r.table.is_some()) {
         let Some(without) = rows.iter().find(|r| {
-            r.name == with.name && r.stream == with.stream && r.table.is_none() && !r.baseline
+            r.name == with.name
+                && r.stream == with.stream
+                && r.population == with.population
+                && r.table.is_none()
+                && r.counts.is_none()
+                && !r.baseline
         }) else {
             continue;
         };
@@ -1313,7 +1696,12 @@ fn table_comparison(rows: &[GrammarRow]) -> String {
     out += "\n### Paired differences, with table minus without\n\n| grammar | stream | edits | paired typos | top-1 diff pts (95% CI) | top-1 SE of each arm | top-5 gained / lost | p50 change | stopped on deadline or work cap (without / with) | edits made per request (with) | tried per request (without / with) | judged |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n";
     for with in rows.iter().filter(|r| r.table.is_some()) {
         let Some(without) = rows.iter().find(|r| {
-            r.name == with.name && r.stream == with.stream && r.table.is_none() && !r.baseline
+            r.name == with.name
+                && r.stream == with.stream
+                && r.population == with.population
+                && r.table.is_none()
+                && r.counts.is_none()
+                && !r.baseline
         }) else {
             continue;
         };
@@ -1329,6 +1717,124 @@ fn table_comparison(rows: &[GrammarRow]) -> String {
     }
     format!(
         "\n## Keyboard cost table against none\n\nEach typo was asked of every arm back to back, in rotating order, each arm in its own `serve` session (a shared session lets the arm that asks first pay for every verification and the rest read them from the verdict cache),  once without a `costTable` and once with the table of the layout the `keyboard` stream types on (QWERTY: en-windows; AZERTY: fr-windows; no table for Tamil99). Judge a row only when both deadline rates are about 0%: a search the deadline cut short loses candidates in a load-dependent way.\n\n| grammar | stream | edits | typos | top-1 without | top-1 with | top-5 without | top-5 with | p50 ms without | p50 ms with | p50 change | deadline without | deadline with |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n{out}"
+    )
+}
+
+/// Hits of one arm per typo index: `(top-1, top-5)`.
+fn hits(t: &Tier) -> std::collections::HashMap<usize, (bool, bool)> {
+    t.per_typo.iter().map(|p| (p.0, (p.1, p.2))).collect()
+}
+
+/// A paired comparison of one hit measure over the typos both arms answered: how many got better, how many worse, the mean difference in points with its 95% interval (normal, from the paired differences), and the smallest true difference this sample could show at 95% confidence and 80% power, `(1.96 + 0.84) * sqrt(discordant share / n)`.
+fn paired_counts(a: &[bool], b: &[bool]) -> (usize, usize, f64, f64, f64, f64) {
+    let n = a.len() as f64;
+    let better = a.iter().zip(b).filter(|(x, y)| !**x && **y).count();
+    let worse = a.iter().zip(b).filter(|(x, y)| **x && !**y).count();
+    let mean = 100.0 * (better as f64 - worse as f64) / n.max(1.0);
+    // Variance of the paired difference: E[d^2] - mean^2, with d in {-1, 0, 1}.
+    let var = ((better + worse) as f64 / n.max(1.0)
+        - ((better as f64 - worse as f64) / n.max(1.0)).powi(2))
+        * n
+        / (n - 1.0).max(1.0);
+    let half = 196.0 * (var / n.max(1.0)).sqrt();
+    let mdd = 280.0 * (((better + worse) as f64 / n.max(1.0)) / n.max(1.0)).sqrt();
+    (better, worse, mean, mean - half, mean + half, mdd)
+}
+
+/// For each counts run, its numbers beside the same grammar, stream, population and edits without counts, both arms asked each typo back to back: top-1 and top-5 as counts and percentages, the paired comparison, requests with no suggestion, and time per request p50 and p95.
+fn counts_comparison(rows: &[GrammarRow]) -> String {
+    let mut lines = String::new();
+    let mut detectable = String::new();
+    for with in rows.iter().filter(|r| r.counts.is_some()) {
+        let Some(without) = rows.iter().find(|r| {
+            r.name == with.name
+                && r.stream == with.stream
+                && r.population == with.population
+                && r.table.is_none()
+                && r.counts.is_none()
+                && !r.baseline
+        }) else {
+            continue;
+        };
+        let stream = format!(
+            "{}{}",
+            with.stream.label(),
+            if with.population.is_empty() {
+                String::new()
+            } else {
+                format!(" ({} words)", with.population)
+            }
+        );
+        for (label, a, b) in [("1", &without.e1, &with.e1), ("2", &without.e2, &with.e2)] {
+            if a.n == 0 && b.n == 0 {
+                continue;
+            }
+            let (ha, hb) = (hits(a), hits(b));
+            let mut idx: Vec<usize> = ha.keys().filter(|k| hb.contains_key(k)).copied().collect();
+            idx.sort_unstable();
+            let n = idx.len();
+            let top1 = paired_counts(
+                &idx.iter().map(|i| ha[i].0).collect::<Vec<_>>(),
+                &idx.iter().map(|i| hb[i].0).collect::<Vec<_>>(),
+            );
+            let top5 = paired_counts(
+                &idx.iter().map(|i| ha[i].1).collect::<Vec<_>>(),
+                &idx.iter().map(|i| hb[i].1).collect::<Vec<_>>(),
+            );
+            let ms = |t: &Tier, p: f64| {
+                let mut v: Vec<f64> = t.per_typo.iter().map(|x| x.3).collect();
+                v.sort_by(|x, y| x.partial_cmp(y).unwrap());
+                percentile(&v, p)
+            };
+            let cell = |hits: usize, t: &Tier| format!("{hits} ({})", pct(hits, t.n));
+            let paired = |p: (usize, usize, f64, f64, f64, f64)| {
+                format!(
+                    "{} / {} ({:+.1} to {:+.1}), {:+.1}",
+                    p.0, p.1, p.3, p.4, p.2
+                )
+            };
+            lines += &format!(
+                "| {} | {stream} | {label} | {n} | {} | {} | {} | {} | {} | {} | {} / {} | {:.0} / {:.0} | {:.0} / {:.0} |\n",
+                with.name,
+                cell(a.top1, a),
+                cell(b.top1, b),
+                cell(a.top5, a),
+                cell(b.top5, b),
+                paired(top1),
+                paired(top5),
+                a.no_answer,
+                b.no_answer,
+                ms(a, 0.5),
+                ms(b, 0.5),
+                ms(a, 0.95),
+                ms(b, 0.95),
+            );
+            detectable += &format!(
+                "| {} | {stream} | {label} | {n} | {:.1} | {:.1} |\n",
+                with.name, top1.5, top5.5
+            );
+        }
+    }
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n## Counts against none (#1389)\n\nArm A has no counts. Arm B holds the counts document and, when named, the weights file; every other request field is the same. Each typo was asked of every arm back to back, in rotating order, each arm in its own `serve` session started and warmed before the first measured request. `top-1` and `top-5` are counts of typos with the target at rank 1 or in the first 5, with the percentage of that arm's answered typos. In the paired columns the first number is the typos that hit with counts and missed without (better), the second the reverse (worse), then the 95% interval of the mean difference in points (B minus A), then the mean. `no answer` is requests that returned no suggestion. Times are per request.\n\n| grammar | stream | edits | paired typos | A top-1 | B top-1 | A top-5 | B top-5 | top-1 better / worse (95% CI), diff | top-5 better / worse (95% CI), diff | no answer A / B | p50 ms A / B | p95 ms A / B |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n{lines}\n### Smallest difference each sample could show\n\nPoints of true top-1 or top-5 difference that a paired sample of this size and this discordance would detect with 95% confidence and 80% power: `2.8 * sqrt(discordant share / n)`.\n\n| grammar | stream | edits | paired typos | top-1 | top-5 |\n|---|---|---|---|---|---|\n{detectable}"
+    )
+}
+
+/// The split figures the counts runs recorded, as a table: figures only.
+fn counts_header(cfg: &CountsCfg) -> String {
+    let info = counts_info().lock().unwrap();
+    if info.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n## Split behind the counts runs (#1389)\n\nEvery word type of the language's list has its tokens dealt to training or held out by a seed and the word alone; typo targets are drawn from held-out words only, `unseen` when no token of the word is in training and `seen` when some are. Held-out types are dealt to a tuning part or the report part; the targets of this run are from the part named. Seed {}, {}% of tokens held out, {}% of held-out types in the tuning part.\n\n| grammar | training tokens | training types / held-out types | held-out tokens | targets from | held-out types in tune part / report part | accepted targets |\n|---|---|---|---|---|---|---|\n{}\n",
+        cfg.split_seed,
+        cfg.held_out_pct,
+        cfg.tune_pct,
+        info.join("\n")
     )
 }
 
@@ -1399,6 +1905,8 @@ fn render(rows: &[GrammarRow], cfg: &Config) -> String {
         }
     }
     out += &table_comparison(rows);
+    out += &counts_comparison(rows);
+    out += &counts_header(&cfg.counts);
     out
 }
 
@@ -1411,18 +1919,22 @@ fn out_dir() -> PathBuf {
 }
 
 /// The gate: after the warm-up request the screen backed every request of the grammar, no request went unanswered, and the screen rejected candidates at both edit distances.
-fn screen_works(r: &GrammarRow) -> bool {
+fn screen_works(r: &GrammarRow, edit_one: bool, edit_two: bool) -> bool {
     if r.stream != Stream::Uniform {
         return true;
     }
-    [&r.e1, &r.e2].iter().all(|t| {
-        t.n > 0
-            && t.skipped == 0
-            && t.screen_used == t.n
-            && t.screen_refused == 0
-            && t.unavailable_at.is_empty()
-            && t.screened_out > 0
-    })
+    [(&r.e1, edit_one), (&r.e2, edit_two)]
+        .iter()
+        .filter(|(_, run)| *run)
+        .map(|(t, _)| t)
+        .all(|t| {
+            t.n > 0
+                && t.skipped == 0
+                && t.screen_used == t.n
+                && t.screen_refused == 0
+                && t.unavailable_at.is_empty()
+                && t.screened_out > 0
+        })
 }
 
 #[test]
@@ -1440,8 +1952,10 @@ fn speller_measure_harness_runs_on_the_fixture_grammar() {
         keyboard: None,
         table: true,
         unit_table: false,
+        edit_one: true,
         edit_two: true,
         max_candidates: 0,
+        counts: CountsCfg::default(),
     };
     let real = parse_real_typos(
         "# comment\nkt\tkat\t#_del1\nkaat\tkat\t#_add1\ntkaa\ttaka\t#_trans\nnone\ttaka\n",
@@ -1468,7 +1982,10 @@ fn speller_measure_harness_runs_on_the_fixture_grammar() {
     let row = by(Stream::Uniform);
     assert_eq!(row.accepted_corpus, 6, "every fixture word is accepted");
     assert!(row.e1.n > 0 && row.e2.n > 0);
-    assert!(screen_works(row), "the screen backs every E1 answer");
+    assert!(
+        screen_works(row, true, true),
+        "the screen backs every E1 answer"
+    );
     assert!(by(Stream::Real).e1.n > 0, "recorded typos are replayed");
     assert!(by(Stream::Real).e1.by_tag.contains_key("_del1"));
     // The fixture alphabet is a, t, k: only the independent table swaps (t/d, k/g, aa/a make words outside it, so are not rejected by the grammar).
@@ -1497,8 +2014,10 @@ fn tamil99_has_no_table_arm_and_has_sign_keys() {
         keyboard: None,
         table: true,
         unit_table: false,
+        edit_one: true,
         edit_two: true,
         max_candidates: 0,
+        counts: CountsCfg::default(),
     };
     assert!(keyboard_table(&cfg, "tam").is_none());
     assert!(keyboard_table(&cfg, "swh").is_some());
@@ -1552,8 +2071,10 @@ fn real_stream_runs_only_on_the_sme_tag() {
         keyboard: None,
         table: false,
         unit_table: false,
+        edit_one: true,
         edit_two: true,
         max_candidates: 0,
+        counts: CountsCfg::default(),
     };
     let real = parse_real_typos("kt\tkat\t#_del1\n");
     let rows = measure(
@@ -1675,8 +2196,10 @@ fn keyboard_stream_repeats_its_numbers_for_a_seed() {
             keyboard: keyboard.map(str::to_string),
             table: false,
             unit_table: false,
+            edit_one: true,
             edit_two: true,
             max_candidates: 0,
+            counts: CountsCfg::default(),
         };
         measure(
             "fixture",
@@ -1701,6 +2224,173 @@ fn keyboard_stream_repeats_its_numbers_for_a_seed() {
     assert!(run(11, Some("azerty")).iter().any(|t| t.0 > 0));
 }
 
+/// 2,000 invented word types with counts 1 to 40.
+fn invented_types() -> Vec<(String, u64)> {
+    (0..2000u64)
+        .map(|i| (format!("w{i:04}x"), 1 + (i * 7919) % 40))
+        .collect()
+}
+
+#[test]
+fn split_repeats_and_deals_every_token_once() {
+    let types = invented_types();
+    let cfg = CountsCfg::default();
+    let a = split_types(&types, &cfg);
+    let b = split_types(&types, &cfg);
+    assert_eq!(
+        (&a.train, &a.unseen, &a.seen),
+        (&b.train, &b.unseen, &b.seen),
+        "the same seed gives the same split"
+    );
+    let total: u64 = types.iter().map(|(_, c)| c).sum();
+    let train: u64 = a.train.iter().map(|(_, c)| c).sum();
+    assert_eq!(train + a.held_tokens, total, "every token is dealt once");
+    let share = 100.0 * a.held_tokens as f64 / total as f64;
+    assert!((share - 20.0).abs() < 2.0, "held-out share {share}");
+    let other = split_types(
+        &types,
+        &CountsCfg {
+            split_seed: 7,
+            ..cfg.clone()
+        },
+    );
+    assert_ne!(a.train, other.train, "another seed gives another split");
+    // File order does not matter.
+    let mut reversed = types.clone();
+    reversed.reverse();
+    assert_eq!(a.train.len(), split_types(&reversed, &cfg).train.len());
+}
+
+#[test]
+fn tune_and_report_targets_share_no_word_and_seen_has_a_training_token() {
+    let types = invented_types();
+    let tune = split_types(
+        &types,
+        &CountsCfg {
+            part: Part::Tune,
+            ..CountsCfg::default()
+        },
+    );
+    let report = split_types(&types, &CountsCfg::default());
+    let targets =
+        |s: &Split| -> HashSet<String> { s.unseen.iter().chain(&s.seen).cloned().collect() };
+    let (t, r) = (targets(&tune), targets(&report));
+    assert!(!t.is_empty() && !r.is_empty());
+    assert!(
+        t.is_disjoint(&r),
+        "a word is a tuning or a report target, never both"
+    );
+    assert_eq!(tune.tune_types + tune.report_types, tune.held_types);
+    assert_eq!(t.len(), tune.tune_types);
+    assert_eq!(r.len(), report.report_types);
+    let train: HashMap<&str, u64> = report.train.iter().map(|(w, c)| (w.as_str(), *c)).collect();
+    assert!(report
+        .unseen
+        .iter()
+        .all(|w| !train.contains_key(w.as_str())));
+    assert!(report.seen.iter().all(|w| train.contains_key(w.as_str())));
+    assert!(!report.unseen.is_empty() && !report.seen.is_empty());
+    // A target is a held-out word: it has at least one token in the list.
+    let listed: HashSet<&str> = types.iter().map(|(w, _)| w.as_str()).collect();
+    assert!(r.iter().all(|w| listed.contains(w.as_str())));
+}
+
+#[test]
+fn types_are_read_from_tsv_and_json() {
+    let dir = std::env::temp_dir().join(format!("speller-measure-types-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let tsv = dir.join("types.txt");
+    std::fs::write(&tsv, "form\tcount\nbb\t3\naa\t2\nbb\t1\nnocount\n").unwrap();
+    assert_eq!(
+        read_types(&tsv),
+        vec![("aa".to_string(), 2), ("bb".to_string(), 4)]
+    );
+    let json = dir.join("types.json");
+    std::fs::write(&json, r#"{"cc": 2.4, "dd": 0.2}"#).unwrap();
+    assert_eq!(
+        read_types(&json),
+        vec![("cc".to_string(), 2), ("dd".to_string(), 1)]
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn paired_counts_match_a_worked_example() {
+    // 10 typos: 3 better, 1 worse, 6 the same.
+    let a = [
+        false, false, false, true, true, true, false, true, false, true,
+    ];
+    let b = [
+        true, true, true, false, true, true, false, true, false, true,
+    ];
+    let (better, worse, mean, lo, hi, mdd) = paired_counts(&a, &b);
+    assert_eq!((better, worse), (3, 1));
+    assert!((mean - 20.0).abs() < 1e-9);
+    assert!(lo < mean && mean < hi);
+    // mdd = 2.8 * sqrt(0.4 / 10) in points
+    assert!((mdd - 280.0 * (0.04f64).sqrt()).abs() < 1e-9);
+    assert_eq!(paired_counts(&a, &a).0, 0);
+}
+
+#[test]
+fn counts_arm_runs_on_held_out_words_of_the_fixture() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let grammar = data.join("tests/data/speller_measure_fixture.xml");
+    let dir = std::env::temp_dir().join(format!("speller-measure-counts-{}", std::process::id()));
+    let cfg = Config {
+        accepted_words: 6,
+        min_len: 3,
+        max_len: 14,
+        timeout_ms: 5000,
+        seed: 7,
+        baseline: false,
+        keyboard: None,
+        table: false,
+        unit_table: false,
+        edit_one: true,
+        edit_two: true,
+        max_candidates: 0,
+        counts: CountsCfg {
+            split: Some(data.join("tests/data/speller_measure_fixture_types.txt")),
+            held_out_pct: 50,
+            tune_pct: 0,
+            dir: Some(dir.clone()),
+            ..CountsCfg::default()
+        },
+    };
+    let rows = measure(
+        "fixture",
+        &grammar,
+        None,
+        &cfg,
+        uniform_pool,
+        &[Stream::Uniform],
+        None,
+        "swh",
+    );
+    let with = |counts: bool, pop: &str| {
+        rows.iter()
+            .find(|r| r.counts.is_some() == counts && r.population == pop)
+            .unwrap_or_else(|| panic!("row counts={counts} {pop}"))
+    };
+    for pop in ["unseen", "seen"] {
+        assert_eq!(
+            with(false, pop).e1.n,
+            with(true, pop).e1.n,
+            "both arms answer the same typos"
+        );
+    }
+    assert!(
+        with(true, "seen").e1.n + with(true, "unseen").e1.n > 0,
+        "some held-out word made a typo"
+    );
+    let text = render(&rows, &cfg);
+    assert!(text.contains("## Counts against none (#1389)"));
+    assert!(text.contains("## Split behind the counts runs (#1389)"));
+    assert!(text.contains("[counts, default weights]"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[test]
 fn stream_names_parse() {
     assert_eq!(Stream::parse_list("all").len(), 6);
@@ -1711,7 +2401,7 @@ fn stream_names_parse() {
 }
 
 #[test]
-#[ignore = "lane measurement of local grammars; streams: SPELLER_MEASURE_STREAMS=uniform,own-pairs,phonetic,mixed,real,keyboard (keyboard layout: SPELLER_MEASURE_KEYBOARD=qwerty|azerty|tamil99; real fetches the typo list by rust/tools/fetch-sme-typos.ps1, or reads SPELLER_MEASURE_REAL_TYPOS; it skips with a message when neither works); SPELLER_MEASURE_BASELINE=1 also runs every stream with phonetic: false; SPELLER_MEASURE_TABLE=1 also asks every typo with the keyboard cost table of the stream's layout (not for tamil99), request by request beside the run without; SPELLER_MEASURE_NO_DEADLINE=1 sets the 10 s request timeout (the most the engine allows); real runs only on a grammar whose language tag is sme, as name or name@lang; runner: SPELLER_MEASURE=tam=<fwdata>,swh=<fwdata>,sme=<fwdata>:<words.tsv> rust/tools/pg.ps1 -Mode test -Package pg-cli -Filter speller_measure_rig --features pg-cli/foma-tools -- --ignored"]
+#[ignore = "lane measurement of local grammars; counts arm (#1389): SPELLER_MEASURE_SPLIT=<types file: word<TAB>count rows or a JSON object> deals every token to training or held out (SPELLER_MEASURE_SPLIT_SEED, SPELLER_MEASURE_HELD_OUT_PCT, SPELLER_MEASURE_TUNE_PCT, SPELLER_MEASURE_SPLIT_PART=report|tune), draws targets from held-out words only and adds an arm with the counts of the training part (built by the binary under test), SPELLER_MEASURE_COUNTS_FROM=<document> uses a ready document, SPELLER_MEASURE_WEIGHTS=<toml> is sent with the counts arm only; streams: SPELLER_MEASURE_STREAMS=uniform,own-pairs,phonetic,mixed,real,keyboard (keyboard layout: SPELLER_MEASURE_KEYBOARD=qwerty|azerty|tamil99; real fetches the typo list by rust/tools/fetch-sme-typos.ps1, or reads SPELLER_MEASURE_REAL_TYPOS; it skips with a message when neither works); SPELLER_MEASURE_BASELINE=1 also runs every stream with phonetic: false; SPELLER_MEASURE_TABLE=1 also asks every typo with the keyboard cost table of the stream's layout (not for tamil99), request by request beside the run without; SPELLER_MEASURE_NO_DEADLINE=1 sets the 10 s request timeout (the most the engine allows); real runs only on a grammar whose language tag is sme, as name or name@lang; runner: SPELLER_MEASURE=tam=<fwdata>,swh=<fwdata>,sme=<fwdata>:<words.tsv> rust/tools/pg.ps1 -Mode test -Package pg-cli -Filter speller_measure_rig --features pg-cli/foma-tools -- --ignored"]
 fn speller_measure_rig() {
     let spec = std::env::var("SPELLER_MEASURE").expect("SPELLER_MEASURE=name=path[:words.tsv],...");
     let cfg = Config::from_env();
@@ -1746,6 +2436,10 @@ fn speller_measure_rig() {
     std::fs::write(dir.join("speller-measure.md"), &table).unwrap();
     println!("{table}");
     for r in &rows {
-        assert!(screen_works(r), "the screen does not work on {}", r.name);
+        assert!(
+            screen_works(r, cfg.edit_one, cfg.edit_two),
+            "the screen does not work on {}",
+            r.name
+        );
     }
 }
