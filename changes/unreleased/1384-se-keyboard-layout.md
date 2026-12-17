@@ -1,1 +1,1 @@
-- The embedded CLDR layouts now include the Northern Sami keyboard `se-SE-windows` (CLDR release 42, generated from the pinned file); the language tag `se` selects it, so `keyboardCostTable` with `language: "se"` gives a table with the Sami letters (#1384).
+- The embedded CLDR layouts now include the Northern Sami keyboard `se-windows` (Sami Extended Norway, CLDR release 42, generated from the pinned file); the language tag `se` selects it, so `keyboardCostTable` with `language: "se"` gives a table with the Sami letters (#1384).

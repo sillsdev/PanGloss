@@ -128,7 +128,7 @@
       "layout": "nb-windows"
     },
     "se": {
-      "layout": "se-SE-windows"
+      "layout": "se-windows"
     },
     "da": {
       "layout": "da-windows"
@@ -219,9 +219,9 @@
     "pt-osx",
     "pt-windows",
     "ro-windows",
-    "se-SE-windows",
     "ru-osx",
     "ru-windows",
+    "se-windows",
     "sv-windows",
     "ta-windows",
     "te-windows",

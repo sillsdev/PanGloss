@@ -765,9 +765,10 @@ Test-Case 'a build-slot timeout is a TIMEOUT that names the wait, and real failu
     Assert-False ($detail -match 'clippy') 'a timeout must not blame the check'
 }
 
-Test-Case 'motif_contract runs with foma-tools when pg-cli or pg-service changed, once, and not otherwise (#1346)' {
+Test-Case 'motif_contract runs with foma-tools when pg-cli, pg-keyboard or pg-service changed, once, and not otherwise (#1346)' {
     $cli = Get-PrelandMotifContractGate -ChangedPaths @('rust/crates/pg-cli/src/main.rs')
     Assert-True $cli.Run 'pg-cli change'
+    Assert-True (Get-PrelandMotifContractGate -ChangedPaths @('rust/crates/pg-keyboard/data/layouts.json')).Run 'pg-keyboard change'
     Assert-True (Get-PrelandMotifContractGate -ChangedPaths @('rust/crates/pg-service/src/lib.rs')).Run 'pg-service change'
     Assert-False (Get-PrelandMotifContractGate -ChangedPaths @('rust/crates/pg-parse/src/lib.rs', 'docs/a.md')).Run 'unrelated change'
     Assert-True (Get-PrelandMotifContractGate -ChangedPaths @() -ForceReason 'forced by -All').Run 'forced'

@@ -1964,6 +1964,10 @@
                     "name": "Russian"
                   },
                   {
+                    "id": "se-windows",
+                    "name": "Sami Extended Norway"
+                  },
+                  {
                     "id": "sv-windows",
                     "name": "Swedish"
                   },
