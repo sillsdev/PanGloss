@@ -233,7 +233,9 @@ fn north_sami_letters_have_keys_in_the_se_layout() {
     let l = layout("se-SE-windows").unwrap();
     for letter in ["á", "č", "đ", "ŋ", "š", "ŧ", "ž"] {
         assert!(
-            l.layers.values().any(|keys| keys.values().any(|v| v == letter)),
+            l.layers
+                .values()
+                .any(|keys| keys.values().any(|v| v == letter)),
             "{letter} has no key in se-SE-windows"
         );
     }
