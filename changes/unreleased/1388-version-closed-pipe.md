@@ -1,1 +1,0 @@
-- `pangloss --version` no longer fails now and then when its reader stops after the first line (`pangloss --version | head -n 1` could exit 141). Any other write error, such as a full disk, is reported and exits 1 (#1388)

@@ -1,1 +1,0 @@
-- `suggest` group replies (`results[].weights`, in both `partial` and final `result` frames) now report `{ "language": "...", "sha": "..." }` naming the `pangloss-suggest-weights/v1` file actually used (for example `"default"` for the built-in default or a custom/per-language file's tag) and the lowercase hex SHA-256 of its raw TOML bytes (#1384).

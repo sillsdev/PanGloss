@@ -1,1 +1,0 @@
-- `suggest` offers the words a person accepted and the FieldWorks `correct` marks as suggestions, ranked with the grammar's by kind, edits and cost, each with a `source` of `wordlist` or `fieldworks`; ignored and incorrect words are never offered (#1328)

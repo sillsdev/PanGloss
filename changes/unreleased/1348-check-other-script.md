@@ -1,1 +1,0 @@
-- `check` answers `other-script` for a word the language rejects when every letter is in a script the grammar does not use and at least one has no look-alike letter, so an app no longer needs its own filter for foreign-script words; digits, punctuation and combining marks do not count as letters, and a word that mixes scripts keeps its status (#1348)

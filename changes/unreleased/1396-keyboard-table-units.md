@@ -1,1 +1,0 @@
-- Kannada vowel sign `ೋ` (U+0CCB) stays a single edit unit in both `suggest` and `kn-windows` keyboard cost tables, and `.kmx` keys whose only rules depend on an earlier context fall back to their US key while deadkey and `nul` keys stay unmapped (#1396).
