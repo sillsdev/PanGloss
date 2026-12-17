@@ -200,22 +200,22 @@ impl ShapeCounts {
         }
         let seq_vec_delta = if self.seqs.len() + new_seqs > self.seqs.capacity() {
             let next_cap = (self.seqs.capacity() * 2)
-                .max(self.seqs.len() + new_seqs)
+                .max((self.seqs.len() + new_seqs).next_power_of_two())
                 .max(4);
             (next_cap - self.seqs.capacity()) * std::mem::size_of::<Box<[u32]>>()
         } else {
             0
         };
-        let seq_map_delta = if new_seqs > 0 {
-            let next_cap = (self.seq_ids.capacity() * 2)
-                .max(self.seq_ids.len() + new_seqs)
-                .max(8)
-                + 4;
-            next_cap.saturating_sub(self.seq_ids.capacity())
-                * (std::mem::size_of::<(Box<[u32]>, u32)>() + 1)
-        } else {
-            0
-        };
+        let seq_map_delta =
+            if new_seqs > 0 && self.seq_ids.len() + new_seqs > self.seq_ids.capacity() {
+                let next_cap = (self.seq_ids.capacity() * 2)
+                    .max((self.seq_ids.len() + new_seqs) * 2)
+                    .max(8);
+                next_cap.saturating_sub(self.seq_ids.capacity())
+                    * (std::mem::size_of::<(Box<[u32]>, u32)>() + 1)
+            } else {
+                0
+            };
         seq_vec_delta + seq_map_delta + new_seq_data + new_rows * 24
     }
 

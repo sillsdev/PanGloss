@@ -879,26 +879,39 @@ impl Documents {
         };
 
         let current_rev = session.lexicon_revision();
-        let mut doc = match self.docs.remove(doc_id) {
+        let (existed, mut doc) = match self.docs.remove(doc_id) {
             Some(mut existing) => {
                 self.bytes -= existing.bytes();
                 if existing.revision != current_rev {
                     existing.invalidate_for_revision(current_rev);
                 }
-                existing
+                (true, existing)
             }
-            None => DocumentCounts::new(doc_id, current_rev),
+            None => (false, DocumentCounts::new(doc_id, current_rev)),
         };
         let other_docs_bytes = self.bytes;
 
-        let mut added: BTreeMap<String, u32> = BTreeMap::new();
-        for (word, delta) in net {
-            if delta < 0 {
-                doc.remove_occurrences(&word, (-delta) as u32)?;
-            } else if delta > 0 {
-                added.insert(word, delta as u32);
+        let remove_res: Result<BTreeMap<String, u32>, LiveError> = (|| {
+            let mut added = BTreeMap::new();
+            for (word, delta) in net {
+                if delta < 0 {
+                    doc.remove_occurrences(&word, (-delta) as u32)?;
+                } else if delta > 0 {
+                    added.insert(word, delta as u32);
+                }
             }
-        }
+            Ok(added)
+        })();
+        let added = match remove_res {
+            Ok(added) => added,
+            Err(err) => {
+                if existed {
+                    self.bytes += doc.bytes();
+                    self.docs.insert(doc_id.to_string(), doc);
+                }
+                return Err(err);
+            }
+        };
 
         self.apply_additions(
             &mut doc,

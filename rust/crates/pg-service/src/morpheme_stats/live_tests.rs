@@ -575,3 +575,19 @@ fn lexicon_revision_change_triggers_recount_and_steps_back_to_complete() {
         before_bytes
     );
 }
+
+#[test]
+fn shape_additional_bytes_bounds_actual_growth_for_multi_sequence_burst() {
+    let mut shape = ShapeCounts::new();
+    let seqs: Vec<Vec<u32>> = (0..10).map(|i| vec![i, i + 1]).collect();
+    let predicted = shape.additional_bytes(seqs.iter().map(|s| (0, Some(0), s.as_slice())));
+    let before = shape.tracked_bytes();
+    for s in &seqs {
+        shape.add_single(0, Some(0), s, 1);
+    }
+    let actual_delta = shape.tracked_bytes() - before;
+    assert!(
+        predicted >= actual_delta,
+        "predicted {predicted} < actual {actual_delta}"
+    );
+}
