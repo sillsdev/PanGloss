@@ -32,8 +32,8 @@ const EXPECTED = {
 };
 const LEGACY = ["candidateClasses", "disambiguatingForms", "applyUserLexicon"];
 
-function checkGeneratedWasmApi(root) {
-  const pkg = path.join(root, "crates/pg-wasm/pkg");
+function checkGeneratedWasmApi(root, pkgDir) {
+  const pkg = pkgDir ? path.resolve(pkgDir) : path.join(root, "crates/pg-wasm/pkg");
   const jsPath = path.join(pkg, "pg_wasm.js");
   const dtsPath = path.join(pkg, "pg_wasm.d.ts");
   const wasmPath = path.join(pkg, "pg_wasm_bg.wasm");
@@ -78,6 +78,6 @@ function checkGeneratedWasmApi(root) {
 module.exports = { checkGeneratedWasmApi };
 
 if (require.main === module) {
-  checkGeneratedWasmApi(path.resolve(__dirname, ".."));
+  checkGeneratedWasmApi(path.resolve(__dirname, ".."), process.argv[2]);
   console.log("WASM generated JS/.d.ts API: PASS");
 }
