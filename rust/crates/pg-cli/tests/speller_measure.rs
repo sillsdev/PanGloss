@@ -1098,6 +1098,12 @@ fn run_tier(
         let Some(typo) = typo else { continue };
         // The arms alternate who goes first, so load drift and warm-up fall on both equally.
         asked += 1;
+        if asked % 250 == 0 {
+            println!(
+                "progress: {} edits {edits}: {asked} typos asked",
+                stream.name()
+            );
+        }
         let mut order: Vec<usize> = (0..arms.len()).collect();
         order.rotate_left(asked % arms.len());
         for i in order {
@@ -1757,6 +1763,9 @@ fn counts_comparison(rows: &[GrammarRow]) -> String {
             }
         );
         for (label, a, b) in [("1", &without.e1, &with.e1), ("2", &without.e2, &with.e2)] {
+            if a.n == 0 && b.n == 0 {
+                continue;
+            }
             let (ha, hb) = (hits(a), hits(b));
             let mut idx: Vec<usize> = ha.keys().filter(|k| hb.contains_key(k)).copied().collect();
             idx.sort_unstable();
@@ -1907,18 +1916,22 @@ fn out_dir() -> PathBuf {
 }
 
 /// The gate: after the warm-up request the screen backed every request of the grammar, no request went unanswered, and the screen rejected candidates at both edit distances.
-fn screen_works(r: &GrammarRow) -> bool {
+fn screen_works(r: &GrammarRow, edit_two: bool) -> bool {
     if r.stream != Stream::Uniform {
         return true;
     }
-    [&r.e1, &r.e2].iter().all(|t| {
-        t.n > 0
-            && t.skipped == 0
-            && t.screen_used == t.n
-            && t.screen_refused == 0
-            && t.unavailable_at.is_empty()
-            && t.screened_out > 0
-    })
+    [(&r.e1, true), (&r.e2, edit_two)]
+        .iter()
+        .filter(|(_, run)| *run)
+        .map(|(t, _)| t)
+        .all(|t| {
+            t.n > 0
+                && t.skipped == 0
+                && t.screen_used == t.n
+                && t.screen_refused == 0
+                && t.unavailable_at.is_empty()
+                && t.screened_out > 0
+        })
 }
 
 #[test]
@@ -1965,7 +1978,7 @@ fn speller_measure_harness_runs_on_the_fixture_grammar() {
     let row = by(Stream::Uniform);
     assert_eq!(row.accepted_corpus, 6, "every fixture word is accepted");
     assert!(row.e1.n > 0 && row.e2.n > 0);
-    assert!(screen_works(row), "the screen backs every E1 answer");
+    assert!(screen_works(row, true), "the screen backs every E1 answer");
     assert!(by(Stream::Real).e1.n > 0, "recorded typos are replayed");
     assert!(by(Stream::Real).e1.by_tag.contains_key("_del1"));
     // The fixture alphabet is a, t, k: only the independent table swaps (t/d, k/g, aa/a make words outside it, so are not rejected by the grammar).
@@ -2412,6 +2425,10 @@ fn speller_measure_rig() {
     std::fs::write(dir.join("speller-measure.md"), &table).unwrap();
     println!("{table}");
     for r in &rows {
-        assert!(screen_works(r), "the screen does not work on {}", r.name);
+        assert!(
+            screen_works(r, cfg.edit_two),
+            "the screen does not work on {}",
+            r.name
+        );
     }
 }
