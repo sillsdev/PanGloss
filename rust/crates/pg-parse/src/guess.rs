@@ -437,16 +437,34 @@ pub fn lexical_guess(
     out
 }
 
+/// One stem text a wildcard guess tries.
+struct GuessStem {
+    text: String,
+    shape: pg_shape::Shape,
+    /// The stem keeps segments an unapplied deletion rule may reinsert.
+    hidden: bool,
+}
+
+/// How many of the analysis word's `optional` reinsertable segments, counted from its end, each stem keeps: none first (the visible stem), then the last one, two and three, as far as the word has them. Without `keeping_hidden` only the visible stem is tried.
+fn kept_counts(optional: usize, keeping_hidden: bool) -> Vec<usize> {
+    let most = if keeping_hidden { optional.min(3) } else { 0 };
+    (0..=most).collect()
+}
+
 /// One analysis word's wildcard guess: the stem text its whole shape renders to, then one rerooted word per class whose stratum is the word's, built only as the caller asks for it.
 ///
 /// The pattern is a single iterative segment node, `[Any]+`: the same matcher and rendering as [`lexical_guess`], so the stem text is what an authored `[Any]*` would give, less the empty stem. A class's stratum must be the analysis word's, as for a real root, so the rendering table and the table the stem is read back with are one.
 pub(crate) struct WildcardGuess<'a> {
     aw: &'a Word,
     roots: &'a [SuppliedRootData],
-    stem: Option<(String, pg_shape::Shape)>,
+    /// The stem texts to try, the visible one first: then the visible one with each choice of the segments an unapplied deletion rule may reinsert.
+    stems: Vec<GuessStem>,
+    variant: usize,
     next: usize,
     /// The stem and realization id of the root the last yielded word used.
     pub(crate) last: Option<(String, String)>,
+    /// The last yielded word kept hidden segments.
+    pub(crate) last_hidden: bool,
     /// Classes of the word's stratum that could not be tried because the rendered stem does not segment in its table.
     pub(crate) unwritable: usize,
     /// The analysis word carried segments an unapplied deletion rule may reinsert, and the stem leaves them out.
@@ -459,6 +477,7 @@ impl<'a> WildcardGuess<'a> {
         roots: &'a [SuppliedRootData],
         aw: &'a Word,
         surface: &str,
+        hidden_stem: Option<&crate::overlay::StemFilter>,
         trace: &dyn TraceSink,
         parent: TraceHandle,
     ) -> Self {
@@ -469,11 +488,11 @@ impl<'a> WildcardGuess<'a> {
             None
         };
         let table = &g.char_tables[g.strata[aw.stratum.0 as usize].table.0 as usize];
-        let mut input_nodes = nodes_of(&aw.shape, table, g.phon_features.len());
-        // Segments an unapplied deletion rule reinserts are optional: a stem is what the word shows, not what a rule might hide.
-        let before = input_nodes.len();
-        input_nodes.retain(|node| !node.optional);
-        let hidden_left_out = input_nodes.len() < before;
+        let all_nodes = nodes_of(&aw.shape, table, g.phon_features.len());
+        let optional: Vec<usize> = (0..all_nodes.len())
+            .filter(|&i| all_nodes[i].optional)
+            .collect();
+        let hidden_left_out = !optional.is_empty();
         let any = GuessNode {
             kind: NodeKind::Segment,
             char_def: NO_CHAR_DEF,
@@ -483,19 +502,47 @@ impl<'a> WildcardGuess<'a> {
             iterative: true,
             deleted: false,
         };
-        let rendered = match_nodes_with_pattern(&input_nodes, std::slice::from_ref(&any))
-            .first()
-            .map(|m| render_match(table, m, GuessSpelling::as_typed(surface)))
-            .filter(|text| !text.is_empty());
         let eligible = roots.iter().filter(|r| Self::applies(r, aw)).count();
+        // The visible stem first, then the stems that keep the last one, two or three of the segments a deletion rule may reinsert: such a segment sits where the affix was taken off.
+        let n = optional.len();
         let mut unwritable = 0;
-        let stem = rendered.and_then(|text| match segment_with_features(g, table, &text) {
-            Ok(shape) => Some((text, shape)),
-            Err(_) => {
-                unwritable = eligible;
-                None
+        let mut stems: Vec<GuessStem> = Vec::new();
+        for kept in kept_counts(n, hidden_stem.is_some()) {
+            let hidden = kept > 0;
+            let nodes: Vec<GuessNode> = all_nodes
+                .iter()
+                .enumerate()
+                .filter(|(i, node)| {
+                    !node.optional
+                        || optional
+                            .iter()
+                            .position(|o| o == i)
+                            .is_some_and(|at| at + kept >= n)
+                })
+                .map(|(_, node)| node.clone())
+                .collect();
+            let rendered = match_nodes_with_pattern(&nodes, std::slice::from_ref(&any))
+                .first()
+                .map(|m| render_match(table, m, GuessSpelling::as_typed(surface)))
+                .filter(|text| !text.is_empty());
+            let Some(text) = rendered else { continue };
+            if hidden && !hidden_stem.is_some_and(|f| f.offers(&text)) {
+                continue;
             }
-        });
+            if stems.iter().any(|stem| stem.text == text) {
+                continue;
+            }
+            match segment_with_features(g, table, &text) {
+                Ok(shape) => stems.push(GuessStem {
+                    text,
+                    shape,
+                    hidden,
+                }),
+                Err(_) if !hidden => unwritable = eligible,
+                Err(_) => {}
+            }
+        }
+        let stem = stems.first();
         if let Some(lookup) = lookup.filter(|_| trace.captures_details()) {
             trace.complete_lexical_lookup(
                 lookup,
@@ -508,23 +555,32 @@ impl<'a> WildcardGuess<'a> {
         Self {
             aw,
             roots,
-            stem,
+            stems,
+            variant: 0,
             next: 0,
             last: None,
+            last_hidden: false,
             unwritable,
             hidden_left_out,
         }
     }
 
-    /// Classes this word has not yielded yet.
+    /// Syntheses this word has not yielded yet.
     pub(crate) fn remaining(&self) -> usize {
-        if self.stem.is_none() {
-            return 0;
-        }
-        self.roots[self.next..]
+        let per_stem = self
+            .roots
             .iter()
             .filter(|r| Self::applies(r, self.aw))
-            .count()
+            .count();
+        let left_here = self.roots[self.next.min(self.roots.len())..]
+            .iter()
+            .filter(|r| Self::applies(r, self.aw))
+            .count();
+        if self.variant >= self.stems.len() {
+            0
+        } else {
+            left_here + (self.stems.len() - self.variant - 1) * per_stem
+        }
     }
 
     /// A class applies to an analysis word of its stratum whose syntactic features it can unify with, the test a real
@@ -534,22 +590,41 @@ impl<'a> WildcardGuess<'a> {
     }
 }
 
-impl Iterator for WildcardGuess<'_> {
-    type Item = Word;
+impl WildcardGuess<'_> {
+    /// Moves past the stems that have no class left to try.
+    fn settle_variant(&mut self) {
+        while self.variant < self.stems.len()
+            && !self.roots[self.next.min(self.roots.len())..]
+                .iter()
+                .any(|r| Self::applies(r, self.aw))
+        {
+            self.variant += 1;
+            self.next = 0;
+        }
+    }
 
-    fn next(&mut self) -> Option<Word> {
-        let (text, shape) = self.stem.as_ref()?;
+    /// The next synthesis word, or none when every stem has been tried in every class.
+    pub(crate) fn next_word(&mut self) -> Option<Word> {
+        self.settle_variant();
+        let stem = self.stems.get(self.variant)?;
         while let Some(root) = self.roots.get(self.next) {
             self.next += 1;
             if !Self::applies(root, self.aw) {
                 continue;
             }
             let mut root = root.clone();
-            root.lexical_spelling.clone_from(text);
-            self.last = Some((text.clone(), root.realization_id.clone()));
-            return Some(supplied_word(self.aw, root, shape.clone()));
+            root.lexical_spelling.clone_from(&stem.text);
+            self.last = Some((stem.text.clone(), root.realization_id.clone()));
+            self.last_hidden = stem.hidden;
+            return Some(supplied_word(self.aw, root, stem.shape.clone()));
         }
         None
+    }
+
+    /// Whether the next word would keep hidden segments.
+    pub(crate) fn next_is_hidden(&mut self) -> bool {
+        self.settle_variant();
+        self.stems.get(self.variant).is_some_and(|stem| stem.hidden)
     }
 }
 

@@ -28,6 +28,8 @@ pub struct StemShape {
     /// Distinct characters seen, plus the two markers.
     vocabulary: f64,
     roots: usize,
+    /// How many roots end in each character (NFC).
+    finals: HashMap<char, u32>,
     min_symbol_cost: f64,
 }
 
@@ -52,6 +54,7 @@ impl StemShape {
             counts: HashMap::new(),
             vocabulary: 2.0,
             roots: 0,
+            finals: HashMap::new(),
             min_symbol_cost: 0.0,
         };
         let mut seen: HashSet<char> = HashSet::new();
@@ -85,6 +88,9 @@ impl StemShape {
                     shape.contexts.entry(context).or_insert((0, 0)).0 += 1;
                 }
             }
+            if let Some(last) = root.chars().last() {
+                *shape.finals.entry(last).or_insert(0) += 1;
+            }
             shape.roots += 1;
         }
         shape.min_symbol_cost = shape.least_symbol_cost();
@@ -117,6 +123,15 @@ impl StemShape {
     /// How many roots the model learned from.
     pub fn roots(&self) -> usize {
         self.roots
+    }
+
+    /// Whether at least `min_share` of the roots the model learned from end in `last` (NFC).
+    pub fn ends_roots(&self, last: char, min_share: f64) -> bool {
+        self.roots > 0
+            && self
+                .finals
+                .get(&last)
+                .is_some_and(|&n| f64::from(n) >= min_share * self.roots as f64)
     }
 
     /// Bytes the tables hold, counting each hash table at its capacity.

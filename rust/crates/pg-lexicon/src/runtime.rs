@@ -128,6 +128,9 @@ pub struct SuppliedLexiconRuntime {
     force_next_mutation_panic: AtomicBool,
 }
 
+/// A stem that keeps a segment a deletion rule may reinsert is tried only when it ends in a character at least this share of the grammar's roots end in.
+const HIDDEN_FINAL_SHARE: f64 = 0.05;
+
 impl SuppliedLexiconRuntime {
     pub fn new(grammar: Arc<Grammar>, grammar_source: &str) -> Result<Self, StructuredError> {
         Self::with_policy(grammar, grammar_source, pg_parse::EngineConfig::browser())
@@ -332,8 +335,16 @@ impl SuppliedLexiconRuntime {
             .and_then(|overlay| overlay.with_wildcards(&self.grammar, wildcards, max_synthesis))
             .map(|overlay| {
                 let grammar = Arc::clone(&self.grammar);
+                let shape = self.stem_shape();
                 // A reading's stem is the engine's own segments, already NFD.
-                overlay.offering(move |stem| crate::validate_shape(&grammar, stem).is_ok())
+                overlay
+                    .offering(move |stem| crate::validate_shape(&grammar, stem).is_ok())
+                    .keeping_hidden_when(move |stem| {
+                        use unicode_normalization::UnicodeNormalization;
+                        stem.nfc()
+                            .last()
+                            .is_some_and(|last| shape.ends_roots(last, HIDDEN_FINAL_SHARE))
+                    })
             })
             .map_err(|message| error("invalid_overlay", message))?;
         // The base parser of this revision compiled the rule cache; the wildcard parser reads the same one.

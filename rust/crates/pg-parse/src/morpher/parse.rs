@@ -493,6 +493,7 @@ impl Morpher {
             let mut settled_floor = 0usize;
             let mut settled_count = 0usize;
             let mut wildcard_tried = 0usize;
+            let mut hidden_tried = 0usize;
             let mut wildcard_not_tried = 0usize;
             let mut wildcard_unwritable = 0usize;
             let mut wildcard_hidden_left_out = false;
@@ -554,8 +555,17 @@ impl Morpher {
                     }
                 };
                 let mut authored_guesses = authored_guesses.into_iter();
-                let mut wildcard_guess = wildcards
-                    .map(|w| guess::WildcardGuess::new(g, &w.roots, aw, word, trace, root));
+                let mut wildcard_guess = wildcards.map(|w| {
+                    guess::WildcardGuess::new(
+                        g,
+                        &w.roots,
+                        aw,
+                        word,
+                        w.hidden_stem.as_ref(),
+                        trace,
+                        root,
+                    )
+                });
                 wildcard_unwritable += wildcard_guess.as_ref().map_or(0, |w| w.unwritable);
                 wildcard_hidden_left_out |=
                     wildcard_guess.as_ref().is_some_and(|w| w.hidden_left_out);
@@ -564,7 +574,14 @@ impl Morpher {
                     let synthesis_word = if let Some(word) = authored_guesses.next() {
                         word
                     } else if let Some(wild) = wildcard_guess.as_mut() {
-                        if wildcard_tried >= wildcards.map_or(usize::MAX, |w| w.max_synthesis) {
+                        let cap = wildcards.map_or(usize::MAX, |w| w.max_synthesis);
+                        if wild.next_is_hidden() {
+                            // Stems that keep hidden segments have a budget of their own, so they never cost the visible stems their tries.
+                            if hidden_tried >= cap {
+                                wildcard_not_tried += wild.remaining();
+                                break;
+                            }
+                        } else if wildcard_tried >= cap {
                             wildcard_not_tried += wild.remaining();
                             for (_, rest) in analysis_words.by_ref() {
                                 wildcard_not_tried += wildcards.map_or(0, |w| {
@@ -576,10 +593,14 @@ impl Morpher {
                             }
                             break 'words;
                         }
-                        let Some(word) = wild.next() else {
+                        let Some(word) = wild.next_word() else {
                             break;
                         };
-                        wildcard_tried += 1;
+                        if wild.last_hidden {
+                            hidden_tried += 1;
+                        } else {
+                            wildcard_tried += 1;
+                        }
                         current_key = wild.last.clone();
                         word
                     } else {

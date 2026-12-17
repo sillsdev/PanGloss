@@ -908,6 +908,46 @@ fn a_surface_deleted_segment_is_not_part_of_the_proposed_stem() {
     }
 }
 
+/// A root that holds a segment the surface deletes is offered when the grammar's own roots commonly end in the segment kept.
+#[test]
+fn a_stem_keeping_a_hidden_segment_is_offered_when_roots_end_like_it() {
+    let more = DELETION.replacen(
+        "</LexicalEntries>",
+        r#"<LexicalEntry id="e3" partOfSpeech="n"><Allomorphs><Allomorph id="a3"><PhoneticShape>pp</PhoneticShape></Allomorph></Allomorphs><MorphemeId>RPP</MorphemeId></LexicalEntry><LexicalEntry id="e4" partOfSpeech="n"><Allomorphs><Allomorph id="a4"><PhoneticShape>tp</PhoneticShape></Allomorph></Allomorphs><MorphemeId>RTP</MorphemeId></LexicalEntry></LexicalEntries>"#,
+        1,
+    );
+    assert_ne!(more, DELETION, "the fixture edit must apply");
+    let answer = one(&session(&more), "tip");
+    let stems: Vec<&str> = proposals(&answer)
+        .iter()
+        .map(|c| c["stem"].as_str().unwrap())
+        .collect();
+    assert!(stems.contains(&"taip"), "{answer}");
+    assert!(stems.contains(&"tip"), "{answer}");
+}
+
+/// A stem that keeps a hidden segment is a choice like any other: sent back as a preview with its class it gives the same parse.
+#[test]
+fn a_stem_keeping_a_hidden_segment_previews_back_to_the_word() {
+    let more = DELETION.replacen(
+        "</LexicalEntries>",
+        r#"<LexicalEntry id="e3" partOfSpeech="n"><Allomorphs><Allomorph id="a3"><PhoneticShape>pp</PhoneticShape></Allomorph></Allomorphs><MorphemeId>RPP</MorphemeId></LexicalEntry><LexicalEntry id="e4" partOfSpeech="n"><Allomorphs><Allomorph id="a4"><PhoneticShape>tp</PhoneticShape></Allomorph></Allomorphs><MorphemeId>RTP</MorphemeId></LexicalEntry></LexicalEntries>"#,
+        1,
+    );
+    let session = session(&more);
+    let answer = one(&session, "tip");
+    let kept = choices(&answer)
+        .into_iter()
+        .find(|choice| choice["stem"] == "taip")
+        .unwrap_or_else(|| panic!("no stem keeping the hidden segment: {answer}"));
+    let preview = ask(
+        &session,
+        "stems",
+        json!({"word": "tip", "stem": kept["stem"], "class": kept["class"]["id"]}),
+    );
+    assert_eq!(choices(&preview).len(), 1, "{preview}");
+}
+
 /// Where a segment has two spellings the stem is written the way the word was typed, and the stem previews back to it.
 #[test]
 fn a_proposed_stem_keeps_the_spelling_the_word_was_typed_in() {
