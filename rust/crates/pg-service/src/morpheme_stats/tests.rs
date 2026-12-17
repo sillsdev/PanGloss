@@ -127,24 +127,15 @@ fn the_score_of_keli_and_of_the_ambiguous_bolu_is_the_hand_computed_fraction() {
     let session = session();
     let stats = count(&session, &["bolu boluit boluitma keli kelesu\n"], 1).unwrap();
     let training = Training::load(&session, &stats).unwrap();
-    let readings = |word: &str| -> Vec<Vec<u32>> {
-        session
-            .check_word(
-                word,
-                &crate::CallCtx {
-                    cancel: &crate::CancelToken::new(),
-                    marks: None,
-                },
-            )
-            .structured
-            .iter()
-            .map(|r| r.morpheme_ids.clone())
-            .collect()
-    };
     let surprise = |word: &str| {
-        training
-            .penalty_surprise(readings(word).iter().map(Vec::as_slice))
-            .unwrap()
+        let verdict = session.check_word(
+            word,
+            &crate::CallCtx {
+                cancel: &crate::CancelToken::new(),
+                marks: None,
+            },
+        );
+        training.penalty_surprise(&verdict.structured, &[]).unwrap()
     };
     let close = |got: f64, want: f64| assert!((got - want).abs() < 1e-12, "{got} {want}");
     close(surprise("keli"), -(1133.0f64 / 6912.0).ln());

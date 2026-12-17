@@ -1,5 +1,7 @@
 //! Training counts a session holds to rank `suggest`: the loaded word-shape tables of one document.
 
+use std::collections::HashMap;
+
 use super::document::{KeyIds, MorphemeStats, SCHEMA, SCHEMA_VERSION, SPLIT_SCALE};
 use super::inventory::{Inventory, Role};
 use super::shape::{Shape, ShapeReading, ShapeRoot};
@@ -53,7 +55,9 @@ pub struct Training {
     id: u64,
     /// A hash of the document's content: two loads of the same document are equal.
     content: u64,
-    /// The class an Added stem is counted in: the shared "no class" class, or the unseen class.
+    /// Dense class id for each stem class key in the grammar's inventory.
+    class_ids: HashMap<String, u32>,
+    /// Fallback class for an Added stem whose analysis carries no known class: the shared "no class" class, or the unseen class.
     added_class: u32,
     shape: Shape,
     roles: Vec<Role>,
@@ -115,13 +119,19 @@ impl Training {
                 .hash(&mut hasher);
             hasher.finish()
         };
-        let added_class = ids
+        let class_ids: HashMap<String, u32> = ids
             .classes
             .iter()
-            .position(|key| key == super::inventory::NO_CLASS_KEY)
-            .map_or_else(|| shape.unseen_class(), |at| at as u32);
+            .enumerate()
+            .map(|(index, key)| (key.clone(), index as u32))
+            .collect();
+        let added_class = class_ids
+            .get(super::inventory::NO_CLASS_KEY)
+            .copied()
+            .unwrap_or_else(|| shape.unseen_class());
         Ok(Self {
             content,
+            class_ids,
             added_class,
             id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             shape,
@@ -154,42 +164,86 @@ impl Training {
         self.id
     }
 
-    /// `-ln` of the summed probability of a word's readings, as morpheme ordinals; `None` when none can be scored.
+    /// Dense class id for a stem class signature key, if the grammar has it.
+    pub fn class_id(&self, key: &str) -> Option<u32> {
+        self.class_ids.get(key).copied()
+    }
+
+    /// Active added stems per class in `session`'s supplied lexicon; empty when no stems are added.
+    pub fn added_roots(&self, session: &Session) -> Vec<u32> {
+        let Some(snapshot) = session.lexicon_snapshot() else {
+            return Vec::new();
+        };
+        let mut counts = vec![0u32; self.shape.lexicon().classes()];
+        let mut any = false;
+        for entry in snapshot.entries() {
+            if !matches!(entry.state, pg_lexicon::ValidationState::Active) {
+                continue;
+            }
+            for signature in &entry.signatures {
+                if let Some(&class) = self.class_ids.get(signature.as_str()) {
+                    counts[class as usize] = counts[class as usize].saturating_add(1);
+                    any = true;
+                }
+            }
+        }
+        if any {
+            counts
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// `-ln` of the summed probability of a word's readings with `added` active stems per class; `None` when none can be scored.
     pub fn penalty_surprise<'a>(
         &self,
-        readings: impl IntoIterator<Item = &'a [u32]>,
+        readings: impl IntoIterator<Item = &'a pg_parse::WordAnalysis>,
+        added: &[u32],
     ) -> Option<f64> {
         let owned: Vec<(Vec<ShapeRoot>, Vec<u32>)> = readings
             .into_iter()
-            .filter_map(|ids| self.reading_of(ids))
+            .filter_map(|analysis| self.reading_of(analysis))
             .collect();
         self.shape.word_surprise(
             owned
                 .iter()
                 .map(|(roots, affixes)| ShapeReading { roots, affixes }),
+            added,
         )
     }
 
-    /// What a word's counts add to its score, in cost units: its surprise at `weights.units_per_nat`. 0 for a word none of whose readings can be scored. A supplied (Added) root is scored with a root count of 0 in the shared no-class class, or in an unseen class when the grammar has no roots outside a stem class; a guessed root is never passed.
+    /// What a word's counts add to its score, in cost units: its surprise at `weights.units_per_nat`, or 0 when no reading can be scored. A supplied root scores with root count 0 in its stem class, and every active added stem counts in its class's size; a guessed root is never passed.
     pub fn penalty<'a>(
         &self,
-        readings: impl IntoIterator<Item = &'a [u32]>,
+        readings: impl IntoIterator<Item = &'a pg_parse::WordAnalysis>,
+        added: &[u32],
         weights: &Frequency,
     ) -> u64 {
-        self.penalty_surprise(readings).map_or(0, |nats| {
+        self.penalty_surprise(readings, added).map_or(0, |nats| {
             (nats.max(0.0) * weights.units_per_nat)
                 .round()
                 .min(f64::from(u32::MAX)) as u64
         })
     }
 
-    fn reading_of(&self, ids: &[u32]) -> Option<(Vec<ShapeRoot>, Vec<u32>)> {
+    fn added_class_of(&self, root: Option<&pg_parse::SuppliedRoot>) -> u32 {
+        root.and_then(|supplied| supplied.realization_id.rsplit_once(':'))
+            .and_then(|(_, signature)| self.class_ids.get(signature).copied())
+            .unwrap_or(self.added_class)
+    }
+
+    fn reading_of(&self, analysis: &pg_parse::WordAnalysis) -> Option<(Vec<ShapeRoot>, Vec<u32>)> {
         let mut roots = Vec::new();
         let mut affixes = Vec::new();
-        for &id in ids {
+        for (index, &id) in analysis.morpheme_ids.iter().enumerate() {
             if id == u32::MAX {
+                let supplied = analysis
+                    .morpheme_roots
+                    .get(index)
+                    .and_then(Option::as_ref)
+                    .or(analysis.supplied_root.as_ref());
                 roots.push(ShapeRoot::Added {
-                    class: self.added_class,
+                    class: self.added_class_of(supplied),
                 });
                 continue;
             }

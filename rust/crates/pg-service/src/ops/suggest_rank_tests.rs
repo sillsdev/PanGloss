@@ -3,7 +3,7 @@
 use pg_parse::EngineConfig;
 use serde_json::{json, Value};
 
-use crate::morpheme_stats::{count_texts, Training};
+use crate::morpheme_stats::{count_texts, ShapeRoot, Training};
 use crate::{CallCtx, CancelToken, Request, Session};
 
 const XML: &str = include_str!("../../tests/data/suggest-diacritic.xml");
@@ -311,6 +311,147 @@ fn a_word_of_an_added_stem_does_not_outrank_an_equal_edit_word_with_a_well_attes
         added > 1.0,
         "the added stem pays a shape surprise: {ranked:?}"
     );
+}
+
+#[test]
+fn adding_and_removing_stems_in_one_class_updates_class_size_and_suggest_cost() {
+    let session = open(XML);
+    // Load counts before adding stems so Training is verified to pick up lexicon changes without reload.
+    load(&session, "fom fom vem\n");
+    let before = vom(&session);
+    let training = session.training().unwrap();
+    let shape = training.shape();
+    assert!(training.added_roots(&session).is_empty());
+
+    let lexicon = session.lexicon().expect("the fixture has a lexicon");
+    // Pick eFom's class (posV: eKib, eZod, eKem, eFom, eTay -> base=5; in "fom fom vem", R=2, ur=1).
+    let fom_entry = session
+        .grammar()
+        .entries
+        .iter()
+        .find(|e| session.grammar().morphemes[e.morpheme.0 as usize].xml_key == "eFom")
+        .expect("eFom");
+    let sig = lexicon
+        .catalog()
+        .exact_for_pattern_entry(session.grammar(), fom_entry)
+        .expect("eFom has a stem class")
+        .id
+        .clone();
+    let class = training.class_id(sig.as_str()).unwrap();
+    let base = shape.lexicon().class_size(class);
+    let lex_roots: Vec<u32> = (0..shape.lexicon().roots() as u32)
+        .filter(|&r| shape.lexicon().root_class(r) == class)
+        .collect();
+    assert_eq!(lex_roots.len() as u32, base);
+
+    let sum_class = |added: &[u32]| -> f64 {
+        let extra = added.get(class as usize).copied().unwrap_or(0);
+        let lex: f64 = lex_roots
+            .iter()
+            .map(|&r| shape.p_root(class, ShapeRoot::Lexical(r), added))
+            .sum();
+        lex + f64::from(extra) * shape.p_root(class, ShapeRoot::Added { class }, added)
+    };
+    assert!((sum_class(&[]) - 1.0).abs() < 1e-12);
+
+    let vum_cost = || {
+        suggestions(&vom(&session))
+            .into_iter()
+            .find(|(w, _)| w == "vum")
+            .expect("vum suggested")
+            .1
+    };
+    let vum_surprise = || {
+        let verdict = session.check_word(
+            "vum",
+            &CallCtx {
+                cancel: &CancelToken::new(),
+                marks: None,
+            },
+        );
+        let added = training.added_roots(&session);
+        training
+            .penalty_surprise(&verdict.structured, &added)
+            .unwrap()
+    };
+    let added_root = ShapeRoot::Added { class };
+
+    // Add first stem (vum) to class: |C| = base + 1.
+    let first = lexicon
+        .add(pg_lexicon::AddRequest {
+            stem: "vum".into(),
+            gloss: String::new(),
+            signatures: vec![sig.clone()],
+            expected_revision: None,
+        })
+        .unwrap();
+    let one = training.added_roots(&session);
+    assert_eq!(one[class as usize], 1);
+    assert_eq!(shape.class_size(class, &one), base + 1);
+    let p_one = shape.p_root(class, added_root, &one);
+    let s_one = vum_surprise();
+    let c_one = vum_cost();
+    // With 1 added stem (|C|=base+1=6): P(vum|C)=(0+1/6)/3=1/18.
+    assert_eq!(base, 5);
+    assert!((p_one - 1.0 / 18.0).abs() < 1e-12, "p_one={p_one}");
+    assert!((sum_class(&one) - 1.0).abs() < 1e-12);
+
+    // Add second stem (vam) to the same class: |C| = base + 2.
+    let second = lexicon
+        .add(pg_lexicon::AddRequest {
+            stem: "vam".into(),
+            gloss: String::new(),
+            signatures: vec![sig.clone()],
+            expected_revision: None,
+        })
+        .unwrap();
+    let two = training.added_roots(&session);
+    assert_eq!(two[class as usize], 2);
+    assert_eq!(shape.class_size(class, &two), base + 2);
+    let p_two = shape.p_root(class, added_root, &two);
+    // For an unseen or added root, P(r | c) is strictly proportional to 1 / |C|.
+    let want_ratio = f64::from(base + 1) / f64::from(base + 2);
+    assert!(
+        (p_two / p_one - want_ratio).abs() < 1e-12,
+        "p_two={p_two}, p_one={p_one}, want ratio {want_ratio}"
+    );
+    let s_two = vum_surprise();
+    assert!(
+        (s_two - s_one - (f64::from(base + 2) / f64::from(base + 1)).ln()).abs() < 1e-12,
+        "s_two={s_two}, s_one={s_one}"
+    );
+    let c_two = vum_cost();
+    assert!(c_two > c_one, "c_two={c_two} should exceed c_one={c_one}");
+    // With 2 added stems (|C|=base+2=7): P(vum|C)=(0+1/7)/3=1/21.
+    assert!((p_two - 1.0 / 21.0).abs() < 1e-12, "p_two={p_two}");
+    assert!((sum_class(&two) - 1.0).abs() < 1e-12);
+
+    // Remove second stem (vam): |C| shrinks back to base + 1.
+    lexicon
+        .remove(pg_lexicon::RemoveRequest {
+            id: second.value.id,
+            expected_revision: None,
+        })
+        .unwrap();
+    let back_one = training.added_roots(&session);
+    assert_eq!(back_one[class as usize], 1);
+    assert_eq!(shape.class_size(class, &back_one), base + 1);
+    assert!((shape.p_root(class, added_root, &back_one) - p_one).abs() < 1e-12);
+    assert!((vum_surprise() - s_one).abs() < 1e-12);
+    assert_eq!(vum_cost(), c_one);
+    assert!((sum_class(&back_one) - 1.0).abs() < 1e-12);
+
+    // Remove first stem (vum): |C| returns to base and suggest matches the original reply.
+    lexicon
+        .remove(pg_lexicon::RemoveRequest {
+            id: first.value.id,
+            expected_revision: None,
+        })
+        .unwrap();
+    assert!(training.added_roots(&session).is_empty());
+    assert_eq!(shape.class_size(class, &[]), base);
+    assert!((sum_class(&[]) - 1.0).abs() < 1e-12);
+    assert_eq!(vom(&session), before);
 }
 
 #[test]

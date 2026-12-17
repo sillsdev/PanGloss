@@ -108,10 +108,10 @@ fn real_counts_load_and_score_like_the_python_reference() {
                 })
                 .collect();
             for (r, rd) in q.readings.iter().zip(&rs) {
-                worst = worst.max((shape.reading_probability(*rd).ln() - r.prob).abs());
+                worst = worst.max((shape.reading_probability(*rd, &[]).ln() - r.prob).abs());
                 readings += 1;
             }
-            let got = shape.word_surprise(rs.iter().copied()).unwrap();
+            let got = shape.word_surprise(rs.iter().copied(), &[]).unwrap();
             worst_word = worst_word.max((got - q.surprise).abs());
         }
         report += &format!(

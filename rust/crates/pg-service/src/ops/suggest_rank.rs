@@ -4,14 +4,16 @@ use crate::morpheme_stats::Training;
 use crate::suggest_weights::Frequency;
 use crate::verdict::WordVerdict;
 
-/// What `training` adds to the score of the word `verdict` accepted: the surprise of all its readings together, ignoring guessed ones; a supplied root is scored as an Added stem.
-pub(super) fn penalty_of(training: &Training, verdict: &WordVerdict, weights: &Frequency) -> u64 {
+/// What `training` adds to the score of the word `verdict` accepted: the surprise of all its readings together, ignoring guessed ones; a supplied root is scored as an Added stem in its class.
+pub(super) fn penalty_of(
+    training: &Training,
+    verdict: &WordVerdict,
+    added: &[u32],
+    weights: &Frequency,
+) -> u64 {
     training.penalty(
-        verdict
-            .structured
-            .iter()
-            .filter(|a| !a.guessed)
-            .map(|a| a.morpheme_ids.as_slice()),
+        verdict.structured.iter().filter(|a| !a.guessed),
+        added,
         weights,
     )
 }

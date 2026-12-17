@@ -642,12 +642,34 @@ impl Shape {
         (real(self.classes[class as usize].total) + u / k) / (n + u)
     }
 
-    /// `P(root | class)`: Witten-Bell over the class's roots, backing off to uniform over its `|C|` roots.
-    pub fn p_root(&self, class: u32, root: ShapeRoot) -> f64 {
+    /// Total roots `|C|` in `class`: the grammar's roots plus `added` stems in that class.
+    pub fn class_size(&self, class: u32, added: &[u32]) -> u32 {
+        let named = self
+            .lexicon
+            .class_size
+            .get(class as usize)
+            .copied()
+            .unwrap_or(0);
+        let extra = added.get(class as usize).copied().unwrap_or(0);
+        named.saturating_add(extra)
+    }
+
+    /// `P(root | class)`: Witten-Bell over the class's roots, backing off to uniform over its `|C|` roots (grammar plus `added`).
+    pub fn p_root(&self, class: u32, root: ShapeRoot, added: &[u32]) -> f64 {
         let node = &self.classes[class as usize];
-        let named = self.lexicon.class_size.get(class as usize).copied();
-        let added = u32::from(matches!(root, ShapeRoot::Added { .. }));
-        let size = (f64::from(named.unwrap_or(0) + added))
+        let named = self
+            .lexicon
+            .class_size
+            .get(class as usize)
+            .copied()
+            .unwrap_or(0);
+        let extra = added.get(class as usize).copied().unwrap_or(0);
+        let extra = if matches!(root, ShapeRoot::Added { .. }) {
+            extra.max(1)
+        } else {
+            extra
+        };
+        let size = f64::from(named.saturating_add(extra))
             .max(f64::from(node.roots))
             .max(1.0);
         let n = real(node.root_total);
@@ -735,7 +757,7 @@ impl Shape {
     }
 
     /// `P(class) P(root | class) P(affixes | class, root)` of the reading's last root, times the same two factors of every other root; no factor for the number of roots.
-    pub fn chain_probability(&self, reading: ShapeReading<'_>) -> f64 {
+    pub fn chain_probability(&self, reading: ShapeReading<'_>, added: &[u32]) -> f64 {
         let Some(&head) = reading.roots.last() else {
             return 0.0;
         };
@@ -744,7 +766,7 @@ impl Shape {
             .iter()
             .map(|&r| {
                 let class = self.class_of(r);
-                self.p_class(class) * self.p_root(class, r)
+                self.p_class(class) * self.p_root(class, r, added)
             })
             .product();
         roots * self.p_affixes(self.class_of(head), head, reading.affixes)
@@ -758,19 +780,20 @@ impl Shape {
     }
 
     /// The probability of one reading, single or compound; single and compound readings share one distribution.
-    pub fn reading_probability(&self, reading: ShapeReading<'_>) -> f64 {
-        self.p_root_count(reading.roots.len()) * self.chain_probability(reading)
+    pub fn reading_probability(&self, reading: ShapeReading<'_>, added: &[u32]) -> f64 {
+        self.p_root_count(reading.roots.len()) * self.chain_probability(reading, added)
     }
 
     /// `-ln` of the summed probability of the readings; `None` when there are none.
     pub fn word_surprise<'a>(
         &self,
         readings: impl IntoIterator<Item = ShapeReading<'a>>,
+        added: &[u32],
     ) -> Option<f64> {
         let mut sum = 0.0;
         let mut any = false;
         for reading in readings {
-            sum += self.reading_probability(reading);
+            sum += self.reading_probability(reading, added);
             any = true;
         }
         any.then(|| -sum.ln())
