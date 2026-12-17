@@ -32,6 +32,8 @@ struct Config {
     table: bool,
     /// Also run a table that costs every edit 1.0 (`SPELLER_MEASURE_UNIT_TABLE`): the costed search with nothing cheaper than the default, which separates the costed path's own price from the price of 0.5-cost neighbours.
     unit_table: bool,
+    /// Whether to measure one-edit typos (`SPELLER_MEASURE_E1`, default on); off, the E1 rows are empty.
+    edit_one: bool,
     /// Whether to measure two-edit typos (`SPELLER_MEASURE_E2`, default on); off, the E2 rows are empty.
     edit_two: bool,
     /// `maxCandidates` on every request (`SPELLER_MEASURE_MAX_CANDIDATES`, 0 = none): a work bound that does not depend on the clock.
@@ -63,6 +65,7 @@ impl Config {
             keyboard: std::env::var("SPELLER_MEASURE_KEYBOARD").ok(),
             table: num("SPELLER_MEASURE_TABLE", 0) != 0,
             unit_table: num("SPELLER_MEASURE_UNIT_TABLE", 0) != 0,
+            edit_one: num("SPELLER_MEASURE_E1", 1) != 0,
             edit_two: num("SPELLER_MEASURE_E2", 1) != 0,
             max_candidates: num("SPELLER_MEASURE_MAX_CANDIDATES", 0),
             counts: CountsCfg::from_env(),
@@ -1472,7 +1475,7 @@ fn measure(
             let e1s = run_tier(
                 &mut serve,
                 &mut arm_serves,
-                cases,
+                if cfg.edit_one { cases } else { &[] },
                 stream,
                 &typist,
                 1,
@@ -1916,11 +1919,11 @@ fn out_dir() -> PathBuf {
 }
 
 /// The gate: after the warm-up request the screen backed every request of the grammar, no request went unanswered, and the screen rejected candidates at both edit distances.
-fn screen_works(r: &GrammarRow, edit_two: bool) -> bool {
+fn screen_works(r: &GrammarRow, edit_one: bool, edit_two: bool) -> bool {
     if r.stream != Stream::Uniform {
         return true;
     }
-    [(&r.e1, true), (&r.e2, edit_two)]
+    [(&r.e1, edit_one), (&r.e2, edit_two)]
         .iter()
         .filter(|(_, run)| *run)
         .map(|(t, _)| t)
@@ -1949,6 +1952,7 @@ fn speller_measure_harness_runs_on_the_fixture_grammar() {
         keyboard: None,
         table: true,
         unit_table: false,
+        edit_one: true,
         edit_two: true,
         max_candidates: 0,
         counts: CountsCfg::default(),
@@ -1978,7 +1982,10 @@ fn speller_measure_harness_runs_on_the_fixture_grammar() {
     let row = by(Stream::Uniform);
     assert_eq!(row.accepted_corpus, 6, "every fixture word is accepted");
     assert!(row.e1.n > 0 && row.e2.n > 0);
-    assert!(screen_works(row, true), "the screen backs every E1 answer");
+    assert!(
+        screen_works(row, true, true),
+        "the screen backs every E1 answer"
+    );
     assert!(by(Stream::Real).e1.n > 0, "recorded typos are replayed");
     assert!(by(Stream::Real).e1.by_tag.contains_key("_del1"));
     // The fixture alphabet is a, t, k: only the independent table swaps (t/d, k/g, aa/a make words outside it, so are not rejected by the grammar).
@@ -2007,6 +2014,7 @@ fn tamil99_has_no_table_arm_and_has_sign_keys() {
         keyboard: None,
         table: true,
         unit_table: false,
+        edit_one: true,
         edit_two: true,
         max_candidates: 0,
         counts: CountsCfg::default(),
@@ -2063,6 +2071,7 @@ fn real_stream_runs_only_on_the_sme_tag() {
         keyboard: None,
         table: false,
         unit_table: false,
+        edit_one: true,
         edit_two: true,
         max_candidates: 0,
         counts: CountsCfg::default(),
@@ -2187,6 +2196,7 @@ fn keyboard_stream_repeats_its_numbers_for_a_seed() {
             keyboard: keyboard.map(str::to_string),
             table: false,
             unit_table: false,
+            edit_one: true,
             edit_two: true,
             max_candidates: 0,
             counts: CountsCfg::default(),
@@ -2337,6 +2347,7 @@ fn counts_arm_runs_on_held_out_words_of_the_fixture() {
         keyboard: None,
         table: false,
         unit_table: false,
+        edit_one: true,
         edit_two: true,
         max_candidates: 0,
         counts: CountsCfg {
@@ -2426,7 +2437,7 @@ fn speller_measure_rig() {
     println!("{table}");
     for r in &rows {
         assert!(
-            screen_works(r, cfg.edit_two),
+            screen_works(r, cfg.edit_one, cfg.edit_two),
             "the screen does not work on {}",
             r.name
         );
