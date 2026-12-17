@@ -581,7 +581,16 @@ impl Session {
 
     /// Whether a supplied root has been added or an official one hidden: the grammar-only screen no longer describes the parse.
     pub(crate) fn lexicon_has_roots(&self) -> bool {
-        matches!(self.lexicon.get(), Some(Ok(lexicon)) if lexicon.snapshot().has_roots())
+        self.lexicon_snapshot().is_some()
+    }
+
+    /// The supplied-lexicon snapshot when the lexicon is initialized and holds active roots or overrides.
+    pub(crate) fn lexicon_snapshot(&self) -> Option<Arc<pg_lexicon::LexiconSnapshot>> {
+        let Some(Ok(lexicon)) = self.lexicon.get() else {
+            return None;
+        };
+        let snapshot = lexicon.snapshot();
+        snapshot.has_roots().then_some(snapshot)
     }
 
     /// The parser a `parse` request runs on: the grammar's, plus every supplied root added so far.

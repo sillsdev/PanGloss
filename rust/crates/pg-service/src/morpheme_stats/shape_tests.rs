@@ -35,11 +35,14 @@ fn toy_counts() -> ShapeCounts {
     c
 }
 
-fn chain(shape: &Shape, root: ShapeRoot, affixes: &[u32]) -> f64 {
-    shape.chain_probability(ShapeReading {
-        roots: &[root],
-        affixes,
-    })
+fn chain(shape: &Shape, root: ShapeRoot, affixes: &[u32], added: &[u32]) -> f64 {
+    shape.chain_probability(
+        ShapeReading {
+            roots: &[root],
+            affixes,
+        },
+        added,
+    )
 }
 
 // Fractions are toy.py's exact values: N = 8, 2 classes seen, D = 19, P(END) = 17/38.
@@ -51,19 +54,92 @@ fn the_toy_example_matches_the_hand_computed_fractions() {
     close(shape.p_class(0), frac(7, 10));
     close(shape.p_class(1), frac(3, 10));
     let l = ShapeRoot::Lexical;
-    close(chain(&shape, l(0), &[0]), frac(2428657, 13862400));
-    close(chain(&shape, l(0), &[0, 1]), frac(11777227, 444463200));
-    close(chain(&shape, l(2), &[0, 1]), frac(1070657, 88892640));
-    close(chain(&shape, l(0), &[2]), frac(11011, 2772480));
-    close(chain(&shape, l(4), &[]), frac(17, 2280));
+    close(chain(&shape, l(0), &[0], &[]), frac(2428657, 13862400));
+    close(chain(&shape, l(0), &[0, 1], &[]), frac(11777227, 444463200));
+    close(chain(&shape, l(2), &[0, 1], &[]), frac(1070657, 88892640));
+    close(chain(&shape, l(0), &[2], &[]), frac(11011, 2772480));
+    close(chain(&shape, l(4), &[], &[]), frac(17, 2280));
 }
 
 #[test]
 fn an_added_stem_counts_in_the_class_size_and_has_no_history() {
     let shape = Shape::new(&toy_counts(), toy_lexicon(3)).unwrap();
     let added = ShapeRoot::Added { class: 0 };
-    close(chain(&shape, added, &[0]), frac(59059, 3696640));
-    close(shape.p_root(0, added), frac(1, 16));
+    let counts = [1, 0];
+    close(chain(&shape, added, &[0], &counts), frac(59059, 3696640));
+    close(shape.p_root(0, added, &counts), frac(1, 16));
+}
+
+#[test]
+fn multiple_added_stems_grow_class_size_shrink_on_removal_and_sum_to_one() {
+    let shape = Shape::new(&toy_counts(), toy_lexicon(3)).unwrap();
+    let l = ShapeRoot::Lexical;
+    let added = ShapeRoot::Added { class: 0 };
+    // Class A has 3 grammar roots (r1=3, r2=3, r3=0), R_A=6, ur_A=2, P(A)=7/10, and affix chain 8437/23104 for [0].
+    let sum_a = |counts: &[u32]| -> f64 {
+        let lex: f64 = [0, 1, 2]
+            .into_iter()
+            .map(|r| shape.p_root(0, l(r), counts))
+            .sum();
+        lex + f64::from(counts[0]) * shape.p_root(0, added, counts)
+    };
+
+    // Two added stems in A (|A|=5): P(added|A)=P(r3|A)=(0+2/5)/8=1/20, P(r1|A)=P(r2|A)=(3+2/5)/8=17/40, chain=(7/10)*(1/20)*(8437/23104)=59059/4620800.
+    let two = [2, 0];
+    assert_eq!(shape.class_size(0, &two), 5);
+    assert_eq!(shape.class_size(1, &two), 2);
+    close(shape.p_root(0, added, &two), frac(1, 20));
+    close(shape.p_root(0, l(2), &two), frac(1, 20));
+    close(shape.p_root(0, l(0), &two), frac(17, 40));
+    close(shape.p_root(0, l(1), &two), frac(17, 40));
+    close(chain(&shape, added, &[0], &two), frac(59059, 4620800));
+    close(sum_a(&two), 1.0);
+    // Class B is unchanged: R_B = 2, ur_B = 1, |B| = 2 -> P(r4 | B) = 5/6, P(r5 | B) = 1/6.
+    close(shape.p_root(1, l(3), &two), frac(5, 6));
+    close(shape.p_root(1, l(4), &two), frac(1, 6));
+
+    // Three added stems in A (|A|=6): P(added|A)=(0+2/6)/8=1/24, P(r1|A)=(3+2/6)/8=5/12.
+    let three = [3, 0];
+    assert_eq!(shape.class_size(0, &three), 6);
+    close(shape.p_root(0, added, &three), frac(1, 24));
+    close(shape.p_root(0, l(0), &three), frac(5, 12));
+    close(sum_a(&three), 1.0);
+
+    // Removing back to one added stem (|A|=4): P(added|A)=1/16, P(r1|A)=7/16.
+    let one = [1, 0];
+    assert_eq!(shape.class_size(0, &one), 4);
+    close(shape.p_root(0, added, &one), frac(1, 16));
+    close(shape.p_root(0, l(0), &one), frac(7, 16));
+    close(chain(&shape, added, &[0], &one), frac(59059, 3696640));
+    close(sum_a(&one), 1.0);
+
+    // Removing the last added stem (|A|=3): P(r1|A)=(3+2/3)/8=11/24, P(r3|A)=1/12.
+    let zero = [0, 0];
+    assert_eq!(shape.class_size(0, &zero), 3);
+    close(shape.p_root(0, l(0), &zero), frac(11, 24));
+    close(shape.p_root(0, l(2), &zero), frac(1, 12));
+    close(sum_a(&zero), 1.0);
+}
+
+#[test]
+fn an_unseen_class_with_added_stems_splits_uniformly_and_sums_to_one() {
+    let mut c = ShapeCounts::new();
+    train(&mut c, 0, 0, &[0], 1);
+    let shape = Shape::new(&c, toy_lexicon(3)).unwrap();
+    let l = ShapeRoot::Lexical;
+    let added = ShapeRoot::Added { class: 1 };
+    // Class B is unseen (R_B=0, ur_B=0) with 2 grammar roots (r4, r5); with 2 added stems |B|=4 so every root gets 1/4.
+    let two = [0, 2];
+    close(shape.p_root(1, added, &two), frac(1, 4));
+    close(shape.p_root(1, l(3), &two), frac(1, 4));
+    let sum: f64 = shape.p_root(1, l(3), &two)
+        + shape.p_root(1, l(4), &two)
+        + 2.0 * shape.p_root(1, added, &two);
+    close(sum, 1.0);
+    // Removing one leaves |B| = 3 -> every root gets 1/3.
+    let one = [0, 1];
+    close(shape.p_root(1, added, &one), frac(1, 3));
+    close(shape.p_root(1, l(3), &one), frac(1, 3));
 }
 
 // Two sequences of class A share slot pattern S1, so the pattern level's `u` is 3 patterns, not 4 sequences.
@@ -75,10 +151,10 @@ fn the_pattern_level_counts_distinct_patterns_not_sequences() {
     let shape = Shape::new(&c, toy_lexicon(3)).unwrap();
     let l = ShapeRoot::Lexical;
     close(shape.p_class(0), frac(3, 4));
-    close(chain(&shape, l(0), &[0]), frac(317214, 2240315));
-    close(chain(&shape, l(0), &[0, 1]), frac(2562393, 147220700));
-    close(chain(&shape, l(2), &[0, 1]), frac(2562393, 235553120));
-    close(chain(&shape, l(1), &[2]), frac(997275, 12545764));
+    close(chain(&shape, l(0), &[0], &[]), frac(317214, 2240315));
+    close(chain(&shape, l(0), &[0, 1], &[]), frac(2562393, 147220700));
+    close(chain(&shape, l(2), &[0, 1], &[]), frac(2562393, 235553120));
+    close(chain(&shape, l(1), &[2], &[]), frac(997275, 12545764));
 }
 
 #[test]
@@ -88,7 +164,7 @@ fn an_unseen_class_has_no_roots_and_the_pure_base_for_affixes() {
     let shape = Shape::new(&c, toy_lexicon(3)).unwrap();
     // Class B was never seen: P(B) = (1/2) / (1 + 1), P(r | B) = 1/2, affixes from the base alone.
     close(shape.p_class(1), 0.25);
-    close(shape.p_root(1, ShapeRoot::Lexical(3)), 0.5);
+    close(shape.p_root(1, ShapeRoot::Lexical(3), &[]), 0.5);
     let base = shape.p_affixes(1, ShapeRoot::Lexical(3), &[1, 0]);
     assert!(base > 0.0 && base < 1.0);
 }
@@ -102,31 +178,40 @@ fn a_compound_pays_for_its_kind_and_scores_its_head_by_history() {
     close(shape.p_root_count(1), 1.0 - frac(5, 22));
     close(shape.p_root_count(2), (1.0 - frac(5, 22)) * frac(5, 22));
     let l = ShapeRoot::Lexical;
-    let single = shape.chain_probability(ShapeReading {
-        roots: &[l(0)],
-        affixes: &[0],
-    });
-    let compound = shape.chain_probability(ShapeReading {
-        roots: &[l(3), l(0)],
-        affixes: &[0],
-    });
-    let other = shape.p_class(1) * shape.p_root(1, l(3));
+    let single = shape.chain_probability(
+        ShapeReading {
+            roots: &[l(0)],
+            affixes: &[0],
+        },
+        &[],
+    );
+    let compound = shape.chain_probability(
+        ShapeReading {
+            roots: &[l(3), l(0)],
+            affixes: &[0],
+        },
+        &[],
+    );
+    let other = shape.p_class(1) * shape.p_root(1, l(3), &[]);
     close(compound, single * other);
     let both = shape
-        .word_surprise([
-            ShapeReading {
-                roots: &[l(0)],
-                affixes: &[0],
-            },
-            ShapeReading {
-                roots: &[l(3), l(0)],
-                affixes: &[0],
-            },
-        ])
+        .word_surprise(
+            [
+                ShapeReading {
+                    roots: &[l(0)],
+                    affixes: &[0],
+                },
+                ShapeReading {
+                    roots: &[l(3), l(0)],
+                    affixes: &[0],
+                },
+            ],
+            &[],
+        )
         .unwrap();
     let want = shape.p_root_count(1) * single + shape.p_root_count(2) * compound;
     close(both, -want.ln());
-    assert_eq!(shape.word_surprise([]), None);
+    assert_eq!(shape.word_surprise([], &[]), None);
 }
 
 struct Rng(u64);
@@ -196,9 +281,27 @@ fn every_level_sums_to_one_on_seeded_random_tables() {
             let sum_root: f64 = roots
                 .iter()
                 .filter(|r| r.1 == c)
-                .map(|r| shape.p_root(c, ShapeRoot::Lexical(r.0)))
+                .map(|r| shape.p_root(c, ShapeRoot::Lexical(r.0), &[]))
                 .sum();
             assert!((sum_root - 1.0).abs() < 1e-12, "roots of {c}: {sum_root}");
+        }
+        // With arbitrary added stems in each class, lexical + added roots still sum to 1 per class.
+        let mut added_rng = Rng(seed * 104729 + 3);
+        let added: Vec<u32> = (0..classes).map(|_| added_rng.next(6) as u32).collect();
+        for c in 0..classes {
+            let lex: f64 = roots
+                .iter()
+                .filter(|r| r.1 == c)
+                .map(|r| shape.p_root(c, ShapeRoot::Lexical(r.0), &added))
+                .sum();
+            let extra = f64::from(added[c as usize])
+                * shape.p_root(c, ShapeRoot::Added { class: c }, &added);
+            assert!(
+                (lex + extra - 1.0).abs() < 1e-12,
+                "seed {seed} class {c} added {}: {}",
+                added[c as usize],
+                lex + extra
+            );
         }
         let longest = 6;
         let all = sequences(affixes, longest);
@@ -287,12 +390,12 @@ fn the_scores_equal_the_python_reference_on_seeded_tables() {
             })
             .collect();
         for (r, rd) in q.readings.iter().zip(&readings) {
-            close_ln(shape.chain_probability(*rd).ln(), r.chain);
-            close_ln(shape.reading_probability(*rd).ln(), r.prob);
+            close_ln(shape.chain_probability(*rd, &[]).ln(), r.chain);
+            close_ln(shape.reading_probability(*rd, &[]).ln(), r.prob);
             checked += 1;
         }
         close_ln(
-            shape.word_surprise(readings.iter().copied()).unwrap(),
+            shape.word_surprise(readings.iter().copied(), &[]).unwrap(),
             q.surprise,
         );
     }

@@ -391,6 +391,8 @@ struct Search<'a> {
     /// The first-answer state, when the request asked for one.
     stage: Option<&'a stage::Stage>,
     training: Option<&'a crate::morpheme_stats::Training>,
+    /// Active added stems per class for `training`, empty when none are added.
+    added: Vec<u32>,
     weights: &'a SuggestWeights,
     /// `weights` order the search's stages (swap, variants, edit-1, edit-2) strictly, so reaching `max` ends the search; otherwise a later stage may still rank among the first `max` and the search runs on.
     ordered: bool,
@@ -442,6 +444,10 @@ impl<'a> Search<'a> {
             swaps: Vec::new(),
             stage: screening.stage,
             training: screening.training,
+            added: screening
+                .training
+                .map(|t| t.added_roots(session))
+                .unwrap_or_default(),
             weights: screening.weights,
             ordered: screening.training.is_none()
                 && screening.weights.stages_are_ordered(screening.min_edit),
@@ -655,7 +661,8 @@ impl<'a> Search<'a> {
             }
         }
         if let (Some(training), Status::Accepted) = (self.training, verdict.status) {
-            self.penalty = rank::penalty_of(training, &verdict, &self.weights.frequency);
+            self.penalty =
+                rank::penalty_of(training, &verdict, &self.added, &self.weights.frequency);
         }
         Some(verdict.status == Status::Accepted)
     }

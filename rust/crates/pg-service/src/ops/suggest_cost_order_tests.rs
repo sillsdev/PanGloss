@@ -159,6 +159,7 @@ fn a_deadline_that_cuts_the_pool_loses_only_the_costliest() {
         stage: None,
         max_edits: 0,
         training: None,
+        added: Vec::new(),
         weights: crate::suggest_weights::SuggestWeights::default_weights(),
         ordered: true,
         floors: crate::suggest_weights::SuggestWeights::default_weights()
@@ -270,6 +271,7 @@ fn search<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search<'a
         stage: None,
         max_edits: 0,
         training: None,
+        added: Vec::new(),
         weights: crate::suggest_weights::SuggestWeights::default_weights(),
         ordered: true,
         floors: crate::suggest_weights::SuggestWeights::default_weights()
