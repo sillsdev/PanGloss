@@ -556,7 +556,15 @@ impl Morpher {
                 };
                 let mut authored_guesses = authored_guesses.into_iter();
                 let mut wildcard_guess = wildcards.map(|w| {
-                    guess::WildcardGuess::new(g, &w.roots, aw, word, w.hidden_stem.as_ref(), trace, root)
+                    guess::WildcardGuess::new(
+                        g,
+                        &w.roots,
+                        aw,
+                        word,
+                        w.hidden_stem.as_ref(),
+                        trace,
+                        root,
+                    )
                 });
                 wildcard_unwritable += wildcard_guess.as_ref().map_or(0, |w| w.unwritable);
                 wildcard_hidden_left_out |=

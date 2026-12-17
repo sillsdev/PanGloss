@@ -475,7 +475,9 @@ impl<'a> WildcardGuess<'a> {
         };
         let table = &g.char_tables[g.strata[aw.stratum.0 as usize].table.0 as usize];
         let all_nodes = nodes_of(&aw.shape, table, g.phon_features.len());
-        let optional: Vec<usize> = (0..all_nodes.len()).filter(|&i| all_nodes[i].optional).collect();
+        let optional: Vec<usize> = (0..all_nodes.len())
+            .filter(|&i| all_nodes[i].optional)
+            .collect();
         let hidden_left_out = !optional.is_empty();
         let any = GuessNode {
             kind: NodeKind::Segment,
@@ -491,7 +493,13 @@ impl<'a> WildcardGuess<'a> {
         let n = optional.len();
         let masks: Vec<u32> = if hidden_stem.is_some() {
             (0..=n.min(3))
-                .map(|k| if k == 0 { 0 } else { ((1u32 << k) - 1) << (n - k) })
+                .map(|k| {
+                    if k == 0 {
+                        0
+                    } else {
+                        ((1u32 << k) - 1) << (n - k)
+                    }
+                })
                 .collect()
         } else {
             vec![0]
@@ -504,7 +512,10 @@ impl<'a> WildcardGuess<'a> {
                 .enumerate()
                 .filter(|(i, node)| {
                     !node.optional
-                        || optional.iter().position(|o| o == i).is_some_and(|at| mask >> at & 1 == 1)
+                        || optional
+                            .iter()
+                            .position(|o| o == i)
+                            .is_some_and(|at| mask >> at & 1 == 1)
                 })
                 .map(|(_, node)| node.clone())
                 .collect();
@@ -550,7 +561,11 @@ impl<'a> WildcardGuess<'a> {
 
     /// Syntheses this word has not yielded yet.
     pub(crate) fn remaining(&self) -> usize {
-        let per_variant = self.roots.iter().filter(|r| Self::applies(r, self.aw)).count();
+        let per_variant = self
+            .roots
+            .iter()
+            .filter(|r| Self::applies(r, self.aw))
+            .count();
         let left_here = self.roots[self.next.min(self.roots.len())..]
             .iter()
             .filter(|r| Self::applies(r, self.aw))

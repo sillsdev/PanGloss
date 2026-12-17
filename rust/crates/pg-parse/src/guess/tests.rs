@@ -392,17 +392,18 @@ fn a_wildcard_stem_the_table_cannot_read_back_is_counted_unwritable() {
     let roots = [class_root("sig0"), class_root("sig1")];
     // "a" + "bc" renders "abc", which greedy segmentation reads as "ab" and then a "c" no definition spells.
     let aw = stratum_word(&[a, bc]);
-    let guess = WildcardGuess::new(
+    let mut guess = WildcardGuess::new(
         &g,
         &roots,
         &aw,
         "abc",
+        None,
         &pg_rules::trace::NoopSink,
         TraceHandle::DUMMY,
     );
     assert_eq!(guess.unwritable, 2);
     assert_eq!(guess.remaining(), 0);
-    assert_eq!(guess.count(), 0);
+    assert!(guess.next_word(true).is_none());
     // A stem it can read back is tried in every class.
     let ab = stratum_word(&[a]);
     let guess = WildcardGuess::new(
@@ -410,6 +411,7 @@ fn a_wildcard_stem_the_table_cannot_read_back_is_counted_unwritable() {
         &roots,
         &ab,
         "a",
+        None,
         &pg_rules::trace::NoopSink,
         TraceHandle::DUMMY,
     );

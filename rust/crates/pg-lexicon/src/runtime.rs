@@ -341,7 +341,9 @@ impl SuppliedLexiconRuntime {
                     .offering(move |stem| crate::validate_shape(&grammar, stem).is_ok())
                     .keeping_hidden_when(move |stem| {
                         use unicode_normalization::UnicodeNormalization;
-                        stem.nfc().last().is_some_and(|last| shape.ends_roots(last, HIDDEN_FINAL_SHARE))
+                        stem.nfc()
+                            .last()
+                            .is_some_and(|last| shape.ends_roots(last, HIDDEN_FINAL_SHARE))
                     })
             })
             .map_err(|message| error("invalid_overlay", message))?;
