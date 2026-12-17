@@ -996,7 +996,7 @@ fn record(
         return;
     };
     tier.n += 1;
-    tier.no_answer += usize::from(group["suggestions"].as_array().map_or(true, Vec::is_empty));
+    tier.no_answer += usize::from(group["suggestions"].as_array().is_none_or(Vec::is_empty));
     tier.latencies_ms.push(ms);
     tier.screen_used += usize::from(a["screen"] == "used");
     tier.screen_refused += usize::from(a["screen"] == "refused");
