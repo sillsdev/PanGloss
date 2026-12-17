@@ -251,3 +251,76 @@ fn lowered_offsets_put_a_two_edit_word_ahead_of_a_one_edit_word() {
     );
     assert_eq!(words(&first), ["dada"], "{first}");
 }
+
+fn is_lower_hex_sha256(sha: &str) -> bool {
+    sha.len() == 64 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+#[test]
+fn suggest_reply_reports_weights_language_and_sha_for_default_and_custom_files() {
+    let session = session();
+    let default_ans = ask(&session, "suggest", json!({"word": "vom", "maxEdits": 1}));
+    let default_w = &default_ans["results"][0]["weights"];
+    assert_eq!(default_w["language"], "default", "{default_ans}");
+    let default_sha = default_w["sha"].as_str().expect("default weights sha");
+    assert!(is_lower_hex_sha256(default_sha), "{default_sha}");
+
+    let accepted_ans = ask(&session, "suggest", json!({"word": "vem"}));
+    assert_eq!(accepted_ans["results"][0]["weights"], *default_w);
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("custom.toml");
+    let custom_v1 = tuned("language = \"default\"", "language = \"swh\"")
+        .replace("units_per_nat = 0.05", "units_per_nat = 0.2");
+    std::fs::write(&path, &custom_v1).unwrap();
+    let custom_ans = ask(
+        &session,
+        "suggest",
+        json!({"word": "vom", "maxEdits": 1, "suggestWeightsPath": path.to_str().unwrap()}),
+    );
+    let custom_w = &custom_ans["results"][0]["weights"];
+    assert_eq!(custom_w["language"], "swh", "{custom_ans}");
+    let custom_sha = custom_w["sha"].as_str().expect("custom weights sha");
+    assert!(is_lower_hex_sha256(custom_sha), "{custom_sha}");
+    assert_ne!(custom_sha, default_sha);
+
+    // Modifying the TOML at suggestWeightsPath changes weights.sha.
+    let custom_v2 = custom_v1.replace("units_per_nat = 0.2", "units_per_nat = 0.3");
+    std::fs::write(&path, &custom_v2).unwrap();
+    let modified_ans = ask(
+        &session,
+        "suggest",
+        json!({"word": "vom", "maxEdits": 1, "suggestWeightsPath": path.to_str().unwrap()}),
+    );
+    let modified_w = &modified_ans["results"][0]["weights"];
+    assert_eq!(modified_w["language"], "swh", "{modified_ans}");
+    let modified_sha = modified_w["sha"].as_str().expect("modified weights sha");
+    assert!(is_lower_hex_sha256(modified_sha), "{modified_sha}");
+    assert_ne!(modified_sha, custom_sha);
+}
+
+#[test]
+fn cache_hit_reports_the_new_files_weights_language_and_sha_when_values_match() {
+    let session = session();
+    let first_toml = tuned("language = \"default\"", "language = \"swh\"");
+    let second_toml = format!(
+        "{}\n# same numeric values, different language and comment\n",
+        tuned("language = \"default\"", "language = \"sme\"")
+    );
+    let first = ask(
+        &session,
+        "suggest",
+        json!({"word": "vom", "maxEdits": 1, "suggestWeights": first_toml}),
+    );
+    let second = ask(
+        &session,
+        "suggest",
+        json!({"word": "vom", "maxEdits": 1, "suggestWeights": second_toml}),
+    );
+    let w1 = &first["results"][0]["weights"];
+    let w2 = &second["results"][0]["weights"];
+    assert_eq!(w1["language"], "swh", "{first}");
+    assert_eq!(w2["language"], "sme", "{second}");
+    assert_ne!(w1["sha"], w2["sha"]);
+    assert!(is_lower_hex_sha256(w2["sha"].as_str().unwrap()));
+}

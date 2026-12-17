@@ -55,6 +55,8 @@ pub struct SuggestWeights {
     pub(crate) frequency: Frequency,
     scale: f64,
     id: String,
+    /// Lowercase hex SHA-256 of the raw TOML bytes used to load this file.
+    sha: String,
 }
 
 fn refuse(message: impl Into<String>) -> ErrorBody {
@@ -89,6 +91,7 @@ fn number(doc: &mut Doc, name: &str, at_most: f64) -> Result<f64, ErrorBody> {
 impl SuggestWeights {
     /// The one reader of weights text: TOML, comments allowed, strict. An unknown key or `format`, a missing key or table, a wrong type or a value out of range is a `bad_request` naming it.
     pub fn from_text(text: &str) -> Result<Self, ErrorBody> {
+        let sha = format!("{:x}", Sha256::digest(text.as_bytes()));
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let mut doc = Doc::read("suggest weights", text)?;
         let format = doc.text("format")?;
@@ -129,6 +132,7 @@ impl SuggestWeights {
             },
             scale: number(d, "keyboard.scale", MAX_SCALE)?,
             id: String::new(),
+            sha,
         };
         doc.finish()?;
         Ok(weights.identified())
@@ -165,6 +169,19 @@ impl SuggestWeights {
     /// The identity of the values, 64 hex digits of SHA-256: the part of a cache key that changes when the weights do.
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    /// Lowercase hex SHA-256 of the raw TOML bytes this weights file was loaded from.
+    pub fn sha(&self) -> &str {
+        &self.sha
+    }
+
+    /// The `weights: {language, sha}` summary reported on each `suggest` group reply.
+    pub(crate) fn used(&self) -> crate::ops::suggest::SuggestWeightsUsed {
+        crate::ops::suggest::SuggestWeightsUsed {
+            language: self.language.clone(),
+            sha: self.sha.clone(),
+        }
     }
 
     /// The cheapest `[edit]` price.

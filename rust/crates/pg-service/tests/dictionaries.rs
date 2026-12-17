@@ -340,6 +340,17 @@ fn suggest_for_a_language_nothing_holds_is_a_grammar_group_that_keeps_screen() {
     );
     assert_eq!(answer["results"][0]["source"], "grammar", "{answer}");
     assert!(answer.get("screen").is_some(), "{answer}");
+    assert_eq!(
+        answer["results"][0]["weights"]["language"], "default",
+        "{answer}"
+    );
+    assert_eq!(
+        answer["results"][0]["weights"]["sha"]
+            .as_str()
+            .map(str::len),
+        Some(64),
+        "{answer}"
+    );
 }
 
 fn marks_for(

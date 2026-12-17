@@ -217,6 +217,17 @@ pub enum SuggestStatus {
     UnknownLanguage,
 }
 
+/// Which `pangloss-suggest-weights/v1` file ranked a `suggest` group: its `language` tag (`"default"` for the built-in default) and the lowercase hex SHA-256 of its raw TOML bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestWeightsUsed {
+    /// The `language` key of the weights file used (for example `"default"`, a shipped per-language tag, or a custom file's tag).
+    pub language: String,
+    /// Lowercase hex SHA-256 of the raw TOML bytes of the weights file used.
+    pub sha: String,
+}
+
 /// One language's answer.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -249,6 +260,8 @@ pub struct SuggestGroup {
     /// The edit candidates a `costTable` search generated and priced (each with one table lookup), edit-1 once and edit-2 after it: the count `maxCandidates` bounds (not parse `workSteps`, which are matcher steps). A measurement, absent without a `costTable`.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub candidates_made: u64,
+    /// Which `pangloss-suggest-weights/v1` file ranked this group (`language` tag and lowercase hex SHA-256 of its raw TOML bytes).
+    pub weights: SuggestWeightsUsed,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -854,6 +867,7 @@ fn search_language(
             verified: search.verified,
             screened_out: search.screened_out,
             candidates_made: search.made,
+            weights: search.weights.used(),
         }
     };
 
@@ -1003,10 +1017,14 @@ fn run_with_training(
     );
     // A cancelled request is answered by the search, which stops at once, never by a hit.
     if let Some(hit) = stage::lookup(session, &key).filter(|_| !bounds.is_cancelled()) {
-        return Ok(SuggestAnswer {
+        let mut answer = SuggestAnswer {
             stage: request.first_answer_ms.map(|_| 2),
             ..(*hit).clone()
-        });
+        };
+        for group in &mut answer.results {
+            group.weights = weights.for_language(group.language.as_deref()).used();
+        }
+        return Ok(answer);
     }
     let answer = run_with(session, request, bounds, true, training, &weights)?;
     if stage::cacheable(&answer) {
@@ -1091,8 +1109,10 @@ fn run_pooled(
     }
     let mut results = Vec::new();
     if held.is_empty() {
+        let language = request.languages.as_ref().and_then(|s| s.first().cloned());
+        let own = weights.for_language(language.as_deref());
         results.push(SuggestGroup {
-            language: request.languages.as_ref().and_then(|s| s.first().cloned()),
+            language,
             source: Source::Grammar,
             status: SuggestStatus::UnknownLanguage,
             max_edits_applied: 0,
@@ -1104,6 +1124,7 @@ fn run_pooled(
             verified: 0,
             screened_out: 0,
             candidates_made: 0,
+            weights: own.used(),
         });
     }
     for (language, source) in held {

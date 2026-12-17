@@ -6,6 +6,7 @@ Every number that orders a `suggest` answer lives in one TOML file. A suggestion
 
 - A request with neither field below uses the shipped file for each group's language: the file whose `language` equals the group's tag (ASCII case-insensitively), else the tag with its last subtag dropped, and so on, else the built-in default. Only the default ships so far.
 - `suggestWeights` is a whole file inline, as TOML text. `suggestWeightsPath` is a file of at most 16 MiB read when the request runs. A host's file ranks every language of the request. Send at most one of the two.
+- Each group in a `suggest` answer reports `weights: {language, sha}`, naming the file actually used (`language` tag and lowercase hex SHA-256 of its raw TOML bytes).
 - The weights' identity (a SHA-256 of the values, so comments and layout do not matter) is part of the suggest cache key.
 
 ## The score

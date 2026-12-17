@@ -142,6 +142,9 @@ fn a_partial_is_a_prefix_of_the_final_answer_for_each_language() {
     assert!(shown.len() <= finished.len());
     for (early, late) in shown.iter().zip(finished) {
         assert_eq!(early["language"], late["language"]);
+        assert_eq!(early["weights"], late["weights"]);
+        assert_eq!(early["weights"]["language"], "default");
+        assert_eq!(early["weights"]["sha"].as_str().map(str::len), Some(64));
         let (early, late) = (
             early["suggestions"].as_array().unwrap(),
             late["suggestions"].as_array().unwrap(),
