@@ -3,7 +3,9 @@ use std::process::Command;
 
 use super::config::{counts_info, edit_shares_info, Config, CountsCfg, Part, DEFAULT_WEIGHTS};
 use super::typos::{is_gradation_tag, is_vowel_tag, Stream, SOUND_NEIGHBOUR_SOURCES};
-use super::{percentile, GrammarRow, PerTypo, Tier, BUDGET_E1_MS, BUDGET_E2_MS, MAX_SUGGESTIONS};
+use super::{
+    percentile, GrammarRow, MixedTiers, PerTypo, Tier, BUDGET_E1_MS, BUDGET_E2_MS, MAX_SUGGESTIONS,
+};
 
 pub(super) fn load_one_minute() -> String {
     std::fs::read_to_string("/proc/loadavg")
@@ -120,6 +122,37 @@ fn paired_row(name: &str, stream: &str, edits: &str, a: &Tier, b: &Tier) -> Stri
     )
 }
 
+/// All tier slices recorded for a row: standard E1/E2, plus mixed overall and E1/E2-at-max2 when `SPELLER_MEASURE_MIXED=1`.
+fn row_tiers(r: &GrammarRow) -> Vec<(String, &Tier, f64)> {
+    let mut out = vec![
+        ("1".to_string(), &r.e1, BUDGET_E1_MS),
+        ("2".to_string(), &r.e2, BUDGET_E2_MS),
+    ];
+    if let Some(m) = &r.mixed {
+        out.push((m.overall_label(), &m.overall, BUDGET_E2_MS));
+        out.push(("E1-at-max2".to_string(), &m.e1_at_max2, BUDGET_E2_MS));
+        out.push(("E2-at-max2".to_string(), &m.e2_at_max2, BUDGET_E2_MS));
+    }
+    out
+}
+
+/// Matching `(label, base_tier, test_tier)` tuples across two paired arms.
+fn paired_tier_pairs<'a>(
+    a: &'a GrammarRow,
+    b: &'a GrammarRow,
+) -> Vec<(String, &'a Tier, &'a Tier)> {
+    let mut out = vec![
+        ("1".to_string(), &a.e1, &b.e1),
+        ("2".to_string(), &a.e2, &b.e2),
+    ];
+    if let (Some(am), Some(bm)) = (&a.mixed, &b.mixed) {
+        out.push((bm.overall_label(), &am.overall, &bm.overall));
+        out.push(("E1-at-max2".to_string(), &am.e1_at_max2, &bm.e1_at_max2));
+        out.push(("E2-at-max2".to_string(), &am.e2_at_max2, &bm.e2_at_max2));
+    }
+    out
+}
+
 /// For each run with a table, its numbers beside the same grammar, stream and edits without one: top-1, top-5, p50 and the deadline rate of both arms, which the arms measured request by request.
 fn table_comparison(rows: &[GrammarRow]) -> String {
     let mut out = String::new();
@@ -137,7 +170,10 @@ fn table_comparison(rows: &[GrammarRow]) -> String {
         }) else {
             continue;
         };
-        for (label, a, b) in [("1", &without.e1, &with.e1), ("2", &without.e2, &with.e2)] {
+        for (label, a, b) in paired_tier_pairs(without, with) {
+            if a.n == 0 && b.n == 0 {
+                continue;
+            }
             let p50 = |t: &Tier| percentile(&t.latencies_ms, 0.5);
             let (p50a, p50b) = (p50(a), p50(b));
             out += &format!(
@@ -176,11 +212,14 @@ fn table_comparison(rows: &[GrammarRow]) -> String {
         }) else {
             continue;
         };
-        for (label, a, b) in [("1", &without.e1, &with.e1), ("2", &without.e2, &with.e2)] {
+        for (label, a, b) in paired_tier_pairs(without, with) {
+            if a.n == 0 && b.n == 0 {
+                continue;
+            }
             out += &paired_row(
                 &format!("{} {}", with.name, with.table.as_deref().unwrap_or("")),
                 &with.stream.label(),
-                label,
+                &label,
                 a,
                 b,
             );
@@ -240,7 +279,7 @@ fn counts_comparison(rows: &[GrammarRow]) -> String {
                 format!(" ({} words)", with.population)
             }
         );
-        for (label, a, b) in [("1", &without.e1, &with.e1), ("2", &without.e2, &with.e2)] {
+        for (label, a, b) in paired_tier_pairs(without, with) {
             if a.n == 0 && b.n == 0 {
                 continue;
             }
@@ -316,10 +355,190 @@ fn is_judged(a: &Tier, b: &Tier) -> bool {
     stopped(a) < 0.02 && stopped(b) < 0.02
 }
 
+type PairedStats = (usize, usize, f64, f64, f64, f64);
+
+/// Paired `(top1, top5, count)` over typos answered by both `a` and `b`.
+fn paired_tier_stats(a: &Tier, b: &Tier) -> Option<(PairedStats, PairedStats, usize)> {
+    if a.n == 0 || b.n == 0 {
+        return None;
+    }
+    let (ha, hb) = (hits(a), hits(b));
+    let mut idx: Vec<usize> = ha.keys().filter(|k| hb.contains_key(k)).copied().collect();
+    if idx.is_empty() {
+        return None;
+    }
+    idx.sort_unstable();
+    let col = |h: &std::collections::HashMap<usize, (bool, bool)>, five: bool| {
+        idx.iter()
+            .map(|i| if five { h[i].1 } else { h[i].0 })
+            .collect::<Vec<_>>()
+    };
+    let top1 = paired_counts(&col(&ha, false), &col(&hb, false));
+    let top5 = paired_counts(&col(&ha, true), &col(&hb, true));
+    Some((top1, top5, idx.len()))
+}
+
+/// Inputs to the #1384 `edit2_offset` mixed-tier decision rule.
+pub(super) struct MixedVerdictInput {
+    pub(super) e1_top1_mean: f64,
+    pub(super) e1_top1_mdd: f64,
+    pub(super) e2_top1_mean: f64,
+    pub(super) e2_top1_ci_lo: f64,
+    pub(super) e2_top1_mdd: f64,
+    pub(super) overall_top5_mean: f64,
+    pub(super) overall_top5_mdd: f64,
+    pub(super) judged: bool,
+}
+
+fn split_label(part: Part) -> &'static str {
+    if part == Part::Report {
+        "report"
+    } else {
+        "tune"
+    }
+}
+
+/// Evaluates the #1384 mixed rule: accept a low `edit2_offset` only when `< 2%` stopped on deadline/work-cap, `E2-at-max2` top-1 rises by >= 1 MDD (CI > 0), `E1-at-max2` top-1 falls by < its MDD, and overall top-5 does not fall by > its MDD.
+pub(super) fn evaluate_mixed_verdict(
+    part: Part,
+    input: MixedVerdictInput,
+) -> (&'static str, &'static str) {
+    let split = split_label(part);
+    if !input.judged {
+        return (split, "INCONCLUSIVE (deadline/work cap >= 2%)");
+    }
+    let e1_regressed = input.e1_top1_mean < 0.0 && -input.e1_top1_mean >= input.e1_top1_mdd;
+    if e1_regressed {
+        return (
+            split,
+            if part == Part::Report {
+                "VERDICT HOLD (E1-at-max2 regression >= MDD)"
+            } else {
+                "rejected (E1-at-max2 regression >= MDD)"
+            },
+        );
+    }
+    let e2_rises = input.e2_top1_mean > 0.0
+        && input.e2_top1_ci_lo > 0.0
+        && input.e2_top1_mean >= input.e2_top1_mdd;
+    if !e2_rises {
+        return (
+            split,
+            if part == Part::Report {
+                "VERDICT HOLD (no E2 gain of one MDD)"
+            } else {
+                "no E2 gain of one MDD"
+            },
+        );
+    }
+    let top5_ok = input.overall_top5_mean >= -input.overall_top5_mdd;
+    if !top5_ok {
+        return (
+            split,
+            if part == Part::Report {
+                "VERDICT HOLD (overall top-5 loss > MDD)"
+            } else {
+                "rejected (overall top-5 loss > MDD)"
+            },
+        );
+    }
+    (
+        split,
+        if part == Part::Report {
+            "VERDICT SHIP"
+        } else {
+            "candidate (decide on report)"
+        },
+    )
+}
+
+/// Aggregated mixed-tier verdict table applying the `design-1384.md` `edit2_offset` rule across `(overall, E1-at-max2, E2-at-max2)`.
+fn mixed_verdicts(rows: &[GrammarRow], part: Part) -> String {
+    let mut out = String::new();
+    let cell = |p: PairedStats| format!("{:+.1} [{:.1}]", p.2, p.5);
+    let stopped_pct = |t: &Tier| 100.0 * (t.deadline + t.work_cap) as f64 / t.n.max(1) as f64;
+    let max_stopped = |m: &MixedTiers| {
+        stopped_pct(&m.overall)
+            .max(stopped_pct(&m.e1_at_max2))
+            .max(stopped_pct(&m.e2_at_max2))
+    };
+    for with in rows
+        .iter()
+        .filter(|r| r.counts.as_deref().is_some_and(|c| c != DEFAULT_WEIGHTS))
+    {
+        let Some(wm) = &with.mixed else {
+            continue;
+        };
+        let Some(base) = rows.iter().find(|r| {
+            r.name == with.name
+                && r.stream == with.stream
+                && r.population == with.population
+                && r.table == with.table
+                && r.counts.as_deref() == Some(DEFAULT_WEIGHTS)
+        }) else {
+            continue;
+        };
+        let Some(bm) = &base.mixed else {
+            continue;
+        };
+        let pop = if with.population.is_empty() {
+            String::new()
+        } else {
+            format!(" ({} words)", with.population)
+        };
+        let stream = format!("{}{pop}", with.stream.label());
+        let arm = with.counts.as_deref().unwrap();
+        let max_stop = format!("{:.1}% / {:.1}%", max_stopped(bm), max_stopped(wm));
+        let (Some((ov_t1, ov_t5, _)), Some((e1_t1, _, e1_n)), Some((e2_t1, _, e2_n))) = (
+            paired_tier_stats(&bm.overall, &wm.overall),
+            paired_tier_stats(&bm.e1_at_max2, &wm.e1_at_max2),
+            paired_tier_stats(&bm.e2_at_max2, &wm.e2_at_max2),
+        ) else {
+            out += &format!(
+                "| {} | {stream} | {arm} | {} / {} | - | - | - | {max_stop} | {} | INCONCLUSIVE (missing E1 or E2 paired typos) |\n",
+                with.name,
+                bm.e1_at_max2.n,
+                bm.e2_at_max2.n,
+                split_label(part),
+            );
+            continue;
+        };
+        let judged = is_judged(&bm.overall, &wm.overall)
+            && is_judged(&bm.e1_at_max2, &wm.e1_at_max2)
+            && is_judged(&bm.e2_at_max2, &wm.e2_at_max2);
+        let (decision, verdict_text) = evaluate_mixed_verdict(
+            part,
+            MixedVerdictInput {
+                e1_top1_mean: e1_t1.2,
+                e1_top1_mdd: e1_t1.5,
+                e2_top1_mean: e2_t1.2,
+                e2_top1_ci_lo: e2_t1.3,
+                e2_top1_mdd: e2_t1.5,
+                overall_top5_mean: ov_t5.2,
+                overall_top5_mdd: ov_t5.5,
+                judged,
+            },
+        );
+        out += &format!(
+            "| {} | {stream} | {arm} | {e1_n} / {e2_n} | {} | {} | {} | {max_stop} | {decision} | {verdict_text} |\n",
+            with.name,
+            cell(ov_t1),
+            cell(e1_t1),
+            cell(e2_t1),
+        );
+    }
+    if out.is_empty() {
+        return out;
+    }
+    format!(
+        "\n### Mixed-tier edit2_offset verdicts (#1384)\n\nRule: accept only when neither arm stopped on deadline or work cap for 2% or more of requests (overall, E1-at-max2, or E2-at-max2), `E2-at-max2` top-1 rises by >= 1 MDD (95% CI excludes 0), `E1-at-max2` top-1 falls by < its MDD, and overall top-5 is not worse by > 1 MDD.\n\n| grammar | stream | arm | paired typos (E1 / E2) | overall top-1 diff [MDD] | E1-at-max2 top-1 diff [MDD] | E2-at-max2 top-1 diff [MDD] | stopped max (base / arm) | split | verdict |\n|---|---|---|---|---|---|---|---|---|---|\n{out}"
+    )
+}
+
 /// The per-row weights verdicts (#1384): each weights file against the counts arm with the default weights, same typos, same table.
 pub(super) fn weights_verdicts(rows: &[GrammarRow], part: Part) -> String {
     let mut out = String::new();
-    let paired_cell = |p: (usize, usize, f64, f64, f64, f64)| {
+    let paired_cell = |p: PairedStats| {
         format!(
             "{} / {} ({:+.1} to {:+.1}), {:+.1} [{:.1}]",
             p.0, p.1, p.3, p.4, p.2, p.5
@@ -338,37 +557,24 @@ pub(super) fn weights_verdicts(rows: &[GrammarRow], part: Part) -> String {
         }) else {
             continue;
         };
-        for (label, a, b) in [("1", &base.e1, &with.e1), ("2", &base.e2, &with.e2)] {
-            if a.n == 0 || b.n == 0 {
+        for (label, a, b) in paired_tier_pairs(base, with) {
+            let Some((top1, top5, n)) = paired_tier_stats(a, b) else {
                 continue;
-            }
-            let (ha, hb) = (hits(a), hits(b));
-            let mut idx: Vec<usize> = ha.keys().filter(|k| hb.contains_key(k)).copied().collect();
-            if idx.is_empty() {
-                continue;
-            }
-            idx.sort_unstable();
-            let col = |h: &std::collections::HashMap<usize, (bool, bool)>, five: bool| {
-                idx.iter()
-                    .map(|i| if five { h[i].1 } else { h[i].0 })
-                    .collect::<Vec<_>>()
             };
-            let top1 = paired_counts(&col(&ha, false), &col(&hb, false));
-            let top5 = paired_counts(&col(&ha, true), &col(&hb, true));
-            let (decision, verdict) = if is_judged(a, b) {
+            let mixed_subs_judged = match (&base.mixed, &with.mixed) {
+                (Some(bm), Some(wm)) if label == wm.overall_label() => {
+                    is_judged(&bm.e1_at_max2, &wm.e1_at_max2)
+                        && is_judged(&bm.e2_at_max2, &wm.e2_at_max2)
+                }
+                _ => true,
+            };
+            let (decision, verdict) = if is_judged(a, b) && mixed_subs_judged {
                 verdict(part, top1.2, top1.3, top1.5, top5.2, top5.5)
             } else {
-                (
-                    if part == Part::Report {
-                        "report"
-                    } else {
-                        "tune"
-                    },
-                    "INCONCLUSIVE (deadline/work cap >= 2%)",
-                )
+                (split_label(part), "INCONCLUSIVE (deadline/work cap >= 2%)")
             };
             out += &format!(
-                "| {} | {}{} | {label} | {} | {} | {} | {} | {decision} | {verdict} |\n",
+                "| {} | {}{} | {label} | {} | {n} | {} | {} | {decision} | {verdict} |\n",
                 with.name,
                 with.stream.label(),
                 if with.population.is_empty() {
@@ -377,7 +583,6 @@ pub(super) fn weights_verdicts(rows: &[GrammarRow], part: Part) -> String {
                     format!(" ({} words)", with.population)
                 },
                 with.counts.as_deref().unwrap(),
-                idx.len(),
                 paired_cell(top1),
                 paired_cell(top5),
             );
@@ -386,8 +591,9 @@ pub(super) fn weights_verdicts(rows: &[GrammarRow], part: Part) -> String {
     if out.is_empty() {
         return out;
     }
+    let mixed = mixed_verdicts(rows, part);
     format!(
-        "\n## Weights verdicts (#1384)\n\nPer-row comparison of each weights file against the counts arm with the default weights (same typos, same table). Each paired column gives better / worse, the 95% interval of the mean difference in points, the mean, and the row's smallest detectable difference `[MDD]`. **Rule (per row): a row emits `VERDICT SHIP` only on the report split when neither arm stopped on deadline or work cap for 2% or more of its requests (else `INCONCLUSIVE`), its top-1 gain is at least one MDD (95% paired interval excludes 0), and its top-5 is not worse by more than one top-5 MDD.** On the tune split a row only names a candidate. Cross-cell tie-breaking nearest the default (within one MDD of the best) and the `keyboard` + `real` gate are applied when comparing rows in the sweep report.\n\n| grammar | stream | edits | arm | paired typos | top-1 better / worse (95% CI), diff [MDD] | top-5 better / worse (95% CI), diff [MDD] | split | verdict |\n|---|---|---|---|---|---|---|---|---|\n{out}"
+        "\n## Weights verdicts (#1384)\n\nPer-row comparison of each weights file against the counts arm with the default weights (same typos, same table). Each paired column gives better / worse, the 95% interval of the mean difference in points, the mean, and the row's smallest detectable difference `[MDD]`. **Rule (per row): a row emits `VERDICT SHIP` only on the report split when neither arm stopped on deadline or work cap for 2% or more of its requests (else `INCONCLUSIVE`), its top-1 gain is at least one MDD (95% paired interval excludes 0), and its top-5 is not worse by more than one top-5 MDD.** On the tune split a row only names a candidate. Cross-cell tie-breaking nearest the default (within one MDD of the best) and the `keyboard` + `real` gate are applied when comparing rows in the sweep report.\n\n| grammar | stream | edits | arm | paired typos | top-1 better / worse (95% CI), diff [MDD] | top-5 better / worse (95% CI), diff [MDD] | split | verdict |\n|---|---|---|---|---|---|---|---|---|\n{out}{mixed}"
     )
 }
 
@@ -424,6 +630,41 @@ fn counts_header(cfg: &CountsCfg) -> String {
     )
 }
 
+/// Dedicated mixed-tier summary table showing overall, `E1-at-max2`, and `E2-at-max2` top-1, top-5, count, and deadline/work-cap rates (#1384).
+fn mixed_breakdown(rows: &[GrammarRow], stream_label: &dyn Fn(&GrammarRow) -> String) -> String {
+    let mut out = String::new();
+    for r in rows {
+        let Some(m) = &r.mixed else {
+            continue;
+        };
+        for (label, t) in [
+            (m.overall_label(), &m.overall),
+            ("E1-at-max2".to_string(), &m.e1_at_max2),
+            ("E2-at-max2".to_string(), &m.e2_at_max2),
+        ] {
+            let p50 = percentile(&t.latencies_ms, 0.5);
+            out += &format!(
+                "| {} | {} | {label} | {} | {} | {} | {:.0} | {} | {} | {} |\n",
+                r.name,
+                stream_label(r),
+                t.n,
+                pct(t.top1, t.n),
+                pct(t.top5, t.n),
+                p50,
+                pct(t.deadline, t.n),
+                pct(t.work_cap, t.n),
+                pct(t.deadline + t.work_cap, t.n),
+            );
+        }
+    }
+    if out.is_empty() {
+        return out;
+    }
+    format!(
+        "\n## Mixed-tier breakdown (#1384)\n\nMixed 1-edit and 2-edit targets where every request asks `maxEdits=2`, broken down into overall, `E1-at-max2`, and `E2-at-max2`.\n\n| grammar | stream | edits | typos | top-1 | top-5 | p50 ms | deadline | work cap | deadline/work cap |\n|---|---|---|---|---|---|---|---|---|---|\n{out}"
+    )
+}
+
 pub(super) fn render(rows: &[GrammarRow], cfg: &Config) -> String {
     let cores = std::thread::available_parallelism().map_or(0, |n| n.get());
     let mut out = format!(
@@ -433,7 +674,7 @@ pub(super) fn render(rows: &[GrammarRow], cfg: &Config) -> String {
     out += "| grammar | stream | edits | accepted words (corpus/stem) | typos | no swap | top-1 | top-5 | mean rank | p50 ms | p99 ms | deadline | more behind | skipped | screen used | screen unavailable | screen refused | screen rejection | budget p50 | load |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n";
     let stream_label = |r: &GrammarRow| format!("{}{}", r.stream.label(), arm_label(r));
     for r in rows {
-        for (label, t, budget) in [("1", &r.e1, BUDGET_E1_MS), ("2", &r.e2, BUDGET_E2_MS)] {
+        for (label, t, budget) in row_tiers(r) {
             let p50 = percentile(&t.latencies_ms, 0.5);
             out += &format!(
                 "| {} | {} | {} | {} ({}/{}) | {} | {} | {} | {} | {} | {:.0} | {:.0} | {} | {} | {} | {}/{} | {} | {} | {} | {} (<= {:.0}) | {} to {} |\n",
@@ -447,7 +688,7 @@ pub(super) fn render(rows: &[GrammarRow], cfg: &Config) -> String {
     }
     out += "\n## Tier counters and the tier that found the word\n\nPer request totals: candidates tried, screened out, verified (from the suggest reply); `found by` counts top-5 hits by the kind and edits of the suggestion that matched.\n\n| grammar | stream | edits | tried | screened out | verified | found by |\n|---|---|---|---|---|---|---|\n";
     for r in rows {
-        for (label, t) in [("1", &r.e1), ("2", &r.e2)] {
+        for (label, t, _) in row_tiers(r) {
             let found: Vec<String> = t.found_by.iter().map(|(k, n)| format!("{k} {n}")).collect();
             out += &format!(
                 "| {} | {} | {label} | {} | {} | {} | {} |\n",
@@ -490,6 +731,7 @@ pub(super) fn render(rows: &[GrammarRow], cfg: &Config) -> String {
             }
         }
     }
+    out += &mixed_breakdown(rows, &stream_label);
     out += &table_comparison(rows);
     out += &counts_comparison(rows);
     out += &weights_verdicts(rows, cfg.counts.part);
@@ -511,8 +753,10 @@ pub(super) fn screen_works(r: &GrammarRow, edit_one: bool, edit_two: bool) -> bo
     if r.stream != Stream::Uniform {
         return true;
     }
+    let mixed = r.mixed.as_ref().map(|m| (&m.overall, true));
     [(&r.e1, edit_one), (&r.e2, edit_two)]
-        .iter()
+        .into_iter()
+        .chain(mixed)
         .filter(|(_, run)| *run)
         .map(|(t, _)| t)
         .all(|t| {
