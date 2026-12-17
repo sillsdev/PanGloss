@@ -166,8 +166,8 @@ function Get-PgCliGateArgs {
     @('-Mode', 'test', '--package=pg-cli', '--features', 'pg-cli/foma-tools', '--profile', 'ci')
 }
 
-# motif_contract compiles out without pg-cli/foma-tools, which focused-tests omits, so it passed here and failed in CI (#1346).
-$script:PrelandMotifContractRoots = @('rust/crates/pg-cli/', 'rust/crates/pg-service/')
+# motif_contract compiles out without pg-cli/foma-tools, which focused-tests omits, so it passed here and failed in CI (#1346). pg-keyboard feeds the embedded layout list in --describe.
+$script:PrelandMotifContractRoots = @('rust/crates/pg-cli/', 'rust/crates/pg-keyboard/', 'rust/crates/pg-service/')
 $script:PrelandMotifContractArgs = @('-Mode', 'test', '-Package', 'pg-cli', '-TestTarget', 'motif_contract', '--features', 'pg-cli/foma-tools')
 function Get-PrelandMotifContractGate {
     <# .DESCRIPTION Pure: whether motif_contract runs. -pg-cli-gates already includes it when it runs, so it then does not run twice. #>
