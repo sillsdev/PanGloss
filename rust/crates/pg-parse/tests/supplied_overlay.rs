@@ -794,6 +794,209 @@ fn a_cap_spends_its_tries_in_the_order_of_the_rank_across_analysis_words() {
     );
 }
 
+/// Two strata: `-b` in the upper one, `-z` in the lower, and an authored pattern `[Any]*` only in the lower one.
+fn patterned_two_strata() -> pg_grammar_model::model::Grammar {
+    let rule = |id: &str, tag: &str| {
+        format!(
+            r#"<MorphologicalRule id="{id}"><Name>{id}</Name><MorphologicalSubrules><MorphologicalSubrule><MorphologicalInput><PhoneticSequence id="stem"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="nc" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="stem" /><InsertSegments><PhoneticShape>{tag}</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules></MorphologicalRule>"#
+        )
+    };
+    let xml = format!(
+        r#"<HermitCrabInput><Language><Name>T</Name><PartsOfSpeech><PartOfSpeech id="n"><Name>n</Name></PartOfSpeech></PartsOfSpeech><CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions><SegmentDefinition id="x"><Representations><Representation>x</Representation></Representations></SegmentDefinition><SegmentDefinition id="z"><Representations><Representation>z</Representation></Representations></SegmentDefinition><SegmentDefinition id="b"><Representations><Representation>b</Representation></Representations></SegmentDefinition></SegmentDefinitions></CharacterDefinitionTable><NaturalClasses><SegmentNaturalClass id="nc"><Name>Any</Name><Segment segment="x" /><Segment segment="z" /><Segment segment="b" /></SegmentNaturalClass></NaturalClasses><Strata><Stratum characterDefinitionTable="t" morphologicalRules="mrZ"><Name>Lower</Name><MorphologicalRuleDefinitions>{}</MorphologicalRuleDefinitions><LexicalEntries><LexicalEntry id="eP" partOfSpeech="n"><Gloss>p</Gloss><Allomorphs><Allomorph id="aP"><PhoneticShape>[Any]*</PhoneticShape></Allomorph></Allomorphs></LexicalEntry></LexicalEntries></Stratum><Stratum characterDefinitionTable="t" morphologicalRules="mrB"><Name>Upper</Name><MorphologicalRuleDefinitions>{}</MorphologicalRuleDefinitions><LexicalEntries><LexicalEntry id="eL" partOfSpeech="n"><Gloss>l</Gloss><Allomorphs><Allomorph id="aL"><PhoneticShape>xx</PhoneticShape></Allomorph></Allomorphs></LexicalEntry></LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#,
+        rule("mrZ", "z"),
+        rule("mrB", "b"),
+    );
+    pg_grammar::load(&xml).expect("patterned two-strata grammar loads")
+}
+
+/// An analysis word no wildcard class applies to (the classes are of the upper stratum, the pattern is in the lower one) has no pair to try, and still gets the guesses of the authored pattern.
+#[test]
+fn an_analysis_word_with_no_class_still_gets_its_authored_guesses() {
+    let g = std::sync::Arc::new(patterned_two_strata());
+    let roots = (0..2)
+        .map(|i| {
+            let mut root = wildcard(&format!("sig{i}"));
+            root.stratum = StratumId(1);
+            root
+        })
+        .collect();
+    let overlay = SuppliedRootOverlay::empty(&g)
+        .with_wildcards(&g, roots, 100)
+        .unwrap();
+    let morpher = Morpher::new_with_overlay(g.clone(), 100_000, std::sync::Arc::new(overlay));
+    let out = morpher.parse_word_opts("bzb", &ParseOptions::default().with_guess_root(true));
+    let authored = |out: &pg_parse::ParseOutcome| {
+        out.structured
+            .iter()
+            .filter(|a| a.guessed_pattern.is_some())
+            .count()
+    };
+    // The pattern's guesses are what the same parse gives with no wildcards at all.
+    let plain = Morpher::new(g.clone(), 100_000)
+        .parse_word_opts("bzb", &ParseOptions::default().with_guess_root(true));
+    assert!(authored(&plain) > 0);
+    assert_eq!(authored(&out), authored(&plain), "{:?}", out.wildcard);
+}
+
+struct CutCount(std::cell::Cell<usize>);
+
+impl pg_rules::observations::Recorder for CutCount {
+    fn record(&self, decision: pg_rules::observations::Decision<'_>) {
+        if matches!(decision, pg_rules::observations::Decision::Cut { .. }) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+}
+
+/// How many paths a guessing parse of `bzb` records as cut when the work cap is `cap`.
+fn cuts_at(g: &std::sync::Arc<pg_grammar_model::model::Grammar>, cap: usize) -> usize {
+    let morpher = Morpher::new(g.clone(), cap);
+    let cuts = CutCount(Default::default());
+    let budget = morpher.word_budget();
+    morpher.parse_word_run(
+        "bzb",
+        &ParseOptions::default().with_guess_root(true),
+        &pg_parse::ParseRun::default()
+            .observer(&cuts)
+            .budget(&budget),
+    );
+    cuts.0.get()
+}
+
+/// A synthesis the work cap stops gives up that analysis word, and the search goes on to the next, which records its own cut: the guess path without wildcards keeps the cuts it had.
+#[test]
+fn a_synthesis_the_work_cap_stops_gives_up_one_analysis_word_not_the_search() {
+    let g = std::sync::Arc::new(patterned_two_strata());
+    // Caps where the first synthesis is the one stopped: the next analysis word's own cut is recorded too.
+    for cap in 76..=78 {
+        assert_eq!(cuts_at(&g, cap), 2, "cap {cap}");
+    }
+    assert_eq!((1..400).map(|cap| cuts_at(&g, cap)).sum::<usize>(), 958);
+}
+
+/// A deletion rule drops `a` between `t` and a vowel, so `tip` may hide a root `taip`.
+const DELETION: &str = r####"<HermitCrabInput><Language><Name>StemsDeletion</Name>
+<PartsOfSpeech><PartOfSpeech id="n"><Name>n</Name></PartOfSpeech></PartsOfSpeech>
+<PhonologicalFeatureSystem>
+<SymbolicFeature id="fC"><Name>cons</Name><Symbols><Symbol id="consP">+</Symbol><Symbol id="consM">-</Symbol></Symbols></SymbolicFeature>
+<SymbolicFeature id="fP"><Name>place</Name><Symbols><Symbol id="plT">t</Symbol><Symbol id="plA">a</Symbol><Symbol id="plI">i</Symbol><Symbol id="plP">p</Symbol></Symbols></SymbolicFeature>
+</PhonologicalFeatureSystem>
+<CharacterDefinitionTable id="t"><Name>Main</Name><SegmentDefinitions><SegmentDefinition id="ct"><Representations><Representation>t</Representation></Representations><FeatureValue feature="fC" symbolValues="consP" /><FeatureValue feature="fP" symbolValues="plT" /></SegmentDefinition><SegmentDefinition id="ca"><Representations><Representation>a</Representation></Representations><FeatureValue feature="fC" symbolValues="consM" /><FeatureValue feature="fP" symbolValues="plA" /></SegmentDefinition><SegmentDefinition id="ci"><Representations><Representation>i</Representation></Representations><FeatureValue feature="fC" symbolValues="consM" /><FeatureValue feature="fP" symbolValues="plI" /></SegmentDefinition><SegmentDefinition id="cp"><Representations><Representation>p</Representation><Representation>b</Representation></Representations><FeatureValue feature="fC" symbolValues="consP" /><FeatureValue feature="fP" symbolValues="plP" /></SegmentDefinition></SegmentDefinitions><BoundaryDefinitions><BoundaryDefinition id="bnd"><Representations><Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions></CharacterDefinitionTable>
+<NaturalClasses>
+<FeatureNaturalClass id="ncV"><Name>V</Name><FeatureValue feature="fC" symbolValues="consM" /></FeatureNaturalClass>
+<SegmentNaturalClass id="nc_t"><Name>t</Name><Segment segment="ct" /></SegmentNaturalClass>
+<SegmentNaturalClass id="nc_i"><Name>i</Name><Segment segment="ci" /></SegmentNaturalClass>
+</NaturalClasses>
+<PhonologicalRuleDefinitions><PhonologicalRule id="r0" multipleApplicationOrder="leftToRightIterative"><Name>r0</Name><PhoneticInput><PhoneticSequence><Segment segment="ca" /></PhoneticSequence></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput /><Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="nc_t" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment><RightEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncV" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule></PhonologicalRuleDefinitions>
+<Strata><Stratum characterDefinitionTable="t" morphologicalRuleOrder="unordered" phonologicalRules="r0"><Name>S0</Name><LexicalEntries><LexicalEntry id="e0" partOfSpeech="n"><Allomorphs><Allomorph id="a0"><PhoneticShape>taai</PhoneticShape></Allomorph></Allomorphs><MorphemeId>RTAAI</MorphemeId></LexicalEntry><LexicalEntry id="e1" partOfSpeech="n"><Allomorphs><Allomorph id="a1"><PhoneticShape>ti</PhoneticShape></Allomorph></Allomorphs><MorphemeId>RTI</MorphemeId></LexicalEntry><LexicalEntry id="e2" partOfSpeech="n"><Allomorphs><Allomorph id="a2"><PhoneticShape>tpi</PhoneticShape></Allomorph></Allomorphs><MorphemeId>RTPI</MorphemeId></LexicalEntry></LexicalEntries></Stratum></Strata>
+</Language></HermitCrabInput>"####;
+
+/// Tries the longest stems first, then the classes in the order given: the stem that keeps a hidden segment before the visible one.
+struct LongestFirst;
+
+impl pg_parse::SettleRank for LongestFirst {
+    fn score(&self, _stem: &str, _realization_id: &str, morphemes: usize) -> f64 {
+        morphemes as f64
+    }
+    fn order(&self, stem: &str, realization_id: &str, floor: usize) -> f64 {
+        let class: usize = realization_id
+            .rsplit("sig")
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        floor as f64 * 1000.0 + class as f64 - 10.0 * stem.chars().count() as f64
+    }
+    fn order_bound(&self, floor: usize) -> f64 {
+        floor as f64 * 1000.0 - 1000.0
+    }
+    fn lower_bound(&self, floor: usize) -> f64 {
+        floor as f64
+    }
+}
+
+/// The wildcard stems of a guessing parse of `tip` over `classes` classes at `cap`, with stems that keep a hidden segment tried.
+fn hidden_parse(
+    rank: &dyn pg_parse::SettleRank,
+    classes: usize,
+    cap: usize,
+) -> pg_parse::ParseOutcome {
+    let g = std::sync::Arc::new(pg_grammar::load(DELETION).expect("deletion grammar loads"));
+    let roots = (0..classes).map(|i| wildcard(&format!("sig{i}"))).collect();
+    let overlay = SuppliedRootOverlay::empty(&g)
+        .with_wildcards(&g, roots, cap)
+        .unwrap()
+        .keeping_hidden_when(|_| true);
+    Morpher::new_with_overlay(g, 100_000, std::sync::Arc::new(overlay))
+        .parse_word_run(
+            "tip",
+            &ParseOptions::default().with_guess_root(true),
+            &pg_parse::ParseRun::default().settle(0, rank),
+        )
+        .0
+}
+
+/// Stems that keep a hidden segment have a budget of their own (#1405): with the cap at two, two of them are tried and two visible ones, however the order interleaves them.
+#[test]
+fn the_hidden_stem_budget_is_its_own_under_the_new_order() {
+    let out = hidden_parse(&LongestFirst, 3, 2);
+    let stems = stem_classes(&out);
+    let of = |stem: &str| stems.iter().filter(|(s, _)| s == stem).count();
+    assert_eq!(of("taip"), 2, "{stems:?}");
+    assert_eq!(of("tip"), 2, "{stems:?}");
+    // Visible tries are the ones counted; each stem has one class left.
+    assert_eq!(out.wildcard.tried, 2);
+    assert_eq!(out.wildcard.not_tried, 2);
+}
+
+/// Settles at once (its bound is ten times the floor, its score the morphemes), so the classes of the stem just found are the only ones still tried.
+struct SettlesAtOnce;
+
+impl pg_parse::SettleRank for SettlesAtOnce {
+    fn score(&self, _stem: &str, _realization_id: &str, morphemes: usize) -> f64 {
+        morphemes as f64
+    }
+    fn order(&self, _stem: &str, realization_id: &str, floor: usize) -> f64 {
+        ClassMajor.order(_stem, realization_id, floor)
+    }
+    fn order_bound(&self, floor: usize) -> f64 {
+        floor as f64 * 100.0
+    }
+    fn lower_bound(&self, floor: usize) -> f64 {
+        floor as f64 * 10.0
+    }
+}
+
+/// Once enough stems are settled, only the other classes of those stems are still tried, and the cap counts them like any try: at the cap the pairs left are counted (the stem's own classes and every lane not yet tried), and below it the stem is offered in all its classes.
+#[test]
+fn the_cap_counts_the_classes_still_tried_for_a_settled_stem() {
+    let g = std::sync::Arc::new(two_suffix_grammar(false));
+    let settled = |cap: usize| {
+        wildcard_morpher(&g, 5, cap)
+            .parse_word_run(
+                "xbb",
+                &ParseOptions::default().with_guess_root(true),
+                &pg_parse::ParseRun::default().settle(1, &SettlesAtOnce),
+            )
+            .0
+    };
+    let capped = settled(3);
+    assert!(capped.wildcard.settled_early);
+    assert_eq!(capped.wildcard.tried, 3);
+    // Fifteen pairs (the bare word, `xb` and `x`, five classes each) less the three tried.
+    assert_eq!(capped.wildcard.not_tried, 12);
+    let whole = settled(5);
+    assert!(whole.wildcard.settled_early);
+    assert_eq!(whole.wildcard.tried, 5);
+    assert_eq!(whole.wildcard.not_tried, 0);
+    let classes: Vec<_> = stem_classes(&whole);
+    assert_eq!(classes.len(), 5, "{classes:?}");
+    assert!(classes.iter().all(|(stem, _)| stem == "xbb"), "{classes:?}");
+    // The cap with lanes of later analysis words not yet built counts their pairs too.
+    let ahead = capped_parse(&ClassMajor, 3);
+    assert_eq!((ahead.wildcard.tried, ahead.wildcard.not_tried), (3, 12));
+}
+
 #[test]
 fn settling_stops_once_enough_choices_cannot_be_outranked() {
     let g = std::sync::Arc::new(two_suffix_grammar(false));

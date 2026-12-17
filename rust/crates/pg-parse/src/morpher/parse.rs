@@ -545,8 +545,28 @@ impl Morpher {
                                 }));
                             }
                         }
+                        // An analysis word with no class to try still gets its authored guesses.
+                        if (0..guess.lanes()).all(|lane| guess.lane_remaining(lane) == 0) {
+                            touched[built] = true;
+                            wildcard_unwritable += guess.unwritable;
+                            wildcard_hidden_left_out |= guess.hidden_left_out;
+                            let Some(words) = self.reach_analysis_word(
+                                aw,
+                                word,
+                                opts,
+                                wildcards,
+                                (trace, root),
+                                (stats, recorder, budget),
+                            ) else {
+                                break 'words;
+                            };
+                            pending.extend(words.into_iter().map(|w| (built, w)));
+                        }
                         guesses[built] = Some(guess);
                         built += 1;
+                        if !pending.is_empty() {
+                            continue 'words;
+                        }
                     }
                     let Some(top) = heap.peek().map(|top| top.0) else {
                         break;
@@ -660,7 +680,10 @@ impl Morpher {
                     Direction::Synthesis,
                 ) {
                     record_cut(recorder, budget, &synthesis_word);
-                    break 'words;
+                    // The rest of this analysis word is given up, and the search goes on to the next one.
+                    pending.retain(|(i, _)| *i != aw_i);
+                    heap.retain(|pair| pair.0.aw != aw_i);
+                    continue 'words;
                 }
                 let expanded = recorder.map_or_else(
                     || synthesis_word.expand_alternatives(),
