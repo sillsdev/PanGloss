@@ -76,6 +76,7 @@ pub struct LexiconSnapshot {
     gloss_language: Option<String>,
     overlay: Arc<SuppliedRootOverlay>,
     roots: BTreeMap<String, SuppliedRoot>,
+    active_content_hash: String,
 }
 
 impl LexiconSnapshot {
@@ -92,12 +93,54 @@ impl LexiconSnapshot {
     pub fn overlay(&self) -> &Arc<SuppliedRootOverlay> {
         &self.overlay
     }
+    /// Canonical SHA-256 hex digest of the active supplied roots and overrides in this snapshot (independent of revision counters, entry IDs, glosses, and timestamps).
+    pub fn active_content_hash(&self) -> &str {
+        &self.active_content_hash
+    }
 
     pub(crate) fn canonical_root(&self, root: &SuppliedRoot) -> Option<&SuppliedRoot> {
         self.roots
             .get(&root.realization_id)
             .filter(|canonical| *canonical == root)
     }
+}
+
+/// Canonical SHA-256 hex digest of an empty active supplied lexicon (no active roots or overrides).
+pub fn empty_active_content_hash() -> &'static str {
+    static EMPTY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    EMPTY.get_or_init(|| active_entries_content_hash(&[]))
+}
+
+fn active_entries_content_hash(entries: &[SuppliedEntry]) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    // Only Active entries affect parsing/checking; sort and deduplicate canonically without entry IDs, glosses, or dates.
+    let mut active: Vec<(String, Vec<&str>, Option<String>)> = entries
+        .iter()
+        .filter(|entry| matches!(entry.state, ValidationState::Active))
+        .map(|entry| {
+            let stem: String = entry.stem.nfd().collect();
+            let mut signatures: Vec<&str> =
+                entry.signatures.iter().map(SignatureId::as_str).collect();
+            signatures.sort_unstable();
+            let override_id = match &entry.authority {
+                EntryAuthority::Supplied => None,
+                EntryAuthority::SuppliedOverride {
+                    official_entry_id, ..
+                } => Some(official_entry_id.to_ascii_lowercase()),
+            };
+            (stem, signatures, override_id)
+        })
+        .collect();
+    active.sort();
+    active.dedup();
+    let bytes = serde_json::to_vec(&active).expect("active lexicon entries serialize");
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write;
+        write!(&mut out, "{byte:02x}").expect("writing to String cannot fail");
+    }
+    out
 }
 
 /// The class infos of one revision, shared.
@@ -191,6 +234,7 @@ impl SuppliedLexiconRuntime {
             gloss_language: None,
             overlay: Arc::new(SuppliedRootOverlay::empty(&grammar)),
             roots: BTreeMap::new(),
+            active_content_hash: empty_active_content_hash().to_string(),
         };
         Ok(Self {
             grammar,
@@ -1024,6 +1068,7 @@ impl SuppliedLexiconRuntime {
             .collect();
         let overlay = SuppliedRootOverlay::build(&self.grammar, roots)
             .map_err(|message| error("invalid_overlay", message))?;
+        let active_content_hash = active_entries_content_hash(&entries);
         let snapshot = Arc::new(LexiconSnapshot {
             revision: Revision::new(old.revision().number() + 1),
             entries,
@@ -1031,6 +1076,7 @@ impl SuppliedLexiconRuntime {
             gloss_language: document.gloss_language,
             overlay: Arc::new(overlay),
             roots: canonical_roots,
+            active_content_hash,
         });
         let revision = snapshot.revision().clone();
         *self

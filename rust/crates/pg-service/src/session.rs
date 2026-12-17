@@ -124,6 +124,96 @@ fn hash_config(identity: &ConfigIdentity<'_>) -> String {
         .collect()
 }
 
+/// Static session inputs that affect `check` answers, hashed once per session open/dictionary attach.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StaticCheckInputs<'a> {
+    grammar_id: &'a str,
+    config_hash: &'a str,
+    check_language: Option<&'a str>,
+    exemplar_characters: Vec<&'a str>,
+    dictionaries: Vec<(&'a str, &'a str)>,
+}
+
+fn compute_static_inputs_hash(
+    grammar_id: &str,
+    config_hash: &str,
+    segmentation: &Segmentation,
+    metadata: &TraceMetadata,
+    dictionaries: &[DictionaryPack],
+) -> String {
+    let mut exemplar_characters: Vec<&str> = metadata
+        .exemplar_characters
+        .iter()
+        .map(String::as_str)
+        .collect();
+    exemplar_characters.sort_unstable();
+    exemplar_characters.dedup();
+    let mut dicts: Vec<(&str, &str)> = dictionaries
+        .iter()
+        .map(|pack| {
+            let id = pack.identity();
+            (id.language.as_str(), id.source_sha256.as_str())
+        })
+        .collect();
+    dicts.sort_by(|a, b| {
+        a.0.to_ascii_lowercase()
+            .cmp(&b.0.to_ascii_lowercase())
+            .then_with(|| a.cmp(b))
+    });
+    let inputs = StaticCheckInputs {
+        grammar_id,
+        config_hash,
+        check_language: segmentation.vernacular.as_deref(),
+        exemplar_characters,
+        dictionaries: dicts,
+    };
+    sha256_hex(&serde_json::to_vec(&inputs).expect("static check inputs serialize"))
+}
+
+/// All session inputs that a `check` answer depends on, combined into the opaque `inputsStamp`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CheckInputsIdentity<'a> {
+    static_hash: &'a str,
+    spelling_marks: Vec<(String, String)>,
+    word_lists: Vec<(&'a str, &'a str)>,
+    lexicon_hash: &'a str,
+}
+
+fn compute_inputs_stamp(
+    static_hash: &str,
+    marks: &crate::SpellingMarks,
+    lists: &crate::HeldWordLists,
+    lexicon_hash: &str,
+) -> String {
+    let mut spelling_marks: Vec<(String, String)> = marks
+        .entries()
+        .into_iter()
+        .map(|entry| (entry.language, entry.source_sha256))
+        .collect();
+    spelling_marks.sort_by(|a, b| {
+        a.0.to_ascii_lowercase()
+            .cmp(&b.0.to_ascii_lowercase())
+            .then_with(|| a.cmp(b))
+    });
+    let identity = CheckInputsIdentity {
+        static_hash,
+        spelling_marks,
+        word_lists: lists.entries(),
+        lexicon_hash,
+    };
+    sha256_hex(&serde_json::to_vec(&identity).expect("check inputs identity serializes"))
+}
+
+/// Snapshot of the session's parser view at one point in time, pairing one lexicon revision/content hash with its morpher and overridden official entry ids.
+pub(crate) struct ParseView {
+    pub(crate) revision: Revision,
+    pub(crate) morpher: Arc<Morpher>,
+    pub(crate) overridden: Vec<String>,
+    pub(crate) lexicon_hash: String,
+}
+
 /// What the adapter observed while loading the grammar; every field is empty for an adapter that observed nothing.
 #[derive(Debug, Clone, Default)]
 pub struct LoadReport {
@@ -170,6 +260,7 @@ pub struct Session {
     grammar_id_parts: GrammarIdParts,
     grammar_id: String,
     config_hash: String,
+    static_inputs_hash: String,
     segmentation: Segmentation,
     /// The Hunspell packs this session holds, one per language, none for the grammar's language. See [`Session::with_dictionaries`].
     dictionaries: Vec<DictionaryPack>,
@@ -250,6 +341,14 @@ impl Session {
         };
         let segmentation = Segmentation::new(&report.metadata);
         let config_hash = hash_config(&identity);
+        let grammar_id = grammar_id_parts.id();
+        let static_inputs_hash = compute_static_inputs_hash(
+            &grammar_id,
+            &config_hash,
+            &segmentation,
+            &report.metadata,
+            &[],
+        );
         #[cfg(feature = "screen")]
         let screens = crate::screen::builds::ScreenBuilds::new(
             Arc::clone(&grammar),
@@ -274,9 +373,10 @@ impl Session {
             #[cfg(not(test))]
             alphabet: OnceLock::new(),
             identities: OnceLock::new(),
-            grammar_id: grammar_id_parts.id(),
+            grammar_id,
             grammar_id_parts,
             config_hash,
+            static_inputs_hash,
             segmentation,
             dictionaries: Vec::new(),
             #[cfg(feature = "screen")]
@@ -380,6 +480,13 @@ impl Session {
             dictionaries: packs_by_language(&self.dictionaries),
         };
         self.config_hash = hash_config(&identity);
+        self.static_inputs_hash = compute_static_inputs_hash(
+            &self.grammar_id,
+            &self.config_hash,
+            &self.segmentation,
+            &self.report.metadata,
+            &self.dictionaries,
+        );
         Ok(self)
     }
 
@@ -442,13 +549,17 @@ impl Session {
         changed
     }
 
-    /// Replaces the lists of `language` (an empty document clears them), under one write lock so two replacements never interleave. Returns the hash held for the language before and after.
+    /// Replaces the lists of `language` (an empty document clears them), under one write lock so two replacements never interleave. Returns the hash held for the language before and after, plus the resulting snapshot.
     pub(crate) fn replace_word_lists(
         &self,
         language: &str,
         grammar: bool,
         document: &crate::WordListsDocument,
-    ) -> (Option<String>, Option<String>) {
+    ) -> (
+        Option<String>,
+        Option<String>,
+        crate::held_word_lists::HeldWordLists,
+    ) {
         let mut held = self
             .word_lists
             .write()
@@ -456,7 +567,7 @@ impl Session {
         let before = held.sha256_of(language).map(str::to_string);
         *held = held.with(language, grammar, document);
         let after = held.sha256_of(language).map(str::to_string);
-        (before, after)
+        (before, after, held.clone())
     }
 
     /// The one spelling source for `tag`, with the language as the session writes it: a held dictionary, else the grammar when it checks that language.
@@ -561,7 +672,7 @@ impl Session {
 
     /// The parser for the lexicon's current revision, and that revision. With no supplied root it is the grammar's own
     /// parser, so a session nobody added a root to parses exactly as before.
-    pub(crate) fn parse_view(&self) -> (Revision, Arc<Morpher>, Vec<String>) {
+    pub(crate) fn parse_view(&self) -> ParseView {
         if let Some(Ok(lexicon)) = self.lexicon.get() {
             let snapshot = lexicon.snapshot();
             let morpher = if snapshot.has_roots() {
@@ -570,13 +681,36 @@ impl Session {
                 Arc::clone(self.grammar_morpher())
             };
             let overridden = pg_lexicon::active_override_ids(snapshot.entries());
-            return (snapshot.revision().clone(), morpher, overridden);
+            return ParseView {
+                revision: snapshot.revision().clone(),
+                morpher,
+                overridden,
+                lexicon_hash: snapshot.active_content_hash().to_string(),
+            };
         }
-        (
-            Revision::initial(),
-            Arc::clone(self.grammar_morpher()),
-            Vec::new(),
-        )
+        ParseView {
+            revision: Revision::initial(),
+            morpher: Arc::clone(self.grammar_morpher()),
+            overridden: Vec::new(),
+            lexicon_hash: pg_lexicon::empty_active_content_hash().to_string(),
+        }
+    }
+
+    pub(crate) fn lexicon_content_hash(&self) -> String {
+        match self.lexicon.get() {
+            Some(Ok(lexicon)) => lexicon.snapshot().active_content_hash().to_string(),
+            _ => pg_lexicon::empty_active_content_hash().to_string(),
+        }
+    }
+
+    /// One opaque content stamp for every session input that a `check` answer depends on.
+    pub(crate) fn inputs_stamp(
+        &self,
+        marks: &crate::SpellingMarks,
+        lists: &crate::HeldWordLists,
+        lexicon_hash: &str,
+    ) -> String {
+        compute_inputs_stamp(&self.static_inputs_hash, marks, lists, lexicon_hash)
     }
 
     /// Whether a supplied root has been added or an official one hidden: the grammar-only screen no longer describes the parse.
@@ -595,7 +729,7 @@ impl Session {
 
     /// The parser a `parse` request runs on: the grammar's, plus every supplied root added so far.
     pub fn parse_morpher(&self) -> Arc<Morpher> {
-        self.parse_view().1
+        self.parse_view().morpher
     }
 
     /// The identity of the loaded grammar: `pg1:<semantic>:<writing systems>:<engine build>`.
@@ -610,6 +744,17 @@ impl Session {
 
     /// The `ready` record: the first line a server writes.
     pub fn ready(&self) -> Ready {
+        let stamp_inputs = ReadyStampInputs {
+            static_hash: self.static_inputs_hash.clone(),
+            lists: self.word_lists(),
+            lexicon_hash: self.lexicon_content_hash(),
+        };
+        let inputs_stamp = compute_inputs_stamp(
+            &stamp_inputs.static_hash,
+            &crate::SpellingMarks::default(),
+            &stamp_inputs.lists,
+            &stamp_inputs.lexicon_hash,
+        );
         Ready {
             type_: ReadyType::Ready,
             schema: SCHEMA.to_string(),
@@ -620,6 +765,7 @@ impl Session {
             grammar_id: self.grammar_id.clone(),
             grammar_id_parts: self.grammar_id_parts.clone(),
             config_hash: self.config_hash.clone(),
+            inputs_stamp,
             capabilities: Op::NAMES
                 .iter()
                 .copied()
@@ -645,6 +791,7 @@ impl Session {
                 .collect(),
             spelling_marks: Vec::new(),
             timing: self.report.timing,
+            stamp_inputs,
         }
     }
 
@@ -761,6 +908,11 @@ pub struct Ready {
     /// A hash of the effective session options that change an answer: the limits, guess roots and
     /// redundant-deletion pruning. The same value is echoed on every result.
     pub config_hash: String,
+    /// Opaque content stamp of every session input that `check` answers depend on (grammar, config, dictionaries, spelling marks, word lists and supplied lexicon).
+    pub inputs_stamp: String,
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    stamp_inputs: ReadyStampInputs,
     /// The ops this server answers. One entry per `op` the contract defines and this adapter serves.
     pub capabilities: Vec<String>,
     /// The per-word ceilings every request runs under.
@@ -799,12 +951,25 @@ impl SuggestStaging {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+struct ReadyStampInputs {
+    static_hash: String,
+    lists: crate::HeldWordLists,
+    lexicon_hash: String,
+}
+
 impl Ready {
-    /// This record for a service that holds `marks`: it lists them and adds the `spellingMarks` capability.
+    /// This record for a service that holds `marks`: it lists them, adds the `spellingMarks` capability and updates `inputsStamp`.
     pub fn with_spelling_marks(mut self, marks: &crate::SpellingMarks) -> Self {
         if !marks.is_empty() {
             self.capabilities.push("spellingMarks".to_string());
             self.spelling_marks = marks.entries();
+            self.inputs_stamp = compute_inputs_stamp(
+                &self.stamp_inputs.static_hash,
+                marks,
+                &self.stamp_inputs.lists,
+                &self.stamp_inputs.lexicon_hash,
+            );
         }
         self
     }

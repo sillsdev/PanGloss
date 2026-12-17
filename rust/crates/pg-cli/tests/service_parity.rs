@@ -24,21 +24,22 @@ fn data(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(name)
 }
 
-/// The `ready` record without the three values that cannot match, each for its own reason: `loadMs` is the wall time of this load; `configHash` hashes the host's own caps, which differ per adapter; `limits.workSteps` is the browser's deliberate lower cap (`EngineConfig::browser()`). Everything else, `limits.memMib` and `diagnostics` included, is compared.
+/// The `ready` record without the values that cannot match across all three adapters: `loadMs` is the wall time of this load; `configHash` (and `inputsStamp`, which includes it) hashes the host's own caps, which differ per adapter; `limits.workSteps` is the browser's deliberate lower cap (`EngineConfig::browser()`). Everything else, `limits.memMib` and `diagnostics` included, is compared.
 fn ready_without_host_fields(text: &str) -> serde_json::Value {
     let mut ready: serde_json::Value = serde_json::from_str(text).unwrap();
-    for field in ["loadMs", "configHash"] {
+    for field in ["loadMs", "configHash", "inputsStamp"] {
         ready.as_object_mut().unwrap().remove(field);
     }
     ready["limits"].as_object_mut().unwrap().remove("workSteps");
     ready
 }
 
-/// A response with `configHash` blanked: it hashes the host's own caps, which differ per adapter (CLI, C ABI, browser).
+/// A response with `configHash` and `inputsStamp` blanked: they cover the host's own caps, which differ per adapter (CLI, C ABI, browser).
 fn response_without_host_fields(text: &str) -> serde_json::Value {
     let mut response: serde_json::Value = serde_json::from_str(text).unwrap();
     if let Some(object) = response.as_object_mut() {
         object.remove("configHash");
+        object.remove("inputsStamp");
         // Whether the background screen build is done is host timing, not part of the contract.
         object.remove("screen");
     }
@@ -150,6 +151,19 @@ fn serve_the_c_abi_and_the_browser_answer_one_request_set_alike_with_a_marks_doc
     let ready = ready_without_host_fields(&from_serve.0);
     assert_eq!(ready["spellingMarks"][0]["language"], "qaa");
     assert!(ready["spellingMarks"][0]["sourceSha256"].is_string());
+    let serve_ready: serde_json::Value = serde_json::from_str(&from_serve.0).unwrap();
+    let ffi_ready: serde_json::Value = serde_json::from_str(&from_ffi.0).unwrap();
+    let wasm_ready: serde_json::Value = serde_json::from_str(&from_wasm.0).unwrap();
+    for r in [&serve_ready, &ffi_ready, &wasm_ready] {
+        assert!(r["inputsStamp"].as_str().is_some_and(|s| s.len() == 64));
+    }
+    // Each adapter uses its own EngineConfig caps, so their configHash and inputsStamp differ, while each echoes its own ready.inputsStamp on check.
+    let serve_check0: serde_json::Value = serde_json::from_str(&from_serve.1[0]).unwrap();
+    let ffi_check0: serde_json::Value = serde_json::from_str(&from_ffi.1[0]).unwrap();
+    let wasm_check0: serde_json::Value = serde_json::from_str(&from_wasm.1[0]).unwrap();
+    assert_eq!(serve_check0["inputsStamp"], serve_ready["inputsStamp"]);
+    assert_eq!(ffi_check0["inputsStamp"], ffi_ready["inputsStamp"]);
+    assert_eq!(wasm_check0["inputsStamp"], wasm_ready["inputsStamp"]);
     assert_eq!(ready, ready_without_host_fields(&from_ffi.0));
     assert_eq!(ready, ready_without_host_fields(&from_wasm.0));
 

@@ -2042,7 +2042,8 @@
                   "grammarFingerprint",
                   "entryCount",
                   "inactive",
-                  "truncated"
+                  "truncated",
+                  "inputsStamp"
                 ],
                 "documentSchemaVersion": 2,
                 "errors": [
@@ -2473,7 +2474,8 @@
                   "sourceSha256",
                   "accepted",
                   "ignored",
-                  "changed"
+                  "changed",
+                  "inputsStamp"
                 ],
                 "documentFormat": "pangloss-word-lists/v2",
                 "errors": [

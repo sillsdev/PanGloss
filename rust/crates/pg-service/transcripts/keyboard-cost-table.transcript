@@ -1,6 +1,6 @@
 # project: tests/data/suggest-diacritic.xml
 # keyboardCostTable (#1052): a layout id or a language's default layout, US QWERTY for neither; the answer's costTable goes to suggest unchanged.
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any"}
 
 # requires: keyboardCostTable
 # neither field: the US QWERTY default

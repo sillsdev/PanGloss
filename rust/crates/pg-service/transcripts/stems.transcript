@@ -1,6 +1,6 @@
 # project: tests/data/stems-guess.xml
 # Acceptance transcript for the `stems` op (#1080): a grammar with one noun lexical pattern, a noun entry ga, a verb entry gd and a noun suffix d.
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any"}
 
 # requires: stems
 # an unknown word gets stem and class choices from wildcard roots, the whole word first, as one choice listing every class that parses it, since it needs no affix

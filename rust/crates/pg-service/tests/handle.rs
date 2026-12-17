@@ -317,6 +317,9 @@ fn ready_and_every_result_carry_one_grammar_id_and_config_hash() {
         );
         let config = ready["configHash"].as_str().unwrap().to_string();
         assert_eq!(config.len(), 16);
+        let stamp = ready["inputsStamp"].as_str().unwrap().to_string();
+        assert_eq!(stamp.len(), 64);
+        assert!(stamp.bytes().all(|b| b.is_ascii_hexdigit()));
         let r = ask(session, r#"{"id":"1","op":"parse","word":"vem"}"#);
         assert_eq!(r["grammarId"], ready["grammarId"], "{r}");
         assert_eq!(r["configHash"], config.as_str(), "{r}");

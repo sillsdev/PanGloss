@@ -1,7 +1,7 @@
 # per-request limits and cancel, against the trace-family grammar (rust/crates/pg-parse/tests/data/trace-family.xml)
 # A limit stops any op the same way: a result with a stable stopReason. A cancel names a request by id; one that
 # arrives before its request is held and stops it as it starts, so every adapter replays this without a second thread.
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":"$any","loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":"$any","loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any"}
 
 # the work bound stops a parse with the work_limit reason
 > {"id":"l1","op":"parse","word":"vem","maxWork":5}
