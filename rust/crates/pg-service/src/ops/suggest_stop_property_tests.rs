@@ -108,16 +108,10 @@ fn weights(rng: &mut Rng) -> String {
         "edit2_offset",
         rng.pick(&["0.0", "2.0", "101.0", "101.0", "5000.0"]),
     );
-    text = set(&text, "units_per_nat", rng.pick(&["0.05", "0.05", "100.0"]));
     text = set(
         &text,
-        "max_penalty",
-        rng.pick(&["0.0", "0.999999", "5.0", "5.0", "100.0"]),
-    );
-    text = set(
-        &text,
-        "stays_inside_cost_step",
-        rng.pick(&["true", "true", "false"]),
+        "units_per_nat",
+        rng.pick(&["0.0", "0.05", "0.05", "1.0", "10.0"]),
     );
     set(&text, "scale", rng.pick(&["1.0", "1.0", "0.5", "2.0"]))
 }
@@ -166,21 +160,21 @@ fn suggestions(reply: &Value) -> Value {
 fn stopping_at_max_gives_the_answer_of_a_search_that_cannot_stop() {
     let session = session();
     let mut stopped_early = 0;
+    let mut two_beat_one = 0usize;
     for seed in 1..=SEEDS {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let file = weights(&mut rng);
         let costed = rng.next().is_multiple_of(2);
         let counted = rng.next().is_multiple_of(2);
         if counted {
-            let doc = crate::morpheme_stats::count_texts(
-                &session,
-                [
-                    rng.pick(&["dada dada dada da\n", "dada dada\n", "da da da\n"])
-                        .as_bytes(),
-                ],
-                1,
-            )
-            .unwrap();
+            // Each word is a text of its own, so its count is its number of texts: a spread wide enough to move a word across an edit tier at a high `units_per_nat`.
+            let (many, few) = (
+                (rng.next() % 60) as usize + 1,
+                (rng.next() % 3) as usize + 1,
+            );
+            let mut texts: Vec<&[u8]> = vec![b"dada"; many];
+            texts.extend(vec![b"da".as_slice(); few]);
+            let doc = crate::morpheme_stats::count_texts(&session, texts, 1).unwrap();
             ask(
                 &session,
                 "morphemeStats",
@@ -205,11 +199,24 @@ fn stopping_at_max_gives_the_answer_of_a_search_that_cannot_stop() {
                     suggestions(&never),
                     "seed {seed}, counts {counted}, request {request}\nstops {stops}\nnever {never}\nweights:\n{file}"
                 );
+                if counted {
+                    let edits: Vec<u64> = stops["results"][0]["suggestions"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|s| s["edits"].as_u64())
+                        .collect();
+                    two_beat_one += usize::from(edits.windows(2).any(|w| w[0] > w[1]));
+                }
                 stopped_early +=
                     usize::from(stops["results"][0]["stopReason"] == "max_suggestions");
             }
         }
     }
+    assert!(
+        two_beat_one > 0,
+        "no counted request ranked a two-edit word ahead of a one-edit word"
+    );
     assert!(
         stopped_early > 0,
         "no request stopped early: the property saw nothing"

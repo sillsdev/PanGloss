@@ -357,6 +357,8 @@ struct Screening<'a> {
     weights: &'a SuggestWeights,
     /// The cheapest single edit of the table or prices this search uses, in `UNIT`s.
     min_edit: u64,
+    /// The request's `maxCost` in `UNIT`s: counts never lift a score past what a suggestion of that cost has.
+    max_cost: Option<u64>,
 }
 
 /// One language's search.
@@ -392,6 +394,11 @@ struct Search<'a> {
     weights: &'a SuggestWeights,
     /// `weights` order the search's stages (swap, variants, edit-1, edit-2) strictly, so reaching `max` ends the search; otherwise a later stage may still rank among the first `max` and the search runs on.
     ordered: bool,
+    /// What a candidate of each stage (variants, edit-1, edit-2) scores at least, before counts.
+    floors: [u64; 3],
+    /// The first stage whose candidates the search has not finished.
+    stage_now: usize,
+    max_cost: Option<u64>,
     penalty: u64,
     /// The edits this group's search makes, for a snapshot's `maxEditsApplied`.
     max_edits: u64,
@@ -436,9 +443,11 @@ impl<'a> Search<'a> {
             stage: screening.stage,
             training: screening.training,
             weights: screening.weights,
-            ordered: screening
-                .weights
-                .stages_are_ordered(screening.training.is_some(), screening.min_edit),
+            ordered: screening.training.is_none()
+                && screening.weights.stages_are_ordered(screening.min_edit),
+            floors: screening.weights.stage_floors(screening.min_edit),
+            stage_now: 0,
+            max_cost: screening.max_cost,
             penalty: 0,
             max_edits: 0,
             #[cfg(feature = "screen")]
@@ -451,6 +460,49 @@ impl<'a> Search<'a> {
     /// The score of a suggestion this search makes, before counts: `raw` is the sum of its edits' costs.
     pub(super) fn score(&self, kind: SuggestionKind, edits: u8, raw: u64) -> u64 {
         self.weights.score(kind, edits, raw, !self.swaps.is_empty())
+    }
+
+    /// The score of a suggestion with its counts: the penalty is added, never past the score a `maxCost` suggestion of its kind and edit count has, and never to a script swap.
+    fn scored(&self, kind: SuggestionKind, edits: u8, raw: u64, penalty: u64) -> u64 {
+        let base = self.score(kind, edits, raw);
+        if penalty == 0 || kind == SuggestionKind::Script {
+            return base;
+        }
+        let ceiling = self.max_cost.map_or(u64::MAX, |max| {
+            self.weights
+                .ceiling(kind, edits, max, !self.swaps.is_empty())
+        });
+        base.saturating_add(penalty).min(ceiling.max(base))
+    }
+
+    /// Whether the search may stop with `max` suggestions held: with no counts, when the stages are strictly ordered; with counts, when no unseen candidate can score below the `max`-th best held score, an unseen word having a penalty of at least 0.
+    fn may_stop(&self, from_stage: usize) -> bool {
+        #[cfg(test)]
+        if crate::suggest_weights::tests::NO_EARLY_STOP.with(std::cell::Cell::get) {
+            return false;
+        }
+        if self.found.len() < self.max {
+            return false;
+        }
+        if self.training.is_none() {
+            return self.ordered;
+        }
+        let mut scores: Vec<u64> = self.found.iter().map(|s| s.cost_units).collect();
+        scores.sort_unstable();
+        let worst = scores[self.max - 1];
+        self.floors[from_stage..]
+            .iter()
+            .all(|&floor| floor >= worst)
+    }
+
+    /// Between tiers: with counts held, whether `max` suggestions are in hand that no candidate of `stage` or later can beat. `more` is whether such candidates exist.
+    fn done_before(&mut self, stage: usize, more: bool) -> bool {
+        self.stage_now = stage;
+        if self.training.is_some() && self.may_stop(stage) {
+            self.more_after_full |= more;
+            return true;
+        }
+        false
     }
 
     fn remaining(&self) -> Duration {
@@ -630,7 +682,7 @@ impl<'a> Search<'a> {
                 cost_units: self.score(SuggestionKind::Script, 0, 0),
                 penalty_units: std::mem::take(&mut self.penalty),
             });
-            if self.found.len() >= self.max && self.ordered {
+            if self.may_stop(0) {
                 self.more_after_full = true;
                 return false;
             }
@@ -681,11 +733,11 @@ impl<'a> Search<'a> {
                     edits: candidate.edits,
                     changes: self.swaps.clone(),
                     source: None,
-                    cost_units: self.score(kind, candidate.edits, candidate.cost),
+                    cost_units: self.scored(kind, candidate.edits, candidate.cost, self.penalty),
                     penalty_units: std::mem::take(&mut self.penalty),
                 });
                 self.publish();
-                if self.found.len() >= self.max && self.ordered {
+                if self.may_stop(self.stage_now) {
                     let last = at + 1 == chunk.len() && tier.peek().is_none();
                     if self
                         .settle
@@ -862,7 +914,10 @@ fn search_language(
     }
     let mut seen: HashSet<String> = tier0.iter().map(|c| c.word.clone()).collect();
     seen.insert(word.nfd().collect());
-    if !search.run_tier(tier0.into_iter(), max_edits >= 1) || max_edits == 0 {
+    if !search.run_tier(tier0.into_iter(), max_edits >= 1)
+        || max_edits == 0
+        || search.done_before(1, true)
+    {
         return group(search, status);
     }
     // Edit 1 is the guaranteed tier: its ball gets half the time left, so one that overruns leaves edit 1 to the per-candidate screen with the rest.
@@ -882,7 +937,10 @@ fn search_language(
             cost: u64::from(edits) * cost_table::UNIT,
         }
     };
-    if !search.run_tier(edit1.iter().cloned().map(as_edit(1)), max_edits >= 2) || max_edits == 1 {
+    if !search.run_tier(edit1.iter().cloned().map(as_edit(1)), max_edits >= 2)
+        || max_edits == 1
+        || search.done_before(2, true)
+    {
         return group(search, status);
     }
     search.ball_screen(&word, &alphabet, 2, Duration::MAX);
@@ -935,19 +993,18 @@ fn run_with_training(
         training.map_or(0, |t| t.id()),
         &weights,
     );
-    let ranked = |answer| rank::ranked(answer, request.max_cost.map(CostTable::units_of), &weights);
     // A cancelled request is answered by the search, which stops at once, never by a hit.
     if let Some(hit) = stage::lookup(session, &key).filter(|_| !bounds.is_cancelled()) {
-        return Ok(ranked(SuggestAnswer {
+        return Ok(SuggestAnswer {
             stage: request.first_answer_ms.map(|_| 2),
             ..(*hit).clone()
-        }));
+        });
     }
     let answer = run_with(session, request, bounds, true, training, &weights)?;
     if stage::cacheable(&answer) {
         stage::keep(session, key, &answer);
     }
-    Ok(ranked(answer))
+    Ok(answer)
 }
 
 /// `run`, with the ball screen on or off; off is the candidate-at-a-time path a test compares it with.
@@ -1058,12 +1115,13 @@ fn run_pooled(
                     state: screen.unwrap_or(ScreenState::Absent),
                     ball: use_ball,
                     stage: stage.as_ref(),
-                    training,
+                    training: training.filter(|_| own.counts_weigh()),
                     weights: own,
                     min_edit: costing
                         .as_ref()
                         .or(flat.as_ref())
                         .map_or_else(|| own.cheapest_flat_edit(), |c| c.table.cheapest_edit()),
+                    max_cost: request.max_cost.map(CostTable::units_of),
                 },
                 (started, timeout),
                 language,

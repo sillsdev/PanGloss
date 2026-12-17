@@ -368,6 +368,7 @@ mod screen {
                 training: None,
                 weights: crate::suggest_weights::SuggestWeights::default_weights(),
                 min_edit: crate::cost_table::UNIT,
+                max_cost: None,
             },
             web_time::Instant::now(),
             timeout,

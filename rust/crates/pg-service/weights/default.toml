@@ -44,19 +44,10 @@ edit2_offset = 101.0
 # Multiplies the edit cost of a vouched word. 0 puts it ahead of every grammar word with the same edit count.
 vouched_cost_scale = 0.0
 
-# What the morpheme counts of a `morphemeStats` document add to a grammar suggestion's score. Unused without one.
+# What the word-shape counts of a `morphemeStats` document add to a grammar suggestion's score. Unused without one.
 [frequency]
-# The cost of one nat (the natural-log unit) of a morpheme's surprise.
+# The cost of one nat (the natural-log unit) of a word's surprise. 0 makes counts change nothing. A typical word has 12 to 25 nats.
 units_per_nat = 0.05
-# The most a word's counts may add. Below 1.0 keeps counts from costing a client a whole edit.
-max_penalty = 0.999999
-# The token count an unseen morpheme is treated as having when its group gives no better.
-unseen_floor = 0.5
-# An unseen morpheme counts as this share of its group's mean count.
-unseen_group_share = 0.25
-# true: counts only order words whose edit costs tie. A word's count penalty never lifts it past the next
-# higher distinct score in the answer. false lets a rare word fall behind a dearer one.
-stays_inside_cost_step = true
 
 # How a keyboard costTable is scored. The costTable is its own document (docs/formats/cost-table.md), per layout and generated.
 [keyboard]

@@ -3,7 +3,6 @@
 use pg_parse::EngineConfig;
 use serde_json::{json, Value};
 
-use super::SuggestionKind;
 use crate::morpheme_stats::{count_texts, Training};
 use crate::{CallCtx, CancelToken, Request, Session};
 
@@ -32,9 +31,10 @@ fn ask(session: &Session, op: &str, fields: Value) -> Value {
     serde_json::to_value(response).unwrap()
 }
 
-/// The document counting `text` in `session`'s grammar.
+/// The document counting each word of `text` as a text of its own, so a word's count is its number of texts.
 fn stats_of(session: &Session, text: &str) -> Value {
-    serde_json::to_value(count_texts(session, [text.as_bytes()], 1).unwrap()).unwrap()
+    let texts: Vec<&[u8]> = text.split_whitespace().map(str::as_bytes).collect();
+    serde_json::to_value(count_texts(session, texts, 1).unwrap()).unwrap()
 }
 
 fn load(session: &Session, text: &str) -> Value {
@@ -121,16 +121,29 @@ fn the_commoner_morpheme_ranks_first_and_costs_less_by_under_one_edit() {
 }
 
 #[test]
-fn an_unseen_morpheme_is_counted_not_dropped_and_ties_keep_the_search_order() {
+fn a_word_made_of_unseen_morphemes_is_scored_not_dropped() {
     let session = open(XML);
     let base = vom(&session);
-    // The counted word is neither candidate, so both are unseen: the same cost, so the same order.
+    // The counted word is neither candidate, so both are scored from the priors alone.
     load(&session, "kib kib kib\n");
     let ranked = vom(&session);
-    assert_eq!(words(&ranked), words(&base));
+    let (mut got, mut want) = (words(&ranked), words(&base));
+    got.sort();
+    want.sort();
+    assert_eq!(got, want, "counts never add or remove a candidate");
     let costs = suggestions(&ranked);
-    assert_eq!(costs[0].1, costs[1].1);
-    assert!(costs[0].1 > 1.0 && costs[0].1 < 2.0, "{costs:?}");
+    assert!(costs[0].1 <= costs[1].1, "{costs:?}");
+    for (_, cost) in &costs {
+        assert!(*cost > 1.0 && *cost < 2.0, "{costs:?}");
+    }
+}
+
+#[test]
+fn counts_change_the_costs_under_the_default_weights() {
+    let session = open(XML);
+    let base = suggestions(&vom(&session));
+    load(&session, "fom fom fom vem\n");
+    assert_ne!(suggestions(&vom(&session)), base, "default weights count");
 }
 
 #[test]
@@ -190,29 +203,6 @@ fn costed(session: &Session, extra: Value) -> Vec<(String, f64)> {
 }
 
 #[test]
-fn with_a_cost_table_counts_never_carry_a_candidate_past_the_next_cost() {
-    let session = open(XML);
-    let base = costed(&session, json!({}));
-    assert_eq!(
-        base.iter()
-            .map(|(w, c)| (w.as_str(), *c))
-            .collect::<Vec<_>>(),
-        vec![("vem", 0.2), ("fom", 0.25)]
-    );
-    // vem is unseen and would add about 0.1, which unclamped puts it past fom's 0.25.
-    load(&session, "fom fom fom fom\n");
-    let ranked = costed(&session, json!({}));
-    assert_eq!(
-        ranked.iter().map(|(w, _)| w.as_str()).collect::<Vec<_>>(),
-        vec!["vem", "fom"]
-    );
-    assert!(ranked[0].1 < ranked[1].1, "{ranked:?}");
-    let mut sorted = ranked.clone();
-    sorted.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
-    assert_eq!(sorted, ranked, "sorting by cost gives the order sent");
-}
-
-#[test]
 fn counts_never_lift_a_cost_past_max_cost() {
     let session = open(XML);
     load(&session, "fom fom fom fom\n");
@@ -258,14 +248,15 @@ fn a_document_of_another_grammar_is_refused_and_the_counts_held_stay() {
 fn a_row_the_grammar_lacks_or_repeats_is_refused() {
     let session = open(XML);
     let mut doc = stats_of(&session, "fom fom\n");
-    let row = doc["morphemes"][0].clone();
-    let mut stranger = row.clone();
-    stranger["key"] = json!("noSuchMorpheme");
-    doc["morphemes"].as_array_mut().unwrap().push(stranger);
+    doc["roots"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("~noSuchRoot"));
     let unknown = ask(&session, "morphemeStats", json!({"document": doc.clone()}));
     assert_eq!(unknown["reason"], "row", "{unknown}");
-    doc["morphemes"].as_array_mut().unwrap().pop();
-    doc["morphemes"].as_array_mut().unwrap().push(row);
+    doc["roots"].as_array_mut().unwrap().pop();
+    let first = doc["roots"][0].clone();
+    doc["roots"].as_array_mut().unwrap().push(first);
     let twice = ask(&session, "morphemeStats", json!({"document": doc}));
     assert_eq!(twice["reason"], "row", "{twice}");
     assert!(session.training().is_none());
@@ -275,7 +266,7 @@ fn a_row_the_grammar_lacks_or_repeats_is_refused() {
 fn another_schema_version_is_refused() {
     let session = open(XML);
     let mut doc = stats_of(&session, "fom\n");
-    doc["schemaVersion"] = json!(2);
+    doc["schemaVersion"] = json!(3);
     let refused = ask(&session, "morphemeStats", json!({"document": doc}));
     assert_eq!(refused["reason"], "document", "{refused}");
 }
@@ -299,223 +290,72 @@ fn the_held_size_is_the_grammars_inventory_and_a_larger_grammar_is_refused() {
 }
 
 #[test]
-fn a_penalty_stops_below_the_next_distinct_cost_and_at_max_cost() {
-    use super::super::{SuggestAnswer, SuggestGroup, SuggestStatus, Suggestion};
-    let suggestion = |word: &str, kind, edits, cost_units, penalty_units| Suggestion {
-        word: word.to_string(),
-        kind,
-        edits,
-        changes: Vec::new(),
-        source: None,
-        cost_units,
-        penalty_units,
-    };
-    let answer = |suggestions| SuggestAnswer {
-        word: "x".into(),
-        screen: None,
-        max_edits_applied: 1,
-        results: vec![SuggestGroup {
-            language: None,
-            source: crate::Source::Grammar,
-            status: SuggestStatus::Suggestions,
-            max_edits_applied: 1,
-            suggestions,
-            complete: true,
-            stop_reason: None,
-            limits: Vec::new(),
-            candidates_tried: 4,
-            candidates_made: 0,
-            verified: 4,
-            screened_out: 0,
-        }],
-        stage: None,
-    };
-    let list = || {
-        vec![
-            suggestion("script", SuggestionKind::Script, 0, 0, 900_000),
-            suggestion("case", SuggestionKind::Case, 0, 0, 900_000),
-            suggestion("edit-a", SuggestionKind::Edit, 1, 1_000_000, 900_000),
-            suggestion("edit-b", SuggestionKind::Edit, 1, 1_000_000, 100_000),
-            suggestion("two", SuggestionKind::Edit, 2, 103_000_000, 900_000),
-        ]
-    };
-    let mut got = answer(list());
-    super::rank(&mut got, None, &crate::suggest_weights::Weights::Shipped);
-    let costs: Vec<(&str, u64)> = got.results[0]
-        .suggestions
-        .iter()
-        .map(|s| (s.word.as_str(), s.cost_units))
-        .collect();
-    // The script swap is never lifted; each other candidate stays under the next tier's cost.
-    assert_eq!(
-        costs,
-        vec![
-            ("script", 0),
-            ("case", 900_000),
-            ("edit-b", 1_100_000),
-            ("edit-a", 1_900_000),
-            ("two", 103_900_000),
-        ]
-    );
-    assert!(costs.windows(2).all(|w| w[0].1 <= w[1].1));
-    let mut capped = answer(list());
-    super::rank(
-        &mut capped,
-        Some(1_500_000),
-        &crate::suggest_weights::Weights::Shipped,
-    );
-    let costs: Vec<u64> = capped.results[0]
-        .suggestions
-        .iter()
-        .map(|s| s.cost_units)
-        .collect();
-    assert_eq!(costs, vec![0, 900_000, 1_100_000, 1_500_000, 103_000_000]);
-}
-
-#[test]
-fn counts_never_move_a_candidate_across_a_tier_even_when_a_table_prices_edit_2_lower() {
-    use super::super::{SuggestAnswer, SuggestGroup, SuggestStatus, Suggestion};
-    let suggestion = |word: &str, edits, cost_units, penalty_units| Suggestion {
-        word: word.to_string(),
-        kind: SuggestionKind::Edit,
-        edits,
-        changes: Vec::new(),
-        source: None,
-        cost_units,
-        penalty_units,
-    };
-    let mut answer = SuggestAnswer {
-        word: "x".into(),
-        screen: None,
-        max_edits_applied: 2,
-        results: vec![SuggestGroup {
-            language: None,
-            source: crate::Source::Grammar,
-            status: SuggestStatus::Suggestions,
-            max_edits_applied: 2,
-            // The table prices the edit-2 word below the edit-1 word; the search sent edit-1 first.
-            suggestions: vec![
-                suggestion("one", 1, 800_000, 500_000),
-                suggestion("two", 2, 101_300_000, 0),
-            ],
-            complete: true,
-            stop_reason: None,
-            limits: Vec::new(),
-            candidates_tried: 2,
-            candidates_made: 0,
-            verified: 2,
-            screened_out: 0,
-        }],
-        stage: None,
-    };
-    super::rank(&mut answer, None, &crate::suggest_weights::Weights::Shipped);
-    let words: Vec<&str> = answer.results[0]
-        .suggestions
-        .iter()
-        .map(|s| s.word.as_str())
-        .collect();
-    assert_eq!(words, vec!["one", "two"]);
-}
-
-#[test]
-fn with_a_cost_table_and_two_edits_counts_keep_the_tier_order() {
+fn a_word_of_an_added_stem_does_not_outrank_an_equal_edit_word_with_a_well_attested_root() {
     let session = open(XML);
-    let tiers = |session: &Session| -> Vec<u64> {
-        let mut req = json!({"word": "vom", "maxEdits": 2, "costTable": serde_json::from_str::<Value>(TABLE).unwrap()});
-        req["maxSuggestions"] = json!(20);
-        let answer = ask(session, "suggest", req);
-        answer["results"][0]["suggestions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|s| s["edits"].as_u64().unwrap())
-            .collect()
-    };
-    let before = tiers(&session);
-    assert!(before.windows(2).all(|w| w[0] <= w[1]), "{before:?}");
-    load(&session, "fom fom fom fom\n");
-    assert_eq!(tiers(&session), before);
+    let lexicon = session.lexicon().expect("the fixture has a lexicon");
+    let signature = lexicon.catalog().signatures()[0].id.clone();
+    lexicon
+        .add(pg_lexicon::AddRequest {
+            stem: "vum".into(),
+            gloss: String::new(),
+            signatures: vec![signature],
+            expected_revision: None,
+        })
+        .unwrap();
+    load(&session, "vem fom kib zod vem tay\n");
+    let ranked = suggestions(&vom(&session));
+    let cost = |w: &str| ranked.iter().find(|(word, _)| word == w).map(|s| s.1);
+    let (added, attested) = (cost("vum").expect("added"), cost("vem").expect("vem"));
+    assert!(added > attested, "{ranked:?}");
+    assert!(
+        added > 1.0,
+        "the added stem pays a shape surprise: {ranked:?}"
+    );
 }
 
 #[test]
-fn counts_keep_cost_order_equal_to_the_order_sent_within_max_cost() {
-    use super::super::{SuggestAnswer, SuggestGroup, SuggestStatus, Suggestion};
-    let suggestion = |word: &str, edits, cost_units, penalty_units| Suggestion {
-        word: word.to_string(),
-        kind: SuggestionKind::Edit,
-        edits,
-        changes: Vec::new(),
-        source: None,
-        cost_units,
-        penalty_units,
-    };
-    for max_cost in [None, Some(1_000_000)] {
-        // A cheap edit-2 and an edit-1 the table prices dearer; the edit-2 offset puts the edit-2 words above the edit-1 top.
-        let found = vec![
-            suggestion("a", 1, 200_000, 400_000),
-            suggestion("b", 1, 800_000, 400_000),
-            suggestion("c", 2, 101_300_000, 0),
-            suggestion("d", 2, 101_800_000, 400_000),
-            suggestion("e", 2, 102_200_000, 100_000),
-        ];
-        let mut answer = SuggestAnswer {
-            word: "x".into(),
-            screen: None,
-            max_edits_applied: 2,
-            results: vec![SuggestGroup {
-                language: None,
-                source: crate::Source::Grammar,
-                status: SuggestStatus::Suggestions,
-                max_edits_applied: 2,
-                suggestions: found,
-                complete: true,
-                stop_reason: None,
-                limits: Vec::new(),
-                candidates_tried: 5,
-                candidates_made: 0,
-                verified: 5,
-                screened_out: 0,
-            }],
-            stage: None,
-        };
-        super::rank(
-            &mut answer,
-            max_cost,
-            &crate::suggest_weights::Weights::Shipped,
-        );
-        let sent: Vec<(u8, u64)> = answer.results[0]
-            .suggestions
-            .iter()
-            .map(|s| (s.edits, s.cost_units))
-            .collect();
-        assert!(sent.windows(2).all(|w| w[0].0 <= w[1].0), "tiers: {sent:?}");
-        assert!(
-            sent.windows(2).all(|w| w[0].1 <= w[1].1),
-            "cost order: {sent:?}"
-        );
-        if let Some(m) = max_cost {
-            // Only a base cost the search sent may stand above maxCost.
-            assert!(
-                sent.iter().all(
-                    |s| s.1 <= m + if s.0 == 2 { 101_000_000 } else { 0 } || s.1 == 102_200_000
-                ),
-                "{sent:?}"
-            );
-        }
-    }
-}
-
-#[test]
-fn zz_explore() {
+fn loading_the_same_document_again_changes_nothing() {
     let session = open(XML);
-    for (name, req) in [
-        ("plain2", json!({"word": "vom", "maxEdits": 2})),
-        (
-            "tab2",
-            json!({"word": "vom", "maxEdits": 2, "costTable": serde_json::from_str::<Value>(TABLE).unwrap()}),
-        ),
+    let doc = stats_of(&session, "fom fom vem\n");
+    let first = ask(&session, "morphemeStats", json!({"document": doc.clone()}));
+    assert_eq!(first["changed"], true, "{first}");
+    let again = ask(&session, "morphemeStats", json!({"document": doc}));
+    assert_eq!(again["changed"], false, "{again}");
+}
+
+#[test]
+fn a_repeated_row_or_total_is_refused() {
+    let session = open(XML);
+    let doc = stats_of(&session, "fom fom vem\n");
+    for (table, what) in [
+        ("classRows", "class row"),
+        ("rootRows", "root row"),
+        ("rootTotals", "root total"),
     ] {
-        eprintln!("{name}: {:?}", suggestions(&ask(&session, "suggest", req)));
+        let mut bad = doc.clone();
+        let rows = bad[table].as_array_mut().unwrap();
+        if table == "rootTotals" {
+            let first = rows[0].clone();
+            rows.push(first);
+        } else {
+            let entry = rows[0].as_array_mut().unwrap();
+            let pair = entry[1].as_array().unwrap()[0].clone();
+            entry[1].as_array_mut().unwrap().push(pair);
+        }
+        let refused = ask(&session, "morphemeStats", json!({"document": bad}));
+        assert_eq!(refused["reason"], "row", "{what}: {refused}");
     }
-    eprintln!("{}", TABLE);
+    assert!(session.training().is_none());
+}
+
+#[test]
+fn a_document_whose_counts_overflow_is_refused() {
+    let session = open(XML);
+    let mut doc = stats_of(&session, "fom fom vem\n");
+    let huge = u64::MAX - 1;
+    doc["classRows"][0][1][0][1] = json!(huge);
+    doc["classRows"][1][1][0][1] = json!(huge);
+    let refused = ask(&session, "morphemeStats", json!({"document": doc}));
+    assert_eq!(refused["reason"], "row", "{refused}");
+    assert!(session.training().is_none());
 }

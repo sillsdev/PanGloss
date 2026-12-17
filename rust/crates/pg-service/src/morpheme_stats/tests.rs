@@ -24,67 +24,131 @@ fn count<S: AsRef<str>>(
     )
 }
 
-fn morpheme<'a>(stats: &'a MorphemeStats, key: &str) -> &'a MorphemeRow {
-    stats.morphemes.iter().find(|m| m.key == key).unwrap()
-}
-
-fn group<'a>(stats: &'a MorphemeStats, kind: &str, key: &str) -> &'a GroupRow {
-    stats
-        .groups
-        .iter()
-        .find(|g| g.kind == kind && g.key == key)
-        .unwrap()
-}
-
 const A: &str = "bolu bolu boluit kelesu keli xyz\n";
 const B: &str = "boluitma bolu KELI bolu\n";
 
+/// Root rows as `(root key, affix keys, units)`, with the keys the document's own tables give.
+fn root_rows(stats: &MorphemeStats) -> Vec<(&str, Vec<&str>, u64)> {
+    let mut out = Vec::new();
+    for (root, rows) in &stats.root_rows {
+        for &(seq, n) in rows {
+            let affixes = stats.seqs[seq as usize]
+                .iter()
+                .map(|&x| stats.affixes[x as usize].as_str())
+                .collect();
+            out.push((stats.roots[*root as usize].as_str(), affixes, n));
+        }
+    }
+    out.sort();
+    out
+}
+
+fn class_rows(stats: &MorphemeStats) -> Vec<Vec<(Vec<&str>, u64)>> {
+    let mut out: Vec<Vec<(Vec<&str>, u64)>> = stats
+        .class_rows
+        .iter()
+        .map(|(_, rows)| {
+            let mut rows: Vec<_> = rows
+                .iter()
+                .map(|&(seq, n)| {
+                    let affixes = stats.seqs[seq as usize]
+                        .iter()
+                        .map(|&x| stats.affixes[x as usize].as_str())
+                        .collect();
+                    (affixes, n)
+                })
+                .collect();
+            rows.sort();
+            rows
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+const W: u64 = SPLIT_SCALE;
+
 #[test]
-fn an_ambiguous_word_splits_over_its_readings_and_unambiguous_counts_stay_beside_it() {
+fn an_ambiguous_word_splits_over_its_readings_into_class_and_root_rows() {
     let stats = count(&session(), &[A], 1).unwrap();
-    let scale = SPLIT_SCALE;
-    // 6 tokens; bolu x2 and boluit x1 are ambiguous; xyz has no reading.
+    // 6 tokens, 6 types in one text: bolu x2, boluit, kelesu, keli, xyz; xyz has no reading.
     let totals = stats.totals;
     assert_eq!((totals.tokens, totals.types), (6, 5));
-    assert_eq!((totals.parsed_tokens, totals.parsed_types), (5, 4));
-    assert_eq!((totals.ambiguous_tokens, totals.ambiguous_types), (3, 2));
-    assert_eq!((totals.unparsed_tokens, totals.unparsed_types), (1, 1));
-    // BOLUA: half of bolu x2 and half of boluit = 1.5 tokens, 1 type; it never parses alone.
-    let a = morpheme(&stats, "eBoluA").counts;
-    assert_eq!((a.tokens_split, a.types_split), (scale * 3 / 2, scale));
-    assert_eq!((a.tokens_unambiguous, a.types_unambiguous), (0, 0));
-    assert_eq!(a, morpheme(&stats, "eBoluB").counts);
-    // kele: keli and kelesu, each with one reading.
-    let kele = morpheme(&stats, "eKele").counts;
-    assert_eq!((kele.tokens_split, kele.tokens_unambiguous), (scale * 2, 2));
-    assert_eq!((kele.types_split, kele.types_unambiguous), (scale * 2, 2));
-    // The derivation of boluit is in both of its readings: it keeps the whole token.
-    let der = morpheme(&stats, "rDer").counts;
-    assert_eq!((der.tokens_split, der.tokens_unambiguous), (scale, 0));
-    // Groups: the two homophonous roots are two exception features and two stem classes of one token and a half.
-    assert_eq!(group(&stats, "exceptionFeature", "mprA").counts, a);
-    assert_eq!(group(&stats, "pos", "posN").counts.tokens_split, scale * 2);
-    assert_eq!(group(&stats, "pos", "posV").counts.tokens_split, scale * 3);
-    assert_eq!(group(&stats, "pos", "posV").counts.tokens_unambiguous, 2);
-    // Nothing from the unparsed word.
-    assert_eq!(stats.morphemes.len(), 5);
+    assert_eq!((totals.parsed_types, totals.unparsed_types), (4, 1));
+    // bolu and boluit have two readings each (half a type apiece), keli and kelesu one: 4 single-reading types.
+    assert_eq!(stats.single_readings, 4 * W);
+    assert_eq!(stats.compound_readings, 0);
+    let half = W / 2;
+    let want: Vec<(&str, Vec<&str>, u64)> = vec![
+        ("eBoluA", vec![], half),
+        ("eBoluA", vec!["rDer"], half),
+        ("eBoluB", vec![], half),
+        ("eBoluB", vec!["rDer"], half),
+        ("eKele", vec![], W),
+        ("eKele", vec!["rSg"], W),
+    ];
+    assert_eq!(root_rows(&stats), want);
+    let totals: Vec<(&str, u64)> = stats
+        .root_totals
+        .iter()
+        .map(|&(r, n)| (stats.roots[r as usize].as_str(), n))
+        .collect();
+    assert_eq!(totals, [("eBoluA", W), ("eBoluB", W), ("eKele", 2 * W)]);
+    // Each root is alone in its stem class, so the class rows are the root rows.
+    let by_class = class_rows(&stats);
+    assert_eq!(stats.classes.len(), 3);
+    assert_eq!(
+        by_class,
+        vec![
+            vec![(vec![], half), (vec!["rDer"], half)],
+            vec![(vec![], half), (vec!["rDer"], half)],
+            vec![(vec![], W), (vec!["rSg"], W)],
+        ]
+    );
 }
 
 #[test]
-fn a_word_in_more_than_two_readings_and_a_slot_are_counted() {
+fn a_word_in_four_readings_gives_each_a_quarter_and_the_affix_order_is_kept() {
     let stats = count(&session(), &["boluitma"], 1).unwrap();
-    let quarter = SPLIT_SCALE / 4;
-    // BOLUA is in two of the four readings; DER is in all four.
-    assert_eq!(morpheme(&stats, "eBoluA").counts.tokens_split, 2 * quarter);
-    assert_eq!(morpheme(&stats, "rDer").counts.tokens_split, SPLIT_SCALE);
-    // mbExc and maExc are rules of the template's exception slot: BOLUA-mbExc and BOLUB-maExc.
-    let slots: Vec<&GroupRow> = stats
-        .groups
-        .iter()
-        .filter(|g| g.kind == "affixSlot")
-        .collect();
-    assert_eq!(slots.len(), 1);
-    assert_eq!(slots[0].counts.tokens_split, 2 * quarter);
+    let quarter = W / 4;
+    let want: Vec<(&str, Vec<&str>, u64)> = vec![
+        ("eBoluA", vec!["rDer", "rMaReq"], quarter),
+        ("eBoluA", vec!["rDer", "rMbExc"], quarter),
+        ("eBoluB", vec!["rDer", "rMaExc"], quarter),
+        ("eBoluB", vec!["rDer", "rMbReq"], quarter),
+    ];
+    assert_eq!(root_rows(&stats), want);
+    assert_eq!(stats.single_readings, W);
+}
+
+// Reference: toy.py with K = 3 classes, V = 8 affixes (5 in no slot, 2 in excSlot, 1 in taSlot), D = 27/2, P(one root) = 11/12.
+#[test]
+fn the_score_of_keli_and_of_the_ambiguous_bolu_is_the_hand_computed_fraction() {
+    let session = session();
+    let stats = count(&session, &["bolu boluit boluitma keli kelesu\n"], 1).unwrap();
+    let training = Training::load(&session, &stats).unwrap();
+    let readings = |word: &str| -> Vec<Vec<u32>> {
+        session
+            .check_word(
+                word,
+                &crate::CallCtx {
+                    cancel: &crate::CancelToken::new(),
+                    marks: None,
+                },
+            )
+            .structured
+            .iter()
+            .map(|r| r.morpheme_ids.clone())
+            .collect()
+    };
+    let surprise = |word: &str| {
+        training
+            .penalty_surprise(readings(word).iter().map(Vec::as_slice))
+            .unwrap()
+    };
+    let close = |got: f64, want: f64| assert!((got - want).abs() < 1e-12, "{got} {want}");
+    close(surprise("keli"), -(1133.0f64 / 6912.0).ln());
+    close(surprise("bolu"), -(6085.0f64 / 28512.0).ln());
 }
 
 #[test]
@@ -178,9 +242,10 @@ fn a_word_stopped_by_the_work_cap_is_incomplete_and_adds_nothing() {
     let stats = count(&session, &["boluitma boluitma xyz\n"], 1).unwrap();
     let totals = stats.totals;
     assert_eq!((totals.tokens, totals.types), (3, 2));
-    assert_eq!((totals.incomplete_tokens, totals.incomplete_types), (3, 2));
-    assert_eq!((totals.parsed_tokens, totals.unparsed_tokens), (0, 0));
-    assert!(stats.morphemes.iter().all(|m| m.counts.tokens_split == 0));
+    assert_eq!(totals.incomplete_types, 2);
+    assert_eq!((totals.parsed_types, totals.unparsed_types), (0, 0));
+    assert_eq!(stats.single_readings, 0);
+    assert!(stats.class_rows.is_empty() && stats.root_rows.is_empty());
 }
 
 #[test]
@@ -224,4 +289,30 @@ fn a_verdicts_morpheme_ids_are_the_inventorys_ordinals_for_roots_and_affixes() {
         .morpheme_ids
         .iter()
         .any(|&id| inventory.morphemes[id as usize].key == "rDer")));
+}
+
+#[test]
+fn roots_no_stem_class_describes_share_one_class_with_an_ordinary_row() {
+    let xml = include_str!("../../tests/data/suggest-diacritic.xml");
+    let session = Session::open_hc_xml(xml, EngineConfig::cli()).unwrap();
+    let stats = count(&session, &["fom fom vem\n"], 1).unwrap();
+    let none = stats
+        .classes
+        .iter()
+        .position(|c| c == inventory::NO_CLASS_KEY)
+        .expect("the grammar has roots no stem class describes") as u32;
+    assert_eq!(stats.single_readings, 2 * W);
+    let totals: Vec<(&str, u64)> = stats
+        .root_totals
+        .iter()
+        .map(|&(root, n)| (stats.roots[root as usize].as_str(), n))
+        .collect();
+    assert_eq!(totals, [("eFom", W), ("eVem", W)]);
+    let held: u64 = stats
+        .class_rows
+        .iter()
+        .filter(|(class, _)| *class == none)
+        .flat_map(|(_, rows)| rows.iter().map(|&(_, n)| n))
+        .sum();
+    assert_eq!(held, W, "fom has no stem class and vem has one");
 }

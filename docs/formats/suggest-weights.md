@@ -37,11 +37,7 @@ Every key is required; an unknown key, a missing key or table, a wrong type or a
 | `variant.script` | 0.0 | added once to every suggestion made from a script-swapped word |
 | `tier.edit1_offset`, `tier.edit2_offset` | 0.0, 101.0 | added by edit count |
 | `wordlist.vouched_cost_scale` | 0.0 | multiplies a vouched word's edit cost |
-| `frequency.units_per_nat` | 0.05 | cost of a nat of morpheme surprise |
-| `frequency.max_penalty` | 0.999999 | most counts may add |
-| `frequency.unseen_floor` | 0.5 | token count an unseen morpheme counts as, at least; above 0 |
-| `frequency.unseen_group_share` | 0.25 | an unseen morpheme counts as this share of its group's mean (0 to 1) |
-| `frequency.stays_inside_cost_step` | true | a penalty never reaches the next higher distinct score of the answer |
+| `frequency.units_per_nat` | 0.05 | cost of a nat of a word's surprise under the loaded counts, 0 to 10; 0 makes counts change nothing |
 | `keyboard.scale` | 1.0 | multiplies every `costTable` price when scoring |
 
 The keyboard `costTable` stays its own document ([cost-table.md](cost-table.md)): it is per layout and generated. This file holds only `keyboard.scale`; the priors that generate a table live in `pg-keyboard`.
@@ -54,4 +50,10 @@ vern reads no `cost` and Motif does not call `suggest` (checked on both `main`s,
 
 ## When the search stops at `maxSuggestions`
 
-The search stops once it holds `maxSuggestions` suggestions only when no word it has not seen can outrank them under these weights: every stage's lowest possible score (its offset, variant cost and cheapest edit) is above the highest score of the stage before (its offset, variant cost, `variant.script`, and a dearest edit scaled by `keyboard.scale`). While morpheme counts are loaded, the highest score also includes `frequency.max_penalty`, and the lowest does not, because counts may add that much to any word; with `frequency.stays_inside_cost_step` false they also may carry a word past a dearer one, so counts with a `max_penalty` above 0 stop the search from ending early at all. Otherwise the search runs through every candidate and keeps the best `maxSuggestions`, which costs time. A costTable that prices an edit at 0 (a cost may be 0 to 100) lowers the cheapest edit to 0, and with counts loaded the search then also runs the later stages, as it does for any weights that fail the test above.
+The search stops once it holds `maxSuggestions` suggestions only when no word it has not seen can outrank them under these weights: every stage's lowest possible score (its offset, variant cost and cheapest edit) is above the highest score of the stage before (its offset, variant cost, `variant.script`, and a dearest edit scaled by `keyboard.scale`). Otherwise the search runs through every candidate and keeps the best `maxSuggestions`, which costs time. A costTable that prices an edit at 0 (a cost may be 0 to 100) lowers the cheapest edit to 0, and the search then also runs the later stages, as it does for any weights that fail the test above.
+
+While counts are loaded and `frequency.units_per_nat` is above 0, a word's score also holds its surprise, which has no upper bound, so the test is dynamic: the search stops when the lowest score any unseen candidate can have (its stage's offset, variant cost and cheapest edit, with a surprise of 0) is at least the score of the `maxSuggestions`-th best word it holds, counts included. At the default offsets that means the whole one-edit stage is read, and the search stops before the two-edit stage. Counts are not tie-breakers: a common word can outrank a dearer edit, by `units_per_nat` for each nat of difference.
+
+The surprise of a word is `-ln` of the summed probability of all its readings under the word-shape counts ([morpheme-stats.md](morpheme-stats.md)). A word none of whose readings the counts can score (a supplied or guessed root) adds 0.
+
+The `frequency` keys `max_penalty`, `unseen_floor`, `unseen_group_share` and `stays_inside_cost_step` were removed with the morpheme-frequency scoring; a file that still names one is a `bad_request` naming it.

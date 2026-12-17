@@ -1,9 +1,8 @@
-//! Training counts a session holds to rank `suggest` (#1341), as one cost per morpheme of the grammar.
+//! Training counts a session holds to rank `suggest`: the loaded word-shape tables of one document.
 
-use std::collections::BTreeMap;
-
-use super::document::{Counts, MorphemeStats, SCHEMA, SCHEMA_VERSION, SPLIT_SCALE};
-use super::inventory::Inventory;
+use super::document::{KeyIds, MorphemeStats, SCHEMA, SCHEMA_VERSION, SPLIT_SCALE};
+use super::inventory::{Inventory, Role};
+use super::shape::{Shape, ShapeReading, ShapeRoot};
 use crate::suggest_weights::Frequency;
 use crate::Session;
 
@@ -17,7 +16,7 @@ pub enum LoadError {
     Format(String),
     /// The document counts another grammar inventory.
     Inventory { document: String, grammar: String },
-    /// A row names a morpheme or group the grammar does not have, or names one twice.
+    /// A key the grammar does not have, a key twice, or a row that cannot be read.
     Row(String),
     /// The grammar's inventory is over [`MAX_INVENTORY`].
     TooLarge { size: usize },
@@ -42,37 +41,32 @@ impl std::fmt::Display for LoadError {
 /// What a loaded document says about itself, for the answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Loaded {
-    pub morphemes: usize,
-    pub groups: usize,
-    pub parsed_tokens: u64,
+    pub class_rows: usize,
+    pub root_rows: usize,
+    pub parsed_types: u64,
 }
 
-/// A session's training counts: per morpheme of the grammar, its own token count and the mean count of its groups. The weights file ([`Frequency`]) turns them into a cost when a reply is ranked, so one set of counts serves any weights.
+/// A session's training counts: the shape tables of one document and the grammar's morpheme roles.
 #[derive(Debug)]
 pub struct Training {
     /// Names this document in the answer cache: a new load is a new id.
     id: u64,
-    /// Tokens of each morpheme by its ordinal in the grammar; 0 for one never seen.
-    own: Vec<f64>,
-    /// The largest mean count among each morpheme's groups: what an unseen morpheme falls back on.
-    group: Vec<f64>,
-    /// The parsed tokens of the document, at least 1.
-    total: f64,
+    /// A hash of the document's content: two loads of the same document are equal.
+    content: u64,
+    /// The class an Added stem is counted in: the shared "no class" class, or the unseen class.
+    added_class: u32,
+    shape: Shape,
+    roles: Vec<Role>,
     loaded: Loaded,
 }
 
 impl PartialEq for Training {
     fn eq(&self, other: &Self) -> bool {
-        (&self.own, &self.group, self.total, self.loaded)
-            == (&other.own, &other.group, other.total, other.loaded)
+        self.content == other.content
     }
 }
 
 static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-
-fn tokens(counts: &Counts) -> f64 {
-    counts.tokens_split as f64 / SPLIT_SCALE as f64
-}
 
 impl Training {
     /// Reads `stats` against `session`'s grammar.
@@ -80,7 +74,7 @@ impl Training {
         Self::load_within(session, stats, MAX_INVENTORY)
     }
 
-    /// [`Self::load`] for a grammar of at most `limit` morphemes and groups.
+    /// [`Self::load`] for a grammar of at most `limit` morphemes.
     pub(crate) fn load_within(
         session: &Session,
         stats: &MorphemeStats,
@@ -108,90 +102,41 @@ impl Training {
                 grammar: inventory.digest,
             });
         }
-        let mut seen: BTreeMap<&str, &Counts> = BTreeMap::new();
-        for row in &stats.morphemes {
-            if seen.insert(&row.key, &row.counts).is_some() {
-                return Err(LoadError::Row(format!(
-                    "morpheme {:?} is listed twice",
-                    row.key
-                )));
-            }
-        }
-        let mut group_seen: BTreeMap<(&str, &str), &Counts> = BTreeMap::new();
-        for row in &stats.groups {
-            if group_seen
-                .insert((&row.kind, &row.key), &row.counts)
-                .is_some()
-            {
-                return Err(LoadError::Row(format!(
-                    "group {}/{:?} is listed twice",
-                    row.kind, row.key
-                )));
-            }
-        }
-        // A key the digest binds is in the inventory, so any other is a row of nothing.
-        let known: std::collections::BTreeSet<&str> =
-            inventory.morphemes.iter().map(|m| m.key.as_str()).collect();
-        if let Some(key) = seen.keys().find(|key| !known.contains(**key)) {
-            return Err(LoadError::Row(format!(
-                "morpheme {key:?} is not in the grammar"
-            )));
-        }
-        let known_groups: std::collections::BTreeSet<(&str, &str)> = inventory
-            .groups
+        let ids = &inventory.shape;
+        let keys = KeyIds::of(&ids.classes, &ids.affixes, &ids.roots);
+        let counts = stats.to_counts(&keys).map_err(LoadError::Row)?;
+        let shape =
+            Shape::new(&counts, ids.lexicon.clone()).map_err(|e| LoadError::Row(e.to_string()))?;
+        let content = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::hash::DefaultHasher::new();
+            serde_json::to_vec(stats)
+                .map_err(|e| LoadError::Format(e.to_string()))?
+                .hash(&mut hasher);
+            hasher.finish()
+        };
+        let added_class = ids
+            .classes
             .iter()
-            .map(|g| (g.kind, g.key.as_str()))
-            .collect();
-        if let Some((kind, key)) = group_seen.keys().find(|k| !known_groups.contains(*k)) {
-            return Err(LoadError::Row(format!(
-                "group {kind}/{key:?} is not in the grammar"
-            )));
-        }
-        // Mean count of a group's members: the backoff of a member never seen.
-        let mut members = vec![0u64; inventory.groups.len()];
-        for def in &inventory.morphemes {
-            for &g in &def.groups {
-                members[g] += 1;
-            }
-        }
-        let mean: Vec<f64> = inventory
-            .groups
-            .iter()
-            .zip(&members)
-            .map(
-                |(def, &n)| match group_seen.get(&(def.kind, def.key.as_str())) {
-                    Some(counts) if n > 0 => tokens(counts) / n as f64,
-                    _ => 0.0,
-                },
-            )
-            .collect();
-        let total = (stats.totals.parsed_tokens as f64).max(1.0);
-        let own: Vec<f64> = inventory
-            .morphemes
-            .iter()
-            .map(|def| seen.get(def.key.as_str()).map_or(0.0, |c| tokens(c)))
-            .collect();
-        let group: Vec<f64> = inventory
-            .morphemes
-            .iter()
-            .map(|def| def.groups.iter().map(|&g| mean[g]).fold(0.0, f64::max))
-            .collect();
+            .position(|key| key == super::inventory::NO_CLASS_KEY)
+            .map_or_else(|| shape.unseen_class(), |at| at as u32);
         Ok(Self {
+            content,
+            added_class,
             id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-            own,
-            group,
-            total,
+            shape,
+            roles: inventory.shape.roles,
             loaded: Loaded {
-                morphemes: stats.morphemes.len(),
-                groups: stats.groups.len(),
-                parsed_tokens: stats.totals.parsed_tokens,
+                class_rows: counts.class_rows().count(),
+                root_rows: counts.root_rows().count(),
+                parsed_types: stats.totals.parsed_types,
             },
         })
     }
 
-    /// How many morphemes a cost is held for: the grammar's, whatever the document held.
+    /// How many morphemes a role is held for: the grammar's, whatever the document held.
     pub fn held(&self) -> usize {
-        self.own.len()
+        self.roles.len()
     }
 
     /// What the document said about itself.
@@ -199,41 +144,60 @@ impl Training {
         self.loaded
     }
 
+    /// The loaded tables.
+    pub fn shape(&self) -> &Shape {
+        &self.shape
+    }
+
     /// The id of this document, never 0.
     pub fn id(&self) -> u64 {
         self.id
     }
 
-    /// The cost of a morpheme of `count` tokens, in cost units.
-    fn cost(&self, count: f64, weights: &Frequency) -> u64 {
-        let nats = (self.total / count.max(weights.unseen_floor)).ln().max(0.0);
-        (nats * weights.units_per_nat)
-            .round()
-            .min(f64::from(u32::MAX)) as u64
+    /// `-ln` of the summed probability of a word's readings, as morpheme ordinals; `None` when none can be scored.
+    pub fn penalty_surprise<'a>(
+        &self,
+        readings: impl IntoIterator<Item = &'a [u32]>,
+    ) -> Option<f64> {
+        let owned: Vec<(Vec<ShapeRoot>, Vec<u32>)> = readings
+            .into_iter()
+            .filter_map(|ids| self.reading_of(ids))
+            .collect();
+        self.shape.word_surprise(
+            owned
+                .iter()
+                .map(|(roots, affixes)| ShapeReading { roots, affixes }),
+        )
     }
 
-    /// What a candidate's counts add to its cost, in cost units: the cost of its commonest reading, at most the weights' `max_penalty`. A candidate with no reading, which no accepted word lacks, takes the most.
+    /// What a word's counts add to its score, in cost units: its surprise at `weights.units_per_nat`. 0 for a word none of whose readings can be scored. A supplied (Added) root is scored with a root count of 0 in the shared no-class class, or in an unseen class when the grammar has no roots outside a stem class; a guessed root is never passed.
     pub fn penalty<'a>(
         &self,
         readings: impl IntoIterator<Item = &'a [u32]>,
         weights: &Frequency,
     ) -> u64 {
-        readings
-            .into_iter()
-            .map(|reading| {
-                reading
-                    .iter()
-                    .map(|&id| match self.own.get(id as usize) {
-                        Some(&own) if own > 0.0 => self.cost(own, weights),
-                        Some(_) => self.cost(
-                            self.group[id as usize] * weights.unseen_group_share,
-                            weights,
-                        ),
-                        None => self.cost(0.0, weights),
-                    })
-                    .sum::<u64>()
-            })
-            .min()
-            .map_or(weights.max_penalty, |sum| sum.min(weights.max_penalty))
+        self.penalty_surprise(readings).map_or(0, |nats| {
+            (nats.max(0.0) * weights.units_per_nat)
+                .round()
+                .min(f64::from(u32::MAX)) as u64
+        })
+    }
+
+    fn reading_of(&self, ids: &[u32]) -> Option<(Vec<ShapeRoot>, Vec<u32>)> {
+        let mut roots = Vec::new();
+        let mut affixes = Vec::new();
+        for &id in ids {
+            if id == u32::MAX {
+                roots.push(ShapeRoot::Added {
+                    class: self.added_class,
+                });
+                continue;
+            }
+            match self.roles.get(id as usize)? {
+                Role::Root { id, .. } => roots.push(ShapeRoot::Lexical(*id)),
+                Role::Affix(id) => affixes.push(*id),
+            }
+        }
+        (!roots.is_empty()).then_some((roots, affixes))
     }
 }

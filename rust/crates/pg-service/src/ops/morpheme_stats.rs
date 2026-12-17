@@ -1,4 +1,4 @@
-//! `morphemeStats`: hand the session one `pangloss.morpheme-stats/1` document of training counts, which `suggest` then folds into its costs (#1341). Wire shape and rules: `docs/formats/serve-protocol.md`, "Op `morphemeStats`". The op replaces the whole document; the session keeps one cost per morpheme of its grammar, not the document.
+//! `morphemeStats`: hand the session one `pangloss.morpheme-stats/2` document of training counts, which `suggest` then folds into its costs (#1341). Wire shape and rules: `docs/formats/serve-protocol.md`, "Op `morphemeStats`". The op replaces the whole document; the session keeps one cost per morpheme of its grammar, not the document.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -11,7 +11,7 @@ use crate::morpheme_stats::{
 };
 use crate::session::Session;
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const REQUEST_FIELDS: [&str; 3] = ["document", "path", "clear"];
 const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
 /// Largest document file read from `path`, in bytes, as for `wordLists`.
@@ -22,7 +22,7 @@ pub const MAX_DOCUMENT_BYTES: u64 = super::word_lists::MAX_DOCUMENT_BYTES;
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct MorphemeStatsRequest {
-    /// The whole `pangloss.morpheme-stats/1` document, inline (`docs/formats/morpheme-stats.md`). Its `inventoryDigest` must be this grammar's, or the request is refused with `reason` `inventory_digest` and nothing changes.
+    /// The whole `pangloss.morpheme-stats/2` document, inline (`docs/formats/morpheme-stats.md`). Its `inventoryDigest` must be this grammar's, or the request is refused with `reason` `inventory_digest` and nothing changes.
     #[serde(default)]
     #[cfg_attr(feature = "schema", schemars(with = "Option<MorphemeStats>"))]
     pub document: Option<Value>,
@@ -44,7 +44,7 @@ impl OpRequest for MorphemeStatsRequest {
         }
         match (&self.document, &self.path, self.clear) {
             (Some(document), ..) if !document.is_object() => Err(
-                "\"document\" must be a JSON object: a pangloss.morpheme-stats/1 document"
+                "\"document\" must be a JSON object: a pangloss.morpheme-stats/2 document"
                     .to_string(),
             ),
             (_, Some(path), _) if path.is_empty() => Err("\"path\" must not be empty".to_string()),
@@ -64,10 +64,10 @@ pub struct MorphemeStatsAnswer {
     /// The hash of the document read; absent after `clear`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_sha256: Option<String>,
-    /// Morpheme and group rows the document held, and the parsed tokens it was counted from.
-    pub morphemes: usize,
-    pub groups: usize,
-    pub parsed_tokens: u64,
+    /// Class and root rows the document held, and the parsed types it was counted from.
+    pub class_rows: usize,
+    pub root_rows: usize,
+    pub parsed_types: u64,
     /// False when the session already held exactly these counts (or none, for `clear`).
     pub changed: bool,
 }
@@ -81,10 +81,10 @@ pub fn describe() -> Value {
         "request": REQUEST_FIELDS,
         "documentSchema": SCHEMA,
         "documentSchemaVersion": SCHEMA_VERSION,
-        "answer": ["loaded", "sourceSha256", "morphemes", "groups", "parsedTokens", "changed"],
+        "answer": ["loaded", "sourceSha256", "classRows", "rootRows", "parsedTypes", "changed"],
         "errors": ERROR_CODES,
         "reasons": ["unreadable", "document", "inventory_digest", "row", "too_large"],
-        "limits": {"documentBytes": MAX_DOCUMENT_BYTES, "inventory": MAX_INVENTORY, "maxPenalty": crate::suggest_weights::SuggestWeights::default_weights().frequency.max_penalty as f64 / crate::cost_table::UNIT as f64},
+        "limits": {"documentBytes": MAX_DOCUMENT_BYTES, "inventory": MAX_INVENTORY},
     })
 }
 
@@ -121,9 +121,9 @@ pub(crate) fn run(
             return Ok(MorphemeStatsAnswer {
                 loaded: false,
                 source_sha256: None,
-                morphemes: 0,
-                groups: 0,
-                parsed_tokens: 0,
+                class_rows: 0,
+                root_rows: 0,
+                parsed_types: 0,
                 changed,
             });
         }
@@ -135,9 +135,9 @@ pub(crate) fn run(
     Ok(MorphemeStatsAnswer {
         loaded: true,
         source_sha256: Some(format!("{:x}", Sha256::digest(text.as_bytes()))),
-        morphemes: loaded.morphemes,
-        groups: loaded.groups,
-        parsed_tokens: loaded.parsed_tokens,
+        class_rows: loaded.class_rows,
+        root_rows: loaded.root_rows,
+        parsed_types: loaded.parsed_types,
         changed,
     })
 }

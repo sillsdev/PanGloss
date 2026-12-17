@@ -34,7 +34,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `why-not` | first failing constraint | 0.28.0 | `pangloss.whynot` 2, `pangloss.whynot-rows` 1 ([why-not.md](why-not.md)) | M | stable |
 | `analyze-text` | segment text, Language Pack evidence (`--dictionary`, `--max-suggestion-chars`) | 0.17.0 | `pangloss.text-analysis` 3 (`docs/text-analysis-format.md`) | none | experimental |
 | `cost-compare`, `readings-histogram` | compare batch TSVs | 0.13.0 | `pangloss.cost-compare` 1, `pangloss.readings-histogram` 1 | D | experimental |
-| `morpheme-stats` | count morphemes and groups of text files (#1338) | unreleased | `pangloss.morpheme-stats` 1 ([morpheme-stats.md](morpheme-stats.md)); main output `--out <path>` | none yet (spelling ranking, #1337) | experimental |
+| `morpheme-stats` | count word shapes (stem class, root, affix sequence) of text files (#1338, #1389) | unreleased | `pangloss.morpheme-stats` 2 ([morpheme-stats.md](morpheme-stats.md)); main output `--out <path>` | none yet (spelling ranking, #1337) | experimental |
 | `screen` | FST-only yes/no/undecided per wordform | 0.37.0 | `pangloss.screen` 2, `pangloss.screen-row` 2 ([screen.md](screen.md)); main output `--out <path>`; `--summary-out` | M | experimental |
 | `--describe` | machine-readable surface (the `describe` subcommand was removed) | 0.3.0 | `pangloss.describe` 2 | M (capability gate) | stable |
 | `--version`, `-V` | version | 0.1.0 | text | M | stable |
@@ -87,7 +87,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `stems` (`words` 1-500, optional `limit` 1 or more (default every choice found), or `word`, `stem`, `class` for the preview; `timeoutMs`; per-word `reason`, `classesNotTried`; stop reason `classes_capped`; one choice per stem with ranked `classes`, class fields incl. `properNoun`; unreleased; answered by `pg-service`) | unreleased | none | V (added stems, #1080) | experimental |
 | `lexicon` (`document` or `path`, a LexiconDocument schema 2; replaces the session's added stems; unreleased; answered by `pg-service`; same import rules and report as `hc_lexicon_import_json`; error codes `lexicon_unreadable`, `lexicon_schema_unsupported`, `lexicon_invalid`, `lexicon_grammar_mismatch`) | unreleased | none | V (added stems, #1085) | experimental |
 | `wordLists` (`document` as TOML text or `path` to a TOML file, a `pangloss-word-lists/v2` document; replaces one language's accepted and ignored words; `check` and `suggest` answer them `accepted` or the new status `ignored` with `source: wordlist`, and `suggest` offers accepted words as suggestions with a per-suggestion `source`; unreleased, #1328; answered by `pg-service`) | unreleased | none | V (planned) | experimental |
-| `morphemeStats` (`document` or `path`, a `pangloss.morpheme-stats` 1 document, or `clear`; holds training counts that `suggest` folds into `cost`; refusal `reason` `inventory_digest`, `row`, `document`, `too_large`, `unreadable`; unreleased, #1341; answered by `pg-service`) | unreleased | none | V (planned) | experimental |
+| `morphemeStats` (`document` or `path`, a `pangloss.morpheme-stats` 2 document, or `clear`; holds training counts that `suggest` folds into `cost`; refusal `reason` `inventory_digest`, `row`, `document`, `too_large`, `unreadable`; unreleased, #1341; answered by `pg-service`) | unreleased | none | V (planned) | experimental |
 | `keyboardCostTable` (`layout`, `language` or `kmx` with `keyboardId` and `keyboardVersion` (a compiled Keyman keyboard, base64, at most 512 KiB; deadkeys and sequences skipped), at most one, none is US QWERTY; answers a `pangloss.costTable/1` for `suggest`'s `costTable`, with `layout`, `layoutName`, `chosenBy`, `uncertain` and, for `kmx`, a `kmx` recovery report; error code `unknown_keyboard`; the layouts are listed in `--describe`; CLI twin `pangloss keyboard-cost-table`; not in the browser wasm; unreleased, #1052; answered by `pg-service` with the `keyboard` feature, on in `pangloss`) | unreleased | `keyboard-cost-table` | V (keyboard-aware suggest) | experimental |
 | `shutdown` | 0.3.1 | n/a | none; keep | stable |
 
@@ -128,7 +128,7 @@ Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaV
 | phonology examples | `pangloss.phonology-examples` | 3 | json | |
 | cost-compare | `pangloss.cost-compare` | 1 | json | |
 | readings-histogram | `pangloss.readings-histogram` | 1 | json | |
-| morpheme stats | `pangloss.morpheme-stats` | 1 | json | [morpheme-stats.md](morpheme-stats.md) |
+| morpheme stats | `pangloss.morpheme-stats` | 2 | json | [morpheme-stats.md](morpheme-stats.md) |
 | error document | `pangloss.error` | 1 | json | [error.md](error.md) |
 | describe | `pangloss.describe` | 2 | json | this file |
 | screen | `pangloss.screen`, rows `pangloss.screen-row` | 2, 2 | json, jsonl | [screen.md](screen.md) |

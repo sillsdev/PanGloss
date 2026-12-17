@@ -36,19 +36,25 @@ fn the_document_is_the_same_bytes_at_any_thread_count_and_counts_the_ambiguous_w
     }
     let doc: serde_json::Value = serde_json::from_slice(&first.stdout).unwrap();
     assert_eq!(doc["schema"], "pangloss.morpheme-stats");
-    assert_eq!(doc["schemaVersion"], 1);
+    assert_eq!(doc["schemaVersion"], 2);
     assert_eq!(doc["texts"], 2);
     // bolu: two texts, so two types; xyz is the only unparsed word.
     assert_eq!(doc["totals"]["types"], 5 + 2);
-    assert_eq!(doc["totals"]["unparsedTokens"], 1);
-    let root = doc["morphemes"]
+    assert_eq!(doc["totals"]["unparsedTypes"], 1);
+    let at = doc["roots"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|m| m["key"] == "eBoluA")
+        .position(|k| k == "eBoluA")
         .unwrap();
-    // Half of bolu x3, half of boluit, and two quarters of boluitma: 2.5 tokens.
-    assert_eq!(root["tokensSplit"], 720_720 * 5 / 2);
+    let total = doc["rootTotals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row[0] == at)
+        .unwrap();
+    // Half of bolu in each text, half of boluit and two quarters of boluitma: 2 types.
+    assert_eq!(total[1], 720_720 * 2);
 }
 
 #[test]

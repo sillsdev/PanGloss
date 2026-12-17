@@ -501,7 +501,7 @@ export type Request =
        */
       clear?: boolean | null;
       /**
-       * The whole `pangloss.morpheme-stats/1` document, inline (`docs/formats/morpheme-stats.md`). Its `inventoryDigest` must be this grammar's, or the request is refused with `reason` `inventory_digest` and nothing changes.
+       * The whole `pangloss.morpheme-stats/2` document, inline (`docs/formats/morpheme-stats.md`). Its `inventoryDigest` must be this grammar's, or the request is refused with `reason` `inventory_digest` and nothing changes.
        */
       document?: MorphemeStats | null;
       /**
@@ -1264,23 +1264,51 @@ export interface AuthoredRef {
   label: string;
 }
 /**
- * The counts of one or more texts, bound to the morpheme and class inventory they refer to.
+ * The counts of one or more texts, bound to the inventory they refer to; key tables are sorted and other tables index them.
  */
 export interface MorphemeStats {
   /**
-   * Groups with a count above zero, by kind then key.
+   * Authored keys of affix morphemes.
    */
-  groups: GroupRow[];
+  affixes: string[];
+  /**
+   * `[class, [[seq, count], ...]]`, by class.
+   */
+  classRows: [number, [number, number][]][];
+  /**
+   * Stem class signature ids.
+   */
+  classes: string[];
+  /**
+   * Readings with two or more roots, in split units.
+   */
+  compoundReadings: number;
   /**
    * `sha256:` and the digest of the grammar's morpheme keys and group keys, not of the whole grammar.
    */
   inventoryDigest: string;
   /**
-   * Morphemes with a count above zero, by key.
+   * `[root, [[seq, count], ...]]`, by root.
    */
-  morphemes: MorphemeRow[];
+  rootRows: [number, [number, number][]][];
+  /**
+   * `[root, count]`: the readings of each root.
+   */
+  rootTotals: [number, number][];
+  /**
+   * Authored keys of root morphemes.
+   */
+  roots: string[];
   schema: string;
   schemaVersion: number;
+  /**
+   * Affix sequences as indexes into `affixes`, sorted.
+   */
+  seqs: number[][];
+  /**
+   * Readings with one root, in split units.
+   */
+  singleReadings: number;
   splitScale: number;
   /**
    * How many texts were counted; a word is one type in each text it occurs in.
@@ -1289,96 +1317,22 @@ export interface MorphemeStats {
   totals: Totals;
 }
 /**
- * One group the grammar defines and its counts. A group is counted once per reading that has it.
- */
-export interface GroupRow {
-  /**
-   * The authored id of the part of speech, class signature, feature or slot.
-   */
-  key: string;
-  /**
-   * `pos`, `stemClass`, `inflectionClass`, `exceptionFeature` or `affixSlot`.
-   */
-  kind: string;
-  /**
-   * A name to show.
-   */
-  label: string;
-  /**
-   * Occurrences, each word's tokens split equally over its distinct readings.
-   */
-  tokensSplit: number;
-  /**
-   * Occurrences in words with exactly one reading.
-   */
-  tokensUnambiguous: number;
-  /**
-   * Distinct words per text, split equally over their distinct readings.
-   */
-  typesSplit: number;
-  /**
-   * Distinct words per text, for words with exactly one reading.
-   */
-  typesUnambiguous: number;
-}
-/**
- * One morpheme of the grammar and its counts.
- */
-export interface MorphemeRow {
-  /**
-   * The morpheme's authored key: the MSA GUID of a FieldWorks project, the `id` of a HermitCrab XML grammar.
-   */
-  key: string;
-  /**
-   * `root` for a lexical entry, `affix` for a morphological rule.
-   */
-  kind: string;
-  /**
-   * A name to show: the root's first form, else the gloss, else the morpheme id.
-   */
-  label: string;
-  /**
-   * Occurrences, each word's tokens split equally over its distinct readings.
-   */
-  tokensSplit: number;
-  /**
-   * Occurrences in words with exactly one reading.
-   */
-  tokensUnambiguous: number;
-  /**
-   * Distinct words per text, split equally over their distinct readings.
-   */
-  typesSplit: number;
-  /**
-   * Distinct words per text, for words with exactly one reading.
-   */
-  typesUnambiguous: number;
-}
-/**
  * How many words there were and what became of them. A type is a distinct word of one text.
  */
 export interface Totals {
   /**
-   * Words with two or more distinct readings.
-   */
-  ambiguousTokens: number;
-  ambiguousTypes: number;
-  /**
    * Words a work or memory bound stopped; they add nothing, so they are not read as unparsed.
    */
-  incompleteTokens: number;
   incompleteTypes: number;
   /**
    * Words with at least one reading; only these add to the rows.
    */
-  parsedTokens: number;
   parsedTypes: number;
   tokens: number;
   types: number;
   /**
    * Words the grammar does not analyse, or only by guessing a root.
    */
-  unparsedTokens: number;
   unparsedTypes: number;
 }
 /**
@@ -2321,16 +2275,16 @@ export interface MorphemeStatsAnswer {
    * False when the session already held exactly these counts (or none, for `clear`).
    */
   changed: boolean;
-  groups: number;
+  /**
+   * Class and root rows the document held, and the parsed types it was counted from.
+   */
+  classRows: number;
   /**
    * Whether training counts are held now.
    */
   loaded: boolean;
-  /**
-   * Morpheme and group rows the document held, and the parsed tokens it was counted from.
-   */
-  morphemes: number;
-  parsedTokens: number;
+  parsedTypes: number;
+  rootRows: number;
   /**
    * The hash of the document read; absent after `clear`.
    */

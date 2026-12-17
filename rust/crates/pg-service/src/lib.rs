@@ -173,9 +173,8 @@ pub fn handle_framed(
                 ops::screen::run(session, &screen, bounds).map(AnswerBody::Screen)
             }
             #[cfg(feature = "keyboard")]
-            Op::KeyboardCostTable(keyboard) => {
-                ops::keyboard::answer(&keyboard).map(AnswerBody::KeyboardCostTable)
-            }
+            Op::KeyboardCostTable(keyboard) => ops::keyboard::answer(&keyboard)
+                .map(|answer| AnswerBody::KeyboardCostTable(Box::new(answer))),
             Op::Cancel(_) => unreachable!("answered above"),
         },
     );

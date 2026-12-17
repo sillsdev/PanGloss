@@ -48,7 +48,11 @@ impl Search<'_> {
             first.candidates.into_iter().partition(|c| c.edits == 1)
         };
         if !split {
-            if !self.run_tier(edit1.into_iter(), !edit2.is_empty()) || edit2.is_empty() {
+            self.stage_now = 1;
+            if !self.run_tier(edit1.into_iter(), !edit2.is_empty())
+                || edit2.is_empty()
+                || self.done_before(2, true)
+            {
                 return;
             }
             self.ball_screen(word, alphabet, 2, Duration::MAX);
@@ -57,6 +61,7 @@ impl Search<'_> {
         }
         // A two-edit path can lower an edit-1 word's cost, so the order is final only once edit-2 is made; a stop at `max` before then is safe only below twice the cheapest edit.
         self.settle = Some(2 * costing.table.cheapest_edit());
+        self.stage_now = 1;
         let went_on = self.run_tier(edit1.into_iter(), true);
         self.settle = None;
         if !went_on {
@@ -88,7 +93,7 @@ impl Search<'_> {
             pool.candidates.into_iter().partition(|c| c.edits == 1);
         // Unless the weights keep the stages in order, a two-edit word may still rank among the first `max`, so edit-2 runs even with `max` edit-1 words in hand.
         let full = self.settle_edit1(&edit1, !edit2.is_empty());
-        if (full && self.ordered) || edit2.is_empty() {
+        if (full && self.ordered) || edit2.is_empty() || self.done_before(2, true) {
             return;
         }
         self.ball_screen(word, alphabet, 2, Duration::MAX);
@@ -120,7 +125,7 @@ impl Search<'_> {
         let mut tail = self.found.split_off(start);
         for s in &mut tail {
             if let Some(&c) = cost.get(&nfd(&s.word)) {
-                s.cost_units = self.score(SuggestionKind::Edit, 1, c);
+                s.cost_units = self.scored(SuggestionKind::Edit, 1, c, s.penalty_units);
             }
         }
         tail.sort_by_key(|a| (a.cost_units, nfd(&a.word)));
