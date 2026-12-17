@@ -1,7 +1,7 @@
 # Vern acceptance transcript, replayed against the trace-family grammar (rust/crates/pg-parse/tests/data/trace-family.xml).
 # Parse statuses reachable with no flags: ok (with and without a reading) and SKIPPED (invalid shape).
 # CAP, MEMCAP, TIMEOUT need server flags or limits and CANCELLED is never sent by serve, so they are not here.
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":"$any","loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":"$any","loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any"}
 
 # a word that parses: status ok and a signature in the cold text
 > {"id":"1","op":"parse","word":"vem"}

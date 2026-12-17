@@ -1,5 +1,5 @@
 # grammarId and configHash: in ready and echoed on every result (trace-family grammar, plain HC XML)
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":{"semantic":"$str","writingSystems":"none","engineBuild":"$str"},"configHash":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":{"semantic":"$str","writingSystems":"none","engineBuild":"$str"},"configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any"}
 
 > {"id":"1","op":"parse","word":"vem"}
 < {"type":"result","id":"1","grammarId":"$str","configHash":"$str","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"$any"}

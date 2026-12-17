@@ -376,6 +376,7 @@ function Get-TestSourceCrateSpecs {
             'dependency_graph.rs'
             'dictionaries.rs'
             'handle.rs'
+            'inputs_stamp.rs'
             'keyboard_table.rs'
             'lexicon.rs'
             'schema_drift.rs'

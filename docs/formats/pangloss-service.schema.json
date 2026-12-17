@@ -478,6 +478,10 @@
     "CheckAnswer": {
       "description": "The answer to `check`.",
       "properties": {
+        "inputsStamp": {
+          "description": "Content stamp of every session input (`ready.inputsStamp`) that this reply actually used.",
+          "type": "string"
+        },
         "results": {
           "description": "One per check, in request order.",
           "items": {
@@ -504,6 +508,7 @@
         }
       },
       "required": [
+        "inputsStamp",
         "results",
         "wordforms"
       ],
@@ -1841,6 +1846,10 @@
           },
           "type": "array"
         },
+        "inputsStamp": {
+          "description": "Content stamp of every session input (`ready.inputsStamp`) after this replacement.",
+          "type": "string"
+        },
         "revision": {
           "type": "string"
         },
@@ -1864,7 +1873,8 @@
         "changed",
         "grammarFingerprint",
         "entryCount",
-        "inactive"
+        "inactive",
+        "inputsStamp"
       ],
       "type": "object"
     },
@@ -2777,6 +2787,10 @@
           ],
           "description": "The three parts of `grammarId`, so a host can tell which one changed."
         },
+        "inputsStamp": {
+          "description": "Opaque content stamp of every session input that `check` answers depend on (grammar, config, dictionaries, spelling marks, word lists and supplied lexicon).",
+          "type": "string"
+        },
         "limits": {
           "allOf": [
             {
@@ -2848,6 +2862,7 @@
         "grammarId",
         "grammarIdParts",
         "configHash",
+        "inputsStamp",
         "capabilities",
         "limits",
         "suggestStaging"
@@ -6131,6 +6146,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "inputsStamp": {
+          "description": "Content stamp of every session input (`ready.inputsStamp`) after this replacement.",
+          "type": "string"
+        },
         "language": {
           "description": "The language the lists bind to, as the session writes it.",
           "type": "string"
@@ -6145,7 +6164,8 @@
         "sourceSha256",
         "accepted",
         "ignored",
-        "changed"
+        "changed",
+        "inputsStamp"
       ],
       "type": "object"
     },

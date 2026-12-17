@@ -765,7 +765,7 @@ pub(crate) fn run(
     };
     // A grammar that cannot hold a lexicon is refused before any parse is spent on it.
     let lexicon = session.lexicon().map_err(lexicon_error)?;
-    let morpher = session.parse_view().1;
+    let morpher = session.parse_view().morpher;
     if let (Some(word), Some(stem), Some(class)) = (&request.word, &request.stem, &request.class) {
         let mut run = new_run();
         let nfd: String = word.nfd().collect();

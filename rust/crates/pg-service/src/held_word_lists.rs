@@ -41,6 +41,14 @@ impl HeldWordLists {
             .collect()
     }
 
+    /// `(language, sha256)` per held language in canonical order, for `inputsStamp`.
+    pub(crate) fn entries(&self) -> Vec<(&str, &str)> {
+        self.0
+            .iter()
+            .map(|l| (l.language.as_str(), l.sha256.as_str()))
+            .collect()
+    }
+
     /// The hash of the document held for `language`, if any.
     pub fn sha256_of(&self, language: &str) -> Option<&str> {
         self.0

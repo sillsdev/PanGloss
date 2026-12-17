@@ -940,6 +940,10 @@ export interface Ready {
    */
   grammarIdParts: GrammarIdParts;
   /**
+   * Opaque content stamp of every session input that `check` answers depend on (grammar, config, dictionaries, spelling marks, word lists and supplied lexicon).
+   */
+  inputsStamp: string;
+  /**
    * The per-word ceilings every request runs under.
    */
   limits: Limits;
@@ -1868,6 +1872,10 @@ export interface Word {
  */
 export interface CheckAnswer {
   /**
+   * Content stamp of every session input (`ready.inputsStamp`) that this reply actually used.
+   */
+  inputsStamp: string;
+  /**
    * One per check, in request order.
    */
   results: CheckResult[];
@@ -2230,6 +2238,10 @@ export interface LexiconAnswer {
    */
   inactive: InactiveEntry[];
   inactiveEntries: string[];
+  /**
+   * Content stamp of every session input (`ready.inputsStamp`) after this replacement.
+   */
+  inputsStamp: string;
   revision: string;
   supersededEntries: string[];
   /**
@@ -2258,6 +2270,10 @@ export interface WordListsAnswer {
    */
   changed: boolean;
   ignored: number;
+  /**
+   * Content stamp of every session input (`ready.inputsStamp`) after this replacement.
+   */
+  inputsStamp: string;
   /**
    * The language the lists bind to, as the session writes it.
    */

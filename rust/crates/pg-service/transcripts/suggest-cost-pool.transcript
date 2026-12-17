@@ -1,6 +1,6 @@
 # project: tests/data/screen-no-guess.fwdata
 # strict tiers (#1058): edit 1 always before edit 2, the table orders only inside a tier: "dax" is one edit from da and two from dada. With the screen used edit 2 runs.
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","suggestStaging":"$any","writingSystems":"$any","capabilities":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","writingSystems":"$any","capabilities":"$any"}
 
 # requires: screen
 # with no table the edit-1 word comes first

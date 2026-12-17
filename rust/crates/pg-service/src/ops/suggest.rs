@@ -862,6 +862,7 @@ fn search_language(
     let mut verdicts = Verdicts {
         session,
         bounds: &first,
+        view: session.parse_view(),
         lists: bounds.lists().clone(),
         seen: HashMap::new(),
         cancelled: false,

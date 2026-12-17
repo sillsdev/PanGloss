@@ -122,7 +122,18 @@ impl Session {
     /// [`check_word`](Self::check_word) under a request's own per-word bounds and cancel. A verdict computed under a
     /// bound the request named is kept only when no limit stopped it, since a larger bound could have finished it.
     pub fn check_word_bounded(&self, word: &str, bounds: &Bounds) -> Arc<WordVerdict> {
-        let (revision, morpher, overridden) = self.parse_view();
+        let view = self.parse_view();
+        self.check_word_in_view(word, bounds, &view)
+    }
+
+    /// [`check_word_bounded`](Self::check_word_bounded) against one snapshotted lexicon view, so a batch request answers every word from one snapshot and pairs its answer with that snapshot's `inputsStamp`.
+    pub(crate) fn check_word_in_view(
+        &self,
+        word: &str,
+        bounds: &Bounds,
+        view: &crate::session::ParseView,
+    ) -> Arc<WordVerdict> {
+        let revision = &view.revision;
         // The cache holds one verdict per NFD wordform; the engine matches in NFD, so the form asked changes nothing.
         let word: std::borrow::Cow<'_, str> = if unicode_normalization::is_nfd(word) {
             word.into()
@@ -134,14 +145,16 @@ impl Session {
             .verdicts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&revision, word);
+            .get(revision, word);
         if let Some(hit) = hit {
             return hit;
         }
-        let budget = morpher.bounded_word_budget(&bounds.run_bounds());
+        let budget = view.morpher.bounded_word_budget(&bounds.run_bounds());
         let run = pg_parse::ParseRun::default().budget(&budget);
-        let (normal, _) = morpher.parse_word_run(word, &ParseOptions::default(), &run);
-        let mut verdict = self.union(normal, None, &overridden, revision);
+        let (normal, _) = view
+            .morpher
+            .parse_word_run(word, &ParseOptions::default(), &run);
+        let mut verdict = self.union(normal, None, &view.overridden, revision.clone());
         if budget.cancelled() {
             verdict.cancelled = true;
             verdict.status = Status::Incomplete;
@@ -160,9 +173,9 @@ impl Session {
     /// The verdict on `word` when a proposer already confirmed the grammar's own roots: those answer for the official
     /// roots, and the parser adds the supplied ones. Not cached, since the proposer's answer is an input.
     pub fn check_word_proposed(&self, word: &str, official: OfficialOutcome) -> WordVerdict {
-        let (revision, morpher, overridden) = self.parse_view();
-        let normal = morpher.parse_word_opts(word, &ParseOptions::default());
-        self.union(normal, Some(official), &overridden, revision)
+        let view = self.parse_view();
+        let normal = view.morpher.parse_word_opts(word, &ParseOptions::default());
+        self.union(normal, Some(official), &view.overridden, view.revision)
     }
 
     fn union(

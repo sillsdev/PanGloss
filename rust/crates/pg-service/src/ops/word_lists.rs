@@ -56,6 +56,8 @@ pub struct WordListsAnswer {
     pub ignored: usize,
     /// False when the language already held exactly these lists (or none, for an empty document).
     pub changed: bool,
+    /// Content stamp of every session input (`ready.inputsStamp`) after this replacement.
+    pub inputs_stamp: String,
 }
 
 /// The `interfaces.serveOps.wordLists` capability object.
@@ -66,7 +68,7 @@ pub fn describe() -> Value {
         "serveOnly": false,
         "request": REQUEST_FIELDS,
         "documentFormat": WORD_LISTS_FORMAT,
-        "answer": ["language", "sourceSha256", "accepted", "ignored", "changed"],
+        "answer": ["language", "sourceSha256", "accepted", "ignored", "changed", "inputsStamp"],
         "errors": ERROR_CODES,
         "limits": {"documentBytes": MAX_DOCUMENT_BYTES},
     })
@@ -109,7 +111,7 @@ pub(crate) fn read_text(what: &str, path: &str) -> Result<String, ErrorBody> {
 pub(crate) fn run(
     session: &Session,
     request: &WordListsRequest,
-    _bounds: &Bounds,
+    bounds: &Bounds,
 ) -> Result<WordListsAnswer, ErrorBody> {
     let document = match (&request.document, &request.path) {
         (Some(text), _) => WordListsDocument::from_text(text)?,
@@ -128,14 +130,17 @@ pub(crate) fn run(
         .with_field("language", document.language.as_str())
         .with_field("reason", "language"));
     };
-    let (before, after) =
+    let (before, after, held_lists) =
         session.replace_word_lists(own, matches!(source, SpellingSource::Grammar), &document);
+    let inputs_stamp =
+        session.inputs_stamp(bounds.marks(), &held_lists, &session.lexicon_content_hash());
     Ok(WordListsAnswer {
         language: own.to_string(),
         source_sha256: document.sha256(),
         accepted: document.accepted.len(),
         ignored: document.ignored.len(),
         changed: before != after,
+        inputs_stamp,
     })
 }
 

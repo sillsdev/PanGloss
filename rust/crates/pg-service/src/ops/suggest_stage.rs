@@ -255,7 +255,7 @@ pub(super) fn key_of(
     SuggestKey {
         grammar_id: session.grammar_id().to_string(),
         config_hash: session.config_hash().to_string(),
-        revision: session.parse_view().0,
+        revision: session.parse_view().revision,
         word: request.word.nfd().collect(),
         languages: request.languages.clone(),
         max_suggestions: request

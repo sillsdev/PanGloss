@@ -478,6 +478,7 @@
               "semantic": "string",
               "writingSystems": "string"
             },
+            "inputsStamp": "string",
             "limits": {
               "memMib": "integer",
               "workSteps": "integer"
@@ -654,6 +655,7 @@
               "semantic": "string",
               "writingSystems": "string"
             },
+            "inputsStamp": "string",
             "limits": {
               "memMib": "integer",
               "workSteps": "integer"

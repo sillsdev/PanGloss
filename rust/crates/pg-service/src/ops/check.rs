@@ -201,6 +201,8 @@ pub struct CheckResult {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CheckAnswer {
+    /// Content stamp of every session input (`ready.inputsStamp`) that this reply actually used.
+    pub inputs_stamp: String,
     /// One per check, in request order.
     pub results: Vec<CheckResult>,
     /// The distinct wordforms the grammar was asked about; a word repeated in the request is asked once.
@@ -252,10 +254,12 @@ fn outcome_of(verdict: &WordVerdict) -> Outcome {
     }
 }
 
-/// The verdicts of one request, one per distinct wordform.
+/// The verdicts of one request, one per distinct wordform, computed against one snapshot of the lexicon and word lists.
 pub(crate) struct Verdicts<'a> {
     pub(crate) session: &'a Session,
     pub(crate) bounds: &'a Bounds,
+    /// The lexicon snapshot as it was when the request began.
+    pub(crate) view: crate::session::ParseView,
     /// The word lists as they were when the request began.
     pub(crate) lists: crate::HeldWordLists,
     pub(crate) seen: HashMap<String, Arc<WordVerdict>>,
@@ -267,7 +271,9 @@ impl Verdicts<'_> {
         if let Some(seen) = self.seen.get(form) {
             return Arc::clone(seen);
         }
-        let verdict = self.session.check_word_bounded(form, self.bounds);
+        let verdict = self
+            .session
+            .check_word_in_view(form, self.bounds, &self.view);
         self.cancelled |= verdict.cancelled;
         self.seen.insert(form.to_string(), Arc::clone(&verdict));
         verdict
@@ -684,6 +690,7 @@ pub(crate) fn run(
     let mut verdicts = Verdicts {
         session,
         bounds,
+        view: session.parse_view(),
         lists: bounds.lists().clone(),
         seen: HashMap::new(),
         cancelled: false,
@@ -707,7 +714,10 @@ pub(crate) fn run(
     if request.checks.is_empty() && bounds.is_cancelled() {
         stop_reason = Some(StopReason::Cancelled);
     }
+    let inputs_stamp =
+        session.inputs_stamp(bounds.marks(), &verdicts.lists, &verdicts.view.lexicon_hash);
     Ok(CheckAnswer {
+        inputs_stamp,
         results,
         wordforms: verdicts.seen.len()
             + marked

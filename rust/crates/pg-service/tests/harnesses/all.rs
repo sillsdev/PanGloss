@@ -9,6 +9,8 @@ mod dependency_graph;
 mod dictionaries;
 #[path = "../handle.rs"]
 mod handle;
+#[path = "../inputs_stamp.rs"]
+mod inputs_stamp;
 #[path = "../keyboard_table.rs"]
 mod keyboard_table;
 #[path = "../lexicon.rs"]

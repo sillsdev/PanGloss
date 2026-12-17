@@ -1,6 +1,6 @@
 # project: tests/data/screen-no-guess.fwdata
 # a long word is decided exactly, never guessed; the budget stops are pinned by the cap tests in pg-cascade.
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","suggestStaging":"$any","writingSystems":"$any","capabilities":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","writingSystems":"$any","capabilities":"$any"}
 
 # requires: screen
 > {"id":"1","op":"screen","words":["$repeat(ta,200)"]}

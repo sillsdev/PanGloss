@@ -1,6 +1,6 @@
 # project: tests/data/screen-no-guess.fwdata
 # the screen op: rows per word in input order, a shape that cannot parse is a no, and the counts add up.
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","suggestStaging":"$any","writingSystems":"$any","capabilities":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","writingSystems":"$any","capabilities":"$any"}
 
 # requires: screen
 > {"id":"1","op":"screen","words":["tada","da","zzzz"]}

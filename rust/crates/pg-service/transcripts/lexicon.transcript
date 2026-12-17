@@ -1,6 +1,6 @@
 # Acceptance transcript for the `lexicon` op (#1085): replace the session's added stems, and every refusal it names.
 # project: ../../tools/fixtures/supplied-lexicon-host-smoke.xml
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any"}
 
 # requires: lexicon
 # a document of schema 1 and one with no schema version are each refused
@@ -27,7 +27,7 @@
 
 # a document for this grammar replaces the lexicon, whatever its fingerprint says (the lexicon reconciles entry by entry)
 > {"id":"9","op":"lexicon","document":{"schemaVersion":2,"grammarName":"LexiconToy","sourceGrammarFingerprint":"sha256_any","glossLanguage":null,"signatures":[],"entries":[]}}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"9","op":"lexicon","revision":"rev_0","changed":false,"exactMatch":false,"compatibleMigration":true,"inactiveEntries":[],"supersededEntries":[],"grammarFingerprint":"$str","entryCount":0,"inactive":[]}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"9","op":"lexicon","revision":"rev_0","changed":false,"exactMatch":false,"compatibleMigration":true,"inactiveEntries":[],"supersededEntries":[],"grammarFingerprint":"$str","entryCount":0,"inactive":[]}
 # end
 
 # requires: lexicon-calls
@@ -37,7 +37,7 @@
 > {"id":"10","op":"parse","word":"pani"}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"10","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"pani\tpani|pani\n"}
 > {"id":"11","op":"lexicon","document":{"schemaVersion":2,"grammarName":"LexiconToy","sourceGrammarFingerprint":"sha256_any","glossLanguage":null,"signatures":[],"entries":[]}}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"11","op":"lexicon","revision":"rev_2","changed":true,"exactMatch":false,"compatibleMigration":true,"inactiveEntries":[],"supersededEntries":[],"grammarFingerprint":"$str","entryCount":0,"inactive":[]}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"11","op":"lexicon","revision":"rev_2","changed":true,"exactMatch":false,"compatibleMigration":true,"inactiveEntries":[],"supersededEntries":[],"grammarFingerprint":"$str","entryCount":0,"inactive":[]}
 > {"id":"12","op":"parse","word":"pani"}
 < {"type":"result","grammarId":"$str","configHash":"$str","id":"12","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"pani\t-\n"}
 # end

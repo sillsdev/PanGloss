@@ -1,6 +1,6 @@
 # project: tests/data/screen-no-guess.fwdata
 # a bound or a cancel ends a screen between words: the rows answered so far are kept and stopReason says why.
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","suggestStaging":"$any","writingSystems":"$any","capabilities":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","writingSystems":"$any","capabilities":"$any"}
 
 # requires: screen
 # the work bound is spent after the first word

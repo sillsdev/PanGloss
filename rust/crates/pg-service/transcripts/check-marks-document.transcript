@@ -1,15 +1,15 @@
 # marks: qaa=tests/data/marks-trace-family.pgmarks.json
 # Spelling marks as a source document (#1114), replayed through serve (--spelling-marks), the C ABI (sources_json) and in process. The trace-family grammar is plain HC XML, so the marks bind to whichever tag it is asked under. The document marks zzzz correct (the grammar rejects it) and vem incorrect (the grammar parses it).
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any","spellingMarks":[{"language":"qaa","sourceSha256":"$str","correct":1,"incorrect":1,"projectGuid":"$any"}]}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any","spellingMarks":[{"language":"qaa","sourceSha256":"$str","correct":1,"incorrect":1,"projectGuid":"$any"}]}
 
 # requires: spellingMarks
 # a marked word is decided by the mark alone, with source fieldworks; an unmarked one still goes to the grammar
 > {"id":"1","op":"check","checks":[{"word":"vem"},{"word":"zzzz"},{"word":"fom"},{"word":"qqqq"}]}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"check","results":[{"status":"misspelled","source":"fieldworks","form":"written"},{"status":"accepted","source":"fieldworks","form":"written"},{"status":"accepted","source":"grammar","form":"written"},{"status":"incomplete","source":"grammar","limits":["invalid_shape"]}],"wordforms":4}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"1","op":"check","results":[{"status":"misspelled","source":"fieldworks","form":"written"},{"status":"accepted","source":"fieldworks","form":"written"},{"status":"accepted","source":"grammar","form":"written"},{"status":"incomplete","source":"grammar","limits":["invalid_shape"]}],"wordforms":4}
 
 # the lowercase form of a capitalised word meets the same decisions
 > {"id":"2","op":"check","checks":[{"word":"Vem"}]}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"check","results":[{"status":"misspelled","source":"fieldworks","form":"lowercase"}],"wordforms":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"2","op":"check","results":[{"status":"misspelled","source":"fieldworks","form":"lowercase"}],"wordforms":1}
 
 # suggest follows the marks: an approved word needs no correction
 > {"id":"3","op":"suggest","word":"zzzz"}

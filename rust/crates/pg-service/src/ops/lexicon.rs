@@ -94,6 +94,8 @@ pub struct LexiconAnswer {
     /// True when `inactive` lists fewer entries than `inactiveEntries` has.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
+    /// Content stamp of every session input (`ready.inputsStamp`) after this replacement.
+    pub inputs_stamp: String,
 }
 
 /// The `interfaces.serveOps.lexicon` capability object.
@@ -104,7 +106,7 @@ pub fn describe() -> Value {
         "serveOnly": true,
         "request": REQUEST_FIELDS,
         "documentSchemaVersion": LEXICON_SCHEMA_VERSION,
-        "answer": ["revision", "changed", "exactMatch", "compatibleMigration", "inactiveEntries", "supersededEntries", "grammarFingerprint", "entryCount", "inactive", "truncated"],
+        "answer": ["revision", "changed", "exactMatch", "compatibleMigration", "inactiveEntries", "supersededEntries", "grammarFingerprint", "entryCount", "inactive", "truncated", "inputsStamp"],
         "inactive": ["id", "stem", "diagnostics"],
         "errors": ERROR_CODES,
         "limits": {"documentBytes": MAX_DOCUMENT_BYTES, "inactiveListed": MAX_INACTIVE_LISTED},
@@ -211,8 +213,10 @@ fn parse_document(value: Value) -> Result<LexiconDocument, ErrorBody> {
 
 /// Replaces the lexicon of `lexicon` with `document` through the import call every adapter shares, and so by its rules.
 fn replace(
+    session: &Session,
     lexicon: &SuppliedLexiconRuntime,
     document: LexiconDocument,
+    bounds: &Bounds,
 ) -> Result<LexiconAnswer, ErrorBody> {
     let name = document.grammar_name.clone();
     let report = lexicon
@@ -231,12 +235,18 @@ fn replace(
             _ => None,
         })
         .collect();
+    let inputs_stamp = session.inputs_stamp(
+        bounds.marks(),
+        bounds.lists(),
+        snapshot.active_content_hash(),
+    );
     Ok(LexiconAnswer {
         report,
         grammar_fingerprint: lexicon.source_fingerprint().to_string(),
         entry_count: snapshot.entries().len(),
         truncated: inactive.len() > MAX_INACTIVE_LISTED,
         inactive: inactive.into_iter().take(MAX_INACTIVE_LISTED).collect(),
+        inputs_stamp,
     })
 }
 
@@ -244,11 +254,11 @@ fn replace(
 pub(crate) fn run(
     session: &Session,
     request: &LexiconRequest,
-    _bounds: &Bounds,
+    bounds: &Bounds,
 ) -> Result<LexiconAnswer, ErrorBody> {
     let lexicon = session.lexicon().map_err(unavailable)?;
     let document = parse_document(read_document(request)?)?;
-    replace(lexicon, document)
+    replace(session, lexicon, document, bounds)
 }
 
 #[cfg(test)]

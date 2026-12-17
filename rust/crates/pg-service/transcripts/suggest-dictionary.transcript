@@ -2,7 +2,7 @@
 # project: ../pg-parse/tests/data/trace-family.xml
 # dictionary: zz=tests/data/dict/zz
 # dictionary: zy=tests/data/dict/zy
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any","dictionaries":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any","dictionaries":"$any"}
 
 > {"id":"case","op":"suggest","word":"paris","languages":["zz"]}
 < {"configHash":"$str","grammarId":"$str","id":"case","maxEditsApplied":2,"op":"suggest","results":[{"candidatesTried":1,"complete":true,"language":"zz","maxEditsApplied":2,"screenedOut":0,"source":"dictionary","status":"suggestions","suggestions":[{"edits":0,"kind":"case","word":"Paris","cost":0.0}],"verified":0}],"type":"result","word":"paris"}
