@@ -46,8 +46,11 @@ use super::trim::{
 
 const INF: u32 = u32::MAX;
 
-/// Which suffixes to try for the pre-pass, first to last, each under a fresh `budget`.
-/// A cut is the index of the first suffix layer. After the last overrun there is no pre-pass.
+/// Which suffixes to try for the pre-pass, first to last.
+/// A cut is the index of the first suffix layer. Each attempt gets fresh `states` and `bytes`
+/// limits (each failed attempt drops its table before the next starts), while `steps` halves
+/// after each overrun so total pre-pass steps stay strictly below `2 * budget.steps` regardless
+/// of ladder length. After the last overrun (or once `steps` halves to zero) there is no pre-pass.
 #[derive(Clone, Debug)]
 pub struct PrepassPlan {
     pub cuts: Vec<usize>,
@@ -67,6 +70,15 @@ impl PrepassPlan {
     pub fn exact() -> Self {
         PrepassPlan {
             cuts: vec![1],
+            budget: PrepassBudget::default(),
+        }
+    }
+
+    /// Suffix fallback ladder for a `layer_count`-layer cascade: tries every cut from layer 1
+    /// (below the lexicon) through `layer_count - 1` until one fits, or falls back to none.
+    pub fn ladder(layer_count: usize) -> Self {
+        PrepassPlan {
+            cuts: (1..layer_count).collect(),
             budget: PrepassBudget::default(),
         }
     }
@@ -604,9 +616,14 @@ impl<'a> Product<'a> {
         Ok(cut)
     }
 
-    fn prepass(&self, cut: usize, req: &Request) -> (PrepassResult, PrepassStats) {
+    fn prepass(
+        &self,
+        cut: usize,
+        req: &Request,
+        budget: PrepassBudget,
+    ) -> (PrepassResult, PrepassStats) {
         let mut stats = PrepassStats::default();
-        let mut meter = WordMeter::for_prepass(req.prepass.budget);
+        let mut meter = WordMeter::for_prepass(budget);
         let r = self.prepass_inner(cut, req, &mut meter);
         stats.states = meter.states;
         stats.steps = meter.steps;
@@ -744,6 +761,14 @@ impl<'a> Product<'a> {
         let mut table: Option<PrepassTable> = None;
         let mut tried: Vec<usize> = Vec::new();
         for &requested in &req.prepass.cuts {
+            let mut budget = req.prepass.budget;
+            budget.steps = budget
+                .steps
+                .checked_shr(report.prepass_attempts_overrun)
+                .unwrap_or(0);
+            if req.prepass.budget.steps > 0 && budget.steps == 0 {
+                break;
+            }
             let cut = match self.effective_cut(requested) {
                 Ok(c) => c,
                 Err(note) => {
@@ -763,7 +788,7 @@ impl<'a> Product<'a> {
                 continue;
             }
             tried.push(cut);
-            let (res, st) = self.prepass(cut, req);
+            let (res, st) = self.prepass(cut, req, budget);
             report.prepass_states += st.states;
             report.prepass_steps += st.steps;
             report.prepass_bytes += st.bytes;

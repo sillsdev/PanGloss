@@ -21,7 +21,7 @@ use pg_parse::{Morpher, WordAnalysis};
 
 use crate::pin_confirm::{confirm_pin_groups, PinGroup};
 use pg_cascade::layer::Token;
-use pg_cascade::product::{Outcome, Product, ProductScratch, Request};
+use pg_cascade::product::{Outcome, PrepassPlan, Product, ProductScratch, Request};
 use pg_cascade::readout::{self, ReadoutBudget, ReadoutMode};
 use pg_cascade::CascadeLayers;
 
@@ -82,7 +82,9 @@ impl CascadeAnalyzer {
         let refs = self.layers.layer_refs();
         let product = Product::new(&refs).expect("layers share one alphabet");
         let mut scratch = ProductScratch::new(product.layer_count());
-        product.run(&mut scratch, &Request::new(tokens, 0))
+        let mut req = Request::new(tokens, 0);
+        req.prepass = PrepassPlan::ladder(product.layer_count());
+        product.run(&mut scratch, &req)
     }
 
     pub fn analyze(&self, g: &Grammar, morpher: &Morpher, word: &str) -> CascadeResult {
