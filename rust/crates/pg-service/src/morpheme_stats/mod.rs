@@ -8,6 +8,9 @@
 mod count;
 mod document;
 mod inventory;
+pub mod live;
+#[cfg(test)]
+mod live_tests;
 mod shape;
 #[cfg(test)]
 mod shape_real_tests;
@@ -23,6 +26,10 @@ use pg_analyzer::{segment_words, Joining};
 use unicode_normalization::UnicodeNormalization;
 
 pub use document::{MorphemeStats, Totals, SCHEMA, SCHEMA_VERSION, SPLIT_SCALE};
+pub use live::{
+    Coverage, CoverageState, DocumentCounts, DocumentStatsLimits, Documents, LiveError,
+    PartialReason, TextEdit,
+};
 pub use shape::{Shape, ShapeCounts, ShapeError, ShapeLexicon, ShapeReading, ShapeRoot};
 pub use training::{LoadError, Loaded, Training, MAX_INVENTORY};
 

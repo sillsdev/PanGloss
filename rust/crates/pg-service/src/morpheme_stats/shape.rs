@@ -104,6 +104,7 @@ impl ShapeLexicon {
 pub struct ShapeCounts {
     seqs: Vec<Box<[u32]>>,
     seq_ids: HashMap<Box<[u32]>, u32>,
+    seq_data_bytes: usize,
     class_rows: BTreeMap<(u32, u32), u64>,
     root_rows: BTreeMap<(u32, u32), u64>,
     root_totals: BTreeMap<u32, u64>,
@@ -142,9 +143,80 @@ impl ShapeCounts {
         }
         let id = self.seqs.len() as u32;
         let boxed: Box<[u32]> = seq.into();
+        self.seq_data_bytes += boxed.len() * std::mem::size_of::<u32>() + 16;
         self.seqs.push(boxed.clone());
         self.seq_ids.insert(boxed, id);
         id
+    }
+
+    fn clear_seqs_if_empty(&mut self) {
+        if self.is_empty() {
+            self.seqs = Vec::new();
+            self.seq_ids = HashMap::new();
+            self.seq_data_bytes = 0;
+        }
+    }
+
+    /// Tracked upper-bound heap bytes held by these tables; 0 when empty.
+    pub(super) fn tracked_bytes(&self) -> usize {
+        if self.is_empty() {
+            return 0;
+        }
+        self.seqs.capacity() * std::mem::size_of::<Box<[u32]>>()
+            + self.seq_ids.capacity() * (std::mem::size_of::<(Box<[u32]>, u32)>() + 1)
+            + self.seq_data_bytes
+            + (self.class_rows.len() + self.root_rows.len() + self.root_totals.len()) * 24
+    }
+
+    /// Upper-bound byte increase on [`Self::tracked_bytes`] if these single readings are added.
+    pub(super) fn additional_bytes<'a>(
+        &self,
+        singles: impl IntoIterator<Item = (u32, Option<u32>, &'a [u32])>,
+    ) -> usize {
+        let mut new_seqs = 0usize;
+        let mut new_seq_data = 0usize;
+        let mut new_rows = 0usize;
+        let mut seen_seqs: Vec<&'a [u32]> = Vec::new();
+        for (class, root, affixes) in singles {
+            let seq = self.seq_ids.get(affixes).copied();
+            if seq.is_none() && !seen_seqs.contains(&affixes) {
+                seen_seqs.push(affixes);
+                new_seqs += 1;
+                new_seq_data += std::mem::size_of_val(affixes) + 16;
+            }
+            let known_class = seq.is_some_and(|s| self.class_rows.contains_key(&(class, s)));
+            if !known_class {
+                new_rows += 1;
+            }
+            if let Some(root) = root {
+                let known_root = seq.is_some_and(|s| self.root_rows.contains_key(&(root, s)));
+                if !known_root {
+                    new_rows += 1;
+                }
+                if !self.root_totals.contains_key(&root) {
+                    new_rows += 1;
+                }
+            }
+        }
+        let seq_vec_delta = if self.seqs.len() + new_seqs > self.seqs.capacity() {
+            let next_cap = (self.seqs.capacity() * 2)
+                .max((self.seqs.len() + new_seqs).next_power_of_two())
+                .max(4);
+            (next_cap - self.seqs.capacity()) * std::mem::size_of::<Box<[u32]>>()
+        } else {
+            0
+        };
+        let seq_map_delta =
+            if new_seqs > 0 && self.seq_ids.len() + new_seqs > self.seq_ids.capacity() {
+                let next_cap = (self.seq_ids.capacity() * 2)
+                    .max((self.seq_ids.len() + new_seqs) * 2)
+                    .max(8);
+                next_cap.saturating_sub(self.seq_ids.capacity())
+                    * (std::mem::size_of::<(Box<[u32]>, u32)>() + 1)
+            } else {
+                0
+            };
+        seq_vec_delta + seq_map_delta + new_seq_data + new_rows * 24
     }
 
     /// Counts `units` of one single-root reading. A root of `None` is an Added stem: it has a class row and no root row or total.
@@ -231,6 +303,70 @@ impl ShapeCounts {
         }
         self.single_readings -= other.single_readings;
         self.compound_readings -= other.compound_readings;
+        self.clear_seqs_if_empty();
+        Ok(())
+    }
+
+    /// Removes a batch of single-root readings and `compound_units` atomically; nothing changes on underflow.
+    pub(super) fn sub_readings<'a>(
+        &mut self,
+        singles: impl IntoIterator<Item = (u32, Option<u32>, &'a [u32], u64)>,
+        compound_units: u64,
+    ) -> Result<(), ShapeError> {
+        let underflow = |what: &str| ShapeError::Underflow(format!("{what} would go below zero"));
+        if self.compound_readings < compound_units {
+            return Err(underflow("a reading count"));
+        }
+        let mut class_need: BTreeMap<(u32, u32), u64> = BTreeMap::new();
+        let mut root_need: BTreeMap<(u32, u32), u64> = BTreeMap::new();
+        let mut total_need: BTreeMap<u32, u64> = BTreeMap::new();
+        let mut single_need: u64 = 0;
+        for (class, root, affixes, units) in singles {
+            if units == 0 {
+                continue;
+            }
+            let seq = self
+                .seq_ids
+                .get(affixes)
+                .copied()
+                .ok_or_else(|| underflow("an affix sequence"))?;
+            *class_need.entry((class, seq)).or_default() += units;
+            if let Some(root) = root {
+                *root_need.entry((root, seq)).or_default() += units;
+                *total_need.entry(root).or_default() += units;
+            }
+            single_need += units;
+        }
+        if self.single_readings < single_need {
+            return Err(underflow("a reading count"));
+        }
+        for (&key, &need) in &class_need {
+            if self.class_rows.get(&key).is_none_or(|&have| have < need) {
+                return Err(underflow("a class row"));
+            }
+        }
+        for (&key, &need) in &root_need {
+            if self.root_rows.get(&key).is_none_or(|&have| have < need) {
+                return Err(underflow("a root row"));
+            }
+        }
+        for (&root, &need) in &total_need {
+            if self.root_totals.get(&root).is_none_or(|&have| have < need) {
+                return Err(underflow("a root total"));
+            }
+        }
+        for (key, need) in class_need {
+            take(&mut self.class_rows, key, need);
+        }
+        for (key, need) in root_need {
+            take(&mut self.root_rows, key, need);
+        }
+        for (root, need) in total_need {
+            take(&mut self.root_totals, root, need);
+        }
+        self.single_readings -= single_need;
+        self.compound_readings -= compound_units;
+        self.clear_seqs_if_empty();
         Ok(())
     }
 
