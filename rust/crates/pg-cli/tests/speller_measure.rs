@@ -91,6 +91,30 @@ fn counts_weight_variants(files: &[PathBuf]) -> Vec<Option<PathBuf>> {
         .collect()
 }
 
+/// Checks `SPELLER_MEASURE_WEIGHTS` before any split, sampling, or counts build: requires counts, existing files, and unique basenames (#1384).
+fn validate_counts_weights(cfg: &CountsCfg) {
+    if cfg.weights.is_empty() {
+        return;
+    }
+    assert!(
+        cfg.split.is_some() || cfg.counts_from.is_some(),
+        "SPELLER_MEASURE_WEIGHTS requires SPELLER_MEASURE_SPLIT or SPELLER_MEASURE_COUNTS_FROM"
+    );
+    let mut seen = HashSet::new();
+    for w in &cfg.weights {
+        assert!(w.is_file(), "weights file does not exist: {}", w.display());
+        let base = w
+            .file_name()
+            .unwrap_or_else(|| panic!("weights path has no file name: {}", w.display()))
+            .to_os_string();
+        assert!(
+            seen.insert(base.clone()),
+            "duplicate weights file basename: {}",
+            base.to_string_lossy()
+        );
+    }
+}
+
 /// The counts arm (#1389): the same requests with and without a morpheme-stats document, and with a given weights file. The document is whatever the binary under test writes and reads, so the harness does not depend on its version.
 #[derive(Clone, Debug)]
 struct CountsCfg {
@@ -1061,7 +1085,7 @@ struct Arm {
     weights: Option<PathBuf>,
 }
 
-/// Counts one answer into the tier of its arm.
+/// Counts one answer into the tier of its arm; panics immediately on a `serve` error reply.
 fn record(
     tier: &mut Tier,
     a: &Value,
@@ -1070,6 +1094,11 @@ fn record(
     tag: Option<&str>,
     typo_index: usize,
 ) {
+    assert_ne!(
+        a["type"], "error",
+        "suggest returned error (code={}, message={})",
+        a["code"], a["message"]
+    );
     let Some(group) = a["results"].get(0) else {
         tier.skipped += 1;
         return;
@@ -1233,6 +1262,34 @@ fn keyboard_table(cfg: &Config, lang: &str) -> Option<(Value, String)> {
     Some((serde_json::to_value(table).unwrap(), source))
 }
 
+/// The label for an optional weights file: its basename, or `DEFAULT_WEIGHTS`.
+fn weights_label(w: Option<&Path>) -> String {
+    w.and_then(Path::file_name)
+        .map_or(DEFAULT_WEIGHTS.to_string(), |f| f.to_string_lossy().into())
+}
+/// Probes a `serve` session with optional weights and table using `"a"` so malformed inputs fail before sampling or scoring.
+fn probe_suggest_options(
+    serve: &mut Serve,
+    weights: Option<&Path>,
+    table: Option<&Value>,
+    context: &str,
+) {
+    let mut req = json!({"op":"suggest","word":"a","maxEdits":1,"timeoutMs":10000});
+    if let Some(t) = table {
+        req["costTable"] = t.clone();
+    }
+    if let Some(w) = weights {
+        req["suggestWeightsPath"] = json!(w.to_string_lossy());
+    }
+    let resp = serve.ask(req);
+    assert!(
+        resp["type"] != "error" && resp["results"].get(0).is_some(),
+        "{context} (code={}, message={})",
+        resp["code"],
+        resp["message"]
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 fn measure(
     name: &str,
@@ -1244,6 +1301,7 @@ fn measure(
     real: Option<&[RealTypo]>,
     lang: &str,
 ) -> Vec<GrammarRow> {
+    validate_counts_weights(&cfg.counts);
     let split = cfg
         .counts
         .split
@@ -1258,6 +1316,20 @@ fn measure(
     let load_start = load_one_minute();
     let mut rng = Rng(cfg.seed);
     let mut serve = Serve::start(project);
+    let probe_table = cfg
+        .counts
+        .counts_table
+        .then(|| keyboard_table(cfg, lang).map(|(t, _)| t))
+        .flatten();
+    for w in &cfg.counts.weights {
+        let label = weights_label(Some(w));
+        probe_suggest_options(
+            &mut serve,
+            Some(w),
+            probe_table.as_ref(),
+            &format!("{name}: weights probe failed for {label}"),
+        );
+    }
     let mut accepted: Vec<(String, bool)> = Vec::new();
     // The accepted held-out words of each population, in the order drawn.
     let mut pools: Vec<(&str, Vec<String>)> = Vec::new();
@@ -1389,19 +1461,19 @@ fn measure(
         }
     };
     let record_edit_shares = |label: &str, recorded: &[Case]| {
-        if recorded.is_empty() {
+        let tiers = edit_tiers(recorded);
+        let total: usize = tiers.iter().sum();
+        if total == 0 {
             return;
         }
-        let tiers = edit_tiers(recorded);
         edit_shares_info().lock().unwrap().push(format!(
-            "| {name} | {label} | {} | {} ({}) | {} ({}) | {} ({}) |",
-            recorded.len(),
+            "| {name} | {label} | {total} | {} ({}) | {} ({}) | {} ({}) |",
             tiers[0],
-            pct(tiers[0], recorded.len()),
+            pct(tiers[0], total),
             tiers[1],
-            pct(tiers[1], recorded.len()),
+            pct(tiers[1], total),
             tiers[2],
-            pct(tiers[2], recorded.len())
+            pct(tiers[2], total)
         ));
     };
     // One population per row group: the whole sample, or the held-out words with and without a training token.
@@ -1525,9 +1597,6 @@ fn measure(
         });
     }
     if let Some(doc) = &counts_doc {
-        for w in &cfg.counts.weights {
-            assert!(w.is_file(), "weights file does not exist: {}", w.display());
-        }
         let table = if cfg.counts.counts_table {
             let t = keyboard_table(cfg, lang);
             if t.is_none() {
@@ -1571,6 +1640,15 @@ fn measure(
                 }
                 std::thread::sleep(std::time::Duration::from_millis(500));
             }
+        }
+        if arm.weights.is_some() || arm.table.is_some() {
+            let label = weights_label(arm.weights.as_deref());
+            probe_suggest_options(
+                arm_serve,
+                arm.weights.as_deref(),
+                arm.table.as_ref().map(|(t, _)| t),
+                &format!("{name}: arm probe failed for {label}"),
+            );
         }
     }
     let mut rows = Vec::new();
@@ -1740,8 +1818,7 @@ fn paired_row(name: &str, stream: &str, edits: &str, a: &Tier, b: &Tier) -> Stri
         percentile(&v, 0.5)
     };
     let (p50a, p50b) = (p50(a), p50(b));
-    let stopped = |t: &Tier| (t.deadline + t.work_cap) as f64 / t.n.max(1) as f64;
-    let judged = stopped(a) < 0.02 && stopped(b) < 0.02;
+    let judged = is_judged(a, b);
     let per = |sum: u64, t: &Tier| sum / t.n.max(1) as u64;
     let tried = format!(
         "{} / {}, verified {} / {}",
@@ -1940,7 +2017,7 @@ fn counts_comparison(rows: &[GrammarRow]) -> String {
         return String::new();
     }
     format!(
-        "\n## Counts against none (#1389)\n\nArm A has no counts. Arm B holds the counts document and, when named, the weights file; every other request field is the same. Each typo was asked of every arm back to back, in rotating order, each arm in its own `serve` session started and warmed before the first measured request. `top-1` and `top-5` are counts of typos with the target at rank 1 or in the first 5, with the percentage of that arm's answered typos. In the paired columns the first number is the typos that hit with counts and missed without (better), the second the reverse (worse), then the 95% interval of the mean difference in points (B minus A), then the mean. `no answer` is requests that returned no suggestion. Times are per request.\n\n| grammar | stream | edits | paired typos | A top-1 | B top-1 | A top-5 | B top-5 | top-1 better / worse (95% CI), diff | top-5 better / worse (95% CI), diff | no answer A / B | p50 ms A / B | p95 ms A / B |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n{lines}\n### Smallest difference each sample could show\n\nPoints of true top-1 or top-5 difference that a paired sample of this size and this discordance would detect with 95% confidence and 80% power: `2.8 * sqrt(discordant share / n)`.\n\n| grammar | stream | edits | paired typos | top-1 | top-5 |\n|---|---|---|---|---|---|\n{detectable}"
+        "\n## Counts against none (#1389)\n\nArm A has no counts and no keyboard cost table. Arm B holds the counts document, any named weights file, and (when `SPELLER_MEASURE_COUNTS_TABLE=1`) the keyboard `costTable`; every other request field is the same. Each typo was asked of every arm back to back, in rotating order, each arm in its own `serve` session started and warmed before the first measured request. `top-1` and `top-5` are counts of typos with the target at rank 1 or in the first 5, with the percentage of that arm's answered typos. In the paired columns the first number is the typos that hit with counts and missed without (better), the second the reverse (worse), then the 95% interval of the mean difference in points (B minus A), then the mean. `no answer` is requests that returned no suggestion. Times are per request.\n\n| grammar | stream | edits | paired typos | A top-1 | B top-1 | A top-5 | B top-5 | top-1 better / worse (95% CI), diff | top-5 better / worse (95% CI), diff | no answer A / B | p50 ms A / B | p95 ms A / B |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n{lines}\n### Smallest difference each sample could show\n\nPoints of true top-1 or top-5 difference that a paired sample of this size and this discordance would detect with 95% confidence and 80% power: `2.8 * sqrt(discordant share / n)`.\n\n| grammar | stream | edits | paired typos | top-1 | top-5 |\n|---|---|---|---|---|---|\n{detectable}"
     )
 }
 
@@ -1956,7 +2033,13 @@ fn edit_shares_table() -> String {
     )
 }
 
-/// The weights verdicts (#1384): each weights file against the counts arm with the default weights, same typos, same table. A tuned file ships only if its top-1 gain on the report split is at least one smallest detectable difference (MDD) of that row, its 95% paired interval excludes 0, and its top-5 is no worse by more than that row's top-5 MDD. On the tune split a gain only names a candidate.
+/// True when neither arm stopped on deadline or work cap for 2% or more of its requests.
+fn is_judged(a: &Tier, b: &Tier) -> bool {
+    let stopped = |t: &Tier| (t.deadline + t.work_cap) as f64 / t.n.max(1) as f64;
+    stopped(a) < 0.02 && stopped(b) < 0.02
+}
+
+/// The per-row weights verdicts (#1384): each weights file against the counts arm with the default weights, same typos, same table.
 fn weights_verdicts(rows: &[GrammarRow], part: Part) -> String {
     let mut out = String::new();
     let paired_cell = |p: (usize, usize, f64, f64, f64, f64)| {
@@ -1995,7 +2078,18 @@ fn weights_verdicts(rows: &[GrammarRow], part: Part) -> String {
             };
             let top1 = paired_counts(&col(&ha, false), &col(&hb, false));
             let top5 = paired_counts(&col(&ha, true), &col(&hb, true));
-            let (decision, verdict) = verdict(part, top1.2, top1.3, top1.5, top5.2, top5.5);
+            let (decision, verdict) = if is_judged(a, b) {
+                verdict(part, top1.2, top1.3, top1.5, top5.2, top5.5)
+            } else {
+                (
+                    if part == Part::Report {
+                        "report"
+                    } else {
+                        "tune"
+                    },
+                    "INCONCLUSIVE (deadline/work cap >= 2%)",
+                )
+            };
             out += &format!(
                 "| {} | {}{} | {label} | {} | {} | {} | {} | {decision} | {verdict} |\n",
                 with.name,
@@ -2016,7 +2110,7 @@ fn weights_verdicts(rows: &[GrammarRow], part: Part) -> String {
         return out;
     }
     format!(
-        "\n## Weights verdicts (#1384)\n\nEach weights file against the counts arm with the default weights (same typos, same table). Each paired column gives better / worse, the 95% interval of the mean difference in points, the mean, and the row's smallest detectable difference `[MDD]`. **Rule: a tuned file ships only if its top-1 gain on the report split is at least one MDD (95% paired interval excludes 0) and its top-5 is not worse by more than one top-5 MDD.** On the tune split a row only names a candidate.\n\n| grammar | stream | edits | arm | paired typos | top-1 better / worse (95% CI), diff [MDD] | top-5 better / worse (95% CI), diff [MDD] | split | verdict |\n|---|---|---|---|---|---|---|---|---|\n{out}"
+        "\n## Weights verdicts (#1384)\n\nPer-row comparison of each weights file against the counts arm with the default weights (same typos, same table). Each paired column gives better / worse, the 95% interval of the mean difference in points, the mean, and the row's smallest detectable difference `[MDD]`. **Rule (per row): a row emits `VERDICT SHIP` only on the report split when neither arm stopped on deadline or work cap for 2% or more of its requests (else `INCONCLUSIVE`), its top-1 gain is at least one MDD (95% paired interval excludes 0), and its top-5 is not worse by more than one top-5 MDD.** On the tune split a row only names a candidate. Cross-cell tie-breaking nearest the default (within one MDD of the best) and the `keyboard` + `real` gate are applied when comparing rows in the sweep report.\n\n| grammar | stream | edits | arm | paired typos | top-1 better / worse (95% CI), diff [MDD] | top-5 better / worse (95% CI), diff [MDD] | split | verdict |\n|---|---|---|---|---|---|---|---|---|\n{out}"
     )
 }
 
@@ -2694,7 +2788,8 @@ fn sme_types_on_the_sami_layout_and_its_table_has_the_sami_letters() {
     assert_eq!(default_layout("sme"), "se");
     assert_eq!(default_layout("tam"), "tamil99");
     assert_eq!(default_layout("swh"), "qwerty");
-    let cfg = Config::from_env();
+    let mut cfg = Config::from_env();
+    cfg.keyboard = None;
     let (table, source) = keyboard_table(&cfg, "sme").expect("sme has a table");
     assert_eq!(source, "cldr:se-t-k0-windows");
     // The base-layer letters touch their neighbours on the table and in the typist's adjacency, even as NFD units from `units()`.
@@ -2719,6 +2814,102 @@ fn sme_types_on_the_sami_layout_and_its_table_has_the_sami_letters() {
         let mut rng = Rng(seed);
         let t = one_edit(&mut rng, &word, &alphabet, se_pool);
         assert!(t.iter().all(|u| units(u).len() == 1), "seed {seed}: {t:?}");
+    }
+}
+
+#[test]
+fn weights_config_validation_and_malformed_toml_fail_fast() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = std::env::temp_dir().join(format!("speller-measure-wval-{}", std::process::id()));
+    let a = weights_file(&dir.join("a"), "w.toml", 0.1);
+    let b = weights_file(&dir.join("b"), "w.toml", 0.2);
+    let bad = dir.join("bad.toml");
+    std::fs::write(&bad, "not = [valid toml").unwrap();
+    let invalid = |split: Option<PathBuf>, weights: Vec<PathBuf>| {
+        let c = CountsCfg {
+            split,
+            weights,
+            ..Default::default()
+        };
+        std::panic::catch_unwind(|| validate_counts_weights(&c)).is_err()
+    };
+    assert!(invalid(None, vec![a.clone()]));
+    assert!(invalid(Some(a.clone()), vec![dir.join("nope.toml")]));
+    assert!(invalid(Some(a.clone()), vec![a.clone(), b]));
+    validate_counts_weights(&CountsCfg {
+        split: Some(a.clone()),
+        weights: vec![a],
+        ..Default::default()
+    });
+    let mut cfg = Config::from_env();
+    cfg.keyboard = None;
+    cfg.counts = CountsCfg {
+        counts_from: Some(data.join("tests/data/speller_measure_fixture_types.txt")),
+        weights: vec![bad],
+        ..Default::default()
+    };
+    let res = std::panic::catch_unwind(|| {
+        measure(
+            "f",
+            &data.join("tests/data/speller_measure_fixture.xml"),
+            None,
+            &cfg,
+            uniform_pool,
+            &[Stream::Uniform],
+            None,
+            "swh",
+        )
+    });
+    std::fs::remove_dir_all(&dir).ok();
+    let msg = res
+        .err()
+        .and_then(|e| e.downcast_ref::<String>().cloned())
+        .unwrap_or_default();
+    assert!(msg.contains("weights probe failed"), "{msg}");
+}
+
+#[test]
+fn weights_verdicts_refuses_ship_when_capped() {
+    let row = |counts: &str, hit: bool, deadline: usize, work_cap: usize| GrammarRow {
+        name: "g".into(),
+        stream: Stream::Real,
+        baseline: false,
+        table: None,
+        counts: Some(counts.into()),
+        population: "seen".into(),
+        accepted_corpus: 20,
+        accepted_stem: 0,
+        e2: Default::default(),
+        load_start: "0".into(),
+        load_end: "0".into(),
+        e1: Tier {
+            n: 20,
+            per_typo: (1..=20).map(|i| (i, hit, hit, 1.0)).collect(),
+            deadline,
+            work_cap,
+            ..Default::default()
+        },
+    };
+    let ok = weights_verdicts(
+        &[
+            row(DEFAULT_WEIGHTS, false, 0, 0),
+            row("weights w.toml", true, 0, 0),
+        ],
+        Part::Report,
+    );
+    assert!(ok.contains("| VERDICT SHIP |"), "{ok}");
+    for (a_cap, b_dl) in [(0, 1), (1, 0)] {
+        let out = weights_verdicts(
+            &[
+                row(DEFAULT_WEIGHTS, false, 0, a_cap),
+                row("weights w.toml", true, b_dl, 0),
+            ],
+            Part::Report,
+        );
+        assert!(
+            out.contains("| INCONCLUSIVE") && !out.contains("| VERDICT SHIP |"),
+            "{out}"
+        );
     }
 }
 
@@ -2752,6 +2943,7 @@ fn stream_names_parse() {
 fn speller_measure_rig() {
     let spec = std::env::var("SPELLER_MEASURE").expect("SPELLER_MEASURE=name=path[:words.tsv],...");
     let cfg = Config::from_env();
+    validate_counts_weights(&cfg.counts);
     let streams = Stream::from_env();
     let real = streams
         .contains(&Stream::Real)
