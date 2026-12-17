@@ -77,6 +77,10 @@ pub(crate) struct Wildcards {
 pub(crate) struct StemFilter(std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>);
 
 impl StemFilter {
+    pub(crate) fn new(accepts: impl Fn(&str) -> bool + Send + Sync + 'static) -> Self {
+        Self(std::sync::Arc::new(accepts))
+    }
+
     pub(crate) fn offers(&self, stem: &str) -> bool {
         (self.0)(stem)
     }
@@ -131,7 +135,7 @@ impl SuppliedRootOverlay {
     /// choices the caller then drops. Without it every stem counts.
     #[must_use]
     pub fn offering(mut self, offers: impl Fn(&str) -> bool + Send + Sync + 'static) -> Self {
-        self.wildcards.stem_filter = Some(StemFilter(std::sync::Arc::new(offers)));
+        self.wildcards.stem_filter = Some(StemFilter::new(offers));
         self
     }
 
@@ -141,7 +145,7 @@ impl SuppliedRootOverlay {
         mut self,
         plausible: impl Fn(&str) -> bool + Send + Sync + 'static,
     ) -> Self {
-        self.wildcards.hidden_stem = Some(StemFilter(std::sync::Arc::new(plausible)));
+        self.wildcards.hidden_stem = Some(StemFilter::new(plausible));
         self
     }
 

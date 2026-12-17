@@ -926,13 +926,26 @@ fn a_stem_keeping_a_hidden_segment_is_offered_when_roots_end_like_it() {
     assert!(stems.contains(&"tip"), "{answer}");
 }
 
-/// Without roots that end like the kept segment, hidden segments stay out (nothing extra is tried).
+/// A stem that keeps a hidden segment is a choice like any other: sent back as a preview with its class it gives the same parse.
 #[test]
-fn a_stem_keeping_a_hidden_segment_is_not_offered_when_no_root_ends_like_it() {
-    let answer = one(&session(DELETION), "tip");
-    for choice in choices(&answer) {
-        assert_eq!(choice["stem"], "tip", "{answer}");
-    }
+fn a_stem_keeping_a_hidden_segment_previews_back_to_the_word() {
+    let more = DELETION.replacen(
+        "</LexicalEntries>",
+        r#"<LexicalEntry id="e3" partOfSpeech="n"><Allomorphs><Allomorph id="a3"><PhoneticShape>pp</PhoneticShape></Allomorph></Allomorphs><MorphemeId>RPP</MorphemeId></LexicalEntry><LexicalEntry id="e4" partOfSpeech="n"><Allomorphs><Allomorph id="a4"><PhoneticShape>tp</PhoneticShape></Allomorph></Allomorphs><MorphemeId>RTP</MorphemeId></LexicalEntry></LexicalEntries>"#,
+        1,
+    );
+    let session = session(&more);
+    let answer = one(&session, "tip");
+    let kept = choices(&answer)
+        .into_iter()
+        .find(|choice| choice["stem"] == "taip")
+        .unwrap_or_else(|| panic!("no stem keeping the hidden segment: {answer}"));
+    let preview = ask(
+        &session,
+        "stems",
+        json!({"word": "tip", "stem": kept["stem"], "class": kept["class"]["id"]}),
+    );
+    assert_eq!(choices(&preview).len(), 1, "{preview}");
 }
 
 /// Where a segment has two spellings the stem is written the way the word was typed, and the stem previews back to it.

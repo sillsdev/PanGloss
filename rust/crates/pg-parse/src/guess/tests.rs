@@ -403,7 +403,7 @@ fn a_wildcard_stem_the_table_cannot_read_back_is_counted_unwritable() {
     );
     assert_eq!(guess.unwritable, 2);
     assert_eq!(guess.remaining(), 0);
-    assert!(guess.next_word(true).is_none());
+    assert!(guess.next_word().is_none());
     // A stem it can read back is tried in every class.
     let ab = stratum_word(&[a]);
     let guess = WildcardGuess::new(
@@ -417,4 +417,107 @@ fn a_wildcard_stem_the_table_cannot_read_back_is_counted_unwritable() {
     );
     assert_eq!(guess.unwritable, 0);
     assert_eq!(guess.remaining(), 2);
+}
+
+/// An analysis word of `b` and `optional` reinsertable `a`s, as a deletion rule's unapplication leaves it: `lead` plain segments, then the optional ones.
+fn word_with_optional(g: &pg_grammar_model::model::Grammar, lead: usize, optional: usize) -> Word {
+    let table = &g.char_tables[0];
+    let a = table.lookup_nfd("a").unwrap().0;
+    let b = table.lookup_nfd("b").unwrap().0;
+    let mut builder = pg_shape::ShapeBuilder::new();
+    for _ in 0..lead {
+        builder.push_segment(b);
+    }
+    for _ in 0..optional {
+        builder.push_segment(a);
+        builder.set_last_flags(pg_shape::NodeFlags::OPTIONAL);
+    }
+    Word::new(builder.finish(), pg_grammar_model::model::StratumId(0))
+}
+
+fn guess_over<'a>(
+    g: &pg_grammar_model::model::Grammar,
+    roots: &'a [SuppliedRootData],
+    aw: &'a Word,
+) -> WildcardGuess<'a> {
+    let keep = crate::overlay::StemFilter::new(|_| true);
+    WildcardGuess::new(
+        g,
+        roots,
+        aw,
+        "ba",
+        Some(&keep),
+        &pg_rules::trace::NoopSink,
+        TraceHandle::DUMMY,
+    )
+}
+
+/// The segments a stem keeps are counted from the end of the reinsertable ones, one to three of them, never more than the word has.
+#[test]
+fn the_kept_segment_counts_are_the_last_one_to_three() {
+    assert_eq!(kept_counts(0, true), vec![0]);
+    assert_eq!(kept_counts(1, true), vec![0, 1]);
+    assert_eq!(kept_counts(2, true), vec![0, 1, 2]);
+    assert_eq!(kept_counts(3, true), vec![0, 1, 2, 3]);
+    assert_eq!(kept_counts(40, true), vec![0, 1, 2, 3]);
+    assert_eq!(kept_counts(5, false), vec![0]);
+}
+
+/// A word with many reinsertable segments (more than a machine word holds) still gives its visible stem and three hidden ones.
+#[test]
+fn forty_reinsertable_segments_give_four_stems_and_no_panic() {
+    let g = spelling_grammar();
+    let roots = [class_root("sig0")];
+    let aw = word_with_optional(&g, 1, 40);
+    let mut guess = guess_over(&g, &roots, &aw);
+    let mut texts = Vec::new();
+    while guess.next_word().is_some() {
+        texts.push((guess.last.clone().unwrap().0, guess.last_hidden));
+    }
+    let texts: Vec<(&str, bool)> = texts.iter().map(|(t, h)| (t.as_str(), *h)).collect();
+    assert_eq!(
+        texts,
+        vec![("b", false), ("ba", true), ("baa", true), ("baaa", true)]
+    );
+}
+
+/// When every segment is reinsertable the visible stem is empty and not tried: the stems that remain are hidden, and say so.
+#[test]
+fn a_word_of_only_reinsertable_segments_has_only_hidden_stems() {
+    let g = spelling_grammar();
+    let roots = [class_root("sig0"), class_root("sig1")];
+    let aw = word_with_optional(&g, 0, 2);
+    let mut guess = guess_over(&g, &roots, &aw);
+    assert!(guess.next_is_hidden());
+    let mut seen = Vec::new();
+    while guess.next_word().is_some() {
+        seen.push((guess.last.clone().unwrap().0, guess.last_hidden));
+    }
+    assert_eq!(
+        seen,
+        vec![
+            ("a".to_string(), true),
+            ("a".to_string(), true),
+            ("aa".to_string(), true),
+            ("aa".to_string(), true)
+        ]
+    );
+    assert!(!guess.next_is_hidden());
+}
+
+/// The visible stem comes first and is not hidden; the hidden stem follows once every class has been tried on the visible one.
+#[test]
+fn the_visible_stem_is_tried_in_every_class_before_the_hidden_one() {
+    let g = spelling_grammar();
+    let roots = [class_root("sig0"), class_root("sig1")];
+    let aw = word_with_optional(&g, 1, 1);
+    let mut guess = guess_over(&g, &roots, &aw);
+    let mut order = Vec::new();
+    while guess.next_is_hidden() || guess.remaining() > 0 {
+        let hidden = guess.next_is_hidden();
+        assert!(guess.next_word().is_some());
+        order.push(hidden);
+        assert_eq!(hidden, guess.last_hidden);
+    }
+    assert_eq!(order, vec![false, false, true, true]);
 }

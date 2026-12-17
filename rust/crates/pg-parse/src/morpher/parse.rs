@@ -593,7 +593,7 @@ impl Morpher {
                             }
                             break 'words;
                         }
-                        let Some(word) = wild.next_word(true) else {
+                        let Some(word) = wild.next_word() else {
                             break;
                         };
                         if wild.last_hidden {
