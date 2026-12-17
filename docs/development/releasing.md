@@ -96,8 +96,8 @@ These match the platforms VS Code ships for. The Alpine files are fully static (
 copy is the x64 build only.
 
 `THIRD_PARTY_NOTICES.md` ships beside them. Downloads are not executable and the macOS files are unsigned: run `chmod +x`, and on macOS
-`xattr -d com.apple.quarantine <file>` after a browser download. `macos-smoke.yml` builds both macOS targets nightly and on a PR that
-touches it or `release.yml`. The release needs every leg: one failed or unavailable runner (the Intel macOS image is due to be
+`xattr -d com.apple.quarantine <file>` after a browser download. `macos-smoke.yml` builds both macOS targets once per night (when `main`
+moved in the last day) and on manual `workflow_dispatch` — never on PRs, pushes, or the merge queue, because macOS runners cost money. The release needs every leg: one failed or unavailable runner (the Intel macOS image is due to be
 retired) fails `build` and blocks `publish`; retry the failed job, or re-run the workflow, and publish resumes safely. Run an
 `assets_only` rehearsal on a branch before tagging a change to platform-specific code. All runners are free for this public repository; the arm64 Linux
 runner keeps the glibc 2.35 baseline of the x64 one. CI never commits to `main` or creates or moves a tag.

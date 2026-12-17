@@ -1,13 +1,10 @@
 name: macOS smoke
 
-# Releases now ship macOS binaries, so a macOS-only break must show before tag time: this smoke runs nightly on
-# main (only when main moved in the last day) and on a pull request that changes this file or release.yml.
+# Permanent owner rule: macOS tests run ONLY once per night (when main moved in the last day) and
+# manually via workflow_dispatch because macOS runners cost money. Never add pull_request, push,
+# or merge_group triggers. Releases still build macOS binaries in release.yml on v* tags / dispatch.
 # Not a required check.
 on:
-  pull_request:
-    paths:
-      - .github/workflows/macos-smoke.yml
-      - .github/workflows/release.yml
   schedule:
     - cron: '47 6 * * *'
   workflow_dispatch:
@@ -25,8 +22,8 @@ concurrency:
 jobs:
   changed:
     name: main moved
-    # A scheduled workflow also runs in forks.
-    if: ${{ github.repository == 'sillsdev/PanGloss' }}
+    # A scheduled workflow also runs in forks; defense-in-depth restricts to schedule or manual dispatch.
+    if: ${{ github.repository == 'sillsdev/PanGloss' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
