@@ -1650,12 +1650,110 @@ function New-PgRunTempRoot {
     return $root
 }
 
+function Resolve-SccacheServerTempDir {
+    <#
+      .DESCRIPTION
+      Pure: maps a temp-dir variable to a path that outlives a single pg.ps1 run.
+      New-PgRunTempRoot points TMPDIR at `<parent>/pg-run-<pid>-<hex>` and deletes it on exit; a shared sccache
+      daemon spawned under it would keep that deleted path and fail every later compile (#1390).
+      A path inside any `pg-run-<pid>-<hex>` segment returns its parent outside that segment (or -Fallback when
+      that parent is empty or a filesystem root). Any other path (including empty/whitespace) is returned unchanged.
+    #>
+    param(
+        [AllowNull()][AllowEmptyString()][string]$Path,
+        [string]$Fallback = $(if ($env:OS -eq 'Windows_NT') { [IO.Path]::GetTempPath() } else { '/tmp' })
+    )
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $Path }
+    $m = [regex]::Match($Path, '^(.*?)(?:[/\\]|^)pg-run-\d+-[0-9a-fA-F]+(?:[/\\]|$)')
+    if (-not $m.Success) { return $Path }
+    $parent = $m.Groups[1].Value.TrimEnd('/', '\')
+    if (-not $parent -or $parent -match '^[A-Za-z]:$') { return $Fallback }
+    return $parent
+}
+
+function Invoke-WithPersistentSccacheTemp {
+    <#
+      .DESCRIPTION
+      Runs -Action with TMPDIR, TEMP and TMP resolved outside any pg.ps1 per-run temp root (`pg-run-<pid>-<hex>`),
+      then restores the exact previous values (keeping unset variables unset). Wrap every call that can auto-start
+      the shared sccache daemon so the daemon never inherits a deleted run folder (#1390).
+    #>
+    param([Parameter(Mandatory)][scriptblock]$Action)
+    $vars = @('TMPDIR', 'TEMP', 'TMP')
+    $saved = [ordered]@{}
+    foreach ($v in $vars) {
+        $old = [Environment]::GetEnvironmentVariable($v)
+        $saved[$v] = $old
+        if ($null -ne $old) {
+            $resolved = Resolve-SccacheServerTempDir -Path $old
+            if ($resolved -ne $old) { [Environment]::SetEnvironmentVariable($v, $resolved) }
+        }
+    }
+    try {
+        return (& $Action)
+    } finally {
+        foreach ($v in $vars) {
+            if ($null -eq $saved[$v]) { Remove-Item -LiteralPath "Env:$v" -ErrorAction SilentlyContinue }
+            else { [Environment]::SetEnvironmentVariable($v, $saved[$v]) }
+        }
+    }
+}
+
+function Start-SccacheServer {
+    <#
+      .DESCRIPTION
+      Starts the sccache server daemon with temp-dir variables resolved outside any pg-run-* folder, so the shared
+      daemon outlives the run (#1390). Returns { Exit; Text }. -Starter replaces the live call (tests).
+    #>
+    param([scriptblock]$Starter = { $o = & (Get-SccacheExe) --start-server 2>&1; [PSCustomObject]@{ Exit = $LASTEXITCODE; Text = ($o | Out-String) } })
+    return (Invoke-WithPersistentSccacheTemp $Starter)
+}
+
 function Remove-PgRunTempRoot {
     param([string]$Root, [string]$PreviousTmpDir)
     if (-not $Root) { return }
     $env:TMPDIR = $PreviousTmpDir
     if (-not $PreviousTmpDir) { Remove-Item Env:TMPDIR -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $Root -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+function Enter-PgRunTempRoot {
+    <#
+      .DESCRIPTION
+      Prepares the per-run TMPDIR for test execution on Linux. When sccache is enabled, ensures the server is already
+      listening (or starts it with a persistent TMPDIR when SCCACHE_SERVER_PORT is unset) BEFORE switching TMPDIR to
+      `pg-run-<pid>-<hex>`, so a child cargo cannot auto-start a shared daemon pointing at a folder that will be deleted
+      when this run exits (#1390). Returns { Root; PreviousTmpDir; Blocker }.
+    #>
+    param(
+        [switch]$UseSccache,
+        [scriptblock]$Listening = { param($p) Test-SccachePortListening -Port $p },
+        [scriptblock]$Starter
+    )
+    $prev = [Environment]::GetEnvironmentVariable('TMPDIR')
+    if (-not $IsLinux -or $env:PANGLOSS_RUN_TMP -eq 'off' -or $env:PG_KEEP_TEST_TEMP -eq '1') {
+        return [PSCustomObject]@{ Root = $null; PreviousTmpDir = $prev; Blocker = $null }
+    }
+    if ($UseSccache) {
+        $port = Get-SccacheServerPort
+        if (-not (& $Listening $port)) {
+            $portBlocker = Get-SccachePortBlocker -Listening { param($p) $false }
+            if ($portBlocker) {
+                return [PSCustomObject]@{ Root = $null; PreviousTmpDir = $prev; Blocker = $portBlocker }
+            }
+            $started = if ($PSBoundParameters.ContainsKey('Starter')) { Start-SccacheServer -Starter $Starter } else { Start-SccacheServer }
+            if ($started.Exit -ne 0) {
+                $detail = (($started.Text -split '\r?\n') | Where-Object { $_ } | Select-Object -First 3) -join ' | '
+                $blocker = [PSCustomObject]@{
+                    Code    = $script:ExitCodeCacheUnavailable
+                    Message = "failed to start sccache server with a persistent temp folder before running tests (exit $($started.Exit)): $detail. Fix: start sccache when no build runs, or pass -NoSccache or set PANGLOSS_SCCACHE=off to build uncached on purpose."
+                }
+                return [PSCustomObject]@{ Root = $null; PreviousTmpDir = $prev; Blocker = $blocker }
+            }
+        }
+    }
+    $root = New-PgRunTempRoot
+    return [PSCustomObject]@{ Root = $root; PreviousTmpDir = $prev; Blocker = $null }
 }
 
 # -Mode preland: at least one pre-land check failed or could not run.
@@ -2134,7 +2232,7 @@ function Get-SccacheErrorCounts {
     <# .DESCRIPTION Cumulative read and write error counts from `sccache --show-stats`, or $null when it cannot be read. #>
     param([string]$StatsText)
     if (-not $PSBoundParameters.ContainsKey('StatsText')) {
-        $o = & (Get-SccacheExe) --show-stats 2>&1
+        $o = Invoke-WithPersistentSccacheTemp { & (Get-SccacheExe) --show-stats 2>&1 }
         if ($LASTEXITCODE -ne 0) { return $null }
         $StatsText = ($o | Out-String)
     }
@@ -2197,31 +2295,49 @@ function Get-SccacheCompileRequests {
 function Invoke-SccacheCargoProbe {
     <#
       .DESCRIPTION
-      Runs the sccache client THE WAY BUILDS DO: a real `cargo metadata` on a throwaway package, spawned by
+      Runs the sccache client THE WAY BUILDS DO: a real `cargo check` on a throwaway package, spawned by
       Invoke-ManagedProcess (the same spawn, environment inheritance, priority and cgroup path as every cargo child of
-      pg.ps1), with RUSTC_WRAPPER=<absolute sccache path> and a fresh target dir so cargo cannot answer from its cached `rustc -vV`.
-      Cargo then spawns `sccache <rustc> -vV` itself, so a wrapper that sees another port, another environment or a
-      server that drops the request fails here (exit 13 with the port) instead of inside the first build step.
+      pg.ps1), with RUSTC_WRAPPER=<absolute sccache path>, a fresh target dir, CARGO_INCREMENTAL=0 (so sccache does not
+      skip the compile as non-cacheable), SCCACHE_RECACHE=1 (to force a cache miss), and SCCACHE_CLIENT_SIDE unset (so
+      the compile runs on the server and exercises its temp folder). A wrapper that sees another port, another
+      environment, or a server whose temp folder is gone fails here (exit 13 with the port and a fix hint) instead of
+      inside the first build step (#1390).
       Returns {Exit; Text} like the direct probe. cargo's own stderr goes to the console, not into Text.
     #>
     param([Parameter(Mandatory)][string]$RustRoot, [string]$Priority = 'BelowNormal', $HostCgroupProof = $null)
     $dir = Join-Path ([IO.Path]::GetTempPath()) "pg-sccache-probe-$([guid]::NewGuid().ToString('N'))"
-    $saved = @{ T = $env:CARGO_TARGET_DIR; W = $env:RUSTC_WRAPPER }
+    $saved = @{
+        T = [Environment]::GetEnvironmentVariable('CARGO_TARGET_DIR')
+        W = [Environment]::GetEnvironmentVariable('RUSTC_WRAPPER')
+        I = [Environment]::GetEnvironmentVariable('CARGO_INCREMENTAL')
+        R = [Environment]::GetEnvironmentVariable('SCCACHE_RECACHE')
+        C = [Environment]::GetEnvironmentVariable('SCCACHE_CLIENT_SIDE')
+    }
     try {
         New-Item -ItemType Directory -Force -Path (Join-Path $dir 'src') | Out-Null
         Set-Content -LiteralPath (Join-Path $dir 'Cargo.toml') -Value "[package]`nname = `"pg-sccache-probe`"`nversion = `"0.0.0`"`nedition = `"2021`"`n[workspace]`n"
         Set-Content -LiteralPath (Join-Path $dir 'src/lib.rs') -Value ''
         $env:CARGO_TARGET_DIR = Join-Path $dir 'target'
         $env:RUSTC_WRAPPER = Get-SccacheExe
+        $env:CARGO_INCREMENTAL = '0'
+        $env:SCCACHE_RECACHE = '1'
+        Remove-Item -LiteralPath Env:SCCACHE_CLIENT_SIDE -ErrorAction SilentlyContinue
         $invoke = @{
-            Exe = 'cargo'; CmdArgs = @('metadata', '--manifest-path', (Join-Path $dir 'Cargo.toml'), '--format-version', '1', '--offline')
-            WorkingDirectory = $RustRoot; CaptureStdoutPath = (Join-Path $dir 'metadata.json'); Priority = $Priority
+            Exe = 'cargo'; CmdArgs = @('check', '--manifest-path', (Join-Path $dir 'Cargo.toml'), '--offline', '--quiet')
+            WorkingDirectory = $RustRoot; CaptureStdoutPath = (Join-Path $dir 'check.out'); Priority = $Priority
         }
         if ($null -ne $HostCgroupProof) { $invoke['HostCgroupProof'] = $HostCgroupProof }
-        $code = Invoke-ManagedProcess @invoke
-        return [PSCustomObject]@{ Exit = $code; Text = "cargo metadata (its stderr is above) exited $code" }
+        $code = Invoke-WithPersistentSccacheTemp { Invoke-ManagedProcess @invoke }
+        return [PSCustomObject]@{ Exit = $code; Text = "cargo check (its stderr is above) exited $code" }
     } finally {
-        $env:CARGO_TARGET_DIR = $saved.T; $env:RUSTC_WRAPPER = $saved.W
+        foreach ($pair in @(
+            @('CARGO_TARGET_DIR', $saved.T), @('RUSTC_WRAPPER', $saved.W),
+            @('CARGO_INCREMENTAL', $saved.I), @('SCCACHE_RECACHE', $saved.R),
+            @('SCCACHE_CLIENT_SIDE', $saved.C)
+        )) {
+            if ($null -eq $pair[1]) { Remove-Item -LiteralPath "Env:$($pair[0])" -ErrorAction SilentlyContinue }
+            else { [Environment]::SetEnvironmentVariable($pair[0], $pair[1]) }
+        }
         Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
@@ -2242,11 +2358,17 @@ function Test-SccacheCompileRoundTrip {
       -Stats and -Probe replace the live calls (tests).
     #>
     param(
-        [scriptblock]$Stats = { $o = & (Get-SccacheExe) --show-stats 2>&1; [PSCustomObject]@{ Exit = $LASTEXITCODE; Text = ($o | Out-String) } },
-        [scriptblock]$Probe = { $rc = (Get-Command rustc -ErrorAction SilentlyContinue).Source; $o = & (Get-SccacheExe) $(if ($rc) { $rc } else { 'rustc' }) -vV 2>&1; [PSCustomObject]@{ Exit = $LASTEXITCODE; Text = ($o | Out-String) } }
+        [scriptblock]$Stats = { $o = Invoke-WithPersistentSccacheTemp { & (Get-SccacheExe) --show-stats 2>&1 }; [PSCustomObject]@{ Exit = $LASTEXITCODE; Text = ($o | Out-String) } },
+        [scriptblock]$Probe = { $rc = (Get-Command rustc -ErrorAction SilentlyContinue).Source; $o = Invoke-WithPersistentSccacheTemp { & (Get-SccacheExe) $(if ($rc) { $rc } else { 'rustc' }) -vV 2>&1 }; [PSCustomObject]@{ Exit = $LASTEXITCODE; Text = ($o | Out-String) } }
     )
     $port = Get-SccacheServerPort
-    $fix = "Fix: make sure SCCACHE_SERVER_PORT=$port names a server this shell owns (another placement, such as WSL, may hold the port: pick a free one and set it together with SCCACHE_DIR in the build shell), check 'sccache --show-stats' there, then rerun; or pass -NoSccache or set PANGLOSS_SCCACHE=off to build uncached on purpose."
+    $dir = if ($env:SCCACHE_DIR) { $env:SCCACHE_DIR } else { '<local cache dir>' }
+    $restart = if (-not [string]::IsNullOrWhiteSpace($env:SCCACHE_SERVER_PORT)) {
+        "'SCCACHE_SERVER_PORT=$port sccache --stop-server', then restart with 'SCCACHE_SERVER_PORT=$port SCCACHE_DIR=$dir SCCACHE_IDLE_TIMEOUT=0 sccache --start-server'"
+    } else {
+        "'sccache --stop-server', then rerun or restart with 'SCCACHE_DIR=$dir SCCACHE_IDLE_TIMEOUT=0 sccache --start-server'"
+    }
+    $fix = "Fix: if the server's temp folder is gone or it cannot compile, restart it when no build runs ($restart); also make sure SCCACHE_SERVER_PORT=$port names a server this shell owns (another placement, such as WSL, may hold the port: pick a free one and set it together with SCCACHE_DIR in the build shell), check 'sccache --show-stats' there, then rerun; or pass -NoSccache or set PANGLOSS_SCCACHE=off to build uncached on purpose."
     $before = & $Stats
     $run = & $Probe
     if ($run.Exit -ne 0) {
@@ -2303,7 +2425,7 @@ function Test-SccacheHealth {
         if (-not (Resolve-SccacheExecutable)) {
             return [PSCustomObject]@{ State = 'not-installed'; Ok = $false; Detail = 'sccache not found on PATH' }
         }
-        $stats = & (Get-SccacheExe) --show-stats 2>&1
+        $stats = Invoke-WithPersistentSccacheTemp { & (Get-SccacheExe) --show-stats 2>&1 }
         if ($LASTEXITCODE -ne 0) {
             return [PSCustomObject]@{
                 State  = 'unhealthy'
