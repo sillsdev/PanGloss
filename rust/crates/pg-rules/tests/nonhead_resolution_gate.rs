@@ -151,7 +151,7 @@ fn nonhead_resolution_replaces_shape_and_syntactic_fs() {
     );
     // Syntactic FS replaced with the entry's (no longer the empty FS `Word::new` starts from).
     assert_eq!(
-        nh.syn_fs,
+        *nh.syn_fs(),
         *g.fs_interner.get(sine.syn_fs),
         "non-head syntactic FS must be the matched LexEntry's own FS"
     );
@@ -222,12 +222,12 @@ fn synthesis_records_non_head_root_morph_in_the_final_signature() {
 
     // Builds the post-analysis, post-(head)-lexical-lookup state directly: head = "ico" as a resolved root word, non-head = "sine" resolved exactly as `resolve_non_head_roots` does it.
     let mut head = Word::new(shape_with_lanes(&g, "ico"), StratumId(0));
-    head.syn_fs = g.fs_interner.get(ico.syn_fs).clone();
+    head.set_syn_fs(g.fs_interner.get(ico.syn_fs).clone());
     head.root_allomorph = Some(ico_allo);
     head.morphs = vec![MorphRecord::new(ico_allo, ico.morpheme, 0)];
 
     let mut nh = Word::new(shape_with_lanes(&g, "sine"), StratumId(0));
-    nh.syn_fs = g.fs_interner.get(sine.syn_fs).clone();
+    nh.set_syn_fs(g.fs_interner.get(sine.syn_fs).clone());
     nh.root_allomorph = Some(sine_allo);
     nh.morphs = vec![MorphRecord::new(sine_allo, sine.morpheme, 0)];
     // `non_head_unapplied` (not a raw `.push`): pushes AND advances `non_head_app_index` in lock-step, required because `Word::current_non_head()` reads by that index rather than `.last()`.
@@ -276,12 +276,12 @@ fn synthesis_non_head_syntactic_fs_gate_rejects_a_mismatched_root() {
 
     // mrule1's `non_head_required_syn_fs` requires the non-head's own POS; plug in a non-head resolved from an entry of the head's POS instead -- a lexically real root, but the wrong part of speech for this rule's non-head slot, which `synth_compound`'s `is_unifiable` check must now reject.
     let mut head = Word::new(shape_with_lanes(&g, "ico"), StratumId(0));
-    head.syn_fs = g.fs_interner.get(ico.syn_fs).clone();
+    head.set_syn_fs(g.fs_interner.get(ico.syn_fs).clone());
     head.root_allomorph = Some(ico_allo);
     head.morphs = vec![MorphRecord::new(ico_allo, ico.morpheme, 0)];
 
     let mut wrong_pos_nh = Word::new(shape_with_lanes(&g, "ico"), StratumId(0));
-    wrong_pos_nh.syn_fs = g.fs_interner.get(ico.syn_fs).clone(); // pos97023, not pos69519
+    wrong_pos_nh.set_syn_fs(g.fs_interner.get(ico.syn_fs).clone()); // pos97023, not pos69519
     wrong_pos_nh.root_allomorph = Some(ico_allo);
     wrong_pos_nh.morphs = vec![MorphRecord::new(ico_allo, ico.morpheme, 0)];
     // `non_head_unapplied` (not a raw `.push`) -- see the sibling fix above.

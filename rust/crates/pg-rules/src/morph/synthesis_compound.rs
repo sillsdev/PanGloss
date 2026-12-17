@@ -37,7 +37,7 @@ pub(super) fn synth_compound<const COLLECT_STATS: bool>(
         return Vec::new();
     };
     // Gating.
-    if !observed_syn_unifiable(g, mstats, rule.non_head_required_syn_fs, &nh.syn_fs) {
+    if !observed_syn_unifiable(g, mstats, rule.non_head_required_syn_fs, nh.syn_fs()) {
         record_mrule_none_residual(mstats, word.shape.len() as u64);
         return Vec::new();
     }
@@ -51,7 +51,7 @@ pub(super) fn synth_compound<const COLLECT_STATS: bool>(
         record_mrule_none_residual(mstats, word.shape.len() as u64);
         return Vec::new();
     }
-    if !compound_gate(mstats, &rule.head_prod_restrictions_mpr, &word.mpr) {
+    if !compound_gate(mstats, &rule.head_prod_restrictions_mpr, word.mpr()) {
         record_mrule_none_residual(mstats, word.shape.len() as u64);
         return Vec::new();
     }
@@ -66,7 +66,7 @@ pub(super) fn synth_compound<const COLLECT_STATS: bool>(
         if !pg_fst::work::consume() {
             return Vec::new();
         }
-        if mpr_gate_reason(g, &sr.required_mpr, &sr.excluded_mpr, &word.mpr, mstats).is_some() {
+        if mpr_gate_reason(g, &sr.required_mpr, &sr.excluded_mpr, word.mpr(), mstats).is_some() {
             continue;
         }
         // Recompiled per call for the same standalone-fixture reason as `synth_affix`.
@@ -140,7 +140,7 @@ pub(super) fn synth_compound_cached<const COLLECT_STATS: bool>(
         record_mrule_none_residual(mstats, word.shape.len() as u64);
         return Vec::new();
     };
-    if !observed_syn_unifiable(g, mstats, rule.non_head_required_syn_fs, &nh.syn_fs) {
+    if !observed_syn_unifiable(g, mstats, rule.non_head_required_syn_fs, nh.syn_fs()) {
         if mode.is_tree() {
             trace.morphological_rule_not_applied(
                 parent,
@@ -157,7 +157,7 @@ pub(super) fn synth_compound_cached<const COLLECT_STATS: bool>(
                     rule: mrid,
                     member: CompoundMember::NonHead,
                     required: g.fs_interner.get(rule.non_head_required_syn_fs),
-                    actual: &nh.syn_fs,
+                    actual: nh.syn_fs(),
                 },
             );
         }
@@ -189,7 +189,7 @@ pub(super) fn synth_compound_cached<const COLLECT_STATS: bool>(
                     rule: mrid,
                     member: CompoundMember::Head,
                     required: g.fs_interner.get(rule.head_required_syn_fs),
-                    actual: &word.syn_fs,
+                    actual: word.syn_fs(),
                 },
             );
         }
@@ -229,7 +229,7 @@ pub(super) fn synth_compound_cached<const COLLECT_STATS: bool>(
         record_mrule_none_residual(mstats, word.shape.len() as u64);
         return Vec::new();
     }
-    if !compound_gate(mstats, &rule.head_prod_restrictions_mpr, &word.mpr) {
+    if !compound_gate(mstats, &rule.head_prod_restrictions_mpr, word.mpr()) {
         if mode.is_tree() {
             let event = trace.compounding_rule_not_applied(
                 parent,
@@ -243,7 +243,7 @@ pub(super) fn synth_compound_cached<const COLLECT_STATS: bool>(
                 crate::trace::TraceObject::MorphRule(mrid),
                 &rule.head_prod_restrictions_mpr,
                 &pg_grammar_model::model::MprSet::EMPTY,
-                &word.mpr,
+                word.mpr(),
             );
         } else if let Some(recorder) = mode.recorder() {
             crate::observations::record_or_cut(
@@ -252,7 +252,7 @@ pub(super) fn synth_compound_cached<const COLLECT_STATS: bool>(
                 Decision::CompoundHeadProductivity {
                     rule: mrid,
                     required: &rule.head_prod_restrictions_mpr,
-                    actual: &word.mpr,
+                    actual: word.mpr(),
                 },
             );
         }
@@ -305,7 +305,7 @@ pub(super) fn synth_compound_cached<const COLLECT_STATS: bool>(
                     crate::trace::TraceObject::MorphRule(mrid),
                     &sr.required_mpr,
                     &sr.excluded_mpr,
-                    &word.mpr,
+                    word.mpr(),
                 );
             }
             continue;
@@ -484,15 +484,17 @@ fn synth_compound_subrule(
     let member_application = MorphRecord::next_application(&word.morphs);
     let mut w = word.clone();
     w.shape = freeze_out(g, &out);
-    w.syn_fs = new_syn.clone();
+    w.set_syn_fs(new_syn.clone());
     // The member's features are what its root's stem name answers to: its own (entry plus its affixes) with what the rule states for it. They stay on the member as history, so the final validity check reads them (divergence 142, #939). The gate above already proved they unify.
     if let Some(slot) = usize::try_from(word.non_head_app_index)
         .ok()
         .and_then(|i| w.non_heads_mut().get_mut(i))
     {
-        if let Some(member_fs) = unify(g.fs_interner.get(rule.non_head_required_syn_fs), &nh.syn_fs)
-        {
-            slot.syn_fs = member_fs;
+        if let Some(member_fs) = unify(
+            g.fs_interner.get(rule.non_head_required_syn_fs),
+            nh.syn_fs(),
+        ) {
+            slot.set_syn_fs(member_fs);
             // The final word's record for this member's root carries `member_application`; stamping the consumed member's own root with it lets the validity check tell two members of one allomorph apart.
             if member_application != NO_APPLICATION {
                 for r in slot.morphs.iter_mut().filter(|r| r.application == 0) {
@@ -501,10 +503,10 @@ fn synth_compound_subrule(
             }
         }
     }
-    w.mpr = g.mpr_add_output(
-        &g.mpr_add_output(&word.mpr, &sr.out_mpr),
+    w.set_mpr(g.mpr_add_output(
+        &g.mpr_add_output(word.mpr(), &sr.out_mpr),
         &rule.output_prod_restrictions_mpr,
-    );
+    ));
     // A copied head node that was bare stays outside every morph; C# folds non-head nodes into one root morph, so a non-head carries no bare node.
     let bare: Vec<u32> = out
         .iter()

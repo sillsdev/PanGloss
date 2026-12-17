@@ -24,7 +24,7 @@ fn shape(char_def: u32) -> pg_shape::Shape {
 fn canonical() -> Word {
     let mut w = Word::new(shape(1), StratumId(1));
     w.source = Some(Rc::new(Word::new(shape(1), StratumId(2))));
-    w.syn_fs = fs_with(0b01);
+    w.set_syn_fs(fs_with(0b01));
     w.morphs = vec![MorphRecord::new(AllomorphId(5), MorphemeId(6), 0)];
     w.obligatory = vec![FeatId(3)];
     w.trail = Trail::from_slots([
@@ -41,7 +41,7 @@ fn reordered(canonical: &Word) -> Word {
         (Some(MRuleId(2)), None),
         (Some(MRuleId(1)), Some(AllomorphId(11))),
     ]);
-    w.syn_fs = fs_with(0b10);
+    w.set_syn_fs(fs_with(0b10));
     w
 }
 
@@ -56,7 +56,7 @@ fn a_trail_alternative_rebuilds_the_word_that_was_folded() {
     let stored = Alternative::of(folded.clone(), &canonical);
     assert!(matches!(stored, Alternative::Trail(_)));
     assert_eq!(printed(&stored.word(&canonical)), printed(&folded));
-    assert_eq!(*stored.syn_fs(), folded.syn_fs);
+    assert_eq!(stored.syn_fs(), folded.syn_fs());
 }
 
 #[test]
@@ -66,7 +66,7 @@ fn later_changes_to_the_canonical_do_not_reach_a_trail_alternative() {
     let stored = Alternative::of(folded.clone(), &canonical);
     assert!(matches!(stored, Alternative::Trail(_)));
     // The fold widens the canonical's syntactic feature structure; the stats collector merges phonological rules into it.
-    canonical.syn_fs = fs_with(0b11);
+    canonical.set_syn_fs(fs_with(0b11));
     canonical
         .applied_phonological_rules_mut()
         .push((StratumId(1), PRuleId(4)));
@@ -83,7 +83,7 @@ fn a_candidate_differing_beside_its_trails_is_held_whole() {
         ("shape", |w| w.shape = shape(2)),
         ("stratum", |w| w.stratum = StratumId(0)),
         ("real_fs", |w| w.real_fs = fs_with(0b100)),
-        ("mpr", |w| w.mpr = MprSet::from_bits(1)),
+        ("mpr", |w| w.set_mpr(MprSet::from_bits(1))),
         ("morphs", |w| w.morphs[0].order = 1),
         ("passed_over", |w| {
             w.morphs[0].passed_over = Some(vec![1].into_boxed_slice())

@@ -180,3 +180,6 @@ pub fn result_multiset(analyses: &[(String, String)]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod lane_guard_canary;

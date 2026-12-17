@@ -614,8 +614,8 @@ impl Morpher {
         let table = &g.char_tables[g.strata[data.stratum.0 as usize].table.0 as usize];
         let shape = segment_with_features(g, table, &data.lexical_spelling).ok()?;
         let mut w = Word::new(shape, data.stratum);
-        w.syn_fs = data.syn_fs.clone();
-        w.mpr = data.mpr.clone();
+        w.set_syn_fs(data.syn_fs.clone());
+        w.set_mpr(data.mpr.clone());
         w.root_allomorph = Some(AllomorphId::GUESSED);
         w.set_root_runtime_id(Some(data.realization_id.clone()));
         w.morphs = vec![
@@ -709,8 +709,8 @@ impl Morpher {
         let shape = segment_with_features(g, table, &allo.shape.text)
             .unwrap_or_else(|_| allo.shape.shape.clone());
         let mut w = Word::new(shape, stratum);
-        w.syn_fs = g.fs_interner.get(entry.syn_fs).clone();
-        w.mpr = entry.mpr.clone();
+        w.set_syn_fs(g.fs_interner.get(entry.syn_fs).clone());
+        w.set_mpr(entry.mpr.clone());
         w.flags.set_is_partial(entry.is_partial());
         w.root_allomorph = Some(allo.id);
         w.real_fs = real_fs;

@@ -70,7 +70,7 @@ fn matches_agrees_with_key_equality() {
         sb.push_segment(1);
         v.shape = sb.finish();
     });
-    push(&|v| v.syn_fs = FeatureStruct::EMPTY);
+    push(&|v| v.set_syn_fs(FeatureStruct::EMPTY));
     push(&|v| *v.applied_phonological_rules_mut() = vec![(StratumId(0), PRuleId(1))]);
     for a in &variants {
         for b in &variants {

@@ -28,6 +28,8 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+# The lane guards assert in this crate's tests (`pg_rules::word::LANE_CHECKS`); a build of `pg-cli` alone leaves them off.
+pg-rules = { workspace = true, features = ["lane-checks"] }
 pg-grammar = { workspace = true, features = ["test-support"] }
 pg-conformance-fixtures.workspace = true
 # `tests/xample_migration_differential_gate.rs`.

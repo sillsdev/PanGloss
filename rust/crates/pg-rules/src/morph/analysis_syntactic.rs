@@ -12,10 +12,10 @@ pub(super) fn synth_syn_fs(
     word: &Word,
 ) -> Option<FeatureStruct> {
     let req_fs = g.fs_interner.get(req);
-    if !is_unifiable(req_fs, &word.syn_fs) {
+    if !is_unifiable(req_fs, word.syn_fs()) {
         return None;
     }
-    let unified = unify(req_fs, &word.syn_fs)?;
+    let unified = unify(req_fs, word.syn_fs())?;
     Some(priority_union(&unified, g.fs_interner.get(out)))
 }
 
@@ -51,7 +51,7 @@ fn ana_syn_fs_observed(
     if !ana_syn_gate_observed(req_fs, out_fs, word, observe) {
         return None;
     }
-    let stem = pg_featstruct::remove_paths(&word.syn_fs, out_fs);
+    let stem = pg_featstruct::remove_paths(word.syn_fs(), out_fs);
     if req_fs.is_empty() {
         Some(stem)
     } else {

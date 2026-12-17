@@ -14,7 +14,7 @@ pub(super) fn generalize_syn_fs(
     alternative: &Word,
     mask_of: &impl Fn(pg_featstruct::FeatId) -> u64,
 ) {
-    widen_syn_fs(&mut canonical.syn_fs, &alternative.syn_fs, mask_of);
+    widen_syn_fs(canonical.syn_fs_mut(), alternative.syn_fs(), mask_of);
 }
 
 /// `generalize_syn_fs` on the feature structures themselves.
@@ -82,14 +82,14 @@ pub(super) fn dedup_alternative(
             .insert_unique(spread(h), (h, AltIndex::CANONICAL), |&(h, _)| spread(h));
         index
     });
-    let h = alt_key_hash(dedup_key, &w.syn_fs, &w.obligatory);
+    let h = alt_key_hash(dedup_key, w.syn_fs(), &w.obligatory);
     let canonical_syn_fs = &seen.canonical_syn_fs;
     let found = seen.table.find(spread(h), |&(stored, j)| {
         if stored != h {
             return false;
         }
         if j == AltIndex::CANONICAL {
-            return *canonical_syn_fs == w.syn_fs
+            return *canonical_syn_fs == *w.syn_fs()
                 && canonical.rest.obligatory == w.obligatory
                 && dedup_key.matches_fields(&canonical);
         }
@@ -97,7 +97,7 @@ pub(super) fn dedup_alternative(
             .alternatives(idx)
             .get(j as usize)
             .expect("an alternative index entry names a kept alternative");
-        *alt.syn_fs() == w.syn_fs && alt.matches_fields(dedup_key, &w.obligatory, &canonical)
+        *alt.syn_fs() == *w.syn_fs() && alt.matches_fields(dedup_key, &w.obligatory, &canonical)
     });
     let novel = found.is_none();
     if let (Some(recorder), Some(&(_, at))) = (recorder, found) {
@@ -117,7 +117,7 @@ pub(super) fn dedup_alternative(
         seen.table
             .insert_unique(spread(h), (h, next), |&(h, _)| spread(h));
     }
-    widen_syn_fs(words.syn_fs_mut(idx), &w.syn_fs, mask_of);
+    widen_syn_fs(words.syn_fs_mut(idx), w.syn_fs(), mask_of);
     novel.then_some(w)
 }
 

@@ -260,7 +260,7 @@ pub(super) fn ana_compound_cached<const COLLECT_STATS: bool>(
         ));
         if let Some(observer) = &observer {
             if let Some(refused) = prod_rejected.first().and_then(|w| w.non_heads().last()) {
-                observer.prod_refused(&refused.mpr);
+                observer.prod_refused(refused.mpr());
             }
             observer.finish(word, table, rule);
         }
@@ -518,7 +518,7 @@ fn ana_compound_subrule_pass(
             None => {
                 let mut w = word.clone();
                 w.shape = freeze_out(g, &head_out);
-                w.syn_fs = new_syn.clone();
+                w.set_syn_fs(new_syn.clone());
                 // Must push the split-off non-head AND advance the index in lock-step, or `current_non_head()`'s index-based lookup leaves the just-split non-head invisible to `synth_compound`'s gate.
                 w.non_head_unapplied(Word::new(nh_shape, word.stratum));
                 push_remove_duplicates_compound(&mut sr_out, w);
@@ -553,7 +553,7 @@ fn ana_compound_subrule_pass(
                     for nh in rejected_nh {
                         let mut w = word.clone();
                         w.shape = head_shape.clone();
-                        w.syn_fs = new_syn.clone();
+                        w.set_syn_fs(new_syn.clone());
                         w.non_head_unapplied(nh);
                         sink.push(w);
                     }
@@ -561,7 +561,7 @@ fn ana_compound_subrule_pass(
                 for resolved_nh in resolved {
                     let mut w = word.clone();
                     w.shape = head_shape.clone();
-                    w.syn_fs = new_syn.clone();
+                    w.set_syn_fs(new_syn.clone());
                     w.non_head_unapplied(resolved_nh);
                     push_remove_duplicates_compound_pinned(&mut sr_out, w);
                 }

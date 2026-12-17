@@ -9,10 +9,10 @@ fn w() -> Word {
 fn wide_mpr_memory_is_charged_without_changing_word_identity() {
     let low = w();
     let mut wide = low.clone();
-    wide.mpr.insert(pg_grammar_model::model::MprId(299));
+    wide.mpr_mut().insert(pg_grammar_model::model::MprId(299));
     assert_eq!(low.dedup_key(), wide.dedup_key());
     assert!(low.dedup_key().matches(&wide));
-    let extra = wide.mpr.heap_bytes();
+    let extra = wide.mpr().heap_bytes();
     assert!(extra >= 5 * std::mem::size_of::<u64>());
     assert_eq!(
         estimate_word_bytes(&wide) - estimate_word_bytes(&low),

@@ -23,10 +23,12 @@ use crate::alternative::{Alternative, Alternatives};
 use crate::extras::{Extras, SpanMarks};
 use crate::trail::{SlotView, Trail};
 use key::{KeyFields, WordKey};
+pub use lane_fields::{Lane, LaneFields, LaneSet, LANE_CHECKS};
 
 pub mod alternatives;
 pub mod bytes;
 pub mod key;
+pub mod lane_fields;
 mod morph_anchors;
 pub(crate) mod morph_layout;
 mod spans;
@@ -89,8 +91,8 @@ pub struct MorphRecord {
     pub status: MorphStatus,
     /// Which application or root the record's pieces were split from, the same in every trace mode (the primary root is zero; `NO_APPLICATION` marks a record minted after the ids ran out, which no other record shares). Equality ignores it: it only groups pieces. A byte, so the record stays 40 bytes.
     pub application: u8,
-    /// Runtime root payload attached to this morph (never word-wide), for supplied/guessed roots.
-    pub runtime_root: Option<Rc<RuntimeRoot>>,
+    /// Runtime root payload attached to this morph (never word-wide), for supplied/guessed roots. Private, so every read picks a lane-aware accessor or a guarded one.
+    runtime_root: Option<Rc<RuntimeRoot>>,
     /// The same-rule allomorph indices that successfully
     /// applied *before* this one within the same `SynthesisAffixProcessRule.Apply` loop — C#'s
     /// per-morphID `Word._disjunctiveAllomorphIndices` entry (`appliedAllomorphIndices`,
@@ -210,9 +212,52 @@ impl MorphRecord {
         }
     }
 
+    /// A record with no root payload and every other field given, for a record minted by a rule application.
+    pub(crate) fn with_application(
+        allomorph: AllomorphId,
+        morpheme: MorphemeId,
+        order: u32,
+        observation_occurrence: u16,
+        application: u8,
+        passed_over: Option<Box<[u16]>>,
+        status: MorphStatus,
+    ) -> Self {
+        MorphRecord {
+            allomorph,
+            morpheme,
+            order,
+            observation_occurrence,
+            status,
+            application,
+            runtime_root: None,
+            passed_over,
+        }
+    }
+
     pub fn with_runtime_root(mut self, root: RuntimeRoot) -> Self {
         self.runtime_root = Some(Rc::new(root));
         self
+    }
+
+    /// The root payload. In a `lane-checks` build this panics on a `Placeholder`: a reader that is not lane-aware reached a bundle's skeleton.
+    pub fn runtime_root(&self) -> Option<&RuntimeRoot> {
+        let root = self.runtime_root.as_deref();
+        if LANE_CHECKS {
+            assert!(
+                !matches!(root, Some(RuntimeRoot::Placeholder)),
+                "a lane-unaware reader reached a placeholder root payload"
+            );
+        }
+        root
+    }
+
+    /// The root payload including a `Placeholder`, for the readers that know about lanes: the dedup key, `root_is_partial`, the byte estimate and `materialize`.
+    pub fn runtime_root_or_placeholder(&self) -> Option<&RuntimeRoot> {
+        self.runtime_root.as_deref()
+    }
+
+    pub fn set_runtime_root(&mut self, root: Option<Rc<RuntimeRoot>>) {
+        self.runtime_root = root;
     }
 }
 
@@ -271,7 +316,12 @@ pub struct SuppliedRootData {
 pub enum RuntimeRoot {
     Guessed(GuessedRoot),
     Supplied(SuppliedRootData),
+    /// Stands for each lane's own `Supplied` payload on the skeleton of a bundle (`Word::lanes`). It exists only inside lane-mode synthesis and never reaches a plain word, a trace or an answer.
+    Placeholder,
 }
+
+/// The identity the dedup key records for a `Placeholder` payload, distinct from every realization id and from no payload.
+pub(crate) const PLACEHOLDER_RUNTIME_ID: &str = "\u{0}lane-placeholder";
 
 /// Composite result crossing the pg-parse → pg-rules compounding lookup boundary.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -284,6 +334,7 @@ pub fn runtime_id(root: Option<&RuntimeRoot>) -> Option<&str> {
     match root {
         Some(RuntimeRoot::Guessed(root)) => Some(&root.text),
         Some(RuntimeRoot::Supplied(root)) => Some(&root.realization_id),
+        Some(RuntimeRoot::Placeholder) => Some(PLACEHOLDER_RUNTIME_ID),
         None => None,
     }
 }
@@ -294,16 +345,14 @@ pub struct Word {
     /// The phonetic shape (owned; per-parse interning is not done).
     pub shape: Shape,
     pub stratum: StratumId,
-    /// Syntactic feature structure (owned — see module docs).
-    pub syn_fs: FeatureStruct,
+    /// Syntactic feature structure and MPR set, the two class-dependent fields (see `lane_fields`); read through `syn_fs()` and `mpr()`.
+    pub(crate) lane_fields: LaneFields,
     /// Realizational FS: `FeatureStruct::EMPTY` except while a `RealizationalAffixProcessRule` is
     /// threading its own realizational value through `ana_realizational`/`synth_realizational`
     /// (`pg_rules::morph`), or on a generation seed built by `pg_parse::morpher`'s
     /// `generate_words` with a caller-supplied non-empty value (C#
     /// `Morpher.GenerateWords`'s `realizationalFS` parameter, Morpher.cs:169-182).
     pub real_fs: FeatureStruct,
-    /// Morphological/phonological rule (MPR) feature set (see module docs).
-    pub mpr: MprSet,
     /// Applied allomorphs in morph order (see `MorphRecord`).
     pub morphs: Vec<MorphRecord>,
     /// C# `Word._nonHeadAppIndex` (init `-1` = none). During analysis this only ever grows
@@ -406,6 +455,17 @@ impl Word {
 
     /// Stable identity of a runtime-backed head root; the payload remains on its `MorphRecord`.
     pub fn root_runtime_id(&self) -> Option<&str> {
+        if LANE_CHECKS {
+            assert!(
+                self.lanes().is_none(),
+                "a lane-unaware reader reached the root id of a word that holds lanes"
+            );
+        }
+        self.extras.root_runtime_id()
+    }
+
+    /// The root id as the skeleton holds it, for the lane-aware readers (the dedup key, the byte estimate and the root-identity helper).
+    pub(crate) fn root_runtime_id_or_lanes(&self) -> Option<&str> {
         self.extras.root_runtime_id()
     }
 
@@ -430,9 +490,8 @@ impl Word {
         Word {
             shape,
             stratum,
-            syn_fs: FeatureStruct::EMPTY,
+            lane_fields: LaneFields::new(FeatureStruct::EMPTY, MprSet::EMPTY),
             real_fs: FeatureStruct::EMPTY,
-            mpr: MprSet::EMPTY,
             morphs: Vec::new(),
             non_head_app_index: -1,
             trail: Trail::default(),
@@ -510,9 +569,10 @@ impl Word {
             .iter()
             .find(|m| {
                 Some(m.allomorph) == self.root_allomorph
-                    && runtime_id(m.runtime_root.as_deref()) == self.root_runtime_id()
+                    && runtime_id(m.runtime_root_or_placeholder())
+                        == self.root_runtime_id_or_lanes()
             })
-            .and_then(|m| m.runtime_root.as_deref())
+            .and_then(|m| m.runtime_root_or_placeholder())
     }
 
     /// Morpheme ids in morph (surface) order — the sequence the batch signature joins with `+`.
@@ -528,7 +588,7 @@ impl Word {
             .filter(|m| {
                 let key = (
                     m.allomorph,
-                    runtime_id(m.runtime_root.as_deref()).map(str::to_owned),
+                    runtime_id(m.runtime_root_or_placeholder()).map(str::to_owned),
                 );
                 if seen.contains(&key) {
                     false

@@ -224,7 +224,7 @@ fn project(per_template: Vec<Vec<Word>>) -> Projection {
         .map(|words| {
             words
                 .into_iter()
-                .map(|w| (w.dedup_key(), w.syn_fs.clone(), w.trail.rules()))
+                .map(|w| (w.dedup_key(), w.syn_fs().clone(), w.trail.rules()))
                 .collect()
         })
         .collect()
@@ -261,7 +261,7 @@ fn shared_walk_matches_every_templates_own_walk_in_order() {
     for text in words_up_to(5) {
         for syn_fs in [FeatureStruct::EMPTY, pos_n.clone()] {
             let mut input = word(&g, &text);
-            input.syn_fs = syn_fs;
+            input.set_syn_fs(syn_fs);
             let budget = WordBudget::new(usize::MAX);
             let a = analyzer(&g, &budget, None);
             let own: Vec<Vec<Word>> = a

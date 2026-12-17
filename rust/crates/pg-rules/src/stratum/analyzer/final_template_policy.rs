@@ -26,7 +26,7 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
             return false;
         }
         let reach = self.policy.partial_pos_reach;
-        let reachable = match input.syn_fs.get(self.g.syn_features.pos) {
+        let reachable = match input.syn_fs().get(self.g.syn_features.pos) {
             Some(pg_featstruct::FeatureValue::Symbolic(bits)) => bits.0 & reach != 0,
             _ => reach != 0,
         };
@@ -85,7 +85,7 @@ impl StratumAnalyzer<'_, '_, '_, '_, '_, '_> {
             stats.record_template_entry(self.stratum_id, crate::stats::Direction::Analysis);
         }
         let req = self.g.fs_interner.get(tmpl.required_syn_fs);
-        if !is_unifiable(&input.syn_fs, req) {
+        if !is_unifiable(input.syn_fs(), req) {
             self.record_template_ineligible(tid, input, TemplateClause::Syntactic);
             return false;
         }

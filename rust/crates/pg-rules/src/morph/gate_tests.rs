@@ -204,7 +204,7 @@ fn inverse_checks_identify_output_contribution_in_affix_and_compound_paths() {
                     let MorphRuleDef::AffixProcess(outer) = &g.mrules[1] else {
                         panic!("outer rule")
                     };
-                    word.syn_fs = g.fs_interner.get(outer.out_syn_fs).clone();
+                    word.set_syn_fs(g.fs_interner.get(outer.out_syn_fs).clone());
                     let stats = StatsCollector::new(&g);
                     analyze_path(
                         &g,
@@ -248,7 +248,7 @@ fn forward_and_inverse_comparisons_are_not_aggregated_as_one_predicate() {
         panic!("outer rule")
     };
     let mut word = Word::new(ShapeBuilder::new().freeze(), StratumId(0));
-    word.syn_fs = g.fs_interner.get(outer.out_syn_fs).clone();
+    word.set_syn_fs(g.fs_interner.get(outer.out_syn_fs).clone());
     let stats = StatsCollector::new(&g);
     analyze_path(&g, &word, &stats, 1, MRuleId(0));
     let ctx = Some(MRuleStatsCtx {
@@ -297,7 +297,7 @@ fn inverse_admission_matches_materialization_with_and_without_observation() {
                 let req = pg_featstruct::FsId(req as u32);
                 let out = pg_featstruct::FsId(out as u32);
                 let mut word = Word::new(ShapeBuilder::new().freeze(), StratumId(0));
-                word.syn_fs = g.fs_interner.get(pg_featstruct::FsId(have as u32)).clone();
+                word.set_syn_fs(g.fs_interner.get(pg_featstruct::FsId(have as u32)).clone());
                 let admitted = ana_syn_gate(&g, req, out, &word, None);
                 assert_eq!(admitted, ana_syn_fs(&g, req, out, &word, None).is_some());
                 outcomes[usize::from(admitted)] += 1;

@@ -162,7 +162,8 @@ pub(super) fn root_is_partial(g: &Grammar, word: &Word) -> bool {
             Some(crate::word::RuntimeRoot::Guessed(gr)) => {
                 g.entries[gr.pattern_entry.0 as usize].is_partial()
             }
-            Some(crate::word::RuntimeRoot::Supplied(_)) | None => false,
+            Some(crate::word::RuntimeRoot::Supplied(_) | crate::word::RuntimeRoot::Placeholder)
+            | None => false,
         },
         Some(allo) => match g.allomorph_owners[allo.0 as usize] {
             AllomorphOwner::Root(le, _) => g.entries[le.0 as usize].is_partial(),
@@ -204,10 +205,10 @@ pub(super) fn choose_inflectional_stem(
             continue;
         }
         let rel_syn = g.fs_interner.get(rel_entry.syn_fs);
-        if !is_unifiable(&input.real_fs, rel_syn) || !subsumes(&best.syn_fs, rel_syn) {
+        if !is_unifiable(&input.real_fs, rel_syn) || !subsumes(best.syn_fs(), rel_syn) {
             continue;
         }
-        let remainder = subtract(rel_syn, &best.syn_fs);
+        let remainder = subtract(rel_syn, best.syn_fs());
         if !remainder.is_empty() && is_unifiable(&input.real_fs, &remainder) {
             let parent = best.trace;
             best = crate::morph::seed_from_entry(g, rel, input.real_fs.clone());
@@ -240,7 +241,7 @@ pub(super) fn synth_apply_templates(
         return Vec::new();
     }
     // The realizational/syntactic unifiability check returns early BEFORE `choose_inflectional_stem` runs, against the word as handed in.
-    if !is_unifiable(&input.real_fs, &input.syn_fs) {
+    if !is_unifiable(&input.real_fs, input.syn_fs()) {
         return Vec::new();
     }
     // Shadowed so every use below reads the POST-swap word.
@@ -260,7 +261,7 @@ pub(super) fn synth_apply_templates(
         }
         let tmpl = &g.templates[tid.0 as usize];
         let req = g.fs_interner.get(tmpl.required_syn_fs);
-        let syntactic_eligible = is_unifiable(&input.syn_fs, req);
+        let syntactic_eligible = is_unifiable(input.syn_fs(), req);
         if !syntactic_eligible || root_partial {
             if let Some(recorder) = recorder {
                 recorder.record_at(

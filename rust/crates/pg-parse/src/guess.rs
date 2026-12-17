@@ -408,8 +408,8 @@ pub fn lexical_guess(
             nw.source = Some(Rc::new(aw.clone()));
             nw.shape = fab_shape;
             nw.stratum = fab_stratum;
-            nw.syn_fs = g.fs_interner.get(owning_entry.syn_fs).clone();
-            nw.mpr = owning_entry.mpr.clone();
+            nw.set_syn_fs(g.fs_interner.get(owning_entry.syn_fs).clone());
+            nw.set_mpr(owning_entry.mpr.clone());
             nw.flags.set_is_partial(owning_entry.is_partial());
             nw.root_allomorph = Some(AllomorphId::GUESSED);
             let runtime = pg_rules::word::RuntimeRoot::Guessed(GuessedRoot {
@@ -616,7 +616,7 @@ impl<'a> WildcardGuess<'a> {
     /// A class applies to an analysis word of its stratum whose syntactic features it can unify with, the test a real
     /// root passes in lexical lookup.
     pub(crate) fn applies(root: &SuppliedRootData, aw: &Word) -> bool {
-        root.stratum == aw.stratum && pg_featstruct::is_unifiable(&root.syn_fs, &aw.syn_fs)
+        root.stratum == aw.stratum && pg_featstruct::is_unifiable(&root.syn_fs, aw.syn_fs())
     }
 
     /// The lane's next synthesis word, or none when it has tried every class.
