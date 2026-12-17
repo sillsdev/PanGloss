@@ -298,3 +298,29 @@ fn suggest_reply_reports_weights_language_and_sha_for_default_and_custom_files()
     assert!(is_lower_hex_sha256(modified_sha), "{modified_sha}");
     assert_ne!(modified_sha, custom_sha);
 }
+
+#[test]
+fn cache_hit_reports_the_new_files_weights_language_and_sha_when_values_match() {
+    let session = session();
+    let first_toml = tuned("language = \"default\"", "language = \"swh\"");
+    let second_toml = format!(
+        "{}\n# same numeric values, different language and comment\n",
+        tuned("language = \"default\"", "language = \"sme\"")
+    );
+    let first = ask(
+        &session,
+        "suggest",
+        json!({"word": "vom", "maxEdits": 1, "suggestWeights": first_toml}),
+    );
+    let second = ask(
+        &session,
+        "suggest",
+        json!({"word": "vom", "maxEdits": 1, "suggestWeights": second_toml}),
+    );
+    let w1 = &first["results"][0]["weights"];
+    let w2 = &second["results"][0]["weights"];
+    assert_eq!(w1["language"], "swh", "{first}");
+    assert_eq!(w2["language"], "sme", "{second}");
+    assert_ne!(w1["sha"], w2["sha"]);
+    assert!(is_lower_hex_sha256(w2["sha"].as_str().unwrap()));
+}

@@ -1017,10 +1017,14 @@ fn run_with_training(
     );
     // A cancelled request is answered by the search, which stops at once, never by a hit.
     if let Some(hit) = stage::lookup(session, &key).filter(|_| !bounds.is_cancelled()) {
-        return Ok(SuggestAnswer {
+        let mut answer = SuggestAnswer {
             stage: request.first_answer_ms.map(|_| 2),
             ..(*hit).clone()
-        });
+        };
+        for group in &mut answer.results {
+            group.weights = weights.for_language(group.language.as_deref()).used();
+        }
+        return Ok(answer);
     }
     let answer = run_with(session, request, bounds, true, training, &weights)?;
     if stage::cacheable(&answer) {
