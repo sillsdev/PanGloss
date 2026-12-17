@@ -1059,6 +1059,7 @@ dependencies = [
 name = "pg-keyboard"
 version = "0.43.2"
 dependencies = [
+ "pg-grammar",
  "serde",
  "serde_json",
  "unicode-normalization",

@@ -15,6 +15,11 @@ fn units_keep_a_base_with_its_marks() {
     let nfd = "e\u{301}a\u{323}\u{301}b";
     assert_eq!(units(nfd), ["e\u{301}", "a\u{323}\u{301}", "b"]);
     assert!(units("").is_empty());
+    // Kannada ೋ (U+0CCB) decomposes into three NFD pieces (0CC6+0CC2+0CD5) that stay one unit.
+    assert_eq!(
+        units("\u{c95}\u{cc6}\u{cc2}\u{cd5}"),
+        ["\u{c95}", "\u{cc6}\u{cc2}\u{cd5}"]
+    );
 }
 
 #[test]

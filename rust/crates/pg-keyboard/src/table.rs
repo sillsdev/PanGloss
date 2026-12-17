@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use pg_grammar::letter_edit::is_one_unit;
 use serde::Serialize;
-use unicode_normalization::char::{canonical_combining_class, compose};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::costs;
@@ -51,26 +51,6 @@ pub struct CostTable {
 
 fn round(n: f64) -> f64 {
     (n * 1000.0).round() / 1000.0
-}
-
-/// A combining mark, by the same definition the engine uses for its edit units.
-fn is_mark(c: char) -> bool {
-    canonical_combining_class(c) != 0
-        || matches!(c as u32, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
-}
-
-/// One edit unit, cut as `candidates::units` does: marks and composing pieces continue a letter, Hangul jamo do not.
-fn is_one_unit(nfd: &str) -> bool {
-    let mut chars = nfd.chars();
-    let Some(mut prev) = chars.next() else {
-        return false;
-    };
-    chars.all(|c| {
-        let continues =
-            is_mark(c) || (!matches!(c as u32, 0x1100..=0x11FF) && compose(prev, c).is_some());
-        prev = c;
-        continues
-    })
 }
 
 /// The NFC grapheme a key types, or `None` when it types nothing a word contains (space, control, several graphemes).

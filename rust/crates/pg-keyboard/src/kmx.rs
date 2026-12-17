@@ -232,12 +232,6 @@ pub fn read_kmx(data: &[u8], id: &str, version: &str) -> Result<KmxKeyboard, Kmx
             let flags = u32_at(data, rule + 8)?;
             let context = string_at(data, u32_at(data, rule + 16)?, "rule context")?;
             let output = string_at(data, u32_at(data, rule + 12)?, "rule output")?;
-            if flags & ISVIRTUALKEY != 0 {
-                if let (Some((iso, _, _)), Some(layer)) = (us_key(vk), layer_of(flags & MODIFIERS))
-                {
-                    targeted.insert((layer, iso));
-                }
-            }
             if context.as_deref() != Some("") {
                 report.context_rules += 1;
                 continue;
@@ -246,6 +240,13 @@ pub fn read_kmx(data: &[u8], id: &str, version: &str) -> Result<KmxKeyboard, Kmx
                 report.other_skipped_rules += 1;
                 continue;
             };
+            // Only context-free, non-Caps-Lock rules suppress the US fallback key when typed alone.
+            if flags & ISVIRTUALKEY != 0 && flags & CAPITAL_FLAGS == 0 {
+                if let (Some((iso, _, _)), Some(layer)) = (us_key(vk), layer_of(flags & MODIFIERS))
+                {
+                    targeted.insert((layer, iso));
+                }
+            }
             if output.contains('\u{FFFF}') {
                 report.deadkey_rules += 1;
                 continue;

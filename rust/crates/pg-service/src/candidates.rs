@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use unicode_normalization::char::{canonical_combining_class, compose};
+pub(crate) use pg_grammar::letter_edit::{is_mark, units};
 use unicode_normalization::UnicodeNormalization;
 
 /// The most case and diacritic candidates one word gets.
@@ -35,36 +35,6 @@ impl Candidate {
             _ => 0,
         }
     }
-}
-
-fn is_mark(c: char) -> bool {
-    canonical_combining_class(c) != 0
-        || matches!(c as u32, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
-}
-
-/// Whether `c` belongs to the unit that `prev` ends. A combining mark does. So does the second piece of a precomposed letter's canonical decomposition, even when its combining class is 0 (Tamil U+0BD7 in U+0B94, the vowel sign U+0BBE in U+0BCA), because NFC would write the two as one letter. Hangul jamo are the exception: they compose into syllables by algorithm, and each jamo stays a letter.
-fn continues(prev: char, c: char) -> bool {
-    is_mark(c) || (!matches!(c as u32, 0x1100..=0x11FF) && compose(prev, c).is_some())
-}
-
-/// The units of an NFD string: a letter with the marks and decomposition pieces that continue it.
-pub(crate) fn units(nfd: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut start = 0;
-    let mut prev = None;
-    for (i, c) in nfd.char_indices() {
-        if let Some(p) = prev {
-            if !continues(p, c) {
-                out.push(&nfd[start..i]);
-                start = i;
-            }
-        }
-        prev = Some(c);
-    }
-    if !nfd.is_empty() {
-        out.push(&nfd[start..]);
-    }
-    out
 }
 
 pub(crate) fn lower_nfd(s: &str) -> String {
