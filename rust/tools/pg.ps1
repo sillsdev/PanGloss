@@ -1356,10 +1356,6 @@ try {
         Write-Host "[pg] corpus-test executed $totalCases corpus case(s) across $($caseLines.Count) label(s)." -ForegroundColor Green
     } else {
         Write-Host "[pg] cargo $($cargoArgs -join ' ')  (target-dir: $(if ($targetDir) { $targetDir } else { '<default>' }), runner: $runnerLabel)" -ForegroundColor Cyan
-        if ($Mode -in @('quick', 'test', 'conformance-test')) {
-            $previousTmpDir = $env:TMPDIR
-            $runTempRoot = New-PgRunTempRoot
-        }
         $invokeArgs = @{
             Exe = 'cargo'; CmdArgs = $cargoArgs; WorkingDirectory = $rustRoot
             Priority = $Priority
@@ -1382,12 +1378,34 @@ try {
                     Write-Host "[pg] compiled, but timed out after ${BuildSlotTimeoutSeconds}s waiting for a run slot (max $runSlots concurrent across all worktrees); the tests did not run. Rerun: nothing recompiles." -ForegroundColor Red
                     $code = $script:ExitCodeBuildSlotTimeout
                 } else {
-                    Write-Host '[pg] build slot released; running the tests in the run pool.' -ForegroundColor DarkGray
-                    $code = Invoke-ManagedProcess @invokeArgs
+                    # Enter the per-run TMPDIR only for test execution, after verifying the sccache server is up (#1390).
+                    $entered = Enter-PgRunTempRoot -UseSccache:$usedSccache
+                    $previousTmpDir = $entered.PreviousTmpDir
+                    $runTempRoot = $entered.Root
+                    if ($entered.Blocker) {
+                        Write-Host "[pg] $($entered.Blocker.Message)" -ForegroundColor Red
+                        $code = $entered.Blocker.Code
+                    } else {
+                        Write-Host '[pg] build slot released; running the tests in the run pool.' -ForegroundColor DarkGray
+                        $code = Invoke-ManagedProcess @invokeArgs
+                    }
                 }
             }
         } else {
-            $code = Invoke-ManagedProcess @invokeArgs
+            $enterBlocked = $false
+            if ($Mode -in @('quick', 'test', 'conformance-test')) {
+                $entered = Enter-PgRunTempRoot -UseSccache:$usedSccache
+                $previousTmpDir = $entered.PreviousTmpDir
+                $runTempRoot = $entered.Root
+                if ($entered.Blocker) {
+                    Write-Host "[pg] $($entered.Blocker.Message)" -ForegroundColor Red
+                    $code = $entered.Blocker.Code
+                    $enterBlocked = $true
+                }
+            }
+            if (-not $enterBlocked) {
+                $code = Invoke-ManagedProcess @invokeArgs
+            }
         }
         if ($Mode -eq 'check' -and $code -eq 0 -and $ciLintArgs) {
             $ciLintClock = [Diagnostics.Stopwatch]::StartNew()
