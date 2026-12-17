@@ -418,7 +418,7 @@ A language whose one spelling source is a Hunspell pack (see "Dictionary packs")
 
 ## Op `keyboardCostTable`: the cost table of a keyboard layout
 
-`interfaces.serveOps.keyboardCostTable` in `pangloss --describe` declares the op, with the `layouts` it can answer (`id` and CLDR `name`) and the `default`; `ready.capabilities` lists `keyboardCostTable` on a server built with it (`pangloss`; the wasm and ffi builds do not have it and answer `unknown_op`, as the 60 embedded CLDR layouts are not in them). It is read-only, reads no grammar and no project, and runs in the service dispatcher. The CLI twin is `pangloss keyboard-cost-table`, which writes the same table. #1052.
+`interfaces.serveOps.keyboardCostTable` in `pangloss --describe` declares the op, with the `layouts` it can answer (`id` and CLDR `name`) and the `default`; `ready.capabilities` lists `keyboardCostTable` on a server built with it (`pangloss`; the wasm and ffi builds do not have it and answer `unknown_op`, as the 61 embedded CLDR layouts are not in them). It is read-only, reads no grammar and no project, and runs in the service dispatcher. The CLI twin is `pangloss keyboard-cost-table`, which writes the same table. #1052.
 
 ```
 {"id":"k1","op":"keyboardCostTable","language":"fr"}

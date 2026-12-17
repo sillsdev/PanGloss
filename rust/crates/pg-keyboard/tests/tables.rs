@@ -223,3 +223,18 @@ fn composed_vowel_signs_of_the_indic_layouts_are_table_keys() {
         );
     }
 }
+
+#[test]
+fn north_sami_letters_have_keys_in_the_se_layout() {
+    assert_eq!(
+        pg_keyboard::layout_for_language("se").unwrap().id,
+        "se-SE-windows"
+    );
+    let l = layout("se-SE-windows").unwrap();
+    for letter in ["á", "č", "đ", "ŋ", "š", "ŧ", "ž"] {
+        assert!(
+            l.layers.values().any(|keys| keys.values().any(|v| v == letter)),
+            "{letter} has no key in se-SE-windows"
+        );
+    }
+}
