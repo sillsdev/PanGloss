@@ -335,7 +335,7 @@ function Stop-LinuxProcessRecord {
     try {
         $handle = [System.Diagnostics.Process]::GetProcessById([int]$Process.ProcessId)
         $handle.Kill()
-        [void]$handle.WaitForExit(5000)
+        [void]$handle.WaitForExit(15000)
         if (-not $handle.HasExited) { return [PSCustomObject]@{ Ok = $false; Detail = 'process did not exit after SIGKILL' } }
         return [PSCustomObject]@{ Ok = $true; Detail = 'process exited' }
     } catch {
