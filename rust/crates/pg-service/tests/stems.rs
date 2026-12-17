@@ -908,6 +908,33 @@ fn a_surface_deleted_segment_is_not_part_of_the_proposed_stem() {
     }
 }
 
+/// A root that holds a segment the surface deletes is offered when the grammar's own roots commonly end in the segment kept.
+#[test]
+fn a_stem_keeping_a_hidden_segment_is_offered_when_roots_end_like_it() {
+    let more = DELETION.replacen(
+        "</LexicalEntries>",
+        r#"<LexicalEntry id="e3" partOfSpeech="n"><Allomorphs><Allomorph id="a3"><PhoneticShape>pp</PhoneticShape></Allomorph></Allomorphs><MorphemeId>RPP</MorphemeId></LexicalEntry><LexicalEntry id="e4" partOfSpeech="n"><Allomorphs><Allomorph id="a4"><PhoneticShape>tp</PhoneticShape></Allomorph></Allomorphs><MorphemeId>RTP</MorphemeId></LexicalEntry></LexicalEntries>"#,
+        1,
+    );
+    assert_ne!(more, DELETION, "the fixture edit must apply");
+    let answer = one(&session(&more), "tip");
+    let stems: Vec<&str> = proposals(&answer)
+        .iter()
+        .map(|c| c["stem"].as_str().unwrap())
+        .collect();
+    assert!(stems.contains(&"taip"), "{answer}");
+    assert!(stems.contains(&"tip"), "{answer}");
+}
+
+/// Without roots that end like the kept segment, hidden segments stay out (nothing extra is tried).
+#[test]
+fn a_stem_keeping_a_hidden_segment_is_not_offered_when_no_root_ends_like_it() {
+    let answer = one(&session(DELETION), "tip");
+    for choice in choices(&answer) {
+        assert_eq!(choice["stem"], "tip", "{answer}");
+    }
+}
+
 /// Where a segment has two spellings the stem is written the way the word was typed, and the stem previews back to it.
 #[test]
 fn a_proposed_stem_keeps_the_spelling_the_word_was_typed_in() {
