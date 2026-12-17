@@ -34,6 +34,7 @@ before a release. A light preland that passes can still fail in the queue; that 
 | `wordmaker-parity` | `build + test` nextest (a pg-analyzer test) | analysis or pin diff |
 | `conformance` | `build + test`, `run-conformance.sh` | analysis, fixture or pin diff |
 | `motif-contract` | the `motif_contract` test of `FST build + test (required)`, which needs `pg-cli/foma-tools` | by default when pg-cli or pg-service changed and `pg-cli-gates` does not run (#1346) |
+| `wasm-api` | `HC-only WASM JS smoke (required)`, `check-wasm-api.js` | by default when `rust/crates/pg-wasm/` or `rust/tools/check-wasm-api.js` changed (#1353) |
 | `pg-cli-gates` | `FST build + test (required)`, always in merge_group | `-Full`; `conformance_fixtures_gate` also runs by default on a conformance pin or fixture diff (#796) |
 | `stats-manifest` | `build + test` and FST nextest | `-Full` |
 
@@ -52,5 +53,3 @@ failed check's `FAIL` row. The full report is also saved to `~/.cache/pangloss/p
 (newest 20 kept, `latest.log` the newest; `PANGLOSS_PRELAND_REPORTS=<dir>` moves it; no environment, secrets masked).
 The last line of the outer process names the exit code (42 a check failed, 43 a wait timed out), the failed or
 timed-out checks and that path.
-
-The WASM API signature check (`check-wasm-api.js`) is not in preland: it needs a wasm32 build and wasm-bindgen 0.2.126.

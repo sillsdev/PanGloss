@@ -810,4 +810,95 @@ Test-Case 'a conformance pangloss build that times out for a slot is a TIMEOUT, 
     Assert-Equal 'PASS' (Get-PrelandBuildOutcome -ExitCode 0 -Lines @()).Status
 }
 
+Test-Case 'wasm-api runs when pg-wasm or check-wasm-api.js changes, and skips otherwise (#1353)' {
+    Assert-True (Get-PrelandWasmApiGate -ChangedPaths @('rust/crates/pg-wasm/src/lib.rs')).Run 'pg-wasm source change'
+    Assert-True (Get-PrelandWasmApiGate -ChangedPaths @('rust/crates/pg-wasm/Cargo.toml')).Run 'pg-wasm manifest change'
+    Assert-True (Get-PrelandWasmApiGate -ChangedPaths @('rust/tools/check-wasm-api.js')).Run 'check-wasm-api.js change'
+    Assert-False (Get-PrelandWasmApiGate -ChangedPaths @('rust/crates/pg-parse/src/lib.rs', 'docs/a.md')).Run 'unrelated change'
+    Assert-False (Get-PrelandWasmApiGate -ChangedPaths @('rust/crates/pg-wasm-other/src/lib.rs')).Run 'prefix-similar crate must not match'
+    Assert-True (Get-PrelandWasmApiGate -ChangedPaths @() -ForceReason 'forced by -All').Run 'forced'
+    Assert-Equal '-Mode build -Package pg-wasm -DebugProfile --target wasm32-unknown-unknown' ($script:PrelandWasmApiBuildArgs -join ' ')
+}
+
+Test-Case 'pg_wasm.wasm is located from the build child target dir and missing WASM tools give install hints (#1353)' {
+    $lines = @('[pg] cargo build -p pg-wasm --target wasm32-unknown-unknown  (target-dir: D:\t\wt, runner: cargo build)')
+    Assert-Equal ([IO.Path]::Combine('D:\t\wt', 'wasm32-unknown-unknown', 'debug', 'pg_wasm.wasm')) (Get-PgWasmFromBuildOutput -Lines $lines -RustRoot 'R:\rust')
+    $default = @('[pg] cargo build -p pg-wasm --target wasm32-unknown-unknown  (target-dir: <default>, runner: cargo build)')
+    Assert-Equal ([IO.Path]::Combine('R:\rust', 'target', 'wasm32-unknown-unknown', 'debug', 'pg_wasm.wasm')) (Get-PgWasmFromBuildOutput -Lines $default -RustRoot 'R:\rust')
+    Assert-True ($null -eq (Get-PgWasmFromBuildOutput -Lines @('[pg] lint gate: cargo clippy') -RustRoot 'R:\rust')) 'no build line means no wasm'
+
+    Assert-True ($null -eq (Get-WasmApiPrereqError -HasWasmTarget $true -HasWasmBindgen $true -HasNode $true)) 'all tools present'
+    $noTarget = Get-WasmApiPrereqError -HasWasmTarget $false -HasWasmBindgen $true -HasNode $true
+    Assert-True ($noTarget -match 'rustup target add wasm32-unknown-unknown') "missing target names install hint: $noTarget"
+    $noBindgen = Get-WasmApiPrereqError -HasWasmTarget $true -HasWasmBindgen $false -HasNode $true
+    Assert-True ($noBindgen -match 'cargo install wasm-bindgen-cli --version 0\.2\.126 --locked') "missing wasm-bindgen names install hint: $noBindgen"
+    $noNode = Get-WasmApiPrereqError -HasWasmTarget $true -HasWasmBindgen $true -HasNode $false
+    Assert-True ($noNode -match 'node') "missing node is named: $noNode"
+}
+
+Test-Case 'check-wasm-api.js accepts an explicit package dir and fails on a changed signature (#1353)' {
+    $temp = New-TestTempDir -Prefix 'pg-wasm-api-check'
+    try {
+        $checkScript = Join-Path $PSScriptRoot '..\check-wasm-api.js'
+        Assert-True (Test-Path -LiteralPath $checkScript) 'check-wasm-api.js exists'
+        $methods = @(
+            'allUsefulForms(): any;',
+            'answer(form_id: string, judgment: any): any;',
+            'finalSelection(): any;',
+            'matrix(): any;',
+            'nextForm(): any;',
+            'remainingSignatures(): any;',
+            'undo(): boolean;'
+        )
+        $pgMethods = @(
+            'addSuppliedEntry(request: any): any;',
+            'call(request_json: string, on_partial?: Function | null): string;',
+            'classCatalog(): any;',
+            'classificationMatrix(request: any): any;',
+            'clearSuppliedEntries(request: any): any;',
+            'exportSuppliedLexicon(): any;',
+            'getSuppliedEntry(id: string): any;',
+            'importSuppliedLexicon(request: any): any;',
+            'listSuppliedEntries(): any;',
+            'ready(): string;',
+            'removeSuppliedEntry(request: any): any;',
+            'searchSuppliedEntries(request: any): any;',
+            'setEntryAuthority(request: any): any;',
+            'setGlossLanguage(request: any): any;',
+            'updateSuppliedEntry(request: any): any;',
+            'withSources(sources_json: string): PanGlossGrammar;'
+        )
+        $dts = "export class ClassificationGuide {`n" + ($methods -join "`n") + "`n}`nexport class PanGlossGrammar {`n" + ($pgMethods -join "`n") + "`n}`n"
+        $jsNames = @('allUsefulForms', 'answer', 'finalSelection', 'matrix', 'nextForm', 'remainingSignatures', 'undo')
+        $pgJsNames = @('addSuppliedEntry', 'call', 'classCatalog', 'classificationMatrix', 'clearSuppliedEntries', 'exportSuppliedLexicon', 'getSuppliedEntry', 'importSuppliedLexicon', 'listSuppliedEntries', 'ready', 'removeSuppliedEntry', 'searchSuppliedEntries', 'setEntryAuthority', 'setGlossLanguage', 'updateSuppliedEntry', 'withSources')
+        $js = "class ClassificationGuide {`n" + (($jsNames | ForEach-Object { "    $_() {}" }) -join "`n") + "`n}`nclass PanGlossGrammar {`n" + (($pgJsNames | ForEach-Object { "    $_() {}" }) -join "`n") + "`n}`n"
+        $future = [DateTime]::UtcNow.AddMinutes(5)
+        foreach ($pair in @(@('pg_wasm.d.ts', $dts), @('pg_wasm.js', $js), @('pg_wasm_bg.wasm', 'wasm'))) {
+            $p = Join-Path $temp $pair[0]
+            Set-Content -LiteralPath $p -Value $pair[1]
+            [IO.File]::SetLastWriteTimeUtc($p, $future)
+        }
+        $okOut = & node $checkScript $temp 2>&1 | Out-String
+        Assert-Equal 0 $LASTEXITCODE "valid generated API must pass: $okOut"
+
+        $brokenDts = $dts -replace 'ready\(\): string;', 'ready(extra: number): string;'
+        Set-Content -LiteralPath (Join-Path $temp 'pg_wasm.d.ts') -Value $brokenDts
+        [IO.File]::SetLastWriteTimeUtc((Join-Path $temp 'pg_wasm.d.ts'), $future)
+        $badOut = & node $checkScript $temp 2>&1 | Out-String
+        Assert-True ($LASTEXITCODE -ne 0) 'changed signature must fail check-wasm-api.js'
+        Assert-True ($badOut -match 'PanGlossGrammar\.ready') "failure must name the changed method: $badOut"
+    } finally {
+        Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Test-Case 'preland.ps1 wires wasm-api with wasm32 target, wasm-bindgen and check-wasm-api.js (#1353)' {
+    $preland = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\preland.ps1')
+    Assert-True ($preland -match 'Get-PrelandWasmApiGate') 'preland gates wasm-api'
+    Assert-True ($preland -match '--target wasm32-unknown-unknown') 'preland passes wasm32 target'
+    Assert-True ($preland -match 'wasm-bindgen') 'preland runs wasm-bindgen'
+    Assert-True ($preland -match 'check-wasm-api\.js') 'preland runs check-wasm-api.js'
+    Assert-True ($preland -match "Add-Result 'wasm-api'") 'preland records wasm-api result'
+}
+
 Write-TestSummary

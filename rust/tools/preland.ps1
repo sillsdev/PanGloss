@@ -36,6 +36,10 @@
     motif-contract pg-cli's motif_contract with pg-cli/foma-tools, when pg-cli or pg-service changed (or a forced run) and
                   pg-cli-gates does not run. focused-tests builds pg-cli without foma-tools, where that test compiles out
                   and passes, so CI's FST job failed on a contract change that preland passed (#1346).
+    wasm-api      builds pg-wasm for wasm32-unknown-unknown, runs wasm-bindgen into a temp dir, and checks
+                  the generated JS/.d.ts signatures with rust/tools/check-wasm-api.js when rust/crates/pg-wasm/
+                  or rust/tools/check-wasm-api.js changed (or a forced run). Fails loudly with an install hint
+                  when wasm32-unknown-unknown, wasm-bindgen or node is missing (#1353).
     pg-cli-gates  the package set of CI's `FST nextest (ci profile)` and its doctests: pg-foma,
                   pg-foma-runtime, pg-cascade-gates, pg-cli, pg-service, pg-ffi and pg-wasm with `--features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen`, nextest
                   `ci` profile, pg-test-opt, --locked, conformance scope all (#351). Path-gated on the
@@ -174,6 +178,15 @@ function Get-PrelandMotifContractGate {
     param([string[]]$ChangedPaths, [string]$ForceReason = '', [bool]$PgCliGatesRun = $false)
     if ($PgCliGatesRun) { return [PSCustomObject]@{ Run = $false; Reason = 'covered by pg-cli-gates (pg-cli with foma-tools runs motif_contract)' } }
     return Get-PrelandGateDecision -ChangedPaths $ChangedPaths -Roots $script:PrelandMotifContractRoots -ForceReason $ForceReason
+}
+
+# A changed pg-wasm #[wasm_bindgen] signature compiles on the host target and passes native tests, so preland builds wasm32 and runs check-wasm-api.js when pg-wasm or its API checker changes (#1353).
+$script:PrelandWasmApiRoots = @('rust/crates/pg-wasm/', 'rust/tools/check-wasm-api.js')
+$script:PrelandWasmApiBuildArgs = @('-Mode', 'build', '-Package', 'pg-wasm', '-DebugProfile', '--target', 'wasm32-unknown-unknown')
+function Get-PrelandWasmApiGate {
+    <# .DESCRIPTION Pure: whether wasm-api runs. #>
+    param([string[]]$ChangedPaths, [string]$ForceReason = '')
+    return Get-PrelandGateDecision -ChangedPaths $ChangedPaths -Roots $script:PrelandWasmApiRoots -ForceReason $ForceReason
 }
 
 # FST crates: the merge queue's FST job owns their tests (cascade fuzz is most of its 950 s); -Full's pg-cli-gates runs them.
@@ -341,6 +354,19 @@ function Get-SlotWaitSeconds {
     return $total
 }
 
+function Get-TargetDirFromBuildOutput {
+    <#
+      .DESCRIPTION
+      Pure: the target dir a child `pg.ps1` build wrote to, from its `[pg] cargo build` line, or $null.
+    #>
+    param([string[]]$Lines, [Parameter(Mandatory)][string]$RustRoot)
+    $line = $Lines | Where-Object { $_ -match '^\[pg\] cargo build .*\(target-dir: (.+?), runner:' } | Select-Object -Last 1
+    if (-not $line) { return $null }
+    $null = $line -match '\(target-dir: (.+?), runner:'
+    if ($Matches[1] -eq '<default>') { return [IO.Path]::Combine($RustRoot, 'target') }
+    return $Matches[1]
+}
+
 function Get-PanglossFromBuildOutput {
     <#
       .DESCRIPTION
@@ -348,11 +374,77 @@ function Get-PanglossFromBuildOutput {
       names, so the driver never grades a binary from a different target dir.
     #>
     param([string[]]$Lines, [Parameter(Mandatory)][string]$RustRoot)
-    $line = $Lines | Where-Object { $_ -match '^\[pg\] cargo build .*\(target-dir: (.+?), runner:' } | Select-Object -Last 1
-    if (-not $line) { return $null }
-    $null = $line -match '\(target-dir: (.+?), runner:'
-    $dir = if ($Matches[1] -eq '<default>') { [IO.Path]::Combine($RustRoot, 'target') } else { $Matches[1] }
+    $dir = Get-TargetDirFromBuildOutput -Lines $Lines -RustRoot $RustRoot
+    if (-not $dir) { return $null }
     return [IO.Path]::Combine($dir, 'pg-test-opt', $(if ($IsWindows) { 'pangloss.exe' } else { 'pangloss' }))
+}
+
+function Get-PgWasmFromBuildOutput {
+    <#
+      .DESCRIPTION
+      Pure: the wasm32 debug cdylib `pg-wasm` build output from the target dir the build child named, or $null.
+    #>
+    param([string[]]$Lines, [Parameter(Mandatory)][string]$RustRoot)
+    $dir = Get-TargetDirFromBuildOutput -Lines $Lines -RustRoot $RustRoot
+    if (-not $dir) { return $null }
+    return [IO.Path]::Combine($dir, 'wasm32-unknown-unknown', 'debug', 'pg_wasm.wasm')
+}
+
+function Get-WasmApiPrereqError {
+    <#
+      .DESCRIPTION
+      Pure: returns an actionable error naming install commands when wasm32-unknown-unknown,
+      wasm-bindgen or node is missing; otherwise $null.
+    #>
+    param(
+        [bool]$HasWasmTarget,
+        [bool]$HasWasmBindgen,
+        [bool]$HasNode,
+        [string]$WasmBindgenVersion = '0.2.126'
+    )
+    $missing = [System.Collections.Generic.List[string]]::new()
+    if (-not $HasWasmTarget) {
+        $missing.Add('Rust target wasm32-unknown-unknown missing (install in rust/: rustup target add wasm32-unknown-unknown)')
+    }
+    if (-not $HasWasmBindgen) {
+        $missing.Add("wasm-bindgen CLI missing (install: cargo install wasm-bindgen-cli --version $WasmBindgenVersion --locked)")
+    }
+    if (-not $HasNode) {
+        $missing.Add('node missing on PATH (install Node.js to run rust/tools/check-wasm-api.js)')
+    }
+    if ($missing.Count -eq 0) { return $null }
+    return ($missing -join '; ')
+}
+
+function Test-WasmApiPrereqs {
+    param([Parameter(Mandatory)][string]$RustRoot)
+    $hasWasmBindgen = [bool](Get-Command 'wasm-bindgen' -ErrorAction SilentlyContinue)
+    $hasNode = [bool](Get-Command 'node' -ErrorAction SilentlyContinue)
+    $hasWasmTarget = $false
+    if (Get-Command 'rustup' -ErrorAction SilentlyContinue) {
+        Push-Location $RustRoot
+        try {
+            $targets = @(& rustup target list --installed 2>$null | ForEach-Object { "$_".Trim() })
+            if ($LASTEXITCODE -eq 0 -and ($targets -contains 'wasm32-unknown-unknown')) {
+                $hasWasmTarget = $true
+            }
+        } finally {
+            Pop-Location
+        }
+    } elseif (Get-Command 'rustc' -ErrorAction SilentlyContinue) {
+        Push-Location $RustRoot
+        try {
+            $libdir = (& rustc --print target-libdir --target wasm32-unknown-unknown 2>$null | Select-Object -First 1)
+            if ($LASTEXITCODE -eq 0 -and $libdir -and (Test-Path -LiteralPath $libdir)) {
+                $hasWasmTarget = $true
+            }
+        } finally {
+            Pop-Location
+        }
+    }
+    $err = Get-WasmApiPrereqError -HasWasmTarget $hasWasmTarget -HasWasmBindgen $hasWasmBindgen -HasNode $hasNode
+    if ($err) { return [PSCustomObject]@{ Ok = $false; Detail = $err } }
+    return [PSCustomObject]@{ Ok = $true; Detail = '' }
 }
 
 function Get-KnownConformanceDivergences {
@@ -538,6 +630,7 @@ $conformanceGate = $selection.Conformance
 $conformanceFixturesGate = $selection.ConformanceFixtures
 $pgCliGate = $selection.PgCli
 $motifContractGate = Get-PrelandMotifContractGate -ChangedPaths $changes.Paths -ForceReason $force -PgCliGatesRun $pgCliGate.Run
+$wasmApiGate = Get-PrelandWasmApiGate -ChangedPaths $changes.Paths -ForceReason $force
 $focusedArgs = Get-PrelandFocusedArgs -Packages $selection.Focused -All:$selection.FocusedAll
 Write-Host "[preland] $(if ($fullRun) { 'full' } else { 'light default (-Full adds the heavy gates the merge queue reruns)' })" -ForegroundColor Cyan
 
@@ -550,6 +643,7 @@ if ($Plan) {
         [PSCustomObject]@{ Check = 'focused-tests'; Run = (($selection.Focused.Count -gt 0 -or $selection.FocusedAll)); Reason = $(if (($selection.Focused.Count -gt 0 -or $selection.FocusedAll)) { "$(if ($selection.FocusedAll) { 'a global input changed: all default members' } else { 'changed crates and reverse dependencies: ' + ($selection.Focused -join ', ') })" } else { 'no non-FST crate changed' }) + $(if ($selection.QueueOwned.Count -gt 0) { "; queue-owned, not run: $($selection.QueueOwned -join ', ')" } else { '' }); PgArgs = $focusedArgs },
         [PSCustomObject]@{ Check = 'stats-manifest'; Run = $selection.StatsManifest; Reason = $(if ($selection.StatsManifest) { 'full run' } else { 'left to the merge queue (nextest reruns it); -Full runs it locally' }); PgArgs = @('-Mode', 'test', '-Package', 'pg-cli', '-TestTarget', 'stats_manifest_roundtrip') },
         [PSCustomObject]@{ Check = 'motif-contract'; Run = $motifContractGate.Run; Reason = $motifContractGate.Reason; PgArgs = $script:PrelandMotifContractArgs },
+        [PSCustomObject]@{ Check = 'wasm-api'; Run = $wasmApiGate.Run; Reason = $wasmApiGate.Reason; PgArgs = $script:PrelandWasmApiBuildArgs },
         [PSCustomObject]@{ Check = 'pg-cli-gates'; Run = $pgCliGate.Run; Reason = $pgCliGate.Reason; PgArgs = $pgCliGateArgs },
         [PSCustomObject]@{ Check = 'conformance-fixtures-gate'; Run = $conformanceFixturesGate.Run; Reason = $conformanceFixturesGate.Reason; PgArgs = @('-Mode', 'test', '-Package', 'pg-parse', '-TestTarget', 'conformance_fixtures_gate') },
         [PSCustomObject]@{ Check = 'tool-tests'; Run = $toolGate.Run; Reason = "$($toolGate.Reason) ($($toolGate.Files.Count) of $($toolTestAll.Count) scripts)"; PgArgs = @() },
@@ -653,6 +747,59 @@ if (-not $motifContractGate.Run) {
     Add-PgResult 'motif-contract' $motif $sw.Elapsed.TotalSeconds "$($motifContractGate.Reason); pg-cli motif_contract with foma-tools, as CI's FST job runs it; exit $($motif.ExitCode)"
 } else {
     Add-Result 'motif-contract' $notRunStatus 0 "not attempted: $notRunCause"
+}
+
+$sw = [Diagnostics.Stopwatch]::StartNew()
+if (-not $wasmApiGate.Run) {
+    Add-Result 'wasm-api' 'SKIPPED' 0 $wasmApiGate.Reason
+} elseif (-not $compiles) {
+    Add-Result 'wasm-api' $notRunStatus 0 "not attempted: $notRunCause"
+} else {
+    $prereq = Test-WasmApiPrereqs -RustRoot $rustRoot
+    if (-not $prereq.Ok) {
+        Write-Host "[preland] wasm-api prerequisites missing: $($prereq.Detail)" -ForegroundColor Red
+        Add-Result 'wasm-api' 'FAIL' $sw.Elapsed.TotalSeconds "$($wasmApiGate.Reason); $($prereq.Detail)"
+    } else {
+        $wasmBuild = Invoke-PrelandPg -PgArgs $script:PrelandWasmApiBuildArgs
+        $queued = Get-SlotWaitSeconds $wasmBuild.Lines
+        $buildOutcome = Get-PrelandBuildOutcome -ExitCode $wasmBuild.ExitCode -Lines $wasmBuild.Lines
+        if ($buildOutcome.Status -eq 'TIMEOUT') {
+            Add-Result 'wasm-api' 'TIMEOUT' $sw.Elapsed.TotalSeconds $buildOutcome.Detail $queued
+        } elseif ($buildOutcome.Status -eq 'FAIL') {
+            Add-Result 'wasm-api' 'FAIL' $sw.Elapsed.TotalSeconds "$($wasmApiGate.Reason); pg-wasm wasm32 build failed (pg.ps1 exit $($wasmBuild.ExitCode))" $queued
+        } else {
+            $wasmPath = Get-PgWasmFromBuildOutput -Lines $wasmBuild.Lines -RustRoot $rustRoot
+            if (-not $wasmPath -or -not (Test-Path -LiteralPath $wasmPath)) {
+                Add-Result 'wasm-api' 'FAIL' $sw.Elapsed.TotalSeconds "$($wasmApiGate.Reason); built, but pg_wasm.wasm not found (resolved: '$wasmPath')" $queued
+            } else {
+                $tmpPkg = Join-Path ([IO.Path]::GetTempPath()) "pg-wasm-api-$PID-$([guid]::NewGuid().ToString('N'))"
+                $null = New-Item -ItemType Directory -Force -Path $tmpPkg
+                try {
+                    Write-Host "[preland] wasm-bindgen $wasmPath --target nodejs --out-dir $tmpPkg" -ForegroundColor Cyan
+                    $bindgenLines = @(& wasm-bindgen $wasmPath --target nodejs --out-dir $tmpPkg 2>&1 | ForEach-Object { "$_" })
+                    $bindgenExit = $LASTEXITCODE
+                    if ($bindgenExit -ne 0) {
+                        $bindgenLines | ForEach-Object { Write-Host $_ }
+                        $tail = ($bindgenLines | Where-Object { $_.Trim() } | Select-Object -Last 3) -join ' | '
+                        Add-Result 'wasm-api' 'FAIL' $sw.Elapsed.TotalSeconds "$($wasmApiGate.Reason); wasm-bindgen failed (exit $bindgenExit; expected 0.2.126: cargo install wasm-bindgen-cli --version 0.2.126 --locked): $tail" $queued
+                    } else {
+                        Write-Host "[preland] node rust/tools/check-wasm-api.js $tmpPkg" -ForegroundColor Cyan
+                        $apiLines = @(& node (Join-Path $PSScriptRoot 'check-wasm-api.js') $tmpPkg 2>&1 | ForEach-Object { "$_" })
+                        $apiExit = $LASTEXITCODE
+                        $apiLines | ForEach-Object { Write-Host $_ }
+                        if ($apiExit -ne 0) {
+                            $tail = ($apiLines | Where-Object { $_.Trim() } | Select-Object -First 2) -join ' | '
+                            Add-Result 'wasm-api' 'FAIL' $sw.Elapsed.TotalSeconds "$($wasmApiGate.Reason); check-wasm-api.js failed (exit $apiExit): $tail" $queued
+                        } else {
+                            Add-Result 'wasm-api' 'PASS' $sw.Elapsed.TotalSeconds "$($wasmApiGate.Reason); check-wasm-api.js passed" $queued
+                        }
+                    }
+                } finally {
+                    Remove-Item -LiteralPath $tmpPkg -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
 }
 
 $sw = [Diagnostics.Stopwatch]::StartNew()
