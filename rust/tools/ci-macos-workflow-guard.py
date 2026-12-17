@@ -212,11 +212,15 @@ def parse_workflow(text):
     workflow_call_inputs = False
     runs_on_indent = None
     matrix_indent = None
+    with_indent = None
+    steps_indent = None
 
     for lineno, indent, content in iter_yaml_lines(text):
         if indent == 0:
             runs_on_indent = None
             matrix_indent = None
+            with_indent = None
+            steps_indent = None
             on_trigger_indent = None
             current_trigger = None
             push_sub_indent = None
@@ -246,7 +250,9 @@ def parse_workflow(text):
         if top_key == "on":
             if on_trigger_indent is None:
                 on_trigger_indent = indent
-            if indent <= on_trigger_indent:
+            if indent <= on_trigger_indent and not (
+                indent == on_trigger_indent and current_trigger == "schedule" and content.startswith("-")
+            ):
                 on_trigger_indent = indent
                 push_sub_indent = None
                 current_push_subkey = None
@@ -301,38 +307,55 @@ def parse_workflow(text):
             continue
 
         if top_key == "jobs":
-            if runs_on_indent is not None:
-                if indent > runs_on_indent and content.startswith("-"):
-                    if MACOS_TOKEN_RE.search(content):
-                        macos_reasons.append(f"line {lineno}: runs-on item {content}")
-                    continue
-                if indent <= runs_on_indent or not content.startswith("-"):
-                    runs_on_indent = None
-
+            if runs_on_indent is not None and (
+                indent < runs_on_indent or (indent == runs_on_indent and not content.startswith("-"))
+            ):
+                runs_on_indent = None
             if matrix_indent is not None and indent <= matrix_indent:
                 matrix_indent = None
+            if with_indent is not None and indent <= with_indent:
+                with_indent = None
+            if steps_indent is not None and indent <= steps_indent:
+                steps_indent = None
 
             m = KEY_LINE_RE.match(content)
+            active_block = (
+                "runs-on" if runs_on_indent is not None and indent > runs_on_indent
+                else "matrix" if matrix_indent is not None and indent > matrix_indent
+                else "with" if with_indent is not None and indent > with_indent
+                else None
+            )
             if m:
                 key, rest = m.group(2), m.group(3).strip()
-                if key in ("runs-on", "runs_on"):
+                if active_block is not None:
+                    if rest and MACOS_TOKEN_RE.search(rest):
+                        macos_reasons.append(f"line {lineno}: {active_block} {key}: {rest}")
+                elif key in ("runs-on", "runs_on"):
                     if rest:
                         if MACOS_TOKEN_RE.search(rest):
                             macos_reasons.append(f"line {lineno}: {key}: {rest}")
                     else:
                         runs_on_indent = indent
                 elif key == "matrix":
-                    if rest and MACOS_TOKEN_RE.search(rest):
-                        macos_reasons.append(f"line {lineno}: matrix: {rest}")
-                    matrix_indent = indent
-                elif matrix_indent is not None and indent > matrix_indent:
-                    if rest and MACOS_TOKEN_RE.search(rest):
-                        macos_reasons.append(f"line {lineno}: matrix {key}: {rest}")
+                    if rest:
+                        if MACOS_TOKEN_RE.search(rest):
+                            macos_reasons.append(f"line {lineno}: matrix: {rest}")
+                    else:
+                        matrix_indent = indent
+                elif key == "with" and steps_indent is None:
+                    if rest:
+                        if MACOS_TOKEN_RE.search(rest):
+                            macos_reasons.append(f"line {lineno}: with: {rest}")
+                    else:
+                        with_indent = indent
+                elif key == "steps":
+                    steps_indent = indent
                 elif key in ("runner", "os") and rest and MACOS_TOKEN_RE.search(rest):
                     macos_reasons.append(f"line {lineno}: {key}: {rest}")
-            elif matrix_indent is not None and indent > matrix_indent:
+            elif active_block is not None or (runs_on_indent is not None and content.startswith("-")):
+                block_name = active_block or "runs-on"
                 if MACOS_TOKEN_RE.search(content):
-                    macos_reasons.append(f"line {lineno}: matrix item {content}")
+                    macos_reasons.append(f"line {lineno}: {block_name} item {content}")
 
     return {
         "triggers": triggers,
