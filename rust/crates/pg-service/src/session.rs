@@ -670,6 +670,14 @@ impl Session {
             .map_err(Clone::clone)
     }
 
+    /// Current supplied-lexicon revision without forcing parser or lexicon construction.
+    pub(crate) fn lexicon_revision(&self) -> Revision {
+        if let Some(Ok(lexicon)) = self.lexicon.get() {
+            return lexicon.snapshot().revision().clone();
+        }
+        Revision::initial()
+    }
+
     /// The parser for the lexicon's current revision, and that revision. With no supplied root it is the grammar's own
     /// parser, so a session nobody added a root to parses exactly as before.
     pub(crate) fn parse_view(&self) -> ParseView {

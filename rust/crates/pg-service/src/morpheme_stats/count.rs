@@ -16,14 +16,72 @@ use crate::Session;
 pub(super) type Occurrences = Vec<(usize, u64)>;
 
 /// One distinct reading of a word: its morphemes in order and its part of speech ordinal.
-type Reading = (Vec<u32>, Option<u32>);
+pub(super) type Reading = (Vec<u32>, Option<u32>);
 
 /// What a word's parse is worth to the counts.
-enum Parsed {
+pub(super) enum Parsed {
     Readings(Vec<Reading>),
     Unparsed,
     /// A work or memory bound stopped the search, so it says nothing either way.
     Incomplete,
+}
+
+/// Filters, sorts, and deduplicates structured analyses into the distinct readings counted by morpheme stats.
+pub(super) fn extract_readings(structured: &[pg_parse::WordAnalysis]) -> Vec<Reading> {
+    let mut readings: Vec<Reading> = structured
+        .iter()
+        .filter(|a| !a.guessed && !a.morpheme_ids.contains(&u32::MAX))
+        .map(|a| (a.morpheme_ids.clone(), a.pos_id))
+        .collect();
+    readings.sort();
+    readings.dedup();
+    readings
+}
+
+/// Classified shape of one reading against the grammar's inventory.
+pub(super) enum ReadingShape {
+    Empty,
+    Single {
+        class: u32,
+        root: Option<u32>,
+        affixes: Vec<u32>,
+    },
+    Compound,
+}
+
+/// Resolves one reading's morpheme ids into a single-root shape, compound reading, or empty reading.
+pub(super) fn classify_reading(inventory: &Inventory, ids: &[u32]) -> ReadingShape {
+    let mut roots = Vec::new();
+    let mut affixes = Vec::new();
+    for &id in ids {
+        match inventory.shape.roles.get(id as usize) {
+            Some(Role::Root { id, class }) => roots.push((*id, *class)),
+            Some(Role::Affix(id)) => affixes.push(*id),
+            None => {}
+        }
+    }
+    match roots.as_slice() {
+        [] => ReadingShape::Empty,
+        [(root, class)] => ReadingShape::Single {
+            class: *class,
+            root: Some(*root),
+            affixes,
+        },
+        _ => ReadingShape::Compound,
+    }
+}
+
+/// Credits one classified reading's units to `shape`.
+pub(super) fn credit_reading(shape: &mut ShapeCounts, reading: &ReadingShape, units: u64) {
+    match reading {
+        ReadingShape::Empty => {}
+        ReadingShape::Single {
+            class,
+            root,
+            affixes,
+        } => shape.add_single(*class, *root, affixes, units),
+        ReadingShape::Compound => shape.add_compound(units),
+    }
 }
 
 /// A thread's counts: the shape tables and the totals.
@@ -59,14 +117,7 @@ fn parse(session: &Session, word: &str) -> Parsed {
             || outcome.capture_capped
             || outcome.word_mem_capped
             || outcome.timed_out;
-        let mut readings: Vec<Reading> = outcome
-            .structured
-            .iter()
-            .filter(|a| !a.guessed && !a.morpheme_ids.contains(&u32::MAX))
-            .map(|a| (a.morpheme_ids.clone(), a.pos_id))
-            .collect();
-        readings.sort();
-        readings.dedup();
+        let readings = extract_readings(&outcome.structured);
         (readings, stopped)
     };
     // As `check` does: the lowercase form is tried when the written one has no reading, stopped or not.
@@ -124,20 +175,7 @@ fn count_word(
 
 /// Adds one reading's morphemes in order: one root is a single reading, more are a compound.
 fn credit(shape: &mut ShapeCounts, inventory: &Inventory, ids: &[u32], units: u64) {
-    let mut roots = Vec::new();
-    let mut affixes = Vec::new();
-    for &id in ids {
-        match inventory.shape.roles.get(id as usize) {
-            Some(Role::Root { id, class }) => roots.push((*id, *class)),
-            Some(Role::Affix(id)) => affixes.push(*id),
-            None => {}
-        }
-    }
-    match roots.as_slice() {
-        [] => {}
-        [(root, class)] => shape.add_single(*class, Some(*root), &affixes, units),
-        _ => shape.add_compound(units),
-    }
+    credit_reading(shape, &classify_reading(inventory, ids), units);
 }
 
 /// Counts every word, on `threads` threads that each take the next word in sorted order; the sums do not depend on which.
