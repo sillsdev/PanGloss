@@ -392,7 +392,7 @@ fn a_wildcard_stem_the_table_cannot_read_back_is_counted_unwritable() {
     let roots = [class_root("sig0"), class_root("sig1")];
     // "a" + "bc" renders "abc", which greedy segmentation reads as "ab" and then a "c" no definition spells.
     let aw = stratum_word(&[a, bc]);
-    let mut guess = WildcardGuess::new(
+    let guess = WildcardGuess::new(
         &g,
         &roots,
         &aw,
@@ -402,8 +402,7 @@ fn a_wildcard_stem_the_table_cannot_read_back_is_counted_unwritable() {
         TraceHandle::DUMMY,
     );
     assert_eq!(guess.unwritable, 2);
-    assert_eq!(guess.remaining(), 0);
-    assert!(guess.next_word().is_none());
+    assert_eq!(guess.lanes(), 0);
     // A stem it can read back is tried in every class.
     let ab = stratum_word(&[a]);
     let guess = WildcardGuess::new(
@@ -416,7 +415,8 @@ fn a_wildcard_stem_the_table_cannot_read_back_is_counted_unwritable() {
         TraceHandle::DUMMY,
     );
     assert_eq!(guess.unwritable, 0);
-    assert_eq!(guess.remaining(), 2);
+    assert_eq!(guess.lanes(), 1);
+    assert_eq!(guess.lane_remaining(0), 2);
 }
 
 /// An analysis word of `b` and `optional` reinsertable `a`s, as a deletion rule's unapplication leaves it: `lead` plain segments, then the optional ones.
@@ -433,6 +433,17 @@ fn word_with_optional(g: &pg_grammar_model::model::Grammar, lead: usize, optiona
         builder.set_last_flags(pg_shape::NodeFlags::OPTIONAL);
     }
     Word::new(builder.finish(), pg_grammar_model::model::StratumId(0))
+}
+
+/// Every synthesis of every lane, the first lane (the visible stem) to the last.
+fn in_lane_order(guess: &mut WildcardGuess<'_>) -> Vec<(String, bool)> {
+    let mut out = Vec::new();
+    for lane in 0..guess.lanes() {
+        while guess.lane_next(lane).is_some() {
+            out.push((guess.last.clone().unwrap().0, guess.last_hidden));
+        }
+    }
+    out
 }
 
 fn guess_over<'a>(
@@ -470,10 +481,7 @@ fn forty_reinsertable_segments_give_four_stems_and_no_panic() {
     let roots = [class_root("sig0")];
     let aw = word_with_optional(&g, 1, 40);
     let mut guess = guess_over(&g, &roots, &aw);
-    let mut texts = Vec::new();
-    while guess.next_word().is_some() {
-        texts.push((guess.last.clone().unwrap().0, guess.last_hidden));
-    }
+    let texts = in_lane_order(&mut guess);
     let texts: Vec<(&str, bool)> = texts.iter().map(|(t, h)| (t.as_str(), *h)).collect();
     assert_eq!(
         texts,
@@ -488,11 +496,8 @@ fn a_word_of_only_reinsertable_segments_has_only_hidden_stems() {
     let roots = [class_root("sig0"), class_root("sig1")];
     let aw = word_with_optional(&g, 0, 2);
     let mut guess = guess_over(&g, &roots, &aw);
-    assert!(guess.next_is_hidden());
-    let mut seen = Vec::new();
-    while guess.next_word().is_some() {
-        seen.push((guess.last.clone().unwrap().0, guess.last_hidden));
-    }
+    assert!(guess.lane_hidden(0));
+    let seen = in_lane_order(&mut guess);
     assert_eq!(
         seen,
         vec![
@@ -502,7 +507,6 @@ fn a_word_of_only_reinsertable_segments_has_only_hidden_stems() {
             ("aa".to_string(), true)
         ]
     );
-    assert!(!guess.next_is_hidden());
 }
 
 /// The visible stem comes first and is not hidden; the hidden stem follows once every class has been tried on the visible one.
@@ -512,12 +516,9 @@ fn the_visible_stem_is_tried_in_every_class_before_the_hidden_one() {
     let roots = [class_root("sig0"), class_root("sig1")];
     let aw = word_with_optional(&g, 1, 1);
     let mut guess = guess_over(&g, &roots, &aw);
-    let mut order = Vec::new();
-    while guess.next_is_hidden() || guess.remaining() > 0 {
-        let hidden = guess.next_is_hidden();
-        assert!(guess.next_word().is_some());
-        order.push(hidden);
-        assert_eq!(hidden, guess.last_hidden);
-    }
+    let order: Vec<bool> = in_lane_order(&mut guess)
+        .into_iter()
+        .map(|(_, hidden)| hidden)
+        .collect();
     assert_eq!(order, vec![false, false, true, true]);
 }

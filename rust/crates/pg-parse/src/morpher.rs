@@ -223,6 +223,7 @@ pub mod outcome;
 mod parse;
 mod trace;
 mod validity;
+mod wildcard_order;
 use generate::{contains_feature, insert_candidate};
 pub use generate::{
     AllomorphFilter, GenMorpheme, GenerateWordsOutcome, GenerateWordsStopReason, SynthesisBudget,

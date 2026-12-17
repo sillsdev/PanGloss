@@ -21,6 +21,12 @@ pub(super) struct StemWeights {
     pub shape_half_roots: f64,
     /// Added to the morpheme weight, times the square of the share of the shape model not yet earned, so a grammar with few roots orders by morpheme count first.
     pub few_roots_morpheme: f64,
+    /// The order pairs are tried in under a cap (`order`): weight of the stem's whole cost under the root model.
+    pub order_shape: f64,
+    /// Weight of the stem's cost per character, so a long stem is not tried last only for its length.
+    pub order_per_char: f64,
+    /// Added when the whole word is the stem.
+    pub order_whole_word: f64,
 }
 
 impl StemWeights {
@@ -31,6 +37,9 @@ impl StemWeights {
         whole_word: -2.5,
         shape_half_roots: 100.0,
         few_roots_morpheme: 100.0,
+        order_shape: 0.5,
+        order_per_char: 8.0,
+        order_whole_word: -10.0,
     };
 }
 
@@ -117,6 +126,39 @@ impl SettleRank for WordRank<'_> {
             .map_or(realization_id, |(_, class)| class);
         let stem: String = stem.nfc().collect();
         self.row_score(&stem, class_id, morphemes)
+    }
+
+    /// The order pairs are tried in under a cap: fewest morphemes, then the class with most entries, then how root-like the stem looks, by the model's cost for the whole stem (half weight) and per character (eight times), so a stem of any length can come first; a stem that is the whole word is favoured. The weights are in `StemWeights`; tuned on the tune half of held-out roots (#1395).
+    fn order(&self, stem: &str, realization_id: &str, floor: usize) -> f64 {
+        let w = &StemWeights::FIXED;
+        let r = self.ranker;
+        let class_id = realization_id
+            .rsplit_once(':')
+            .map_or(realization_id, |(_, class)| class);
+        let class = r
+            .class_cost
+            .get(class_id)
+            .copied()
+            .expect("every wildcard class is a class of the catalog");
+        let stem: String = stem.nfc().collect();
+        let cost = r.shape.cost(&stem);
+        let per_char = cost / stem.chars().count().max(1) as f64;
+        let whole = if stem == self.word { w.order_whole_word } else { 0.0 };
+        r.morpheme * floor as f64
+            + w.class * class
+            + r.shape_weight * (w.order_shape * cost + w.order_per_char * per_char)
+            + whole
+    }
+
+    /// Every term at its least; only a one-morpheme word can be a stem by itself.
+    fn order_bound(&self, floor: usize) -> f64 {
+        let w = &StemWeights::FIXED;
+        let r = self.ranker;
+        let min = r.shape.min_symbol_cost();
+        r.morpheme * floor as f64
+            + w.class * r.class_floor
+            + r.shape_weight * (w.order_shape * 2.0 * min + w.order_per_char * min)
+            + if floor <= 1 { w.order_whole_word } else { 0.0 }
     }
 
     /// Every term at its least: the readings still to come have at least `floor` morphemes, the largest class, a stem of one character, and the whole-word credit.

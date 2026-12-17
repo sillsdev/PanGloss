@@ -459,8 +459,8 @@ pub(crate) struct WildcardGuess<'a> {
     roots: &'a [SuppliedRootData],
     /// The stem texts to try, the visible one first: then the visible one with each choice of the segments an unapplied deletion rule may reinsert.
     stems: Vec<GuessStem>,
-    variant: usize,
-    next: usize,
+    /// Per lane, the index in `roots` of the next class to try.
+    next: Vec<usize>,
     /// The stem and realization id of the root the last yielded word used.
     pub(crate) last: Option<(String, String)>,
     /// The last yielded word kept hidden segments.
@@ -555,9 +555,8 @@ impl<'a> WildcardGuess<'a> {
         Self {
             aw,
             roots,
+            next: vec![0; stems.len()],
             stems,
-            variant: 0,
-            next: 0,
             last: None,
             last_hidden: false,
             unwritable,
@@ -565,22 +564,49 @@ impl<'a> WildcardGuess<'a> {
         }
     }
 
-    /// Syntheses this word has not yielded yet.
-    pub(crate) fn remaining(&self) -> usize {
-        let per_stem = self
-            .roots
+    /// The stem texts, one lane each: a lane is one stem tried in every class that applies, in the order the classes are given.
+    pub(crate) fn lanes(&self) -> usize {
+        self.stems.len()
+    }
+
+    /// Whether the lane's stem keeps hidden segments.
+    pub(crate) fn lane_hidden(&self, lane: usize) -> bool {
+        self.stems[lane].hidden
+    }
+
+    /// The lane's stem text.
+    pub(crate) fn lane_stem(&self, lane: usize) -> &str {
+        &self.stems[lane].text
+    }
+
+    /// Syntheses the lane has not yielded yet.
+    pub(crate) fn lane_remaining(&self, lane: usize) -> usize {
+        self.roots[self.next[lane].min(self.roots.len())..]
             .iter()
             .filter(|r| Self::applies(r, self.aw))
-            .count();
-        let left_here = self.roots[self.next.min(self.roots.len())..]
-            .iter()
-            .filter(|r| Self::applies(r, self.aw))
-            .count();
-        if self.variant >= self.stems.len() {
-            0
-        } else {
-            left_here + (self.stems.len() - self.variant - 1) * per_stem
+            .count()
+    }
+
+    /// The score of the lane's next synthesis, were its reading to have `floor` morphemes; none when the lane has no class left. The classes are given in an order that never lowers this score (see `SettleRank`).
+    pub(crate) fn lane_head(
+        &mut self,
+        lane: usize,
+        rank: &dyn crate::SettleRank,
+        floor: usize,
+    ) -> Option<f64> {
+        let at = self.skip_unapplied(lane)?;
+        Some(rank.order(&self.stems[lane].text, &self.roots[at].realization_id, floor))
+    }
+
+    /// The next class index of the lane that applies, moving the lane's cursor to it.
+    fn skip_unapplied(&mut self, lane: usize) -> Option<usize> {
+        while let Some(root) = self.roots.get(self.next[lane]) {
+            if Self::applies(root, self.aw) {
+                return Some(self.next[lane]);
+            }
+            self.next[lane] += 1;
         }
+        None
     }
 
     /// A class applies to an analysis word of its stratum whose syntactic features it can unify with, the test a real
@@ -588,43 +614,17 @@ impl<'a> WildcardGuess<'a> {
     pub(crate) fn applies(root: &SuppliedRootData, aw: &Word) -> bool {
         root.stratum == aw.stratum && pg_featstruct::is_unifiable(&root.syn_fs, &aw.syn_fs)
     }
-}
 
-impl WildcardGuess<'_> {
-    /// Moves past the stems that have no class left to try.
-    fn settle_variant(&mut self) {
-        while self.variant < self.stems.len()
-            && !self.roots[self.next.min(self.roots.len())..]
-                .iter()
-                .any(|r| Self::applies(r, self.aw))
-        {
-            self.variant += 1;
-            self.next = 0;
-        }
-    }
-
-    /// The next synthesis word, or none when every stem has been tried in every class.
-    pub(crate) fn next_word(&mut self) -> Option<Word> {
-        self.settle_variant();
-        let stem = self.stems.get(self.variant)?;
-        while let Some(root) = self.roots.get(self.next) {
-            self.next += 1;
-            if !Self::applies(root, self.aw) {
-                continue;
-            }
-            let mut root = root.clone();
-            root.lexical_spelling.clone_from(&stem.text);
-            self.last = Some((stem.text.clone(), root.realization_id.clone()));
-            self.last_hidden = stem.hidden;
-            return Some(supplied_word(self.aw, root, stem.shape.clone()));
-        }
-        None
-    }
-
-    /// Whether the next word would keep hidden segments.
-    pub(crate) fn next_is_hidden(&mut self) -> bool {
-        self.settle_variant();
-        self.stems.get(self.variant).is_some_and(|stem| stem.hidden)
+    /// The lane's next synthesis word, or none when it has tried every class.
+    pub(crate) fn lane_next(&mut self, lane: usize) -> Option<Word> {
+        let at = self.skip_unapplied(lane)?;
+        self.next[lane] = at + 1;
+        let stem = &self.stems[lane];
+        let mut root = self.roots[at].clone();
+        root.lexical_spelling.clone_from(&stem.text);
+        self.last = Some((stem.text.clone(), root.realization_id.clone()));
+        self.last_hidden = stem.hidden;
+        Some(supplied_word(self.aw, root, stem.shape.clone()))
     }
 }
 

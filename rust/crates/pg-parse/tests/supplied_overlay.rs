@@ -696,6 +696,12 @@ impl pg_parse::SettleRank for FewestMorphemes {
     fn score(&self, _stem: &str, _realization_id: &str, morphemes: usize) -> f64 {
         morphemes as f64
     }
+    fn order(&self, _stem: &str, _realization_id: &str, floor: usize) -> f64 {
+        floor as f64
+    }
+    fn order_bound(&self, floor: usize) -> f64 {
+        floor as f64
+    }
     fn lower_bound(&self, floor: usize) -> f64 {
         floor as f64
     }
@@ -721,6 +727,63 @@ fn stem_classes(out: &pg_parse::ParseOutcome) -> Vec<(String, String)> {
     found.sort();
     found.dedup();
     found
+}
+
+/// Tries the classes of every analysis word in the order given, before the second class of any: the order of a rank that prefers the first class.
+struct ClassMajor;
+
+impl pg_parse::SettleRank for ClassMajor {
+    fn score(&self, _stem: &str, _realization_id: &str, morphemes: usize) -> f64 {
+        morphemes as f64
+    }
+    fn order(&self, _stem: &str, realization_id: &str, floor: usize) -> f64 {
+        let class: usize = realization_id.rsplit("sig").next().unwrap().parse().unwrap();
+        floor as f64 * 100.0 + class as f64
+    }
+    fn order_bound(&self, floor: usize) -> f64 {
+        floor as f64 * 100.0
+    }
+    fn lower_bound(&self, floor: usize) -> f64 {
+        floor as f64
+    }
+}
+
+fn capped_parse(rank: &dyn pg_parse::SettleRank, cap: usize) -> pg_parse::ParseOutcome {
+    let g = std::sync::Arc::new(two_suffix_grammar(true));
+    wildcard_morpher(&g, 5, cap)
+        .parse_word_run(
+            "xbb",
+            &ParseOptions::default().with_guess_root(true),
+            &pg_parse::ParseRun::default().settle(0, rank),
+        )
+        .0
+}
+
+/// A cap leaves the likeliest pairs tried, not the classes of one analysis word: with the order of the rank, the first class meets both analysis words (`xb` + `-b`, `x` + `-bb`) before the second class meets either; with equal order, the first word's classes come first.
+#[test]
+fn a_cap_spends_its_tries_in_the_order_of_the_rank_across_analysis_words() {
+    let by_class = capped_parse(&ClassMajor, 7);
+    assert_eq!(by_class.wildcard.tried, 7);
+    assert_eq!(
+        stem_classes(&by_class),
+        [
+            ("x".to_string(), "pgl_wild:sig0".to_string()),
+            ("xb".to_string(), "pgl_wild:sig0".to_string())
+        ],
+        "{:?}",
+        by_class.wildcard
+    );
+    // The bare word (no reading: its slot is required) takes five tries; of fifteen pairs, eight are left.
+    assert_eq!(by_class.wildcard.not_tried, 8);
+    let by_word = capped_parse(&FewestMorphemes, 7);
+    let classes: Vec<_> = stem_classes(&by_word).into_iter().map(|(_, class)| class).collect();
+    assert_eq!(classes.len(), 2, "{:?}", by_word.wildcard);
+    assert_ne!(classes[0], classes[1], "one word, two classes: {classes:?}");
+    // The order is the same on every run.
+    assert_eq!(
+        stem_classes(&capped_parse(&ClassMajor, 8)),
+        stem_classes(&capped_parse(&ClassMajor, 8))
+    );
 }
 
 #[test]
