@@ -1734,19 +1734,22 @@ function Enter-PgRunTempRoot {
     if (-not $IsLinux -or $env:PANGLOSS_RUN_TMP -eq 'off' -or $env:PG_KEEP_TEST_TEMP -eq '1') {
         return [PSCustomObject]@{ Root = $null; PreviousTmpDir = $prev; Blocker = $null }
     }
-    if ($UseSccache -and -not (& $Listening (Get-SccacheServerPort))) {
-        $portBlocker = Get-SccachePortBlocker -Listening $Listening
-        if ($portBlocker) {
-            return [PSCustomObject]@{ Root = $null; PreviousTmpDir = $prev; Blocker = $portBlocker }
-        }
-        $started = if ($PSBoundParameters.ContainsKey('Starter')) { Start-SccacheServer -Starter $Starter } else { Start-SccacheServer }
-        if ($started.Exit -ne 0) {
-            $detail = (($started.Text -split '\r?\n') | Where-Object { $_ } | Select-Object -First 3) -join ' | '
-            $blocker = [PSCustomObject]@{
-                Code    = $script:ExitCodeCacheUnavailable
-                Message = "failed to start sccache server with a persistent temp folder before running tests (exit $($started.Exit)): $detail. Fix: start sccache when no build runs, or pass -NoSccache or set PANGLOSS_SCCACHE=off to build uncached on purpose."
+    if ($UseSccache) {
+        $port = Get-SccacheServerPort
+        if (-not (& $Listening $port)) {
+            $portBlocker = Get-SccachePortBlocker -Listening { param($p) $false }
+            if ($portBlocker) {
+                return [PSCustomObject]@{ Root = $null; PreviousTmpDir = $prev; Blocker = $portBlocker }
             }
-            return [PSCustomObject]@{ Root = $null; PreviousTmpDir = $prev; Blocker = $blocker }
+            $started = if ($PSBoundParameters.ContainsKey('Starter')) { Start-SccacheServer -Starter $Starter } else { Start-SccacheServer }
+            if ($started.Exit -ne 0) {
+                $detail = (($started.Text -split '\r?\n') | Where-Object { $_ } | Select-Object -First 3) -join ' | '
+                $blocker = [PSCustomObject]@{
+                    Code    = $script:ExitCodeCacheUnavailable
+                    Message = "failed to start sccache server with a persistent temp folder before running tests (exit $($started.Exit)): $detail. Fix: start sccache when no build runs, or pass -NoSccache or set PANGLOSS_SCCACHE=off to build uncached on purpose."
+                }
+                return [PSCustomObject]@{ Root = $null; PreviousTmpDir = $prev; Blocker = $blocker }
+            }
         }
     }
     $root = New-PgRunTempRoot
@@ -2359,7 +2362,13 @@ function Test-SccacheCompileRoundTrip {
         [scriptblock]$Probe = { $rc = (Get-Command rustc -ErrorAction SilentlyContinue).Source; $o = Invoke-WithPersistentSccacheTemp { & (Get-SccacheExe) $(if ($rc) { $rc } else { 'rustc' }) -vV 2>&1 }; [PSCustomObject]@{ Exit = $LASTEXITCODE; Text = ($o | Out-String) } }
     )
     $port = Get-SccacheServerPort
-    $fix = "Fix: if the server's temp folder is gone or it cannot compile, restart it when no build runs ('sccache --stop-server', then restart with 'SCCACHE_SERVER_PORT=$port sccache --start-server' or rerun); also make sure SCCACHE_SERVER_PORT=$port names a server this shell owns (another placement, such as WSL, may hold the port: pick a free one and set it together with SCCACHE_DIR in the build shell), check 'sccache --show-stats' there, then rerun; or pass -NoSccache or set PANGLOSS_SCCACHE=off to build uncached on purpose."
+    $dir = if ($env:SCCACHE_DIR) { $env:SCCACHE_DIR } else { '<local cache dir>' }
+    $restart = if (-not [string]::IsNullOrWhiteSpace($env:SCCACHE_SERVER_PORT)) {
+        "'SCCACHE_SERVER_PORT=$port sccache --stop-server', then restart with 'SCCACHE_SERVER_PORT=$port SCCACHE_DIR=$dir SCCACHE_IDLE_TIMEOUT=0 sccache --start-server'"
+    } else {
+        "'sccache --stop-server', then rerun or restart with 'SCCACHE_DIR=$dir SCCACHE_IDLE_TIMEOUT=0 sccache --start-server'"
+    }
+    $fix = "Fix: if the server's temp folder is gone or it cannot compile, restart it when no build runs ($restart); also make sure SCCACHE_SERVER_PORT=$port names a server this shell owns (another placement, such as WSL, may hold the port: pick a free one and set it together with SCCACHE_DIR in the build shell), check 'sccache --show-stats' there, then rerun; or pass -NoSccache or set PANGLOSS_SCCACHE=off to build uncached on purpose."
     $before = & $Stats
     $run = & $Probe
     if ($run.Exit -ne 0) {

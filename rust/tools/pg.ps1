@@ -1458,7 +1458,7 @@ try {
 }
 
 # Errors the daemon counted before this run only warn; errors that appear while this run compiled mean its misses were not stored.
-if ($usedSccache -and $sccacheErrorBaseline) {
+if ($usedSccache -and $sccacheErrorBaseline -and $code -ne $script:ExitCodeCacheUnavailable) {
     $sccacheErrorsNow = Get-SccacheErrorCounts
     if ($sccacheErrorsNow -and ($sccacheErrorsNow.Write -gt $sccacheErrorBaseline.Write -or $sccacheErrorsNow.Read -gt $sccacheErrorBaseline.Read)) {
         Write-Host "[pg] sccache cache errors grew during this run (write $($sccacheErrorBaseline.Write) -> $($sccacheErrorsNow.Write), read $($sccacheErrorBaseline.Read) -> $($sccacheErrorsNow.Read)): its misses were not stored. Fix: check SCCACHE_DIR's disk space and permissions, then sccache --stop-server when no build runs (it also resets these counters)." -ForegroundColor Red

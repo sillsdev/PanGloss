@@ -54,7 +54,6 @@ Test-Case 'Invoke-WithPersistentSccacheTemp clears pg-run from temp vars and res
         [Environment]::SetEnvironmentVariable('TMPDIR', '/tmp/pg-run-999-cafebabe')
         Remove-Item -LiteralPath Env:TEMP -ErrorAction SilentlyContinue
         [Environment]::SetEnvironmentVariable('TMP', '/var/tmp/keep-me')
-        $seen = $null
         Invoke-WithPersistentSccacheTemp {
             $script:seenInner = @{
                 TMPDIR = [Environment]::GetEnvironmentVariable('TMPDIR')
@@ -106,6 +105,8 @@ Test-Case 'Test-SccacheCompileRoundTrip failure message names sccache --stop-ser
         Assert-False $res.Ok 'failed probe returns Ok=$false'
         Assert-True ($res.Detail -match 'Fix:') 'detail contains Fix:'
         Assert-True ($res.Detail -match 'sccache --stop-server') 'detail tells caller to restart via sccache --stop-server'
+        Assert-True ($res.Detail -match 'SCCACHE_SERVER_PORT=4326 sccache --stop-server') 'detail names port on sccache --stop-server for named ports'
+        Assert-False ($res.Detail -match 'sccache --start-server'' or rerun') 'named-port hint does not suggest rerun alone starts the server'
         Assert-True ($res.Detail -match '4326') 'detail names the port'
         Assert-True ($res.Detail -match 'PANGLOSS_SCCACHE=off') 'detail names the opt-out'
     } finally {
@@ -122,9 +123,11 @@ Test-Case 'Enter-PgRunTempRoot guards sccache before switching TMPDIR to pg-run'
         Remove-Item -LiteralPath Env:PG_KEEP_TEST_TEMP -ErrorAction SilentlyContinue
         [Environment]::SetEnvironmentVariable('TMPDIR', $parentTmp)
 
-        # Named port with no listener -> blocker, TMPDIR untouched.
+        # Named port with no listener -> blocker, TMPDIR untouched, probe called once.
         [Environment]::SetEnvironmentVariable('SCCACHE_SERVER_PORT', '4399')
-        $blocked = Enter-PgRunTempRoot -UseSccache -Listening { param($p) $false }
+        $listenCalls = [ref]0
+        $blocked = Enter-PgRunTempRoot -UseSccache -Listening { param($p) $listenCalls.Value++; $false }.GetNewClosure()
+        Assert-Equal 1 $listenCalls.Value 'Listening probe is called once when blocked'
         Assert-True ($null -ne $blocked.Blocker) 'named unserved port returns a blocker'
         Assert-Equal 13 $blocked.Blocker.Code 'blocker exits 13'
         Assert-True ($null -eq $blocked.Root) 'no run root created when blocked'
@@ -155,6 +158,7 @@ Test-Case 'pg.ps1 enters the run temp root only after compile-only and guards sc
     $beforeCompile = $pg.Substring(0, $compileIdx)
     Assert-False ($beforeCompile -match '(?m)^\s*\$runTempRoot\s*=\s*New-PgRunTempRoot') 'compile-only must not run under New-PgRunTempRoot'
     Assert-True ($pg -match 'Enter-PgRunTempRoot') 'pg.ps1 enters the run temp root through the sccache-safe helper'
+    Assert-True ($pg -match 'if \(\$usedSccache -and \$sccacheErrorBaseline -and \$code -ne \$script:ExitCodeCacheUnavailable\)') 'post-run error-count check skips after an exit-13 sccache refusal'
     $common = Get-Content -LiteralPath $commonPath -Raw
     Assert-True ($common -match 'CARGO_INCREMENTAL') 'Invoke-SccacheCargoProbe disables incremental compilation so sccache caches the probe'
     Assert-True ($common -match 'SCCACHE_RECACHE') 'Invoke-SccacheCargoProbe forces a cache miss'
@@ -171,10 +175,12 @@ Test-Case 'real sccache: a server started during a pg run survives after the run
     $cacheDir = Join-Path $base 'cache'
     New-Item -ItemType Directory -Force -Path $parentTmp, $cacheDir | Out-Null
     $port = Get-FreeLoopbackPort
+    $portSet = $false
     $runRoot = $null
     try {
-        [Environment]::SetEnvironmentVariable('SCCACHE_DIR', $cacheDir)
         [Environment]::SetEnvironmentVariable('SCCACHE_SERVER_PORT', "$port")
+        $portSet = $true
+        [Environment]::SetEnvironmentVariable('SCCACHE_DIR', $cacheDir)
         [Environment]::SetEnvironmentVariable('SCCACHE_IDLE_TIMEOUT', '60')
         [Environment]::SetEnvironmentVariable('RUSTC_WRAPPER', $sccacheCmd.Source)
         Remove-Item -LiteralPath Env:PANGLOSS_RUN_TMP -ErrorAction SilentlyContinue
@@ -192,9 +198,10 @@ Test-Case 'real sccache: a server started during a pg run survives after the run
         Assert-True $health.Ok "Test-SccacheHealth must succeed: $($health.Detail)"
 
         # End the run: delete the per-run temp root and restore TMPDIR.
+        $removedRoot = $runRoot
         Remove-PgRunTempRoot -Root $runRoot -PreviousTmpDir $prevTmp
         $runRoot = $null
-        Assert-False (Test-Path -LiteralPath (Join-Path $parentTmp 'pg-run-*')) 'run temp root was removed'
+        Assert-False (Test-Path -LiteralPath $removedRoot) 'run temp root was removed'
 
         # A later forced cache miss must still compile through the running server and record a miss.
         $rt = Test-SccacheCompileRoundTrip -Probe { Invoke-SccacheCargoProbe -RustRoot $rustRoot }
@@ -204,7 +211,7 @@ Test-Case 'real sccache: a server started during a pg run survives after the run
         Assert-True ($missMatch.Success -and [int64]$missMatch.Groups[1].Value -ge 1) "probe must execute a real cache miss:`n$statsAfter"
     } finally {
         if ($runRoot -and (Test-Path -LiteralPath $runRoot)) { Remove-Item -LiteralPath $runRoot -Recurse -Force -ErrorAction SilentlyContinue }
-        & $sccacheCmd.Source --stop-server *> $null
+        if ($portSet) { & $sccacheCmd.Source --stop-server *> $null }
         Restore-SccacheTestEnv $saved
     }
 }
@@ -221,9 +228,11 @@ Test-Case 'real sccache: the preflight probe fails with a fix hint when the serv
     $cacheDir = Join-Path $base 'cache'
     New-Item -ItemType Directory -Force -Path $doomedTmp, $healthyTmp, $cacheDir | Out-Null
     $port = Get-FreeLoopbackPort
+    $portSet = $false
     try {
-        [Environment]::SetEnvironmentVariable('SCCACHE_DIR', $cacheDir)
         [Environment]::SetEnvironmentVariable('SCCACHE_SERVER_PORT', "$port")
+        $portSet = $true
+        [Environment]::SetEnvironmentVariable('SCCACHE_DIR', $cacheDir)
         [Environment]::SetEnvironmentVariable('SCCACHE_IDLE_TIMEOUT', '60')
         [Environment]::SetEnvironmentVariable('RUSTC_WRAPPER', $sccacheCmd.Source)
         $script:SccacheExe = $sccacheCmd.Source
@@ -246,7 +255,7 @@ Test-Case 'real sccache: the preflight probe fails with a fix hint when the serv
         Assert-True ($rt.Detail -match 'sccache --stop-server') "probe failure must name sccache --stop-server ($($rt.Detail))"
         Assert-True ($rt.Detail -match "$port") "probe failure must name port $port ($($rt.Detail))"
     } finally {
-        & $sccacheCmd.Source --stop-server *> $null
+        if ($portSet) { & $sccacheCmd.Source --stop-server *> $null }
         Restore-SccacheTestEnv $saved
     }
 }
