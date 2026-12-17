@@ -301,14 +301,8 @@ fn composed_vowel_signs_are_one_letter() {
 fn a_key_whose_rule_was_skipped_is_not_recovered_and_gets_no_us_letter() {
     let k = read_kmx(
         &kmx(&[
-            rule('A', 0, "ab"),                 // several letters
-            rule('S', 0, "\u{ffff}\u{4}\u{1}"), // deadkey
-            Rule {
-                vk: 'D' as u16,
-                flags: ISVK | NCAPS,
-                out: "x",
-                context: "n",
-            }, // context
+            rule('A', 0, "ab"),                    // several letters
+            rule('S', 0, "\u{ffff}\u{4}\u{1}"),    // deadkey
             rule('F', 0x10, "\u{ffff}\u{4}\u{1}"), // Shift layer only
             rule('Q', 0, "a"),
         ]),
@@ -318,7 +312,7 @@ fn a_key_whose_rule_was_skipped_is_not_recovered_and_gets_no_us_letter() {
     .unwrap();
     let base = &k.layout.layers[&Layer::Base];
     let shift = &k.layout.layers[&Layer::Shift];
-    for iso in ["C01", "C02", "C03"] {
+    for iso in ["C01", "C02"] {
         assert!(!base.contains_key(iso), "{iso} got {:?}", base.get(iso));
     }
     assert!(!shift.contains_key("C04"));
@@ -328,5 +322,35 @@ fn a_key_whose_rule_was_skipped_is_not_recovered_and_gets_no_us_letter() {
     );
     assert_eq!(shift["C01"], "A", "A has no Shift rule");
     assert_eq!(k.report.keys_recovered, 1);
-    assert_eq!(k.report.keys_not_recovered, 4, "{:?}", k.report);
+    assert_eq!(k.report.keys_not_recovered, 3, "{:?}", k.report);
+}
+
+#[test]
+fn a_context_only_key_gets_its_us_letter_while_deadkey_and_nul_keys_get_none() {
+    let k = read_kmx(
+        &kmx(&[
+            Rule {
+                vk: 'D' as u16,
+                flags: ISVK | NCAPS,
+                out: "x",
+                context: "\u{ffff}\u{1}\u{17}", // depends on an earlier accent key
+            },
+            rule('S', 0, "\u{ffff}\u{8}\u{1}"), // deadkey (dk)
+            rule('G', 0, "\u{ffff}\u{7}"),      // nul: types nothing
+        ]),
+        "k",
+        "1",
+    )
+    .unwrap();
+    let base = &k.layout.layers[&Layer::Base];
+    assert_eq!(
+        base.get("C03").map(String::as_str),
+        Some("d"),
+        "context-only D falls back to its US letter when typed alone"
+    );
+    assert!(!base.contains_key("C02"), "deadkey S gets no US letter");
+    assert!(!base.contains_key("C05"), "nul G gets no US letter");
+    assert_eq!(k.report.context_rules, 1);
+    assert_eq!(k.report.deadkey_rules, 2);
+    assert_eq!(k.report.keys_not_recovered, 2, "{:?}", k.report);
 }
