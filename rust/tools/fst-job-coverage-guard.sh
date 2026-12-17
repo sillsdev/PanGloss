@@ -3,7 +3,8 @@
 # The ci-fst profile drops the pg-cli tests the default job already runs by name pattern, so a new
 # foma-tools-only pg-cli test that matches no pattern would run nowhere. The guard fails and names each such test.
 # Listing needs only compiled test binaries, so CI lists inside the jobs that already built them:
-#   default-ids <out-dir>   in the build + test job: writes default.ids
+#   default-ids <out-dir>   in the build + test job: writes default.ids;
+#                           with DEFAULT_ARCHIVE=<nextest archive> it lists from the archive instead of the build tree
 #   fst-ids <out-dir>       in the FST build job: writes full.ids (all FST-feature tests) and fst.ids (the ci-fst set);
 #                           with FST_ARCHIVE=<nextest archive> it lists from the archive instead of the build tree
 #   compare <dir> [junit-dir]
@@ -31,7 +32,12 @@ for binary, suite in json.load(sys.stdin)["rust-suites"].items():
 print("\n".join(sorted(out)))' "$1"
 }
 
-default_ids() { mkdir -p "$1"; cargo nextest list "${common[@]}" | ids 0 >"$1/default.ids"; }
+default_ids() {
+  mkdir -p "$1"
+  local src=("${common[@]}")
+  if [ -n "${DEFAULT_ARCHIVE:-}" ]; then src=(--archive-file "$DEFAULT_ARCHIVE" --workspace-remap . --message-format json); fi
+  cargo nextest list "${src[@]}" | ids 0 >"$1/default.ids"
+}
 fst_ids() {
   mkdir -p "$1"
   local src=("${common[@]}" "${pkgs[@]}")
