@@ -58,7 +58,7 @@ Test-Case 'gc -WhatIf and the default process sweep leave a real orphan alive' {
     $launcher = Join-Path $root 'launch-orphan.ps1'
     Set-Content -LiteralPath $launcher -Value @'
 param([string]$FifoPath, [string]$OutputRoot)
-$command = "exec -a rustc /bin/bash -c 'read -t 60 <> $FifoPath'"
+$command = "exec -a rustc /bin/bash -c 'read -t 300 <> $FifoPath'"
 $argumentList = '-c "' + $command.Replace('"', '\"') + '"'
 $process = Start-Process -FilePath '/bin/bash' -ArgumentList $argumentList -PassThru -WorkingDirectory $OutputRoot `
     -RedirectStandardOutput (Join-Path $OutputRoot 'orphan.out') `
@@ -69,16 +69,20 @@ $process = Start-Process -FilePath '/bin/bash' -ArgumentList $argumentList -Pass
     $orphanPid = [int]$pidText
     $procPath = "/proc/$orphanPid"
     try {
-        $deadline = (Get-Date).AddSeconds(5)
+        $deadline = (Get-Date).AddSeconds(30)
+        $adopted = $false
+        $kind = $null
         do {
             $orphan = Get-LinuxProcessRecord -ProcessId $orphanPid
             $parent = if ($orphan.ParentProcessId -gt 1) { Get-LinuxProcessRecord -ProcessId $orphan.ParentProcessId } else { $null }
             $adopted = $orphan.ParentProcessId -eq 1 -or ($parent -and (Get-LinuxReaperDescription -Process $parent))
-            if ($adopted) { break }
+            $kind = Get-LinuxGcProcessKind -Process $orphan
+            if ($adopted -and $kind -eq 'rustc') { break }
             Start-Sleep -Milliseconds 50
         } while ((Get-Date) -lt $deadline)
         # PID 1 adopts orphans inside a PID namespace; on WSL the init relay does.
         Assert-Equal $true ([bool]$adopted) "the helper must exit so the test process is a true orphan (parent PID $($orphan.ParentProcessId))"
+        Assert-Equal 'rustc' $kind 'the orphan must complete exec -a rustc before the process sweep inspects it'
 
         $oldStateRoot = $env:PANGLOSS_STATE_ROOT
         $oldTargetRoot = $env:PANGLOSS_TARGET_ROOT
@@ -113,7 +117,8 @@ $process = Start-Process -FilePath '/bin/bash' -ArgumentList $argumentList -Pass
         $applied = Remove-LinuxOrphanedBuildProcesses -ProcessSnapshot ([PSCustomObject]@{
             Processes = $orphanCensus; Failures = @(); EffectiveUid = $effectiveUid
         }) -Apply -CallerPids @($PID) -ProcRoot '/proc' -LedgerPath $ledger -RunLedgerPath $runLedger
-        Assert-Equal 1 $applied.Killed.Count 'the reaper must count the process that actually exited'
+        $refusedSummary = ($applied.Refused | ForEach-Object { $_.Reason }) -join '; '
+        Assert-Equal 1 $applied.Killed.Count "the reaper must count the process that actually exited (refused: $refusedSummary)"
         Assert-False (Test-Path -LiteralPath $procPath) 'the spawned orphan must no longer exist in /proc'
     } finally {
         if (Test-Path -LiteralPath $procPath) { Stop-Process -Id $orphanPid -Force -ErrorAction SilentlyContinue }
