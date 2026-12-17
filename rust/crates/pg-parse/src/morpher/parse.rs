@@ -1,6 +1,6 @@
 //! The parse entry points and the search they drive: segment, analyze, look up, synthesize, filter.
 
-use super::options::{ParseOptions, ParseRun, ReadingReports, RunSink};
+use super::options::{ParseOptions, ParseRun, ReadingReports, RunSink, Settle};
 use super::outcome::{empty_outcome, ParseOutcome, WildcardReport};
 use super::trace::{consume_parser_work, record_cut, record_stratum_cut};
 use super::*;
@@ -8,6 +8,7 @@ use super::*;
 type ParseSelection<'a> = (
     Option<&'a dyn Fn(LexEntryId) -> bool>,
     Option<pg_rules::stratum::RuleFilter<'a>>,
+    Option<Settle<'a>>,
 );
 
 impl Morpher {
@@ -50,7 +51,7 @@ impl Morpher {
             }
             None => &noop,
         };
-        let selection = (run.lex_entry_filter, run.rule_filter);
+        let selection = (run.lex_entry_filter, run.rule_filter, run.settle);
         let stats = run.stats;
         let meter = pg_cost::Meter::start();
         let fresh_budget = run.budget.is_none().then(|| self.word_budget());
@@ -83,7 +84,7 @@ impl Morpher {
         stats: Option<&pg_rules::stats::StatsCollector>,
         budget: &pg_rules::stratum::WordBudget,
     ) -> (ParseOutcome, ReadingReports) {
-        let (lex_entry_filter, rule_filter) = selection;
+        let (lex_entry_filter, rule_filter, settle) = selection;
         let g = self.g.as_ref();
         let n = g.strata.len();
         if n == 0 {
@@ -483,10 +484,9 @@ impl Morpher {
                 } else {
                     Box::new(results.iter().flat_map(Canonicals::words).map(|w| (0, w)))
                 };
-            // A wildcard stem is settled once its reading has fewer morphemes than the fewest any analysis word still to be tried can give: `stems` ranks by morpheme count, so nothing later outranks it, and a tie is never settled, so a better-ranked stem of a later word with as many morphemes is never skipped. `found` holds the fewest morphemes seen per stem the caller offers. It counts stems, not (stem, class) pairs: one stem in five classes is one choice to offer, and counting it five times stopped the search before any segmenting stem was tried (#1256). Every class of one analysis word is tried before the stop is checked, so the classes of a settled stem are all found.
-            let settle = opts.settle;
+            // A wildcard stem is settled once its best reading scores strictly below the bound on every analysis word still to be tried (`SettleRank`), so nothing later outranks it and a tie is never settled. `found` holds the best score seen per stem the caller offers. It counts stems, not (stem, class) pairs: one stem in five classes is one choice to offer, and counting it five times stopped the search before any segmenting stem was tried (#1256). Every class of one analysis word is tried before the stop is checked, so the classes of a settled stem are all found.
             let stem_filter = wildcards.and_then(|w| w.stem_filter.as_ref());
-            let mut found: std::collections::HashMap<String, usize> = Default::default();
+            let mut found: std::collections::HashMap<String, f64> = Default::default();
             let mut settled_early = false;
             // `found` changed or the floor rose since the settled count was last taken.
             let mut settled_stale = true;
@@ -498,16 +498,14 @@ impl Morpher {
             let mut wildcard_hidden_left_out = false;
             'words: while let Some((floor, aw)) = analysis_words.next() {
                 let aw = &aw;
-                if settle > 0 {
+                if let Some(settle) = settle {
                     if settled_stale || floor != settled_floor {
                         settled_floor = floor;
-                        settled_count = found
-                            .values()
-                            .filter(|&&morphemes| morphemes < floor)
-                            .count();
+                        let bound = settle.rank.lower_bound(floor);
+                        settled_count = found.values().filter(|&&score| score < bound).count();
                         settled_stale = false;
                     }
-                    if settled_count >= settle {
+                    if settled_count >= settle.count {
                         settled_early = true;
                         break;
                     }
@@ -652,22 +650,24 @@ impl Morpher {
                                     break;
                                 }
                                 // No dedup here, unlike the normal path: a plain `Vec`, not a `WordKey`-deduped `WordSet`.
-                                if settle > 0 {
-                                    if let Some(key) = current_key
-                                        .as_ref()
-                                        .map(|(stem, _)| stem.clone())
-                                        .filter(|stem| stem_filter.is_none_or(|f| f.offers(stem)))
+                                if let Some(settle) = settle {
+                                    if let Some((stem, realization_id)) =
+                                        current_key.as_ref().filter(|(stem, _)| {
+                                            stem_filter.is_none_or(|f| f.offers(stem))
+                                        })
                                     {
                                         let morphemes = self.allomorphs_in_morph_order(&vw).len();
                                         debug_assert!(
                                             morphemes >= floor,
                                             "a reading has fewer morphemes than its analysis word's floor"
                                         );
+                                        let score =
+                                            settle.rank.score(stem, realization_id, morphemes);
                                         settled_stale = true;
                                         found
-                                            .entry(key)
-                                            .and_modify(|fewest| *fewest = (*fewest).min(morphemes))
-                                            .or_insert(morphemes);
+                                            .entry(stem.clone())
+                                            .and_modify(|best| *best = best.min(score))
+                                            .or_insert(score);
                                     }
                                 }
                                 guess_matches.push(vw);

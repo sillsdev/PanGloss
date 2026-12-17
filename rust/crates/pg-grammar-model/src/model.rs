@@ -856,6 +856,8 @@ pub struct LexEntryDef {
     /// `LexicalEntry@family` (W5): the `<Family>` this entry belongs to, if any (C# `LexEntry.
     /// Family`). `None` for every entry the DTD's `family` IDREF attribute omits.
     pub family: Option<FamilyId>,
+    /// The FieldWorks lexeme morph type of the entry; `None` from HC XML, which carries none.
+    pub lexeme_morph_type: Option<pg_snapshot::morphology::MorphType>,
 }
 
 impl Grammar {
@@ -883,6 +885,13 @@ impl Grammar {
 }
 
 impl LexEntryDef {
+    /// True for a stem, bound stem or root; also true when the morph type is unknown, as in HC XML.
+    pub fn is_root_morph(&self) -> bool {
+        use pg_snapshot::morphology::MorphType;
+        self.lexeme_morph_type
+            .is_none_or(|m| matches!(m, MorphType::Stem | MorphType::BoundStem | MorphType::Root))
+    }
+
     pub fn is_partial(&self) -> bool {
         self.partial_reason.is_some()
     }

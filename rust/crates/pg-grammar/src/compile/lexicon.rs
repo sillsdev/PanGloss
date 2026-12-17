@@ -608,6 +608,7 @@ fn build_stem_entry(
         partial_reason,
         allomorphs,
         family: None,
+        lexeme_morph_type: Some(entry.lexeme_morph_type),
     });
     acc.morphemes.push(crate::model::MorphemeInfo {
         xml_key: guid.clone(),
@@ -1058,6 +1059,7 @@ fn build_variant_stem_entry(
         partial_reason,
         allomorphs,
         family: None,
+        lexeme_morph_type: Some(variant_entry.lexeme_morph_type),
     });
     acc.morphemes.push(crate::model::MorphemeInfo {
         xml_key: format!("{}#{}", variant_entry.guid, guid),

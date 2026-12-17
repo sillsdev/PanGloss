@@ -4,12 +4,12 @@ use pg_parse::EngineConfig;
 use pg_service::{CallCtx, CancelToken, GrammarSource, LoadReport, Request, Session};
 use serde_json::{json, Value};
 
-const GUESSING: &str = include_str!("data/stems-guess.xml");
+pub(crate) const GUESSING: &str = include_str!("data/stems-guess.xml");
 const TWO_STRATA: &str = include_str!("data/stems-two-strata.xml");
 const DELETION: &str = include_str!("data/stems-deletion.xml");
 const LEVELS: &str = include_str!("data/stems-levels.xml");
 
-fn session(xml: &str) -> Session {
+pub(crate) fn session(xml: &str) -> Session {
     let grammar = std::sync::Arc::new(pg_grammar::load(xml).expect("fixture grammar loads"));
     Session::open(
         grammar,
@@ -40,7 +40,7 @@ fn ask_with(session: &Session, op: &str, fields: Value, cancel: &CancelToken) ->
     serde_json::to_value(response).unwrap()
 }
 
-fn ask(session: &Session, op: &str, fields: Value) -> Value {
+pub(crate) fn ask(session: &Session, op: &str, fields: Value) -> Value {
     ask_with(session, op, fields, &CancelToken::new())
 }
 
@@ -74,7 +74,7 @@ fn choices(answer: &Value) -> Vec<Value> {
 }
 
 /// The answer's choices as the wire carries them: one per stem, with its ranked `classes`.
-fn proposals(answer: &Value) -> &Vec<Value> {
+pub(crate) fn proposals(answer: &Value) -> &Vec<Value> {
     answer["choices"]
         .as_array()
         .unwrap_or_else(|| panic!("no choices: {answer}"))
@@ -573,7 +573,7 @@ fn the_preview_picks_the_same_reading_a_proposal_does() {
 }
 
 /// The grammar with `classes` extra noun classes (one per distinct set of MPR features) and `suffixes` suffix rules (`d`, `dd`, ...).
-fn grown(classes: usize, suffixes: usize) -> String {
+pub(crate) fn grown(classes: usize, suffixes: usize) -> String {
     let mut xml = GUESSING.replacen(
         "</PartsOfSpeech>",
         "</PartsOfSpeech><MorphologicalPhonologicalRuleFeatures>\
@@ -1065,7 +1065,7 @@ fn a_proposed_stem_uses_the_vowel_sign_the_word_was_typed_with() {
     }
 }
 
-fn stems_of(answer: &Value) -> Vec<&str> {
+pub(crate) fn stems_of(answer: &Value) -> Vec<&str> {
     proposals(&answer["results"][0])
         .iter()
         .map(|c| c["stem"].as_str().unwrap())
@@ -1308,4 +1308,57 @@ fn a_preview_carries_class_info_and_a_reply_without_choices_carries_an_empty_map
     let accepted = ask(&session, "stems", json!({"words": ["ga"]}));
     assert!(choices(&accepted["results"][0]).is_empty(), "{accepted}");
     assert_eq!(accepted["classInfo"], json!({}), "{accepted}");
+}
+
+/// A FieldWorks project opened as `serve` opens it; its morphemes carry no `<MorphemeId>`, only the MSA GUID.
+fn fieldworks_session() -> Session {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/check-spelling.fwdata");
+    let loaded = pg_load::load(
+        pg_load::Source::Path(&path),
+        &pg_load::LoadOptions::default(),
+    )
+    .expect("the FieldWorks fixture loads");
+    Session::open(
+        loaded.grammar,
+        GrammarSource {
+            semantic_hash: "cd".repeat(32),
+            writing_system_digest: None,
+        },
+        EngineConfig::cli(),
+        LoadReport::default(),
+    )
+}
+
+/// #1393: every affix of a FieldWorks reading is named by its authored key, never by an empty string.
+#[test]
+fn a_fieldworks_reading_names_every_affix_by_its_authored_key() {
+    let session = fieldworks_session();
+    let answer = ask(
+        &session,
+        "stems",
+        json!({"words": ["tatét", "tadét", "tatéd", "tadéd", "tattd", "tadd"]}),
+    );
+    let mut affixed = 0;
+    for result in answer["results"].as_array().unwrap() {
+        for choice in result["choices"].as_array().unwrap_or(&Vec::new()) {
+            let parse = &choice["parse"];
+            let root = parse["rootIndex"].as_u64().map(|i| i as usize);
+            for (at, morpheme) in parse["morphemes"].as_array().unwrap().iter().enumerate() {
+                if Some(at) == root {
+                    continue;
+                }
+                affixed += 1;
+                let key = morpheme.as_str().unwrap();
+                assert!(
+                    key.len() == 36 && key.matches('-').count() == 4,
+                    "an affix key is the MSA GUID, got {key:?}: {result}"
+                );
+            }
+        }
+    }
+    assert!(
+        affixed > 0,
+        "the fixture must yield an affixed reading: {answer}"
+    );
 }

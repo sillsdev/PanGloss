@@ -382,6 +382,7 @@ function Get-TestSourceCrateSpecs {
             'screen_stop.rs'
             'segment.rs'
             'stems.rs'
+            'stems_rank.rs'
             'suggest.rs'
             'suggest_marks.rs'
             'suggest_order_golden.rs'

@@ -201,6 +201,7 @@ fn push_root_entry(g: &mut Grammar, partial: bool) -> AllomorphId {
             is_pattern: false,
         }],
         family: None,
+        lexeme_morph_type: None,
     });
     allo_id
 }
