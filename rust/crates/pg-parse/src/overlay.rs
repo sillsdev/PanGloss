@@ -68,6 +68,8 @@ pub(crate) struct Wildcards {
     pub(crate) max_synthesis: usize,
     /// The stems the caller can offer; a reading of any other stem never counts toward `settle`.
     pub(crate) stem_filter: Option<StemFilter>,
+    /// Which stem texts that keep a segment an unapplied deletion rule may reinsert are worth trying; without it none is tried.
+    pub(crate) hidden_stem: Option<StemFilter>,
 }
 
 /// Which wildcard stems the caller offers, as spelled in the reading's root.
@@ -120,6 +122,7 @@ impl SuppliedRootOverlay {
             roots: roots.iter().map(SuppliedRoot::to_data).collect(),
             max_synthesis,
             stem_filter: None,
+            hidden_stem: None,
         };
         Ok(self)
     }
@@ -129,6 +132,16 @@ impl SuppliedRootOverlay {
     #[must_use]
     pub fn offering(mut self, offers: impl Fn(&str) -> bool + Send + Sync + 'static) -> Self {
         self.wildcards.stem_filter = Some(StemFilter(std::sync::Arc::new(offers)));
+        self
+    }
+
+    /// Also tries, for an analysis word with segments an unapplied deletion rule may reinsert, the stems that keep some of them, when `plausible` accepts the stem's text.
+    #[must_use]
+    pub fn keeping_hidden_when(
+        mut self,
+        plausible: impl Fn(&str) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.wildcards.hidden_stem = Some(StemFilter(std::sync::Arc::new(plausible)));
         self
     }
 

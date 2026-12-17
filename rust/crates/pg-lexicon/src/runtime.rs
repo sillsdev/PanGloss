@@ -332,8 +332,15 @@ impl SuppliedLexiconRuntime {
             .and_then(|overlay| overlay.with_wildcards(&self.grammar, wildcards, max_synthesis))
             .map(|overlay| {
                 let grammar = Arc::clone(&self.grammar);
+                let shape = self.stem_shape();
+                let min_share: f64 = std::env::var("PG_HID_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
                 // A reading's stem is the engine's own segments, already NFD.
-                overlay.offering(move |stem| crate::validate_shape(&grammar, stem).is_ok())
+                overlay
+                    .offering(move |stem| crate::validate_shape(&grammar, stem).is_ok())
+                    .keeping_hidden_when(move |stem| {
+                        use unicode_normalization::UnicodeNormalization;
+                        stem.nfc().last().is_some_and(|last| shape.ends_roots(last, min_share))
+                    })
             })
             .map_err(|message| error("invalid_overlay", message))?;
         // The base parser of this revision compiled the rule cache; the wildcard parser reads the same one.
