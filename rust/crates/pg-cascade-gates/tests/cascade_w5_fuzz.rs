@@ -247,6 +247,28 @@ fn the_known_budget_stops_are_still_budget_stops() {
     );
 }
 
+/// Seed 413535 "aspapa" falls back to a coarser suffix cut when cut=1 overruns (#1402).
+#[test]
+fn seed_413535_aspapa_decides_via_prepass_ladder() {
+    let cfg = GateConfig {
+        start: 413_535,
+        seeds: 1,
+        stride: 1,
+        min_inbound_grammars_per_feature: 0,
+        min_applied_words_per_feature: 0,
+        min_wide_compared: 0,
+        only_words: Some(vec!["aspapa".to_string()]),
+        ..GateConfig::from_env()
+    };
+    let report = run(&cfg, CascadeCandidate::build);
+    assert_green(&report);
+    assert!(
+        report.allowed.is_empty(),
+        "unexpected allowed: {:?}",
+        report.allowed
+    );
+}
+
 #[test]
 fn every_admitted_grammar_has_a_complete_accounting() {
     let cfg = GateConfig {

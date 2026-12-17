@@ -1022,6 +1022,66 @@ fn prepass_overrun_falls_back_and_never_incomplete_c51() {
     assert_eq!(report.prepass, PrepassUsed::Suffix(0));
 }
 
+#[test]
+fn prepass_ladder_builds_expected_cuts_and_bounds_total_steps() {
+    assert_eq!(PrepassPlan::ladder(0).cuts, Vec::<usize>::new());
+    assert_eq!(PrepassPlan::ladder(1).cuts, Vec::<usize>::new());
+    assert_eq!(PrepassPlan::ladder(2).cuts, vec![1]);
+    assert_eq!(PrepassPlan::ladder(5).cuts, vec![1, 2, 3, 4]);
+
+    // 20-layer stack: halving stops once steps hit 0, keeping total pre-pass steps below 2 * budget.steps.
+    let fan = simple(
+        1,
+        &[0],
+        vec![
+            arc(0, RIn::Tok(0), ROut::Tok(0), 0, &[]),
+            arc(0, RIn::Tok(1), ROut::Tok(0), 0, &[]),
+        ],
+    );
+    let deep = Fixture::new(vec![fan; 20], 2);
+    let step_cap = 16;
+    let Outcome::Complete { report, .. } = deep.run(&[0, 0, 0, 0, 0], |r| {
+        r.prepass = PrepassPlan::ladder(20);
+        r.prepass.budget.steps = step_cap;
+    }) else {
+        panic!("deep stack must still complete after pre-pass stops")
+    };
+    assert_eq!(report.prepass, PrepassUsed::None);
+    assert_eq!(report.prepass_attempts_overrun, 5);
+    assert!(
+        report.prepass_steps < 2 * step_cap,
+        "total pre-pass steps {} reached {}",
+        report.prepass_steps,
+        2 * step_cap
+    );
+
+    // When cut 1 overruns, the ladder falls back to a coarser cut that fits and keeps the graph.
+    let f = wide();
+    let word = [0, 1, 1, 0];
+    let (g0, rep1) = f.graph(&word);
+    let Outcome::Complete { report: rep2, .. } = f.run(&word, |r| {
+        r.prepass.cuts = vec![2];
+    }) else {
+        panic!("cut 2 must complete")
+    };
+    let mid_cap = rep1.prepass_steps - 1;
+    assert!(
+        rep2.prepass_steps <= mid_cap / 2,
+        "cut 1 ({}) vs cut 2 ({}) not separated enough",
+        rep1.prepass_steps,
+        rep2.prepass_steps
+    );
+    let Outcome::Complete { graph, report } = f.run(&word, |r| {
+        r.prepass = PrepassPlan::ladder(3);
+        r.prepass.budget.steps = mid_cap;
+    }) else {
+        panic!("fallback must complete")
+    };
+    assert_eq!(graph, g0);
+    assert_eq!(report.prepass, PrepassUsed::Suffix(2));
+    assert_eq!(report.prepass_attempts_overrun, 1);
+}
+
 /// C65: the pre-pass is never charged to the word, so a run with one completes at the same limits.
 #[test]
 fn prepass_is_not_charged_to_the_word_c65() {
