@@ -232,6 +232,7 @@ impl Search<'_> {
             verified: self.verified,
             screened_out: self.screened_out,
             candidates_made: self.made,
+            weights: self.weights.used(),
         }
     }
 

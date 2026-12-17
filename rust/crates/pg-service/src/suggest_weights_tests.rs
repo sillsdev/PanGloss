@@ -259,3 +259,15 @@ fn zero_nats_weigh_nothing() {
     assert!(SuggestWeights::default_weights().counts_weigh());
     assert!(!held_with("units_per_nat = 0.05", "units_per_nat = 0.0").counts_weigh());
 }
+
+#[test]
+fn sha_is_lowercase_sha256_of_raw_toml_bytes() {
+    let default = SuggestWeights::default_weights();
+    let expected = format!("{:x}", Sha256::digest(DEFAULT.as_bytes()));
+    assert_eq!(default.sha(), expected);
+    assert_eq!(default.sha().len(), 64);
+    let with_comment = format!("{DEFAULT}\n# extra comment\n");
+    let loaded = SuggestWeights::from_text(&with_comment).unwrap();
+    assert_eq!(loaded.id(), default.id());
+    assert_ne!(loaded.sha(), default.sha());
+}

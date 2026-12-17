@@ -5713,6 +5713,14 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "weights": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/SuggestWeightsUsed"
+            }
+          ],
+          "description": "Which `pangloss-suggest-weights/v1` file ranked this group (`language` tag and lowercase hex SHA-256 of its raw TOML bytes)."
         }
       },
       "required": [
@@ -5723,7 +5731,8 @@
         "complete",
         "candidatesTried",
         "verified",
-        "screenedOut"
+        "screenedOut",
+        "weights"
       ],
       "type": "object"
     },
@@ -5776,6 +5785,24 @@
           "type": "string"
         }
       ]
+    },
+    "SuggestWeightsUsed": {
+      "description": "Which `pangloss-suggest-weights/v1` file ranked a `suggest` group: its `language` tag (`\"default\"` for the built-in default) and the lowercase hex SHA-256 of its raw TOML bytes.",
+      "properties": {
+        "language": {
+          "description": "The `language` key of the weights file used (for example `\"default\"`, a shipped per-language tag, or a custom file's tag).",
+          "type": "string"
+        },
+        "sha": {
+          "description": "Lowercase hex SHA-256 of the raw TOML bytes of the weights file used.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "language",
+        "sha"
+      ],
+      "type": "object"
     },
     "Suggestion": {
       "description": "One suggestion: a word the grammar accepts.",

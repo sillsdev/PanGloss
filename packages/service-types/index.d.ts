@@ -2041,6 +2041,10 @@ export interface SuggestGroup {
    * Candidates asked of the word verdict.
    */
   verified: number;
+  /**
+   * Which `pangloss-suggest-weights/v1` file ranked this group (`language` tag and lowercase hex SHA-256 of its raw TOML bytes).
+   */
+  weights: SuggestWeightsUsed;
 }
 /**
  * One suggestion: a word the grammar accepts.
@@ -2067,6 +2071,19 @@ export interface Suggestion {
    * The suggested word, in NFC.
    */
   word: string;
+}
+/**
+ * Which `pangloss-suggest-weights/v1` file ranked a `suggest` group: its `language` tag (`"default"` for the built-in default) and the lowercase hex SHA-256 of its raw TOML bytes.
+ */
+export interface SuggestWeightsUsed {
+  /**
+   * The `language` key of the weights file used (for example `"default"`, a shipped per-language tag, or a custom file's tag).
+   */
+  language: string;
+  /**
+   * Lowercase hex SHA-256 of the raw TOML bytes of the weights file used.
+   */
+  sha: string;
 }
 /**
  * The answer to proposals: one result per word asked, in input order.
