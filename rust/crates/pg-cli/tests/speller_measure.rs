@@ -81,6 +81,40 @@ enum Part {
     Report,
 }
 
+/// The label of the counts arm that keeps the default weights.
+const DEFAULT_WEIGHTS: &str = "default weights";
+
+/// The weights each counts arm sends: the default (no file), then every named file in order. Several files in one run are scored on the same typos (#1384).
+fn counts_weight_variants(files: &[PathBuf]) -> Vec<Option<PathBuf>> {
+    std::iter::once(None)
+        .chain(files.iter().cloned().map(Some))
+        .collect()
+}
+
+/// Checks `SPELLER_MEASURE_WEIGHTS` before any split, sampling, or counts build: requires counts, existing files, and unique basenames (#1384).
+fn validate_counts_weights(cfg: &CountsCfg) {
+    if cfg.weights.is_empty() {
+        return;
+    }
+    assert!(
+        cfg.split.is_some() || cfg.counts_from.is_some(),
+        "SPELLER_MEASURE_WEIGHTS requires SPELLER_MEASURE_SPLIT or SPELLER_MEASURE_COUNTS_FROM"
+    );
+    let mut seen = HashSet::new();
+    for w in &cfg.weights {
+        assert!(w.is_file(), "weights file does not exist: {}", w.display());
+        let base = w
+            .file_name()
+            .unwrap_or_else(|| panic!("weights path has no file name: {}", w.display()))
+            .to_os_string();
+        assert!(
+            seen.insert(base.clone()),
+            "duplicate weights file basename: {}",
+            base.to_string_lossy()
+        );
+    }
+}
+
 /// The counts arm (#1389): the same requests with and without a morpheme-stats document, and with a given weights file. The document is whatever the binary under test writes and reads, so the harness does not depend on its version.
 #[derive(Clone, Debug)]
 struct CountsCfg {
@@ -96,8 +130,10 @@ struct CountsCfg {
     part: Part,
     /// A ready counts document, used instead of building one from the training part.
     counts_from: Option<PathBuf>,
-    /// A `pangloss-suggest-weights/v1` file sent with the counts arm's requests; the arm without counts keeps the default.
-    weights: Option<PathBuf>,
+    /// `pangloss-suggest-weights/v1` files (`SPELLER_MEASURE_WEIGHTS`, comma separated). Each one is its own counts arm, all scored on the same typos, next to the counts arm that keeps the default weights, so a grid of weights costs one typo generation (#1384).
+    weights: Vec<PathBuf>,
+    /// The counts arms also send the keyboard `costTable` (`SPELLER_MEASURE_COUNTS_TABLE`, #1384): the weight `units_per_nat` is invisible without a table, which gives edits different prices.
+    counts_table: bool,
     /// Where the training text and counts document are written; the run's output directory when absent.
     dir: Option<PathBuf>,
 }
@@ -111,7 +147,8 @@ impl Default for CountsCfg {
             tune_pct: 25,
             part: Part::Report,
             counts_from: None,
-            weights: None,
+            weights: Vec::new(),
+            counts_table: false,
             dir: None,
         }
     }
@@ -135,7 +172,16 @@ impl CountsCfg {
                 }
             },
             counts_from: var("SPELLER_MEASURE_COUNTS_FROM").map(PathBuf::from),
-            weights: var("SPELLER_MEASURE_WEIGHTS").map(PathBuf::from),
+            weights: var("SPELLER_MEASURE_WEIGHTS")
+                .map(|v| {
+                    v.split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(PathBuf::from)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            counts_table: num("SPELLER_MEASURE_COUNTS_TABLE", 0) != 0,
             dir: None,
         }
     }
@@ -254,6 +300,26 @@ fn build_counts_doc(project: &Path, train: &[(String, u64)], dir: &Path, name: &
     doc
 }
 
+/// One line per population of recorded misspellings: how many are one, two and three or more edits from the correct word (#1384).
+fn edit_shares_info() -> &'static std::sync::Mutex<Vec<String>> {
+    static INFO: OnceLock<std::sync::Mutex<Vec<String>>> = OnceLock::new();
+    INFO.get_or_init(Default::default)
+}
+
+/// The counts of one, two and three-or-more-edit recorded misspellings.
+fn edit_tiers(cases: &[Case]) -> [usize; 3] {
+    let mut c = [0usize; 3];
+    for case in cases {
+        if let Some((typo, _)) = &case.recorded {
+            let d = osa(&units(&case.original), &units(typo));
+            if d > 0 {
+                c[d.clamp(1, 3) - 1] += 1;
+            }
+        }
+    }
+    c
+}
+
 /// Facts about the counts runs, printed in the report header: figures only.
 fn counts_info() -> &'static std::sync::Mutex<Vec<String>> {
     static INFO: OnceLock<std::sync::Mutex<Vec<String>>> = OnceLock::new();
@@ -324,18 +390,41 @@ fn adjacency() -> &'static HashMap<String, HashMap<char, Vec<char>>> {
     })
 }
 
-/// The units a slip from `from` reaches on `layout`: each neighbour of its base key, carrying the marks of `from` (a mark is typed after the base, so a slip of the base keeps it). Only the base key slips; a slip of a vowel sign on its own key is not modelled.
+/// One key from the adjacency fixture as a unit in NFD when it is a single unit (such as `á` or `š` on `se`), else verbatim (such as Tamil `ஔ`, whose NFD is two units).
+fn key_unit(c: char) -> String {
+    let s = c.to_string();
+    let u = units(&s);
+    if u.len() == 1 {
+        u.into_iter().next().unwrap()
+    } else {
+        s
+    }
+}
+
+/// The units a slip from `from` reaches on `layout`: if the unit itself is a key on `layout` (in NFC, since `units` stores NFD), each neighbour of that key; else each neighbour of its base key carrying the marks of `from`.
 fn adjacent_pool(layout: &str, from: Option<&str>) -> Vec<(String, u32)> {
     let Some(from) = from else { return Vec::new() };
+    let table = &adjacency()[layout];
+    let nfc_lower: String = from.nfc().flat_map(char::to_lowercase).collect();
+    let mut nfc_chars = nfc_lower.chars();
+    if let (Some(key), None) = (nfc_chars.next(), nfc_chars.next()) {
+        if let Some(near) = table.get(&key) {
+            return near.iter().map(|&n| (key_unit(n), 1)).collect();
+        }
+    }
     let mut chars = from.chars();
     let Some(base) = chars.next() else {
         return Vec::new();
     };
     let marks: String = chars.collect();
     let base = base.to_lowercase().next().unwrap_or(base);
-    adjacency()[layout]
+    table
         .get(&base)
-        .map(|near| near.iter().map(|n| (format!("{n}{marks}"), 1)).collect())
+        .map(|near| {
+            near.iter()
+                .map(|&n| (format!("{}{marks}", key_unit(n)), 1))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -351,16 +440,30 @@ fn tamil99_pool(from: Option<&str>, _alphabet: &[String]) -> Vec<(String, u32)> 
     adjacent_pool("tamil99", from)
 }
 
-/// The pool the `keyboard` stream uses: the named layout, else Tamil99 for a `tam` grammar and QWERTY for any other.
+fn se_pool(from: Option<&str>, _alphabet: &[String]) -> Vec<(String, u32)> {
+    adjacent_pool("se", from)
+}
+
+/// The layout a language types on when `SPELLER_MEASURE_KEYBOARD` names none: Tamil99 for `tam`, Northern Sami (`se`, #1384) for `sme`, QWERTY otherwise.
+fn default_layout(lang: &str) -> &'static str {
+    match lang {
+        "tam" => "tamil99",
+        "sme" => "se",
+        _ => "qwerty",
+    }
+}
+
+/// The pool the `keyboard` stream uses: the named layout, else the language's default layout (`default_layout`).
 fn keyboard_pool(cfg: &Config, lang: &str) -> SubstitutionPool {
     match cfg
         .keyboard
         .as_deref()
-        .unwrap_or(if lang == "tam" { "tamil99" } else { "qwerty" })
+        .unwrap_or_else(|| default_layout(lang))
     {
         "qwerty" => qwerty_pool,
         "azerty" => azerty_pool,
         "tamil99" => tamil99_pool,
+        "se" => se_pool,
         other => panic!("unknown keyboard layout {other:?}"),
     }
 }
@@ -982,7 +1085,7 @@ struct Arm {
     weights: Option<PathBuf>,
 }
 
-/// Counts one answer into the tier of its arm.
+/// Counts one answer into the tier of its arm; panics immediately on a `serve` error reply.
 fn record(
     tier: &mut Tier,
     a: &Value,
@@ -991,6 +1094,11 @@ fn record(
     tag: Option<&str>,
     typo_index: usize,
 ) {
+    assert_ne!(
+        a["type"], "error",
+        "suggest returned error (code={}, message={})",
+        a["code"], a["message"]
+    );
     let Some(group) = a["results"].get(0) else {
         tier.skipped += 1;
         return;
@@ -1138,20 +1246,48 @@ fn run_tier(
 
 /// The keyboard cost table for the layout the `keyboard` stream types on, built by `pg-keyboard`, and its `source`. `None` for Tamil99: no Tamil99 table exists yet, so a `tam` grammar has no table arm (the stream's typist is independent of the builder either way).
 fn keyboard_table(cfg: &Config, lang: &str) -> Option<(Value, String)> {
-    let layout =
-        match cfg
-            .keyboard
-            .as_deref()
-            .unwrap_or(if lang == "tam" { "tamil99" } else { "qwerty" })
-        {
-            "qwerty" => "en-windows",
-            "azerty" => "fr-windows",
-            _ => return None,
-        };
+    let layout = match cfg
+        .keyboard
+        .as_deref()
+        .unwrap_or_else(|| default_layout(lang))
+    {
+        "qwerty" => "en-windows".to_string(),
+        "azerty" => "fr-windows".to_string(),
+        "se" => pg_keyboard::layout_for_language("se")?.id,
+        _ => return None,
+    };
     let table =
-        pg_keyboard::build_cost_table(&pg_keyboard::layout(layout).expect("embedded layout"));
+        pg_keyboard::build_cost_table(&pg_keyboard::layout(&layout).expect("embedded layout"));
     let source = table.source.clone();
     Some((serde_json::to_value(table).unwrap(), source))
+}
+
+/// The label for an optional weights file: its basename, or `DEFAULT_WEIGHTS`.
+fn weights_label(w: Option<&Path>) -> String {
+    w.and_then(Path::file_name)
+        .map_or(DEFAULT_WEIGHTS.to_string(), |f| f.to_string_lossy().into())
+}
+/// Probes a `serve` session with optional weights and table using `"a"` so malformed inputs fail before sampling or scoring.
+fn probe_suggest_options(
+    serve: &mut Serve,
+    weights: Option<&Path>,
+    table: Option<&Value>,
+    context: &str,
+) {
+    let mut req = json!({"op":"suggest","word":"a","maxEdits":1,"timeoutMs":10000});
+    if let Some(t) = table {
+        req["costTable"] = t.clone();
+    }
+    if let Some(w) = weights {
+        req["suggestWeightsPath"] = json!(w.to_string_lossy());
+    }
+    let resp = serve.ask(req);
+    assert!(
+        resp["type"] != "error" && resp["results"].get(0).is_some(),
+        "{context} (code={}, message={})",
+        resp["code"],
+        resp["message"]
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1165,6 +1301,7 @@ fn measure(
     real: Option<&[RealTypo]>,
     lang: &str,
 ) -> Vec<GrammarRow> {
+    validate_counts_weights(&cfg.counts);
     let split = cfg
         .counts
         .split
@@ -1179,6 +1316,20 @@ fn measure(
     let load_start = load_one_minute();
     let mut rng = Rng(cfg.seed);
     let mut serve = Serve::start(project);
+    let probe_table = cfg
+        .counts
+        .counts_table
+        .then(|| keyboard_table(cfg, lang).map(|(t, _)| t))
+        .flatten();
+    for w in &cfg.counts.weights {
+        let label = weights_label(Some(w));
+        probe_suggest_options(
+            &mut serve,
+            Some(w),
+            probe_table.as_ref(),
+            &format!("{name}: weights probe failed for {label}"),
+        );
+    }
     let mut accepted: Vec<(String, bool)> = Vec::new();
     // The accepted held-out words of each population, in the order drawn.
     let mut pools: Vec<(&str, Vec<String>)> = Vec::new();
@@ -1309,10 +1460,27 @@ fn measure(
             _ => Vec::new(),
         }
     };
+    let record_edit_shares = |label: &str, recorded: &[Case]| {
+        let tiers = edit_tiers(recorded);
+        let total: usize = tiers.iter().sum();
+        if total == 0 {
+            return;
+        }
+        edit_shares_info().lock().unwrap().push(format!(
+            "| {name} | {label} | {total} | {} ({}) | {} ({}) | {} ({}) |",
+            tiers[0],
+            pct(tiers[0], total),
+            tiers[1],
+            pct(tiers[1], total),
+            tiers[2],
+            pct(tiers[2], total)
+        ));
+    };
     // One population per row group: the whole sample, or the held-out words with and without a training token.
     let populations: Vec<(String, Vec<Case>, Vec<Case>)> = match &split {
         None => {
             let recorded = recorded_of(&|_| true, &mut serve);
+            record_edit_shares("all", &recorded);
             vec![(String::new(), generated_of(&originals), recorded)]
         }
         Some(s) => [("unseen", &s.unseen), ("seen", &s.seen)]
@@ -1321,6 +1489,7 @@ fn measure(
                 let members: HashSet<&str> = words.iter().map(String::as_str).collect();
                 let recorded = recorded_of(&|w| members.contains(w), &mut serve);
                 let drawn = pools.iter().find(|(l, _)| *l == label).unwrap();
+                record_edit_shares(label, &recorded);
                 println!(
                     "{name}: split {label}: {} generated targets, {} recorded targets",
                     drawn.1.len(),
@@ -1428,12 +1597,23 @@ fn measure(
         });
     }
     if let Some(doc) = &counts_doc {
-        arms.push(Arm {
-            baseline: false,
-            table: None,
-            counts: Some(doc.clone()),
-            weights: cfg.counts.weights.clone(),
-        });
+        let table = if cfg.counts.counts_table {
+            let t = keyboard_table(cfg, lang);
+            if t.is_none() {
+                println!("{name}: counts arms send no table, there is no table for this keyboard");
+            }
+            t
+        } else {
+            None
+        };
+        for weights in counts_weight_variants(&cfg.counts.weights) {
+            arms.push(Arm {
+                baseline: false,
+                table: table.clone(),
+                counts: Some(doc.clone()),
+                weights,
+            });
+        }
     }
     // One serve per arm, so no arm's word verdicts warm another's: a shared session lets whichever arm asks first pay for every verification and the rest read them from the verdict cache.
     let mut arm_serves: Vec<Serve> = arms.iter().map(|_| Serve::start(project)).collect();
@@ -1460,6 +1640,15 @@ fn measure(
                 }
                 std::thread::sleep(std::time::Duration::from_millis(500));
             }
+        }
+        if arm.weights.is_some() || arm.table.is_some() {
+            let label = weights_label(arm.weights.as_deref());
+            probe_suggest_options(
+                arm_serve,
+                arm.weights.as_deref(),
+                arm.table.as_ref().map(|(t, _)| t),
+                &format!("{name}: arm probe failed for {label}"),
+            );
         }
     }
     let mut rows = Vec::new();
@@ -1518,11 +1707,10 @@ fn measure(
                     baseline: arm.baseline,
                     table: arm.table.as_ref().map(|(_, source)| source.clone()),
                     counts: arm.counts.as_ref().map(|_| {
-                        cfg.counts
-                            .weights
+                        arm.weights
                             .as_ref()
                             .and_then(|w| w.file_name())
-                            .map_or("default weights".to_string(), |f| {
+                            .map_or(DEFAULT_WEIGHTS.to_string(), |f| {
                                 format!("weights {}", f.to_string_lossy())
                             })
                     }),
@@ -1585,7 +1773,8 @@ fn main_commit() -> String {
 /// What marks a row that is not the main run.
 fn arm_label(r: &GrammarRow) -> String {
     let arm = match (&r.table, &r.counts, r.baseline) {
-        (Some(source), _, _) => format!(" [table {source}]"),
+        (Some(source), Some(weights), _) => format!(" [table {source}, counts, {weights}]"),
+        (Some(source), None, _) => format!(" [table {source}]"),
         (None, Some(weights), _) => format!(" [counts, {weights}]"),
         (None, None, true) => " [phonetic: false]".to_string(),
         (None, None, false) => String::new(),
@@ -1629,8 +1818,7 @@ fn paired_row(name: &str, stream: &str, edits: &str, a: &Tier, b: &Tier) -> Stri
         percentile(&v, 0.5)
     };
     let (p50a, p50b) = (p50(a), p50(b));
-    let stopped = |t: &Tier| (t.deadline + t.work_cap) as f64 / t.n.max(1) as f64;
-    let judged = stopped(a) < 0.02 && stopped(b) < 0.02;
+    let judged = is_judged(a, b);
     let per = |sum: u64, t: &Tier| sum / t.n.max(1) as u64;
     let tried = format!(
         "{} / {}, verified {} / {}",
@@ -1658,7 +1846,10 @@ fn paired_row(name: &str, stream: &str, edits: &str, a: &Tier, b: &Tier) -> Stri
 /// For each run with a table, its numbers beside the same grammar, stream and edits without one: top-1, top-5, p50 and the deadline rate of both arms, which the arms measured request by request.
 fn table_comparison(rows: &[GrammarRow]) -> String {
     let mut out = String::new();
-    for with in rows.iter().filter(|r| r.table.is_some()) {
+    for with in rows
+        .iter()
+        .filter(|r| r.table.is_some() && r.counts.is_none())
+    {
         let Some(without) = rows.iter().find(|r| {
             r.name == with.name
                 && r.stream == with.stream
@@ -1694,7 +1885,10 @@ fn table_comparison(rows: &[GrammarRow]) -> String {
         return out;
     }
     out += "\n### Paired differences, with table minus without\n\n| grammar | stream | edits | paired typos | top-1 diff pts (95% CI) | top-1 SE of each arm | top-5 gained / lost | p50 change | stopped on deadline or work cap (without / with) | edits made per request (with) | tried per request (without / with) | judged |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n";
-    for with in rows.iter().filter(|r| r.table.is_some()) {
+    for with in rows
+        .iter()
+        .filter(|r| r.table.is_some() && r.counts.is_none())
+    {
         let Some(without) = rows.iter().find(|r| {
             r.name == with.name
                 && r.stream == with.stream
@@ -1716,7 +1910,7 @@ fn table_comparison(rows: &[GrammarRow]) -> String {
         }
     }
     format!(
-        "\n## Keyboard cost table against none\n\nEach typo was asked of every arm back to back, in rotating order, each arm in its own `serve` session (a shared session lets the arm that asks first pay for every verification and the rest read them from the verdict cache),  once without a `costTable` and once with the table of the layout the `keyboard` stream types on (QWERTY: en-windows; AZERTY: fr-windows; no table for Tamil99). Judge a row only when both deadline rates are about 0%: a search the deadline cut short loses candidates in a load-dependent way.\n\n| grammar | stream | edits | typos | top-1 without | top-1 with | top-5 without | top-5 with | p50 ms without | p50 ms with | p50 change | deadline without | deadline with |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n{out}"
+        "\n## Keyboard cost table against none\n\nEach typo was asked of every arm back to back, in rotating order, each arm in its own `serve` session (a shared session lets the arm that asks first pay for every verification and the rest read them from the verdict cache), once without a `costTable` and once with the table of the layout the `keyboard` stream types on (QWERTY: en-windows; AZERTY: fr-windows; Northern Sami: se-windows; no table for Tamil99). Judge a row only when both deadline rates are about 0%: a search the deadline cut short loses candidates in a load-dependent way.\n\n| grammar | stream | edits | typos | top-1 without | top-1 with | top-5 without | top-5 with | p50 ms without | p50 ms with | p50 change | deadline without | deadline with |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n{out}"
     )
 }
 
@@ -1757,8 +1951,12 @@ fn counts_comparison(rows: &[GrammarRow]) -> String {
             continue;
         };
         let stream = format!(
-            "{}{}",
+            "{}{}{}",
             with.stream.label(),
+            match &with.table {
+                Some(source) => format!(" [table {source}, {}]", with.counts.as_deref().unwrap()),
+                None => format!(" [{}]", with.counts.as_deref().unwrap()),
+            },
             if with.population.is_empty() {
                 String::new()
             } else {
@@ -1819,8 +2017,119 @@ fn counts_comparison(rows: &[GrammarRow]) -> String {
         return String::new();
     }
     format!(
-        "\n## Counts against none (#1389)\n\nArm A has no counts. Arm B holds the counts document and, when named, the weights file; every other request field is the same. Each typo was asked of every arm back to back, in rotating order, each arm in its own `serve` session started and warmed before the first measured request. `top-1` and `top-5` are counts of typos with the target at rank 1 or in the first 5, with the percentage of that arm's answered typos. In the paired columns the first number is the typos that hit with counts and missed without (better), the second the reverse (worse), then the 95% interval of the mean difference in points (B minus A), then the mean. `no answer` is requests that returned no suggestion. Times are per request.\n\n| grammar | stream | edits | paired typos | A top-1 | B top-1 | A top-5 | B top-5 | top-1 better / worse (95% CI), diff | top-5 better / worse (95% CI), diff | no answer A / B | p50 ms A / B | p95 ms A / B |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n{lines}\n### Smallest difference each sample could show\n\nPoints of true top-1 or top-5 difference that a paired sample of this size and this discordance would detect with 95% confidence and 80% power: `2.8 * sqrt(discordant share / n)`.\n\n| grammar | stream | edits | paired typos | top-1 | top-5 |\n|---|---|---|---|---|---|\n{detectable}"
+        "\n## Counts against none (#1389)\n\nArm A has no counts and no keyboard cost table. Arm B holds the counts document, any named weights file, and (when `SPELLER_MEASURE_COUNTS_TABLE=1`) the keyboard `costTable`; every other request field is the same. Each typo was asked of every arm back to back, in rotating order, each arm in its own `serve` session started and warmed before the first measured request. `top-1` and `top-5` are counts of typos with the target at rank 1 or in the first 5, with the percentage of that arm's answered typos. In the paired columns the first number is the typos that hit with counts and missed without (better), the second the reverse (worse), then the 95% interval of the mean difference in points (B minus A), then the mean. `no answer` is requests that returned no suggestion. Times are per request.\n\n| grammar | stream | edits | paired typos | A top-1 | B top-1 | A top-5 | B top-5 | top-1 better / worse (95% CI), diff | top-5 better / worse (95% CI), diff | no answer A / B | p50 ms A / B | p95 ms A / B |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n{lines}\n### Smallest difference each sample could show\n\nPoints of true top-1 or top-5 difference that a paired sample of this size and this discordance would detect with 95% confidence and 80% power: `2.8 * sqrt(discordant share / n)`.\n\n| grammar | stream | edits | paired typos | top-1 | top-5 |\n|---|---|---|---|---|---|\n{detectable}"
     )
+}
+
+/// The one-edit and two-edit shares of the recorded misspellings that were drawn, as a table: figures only. They set the mix of a mixed-tier test of `edit2_offset` (#1384).
+fn edit_shares_table() -> String {
+    let info = edit_shares_info().lock().unwrap();
+    if info.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n## Edit tiers of the recorded misspellings (#1384)\n\nRecorded misspellings drawn for the run, by optimal-string-alignment distance from the correct word.\n\n| grammar | population | recorded | one edit | two edits | three or more |\n|---|---|---|---|---|---|\n{}\n",
+        info.join("\n")
+    )
+}
+
+/// True when neither arm stopped on deadline or work cap for 2% or more of its requests.
+fn is_judged(a: &Tier, b: &Tier) -> bool {
+    let stopped = |t: &Tier| (t.deadline + t.work_cap) as f64 / t.n.max(1) as f64;
+    stopped(a) < 0.02 && stopped(b) < 0.02
+}
+
+/// The per-row weights verdicts (#1384): each weights file against the counts arm with the default weights, same typos, same table.
+fn weights_verdicts(rows: &[GrammarRow], part: Part) -> String {
+    let mut out = String::new();
+    let paired_cell = |p: (usize, usize, f64, f64, f64, f64)| {
+        format!(
+            "{} / {} ({:+.1} to {:+.1}), {:+.1} [{:.1}]",
+            p.0, p.1, p.3, p.4, p.2, p.5
+        )
+    };
+    for with in rows
+        .iter()
+        .filter(|r| r.counts.as_deref().is_some_and(|c| c != DEFAULT_WEIGHTS))
+    {
+        let Some(base) = rows.iter().find(|r| {
+            r.name == with.name
+                && r.stream == with.stream
+                && r.population == with.population
+                && r.table == with.table
+                && r.counts.as_deref() == Some(DEFAULT_WEIGHTS)
+        }) else {
+            continue;
+        };
+        for (label, a, b) in [("1", &base.e1, &with.e1), ("2", &base.e2, &with.e2)] {
+            if a.n == 0 || b.n == 0 {
+                continue;
+            }
+            let (ha, hb) = (hits(a), hits(b));
+            let mut idx: Vec<usize> = ha.keys().filter(|k| hb.contains_key(k)).copied().collect();
+            if idx.is_empty() {
+                continue;
+            }
+            idx.sort_unstable();
+            let col = |h: &std::collections::HashMap<usize, (bool, bool)>, five: bool| {
+                idx.iter()
+                    .map(|i| if five { h[i].1 } else { h[i].0 })
+                    .collect::<Vec<_>>()
+            };
+            let top1 = paired_counts(&col(&ha, false), &col(&hb, false));
+            let top5 = paired_counts(&col(&ha, true), &col(&hb, true));
+            let (decision, verdict) = if is_judged(a, b) {
+                verdict(part, top1.2, top1.3, top1.5, top5.2, top5.5)
+            } else {
+                (
+                    if part == Part::Report {
+                        "report"
+                    } else {
+                        "tune"
+                    },
+                    "INCONCLUSIVE (deadline/work cap >= 2%)",
+                )
+            };
+            out += &format!(
+                "| {} | {}{} | {label} | {} | {} | {} | {} | {decision} | {verdict} |\n",
+                with.name,
+                with.stream.label(),
+                if with.population.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({} words)", with.population)
+                },
+                with.counts.as_deref().unwrap(),
+                idx.len(),
+                paired_cell(top1),
+                paired_cell(top5),
+            );
+        }
+    }
+    if out.is_empty() {
+        return out;
+    }
+    format!(
+        "\n## Weights verdicts (#1384)\n\nPer-row comparison of each weights file against the counts arm with the default weights (same typos, same table). Each paired column gives better / worse, the 95% interval of the mean difference in points, the mean, and the row's smallest detectable difference `[MDD]`. **Rule (per row): a row emits `VERDICT SHIP` only on the report split when neither arm stopped on deadline or work cap for 2% or more of its requests (else `INCONCLUSIVE`), its top-1 gain is at least one MDD (95% paired interval excludes 0), and its top-5 is not worse by more than one top-5 MDD.** On the tune split a row only names a candidate. Cross-cell tie-breaking nearest the default (within one MDD of the best) and the `keyboard` + `real` gate are applied when comparing rows in the sweep report.\n\n| grammar | stream | edits | arm | paired typos | top-1 better / worse (95% CI), diff [MDD] | top-5 better / worse (95% CI), diff [MDD] | split | verdict |\n|---|---|---|---|---|---|---|---|---|\n{out}"
+    )
+}
+
+/// The verdict of one row: the split it was read on, and ship/hold on report or candidate/no-gain on tune.
+fn verdict(
+    part: Part,
+    top1: f64,
+    ci_lo1: f64,
+    mdd1: f64,
+    top5: f64,
+    mdd5: f64,
+) -> (&'static str, &'static str) {
+    let clears = top1 > 0.0 && ci_lo1 > 0.0 && top1 >= mdd1 && top5 >= -mdd5;
+    match (part, clears) {
+        (Part::Report, true) => ("report", "VERDICT SHIP"),
+        (Part::Report, false) => ("report", "VERDICT HOLD"),
+        (Part::Tune, true) => ("tune", "candidate (decide on report)"),
+        (Part::Tune, false) => ("tune", "no gain of one MDD"),
+    }
 }
 
 /// The split figures the counts runs recorded, as a table: figures only.
@@ -1841,7 +2150,7 @@ fn counts_header(cfg: &CountsCfg) -> String {
 fn render(rows: &[GrammarRow], cfg: &Config) -> String {
     let cores = std::thread::available_parallelism().map_or(0, |n| n.get());
     let mut out = format!(
-        "# Speller measurement (#1059)\n\nCounts and timings only; no word forms. Measured on the PanGloss main commit `{}` (this branch's merge base). Grammars are measured one at a time against `pangloss serve` defaults, on a {cores}-core host that was not idle: the `load` column is the 1-minute load average when that grammar started and finished, and absolute ms are inflated by it. Seed {}, request timeout {} ms, at most {MAX_SUGGESTIONS} suggestions, one warm-up request per grammar so the screen is built, uniform typo weights except the `keyboard` stream. An edit is one unit, a base letter with its marks (a Tamil consonant with its pulli is one unit), and the distance is counted over units (#1351). `mean rank` is the mean 1-based rank of the target over the requests that returned it.\n\n- Streams: `keyboard` slips a key for a neighbour on a hand-written QWERTY, AZERTY or Tamil99 adjacency fixture (Tamil99 for a `tam` grammar, else QWERTY, or `SPELLER_MEASURE_KEYBOARD`), written independently of any cost-table builder (Tamil99 slips cover consonants, vowels, the vowel signs ா ி ீ ு ூ ெ ே ை and the length mark ௗ, which with them also stand for the two-part vowels ொ ோ ௌ, each an NFD pair of units); `uniform` is the control; `own-pairs` swaps by the grammar's own phonetic pairs (a coverage ceiling); `phonetic` swaps by a test-only table of sound neighbours whose digraph and doubled-vowel rows (sh, ch, ph, th, kh, ng, aa, ee, oo) overlap the grammar's multigraph and geminate pair sources and whose sources are: {SOUND_NEIGHBOUR_SOURCES}; `mixed` is a phonetic swap, half the time plus a uniform edit; `real` replays recorded North Sami misspellings and runs only on a grammar tagged `sme`. A multigraph swap is two character edits, so at edits 1 the `phonetic`, `own-pairs` and `mixed` rows hold only single-character swaps. `no swap` counts words the stream had no applicable change for (no typo made); it is the part of the sample that did not shrink silently.\n- `deadline`: the search stopped on the request timeout. `more behind`: it stopped incomplete for another reason, in practice a full suggestion list with more candidates behind it. A search that neither stopped is complete.\n- `screen rejection` is screened-out over candidates reached before the search stopped, including case and diacritic candidates; on a search the deadline cut short it describes the cheap prefix of the candidate order.\n- `budget p50` compares the p50 with the #919 budget (E1 0.3 s, E2 1 s); with the timeout above the budget, a deadline-bound search is distinguishable from a slow one.\n\n",
+        "# Speller measurement (#1059)\n\nCounts and timings only; no word forms. Measured on the PanGloss main commit `{}` (this branch's merge base). Grammars are measured one at a time against `pangloss serve` defaults, on a {cores}-core host that was not idle: the `load` column is the 1-minute load average when that grammar started and finished, and absolute ms are inflated by it. Seed {}, request timeout {} ms, at most {MAX_SUGGESTIONS} suggestions, one warm-up request per grammar so the screen is built, uniform typo weights except the `keyboard` stream. An edit is one unit, a base letter with its marks (a Tamil consonant with its pulli is one unit), and the distance is counted over units (#1351). `mean rank` is the mean 1-based rank of the target over the requests that returned it.\n\n- Streams: `keyboard` slips a key for a neighbour on a hand-written QWERTY, AZERTY, Tamil99 or Northern Sami (`se`) adjacency fixture (Tamil99 for a `tam` grammar, `se` for `sme`, else QWERTY, or `SPELLER_MEASURE_KEYBOARD`), written independently of any cost-table builder (Tamil99 slips cover consonants, vowels, the vowel signs ா ி ீ ு ூ ெ ே ை and the length mark ௗ, which with them also stand for the two-part vowels ொ ோ ௌ, each an NFD pair of units); `uniform` is the control; `own-pairs` swaps by the grammar's own phonetic pairs (a coverage ceiling); `phonetic` swaps by a test-only table of sound neighbours whose digraph and doubled-vowel rows (sh, ch, ph, th, kh, ng, aa, ee, oo) overlap the grammar's multigraph and geminate pair sources and whose sources are: {SOUND_NEIGHBOUR_SOURCES}; `mixed` is a phonetic swap, half the time plus a uniform edit; `real` replays recorded North Sami misspellings and runs only on a grammar tagged `sme`. A multigraph swap is two character edits, so at edits 1 the `phonetic`, `own-pairs` and `mixed` rows hold only single-character swaps. `no swap` counts words the stream had no applicable change for (no typo made); it is the part of the sample that did not shrink silently.\n- `deadline`: the search stopped on the request timeout. `more behind`: it stopped incomplete for another reason, in practice a full suggestion list with more candidates behind it. A search that neither stopped is complete.\n- `screen rejection` is screened-out over candidates reached before the search stopped, including case and diacritic candidates; on a search the deadline cut short it describes the cheap prefix of the candidate order.\n- `budget p50` compares the p50 with the #919 budget (E1 0.3 s, E2 1 s); with the timeout above the budget, a deadline-bound search is distinguishable from a slow one.\n\n",
         main_commit(), cfg.seed, cfg.timeout_ms
     );
     out += "| grammar | stream | edits | accepted words (corpus/stem) | typos | no swap | top-1 | top-5 | mean rank | p50 ms | p99 ms | deadline | more behind | skipped | screen used | screen unavailable | screen refused | screen rejection | budget p50 | load |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n";
@@ -1906,6 +2215,8 @@ fn render(rows: &[GrammarRow], cfg: &Config) -> String {
     }
     out += &table_comparison(rows);
     out += &counts_comparison(rows);
+    out += &weights_verdicts(rows, cfg.counts.part);
+    out += &edit_shares_table();
     out += &counts_header(&cfg.counts);
     out
 }
@@ -1949,7 +2260,7 @@ fn speller_measure_harness_runs_on_the_fixture_grammar() {
         timeout_ms: 5000,
         seed: 7,
         baseline: true,
-        keyboard: None,
+        keyboard: Some("qwerty".to_string()),
         table: true,
         unit_table: false,
         edit_one: true,
@@ -2110,7 +2421,7 @@ fn units_keep_a_tamil_consonant_with_its_pulli() {
 
 #[test]
 fn adjacency_fixture_is_symmetric_and_has_the_three_layouts() {
-    for layout in ["qwerty", "azerty", "tamil99"] {
+    for layout in ["qwerty", "azerty", "tamil99", "se"] {
         let table = &adjacency()[layout];
         assert!(table.len() >= 26 || layout == "tamil99", "{layout}");
         for (key, near) in table {
@@ -2355,6 +2666,11 @@ fn counts_arm_runs_on_held_out_words_of_the_fixture() {
             held_out_pct: 50,
             tune_pct: 0,
             dir: Some(dir.clone()),
+            weights: vec![
+                weights_file(&dir, "w-0.toml", 0.0),
+                weights_file(&dir, "w-big.toml", 0.4),
+            ],
+            counts_table: true,
             ..CountsCfg::default()
         },
     };
@@ -2373,6 +2689,22 @@ fn counts_arm_runs_on_held_out_words_of_the_fixture() {
             .find(|r| r.counts.is_some() == counts && r.population == pop)
             .unwrap_or_else(|| panic!("row counts={counts} {pop}"))
     };
+    // One run: the arm without counts, the counts arm with default weights and one per weights file, all with the table.
+    for pop in ["unseen", "seen"] {
+        let arms: Vec<_> = rows
+            .iter()
+            .filter(|r| r.population == pop && r.counts.is_some())
+            .collect();
+        assert_eq!(arms.len(), 3, "default plus two weights files ({pop})");
+        assert!(
+            arms.iter().all(|r| r.table.is_some()),
+            "every counts arm sends the table"
+        );
+        assert!(
+            arms.iter().all(|r| r.e1.n == arms[0].e1.n),
+            "the same typos"
+        );
+    }
     for pop in ["unseen", "seen"] {
         assert_eq!(
             with(false, pop).e1.n,
@@ -2387,8 +2719,214 @@ fn counts_arm_runs_on_held_out_words_of_the_fixture() {
     let text = render(&rows, &cfg);
     assert!(text.contains("## Counts against none (#1389)"));
     assert!(text.contains("## Split behind the counts runs (#1389)"));
-    assert!(text.contains("[counts, default weights]"));
+    assert!(text.contains("counts, default weights]"));
+    assert!(text.contains("counts, weights w-big.toml]"));
+    assert!(text.contains("## Weights verdicts (#1384)"));
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A complete weights file with this `units_per_nat`.
+fn weights_file(dir: &Path, name: &str, units_per_nat: f64) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join(name);
+    std::fs::write(
+        &path,
+        format!("format = \"pangloss-suggest-weights/v1\"\nlanguage = \"default\"\n[edit]\nsub = 1.0\nins = 1.0\ndel = 1.0\ntrans = 1.0\n[variant]\ncase = 0.0\ndiacritic = 0.0\nscript = 0.0\n[tier]\nedit1_offset = 0.0\nedit2_offset = 101.0\n[wordlist]\nvouched_cost_scale = 0.0\n[frequency]\nunits_per_nat = {units_per_nat}\n[keyboard]\nscale = 1.0\n"),
+    )
+    .unwrap();
+    path
+}
+
+#[test]
+fn every_weights_file_is_its_own_arm_after_the_default() {
+    let v = counts_weight_variants(&[PathBuf::from("a.toml"), PathBuf::from("b.toml")]);
+    assert_eq!(
+        v,
+        vec![
+            None,
+            Some(PathBuf::from("a.toml")),
+            Some(PathBuf::from("b.toml"))
+        ]
+    );
+    assert_eq!(counts_weight_variants(&[]), vec![None]);
+}
+
+#[test]
+fn a_tuned_file_ships_only_with_a_report_gain_of_one_mdd() {
+    // Gain 1.2 on MDD 1.1 with CI above 0 clears; 1.0 on MDD 1.1, CI touching 0, or no gain do not.
+    assert_eq!(
+        verdict(Part::Report, 1.2, 0.2, 1.1, 0.0, 0.5).1,
+        "VERDICT SHIP"
+    );
+    assert_eq!(
+        verdict(Part::Report, 1.2, 0.0, 1.1, 0.0, 0.5).1,
+        "VERDICT HOLD"
+    );
+    assert_eq!(
+        verdict(Part::Report, 1.0, 0.1, 1.1, 0.0, 0.5).1,
+        "VERDICT HOLD"
+    );
+    assert_eq!(
+        verdict(Part::Report, 0.0, 0.0, 0.0, 0.0, 0.5).1,
+        "VERDICT HOLD"
+    );
+    // A top-5 loss of more than its MDD holds a top-1 gain back.
+    assert_eq!(
+        verdict(Part::Report, 3.0, 1.0, 1.1, -0.6, 0.5).1,
+        "VERDICT HOLD"
+    );
+    // On the tune split a gain only names a candidate.
+    assert_eq!(verdict(Part::Tune, 3.0, 1.0, 1.1, 0.0, 0.5).0, "tune");
+    assert_ne!(
+        verdict(Part::Tune, 3.0, 1.0, 1.1, 0.0, 0.5).1,
+        "VERDICT SHIP"
+    );
+}
+
+#[test]
+fn sme_types_on_the_sami_layout_and_its_table_has_the_sami_letters() {
+    assert_eq!(default_layout("sme"), "se");
+    assert_eq!(default_layout("tam"), "tamil99");
+    assert_eq!(default_layout("swh"), "qwerty");
+    let mut cfg = Config::from_env();
+    cfg.keyboard = None;
+    let (table, source) = keyboard_table(&cfg, "sme").expect("sme has a table");
+    assert_eq!(source, "cldr:se-t-k0-windows");
+    // The base-layer letters touch their neighbours on the table and in the typist's adjacency, even as NFD units from `units()`.
+    assert!(table["sub"]["š"].is_object());
+    assert!(near("se", 'š').contains(&'á') && near("se", 'š').contains(&'a'));
+    let nfd_sh = &units("š")[0];
+    let nfd_a_acute = &units("á")[0];
+    let pool: Vec<String> = se_pool(Some(nfd_sh), &[])
+        .into_iter()
+        .map(|(u, _)| u)
+        .collect();
+    assert!(pool.contains(nfd_a_acute), "NFD š slips to NFD á: {pool:?}");
+    assert!(pool.iter().any(|u| u == "a"), "NFD š slips to a: {pool:?}");
+    assert!(
+        !pool.iter().any(|u| u.contains('\u{030C}')),
+        "NFD š does not carry its caron onto neighbours: {pool:?}"
+    );
+    // Substituting on a Sami word with NFD accented units produces valid one-unit keyboard neighbours.
+    let word = units("šáčž");
+    let alphabet = units("aásešcčzž");
+    for seed in 0..100u64 {
+        let mut rng = Rng(seed);
+        let t = one_edit(&mut rng, &word, &alphabet, se_pool);
+        assert!(t.iter().all(|u| units(u).len() == 1), "seed {seed}: {t:?}");
+    }
+}
+
+#[test]
+fn weights_config_validation_and_malformed_toml_fail_fast() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = std::env::temp_dir().join(format!("speller-measure-wval-{}", std::process::id()));
+    let a = weights_file(&dir.join("a"), "w.toml", 0.1);
+    let b = weights_file(&dir.join("b"), "w.toml", 0.2);
+    let bad = dir.join("bad.toml");
+    std::fs::write(&bad, "not = [valid toml").unwrap();
+    let invalid = |split: Option<PathBuf>, weights: Vec<PathBuf>| {
+        let c = CountsCfg {
+            split,
+            weights,
+            ..Default::default()
+        };
+        std::panic::catch_unwind(|| validate_counts_weights(&c)).is_err()
+    };
+    assert!(invalid(None, vec![a.clone()]));
+    assert!(invalid(Some(a.clone()), vec![dir.join("nope.toml")]));
+    assert!(invalid(Some(a.clone()), vec![a.clone(), b]));
+    validate_counts_weights(&CountsCfg {
+        split: Some(a.clone()),
+        weights: vec![a],
+        ..Default::default()
+    });
+    let mut cfg = Config::from_env();
+    cfg.keyboard = None;
+    cfg.counts = CountsCfg {
+        counts_from: Some(data.join("tests/data/speller_measure_fixture_types.txt")),
+        weights: vec![bad],
+        ..Default::default()
+    };
+    let res = std::panic::catch_unwind(|| {
+        measure(
+            "f",
+            &data.join("tests/data/speller_measure_fixture.xml"),
+            None,
+            &cfg,
+            uniform_pool,
+            &[Stream::Uniform],
+            None,
+            "swh",
+        )
+    });
+    std::fs::remove_dir_all(&dir).ok();
+    let msg = res
+        .err()
+        .and_then(|e| e.downcast_ref::<String>().cloned())
+        .unwrap_or_default();
+    assert!(msg.contains("weights probe failed"), "{msg}");
+}
+
+#[test]
+fn weights_verdicts_refuses_ship_when_capped() {
+    let row = |counts: &str, hit: bool, deadline: usize, work_cap: usize| GrammarRow {
+        name: "g".into(),
+        stream: Stream::Real,
+        baseline: false,
+        table: None,
+        counts: Some(counts.into()),
+        population: "seen".into(),
+        accepted_corpus: 20,
+        accepted_stem: 0,
+        e2: Default::default(),
+        load_start: "0".into(),
+        load_end: "0".into(),
+        e1: Tier {
+            n: 20,
+            per_typo: (1..=20).map(|i| (i, hit, hit, 1.0)).collect(),
+            deadline,
+            work_cap,
+            ..Default::default()
+        },
+    };
+    let ok = weights_verdicts(
+        &[
+            row(DEFAULT_WEIGHTS, false, 0, 0),
+            row("weights w.toml", true, 0, 0),
+        ],
+        Part::Report,
+    );
+    assert!(ok.contains("| VERDICT SHIP |"), "{ok}");
+    for (a_cap, b_dl) in [(0, 1), (1, 0)] {
+        let out = weights_verdicts(
+            &[
+                row(DEFAULT_WEIGHTS, false, 0, a_cap),
+                row("weights w.toml", true, b_dl, 0),
+            ],
+            Part::Report,
+        );
+        assert!(
+            out.contains("| INCONCLUSIVE") && !out.contains("| VERDICT SHIP |"),
+            "{out}"
+        );
+    }
+}
+
+#[test]
+fn recorded_misspellings_are_counted_by_edit_tier() {
+    let case = |o: &str, t: &str| Case {
+        original: o.to_string(),
+        recorded: Some((t.to_string(), "tag".to_string())),
+    };
+    let cases = [
+        case("abcd", "abcd"),
+        case("abcd", "abce"),
+        case("abcd", "abdc"),
+        case("abcd", "abxx"),
+        case("abcd", "xyzw"),
+    ];
+    assert_eq!(edit_tiers(&cases), [2, 1, 1]);
 }
 
 #[test]
@@ -2401,10 +2939,11 @@ fn stream_names_parse() {
 }
 
 #[test]
-#[ignore = "lane measurement of local grammars; counts arm (#1389): SPELLER_MEASURE_SPLIT=<types file: word<TAB>count rows or a JSON object> deals every token to training or held out (SPELLER_MEASURE_SPLIT_SEED, SPELLER_MEASURE_HELD_OUT_PCT, SPELLER_MEASURE_TUNE_PCT, SPELLER_MEASURE_SPLIT_PART=report|tune), draws targets from held-out words only and adds an arm with the counts of the training part (built by the binary under test), SPELLER_MEASURE_COUNTS_FROM=<document> uses a ready document, SPELLER_MEASURE_WEIGHTS=<toml> is sent with the counts arm only; streams: SPELLER_MEASURE_STREAMS=uniform,own-pairs,phonetic,mixed,real,keyboard (keyboard layout: SPELLER_MEASURE_KEYBOARD=qwerty|azerty|tamil99; real fetches the typo list by rust/tools/fetch-sme-typos.ps1, or reads SPELLER_MEASURE_REAL_TYPOS; it skips with a message when neither works); SPELLER_MEASURE_BASELINE=1 also runs every stream with phonetic: false; SPELLER_MEASURE_TABLE=1 also asks every typo with the keyboard cost table of the stream's layout (not for tamil99), request by request beside the run without; SPELLER_MEASURE_NO_DEADLINE=1 sets the 10 s request timeout (the most the engine allows); real runs only on a grammar whose language tag is sme, as name or name@lang; runner: SPELLER_MEASURE=tam=<fwdata>,swh=<fwdata>,sme=<fwdata>:<words.tsv> rust/tools/pg.ps1 -Mode test -Package pg-cli -Filter speller_measure_rig --features pg-cli/foma-tools -- --ignored"]
+#[ignore = "lane measurement of local grammars; counts arm (#1389): SPELLER_MEASURE_SPLIT=<types file: word<TAB>count rows or a JSON object> deals every token to training or held out (SPELLER_MEASURE_SPLIT_SEED, SPELLER_MEASURE_HELD_OUT_PCT, SPELLER_MEASURE_TUNE_PCT, SPELLER_MEASURE_SPLIT_PART=report|tune), draws targets from held-out words only and adds an arm with the counts of the training part (built by the binary under test), SPELLER_MEASURE_COUNTS_FROM=<document> uses a ready document, SPELLER_MEASURE_WEIGHTS=<toml>[,<toml>...] each file is its own counts arm beside the counts arm with the default weights, all on the same typos, SPELLER_MEASURE_COUNTS_TABLE=1 makes the counts arms send the keyboard cost table too (#1384); streams: SPELLER_MEASURE_STREAMS=uniform,own-pairs,phonetic,mixed,real,keyboard (keyboard layout: SPELLER_MEASURE_KEYBOARD=qwerty|azerty|tamil99|se, default se for an sme grammar; real fetches the typo list by rust/tools/fetch-sme-typos.ps1, or reads SPELLER_MEASURE_REAL_TYPOS; it skips with a message when neither works); SPELLER_MEASURE_BASELINE=1 also runs every stream with phonetic: false; SPELLER_MEASURE_TABLE=1 also asks every typo with the keyboard cost table of the stream's layout (not for tamil99), request by request beside the run without; SPELLER_MEASURE_NO_DEADLINE=1 sets the 10 s request timeout (the most the engine allows); real runs only on a grammar whose language tag is sme, as name or name@lang; runner: SPELLER_MEASURE=tam=<fwdata>,swh=<fwdata>,sme=<fwdata>:<words.tsv> rust/tools/pg.ps1 -Mode test -Package pg-cli -Filter speller_measure_rig --features pg-cli/foma-tools -- --ignored"]
 fn speller_measure_rig() {
     let spec = std::env::var("SPELLER_MEASURE").expect("SPELLER_MEASURE=name=path[:words.tsv],...");
     let cfg = Config::from_env();
+    validate_counts_weights(&cfg.counts);
     let streams = Stream::from_env();
     let real = streams
         .contains(&Stream::Real)
