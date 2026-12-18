@@ -103,7 +103,7 @@ dbg_macro = "deny"
 disallowed_methods = "deny"
 
 [workspace.package]
-version = "0.45.0"
+version = "0.46.0"
 edition = "2021"
 rust-version = "1.90"
 license = "MIT"

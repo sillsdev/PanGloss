@@ -1,1 +1,0 @@
-- `lexiconSearch`: populate and match entry `citationForm` (omitted when absent) and return distinct per-sense `gloss` values from runtime-only `Grammar` metadata without changing `grammarId` (#1310).

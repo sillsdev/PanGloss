@@ -1,1 +1,0 @@
-- `suggest` default `frequency.units_per_nat` is raised from `0.05` to `0.1` (`tier.edit2_offset` stays `101.0`): held-out report-split tuning improved `swh` top-1 accuracy by `+2.6` to `+5.5` points and kept `sme` `>= 0` with zero regressions (#1384).

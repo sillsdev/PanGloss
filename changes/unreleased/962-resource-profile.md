@@ -1,1 +1,0 @@
-- Add `ResourceProfile` (`low-memory`, `balanced`, `throughput`) in `pg-service` and `pangloss serve --resource-profile` to tune parser (`EngineConfig`), cascade screen (`BuildLimits`), and live document stats (`DocumentStatsLimits`) limits together while keeping `balanced` identical to prior defaults and letting explicit cap flags override (#962).

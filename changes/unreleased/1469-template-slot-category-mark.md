@@ -1,1 +1,0 @@
-- Support `template`, `slot`, and `category` (`part-of-speech`) queries in `pangloss screen --query` via sound syntactic reachability marks (`Direct(target) ∪ EnteringRules(target)`), covering template `Disabled`/`Final`, slot `Optional`/membership, and `PartOfSpeech` edits (#1469).
