@@ -1,9 +1,11 @@
 //! `morphology` snapshot section — see `docs/snapshot-format.md` §5.
 
+use std::collections::BTreeMap;
+
 use pg_snapshot::{
     AdhocProhibition, AdhocProhibitionGroup, Adjacency, AffixSlot, AffixTemplate,
     CompoundConstituentRequirement, CompoundOutcome, CompoundRule, ConversionIssue,
-    ExceptionFeature, FeatureSystems, FwClass, FwObjectRef, InflectionClass, InventoryKey,
+    ExceptionFeature, FeatureSystems, FwClass, FwObjectRef, Guid, InflectionClass, InventoryKey,
     InventoryKind, IssueClass, LexEntryInflType, Lexicon, Morphology, ParserParameters,
     PartOfSpeech, SourceRef, StemName,
 };
@@ -19,11 +21,12 @@ pub fn extract_morphology(
     _feature_systems: &FeatureSystems,
     project_name: &str,
 ) -> Result<Morphology, ImportError> {
+    let mut descriptions = BTreeMap::new();
     let parts_of_speech = lang_project
         .and_then(|lp| {
             lp.node
                 .objsur_one("PartsOfSpeech")
-                .map(|list_guid| extract_pos_forest(ctx, &list_guid, lp))
+                .map(|list_guid| extract_pos_forest(ctx, &list_guid, lp, &mut descriptions))
         })
         .unwrap_or_default();
     // Every affix slot across the whole forest is represented by now, so a template's slot references — which may cross POS boundaries — can be checked in one pass over the finished tree.
@@ -46,7 +49,8 @@ pub fn extract_morphology(
         .and_then(|lp| lp.node.objsur_one("PhonologicalData"))
         .and_then(|guid| ctx.get(&guid));
 
-    let exception_features = extract_exception_features(ctx, morph_data, phon_data);
+    let exception_features =
+        extract_exception_features(ctx, morph_data, phon_data, &mut descriptions);
 
     let lex_db = lang_project.and_then(|lp| {
         lp.node.objsur_one("LexDb").and_then(|guid| {
@@ -54,7 +58,7 @@ pub fn extract_morphology(
         })
     });
     let lex_entry_infl_types = lex_db
-        .map(|db| extract_lex_entry_infl_types(ctx, db))
+        .map(|db| extract_lex_entry_infl_types(ctx, db, &mut descriptions))
         .unwrap_or_default();
 
     let parser_raw = morph_data.and_then(|md| {
@@ -93,6 +97,7 @@ pub fn extract_morphology(
         exception_features,
         lex_entry_infl_types,
         parser_parameters,
+        descriptions,
     })
 }
 
@@ -170,7 +175,20 @@ fn record_present_setting_kind(ctx: &mut Ctx, kind: InventoryKind, name: &str) {
 
 // Parts of speech
 
-fn extract_pos_forest(ctx: &mut Ctx, list_guid: &str, owner: &Record) -> Vec<PartOfSpeech> {
+fn record_description(ctx: &Ctx, descriptions: &mut BTreeMap<Guid, String>, rec: &Record) {
+    let text = ctx.best_analysis(&rec.node.ws_forms("Description"));
+    let trimmed = text.trim();
+    if !trimmed.is_empty() {
+        descriptions.insert(rec.guid.to_string(), trimmed.to_string());
+    }
+}
+
+fn extract_pos_forest(
+    ctx: &mut Ctx,
+    list_guid: &str,
+    owner: &Record,
+    descriptions: &mut BTreeMap<Guid, String>,
+) -> Vec<PartOfSpeech> {
     let Some(list) = ctx.require_from(
         list_guid,
         "CmPossibilityList",
@@ -183,11 +201,17 @@ fn extract_pos_forest(ctx: &mut Ctx, list_guid: &str, owner: &Record) -> Vec<Par
     list.node
         .objsur_list("Possibilities")
         .into_iter()
-        .filter_map(|g| extract_pos(ctx, &g, list, "Possibilities"))
+        .filter_map(|g| extract_pos(ctx, &g, list, "Possibilities", descriptions))
         .collect()
 }
 
-fn extract_pos(ctx: &mut Ctx, guid: &str, owner: &Record, field: &str) -> Option<PartOfSpeech> {
+fn extract_pos(
+    ctx: &mut Ctx,
+    guid: &str,
+    owner: &Record,
+    field: &str,
+    descriptions: &mut BTreeMap<Guid, String>,
+) -> Option<PartOfSpeech> {
     let rec = ctx.require_from(
         guid,
         "PartOfSpeech",
@@ -200,6 +224,7 @@ fn extract_pos(ctx: &mut Ctx, guid: &str, owner: &Record, field: &str) -> Option
     ctx.selected(key.clone());
     let name = ctx.best_analysis(&rec.node.ws_forms("Name"));
     let abbreviation = ctx.best_analysis(&rec.node.ws_forms("Abbreviation"));
+    record_description(ctx, descriptions, rec);
     let catalog_source_id = rec
         .node
         .uni_text("CatalogSourceId")
@@ -208,13 +233,13 @@ fn extract_pos(ctx: &mut Ctx, guid: &str, owner: &Record, field: &str) -> Option
         .node
         .objsur_list("SubPossibilities")
         .into_iter()
-        .filter_map(|g| extract_pos(ctx, &g, rec, "SubPossibilities"))
+        .filter_map(|g| extract_pos(ctx, &g, rec, "SubPossibilities", descriptions))
         .collect();
     let inflection_classes = rec
         .node
         .objsur_list("InflectionClasses")
         .into_iter()
-        .filter_map(|g| extract_inflection_class(ctx, &g, rec, "InflectionClasses"))
+        .filter_map(|g| extract_inflection_class(ctx, &g, rec, "InflectionClasses", descriptions))
         .collect();
     let default_inflection_class = rec.node.objsur_one("DefaultInflectionClass");
     let inflectable_features = rec.node.objsur_list("InflectableFeats");
@@ -257,6 +282,7 @@ fn extract_inflection_class(
     guid: &str,
     owner: &Record,
     field: &str,
+    descriptions: &mut BTreeMap<Guid, String>,
 ) -> Option<InflectionClass> {
     let rec = ctx.require_from(
         guid,
@@ -268,11 +294,12 @@ fn extract_inflection_class(
     let key = InventoryKey::object(InventoryKind::InflectionClass, guid.to_string());
     ctx.considered(key.clone());
     ctx.selected(key.clone());
+    record_description(ctx, descriptions, rec);
     let children = rec
         .node
         .objsur_list("Subclasses")
         .into_iter()
-        .filter_map(|g| extract_inflection_class(ctx, &g, rec, "Subclasses"))
+        .filter_map(|g| extract_inflection_class(ctx, &g, rec, "Subclasses", descriptions))
         .collect();
     let class = InflectionClass {
         guid: guid.to_string(),
@@ -929,6 +956,7 @@ fn extract_exception_features(
     ctx: &mut Ctx,
     morph_data: Option<&Record>,
     phon_data: Option<&Record>,
+    descriptions: &mut BTreeMap<Guid, String>,
 ) -> Vec<ExceptionFeature> {
     let mut out = Vec::new();
     if let Some(md) = morph_data {
@@ -941,7 +969,7 @@ fn extract_exception_features(
                 "ProdRestrict",
                 &mut |ctx, rec| {
                     if rec.class == "CmPossibility" {
-                        out.push(exception_feature(ctx, rec));
+                        out.push(exception_feature(ctx, rec, descriptions));
                     }
                 },
             );
@@ -957,7 +985,7 @@ fn extract_exception_features(
                 "PhonRuleFeats",
                 &mut |ctx, rec| {
                     if rec.class == "CmPossibility" {
-                        out.push(exception_feature(ctx, rec));
+                        out.push(exception_feature(ctx, rec, descriptions));
                     }
                 },
             );
@@ -966,7 +994,12 @@ fn extract_exception_features(
     out
 }
 
-fn exception_feature(ctx: &mut Ctx, rec: &Record) -> ExceptionFeature {
+fn exception_feature(
+    ctx: &mut Ctx,
+    rec: &Record,
+    descriptions: &mut BTreeMap<Guid, String>,
+) -> ExceptionFeature {
+    record_description(ctx, descriptions, rec);
     ExceptionFeature {
         guid: rec.guid.to_string(),
         name: ctx.best_analysis(&rec.node.ws_forms("Name")),
@@ -976,7 +1009,11 @@ fn exception_feature(ctx: &mut Ctx, rec: &Record) -> ExceptionFeature {
 
 // LexEntryInflType (irregular-inflection variant types)
 
-fn extract_lex_entry_infl_types(ctx: &mut Ctx, lex_db: &Record) -> Vec<LexEntryInflType> {
+fn extract_lex_entry_infl_types(
+    ctx: &mut Ctx,
+    lex_db: &Record,
+    descriptions: &mut BTreeMap<Guid, String>,
+) -> Vec<LexEntryInflType> {
     let mut out = Vec::new();
     for field in ["VariantEntryTypes", "ComplexEntryTypes"] {
         if let Some(list_guid) = lex_db.node.objsur_one(field) {
@@ -988,7 +1025,7 @@ fn extract_lex_entry_infl_types(ctx: &mut Ctx, lex_db: &Record) -> Vec<LexEntryI
                 field,
                 &mut |ctx, rec| {
                     if rec.class == "LexEntryInflType" {
-                        if let Some(t) = lex_entry_infl_type(ctx, rec) {
+                        if let Some(t) = lex_entry_infl_type(ctx, rec, descriptions) {
                             out.push(t);
                         }
                     }
@@ -999,10 +1036,15 @@ fn extract_lex_entry_infl_types(ctx: &mut Ctx, lex_db: &Record) -> Vec<LexEntryI
     out
 }
 
-fn lex_entry_infl_type(ctx: &mut Ctx, rec: &Record) -> Option<LexEntryInflType> {
+fn lex_entry_infl_type(
+    ctx: &mut Ctx,
+    rec: &Record,
+    descriptions: &mut BTreeMap<Guid, String>,
+) -> Option<LexEntryInflType> {
     let key = InventoryKey::object(InventoryKind::RuleFeature, rec.guid.to_string());
     ctx.considered(key.clone());
     ctx.selected(key.clone());
+    record_description(ctx, descriptions, rec);
     let inflection_features = rec
         .node
         .objsur_one("InflFeats")

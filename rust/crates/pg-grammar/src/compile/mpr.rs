@@ -134,8 +134,10 @@ pub(crate) fn build(
     let mut infl_class_children: HashMap<String, Vec<String>> = HashMap::new();
     let mut infl_members = MprSet::EMPTY;
 
+    let descriptions = &snapshot.morphology.descriptions;
     walk_pos_infl_classes(
         &snapshot.morphology.parts_of_speech,
+        descriptions,
         &mut mpr_names,
         &mut mpr_features,
         &mut infl_class_bit,
@@ -149,7 +151,14 @@ pub(crate) fn build(
     for f in &snapshot.morphology.exception_features {
         let key = InventoryKey::object(InventoryKind::RuleFeature, f.guid.clone());
         recorder.considered(key.clone());
-        let id = next_bit(&mut mpr_names, &mut mpr_features, &f.guid, &f.name)?;
+        let id = next_bit(
+            &mut mpr_names,
+            &mut mpr_features,
+            &f.guid,
+            &f.name,
+            &f.abbreviation,
+            descriptions.get(&f.guid).map(String::as_str),
+        )?;
         exception_feature_bit.insert(f.guid.clone(), id);
         exception_members.insert(id);
         recorder.selected(key.clone());
@@ -161,7 +170,14 @@ pub(crate) fn build(
     for t in &snapshot.morphology.lex_entry_infl_types {
         let key = InventoryKey::object(InventoryKind::RuleFeature, t.guid.clone());
         recorder.considered(key.clone());
-        let id = next_bit(&mut mpr_names, &mut mpr_features, &t.guid, &t.name)?;
+        let id = next_bit(
+            &mut mpr_names,
+            &mut mpr_features,
+            &t.guid,
+            &t.name,
+            &t.abbreviation,
+            descriptions.get(&t.guid).map(String::as_str),
+        )?;
         lex_entry_infl_type_bit.insert(t.guid.clone(), id);
         lex_entry_infl_type_members.insert(id);
         recorder.selected(key.clone());
@@ -208,11 +224,19 @@ pub(crate) fn build(
     })
 }
 
+fn clean_opt(s: Option<&str>) -> Option<String> {
+    s.map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+}
+
 fn next_bit(
     mpr_names: &mut Vec<String>,
     mpr_features: &mut Vec<MprFeatureDef>,
     xml_id: &str,
     name: &str,
+    abbreviation: &str,
+    description: Option<&str>,
 ) -> Result<MprId, GrammarError> {
     let id = MprId::try_from(mpr_names.len())
         .map_err(|_| crate::limits::mpr_features(mpr_names.len(), "this project has", ""))?;
@@ -220,12 +244,16 @@ fn next_bit(
     mpr_features.push(MprFeatureDef {
         xml_id: xml_id.to_string(),
         name: name.to_string(),
+        abbreviation: clean_opt(Some(abbreviation)),
+        description: clean_opt(description),
     });
     Ok(id)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn walk_pos_infl_classes(
     items: &[PartOfSpeech],
+    descriptions: &std::collections::BTreeMap<String, String>,
     mpr_names: &mut Vec<String>,
     mpr_features: &mut Vec<MprFeatureDef>,
     bit: &mut HashMap<String, MprId>,
@@ -237,6 +265,7 @@ fn walk_pos_infl_classes(
         for ic in &pos.inflection_classes {
             add_infl_class(
                 ic,
+                descriptions,
                 mpr_names,
                 mpr_features,
                 bit,
@@ -247,6 +276,7 @@ fn walk_pos_infl_classes(
         }
         walk_pos_infl_classes(
             &pos.children,
+            descriptions,
             mpr_names,
             mpr_features,
             bit,
@@ -258,8 +288,10 @@ fn walk_pos_infl_classes(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn add_infl_class(
     ic: &InflectionClass,
+    descriptions: &std::collections::BTreeMap<String, String>,
     mpr_names: &mut Vec<String>,
     mpr_features: &mut Vec<MprFeatureDef>,
     bit: &mut HashMap<String, MprId>,
@@ -269,7 +301,14 @@ fn add_infl_class(
 ) -> Result<(), GrammarError> {
     let key = InventoryKey::object(InventoryKind::InflectionClass, ic.guid.clone());
     recorder.considered(key.clone());
-    let id = next_bit(mpr_names, mpr_features, &ic.guid, &ic.name)?;
+    let id = next_bit(
+        mpr_names,
+        mpr_features,
+        &ic.guid,
+        &ic.name,
+        &ic.abbreviation,
+        descriptions.get(&ic.guid).map(String::as_str),
+    )?;
     bit.insert(ic.guid.clone(), id);
     members.insert(id);
     children.insert(
@@ -279,7 +318,16 @@ fn add_infl_class(
     recorder.selected(key.clone());
     recorder.represented(key);
     for c in &ic.children {
-        add_infl_class(c, mpr_names, mpr_features, bit, children, members, recorder)?;
+        add_infl_class(
+            c,
+            descriptions,
+            mpr_names,
+            mpr_features,
+            bit,
+            children,
+            members,
+            recorder,
+        )?;
     }
     Ok(())
 }

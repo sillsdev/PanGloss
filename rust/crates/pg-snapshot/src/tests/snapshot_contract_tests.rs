@@ -53,6 +53,23 @@ fn grammar_hash_ignores_writing_systems_but_not_exemplars() {
     assert_ne!(snapshot.grammar_hash(), before);
 }
 
+#[test]
+fn grammar_hash_ignores_morphology_descriptions() {
+    let mut snapshot = sample_snapshot();
+    let before = snapshot.grammar_hash();
+    snapshot.morphology.descriptions.insert(
+        snapshot.morphology.parts_of_speech[0].guid.clone(),
+        "Words that name entities".to_string(),
+    );
+    assert_eq!(snapshot.grammar_hash(), before);
+    let mut hashed = serde_json::to_value(&snapshot.morphology).unwrap();
+    hashed.as_object_mut().unwrap().remove("descriptions");
+    assert_eq!(
+        serde_json::to_value(MorphologyHashInput::from(&snapshot.morphology)).unwrap(),
+        hashed
+    );
+}
+
 /// A small but structurally rich snapshot: one closed feature, one phoneme, one POS, one lex entry with a stem MSA and a sense referencing it.
 fn sample_snapshot() -> Snapshot {
     let noun_pos_guid = "11111111-1111-1111-1111-111111111111".to_string();
@@ -128,6 +145,7 @@ fn sample_snapshot() -> Snapshot {
         exception_features: vec![],
         lex_entry_infl_types: vec![],
         parser_parameters: ParserParameters::default(),
+        descriptions: Default::default(),
     };
 
     let lexicon = Lexicon {

@@ -15,7 +15,7 @@ use pg_snapshot::{InventoryKey, InventoryKind, IssueClass, SelectionRecorder, Sn
 
 use crate::featsys::{PhonFeatureSystem, RawFeature};
 use crate::model::{
-    PosInfo, StemNameDef, StemNameId, SynFeature, SynFeatureKind, SynFeatureSystem,
+    PosDisplayInfo, PosInfo, StemNameDef, StemNameId, SynFeature, SynFeatureKind, SynFeatureSystem,
 };
 use crate::GrammarError;
 
@@ -182,26 +182,45 @@ pub(crate) fn build_syn_features(
 ) -> Result<(SynFeatureSystem, PosTable), GrammarError> {
     let pos_table = build_pos_table(&snapshot.morphology.parts_of_speech, recorder)?;
 
-    let mut pos_symbols: Vec<(String, String)> = Vec::new();
-    let mut proper_noun_pos: Vec<String> = Vec::new();
-    let mut pos_info: Vec<PosInfo> = Vec::new();
+    struct PosAcc {
+        symbols: Vec<(String, String)>,
+        proper: Vec<String>,
+        info: Vec<PosInfo>,
+        display: Vec<PosDisplayInfo>,
+    }
+    fn clean_nonempty(s: &str) -> Option<String> {
+        let t = s.trim();
+        (!t.is_empty()).then(|| t.to_string())
+    }
     fn collect(
         items: &[PartOfSpeech],
         parent: Option<(u32, &str)>,
         under_proper_noun: bool,
-        out: &mut Vec<(String, String)>,
-        proper: &mut Vec<String>,
-        info: &mut Vec<PosInfo>,
+        descriptions: &std::collections::BTreeMap<String, String>,
+        acc: &mut PosAcc,
     ) {
         for pos in items {
             let is_proper =
                 under_proper_noun || pos.catalog_source_id.as_deref() == Some(GOLD_PROPER_NOUN);
-            let bit = out.len() as u32;
-            out.push((pos.guid.clone(), pos.abbreviation.clone()));
-            if is_proper {
-                proper.push(pos.guid.clone());
+            let bit = acc.symbols.len() as u32;
+            acc.symbols
+                .push((pos.guid.clone(), pos.abbreviation.clone()));
+            let abbreviation = clean_nonempty(&pos.abbreviation);
+            let description = descriptions
+                .get(&pos.guid)
+                .map(String::as_str)
+                .and_then(clean_nonempty);
+            if abbreviation.is_some() || description.is_some() {
+                acc.display.push(PosDisplayInfo {
+                    xml_id: pos.guid.clone(),
+                    abbreviation,
+                    description,
+                });
             }
-            info.push(PosInfo {
+            if is_proper {
+                acc.proper.push(pos.guid.clone());
+            }
+            acc.info.push(PosInfo {
                 bit,
                 guid: Some(pos.guid.clone()),
                 id: pos.guid.clone(),
@@ -214,20 +233,28 @@ pub(crate) fn build_syn_features(
                 &pos.children,
                 Some((bit, pos.guid.as_str())),
                 is_proper,
-                out,
-                proper,
-                info,
+                descriptions,
+                acc,
             );
         }
     }
+    let mut acc = PosAcc {
+        symbols: Vec::new(),
+        proper: Vec::new(),
+        info: Vec::new(),
+        display: Vec::new(),
+    };
     collect(
         &snapshot.morphology.parts_of_speech,
         None,
         false,
-        &mut pos_symbols,
-        &mut proper_noun_pos,
-        &mut pos_info,
+        &snapshot.morphology.descriptions,
+        &mut acc,
     );
+    let pos_symbols = acc.symbols;
+    let proper_noun_pos = acc.proper;
+    let pos_info = acc.info;
+    let pos_display = acc.display;
 
     let pos_key = InventoryKey::synthetic(InventoryKind::FeatureDefinition, "__pos__");
     recorder.synthesized(pos_key.clone());
@@ -263,6 +290,7 @@ pub(crate) fn build_syn_features(
     let mut system = SynFeatureSystem::new(features, FeatId(0), Some(head), None);
     system.set_proper_noun_pos(proper_noun_pos);
     system.set_pos_info(pos_info);
+    system.set_pos_display(pos_display);
     Ok((system, pos_table))
 }
 

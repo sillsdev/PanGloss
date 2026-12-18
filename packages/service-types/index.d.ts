@@ -420,6 +420,18 @@ export type Request =
        */
       class?: string | null;
       /**
+       * Proposals or preview: compute opt-in per-class distinguishing "looks like" derivations for targeted choices. Default false.
+       */
+      detail?: boolean;
+      /**
+       * Proposals with `detail: true`: how many top choices per word receive `detail`, 1 to 50; absent is 5. Exclusive with `detailStems`.
+       */
+      detailLimit?: number | null;
+      /**
+       * Proposals with `detail: true`: only compute `detail` for choices whose `stem` (compared in NFC) is in this list (1 to 50 stems). Exclusive with `detailLimit`.
+       */
+      detailStems?: string[] | null;
+      /**
        * Optional open `documentStats` document id whose live class-group counts blend into class ranking when `documentWeight > 0`. Unknown id returns `bad_request` (`reason: "document_unknown"`).
        */
       documentId?: string | null;
@@ -1832,9 +1844,17 @@ export interface StemClassEntry {
   properNoun?: boolean | null;
 }
 /**
- * What a user needs to name a class: its name, the parts the name is made of, and a few roots to recognise it by.
+ * What a user needs to name a class: its name, the parts the name is made of, optional abbreviation/description, and a few roots to recognise it by.
  */
 export interface ClassInfo {
+  /**
+   * Authored abbreviation of the class's primary label (inflection class, else POS, else rule feature), omitted when absent or empty.
+   */
+  abbreviation?: string | null;
+  /**
+   * Authored description of the class's primary label (inflection class, else POS, else rule feature), omitted when absent or empty.
+   */
+  description?: string | null;
   /**
    * The inflection-class name users know (`class 9/10`); with no inflection class, the part of speech, else the project's rule features, else `unnamed class`.
    */
@@ -2451,6 +2471,10 @@ export interface StemChoice {
    */
   classes: StemClass[];
   /**
+   * Opt-in per-class distinguishing "looks like" derivations, present only on targeted choices when `detail: true` was requested.
+   */
+  detail?: StemChoiceDetail | null;
+  /**
    * The parse with the first class.
    */
   parse: StemParse;
@@ -2473,6 +2497,38 @@ export interface StemClass {
    * True when the class's part of speech, or one above it, is GOLD ProperNoun in the project. Absent means unknown or not a proper noun.
    */
   properNoun?: boolean | null;
+}
+/**
+ * Opt-in per-class "looks like" derivations for one [`StemChoice`].
+ */
+export interface StemChoiceDetail {
+  /**
+   * Example forms keyed by candidate `classes[].id`. For 2+ classes: forms from probes where the candidate classes differ; for 1 class: up to 3 representative inflected forms (empty when none exist).
+   */
+  byClass: {
+    [k: string]: StemDetailForm[];
+  };
+  /**
+   * True when every targeted class and bounded probe finished; false when a work, candidate, class, deadline or cancel bound cut it short.
+   */
+  complete: boolean;
+  /**
+   * Why detail generation stopped early when `complete` is false.
+   */
+  stopReason?: StopReason | null;
+}
+/**
+ * One generated surface form for a candidate class under a sequence of morphological rules.
+ */
+export interface StemDetailForm {
+  /**
+   * Authored keys of the non-root morphemes applied, in application order (the same key vocabulary `parse.morphemes` and `morphemeInfo` use; empty for a bare stem).
+   */
+  morphemes: string[];
+  /**
+   * Generated surface form in NFC.
+   */
+  surface: string;
 }
 /**
  * The parse a stem yields, in surface order.

@@ -240,5 +240,77 @@ fn class_info_names_the_class_and_picks_at_most_three_distinct_roots_in_grammar_
             .iter()
             .skip(1)
             .all(|p| p.kind == pg_lexicon::ClassPartKind::RuleFeature));
+        assert_eq!(info.abbreviation, None);
+        assert_eq!(info.description, None);
     }
+}
+
+#[test]
+fn class_info_carries_abbreviation_and_description_when_present_and_omits_when_absent() {
+    let mut grammar = load(
+        [
+            entry("e1", "a", r#"ruleFeatures="mprA""#, "", ""),
+            entry("e2", "b", "", "", ""),
+        ]
+        .concat(),
+    );
+    grammar
+        .syn_features
+        .set_pos_display(vec![pg_grammar::model::PosDisplayInfo {
+            xml_id: "posN".into(),
+            abbreviation: Some("n".into()),
+            description: Some("Naming words".into()),
+        }]);
+    // Put mprA into an `inflClasses` group with abbreviation and description.
+    let mpr_a_id = grammar
+        .mpr_features
+        .iter()
+        .position(|f| f.xml_id == "mprA")
+        .unwrap();
+    grammar.mpr_features[mpr_a_id].name = "Class 1/2".into();
+    grammar.mpr_features[mpr_a_id].abbreviation = Some("1/2".into());
+    grammar.mpr_features[mpr_a_id].description = Some("Animate nouns".into());
+    let mut members = pg_grammar::model::MprSet::EMPTY;
+    members.insert(pg_grammar::model::MprId(mpr_a_id as u32));
+    grammar.mpr_groups.push(pg_grammar::model::MprGroup {
+        name: Some("inflClasses".into()),
+        match_type: pg_grammar::model::MprGroupMatchType::Any,
+        output: pg_grammar::model::MprGroupOutput::Overwrite,
+        members,
+    });
+
+    let catalog = ClassCatalog::from_grammar(&grammar).unwrap();
+    let infos = catalog.infos_with(std::iter::empty());
+    let pos_only = infos
+        .iter()
+        .find(|(_, info)| info.parts.len() == 1)
+        .map(|(_, info)| info)
+        .unwrap();
+    assert_eq!(pos_only.abbreviation.as_deref(), Some("n"));
+    assert_eq!(pos_only.description.as_deref(), Some("Naming words"));
+
+    let infl = infos
+        .iter()
+        .find(|(_, info)| info.parts.len() == 2)
+        .map(|(_, info)| info)
+        .unwrap();
+    assert_eq!(infl.name, "Class 1/2");
+    assert_eq!(infl.abbreviation.as_deref(), Some("1/2"));
+    assert_eq!(infl.description.as_deref(), Some("Animate nouns"));
+    let json = serde_json::to_value(infl).unwrap();
+    assert_eq!(json["abbreviation"], "1/2");
+    assert_eq!(json["description"], "Animate nouns");
+
+    // Empty-label inflection class falls back to POS for `name`, `abbreviation` and `description`.
+    grammar.mpr_features[mpr_a_id].name.clear();
+    let fallback_catalog = ClassCatalog::from_grammar(&grammar).unwrap();
+    let fallback_infl = fallback_catalog
+        .infos_with(std::iter::empty())
+        .into_iter()
+        .find(|(_, info)| info.parts.len() == 2)
+        .map(|(_, info)| info)
+        .unwrap();
+    assert_eq!(fallback_infl.name, "noun");
+    assert_eq!(fallback_infl.abbreviation.as_deref(), Some("n"));
+    assert_eq!(fallback_infl.description.as_deref(), Some("Naming words"));
 }

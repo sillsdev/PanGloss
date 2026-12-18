@@ -89,7 +89,7 @@ pub struct ClassSignature {
     pub entry_count: usize,
 }
 
-/// What a user needs to name a class: its name, the parts the name is made of, and a few roots to recognise it by.
+/// What a user needs to name a class: its name, the parts the name is made of, optional abbreviation/description, and a few roots to recognise it by.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -98,6 +98,12 @@ pub struct ClassInfo {
     pub name: String,
     /// The part of speech, then each inflection class and rule feature of the class, in the order of `mpr`.
     pub parts: Vec<ClassPart>,
+    /// Authored abbreviation of the class's primary label (inflection class, else POS, else rule feature), omitted when absent or empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub abbreviation: Option<String>,
+    /// Authored description of the class's primary label (inflection class, else POS, else rule feature), omitted when absent or empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     /// At most three citation forms (NFC, distinct) of roots in this class: the grammar's own first, in grammar order, then added stems in spelling order.
     pub sample_roots: Vec<String>,
 }
@@ -229,7 +235,9 @@ impl ClassCatalog {
         let inflection_classes = inflection_class_ids(grammar);
         let infos = paired
             .iter()
-            .map(|(r, sample)| class_info(&r.signature, &inflection_classes, sample.clone()))
+            .map(|(r, sample)| {
+                class_info(grammar, &r.signature, &inflection_classes, sample.clone())
+            })
             .collect();
         let resolved: Vec<ResolvedSignature> = paired.into_iter().map(|(r, _)| r).collect();
         let signatures = resolved.iter().map(|r| r.signature.clone()).collect();
@@ -370,7 +378,13 @@ fn inflection_class_ids(grammar: &Grammar) -> std::collections::BTreeSet<String>
     ids
 }
 
+fn clean_nfc(value: Option<&str>) -> Option<String> {
+    let trimmed = value?.trim();
+    (!trimmed.is_empty()).then(|| nfc(trimmed))
+}
+
 fn class_info(
+    grammar: &Grammar,
     signature: &ClassSignature,
     inflection_classes: &std::collections::BTreeSet<String>,
     sample_roots: Vec<String>,
@@ -397,23 +411,55 @@ fn class_info(
     let joined = |kind: ClassPartKind| {
         parts
             .iter()
-            .filter(|p| p.kind == kind)
+            .filter(|p| p.kind == kind && !p.name.is_empty())
             .map(|p| p.name.as_str())
             .collect::<Vec<_>>()
             .join(", ")
     };
-    let name = [
+    let primary_kind = [
         ClassPartKind::InflectionClass,
         ClassPartKind::Pos,
         ClassPartKind::RuleFeature,
     ]
     .into_iter()
-    .map(joined)
-    .find(|name| !name.is_empty())
-    .unwrap_or_else(|| "unnamed class".to_string());
+    .find(|&kind| parts.iter().any(|p| p.kind == kind && !p.name.is_empty()));
+    let name = primary_kind
+        .map(joined)
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "unnamed class".to_string());
+    let (abbreviation, description) = match primary_kind {
+        Some(ClassPartKind::Pos) => {
+            let (abbr, desc) = signature
+                .pos
+                .as_ref()
+                .map_or((None, None), |p| grammar.syn_features.pos_display(&p.id));
+            (clean_nfc(abbr), clean_nfc(desc))
+        }
+        Some(kind @ (ClassPartKind::InflectionClass | ClassPartKind::RuleFeature)) => {
+            let mut abbrs = Vec::new();
+            let mut descs = Vec::new();
+            for part in parts.iter().filter(|p| p.kind == kind) {
+                if let Some(def) = grammar.mpr_features.iter().find(|d| d.xml_id == part.id) {
+                    if let Some(a) = clean_nfc(def.abbreviation.as_deref()) {
+                        abbrs.push(a);
+                    }
+                    if let Some(d) = clean_nfc(def.description.as_deref()) {
+                        descs.push(d);
+                    }
+                }
+            }
+            (
+                (!abbrs.is_empty()).then(|| abbrs.join(", ")),
+                (!descs.is_empty()).then(|| descs.join("; ")),
+            )
+        }
+        None => (None, None),
+    };
     ClassInfo {
         name,
         parts,
+        abbreviation,
+        description,
         sample_roots,
     }
 }

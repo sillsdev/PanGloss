@@ -1010,10 +1010,8 @@ mod follow_refs {
     }
 
     fn with_mpr(g: &mut Grammar, id: &str) -> MprId {
-        g.mpr_features.push(MprFeatureDef {
-            xml_id: id.to_string(),
-            name: id.to_string(),
-        });
+        g.mpr_features
+            .push(MprFeatureDef::plain(id.to_string(), id.to_string()));
         g.mpr_names.push(id.to_string());
         MprId::try_from(g.mpr_features.len() - 1).unwrap()
     }

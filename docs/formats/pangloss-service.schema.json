@@ -806,8 +806,22 @@
     },
     "ClassInfo": {
       "additionalProperties": false,
-      "description": "What a user needs to name a class: its name, the parts the name is made of, and a few roots to recognise it by.",
+      "description": "What a user needs to name a class: its name, the parts the name is made of, optional abbreviation/description, and a few roots to recognise it by.",
       "properties": {
+        "abbreviation": {
+          "description": "Authored abbreviation of the class's primary label (inflection class, else POS, else rule feature), omitted when absent or empty.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "description": "Authored description of the class's primary label (inflection class, else POS, else rule feature), omitted when absent or empty.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "name": {
           "description": "The inflection-class name users know (`class 9/10`); with no inflection class, the part of speech, else the project's rule features, else `unnamed class`.",
           "type": "string"
@@ -4417,6 +4431,32 @@
                 "null"
               ]
             },
+            "detail": {
+              "default": false,
+              "description": "Proposals or preview: compute opt-in per-class distinguishing \"looks like\" derivations for targeted choices. Default false.",
+              "type": "boolean"
+            },
+            "detailLimit": {
+              "default": null,
+              "description": "Proposals with `detail: true`: how many top choices per word receive `detail`, 1 to 50; absent is 5. Exclusive with `detailStems`.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "detailStems": {
+              "default": null,
+              "description": "Proposals with `detail: true`: only compute `detail` for choices whose `stem` (compared in NFC) is in this list (1 to 50 stems). Exclusive with `detailLimit`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "documentId": {
               "default": null,
               "description": "Optional open `documentStats` document id whose live class-group counts blend into class ranking when `documentWeight > 0`. Unknown id returns `bad_request` (`reason: \"document_unknown\"`).",
@@ -6085,6 +6125,17 @@
           },
           "type": "array"
         },
+        "detail": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StemChoiceDetail"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Opt-in per-class distinguishing \"looks like\" derivations, present only on targeted choices when `detail: true` was requested."
+        },
         "parse": {
           "allOf": [
             {
@@ -6102,6 +6153,41 @@
         "stem",
         "classes",
         "parse"
+      ],
+      "type": "object"
+    },
+    "StemChoiceDetail": {
+      "description": "Opt-in per-class \"looks like\" derivations for one [`StemChoice`].",
+      "properties": {
+        "byClass": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/definitions/StemDetailForm"
+            },
+            "type": "array"
+          },
+          "description": "Example forms keyed by candidate `classes[].id`. For 2+ classes: forms from probes where the candidate classes differ; for 1 class: up to 3 representative inflected forms (empty when none exist).",
+          "type": "object"
+        },
+        "complete": {
+          "description": "True when every targeted class and bounded probe finished; false when a work, candidate, class, deadline or cancel bound cut it short.",
+          "type": "boolean"
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StopReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why detail generation stopped early when `complete` is false."
+        }
+      },
+      "required": [
+        "complete",
+        "byClass"
       ],
       "type": "object"
     },
@@ -6217,6 +6303,27 @@
         "canonicalEncoding",
         "entryCount",
         "info"
+      ],
+      "type": "object"
+    },
+    "StemDetailForm": {
+      "description": "One generated surface form for a candidate class under a sequence of morphological rules.",
+      "properties": {
+        "morphemes": {
+          "description": "Authored keys of the non-root morphemes applied, in application order (the same key vocabulary `parse.morphemes` and `morphemeInfo` use; empty for a bare stem).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "surface": {
+          "description": "Generated surface form in NFC.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "morphemes",
+        "surface"
       ],
       "type": "object"
     },
