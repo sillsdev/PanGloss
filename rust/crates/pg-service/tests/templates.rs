@@ -1,0 +1,698 @@
+//! `templates` through `handle()`: POS matching (GUID, abbreviation, name), inherited templates, ordered slots, affix senses, HC XML fallback, and refusals.
+
+use std::sync::Arc;
+
+use pg_grammar::compile::test_support::compile_grammar;
+use pg_parse::EngineConfig;
+use pg_service::{
+    CallCtx, CancelToken, GrammarIdParts, GrammarSource, LoadReport, Request, Session,
+};
+use pg_snapshot::feature::{
+    ClosedFeature, FeatureStructure, FeatureSystem, FeatureSystems, FeatureValue, FeatureValueKind,
+    FeatureValueSymbol,
+};
+use pg_snapshot::lexicon::{Allomorph, LexEntry, Lexicon, Msa, Sense};
+use pg_snapshot::morphology::{
+    AffixSlot, AffixTemplate, MorphType, Morphology, ParserParameters, PartOfSpeech,
+};
+use pg_snapshot::phonology::{BoundaryMarker, Phoneme, Phonology};
+use pg_snapshot::project::Project;
+use pg_snapshot::{Snapshot, WsForm};
+use serde_json::{json, Value};
+
+fn ws(lang: &str, form: &str) -> WsForm {
+    WsForm {
+        ws: lang.into(),
+        form: form.into(),
+    }
+}
+
+fn phon(ch: &str) -> Phoneme {
+    Phoneme {
+        guid: format!("ph-{ch}"),
+        name: ch.into(),
+        representations: vec![ws("en", ch)],
+        features: None,
+        basic_ipa_symbol: None,
+    }
+}
+
+fn snapshot_fixture() -> Snapshot {
+    let verb_slot_subj = AffixSlot {
+        guid: "slot-subj".into(),
+        name: "Subject".into(),
+        optional: false,
+    };
+    let verb_slot_tense = AffixSlot {
+        guid: "slot-tense".into(),
+        name: "Tense".into(),
+        optional: true,
+    };
+    let tv_slot_obj = AffixSlot {
+        guid: "slot-obj".into(),
+        name: "Object".into(),
+        optional: false,
+    };
+    let noun_slot_num = AffixSlot {
+        guid: "slot-num".into(),
+        name: "Number".into(),
+        optional: true,
+    };
+
+    let verb_template = AffixTemplate {
+        guid: "tmpl-verb".into(),
+        name: "Verb Template".into(),
+        disabled: false,
+        prefix_slots: vec!["slot-subj".into()],
+        suffix_slots: vec!["slot-tense".into()],
+        is_final: true,
+    };
+    let tv_template = AffixTemplate {
+        guid: "tmpl-tv".into(),
+        name: "Transitive Template".into(),
+        disabled: false,
+        prefix_slots: Vec::new(),
+        suffix_slots: vec!["slot-obj".into()],
+        is_final: false,
+    };
+    let noun_template = AffixTemplate {
+        guid: "tmpl-noun".into(),
+        name: "Noun Template".into(),
+        disabled: false,
+        prefix_slots: Vec::new(),
+        suffix_slots: vec!["slot-num".into()],
+        is_final: true,
+    };
+
+    let tv_pos = PartOfSpeech {
+        guid: "pos-tv".into(),
+        name: "Transitive Verb".into(),
+        abbreviation: "vt".into(),
+        catalog_source_id: None,
+        children: Vec::new(),
+        inflection_classes: Vec::new(),
+        default_inflection_class: None,
+        inflectable_features: Vec::new(),
+        stem_names: Vec::new(),
+        affix_slots: vec![tv_slot_obj],
+        affix_templates: vec![tv_template],
+    };
+    let verb_pos = PartOfSpeech {
+        guid: "pos-verb".into(),
+        name: "Verb".into(),
+        abbreviation: "v".into(),
+        catalog_source_id: None,
+        children: vec![tv_pos],
+        inflection_classes: Vec::new(),
+        default_inflection_class: None,
+        inflectable_features: Vec::new(),
+        stem_names: Vec::new(),
+        affix_slots: vec![verb_slot_subj, verb_slot_tense],
+        affix_templates: vec![verb_template],
+    };
+    let noun_pos = PartOfSpeech {
+        guid: "pos-noun".into(),
+        name: "Noun".into(),
+        abbreviation: "n".into(),
+        catalog_source_id: None,
+        children: Vec::new(),
+        inflection_classes: Vec::new(),
+        default_inflection_class: None,
+        inflectable_features: Vec::new(),
+        stem_names: Vec::new(),
+        affix_slots: vec![noun_slot_num],
+        affix_templates: vec![noun_template],
+    };
+
+    let feat_person = ClosedFeature {
+        guid: "feat-person".into(),
+        name: "Person".into(),
+        abbreviation: "per".into(),
+        values: vec![FeatureValueSymbol {
+            guid: "val-1st".into(),
+            name: "First".into(),
+            abbreviation: "1st".into(),
+        }],
+    };
+    let feat_tense = ClosedFeature {
+        guid: "feat-tense".into(),
+        name: "Tense".into(),
+        abbreviation: "tns".into(),
+        values: vec![FeatureValueSymbol {
+            guid: "val-pst".into(),
+            name: "Past".into(),
+            abbreviation: "pst".into(),
+        }],
+    };
+
+    let entry_root = LexEntry {
+        guid: "entry-root".into(),
+        citation_form: vec![ws("en", "ta")],
+        lexeme_morph_type: MorphType::Stem,
+        allomorphs: vec![Allomorph {
+            guid: "allo-root".into(),
+            morph_type: MorphType::Stem,
+            is_abstract: false,
+            forms: vec![ws("en", "ta")],
+            environments: Vec::new(),
+            positions: Vec::new(),
+            stem_name: None,
+            inflection_classes: Vec::new(),
+            ms_env_features: None,
+            ms_env_part_of_speech: None,
+            process: None,
+        }],
+        msas: vec![Msa::Stem {
+            guid: "msa-root".into(),
+            part_of_speech: Some("pos-tv".into()),
+            inflection_class: None,
+            features: None,
+            exception_features: Vec::new(),
+            from_parts_of_speech: Vec::new(),
+            slots: Vec::new(),
+        }],
+        senses: vec![Sense {
+            guid: "sense-root".into(),
+            gloss: vec![ws("en", "eat")],
+            definition: Vec::new(),
+            msa: Some("msa-root".into()),
+        }],
+        entry_refs: Vec::new(),
+    };
+
+    let entry_subj = LexEntry {
+        guid: "entry-subj".into(),
+        citation_form: vec![ws("en", "ni-")],
+        lexeme_morph_type: MorphType::Prefix,
+        allomorphs: vec![Allomorph {
+            guid: "allo-subj".into(),
+            morph_type: MorphType::Prefix,
+            is_abstract: false,
+            forms: vec![ws("en", "ni")],
+            environments: Vec::new(),
+            positions: Vec::new(),
+            stem_name: None,
+            inflection_classes: Vec::new(),
+            ms_env_features: None,
+            ms_env_part_of_speech: None,
+            process: None,
+        }],
+        msas: vec![Msa::Inflectional {
+            guid: "msa-subj".into(),
+            part_of_speech: Some("pos-verb".into()),
+            slots: vec!["slot-subj".into()],
+            features: Some(FeatureStructure {
+                values: vec![FeatureValue {
+                    feature: "feat-person".into(),
+                    value: FeatureValueKind::Closed {
+                        value: "val-1st".into(),
+                    },
+                }],
+            }),
+            exception_features: Vec::new(),
+        }],
+        senses: vec![Sense {
+            guid: "sense-subj".into(),
+            gloss: vec![ws("en", "1SG")],
+            definition: Vec::new(),
+            msa: Some("msa-subj".into()),
+        }],
+        entry_refs: Vec::new(),
+    };
+
+    // One entry with multiple senses sharing one inflectional MSA and two allomorphs.
+    let entry_tense = LexEntry {
+        guid: "entry-tense".into(),
+        citation_form: vec![ws("en", "-ta")],
+        lexeme_morph_type: MorphType::Suffix,
+        allomorphs: vec![
+            Allomorph {
+                guid: "allo-tense-a".into(),
+                morph_type: MorphType::Suffix,
+                is_abstract: false,
+                forms: vec![ws("en", "ta")],
+                environments: Vec::new(),
+                positions: Vec::new(),
+                stem_name: None,
+                inflection_classes: Vec::new(),
+                ms_env_features: None,
+                ms_env_part_of_speech: None,
+                process: None,
+            },
+            Allomorph {
+                guid: "allo-tense-b".into(),
+                morph_type: MorphType::Suffix,
+                is_abstract: false,
+                forms: vec![ws("en", "da")],
+                environments: Vec::new(),
+                positions: Vec::new(),
+                stem_name: None,
+                inflection_classes: Vec::new(),
+                ms_env_features: None,
+                ms_env_part_of_speech: None,
+                process: None,
+            },
+        ],
+        msas: vec![Msa::Inflectional {
+            guid: "msa-tense".into(),
+            part_of_speech: Some("pos-verb".into()),
+            slots: vec!["slot-tense".into()],
+            features: Some(FeatureStructure {
+                values: vec![FeatureValue {
+                    feature: "feat-tense".into(),
+                    value: FeatureValueKind::Closed {
+                        value: "val-pst".into(),
+                    },
+                }],
+            }),
+            exception_features: Vec::new(),
+        }],
+        senses: vec![
+            Sense {
+                guid: "sense-tense-1".into(),
+                gloss: vec![ws("en", "PST")],
+                definition: Vec::new(),
+                msa: Some("msa-tense".into()),
+            },
+            Sense {
+                guid: "sense-tense-2".into(),
+                gloss: vec![ws("en", "ANT")],
+                definition: Vec::new(),
+                msa: Some("msa-tense".into()),
+            },
+        ],
+        entry_refs: Vec::new(),
+    };
+
+    let entry_obj = LexEntry {
+        guid: "entry-obj".into(),
+        citation_form: vec![ws("en", "-ku")],
+        lexeme_morph_type: MorphType::Suffix,
+        allomorphs: vec![Allomorph {
+            guid: "allo-obj".into(),
+            morph_type: MorphType::Suffix,
+            is_abstract: false,
+            forms: vec![ws("en", "ku")],
+            environments: Vec::new(),
+            positions: Vec::new(),
+            stem_name: None,
+            inflection_classes: Vec::new(),
+            ms_env_features: None,
+            ms_env_part_of_speech: None,
+            process: None,
+        }],
+        msas: vec![Msa::Inflectional {
+            guid: "msa-obj".into(),
+            part_of_speech: Some("pos-tv".into()),
+            slots: vec!["slot-obj".into()],
+            features: None,
+            exception_features: Vec::new(),
+        }],
+        senses: vec![Sense {
+            guid: "sense-obj".into(),
+            gloss: vec![ws("en", "3SG.OBJ")],
+            definition: Vec::new(),
+            msa: Some("msa-obj".into()),
+        }],
+        entry_refs: Vec::new(),
+    };
+
+    let entry_noun_num = LexEntry {
+        guid: "entry-num".into(),
+        citation_form: vec![ws("en", "-s")],
+        lexeme_morph_type: MorphType::Suffix,
+        allomorphs: vec![Allomorph {
+            guid: "allo-num".into(),
+            morph_type: MorphType::Suffix,
+            is_abstract: false,
+            forms: vec![ws("en", "s")],
+            environments: Vec::new(),
+            positions: Vec::new(),
+            stem_name: None,
+            inflection_classes: Vec::new(),
+            ms_env_features: None,
+            ms_env_part_of_speech: None,
+            process: None,
+        }],
+        msas: vec![Msa::Inflectional {
+            guid: "msa-num".into(),
+            part_of_speech: Some("pos-noun".into()),
+            slots: vec!["slot-num".into()],
+            features: None,
+            exception_features: Vec::new(),
+        }],
+        senses: vec![Sense {
+            guid: "sense-num".into(),
+            gloss: vec![ws("en", "PL")],
+            definition: Vec::new(),
+            msa: Some("msa-num".into()),
+        }],
+        entry_refs: Vec::new(),
+    };
+
+    let entry_deriv = LexEntry {
+        guid: "entry-deriv".into(),
+        citation_form: vec![ws("en", "-ka")],
+        lexeme_morph_type: MorphType::Suffix,
+        allomorphs: vec![Allomorph {
+            guid: "allo-deriv".into(),
+            morph_type: MorphType::Suffix,
+            is_abstract: false,
+            forms: vec![ws("en", "ka")],
+            environments: Vec::new(),
+            positions: Vec::new(),
+            stem_name: None,
+            inflection_classes: Vec::new(),
+            ms_env_features: None,
+            ms_env_part_of_speech: None,
+            process: None,
+        }],
+        msas: vec![Msa::Derivational {
+            guid: "msa-deriv".into(),
+            from_part_of_speech: Some("pos-verb".into()),
+            to_part_of_speech: Some("pos-noun".into()),
+            from_features: None,
+            to_features: None,
+            from_inflection_class: None,
+            to_inflection_class: None,
+            from_exception_features: Vec::new(),
+            to_exception_features: Vec::new(),
+            from_stem_name: None,
+        }],
+        senses: vec![Sense {
+            guid: "sense-deriv".into(),
+            gloss: vec![ws("en", "NMLZ")],
+            definition: Vec::new(),
+            msa: Some("msa-deriv".into()),
+        }],
+        entry_refs: Vec::new(),
+    };
+
+    Snapshot::new(
+        Project {
+            name: "templates-fixture".into(),
+            vernacular_writing_systems: vec!["en".into()],
+            analysis_writing_systems: vec!["en".into()],
+            writing_systems: Vec::new(),
+            exemplar_characters: Vec::new(),
+        },
+        FeatureSystems {
+            phonological: FeatureSystem::default(),
+            morphosyntactic: FeatureSystem {
+                closed_features: vec![feat_person, feat_tense],
+                complex_features: Vec::new(),
+            },
+        },
+        Phonology {
+            phoneme_set: None,
+            phonemes: ["a", "d", "i", "k", "n", "s", "t", "u"]
+                .into_iter()
+                .map(phon)
+                .collect(),
+            natural_classes: Vec::new(),
+            environments: Vec::new(),
+            boundary_markers: vec![BoundaryMarker {
+                guid: "bm-plus".into(),
+                name: "+".into(),
+                representations: vec![ws("en", "+")],
+            }],
+            rules: Vec::new(),
+            feature_constraints: Vec::new(),
+        },
+        Morphology {
+            parts_of_speech: vec![verb_pos, noun_pos],
+            compound_rules: Vec::new(),
+            adhoc_prohibitions: Vec::new(),
+            adhoc_prohibition_groups: None,
+            exception_features: Vec::new(),
+            lex_entry_infl_types: Vec::new(),
+            parser_parameters: ParserParameters::default(),
+        },
+        Lexicon {
+            entries: vec![
+                entry_root,
+                entry_subj,
+                entry_tense,
+                entry_obj,
+                entry_noun_num,
+                entry_deriv,
+            ],
+            msa_equality: None,
+        },
+    )
+}
+
+fn session_of(snapshot: &Snapshot) -> Session {
+    let (grammar, _) = compile_grammar(snapshot).expect("snapshot compiles");
+    Session::open(
+        Arc::new(grammar),
+        GrammarSource {
+            semantic_hash: snapshot.grammar_hash(),
+            writing_system_digest: Some(snapshot.writing_system_digest()),
+        },
+        EngineConfig::cli(),
+        LoadReport::default(),
+    )
+}
+
+fn ask(session: &Session, fields: Value) -> Value {
+    let mut line = fields;
+    line["id"] = json!("t");
+    line["op"] = json!("templates");
+    let response = match Request::from_value(line) {
+        Ok(request) => pg_service::handle(
+            session,
+            request,
+            &CallCtx {
+                cancel: &CancelToken::new(),
+                marks: None,
+            },
+        ),
+        Err(refused) => *refused,
+    };
+    serde_json::to_value(response).unwrap()
+}
+
+#[test]
+fn templates_returns_own_and_inherited_templates_with_ordered_slots_and_affix_senses() {
+    let snapshot = snapshot_fixture();
+    let session = session_of(&snapshot);
+
+    // Query child POS by GUID, abbreviation (case-insensitive), and name.
+    let by_guid = ask(&session, json!({"pos": "pos-tv"}));
+    let by_abbr = ask(&session, json!({"pos": "VT"}));
+    let by_name = ask(&session, json!({"pos": "transitive verb"}));
+    assert_eq!(by_guid["type"], "result", "{by_guid}");
+    assert_eq!(by_guid, by_abbr);
+    assert_eq!(by_guid, by_name);
+
+    assert_eq!(
+        by_guid["pos"],
+        json!({"guid": "pos-tv", "abbreviation": "vt", "name": "Transitive Verb"})
+    );
+
+    let templates = by_guid["templates"].as_array().unwrap();
+    assert_eq!(templates.len(), 2, "own + inherited, not noun: {by_guid}");
+
+    // Verb Template (inherited from parent Verb): Tense (suffix, optional) then Subject (prefix, required).
+    let verb_tmpl = &templates[0];
+    assert_eq!(verb_tmpl["guid"], "tmpl-verb");
+    assert_eq!(verb_tmpl["name"], "Verb Template");
+    assert_eq!(verb_tmpl["final"], true);
+    let verb_slots = verb_tmpl["slots"].as_array().unwrap();
+    assert_eq!(verb_slots.len(), 2);
+
+    assert_eq!(verb_slots[0]["guid"], "slot-tense");
+    assert_eq!(verb_slots[0]["name"], "Tense");
+    assert_eq!(verb_slots[0]["optional"], true);
+    assert_eq!(verb_slots[0]["zone"], "suffix");
+
+    let tense_affixes = verb_slots[0]["affixes"].as_array().unwrap();
+    assert_eq!(
+        tense_affixes.len(),
+        2,
+        "two senses on entry-tense: {by_guid}"
+    );
+    assert_eq!(tense_affixes[0]["entryGuid"], "entry-tense");
+    assert_eq!(tense_affixes[0]["senseGuid"], "sense-tense-1");
+    assert_eq!(tense_affixes[0]["msaGuid"], "msa-tense");
+    assert_eq!(tense_affixes[0]["forms"], json!(["-ta", "-da"]));
+    assert_eq!(tense_affixes[0]["gloss"], "PST");
+    assert_eq!(
+        tense_affixes[0]["features"],
+        json!([{
+            "feature": {"id": "feat-tense", "label": "tns"},
+            "value": {"symbolic": [{"id": "val-pst", "label": "pst"}]}
+        }])
+    );
+    assert_eq!(tense_affixes[1]["senseGuid"], "sense-tense-2");
+    assert_eq!(tense_affixes[1]["gloss"], "ANT");
+    assert_eq!(tense_affixes[1]["forms"], json!(["-ta", "-da"]));
+
+    assert_eq!(verb_slots[1]["guid"], "slot-subj");
+    assert_eq!(verb_slots[1]["name"], "Subject");
+    assert_eq!(verb_slots[1]["optional"], false);
+    assert_eq!(verb_slots[1]["zone"], "prefix");
+    let subj_affixes = verb_slots[1]["affixes"].as_array().unwrap();
+    assert_eq!(subj_affixes.len(), 1);
+    assert_eq!(subj_affixes[0]["entryGuid"], "entry-subj");
+    assert_eq!(subj_affixes[0]["senseGuid"], "sense-subj");
+    assert_eq!(subj_affixes[0]["msaGuid"], "msa-subj");
+    assert_eq!(subj_affixes[0]["forms"], json!(["ni-"]));
+    assert_eq!(subj_affixes[0]["gloss"], "1SG");
+    assert_eq!(
+        subj_affixes[0]["features"],
+        json!([{
+            "feature": {"id": "feat-person", "label": "per"},
+            "value": {"symbolic": [{"id": "val-1st", "label": "1st"}]}
+        }])
+    );
+
+    // Transitive Template (own template on pos-tv).
+    let tv_tmpl = &templates[1];
+    assert_eq!(tv_tmpl["guid"], "tmpl-tv");
+    assert_eq!(tv_tmpl["final"], false);
+    let tv_slots = tv_tmpl["slots"].as_array().unwrap();
+    assert_eq!(tv_slots.len(), 1);
+    assert_eq!(tv_slots[0]["guid"], "slot-obj");
+    assert_eq!(tv_slots[0]["optional"], false);
+    assert_eq!(tv_slots[0]["zone"], "suffix");
+    assert_eq!(tv_slots[0]["affixes"][0]["forms"], json!(["-ku"]));
+    assert_eq!(tv_slots[0]["affixes"][0]["features"], json!([]));
+
+    // Parent POS v sees only its own template, not child vt's template.
+    let parent = ask(&session, json!({"pos": "v"}));
+    assert_eq!(parent["templates"].as_array().unwrap().len(), 1);
+    assert_eq!(parent["templates"][0]["guid"], "tmpl-verb");
+
+    // Omitting pos returns all three inflectional templates and omits pos.
+    let all = ask(&session, json!({}));
+    assert_eq!(all["type"], "result", "{all}");
+    assert!(all.get("pos").is_none(), "{all}");
+    assert_eq!(all["templates"].as_array().unwrap().len(), 3, "{all}");
+}
+
+#[test]
+fn templates_supports_hc_xml_and_refuses_unknown_pos() {
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language id="lang">
+    <Name>Test</Name>
+    <PartsOfSpeech>
+      <PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech>
+    </PartsOfSpeech>
+    <HeadFeatures>
+      <SymbolicFeature id="fNum"><Name>num</Name><Symbols><Symbol id="sPl">pl</Symbol></Symbols></SymbolicFeature>
+    </HeadFeatures>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition><Representations><Representation>s</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+      <BoundaryDefinitions><BoundaryDefinition id="b1"><Representations><Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass>
+    </NaturalClasses>
+    <Strata>
+      <Stratum id="morph" characterDefinitionTable="t1">
+        <Name>Morph</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mrPl" requiredPartsOfSpeech="posN">
+            <Name>Plural</Name>
+            <MorphemeId>PL</MorphemeId>
+            <Gloss>PL</Gloss>
+            <RequiredHeadFeatures>
+              <FeatureValue feature="fNum" symbolValues="sPl" />
+            </RequiredHeadFeatures>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="srPl">
+                <MorphologicalInput>
+                  <PhoneticSequence id="seqStem">
+                    <OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="seqStem" />
+                  <InsertSegments><PhoneticShape>s</PhoneticShape></InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <AffixTemplates>
+          <AffixTemplate id="atN" requiredPartsOfSpeech="posN" final="true">
+            <Name>NounTmpl</Name>
+            <Slot optional="true" morphologicalRules="mrPl"><Name>NumSlot</Name></Slot>
+          </AffixTemplate>
+        </AffixTemplates>
+        <LexicalEntries>
+          <LexicalEntry id="le1" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="a1"><PhoneticShape>ka</PhoneticShape></Allomorph></Allomorphs>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+    let session = Session::open_hc_xml(xml, EngineConfig::cli()).expect("xml loads");
+
+    let ok = ask(&session, json!({"pos": "N"}));
+    assert_eq!(ok["type"], "result", "{ok}");
+    assert_eq!(ok["pos"], json!({"abbreviation": "N", "name": "N"}));
+    assert!(ok["pos"].get("guid").is_none());
+    let tmpl = &ok["templates"][0];
+    assert!(tmpl.get("guid").is_none());
+    assert_eq!(tmpl["name"], "NounTmpl");
+    assert_eq!(tmpl["final"], true);
+    let slot = &tmpl["slots"][0];
+    assert!(slot.get("guid").is_none());
+    assert_eq!(slot["name"], "NumSlot");
+    assert_eq!(slot["optional"], true);
+    assert_eq!(slot["zone"], "unspecified");
+    let affix = &slot["affixes"][0];
+    assert_eq!(affix["ruleId"], "mrPl");
+    assert!(affix.get("entryGuid").is_none());
+    assert!(affix.get("senseGuid").is_none());
+    assert!(affix.get("msaGuid").is_none());
+    assert_eq!(affix["forms"], json!(["-s"]));
+    assert_eq!(affix["gloss"], "PL");
+    assert_eq!(
+        affix["features"],
+        json!([{
+            "feature": {"id": "fNum", "label": "num"},
+            "value": {"symbolic": [{"id": "sPl", "label": "pl"}]}
+        }])
+    );
+
+    let unknown = ask(&session, json!({"pos": "adj"}));
+    assert_eq!(unknown["type"], "error", "{unknown}");
+    assert_eq!(unknown["code"], "bad_request");
+    assert_eq!(unknown["reason"], "pos_unknown");
+
+    let empty = ask(&session, json!({"pos": "   "}));
+    assert_eq!(empty["type"], "error", "{empty}");
+    assert_eq!(empty["code"], "bad_request");
+
+    let extra = ask(&session, json!({"pos": "N", "bogus": true}));
+    assert_eq!(extra["type"], "error", "{extra}");
+    assert_eq!(extra["code"], "bad_request");
+}
+
+#[test]
+fn grammar_id_depends_only_on_snapshot_semantic_hash_and_ws_digest() {
+    let snapshot = snapshot_fixture();
+    let session = session_of(&snapshot);
+    let ready = session.ready();
+    let expected = GrammarIdParts::new(
+        &GrammarSource {
+            semantic_hash: snapshot.grammar_hash(),
+            writing_system_digest: Some(snapshot.writing_system_digest()),
+        },
+        &ready.engine,
+    )
+    .id();
+    assert_eq!(ready.grammar_id, expected);
+}

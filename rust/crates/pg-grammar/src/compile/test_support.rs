@@ -51,6 +51,7 @@ pub fn assert_grammars_equal(a: &crate::model::Grammar, b: &crate::model::Gramma
         merge_equivalent_analyses: merge_equivalent_analyses_a,
         representative_msas: representative_msas_a,
         sense_msas: sense_msas_a,
+        sense_glosses: sense_glosses_a,
         guess_roots: guess_roots_a,
         rejected_kinds: rejected_kinds_a,
         unplaced_environments: unplaced_environments_a,
@@ -87,6 +88,7 @@ pub fn assert_grammars_equal(a: &crate::model::Grammar, b: &crate::model::Gramma
         merge_equivalent_analyses: merge_equivalent_analyses_b,
         representative_msas: representative_msas_b,
         sense_msas: sense_msas_b,
+        sense_glosses: sense_glosses_b,
         guess_roots: guess_roots_b,
         rejected_kinds: rejected_kinds_b,
         unplaced_environments: unplaced_environments_b,
@@ -109,6 +111,7 @@ pub fn assert_grammars_equal(a: &crate::model::Grammar, b: &crate::model::Gramma
         "representative_msas"
     );
     assert_eq!(sense_msas_a, sense_msas_b, "sense_msas");
+    assert_eq!(sense_glosses_a, sense_glosses_b, "sense_glosses");
     assert_eq!(
         deletion_reapplications_a, deletion_reapplications_b,
         "deletion_reapplications"

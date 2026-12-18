@@ -1,0 +1,417 @@
+//! `templates`: lists inflectional templates, their ordered slots, and the affix senses in each slot for a part of speech (or all templates when `pos` is omitted). Wire shape: `docs/formats/serve-protocol.md`.
+
+use std::collections::HashSet;
+
+use pg_featstruct::{FeatureStruct, FeatureStructBuilder, FeatureValue, SymbolBits};
+use pg_grammar::model::{
+    AffixAllomorphDef, Grammar, MRuleId, MorphRuleDef, MorphemeInfo, SynFeatureKind,
+    TemplateSlotZone,
+};
+use pg_grammar::trace_identity::TraceRuleIdentities;
+use pg_lexicon::{resolve_features, CanonicalFeature};
+use pg_snapshot::FwClass;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use unicode_normalization::UnicodeNormalization;
+
+use crate::bounds::Bounds;
+use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
+use crate::ops::stems::affix_allomorph_display;
+use crate::session::Session;
+
+const VERSION: u32 = 1;
+const REQUEST_FIELDS: [&str; 4] = ["pos", "maxWork", "wordTimeoutMs", "maxMemMib"];
+const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
+
+/// A `templates` request: optionally filter inflectional templates to those applicable to `pos` (including inherited templates).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct TemplatesRequest {
+    /// Part of speech to query (FieldWorks GUID, abbreviation, or name, case-insensitively). Omit or send `null` for all inflectional templates.
+    #[serde(default)]
+    pub pos: Option<String>,
+}
+
+impl OpRequest for TemplatesRequest {
+    fn validate(&self) -> Result<(), String> {
+        if let Some(pos) = &self.pos {
+            if pos.trim().is_empty() {
+                return Err("\"pos\" must not be empty".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Which side of the stem a template slot attaches on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SlotZone {
+    Prefix,
+    Suffix,
+    Unspecified,
+}
+
+/// Resolved part of speech for a `templates` query.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PosEntry {
+    /// FieldWorks `PartOfSpeech.Guid`; omitted for HC XML grammars.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guid: Option<String>,
+    pub abbreviation: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// One inflectional affix sense in a template slot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AffixEntry {
+    pub rule_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_guid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sense_guid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub msa_guid: Option<String>,
+    pub forms: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gloss: Option<String>,
+    pub features: Vec<CanonicalFeature>,
+}
+
+/// One slot in an inflectional template.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SlotEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guid: Option<String>,
+    pub name: String,
+    pub optional: bool,
+    pub zone: SlotZone,
+    pub affixes: Vec<AffixEntry>,
+}
+
+/// One inflectional affix template.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guid: Option<String>,
+    pub name: String,
+    #[serde(rename = "final")]
+    pub is_final: bool,
+    pub slots: Vec<SlotEntry>,
+}
+
+/// The answer to `templates`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct TemplatesAnswer {
+    /// The matched part of speech when `pos` was supplied; omitted otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pos: Option<PosEntry>,
+    pub templates: Vec<TemplateEntry>,
+}
+
+/// The `interfaces.serveOps.templates` capability object; derived from the same constants the handler uses.
+pub fn describe() -> Value {
+    json!({
+        "version": VERSION,
+        "readOnly": true,
+        "serveOnly": true,
+        "request": REQUEST_FIELDS,
+        "errors": ERROR_CODES,
+        "reasons": ["pos_unknown"],
+        "answer": ["pos", "templates"],
+        "posFields": ["guid", "abbreviation", "name"],
+        "templateFields": ["guid", "name", "final", "slots"],
+        "slotFields": ["guid", "name", "optional", "zone", "affixes"],
+        "slotZones": ["prefix", "suffix", "unspecified"],
+        "affixFields": ["ruleId", "entryGuid", "senseGuid", "msaGuid", "forms", "gloss", "features"],
+    })
+}
+
+struct ResolvedPos {
+    bit: u32,
+    entry: PosEntry,
+}
+
+fn find_pos(grammar: &Grammar, query: &str) -> Result<ResolvedPos, ErrorBody> {
+    let q = query.trim();
+    let info = grammar.syn_features.pos_info();
+    if !info.is_empty() {
+        let matched = info
+            .iter()
+            .find(|p| {
+                p.guid.as_deref().is_some_and(|g| g.eq_ignore_ascii_case(q))
+                    || p.id.eq_ignore_ascii_case(q)
+            })
+            .or_else(|| {
+                info.iter()
+                    .find(|p| !p.abbreviation.is_empty() && p.abbreviation.eq_ignore_ascii_case(q))
+            })
+            .or_else(|| {
+                info.iter().find(|p| {
+                    p.name
+                        .as_deref()
+                        .is_some_and(|n| !n.is_empty() && n.eq_ignore_ascii_case(q))
+                })
+            });
+        if let Some(p) = matched {
+            return Ok(ResolvedPos {
+                bit: p.bit,
+                entry: PosEntry {
+                    guid: p.guid.clone(),
+                    abbreviation: p.abbreviation.clone(),
+                    name: p.name.clone(),
+                },
+            });
+        }
+    } else if let SynFeatureKind::Symbolic { symbols, .. } =
+        &grammar.syn_features.features[grammar.syn_features.pos.0 as usize].kind
+    {
+        let matched = symbols
+            .iter()
+            .enumerate()
+            .find(|(_, (id, _))| id.eq_ignore_ascii_case(q))
+            .or_else(|| {
+                symbols
+                    .iter()
+                    .enumerate()
+                    .find(|(_, (_, label))| !label.is_empty() && label.eq_ignore_ascii_case(q))
+            });
+        if let Some((bit, (id, label))) = matched {
+            let abbreviation = if label.is_empty() {
+                id.clone()
+            } else {
+                label.clone()
+            };
+            return Ok(ResolvedPos {
+                bit: bit as u32,
+                entry: PosEntry {
+                    guid: None,
+                    abbreviation,
+                    name: (!label.is_empty()).then(|| label.clone()),
+                },
+            });
+        }
+    }
+
+    Err(ErrorBody::new(
+        ErrorCode::BadRequest,
+        format!("unknown part of speech: {q}"),
+    )
+    .with_field("reason", "pos_unknown"))
+}
+
+fn clean_text(text: Option<&str>) -> Option<String> {
+    let trimmed = text?.trim();
+    (!trimmed.is_empty()).then(|| trimmed.nfc().collect())
+}
+
+fn collect_forms(grammar: &Grammar, allomorphs: &[AffixAllomorphDef]) -> Vec<String> {
+    let mut forms = Vec::new();
+    let mut seen = HashSet::new();
+    for allo in allomorphs {
+        if let Some(form) = affix_allomorph_display(grammar, allo).0 {
+            let trimmed = form.trim();
+            if !trimmed.is_empty() {
+                let normalized: String = trimmed.nfc().collect();
+                if seen.insert(normalized.clone()) {
+                    forms.push(normalized);
+                }
+            }
+        }
+    }
+    forms
+}
+
+fn extract_inflection_features(
+    grammar: &Grammar,
+    fs: &FeatureStruct,
+    out: &mut Vec<CanonicalFeature>,
+) -> Result<(), ErrorBody> {
+    for feat_id in [grammar.syn_features.head, grammar.syn_features.foot]
+        .into_iter()
+        .flatten()
+    {
+        if let Some(FeatureValue::Complex(nested)) = fs.get(feat_id) {
+            let resolved = resolve_features(grammar, nested)
+                .map_err(|e| ErrorBody::new(ErrorCode::Internal, e))?;
+            for feat in resolved {
+                if !out.contains(&feat) {
+                    out.push(feat);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn slot_affixes(
+    grammar: &Grammar,
+    rules: &[MRuleId],
+    identities: &TraceRuleIdentities,
+) -> Result<Vec<AffixEntry>, ErrorBody> {
+    let mut affixes = Vec::new();
+    for &mrule_id in rules {
+        let def = &grammar.mrules[mrule_id.0 as usize];
+        let (morpheme_id, allomorphs, fs_pair) = match def {
+            MorphRuleDef::AffixProcess(d) => (
+                d.morpheme,
+                d.allomorphs.as_slice(),
+                (Some(d.required_syn_fs), Some(d.out_syn_fs)),
+            ),
+            MorphRuleDef::Realizational(d) => (
+                d.morpheme,
+                d.allomorphs.as_slice(),
+                (Some(d.real_fs), Some(d.required_syn_fs)),
+            ),
+            // Compounds are out of scope for inflectional Build a Word (#1309).
+            MorphRuleDef::Compounding(_) => continue,
+        };
+        let Some(info) = grammar.morphemes.get(morpheme_id.0 as usize) else {
+            continue;
+        };
+        if info.source_msa_class == Some(FwClass::MoDerivAffMsa) {
+            continue;
+        }
+        // Synthetic null-affix rules stand in for irregular stems at runtime; they have no authored entry or form.
+        if info.source_infl_type_guid.is_some() && info.source_msa_guid.is_none() {
+            continue;
+        }
+        let forms = collect_forms(grammar, allomorphs);
+        let mut features = Vec::new();
+        for fs_id in [fs_pair.0, fs_pair.1].into_iter().flatten() {
+            extract_inflection_features(grammar, grammar.fs_interner.get(fs_id), &mut features)?;
+        }
+        let rule_id = identities.morph_rule(mrule_id).key.clone();
+        push_affix_senses(grammar, rule_id, info, forms, features, &mut affixes);
+    }
+    Ok(affixes)
+}
+
+fn push_affix_senses(
+    grammar: &Grammar,
+    rule_id: String,
+    info: &MorphemeInfo,
+    forms: Vec<String>,
+    features: Vec<CanonicalFeature>,
+    out: &mut Vec<AffixEntry>,
+) {
+    let entry_guid = info.owner.as_ref().map(|o| o.entry_guid.clone());
+    let msa_guid = info.source_msa_guid.clone();
+    if let (Some(entry), Some(msa)) = (&entry_guid, &msa_guid) {
+        let senses: Vec<&String> = grammar
+            .sense_msas
+            .iter()
+            .filter_map(|(sense_guid, (s_entry, s_msa))| {
+                (s_entry == entry && grammar.representative_msa(s_msa) == msa).then_some(sense_guid)
+            })
+            .collect();
+        if !senses.is_empty() {
+            for sense_guid in senses {
+                out.push(AffixEntry {
+                    rule_id: rule_id.clone(),
+                    entry_guid: Some(entry.clone()),
+                    sense_guid: Some(sense_guid.clone()),
+                    msa_guid: Some(msa.clone()),
+                    forms: forms.clone(),
+                    gloss: clean_text(grammar.sense_glosses.get(sense_guid).map(String::as_str)),
+                    features: features.clone(),
+                });
+            }
+            return;
+        }
+    }
+    out.push(AffixEntry {
+        rule_id,
+        entry_guid,
+        sense_guid: None,
+        msa_guid,
+        forms,
+        gloss: clean_text(info.gloss.as_deref()),
+        features,
+    });
+}
+
+fn slot_zone(zone: TemplateSlotZone) -> SlotZone {
+    match zone {
+        TemplateSlotZone::Prefix => SlotZone::Prefix,
+        TemplateSlotZone::Suffix => SlotZone::Suffix,
+        TemplateSlotZone::LegacyUnspecified => SlotZone::Unspecified,
+    }
+}
+
+/// Answers one `templates` request.
+pub(crate) fn run(
+    session: &Session,
+    request: &TemplatesRequest,
+    _bounds: &Bounds,
+) -> Result<TemplatesAnswer, ErrorBody> {
+    let grammar = session.grammar();
+    let resolved = request
+        .pos
+        .as_deref()
+        .map(|q| find_pos(grammar, q))
+        .transpose()?;
+    let pos_fs = resolved.as_ref().map(|r| {
+        let mut b = FeatureStructBuilder::new();
+        let mut bits = SymbolBits::EMPTY;
+        bits.set(r.bit);
+        b.add(grammar.syn_features.pos, FeatureValue::Symbolic(bits));
+        b.build()
+    });
+
+    let identities = TraceRuleIdentities::build(grammar);
+    let mut templates = Vec::new();
+    for tmpl in &grammar.templates {
+        if let Some(ref fs) = pos_fs {
+            let req = grammar.fs_interner.get(tmpl.required_syn_fs);
+            if !pg_featstruct::is_unifiable(fs, req) {
+                continue;
+            }
+        }
+        let mut slots = Vec::with_capacity(tmpl.slots.len());
+        for slot in &tmpl.slots {
+            let affixes = slot_affixes(grammar, &slot.rules, &identities)?;
+            slots.push(SlotEntry {
+                guid: slot.source_guid.clone(),
+                name: slot.name.clone().unwrap_or_default(),
+                optional: slot.optional,
+                zone: slot_zone(slot.zone),
+                affixes,
+            });
+        }
+        templates.push(TemplateEntry {
+            guid: tmpl.source_guid.clone(),
+            name: tmpl.name.clone().unwrap_or_default(),
+            is_final: tmpl.is_final,
+            slots,
+        });
+    }
+
+    Ok(TemplatesAnswer {
+        pos: resolved.map(|r| r.entry),
+        templates,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn describe_lists_the_request_fields_the_schema_has() {
+        super::super::tests_support::assert_request_fields::<super::TemplatesRequest>(
+            &super::REQUEST_FIELDS,
+        );
+    }
+}

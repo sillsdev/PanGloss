@@ -1113,7 +1113,7 @@ fn affix_rule_display(
     (None, fallback_kind.or(Some("affix")))
 }
 
-fn affix_allomorph_display(
+pub(crate) fn affix_allomorph_display(
     grammar: &pg_grammar::model::Grammar,
     allo: &pg_grammar::model::AffixAllomorphDef,
 ) -> (Option<String>, Option<&'static str>) {

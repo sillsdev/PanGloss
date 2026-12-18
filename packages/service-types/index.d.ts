@@ -388,6 +388,34 @@ export type Request =
     }
   | {
       /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      op: "templates";
+      /**
+       * Part of speech to query (FieldWorks GUID, abbreviation, or name, case-insensitively). Omit or send `null` for all inflectional templates.
+       */
+      pos?: string | null;
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+    }
+  | {
+      /**
        * The class to preview the stem in: a `class.id` from an earlier answer (`sig_` and 64 hex digits); with `stem`.
        */
       class?: string | null;
@@ -797,6 +825,9 @@ export type Answer1 =
   | (SuggestAnswer & {
       op: "suggest";
     })
+  | (TemplatesAnswer & {
+      op: "templates";
+    })
   | (StemsBody & {
       op: "stems";
     })
@@ -902,6 +933,10 @@ export type SuggestionKind = "script" | "case" | "diacritic" | "edit";
  * Whether the candidate screen backed the search.
  */
 export type ScreenState = "used" | "building" | "absent" | "refused" | "rootsSupplied" | "failed";
+/**
+ * Which side of the stem a template slot attaches on.
+ */
+export type SlotZone = "prefix" | "suffix" | "unspecified";
 /**
  * The answer to `stems`: a proposals batch, or the one preview.
  */
@@ -2203,6 +2238,58 @@ export interface SuggestWeightsUsed {
    * Lowercase hex SHA-256 of the raw TOML bytes of the weights file used.
    */
   sha: string;
+}
+/**
+ * The answer to `templates`.
+ */
+export interface TemplatesAnswer {
+  /**
+   * The matched part of speech when `pos` was supplied; omitted otherwise.
+   */
+  pos?: PosEntry | null;
+  templates: TemplateEntry[];
+}
+/**
+ * Resolved part of speech for a `templates` query.
+ */
+export interface PosEntry {
+  abbreviation: string;
+  /**
+   * FieldWorks `PartOfSpeech.Guid`; omitted for HC XML grammars.
+   */
+  guid?: string | null;
+  name?: string | null;
+}
+/**
+ * One inflectional affix template.
+ */
+export interface TemplateEntry {
+  final: boolean;
+  guid?: string | null;
+  name: string;
+  slots: SlotEntry[];
+}
+/**
+ * One slot in an inflectional template.
+ */
+export interface SlotEntry {
+  affixes: AffixEntry[];
+  guid?: string | null;
+  name: string;
+  optional: boolean;
+  zone: SlotZone;
+}
+/**
+ * One inflectional affix sense in a template slot.
+ */
+export interface AffixEntry {
+  entryGuid?: string | null;
+  features: CanonicalFeature[];
+  forms: string[];
+  gloss?: string | null;
+  msaGuid?: string | null;
+  ruleId: string;
+  senseGuid?: string | null;
 }
 /**
  * The answer to proposals: one result per word asked, in input order.

@@ -14,7 +14,9 @@ use pg_snapshot::morphology::PartOfSpeech;
 use pg_snapshot::{InventoryKey, InventoryKind, IssueClass, SelectionRecorder, Snapshot};
 
 use crate::featsys::{PhonFeatureSystem, RawFeature};
-use crate::model::{StemNameDef, StemNameId, SynFeature, SynFeatureKind, SynFeatureSystem};
+use crate::model::{
+    PosInfo, StemNameDef, StemNameId, SynFeature, SynFeatureKind, SynFeatureSystem,
+};
 use crate::GrammarError;
 
 /// The part-of-speech tree, flattened three ways: a dense POS symbol bit, the descendant closure used by every required-side POS reference, and an ownership-chain walk for inflection-class defaulting.
@@ -182,27 +184,49 @@ pub(crate) fn build_syn_features(
 
     let mut pos_symbols: Vec<(String, String)> = Vec::new();
     let mut proper_noun_pos: Vec<String> = Vec::new();
+    let mut pos_info: Vec<PosInfo> = Vec::new();
     fn collect(
         items: &[PartOfSpeech],
+        parent: Option<(u32, &str)>,
         under_proper_noun: bool,
         out: &mut Vec<(String, String)>,
         proper: &mut Vec<String>,
+        info: &mut Vec<PosInfo>,
     ) {
         for pos in items {
             let is_proper =
                 under_proper_noun || pos.catalog_source_id.as_deref() == Some(GOLD_PROPER_NOUN);
+            let bit = out.len() as u32;
             out.push((pos.guid.clone(), pos.abbreviation.clone()));
             if is_proper {
                 proper.push(pos.guid.clone());
             }
-            collect(&pos.children, is_proper, out, proper);
+            info.push(PosInfo {
+                bit,
+                guid: Some(pos.guid.clone()),
+                id: pos.guid.clone(),
+                name: (!pos.name.is_empty()).then(|| pos.name.clone()),
+                abbreviation: pos.abbreviation.clone(),
+                parent_bit: parent.map(|(b, _)| b),
+                parent_guid: parent.map(|(_, g)| g.to_string()),
+            });
+            collect(
+                &pos.children,
+                Some((bit, pos.guid.as_str())),
+                is_proper,
+                out,
+                proper,
+                info,
+            );
         }
     }
     collect(
         &snapshot.morphology.parts_of_speech,
+        None,
         false,
         &mut pos_symbols,
         &mut proper_noun_pos,
+        &mut pos_info,
     );
 
     let pos_key = InventoryKey::synthetic(InventoryKind::FeatureDefinition, "__pos__");
@@ -238,6 +262,7 @@ pub(crate) fn build_syn_features(
 
     let mut system = SynFeatureSystem::new(features, FeatId(0), Some(head), None);
     system.set_proper_noun_pos(proper_noun_pos);
+    system.set_pos_info(pos_info);
     Ok((system, pos_table))
 }
 

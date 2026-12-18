@@ -2559,6 +2559,60 @@
                 },
                 "version": 1
               },
+              "templates": {
+                "affixFields": [
+                  "ruleId",
+                  "entryGuid",
+                  "senseGuid",
+                  "msaGuid",
+                  "forms",
+                  "gloss",
+                  "features"
+                ],
+                "answer": [
+                  "pos",
+                  "templates"
+                ],
+                "errors": [
+                  "bad_request",
+                  "internal"
+                ],
+                "posFields": [
+                  "guid",
+                  "abbreviation",
+                  "name"
+                ],
+                "readOnly": true,
+                "reasons": [
+                  "pos_unknown"
+                ],
+                "request": [
+                  "pos",
+                  "maxWork",
+                  "wordTimeoutMs",
+                  "maxMemMib"
+                ],
+                "serveOnly": true,
+                "slotFields": [
+                  "guid",
+                  "name",
+                  "optional",
+                  "zone",
+                  "affixes"
+                ],
+                "slotZones": [
+                  "prefix",
+                  "suffix",
+                  "unspecified"
+                ],
+                "templateFields": [
+                  "guid",
+                  "name",
+                  "final",
+                  "slots"
+                ],
+                "version": 1
+              },
               "wordLists": {
                 "answer": [
                   "language",

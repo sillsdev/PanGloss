@@ -20,6 +20,7 @@ pub mod suggest;
 mod suggest_dictionary;
 mod suggest_screen;
 mod suggest_words;
+pub mod templates;
 pub mod word_lists;
 
 #[cfg(test)]
