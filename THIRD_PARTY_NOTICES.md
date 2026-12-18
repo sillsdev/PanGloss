@@ -54,6 +54,7 @@ and `pg-ffi` (default features) on `x86_64-pc-windows-msvc` and `x86_64-unknown-
 | crossbeam-utils | 0.8.22 | MIT OR Apache-2.0 |
 | crypto-common | 0.1.7 | MIT OR Apache-2.0 |
 | curve25519-dalek | 4.1.3 | BSD-3-Clause |
+| curve25519-dalek-derive | 0.1.1 | MIT/Apache-2.0 |
 | digest | 0.10.7 | MIT OR Apache-2.0 |
 | displaydoc | 0.2.7 | MIT OR Apache-2.0 |
 | ed25519 | 2.2.3 | Apache-2.0 OR MIT |
@@ -399,7 +400,7 @@ AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT
 OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ~~~~
 
-### adler2 2.0.1, allocator-api2 0.2.21, displaydoc 0.2.7, fastrand 2.5.0, itoa 1.0.18, linux-raw-sys 0.12.1, once_cell 1.21.4, pin-project-lite 0.2.17, proc-macro2 1.0.106, quote 1.0.46, rustc-hash 2.1.3, rustix 1.1.4, serde 1.0.228, serde_core 1.0.228, serde_derive 1.0.228, serde_json 1.0.150, serde_path_to_error 0.1.20, serde_yaml 0.9.34+deprecated, smol_str 0.3.6, syn 2.0.119, syn 3.0.4, thiserror 2.0.18, thiserror-impl 2.0.18, unicode-ident 1.0.24, unsafe-libyaml 0.2.11, zmij 1.0.23
+### adler2 2.0.1, allocator-api2 0.2.21, curve25519-dalek-derive 0.1.1, displaydoc 0.2.7, fastrand 2.5.0, itoa 1.0.18, linux-raw-sys 0.12.1, once_cell 1.21.4, pin-project-lite 0.2.17, proc-macro2 1.0.106, quote 1.0.46, rustc-hash 2.1.3, rustix 1.1.4, serde 1.0.228, serde_core 1.0.228, serde_derive 1.0.228, serde_json 1.0.150, serde_path_to_error 0.1.20, serde_yaml 0.9.34+deprecated, smol_str 0.3.6, syn 2.0.119, syn 3.0.4, thiserror 2.0.18, thiserror-impl 2.0.18, unicode-ident 1.0.24, unsafe-libyaml 0.2.11, zmij 1.0.23
 
 ~~~~text
 Permission is hereby granted, free of charge, to any
@@ -427,7 +428,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ~~~~
 
-### ahash 0.8.12, bitflags 2.13.1, bumpalo 3.20.3, cfg-if 1.0.4, crossbeam-deque 0.8.7, crossbeam-epoch 0.9.20, crossbeam-utils 0.8.22, displaydoc 0.2.7, either 1.16.0, equivalent 1.0.2, fastrand 2.5.0, flate2 1.1.9, fnv 1.0.7, hashbrown 0.14.5, hashbrown 0.15.5, hashbrown 0.17.1, indexmap 2.14.0, js-sys 0.3.103, lazy_static 1.5.0, linux-raw-sys 0.12.1, log 0.4.33, num-traits 0.2.19, once_cell 1.21.4, rayon 1.12.0, rayon-core 1.13.0, regex-syntax 0.8.11, rustix 1.1.4, smallvec 1.15.2, smol_str 0.3.6, stacker 0.1.24, tempfile 3.27.0, thread_local 1.1.10, unicode-normalization 0.1.25, unicode-security 0.1.3, unicode-segmentation 1.13.3, unicode-width 0.1.14, wasm-bindgen 0.2.126, wasm-bindgen-macro 0.2.126, wasm-bindgen-macro-support 0.2.126, wasm-bindgen-shared 0.2.126
+### ahash 0.8.12, bitflags 2.13.1, bumpalo 3.20.3, cfg-if 1.0.4, crossbeam-deque 0.8.7, crossbeam-epoch 0.9.20, crossbeam-utils 0.8.22, curve25519-dalek-derive 0.1.1, displaydoc 0.2.7, either 1.16.0, equivalent 1.0.2, fastrand 2.5.0, flate2 1.1.9, fnv 1.0.7, hashbrown 0.14.5, hashbrown 0.15.5, hashbrown 0.17.1, indexmap 2.14.0, js-sys 0.3.103, lazy_static 1.5.0, linux-raw-sys 0.12.1, log 0.4.33, num-traits 0.2.19, once_cell 1.21.4, rayon 1.12.0, rayon-core 1.13.0, regex-syntax 0.8.11, rustix 1.1.4, smallvec 1.15.2, smol_str 0.3.6, stacker 0.1.24, tempfile 3.27.0, thread_local 1.1.10, unicode-normalization 0.1.25, unicode-security 0.1.3, unicode-segmentation 1.13.3, unicode-width 0.1.14, wasm-bindgen 0.2.126, wasm-bindgen-macro 0.2.126, wasm-bindgen-macro-support 0.2.126, wasm-bindgen-shared 0.2.126
 
 ~~~~text
                               Apache License
