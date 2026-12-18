@@ -8,7 +8,7 @@ use pg_lexicon::Revision;
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
-use super::count::{classify_reading, extract_readings, shares, ReadingShape};
+use super::count::{extract_readings, shares, ReadingShape};
 use super::document::{MorphemeStats, Totals};
 use super::inventory::Inventory;
 use super::shape::ShapeCounts;
@@ -195,13 +195,13 @@ struct ParsedData {
 }
 
 impl ParsedData {
-    fn from_readings(inventory: &Inventory, readings: &[(Vec<u32>, Option<u32>)]) -> Self {
+    fn from_readings(readings: &[ReadingShape]) -> Self {
         let mut compound_units: u32 = 0;
         let mut singles = Vec::new();
         let mut affixes = Vec::new();
-        for ((ids, _), share) in readings.iter().zip(shares(readings.len())) {
+        for (shape, share) in readings.iter().zip(shares(readings.len())) {
             let share_u32 = u32::try_from(share).expect("SPLIT_SCALE fits in u32");
-            match classify_reading(inventory, ids) {
+            match shape {
                 ReadingShape::Empty => {}
                 ReadingShape::Single {
                     class,
@@ -209,9 +209,9 @@ impl ParsedData {
                     affixes: seq,
                 } => {
                     let affix_len = u32::try_from(seq.len()).expect("affix count fits in u32");
-                    affixes.extend_from_slice(&seq);
+                    affixes.extend_from_slice(seq);
                     singles.push(SingleContrib {
-                        class,
+                        class: *class,
                         root: root.unwrap_or(u32::MAX),
                         units: share_u32,
                         affix_len,
@@ -1062,7 +1062,10 @@ impl Documents {
                                     stop_reason = Some(reason);
                                     Record::Pending
                                 }
-                                CheckOutcome::RevisionChanged(_) => Record::Pending,
+                                CheckOutcome::RevisionChanged(newer_rev) => {
+                                    doc.invalidate_for_revision(newer_rev);
+                                    Record::Pending
+                                }
                             }
                         }
                         CheckOutcome::Interrupted(reason) => {
@@ -1148,7 +1151,7 @@ fn check_word_record(
         return CheckOutcome::Interrupted(interrupt_reason(&written));
     }
     let mut stopped = written.stopped();
-    let mut readings = extract_readings(&written.structured);
+    let mut readings = extract_readings(inventory, &written.structured);
     let lower = word.to_lowercase();
     if readings.is_empty() && lower != word {
         let lower_verdict = session.check_word_bounded(&lower, bounds);
@@ -1159,7 +1162,7 @@ fn check_word_record(
             return CheckOutcome::Interrupted(interrupt_reason(&lower_verdict));
         }
         stopped |= lower_verdict.stopped();
-        readings = extract_readings(&lower_verdict.structured);
+        readings = extract_readings(inventory, &lower_verdict.structured);
     }
     if stopped {
         CheckOutcome::Resolved(Record::Incomplete)
@@ -1167,7 +1170,7 @@ fn check_word_record(
         CheckOutcome::Resolved(Record::Unparsed)
     } else {
         CheckOutcome::Resolved(Record::Parsed(Box::new(ParsedData::from_readings(
-            inventory, &readings,
+            &readings,
         ))))
     }
 }
