@@ -26,11 +26,13 @@ pangloss serve --project project.fwdata               # resident parser, JSONL o
 
 - Parse, batch and generate words: [`docs/cli.md`](docs/cli.md).
 - Run a resident parser for other programs: [serve protocol](docs/formats/serve-protocol.md).
+- Embed PanGloss via subprocess, C ABI (`pg-ffi`), or WebAssembly (`pg-wasm`): [integrator guide](docs/integrator-guide.md).
 - Trace a parse, or ask why a word does not parse as given morphs: [trace format](docs/formats/trace-format.md), [`why-not`](docs/formats/why-not.md).
 - Find slow or dead grammar rules from word-list statistics: [optimize with stats](docs/optimize-grammar-with-stats.md).
 - Check a grammar for authoring problems, and keep the results in a facts database: [grammar diagnostics](docs/grammar-diagnostics.md), [facts format](docs/grammar-facts-format.md).
 - Parse as if entries or rules were deleted (`--without`, `--retire`): [retire format](docs/retire-format.md).
 - List every command, flag and serve operation as JSON (`pangloss --describe`): [INTERFACES.md](docs/formats/INTERFACES.md).
+- Browse all documentation by topic: [`docs/README.md`](docs/README.md).
 
 ## How it works
 
