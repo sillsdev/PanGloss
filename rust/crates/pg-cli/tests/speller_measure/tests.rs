@@ -2,16 +2,20 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::config::{
-    counts_weight_variants, edit_tiers, read_types, split_types, validate_counts_weights, Config,
-    CountsCfg, Part, Rng, Split, DEFAULT_WEIGHTS,
+    choose_mixed_edits, counts_weight_variants, edit_tiers, read_types, split_types,
+    validate_counts_weights, validate_mixed_e1_pct, Config, CountsCfg, Part, Rng, Split,
+    DEFAULT_MIXED_E1_PCT, DEFAULT_MIXED_MAX_CANDIDATES, DEFAULT_WEIGHTS,
 };
-use super::report::{paired_counts, render, screen_works, verdict, weights_verdicts};
+use super::report::{
+    evaluate_mixed_verdict, paired_counts, render, screen_works, verdict, weights_verdicts,
+    MixedVerdictInput,
+};
 use super::typos::{
     adjacency, adjacent_pool, default_layout, is_word_text, one_edit, osa, own_swaps,
     parse_real_typos, pick, qwerty_pool, se_pool, segment_typo, uniform_pool, units, Stream,
     OVERLAPS_OWN_SOURCES, SOUND_NEIGHBOURS,
 };
-use super::{keyboard_table, measure, Case, GrammarRow, Tier};
+use super::{keyboard_table, measure, Case, GrammarRow, MixedTiers, Tier};
 
 #[test]
 fn speller_measure_harness_runs_on_the_fixture_grammar() {
@@ -30,6 +34,8 @@ fn speller_measure_harness_runs_on_the_fixture_grammar() {
         unit_table: false,
         edit_one: true,
         edit_two: true,
+        mixed: false,
+        mixed_e1_pct: DEFAULT_MIXED_E1_PCT,
         max_candidates: 0,
         counts: CountsCfg::default(),
     };
@@ -92,6 +98,8 @@ fn tamil99_has_no_table_arm_and_has_sign_keys() {
         unit_table: false,
         edit_one: true,
         edit_two: true,
+        mixed: false,
+        mixed_e1_pct: DEFAULT_MIXED_E1_PCT,
         max_candidates: 0,
         counts: CountsCfg::default(),
     };
@@ -149,6 +157,8 @@ fn real_stream_runs_only_on_the_sme_tag() {
         unit_table: false,
         edit_one: true,
         edit_two: true,
+        mixed: false,
+        mixed_e1_pct: DEFAULT_MIXED_E1_PCT,
         max_candidates: 0,
         counts: CountsCfg::default(),
     };
@@ -274,6 +284,8 @@ fn keyboard_stream_repeats_its_numbers_for_a_seed() {
             unit_table: false,
             edit_one: true,
             edit_two: true,
+            mixed: false,
+            mixed_e1_pct: DEFAULT_MIXED_E1_PCT,
             max_candidates: 0,
             counts: CountsCfg::default(),
         };
@@ -425,6 +437,8 @@ fn counts_arm_runs_on_held_out_words_of_the_fixture() {
         unit_table: false,
         edit_one: true,
         edit_two: true,
+        mixed: false,
+        mixed_e1_pct: DEFAULT_MIXED_E1_PCT,
         max_candidates: 0,
         counts: CountsCfg {
             split: Some(data.join("tests/data/speller_measure_fixture_types.txt")),
@@ -645,6 +659,7 @@ fn weights_verdicts_refuses_ship_when_capped() {
         accepted_corpus: 20,
         accepted_stem: 0,
         e2: Default::default(),
+        mixed: None,
         load_start: "0".into(),
         load_end: "0".into(),
         e1: Tier {
@@ -701,4 +716,371 @@ fn stream_names_parse() {
         Stream::parse_list("uniform, real"),
         vec![Stream::Uniform, Stream::Real]
     );
+}
+
+#[test]
+fn mixed_partition_is_deterministic_and_hits_expected_ratio() {
+    let draw = |seed: u64, n: usize, pct: f64| -> Vec<u64> {
+        let mut rng = Rng(seed);
+        (0..n).map(|_| choose_mixed_edits(&mut rng, pct)).collect()
+    };
+    let a = draw(1059, 1000, DEFAULT_MIXED_E1_PCT);
+    let b = draw(1059, 1000, DEFAULT_MIXED_E1_PCT);
+    assert_eq!(a, b, "same seed produces identical E1/E2 sequence");
+    assert_ne!(
+        a,
+        draw(1060, 1000, DEFAULT_MIXED_E1_PCT),
+        "different seed changes E1/E2 sequence"
+    );
+
+    let big = draw(42, 10_000, DEFAULT_MIXED_E1_PCT);
+    let e1_count = big.iter().filter(|&&e| e == 1).count();
+    let share = 100.0 * e1_count as f64 / big.len() as f64;
+    assert!(
+        (share - DEFAULT_MIXED_E1_PCT).abs() < 1.5,
+        "observed E1 share {share:.2}% outside tolerance of {DEFAULT_MIXED_E1_PCT}%"
+    );
+
+    let seventy = draw(77, 10_000, 70.0);
+    let share70 = 100.0 * seventy.iter().filter(|&&e| e == 1).count() as f64 / seventy.len() as f64;
+    assert!(
+        (share70 - 70.0).abs() < 1.5,
+        "observed 70/30 share {share70:.2}% outside tolerance"
+    );
+}
+
+#[test]
+fn mixed_ratio_validation_and_env_defaults_behave_loudly_and_safely() {
+    for bad in [0.0, -0.1, 100.0, 100.1, f64::NAN, f64::INFINITY] {
+        assert!(
+            std::panic::catch_unwind(|| validate_mixed_e1_pct(bad)).is_err(),
+            "ratio {bad:?} must be rejected"
+        );
+    }
+    validate_mixed_e1_pct(DEFAULT_MIXED_E1_PCT);
+
+    let cfg_from = |pairs: &[(&str, &str)]| {
+        let map: HashMap<&str, &str> = pairs.iter().copied().collect();
+        Config::from_lookup(|k| map.get(k).map(|v| (*v).to_string()))
+    };
+
+    let off = cfg_from(&[]);
+    assert!(!off.mixed, "mixed mode is opt-in (default off)");
+    assert_eq!(off.max_candidates, 0);
+    assert!((off.mixed_e1_pct - DEFAULT_MIXED_E1_PCT).abs() < 1e-9);
+
+    let on_default = cfg_from(&[("SPELLER_MEASURE_MIXED", "1")]);
+    assert!(on_default.mixed);
+    assert!((on_default.mixed_e1_pct - DEFAULT_MIXED_E1_PCT).abs() < 1e-9);
+    assert_eq!(on_default.max_candidates, DEFAULT_MIXED_MAX_CANDIDATES);
+
+    let on_override = cfg_from(&[
+        ("SPELLER_MEASURE_MIXED", "1"),
+        ("SPELLER_MEASURE_MIXED_E1_PCT", "70.0"),
+        ("SPELLER_MEASURE_MAX_CANDIDATES", "5000"),
+    ]);
+    assert!(on_override.mixed);
+    assert!((on_override.mixed_e1_pct - 70.0).abs() < 1e-9);
+    assert_eq!(on_override.max_candidates, 5000);
+
+    for bad_pct in ["abc", "0", "100", "-5", "105"] {
+        assert!(
+            std::panic::catch_unwind(|| {
+                cfg_from(&[
+                    ("SPELLER_MEASURE_MIXED", "1"),
+                    ("SPELLER_MEASURE_MIXED_E1_PCT", bad_pct),
+                ]);
+            })
+            .is_err(),
+            "invalid SPELLER_MEASURE_MIXED_E1_PCT={bad_pct:?} must fail loudly"
+        );
+    }
+}
+
+#[test]
+fn mixed_verdict_aggregation_checks_e2_gain_e1_regression_and_deadline_guard() {
+    // Unit-level mixed decision rule tests.
+    assert_eq!(
+        evaluate_mixed_verdict(
+            Part::Report,
+            MixedVerdictInput {
+                e1_top1_mean: -0.5,
+                e1_top1_mdd: 1.5,
+                e2_top1_mean: 12.0,
+                e2_top1_ci_lo: 3.0,
+                e2_top1_mdd: 10.0,
+                overall_top5_mean: 1.0,
+                overall_top5_mdd: 1.5,
+                judged: true,
+            },
+        )
+        .1,
+        "VERDICT SHIP"
+    );
+    assert_eq!(
+        evaluate_mixed_verdict(
+            Part::Report,
+            MixedVerdictInput {
+                e1_top1_mean: -2.0,
+                e1_top1_mdd: 1.5,
+                e2_top1_mean: 12.0,
+                e2_top1_ci_lo: 3.0,
+                e2_top1_mdd: 10.0,
+                overall_top5_mean: 1.0,
+                overall_top5_mdd: 1.5,
+                judged: true,
+            },
+        )
+        .1,
+        "VERDICT HOLD (E1-at-max2 regression >= MDD)"
+    );
+    assert_eq!(
+        evaluate_mixed_verdict(
+            Part::Report,
+            MixedVerdictInput {
+                e1_top1_mean: 0.0,
+                e1_top1_mdd: 0.0,
+                e2_top1_mean: 12.0,
+                e2_top1_ci_lo: 3.0,
+                e2_top1_mdd: 10.0,
+                overall_top5_mean: 0.0,
+                overall_top5_mdd: 0.0,
+                judged: true,
+            },
+        )
+        .1,
+        "VERDICT SHIP",
+        "zero E1 discordance (mean=0, mdd=0) must not trigger false regression"
+    );
+    assert_eq!(
+        evaluate_mixed_verdict(
+            Part::Tune,
+            MixedVerdictInput {
+                e1_top1_mean: -0.5,
+                e1_top1_mdd: 1.5,
+                e2_top1_mean: 12.0,
+                e2_top1_ci_lo: 3.0,
+                e2_top1_mdd: 10.0,
+                overall_top5_mean: 0.5,
+                overall_top5_mdd: 1.0,
+                judged: true,
+            },
+        ),
+        ("tune", "candidate (decide on report)")
+    );
+    assert_eq!(
+        evaluate_mixed_verdict(
+            Part::Report,
+            MixedVerdictInput {
+                e1_top1_mean: 0.0,
+                e1_top1_mdd: 1.0,
+                e2_top1_mean: 12.0,
+                e2_top1_ci_lo: 3.0,
+                e2_top1_mdd: 10.0,
+                overall_top5_mean: -2.0,
+                overall_top5_mdd: 1.5,
+                judged: true,
+            },
+        )
+        .1,
+        "VERDICT HOLD (overall top-5 loss > MDD)"
+    );
+
+    // End-to-end table aggregation via weights_verdicts().
+    let make_row = |counts: &str,
+                    e1_hits: &[bool],
+                    e2_hits: &[bool],
+                    e1_dl: usize,
+                    e2_cap: usize|
+     -> GrammarRow {
+        let build_tier = |start: usize, hits: &[bool], dl: usize, cap: usize| Tier {
+            n: hits.len(),
+            top1: hits.iter().filter(|&&h| h).count(),
+            top5: hits.iter().filter(|&&h| h).count(),
+            per_typo: hits
+                .iter()
+                .enumerate()
+                .map(|(i, &h)| (start + i, h, h, 1.0))
+                .collect(),
+            deadline: dl,
+            work_cap: cap,
+            ..Default::default()
+        };
+        let e1_tier = build_tier(1, e1_hits, e1_dl, 0);
+        let e2_tier = build_tier(1 + e1_hits.len(), e2_hits, 0, e2_cap);
+        let mut all_hits = Vec::with_capacity(e1_hits.len() + e2_hits.len());
+        all_hits.extend_from_slice(e1_hits);
+        all_hits.extend_from_slice(e2_hits);
+        let overall = build_tier(1, &all_hits, e1_dl, e2_cap);
+        GrammarRow {
+            name: "sme".into(),
+            stream: Stream::Keyboard,
+            baseline: false,
+            table: Some("cldr:se-t-k0-windows".into()),
+            counts: Some(counts.into()),
+            population: "unseen".into(),
+            accepted_corpus: 100,
+            accepted_stem: 0,
+            e1: Default::default(),
+            e2: Default::default(),
+            mixed: Some(MixedTiers {
+                e1_pct: DEFAULT_MIXED_E1_PCT,
+                overall,
+                e1_at_max2: e1_tier,
+                e2_at_max2: e2_tier,
+            }),
+            load_start: "0".into(),
+            load_end: "0".into(),
+        }
+    };
+
+    // 80 E1 targets + 20 E2 targets.
+    let base_e1 = vec![true; 80];
+    let base_e2 = vec![false; 20];
+    let good_e2 = vec![true; 20]; // +100 pts on E2
+
+    // Accept: E1 loses 1/80 (-1.25 pts < MDD 3.1 pts), E2 gains 20/20.
+    let mut slight_e1_loss = vec![true; 80];
+    slight_e1_loss[0] = false;
+    let accept_out = weights_verdicts(
+        &[
+            make_row(DEFAULT_WEIGHTS, &base_e1, &base_e2, 0, 0),
+            make_row("weights O1.5.toml", &slight_e1_loss, &good_e2, 0, 0),
+        ],
+        Part::Report,
+    );
+    assert!(accept_out.contains("| mixed (85.2/14.8) |"), "{accept_out}");
+    assert!(accept_out.contains("| E1-at-max2 |"), "{accept_out}");
+    assert!(accept_out.contains("| E2-at-max2 |"), "{accept_out}");
+    assert!(
+        accept_out.contains("### Mixed-tier edit2_offset verdicts (#1384)"),
+        "{accept_out}"
+    );
+    assert!(
+        accept_out.contains("| weights O1.5.toml | 80 / 20 |")
+            && accept_out.contains("| VERDICT SHIP |"),
+        "{accept_out}"
+    );
+
+    // Reject on E1-at-max2 regression >= MDD: E1 loses 20/80 (-25.0 pts, MDD 14.0 pts).
+    let mut big_e1_loss = vec![true; 80];
+    big_e1_loss[..20].fill(false);
+    let regress_out = weights_verdicts(
+        &[
+            make_row(DEFAULT_WEIGHTS, &base_e1, &base_e2, 0, 0),
+            make_row("weights O0.6.toml", &big_e1_loss, &good_e2, 0, 0),
+        ],
+        Part::Report,
+    );
+    assert!(
+        regress_out.contains("VERDICT HOLD (E1-at-max2 regression >= MDD)"),
+        "{regress_out}"
+    );
+
+    // Deadline/work-cap guard on E2-at-max2 even when overall stop rate < 2% (1/100 = 1% overall, 1/20 = 5% on E2).
+    let capped_out = weights_verdicts(
+        &[
+            make_row(DEFAULT_WEIGHTS, &base_e1, &base_e2, 0, 0),
+            make_row("weights O1.toml", &base_e1, &good_e2, 0, 1),
+        ],
+        Part::Report,
+    );
+    assert!(
+        capped_out.contains("INCONCLUSIVE (deadline/work cap >= 2%)"),
+        "{capped_out}"
+    );
+    assert!(!capped_out.contains("| VERDICT SHIP |"), "{capped_out}");
+}
+
+#[test]
+fn mixed_mode_runs_on_fixture_grammar_asking_max_edits_2() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let grammar = data.join("tests/data/speller_measure_fixture.xml");
+    let dir = std::env::temp_dir().join(format!("speller-measure-mixed-{}", std::process::id()));
+    let cfg = Config {
+        accepted_words: 6,
+        min_len: 3,
+        max_len: 14,
+        timeout_ms: 5000,
+        seed: 7,
+        baseline: false,
+        keyboard: Some("qwerty".to_string()),
+        table: false,
+        unit_table: false,
+        edit_one: false,
+        edit_two: false,
+        mixed: true,
+        mixed_e1_pct: 50.0,
+        max_candidates: 20_000,
+        counts: CountsCfg {
+            split: Some(data.join("tests/data/speller_measure_fixture_types.txt")),
+            held_out_pct: 50,
+            tune_pct: 0,
+            dir: Some(dir.clone()),
+            weights: vec![weights_file(&dir, "w-o1.toml", 0.1)],
+            counts_table: true,
+            ..CountsCfg::default()
+        },
+    };
+    let real = parse_real_typos("kt\tkat\t#_del1\ntxkx\ttaka\t#_sub2\n");
+    let rows = measure(
+        "fixture",
+        &grammar,
+        None,
+        &cfg,
+        uniform_pool,
+        &[Stream::Uniform, Stream::Real],
+        Some(&real),
+        "sme",
+    );
+    let mut uniform_e1_total = 0usize;
+    let mut uniform_e2_total = 0usize;
+    let mut real_e1_total = 0usize;
+    let mut real_e2_total = 0usize;
+    for r in &rows {
+        let m = r
+            .mixed
+            .as_ref()
+            .expect("mixed mode populates MixedTiers on every row");
+        assert_eq!(m.overall.n, m.e1_at_max2.n + m.e2_at_max2.n);
+        assert_eq!(m.overall.top1, m.e1_at_max2.top1 + m.e2_at_max2.top1);
+        assert_eq!(m.overall.top5, m.e1_at_max2.top5 + m.e2_at_max2.top5);
+        if m.overall.n > 0 {
+            // Every mixed request (even E1 targets) must have sent maxEdits=2.
+            assert_eq!(m.overall.edits_applied_min, 2);
+            if m.e1_at_max2.n > 0 {
+                assert_eq!(m.e1_at_max2.edits_applied_min, 2);
+            }
+            if m.e2_at_max2.n > 0 {
+                assert_eq!(m.e2_at_max2.edits_applied_min, 2);
+            }
+            assert!(screen_works(r, cfg.edit_one, cfg.edit_two));
+        }
+        if r.stream == Stream::Uniform {
+            uniform_e1_total += m.e1_at_max2.n;
+            uniform_e2_total += m.e2_at_max2.n;
+        } else if r.stream == Stream::Real {
+            real_e1_total += m.e1_at_max2.n;
+            real_e2_total += m.e2_at_max2.n;
+        }
+    }
+    assert!(
+        uniform_e1_total > 0 && uniform_e2_total > 0,
+        "uniform mixed tier answered both E1 ({uniform_e1_total}) and E2 ({uniform_e2_total}) at maxEdits=2"
+    );
+    assert!(
+        real_e1_total > 0 && real_e2_total > 0,
+        "real mixed tier answered both E1 ({real_e1_total}) and E2 ({real_e2_total}) at maxEdits=2"
+    );
+    let md = render(&rows, &cfg);
+    assert!(md.contains("mixed (50.0/50.0)"), "{md}");
+    assert!(md.contains("| E1-at-max2 |"), "{md}");
+    assert!(md.contains("| E2-at-max2 |"), "{md}");
+    assert!(md.contains("## Mixed-tier breakdown (#1384)"), "{md}");
+    assert!(md.contains("## Weights verdicts (#1384)"), "{md}");
+    assert!(
+        md.contains("### Mixed-tier edit2_offset verdicts (#1384)"),
+        "{md}"
+    );
+    std::fs::remove_dir_all(&dir).ok();
 }

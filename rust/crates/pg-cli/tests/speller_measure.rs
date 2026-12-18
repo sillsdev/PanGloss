@@ -20,8 +20,9 @@ mod tests;
 mod typos;
 
 use config::{
-    build_counts_doc, counts_info, counts_weight_variants, edit_shares_info, edit_tiers,
-    read_types, split_types, validate_counts_weights, Config, Part, Rng, DEFAULT_WEIGHTS,
+    build_counts_doc, choose_mixed_edits, counts_info, counts_weight_variants, edit_shares_info,
+    edit_tiers, read_types, split_types, validate_counts_weights, validate_mixed_e1_pct, Config,
+    Part, Rng, DEFAULT_WEIGHTS,
 };
 use report::{load_one_minute, out_dir, pct, render, screen_works};
 use typos::{
@@ -217,6 +218,39 @@ struct Tier {
     by_tag: std::collections::BTreeMap<String, [usize; 3]>,
 }
 
+impl Tier {
+    fn new() -> Self {
+        Tier {
+            edits_applied_min: u64::MAX,
+            ..Default::default()
+        }
+    }
+}
+
+/// Mixed 1-edit and 2-edit evaluation, every request asking `maxEdits=2` (#1384).
+struct MixedTiers {
+    /// Configured E1 share for generated streams, or observed E1 share for `real`.
+    e1_pct: f64,
+    overall: Tier,
+    e1_at_max2: Tier,
+    e2_at_max2: Tier,
+}
+
+impl MixedTiers {
+    fn new(e1_pct: f64) -> Self {
+        MixedTiers {
+            e1_pct,
+            overall: Tier::new(),
+            e1_at_max2: Tier::new(),
+            e2_at_max2: Tier::new(),
+        }
+    }
+
+    fn overall_label(&self) -> String {
+        format!("mixed ({:.1}/{:.1})", self.e1_pct, 100.0 - self.e1_pct)
+    }
+}
+
 fn percentile(sorted: &[f64], p: f64) -> f64 {
     if sorted.is_empty() {
         return f64::NAN;
@@ -239,6 +273,7 @@ struct GrammarRow {
     accepted_stem: usize,
     e1: Tier,
     e2: Tier,
+    mixed: Option<MixedTiers>,
     load_start: String,
     load_end: String,
 }
@@ -332,6 +367,79 @@ fn record(
     }
 }
 
+enum TypoOutcome {
+    Typo(String),
+    NoSwap,
+    Skipped,
+}
+
+/// Draws or validates one typo at edit distance `edits` for `case`.
+#[allow(clippy::too_many_arguments)]
+fn make_case_typo(
+    serve: &mut Serve,
+    case: &Case,
+    stream: Stream,
+    typist: &Typist,
+    edits: u64,
+    rng: &mut Rng,
+    alphabet: &[String],
+    pool: SubstitutionPool,
+) -> TypoOutcome {
+    let chars = units(&case.original);
+    for _ in 0..20 {
+        let t: Vec<String> = match &case.recorded {
+            Some((t, _)) => units(t),
+            None => match typist.typo(stream, rng, &chars, edits, alphabet, pool) {
+                Some(t) => t,
+                None => return TypoOutcome::NoSwap,
+            },
+        };
+        if !t.is_empty()
+            && osa(&chars, &t) as u64 == edits
+            && !serve.accepted(&[t.concat().nfc().collect()])[0]
+        {
+            return TypoOutcome::Typo(t.concat().nfc().collect::<String>());
+        }
+        if case.recorded.is_some() {
+            break;
+        }
+    }
+    TypoOutcome::Skipped
+}
+
+/// Sends one `suggest` request to `arm_serve` and returns `(response, elapsed_ms)`.
+fn ask_arm(
+    arm_serve: &mut Serve,
+    arm: &Arm,
+    typo: &str,
+    max_edits: u64,
+    cfg: &Config,
+) -> (Value, f64) {
+    let started = Instant::now();
+    let mut req = json!({
+        "op": "suggest",
+        "word": typo,
+        "maxEdits": max_edits,
+        "timeoutMs": cfg.timeout_ms,
+        "maxSuggestions": MAX_SUGGESTIONS,
+    });
+    if arm.baseline {
+        req["phonetic"] = json!(false);
+    }
+    if cfg.max_candidates != 0 {
+        req["maxCandidates"] = json!(cfg.max_candidates);
+    }
+    if let Some((table, _)) = &arm.table {
+        req["costTable"] = table.clone();
+    }
+    if let Some(weights) = &arm.weights {
+        req["suggestWeightsPath"] = json!(weights.to_string_lossy());
+    }
+    let a = arm_serve.ask(req);
+    let ms = started.elapsed().as_secs_f64() * 1000.0;
+    (a, ms)
+}
+
 /// One tier per arm. Every typo is asked once per arm, in arm order, before the next typo is made.
 #[allow(clippy::too_many_arguments)]
 fn run_tier(
@@ -347,42 +455,18 @@ fn run_tier(
     alphabet: &[String],
     pool: SubstitutionPool,
 ) -> Vec<Tier> {
-    let mut tiers: Vec<Tier> = arms
-        .iter()
-        .map(|_| Tier {
-            edits_applied_min: u64::MAX,
-            ..Default::default()
-        })
-        .collect();
+    let mut tiers: Vec<Tier> = arms.iter().map(|_| Tier::new()).collect();
     let mut asked = 0;
     for case in cases {
-        let original = &case.original;
-        let chars = units(original);
-        let mut typo = None;
         let tag = case.recorded.as_ref().map(|(_, t)| t.clone());
-        for _ in 0..20 {
-            let t: Vec<String> = match &case.recorded {
-                Some((t, _)) => units(t),
-                None => match typist.typo(stream, rng, &chars, edits, alphabet, pool) {
-                    Some(t) => t,
-                    None => {
-                        tiers.iter_mut().for_each(|t| t.no_swap += 1);
-                        break;
-                    }
-                },
-            };
-            if !t.is_empty()
-                && osa(&chars, &t) as u64 == edits
-                && !serve.accepted(&[t.concat().nfc().collect()])[0]
-            {
-                typo = Some(t.concat().nfc().collect::<String>());
-                break;
+        let typo = match make_case_typo(serve, case, stream, typist, edits, rng, alphabet, pool) {
+            TypoOutcome::Typo(t) => t,
+            TypoOutcome::NoSwap => {
+                tiers.iter_mut().for_each(|t| t.no_swap += 1);
+                continue;
             }
-            if case.recorded.is_some() {
-                break;
-            }
-        }
-        let Some(typo) = typo else { continue };
+            TypoOutcome::Skipped => continue,
+        };
         // The arms alternate who goes first, so load drift and warm-up fall on both equally.
         asked += 1;
         if asked % 250 == 0 {
@@ -394,30 +478,110 @@ fn run_tier(
         let mut order: Vec<usize> = (0..arms.len()).collect();
         order.rotate_left(asked % arms.len());
         for i in order {
-            let (arm, tier) = (&arms[i], &mut tiers[i]);
-            let started = Instant::now();
-            let mut req = json!({"op":"suggest","word":typo,"maxEdits":edits,"timeoutMs":cfg.timeout_ms,"maxSuggestions":MAX_SUGGESTIONS});
-            if arm.baseline {
-                req["phonetic"] = json!(false);
-            }
-            if cfg.max_candidates != 0 {
-                req["maxCandidates"] = json!(cfg.max_candidates);
-            }
-            if let Some((table, _)) = &arm.table {
-                req["costTable"] = table.clone();
-            }
-            if let Some(weights) = &arm.weights {
-                req["suggestWeightsPath"] = json!(weights.to_string_lossy());
-            }
-            let a = arm_serves[i].ask(req);
-            let ms = started.elapsed().as_secs_f64() * 1000.0;
-            record(tier, &a, ms, original, tag.as_deref(), asked);
+            let (a, ms) = ask_arm(&mut arm_serves[i], &arms[i], &typo, edits, cfg);
+            record(&mut tiers[i], &a, ms, &case.original, tag.as_deref(), asked);
         }
     }
     for tier in &mut tiers {
         tier.latencies_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
     }
     tiers
+}
+
+/// Mixed 1- and 2-edit typos asked at `maxEdits=2` across all arms, partitioned deterministically per target (#1384).
+#[allow(clippy::too_many_arguments)]
+fn run_mixed_tier(
+    serve: &mut Serve,
+    arm_serves: &mut [Serve],
+    cases: &[Case],
+    stream: Stream,
+    typist: &Typist,
+    arms: &[Arm],
+    cfg: &Config,
+    rng: &mut Rng,
+    alphabet: &[String],
+    pool: SubstitutionPool,
+) -> Vec<MixedTiers> {
+    let mut mixed: Vec<MixedTiers> = arms
+        .iter()
+        .map(|_| MixedTiers::new(cfg.mixed_e1_pct))
+        .collect();
+    let mut asked = 0;
+    for case in cases {
+        let tag = case.recorded.as_ref().map(|(_, t)| t.clone());
+        let (true_edits, typo) = match &case.recorded {
+            Some((t, _)) => {
+                let d = osa(&units(&case.original), &units(t)) as u64;
+                if d != 1 && d != 2 {
+                    continue;
+                }
+                let cand: String = t.nfc().collect();
+                if cand.is_empty() || serve.accepted(std::slice::from_ref(&cand))[0] {
+                    continue;
+                }
+                (d, cand)
+            }
+            None => {
+                let target_edits = choose_mixed_edits(rng, cfg.mixed_e1_pct);
+                match make_case_typo(
+                    serve,
+                    case,
+                    stream,
+                    typist,
+                    target_edits,
+                    rng,
+                    alphabet,
+                    pool,
+                ) {
+                    TypoOutcome::Typo(t) => (target_edits, t),
+                    TypoOutcome::NoSwap => {
+                        for m in &mut mixed {
+                            m.overall.no_swap += 1;
+                            if target_edits == 1 {
+                                m.e1_at_max2.no_swap += 1;
+                            } else {
+                                m.e2_at_max2.no_swap += 1;
+                            }
+                        }
+                        continue;
+                    }
+                    TypoOutcome::Skipped => continue,
+                }
+            }
+        };
+        asked += 1;
+        if asked % 250 == 0 {
+            println!("progress: {} mixed: {asked} typos asked", stream.name());
+        }
+        let mut order: Vec<usize> = (0..arms.len()).collect();
+        order.rotate_left(asked % arms.len());
+        for i in order {
+            let (a, ms) = ask_arm(&mut arm_serves[i], &arms[i], &typo, 2, cfg);
+            record(
+                &mut mixed[i].overall,
+                &a,
+                ms,
+                &case.original,
+                tag.as_deref(),
+                asked,
+            );
+            let sub = if true_edits == 1 {
+                &mut mixed[i].e1_at_max2
+            } else {
+                &mut mixed[i].e2_at_max2
+            };
+            record(sub, &a, ms, &case.original, tag.as_deref(), asked);
+        }
+    }
+    for m in &mut mixed {
+        for t in [&mut m.overall, &mut m.e1_at_max2, &mut m.e2_at_max2] {
+            t.latencies_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        }
+        if stream == Stream::Real && m.overall.n > 0 {
+            m.e1_pct = 100.0 * m.e1_at_max2.n as f64 / m.overall.n as f64;
+        }
+    }
+    mixed
 }
 
 /// The keyboard cost table for the layout the `keyboard` stream types on, built by `pg-keyboard`, and its `source`. `None` for Tamil99: no Tamil99 table exists yet, so a `tam` grammar has no table arm (the stream's typist is independent of the builder either way).
@@ -478,6 +642,7 @@ fn measure(
     lang: &str,
 ) -> Vec<GrammarRow> {
     validate_counts_weights(&cfg.counts);
+    validate_mixed_e1_pct(cfg.mixed_e1_pct);
     let split = cfg
         .counts
         .split
@@ -863,7 +1028,29 @@ fn measure(
                 &alphabet,
                 pool,
             );
-            for ((arm, e1), e2) in arms.iter().zip(e1s).zip(e2s) {
+            let mixeds: Vec<Option<MixedTiers>> = if cfg.mixed {
+                let mut mixed_rng = Rng(cfg.seed
+                    ^ (index as u64 + 1).wrapping_mul(0x9E37_79B9)
+                    ^ 0xA24B_AED4_963E_E407);
+                run_mixed_tier(
+                    &mut serve,
+                    &mut arm_serves,
+                    cases,
+                    stream,
+                    &typist,
+                    &arms,
+                    cfg,
+                    &mut mixed_rng,
+                    &alphabet,
+                    pool,
+                )
+                .into_iter()
+                .map(Some)
+                .collect()
+            } else {
+                arms.iter().map(|_| None).collect()
+            };
+            for (((arm, e1), e2), mixed) in arms.iter().zip(e1s).zip(e2s).zip(mixeds) {
                 for (label, t) in [("E1", &e1), ("E2", &e2)] {
                     println!(
                         "{name} {} {label}: screen unavailable {} of {} at request positions {:?}",
@@ -895,6 +1082,7 @@ fn measure(
                     accepted_stem: accepted.iter().filter(|(_, c)| !*c).count(),
                     e1,
                     e2,
+                    mixed,
                     load_start: load_start.clone(),
                     load_end: load_one_minute(),
                 });
@@ -905,11 +1093,12 @@ fn measure(
 }
 
 #[test]
-#[ignore = "lane measurement of local grammars; counts arm (#1389): SPELLER_MEASURE_SPLIT=<types file: word<TAB>count rows or a JSON object> deals every token to training or held out (SPELLER_MEASURE_SPLIT_SEED, SPELLER_MEASURE_HELD_OUT_PCT, SPELLER_MEASURE_TUNE_PCT, SPELLER_MEASURE_SPLIT_PART=report|tune), draws targets from held-out words only and adds an arm with the counts of the training part (built by the binary under test), SPELLER_MEASURE_COUNTS_FROM=<document> uses a ready document, SPELLER_MEASURE_WEIGHTS=<toml>[,<toml>...] each file is its own counts arm beside the counts arm with the default weights, all on the same typos, SPELLER_MEASURE_COUNTS_TABLE=1 makes the counts arms send the keyboard cost table too (#1384); streams: SPELLER_MEASURE_STREAMS=uniform,own-pairs,phonetic,mixed,real,keyboard (keyboard layout: SPELLER_MEASURE_KEYBOARD=qwerty|azerty|tamil99|se, default se for an sme grammar; real fetches the typo list by rust/tools/fetch-sme-typos.ps1, or reads SPELLER_MEASURE_REAL_TYPOS; it skips with a message when neither works); SPELLER_MEASURE_BASELINE=1 also runs every stream with phonetic: false; SPELLER_MEASURE_TABLE=1 also asks every typo with the keyboard cost table of the stream's layout (not for tamil99), request by request beside the run without; SPELLER_MEASURE_NO_DEADLINE=1 sets the 10 s request timeout (the most the engine allows); real runs only on a grammar whose language tag is sme, as name or name@lang; runner: SPELLER_MEASURE=tam=<fwdata>,swh=<fwdata>,sme=<fwdata>:<words.tsv> rust/tools/pg.ps1 -Mode test -Package pg-cli -Filter speller_measure_rig --features pg-cli/foma-tools -- --ignored"]
+#[ignore = "lane measurement of local grammars; counts arm (#1389): SPELLER_MEASURE_SPLIT=<types file: word<TAB>count rows or a JSON object> deals every token to training or held out (SPELLER_MEASURE_SPLIT_SEED, SPELLER_MEASURE_HELD_OUT_PCT, SPELLER_MEASURE_TUNE_PCT, SPELLER_MEASURE_SPLIT_PART=report|tune), draws targets from held-out words only and adds an arm with the counts of the training part (built by the binary under test), SPELLER_MEASURE_COUNTS_FROM=<document> uses a ready document, SPELLER_MEASURE_WEIGHTS=<toml>[,<toml>...] each file is its own counts arm beside the counts arm with the default weights, all on the same typos, SPELLER_MEASURE_COUNTS_TABLE=1 makes the counts arms send the keyboard cost table too (#1384); mixed-tier mode (#1384): SPELLER_MEASURE_MIXED=1 mixes 1-edit and 2-edit targets (SPELLER_MEASURE_MIXED_E1_PCT=85.2, SPELLER_MEASURE_MAX_CANDIDATES=20000 default when unset) with every request asking maxEdits=2 and reporting overall, E1-at-max2 and E2-at-max2; streams: SPELLER_MEASURE_STREAMS=uniform,own-pairs,phonetic,mixed,real,keyboard (keyboard layout: SPELLER_MEASURE_KEYBOARD=qwerty|azerty|tamil99|se, default se for an sme grammar; real fetches the typo list by rust/tools/fetch-sme-typos.ps1, or reads SPELLER_MEASURE_REAL_TYPOS; it skips with a message when neither works); SPELLER_MEASURE_BASELINE=1 also runs every stream with phonetic: false; SPELLER_MEASURE_TABLE=1 also asks every typo with the keyboard cost table of the stream's layout (not for tamil99), request by request beside the run without; SPELLER_MEASURE_NO_DEADLINE=1 sets the 10 s request timeout (the most the engine allows); real runs only on a grammar whose language tag is sme, as name or name@lang; runner: SPELLER_MEASURE=tam=<fwdata>,swh=<fwdata>,sme=<fwdata>:<words.tsv> rust/tools/pg.ps1 -Mode test -Package pg-cli -Filter speller_measure_rig --features pg-cli/foma-tools -- --ignored"]
 fn speller_measure_rig() {
     let spec = std::env::var("SPELLER_MEASURE").expect("SPELLER_MEASURE=name=path[:words.tsv],...");
     let cfg = Config::from_env();
     validate_counts_weights(&cfg.counts);
+    validate_mixed_e1_pct(cfg.mixed_e1_pct);
     let streams = Stream::from_env();
     let real = streams
         .contains(&Stream::Real)

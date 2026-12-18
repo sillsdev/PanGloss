@@ -10,6 +10,11 @@ use unicode_normalization::UnicodeNormalization;
 use super::typos::{osa, units};
 use super::{Case, BIN};
 
+/// Default share of 1-edit targets in mixed-tier mode (85.2% E1 / 14.8% E2, from `sme` recorded misspellings: 494 E1, 86 E2; #1384).
+pub(super) const DEFAULT_MIXED_E1_PCT: f64 = 85.2;
+/// Default `maxCandidates` bound when `SPELLER_MEASURE_MIXED=1` and `SPELLER_MEASURE_MAX_CANDIDATES` is unset (#1384).
+pub(super) const DEFAULT_MIXED_MAX_CANDIDATES: u64 = 20_000;
+
 pub(super) struct Config {
     pub(super) accepted_words: usize,
     pub(super) min_len: usize,
@@ -28,6 +33,10 @@ pub(super) struct Config {
     pub(super) edit_one: bool,
     /// Whether to measure two-edit typos (`SPELLER_MEASURE_E2`, default on); off, the E2 rows are empty.
     pub(super) edit_two: bool,
+    /// Whether to measure mixed 1- and 2-edit typos at `maxEdits=2` (`SPELLER_MEASURE_MIXED`, default off; #1384).
+    pub(super) mixed: bool,
+    /// Share of 1-edit targets in mixed mode (`SPELLER_MEASURE_MIXED_E1_PCT`, default 85.2).
+    pub(super) mixed_e1_pct: f64,
     /// `maxCandidates` on every request (`SPELLER_MEASURE_MAX_CANDIDATES`, 0 = none): a work bound that does not depend on the clock.
     pub(super) max_candidates: u64,
     /// The counts arm and the split its words come from (#1389).
@@ -36,11 +45,34 @@ pub(super) struct Config {
 
 impl Config {
     pub(super) fn from_env() -> Config {
-        let num = |k: &str, d: u64| {
-            std::env::var(k)
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(d)
+        Self::from_lookup(|k| std::env::var(k).ok())
+    }
+
+    pub(super) fn from_lookup<F>(get: F) -> Config
+    where
+        F: Fn(&str) -> Option<String>,
+    {
+        let var = |k: &str| get(k).filter(|v| !v.trim().is_empty());
+        let num = |k: &str, d: u64| var(k).and_then(|v| v.trim().parse().ok()).unwrap_or(d);
+        let mixed = num("SPELLER_MEASURE_MIXED", 0) != 0;
+        let mixed_e1_pct = match var("SPELLER_MEASURE_MIXED_E1_PCT") {
+            Some(v) => v.trim().parse::<f64>().unwrap_or_else(|e| {
+                panic!("SPELLER_MEASURE_MIXED_E1_PCT is not a number ({v:?}): {e}")
+            }),
+            None => DEFAULT_MIXED_E1_PCT,
+        };
+        validate_mixed_e1_pct(mixed_e1_pct);
+        let max_candidates = match var("SPELLER_MEASURE_MAX_CANDIDATES") {
+            Some(v) => v.trim().parse::<u64>().unwrap_or_else(|e| {
+                panic!("SPELLER_MEASURE_MAX_CANDIDATES is not an integer ({v:?}): {e}")
+            }),
+            None if mixed => {
+                println!(
+                    "warning: SPELLER_MEASURE_MAX_CANDIDATES unset in mixed mode; defaulting to {DEFAULT_MIXED_MAX_CANDIDATES}"
+                );
+                DEFAULT_MIXED_MAX_CANDIDATES
+            }
+            None => 0,
         };
         Config {
             accepted_words: num("SPELLER_MEASURE_WORDS", 500) as usize,
@@ -54,13 +86,15 @@ impl Config {
             },
             seed: num("SPELLER_MEASURE_SEED", 1059),
             baseline: num("SPELLER_MEASURE_BASELINE", 0) != 0,
-            keyboard: std::env::var("SPELLER_MEASURE_KEYBOARD").ok(),
+            keyboard: var("SPELLER_MEASURE_KEYBOARD"),
             table: num("SPELLER_MEASURE_TABLE", 0) != 0,
             unit_table: num("SPELLER_MEASURE_UNIT_TABLE", 0) != 0,
             edit_one: num("SPELLER_MEASURE_E1", 1) != 0,
             edit_two: num("SPELLER_MEASURE_E2", 1) != 0,
-            max_candidates: num("SPELLER_MEASURE_MAX_CANDIDATES", 0),
-            counts: CountsCfg::from_env(),
+            mixed,
+            mixed_e1_pct,
+            max_candidates,
+            counts: CountsCfg::from_lookup(&get),
         }
     }
 }
@@ -81,6 +115,25 @@ pub(super) fn counts_weight_variants(files: &[PathBuf]) -> Vec<Option<PathBuf>> 
     std::iter::once(None)
         .chain(files.iter().cloned().map(Some))
         .collect()
+}
+
+/// Rejects an out-of-range mixed 1-edit percentage before sampling starts (#1384).
+pub(super) fn validate_mixed_e1_pct(pct: f64) {
+    assert!(
+        pct.is_finite() && pct > 0.0 && pct < 100.0,
+        "SPELLER_MEASURE_MIXED_E1_PCT must be strictly between 0 and 100, got {pct}"
+    );
+}
+
+/// Deterministic 1-edit (`1`) vs 2-edit (`2`) assignment from `rng` at probability `e1_pct / 100` (#1384).
+pub(super) fn choose_mixed_edits(rng: &mut Rng, e1_pct: f64) -> u64 {
+    validate_mixed_e1_pct(e1_pct);
+    let unit = (rng.next() >> 11) as f64 / ((1u64 << 53) as f64);
+    if unit * 100.0 < e1_pct {
+        1
+    } else {
+        2
+    }
 }
 
 /// Checks `SPELLER_MEASURE_WEIGHTS` before any split, sampling, or counts build: requires counts, existing files, and unique basenames (#1384).
@@ -147,8 +200,11 @@ impl Default for CountsCfg {
 }
 
 impl CountsCfg {
-    pub(super) fn from_env() -> CountsCfg {
-        let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    pub(super) fn from_lookup<F>(get: &F) -> CountsCfg
+    where
+        F: Fn(&str) -> Option<String>,
+    {
+        let var = |k: &str| get(k).filter(|v| !v.is_empty());
         let num = |k: &str, d: u64| var(k).and_then(|v| v.parse().ok()).unwrap_or(d);
         let d = CountsCfg::default();
         CountsCfg {
