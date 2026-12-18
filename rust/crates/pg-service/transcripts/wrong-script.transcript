@@ -7,17 +7,17 @@
 > {"id":"1","op":"check","checks":[{"word":"tаy"}]}
 < {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"1","op":"check","results":[{"status":"wrong-script","language":"$any","source":"grammar","form":"written","fix":{"word":"tay","changes":[{"at":1,"from":"а","to":"a","fromScript":"Cyrl","toScript":"Latn"}]}}],"wordforms":2}
 
-# a look-alike plus a typo: the swapped word is still wrong, so the verdict is unchanged and there is no hint (every foreign letter has a look-alike)
+# a look-alike plus a typo (`x` is Latin but outside this grammar's inventory): the swapped word is still wrong, so the verdict is unchanged and `outOfInventoryLetters` lists `x`
 > {"id":"2","op":"check","checks":[{"word":"tаx"}]}
-< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"2","op":"check","results":[{"status":"incomplete","language":"$any","source":"grammar","limits":["invalid_shape"]}],"wordforms":2}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"2","op":"check","results":[{"status":"incomplete","language":"$any","source":"grammar","limits":["invalid_shape"],"outOfInventoryLetters":[{"at":2,"letter":"x","script":"Latn"}]}],"wordforms":2}
 
 # a foreign letter with no look-alike: the orthography cannot hold it (incomplete, invalid_shape), with a hint naming the letter and its script
 > {"id":"3","op":"check","checks":[{"word":"zλd"}]}
 < {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"3","op":"check","results":[{"status":"incomplete","language":"$any","source":"grammar","limits":["invalid_shape"],"foreignLetters":[{"at":1,"letter":"λ","script":"Grek"}]}],"wordforms":1}
 
-# a same-script look-alike (Latin alpha) is neither fixed nor listed
+# a same-script look-alike (Latin alpha) is neither fixed nor in `foreignLetters`, and is listed in `outOfInventoryLetters`
 > {"id":"4","op":"check","checks":[{"word":"tɑy"}]}
-< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"4","op":"check","results":[{"status":"incomplete","language":"$any","source":"grammar","limits":["invalid_shape"]}],"wordforms":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"4","op":"check","results":[{"status":"incomplete","language":"$any","source":"grammar","limits":["invalid_shape"],"outOfInventoryLetters":[{"at":1,"letter":"ɑ","script":"Latn"}]}],"wordforms":1}
 
 # at counts code points in the word as sent: NFD puts the acute in its own code point, NFC does not; the echoed word is NFC either way
 > {"id":"5","op":"check","checks":[{"word":"kéо"},{"word":"kéо"}]}

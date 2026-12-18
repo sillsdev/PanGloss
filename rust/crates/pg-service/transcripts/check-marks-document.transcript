@@ -5,7 +5,7 @@
 # requires: spellingMarks
 # a marked word is decided by the mark alone, with source fieldworks; an unmarked one still goes to the grammar
 > {"id":"1","op":"check","checks":[{"word":"vem"},{"word":"zzzz"},{"word":"fom"},{"word":"qqqq"}]}
-< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"1","op":"check","results":[{"status":"misspelled","source":"fieldworks","form":"written"},{"status":"accepted","source":"fieldworks","form":"written"},{"status":"accepted","source":"grammar","form":"written"},{"status":"incomplete","source":"grammar","limits":["invalid_shape"]}],"wordforms":4}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"1","op":"check","results":[{"status":"misspelled","source":"fieldworks","form":"written"},{"status":"accepted","source":"fieldworks","form":"written"},{"status":"accepted","source":"grammar","form":"written"},{"status":"incomplete","source":"grammar","limits":["invalid_shape"],"outOfInventoryLetters":[{"at":0,"letter":"q","script":"Latn"},{"at":1,"letter":"q","script":"Latn"},{"at":2,"letter":"q","script":"Latn"},{"at":3,"letter":"q","script":"Latn"}]}],"wordforms":4}
 
 # the lowercase form of a capitalised word meets the same decisions
 > {"id":"2","op":"check","checks":[{"word":"Vem"}]}

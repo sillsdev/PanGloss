@@ -500,3 +500,76 @@ fn ready_reports_whether_the_grammar_has_a_script_inventory() {
         assert_eq!(flagged["results"][0]["status"], "other-script", "{flagged}");
     });
 }
+
+#[test]
+fn check_reports_out_of_inventory_letters_and_encoding_defects() {
+    // Empty-inventory grammar still detects encoding defects on rejected words.
+    let empty_grammar = std::sync::Arc::new(
+        pg_grammar::load(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>Empty</Name>
+    <PartsOfSpeech><PartOfSpeech id="posV"><Name>V</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t1"><Name>Main</Name><SegmentDefinitions/></CharacterDefinitionTable>
+    <Strata><Stratum characterDefinitionTable="t1"><Name>S</Name></Stratum></Strata>
+  </Language>
+</HermitCrabInput>"#,
+        )
+        .unwrap(),
+    );
+    let empty_session = Session::open(
+        empty_grammar,
+        GrammarSource {
+            semantic_hash: "ab".repeat(32),
+            writing_system_digest: None,
+        },
+        EngineConfig::cli().with_work_cap(5_000_000),
+        LoadReport::default(),
+    );
+    let empty_defects = ask(
+        &empty_session,
+        r#"{"id":"1","op":"check","checks":[{"word":"a\ufb01\ufffd\u0007"}]}"#,
+    );
+    assert_eq!(
+        empty_defects["results"][0]["encodingDefects"],
+        json!([
+            {"at": 1, "char": "\u{fb01}", "kind": "compatibility-ligature"},
+            {"at": 2, "char": "\u{fffd}", "kind": "replacement-char"},
+            {"at": 3, "char": "\u{0007}", "kind": "control-char"}
+        ]),
+        "{empty_defects}"
+    );
+
+    // Grammar with Latin inventory reports same-script out-of-inventory letters and encoding defects.
+    with_session(false, |session| {
+        let checked = ask(
+            session,
+            r#"{"id":"2","op":"check","checks":[{"word":"kacac"},{"word":"a\ufb01"},{"word":"kib"}]}"#,
+        );
+        let results = checked["results"].as_array().unwrap();
+        assert_eq!(results[0]["status"], "incomplete", "{checked}");
+        assert_eq!(
+            results[0]["outOfInventoryLetters"],
+            json!([
+                {"at": 2, "letter": "c", "script": "Latn"},
+                {"at": 4, "letter": "c", "script": "Latn"}
+            ]),
+            "{checked}"
+        );
+        assert!(results[0].get("foreignLetters").is_none());
+
+        assert_eq!(results[1]["status"], "incomplete", "{checked}");
+        assert_eq!(
+            results[1]["encodingDefects"],
+            json!([{"at": 1, "char": "\u{fb01}", "kind": "compatibility-ligature"}]),
+            "{checked}"
+        );
+        assert!(results[1].get("outOfInventoryLetters").is_none());
+        assert!(results[1].get("foreignLetters").is_none());
+
+        assert_eq!(results[2]["status"], "accepted", "{checked}");
+        assert!(results[2].get("outOfInventoryLetters").is_none());
+        assert!(results[2].get("encodingDefects").is_none());
+    });
+}

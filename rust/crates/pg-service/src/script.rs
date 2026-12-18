@@ -26,7 +26,7 @@ pub struct ScriptChange {
     pub to_script: String,
 }
 
-/// A letter outside the inventory, in a script the inventory does not use, that has no single inventory look-alike (it looks like none, or like several).
+/// A letter outside the inventory: either in another script with no single look-alike (`foreignLetters`), or in a script the inventory uses (`outOfInventoryLetters`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -36,6 +36,32 @@ pub struct ForeignLetter {
     pub letter: String,
     /// The letter's script, as an ISO 15924 code such as `Grek`.
     pub script: String,
+}
+
+/// What makes a character in a checked word an encoding defect rather than ordinary text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum EncodingDefectKind {
+    /// An Alphabetic Presentation Forms compatibility ligature (`U+FB00`..=`U+FB4F`), flagged without NFKC folding.
+    CompatibilityLigature,
+    /// The Unicode replacement character (`U+FFFD`).
+    ReplacementChar,
+    /// A Unicode control character (`c.is_control()`).
+    ControlChar,
+}
+
+/// A character in the word as sent whose encoding is defective (ligature, replacement character, or control character).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct EncodingDefect {
+    /// The character's position in the word as sent, counted in code points from 0.
+    pub at: usize,
+    /// The defective character as sent.
+    #[serde(rename = "char")]
+    pub character: String,
+    pub kind: EncodingDefectKind,
 }
 
 /// A verified repair: the word with every wrong-script letter replaced.
@@ -54,6 +80,10 @@ pub(crate) struct Analysis {
     pub(crate) changes: Vec<ScriptChange>,
     /// The foreign letters with no look-alike.
     pub(crate) unmapped: Vec<ForeignLetter>,
+    /// Letters outside the inventory in a script the inventory already uses.
+    pub(crate) out_of_inventory: Vec<ForeignLetter>,
+    /// Encoding defects in the word as sent.
+    pub(crate) encoding_defects: Vec<EncodingDefect>,
     /// The word as sent with the swaps made, otherwise as sent.
     pub(crate) mapped: String,
     /// Letters of a script the inventory uses (in it or not): the word is not wholly another script while any exist.
@@ -86,8 +116,8 @@ impl Analysis {
 enum Standing {
     /// In the inventory, or not a letter of any script.
     Fine,
-    /// Outside the inventory but in a script it uses: a same-script look-alike or a typo, never flagged here.
-    SameScript,
+    /// Outside the inventory, in a script the inventory uses.
+    SameScript(Script),
     Foreign(Script),
 }
 
@@ -105,6 +135,101 @@ fn is_real(script: Script) -> bool {
 
 fn scripts_of(c: char) -> impl Iterator<Item = Script> {
     c.script_extension().iter().filter(|s| is_real(*s))
+}
+
+fn encoding_defect_at(at: usize, c: char) -> Option<EncodingDefect> {
+    let kind = if ('\u{FB00}'..='\u{FB4F}').contains(&c) {
+        EncodingDefectKind::CompatibilityLigature
+    } else if c == '\u{FFFD}' {
+        EncodingDefectKind::ReplacementChar
+    } else if c.is_control() {
+        EncodingDefectKind::ControlChar
+    } else {
+        return None;
+    };
+    Some(EncodingDefect {
+        at,
+        character: c.to_string(),
+        kind,
+    })
+}
+
+const COMPOSITE_SCRIPTS: &[(&str, &[Script])] = &[
+    ("Hans", &[Script::Han]),
+    ("Hant", &[Script::Han]),
+    ("Hanb", &[Script::Han, Script::Bopomofo]),
+    ("Jpan", &[Script::Han, Script::Hiragana, Script::Katakana]),
+    ("Hrkt", &[Script::Hiragana, Script::Katakana]),
+    ("Kore", &[Script::Hangul, Script::Han]),
+];
+
+/// Real Unicode scripts named by an explicit BCP 47 4-letter script subtag in `tag`, if any.
+pub(crate) fn scripts_from_bcp47(tag: &str) -> Vec<Script> {
+    let mut parts = tag.split('-');
+    if parts.next().is_none() {
+        return Vec::new();
+    }
+    for sub in parts {
+        if sub.len() == 1 {
+            break;
+        }
+        if sub.len() == 4 && sub.bytes().all(|b| b.is_ascii_alphabetic()) {
+            let b = sub.as_bytes();
+            let norm = [
+                b[0].to_ascii_uppercase(),
+                b[1].to_ascii_lowercase(),
+                b[2].to_ascii_lowercase(),
+                b[3].to_ascii_lowercase(),
+            ];
+            let code = std::str::from_utf8(&norm).expect("ASCII letters");
+            if let Some((_, expanded)) = COMPOSITE_SCRIPTS.iter().find(|(k, _)| *k == code) {
+                return expanded.to_vec();
+            }
+            if let Some(script) = Script::from_short_name(code).filter(|s| is_real(*s)) {
+                return vec![script];
+            }
+            return Vec::new();
+        }
+    }
+    Vec::new()
+}
+
+/// Foreign letters of `sent` when every real-script non-defect letter lies outside `known_scripts`, or `None` if any lies inside or none exist.
+pub(crate) fn foreign_if_wholly_other_script(
+    sent: &str,
+    known_scripts: &HashSet<Script>,
+) -> Option<Vec<ForeignLetter>> {
+    if known_scripts.is_empty() {
+        return None;
+    }
+    let mut foreign = Vec::new();
+    for (at, c) in sent.chars().enumerate() {
+        if encoding_defect_at(at, c).is_some() {
+            if c.is_alphabetic()
+                && scripts_of(c.nfd().next().unwrap_or(c)).any(|s| known_scripts.contains(&s))
+            {
+                return None;
+            }
+            continue;
+        }
+        if !c.is_alphabetic() {
+            continue;
+        }
+        let base = c.nfd().next().unwrap_or(c);
+        let mut own = scripts_of(base).peekable();
+        let Some(&first) = own.peek() else {
+            continue;
+        };
+        if own.any(|s| known_scripts.contains(&s)) {
+            return None;
+        }
+        foreign.push(ForeignLetter {
+            at,
+            letter: c.to_string(),
+            script: first.short_name().to_string(),
+        });
+    }
+    (!foreign.is_empty()).then_some(foreign)
 }
 
 /// The text elements the inventory and the edit alphabet share.
@@ -199,8 +324,8 @@ impl Inventory {
         let Some(&first) = own.peek() else {
             return Standing::Fine;
         };
-        if own.any(|s| self.scripts.contains(&s)) {
-            Standing::SameScript
+        if let Some(matched) = own.find(|s| self.scripts.contains(s)) {
+            Standing::SameScript(matched)
         } else {
             Standing::Foreign(first)
         }
@@ -232,14 +357,34 @@ impl Inventory {
     pub(crate) fn analyse(&self, sent: &str) -> Analysis {
         let mut analysis = Analysis::default();
         if self.is_empty() {
+            analysis.encoding_defects = sent
+                .chars()
+                .enumerate()
+                .filter_map(|(at, c)| encoding_defect_at(at, c))
+                .collect();
             analysis.mapped = sent.to_string();
             return analysis;
         }
         for (at, c) in sent.chars().enumerate() {
+            if let Some(defect) = encoding_defect_at(at, c) {
+                analysis.encoding_defects.push(defect);
+                if c.is_alphabetic()
+                    && scripts_of(c.nfd().next().unwrap_or(c)).any(|s| self.scripts.contains(&s))
+                {
+                    analysis.own_letters += 1;
+                }
+                analysis.mapped.push(c);
+                continue;
+            }
             let script = match self.standing(c) {
                 Standing::Foreign(script) => script,
-                Standing::SameScript => {
+                Standing::SameScript(script) => {
                     analysis.own_letters += 1;
+                    analysis.out_of_inventory.push(ForeignLetter {
+                        at,
+                        letter: c.to_string(),
+                        script: script.short_name().to_string(),
+                    });
                     analysis.mapped.push(c);
                     continue;
                 }
