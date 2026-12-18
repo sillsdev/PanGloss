@@ -3,10 +3,20 @@
 `pangloss serve` keeps one compiled project resident and answers parse requests over stdin and stdout, so a host pays the project load and grammar compile once instead of on every word. Measured on a 22,237-entry project: load and compile cost 7-9 s per process, the parse itself 70-90 ms.
 
 ```
-pangloss serve --project <path.fwdata|snapshot.json> [--work-cap N|unbounded] [--word-mem-cap-mib N] [--word-timeout-ms N] [--guess[=true|false]] [--timing] [--document-stats-max-bytes N] [--document-stats-max-docs N]
+pangloss serve --project <path.fwdata|snapshot.json> [--resource-profile low-memory|balanced|throughput] [--work-cap N|unbounded] [--word-mem-cap-mib N] [--word-timeout-ms N] [--guess[=true|false]] [--timing] [--document-stats-max-bytes N] [--document-stats-max-docs N]
 ```
 
 `--project` accepts whatever `pangloss parse` accepts as `<grammar>`. The cap, timeout and guess flags mean what they mean for `parse` and apply to every request. Unknown options are refused, including the removed `--step-cap`.
+
+### Resource profiles (`--resource-profile`)
+
+`--resource-profile <low-memory|balanced|throughput>` (default `balanced`) sets memory-vs-CPU limits together across the parser (`EngineConfig`), cascade screen (`BuildLimits`), and live document stats (`DocumentStatsLimits`). Explicit cap flags (`--word-mem-cap-mib`, `--document-stats-max-bytes`, `--document-stats-max-docs`, `--work-cap`) always override the selected profile regardless of flag order.
+
+| Profile | `word_mem_cap` | `capture_cap` | Cascade `BuildLimits::bytes` | `DocumentStatsLimits` (native / `wasm32`, `maxDocs`) |
+|---|---|---|---|---|
+| `low-memory` | 32 MiB | 64 MiB | 512 MiB | 2 MiB / 1 MiB, 4 |
+| `balanced` (default) | 100 MiB | 256 MiB | 4096 MiB (4 GiB) | 8 MiB / 4 MiB, 8 |
+| `throughput` | 256 MiB | 512 MiB | 8192 MiB (8 GiB) | 32 MiB / 8 MiB, 16 |
 
 Version 2 removes the `steps` field from every `result` response and from the trace-details `search` object, and removes `--step-cap`. A client written for version 1 must refuse a server that reports 2, because it would read a missing `steps` as zero.
 

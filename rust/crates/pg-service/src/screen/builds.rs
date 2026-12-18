@@ -112,6 +112,11 @@ impl ScreenBuilds {
         })
     }
 
+    /// The byte ceiling configured for this slot's build.
+    pub(crate) fn screen_bytes(&self) -> u64 {
+        self.screen.bytes
+    }
+
     /// Asks the next build to add the template stage; a build already started is unchanged.
     pub(crate) fn use_template_stage(&self) {
         self.template_stage.store(true, Ordering::Relaxed);

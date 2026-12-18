@@ -576,6 +576,10 @@
                 {
                   "name": "--document-stats-max-docs",
                   "takes_value": true
+                },
+                {
+                  "name": "--resource-profile",
+                  "takes_value": true
                 }
               ],
               "hidden": false,

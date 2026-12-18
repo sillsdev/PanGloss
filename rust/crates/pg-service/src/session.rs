@@ -538,6 +538,21 @@ impl Session {
         self
     }
 
+    /// Replaces the cascade screen build byte ceiling for this session.
+    /// Call before [`Session::prebuild_screen`] or [`Session::screen`].
+    #[cfg(feature = "screen")]
+    pub fn with_build_limits(mut self, limits: crate::screen::BuildLimits) -> Self {
+        self.screens =
+            crate::screen::builds::ScreenBuilds::new(Arc::clone(&self.grammar), limits.bytes);
+        self
+    }
+
+    /// Configured cascade screen build byte ceiling for this session.
+    #[cfg(feature = "screen")]
+    pub fn screen_build_bytes(&self) -> u64 {
+        self.screens.screen_bytes()
+    }
+
     /// Configured memory and document limits for `documentStats`.
     pub fn document_stats_limits(&self) -> crate::morpheme_stats::DocumentStatsLimits {
         self.documents

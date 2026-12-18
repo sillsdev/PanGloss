@@ -116,7 +116,7 @@ are `parse` (with `traceDetails`, `ruleTrace`, `ruleCosts`, `analyses` and `morp
 `morphemeStats`, `documentStats`, `cancel`, `keyboardCostTable`, `screen` (on builds with `foma-tools`),
 and `shutdown`. `pangloss --describe` lists the service ops under `interfaces.serveOps` (everything except the `cancel` and `shutdown` controls).
 
-Serve flags: `--work-cap N|unbounded`, `--word-mem-cap-mib N`, `--word-timeout-ms N`, `--guess[=true|false]`, `--remove-redundant-deletion-unapplications[=true|false]`, `--timing`, `--spelling-marks <language>=<path>`, `--dictionary <language>=<prefix>`, `--document-stats-max-bytes N` and `--document-stats-max-docs N`.
+Serve flags: `--resource-profile low-memory|balanced|throughput`, `--work-cap N|unbounded`, `--word-mem-cap-mib N`, `--word-timeout-ms N`, `--guess[=true|false]`, `--remove-redundant-deletion-unapplications[=true|false]`, `--timing`, `--spelling-marks <language>=<path>`, `--dictionary <language>=<prefix>`, `--document-stats-max-bytes N` and `--document-stats-max-docs N`.
 
 ## Redundant deletion unapplications
 

@@ -523,6 +523,11 @@ const SERVE_FLAGS: &[FlagSpec] = &[
         takes_value: true,
         summary: "maximum concurrently open live documentStats documents (default 8; 0 disables live document counting)",
     },
+    FlagSpec {
+        name: "--resource-profile",
+        takes_value: true,
+        summary: "resource preset (low-memory, balanced, throughput; default balanced); explicit cap flags override it",
+    },
 ];
 
 const PARSE_FLAGS: &[FlagSpec] = &[
