@@ -1,1 +1,0 @@
-- `stems` proposals and preview responses now carry a deduplicated `morphemeInfo` map (`{form, gloss?, kind?}`) keyed by each non-root authored morpheme key appearing in `parse.morphemes`, while keeping `parse.morphemes` unchanged for `morphemeStats` joins (#1432)
