@@ -5,6 +5,14 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.45.0
+
+Released 2026-12-18.
+
+- `suggest` and `stems` accept an optional `documentId` referring to an open `documentStats` document (`bad_request` `reason: "document_unknown"` when not open); `suggest` reports `documentCoverage` (`"complete"` or `"partial"`) without waiting for pending words and re-ranks unranked cached candidates on cache hit; `pangloss-suggest-weights/v1` adds optional `frequency.document_weight` (default `0.0` so existing behavior is unchanged until measured) (#1339)
+- `serve` gains a `documentStats` op that maintains live per-document word-shape counts (`pangloss.morpheme-stats` 2) across incremental `edits`, `replace`, `close`, stepping (`maxChecks` / `edits: []`) and `include: "stats"`, with tunable `DocumentStatsLimits` via `Session::with_document_stats_limits`, `serve --document-stats-max-bytes` / `--document-stats-max-docs`, and `PanGlossGrammar.withDocumentStatsLimits` (`0` disables live counting explicitly) (#1339)
+- `stems` proposals and preview responses now carry a deduplicated `morphemeInfo` map (`{form, gloss?, kind?}`) keyed by each non-root authored morpheme key appearing in `parse.morphemes`, while keeping `parse.morphemes` unchanged for `morphemeStats` joins (#1432)
+
 ## 0.44.0
 
 Released 2026-12-17.
