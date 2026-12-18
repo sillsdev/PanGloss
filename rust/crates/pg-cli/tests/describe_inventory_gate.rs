@@ -74,6 +74,27 @@ fn every_command_and_flag_declares_a_level() {
             if f["valueType"] != "enum" && f.get("enum").is_some() {
                 missing.push(format!("{name} {flag}: enum values on a non-enum"));
             }
+            if flag.starts_with("--trace-")
+                && !f["outputSchema"].as_str().is_some_and(|s| !s.is_empty())
+            {
+                missing.push(format!("{name} {flag}: --trace-* flag lacks outputSchema"));
+            }
+            if let Some(schema) = f.get("outputSchema") {
+                let Some(id) = schema.as_str().filter(|s| !s.is_empty()) else {
+                    missing.push(format!(
+                        "{name} {flag}: outputSchema must be a non-empty string"
+                    ));
+                    continue;
+                };
+                let declared_on_cmd = c["outputSchema"]
+                    .as_array()
+                    .is_some_and(|arr| arr.iter().any(|entry| entry["schema"] == id));
+                if !declared_on_cmd {
+                    missing.push(format!(
+                        "{name} {flag}: flag outputSchema `{id}` is not in command outputSchema"
+                    ));
+                }
+            }
         }
         if c["exitCodes"].as_array().is_none_or(|v| v.is_empty()) {
             missing.push(format!("command {name}: exitCodes"));
@@ -309,6 +330,15 @@ fn inventory_names_every_command_serve_op_and_schema_id() {
             missing.insert(format!("schema id {id}"));
         }
     }
+    assert!(
+        doc["interfaces"]["withoutKinds"]
+            .as_array()
+            .is_some_and(|kinds| !kinds.is_empty()
+                && kinds
+                    .iter()
+                    .all(|k| k.as_str().is_some_and(|s| !s.is_empty()))),
+        "interfaces.withoutKinds must list the accepted --without object kinds"
+    );
     assert!(
         missing.is_empty(),
         "docs/formats/INTERFACES.md is missing:\n{}",

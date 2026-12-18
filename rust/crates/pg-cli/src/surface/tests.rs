@@ -221,3 +221,45 @@ fn describe_json_lists_the_serve_dictionary_flag_for_hosts_that_probe_it() {
     assert_eq!(flag["repeatable"], true, "{flag}");
     assert_eq!(flag["valueForm"], "required", "{flag}");
 }
+
+#[test]
+fn describe_json_exposes_without_kinds_and_flag_output_schemas() {
+    let value: serde_json::Value =
+        serde_json::to_value(super::describe_doc()).expect("Describe must serialize");
+    assert_eq!(
+        value["interfaces"]["withoutKinds"],
+        serde_json::json!(crate::without::supported_kinds())
+    );
+    let commands = value["commands"].as_array().expect("commands array");
+    let flag_schema = |cmd: &str, flag: &str| -> Option<String> {
+        commands
+            .iter()
+            .find(|c| c["name"] == cmd)
+            .unwrap_or_else(|| panic!("missing command {cmd}"))["flags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["name"] == flag)
+            .unwrap_or_else(|| panic!("missing flag {cmd} {flag}"))
+            .get("outputSchema")
+            .and_then(|s| s.as_str())
+            .map(str::to_string)
+    };
+    assert_eq!(
+        flag_schema("batch", "--trace-rejections").as_deref(),
+        Some("pangloss.diagnostic")
+    );
+    assert_eq!(
+        flag_schema("parse", "--trace-details").as_deref(),
+        Some("pangloss.trace-details")
+    );
+    assert_eq!(
+        flag_schema("parse", "--json").as_deref(),
+        Some("pangloss.trace")
+    );
+    assert_eq!(
+        flag_schema("generate", "--trace-all").as_deref(),
+        Some("pangloss.generate-rows")
+    );
+    assert_eq!(flag_schema("batch", "--threads"), None);
+}

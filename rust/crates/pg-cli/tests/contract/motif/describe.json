@@ -2653,7 +2653,15 @@
               ],
               "schema": "pangloss.whynot",
               "suiteRows": true
-            }
+            },
+            "withoutKinds": [
+              "lexical_entry",
+              "allomorph",
+              "phonological_rule",
+              "compound_rule",
+              "affix_template",
+              "adhoc_prohibition"
+            ]
           },
           "schema_version": null
         }

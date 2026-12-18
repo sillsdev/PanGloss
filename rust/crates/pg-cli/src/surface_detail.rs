@@ -34,6 +34,7 @@ pub(crate) struct FlagDetail {
     pub(crate) value_form: ValueForm,
     pub(crate) repeatable: bool,
     pub(crate) level: Option<Level>,
+    pub(crate) output_schema: Option<&'static str>,
 }
 
 const NONE: FlagDetail = FlagDetail {
@@ -43,6 +44,7 @@ const NONE: FlagDetail = FlagDetail {
     value_form: ValueForm::None,
     repeatable: false,
     level: None,
+    output_schema: None,
 };
 
 const fn typed(value_type: &'static str) -> FlagDetail {
@@ -90,6 +92,13 @@ const fn at(d: FlagDetail, level: Level) -> FlagDetail {
     }
 }
 
+const fn with_schema(d: FlagDetail, format: Format) -> FlagDetail {
+    FlagDetail {
+        output_schema: Some(format.schema),
+        ..d
+    }
+}
+
 const PATH: FlagDetail = typed("path");
 const INT: FlagDetail = typed("integer");
 const INT_OR_UNBOUNDED: FlagDetail = typed("integerOrUnbounded");
@@ -122,9 +131,38 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
         ("import-fieldworks-words", "--force") => NONE,
         ("keyboard-cost-table", "--layout" | "--language" | "--kmx-id" | "--kmx-version") => TEXT,
         ("keyboard-cost-table", "--kmx" | "--kmx-report") => PATH,
-        ("generate", "--out" | "--append" | "--max-rows" | "--start-line" | "--trace-all") => {
+        ("keyboard-cost-table", "--out") => with_schema(by_name(flag)?, f::COST_TABLE),
+        ("batch", "--out") => with_schema(by_name(flag)?, f::BATCH_TSV),
+        ("batch", "--stats-manifest") => with_schema(by_name(flag)?, f::STATS_MANIFEST),
+        ("why-not", "--out") => with_schema(by_name(flag)?, f::WHY_NOT_ROWS),
+        ("why-not", "--json") => with_schema(by_name(flag)?, f::WHY_NOT),
+        ("parse", "--json") => with_schema(by_name(flag)?, f::TRACE),
+        ("generate", "--out" | "--trace-all") => at(
+            with_schema(by_name(flag)?, f::GENERATE_ROWS),
+            Level::Experimental,
+        ),
+        ("generate", "--append" | "--max-rows" | "--start-line") => {
             at(by_name(flag)?, Level::Experimental)
         }
+        ("import", "--out") => with_schema(by_name(flag)?, f::SNAPSHOT),
+        ("phonology-examples", "--out") => with_schema(by_name(flag)?, f::PHONOLOGY_EXAMPLES),
+        ("export-hc-xml", "--json") => with_schema(by_name(flag)?, f::EXPORT_HC_XML),
+        ("export-spelling-marks", "--out") => with_schema(by_name(flag)?, f::SPELLING_MARKS),
+        ("import-fieldworks-words", "--out") => with_schema(by_name(flag)?, f::WORD_LISTS),
+        ("import-fieldworks-words", "--json") => {
+            with_schema(by_name(flag)?, f::IMPORT_WORDS_RESULT)
+        }
+        ("facts", "--out") => with_schema(by_name(flag)?, f::FACTS),
+        ("facts", "--json") => with_schema(by_name(flag)?, f::FACTS_RESULT),
+        ("grammar-health", "--out") => with_schema(by_name(flag)?, f::GRAMMAR_HEALTH),
+        ("stats", "--json") => with_schema(by_name(flag)?, f::STATS_ROWS),
+        ("morpheme-stats", "--out") => with_schema(by_name(flag)?, f::MORPHEME_STATS),
+        ("readings-histogram", "--json") => with_schema(by_name(flag)?, f::READINGS_HISTOGRAM),
+        ("cost-compare", "--json") => with_schema(by_name(flag)?, f::COST_COMPARE),
+        #[cfg(feature = "foma-tools")]
+        ("screen", "--out") => with_schema(by_name(flag)?, f::SCREEN_ROWS),
+        #[cfg(feature = "foma-tools")]
+        ("screen", "--summary-out") => with_schema(by_name(flag)?, f::SCREEN),
         _ => return None,
     };
     Some(d)
@@ -134,12 +172,17 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
     use Level::{Experimental, Frozen};
     let d = match flag {
         // Paths
-        "--out" | "--summary-out" | "--analyses" | "--retire-out" | "--cache"
-        | "--stats-manifest" | "--context" | "--stats" | "--snapshot-out" | "--facts-out"
-        | "--facts-context" | "--profile" | "--grammar" | "--pack" | "--request" | "--requests"
-        | "--attested" | "--targets" | "--counts-out" | "--trace-rejections" | "--query"
-        | "--project" => PATH,
-        "--diagnostics-out" => at(PATH, Experimental),
+        "--out" | "--summary-out" | "--cache" | "--context" | "--stats" | "--facts-context"
+        | "--profile" | "--grammar" | "--pack" | "--request" | "--attested" | "--targets"
+        | "--counts-out" | "--query" | "--project" => PATH,
+        "--analyses" => with_schema(PATH, f::PARSE_ANALYSIS),
+        "--retire-out" => with_schema(PATH, f::RETIRE),
+        "--stats-manifest" => PATH,
+        "--snapshot-out" => with_schema(PATH, f::SNAPSHOT),
+        "--facts-out" => with_schema(PATH, f::FACTS),
+        "--requests" => with_schema(PATH, f::GENERATE_ROWS),
+        "--trace-rejections" => with_schema(PATH, f::DIAGNOSTIC),
+        "--diagnostics-out" => at(with_schema(PATH, f::DIAGNOSTICS), Experimental),
         "--expect-json" => repeated(PATH),
         "--result-cache" => TEXT,
         // Integers
@@ -153,19 +196,20 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         | "--max-checked-occurrences"
         | "--word-timeout-ms"
         | "--deadline-ms" => INT,
-        "--trace-options" => TEXT,
+        "--trace-options" => with_schema(TEXT, f::DIAGNOSTIC),
         "--word-mem-cap-mib" => INT_OR_UNBOUNDED,
         "--work-cap" | "--capture-cap-mib" => INT_OR_UNBOUNDED,
         "--max-suggestion-chars" => with_default(INT, "64"),
         "--max-alternatives" => with_default(INT, "16"),
         "--result-cache-max-mib" => with_default(INT, "256"),
         "--words" => with_default(INT, "40"),
-        "--trace-max-paths" => with_default(INT, "16"),
-        "--trace-max-depth" => with_default(INT, "32"),
-        "--trace-max-events" => with_default(INT, "128"),
-        "--trace-max-bytes" => with_default(INT, "16777216"),
+        "--trace-max-paths" => with_schema(with_default(INT, "16"), f::DIAGNOSTIC),
+        "--trace-max-depth" => with_schema(with_default(INT, "32"), f::DIAGNOSTIC),
+        "--trace-max-events" => with_schema(with_default(INT, "128"), f::DIAGNOSTIC),
+        "--trace-max-bytes" => with_schema(with_default(INT, "16777216"), f::DIAGNOSTIC),
         // Strings and lists
-        "--retire" | "--without" => repeated(GUIDS),
+        "--retire" => with_schema(repeated(GUIDS), f::RETIRE),
+        "--without" => repeated(GUIDS),
         "--expect" | "--expect-guid" | "--allomorphs" => repeated(TEXT),
         "--fw-project" | "--kind" | "--object" | "--stratum" | "--word" => TEXT,
         "--dictionary" => repeated(TEXT),
@@ -207,7 +251,6 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         | "--append"
         | "--trace-all"
         | "--json"
-        | "--trace-details"
         | "--gloss"
         | "--log-guids"
         | "--shadowed"
@@ -221,6 +264,7 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         | "--fit-counts"
         | "--parse-only"
         | "--keep-capped" => NONE,
+        "--trace-details" => with_schema(NONE, f::TRACE_DETAILS),
         "--guess"
         | "--always-enforce-final-templates"
         | "--remove-redundant-deletion-unapplications" => BOOL,
@@ -345,7 +389,12 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
             Some("pangloss why-not grammar.xml walked --expect w1,s1 --json"),
         ),
         "grammar-health" => row(
-            &[f::GRAMMAR_HEALTH, f::COMPILE_ERROR],
+            &[
+                f::GRAMMAR_HEALTH,
+                f::COMPILE_ERROR,
+                f::SNAPSHOT,
+                f::FACTS,
+            ],
             OK_OR_FAIL,
             JSON_ERRORS_GRAMMAR,
             Some("pangloss grammar-health project.fwdata --out health.json"),
