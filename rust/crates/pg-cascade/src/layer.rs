@@ -273,6 +273,16 @@ pub trait Layer: Sync {
     ) {
         per_token_set_arcs(self, scratch, s, labels, out);
     }
+    /// Like [`Layer::set_arcs`], also passing each arc's `tags`.
+    fn each_tagged_set_arc(
+        &self,
+        scratch: &mut LayerScratch,
+        s: StateId,
+        labels: &mut LabelTable,
+        f: &mut dyn FnMut(SetArc, &[Tag]),
+    ) {
+        per_token_each_tagged_set_arc(self, scratch, s, labels, f);
+    }
 }
 
 /// [`Layer::set_arcs`] from `arcs_from` on every token: tokens that go to one state with the same writes form one arc.
@@ -283,39 +293,53 @@ pub(crate) fn per_token_set_arcs<L: Layer + ?Sized>(
     labels: &mut LabelTable,
     out: &mut Vec<SetArc>,
 ) {
+    per_token_each_tagged_set_arc(layer, scratch, s, labels, &mut |arc, _| out.push(arc));
+}
+
+fn per_token_each_tagged_set_arc<'a, L: Layer + ?Sized>(
+    layer: &'a L,
+    scratch: &mut LayerScratch,
+    s: StateId,
+    labels: &mut LabelTable,
+    f: &mut dyn FnMut(SetArc, &[Tag]),
+) {
     layer.arcs_from(scratch, s, None, &mut |a| {
         if a.edits == 0 && a.output != Some(NO_IMAGE) {
             let o = a.output.map_or(SetOut::Eps, SetOut::Any);
-            out.push(SetArc {
-                input: NO_INPUT,
-                out: o,
-                to: a.to,
-            });
+            f(
+                SetArc {
+                    input: NO_INPUT,
+                    out: o,
+                    to: a.to,
+                },
+                a.tags,
+            );
         }
     });
-    // per (target, token): what the layer writes there
-    let mut moves: Vec<(StateId, Token, Option<Token>)> = Vec::new();
+    // per (target, token): what the layer writes there and its tags
+    let mut moves: Vec<(StateId, Token, Option<Token>, &'a [Tag])> = Vec::new();
     for t in 0..layer.universe() {
         layer.arcs_from(scratch, s, Some(t), &mut |a| {
             if a.edits == 0 && a.output != Some(NO_IMAGE) {
-                moves.push((a.to, t, a.output));
+                moves.push((a.to, t, a.output, a.tags));
             }
         });
     }
     moves.sort_unstable();
     moves.dedup();
+    type TaggedGroup<'t> = (StateId, Vec<(Option<Token>, &'t [Tag])>);
     let mut same: std::collections::BTreeMap<StateId, Vec<Token>> = Default::default();
-    let mut by: std::collections::BTreeMap<(StateId, Vec<Option<Token>>), Vec<Token>> =
-        Default::default();
+    let mut by: std::collections::BTreeMap<TaggedGroup<'a>, Vec<Token>> = Default::default();
     let mut r = 0;
     while r < moves.len() {
-        let (to, t, _) = moves[r];
+        let (to, t, _, _) = moves[r];
         let mut e = r + 1;
         while e < moves.len() && moves[e].0 == to && moves[e].1 == t {
             e += 1;
         }
-        let outs: Vec<Option<Token>> = moves[r..e].iter().map(|m| m.2).collect();
-        if outs == [Some(t)] {
+        let outs: Vec<(Option<Token>, &'a [Tag])> =
+            moves[r..e].iter().map(|m| (m.2, m.3)).collect();
+        if outs.len() == 1 && outs[0] == (Some(t), &[][..]) {
             same.entry(to).or_default().push(t);
         } else {
             by.entry((to, outs)).or_default().push(t);
@@ -330,20 +354,26 @@ pub(crate) fn per_token_set_arcs<L: Layer + ?Sized>(
         labels.acc_finish()
     };
     for (to, ts) in same {
-        out.push(SetArc {
-            input: label(&ts),
-            out: SetOut::Same,
-            to,
-        });
+        f(
+            SetArc {
+                input: label(&ts),
+                out: SetOut::Same,
+                to,
+            },
+            &[],
+        );
     }
     for ((to, outs), ts) in by {
         let input = label(&ts);
-        for o in outs {
-            out.push(SetArc {
-                input,
-                out: o.map_or(SetOut::Eps, SetOut::Any),
-                to,
-            });
+        for (o, tags) in outs {
+            f(
+                SetArc {
+                    input,
+                    out: o.map_or(SetOut::Eps, SetOut::Any),
+                    to,
+                },
+                tags,
+            );
         }
     }
 }
@@ -634,6 +664,20 @@ impl Layer for NfaLayer {
             per_token_set_arcs(self, scratch, s, labels, out);
         } else {
             self.state_set_arcs(s as usize, labels, out);
+        }
+    }
+
+    fn each_tagged_set_arc(
+        &self,
+        scratch: &mut LayerScratch,
+        s: StateId,
+        labels: &mut LabelTable,
+        f: &mut dyn FnMut(SetArc, &[Tag]),
+    ) {
+        if self.has_edits {
+            per_token_each_tagged_set_arc(self, scratch, s, labels, f);
+        } else {
+            self.each_state_set_arc(s as usize, labels, f);
         }
     }
 

@@ -101,6 +101,10 @@ mod fused;
 mod fused_tests;
 #[cfg(test)]
 mod nfa_tests;
+pub mod pin_readout;
+pub use pin_readout::{pin_readout, PinReadout, PinScreen};
+#[cfg(test)]
+mod pin_readout_tests;
 #[cfg(test)]
 mod set_arc_tests;
 mod table;

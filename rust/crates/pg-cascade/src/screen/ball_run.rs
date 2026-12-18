@@ -8,11 +8,11 @@ use rustc_hash::FxHashMap;
 use super::ball::Ball;
 #[cfg(test)]
 use super::Mutation;
-use super::{ReduceStop, Scratch, Screen, ScreenReason, Table, EPS};
+use super::{ReduceStop, Scratch, Screen, ScreenCaps, ScreenReason, Table, EPS};
 use crate::layer::{LabelTable, TokenNfa};
 
 /// Smallest automaton worth determinising; tests determinise every one.
-const DETERMINISE_MIN_STATES: usize = if cfg!(test) { 0 } else { 24 };
+pub(super) const DETERMINISE_MIN_STATES: usize = if cfg!(test) { 0 } else { 24 };
 
 /// A determinised automaton may have this many subset states per state of the original, plus a fixed allowance.
 const DETERMINISE_GROWTH: usize = 2;
@@ -35,7 +35,7 @@ pub enum BallOutcome {
 }
 
 /// Why a ball run ended early.
-enum Halt {
+pub(super) enum Halt {
     Reason(ScreenReason),
     Stopped,
 }
@@ -278,87 +278,19 @@ impl Screen {
         steps: &mut u64,
         stop: &mut dyn FnMut(u64) -> bool,
     ) -> Result<Rc<TokenNfa>, Halt> {
-        let caps = self.caps;
-        let limit = a.states() * DETERMINISE_GROWTH + DETERMINISE_ALLOWANCE;
-        let held = self.stats.table_bytes + kept_bytes + a.bytes();
-        let mut subset_bytes = 0u64;
-        let Scratch { reduce, labels, .. } = &mut self.scratch;
-        let mut ids: FxHashMap<Vec<u32>, u32> = FxHashMap::default();
-        let mut subsets: Vec<Vec<u32>> = vec![vec![0]];
-        ids.insert(vec![0], 0);
-        reduce.begin();
-        let mut moves: Vec<(u32, u32)> = Vec::new();
-        let mut i = 0;
-        while i < subsets.len() {
-            if subsets.len() > limit {
-                return Ok(a);
-            }
-            if *steps > caps.max_steps {
-                return Err(ScreenReason::StepCap.into());
-            }
-            if held + labels.bytes() + subset_bytes > caps.max_bytes {
-                return Err(ScreenReason::ByteCap.into());
-            }
-            if i.is_multiple_of(POLL_NODES) && stop(*steps) {
-                return Err(Halt::Stopped);
-            }
-            let sub = subsets[i].clone();
-            i += 1;
-            moves.clear();
-            for &s in &sub {
-                for &(label, to) in a.row(s) {
-                    for tok in labels.members(label) {
-                        moves.push((tok, to));
-                    }
-                }
-            }
-            *steps += moves.len() as u64 + 1;
-            moves.sort_unstable();
-            moves.dedup();
-            let mut by_target: Vec<(u32, u32)> = Vec::new();
-            let mut k = 0;
-            while k < moves.len() {
-                let tok = moves[k].0;
-                let mut e = k;
-                while e < moves.len() && moves[e].0 == tok {
-                    e += 1;
-                }
-                let target: Vec<u32> = moves[k..e].iter().map(|&(_, to)| to).collect();
-                let next = subsets.len() as u32;
-                let id = *ids.entry(target.clone()).or_insert_with(|| {
-                    subset_bytes += target.len() as u64 * 8 + 96;
-                    subsets.push(target);
-                    next
-                });
-                by_target.push((id, tok));
-                k = e;
-            }
-            by_target.sort_unstable();
-            let (eps_from, arcs_from) = (reduce.eps.len(), reduce.arcs.len());
-            let mut k = 0;
-            while k < by_target.len() {
-                let id = by_target[k].0;
-                let mut e = k;
-                labels.acc_clear();
-                while e < by_target.len() && by_target[e].0 == id {
-                    labels.acc_add(by_target[e].1);
-                    e += 1;
-                }
-                reduce.arcs.push((labels.acc_finish(), id));
-                k = e;
-            }
-            #[allow(unused_mut)]
-            let mut fin = sub.iter().any(|&s| a.finals[s as usize]);
-            #[cfg(test)]
-            if self.mutation == Some(Mutation::BallDeterminiseLosesFinal) && i > 1 {
-                fin = sub.iter().all(|&s| a.finals[s as usize]);
-            }
-            reduce.close_node(fin, eps_from, arcs_from);
-        }
-        let out = reduce
-            .reduce(steps, (caps.max_steps, caps.max_bytes), None, labels)
-            .map_err(|stop| Halt::Reason(reason_of(stop)))?;
-        Ok(Rc::new(out))
+        #[cfg(test)]
+        let lose_final = self.mutation == Some(Mutation::BallDeterminiseLosesFinal);
+        #[cfg(not(test))]
+        let lose_final = false;
+        determinise_nfa(
+            &mut self.scratch,
+            self.caps,
+            self.stats.table_bytes + kept_bytes,
+            a,
+            lose_final,
+            steps,
+            stop,
+        )
     }
 
     /// `image_t(f) ∩ b`: the strings of `b` that layer table `table` writes from some string of `f`.
@@ -488,6 +420,96 @@ fn reason_of(stop: ReduceStop) -> ScreenReason {
         ReduceStop::Steps => ScreenReason::StepCap,
         ReduceStop::Bytes => ScreenReason::ByteCap,
     }
+}
+
+pub(super) fn determinise_nfa(
+    scratch: &mut Scratch,
+    caps: ScreenCaps,
+    base_bytes: u64,
+    a: Rc<TokenNfa>,
+    lose_final: bool,
+    steps: &mut u64,
+    stop: &mut dyn FnMut(u64) -> bool,
+) -> Result<Rc<TokenNfa>, Halt> {
+    let limit = a.states() * DETERMINISE_GROWTH + DETERMINISE_ALLOWANCE;
+    let held = base_bytes + a.bytes();
+    let mut subset_bytes = 0u64;
+    let Scratch { reduce, labels, .. } = scratch;
+    let mut ids: FxHashMap<Vec<u32>, u32> = FxHashMap::default();
+    let mut subsets: Vec<Vec<u32>> = vec![vec![0]];
+    ids.insert(vec![0], 0);
+    reduce.begin();
+    let mut moves: Vec<(u32, u32)> = Vec::new();
+    let mut i = 0;
+    while i < subsets.len() {
+        if subsets.len() > limit {
+            return Ok(a);
+        }
+        if *steps > caps.max_steps {
+            return Err(ScreenReason::StepCap.into());
+        }
+        if held + labels.bytes() + subset_bytes > caps.max_bytes {
+            return Err(ScreenReason::ByteCap.into());
+        }
+        if i.is_multiple_of(POLL_NODES) && stop(*steps) {
+            return Err(Halt::Stopped);
+        }
+        let sub = subsets[i].clone();
+        i += 1;
+        moves.clear();
+        for &s in &sub {
+            for &(label, to) in a.row(s) {
+                for tok in labels.members(label) {
+                    moves.push((tok, to));
+                }
+            }
+        }
+        *steps += moves.len() as u64 + 1;
+        moves.sort_unstable();
+        moves.dedup();
+        let mut by_target: Vec<(u32, u32)> = Vec::new();
+        let mut k = 0;
+        while k < moves.len() {
+            let tok = moves[k].0;
+            let mut e = k;
+            while e < moves.len() && moves[e].0 == tok {
+                e += 1;
+            }
+            let target: Vec<u32> = moves[k..e].iter().map(|&(_, to)| to).collect();
+            let next = subsets.len() as u32;
+            let id = *ids.entry(target.clone()).or_insert_with(|| {
+                subset_bytes += target.len() as u64 * 8 + 96;
+                subsets.push(target);
+                next
+            });
+            by_target.push((id, tok));
+            k = e;
+        }
+        by_target.sort_unstable();
+        let (eps_from, arcs_from) = (reduce.eps.len(), reduce.arcs.len());
+        let mut k = 0;
+        while k < by_target.len() {
+            let id = by_target[k].0;
+            let mut e = k;
+            labels.acc_clear();
+            while e < by_target.len() && by_target[e].0 == id {
+                labels.acc_add(by_target[e].1);
+                e += 1;
+            }
+            reduce.arcs.push((labels.acc_finish(), id));
+            k = e;
+        }
+        let fin = if lose_final && i > 1 {
+            sub.iter().all(|&s| a.finals[s as usize])
+        } else {
+            sub.iter().any(|&s| a.finals[s as usize])
+        };
+        reduce.close_node(fin, eps_from, arcs_from);
+    }
+    let out = reduce
+        .reduce(steps, (caps.max_steps, caps.max_bytes), None, labels)
+        .map_err(|stop| Halt::Reason(reason_of(stop)))?;
+    Ok(Rc::new(out))
 }
 
 /// Every string over the alphabet.
