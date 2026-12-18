@@ -39,8 +39,11 @@ before a release. A light preland that passes can still fail in the queue; that 
 | `pg-cli-gates` | `FST build + test (required)`, always in merge_group | `-Full`; `conformance_fixtures_gate` also runs by default on a conformance pin or fixture diff (#796) |
 | `stats-manifest` | `build + test` and FST nextest | `-Full` |
 
-On a PR, CI path-filters its gates; in the merge queue all run. The one local-only check is that `conformance`
-sits at the staged pin.
+On a default PR, CI runs `lint`, `Linux containment`, `HC-only WASM JS smoke`, and path-filtered `Windows`, and
+defers `build + test`, `FST`, and `conformance` to `merge_group` (add `[full-ci]` to the PR title or the `full-ci`
+label before pushing to run `build + test` and path-filtered `FST`/`conformance` on the PR). In the merge queue,
+`lint`, `build + test`, `FST`, `conformance`, `containment`, `WASM`, and path/OS-pattern-filtered `Windows` run.
+The one local-only check is that `conformance` sits at the staged pin.
 
 ## Measured
 

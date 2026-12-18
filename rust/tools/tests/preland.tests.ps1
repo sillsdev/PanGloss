@@ -322,6 +322,16 @@ Test-Case 'the light default maps to CI jobs that rerun the skipped gates' {
     Assert-True (Test-Path (Join-Path $PSScriptRoot '..\..\crates\pg-analyzer\tests\wordmaker_parity.rs')) 'wordmaker_parity is an ordinary pg-analyzer test, which CI nextest runs'
 }
 
+Test-Case 'PR CI defers test, FST, and conformance unless opted in with [full-ci] or full-ci label, without labeled trigger' {
+    $ci = Get-Content -Raw (Join-Path $PSScriptRoot '..\..\..\.github\workflows\rust-ci.yml')
+    Assert-False ($ci -match '(?ms)on:\s*\r?\n\s*pull_request:.*?types:\s*\[[^\]]*\blabeled\b') 'pull_request.types must not include labeled so triage labels never cancel in-flight runs'
+    Assert-True ($ci -match "contains\(github\.event\.pull_request\.title,\s*'\[full-ci\]'\)") 'rust-ci.yml must support [full-ci] in PR title'
+    Assert-True ($ci -match "contains\(github\.event\.pull_request\.labels\.\*\.name,\s*'full-ci'\)") 'rust-ci.yml must support full-ci PR label'
+    Assert-True ($ci -match '(?ms)if \[\[ "\$EVENT" == pull_request && "\$code" == true && "\$full_ci" != true \]\]; then.*?test=false\s+fst=false\s+conformance=false') 'default pull_request runs must defer test, fst, and conformance when full_ci != true'
+    Assert-True ($ci -match 'full_ci: \$\{\{ steps\.filter\.outputs\.full_ci \}\}') 'changes job must expose full_ci output'
+    Assert-True ($ci -match 'defer_reason: \$\{\{ steps\.filter\.outputs\.defer_reason \}\}') 'changes job must expose defer_reason output'
+}
+
 Test-Case 'the pg-cli gate runs with the features and nextest profile of CI FST job' {
     $workflow = Get-Content -Raw (Join-Path $PSScriptRoot '..\..\..\.github\workflows\rust-gates.yml')
     # The FST job is an archive build plus shards: the build step carries the cargo flags, the shard step the nextest profile.

@@ -29,14 +29,17 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Decides whether the diff holds anything beyond docs. A skipped job reports success to branch
-  # protection, so the jobs below skip on `code != true` instead of the workflow using `paths-ignore`
+  # Decides whether the diff holds anything beyond docs, and whether a pull request opted into full CI.
+  # A skipped job reports success to branch protection, so the jobs below skip on `code != true` (or on a default
+  # pull request, `test`/`fst`/`conformance` defer to `merge_group`) instead of the workflow using `paths-ignore`
   # (a workflow that never starts leaves its required checks pending forever).
   # Fail closed: a skipped job counts as passing, so every required job below runs in full when this job
   # fails or is cancelled (its result is not `success` and not the draft `skipped`). Only a draft pull request
   # (changes skipped) skips everything. A docs-only diff skips the Rust jobs in a pull request AND in the merge
   # queue (rule `docs-only` in rust/tools/ci-preflight.py, which logs the rule and matched paths behind each skip;
-  # nightly.yml runs the full suite on main as the net). If the file list is unavailable the queue runs everything.
+  # nightly.yml runs the full suite on main as the net). Default non-draft pull requests run lint, containment,
+  # WASM, and path-filtered Windows, deferring test/FST/conformance to `merge_group` unless `[full-ci]` is in the
+  # PR title or the `full-ci` label is set. If the file list is unavailable the queue runs everything.
   changes:
     name: changes
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true }}
@@ -56,6 +59,8 @@ jobs:
       wasm: ${{ steps.filter.outputs.wasm }}
       scope: ${{ steps.filter.outputs.scope }}
       skip_reason: ${{ steps.filter.outputs.skip_reason }}
+      full_ci: ${{ steps.filter.outputs.full_ci }}
+      defer_reason: ${{ steps.filter.outputs.defer_reason }}
       windows: ${{ steps.filter.outputs.windows }}
       fst: ${{ steps.filter.outputs.fst }}
       conformance: ${{ steps.filter.outputs.conformance }}
@@ -73,6 +78,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
+          FULL_CI: ${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (contains(github.event.pull_request.title, '[full-ci]') || contains(github.event.pull_request.labels.*.name, 'full-ci'))) }}
           MG_BASE: ${{ github.event.merge_group.base_sha }}
           MG_HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
@@ -131,11 +137,13 @@ jobs:
               echo "scope: \`$scope\`${skip_reason:+, skipped: $skip_reason}"
             } >> "$GITHUB_STEP_SUMMARY"
           fi
-          # Windows, FST and the conformance step are the slow or separable gates. A pull request runs each
-          # only when its diff can reach it. The merge queue (and any run whose file list is unavailable)
-          # runs FST and conformance whenever there is code, so a break they would have caught still stops
-          # at the queue; Windows in the queue follows the same path filter on the group diff, with the
-          # nightly full Windows run (nightly.yml) as the net for a path the list misses.
+          # Windows, FST and the conformance step are the slow or separable gates. Default pull requests run
+          # lint, containment, WASM, and path-filtered Windows while deferring test, FST, and conformance to
+          # `merge_group` (opt in via `[full-ci]` in the PR title or the `full-ci` label). The merge queue
+          # (and any run whose file list is unavailable) runs test, FST and conformance whenever there is code,
+          # so a break they would have caught still stops at the queue; Windows in the queue follows the same
+          # path filter on the group diff, with the nightly full Windows run (nightly.yml) as the net for a
+          # path the list misses.
           windows=$code
           fst=$code
           conformance=$code
@@ -206,6 +214,22 @@ jobs:
               printf -v "$job" '%s' "$v"
             done
           fi
+          full_ci=false
+          if [[ "$EVENT" == merge_group || "$EVENT" == workflow_dispatch || "$FULL_CI" == true ]]; then
+            full_ci=true
+          fi
+          defer_reason=""
+          if [[ "$EVENT" == pull_request && "$code" == true && "$full_ci" != true ]]; then
+            if [[ "$test" == true || "$fst" == true || "$conformance" == true ]]; then
+              test=false
+              fst=false
+              conformance=false
+              defer_reason="deferred to merge_group; add [full-ci] in title or full-ci label before pushing to run on PR"
+              {
+                echo "PR fast gate (\`full_ci=false\`): \`test=false\`, \`fst=false\`, \`conformance=false\` ($defer_reason)"
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
           {
             echo "code=$code"
             echo "lint=$lint"
@@ -214,11 +238,13 @@ jobs:
             echo "wasm=$wasm"
             echo "scope=$scope"
             echo "skip_reason=$skip_reason"
+            echo "full_ci=$full_ci"
+            echo "defer_reason=$defer_reason"
           } >> "$GITHUB_OUTPUT"
           echo "windows=$windows" >> "$GITHUB_OUTPUT"
           echo "fst=$fst" >> "$GITHUB_OUTPUT"
           echo "conformance=$conformance" >> "$GITHUB_OUTPUT"
-          echo "code changes selected: $code (windows=$windows, fst=$fst, conformance=$conformance)"
+          echo "code changes selected: $code (full_ci=$full_ci, lint=$lint, test=$test, windows=$windows, fst=$fst, conformance=$conformance)"
 
   gates:
     name: fmt, clippy, build + test
@@ -238,7 +264,7 @@ jobs:
       run_test: ${{ needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.test == 'true' }}
       run_fst: ${{ needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.fst == 'true' }}
       run_conformance: ${{ needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.conformance == 'true' }}
-      skip_reason: ${{ needs.changes.outputs.skip_reason }}
+      skip_reason: ${{ needs.changes.outputs.skip_reason || needs.changes.outputs.defer_reason }}
 
   linux-containment:
     needs: changes
@@ -332,10 +358,16 @@ jobs:
     steps:
       - name: Selected jobs passed; skipped jobs were skipped by a named rule
         env:
+          EVENT: ${{ github.event_name }}
           CHANGES: ${{ needs.changes.result }}
           SCOPE: ${{ needs.changes.outputs.scope }}
           REASON: ${{ needs.changes.outputs.skip_reason }}
+          FULL_CI: ${{ needs.changes.outputs.full_ci }}
+          DEFER_REASON: ${{ needs.changes.outputs.defer_reason }}
           CODE: ${{ needs.changes.outputs.code }}
+          TEST: ${{ needs.changes.outputs.test }}
+          FST: ${{ needs.changes.outputs.fst }}
+          CONFORMANCE: ${{ needs.changes.outputs.conformance }}
           CONTAINMENT: ${{ needs.changes.outputs.containment }}
           WASM: ${{ needs.changes.outputs.wasm }}
           R_GATES: ${{ needs.gates.result }}
@@ -344,10 +376,10 @@ jobs:
           R_WINDOWS: ${{ needs.windows.result }}
         run: |
           set -u
-          echo "changes: $CHANGES, scope=${SCOPE:-n/a}, ${REASON:-nothing skipped by rule}"
+          echo "changes: $CHANGES, event=$EVENT, full_ci=${FULL_CI:-false}, scope=${SCOPE:-n/a}, ${REASON:-nothing skipped by rule}"
           bad=0
           # Fail closed: a failed or cancelled changes job ran everything, so every job must have succeeded.
-          if [[ "$CHANGES" != success ]]; then CODE=true; CONTAINMENT=true; WASM=true; fi
+          if [[ "$CHANGES" != success ]]; then CODE=true; TEST=true; FST=true; CONFORMANCE=true; CONTAINMENT=true; WASM=true; DEFER_REASON=""; fi
           check() { # name result selected
             local name=$1 result=$2 selected=$3
             if [[ "$selected" == true ]]; then
@@ -359,7 +391,16 @@ jobs:
           check "Linux containment" "$R_CONTAINMENT" "$CONTAINMENT"
           check "HC-only WASM JS smoke" "$R_WASM" "$WASM"
           if [[ "$CODE" == true ]]; then
-            [[ "$R_GATES" == success ]] && echo "ok: gates ran and succeeded" || { echo "::error::gates result is $R_GATES"; bad=1; }
+            if [[ "$R_GATES" == success ]]; then
+              if [[ -n "$DEFER_REASON" ]]; then
+                echo "ok: gates ran and succeeded (deferred: test=$TEST, fst=$FST, conformance=$CONFORMANCE — $DEFER_REASON)"
+              else
+                echo "ok: gates ran and succeeded (test=$TEST, fst=$FST, conformance=$CONFORMANCE)"
+              fi
+            else
+              echo "::error::gates result is $R_GATES"
+              bad=1
+            fi
           else
             echo "skipped: lint, build + test, FST, conformance ($REASON); the gates workflow reports each job as skipped"
           fi
