@@ -645,7 +645,12 @@ const IMPORT_FIELDWORKS_WORDS_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--out",
         takes_value: true,
-        summary: "the new file to write the pangloss-word-lists/v2 document to (required); an existing file is never replaced",
+        summary: "the new file to write the pangloss-word-lists/v2 document to (required); an existing file is refused unless --force is passed",
+    },
+    FlagSpec {
+        name: "--force",
+        takes_value: false,
+        summary: "overwrite --out if it already exists",
     },
     FlagSpec {
         name: "--json",

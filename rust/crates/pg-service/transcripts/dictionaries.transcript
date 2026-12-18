@@ -1,7 +1,7 @@
 # One grammar plus one Hunspell pack (#914): each language has one spelling source, and every check answer names it.
 # project: ../pg-parse/tests/data/trace-family.xml
 # dictionary: xx=tests/data/dict/xx
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any","dictionaries":[{"language":"xx","sourceId":"$str","sourceSha256":"$str","version":"test-1","licence":"CC0-1.0"}]}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","hasScriptInventory":"$any","capabilities":"$any","dictionaries":[{"language":"xx","sourceId":"$str","sourceSha256":"$str","version":"test-1","licence":"CC0-1.0"}]}
 
 # the pack's language goes to the pack; the grammar's tag (this grammar has no writing systems, so any other tag) goes to the grammar
 > {"id":"1","op":"check","checks":[{"word":"zzaqs","languages":["xx"]},{"word":"zzaqz","languages":["xx"]},{"word":"vem","languages":["qaa"]},{"word":"zzaqs","languages":["qaa"]}]}

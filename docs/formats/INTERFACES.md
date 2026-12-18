@@ -66,7 +66,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | readings-histogram | `--grammar`, `--limit` | unreleased | Motif caller planned (#396) | experimental |
 | diagnostics out (`batch`, `parse`, `generate`, `why-not`, `import`, `analyze-text`, `phonology-examples`, `readings-histogram`, foma-tools commands) | `--diagnostics-out` | unreleased | none (no caller yet) | experimental |
 | export-hc-xml | `--out`, `--json` | 0.35.7 | D, L | experimental |
-| import-fieldworks-words | `--language`, `--dic`, `--dir`, `--out`, `--json` | next release | V (planned) | experimental |
+| import-fieldworks-words | `--language`, `--dic`, `--dir`, `--out`, `--force`, `--json` | next release | V (planned) | experimental |
 | export-spelling-marks | `--out`, `--language` | next release | V | experimental |
 | keyboard-cost-table | `--layout`, `--language`, `--kmx`, `--kmx-id`, `--kmx-version`, `--kmx-report`, `--out`, `--json` | next release | V | experimental |
 | facts | `--out`, `--context`, `--stats`, `--stats-manifest`, `--light`, `--json` | | M | stable |
@@ -92,7 +92,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `keyboardCostTable` (`layout`, `language` or `kmx` with `keyboardId` and `keyboardVersion` (a compiled Keyman keyboard, base64, at most 512 KiB; deadkeys and sequences skipped), at most one, none is US QWERTY; answers a `pangloss.costTable/1` for `suggest`'s `costTable`, with `layout`, `layoutName`, `chosenBy`, `uncertain` and, for `kmx`, a `kmx` recovery report; error code `unknown_keyboard`; the layouts are listed in `--describe`; CLI twin `pangloss keyboard-cost-table`; not in the browser wasm; unreleased, #1052; answered by `pg-service` with the `keyboard` feature, on in `pangloss`) | unreleased | `keyboard-cost-table` | V (keyboard-aware suggest) | experimental |
 | `shutdown` | 0.3.1 | n/a | none; keep | stable |
 
-The `ready` line also carries optional `spellingMarks` (unreleased, #1114; one entry per spelling-marks document the service holds, `{language, sourceSha256, correct, incorrect, projectGuid?}`) and the `spellingMarks` capability, present only when marks are held, caller V (vern), experimental; no schemaVersion bump. It also carries optional `dictionaries` (unreleased, #914; the Hunspell packs a session holds, with licences) and the `dictionaries` capability, present only when a pack is loaded; no schemaVersion bump. It also carries optional `writingSystems` (next release, #898; vernacular and analysis writing systems with direction and default font; no schemaVersion bump), caller L (vern), stable.
+The `ready` line also carries optional `spellingMarks` (unreleased, #1114; one entry per spelling-marks document the service holds, `{language, sourceSha256, correct, incorrect, projectGuid?}`) and the `spellingMarks` capability, present only when marks are held, caller V (vern), experimental; no schemaVersion bump. It also carries optional `dictionaries` (unreleased, #914; the Hunspell packs a session holds, with licences) and the `dictionaries` capability, present only when a pack is loaded; no schemaVersion bump. It also carries optional `writingSystems` (next release, #898; vernacular and analysis writing systems with direction and default font; no schemaVersion bump), caller L (vern), stable. It also carries `hasScriptInventory` (boolean, #1441; `true` when the grammar's script inventory holds at least one letter, `false` when empty; no schemaVersion bump), caller V (vern), experimental.
 
 ## Formats and schemas alive
 

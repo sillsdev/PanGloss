@@ -3034,6 +3034,10 @@
           ],
           "description": "The three parts of `grammarId`, so a host can tell which one changed."
         },
+        "hasScriptInventory": {
+          "description": "Whether the grammar's script inventory (character-table segments and `exemplarCharacters`) holds at least one letter, so `check` can report `wrong-script` and `other-script`.",
+          "type": "boolean"
+        },
         "inputsStamp": {
           "description": "Opaque content stamp of every session input that `check` answers depend on (grammar, config, dictionaries, spelling marks, word lists and supplied lexicon).",
           "type": "string"
@@ -3112,7 +3116,8 @@
         "inputsStamp",
         "capabilities",
         "limits",
-        "suggestStaging"
+        "suggestStaging",
+        "hasScriptInventory"
       ],
       "type": "object"
     },

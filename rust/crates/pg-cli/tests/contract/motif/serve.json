@@ -478,6 +478,7 @@
               "semantic": "string",
               "writingSystems": "string"
             },
+            "hasScriptInventory": "boolean",
             "inputsStamp": "string",
             "limits": {
               "memMib": "integer",
@@ -655,6 +656,7 @@
               "semantic": "string",
               "writingSystems": "string"
             },
+            "hasScriptInventory": "boolean",
             "inputsStamp": "string",
             "limits": {
               "memMib": "integer",

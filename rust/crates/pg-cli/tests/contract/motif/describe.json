@@ -660,6 +660,10 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--force",
+                  "takes_value": false
+                },
+                {
                   "name": "--json",
                   "takes_value": false
                 }

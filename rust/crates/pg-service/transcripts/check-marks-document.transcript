@@ -1,6 +1,6 @@
 # marks: qaa=tests/data/marks-trace-family.pgmarks.json
 # Spelling marks as a source document (#1114), replayed through serve (--spelling-marks), the C ABI (sources_json) and in process. The trace-family grammar is plain HC XML, so the marks bind to whichever tag it is asked under. The document marks zzzz correct (the grammar rejects it) and vem incorrect (the grammar parses it).
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any","spellingMarks":[{"language":"qaa","sourceSha256":"$str","correct":1,"incorrect":1,"projectGuid":"$any"}]}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","hasScriptInventory":"$any","capabilities":"$any","spellingMarks":[{"language":"qaa","sourceSha256":"$str","correct":1,"incorrect":1,"projectGuid":"$any"}]}
 
 # requires: spellingMarks
 # a marked word is decided by the mark alone, with source fieldworks; an unmarked one still goes to the grammar

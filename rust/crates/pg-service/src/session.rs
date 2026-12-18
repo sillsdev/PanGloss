@@ -809,6 +809,7 @@ impl Session {
             limits: self.ceilings,
             suggest_staging: SuggestStaging::recommended(),
             writing_systems: WritingSystems::from_metadata(&self.report.metadata),
+            has_script_inventory: !self.script_inventory().is_empty(),
             dictionaries: self
                 .dictionaries
                 .iter()
@@ -956,6 +957,9 @@ pub struct Ready {
     /// The project's current vernacular and analysis writing systems, for display. Not part of `grammarId`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub writing_systems: Option<WritingSystems>,
+    /// Whether the grammar's script inventory (character-table segments and `exemplarCharacters`) holds at least one letter, so `check` can report `wrong-script` and `other-script`.
+    #[serde(rename = "hasScriptInventory")]
+    pub has_script_inventory: bool,
     /// The Hunspell packs this session holds, one per language, in load order; absent when it holds none. A language here has no grammar: each language has one spelling source.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dictionaries: Vec<DictionaryEntry>,
