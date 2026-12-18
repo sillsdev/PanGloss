@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -136,14 +136,15 @@ pub(super) fn choose_mixed_edits(rng: &mut Rng, e1_pct: f64) -> u64 {
     }
 }
 
-/// Checks `SPELLER_MEASURE_WEIGHTS` before any split, sampling, or counts build: requires counts, existing files, and unique basenames (#1384).
+/// Checks `SPELLER_MEASURE_WEIGHTS` and `SPELLER_MEASURE_DOC_JSONL` before any split, sampling, or counts build: requires counts or doc JSONL, existing files, and unique basenames (#1384, #1339).
 pub(super) fn validate_counts_weights(cfg: &CountsCfg) {
+    cfg.doc_jsonl.validate();
     if cfg.weights.is_empty() {
         return;
     }
     assert!(
-        cfg.split.is_some() || cfg.counts_from.is_some(),
-        "SPELLER_MEASURE_WEIGHTS requires SPELLER_MEASURE_SPLIT or SPELLER_MEASURE_COUNTS_FROM"
+        cfg.split.is_some() || cfg.counts_from.is_some() || cfg.doc_jsonl.is_configured(),
+        "SPELLER_MEASURE_WEIGHTS requires SPELLER_MEASURE_SPLIT, SPELLER_MEASURE_COUNTS_FROM, or SPELLER_MEASURE_DOC_JSONL"
     );
     let mut seen = HashSet::new();
     for w in &cfg.weights {
@@ -157,6 +158,85 @@ pub(super) fn validate_counts_weights(cfg: &CountsCfg) {
             "duplicate weights file basename: {}",
             base.to_string_lossy()
         );
+    }
+}
+
+/// Opt-in per-document evaluation JSONL (`SPELLER_MEASURE_DOC_JSONL`): either one path for all grammars or `<lang>=<path>,...` (#1339).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) enum DocJsonl {
+    #[default]
+    None,
+    Single(PathBuf),
+    ByLang(BTreeMap<String, PathBuf>),
+}
+
+impl DocJsonl {
+    pub(super) fn from_str_val(v: &str) -> Self {
+        let trimmed = v.trim();
+        if trimmed.is_empty() {
+            return Self::None;
+        }
+        if !trimmed.contains('=') {
+            return Self::Single(PathBuf::from(trimmed));
+        }
+        let mut map = BTreeMap::new();
+        for item in trimmed.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let (lang, path) = item.split_once('=').unwrap_or_else(|| {
+                panic!("SPELLER_MEASURE_DOC_JSONL entry must be <lang>=<path>, got {item:?}")
+            });
+            let (lang, path) = (lang.trim(), path.trim());
+            assert!(
+                !lang.is_empty(),
+                "SPELLER_MEASURE_DOC_JSONL has empty language key in {item:?}"
+            );
+            assert!(
+                !path.is_empty(),
+                "SPELLER_MEASURE_DOC_JSONL has empty path for {lang:?}"
+            );
+            assert!(
+                map.insert(lang.to_string(), PathBuf::from(path)).is_none(),
+                "duplicate language {lang:?} in SPELLER_MEASURE_DOC_JSONL"
+            );
+        }
+        assert!(
+            !map.is_empty(),
+            "SPELLER_MEASURE_DOC_JSONL must not be empty"
+        );
+        Self::ByLang(map)
+    }
+
+    pub(super) fn is_configured(&self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    pub(super) fn path_for(&self, name: &str, lang: &str) -> Option<&Path> {
+        match self {
+            Self::None => None,
+            Self::Single(p) => Some(p.as_path()),
+            Self::ByLang(m) => m.get(name).or_else(|| m.get(lang)).map(PathBuf::as_path),
+        }
+    }
+
+    pub(super) fn validate(&self) {
+        match self {
+            Self::None => {}
+            Self::Single(p) => {
+                assert!(
+                    p.is_file(),
+                    "SPELLER_MEASURE_DOC_JSONL file does not exist: {}",
+                    p.display()
+                );
+            }
+            Self::ByLang(m) => {
+                for (lang, p) in m {
+                    assert!(
+                        p.is_file(),
+                        "SPELLER_MEASURE_DOC_JSONL file for {lang:?} does not exist: {}",
+                        p.display()
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -181,6 +261,8 @@ pub(super) struct CountsCfg {
     pub(super) counts_table: bool,
     /// Where the training text and counts document are written; the run's output directory when absent.
     pub(super) dir: Option<PathBuf>,
+    /// Per-document evaluation JSONL (`SPELLER_MEASURE_DOC_JSONL`, #1339).
+    pub(super) doc_jsonl: DocJsonl,
 }
 
 impl Default for CountsCfg {
@@ -195,6 +277,7 @@ impl Default for CountsCfg {
             weights: Vec::new(),
             counts_table: false,
             dir: None,
+            doc_jsonl: DocJsonl::None,
         }
     }
 }
@@ -231,6 +314,9 @@ impl CountsCfg {
                 .unwrap_or_default(),
             counts_table: num("SPELLER_MEASURE_COUNTS_TABLE", 0) != 0,
             dir: None,
+            doc_jsonl: var("SPELLER_MEASURE_DOC_JSONL")
+                .map(|v| DocJsonl::from_str_val(&v))
+                .unwrap_or(DocJsonl::None),
         }
     }
 }
