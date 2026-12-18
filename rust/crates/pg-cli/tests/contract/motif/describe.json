@@ -568,6 +568,14 @@
                 {
                   "name": "--timing",
                   "takes_value": false
+                },
+                {
+                  "name": "--document-stats-max-bytes",
+                  "takes_value": true
+                },
+                {
+                  "name": "--document-stats-max-docs",
+                  "takes_value": true
                 }
               ],
               "hidden": false,
@@ -1397,6 +1405,61 @@
                   "cancelled"
                 ],
                 "suggestions": "none; a check never asks the parser to guess and carries no suggestions",
+                "version": 1
+              },
+              "documentStats": {
+                "answer": [
+                  "documentId",
+                  "open",
+                  "coverage",
+                  "totals",
+                  "stats",
+                  "stopReason",
+                  "limits",
+                  "openDocs",
+                  "usedBytes"
+                ],
+                "errors": [
+                  "bad_request",
+                  "internal"
+                ],
+                "include": [
+                  "stats"
+                ],
+                "limits": {
+                  "checksPerCall": 4096,
+                  "defaultMaxBytes": 8388608,
+                  "defaultMaxDocs": 8,
+                  "documentIdBytes": 256,
+                  "textBytes": 1048576
+                },
+                "readOnly": false,
+                "reasons": [
+                  "document_drift",
+                  "documents_full",
+                  "document_unknown",
+                  "too_large",
+                  "bad_combination",
+                  "no_inventory",
+                  "overflow"
+                ],
+                "request": [
+                  "documentId",
+                  "edits",
+                  "replace",
+                  "close",
+                  "include",
+                  "maxChecks"
+                ],
+                "serveOnly": true,
+                "statsSchema": "pangloss.morpheme-stats",
+                "statsSchemaVersion": 2,
+                "stopReasons": [
+                  "cancelled",
+                  "deadline",
+                  "work_limit",
+                  "memory_limit"
+                ],
                 "version": 1
               },
               "effects": {

@@ -52,6 +52,7 @@ pub use envelope::{
     OpRequest, Request, Response, SCHEMA, SCHEMA_VERSION,
 };
 pub use held_word_lists::HeldWordLists;
+pub use morpheme_stats::DocumentStatsLimits;
 pub use script::{ForeignLetter, ScriptChange, ScriptFix};
 pub use session::{
     DictionaryEntry, Direction, Engine, GrammarIdParts, GrammarSource, LoadReport, LoadTiming,
@@ -168,6 +169,8 @@ pub fn handle_framed(
             Op::MorphemeStats(stats) => {
                 ops::morpheme_stats::run(session, &stats, bounds).map(AnswerBody::MorphemeStats)
             }
+            Op::DocumentStats(doc_stats) => ops::document_stats::run(session, &doc_stats, bounds)
+                .map(|answer| AnswerBody::DocumentStats(Box::new(answer))),
             #[cfg(feature = "screen")]
             Op::Screen(screen) => {
                 ops::screen::run(session, &screen, bounds).map(AnswerBody::Screen)

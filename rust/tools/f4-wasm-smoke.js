@@ -129,6 +129,31 @@ function checkWasmSpellingMarks() {
   check("withSources refusal is a typed error", refused && typeof refused.code === "string" && /withSources/.test(refused.message), JSON.stringify(refused));
 }
 
+function checkWasmDocumentStats() {
+  const xml = fs.readFileSync(path.join(ROOT, "crates/pg-parse/tests/data/trace-family.xml"), "utf8");
+  const runtime = new pkg.PanGlossGrammar(xml);
+  const open = JSON.parse(runtime.call(JSON.stringify({
+    id: "ds1",
+    op: "documentStats",
+    documentId: "d1",
+    replace: "vem zzzz",
+    include: "stats",
+  })));
+  check("WASM documentStats opens, counts and returns stats",
+    open.type === "result" && open.open === true && open.coverage.state === "complete" && open.totals.tokens === 2 && open.stats.schema === "pangloss.morpheme-stats",
+    JSON.stringify(open));
+  const disabled = new pkg.PanGlossGrammar(xml).withDocumentStatsLimits(0, 0);
+  const refused = JSON.parse(disabled.call(JSON.stringify({
+    id: "ds2",
+    op: "documentStats",
+    documentId: "d1",
+    replace: "vem",
+  })));
+  check("WASM withDocumentStatsLimits(0, 0) refuses explicitly with documents_full",
+    refused.type === "error" && refused.code === "bad_request" && refused.reason === "documents_full",
+    JSON.stringify(refused));
+}
+
 try {
   if (!process.env.PANGLOSS_WASM_PACKAGE_DIR) {
     checkGeneratedWasmApi(ROOT);
@@ -138,6 +163,7 @@ try {
   console.log("start() ok (module loaded, panic hook installed)");
   checkWasmAuthoredText();
   checkWasmSpellingMarks();
+  checkWasmDocumentStats();
   checkWasmStagedSuggest();
 
   const runtime = new pkg.PanGlossGrammar(BINDING_FIXTURE.grammarXml);

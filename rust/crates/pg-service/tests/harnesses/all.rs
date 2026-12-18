@@ -7,6 +7,8 @@ mod check;
 mod dependency_graph;
 #[path = "../dictionaries.rs"]
 mod dictionaries;
+#[path = "../document_stats.rs"]
+mod document_stats;
 #[path = "../handle.rs"]
 mod handle;
 #[path = "../inputs_stamp.rs"]

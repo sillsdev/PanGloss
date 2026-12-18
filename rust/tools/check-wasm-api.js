@@ -27,13 +27,15 @@ const EXPECTED = {
     setEntryAuthority: "setEntryAuthority\\(request: any\\): any;",
     setGlossLanguage: "setGlossLanguage\\(request: any\\): any;",
     updateSuppliedEntry: "updateSuppliedEntry\\(request: any\\): any;",
+    withDocumentStatsLimits: "withDocumentStatsLimits\\(max_bytes: number, max_docs: number\\): PanGlossGrammar;",
     withSources: "withSources\\(sources_json: string\\): PanGlossGrammar;",
   },
 };
 const LEGACY = ["candidateClasses", "disambiguatingForms", "applyUserLexicon"];
 
 function checkGeneratedWasmApi(root, pkgDir) {
-  const pkg = pkgDir ? path.resolve(pkgDir) : path.join(root, "crates/pg-wasm/pkg");
+  const targetDir = pkgDir || process.env.PANGLOSS_WASM_PACKAGE_DIR;
+  const pkg = targetDir ? path.resolve(targetDir) : path.join(root, "crates/pg-wasm/pkg");
   const jsPath = path.join(pkg, "pg_wasm.js");
   const dtsPath = path.join(pkg, "pg_wasm.d.ts");
   const wasmPath = path.join(pkg, "pg_wasm_bg.wasm");

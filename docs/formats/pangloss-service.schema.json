@@ -260,6 +260,23 @@
         {
           "allOf": [
             {
+              "$ref": "#/definitions/DocumentStatsAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "documentStats",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
               "$ref": "#/definitions/CancelAnswer"
             }
           ],
@@ -904,6 +921,82 @@
       ],
       "type": "object"
     },
+    "Coverage": {
+      "description": "Explicit coverage report for a live document's counts.",
+      "properties": {
+        "checkedTypes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "incompleteTypes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pendingTypes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PartialReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revision": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/definitions/CoverageState"
+        },
+        "tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "types": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "uncountedTypes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unparsedTypes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "state",
+        "tokens",
+        "types",
+        "checkedTypes",
+        "pendingTypes",
+        "uncountedTypes",
+        "unparsedTypes",
+        "incompleteTypes",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "CoverageState": {
+      "description": "Whether live document counts cover every word in the document.",
+      "enum": [
+        "complete",
+        "partial"
+      ],
+      "type": "string"
+    },
     "DefaultCosts": {
       "additionalProperties": false,
       "description": "The cost of an operation no entry lists; absent members are 1.0 (`trans` 0.8).",
@@ -983,6 +1076,124 @@
         "rtl"
       ],
       "type": "string"
+    },
+    "DocumentStatsAnswer": {
+      "description": "The answer to `documentStats`.",
+      "properties": {
+        "coverage": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Coverage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Coverage of counted words in `documentId`; absent when `open` is `false`."
+        },
+        "documentId": {
+          "description": "Echoed document identifier.",
+          "type": "string"
+        },
+        "limits": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DocumentStatsLimits"
+            }
+          ],
+          "description": "Active session limits (`maxBytes`, `maxDocs`)."
+        },
+        "open": {
+          "description": "Whether `documentId` is open after this request (`false` after `close: true`).",
+          "type": "boolean"
+        },
+        "openDocs": {
+          "description": "Number of concurrently open documents in the session after this request.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stats": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MorphemeStats"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Full `pangloss.morpheme-stats/2` snapshot of counted words when `include` is `\"stats\"`."
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StopReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set when a request bound (`maxWork`, `wordTimeoutMs`) or `cancel` interrupted checking pending words."
+        },
+        "totals": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Totals"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Word/token totals of counted words in `documentId`; absent when `open` is `false`."
+        },
+        "usedBytes": {
+          "description": "Total tracked bytes across all open documents in the session after this request.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "documentId",
+        "open",
+        "limits",
+        "openDocs",
+        "usedBytes"
+      ],
+      "type": "object"
+    },
+    "DocumentStatsInclude": {
+      "description": "Optional extra payload to return from `documentStats`.",
+      "oneOf": [
+        {
+          "const": "stats",
+          "description": "Return the full `pangloss.morpheme-stats/2` snapshot of counted words in `stats`.",
+          "type": "string"
+        }
+      ]
+    },
+    "DocumentStatsLimits": {
+      "additionalProperties": false,
+      "description": "Memory and document caps for live session document counting (#1339).",
+      "properties": {
+        "maxBytes": {
+          "description": "Maximum tracked bytes across all open documents in a session (`0` disables live counting).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxDocs": {
+          "description": "Maximum number of concurrently open documents in a session (`0` disables live counting).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "maxBytes",
+        "maxDocs"
+      ],
+      "type": "object"
     },
     "Edge": {
       "description": "Which end of the morpheme a rule is read against.",
@@ -2748,6 +2959,15 @@
       ],
       "type": "object"
     },
+    "PartialReason": {
+      "description": "Why a document's live counts are partial.",
+      "enum": [
+        "pending",
+        "recount",
+        "cap"
+      ],
+      "type": "string"
+    },
     "Ready": {
       "description": "The first line of a session. Hosts gate on `capabilities`, and check `schema` and `schemaVersion` before anything else.",
       "properties": {
@@ -4035,6 +4255,113 @@
           },
           "required": [
             "op",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A `documentStats` request: incremental edits, whole-document replace, close, or step/query for one `documentId`.",
+          "properties": {
+            "close": {
+              "default": null,
+              "description": "`true` closes `documentId` and frees its tracked bytes; exclusive with `edits`, `replace`, `include` and `maxChecks`.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "documentId": {
+              "description": "Host document identifier, non-empty and at most 256 UTF-8 bytes. First `edits` or `replace` opens it.",
+              "type": "string"
+            },
+            "edits": {
+              "description": "Incremental text edits in order; exclusive with `replace` and `close`. An empty array steps pending words (or opens an empty document).",
+              "items": {
+                "$ref": "#/definitions/TextEditRequest"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "include": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/DocumentStatsInclude"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional extra payload: `\"stats\"` returns the `pangloss.morpheme-stats/2` document in `stats`."
+            },
+            "maxChecks": {
+              "default": null,
+              "description": "Most new or pending distinct words to check in this call, 0 to 4096 (absent is 4096). `0` records additions as pending without parsing.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "documentStats",
+              "type": "string"
+            },
+            "replace": {
+              "default": null,
+              "description": "Whole document text to resync from scratch (empty clears the document); exclusive with `edits` and `close`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "documentId",
             "id"
           ],
           "type": "object"
@@ -5976,6 +6303,25 @@
       "required": [
         "surface",
         "derivations"
+      ],
+      "type": "object"
+    },
+    "TextEditRequest": {
+      "additionalProperties": false,
+      "description": "One text replacement in a `documentStats` edit batch.",
+      "properties": {
+        "added": {
+          "description": "Text inserted by the edit, segmented and NFC-normalized with the session's profile.",
+          "type": "string"
+        },
+        "removed": {
+          "description": "Text removed by the edit, segmented and NFC-normalized with the session's profile.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "removed",
+        "added"
       ],
       "type": "object"
     },

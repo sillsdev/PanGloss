@@ -533,6 +533,54 @@ export type Request =
     }
   | {
       /**
+       * `true` closes `documentId` and frees its tracked bytes; exclusive with `edits`, `replace`, `include` and `maxChecks`.
+       */
+      close?: boolean | null;
+      /**
+       * Host document identifier, non-empty and at most 256 UTF-8 bytes. First `edits` or `replace` opens it.
+       */
+      documentId: string;
+      /**
+       * Incremental text edits in order; exclusive with `replace` and `close`. An empty array steps pending words (or opens an empty document).
+       */
+      edits?: TextEditRequest[] | null;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Optional extra payload: `"stats"` returns the `pangloss.morpheme-stats/2` document in `stats`.
+       */
+      include?: DocumentStatsInclude | null;
+      /**
+       * Most new or pending distinct words to check in this call, 0 to 4096 (absent is 4096). `0` records additions as pending without parsing.
+       */
+      maxChecks?: number | null;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      op: "documentStats";
+      /**
+       * Whole document text to resync from scratch (empty clears the document); exclusive with `edits` and `close`.
+       */
+      replace?: string | null;
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+    }
+  | {
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
@@ -683,6 +731,10 @@ export type CanonicalFeatureValue =
       complex: CanonicalFeature[];
     };
 /**
+ * Optional extra payload to return from `documentStats`.
+ */
+export type DocumentStatsInclude = "stats";
+/**
  * One line the server writes after `ready`, tagged by `type`.
  */
 export type Response =
@@ -748,6 +800,9 @@ export type Answer1 =
     })
   | (MorphemeStatsAnswer & {
       op: "morphemeStats";
+    })
+  | (DocumentStatsAnswer & {
+      op: "documentStats";
     })
   | (CancelAnswer & {
       op: "cancel";
@@ -847,6 +902,14 @@ export type StemsReason = "already_parses";
  * What a proposal came to.
  */
 export type StemsStatus = "choices" | "none" | "accepted";
+/**
+ * Why a document's live counts are partial.
+ */
+export type PartialReason = "pending" | "recount" | "cap";
+/**
+ * Whether live document counts cover every word in the document.
+ */
+export type CoverageState = "complete" | "partial";
 /**
  * What became of a `cancel`.
  */
@@ -1338,6 +1401,19 @@ export interface Totals {
    * Words the grammar does not analyse, or only by guessing a root.
    */
   unparsedTypes: number;
+}
+/**
+ * One text replacement in a `documentStats` edit batch.
+ */
+export interface TextEditRequest {
+  /**
+   * Text inserted by the edit, segmented and NFC-normalized with the session's profile.
+   */
+  added: string;
+  /**
+   * Text removed by the edit, segmented and NFC-normalized with the session's profile.
+   */
+  removed: string;
 }
 /**
  * One query: a name and the grammar objects whose use it asks about.
@@ -2322,6 +2398,75 @@ export interface MorphemeStatsAnswer {
    * The hash of the document read; absent after `clear`.
    */
   sourceSha256?: string | null;
+}
+/**
+ * The answer to `documentStats`.
+ */
+export interface DocumentStatsAnswer {
+  /**
+   * Coverage of counted words in `documentId`; absent when `open` is `false`.
+   */
+  coverage?: Coverage | null;
+  /**
+   * Echoed document identifier.
+   */
+  documentId: string;
+  /**
+   * Active session limits (`maxBytes`, `maxDocs`).
+   */
+  limits: DocumentStatsLimits;
+  /**
+   * Whether `documentId` is open after this request (`false` after `close: true`).
+   */
+  open: boolean;
+  /**
+   * Number of concurrently open documents in the session after this request.
+   */
+  openDocs: number;
+  /**
+   * Full `pangloss.morpheme-stats/2` snapshot of counted words when `include` is `"stats"`.
+   */
+  stats?: MorphemeStats | null;
+  /**
+   * Set when a request bound (`maxWork`, `wordTimeoutMs`) or `cancel` interrupted checking pending words.
+   */
+  stopReason?: StopReason | null;
+  /**
+   * Word/token totals of counted words in `documentId`; absent when `open` is `false`.
+   */
+  totals?: Totals | null;
+  /**
+   * Total tracked bytes across all open documents in the session after this request.
+   */
+  usedBytes: number;
+}
+/**
+ * Explicit coverage report for a live document's counts.
+ */
+export interface Coverage {
+  checkedTypes: number;
+  incompleteTypes: number;
+  pendingTypes: number;
+  reason?: PartialReason | null;
+  revision: string;
+  state: CoverageState;
+  tokens: number;
+  types: number;
+  uncountedTypes: number;
+  unparsedTypes: number;
+}
+/**
+ * Memory and document caps for live session document counting (#1339).
+ */
+export interface DocumentStatsLimits {
+  /**
+   * Maximum tracked bytes across all open documents in a session (`0` disables live counting).
+   */
+  maxBytes: number;
+  /**
+   * Maximum number of concurrently open documents in a session (`0` disables live counting).
+   */
+  maxDocs: number;
 }
 /**
  * The answer to `cancel`.

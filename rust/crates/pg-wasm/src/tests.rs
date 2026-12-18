@@ -182,3 +182,49 @@ fn every_service_transcript_replays_on_the_browser_session() {
         "transcripts that load packs or marks are skipped here: this host has no startup flag for them"
     );
 }
+
+#[test]
+fn document_stats_limits_are_tunable_and_parity_matches_pg_service() {
+    let disabled = PanGlossGrammar::new(TEST_XML)
+        .expect("loads")
+        .with_document_stats_limits(0, 0);
+    let err: serde_json::Value = serde_json::from_str(&disabled.call(
+        r#"{"id":"1","op":"documentStats","documentId":"d1","replace":"house"}"#,
+        None,
+    ))
+    .unwrap();
+    assert_eq!(err["type"], "error");
+    assert_eq!(err["code"], "bad_request");
+    assert_eq!(err["reason"], "documents_full");
+
+    let custom = PanGlossGrammar::new(TEST_XML)
+        .expect("loads")
+        .with_document_stats_limits(64 * 1024, 2);
+    let ok: serde_json::Value = serde_json::from_str(&custom.call(
+        r#"{"id":"2","op":"documentStats","documentId":"d1","replace":"house houses unknown","include":"stats"}"#,
+        None,
+    ))
+    .unwrap();
+    assert_eq!(ok["type"], "result", "{ok}");
+    assert_eq!(
+        ok["limits"],
+        serde_json::json!({"maxBytes": 65536, "maxDocs": 2})
+    );
+    assert_eq!(ok["coverage"]["state"], "complete");
+    assert_eq!(ok["coverage"]["tokens"], 3);
+
+    // Parity with native pg_service::handle_line on the same grammar and limits.
+    let native = Session::open_hc_xml(TEST_XML, pg_parse::EngineConfig::browser())
+        .unwrap()
+        .with_document_stats_limits(pg_service::DocumentStatsLimits::new(64 * 1024, 2));
+    let native_ok = serde_json::to_value(pg_service::handle_line(
+        &native,
+        r#"{"id":"2","op":"documentStats","documentId":"d1","replace":"house houses unknown","include":"stats"}"#,
+        &CallCtx {
+            cancel: &CancelToken::new(),
+            marks: None,
+        },
+    ))
+    .unwrap();
+    assert_eq!(ok, native_ok);
+}

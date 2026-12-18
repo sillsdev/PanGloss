@@ -876,11 +876,12 @@ Test-Case 'check-wasm-api.js accepts an explicit package dir and fails on a chan
             'setEntryAuthority(request: any): any;',
             'setGlossLanguage(request: any): any;',
             'updateSuppliedEntry(request: any): any;',
+            'withDocumentStatsLimits(max_bytes: number, max_docs: number): PanGlossGrammar;',
             'withSources(sources_json: string): PanGlossGrammar;'
         )
         $dts = "export class ClassificationGuide {`n" + ($methods -join "`n") + "`n}`nexport class PanGlossGrammar {`n" + ($pgMethods -join "`n") + "`n}`n"
         $jsNames = @('allUsefulForms', 'answer', 'finalSelection', 'matrix', 'nextForm', 'remainingSignatures', 'undo')
-        $pgJsNames = @('addSuppliedEntry', 'call', 'classCatalog', 'classificationMatrix', 'clearSuppliedEntries', 'exportSuppliedLexicon', 'getSuppliedEntry', 'importSuppliedLexicon', 'listSuppliedEntries', 'ready', 'removeSuppliedEntry', 'searchSuppliedEntries', 'setEntryAuthority', 'setGlossLanguage', 'updateSuppliedEntry', 'withSources')
+        $pgJsNames = @('addSuppliedEntry', 'call', 'classCatalog', 'classificationMatrix', 'clearSuppliedEntries', 'exportSuppliedLexicon', 'getSuppliedEntry', 'importSuppliedLexicon', 'listSuppliedEntries', 'ready', 'removeSuppliedEntry', 'searchSuppliedEntries', 'setEntryAuthority', 'setGlossLanguage', 'updateSuppliedEntry', 'withDocumentStatsLimits', 'withSources')
         $js = "class ClassificationGuide {`n" + (($jsNames | ForEach-Object { "    $_() {}" }) -join "`n") + "`n}`nclass PanGlossGrammar {`n" + (($pgJsNames | ForEach-Object { "    $_() {}" }) -join "`n") + "`n}`n"
         $future = [DateTime]::UtcNow.AddMinutes(5)
         foreach ($pair in @(@('pg_wasm.d.ts', $dts), @('pg_wasm.js', $js), @('pg_wasm_bg.wasm', 'wasm'))) {

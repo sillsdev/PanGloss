@@ -513,6 +513,16 @@ const SERVE_FLAGS: &[FlagSpec] = &[
         summary:
             "add phase timings (import, compile on the ready line; parse, render on each result)",
     },
+    FlagSpec {
+        name: "--document-stats-max-bytes",
+        takes_value: true,
+        summary: "counted byte cap across all live documentStats documents (default 8388608; 0 disables live document counting)",
+    },
+    FlagSpec {
+        name: "--document-stats-max-docs",
+        takes_value: true,
+        summary: "maximum concurrently open live documentStats documents (default 8; 0 disables live document counting)",
+    },
 ];
 
 const PARSE_FLAGS: &[FlagSpec] = &[

@@ -244,6 +244,8 @@ pub struct Session {
     word_lists: RwLock<crate::held_word_lists::HeldWordLists>,
     /// Training counts that rank `suggest`, replaced by `morphemeStats`: one cost per morpheme of the grammar, so never larger than its inventory. Read after the suggestion cache, which keeps no order they made.
     training: RwLock<Option<Arc<crate::morpheme_stats::Training>>>,
+    /// Live word-shape counts for open documents (`documentStats`). Never part of `configHash` or `inputsStamp`.
+    documents: Mutex<crate::morpheme_stats::Documents>,
     config: EngineConfig,
     opts: ParseOptions,
     report: LoadReport,
@@ -364,6 +366,7 @@ impl Session {
             suggestions: Mutex::new(crate::suggest_cache::SuggestCache::default()),
             word_lists: RwLock::default(),
             training: RwLock::new(None),
+            documents: Mutex::new(crate::morpheme_stats::Documents::default()),
             config,
             report,
             engine,
@@ -518,6 +521,29 @@ impl Session {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    /// Replaces the live document-stats caps for this session (`0` for either cap disables live counting).
+    /// Does not change `configHash` or `inputsStamp`.
+    pub fn with_document_stats_limits(
+        mut self,
+        limits: crate::morpheme_stats::DocumentStatsLimits,
+    ) -> Self {
+        self.documents = Mutex::new(crate::morpheme_stats::Documents::new(limits));
+        self
+    }
+
+    /// Configured memory and document limits for `documentStats`.
+    pub fn document_stats_limits(&self) -> crate::morpheme_stats::DocumentStatsLimits {
+        self.documents
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .limits()
+    }
+
+    /// Live per-document word-shape counters held by this session.
+    pub fn documents(&self) -> &Mutex<crate::morpheme_stats::Documents> {
+        &self.documents
     }
 
     /// The training counts held now, if any: one snapshot, so a request ranks with one set.

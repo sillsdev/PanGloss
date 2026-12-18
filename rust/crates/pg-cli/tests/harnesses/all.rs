@@ -70,6 +70,8 @@ mod screen_queries_schema;
 mod screen_query_cli;
 #[path = "../serve_dictionary_refusal.rs"]
 mod serve_dictionary_refusal;
+#[path = "../serve_document_stats.rs"]
+mod serve_document_stats;
 #[path = "../serve_effects.rs"]
 mod serve_effects;
 #[path = "../serve_generate.rs"]

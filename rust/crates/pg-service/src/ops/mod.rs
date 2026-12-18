@@ -1,6 +1,7 @@
 //! One module per op: its request struct, its answer struct and the function that runs it.
 
 pub mod check;
+pub mod document_stats;
 pub mod effects;
 pub mod generate;
 pub mod inventory;
