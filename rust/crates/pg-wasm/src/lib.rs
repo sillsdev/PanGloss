@@ -368,7 +368,8 @@ impl PgPack {
     /// closed with a typed, JS-inspectable diagnostic rather than a panic.
     #[wasm_bindgen(constructor)]
     pub fn new(bytes: &[u8]) -> Result<PgPack, JsValue> {
-        let loaded = pack::load_pack(bytes).map_err(pack_load_err_to_js)?;
+        let loaded = pack::load_pack_with_limits(bytes, pg_pack::PackLimits::untrusted_wasm())
+            .map_err(pack_load_err_to_js)?;
         Ok(PgPack { loaded })
     }
 

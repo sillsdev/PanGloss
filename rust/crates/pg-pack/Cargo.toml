@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+default = ["foma-gzip-check"]
+foma-gzip-check = ["dep:flate2"]
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
@@ -12,6 +16,8 @@ thiserror.workspace = true
 # `.pgpack` container digest (R2A): SHA-256 over the container framing bytes; also used to derive
 # the anti-mix-across-grammars package fingerprint over both payloads.
 sha2.workspace = true
+# Streaming gzip-bomb check on `foma_bytes`; optional so `pg-wasm` can omit `flate2` if needed for its size budget.
+flate2 = { workspace = true, optional = true }
 # `.pgpack` optional publisher signature (R2A / make-wasm-analysis-only spec.md). See this crate's
 # `signature.rs` module doc for exactly which bytes are signed and why no `rand`/`rand_core`
 # dependency is needed (test keypairs are built from a fixed synthetic 32-byte seed via

@@ -19,7 +19,7 @@ pg-parse.workspace = true
 pg-lexicon.workspace = true
 pg-service.workspace = true
 # `.pgpack` load-time compatibility (ADR 0004 required ⊆ provided containment) -- see `src/pack.rs`.
-# Reuses `pg-pack`'s manifest/compat types verbatim; this crate never redefines them.
+# Reuses `pg-pack`'s manifest/compat types verbatim; `default-features = false` on the workspace dep omits `flate2` for the WASM size budget.
 pg-pack.workspace = true
 # The compiler's health/backend-report/runtime-feature vocabulary as plain data -- NOT `pg-foma`
 # itself, which carries `foma` (the FST compiler) unconditionally. Depending on `pg-health` instead

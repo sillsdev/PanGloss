@@ -128,19 +128,25 @@ impl LoadedPack {
 }
 
 /// Loads and validates one `.pgpack` container against this Runtime build's own provided
-/// runtime-feature set: first the container's own structural validation
-/// (`pg_pack::read_pack` — magic, version, section limits, truncation, trailing bytes, digest,
-/// cross-payload fingerprint), then, only once that passes, the `required ⊆ provided`
-/// containment check via `RequiredRuntimeFeatures::satisfied_by` against
-/// `provided_runtime_features`. Fails closed with a typed `PackLoadError` at either stage;
-/// never partially constructs a `LoadedPack`.
+/// runtime-feature set under `PackLimits::trusted_v1()`: first the container's own structural
+/// validation, then the `required ⊆ provided` containment check via
+/// `RequiredRuntimeFeatures::satisfied_by` against `provided_runtime_features`.
 pub fn load_pack(bytes: &[u8]) -> Result<LoadedPack, PackLoadError> {
+    load_pack_with_limits(bytes, pg_pack::PackLimits::trusted_v1())
+}
+
+/// Loads and validates one `.pgpack` container under caller-supplied `limits`, checking container
+/// bounds before this Runtime build's `required ⊆ provided` containment check.
+pub fn load_pack_with_limits(
+    bytes: &[u8],
+    limits: pg_pack::PackLimits,
+) -> Result<LoadedPack, PackLoadError> {
     let ReadPack {
         manifest,
         runtime_payload,
         foma_payload,
         signature_state,
-    } = pg_pack::read_pack(bytes)?;
+    } = pg_pack::read_pack_with_limits(bytes, limits)?;
 
     let provided = provided_runtime_features();
     if !manifest.required_runtime_features.satisfied_by(&provided) {

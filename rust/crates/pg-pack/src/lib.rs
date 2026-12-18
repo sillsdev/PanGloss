@@ -39,8 +39,9 @@ pub mod signature;
 
 pub use compat::{ProvidedRuntimeFeatures, RequiredRuntimeFeatures};
 pub use format::{
-    fingerprint_hex, limits_for_version, read_pack, write_pack, PgPackError, ReadPack,
-    VersionLimits, CONTAINER_VERSION, MAGIC,
+    fingerprint_hex, limits_for_version, read_pack, read_pack_with_limits, write_pack, PackLimits,
+    PgPackError, ReadPack, VersionLimits, CONTAINER_VERSION, DEFAULT_FOMA_RATIO_FLOOR_BYTES,
+    DEFAULT_MAX_TEXT_POLICY_BYTES, MAGIC,
 };
 pub use license::{LicenseClass, LicenseDeclaration};
 pub use manifest::{

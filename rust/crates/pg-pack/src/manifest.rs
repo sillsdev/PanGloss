@@ -28,6 +28,7 @@ pub const MANIFEST_SCHEMA_VERSION: u32 = 8;
 
 /// One catalog remedy linked to the grammar shape it addresses for one backend.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BackendAdviceReference {
     pub shape_key: String,
     pub remedy_key: String,
@@ -36,6 +37,7 @@ pub struct BackendAdviceReference {
 
 /// One observed or predicted cost contributing to a backend's report.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BackendCostEvidence {
     pub metric: Metric,
     pub value: MetricValue,
@@ -45,6 +47,7 @@ pub struct BackendCostEvidence {
 
 /// The complete diagnostic record for one backend, including failed backends.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BackendAssessment {
     pub backend: String,
     pub decision: String,

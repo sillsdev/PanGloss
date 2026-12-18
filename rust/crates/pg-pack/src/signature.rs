@@ -36,6 +36,7 @@ pub const ALGORITHM_ED25519: &str = "ed25519";
 /// `crate::manifest::PackManifest::signature` is `None` for an unsigned pack; `Some` here does
 /// not by itself mean the signature verifies — see `SignatureState`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SignatureBlock {
     /// Which algorithm produced `signature_hex`. Only `ALGORITHM_ED25519` is understood by this
     /// build; any other value reports `SignatureState::Invalid` rather than panicking (see

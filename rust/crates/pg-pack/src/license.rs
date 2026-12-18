@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 /// namespace string round-trippable without this schema step needing to enumerate
 /// every possible license family.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "class", rename_all = "snake_case")]
+#[serde(deny_unknown_fields, tag = "class", rename_all = "snake_case")]
 pub enum LicenseClass {
     Open,
     Commercial,
@@ -22,6 +22,7 @@ pub enum LicenseClass {
 /// identifier/text/reference and publisher metadata MAY accompany a
 /// declared class, but none of it MUST.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LicenseDeclaration {
     pub class: LicenseClass,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -132,3 +132,25 @@ fn provided_runtime_features_declares_this_containers_own_version() {
         .runtime_operations
         .contains(&OP_REDUPLICATION_PEEL.to_string()));
 }
+
+#[test]
+fn load_pack_with_limits_enforces_untrusted_wasm_and_signature_policy() {
+    let manifest = synthetic_manifest(
+        synthetic_required(vec![OP_REDUPLICATION_PEEL.to_string()]),
+        RUNTIME_PAYLOAD,
+        FOMA_PAYLOAD,
+    );
+    let bytes = pg_pack::write_pack(&manifest, RUNTIME_PAYLOAD, FOMA_PAYLOAD).unwrap();
+
+    let loaded = load_pack_with_limits(&bytes, pg_pack::PackLimits::untrusted_wasm())
+        .expect("small valid pack passes untrusted_wasm limits");
+    assert_eq!(loaded.manifest, manifest);
+
+    let strict = pg_pack::PackLimits::untrusted_wasm().with_require_valid_signature(true);
+    assert_eq!(
+        load_pack_with_limits(&bytes, strict),
+        Err(PackLoadError::Container(
+            pg_pack::PgPackError::SignatureRequired
+        ))
+    );
+}

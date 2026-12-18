@@ -131,6 +131,14 @@ impl ResourceProfile {
             Self::Throughput => DocumentStatsLimits::new(THROUGHPUT_BYTES, 16),
         }
     }
+
+    /// Untrusted `.pgpack` container and decompression limits for `self`.
+    pub const fn untrusted_pack_limits(self) -> pg_pack::PackLimits {
+        match self {
+            Self::LowMemory => pg_pack::PackLimits::untrusted_wasm(),
+            Self::Balanced | Self::Throughput => pg_pack::PackLimits::untrusted_native(),
+        }
+    }
 }
 
 impl fmt::Display for ResourceProfile {
@@ -232,6 +240,16 @@ mod tests {
         assert!(docs_bal.max_bytes <= docs_hi.max_bytes);
         assert!(docs_low.max_docs <= docs_bal.max_docs);
         assert!(docs_bal.max_docs <= docs_hi.max_docs);
+
+        let pack_low = low.untrusted_pack_limits();
+        let pack_bal = bal.untrusted_pack_limits();
+        let pack_hi = hi.untrusted_pack_limits();
+        assert_eq!(pack_low, pg_pack::PackLimits::untrusted_wasm());
+        assert_eq!(pack_bal, pg_pack::PackLimits::untrusted_native());
+        assert_eq!(pack_hi, pg_pack::PackLimits::untrusted_native());
+        assert!(pack_low.version.max_total_bytes <= 64 * 1024 * 1024);
+        assert!(pack_low.version.max_total_bytes <= pack_bal.version.max_total_bytes);
+        assert!(pack_bal.version.max_total_bytes <= pack_hi.version.max_total_bytes);
     }
 
     #[test]

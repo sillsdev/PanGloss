@@ -59,6 +59,12 @@ const LEN_FIELD_SIZE: usize = 8;
 /// magic + version + three u64 length prefixes.
 const HEADER_LEN: usize = MAGIC_LEN + VERSION_LEN + 3 * LEN_FIELD_SIZE;
 const DIGEST_LEN: usize = 32;
+const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
+
+/// Default uncompressed floor (`1 MiB`) below which the compression-ratio check is skipped so tiny FSTs do not trip on gzip framing overhead.
+pub const DEFAULT_FOMA_RATIO_FLOOR_BYTES: u64 = 1024 * 1024;
+/// Default byte ceiling (`256 KiB`) reserved for embedded text-policy payloads.
+pub const DEFAULT_MAX_TEXT_POLICY_BYTES: usize = 256 * 1024;
 
 /// Versioned per-section and total byte ceilings. These are deliberately conservative, provisional
 /// container-level allocation ceilings for this additive step -- distinct from, and not derived
@@ -71,6 +77,105 @@ pub struct VersionLimits {
     pub max_runtime_payload_bytes: u64,
     pub max_foma_payload_bytes: u64,
     pub max_total_bytes: u64,
+}
+
+/// Container, decompression, text-policy, and signature limits enforced by `read_pack_with_limits`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PackLimits {
+    pub version: VersionLimits,
+    /// Upper bound on uncompressed `foma_bytes` when gzip-compressed; `None` disables the cap.
+    pub max_foma_uncompressed_bytes: Option<u64>,
+    /// Upper bound on `uncompressed / compressed` for gzipped `foma_bytes` at or above `foma_ratio_floor_bytes`.
+    pub max_foma_compression_ratio: Option<u32>,
+    /// Minimum decompressed byte count before `max_foma_compression_ratio` applies.
+    pub foma_ratio_floor_bytes: u64,
+    /// Maximum byte size permitted for embedded text-policy payloads.
+    pub max_text_policy_bytes: usize,
+    /// When `true`, unsigned or invalidly signed packs fail closed with `SignatureRequired` or `InvalidSignature`.
+    pub require_valid_signature: bool,
+}
+
+impl From<VersionLimits> for PackLimits {
+    fn from(version: VersionLimits) -> Self {
+        Self {
+            version,
+            max_foma_uncompressed_bytes: None,
+            max_foma_compression_ratio: None,
+            foma_ratio_floor_bytes: DEFAULT_FOMA_RATIO_FLOOR_BYTES,
+            max_text_policy_bytes: DEFAULT_MAX_TEXT_POLICY_BYTES,
+            require_valid_signature: false,
+        }
+    }
+}
+
+impl PackLimits {
+    /// Returns the section and total byte limits as a `VersionLimits`.
+    pub const fn as_version_limits(&self) -> VersionLimits {
+        self.version
+    }
+
+    /// Limits for trusted local v1 packs (`V1_LIMITS`, no gzip cap, signature optional).
+    pub const fn trusted_v1() -> Self {
+        Self {
+            version: V1_LIMITS,
+            max_foma_uncompressed_bytes: None,
+            max_foma_compression_ratio: None,
+            foma_ratio_floor_bytes: DEFAULT_FOMA_RATIO_FLOOR_BYTES,
+            max_text_policy_bytes: DEFAULT_MAX_TEXT_POLICY_BYTES,
+            require_valid_signature: false,
+        }
+    }
+
+    /// Limits for untrusted `.pgpack` inputs on native hosts (`200 MiB` total, `256 MiB` uncompressed foma, `100:1` ratio above `1 MiB`).
+    pub const fn untrusted_native() -> Self {
+        Self {
+            version: VersionLimits {
+                max_manifest_bytes: 4 * 1024 * 1024,
+                max_runtime_payload_bytes: 128 * 1024 * 1024,
+                max_foma_payload_bytes: 128 * 1024 * 1024,
+                max_total_bytes: 200 * 1024 * 1024,
+            },
+            max_foma_uncompressed_bytes: Some(256 * 1024 * 1024),
+            max_foma_compression_ratio: Some(100),
+            foma_ratio_floor_bytes: DEFAULT_FOMA_RATIO_FLOOR_BYTES,
+            max_text_policy_bytes: DEFAULT_MAX_TEXT_POLICY_BYTES,
+            require_valid_signature: false,
+        }
+    }
+
+    /// Limits for untrusted `.pgpack` inputs in browser WASM (`64 MiB` total, `64 MiB` uncompressed foma and `100:1` ratio when `foma-gzip-check` is enabled).
+    pub const fn untrusted_wasm() -> Self {
+        #[cfg(feature = "foma-gzip-check")]
+        let max_foma_uncompressed_bytes = Some(64 * 1024 * 1024);
+        #[cfg(not(feature = "foma-gzip-check"))]
+        let max_foma_uncompressed_bytes = None;
+
+        #[cfg(feature = "foma-gzip-check")]
+        let max_foma_compression_ratio = Some(100);
+        #[cfg(not(feature = "foma-gzip-check"))]
+        let max_foma_compression_ratio = None;
+
+        Self {
+            version: VersionLimits {
+                max_manifest_bytes: 4 * 1024 * 1024,
+                max_runtime_payload_bytes: 48 * 1024 * 1024,
+                max_foma_payload_bytes: 48 * 1024 * 1024,
+                max_total_bytes: 64 * 1024 * 1024,
+            },
+            max_foma_uncompressed_bytes,
+            max_foma_compression_ratio,
+            foma_ratio_floor_bytes: DEFAULT_FOMA_RATIO_FLOOR_BYTES,
+            max_text_policy_bytes: DEFAULT_MAX_TEXT_POLICY_BYTES,
+            require_valid_signature: false,
+        }
+    }
+
+    /// Sets whether a valid publisher signature is required when reading a pack.
+    #[must_use]
+    pub const fn with_require_valid_signature(mut self, require: bool) -> Self {
+        self.require_valid_signature = require;
+        self
+    }
 }
 
 /// Container version 1's limits. `limits_for_version` is the only place a future container
@@ -131,6 +236,22 @@ pub enum PgPackError {
     FingerprintMismatch,
     #[error("invalid pack manifest JSON: {0}")]
     ManifestJson(String),
+    #[error("a valid publisher signature is required, but this package is unsigned")]
+    SignatureRequired,
+    #[error("a valid publisher signature is required, but signature verification failed")]
+    InvalidSignature,
+    #[error("uncompressed foma payload exceeds limit of {limit} byte(s)")]
+    FomaUncompressedExceedsLimit { limit: u64 },
+    #[error("foma payload gzip compression ratio ({uncompressed} / {compressed} byte(s)) exceeds maximum allowed ratio of {max_ratio}:1")]
+    FomaCompressionRatioExceedsLimit {
+        compressed: u64,
+        uncompressed: u64,
+        max_ratio: u32,
+    },
+    #[error("foma payload gzip stream is corrupt or truncated: {0}")]
+    FomaGzipCorrupt(String),
+    #[error("gzip decompression check was requested, but pg-pack was built without the `foma-gzip-check` feature")]
+    GzipCheckUnavailable,
 }
 
 fn validate_manifest_schema(manifest: &PackManifest) -> Result<(), PgPackError> {
@@ -262,21 +383,76 @@ pub struct ReadPack {
     pub signature_state: SignatureState,
 }
 
-/// Reads and fully validates a `.pgpack` container from `bytes`.
+#[cfg(feature = "foma-gzip-check")]
+fn check_foma_gzip_limits(foma_bytes: &[u8], limits: &PackLimits) -> Result<(), PgPackError> {
+    use std::io::Read;
+
+    let compressed = foma_bytes.len() as u64;
+    let take_limit = limits
+        .max_foma_uncompressed_bytes
+        .map_or(u64::MAX, |limit| limit.saturating_add(1));
+    let mut decoder = flate2::read::MultiGzDecoder::new(foma_bytes).take(take_limit);
+    let mut buf = [0u8; 8192];
+    let mut uncompressed: u64 = 0;
+
+    loop {
+        match decoder.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                uncompressed = uncompressed.saturating_add(n as u64);
+                if let Some(limit) = limits.max_foma_uncompressed_bytes {
+                    if uncompressed > limit {
+                        return Err(PgPackError::FomaUncompressedExceedsLimit { limit });
+                    }
+                }
+                if let Some(max_ratio) = limits.max_foma_compression_ratio {
+                    if uncompressed >= limits.foma_ratio_floor_bytes
+                        && uncompressed > compressed.saturating_mul(u64::from(max_ratio))
+                    {
+                        return Err(PgPackError::FomaCompressionRatioExceedsLimit {
+                            compressed,
+                            uncompressed,
+                            max_ratio,
+                        });
+                    }
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(PgPackError::FomaGzipCorrupt(err.to_string())),
+        }
+    }
+
+    Ok(())
+}
+
+#[cfg(not(feature = "foma-gzip-check"))]
+fn check_foma_gzip_limits(_foma_bytes: &[u8], _limits: &PackLimits) -> Result<(), PgPackError> {
+    Err(PgPackError::GzipCheckUnavailable)
+}
+
+/// Reads and fully validates a `.pgpack` container from `bytes` using `PackLimits::trusted_v1()`.
+///
+/// See `read_pack_with_limits` for validation ordering and signature behavior.
+pub fn read_pack(bytes: &[u8]) -> Result<ReadPack, PgPackError> {
+    read_pack_with_limits(bytes, PackLimits::trusted_v1())
+}
+
+/// Reads and fully validates a `.pgpack` container from `bytes` under caller-supplied `limits`.
 ///
 /// # Validation order (validate-before-allocate)
 /// Every check up to and including the SHA-256 structural-integrity digest uses only fixed-offset
 /// reads and (already-length-checked) slices of `bytes` -- **zero heap allocation** occurs before
-/// that point. Only after magic, version, every declared length's versioned limit, total-package
-/// limit, truncation, trailing bytes, and the digest have all passed does this function perform
-/// its first allocation (copying the manifest/payload sections into owned buffers, and parsing the
-/// manifest JSON). See this module's own doc for the exact byte layout these offsets index into.
+/// that point. Only after magic, version, every declared length's effective limit, total-package
+/// limit, truncation, trailing bytes, and the digest have all passed does this function parse the
+/// manifest JSON, verify fingerprint/signature policy, stream-check gzipped `foma_bytes` (when
+/// configured and gzip-framed), and finally allocate owned payload buffers.
 ///
-/// # Signature never gates
-/// A `crate::signature::SignatureState::Invalid` (or the manifest simply being unsigned) never
-/// turns this into an `Err` -- see `ReadPack::signature_state`'s own doc.
-pub fn read_pack(bytes: &[u8]) -> Result<ReadPack, PgPackError> {
-    // ---- Fixed-size header reads only; no length-dependent slicing yet. ----
+/// # Signature policy
+/// When `limits.require_valid_signature` is `false`, `SignatureState` is reported for the caller's
+/// information only and never fails the read. When `true`, unsigned packs fail with
+/// `PgPackError::SignatureRequired` and invalid signatures fail with `PgPackError::InvalidSignature`.
+pub fn read_pack_with_limits(bytes: &[u8], limits: PackLimits) -> Result<ReadPack, PgPackError> {
+    // Fixed-size header reads only; no length-dependent slicing yet.
     if bytes.len() < HEADER_LEN {
         return Err(PgPackError::TooShort {
             what: "container header",
@@ -298,7 +474,7 @@ pub fn read_pack(bytes: &[u8]) -> Result<ReadPack, PgPackError> {
             .try_into()
             .unwrap(),
     );
-    let limits =
+    let version_limits =
         limits_for_version(version).ok_or(PgPackError::UnsupportedVersion { found: version })?;
 
     let mut pos = MAGIC_LEN + VERSION_LEN;
@@ -313,14 +489,27 @@ pub fn read_pack(bytes: &[u8]) -> Result<ReadPack, PgPackError> {
     pos += LEN_FIELD_SIZE;
     debug_assert_eq!(pos, HEADER_LEN);
 
-    // ---- Every declared length validated against this version's limits, BEFORE any allocation. ----
-    check_section_limit("manifest", manifest_len, limits.max_manifest_bytes)?;
-    check_section_limit(
-        "runtime payload",
-        runtime_len,
-        limits.max_runtime_payload_bytes,
-    )?;
-    check_section_limit("foma payload", foma_len, limits.max_foma_payload_bytes)?;
+    let max_manifest = limits
+        .version
+        .max_manifest_bytes
+        .min(version_limits.max_manifest_bytes);
+    let max_runtime = limits
+        .version
+        .max_runtime_payload_bytes
+        .min(version_limits.max_runtime_payload_bytes);
+    let max_foma = limits
+        .version
+        .max_foma_payload_bytes
+        .min(version_limits.max_foma_payload_bytes);
+    let max_total = limits
+        .version
+        .max_total_bytes
+        .min(version_limits.max_total_bytes);
+
+    // Every declared length validated against effective limits before any allocation.
+    check_section_limit("manifest", manifest_len, max_manifest)?;
+    check_section_limit("runtime payload", runtime_len, max_runtime)?;
+    check_section_limit("foma payload", foma_len, max_foma)?;
 
     let needed = (HEADER_LEN as u64)
         .checked_add(manifest_len)
@@ -328,10 +517,10 @@ pub fn read_pack(bytes: &[u8]) -> Result<ReadPack, PgPackError> {
         .and_then(|t| t.checked_add(foma_len))
         .and_then(|t| t.checked_add(DIGEST_LEN as u64))
         .ok_or(PgPackError::LengthOverflow)?;
-    if needed > limits.max_total_bytes {
+    if needed > max_total {
         return Err(PgPackError::TotalLengthExceedsLimit {
             declared: needed,
-            limit: limits.max_total_bytes,
+            limit: max_total,
         });
     }
 
@@ -345,7 +534,7 @@ pub fn read_pack(bytes: &[u8]) -> Result<ReadPack, PgPackError> {
         });
     }
 
-    // `needed == available == bytes.len()` and already proved `<= max_total_bytes`, so every offset below is safe to convert to `usize` and slice with.
+    // Bounds checked against `available` and `max_total`, so usize conversions and slices cannot panic.
     let manifest_len = manifest_len as usize;
     let runtime_len = runtime_len as usize;
     let foma_len = foma_len as usize;
@@ -360,13 +549,12 @@ pub fn read_pack(bytes: &[u8]) -> Result<ReadPack, PgPackError> {
     pos += DIGEST_LEN;
     debug_assert_eq!(pos, bytes.len());
 
-    // ---- Structural-integrity digest, still zero-allocation (Sha256::digest over a borrowed slice). ----
+    // Structural-integrity digest over borrowed bytes before any heap allocation.
     let computed_digest = Sha256::digest(&bytes[0..bytes.len() - DIGEST_LEN]);
     if computed_digest.as_slice() != digest_bytes {
         return Err(PgPackError::DigestMismatch);
     }
 
-    // ---- First allocation: every length/limit/truncation/trailing/digest check has passed. ----
     let manifest_str = std::str::from_utf8(manifest_bytes)
         .map_err(|e| PgPackError::ManifestJson(format!("manifest is not valid UTF-8: {e}")))?;
     let manifest = PackManifest::from_json(manifest_str)
@@ -374,15 +562,11 @@ pub fn read_pack(bytes: &[u8]) -> Result<ReadPack, PgPackError> {
     validate_manifest_schema(&manifest)?;
     validate_health_schema(&manifest)?;
 
-    let runtime_payload = runtime_bytes.to_vec();
-    let foma_payload = foma_bytes.to_vec();
-
-    // Anti-mix-across-grammars check: independent of the whole-file digest above.
-    if manifest.package_fingerprint != fingerprint_hex(&runtime_payload, &foma_payload) {
+    // Anti-mix-across-grammars check before copying payloads or decompressing foma bytes.
+    if manifest.package_fingerprint != fingerprint_hex(runtime_bytes, foma_bytes) {
         return Err(PgPackError::FingerprintMismatch);
     }
 
-    // Signature state: reported, never gating (see `ReadPack::signature_state`'s doc).
     let signature_state = match &manifest.signature {
         None => SignatureState::Unsigned,
         Some(block) => {
@@ -390,8 +574,8 @@ pub fn read_pack(bytes: &[u8]) -> Result<ReadPack, PgPackError> {
             let message = signature::domain_separated_signed_bytes(
                 version,
                 manifest_no_sig_json.as_bytes(),
-                &runtime_payload,
-                &foma_payload,
+                runtime_bytes,
+                foma_bytes,
             );
             if signature::verify(block, &message) {
                 SignatureState::Valid
@@ -400,6 +584,23 @@ pub fn read_pack(bytes: &[u8]) -> Result<ReadPack, PgPackError> {
             }
         }
     };
+
+    if limits.require_valid_signature {
+        match signature_state {
+            SignatureState::Valid => {}
+            SignatureState::Unsigned => return Err(PgPackError::SignatureRequired),
+            SignatureState::Invalid => return Err(PgPackError::InvalidSignature),
+        }
+    }
+
+    if (limits.max_foma_uncompressed_bytes.is_some() || limits.max_foma_compression_ratio.is_some())
+        && foma_bytes.starts_with(&GZIP_MAGIC)
+    {
+        check_foma_gzip_limits(foma_bytes, &limits)?;
+    }
+
+    let runtime_payload = runtime_bytes.to_vec();
+    let foma_payload = foma_bytes.to_vec();
 
     Ok(ReadPack {
         manifest,
