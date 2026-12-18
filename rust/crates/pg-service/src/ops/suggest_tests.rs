@@ -365,7 +365,7 @@ mod screen {
                 state: ScreenState::Used,
                 ball: true,
                 stage: None,
-                training: None,
+                ranker: None,
                 weights: crate::suggest_weights::SuggestWeights::default_weights(),
                 min_edit: crate::cost_table::UNIT,
                 max_cost: None,
@@ -404,7 +404,10 @@ mod screen {
             changes: Vec::new(),
             source: None,
             cost_units: 0,
+            base_cost_units: 0,
             penalty_units: 0,
+            search_index: 0,
+            from_grammar: true,
         });
         search.ball_screen("kt", &alphabet(&session), 2, std::time::Duration::MAX);
         assert!(search.ball.is_none());

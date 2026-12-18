@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use super::document::{KeyIds, MorphemeStats, SCHEMA, SCHEMA_VERSION, SPLIT_SCALE};
-use super::inventory::{Inventory, Role};
+use super::inventory::{Inventory, Role, ShapeIds};
 use super::shape::{Shape, ShapeReading, ShapeRoot};
 use crate::suggest_weights::Frequency;
 use crate::Session;
@@ -48,6 +48,157 @@ pub struct Loaded {
     pub parsed_types: u64,
 }
 
+/// Shared mapping from grammar morpheme/class ids to dense shape ids.
+#[derive(Debug, Clone)]
+pub struct ShapeMapper {
+    class_ids: HashMap<String, u32>,
+    added_class: u32,
+    roles: Vec<Role>,
+    classes: usize,
+}
+
+impl ShapeMapper {
+    pub(super) fn from_shape_ids(ids: &ShapeIds) -> Self {
+        let added_class = ids
+            .classes
+            .iter()
+            .position(|k| k == super::inventory::NO_CLASS_KEY)
+            .map_or(ids.lexicon.classes() as u32, |i| i as u32);
+        Self {
+            class_ids: ids.class_ids.clone(),
+            added_class,
+            roles: ids.roles.clone(),
+            classes: ids.lexicon.classes(),
+        }
+    }
+
+    /// Dense class id for a stem class signature key, if the grammar has it.
+    pub fn class_id(&self, key: &str) -> Option<u32> {
+        self.class_ids.get(key).copied()
+    }
+
+    /// Active added stems per class in `session`'s supplied lexicon; empty when no stems are added.
+    pub fn added_roots(&self, session: &Session) -> Vec<u32> {
+        let Some(snapshot) = session.lexicon_snapshot() else {
+            return Vec::new();
+        };
+        let mut counts = vec![0u32; self.classes];
+        let mut any = false;
+        for entry in snapshot.entries() {
+            if !matches!(entry.state, pg_lexicon::ValidationState::Active) {
+                continue;
+            }
+            for signature in &entry.signatures {
+                if let Some(&class) = self.class_ids.get(signature.as_str()) {
+                    counts[class as usize] = counts[class as usize].saturating_add(1);
+                    any = true;
+                }
+            }
+        }
+        if any {
+            counts
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn added_class_of(&self, root: Option<&pg_parse::SuppliedRoot>) -> u32 {
+        root.and_then(|supplied| supplied.realization_id.rsplit_once(':'))
+            .and_then(|(_, signature)| self.class_ids.get(signature).copied())
+            .unwrap_or(self.added_class)
+    }
+
+    pub(crate) fn reading_of(
+        &self,
+        analysis: &pg_parse::WordAnalysis,
+    ) -> Option<(Vec<ShapeRoot>, Vec<u32>)> {
+        let mut roots = Vec::new();
+        let mut affixes = Vec::new();
+        for (index, &id) in analysis.morpheme_ids.iter().enumerate() {
+            if id == u32::MAX {
+                let supplied = analysis
+                    .morpheme_roots
+                    .get(index)
+                    .and_then(Option::as_ref)
+                    .or(analysis.supplied_root.as_ref());
+                roots.push(ShapeRoot::Added {
+                    class: self.added_class_of(supplied),
+                });
+                continue;
+            }
+            match self.roles.get(id as usize)? {
+                Role::Root { id, .. } => roots.push(ShapeRoot::Lexical(*id)),
+                Role::Affix(id) => affixes.push(*id),
+            }
+        }
+        (!roots.is_empty()).then_some((roots, affixes))
+    }
+}
+
+/// Live word-shape model built from an open document's counted tokens.
+#[derive(Debug)]
+pub struct LiveShape {
+    mapper: ShapeMapper,
+    shape: Shape,
+}
+
+impl LiveShape {
+    pub(super) fn new(ids: &ShapeIds, shape: Shape) -> Self {
+        Self {
+            mapper: ShapeMapper::from_shape_ids(ids),
+            shape,
+        }
+    }
+
+    pub fn shape(&self) -> &Shape {
+        &self.shape
+    }
+
+    pub fn mapper(&self) -> &ShapeMapper {
+        &self.mapper
+    }
+}
+
+/// Blended surprise penalty in cost units for `readings` under optional static `train` and live `doc` shape models.
+pub fn blended_penalty<'a>(
+    mapper: &ShapeMapper,
+    train: Option<&Shape>,
+    doc: Option<&Shape>,
+    readings: impl IntoIterator<Item = &'a pg_parse::WordAnalysis>,
+    added: &[u32],
+    weights: &Frequency,
+) -> u64 {
+    if train.is_none() && doc.is_none() {
+        return 0;
+    }
+    let owned: Vec<(Vec<ShapeRoot>, Vec<u32>)> = readings
+        .into_iter()
+        .filter_map(|analysis| mapper.reading_of(analysis))
+        .collect();
+    if owned.is_empty() {
+        return 0;
+    }
+    let shape_readings = || {
+        owned
+            .iter()
+            .map(|(roots, affixes)| ShapeReading { roots, affixes })
+    };
+    let p_train = train.and_then(|s| s.word_probability(shape_readings(), added));
+    let p_doc = doc.and_then(|s| s.word_probability(shape_readings(), added));
+    let w = weights.document_weight;
+    let p = match (p_train, p_doc) {
+        (Some(pt), Some(pd)) => Some((1.0 - w) * pt + w * pd),
+        (Some(pt), None) => Some(pt),
+        (None, Some(pd)) => Some(pd),
+        (None, None) => None,
+    };
+    p.map_or(0, |prob| {
+        ((-prob.ln()).max(0.0) * weights.units_per_nat)
+            .round()
+            .min(f64::from(u32::MAX)) as u64
+    })
+}
+
 /// A session's training counts: the shape tables of one document and the grammar's morpheme roles.
 #[derive(Debug)]
 pub struct Training {
@@ -55,12 +206,8 @@ pub struct Training {
     id: u64,
     /// A hash of the document's content: two loads of the same document are equal.
     content: u64,
-    /// Dense class id for each stem class key in the grammar's inventory.
-    class_ids: HashMap<String, u32>,
-    /// Fallback class for an Added stem whose analysis carries no known class: the shared "no class" class, or the unseen class.
-    added_class: u32,
+    mapper: ShapeMapper,
     shape: Shape,
-    roles: Vec<Role>,
     loaded: Loaded,
 }
 
@@ -119,23 +266,12 @@ impl Training {
                 .hash(&mut hasher);
             hasher.finish()
         };
-        let class_ids: HashMap<String, u32> = ids
-            .classes
-            .iter()
-            .enumerate()
-            .map(|(index, key)| (key.clone(), index as u32))
-            .collect();
-        let added_class = class_ids
-            .get(super::inventory::NO_CLASS_KEY)
-            .copied()
-            .unwrap_or_else(|| shape.unseen_class());
+        let mapper = ShapeMapper::from_shape_ids(ids);
         Ok(Self {
             content,
-            class_ids,
-            added_class,
             id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            mapper,
             shape,
-            roles: inventory.shape.roles,
             loaded: Loaded {
                 class_rows: counts.class_rows().count(),
                 root_rows: counts.root_rows().count(),
@@ -146,7 +282,7 @@ impl Training {
 
     /// How many morphemes a role is held for: the grammar's, whatever the document held.
     pub fn held(&self) -> usize {
-        self.roles.len()
+        self.mapper.roles.len()
     }
 
     /// What the document said about itself.
@@ -159,6 +295,11 @@ impl Training {
         &self.shape
     }
 
+    /// The shared role/class mapper for this grammar.
+    pub fn mapper(&self) -> &ShapeMapper {
+        &self.mapper
+    }
+
     /// The id of this document, never 0.
     pub fn id(&self) -> u64 {
         self.id
@@ -166,32 +307,12 @@ impl Training {
 
     /// Dense class id for a stem class signature key, if the grammar has it.
     pub fn class_id(&self, key: &str) -> Option<u32> {
-        self.class_ids.get(key).copied()
+        self.mapper.class_id(key)
     }
 
     /// Active added stems per class in `session`'s supplied lexicon; empty when no stems are added.
     pub fn added_roots(&self, session: &Session) -> Vec<u32> {
-        let Some(snapshot) = session.lexicon_snapshot() else {
-            return Vec::new();
-        };
-        let mut counts = vec![0u32; self.shape.lexicon().classes()];
-        let mut any = false;
-        for entry in snapshot.entries() {
-            if !matches!(entry.state, pg_lexicon::ValidationState::Active) {
-                continue;
-            }
-            for signature in &entry.signatures {
-                if let Some(&class) = self.class_ids.get(signature.as_str()) {
-                    counts[class as usize] = counts[class as usize].saturating_add(1);
-                    any = true;
-                }
-            }
-        }
-        if any {
-            counts
-        } else {
-            Vec::new()
-        }
+        self.mapper.added_roots(session)
     }
 
     /// `-ln` of the summed probability of a word's readings with `added` active stems per class; `None` when none can be scored.
@@ -202,7 +323,7 @@ impl Training {
     ) -> Option<f64> {
         let owned: Vec<(Vec<ShapeRoot>, Vec<u32>)> = readings
             .into_iter()
-            .filter_map(|analysis| self.reading_of(analysis))
+            .filter_map(|analysis| self.mapper.reading_of(analysis))
             .collect();
         self.shape.word_surprise(
             owned
@@ -219,39 +340,13 @@ impl Training {
         added: &[u32],
         weights: &Frequency,
     ) -> u64 {
-        self.penalty_surprise(readings, added).map_or(0, |nats| {
-            (nats.max(0.0) * weights.units_per_nat)
-                .round()
-                .min(f64::from(u32::MAX)) as u64
-        })
-    }
-
-    fn added_class_of(&self, root: Option<&pg_parse::SuppliedRoot>) -> u32 {
-        root.and_then(|supplied| supplied.realization_id.rsplit_once(':'))
-            .and_then(|(_, signature)| self.class_ids.get(signature).copied())
-            .unwrap_or(self.added_class)
-    }
-
-    fn reading_of(&self, analysis: &pg_parse::WordAnalysis) -> Option<(Vec<ShapeRoot>, Vec<u32>)> {
-        let mut roots = Vec::new();
-        let mut affixes = Vec::new();
-        for (index, &id) in analysis.morpheme_ids.iter().enumerate() {
-            if id == u32::MAX {
-                let supplied = analysis
-                    .morpheme_roots
-                    .get(index)
-                    .and_then(Option::as_ref)
-                    .or(analysis.supplied_root.as_ref());
-                roots.push(ShapeRoot::Added {
-                    class: self.added_class_of(supplied),
-                });
-                continue;
-            }
-            match self.roles.get(id as usize)? {
-                Role::Root { id, .. } => roots.push(ShapeRoot::Lexical(*id)),
-                Role::Affix(id) => affixes.push(*id),
-            }
-        }
-        (!roots.is_empty()).then_some((roots, affixes))
+        blended_penalty(
+            &self.mapper,
+            Some(&self.shape),
+            None,
+            readings,
+            added,
+            weights,
+        )
     }
 }

@@ -208,8 +208,7 @@ fn search_of<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search
         swaps: Vec::new(),
         stage: None,
         max_edits: 2,
-        training: None,
-        added: Vec::new(),
+        ranker: None,
         weights: crate::suggest_weights::SuggestWeights::default_weights(),
         ordered: true,
         floors: crate::suggest_weights::SuggestWeights::default_weights()
@@ -274,7 +273,7 @@ fn with_a_cost_table_the_final_may_reorder_what_the_partial_showed_and_is_the_un
     )
     .unwrap();
     let _due = Due::after_suggestions(2);
-    let stage = Stage::of(&request, &bounds, "vom".to_string()).unwrap();
+    let stage = Stage::of(&request, &bounds, "vom".to_string(), None).unwrap();
     let mut staged = search_of(&session, &bounds, 10);
     staged.stage = Some(&stage);
     staged.run_costed(("vom", &alphabet, &seen), (&costing, 2), &mut |_| false);
@@ -316,7 +315,10 @@ fn a_partial_never_lists_more_than_max_suggestions() {
             changes: Vec::new(),
             source: None,
             cost_units: 0,
+            base_cost_units: 0,
             penalty_units: 0,
+            search_index: 0,
+            from_grammar: true,
         });
     }
     assert_eq!(search.snapshot().suggestions.len(), 2);
@@ -338,7 +340,7 @@ fn a_cancelled_request_sends_no_partial_and_an_uncancelled_one_does() {
         if cancelled {
             token.cancel();
         }
-        let stage = Stage::of(&request, &bounds, "kem".to_string()).unwrap();
+        let stage = Stage::of(&request, &bounds, "kem".to_string(), None).unwrap();
         stage.emit();
         drop(stage);
         assert_eq!(*sent.lock().unwrap(), expected, "cancelled: {cancelled}");
@@ -417,7 +419,7 @@ fn a_timer_sends_the_partial_while_the_search_is_busy_elsewhere() {
         serde_json::from_value(json!({"word": "kem", "firstAnswerMs": 30, "timeoutMs": 100}))
             .unwrap();
     let started = Instant::now();
-    let stage = Stage::of(&request, &bounds, "kem".to_string()).unwrap();
+    let stage = Stage::of(&request, &bounds, "kem".to_string(), None).unwrap();
     stage.set_screen(None);
     while sent.lock().unwrap().is_empty() && started.elapsed() < Duration::from_secs(5) {
         std::thread::sleep(Duration::from_millis(5));

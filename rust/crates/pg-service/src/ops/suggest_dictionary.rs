@@ -94,17 +94,21 @@ pub(super) fn search(pack: &DictionaryPack, word: &str, cap: u64, max: usize) ->
         if edits as u64 > cap {
             continue;
         }
+        let cost_units = match kind {
+            SuggestionKind::Edit => u64::from(edits.min(u8::MAX as usize) as u8) * UNIT,
+            _ => 0,
+        };
         kept.push(Suggestion {
             word: candidate,
             kind,
             edits: edits.min(u8::MAX as usize) as u8,
             changes: Vec::new(),
             source: None,
-            cost_units: match kind {
-                SuggestionKind::Edit => u64::from(edits.min(u8::MAX as usize) as u8) * UNIT,
-                _ => 0,
-            },
+            cost_units,
+            base_cost_units: cost_units,
             penalty_units: 0,
+            search_index: 0,
+            from_grammar: false,
         });
     }
     let tried = kept.len() as u64;

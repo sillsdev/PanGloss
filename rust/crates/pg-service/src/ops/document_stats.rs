@@ -78,17 +78,36 @@ pub struct DocumentStatsRequest {
     pub max_checks: Option<usize>,
 }
 
+/// Validates a `documentId` string against empty and byte-length limits.
+pub(crate) fn validate_document_id(document_id: &str) -> Result<(), String> {
+    if document_id.is_empty() {
+        return Err("\"documentId\" must not be empty".to_string());
+    }
+    if document_id.len() > MAX_DOCUMENT_ID_BYTES {
+        return Err(format!(
+            "\"documentId\" is {} bytes; the most is {MAX_DOCUMENT_ID_BYTES}",
+            document_id.len()
+        ));
+    }
+    Ok(())
+}
+
+/// Maps a live-document lookup error on ranking ops (`suggest`, `stems`) to a `bad_request`.
+pub(crate) fn rank_document_error(op: &str, error: LiveError) -> ErrorBody {
+    match error {
+        LiveError::UnknownDocument { doc_id } => ErrorBody::new(
+            ErrorCode::BadRequest,
+            format!("{op}: unknown document {doc_id:?}; open it with \"documentStats\" first"),
+        )
+        .with_field("reason", "document_unknown")
+        .with_field("documentId", doc_id),
+        other => ErrorBody::new(ErrorCode::BadRequest, format!("{op}: {other}")),
+    }
+}
+
 impl OpRequest for DocumentStatsRequest {
     fn validate(&self) -> Result<(), String> {
-        if self.document_id.is_empty() {
-            return Err("\"documentId\" must not be empty".to_string());
-        }
-        if self.document_id.len() > MAX_DOCUMENT_ID_BYTES {
-            return Err(format!(
-                "\"documentId\" is {} bytes; the most is {MAX_DOCUMENT_ID_BYTES}",
-                self.document_id.len()
-            ));
-        }
+        validate_document_id(&self.document_id)?;
         if self.close == Some(false) {
             return Err("\"close\" is only ever true".to_string());
         }

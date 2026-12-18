@@ -35,6 +35,7 @@ fn the_default_scores_are_the_ones_that_gave_the_old_order() {
     assert_eq!(w.vouched(edit, 2), 101 * UNIT);
     assert_eq!(w.vouched(edit, 1), 0);
     assert_eq!(w.frequency.units_per_nat, 0.05 * UNIT as f64);
+    assert_eq!(w.frequency.document_weight, 0.0);
 }
 
 #[test]
@@ -63,7 +64,10 @@ fn every_key_is_required_and_named() {
         let Some((name, _)) = line.split_once(" = ") else {
             continue;
         };
-        if line.starts_with('#') || line.starts_with("format") {
+        if line.starts_with('#')
+            || line.starts_with("format")
+            || line.starts_with("document_weight = ")
+        {
             continue;
         }
         let without: String = DEFAULT
@@ -270,4 +274,40 @@ fn sha_is_lowercase_sha256_of_raw_toml_bytes() {
     let loaded = SuggestWeights::from_text(&with_comment).unwrap();
     assert_eq!(loaded.id(), default.id());
     assert_ne!(loaded.sha(), default.sha());
+}
+
+#[test]
+fn document_weight_defaults_to_zero_when_omitted_and_rejects_invalid_values() {
+    let default = SuggestWeights::default_weights();
+    assert!(!default.uses_document());
+    let without_doc_weight: String = DEFAULT
+        .lines()
+        .filter(|l| !l.starts_with("document_weight = "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let omitted = SuggestWeights::from_text(&without_doc_weight).unwrap();
+    assert_eq!(omitted.frequency.document_weight, 0.0);
+    assert_eq!(omitted.id(), default.id());
+
+    let neg_zero = held_with("document_weight = 0.0", "document_weight = -0.0");
+    assert_eq!(neg_zero.frequency.document_weight, 0.0);
+    assert_eq!(neg_zero.id(), default.id());
+
+    let half = held_with("document_weight = 0.0", "document_weight = 0.5");
+    assert_eq!(half.frequency.document_weight, 0.5);
+    assert!(half.uses_document());
+    assert_ne!(half.id(), default.id());
+
+    let one = held_with("document_weight = 0.0", "document_weight = 1.0");
+    assert_eq!(one.frequency.document_weight, 1.0);
+    assert!(one.uses_document());
+
+    for bad in ["-0.1", "1.1", "nan", "inf", "\"high\""] {
+        let message =
+            refused(&DEFAULT.replace("document_weight = 0.0", &format!("document_weight = {bad}")));
+        assert!(
+            message.contains("document_weight") || message.contains("decimal"),
+            "bad={bad}: {message}"
+        );
+    }
 }

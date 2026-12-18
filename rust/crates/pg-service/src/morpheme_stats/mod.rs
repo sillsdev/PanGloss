@@ -31,7 +31,9 @@ pub use live::{
     PartialReason, TextEdit,
 };
 pub use shape::{Shape, ShapeCounts, ShapeError, ShapeLexicon, ShapeReading, ShapeRoot};
-pub use training::{LoadError, Loaded, Training, MAX_INVENTORY};
+pub use training::{
+    blended_penalty, LiveShape, LoadError, Loaded, ShapeMapper, Training, MAX_INVENTORY,
+};
 
 use crate::Session;
 

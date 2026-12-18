@@ -11,7 +11,8 @@ use unicode_normalization::UnicodeNormalization;
 use super::count::{extract_readings, shares, ReadingShape};
 use super::document::{MorphemeStats, Totals};
 use super::inventory::Inventory;
-use super::shape::ShapeCounts;
+use super::shape::{Shape, ShapeCounts};
+use super::training::LiveShape;
 use crate::{Bounds, CancelToken, Session, StopReason};
 
 /// Fixed per-entry overhead in [`DocumentCounts::words`] (`HashMap` bucket + `Box<str>` heap header).
@@ -716,6 +717,65 @@ impl Documents {
             })?;
         let inventory = self.inventory(session)?;
         Ok(doc.to_morpheme_stats(&inventory))
+    }
+
+    /// Reads an open document's coverage state (`Partial` if its revision lags behind the session) and optionally builds a compiled v2 `LiveShape` when it has parsed tokens.
+    pub(crate) fn rank_snapshot(
+        &self,
+        doc_id: &str,
+        session: &Session,
+        build_shape: bool,
+    ) -> Result<(CoverageState, Option<LiveShape>), LiveError> {
+        let doc = self
+            .docs
+            .get(doc_id)
+            .ok_or_else(|| LiveError::UnknownDocument {
+                doc_id: doc_id.to_string(),
+            })?;
+        let coverage = if doc.revision() != &session.lexicon_revision()
+            || doc.coverage().state == CoverageState::Partial
+        {
+            CoverageState::Partial
+        } else {
+            CoverageState::Complete
+        };
+        let has_parsed = doc.shape.single_readings() > 0 || doc.shape.compound_readings() > 0;
+        if !build_shape || !has_parsed {
+            return Ok((coverage, None));
+        }
+        let inventory = self.inventory(session)?;
+        let shape = Shape::new(&doc.shape, inventory.shape.lexicon.clone())
+            .map_err(|e| LiveError::Inventory(e.to_string()))?;
+        Ok((coverage, Some(LiveShape::new(&inventory.shape, shape))))
+    }
+
+    /// Validates `doc_id` and optionally returns per-class probabilities `P_doc(class)` when the document has parsed tokens.
+    pub(crate) fn class_probabilities(
+        &self,
+        doc_id: &str,
+        session: &Session,
+        build_probs: bool,
+    ) -> Result<Option<HashMap<String, f64>>, LiveError> {
+        let doc = self
+            .docs
+            .get(doc_id)
+            .ok_or_else(|| LiveError::UnknownDocument {
+                doc_id: doc_id.to_string(),
+            })?;
+        let has_parsed = doc.shape.single_readings() > 0 || doc.shape.compound_readings() > 0;
+        if !build_probs || !has_parsed {
+            return Ok(None);
+        }
+        let inventory = self.inventory(session)?;
+        let shape = Shape::new(&doc.shape, inventory.shape.lexicon.clone())
+            .map_err(|e| LiveError::Inventory(e.to_string()))?;
+        let probs = inventory
+            .shape
+            .class_ids
+            .iter()
+            .map(|(key, &class_id)| (key.clone(), shape.p_class(class_id)))
+            .collect();
+        Ok(Some(probs))
     }
 
     /// Applies exact word-level removed/added deltas to `doc_id`, checking all added words synchronously.

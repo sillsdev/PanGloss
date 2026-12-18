@@ -109,14 +109,18 @@ pub(super) fn scan(
             continue;
         }
         let edits = edits.min(usize::from(u8::MAX)) as u8;
+        let cost_units = weights.vouched(kind, edits);
         found.push(Suggestion {
             word: candidate,
             kind,
             edits,
             changes: Vec::new(),
             source: Some(source),
-            cost_units: weights.vouched(kind, edits),
+            cost_units,
+            base_cost_units: cost_units,
             penalty_units: 0,
+            search_index: 0,
+            from_grammar: false,
         });
     }
     (finish(found), false)
@@ -167,14 +171,18 @@ mod tests {
     use crate::cost_table::UNIT;
 
     fn s(word: &str, kind: SuggestionKind, edits: u8, source: Option<Source>) -> Suggestion {
+        let cost_units = u64::from(edits) * UNIT;
         Suggestion {
             word: word.to_string(),
             kind,
             edits,
             changes: Vec::new(),
             source,
-            cost_units: u64::from(edits) * UNIT,
+            cost_units,
+            base_cost_units: cost_units,
             penalty_units: 0,
+            search_index: 0,
+            from_grammar: source.is_none(),
         }
     }
 

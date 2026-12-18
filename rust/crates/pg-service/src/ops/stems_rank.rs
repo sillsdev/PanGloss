@@ -53,19 +53,29 @@ pub(super) struct StemRanker {
 }
 
 impl StemRanker {
-    pub(super) fn new(lexicon: &SuppliedLexiconRuntime) -> Self {
+    pub(super) fn new(
+        lexicon: &SuppliedLexiconRuntime,
+        doc_probs: Option<&HashMap<String, f64>>,
+        document_weight: f64,
+    ) -> Self {
         let w = &StemWeights::FIXED;
         let shape = lexicon.stem_shape();
         let signatures = lexicon.catalog().signatures();
         let total: f64 = signatures.iter().map(|s| s.entry_count as f64).sum();
         let spread = 0.5 * signatures.len() as f64;
+        let doc_weight = document_weight.clamp(0.0, 1.0);
         let class_cost: HashMap<String, f64> = signatures
             .iter()
             .map(|s| {
-                (
-                    s.id.as_str().to_string(),
-                    -((s.entry_count as f64 + 0.5) / (total + spread)).ln(),
-                )
+                let p_base = (s.entry_count as f64 + 0.5) / (total + spread);
+                let p = match doc_probs
+                    .and_then(|probs| probs.get(s.id.as_str()).copied())
+                    .filter(|_| doc_weight > 0.0)
+                {
+                    Some(p_doc) => (1.0 - doc_weight) * p_base + doc_weight * p_doc,
+                    None => p_base,
+                };
+                (s.id.as_str().to_string(), -p.ln())
             })
             .collect();
         let class_floor = class_cost.values().copied().fold(f64::INFINITY, f64::min);

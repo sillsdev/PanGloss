@@ -683,3 +683,351 @@ fn lexicon_add_remove_clear_and_added_stem_edits_recount_accurately() {
     );
     assert_eq!(session.ready().inputs_stamp, stamp_initial);
 }
+
+fn suggest_diacritic_session() -> Session {
+    let xml = include_str!("data/suggest-diacritic.xml");
+    Session::open_hc_xml(xml, EngineConfig::cli().with_work_cap(5_000_000)).unwrap()
+}
+
+fn suggest_words_of(answer: &Value) -> Vec<String> {
+    answer["results"][0]["suggestions"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no suggestions: {answer}"))
+        .iter()
+        .map(|s| s["word"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn suggest_costs_of(answer: &Value) -> Vec<(String, f64)> {
+    answer["results"][0]["suggestions"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no suggestions: {answer}"))
+        .iter()
+        .map(|s| {
+            (
+                s["word"].as_str().unwrap().to_string(),
+                s["cost"].as_f64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn suggest_and_stems_absent_document_id_are_byte_identical_even_with_open_documents() {
+    let session = suggest_diacritic_session();
+    let default_toml = include_str!("../weights/default.toml");
+    let weighted_toml = default_toml.replace("document_weight = 0.0", "document_weight = 0.75");
+
+    let suggest_req_default = json!({"word": "vom", "maxEdits": 1});
+    let suggest_req_weighted =
+        json!({"word": "vom", "maxEdits": 1, "suggestWeights": weighted_toml});
+    let stems_req = json!({"words": ["voma"]});
+
+    let suggest_before_default =
+        serde_json::to_vec(&call_op(&session, "suggest", suggest_req_default.clone())).unwrap();
+    let suggest_before_weighted =
+        serde_json::to_vec(&call_op(&session, "suggest", suggest_req_weighted.clone())).unwrap();
+    let stems_before = serde_json::to_vec(&call_op(&session, "stems", stems_req.clone())).unwrap();
+
+    // Open and populate a document with repeated parsed words.
+    assert_eq!(
+        ask(
+            &session,
+            json!({"documentId": "doc1", "replace": "vem vem vem vem fom"})
+        )["type"],
+        "result"
+    );
+
+    // Absent documentId remains byte-identical on both suggest and stems.
+    assert_eq!(
+        serde_json::to_vec(&call_op(&session, "suggest", suggest_req_default)).unwrap(),
+        suggest_before_default
+    );
+    assert_eq!(
+        serde_json::to_vec(&call_op(&session, "suggest", suggest_req_weighted)).unwrap(),
+        suggest_before_weighted
+    );
+    assert_eq!(
+        serde_json::to_vec(&call_op(&session, "stems", stems_req)).unwrap(),
+        stems_before
+    );
+}
+
+#[test]
+fn suggest_and_stems_reject_unknown_or_closed_document_id_with_document_unknown() {
+    let session = suggest_diacritic_session();
+
+    for (op, req) in [
+        ("suggest", json!({"word": "vom", "documentId": "missing"})),
+        ("stems", json!({"words": ["voma"], "documentId": "missing"})),
+        (
+            "stems",
+            json!({
+                "word": "voma",
+                "stem": "vom",
+                "class": "sig_0000000000000000000000000000000000000000000000000000000000000000",
+                "documentId": "missing"
+            }),
+        ),
+    ] {
+        let err = call_op(&session, op, req);
+        assert_eq!(err["type"], "error", "{op}: {err}");
+        assert_eq!(err["code"], "bad_request", "{op}: {err}");
+        assert_eq!(err["reason"], "document_unknown", "{op}: {err}");
+        assert_eq!(err["documentId"], "missing", "{op}: {err}");
+    }
+
+    // Empty or overlong documentId is rejected as bad_request.
+    for bad in ["", &"x".repeat(257)] {
+        let err_s = call_op(
+            &session,
+            "suggest",
+            json!({"word": "vom", "documentId": bad}),
+        );
+        assert_eq!(err_s["code"], "bad_request", "{err_s}");
+        let err_st = call_op(
+            &session,
+            "stems",
+            json!({"words": ["voma"], "documentId": bad}),
+        );
+        assert_eq!(err_st["code"], "bad_request", "{err_st}");
+    }
+
+    // Open then close -> subsequent suggest/stems must refuse with document_unknown even after a cache hit!
+    let open = ask(
+        &session,
+        json!({"documentId": "ephemeral", "replace": "vem vem"}),
+    );
+    assert_eq!(open["type"], "result");
+    let hit = call_op(
+        &session,
+        "suggest",
+        json!({"word": "vom", "maxEdits": 1, "documentId": "ephemeral"}),
+    );
+    assert_eq!(hit["type"], "result");
+    assert_eq!(hit["documentCoverage"], "complete");
+
+    assert_eq!(
+        ask(&session, json!({"documentId": "ephemeral", "close": true}))["open"],
+        false
+    );
+    let after_close_suggest = call_op(
+        &session,
+        "suggest",
+        json!({"word": "vom", "maxEdits": 1, "documentId": "ephemeral"}),
+    );
+    assert_eq!(after_close_suggest["code"], "bad_request");
+    assert_eq!(after_close_suggest["reason"], "document_unknown");
+
+    let after_close_stems = call_op(
+        &session,
+        "stems",
+        json!({"words": ["voma"], "documentId": "ephemeral"}),
+    );
+    assert_eq!(after_close_stems["code"], "bad_request");
+    assert_eq!(after_close_stems["reason"], "document_unknown");
+}
+
+#[test]
+fn suggest_document_ranking_updates_across_cache_hits_and_never_counts_unparsed_query_word() {
+    let session = suggest_diacritic_session();
+    let default_toml = include_str!("../weights/default.toml");
+    let weighted_toml = default_toml.replace("document_weight = 0.0", "document_weight = 0.5");
+
+    let base_ans = call_op(&session, "suggest", json!({"word": "vom", "maxEdits": 1}));
+    let base_words = suggest_words_of(&base_ans);
+    assert_eq!(base_words.len(), 2, "{base_ans}");
+    let first = base_words[0].clone();
+    let second = base_words[1].clone();
+    assert!(base_ans.get("documentCoverage").is_none());
+
+    let forms_of = |root: &str| -> String {
+        if root == "fom" {
+            "fom fomes fomid fomut fomon fomidon".to_string()
+        } else {
+            "vem vemid vemut vemon vemidon".to_string()
+        }
+    };
+
+    // Open doc with `second` attested across multiple parsed forms; with default weights (`document_weight = 0.0`), scores are identical.
+    assert_eq!(
+        ask(
+            &session,
+            json!({
+                "documentId": "d1",
+                "replace": format!("{} {first}", forms_of(&second))
+            })
+        )["type"],
+        "result"
+    );
+    let zero_weight = call_op(
+        &session,
+        "suggest",
+        json!({"word": "vom", "maxEdits": 1, "documentId": "d1"}),
+    );
+    assert_eq!(zero_weight["documentCoverage"], "complete");
+    assert_eq!(suggest_costs_of(&zero_weight), suggest_costs_of(&base_ans));
+
+    // With document_weight = 0.5, `second` outranks `first`!
+    let rank_first = call_op(
+        &session,
+        "suggest",
+        json!({
+            "word": "vom",
+            "maxEdits": 1,
+            "documentId": "d1",
+            "suggestWeights": weighted_toml,
+        }),
+    );
+    assert_eq!(rank_first["documentCoverage"], "complete");
+    assert_eq!(suggest_words_of(&rank_first)[0], second, "{rank_first}");
+
+    // Edit the document via `documentStats` so `first` is attested across multiple forms; SuggestCache hit must re-rank.
+    assert_eq!(
+        ask(
+            &session,
+            json!({
+                "documentId": "d1",
+                "edits": [{"removed": forms_of(&second), "added": forms_of(&first)}]
+            })
+        )["type"],
+        "result"
+    );
+    let rank_after_edit = call_op(
+        &session,
+        "suggest",
+        json!({
+            "word": "vom",
+            "maxEdits": 1,
+            "documentId": "d1",
+            "suggestWeights": weighted_toml,
+        }),
+    );
+    assert_eq!(
+        suggest_words_of(&rank_after_edit)[0],
+        first,
+        "SuggestCache hit must re-rank after documentStats edits: {rank_after_edit}"
+    );
+
+    // Repeating an unparsed misspelled query word (`vom` or `zzzz`) in the document must NOT boost or alter scores.
+    let without_unparsed = call_op(
+        &session,
+        "suggest",
+        json!({
+            "word": "vom",
+            "maxEdits": 1,
+            "documentId": "d1",
+            "suggestWeights": weighted_toml,
+        }),
+    );
+    assert_eq!(
+        ask(
+            &session,
+            json!({
+                "documentId": "d1",
+                "edits": [{"removed": "", "added": "vom vom vom vom zzzz zzzz"}]
+            })
+        )["type"],
+        "result"
+    );
+    let with_unparsed = call_op(
+        &session,
+        "suggest",
+        json!({
+            "word": "vom",
+            "maxEdits": 1,
+            "documentId": "d1",
+            "suggestWeights": weighted_toml,
+        }),
+    );
+    assert_eq!(
+        suggest_costs_of(&with_unparsed),
+        suggest_costs_of(&without_unparsed),
+        "unparsed query word must never count as evidence for itself"
+    );
+
+    // And an absent-documentId call with the same `suggestWeights` must NOT inherit any document penalty or coverage!
+    let without_doc = call_op(
+        &session,
+        "suggest",
+        json!({
+            "word": "vom",
+            "maxEdits": 1,
+            "suggestWeights": weighted_toml,
+        }),
+    );
+    assert!(without_doc.get("documentCoverage").is_none());
+    assert_eq!(
+        suggest_costs_of(&without_doc),
+        suggest_costs_of(&base_ans),
+        "cached entry must not be polluted by earlier document ranking"
+    );
+}
+
+#[test]
+fn suggest_reports_document_coverage_partial_and_complete_without_blocking() {
+    let session = suggest_diacritic_session();
+    let default_toml = include_str!("../weights/default.toml");
+    let weighted_toml = default_toml.replace("document_weight = 0.0", "document_weight = 1.0");
+
+    // 1. Pending words (`maxChecks: 0`): `suggest` reports `documentCoverage: "partial"` and does NOT step pending words.
+    let pending = ask(
+        &session,
+        json!({"documentId": "p1", "replace": "fom vem", "maxChecks": 0}),
+    );
+    assert_eq!(pending["coverage"]["state"], "partial");
+    assert_eq!(pending["coverage"]["pendingTypes"], 2);
+
+    let s_pending = call_op(
+        &session,
+        "suggest",
+        json!({
+            "word": "vom",
+            "maxEdits": 1,
+            "documentId": "p1",
+            "suggestWeights": weighted_toml,
+        }),
+    );
+    assert_eq!(s_pending["type"], "result");
+    assert_eq!(s_pending["documentCoverage"], "partial");
+
+    // Confirm `suggest` did NOT wait for or step the pending words!
+    let still_pending = ask(&session, json!({"documentId": "p1", "maxChecks": 0}));
+    assert_eq!(still_pending["coverage"]["state"], "partial");
+    assert_eq!(still_pending["coverage"]["pendingTypes"], 2);
+
+    // 2. Step to complete -> cache hit on `suggest` MUST refresh `documentCoverage` to `"complete"`!
+    let completed = ask(&session, json!({"documentId": "p1"}));
+    assert_eq!(completed["coverage"]["state"], "complete");
+
+    let s_complete = call_op(
+        &session,
+        "suggest",
+        json!({
+            "word": "vom",
+            "maxEdits": 1,
+            "documentId": "p1",
+            "suggestWeights": weighted_toml,
+        }),
+    );
+    assert_eq!(s_complete["documentCoverage"], "complete");
+
+    // 3. Uncounted words due to byte cap also report `documentCoverage: "partial"`.
+    let probe = shape_session();
+    let fit = ask(&probe, json!({"documentId": "d1", "replace": "keli bolu"}));
+    let tight_bytes = fit["usedBytes"].as_u64().unwrap() as usize + 30;
+    let tight =
+        shape_session().with_document_stats_limits(DocumentStatsLimits::new(tight_bytes, 8));
+    let capped = ask(
+        &tight,
+        json!({"documentId": "d1", "replace": "keli bolu boluitma kelesu"}),
+    );
+    assert_eq!(capped["coverage"]["state"], "partial");
+    assert_eq!(capped["coverage"]["reason"], "cap");
+    let s_capped = call_op(
+        &tight,
+        "suggest",
+        json!({"word": "kel", "maxEdits": 1, "documentId": "d1"}),
+    );
+    assert_eq!(s_capped["documentCoverage"], "partial");
+}

@@ -48,6 +48,9 @@ vouched_cost_scale = 0.0
 [frequency]
 # The cost of one nat (the natural-log unit) of a word's surprise. 0 makes counts change nothing. A typical word has 12 to 25 nats.
 units_per_nat = 0.05
+# Weight of the open document's live word-shape counts vs the loaded training snapshot, 0.0 to 1.0 (optional; default 0.0).
+# 0.0 ignores open documents (identical to pre-document ranking); 1.0 uses only the open document when it has parsed tokens.
+document_weight = 0.0
 
 # How a keyboard costTable is scored. The costTable is its own document (docs/formats/cost-table.md), per layout and generated.
 [keyboard]

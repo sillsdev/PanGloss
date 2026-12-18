@@ -28,7 +28,7 @@ At the default `edit2_offset` of 101 (more than the dearest single edit, 100) no
 
 ## Keys
 
-Every key is required; an unknown key, a missing key or table, a wrong type or a value out of range is a `bad_request` that names it. `format` must be `pangloss-suggest-weights/v1`. Numbers are from 0 up; a cost is at most 100, an offset at most 10000, a scale at most 100.
+Every key is required except `frequency.document_weight` (optional, default `0.0`); an unknown key, another missing key or table, a wrong type or a value out of range is a `bad_request` that names it. `format` must be `pangloss-suggest-weights/v1`. Numbers are from 0 up; a cost is at most 100, an offset at most 10000, a scale at most 100, and `frequency.document_weight` is in `0.0..=1.0`.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -39,6 +39,7 @@ Every key is required; an unknown key, a missing key or table, a wrong type or a
 | `tier.edit1_offset`, `tier.edit2_offset` | 0.0, 101.0 | added by edit count |
 | `wordlist.vouched_cost_scale` | 0.0 | multiplies a vouched word's edit cost |
 | `frequency.units_per_nat` | 0.05 | cost of a nat of a word's surprise under the loaded counts, 0 to 10; 0 makes counts change nothing |
+| `frequency.document_weight` | 0.0 | optional blend weight (`0.0..=1.0`) for an open `documentStats` document's word-shape counts vs static training; `0.0` ignores open documents |
 | `keyboard.scale` | 1.0 | multiplies every `costTable` price when scoring |
 
 The keyboard `costTable` stays its own document ([cost-table.md](cost-table.md)): it is per layout and generated. This file holds only `keyboard.scale`; the priors that generate a table live in `pg-keyboard`.
@@ -55,6 +56,6 @@ The search stops once it holds `maxSuggestions` suggestions only when no word it
 
 While counts are loaded and `frequency.units_per_nat` is above 0, a word's score also holds its surprise, which has no upper bound, so the test is dynamic: the search stops when the lowest score any unseen candidate can have (its stage's offset, variant cost and cheapest edit, with a surprise of 0) is at least the score of the `maxSuggestions`-th best word it holds, counts included. At the default offsets that means the whole one-edit stage is read, and the search stops before the two-edit stage. Counts are not tie-breakers: a common word can outrank a dearer edit, by `units_per_nat` for each nat of difference.
 
-The surprise of a word is `-ln` of the summed probability of all its readings under the word-shape counts ([morpheme-stats.md](morpheme-stats.md)). A word none of whose readings the counts can score (a supplied or guessed root) adds 0.
+The surprise of a word is `-ln` of the summed probability of all its readings under the word-shape counts ([morpheme-stats.md](morpheme-stats.md)). A word none of whose readings the counts can score (a supplied or guessed root) adds 0. When a `suggest` request names an open `documentId` and `frequency.document_weight` (`w`) is above 0 and the document has parsed tokens, each candidate's word probability blends as `(1 - w) * p_train + w * p_doc` (or `p_doc` alone when no static `morphemeStats` training is loaded); at the default `0.0`, open documents are not blended and add zero ranking cost.
 
 The `frequency` keys `max_penalty`, `unseen_floor`, `unseen_group_share` and `stays_inside_cost_step` were removed with the morpheme-frequency scoring; a file that still names one is a `bad_request` naming it.
