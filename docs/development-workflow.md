@@ -4,7 +4,7 @@ This document is the shared policy for the PR and Jira skills. It adapts durable
 practice from FieldWorks to PanGloss; it is not a FieldWorks workflow and does not authorize
 external writes.
 
-Read `CLAUDE.md` and `docs/code-review-standards.md` as the governing repository instructions.
+Read `AGENTS.md` and `docs/code-review-standards.md` as the governing repository instructions.
 These workflow skills supplement them; they do not replace managed verification or linear-main rules.
 
 ## PanGloss correctness contract

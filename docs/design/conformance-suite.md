@@ -31,6 +31,21 @@ To move it: check out or fetch the new suite commit in `conformance/` (or in any
 in `conformance.commit`, run `pwsh rust/tools/conformance.ps1` so `conformance/` follows, run the
 fixture gates, and commit the file. A pin that is not on the suite's `main` is refused by CI.
 
+If the new pin has a `reference-defect` row PanGloss does not yet answer as intended, add it to `PENDING_REFERENCE_DEFECT_ROWS` in `rust/crates/pg-parse/tests/conformance_fixtures_gate.rs`, naming its PanGloss issue; the entry pins PanGloss's exact current wrong answer, so a different wrong answer also fails, and the gate fails on a listed row once PanGloss answers it. The fixing PR removes the entry, adds the fixture ID to `rust/tools/known-conformance-divergences.txt` (PanGloss then differs from `words.yaml`, which the C# driver still grades), and adds the row's case to a divergence entry's `Reference-defect rows:` line. Never add a `pangloss_expectations` row for a word that has a row.
+
+## Pin-matched C# driver discovery
+
+Preland discovers the C# driver in a pin-keyed cache outside worktree `bin/obj`:
+`$XDG_CACHE_HOME/pangloss/hc-conformance/<pin>` (default `~/.cache/pangloss/hc-conformance/<pin>`)
+or `%LOCALAPPDATA%/PanGloss/hc-conformance/<pin>` on Windows. Override the root with
+`PANGLOSS_CONFORMANCE_DRIVER_CACHE`. Cache metadata must match the Machine pin, Git source-tree
+hash, and host runtime. Legacy clean, pin-matched worktree binaries remain accepted, including
+the local `machine` submodule. On a miss, a clean Machine repository containing the pin supplies
+a temporary `git archive` export; `dotnet publish` builds there under a shared build slot and
+publishes the complete driver into the cache. No registered Machine checkout is written.
+The .NET SDK and restored package access are required on a cold miss. `-Jobs` flows through
+preland to its child checks and the driver publish (four jobs by default for the driver).
+
 ## `Sync-ConformanceSuite`: never clone or update `conformance/` by hand
 
 A fresh worktree has no `conformance/`, so every fixture gate (`conformance_fixtures_gate` is part of the

@@ -30,8 +30,7 @@ direction. Only the Windows counters decide a speed claim (`docs/design/parse-co
 
 ## 0. Is it allowed at all?
 
-CLAUDE.md allows one memo or cache: the root-trie exception (per-word, exact stratum and shape key, 1 MiB cap, immutable index results
-only). Any other memo, cache or retained state needs owner approval and a CLAUDE.md wording change first. Passing this checklist
+`AGENTS.md` and `docs/development/memoization-exceptions.md` allow only four owner-approved memo/cache exceptions (root-trie cache, analysis shape graph `#481`, FST cascade ways-down table `#854`, and template-battery twin replay log `#890`). Any other memo, cache or retained state needs owner approval and an `AGENTS.md` / `docs/development/memoization-exceptions.md` wording change first. Passing this checklist
 does not approve it.
 
 ## 1. Upstream
@@ -120,7 +119,7 @@ Reviewing someone else's C# change, or choosing between it and ours: `.claude/sk
 
 ## Completion check
 
-- [ ] Not a new memo or cache outside the CLAUDE.md exception, or the owner approved it and CLAUDE.md says so.
+- [ ] Not a new memo or cache outside the `AGENTS.md` / `docs/development/memoization-exceptions.md` exceptions, or the owner approved it and those files say so.
 - [ ] `sillsdev/machine` issue labelled `Hermit Crab` and `performance`, linked; hand-off design file posted for the `conformance` lead.
 - [ ] Breakage list answered per item, with fixtures added or gaps named.
 - [ ] Every grammar compared: every word IDENTICAL under `--multiset`; STATUS_DIFF and CAP words rerun at raised caps; SKIPPED counted; grammars not run named with reasons; speedup per grammar.

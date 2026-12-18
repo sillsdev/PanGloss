@@ -1,4 +1,4 @@
-//! Every path an agent-facing document names must exist; CLAUDE.md accumulated four dead ones.
+//! Every path an agent-facing document names must exist; AGENTS.md (formerly CLAUDE.md) accumulated four dead ones.
 //! Rationale and the false-positive classes: docs/design/agent-doc-gates.md
 
 use std::fs;
@@ -9,7 +9,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn agent_docs() -> Vec<PathBuf> {
-    let mut out = vec![repo_root().join("CLAUDE.md")];
+    let mut out = vec![repo_root().join("AGENTS.md"), repo_root().join("CLAUDE.md")];
     let skills = repo_root().join(".claude/skills");
     for entry in fs::read_dir(&skills).expect("skills directory").flatten() {
         let candidate = entry.path().join("SKILL.md");

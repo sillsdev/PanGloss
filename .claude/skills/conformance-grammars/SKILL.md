@@ -58,7 +58,7 @@ worktree from `pg.ps1 -Mode new-worktree` is born with it. If you're outside all
 probing a fixture with a standalone `cargo` invocation you're about to hand to `pg.ps1` anyway, or
 recovering after a network outage), run `rust\tools\conformance.ps1` directly — same fetch,
 standalone, no Cargo involved. A suite with local edits is never moved. `HC_CONFORMANCE_SUITE=<path>`
-points everything at another copy and skips the pin check. See CLAUDE.md's `conformance/` paragraph,
+points everything at another copy and skips the pin check. See `AGENTS.md`'s `conformance/` pin rule,
 `docs/design/conformance-suite.md` and `Sync-ConformanceSuite` in `rust/tools/_common.ps1`.
 
 `rust/crates/pg-conformance-fixtures` is the ONE shared Rust helper both roots' discovery, parsing,
@@ -135,7 +135,7 @@ or a second `words.yaml` parser — extend that crate instead.
      `parses:` list needs that same repeat count, or treat the repeat as a signal to make templates
      self-contained instead (probably the better fix — a fixture whose own words.yaml is full of
      triplicated identical entries is hard for a future reader to trust).
-4. **Oracle discipline** (`docs/conformance-staging-plan.md`; see CLAUDE.md's "The oracle hierarchy"
+4. **Oracle discipline** (`docs/conformance-staging-plan.md`; see `AGENTS.md`'s "Oracle hierarchy and conformance"
    for why this is a hard rule, not a preference): the C# founding oracle
    (`SIL.Machine.Morphology.HermitCrab.Tool`) is the only source of ground truth. `pangloss`
    (`pg_parse::Morpher`, HC-Rust) is a port under test and a stand-in only when the founding oracle

@@ -1,0 +1,32 @@
+# Owner-approved memoization exceptions
+
+No memo, cache, or retained state keyed by a word, shape, or request is permitted without prior owner approval (`docs/research/optimization/README.md`, "Owner policy on memos"). Four owner-approved exceptions exist today; every other memo or cache requires owner approval before implementation.
+
+## 1. Root-trie cache
+
+A per-word cache for root-trie searches, keyed by exact stratum and shape, capped at 1 MiB of conservatively accounted allocations. It may retain only immutable index results. Overlay suppression, filtering, deduplication, and materialization still run on every lookup. The cache is discarded at the end of each word.
+
+## 2. Analysis shape graph (owner-approved 2026-11-25, #481)
+
+Covers analysis-side matching of affix and realizational rules only (compounding is excluded because its match also reads the non-head root filter).
+
+- **Structure:** A bounded per-word table keyed by shape. A node is an interned `Shape`; a row, keyed by rule id, node, and `prune_disagreeing_copies`, holds the ordered `(allomorph, output node)` edges one rule's patterns give on that shape, an empty row meaning no match.
+- **Population & bounds:** The first application of a rule to a shape matches and stores its row, and every later arrival reads it; nothing is admitted on a heuristic and nothing is evicted. Its bound is `rows <= distinct shapes x rules`.
+- **Memory & work accounting:** Under a word memory cap, it is charged in real heap bytes (`Shape::heap_bytes` per interned shape, hash tables by capacity with the resize transient, edge arrays by their chunk) to the word memory meter as optional state: at most an eighth of `--word-mem-cap-mib`, and at most what the search's own retained state leaves free, so it never changes whether a word is `MEMCAP`. Without a word memory cap (`--word-mem-cap-mib unbounded`), there is no byte charge and the graph is bounded only by `rows <= distinct shapes x rules` and the work cap. When a charge is refused, the whole graph is dropped and the word carries on without it. The accounting model (glibc's 8-byte header and 16-byte steps) is checked against the allocator on glibc only and assumed elsewhere, such as Windows x64 with its 16-byte header.
+- **Isolation & determinism:** The gates, rule counts, trail, template state, and cascade recursion around the match still run on every arrival. A row read is charged `1 + edges` work units, never more than the search that computed the row cost, so `--work-cap` still bounds work, and the charge is the same under a trace recorder or stats collector (an observed application pays the row, then re-runs the match with its own reservations suspended). A row is never stored from a search the work cap stopped. The graph is discarded at the end of each word.
+
+## 3. FST cascade ways-down table (owner-approved 2026-12-04, #854)
+
+In the FST cascade product (not the parser): the per-expansion **ways-down table** of `Walk::below` in `rust/crates/pg-cascade/src/product.rs`.
+
+- **Structure & bounds:** Below a layer, a chain depends only on that layer, the token it reads, the tuple, and the word position, so within one expansion the ways down from each `(layer, token)` are walked once and kept. Two ways with the same states, weight, edits, and word read are merged into one carrying the union of their tags, as product arcs union their tags anyway. The table is keyed by `(layer, token)`, lives for one expansion (cleared at the start of every `all_moves`), and has at most `layers x tokens` keys.
+- **Memory & lifetime:** The ways per key are bounded by the word's byte limit (the pre-pass's in the pre-pass). Its bytes are held on the `WordMeter` against the same limit as charged bytes and released after each expansion, and the reported bytes are the peak of the two. A refused hold ends the word with `ProductBytes`; there is no fallback. Nothing carries over across expansions or words. It is the structural removal of a re-walk that cost the product of the layers' fan-outs (#765).
+
+## 4. Template-battery twin replay log (owner-approved 2026-12-15, #890)
+
+In the analysis template battery: the **twin replay log** of `rust/crates/pg-rules/src/stratum/analyzer/twins.rs`.
+
+- **Equivalence class:** A battery holds one word per way its templates unapply; words that differ only in the allomorph ids of their trail's slots (same shape, syntactic features, rule position, template state, and rule in every trail step, compared exactly, hash only to find candidates) are twins, because nothing in the analysis search reads a trail's allomorph ids (only the dedup keys do, and C# `Word.ValueEquals` keeps those words apart too).
+- **Replay & work accounting:** The first twin of a class searches as always while a log keeps each word it pushes, as the trail steps added past its own trail and the word without a trail; every later twin pushes the logged words in the same order with its own trail and the logged steps, so the output, its order, and every dedup key are what the search would have produced. A replay is charged `1 + words` work units, never more than the first twin's search cost, so `--work-cap` still bounds the word and the charge is the same at any thread count.
+- **Memory & lifetime:** The log is held in real heap bytes (the entry buffer by capacity with the growth transient, each word by `estimate_word_bytes`, each step list by its chunk), at most 256 KiB per word (under 10 MB worst case across 20 threads; ideally under 1 MB) and, under a word memory cap, charged to the word meter as optional state: at most an eighth of `--word-mem-cap-mib` and at most what the search's own retained state leaves free. It lives only while its battery's loop runs, so nothing carries across batteries or words, and it is discarded, never stored, when the first twin's run was stopped by a cap, a deadline, or the output limit; a refused charge drops the class and its twins search as before.
+- **Tracing & stats:** Under a stats collector, a tree trace, or a recorder, every event of the real search must be seen, so a twin is not replayed: it pays the same charge and then searches with its reservations suspended, bounded per word: its work spent plus the work done free may not pass twice the word's work cap (the step limit and its confirmation reserve), after which the word stops as capped exactly as at the limit, and cancel and deadline still stop it. On that path steps fall and time does not.
