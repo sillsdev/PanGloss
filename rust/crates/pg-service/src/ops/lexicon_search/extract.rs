@@ -214,6 +214,7 @@ struct RowDraft {
     sort_key: String,
     kind: MorphemeKind,
     form: String,
+    citation_form: Option<String>,
     allomorphs: Vec<String>,
     gloss: Option<String>,
     pos_display: Vec<String>,
@@ -234,6 +235,9 @@ impl RowDraft {
         if self.gloss.is_none() {
             self.gloss = other.gloss;
         }
+        if self.citation_form.is_none() {
+            self.citation_form = other.citation_form;
+        }
     }
 
     fn into_indexed(self) -> IndexedRow {
@@ -244,6 +248,7 @@ impl RowDraft {
             sort_key: self.sort_key,
             kind: self.kind,
             form: self.form,
+            citation_form: self.citation_form,
             allomorphs: self.allomorphs,
             gloss: self.gloss,
             category: (!self.pos_display.is_empty()).then(|| self.pos_display.join(", ")),
@@ -279,7 +284,12 @@ impl RowAccumulator {
         self.drafts.push(draft);
     }
 
-    fn expand_and_push(&mut self, base: RowDraft, senses_by_msa: &[(SenseMsaRef, SenseMsaRef)]) {
+    fn expand_and_push(
+        &mut self,
+        base: RowDraft,
+        senses_by_msa: &[(SenseMsaRef, SenseMsaRef)],
+        sense_glosses: &BTreeMap<String, String>,
+    ) {
         if let (Some(entry_guid), Some(rep_msa)) = (&base.entry_guid, &base.msa_guid) {
             let key = (entry_guid.clone(), rep_msa.clone());
             let start = senses_by_msa.partition_point(|(k, _)| k < &key);
@@ -292,6 +302,9 @@ impl RowAccumulator {
                 let mut draft = base.clone();
                 draft.sense_guid = Some(sense_guid.clone());
                 draft.msa_guid = Some(sense_msa_guid.clone());
+                if let Some(gloss) = sense_glosses.get(sense_guid).and_then(|g| trim_nfc(g)) {
+                    draft.gloss = Some(gloss);
+                }
                 self.push(draft);
             }
             if matched {
@@ -387,6 +400,11 @@ pub(crate) fn extract_grammar_rows(grammar: &Grammar) -> Vec<IndexedRow> {
         collect_syn_features(grammar, fs, "", &mut features);
         push_mpr_features(grammar, &entry.mpr, &mut features);
 
+        let citation_form = entry
+            .source_guid
+            .as_deref()
+            .and_then(|g| grammar.entry_citation_forms.get(g))
+            .and_then(|c| trim_nfc(c));
         let base = RowDraft {
             entry_guid: entry.source_guid.clone(),
             sense_guid: None,
@@ -394,6 +412,7 @@ pub(crate) fn extract_grammar_rows(grammar: &Grammar) -> Vec<IndexedRow> {
             sort_key: entry.authored_id.clone(),
             kind,
             form,
+            citation_form,
             allomorphs,
             gloss,
             pos_display,
@@ -402,7 +421,7 @@ pub(crate) fn extract_grammar_rows(grammar: &Grammar) -> Vec<IndexedRow> {
             slot_keys: Vec::new(),
             features,
         };
-        acc.expand_and_push(base, &senses_by_msa);
+        acc.expand_and_push(base, &senses_by_msa, &grammar.sense_glosses);
     }
 
     for (rule_idx, rule) in grammar.mrules.iter().enumerate() {
@@ -520,6 +539,10 @@ pub(crate) fn extract_grammar_rows(grammar: &Grammar) -> Vec<IndexedRow> {
             }
         }
 
+        let citation_form = entry_guid
+            .as_deref()
+            .and_then(|g| grammar.entry_citation_forms.get(g))
+            .and_then(|c| trim_nfc(c));
         let base = RowDraft {
             entry_guid,
             sense_guid: None,
@@ -527,6 +550,7 @@ pub(crate) fn extract_grammar_rows(grammar: &Grammar) -> Vec<IndexedRow> {
             sort_key: info.xml_key.nfc().collect(),
             kind,
             form,
+            citation_form,
             allomorphs,
             gloss,
             pos_display,
@@ -535,7 +559,7 @@ pub(crate) fn extract_grammar_rows(grammar: &Grammar) -> Vec<IndexedRow> {
             slot_keys,
             features,
         };
-        acc.expand_and_push(base, &senses_by_msa);
+        acc.expand_and_push(base, &senses_by_msa, &grammar.sense_glosses);
     }
 
     acc.finish()
@@ -586,6 +610,7 @@ pub(super) fn build_supplied_rows(session: &Session) -> Vec<IndexedRow> {
             sort_key: entry.id.as_str().to_string(),
             kind: MorphemeKind::Root,
             form,
+            citation_form: None,
             allomorphs: Vec::new(),
             gloss,
             category: (!pos_display.is_empty()).then(|| pos_display.join(", ")),

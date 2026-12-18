@@ -735,7 +735,6 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
             }
         }
     }
-
     // All borrows of `phon` (via `ro`) have ended; the grammar takes ownership of its phonology so ids stay resolvable downstream.
     let ro_dropped_parts = ro.dropped_parts.take();
     let ro_dropped_compound_options = ro.dropped_compound_options.take();
@@ -775,6 +774,7 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
         representative_msas: Default::default(),
         sense_msas: Default::default(),
         sense_glosses: Default::default(),
+        entry_citation_forms: Default::default(),
         guess_roots: false,
     };
     grammar.shrink_to_fit();

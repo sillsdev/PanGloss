@@ -517,6 +517,23 @@ pub(super) fn match_row(
             scratch,
         ),
     );
+    if let Some(citation) = &row.citation_form {
+        if citation != &row.form {
+            consider(
+                MatchedField::CitationForm,
+                match_text(
+                    citation,
+                    q_nfd,
+                    query_units,
+                    match_case,
+                    whole_word,
+                    cost_table,
+                    has_cost_table,
+                    scratch,
+                ),
+            );
+        }
+    }
     for allo in &row.allomorphs {
         if allo == &row.form {
             continue;
