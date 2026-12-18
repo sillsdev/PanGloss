@@ -9,6 +9,7 @@ use web_time::Instant;
 
 use crate::bounds::{Bounds, DEFAULT_MAX_WORK, DEFAULT_WORD_TIMEOUT_MS};
 use crate::envelope::{ErrorBody, OpRequest};
+use crate::feature_abbr::FeatureAbbreviations;
 use crate::ops::stems::{StemClass, StemClassEntry};
 use crate::session::Session;
 use crate::stop::StopReason;
@@ -79,6 +80,8 @@ pub struct InventoryAnswer {
     /// The classes an added stem can be stored in, the `class` of a `stems` choice, by the same ids. Absent when the grammar cannot hold added stems (`stems` answers `lexicon_unavailable` for it).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stem_classes: Option<Vec<StemClassEntry>>,
+    /// Standard Leipzig feature abbreviations, the grammar's inflectional feature abbreviations mapped onto them, and undefined grammar abbreviations.
+    pub feature_abbreviations: FeatureAbbreviations,
 }
 
 /// The `interfaces.serveOps.inventory` capability object; derived from the same constants the handler uses.
@@ -92,8 +95,9 @@ pub fn describe() -> Value {
         "classKinds": CLASS_KINDS,
         "classFields": ["token", "name", "fullName", "id", "kind"],
         "featureFields": ["name", "id", "values"],
-        "answer": ["complete", "stopReason", "classes", "features", "stemClasses"],
+        "answer": ["complete", "stopReason", "classes", "features", "stemClasses", "featureAbbreviations"],
         "stemClassFields": ["id", "pos", "features", "mpr", "canonicalEncoding", "entryCount", "properNoun", "info"],
+        "featureAbbreviationFields": ["standard", "grammar", "undefined"],
         "classToken": "the text between the brackets of [token] in a match pattern: the class name, else its XML id when the name is empty, repeated by an earlier class, or not writable in brackets; null when neither spelling reaches the class",
         "work": "one unit per class, per feature value and per stem class listed",
     })
@@ -204,6 +208,7 @@ pub(crate) fn run(
         classes,
         features,
         stem_classes,
+        feature_abbreviations: session.feature_abbreviations().clone(),
     })
 }
 

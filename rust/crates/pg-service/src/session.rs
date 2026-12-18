@@ -12,6 +12,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::envelope::{ErrorBody, ErrorCode, Limits, Op, SCHEMA, SCHEMA_VERSION};
+use crate::feature_abbr::FeatureAbbreviations;
 use crate::rich_trace::TraceMetadata;
 
 /// The engine that answers: its release and the build it came from.
@@ -259,6 +260,8 @@ pub struct Session {
     alphabet: OnceLock<crate::candidates::Alphabet>,
     /// Built on the first `ruleCosts` request, then kept for the life of the session.
     identities: OnceLock<StatsIdentityCatalog>,
+    /// Grammar inflectional feature abbreviations mapped onto the standard Leipzig set, built once on open.
+    feature_abbreviations: FeatureAbbreviations,
     grammar_id_parts: GrammarIdParts,
     grammar_id: String,
     config_hash: String,
@@ -344,6 +347,7 @@ impl Session {
         let segmentation = Segmentation::new(&report.metadata);
         let config_hash = hash_config(&identity);
         let grammar_id = grammar_id_parts.id();
+        let feature_abbreviations = FeatureAbbreviations::for_grammar(&grammar);
         let static_inputs_hash = compute_static_inputs_hash(
             &grammar_id,
             &config_hash,
@@ -376,6 +380,7 @@ impl Session {
             #[cfg(not(test))]
             alphabet: OnceLock::new(),
             identities: OnceLock::new(),
+            feature_abbreviations,
             grammar_id,
             grammar_id_parts,
             config_hash,
@@ -903,6 +908,10 @@ impl Session {
     pub(crate) fn identities(&self) -> &StatsIdentityCatalog {
         self.identities
             .get_or_init(|| StatsIdentityCatalog::new(&self.grammar))
+    }
+
+    pub(crate) fn feature_abbreviations(&self) -> &FeatureAbbreviations {
+        &self.feature_abbreviations
     }
 }
 

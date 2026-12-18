@@ -22,6 +22,7 @@ pub mod bounds;
 mod candidates;
 pub mod cost_table;
 pub mod envelope;
+pub mod feature_abbr;
 pub mod fieldworks_dic;
 mod held_word_lists;
 pub mod morpheme_stats;
@@ -50,6 +51,9 @@ pub use bounds::{Bounds, CallCtx, CancelState, CancelToken, Inflight, PartialSin
 pub use envelope::{
     Answer, AnswerBody, Bye, CancelAnswer, CancelRequest, ErrorBody, ErrorCode, Limits, Op,
     OpRequest, Request, Response, SCHEMA, SCHEMA_VERSION,
+};
+pub use feature_abbr::{
+    FeatureAbbreviations, GrammarFeatureAbbreviation, StandardFeatureAbbreviation,
 };
 pub use held_word_lists::HeldWordLists;
 pub use morpheme_stats::DocumentStatsLimits;

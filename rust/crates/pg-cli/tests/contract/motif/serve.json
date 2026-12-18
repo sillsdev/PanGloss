@@ -553,6 +553,16 @@
             ],
             "complete": "boolean",
             "configHash": "string",
+            "featureAbbreviations": {
+              "grammar": [],
+              "standard": [
+                {
+                  "abbreviation": "string",
+                  "fullForm": "string"
+                }
+              ],
+              "undefined": []
+            },
             "features": [
               {
                 "id": "string",
