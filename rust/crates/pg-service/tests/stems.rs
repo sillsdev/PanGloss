@@ -1402,3 +1402,290 @@ fn a_fieldworks_reading_names_every_affix_by_its_authored_key() {
         "the fixture must yield an affixed reading: {answer}"
     );
 }
+
+#[test]
+fn morpheme_info_describes_affixes_and_omits_roots_in_proposals_and_preview() {
+    let session_no_gloss = session(GUESSING);
+    let reply = ask(&session_no_gloss, "stems", json!({"words": ["dad"]}));
+    let proposal = &reply["results"][0];
+    let suffixed = proposals(proposal)
+        .iter()
+        .find(|c| c["stem"] == "da")
+        .expect("da choice");
+    assert_eq!(suffixed["parse"]["morphemes"], json!(["da", "mrEd"]));
+    assert_eq!(suffixed["parse"]["rootIndex"], json!(0));
+    assert_eq!(
+        reply["morphemeInfo"],
+        json!({
+            "mrEd": {
+                "form": "-d",
+                "kind": "suffix"
+            }
+        }),
+        "{reply}"
+    );
+    assert!(reply["morphemeInfo"].get("da").is_none(), "{reply}");
+    assert!(reply["morphemeInfo"].get("dad").is_none(), "{reply}");
+
+    // When limit drops the affixed choice, its affix is absent from morphemeInfo.
+    let limited = ask(
+        &session_no_gloss,
+        "stems",
+        json!({"words": ["dad"], "limit": 1}),
+    );
+    assert_eq!(proposals(&limited["results"][0])[0]["stem"], "dad");
+    assert_eq!(limited["morphemeInfo"], json!({}), "{limited}");
+
+    // Empty choices and already-accepted words return {}.
+    let accepted = ask(&session_no_gloss, "stems", json!({"words": ["ga"]}));
+    assert_eq!(accepted["morphemeInfo"], json!({}), "{accepted}");
+
+    // Preview carries morphemeInfo for its choice, or {} when none or root-only.
+    let noun_class = choices(proposal)
+        .iter()
+        .find(|c| c["class"]["pos"]["label"] == "N")
+        .expect("noun class")["class"]["id"]
+        .clone();
+    let preview_yes = ask(
+        &session_no_gloss,
+        "stems",
+        json!({"word": "dad", "stem": "da", "class": noun_class}),
+    );
+    assert_eq!(
+        preview_yes["morphemeInfo"],
+        json!({
+            "mrEd": {
+                "form": "-d",
+                "kind": "suffix"
+            }
+        }),
+        "{preview_yes}"
+    );
+    let preview_root_only = ask(
+        &session_no_gloss,
+        "stems",
+        json!({"word": "dad", "stem": "dad", "class": noun_class}),
+    );
+    assert_eq!(
+        preview_root_only["morphemeInfo"],
+        json!({}),
+        "{preview_root_only}"
+    );
+    let preview_none = ask(
+        &session_no_gloss,
+        "stems",
+        json!({"word": "dad", "stem": "gg", "class": noun_class}),
+    );
+    assert_eq!(preview_none["morphemeInfo"], json!({}), "{preview_none}");
+
+    // When an affix carries <Gloss>, gloss is included.
+    let with_gloss_xml = GUESSING.replace(
+        "<MorphemeId>PAST</MorphemeId>",
+        "<MorphemeId>PAST</MorphemeId><Gloss>past</Gloss>",
+    );
+    let session_with_gloss = session(&with_gloss_xml);
+    let reply_gloss = ask(&session_with_gloss, "stems", json!({"words": ["dad"]}));
+    assert_eq!(
+        reply_gloss["morphemeInfo"],
+        json!({
+            "mrEd": {
+                "form": "-d",
+                "gloss": "past",
+                "kind": "suffix"
+            }
+        }),
+        "{reply_gloss}"
+    );
+}
+
+#[test]
+fn morpheme_info_resolves_fieldworks_affix_and_deduplicates() {
+    let session = fieldworks_session();
+    let reply = ask(&session, "stems", json!({"words": ["tadét", "tadéd"]}));
+    let mut affix_hits = 0;
+    let mut sample_choice: Option<(String, String, String)> = None;
+    for result in reply["results"].as_array().unwrap() {
+        let word = result["word"].as_str().unwrap().to_string();
+        for choice in proposals(result) {
+            let parse = &choice["parse"];
+            let root = parse["rootIndex"].as_u64().map(|i| i as usize);
+            for (at, morpheme) in parse["morphemes"].as_array().unwrap().iter().enumerate() {
+                if Some(at) == root {
+                    continue;
+                }
+                let key = morpheme.as_str().unwrap();
+                assert!(
+                    key.len() == 36 && key.matches('-').count() == 4,
+                    "parse.morphemes keeps authored MSA GUID, got {key:?}"
+                );
+                if key == "00000000-0000-0000-0000-000000000202" {
+                    affix_hits += 1;
+                    if sample_choice.is_none() && parse["morphemes"].as_array().unwrap().len() == 2
+                    {
+                        let stem = choice["stem"].as_str().unwrap().to_string();
+                        let class_id = choice["classes"][0]["id"].as_str().unwrap().to_string();
+                        sample_choice = Some((word.clone(), stem, class_id));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        affix_hits >= 2,
+        "expected multiple shared affix hits across choices/words: {reply}"
+    );
+    assert_eq!(
+        reply["morphemeInfo"]["00000000-0000-0000-0000-000000000202"],
+        json!({
+            "form": "ta-",
+            "gloss": "PA",
+            "kind": "prefix"
+        }),
+        "{reply}"
+    );
+    // Compounded non-root entry carries form + gloss without an affix kind.
+    assert_eq!(
+        reply["morphemeInfo"]["00000000-0000-0000-0000-000000000102"],
+        json!({
+            "form": "dé",
+            "gloss": "run"
+        }),
+        "{reply}"
+    );
+
+    let (word, stem, class_id) = sample_choice.expect("at least one 2-morpheme affixed choice");
+    let preview = ask(
+        &session,
+        "stems",
+        json!({"word": word, "stem": stem, "class": class_id}),
+    );
+    assert_eq!(
+        preview["morphemeInfo"],
+        json!({
+            "00000000-0000-0000-0000-000000000202": {
+                "form": "ta-",
+                "gloss": "PA",
+                "kind": "prefix"
+            }
+        }),
+        "{preview}"
+    );
+}
+
+#[test]
+fn morpheme_info_handles_multiple_allomorphs_infix_circumfix_and_fallback() {
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>AffixKinds</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="cG"><Representations><Representation>g</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cD"><Representations><Representation>d</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cU"><Representations><Representation>u</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cM"><Representations><Representation>m</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cK"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="cN"><Representations><Representation>n</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+      <BoundaryDefinitions>
+        <BoundaryDefinition id="cPlus"><Representations><Representation>+</Representation></Representations></BoundaryDefinition>
+      </BoundaryDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass>
+      <SegmentNaturalClass id="ncG"><Name>G</Name><Segment segment="cG" /></SegmentNaturalClass>
+    </NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="mrMulti mrInfix mrCircum mrRedup">
+        <Name>Main</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mrMulti" requiredPartsOfSpeech="posN">
+            <Name>multi_suffix</Name>
+            <Gloss>PL</Gloss>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="sub1">
+                <MorphologicalInput><PhoneticSequence id="stem"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="stem" /><InsertSegments><PhoneticShape>+a</PhoneticShape></InsertSegments></MorphologicalOutput>
+              </MorphologicalSubrule>
+              <MorphologicalSubrule id="sub2">
+                <MorphologicalInput><PhoneticSequence id="stem"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="stem" /><InsertSegments><PhoneticShape>+d</PhoneticShape></InsertSegments></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrInfix" requiredPartsOfSpeech="posN">
+            <Name>um_infix</Name>
+            <Gloss>ACT</Gloss>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subInf">
+                <MorphologicalInput>
+                  <PhoneticSequence id="head"><SimpleContext naturalClass="ncG" /></PhoneticSequence>
+                  <PhoneticSequence id="tail"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="head" /><InsertSegments><PhoneticShape>um</PhoneticShape></InsertSegments><CopyFromInput index="tail" /></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrCircum" requiredPartsOfSpeech="posN">
+            <Name>ka_an_circum</Name>
+            <Gloss>NOM</Gloss>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subCirc">
+                <MorphologicalInput><PhoneticSequence id="stem"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><InsertSegments><PhoneticShape>ka+</PhoneticShape></InsertSegments><CopyFromInput index="stem" /><InsertSegments><PhoneticShape>+an</PhoneticShape></InsertSegments></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrRedup" requiredPartsOfSpeech="posN">
+            <Name>dup_affix</Name>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="subRedup">
+                <MorphologicalInput><PhoneticSequence id="stem"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="stem" /><CopyFromInput index="stem" /></MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="eSeed" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="aSeed"><PhoneticShape>ga</PhoneticShape></Allomorph></Allomorphs>
+            <Gloss>ga</Gloss>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+    let session = session(xml);
+    let reply = ask(
+        &session,
+        "stems",
+        json!({"words": ["gadd", "gumak", "kaddan", "dada"]}),
+    );
+    let info = reply["morphemeInfo"]
+        .as_object()
+        .expect("morphemeInfo object");
+    assert_eq!(
+        info.get("mrMulti"),
+        Some(&json!({"form": "-a", "gloss": "PL", "kind": "suffix"})),
+        "first allomorph wins deterministically: {reply}"
+    );
+    assert_eq!(
+        info.get("mrInfix"),
+        Some(&json!({"form": "-um-", "gloss": "ACT", "kind": "infix"})),
+        "{reply}"
+    );
+    assert_eq!(
+        info.get("mrCircum"),
+        Some(&json!({"form": "ka- ... -an", "gloss": "NOM", "kind": "circumfix"})),
+        "{reply}"
+    );
+    assert_eq!(
+        info.get("mrRedup"),
+        Some(&json!({"form": "dup_affix", "kind": "affix"})),
+        "{reply}"
+    );
+}

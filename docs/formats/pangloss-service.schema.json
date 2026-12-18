@@ -2290,6 +2290,33 @@
       ],
       "type": "string"
     },
+    "MorphemeDisplayInfo": {
+      "description": "Display metadata for a non-root morpheme key referenced in `parse.morphemes`.",
+      "properties": {
+        "form": {
+          "description": "Citation or representative surface form of the morpheme (never empty).",
+          "type": "string"
+        },
+        "gloss": {
+          "description": "Authored gloss from the grammar, omitted when absent or empty.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "Affix position kind (`\"prefix\"`, `\"suffix\"`, `\"infix\"`, `\"circumfix\"`, or `\"affix\"`), omitted when unknown.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "form"
+      ],
+      "type": "object"
+    },
     "MorphemeEcho": {
       "description": "The morpheme as resolved.",
       "properties": {
@@ -5659,6 +5686,13 @@
           "description": "False when a deadline or cancel ended the request before every word was answered; a word whose own search stopped on a work or memory bound is still a result, with its own `complete`.",
           "type": "boolean"
         },
+        "morphemeInfo": {
+          "additionalProperties": {
+            "$ref": "#/definitions/MorphemeDisplayInfo"
+          },
+          "description": "Display info for each distinct non-root morpheme key appearing in `results[].choices[].parse.morphemes`; `{}` when there are no choices or no non-root morphemes.",
+          "type": "object"
+        },
         "results": {
           "description": "The finished words, a prefix of the request's `words` in the same order. When the request stopped early, `results.len()` is where to resume.",
           "items": {
@@ -5681,7 +5715,8 @@
       "required": [
         "results",
         "complete",
-        "classInfo"
+        "classInfo",
+        "morphemeInfo"
       ],
       "type": "object"
     },
@@ -5741,6 +5776,13 @@
           },
           "type": "array"
         },
+        "morphemeInfo": {
+          "additionalProperties": {
+            "$ref": "#/definitions/MorphemeDisplayInfo"
+          },
+          "description": "Display info for each distinct non-root morpheme key appearing in `choices[].parse.morphemes`; `{}` when there are no choices or no non-root morphemes.",
+          "type": "object"
+        },
         "reason": {
           "anyOf": [
             {
@@ -5777,7 +5819,8 @@
         "status",
         "choices",
         "complete",
-        "classInfo"
+        "classInfo",
+        "morphemeInfo"
       ],
       "type": "object"
     },
