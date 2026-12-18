@@ -563,3 +563,59 @@ fn a_dictionary_group_offers_vouched_edit_1_then_edit_2_words_before_the_pack_an
         "{answer}"
     );
 }
+
+#[test]
+fn dictionary_only_checks_report_other_script_when_all_tags_name_scripts() {
+    let session = open(&["qaa"])
+        .with_dictionaries(vec![
+            pack("en-Latn", XX_DIC),
+            pack("ru-Cyrl", YY_DIC),
+            pack("ja-Jpan", XX_DIC),
+            pack("xx", XX_DIC),
+        ])
+        .unwrap();
+    let answer = ask(
+        &session,
+        json!({"checks": [
+            // Greek against Latin dictionary -> other-script with foreignLetters.
+            {"word": "\u{3b1}\u{3b2}\u{3b3}\u{3b4}\u{3b5}", "languages": ["en-Latn"]},
+            // Mixed Latin+Greek stays misspelled.
+            {"word": "a\u{3bb}", "languages": ["en-Latn"]},
+            // Bare tag without script subtag never drops to other-script.
+            {"word": "\u{3b1}\u{3b2}\u{3b3}\u{3b4}\u{3b5}", "languages": ["xx"]},
+            // Multi-dict check where all dicts have known scripts: Greek is outside {Latn, Cyrl}.
+            {"word": "\u{3b1}\u{3b2}\u{3b3}", "languages": ["en-Latn", "ru-Cyrl"]},
+            // Multi-dict check where Cyrillic matches one dict's script stays misspelled.
+            {"word": "\u{431}\u{433}\u{434}", "languages": ["en-Latn", "ru-Cyrl"]},
+            // Multi-dict check where one dict has no known script stays misspelled.
+            {"word": "\u{3b1}\u{3b2}\u{3b3}", "languages": ["en-Latn", "xx"]},
+            // Composite Jpan includes Han/Hiragana/Katakana (misspelled), excludes Hangul (other-script).
+            {"word": "\u{4e02}\u{4e04}", "languages": ["ja-Jpan"]},
+            {"word": "\u{ac01}\u{ac02}", "languages": ["ja-Jpan"]},
+            // Punctuation-only (no real-script letters, rejected by Hunspell) stays misspelled.
+            {"word": "---", "languages": ["en-Latn"]},
+        ]}),
+    );
+    let results = answer["results"].as_array().unwrap();
+    assert_eq!(results[0]["status"], "other-script", "{answer}");
+    assert_eq!(results[0]["language"], "en-Latn");
+    assert_eq!(results[0]["source"], "dictionary");
+    assert_eq!(
+        results[0]["foreignLetters"].as_array().unwrap().len(),
+        5,
+        "{answer}"
+    );
+    assert!(results[0].get("limits").is_none());
+    assert!(results[0].get("outOfInventoryLetters").is_none());
+
+    assert_eq!(results[1]["status"], "misspelled", "{answer}");
+    assert!(results[1].get("foreignLetters").is_none());
+
+    assert_eq!(results[2]["status"], "misspelled", "{answer}");
+    assert_eq!(results[3]["status"], "other-script", "{answer}");
+    assert_eq!(results[4]["status"], "misspelled", "{answer}");
+    assert_eq!(results[5]["status"], "misspelled", "{answer}");
+    assert_eq!(results[6]["status"], "misspelled", "{answer}");
+    assert_eq!(results[7]["status"], "other-script", "{answer}");
+    assert_eq!(results[8]["status"], "misspelled", "{answer}");
+}

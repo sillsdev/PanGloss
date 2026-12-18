@@ -971,6 +971,10 @@ export type WordStatus = "ok" | "unsegmentable" | "incomplete";
  */
 export type MayApply = "unknown" | "notOnForm";
 /**
+ * What makes a character in a checked word an encoding defect rather than ordinary text.
+ */
+export type EncodingDefectKind = "compatibility-ligature" | "replacement-char" | "control-char";
+/**
  * The form of the word that matched: as written, or its lowercase.
  */
 export type CaseForm = "written" | "lowercase";
@@ -2130,6 +2134,10 @@ export interface CheckAnswer {
  */
 export interface CheckResult {
   /**
+   * For a rejected grammar word: characters in the word as sent with an encoding defect (compatibility ligature, replacement character, or control character), detected without NFKC folding. Absent when there are none.
+   */
+  encodingDefects?: EncodingDefect[];
+  /**
    * For `wrong-script`: the word with its look-alike letters replaced, which the language accepts. Absent otherwise.
    */
   fix?: ScriptFix | null;
@@ -2150,10 +2158,28 @@ export interface CheckResult {
    */
   limits?: string[];
   /**
+   * For a rejected grammar word: letters of the word that lie outside the grammar's inventory, in a script the inventory already uses. Absent when there are none, and always absent for a language with no inventory or a dictionary-only check.
+   */
+  outOfInventoryLetters?: ForeignLetter[];
+  /**
    * Which kind of resource decided: the language's one spelling source, a grammar or a dictionary, or `fieldworks` when a person's FieldWorks mark decided. Absent for `mixed`, `unknown-language` and `skipped`, where nothing was asked.
    */
   source?: Source | null;
   status: Status;
+}
+/**
+ * A character in the word as sent whose encoding is defective (ligature, replacement character, or control character).
+ */
+export interface EncodingDefect {
+  /**
+   * The character's position in the word as sent, counted in code points from 0.
+   */
+  at: number;
+  /**
+   * The defective character as sent.
+   */
+  char: string;
+  kind: EncodingDefectKind;
 }
 /**
  * A verified repair: the word with every wrong-script letter replaced.
@@ -2191,7 +2217,7 @@ export interface ScriptChange {
   toScript: string;
 }
 /**
- * A letter outside the inventory, in a script the inventory does not use, that has no single inventory look-alike (it looks like none, or like several).
+ * A letter outside the inventory: either in another script with no single look-alike (`foreignLetters`), or in a script the inventory uses (`outOfInventoryLetters`).
  */
 export interface ForeignLetter {
   /**

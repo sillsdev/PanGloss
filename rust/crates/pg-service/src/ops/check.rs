@@ -17,7 +17,7 @@ use crate::verdict::{Status, WordVerdict};
 use crate::Source;
 use crate::SpellingMark;
 use crate::StopReason;
-use crate::{ForeignLetter, ScriptFix};
+use crate::{EncodingDefect, ForeignLetter, ScriptFix};
 
 const VERSION: u32 = 1;
 const REQUEST_FIELDS: [&str; 3] = ["checks", "languages", "casePolicy"];
@@ -194,6 +194,12 @@ pub struct CheckResult {
     /// For a rejected word (`misspelled`, or `incomplete` with only `invalid_shape`): letters of the word that lie outside the language's inventory, in a script it does not use, and have no single look-alike in it (they look like none, or like several). Absent when there are none, and always absent for a language with no inventory.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub foreign_letters: Vec<ForeignLetter>,
+    /// For a rejected grammar word: letters of the word that lie outside the grammar's inventory, in a script the inventory already uses. Absent when there are none, and always absent for a language with no inventory or a dictionary-only check.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub out_of_inventory_letters: Vec<ForeignLetter>,
+    /// For a rejected grammar word: characters in the word as sent with an encoding defect (compatibility ligature, replacement character, or control character), detected without NFKC folding. Absent when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub encoding_defects: Vec<EncodingDefect>,
 }
 
 /// The answer to `check`.
@@ -350,6 +356,8 @@ fn result(status: Status) -> CheckResult {
         limits: Vec::new(),
         fix: None,
         foreign_letters: Vec::new(),
+        out_of_inventory_letters: Vec::new(),
+        encoding_defects: Vec::new(),
     }
 }
 
@@ -549,9 +557,12 @@ fn check_one(
     let mut undecided: Option<(Option<String>, Source, Judged)> = None;
     // The grammar's language, when its own source rejected the word: the only language whose inventory is known.
     let mut grammar_rejected: Option<Option<String>> = None;
+    let mut saw_grammar = false;
+    let mut dict_scripts: Option<HashSet<unicode_script::Script>> = Some(HashSet::new());
     for (language, spelling_source) in held {
         let (source, judged) = match spelling_source {
             SpellingSource::Grammar => {
+                saw_grammar = true;
                 let judged = judge_with_marks(
                     verdicts,
                     language.as_deref(),
@@ -563,6 +574,14 @@ fn check_one(
                 (source, judged)
             }
             SpellingSource::Dictionary(pack) => {
+                if let Some(scripts) = &mut dict_scripts {
+                    let pack_scripts = crate::script::scripts_from_bcp47(&pack.identity().language);
+                    if pack_scripts.is_empty() {
+                        dict_scripts = None;
+                    } else {
+                        scripts.extend(pack_scripts);
+                    }
+                }
                 match judge_marked(
                     verdicts.bounds.marks(),
                     &verdicts.lists,
@@ -589,6 +608,8 @@ fn check_one(
                 limits: Vec::new(),
                 fix: None,
                 foreign_letters: Vec::new(),
+                out_of_inventory_letters: Vec::new(),
+                encoding_defects: Vec::new(),
             };
         }
         if source == Source::Grammar && rejected(judged.status, &judged.limits) {
@@ -614,6 +635,8 @@ fn check_one(
         limits: judged.limits,
         fix: None,
         foreign_letters: Vec::new(),
+        out_of_inventory_letters: Vec::new(),
+        encoding_defects: Vec::new(),
     };
     if let (true, Some(language)) = (rejected(answer.status, &answer.limits), grammar_rejected) {
         flag_script(
@@ -625,6 +648,18 @@ fn check_one(
             language,
             &mut answer,
         );
+    } else if !saw_grammar
+        && answer.status == Status::Misspelled
+        && answer.source == Some(Source::Dictionary)
+    {
+        if let Some(known) = dict_scripts {
+            if let Some(foreign) = crate::script::foreign_if_wholly_other_script(sent, &known) {
+                answer.status = Status::OtherScript;
+                answer.form = None;
+                answer.limits.clear();
+                answer.foreign_letters = foreign;
+            }
+        }
     }
     answer
 }
@@ -660,6 +695,8 @@ fn flag_script(
                 limits: Vec::new(),
                 fix: Some(analysis.into_fix()),
                 foreign_letters: Vec::new(),
+                out_of_inventory_letters: Vec::new(),
+                encoding_defects: Vec::new(),
             };
             return;
         }
@@ -678,6 +715,8 @@ fn flag_script(
         answer.limits.clear();
     }
     answer.foreign_letters = analysis.unmapped;
+    answer.out_of_inventory_letters = analysis.out_of_inventory;
+    answer.encoding_defects = analysis.encoding_defects;
 }
 
 /// Answers one `check` request. Words are checked in request order; a cancel stops the run and the checks it did not

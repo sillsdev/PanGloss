@@ -59,7 +59,7 @@ pub use feature_abbr::{
 pub use held_word_lists::HeldWordLists;
 pub use morpheme_stats::DocumentStatsLimits;
 pub use resource_profile::{EngineTarget, ResourceProfile};
-pub use script::{ForeignLetter, ScriptChange, ScriptFix};
+pub use script::{EncodingDefect, EncodingDefectKind, ForeignLetter, ScriptChange, ScriptFix};
 pub use session::{
     DictionaryEntry, Direction, Engine, GrammarIdParts, GrammarSource, LoadReport, LoadTiming,
     Ready, Session, Source, SuggestStaging, WritingSystemEntry, WritingSystems,

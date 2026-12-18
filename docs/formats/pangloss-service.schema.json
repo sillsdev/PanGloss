@@ -662,6 +662,13 @@
     "CheckResult": {
       "description": "One check's answer.",
       "properties": {
+        "encodingDefects": {
+          "description": "For a rejected grammar word: characters in the word as sent with an encoding defect (compatibility ligature, replacement character, or control character), detected without NFKC folding. Absent when there are none.",
+          "items": {
+            "$ref": "#/definitions/EncodingDefect"
+          },
+          "type": "array"
+        },
         "fix": {
           "anyOf": [
             {
@@ -702,6 +709,13 @@
           "description": "For `incomplete`: why the search could not say (`capped`, `capture_capped`, `timed_out`, `invalid_shape`); absent when a cancel stopped it.",
           "items": {
             "type": "string"
+          },
+          "type": "array"
+        },
+        "outOfInventoryLetters": {
+          "description": "For a rejected grammar word: letters of the word that lie outside the grammar's inventory, in a script the inventory already uses. Absent when there are none, and always absent for a language with no inventory or a dictionary-only check.",
+          "items": {
+            "$ref": "#/definitions/ForeignLetter"
           },
           "type": "array"
         },
@@ -1508,6 +1522,50 @@
       ],
       "type": "object"
     },
+    "EncodingDefect": {
+      "description": "A character in the word as sent whose encoding is defective (ligature, replacement character, or control character).",
+      "properties": {
+        "at": {
+          "description": "The character's position in the word as sent, counted in code points from 0.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "char": {
+          "description": "The defective character as sent.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/EncodingDefectKind"
+        }
+      },
+      "required": [
+        "at",
+        "char",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "EncodingDefectKind": {
+      "description": "What makes a character in a checked word an encoding defect rather than ordinary text.",
+      "oneOf": [
+        {
+          "const": "compatibility-ligature",
+          "description": "An Alphabetic Presentation Forms compatibility ligature (`U+FB00`..=`U+FB4F`), flagged without NFKC folding.",
+          "type": "string"
+        },
+        {
+          "const": "replacement-char",
+          "description": "The Unicode replacement character (`U+FFFD`).",
+          "type": "string"
+        },
+        {
+          "const": "control-char",
+          "description": "A Unicode control character (`c.is_control()`).",
+          "type": "string"
+        }
+      ]
+    },
     "Engine": {
       "description": "The engine that answers: its release and the build it came from.",
       "properties": {
@@ -1855,7 +1913,7 @@
       "type": "object"
     },
     "ForeignLetter": {
-      "description": "A letter outside the inventory, in a script the inventory does not use, that has no single inventory look-alike (it looks like none, or like several).",
+      "description": "A letter outside the inventory: either in another script with no single look-alike (`foreignLetters`), or in a script the inventory uses (`outOfInventoryLetters`).",
       "properties": {
         "at": {
           "description": "The letter's position in the word as sent, counted in code points from 0.",
