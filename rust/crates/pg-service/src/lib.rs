@@ -26,6 +26,7 @@ pub mod feature_abbr;
 pub mod fieldworks_dic;
 mod held_word_lists;
 pub mod morpheme_stats;
+pub mod non_word_rules;
 pub mod ops;
 pub mod readings;
 pub mod resource_profile;
@@ -58,6 +59,9 @@ pub use feature_abbr::{
 };
 pub use held_word_lists::HeldWordLists;
 pub use morpheme_stats::DocumentStatsLimits;
+pub use non_word_rules::{
+    match_non_word, NonWordEvidence, NonWordMatch, NonWordRuleId, NonWordRules,
+};
 pub use resource_profile::{EngineTarget, ResourceProfile};
 pub use script::{ForeignLetter, ScriptChange, ScriptFix};
 pub use session::{
