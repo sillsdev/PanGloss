@@ -8,6 +8,11 @@ A release is two steps and a PR; nothing commits to local `main`. Release notes 
 each pull request adds one file under `changes/unreleased/` (see its README) and does not edit
 `CHANGELOG.md`.
 
+For an end-to-end single-command wrapper around `release.ps1` (prepare, mark PR ready and enqueue
+auto-merge, wait for merge, tag and push, watch `release.yml`, and clean up the worktree), use
+`rust/tools/publish-release.ps1` (`pwsh -NoProfile -File rust/tools/publish-release.ps1 -Version X.Y.Z -Phase All`,
+or individual `-Phase` values `Prepare`, `Enqueue`, `Tag`, `Watch`, `Cleanup` with optional `-DryRun`).
+
 1. Prepare. From a clean worktree on any branch:
 
    ```powershell
