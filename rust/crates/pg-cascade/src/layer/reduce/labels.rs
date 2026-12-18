@@ -118,6 +118,43 @@ impl LabelTable {
         }
     }
 
+    /// The tokens shared by two labels of this table, or `None` when disjoint.
+    pub(crate) fn meet_local(&mut self, a: u32, b: u32) -> Option<u32> {
+        match (a & SET == 0, b & SET == 0) {
+            (true, true) => (a == b).then_some(a),
+            (true, false) => self.contains(b, a).then_some(a),
+            (false, true) => self.contains(a, b).then_some(b),
+            (false, false) => {
+                let aw = (a & !SET) as usize * self.stride;
+                let bw = (b & !SET) as usize * self.stride;
+                let mut any = false;
+                let mut sub_a = true;
+                let mut sub_b = true;
+                for i in 0..self.stride {
+                    let x = self.words[aw + i];
+                    let y = self.words[bw + i];
+                    any |= x & y != 0;
+                    sub_a &= x & !y == 0;
+                    sub_b &= y & !x == 0;
+                }
+                if !any {
+                    return None;
+                }
+                if sub_a {
+                    return Some(a);
+                }
+                if sub_b {
+                    return Some(b);
+                }
+                self.acc_clear();
+                for i in 0..self.stride {
+                    self.acc[i] = self.words[aw + i] & self.words[bw + i];
+                }
+                Some(self.acc_finish())
+            }
+        }
+    }
+
     /// Whether `label` of this table and `other` of `table` share a token.
     pub(crate) fn meets(&self, label: u32, table: &LabelTable, other: u32) -> bool {
         match (label & SET == 0, other & SET == 0) {

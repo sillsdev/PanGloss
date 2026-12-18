@@ -60,6 +60,23 @@ impl UTrace {
         }
     }
 
+    /// Accounted bytes of the automata kept by this trace.
+    pub(super) fn kept_bytes(&self) -> u64 {
+        self.word.bytes()
+            + self
+                .blocks
+                .iter()
+                .map(|b| {
+                    b.inputs.iter().flatten().map(TokenNfa::bytes).sum::<u64>() + b.out.bytes()
+                })
+                .sum::<u64>()
+    }
+
+    /// Why this trace stopped before reaching `down_to`, if a cap or refusal fired.
+    pub(super) fn stop_reason(&self) -> Option<Stop> {
+        self.stopped
+    }
+
     /// Reads this trace by source layer: `positions[s]` is the built layer of carrier layer `s`, and no other layer is read.
     pub fn by_source(&mut self, positions: Arc<[Option<usize>]>) {
         self.positions = Some(positions);

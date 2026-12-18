@@ -207,43 +207,6 @@ parts::fuzz_part_tests! {
     the_cascade_agrees_with_plain_hc_on_the_w5_feature_set_seeds_205_249: 205..250;
 }
 
-/// Seeds whose words the analyzer cannot decide, and which the fuzz gate lets through (`cascade_fuzz/allowance.rs`): #685 (steps) and #1171/#1173 (bytes).
-const KNOWN_BUDGET_STOPS: [(u64, &[&str]); 1] = [(395_403, &["psapsa"])];
-
-/// Fails once a word the allowance covers is decided, so that fixing #685, #1171 and #1173 removes the allowance.
-#[test]
-#[ignore = "nightly: replays two known seeds, a minute each; runner: cargo nextest run --run-ignored only -E 'test(the_known_budget_stops_are_still_budget_stops)'"]
-fn the_known_budget_stops_are_still_budget_stops() {
-    let mut now_decided = Vec::new();
-    for (seed, words) in KNOWN_BUDGET_STOPS {
-        let cfg = GateConfig {
-            start: seed,
-            seeds: 1,
-            stride: 1,
-            min_inbound_grammars_per_feature: 0,
-            min_applied_words_per_feature: 0,
-            min_wide_compared: 0,
-            only_words: Some(words.iter().map(|w| w.to_string()).collect()),
-            ..GateConfig::from_env()
-        };
-        let report = run(&cfg, CascadeCandidate::build);
-        assert_green(&report);
-        for word in words {
-            if !report
-                .allowed
-                .iter()
-                .any(|a| a.seed == seed && a.word == *word)
-            {
-                now_decided.push(format!("seed {seed} word {word:?}"));
-            }
-        }
-    }
-    assert!(
-        now_decided.is_empty(),
-        "the analyzer now decides {now_decided:?}: delete cascade_fuzz/allowance.rs, its use in gate.rs and this test"
-    );
-}
-
 /// Seed 413535 "aspapa" falls back to a coarser suffix cut when cut=1 overruns (#1402).
 #[test]
 fn seed_413535_aspapa_decides_via_prepass_ladder() {
@@ -259,11 +222,23 @@ fn seed_413535_aspapa_decides_via_prepass_ladder() {
     };
     let report = run(&cfg, CascadeCandidate::build);
     assert_green(&report);
-    assert!(
-        report.allowed.is_empty(),
-        "unexpected allowed: {:?}",
-        report.allowed
-    );
+}
+
+/// Seed 395403 "psapsa" decides cleanly via the Screen-backed pin readout (#1171, #1173).
+#[test]
+fn seed_395403_psapsa_decides_via_pin_readout() {
+    let cfg = GateConfig {
+        start: 395_403,
+        seeds: 1,
+        stride: 1,
+        min_inbound_grammars_per_feature: 0,
+        min_applied_words_per_feature: 0,
+        min_wide_compared: 0,
+        only_words: Some(vec!["psapsa".to_string()]),
+        ..GateConfig::from_env()
+    };
+    let report = run(&cfg, CascadeCandidate::build);
+    assert_green(&report);
 }
 
 #[test]

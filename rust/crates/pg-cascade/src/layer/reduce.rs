@@ -588,6 +588,16 @@ impl NfaLayer {
         labels: &mut LabelTable,
         out: &mut Vec<SetArc>,
     ) -> bool {
+        self.each_state_set_arc(i, labels, |arc, _| out.push(arc))
+    }
+
+    /// Calls `f(arc, tags)` for each unmerged set-level arc of state `i`.
+    pub(crate) fn each_state_set_arc(
+        &self,
+        i: usize,
+        labels: &mut LabelTable,
+        mut f: impl FnMut(SetArc, &[Tag]),
+    ) -> bool {
         let mut mapped = true;
         let st = &self.states[i];
         for &ai in &st.eps {
@@ -597,11 +607,14 @@ impl NfaLayer {
                 Output::Tok(x) => SetOut::Any(x),
                 Output::Same | Output::Image(_) => continue,
             };
-            out.push(SetArc {
-                input: NO_INPUT,
-                out: o,
-                to: a.to,
-            });
+            f(
+                SetArc {
+                    input: NO_INPUT,
+                    out: o,
+                    to: a.to,
+                },
+                &a.tags,
+            );
         }
         for &(t, ai) in &st.toks {
             let a = &self.arcs[ai as usize];
@@ -617,32 +630,44 @@ impl NfaLayer {
                     x => SetOut::Any(x),
                 },
             };
-            out.push(SetArc {
-                input: t,
-                out: o,
-                to: a.to,
-            });
+            f(
+                SetArc {
+                    input: t,
+                    out: o,
+                    to: a.to,
+                },
+                &a.tags,
+            );
         }
         for &ai in &st.classes {
             let a = &self.arcs[ai as usize];
             let Input::Class(c) = a.input else { continue };
             let input = self.class_label(c, labels);
             match a.output {
-                Output::Eps => out.push(SetArc {
-                    input,
-                    out: SetOut::Eps,
-                    to: a.to,
-                }),
-                Output::Tok(x) => out.push(SetArc {
-                    input,
-                    out: SetOut::Any(x),
-                    to: a.to,
-                }),
-                Output::Same => out.push(SetArc {
-                    input,
-                    out: SetOut::Same,
-                    to: a.to,
-                }),
+                Output::Eps => f(
+                    SetArc {
+                        input,
+                        out: SetOut::Eps,
+                        to: a.to,
+                    },
+                    &a.tags,
+                ),
+                Output::Tok(x) => f(
+                    SetArc {
+                        input,
+                        out: SetOut::Any(x),
+                        to: a.to,
+                    },
+                    &a.tags,
+                ),
+                Output::Same => f(
+                    SetArc {
+                        input,
+                        out: SetOut::Same,
+                        to: a.to,
+                    },
+                    &a.tags,
+                ),
                 Output::Image(k) => {
                     let image = &self.images[k as usize];
                     let mut by: Vec<(u32, u32)> = Vec::new();
@@ -671,11 +696,14 @@ impl NfaLayer {
                             labels.acc_add(t);
                         }
                         let input = labels.acc_finish();
-                        out.push(SetArc {
-                            input,
-                            out: SetOut::Any(by[r].0),
-                            to: a.to,
-                        });
+                        f(
+                            SetArc {
+                                input,
+                                out: SetOut::Any(by[r].0),
+                                to: a.to,
+                            },
+                            &a.tags,
+                        );
                         r = e;
                     }
                 }

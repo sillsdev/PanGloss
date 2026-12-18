@@ -6,7 +6,6 @@ use std::fmt::Write as _;
 use pg_grammar::model::Grammar;
 use pg_parse::{Morpher, ParseOptions};
 
-use super::allowance::{self, Allowed, ISSUES};
 use super::features::{width, CharKind, Feature, Refusal, WidthClass};
 use super::gen::{generate, Generated, Plan};
 use super::hc::{self, Outcome, ReadoutMode, Status};
@@ -191,11 +190,6 @@ pub struct Report {
     pub per_feature: BTreeMap<Feature, FeatureCount>,
     pub kinds_drawn: BTreeSet<CharKind>,
     pub failures: Vec<String>,
-    /// In-bound grammars with the shape the allowance covers, and the analysed words asked of them.
-    pub shape_grammars: usize,
-    pub shape_words: usize,
-    /// The undecided words the allowance let through.
-    pub allowed: Vec<Allowed>,
 }
 
 impl Report {
@@ -223,19 +217,6 @@ impl Report {
             self.refusals_not_applicable
         );
         let _ = writeln!(s, "refused constructs generated: {:?}", self.loaded_refused);
-        let _ = writeln!(
-            s,
-            "allowance: {} of {} in-bound grammars have the covered shape, {} analysed words asked of them",
-            self.shape_grammars, self.inbound, self.shape_words
-        );
-        for issue in ISSUES {
-            let _ = writeln!(
-                s,
-                "allowance: {} undecided answers let through for {issue} (ceiling {})",
-                self.allowed.iter().filter(|a| a.issue == issue).count(),
-                allowance::ceiling(self.shape_grammars)
-            );
-        }
         let _ = writeln!(
             s,
             "character kinds drawn: {} of {}",
@@ -423,10 +404,6 @@ pub fn run<C: Candidate>(
         let generated_set = hc::generated_words(&morpher, reference, &generated, cfg.word_cap);
         let forms = alphabet_forms(&generated);
         let randoms = hc::random_strings(&generated, &forms, &generated_set, cfg.random_strings);
-        let shape = inbound && allowance::shape_matches(&generated);
-        if shape {
-            report.shape_grammars += 1;
-        }
         let mut words: Vec<String> = generated_set.iter().cloned().collect();
         for w in &randoms {
             let r = hc::parse(&morpher, reference, w);
@@ -463,9 +440,6 @@ pub fn run<C: Candidate>(
             }
             if analysed {
                 report.words_with_analysis += 1;
-                if shape {
-                    report.shape_words += 1;
-                }
             }
             for &mode in candidate.modes() {
                 let word_inbound = inbound && units(word) <= width::MAX_WORD_UNITS;
@@ -478,17 +452,9 @@ pub fn run<C: Candidate>(
                     (Status::Incomplete(why), _) => {
                         if word_inbound {
                             if analysed {
-                                match allowance::issue_of(why).filter(|_| shape) {
-                                    Some(issue) => report.allowed.push(Allowed {
-                                        seed,
-                                        word: word.clone(),
-                                        why: why.clone(),
-                                        issue,
-                                    }),
-                                    None => report.failures.push(format!(
-                                        "seed {seed} word {word:?} {mode:?}: in-bound word incomplete ({why})\n  {replay}"
-                                    )),
-                                }
+                                report.failures.push(format!(
+                                    "seed {seed} word {word:?} {mode:?}: in-bound word incomplete ({why})\n  {replay}"
+                                ));
                             }
                         } else {
                             report.wide_incomplete += 1;
@@ -537,16 +503,6 @@ pub fn run<C: Candidate>(
     }
     if let Some((p, t, f)) = lap.take() {
         println!("SEEDTIME {p} {} {f}", t.elapsed().as_millis());
-    }
-    for issue in ISSUES {
-        let count = report.allowed.iter().filter(|a| a.issue == issue).count();
-        let ceiling = allowance::ceiling(report.shape_grammars);
-        if count > ceiling {
-            report.failures.push(format!(
-                "allowance: {count} undecided answers for {issue} exceed the ceiling {ceiling} for {} covered grammars",
-                report.shape_grammars
-            ));
-        }
     }
     check_minimums(cfg, &mut report);
     report
