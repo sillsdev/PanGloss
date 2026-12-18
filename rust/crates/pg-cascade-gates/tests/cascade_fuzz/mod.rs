@@ -3,7 +3,6 @@
 // Some switches and candidate hooks are read only by candidates that implement them.
 #![allow(dead_code, clippy::enum_variant_names)]
 
-pub mod allowance;
 pub mod alphabet;
 pub mod features;
 pub mod gate;

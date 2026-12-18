@@ -16,13 +16,15 @@
 //! plain HC's analyses, with HC's own multiplicity. A budget stop at any stage is `Incomplete`,
 //! never a shortened answer.
 
+use std::sync::OnceLock;
+
 use pg_grammar::model::{Grammar, LexEntryId, MRuleId};
 use pg_parse::{Morpher, WordAnalysis};
 
 use crate::pin_confirm::{confirm_pin_groups, PinGroup};
 use pg_cascade::layer::Token;
 use pg_cascade::product::{Outcome, PrepassPlan, Product, ProductScratch, Request};
-use pg_cascade::readout::{self, ReadoutBudget, ReadoutMode};
+use pg_cascade::screen::{PinReadout, PinScreen, ScreenCaps};
 use pg_cascade::CascadeLayers;
 
 /// How a cascade analysis ended.
@@ -57,11 +59,15 @@ pub struct CascadeResult {
 
 pub struct CascadeAnalyzer {
     layers: CascadeLayers,
+    pin_screen: OnceLock<PinScreen>,
 }
 
 impl CascadeAnalyzer {
     pub fn new(layers: CascadeLayers) -> Self {
-        CascadeAnalyzer { layers }
+        CascadeAnalyzer {
+            layers,
+            pin_screen: OnceLock::new(),
+        }
     }
 
     pub fn layers(&self) -> &CascadeLayers {
@@ -119,42 +125,36 @@ impl CascadeAnalyzer {
                 )
             }
         };
-        let outcome = self.propose(&tokens);
-        let (graph, report) = match outcome {
-            Outcome::Incomplete { stop, .. } => {
-                return done(
-                    CascadeStatus::Incomplete(format!("{stop:?}")),
-                    ProposalNote::default(),
-                )
-            }
-            Outcome::Complete { graph, report } => (graph, report),
-        };
+        let pin = self.pin_screen.get_or_init(|| {
+            let refs = self.layers.layer_refs();
+            PinScreen::new(&refs, ScreenCaps::default())
+        });
+        let mut fork = pin.fork();
+        let refs = self.layers.layer_refs();
+        let outcome = fork.read_out(&refs, &tokens);
+        let stats = fork.stats();
         let mut note = ProposalNote {
-            states: report.states,
-            arcs: report.arcs,
+            states: stats.peak_states as u64,
+            arcs: stats.steps,
             ..ProposalNote::default()
         };
-        let groups = match readout::read_out(&graph, ReadoutBudget::default(), ReadoutMode::Single)
-        {
-            readout::Readout::Complete { groups, .. } => groups,
-            readout::Readout::Incomplete { stop, .. } => {
+        let group = match outcome {
+            PinReadout::Empty => {
+                note.empty = true;
+                return done(CascadeStatus::Complete, note);
+            }
+            PinReadout::Complete(group) => group,
+            PinReadout::Incomplete(stop) => {
                 return done(CascadeStatus::Incomplete(format!("{stop:?}")), note)
             }
-            readout::Readout::BadTag(bad) => {
+            PinReadout::BadTag(bad) => {
                 return done(CascadeStatus::Incomplete(format!("{bad:?}")), note)
             }
         };
-        if groups.is_empty() {
-            note.empty = true;
-            return done(CascadeStatus::Complete, note);
-        }
-        let pin_groups: Vec<PinGroup> = groups
-            .iter()
-            .map(|group| PinGroup {
-                roots: group.roots.iter().copied().collect(),
-                rules: group.rules.iter().copied().collect(),
-            })
-            .collect();
+        let pin_groups = vec![PinGroup {
+            roots: group.roots.iter().copied().collect(),
+            rules: group.rules.iter().copied().collect(),
+        }];
         for group in &pin_groups {
             note.roots.extend(group.roots.iter().copied());
             note.rules.extend(group.rules.iter().copied());

@@ -1022,79 +1022,18 @@ fn conformance_against_hc_in(
     t
 }
 
-/// A grammar that may leave exactly `count` words `Incomplete(reason)`, with the follow-up issue.
-struct IncompleteAllowance {
-    label: &'static str,
-    count: usize,
-    reasons: &'static [&'static str],
-}
-
-/// The analyzer's product budget is spent on these fixtures, which answer undecided and never wrong (#685, #1171, #1172, #1173); the merged truncate-morphotactic grammar spends both its step and its byte budget.
-const ALLOWED_INCOMPLETE: [IncompleteAllowance; 3] = [
-    IncompleteAllowance {
-        // Undecided: ProductBytes gau au om vrzrwrw vpx vp; ProductSteps sagu bau dh kdh hdh fdh qmo qmq m nmo xpv xpx rzrwrw xp pv px p rpv (24 in all).
-        label: "machine:edge-cases/truncate-morphotactic-copy-u",
-        count: 24,
-        reasons: &["ProductSteps", "ProductBytes"],
-    },
-    IncompleteAllowance {
-        label: "machine:edge-cases/deletion-cells-infix-compound",
-        count: 6,
-        reasons: &["ProductBytes"],
-    },
-    IncompleteAllowance {
-        label: "machine:languages/templatic-root-modification",
-        count: 6,
-        reasons: &["ProductBytes"],
-    },
-];
-
-/// The tally without the allowlisted grammars' incomplete words, each of which must be exactly as many as allowed.
-fn without_allowed_incomplete(
-    t: &ConformanceTally,
-    word_cap: Option<usize>,
-    whole_suite: bool,
-) -> Vec<String> {
-    let mut rest = t.incomplete.clone();
-    for allowed in &ALLOWED_INCOMPLETE {
-        let (mine, other): (Vec<String>, Vec<String>) = rest
-            .into_iter()
-            .partition(|line| line.starts_with(&format!("{} ", allowed.label)));
-        rest = other;
-        // A whole-suite run sees every grammar, so a stale allowance (zero words) fails too.
-        if whole_suite || !mine.is_empty() || t.admitted_labels.iter().any(|l| l == allowed.label) {
-            assert_eq!(
-                mine.len(),
-                word_cap.map_or(allowed.count, |c| c.min(allowed.count)),
-                "{}: {mine:#?}",
-                allowed.label
-            );
-            assert!(
-                mine.iter().all(|l| allowed
-                    .reasons
-                    .iter()
-                    .any(|r| l.contains(&format!("Incomplete(\"{r}\")")))),
-                "{}: {mine:#?}",
-                allowed.label
-            );
-        }
-    }
-    rest
-}
-
-fn assert_conformance_clean(t: &ConformanceTally, word_cap: Option<usize>, whole_suite: bool) {
+fn assert_conformance_clean(t: &ConformanceTally) {
     assert!(t.build_errors.is_empty(), "{:#?}", t.build_errors);
     assert!(t.lost.is_empty(), "{:#?}", t.lost);
     assert!(t.extra.is_empty(), "{:#?}", t.extra);
-    let rest = without_allowed_incomplete(t, word_cap, whole_suite);
-    assert!(rest.is_empty(), "{rest:#?}");
+    assert!(t.incomplete.is_empty(), "{:#?}", t.incomplete);
 }
 
 #[test]
 fn a_featureless_literal_target_rule_builds_and_matches_hc() {
     let t = conformance_against_hc(Some("edge-cases/featureless-target"), None, None);
     assert_eq!(t.admitted + t.refused + t.named_refusals.len(), 1, "{t:?}");
-    assert_conformance_clean(&t, None, false);
+    assert_conformance_clean(&t);
 }
 
 /// Its alpha-variable degemination rule laid its net over an alphabet of rows no segment can reach, and the product then ran past the step cap on every word; with the rows cut to the reachable ones all of them finish.
@@ -1102,7 +1041,7 @@ fn a_featureless_literal_target_rule_builds_and_matches_hc() {
 fn a_vowel_harmony_grammar_decides_every_word_and_agrees_with_hc() {
     let t = conformance_against_hc(Some("languages/suffixing-vowel-harmony"), None, None);
     assert_eq!(t.admitted, 1, "{t:?}");
-    assert_conformance_clean(&t, None, false);
+    assert_conformance_clean(&t);
     assert!(t.incomplete.is_empty(), "{:#?}", t.incomplete);
 }
 
@@ -1123,7 +1062,7 @@ fn the_overlap_fixture_builds_under_the_screen_caps_and_agrees_with_hc() {
     );
     assert_eq!(t.admitted, 1, "{t:?}");
     assert!(t.named_refusals.is_empty(), "{:#?}", t.named_refusals);
-    assert_conformance_clean(&t, None, false);
+    assert_conformance_clean(&t);
 }
 
 /// A quantified alpha rule's closure used to pass the bound of the screen's caps and refuse the build; each rule now rewrites only the rows its focus accepts, so it builds under the caps and agrees with HC.
@@ -1135,7 +1074,7 @@ fn a_quantified_alpha_rule_builds_under_the_screen_caps_and_agrees_with_hc() {
         None,
     );
     assert_eq!(t.admitted, 1, "{t:?}");
-    assert_conformance_clean(&t, Some(6), false);
+    assert_conformance_clean(&t);
 }
 
 /// One part of the conformance grammars, six words per admitted grammar; set `PG_W6_CONFORMANCE_FULL=1` for every word. The suite-wide floors on admitted grammars are checked over all parts by `rust/tools/fuzz-part-floors.py`; the parts tile the sorted suite.
@@ -1147,7 +1086,7 @@ fn run_conformance_part(range: (u64, u64)) {
         "admitted={} with_rules={} refused={} named_refusals={:?} words={}",
         t.admitted, t.with_rules, t.refused, t.named_refusals, t.words
     );
-    assert_conformance_clean(&t, word_cap, false);
+    assert_conformance_clean(&t);
     let whole = GateConfig {
         start: 0,
         seeds: FULL_SEEDS,
@@ -1177,23 +1116,6 @@ fn run_conformance_rest(lo: u64, hi: u64) {
 parts::fuzz_part_tests! {
     run_conformance_rest, parts::CONFORMANCE_REST_PARTS, "rest";
     the_cascade_agrees_with_plain_hc_on_the_conformance_grammars_rest_000_249: 0..250;
-}
-
-/// The parts run `without_allowed_incomplete` per part, which cannot see a stale entry of a grammar the suite no longer holds (a pin bump); this does.
-#[test]
-fn every_allowed_incomplete_grammar_is_in_the_suite() {
-    let labels: Vec<String> =
-        pg_conformance_fixtures::discover_scoped(pg_conformance_fixtures::ConformanceScope::All)
-            .iter()
-            .map(|f| f.label())
-            .collect();
-    for allowed in &ALLOWED_INCOMPLETE {
-        assert!(
-            labels.iter().any(|l| l == allowed.label),
-            "{} is allowed incomplete but not in the suite: remove the entry",
-            allowed.label
-        );
-    }
 }
 
 #[test]
