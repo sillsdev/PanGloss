@@ -50,6 +50,8 @@ pub(super) enum Role {
 /// The dense ids the shape tables use: stem classes by signature, roots and affixes by authored key.
 pub(super) struct ShapeIds {
     pub classes: Vec<String>,
+    /// Dense class id for each named stem class signature (`NO_CLASS_KEY` excluded).
+    pub class_ids: HashMap<String, u32>,
     pub roots: Vec<String>,
     pub affixes: Vec<String>,
     /// By morpheme ordinal.
@@ -58,12 +60,23 @@ pub(super) struct ShapeIds {
 }
 
 impl ShapeIds {
+    /// Maps a supplied root (`<entry_id>:<signature_id>`) to its dense stem class id in `classes`.
+    pub(super) fn supplied_class(&self, root: Option<&pg_parse::SuppliedRoot>) -> Option<u32> {
+        let (_, signature) = root?.realization_id.rsplit_once(':')?;
+        self.class_ids.get(signature).copied()
+    }
+
     fn of(morphemes: &[MorphemeDef], groups: &[GroupDef]) -> Result<Self, String> {
         let mut class_of_group: HashMap<usize, u32> = HashMap::new();
         let mut classes = Vec::new();
+        let mut class_ids = HashMap::new();
         for (index, def) in groups.iter().enumerate() {
             if def.kind == STEM_CLASS {
-                class_of_group.insert(index, classes.len() as u32);
+                let class_id = classes.len() as u32;
+                class_of_group.insert(index, class_id);
+                if !def.key.is_empty() {
+                    class_ids.insert(def.key.clone(), class_id);
+                }
                 classes.push(def.key.clone());
             }
         }
@@ -127,6 +140,7 @@ impl ShapeIds {
             ShapeLexicon::new(class_size, root_class, affix_slot).map_err(|e| e.to_string())?;
         Ok(Self {
             classes,
+            class_ids,
             roots,
             affixes,
             roles,

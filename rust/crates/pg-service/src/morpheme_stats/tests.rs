@@ -307,3 +307,83 @@ fn roots_no_stem_class_describes_share_one_class_with_an_ordinary_row() {
         .sum();
     assert_eq!(held, W, "fom has no stem class and vem has one");
 }
+
+fn synthetic_analysis(
+    morpheme_ids: Vec<u32>,
+    guessed: bool,
+    realization_id: Option<&str>,
+) -> pg_parse::WordAnalysis {
+    let supplied = realization_id.map(|rid| pg_parse::SuppliedRoot {
+        entry_id: "pgl_test".into(),
+        realization_id: rid.into(),
+        lexical_spelling: "x".into(),
+        gloss: String::new(),
+        syn_fs: pg_featstruct::FeatureStruct::default(),
+        mpr: pg_grammar::model::MprSet::default(),
+        stratum: pg_grammar::model::StratumId(0),
+        authority: pg_parse::RootAuthority::Supplied,
+    });
+    let morpheme_roots = morpheme_ids
+        .iter()
+        .map(|&id| (id == u32::MAX).then(|| supplied.clone()).flatten())
+        .collect();
+    pg_parse::WordAnalysis {
+        morpheme_ids,
+        morph_occurrences: Vec::new(),
+        root_morpheme_index: 0,
+        pos_id: Some(0),
+        syn_fs: pg_featstruct::FeatureStruct::default(),
+        mpr: pg_grammar::model::MprSet::default(),
+        guessed,
+        guessed_string: None,
+        guessed_pattern: None,
+        provenance: if guessed {
+            pg_parse::AnalysisProvenance::Guessed
+        } else if let Some(ref root) = supplied {
+            pg_parse::AnalysisProvenance::Supplied {
+                entry_id: root.entry_id.clone(),
+            }
+        } else {
+            pg_parse::AnalysisProvenance::Grammar
+        },
+        supplied_root: supplied,
+        morpheme_roots,
+    }
+}
+
+#[test]
+fn guessed_and_unmappable_supplied_readings_are_skipped_while_distinct_classes_split() {
+    let session = session();
+    let inventory = super::inventory::Inventory::of(session.grammar()).unwrap();
+    let sig0 = inventory.shape.classes[0].clone();
+    let sig1 = inventory.shape.classes[1].clone();
+
+    let analyses = vec![
+        // Guessed reading must never count.
+        synthetic_analysis(vec![u32::MAX], true, None),
+        // Unmappable supplied root (no realization_id, missing ':', unknown signature) must skip cleanly.
+        synthetic_analysis(vec![u32::MAX], false, None),
+        synthetic_analysis(vec![u32::MAX], false, Some("no_colon")),
+        synthetic_analysis(vec![u32::MAX], false, Some("pgl_1:sig_missing")),
+        // Two valid supplied readings with different class signatures stay distinct.
+        synthetic_analysis(vec![u32::MAX], false, Some(&format!("pgl_a:{sig0}"))),
+        synthetic_analysis(vec![u32::MAX], false, Some(&format!("pgl_b:{sig1}"))),
+        // Duplicate derivation of pgl_a:sig0 deduplicates.
+        synthetic_analysis(vec![u32::MAX], false, Some(&format!("pgl_a:{sig0}"))),
+    ];
+
+    let extracted = count::extract_readings(&inventory, &analyses);
+    assert_eq!(extracted.len(), 2, "two distinct supplied-class readings");
+    let mut classes: Vec<u32> = extracted
+        .iter()
+        .map(|s| match s {
+            count::ReadingShape::Single { class, root, .. } => {
+                assert_eq!(*root, None);
+                *class
+            }
+            _ => panic!("expected Single reading"),
+        })
+        .collect();
+    classes.sort_unstable();
+    assert_eq!(classes, vec![0, 1]);
+}

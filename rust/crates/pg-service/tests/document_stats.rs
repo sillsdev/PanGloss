@@ -2,12 +2,61 @@
 
 use std::sync::Arc;
 
+use pg_lexicon::{AddRequest, LexiconDocument};
 use pg_parse::EngineConfig;
-use pg_service::morpheme_stats::count_texts;
+use pg_service::morpheme_stats::{count_texts, SPLIT_SCALE};
 use pg_service::{
     CallCtx, CancelToken, DocumentStatsLimits, GrammarSource, LoadReport, Request, Session,
 };
 use serde_json::{json, Value};
+
+const LEXICON_TOY_XML: &str =
+    include_str!("../../../tools/fixtures/supplied-lexicon-host-smoke.xml");
+
+fn lexicon_toy_session() -> Session {
+    Session::open_hc_xml(LEXICON_TOY_XML, EngineConfig::cli()).unwrap()
+}
+
+fn lexicon_doc_with(stems: &[(&str, &str)]) -> LexiconDocument {
+    let scratch = lexicon_toy_session();
+    let lexicon = scratch.lexicon().unwrap();
+    for &(stem, sig_id) in stems {
+        let sig = lexicon
+            .catalog()
+            .signatures()
+            .iter()
+            .find(|s| s.id.as_str() == sig_id)
+            .unwrap_or_else(|| panic!("missing signature {sig_id}"))
+            .id
+            .clone();
+        lexicon
+            .add(AddRequest {
+                stem: stem.into(),
+                gloss: String::new(),
+                signatures: vec![sig],
+                expected_revision: None,
+            })
+            .unwrap();
+    }
+    lexicon.export_document()
+}
+
+fn call_op(session: &Session, op: &str, mut req: Value) -> Value {
+    req["id"] = json!("op-1");
+    req["op"] = json!(op);
+    let response = match Request::from_value(req) {
+        Ok(request) => pg_service::handle(
+            session,
+            request,
+            &CallCtx {
+                cancel: &CancelToken::new(),
+                marks: None,
+            },
+        ),
+        Err(refused) => *refused,
+    };
+    serde_json::to_value(response).unwrap()
+}
 
 fn trace_session() -> Session {
     let xml = include_str!("../../pg-parse/tests/data/trace-family.xml");
@@ -363,4 +412,274 @@ fn live_document_stats_leaves_check_suggest_and_stems_unchanged() {
     assert_eq!(run(check_req), check_before);
     assert_eq!(run(suggest_req), suggest_before);
     assert_eq!(run(parse_req), parse_before);
+}
+
+fn c1_signature_id(session: &Session) -> String {
+    let e_house = session
+        .grammar()
+        .entries
+        .iter()
+        .find(|e| session.grammar().morphemes[e.morpheme.0 as usize].xml_key == "eHouse")
+        .expect("eHouse entry exists");
+    session
+        .lexicon()
+        .unwrap()
+        .catalog()
+        .exact_for_pattern_entry(session.grammar(), e_house)
+        .expect("eHouse has a stem class")
+        .id
+        .as_str()
+        .to_string()
+}
+
+fn class_row_counts(stats: &Value, class_key: &str) -> Vec<(Vec<String>, u64)> {
+    let classes = stats["classes"].as_array().unwrap();
+    let Some(class_idx) = classes.iter().position(|c| c.as_str() == Some(class_key)) else {
+        return Vec::new();
+    };
+    let affixes = stats["affixes"].as_array().unwrap();
+    let seqs = stats["seqs"].as_array().unwrap();
+    let mut rows = Vec::new();
+    for entry in stats["classRows"].as_array().unwrap() {
+        if entry[0].as_u64() == Some(class_idx as u64) {
+            for pair in entry[1].as_array().unwrap() {
+                let seq_idx = pair[0].as_u64().unwrap() as usize;
+                let count = pair[1].as_u64().unwrap();
+                let seq_names = seqs[seq_idx]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|a| {
+                        affixes[a.as_u64().unwrap() as usize]
+                            .as_str()
+                            .unwrap()
+                            .to_string()
+                    })
+                    .collect();
+                rows.push((seq_names, count));
+            }
+        }
+    }
+    rows.sort();
+    rows
+}
+
+#[test]
+fn added_stem_recount_counts_class_and_affixes_and_removal_restores_byte_identical_stats() {
+    let session = lexicon_toy_session();
+    let sig_c1 = c1_signature_id(&session);
+    let stamp_initial = session.ready().inputs_stamp;
+
+    // 1. Open document before adding the stem: milu parses (eHouse), kalu/kalusi/unknownxyz do not.
+    let r_before = ask(
+        &session,
+        json!({
+            "documentId": "doc1",
+            "replace": "milu kalu kalusi unknownxyz",
+            "include": "stats"
+        }),
+    );
+    assert_eq!(r_before["type"], "result", "{r_before}");
+    assert_eq!(r_before["coverage"]["state"], "complete");
+    assert_eq!(r_before["coverage"]["reason"], Value::Null);
+    assert_eq!(r_before["totals"]["parsedTypes"], 1);
+    assert_eq!(r_before["totals"]["unparsedTypes"], 3);
+    let rev_before = r_before["coverage"]["revision"].clone();
+    let stats_before = r_before["stats"].clone();
+    let digest_before = stats_before["inventoryDigest"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(stats_before["roots"], json!(["eHouse"]));
+    assert_eq!(session.ready().inputs_stamp, stamp_initial);
+
+    // 2. Add stem "kalu" in C1 via `lexicon` op: updates inputsStamp, invalidates doc on next call.
+    let lex_add = call_op(
+        &session,
+        "lexicon",
+        json!({"document": lexicon_doc_with(&[("kalu", &sig_c1)])}),
+    );
+    assert_eq!(lex_add["type"], "result", "{lex_add}");
+    let stamp_with_kalu = lex_add["inputsStamp"].as_str().unwrap().to_string();
+    assert_ne!(stamp_with_kalu, stamp_initial);
+
+    // Step across multiple calls with maxChecks: 1 during recount.
+    let step1 = ask(
+        &session,
+        json!({"documentId": "doc1", "edits": [], "maxChecks": 1}),
+    );
+    assert_eq!(step1["type"], "result", "{step1}");
+    assert_eq!(step1["coverage"]["state"], "partial", "{step1}");
+    assert_eq!(step1["coverage"]["reason"], "recount", "{step1}");
+    assert_eq!(step1["coverage"]["checkedTypes"], 1);
+    assert_eq!(step1["coverage"]["pendingTypes"], 3);
+    assert_ne!(step1["coverage"]["revision"], rev_before);
+    assert_eq!(session.ready().inputs_stamp, stamp_with_kalu);
+
+    let step2 = ask(&session, json!({"documentId": "doc1", "maxChecks": 1}));
+    assert_eq!(step2["coverage"]["state"], "partial");
+    assert_eq!(step2["coverage"]["reason"], "recount");
+    assert_eq!(step2["coverage"]["checkedTypes"], 2);
+    assert_eq!(step2["coverage"]["pendingTypes"], 2);
+
+    let step3 = ask(&session, json!({"documentId": "doc1", "maxChecks": 1}));
+    assert_eq!(step3["coverage"]["state"], "partial");
+    assert_eq!(step3["coverage"]["reason"], "recount");
+    assert_eq!(step3["coverage"]["checkedTypes"], 3);
+    assert_eq!(step3["coverage"]["pendingTypes"], 1);
+
+    let step_done = ask(
+        &session,
+        json!({"documentId": "doc1", "maxChecks": 1, "include": "stats"}),
+    );
+    assert_eq!(step_done["coverage"]["state"], "complete", "{step_done}");
+    assert_eq!(step_done["coverage"]["reason"], Value::Null);
+    assert_eq!(step_done["coverage"]["pendingTypes"], 0);
+    assert_eq!(step_done["totals"]["tokens"], 4);
+    assert_eq!(step_done["totals"]["types"], 4);
+    assert_eq!(step_done["totals"]["parsedTypes"], 3);
+    assert_eq!(step_done["totals"]["unparsedTypes"], 1);
+
+    // Added stem counts into its class group & affixes without changing inventoryDigest or roots.
+    let stats_with_kalu = &step_done["stats"];
+    assert_eq!(stats_with_kalu["inventoryDigest"], digest_before);
+    assert_eq!(stats_with_kalu["roots"], json!(["eHouse"]));
+    assert_eq!(stats_with_kalu["singleReadings"], json!(3 * SPLIT_SCALE));
+    assert_eq!(
+        class_row_counts(stats_with_kalu, &sig_c1),
+        vec![
+            (vec![], 2 * SPLIT_SCALE),
+            (vec!["mrPl".to_string()], SPLIT_SCALE),
+        ]
+    );
+    let fresh_with_kalu = serde_json::to_value(
+        count_texts(&session, [&b"milu kalu kalusi unknownxyz"[..]], 1).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(stats_with_kalu, &fresh_with_kalu);
+    assert_eq!(session.ready().inputs_stamp, stamp_with_kalu);
+
+    // 3. Remove the added stem via `lexicon` op -> recount -> exact byte-for-byte restoration.
+    let lex_clear = call_op(
+        &session,
+        "lexicon",
+        json!({"document": lexicon_doc_with(&[])}),
+    );
+    assert_eq!(lex_clear["type"], "result", "{lex_clear}");
+    assert_eq!(lex_clear["inputsStamp"], stamp_initial);
+
+    let recount_zero = ask(&session, json!({"documentId": "doc1", "maxChecks": 0}));
+    assert_eq!(recount_zero["coverage"]["state"], "partial");
+    assert_eq!(recount_zero["coverage"]["reason"], "recount");
+    assert_eq!(recount_zero["coverage"]["pendingTypes"], 4);
+
+    let restored = ask(&session, json!({"documentId": "doc1", "include": "stats"}));
+    assert_eq!(restored["coverage"]["state"], "complete");
+    assert_eq!(restored["coverage"]["reason"], Value::Null);
+    assert_eq!(
+        serde_json::to_vec(&restored["stats"]).unwrap(),
+        serde_json::to_vec(&stats_before).unwrap(),
+        "removing the added stem must restore byte-identical MorphemeStats"
+    );
+    assert_eq!(session.ready().inputs_stamp, stamp_initial);
+}
+
+#[test]
+fn lexicon_add_remove_clear_and_added_stem_edits_recount_accurately() {
+    let session = lexicon_toy_session();
+    let sig_c1 = c1_signature_id(&session);
+    let stamp_initial = session.ready().inputs_stamp;
+
+    let before = ask(
+        &session,
+        json!({"documentId": "d1", "replace": "milu kalusi zzz", "include": "stats"}),
+    );
+    let stats_before_bytes = serde_json::to_vec(&before["stats"]).unwrap();
+
+    // Add via session.lexicon().add() -> triggers recount on next documentStats call.
+    let added = session
+        .lexicon()
+        .unwrap()
+        .add(AddRequest {
+            stem: "kalu".into(),
+            gloss: String::new(),
+            signatures: vec![pg_lexicon::SignatureId::parse(&sig_c1).unwrap()],
+            expected_revision: None,
+        })
+        .unwrap();
+    let mid = ask(&session, json!({"documentId": "d1", "maxChecks": 1}));
+    assert_eq!(mid["coverage"]["state"], "partial");
+    assert_eq!(mid["coverage"]["reason"], "recount");
+
+    let done = ask(&session, json!({"documentId": "d1", "include": "stats"}));
+    assert_eq!(done["coverage"]["state"], "complete");
+    assert_eq!(done["totals"]["parsedTypes"], 2);
+    assert_eq!(done["totals"]["unparsedTypes"], 1);
+    assert_eq!(
+        class_row_counts(&done["stats"], &sig_c1),
+        vec![
+            (vec![], SPLIT_SCALE),
+            (vec!["mrPl".to_string()], SPLIT_SCALE),
+        ]
+    );
+
+    // Edit out the added-stem word while stem is active: class row for mrPl disappears cleanly.
+    let edited = ask(
+        &session,
+        json!({
+            "documentId": "d1",
+            "edits": [{"removed": "kalusi", "added": ""}],
+            "include": "stats"
+        }),
+    );
+    assert_eq!(edited["coverage"]["state"], "complete");
+    assert_eq!(
+        class_row_counts(&edited["stats"], &sig_c1),
+        vec![(vec![], SPLIT_SCALE)]
+    );
+
+    // Re-add kalusi, then clear lexicon: restores exact initial stats.
+    ask(
+        &session,
+        json!({"documentId": "d1", "edits": [{"removed": "", "added": "kalusi"}]}),
+    );
+    session
+        .lexicon()
+        .unwrap()
+        .remove(pg_lexicon::RemoveRequest {
+            id: added.value.id,
+            expected_revision: None,
+        })
+        .unwrap();
+    let after_remove = ask(&session, json!({"documentId": "d1", "include": "stats"}));
+    assert_eq!(
+        serde_json::to_vec(&after_remove["stats"]).unwrap(),
+        stats_before_bytes
+    );
+
+    // Adding again then calling clear() also triggers recount and restores exact initial stats.
+    session
+        .lexicon()
+        .unwrap()
+        .add(AddRequest {
+            stem: "kalu".into(),
+            gloss: String::new(),
+            signatures: vec![pg_lexicon::SignatureId::parse(&sig_c1).unwrap()],
+            expected_revision: None,
+        })
+        .unwrap();
+    ask(&session, json!({"documentId": "d1"}));
+    session
+        .lexicon()
+        .unwrap()
+        .clear(pg_lexicon::ExpectedRevision {
+            expected_revision: None,
+        })
+        .unwrap();
+    let after_clear = ask(&session, json!({"documentId": "d1", "include": "stats"}));
+    assert_eq!(
+        serde_json::to_vec(&after_clear["stats"]).unwrap(),
+        stats_before_bytes
+    );
+    assert_eq!(session.ready().inputs_stamp, stamp_initial);
 }

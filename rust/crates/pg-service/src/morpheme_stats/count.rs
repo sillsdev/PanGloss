@@ -15,27 +15,41 @@ use crate::Session;
 /// A word of the texts: how often it occurs in each text it is in, by text index.
 pub(super) type Occurrences = Vec<(usize, u64)>;
 
-/// One distinct reading of a word: its morphemes in order and its part of speech ordinal.
-pub(super) type Reading = (Vec<u32>, Option<u32>);
-
 /// What a word's parse is worth to the counts.
 pub(super) enum Parsed {
-    Readings(Vec<Reading>),
+    Readings(Vec<ReadingShape>),
     Unparsed,
     /// A work or memory bound stopped the search, so it says nothing either way.
     Incomplete,
 }
 
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct ReadingKey<'a> {
+    morpheme_ids: &'a [u32],
+    pos_id: Option<u32>,
+    supplied_ids: Vec<&'a str>,
+}
+
 /// Filters, sorts, and deduplicates structured analyses into the distinct readings counted by morpheme stats.
-pub(super) fn extract_readings(structured: &[pg_parse::WordAnalysis]) -> Vec<Reading> {
-    let mut readings: Vec<Reading> = structured
+pub(super) fn extract_readings(
+    inventory: &Inventory,
+    structured: &[pg_parse::WordAnalysis],
+) -> Vec<ReadingShape> {
+    let mut readings: Vec<(ReadingKey<'_>, ReadingShape)> = structured
         .iter()
-        .filter(|a| !a.guessed && !a.morpheme_ids.contains(&u32::MAX))
-        .map(|a| (a.morpheme_ids.clone(), a.pos_id))
+        .filter_map(|analysis| {
+            let (supplied_ids, shape) = classify_analysis(inventory, analysis)?;
+            let key = ReadingKey {
+                morpheme_ids: &analysis.morpheme_ids,
+                pos_id: analysis.pos_id,
+                supplied_ids,
+            };
+            Some((key, shape))
+        })
         .collect();
-    readings.sort();
-    readings.dedup();
-    readings
+    readings.sort_by(|a, b| a.0.cmp(&b.0));
+    readings.dedup_by(|a, b| a.0 == b.0);
+    readings.into_iter().map(|(_, shape)| shape).collect()
 }
 
 /// Classified shape of one reading against the grammar's inventory.
@@ -49,26 +63,49 @@ pub(super) enum ReadingShape {
     Compound,
 }
 
-/// Resolves one reading's morpheme ids into a single-root shape, compound reading, or empty reading.
-pub(super) fn classify_reading(inventory: &Inventory, ids: &[u32]) -> ReadingShape {
-    let mut roots = Vec::new();
+/// Resolves one analysis into its supplied root ids and classified shape, skipping guessed or unmappable supplied-root readings.
+fn classify_analysis<'a>(
+    inventory: &Inventory,
+    analysis: &'a pg_parse::WordAnalysis,
+) -> Option<(Vec<&'a str>, ReadingShape)> {
+    if analysis.guessed {
+        return None;
+    }
+    let mut roots: Vec<(Option<u32>, u32)> = Vec::new();
     let mut affixes = Vec::new();
-    for &id in ids {
+    let mut supplied_ids = Vec::new();
+    for (index, &id) in analysis.morpheme_ids.iter().enumerate() {
+        if id == u32::MAX {
+            let supplied = analysis
+                .morpheme_roots
+                .get(index)
+                .and_then(Option::as_ref)
+                .or(analysis.supplied_root.as_ref());
+            let class = inventory.shape.supplied_class(supplied)?;
+            let realization_id = supplied
+                .expect("supplied_class requires a SuppliedRoot")
+                .realization_id
+                .as_str();
+            supplied_ids.push(realization_id);
+            roots.push((None, class));
+            continue;
+        }
         match inventory.shape.roles.get(id as usize) {
-            Some(Role::Root { id, class }) => roots.push((*id, *class)),
+            Some(Role::Root { id, class }) => roots.push((Some(*id), *class)),
             Some(Role::Affix(id)) => affixes.push(*id),
             None => {}
         }
     }
-    match roots.as_slice() {
+    let shape = match roots.as_slice() {
         [] => ReadingShape::Empty,
         [(root, class)] => ReadingShape::Single {
             class: *class,
-            root: Some(*root),
+            root: *root,
             affixes,
         },
         _ => ReadingShape::Compound,
-    }
+    };
+    Some((supplied_ids, shape))
 }
 
 /// Credits one classified reading's units to `shape`.
@@ -107,7 +144,7 @@ impl Tally {
     }
 }
 
-fn parse(session: &Session, word: &str) -> Parsed {
+fn parse(session: &Session, inventory: &Inventory, word: &str) -> Parsed {
     let morpher = session.parse_morpher();
     let options = ParseOptions::default();
     let attempt = |text: &str| {
@@ -117,7 +154,7 @@ fn parse(session: &Session, word: &str) -> Parsed {
             || outcome.capture_capped
             || outcome.word_mem_capped
             || outcome.timed_out;
-        let readings = extract_readings(&outcome.structured);
+        let readings = extract_readings(inventory, &outcome.structured);
         (readings, stopped)
     };
     // As `check` does: the lowercase form is tried when the written one has no reading, stopped or not.
@@ -156,7 +193,7 @@ fn count_word(
     let types = o.len() as u64;
     tally.totals.tokens += tokens;
     tally.totals.types += types;
-    let readings = match parse(session, word) {
+    let readings = match parse(session, inventory, word) {
         Parsed::Incomplete => {
             tally.totals.incomplete_types += types;
             return;
@@ -168,14 +205,9 @@ fn count_word(
         Parsed::Readings(readings) => readings,
     };
     tally.totals.parsed_types += types;
-    for ((ids, _), share) in readings.iter().zip(shares(readings.len())) {
-        credit(&mut tally.shape, inventory, ids, types * share);
+    for (reading, share) in readings.iter().zip(shares(readings.len())) {
+        credit_reading(&mut tally.shape, reading, types * share);
     }
-}
-
-/// Adds one reading's morphemes in order: one root is a single reading, more are a compound.
-fn credit(shape: &mut ShapeCounts, inventory: &Inventory, ids: &[u32], units: u64) {
-    credit_reading(shape, &classify_reading(inventory, ids), units);
 }
 
 /// Counts every word, on `threads` threads that each take the next word in sorted order; the sums do not depend on which.
