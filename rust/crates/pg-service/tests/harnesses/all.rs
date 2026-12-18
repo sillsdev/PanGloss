@@ -36,6 +36,8 @@ mod suggest_marks;
 mod suggest_order_golden;
 #[path = "../suggest_weights.rs"]
 mod suggest_weights;
+#[path = "../templates.rs"]
+mod templates;
 #[path = "../transcripts.rs"]
 mod transcripts;
 #[path = "../verdict.rs"]

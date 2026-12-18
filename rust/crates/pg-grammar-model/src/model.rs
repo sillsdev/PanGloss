@@ -126,7 +126,7 @@ pub use skipped::{
     SkippedAllomorphPart, SkippedClassMember, SkippedCompoundOption, SkippedPatternNode,
 };
 
-pub use crate::syn_pos::SynFeatureSystem;
+pub use crate::syn_pos::{PosInfo, SynFeatureSystem};
 
 #[derive(Debug)]
 pub struct SynFeature {
@@ -1067,6 +1067,8 @@ pub struct Grammar {
     pub representative_msas: std::collections::BTreeMap<String, String>,
     /// Each authored sense GUID mapped to the entry GUID that owns it and the MSA GUID it points at (`LexSense.MorphoSyntaxAnalysisRA`), so a request can address a sense. Empty for a grammar with no authored senses (HC XML). A sense with no MSA is absent.
     pub sense_msas: std::collections::BTreeMap<String, (String, String)>,
+    /// Non-empty authored gloss per sense GUID in the default analysis writing system, parallel to `sense_msas`. Empty for HC XML grammars.
+    pub sense_glosses: std::collections::BTreeMap<String, String>,
     /// The `guessRoot` argument the project's host passes to C# `Morpher.ParseWord`. FieldWorks reads it from `<HC><GuessRoots>` (default `true`); `<HermitCrabInput>` XML cannot carry it, and the C# `hc` tool parses with `guessRoot = false`, so it is `false` there.
     pub guess_roots: bool,
     /// Kinds of source object the compiler rejected, so a reader knows a reference to a class, environment, feature or rule may have been dropped rather than never made. Empty for HC XML, which records its drops in the `skipped_*` fields.

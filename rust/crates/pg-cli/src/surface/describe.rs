@@ -189,6 +189,7 @@ pub(super) fn interfaces() -> InterfacesDescribe {
                 "segment": pg_service::ops::segment::describe(),
             "check": pg_service::ops::check::describe(),
                 "suggest": pg_service::ops::suggest::describe(),
+                "templates": pg_service::ops::templates::describe(),
                 "stems": pg_service::ops::stems::describe(),
                 "lexicon": pg_service::ops::lexicon::describe(),
                 "wordLists": pg_service::ops::word_lists::describe(),

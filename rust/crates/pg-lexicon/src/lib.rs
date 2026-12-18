@@ -16,8 +16,8 @@ pub use overrides::active_override_ids;
 pub use runtime::*;
 pub use shape::validate_shape;
 pub use signature::{
-    AuthoredRef, CanonicalFeature, CanonicalFeatureValue, ClassCatalog, ClassInfo, ClassPart,
-    ClassPartKind, ClassSignature, ResolvedSignature, SignatureId,
+    resolve_features, AuthoredRef, CanonicalFeature, CanonicalFeatureValue, ClassCatalog,
+    ClassInfo, ClassPart, ClassPartKind, ClassSignature, ResolvedSignature, SignatureId,
 };
 pub use stem_shape::StemShape;
 pub use store::*;

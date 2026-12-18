@@ -1,0 +1,1 @@
+- Add the read-only `templates` serve op returning inflectional templates (including inherited templates), ordered slots, and affix senses for a part of speech (#1309).

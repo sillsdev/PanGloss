@@ -4,6 +4,25 @@ use pg_featstruct::FeatId;
 
 use crate::model::SynFeature;
 
+/// Authored metadata for one part of speech, parallel to the POS feature's symbols (`bit` index).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PosInfo {
+    /// Symbol bit index in `SynFeatureSystem::pos`.
+    pub bit: u32,
+    /// FieldWorks `PartOfSpeech.Guid`; `None` for HC XML, whose POS elements carry only a local `id`.
+    pub guid: Option<String>,
+    /// Authored identifier (FieldWorks GUID or HC XML `id` attribute).
+    pub id: String,
+    /// Authored full name (`PartOfSpeech.Name`), when present.
+    pub name: Option<String>,
+    /// Authored abbreviation (`PartOfSpeech.Abbreviation` for FieldWorks; `<Name>` for HC XML).
+    pub abbreviation: String,
+    /// Parent POS symbol bit index, when this POS is a subcategory.
+    pub parent_bit: Option<u32>,
+    /// Parent POS GUID, when this POS is a FieldWorks subcategory.
+    pub parent_guid: Option<String>,
+}
+
 /// The syntactic feature system: POS plus the head and foot complex features.
 #[derive(Debug)]
 pub struct SynFeatureSystem {
@@ -17,6 +36,8 @@ pub struct SynFeatureSystem {
     pub foot: Option<pg_featstruct::FeatId>,
     /// Ids of the POS symbols that are GOLD ProperNoun or under one; empty without catalog ids.
     proper_noun_pos: Vec<String>,
+    /// Authored metadata for each POS symbol, indexed by symbol bit when populated.
+    pos_info: Vec<PosInfo>,
 }
 
 impl SynFeatureSystem {
@@ -27,13 +48,44 @@ impl SynFeatureSystem {
         head: Option<FeatId>,
         foot: Option<FeatId>,
     ) -> Self {
+        let pos_info = match features.get(pos.0 as usize).map(|f| &f.kind) {
+            Some(crate::model::SynFeatureKind::Symbolic { symbols, .. }) => symbols
+                .iter()
+                .enumerate()
+                .map(|(i, (id, label))| PosInfo {
+                    bit: i as u32,
+                    guid: None,
+                    id: id.clone(),
+                    name: (!label.is_empty()).then(|| label.clone()),
+                    abbreviation: if label.is_empty() {
+                        id.clone()
+                    } else {
+                        label.clone()
+                    },
+                    parent_bit: None,
+                    parent_guid: None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
         Self {
             features,
             pos,
             head,
             foot,
             proper_noun_pos: Vec::new(),
+            pos_info,
         }
+    }
+
+    /// Records the authored metadata for each POS symbol.
+    pub fn set_pos_info(&mut self, info: Vec<PosInfo>) {
+        self.pos_info = info;
+    }
+
+    /// Authored metadata for the POS symbols, parallel to `features[pos].kind` symbols when populated.
+    pub fn pos_info(&self) -> &[PosInfo] {
+        &self.pos_info
     }
 
     /// Records the ids of the POS symbols that are GOLD ProperNoun or under one.

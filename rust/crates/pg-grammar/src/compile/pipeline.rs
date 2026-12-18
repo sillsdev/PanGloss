@@ -326,6 +326,25 @@ pub(crate) fn compile_project_recording_with(
         }
     }
 
+    let default_analysis_ws = snapshot
+        .project
+        .analysis_writing_systems
+        .first()
+        .map(String::as_str);
+    let sense_glosses: BTreeMap<String, String> = snapshot
+        .lexicon
+        .entries
+        .iter()
+        .flat_map(|entry| {
+            entry.senses.iter().filter_map(|sense| {
+                sense.msa.as_ref()?;
+                let gloss =
+                    super::snapshot_text::best_ws(&sense.gloss, default_analysis_ws)?.trim();
+                (!gloss.is_empty()).then(|| (sense.guid.clone(), gloss.to_string()))
+            })
+        })
+        .collect();
+
     let mut grammar = Grammar {
         name: Some(snapshot.project.name.clone()),
         phon_features,
@@ -379,6 +398,7 @@ pub(crate) fn compile_project_recording_with(
                 })
             })
             .collect(),
+        sense_glosses,
         guess_roots: snapshot.morphology.parser_parameters.guess_roots,
     };
 

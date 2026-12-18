@@ -471,7 +471,8 @@ fn resolve_pos(grammar: &Grammar, fs: &FeatureStruct) -> Result<Option<AuthoredR
     }))
 }
 
-fn resolve_features(
+/// Resolves the entries of a syntactic `FeatureStruct` into sorted [`CanonicalFeature`] values.
+pub fn resolve_features(
     grammar: &Grammar,
     fs: &FeatureStruct,
 ) -> Result<Vec<CanonicalFeature>, String> {

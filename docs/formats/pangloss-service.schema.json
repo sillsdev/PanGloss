@@ -2,6 +2,56 @@
   "$schema": "https://json-schema.org/draft-07/schema",
   "additionalProperties": false,
   "definitions": {
+    "AffixEntry": {
+      "description": "One inflectional affix sense in a template slot.",
+      "properties": {
+        "entryGuid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "features": {
+          "items": {
+            "$ref": "#/definitions/CanonicalFeature"
+          },
+          "type": "array"
+        },
+        "forms": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "gloss": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "msaGuid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ruleId": {
+          "type": "string"
+        },
+        "senseGuid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ruleId",
+        "forms",
+        "features"
+      ],
+      "type": "object"
+    },
     "AllomorphEntry": {
       "description": "One allomorph of the morpheme.",
       "properties": {
@@ -181,6 +231,23 @@
           "properties": {
             "op": {
               "const": "suggest",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/TemplatesAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "templates",
               "type": "string"
             }
           },
@@ -3055,6 +3122,31 @@
       ],
       "type": "string"
     },
+    "PosEntry": {
+      "description": "Resolved part of speech for a `templates` query.",
+      "properties": {
+        "abbreviation": {
+          "type": "string"
+        },
+        "guid": {
+          "description": "FieldWorks `PartOfSpeech.Guid`; omitted for HC XML grammars.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "abbreviation"
+      ],
+      "type": "object"
+    },
     "Ready": {
       "description": "The first line of a session. Hosts gate on `capabilities`, and check `schema` and `schemaVersion` before anything else.",
       "properties": {
@@ -4016,6 +4108,69 @@
           "required": [
             "op",
             "word",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A `templates` request: optionally filter inflectional templates to those applicable to `pos` (including inherited templates).",
+          "properties": {
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "templates",
+              "type": "string"
+            },
+            "pos": {
+              "default": null,
+              "description": "Part of speech to query (FieldWorks GUID, abbreviation, or name, case-insensitively). Omit or send `null` for all inflectional templates.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
             "id"
           ],
           "type": "object"
@@ -5361,6 +5516,48 @@
         }
       ]
     },
+    "SlotEntry": {
+      "description": "One slot in an inflectional template.",
+      "properties": {
+        "affixes": {
+          "items": {
+            "$ref": "#/definitions/AffixEntry"
+          },
+          "type": "array"
+        },
+        "guid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "zone": {
+          "$ref": "#/definitions/SlotZone"
+        }
+      },
+      "required": [
+        "name",
+        "optional",
+        "zone",
+        "affixes"
+      ],
+      "type": "object"
+    },
+    "SlotZone": {
+      "description": "Which side of the stem a template slot attaches on.",
+      "enum": [
+        "prefix",
+        "suffix",
+        "unspecified"
+      ],
+      "type": "string"
+    },
     "Source": {
       "description": "Which kind of resource answered a check: the language's one spelling source.",
       "oneOf": [
@@ -6454,6 +6651,61 @@
       "required": [
         "surface",
         "derivations"
+      ],
+      "type": "object"
+    },
+    "TemplateEntry": {
+      "description": "One inflectional affix template.",
+      "properties": {
+        "final": {
+          "type": "boolean"
+        },
+        "guid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "slots": {
+          "items": {
+            "$ref": "#/definitions/SlotEntry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "final",
+        "slots"
+      ],
+      "type": "object"
+    },
+    "TemplatesAnswer": {
+      "description": "The answer to `templates`.",
+      "properties": {
+        "pos": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PosEntry"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The matched part of speech when `pos` was supplied; omitted otherwise."
+        },
+        "templates": {
+          "items": {
+            "$ref": "#/definitions/TemplateEntry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "templates"
       ],
       "type": "object"
     },

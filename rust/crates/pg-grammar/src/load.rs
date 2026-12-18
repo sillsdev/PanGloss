@@ -743,7 +743,6 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
     let ro_dropped_parts = ro.dropped_parts.take();
     let ro_dropped_compound_options = ro.dropped_compound_options.take();
     let (phon_features, char_tables) = phon.into_parts();
-
     let mut grammar = Grammar {
         name: lang.text_of("Name").map(str::to_string),
         phon_features,
@@ -778,6 +777,7 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
         merge_equivalent_analyses: true,
         representative_msas: Default::default(),
         sense_msas: Default::default(),
+        sense_glosses: Default::default(),
         guess_roots: false,
     };
     grammar.shrink_to_fit();

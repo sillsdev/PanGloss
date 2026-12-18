@@ -20,6 +20,7 @@ use crate::ops::screen::{ScreenAnswer, ScreenRequest};
 use crate::ops::segment::{SegmentAnswer, SegmentRequest};
 use crate::ops::stems::{StemsBody, StemsRequest};
 use crate::ops::suggest::{SuggestAnswer, SuggestRequest};
+use crate::ops::templates::{TemplatesAnswer, TemplatesRequest};
 use crate::ops::word_lists::{WordListsAnswer, WordListsRequest};
 
 /// The contract's `schema` id.
@@ -61,6 +62,7 @@ pub enum Op {
     Segment(SegmentRequest),
     Check(CheckRequest),
     Suggest(SuggestRequest),
+    Templates(TemplatesRequest),
     Stems(StemsRequest),
     Lexicon(LexiconRequest),
     WordLists(WordListsRequest),
@@ -123,6 +125,7 @@ impl Op {
         "segment",
         "check",
         "suggest",
+        "templates",
         "stems",
         "lexicon",
         "wordLists",
@@ -146,6 +149,7 @@ impl Op {
             Self::Segment(_) => "segmenter panicked; see stderr",
             Self::Check(_) => "checker panicked; see stderr",
             Self::Suggest(_) => "suggester panicked; see stderr",
+            Self::Templates(_) => "templates panicked; see stderr",
             Self::Stems(_) => "stem proposer panicked; see stderr",
             Self::Lexicon(_) => "lexicon replacement panicked; see stderr",
             Self::WordLists(_) => "word lists replacement panicked; see stderr",
@@ -178,6 +182,7 @@ impl Op {
             "segment" => Self::Segment(read(fields)?),
             "check" => Self::Check(read(fields)?),
             "suggest" => Self::Suggest(read(fields)?),
+            "templates" => Self::Templates(read(fields)?),
             "stems" => Self::Stems(read(fields)?),
             "lexicon" => Self::Lexicon(read(fields)?),
             "wordLists" => Self::WordLists(read(fields)?),
@@ -383,6 +388,7 @@ pub enum AnswerBody {
     Segment(SegmentAnswer),
     Check(CheckAnswer),
     Suggest(SuggestAnswer),
+    Templates(TemplatesAnswer),
     Stems(StemsBody),
     Lexicon(LexiconAnswer),
     WordLists(WordListsAnswer),

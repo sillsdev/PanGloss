@@ -390,6 +390,7 @@ function Get-TestSourceCrateSpecs {
             'suggest_marks.rs'
             'suggest_order_golden.rs'
             'suggest_weights.rs'
+            'templates.rs'
             'transcripts.rs'
             'verdict.rs'
             'word_lists.rs'

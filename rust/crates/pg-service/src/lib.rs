@@ -163,6 +163,9 @@ pub fn handle_framed(
             Op::Suggest(suggest) => {
                 ops::suggest::run(session, &suggest, bounds).map(AnswerBody::Suggest)
             }
+            Op::Templates(templates) => {
+                ops::templates::run(session, &templates, bounds).map(AnswerBody::Templates)
+            }
             Op::Stems(stems) => ops::stems::run(session, &stems, bounds).map(AnswerBody::Stems),
             Op::Lexicon(lexicon) => {
                 ops::lexicon::run(session, &lexicon, bounds).map(AnswerBody::Lexicon)
