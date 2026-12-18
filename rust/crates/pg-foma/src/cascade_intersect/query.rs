@@ -659,7 +659,8 @@ pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> R
         (None, None)
     };
     let head = if status == MemberStatus::Followed {
-        head_split(g, &classes, &mark, &rules_marked)
+        let active_rules = narrow_null_rules(g, &mut mark, &rules_marked);
+        head_split(g, &classes, &mark, &active_rules)
     } else {
         None
     };
@@ -674,6 +675,35 @@ pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> R
         env_gate_wide,
         head,
     }
+}
+
+/// Replaces each null-only rule tag in `mark` with `Direct(r) ∪ EnteringRules(r)` when narrower than `g.entries.len()`.
+fn narrow_null_rules(g: &Grammar, mark: &mut MarkSpec, rules_marked: &[u32]) -> Vec<u32> {
+    let mut active: std::collections::BTreeSet<u32> = rules_marked.iter().copied().collect();
+    let replacements: Vec<(
+        u32,
+        std::collections::BTreeSet<u32>,
+        std::collections::BTreeSet<u32>,
+    )> = rules_marked
+        .iter()
+        .copied()
+        .filter(|&r| reach::is_null_rule(g, &g.mrules[r as usize]))
+        .filter_map(|r| reach::resolve_null_rule(g, r).map(|(e, rs)| (r, e, rs)))
+        .collect();
+    for (r, _, _) in &replacements {
+        mark.tags.remove(&Tag::rule(*r));
+        active.remove(r);
+    }
+    for (_, entries, rules) in replacements {
+        for ei in entries {
+            mark.tags.insert(Tag::root(ei));
+        }
+        for ri in rules {
+            mark.tags.insert(Tag::rule(ri));
+            active.insert(ri);
+        }
+    }
+    active.into_iter().collect()
 }
 
 /// Splits `mark` into its compounding rules and the rest when some root cannot head them.
