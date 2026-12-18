@@ -130,6 +130,9 @@ The file is checked by [pangloss-screen-queries.schema.json](../pangloss-screen-
 | `natural-class` | PhNaturalClass GUID | every entry and morphological rule with a class reference in an allomorph environment, an affix or compounding input pattern or an output context (nested contexts included) |
 | `environment` | PhEnvironment GUID | the owners (entries, affix and clitic rules) of every built pass from that GUID, whichever side of the environment became an `EnvironmentDef` and whichever went into the input pattern (a suffix's left side, a prefix's right side, an infix position, a circumfix's inner sides) |
 | `feature` | MPR feature GUID (exception feature, inflection class, entry inflection type), or syntactic feature or value GUID | MPR: every entry, affix allomorph and compounding rule or subrule whose required, excluded, output or entry set holds the bit. Syntactic: every entry, rule, allomorph and compounding rule whose feature structure names the feature (nested included), the entries and rules that use a stem name whose regions name it, and rules that list it as obligatory |
+| `template` | MoInflAffixTemplate GUID | `Direct(t) ∪ EnteringRules(t)`: every root/non-head entry up through the template's stratum whose syntactic features unify with `t.required_syn_fs`, plus every morphological rule in strata up through `t`'s stratum that can transition a reachable syntactic state outside `t.required_syn_fs` into `t.required_syn_fs` (with a sound `out`-based fallback if the closure hits 4096 states) |
+| `slot` | MoInflAffixSlot GUID | the union of `Direct(t) ∪ EnteringRules(t)` over every active template `t` that hosts the slot |
+| `category`, `part-of-speech` | PartOfSpeech GUID (or HC XML `PartOfSpeech/@id`) | `Direct(p) ∪ EnteringRules(p)` over `p` and all its descendant subcategories, plus rules and phonological subrules whose required POS is a non-empty subset of `p` and its descendants |
 
 Ids resolve through the source GUIDs the compiler keeps (`LexEntryDef.source_guid`,
 `MorphemeInfo.source_msa_guid` and `source_infl_type_guid`, `CompoundingRuleDef.source_guid`), never through
@@ -198,9 +201,7 @@ Two classes that share a name are `mark.reference-unresolved` for `natural-class
 patterns resolve a class by name, the first of equal names winning, so an edit can move a reference to a class that
 was not queried.
 
-Kinds PanGloss knows and does not follow answer `mark.unfollowable.<name>`: `template` and `slot`
-(`template-structure`), `stratum`, `character-table` and `phoneme` (`alphabet`), `category` and
-`part-of-speech` (`category`). Any other kind is `mark.unknown-kind`; an
+Kinds PanGloss knows and does not follow answer `mark.unfollowable.<name>`: `stratum`, `character-table` and `phoneme` (`alphabet`). Any other kind is `mark.unknown-kind`; an
 unknown kind is never a `bad_request`, so a new kind needs no schema change. A kind whose object can change
 acceptance without any referrer in the derivation is refused, never marked as an empty set.
 

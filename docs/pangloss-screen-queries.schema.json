@@ -51,7 +51,7 @@
         "kind": {
           "type": "string",
           "minLength": 1,
-          "description": "Open: `root`, `affix`, `compound-rule`, `compound-default`, `phon-rule`, `natural-class`, `environment`, `feature` and any other string, which is answered `mark.unknown-kind`."
+          "description": "Open: `root`, `affix`, `compound-rule`, `compound-default`, `phon-rule`, `natural-class`, `environment`, `feature`, `template`, `slot`, `category`, `part-of-speech` and any other string, which is answered `mark.unknown-kind`."
         },
         "id": {
           "type": "string",
@@ -66,7 +66,7 @@
         "required": ["kind"],
         "properties": {
           "kind": {
-            "enum": ["root", "affix", "compound-rule", "phon-rule", "natural-class", "environment", "feature"]
+            "enum": ["root", "affix", "compound-rule", "phon-rule", "natural-class", "environment", "feature", "template", "slot", "category", "part-of-speech"]
           }
         }
       },

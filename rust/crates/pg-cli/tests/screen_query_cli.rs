@@ -240,6 +240,7 @@ fn a_refused_member_refuses_the_whole_query() {
     let dir = tempfile::tempdir().unwrap();
     let text = queries(json!([
         {"name": "kind", "objects": [obj("root", "entry0"), obj("flux-capacitor", "x")]},
+        {"name": "stratum", "objects": [obj("stratum", "s")]},
         {"name": "tmpl", "objects": [obj("template", "t")]},
         {"name": "kindid", "objects": [obj("root", "affix")]},
         {"name": "wrongid", "objects": [{"kind": "compound-default", "id": "g"}]},
@@ -249,7 +250,8 @@ fn a_refused_member_refuses_the_whole_query() {
     let s = summary(dir.path());
     let cases = [
         ("kind", "mark.unknown-kind"),
-        ("tmpl", "mark.unfollowable.template-structure"),
+        ("stratum", "mark.unfollowable.stratum"),
+        ("tmpl", "mark.unknown-id"),
         ("kindid", "mark.kind-mismatch"),
         ("wrongid", "mark.unexpected-id"),
     ];
@@ -267,7 +269,7 @@ fn a_refused_member_refuses_the_whole_query() {
     let mix = query_summary(&s, "kind");
     assert_eq!(mix["members"][0]["status"], "followed");
     assert_eq!(mix["members"][1]["status"], "refused");
-    assert_eq!(s["queriesRefused"], 4);
+    assert_eq!(s["queriesRefused"], 5);
 }
 
 #[test]

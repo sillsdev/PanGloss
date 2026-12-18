@@ -2088,3 +2088,453 @@ fn soundness_compound_non_head_pos_marks_the_compound_rule() {
         uses: |p, _| reading_forms(p).iter().any(|r| r.len() >= 2),
     });
 }
+
+mod template_category_mutations {
+    use pg_snapshot::feature::FeatureSystems;
+    use pg_snapshot::lexicon::{Allomorph, LexEntry, Lexicon, Msa, Sense};
+    use pg_snapshot::morphology::{AffixSlot, AffixTemplate, MorphType, Morphology, PartOfSpeech};
+    use pg_snapshot::phonology::{BoundaryMarker, Phoneme, Phonology};
+    use pg_snapshot::project::Project;
+    use pg_snapshot::{Snapshot, WsForm};
+    use serde_json::{json, Value};
+    use std::path::Path;
+    use std::process::Command;
+
+    use super::{row_answer, BIN};
+
+    const POS_N: &str = "00000000-0000-0000-0000-000000000010";
+    const POS_V: &str = "00000000-0000-0000-0000-000000000020";
+    const POS_TV: &str = "00000000-0000-0000-0000-000000000021";
+    const SLOT_N: &str = "00000000-0000-0000-0000-000000000030";
+    const SLOT_V: &str = "00000000-0000-0000-0000-000000000040";
+    const TMPL_N: &str = "00000000-0000-0000-0000-000000000050";
+    const TMPL_V: &str = "00000000-0000-0000-0000-000000000060";
+
+    fn ws(form: &str) -> WsForm {
+        WsForm {
+            ws: "sen".to_string(),
+            form: form.to_string(),
+        }
+    }
+
+    fn phoneme(rep: &str) -> Phoneme {
+        Phoneme {
+            guid: format!("00000000-0000-0000-0000-ph00000000{rep}"),
+            name: rep.to_string(),
+            representations: vec![ws(rep)],
+            features: None,
+            basic_ipa_symbol: None,
+        }
+    }
+
+    fn allomorph(guid: &str, morph_type: MorphType, form: &str) -> Allomorph {
+        Allomorph {
+            guid: guid.to_string(),
+            morph_type,
+            is_abstract: false,
+            forms: vec![ws(form)],
+            environments: Vec::new(),
+            positions: Vec::new(),
+            stem_name: None,
+            inflection_classes: Vec::new(),
+            ms_env_features: None,
+            ms_env_part_of_speech: None,
+            process: None,
+        }
+    }
+
+    fn stem(guid: &str, pos: &str, form: &str) -> LexEntry {
+        let msa = format!("{guid}-msa");
+        LexEntry {
+            guid: guid.to_string(),
+            citation_form: vec![ws(form)],
+            lexeme_morph_type: MorphType::Stem,
+            allomorphs: vec![allomorph(&format!("{guid}-allo"), MorphType::Stem, form)],
+            msas: vec![Msa::Stem {
+                guid: msa.clone(),
+                part_of_speech: Some(pos.to_string()),
+                inflection_class: None,
+                features: None,
+                exception_features: Vec::new(),
+                from_parts_of_speech: Vec::new(),
+                slots: Vec::new(),
+            }],
+            senses: vec![Sense {
+                guid: format!("{guid}-sense"),
+                gloss: vec![WsForm {
+                    ws: "en".to_string(),
+                    form: guid.to_string(),
+                }],
+                definition: Vec::new(),
+                msa: Some(msa),
+            }],
+            entry_refs: Vec::new(),
+        }
+    }
+
+    fn infl(guid: &str, pos: &str, slot: &str, form: &str) -> LexEntry {
+        let msa = format!("{guid}-msa");
+        LexEntry {
+            guid: guid.to_string(),
+            citation_form: vec![ws(form)],
+            lexeme_morph_type: MorphType::Suffix,
+            allomorphs: vec![allomorph(&format!("{guid}-allo"), MorphType::Suffix, form)],
+            msas: vec![Msa::Inflectional {
+                guid: msa.clone(),
+                part_of_speech: Some(pos.to_string()),
+                slots: vec![slot.to_string()],
+                features: None,
+                exception_features: Vec::new(),
+            }],
+            senses: vec![Sense {
+                guid: format!("{guid}-sense"),
+                gloss: vec![WsForm {
+                    ws: "en".to_string(),
+                    form: guid.to_string(),
+                }],
+                definition: Vec::new(),
+                msa: Some(msa),
+            }],
+            entry_refs: Vec::new(),
+        }
+    }
+
+    fn deriv(guid: &str, from_pos: &str, to_pos: &str, form: &str) -> LexEntry {
+        let msa = format!("{guid}-msa");
+        LexEntry {
+            guid: guid.to_string(),
+            citation_form: vec![ws(form)],
+            lexeme_morph_type: MorphType::Suffix,
+            allomorphs: vec![allomorph(&format!("{guid}-allo"), MorphType::Suffix, form)],
+            msas: vec![Msa::Derivational {
+                guid: msa.clone(),
+                from_part_of_speech: Some(from_pos.to_string()),
+                to_part_of_speech: Some(to_pos.to_string()),
+                from_inflection_class: None,
+                to_inflection_class: None,
+                from_stem_name: None,
+                from_features: None,
+                to_features: None,
+                from_exception_features: Vec::new(),
+                to_exception_features: Vec::new(),
+            }],
+            senses: vec![Sense {
+                guid: format!("{guid}-sense"),
+                gloss: vec![WsForm {
+                    ws: "en".to_string(),
+                    form: guid.to_string(),
+                }],
+                definition: Vec::new(),
+                msa: Some(msa),
+            }],
+            entry_refs: Vec::new(),
+        }
+    }
+
+    fn pos(guid: &str, name: &str, children: Vec<PartOfSpeech>) -> PartOfSpeech {
+        PartOfSpeech {
+            guid: guid.to_string(),
+            name: name.to_string(),
+            abbreviation: name.to_string(),
+            children,
+            inflection_classes: Vec::new(),
+            default_inflection_class: None,
+            inflectable_features: Vec::new(),
+            stem_names: Vec::new(),
+            affix_slots: Vec::new(),
+            catalog_source_id: None,
+            affix_templates: Vec::new(),
+        }
+    }
+
+    fn base_snapshot() -> Snapshot {
+        let mut noun = pos(POS_N, "N", Vec::new());
+        noun.affix_slots.push(AffixSlot {
+            guid: SLOT_N.to_string(),
+            name: "NPl".to_string(),
+            optional: false,
+        });
+        noun.affix_templates.push(AffixTemplate {
+            guid: TMPL_N.to_string(),
+            name: "TN".to_string(),
+            disabled: false,
+            prefix_slots: Vec::new(),
+            suffix_slots: vec![SLOT_N.to_string()],
+            is_final: true,
+        });
+
+        let tv = pos(POS_TV, "TV", Vec::new());
+        let mut verb = pos(POS_V, "V", vec![tv]);
+        verb.affix_slots.push(AffixSlot {
+            guid: SLOT_V.to_string(),
+            name: "VT".to_string(),
+            optional: false,
+        });
+        verb.affix_templates.push(AffixTemplate {
+            guid: TMPL_V.to_string(),
+            name: "TV".to_string(),
+            disabled: false,
+            prefix_slots: Vec::new(),
+            suffix_slots: vec![SLOT_V.to_string()],
+            is_final: true,
+        });
+
+        let mut morphology = Morphology {
+            parts_of_speech: vec![noun, verb],
+            ..Morphology::default()
+        };
+        morphology.parser_parameters.no_default_compounding = true;
+
+        let entries = vec![
+            stem("11111111-0000-0000-0000-000000000001", POS_N, "kuma"),
+            stem("11111111-0000-0000-0000-000000000002", POS_V, "pala"),
+            stem("11111111-0000-0000-0000-000000000003", POS_TV, "taka"),
+            infl("22222222-0000-0000-0000-000000000001", POS_N, SLOT_N, "ta"),
+            infl("22222222-0000-0000-0000-000000000002", POS_V, SLOT_V, "va"),
+            deriv("33333333-0000-0000-0000-000000000001", POS_N, POS_V, "ze"),
+            deriv("33333333-0000-0000-0000-000000000002", POS_V, POS_N, "su"),
+        ];
+
+        Snapshot::new(
+            Project {
+                name: "MutationTest".to_string(),
+                vernacular_writing_systems: vec!["sen".to_string()],
+                analysis_writing_systems: vec!["en".to_string()],
+                exemplar_characters: Vec::new(),
+                writing_systems: Vec::new(),
+            },
+            FeatureSystems::default(),
+            Phonology {
+                phonemes: ["k", "u", "m", "a", "p", "l", "t", "v", "z", "e", "s"]
+                    .into_iter()
+                    .map(phoneme)
+                    .collect(),
+                boundary_markers: vec![BoundaryMarker {
+                    guid: "bd-plus".to_string(),
+                    name: "+".to_string(),
+                    representations: vec![ws("+")],
+                }],
+                ..Phonology::default()
+            },
+            morphology,
+            Lexicon {
+                msa_equality: None,
+                entries,
+            },
+        )
+    }
+
+    struct CliRun {
+        rows: Vec<Value>,
+        summary: Value,
+        parses: Vec<String>,
+    }
+
+    fn run_cli(
+        dir: &Path,
+        label: &str,
+        snapshot: &Snapshot,
+        kind: &str,
+        id: &str,
+        words: &[&str],
+    ) -> CliRun {
+        let snap_path = dir.join(format!("{label}.snapshot.json"));
+        std::fs::write(&snap_path, serde_json::to_string(snapshot).unwrap()).unwrap();
+        let words_path = dir.join("words.tsv");
+        std::fs::write(&words_path, words.join("\n") + "\n").unwrap();
+        let queries_path = dir.join("queries.json");
+        std::fs::write(
+            &queries_path,
+            json!({
+                "schema": "pangloss.screen-queries",
+                "schemaVersion": 1,
+                "queries": [{"name": "q", "objects": [{"kind": kind, "id": id, "mayBeAbsent": true}]}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let rows_path = dir.join(format!("{label}.rows.jsonl"));
+        let summary_path = dir.join(format!("{label}.summary.json"));
+        let o = Command::new(BIN)
+            .arg("screen")
+            .arg(&snap_path)
+            .arg(&words_path)
+            .arg("--out")
+            .arg(&rows_path)
+            .arg("--summary-out")
+            .arg(&summary_path)
+            .arg("--query")
+            .arg(&queries_path)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let summary: Value =
+            serde_json::from_str(&std::fs::read_to_string(&summary_path).unwrap()).unwrap();
+        let rows = std::fs::read_to_string(&rows_path)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let parses = words
+            .iter()
+            .map(|w| {
+                let p = Command::new(BIN)
+                    .arg("parse")
+                    .arg(&snap_path)
+                    .arg(w)
+                    .arg("--guess=false")
+                    .output()
+                    .unwrap();
+                assert!(p.status.success(), "parse {w}");
+                String::from_utf8_lossy(&p.stdout).into_owned()
+            })
+            .collect();
+        CliRun {
+            rows,
+            summary,
+            parses,
+        }
+    }
+
+    fn check_mutation(
+        name: &str,
+        before: &Snapshot,
+        after: &Snapshot,
+        kind: &str,
+        id: &str,
+        words: &[&str],
+    ) -> (CliRun, CliRun) {
+        let dir = tempfile::tempdir().unwrap();
+        let rb = run_cli(dir.path(), "before", before, kind, id, words);
+        let ra = run_cli(dir.path(), "after", after, kind, id, words);
+        assert_eq!(rb.summary["queriesRefused"], 0, "{name}: {:?}", rb.summary);
+        assert_eq!(ra.summary["queriesRefused"], 0, "{name}: {:?}", ra.summary);
+        let mut changed = 0usize;
+        for (i, &w) in words.iter().enumerate() {
+            if rb.parses[i] != ra.parses[i] {
+                changed += 1;
+                let ab = row_answer(&rb.rows[i], "q");
+                let aa = row_answer(&ra.rows[i], "q");
+                assert!(
+                    ab != "no" || aa != "no",
+                    "{name}: `{w}` parse changed ({:?} -> {:?}) but query answered ({ab}, {aa})",
+                    rb.parses[i],
+                    ra.parses[i]
+                );
+            }
+        }
+        assert!(changed > 0, "{name}: mutation changed no parses");
+        (rb, ra)
+    }
+
+    #[test]
+    fn cli_template_disabled_and_final_mutations_are_sound() {
+        let words = &[
+            "kuma",
+            "kumata",
+            "kumazeva",
+            "palava",
+            "palasu",
+            "palavasuta",
+        ];
+        let before = base_snapshot();
+
+        let mut after_disabled = base_snapshot();
+        after_disabled.morphology.parts_of_speech[0].affix_templates[0].disabled = true;
+        let (rb, _) = check_mutation(
+            "template-disabled",
+            &before,
+            &after_disabled,
+            "template",
+            TMPL_N,
+            words,
+        );
+        assert_eq!(
+            row_answer(&rb.rows[3], "q"),
+            "no",
+            "unrelated verb `palava` is `no`"
+        );
+
+        let mut final_before = base_snapshot();
+        final_before.morphology.parts_of_speech[1].affix_slots[0].optional = true;
+        let mut final_after = final_before.clone();
+        final_after.morphology.parts_of_speech[1].affix_templates[0].is_final = false;
+        let (rb, _) = check_mutation(
+            "template-final",
+            &final_before,
+            &final_after,
+            "template",
+            TMPL_V,
+            words,
+        );
+        assert_eq!(
+            row_answer(&rb.rows[1], "q"),
+            "no",
+            "unrelated noun `kumata` is `no`"
+        );
+    }
+
+    #[test]
+    fn cli_slot_optional_and_membership_mutations_are_sound() {
+        let words = &["kuma", "kumata", "palava", "kumazeva"];
+        let before = base_snapshot();
+
+        let mut after_opt = base_snapshot();
+        after_opt.morphology.parts_of_speech[0].affix_slots[0].optional = true;
+        let (rb, _) = check_mutation("slot-optional", &before, &after_opt, "slot", SLOT_N, words);
+        assert_eq!(
+            row_answer(&rb.rows[2], "q"),
+            "no",
+            "unrelated verb `palava` is `no`"
+        );
+
+        let mut after_removed = base_snapshot();
+        after_removed.morphology.parts_of_speech[0].affix_templates[0]
+            .suffix_slots
+            .clear();
+        check_mutation(
+            "slot-removed",
+            &before,
+            &after_removed,
+            "slot",
+            SLOT_N,
+            words,
+        );
+    }
+
+    #[test]
+    fn cli_category_move_to_owner_mutation_is_sound() {
+        let words = &["takava", "takata", "palava", "kumata"];
+        let before = base_snapshot();
+        let mut after = base_snapshot();
+        let tv = after.morphology.parts_of_speech[1]
+            .children
+            .pop()
+            .expect("POS_TV");
+        after.morphology.parts_of_speech[0].children.push(tv);
+
+        for kind in ["category", "part-of-speech"] {
+            let (rb, ra) = check_mutation("move-to-owner", &before, &after, kind, POS_TV, words);
+            assert_eq!(
+                row_answer(&rb.rows[2], "q"),
+                "no",
+                "unrelated `palava` is `no`"
+            );
+            assert_eq!(
+                row_answer(&rb.rows[3], "q"),
+                "no",
+                "unrelated `kumata` is `no`"
+            );
+            assert_eq!(
+                row_answer(&ra.rows[2], "q"),
+                "no",
+                "unrelated `palava` is `no`"
+            );
+            assert_eq!(
+                row_answer(&ra.rows[3], "q"),
+                "no",
+                "unrelated `kumata` is `no`"
+            );
+        }
+    }
+}
