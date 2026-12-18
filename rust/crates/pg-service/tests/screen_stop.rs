@@ -6,7 +6,9 @@ use std::sync::Arc;
 use pg_cascade::{Interrupt, InterruptReason};
 use pg_parse::EngineConfig;
 use pg_service::screen::ScreenWaitError;
-use pg_service::{CallCtx, CancelToken, GrammarSource, LoadReport, Request, Session};
+use pg_service::{
+    CallCtx, CancelToken, GrammarSource, LoadReport, Request, ResourceProfile, Session,
+};
 use serde_json::{json, Value};
 
 const ROOTS: &str = include_str!("data/screen-guess-roots-grammar.xml");
@@ -118,4 +120,17 @@ fn a_suggest_does_not_wait_for_the_first_screen_build_and_the_next_finds_it() {
     session.screen(&Interrupt::never()).unwrap();
     let next = ask();
     assert_eq!(next["screen"], "used", "{next}");
+}
+
+#[test]
+fn session_with_build_limits_applies_resource_profile_bytes() {
+    let default_session = session(ROOTS);
+    assert_eq!(
+        default_session.screen_build_bytes(),
+        ResourceProfile::Balanced.screen_build_bytes()
+    );
+    let low = session(ROOTS).with_build_limits(ResourceProfile::LowMemory.build_limits());
+    assert_eq!(low.screen_build_bytes(), 512 << 20);
+    let high = session(ROOTS).with_build_limits(ResourceProfile::Throughput.build_limits());
+    assert_eq!(high.screen_build_bytes(), 8192 << 20);
 }

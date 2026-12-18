@@ -216,6 +216,13 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         "--spelling-marks" => at(repeated(TEXT), Experimental),
         "--document-stats-max-bytes" => at(with_default(INT, "8388608"), Experimental),
         "--document-stats-max-docs" => at(with_default(INT, "8"), Experimental),
+        "--resource-profile" => at(
+            with_default(
+                choice(&["low-memory", "balanced", "throughput"]),
+                "balanced",
+            ),
+            Experimental,
+        ),
         // Enums
         "--morphemes" => with_default(choice(&["none", "sets"]), "none"),
         "--template-stage" => with_default(choice(&["on", "off"]), "off"),

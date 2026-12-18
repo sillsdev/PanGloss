@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pg_service::{
-    Bye, CallCtx, CancelToken, DocumentStatsLimits, ErrorBody, ErrorCode, GrammarSource,
-    LoadReport, LoadTiming, Request, Response, Session,
+    Bye, CallCtx, CancelToken, DocumentStatsLimits, EngineTarget, ErrorBody, ErrorCode,
+    GrammarSource, LoadReport, LoadTiming, Request, ResourceProfile, Response, Session,
 };
 use pg_stats::WorkCap;
 use serde_json::{json, Value};
@@ -28,6 +28,7 @@ pub(crate) fn record_ms(slot: &AtomicU64, elapsed: Duration) {
 
 pub(crate) struct ServeArgs {
     project: String,
+    resource_profile: ResourceProfile,
     work_cap: WorkCap,
     word_mem_cap: Option<usize>,
     redundant_deletions_arg: Option<bool>,
@@ -44,19 +45,26 @@ pub(crate) struct ServeArgs {
 pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
     let cli = crate::cli_args::parse("serve", args)?;
     let mut project = None;
-    let mut work_cap = crate::DEFAULT_WORK_CAP;
-    let mut word_mem_cap = Some(pg_parse::morpher::DEFAULT_WORD_MEM_CAP_BYTES);
+    let mut resource_profile = ResourceProfile::default();
+    let mut work_cap_override = None;
+    let mut word_mem_cap_override = None;
     let mut word_timeout = None;
     let mut guess_arg = None;
     let mut redundant_deletions_arg = None;
     let mut timing = false;
     let mut dictionaries = Vec::new();
     let mut spelling_marks = Vec::new();
-    let mut doc_stats_limits = DocumentStatsLimits::default();
+    let mut doc_stats_max_bytes_override = None;
+    let mut doc_stats_max_docs_override = None;
     for flag in cli.flags() {
         let value = flag.value.as_deref().unwrap_or_default();
         match flag.name {
             "--project" => project = Some(value.to_string()),
+            "--resource-profile" => {
+                resource_profile = value
+                    .parse::<ResourceProfile>()
+                    .map_err(crate::cli_error::usage)?;
+            }
             "--guess" => guess_arg = cli.boolean("--guess"),
             "--remove-redundant-deletion-unapplications" => {
                 redundant_deletions_arg = cli.boolean("--remove-redundant-deletion-unapplications");
@@ -68,32 +76,43 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
             "--spelling-marks" => {
                 spelling_marks.push(crate::serve::spelling_marks::parse_marks_arg(value)?)
             }
-            "--work-cap" => work_cap = crate::parse_work_cap(value)?,
-            "--word-mem-cap-mib" => word_mem_cap = crate::parse_word_mem_cap(value)?,
+            "--work-cap" => work_cap_override = Some(crate::parse_work_cap(value)?),
+            "--word-mem-cap-mib" => word_mem_cap_override = Some(crate::parse_word_mem_cap(value)?),
             "--word-timeout-ms" => {
                 word_timeout = Some(Duration::from_millis(value.parse::<u64>().map_err(
                     |_| crate::cli_error::usage("--word-timeout-ms must be an integer"),
                 )?));
             }
             "--document-stats-max-bytes" => {
-                doc_stats_limits.max_bytes = value.parse::<usize>().map_err(|_| {
+                doc_stats_max_bytes_override = Some(value.parse::<usize>().map_err(|_| {
                     crate::cli_error::usage(
                         "--document-stats-max-bytes must be a non-negative integer",
                     )
-                })?;
+                })?);
             }
             "--document-stats-max-docs" => {
-                doc_stats_limits.max_docs = value.parse::<usize>().map_err(|_| {
+                doc_stats_max_docs_override = Some(value.parse::<usize>().map_err(|_| {
                     crate::cli_error::usage(
                         "--document-stats-max-docs must be a non-negative integer",
                     )
-                })?;
+                })?);
             }
             other => unreachable!("serve declares no flag {other}"),
         }
     }
+    let base_engine = resource_profile.engine_config(EngineTarget::Cli);
+    let work_cap = work_cap_override.unwrap_or(crate::DEFAULT_WORK_CAP);
+    let word_mem_cap = word_mem_cap_override.unwrap_or(base_engine.word_mem_cap);
+    let mut doc_stats_limits = resource_profile.document_stats_limits();
+    if let Some(max_bytes) = doc_stats_max_bytes_override {
+        doc_stats_limits.max_bytes = max_bytes;
+    }
+    if let Some(max_docs) = doc_stats_max_docs_override {
+        doc_stats_limits.max_docs = max_docs;
+    }
     Ok(ServeArgs {
         project: project.ok_or_else(|| crate::cli_args::usage("--project <path> is required"))?,
+        resource_profile,
         work_cap,
         word_mem_cap,
         redundant_deletions_arg,
@@ -175,7 +194,12 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
     };
     crate::grammar_health::echo_load_warnings(&warnings);
     let diagnostics = crate::grammar_health::load_diagnostics(&warnings);
-    let config = crate::engine_config(parsed.work_cap, parsed.word_mem_cap, parsed.word_timeout)
+    let config = parsed
+        .resource_profile
+        .engine_config(EngineTarget::Cli)
+        .with_work_cap(parsed.work_cap.as_morpher_cap())
+        .with_word_mem_cap(parsed.word_mem_cap)
+        .with_word_timeout(parsed.word_timeout)
         .with_redundant_deletions(parsed.redundant_deletions_arg)
         .with_guess(parsed.guess_arg);
     let source = GrammarSource {
@@ -200,6 +224,8 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
         },
     )
     .with_document_stats_limits(parsed.doc_stats_limits);
+    #[cfg(feature = "foma-tools")]
+    let session = session.with_build_limits(parsed.resource_profile.build_limits());
     let session = match hold_dictionaries(session, &parsed.dictionaries) {
         Ok(session) => Arc::new(session),
         Err(refused) => {

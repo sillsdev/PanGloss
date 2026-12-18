@@ -28,6 +28,7 @@ mod held_word_lists;
 pub mod morpheme_stats;
 pub mod ops;
 pub mod readings;
+pub mod resource_profile;
 pub mod rich_trace;
 #[cfg(feature = "schema")]
 pub mod schema;
@@ -57,6 +58,7 @@ pub use feature_abbr::{
 };
 pub use held_word_lists::HeldWordLists;
 pub use morpheme_stats::DocumentStatsLimits;
+pub use resource_profile::{EngineTarget, ResourceProfile};
 pub use script::{ForeignLetter, ScriptChange, ScriptFix};
 pub use session::{
     DictionaryEntry, Direction, Engine, GrammarIdParts, GrammarSource, LoadReport, LoadTiming,
