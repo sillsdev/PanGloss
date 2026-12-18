@@ -153,6 +153,21 @@ pub enum StemsReason {
     AlreadyParses,
 }
 
+/// Display metadata for a non-root morpheme key referenced in `parse.morphemes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct MorphemeDisplayInfo {
+    /// Citation or representative surface form of the morpheme (never empty).
+    pub form: String,
+    /// Authored gloss from the grammar, omitted when absent or empty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gloss: Option<String>,
+    /// Affix position kind (`"prefix"`, `"suffix"`, `"infix"`, `"circumfix"`, or `"affix"`), omitted when unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+}
+
 /// The parse a stem yields, in surface order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -231,6 +246,8 @@ pub struct StemsPreview {
     pub answer: StemsAnswer,
     /// The info of each class a choice names, by `class.id`; `{}` when there are no choices.
     pub class_info: BTreeMap<SignatureId, ClassInfo>,
+    /// Display info for each distinct non-root morpheme key appearing in `choices[].parse.morphemes`; `{}` when there are no choices or no non-root morphemes.
+    pub morpheme_info: BTreeMap<String, MorphemeDisplayInfo>,
 }
 
 /// The answer to proposals: one result per word asked, in input order.
@@ -247,6 +264,8 @@ pub struct StemsBatch {
     pub stop_reason: Option<StopReason>,
     /// The info of every class a choice in `results` names, once each, by `class.id`; `{}` when there are no choices.
     pub class_info: BTreeMap<SignatureId, ClassInfo>,
+    /// Display info for each distinct non-root morpheme key appearing in `results[].choices[].parse.morphemes`; `{}` when there are no choices or no non-root morphemes.
+    pub morpheme_info: BTreeMap<String, MorphemeDisplayInfo>,
 }
 
 /// One word's answer: `status` and `choices`, up to `limit` of them for a proposal and at most one for a preview.
@@ -288,6 +307,7 @@ const CLASS_FIELDS: [&str; 7] = [
     "properNoun",
 ];
 const CLASS_INFO_FIELDS: [&str; 3] = ["name", "parts", "sampleRoots"];
+const MORPHEME_INFO_FIELDS: [&str; 3] = ["form", "gloss", "kind"];
 const PARSE_FIELDS: [&str; 2] = ["morphemes", "rootIndex"];
 
 /// The `interfaces.serveOps.stems` capability object.
@@ -302,6 +322,7 @@ pub fn describe() -> Value {
         "reasons": ["already_parses"],
         "choice": {"fields": CHOICE_FIELDS, "class": CLASS_FIELDS, "parse": PARSE_FIELDS},
         "classInfo": {"keyedBy": "classes[].id, byte for byte", "fields": CLASS_INFO_FIELDS},
+        "morphemeInfo": {"keyedBy": "parse.morphemes[] (non-root), byte for byte", "fields": MORPHEME_INFO_FIELDS},
         "errors": ERROR_CODES,
         "stopReasons": StopReason::codes(&[
             StopReason::Deadline,
@@ -411,15 +432,22 @@ impl Run<'_> {
     }
 }
 
+struct ParsedStem {
+    parse: StemParse,
+    /// `(authored_key, grammar_morpheme_id)` for each non-root slot in `parse.morphemes`.
+    non_root: Vec<(String, u32)>,
+}
+
 /// The reading as the wire writes it: each affix by its authored morpheme key; the stem is the root. Returns an error for a morpheme with no key.
 fn stem_parse(
     session: &Session,
     stem: &str,
     analysis: &WordAnalysis,
-) -> Result<StemParse, ErrorBody> {
+) -> Result<ParsedStem, ErrorBody> {
     let grammar = session.grammar();
     let root_index = u32::try_from(analysis.root_morpheme_index).ok();
     let mut morphemes: Vec<String> = Vec::with_capacity(analysis.morpheme_ids.len());
+    let mut non_root: Vec<(String, u32)> = Vec::new();
     for (at, &id) in analysis.morpheme_ids.iter().enumerate() {
         // The added stem is the reading's root, whatever morpheme id the engine gave the preview root.
         if root_index == Some(at as u32) {
@@ -428,6 +456,7 @@ fn stem_parse(
         }
         match grammar.morphemes.get(id as usize) {
             Some(morpheme) if !morpheme.xml_key.is_empty() => {
+                non_root.push((morpheme.xml_key.clone(), id));
                 morphemes.push(morpheme.xml_key.clone());
             }
             Some(_) => {
@@ -439,9 +468,12 @@ fn stem_parse(
             None => morphemes.push(stem.to_string()),
         }
     }
-    Ok(StemParse {
-        morphemes,
-        root_index,
+    Ok(ParsedStem {
+        parse: StemParse {
+            morphemes,
+            root_index,
+        },
+        non_root,
     })
 }
 
@@ -496,6 +528,7 @@ struct Ranked {
     stem: String,
     class: StemClass,
     parse: StemParse,
+    non_root: Vec<(String, u32)>,
 }
 
 /// A reading's stem and class: a wildcard root's stem and class, or an authored lexical pattern's guess in the exact class of the pattern's entry when the catalog holds that class. A guess from a pattern whose class the catalog lacks gives none: every wildcard of its part of speech covers the stem.
@@ -529,7 +562,7 @@ fn propose(
     (word, form): (&str, CaseForm),
     limit: Option<usize>,
     (morpher, ranker): (&Morpher, &StemRanker),
-) -> Result<StemsAnswer, ErrorBody> {
+) -> Result<(StemsAnswer, Vec<(String, u32)>), ErrorBody> {
     let answer = |run: &Run<'_>,
                   status,
                   reason: Option<StemsReason>,
@@ -550,16 +583,22 @@ fn propose(
     let rank = ranker.for_word(word);
     let settle = Some((limit.unwrap_or(0), &rank as &dyn SettleRank));
     let Some(outcome) = run.parse(morpher, word, &guess, settle) else {
-        return Ok(answer(run, StemsStatus::None, None, Vec::new(), false, 0));
+        return Ok((
+            answer(run, StemsStatus::None, None, Vec::new(), false, 0),
+            Vec::new(),
+        ));
     };
     if !outcome.structured.is_empty() && !outcome.guessed {
-        return Ok(answer(
-            run,
-            StemsStatus::Accepted,
-            Some(StemsReason::AlreadyParses),
+        return Ok((
+            answer(
+                run,
+                StemsStatus::Accepted,
+                Some(StemsReason::AlreadyParses),
+                Vec::new(),
+                false,
+                0,
+            ),
             Vec::new(),
-            false,
-            0,
         ));
     }
     if outcome.invalid_shape {
@@ -584,11 +623,11 @@ fn propose(
         if !writable(session.grammar(), &stem) {
             continue;
         }
-        let parse = stem_parse(session, &stem, analysis)?;
+        let parsed = stem_parse(session, &stem, analysis)?;
         let key = (stem.clone(), class.id.clone());
         if best
             .get(&key)
-            .is_some_and(|kept| kept.parse.morphemes.len() <= parse.morphemes.len())
+            .is_some_and(|kept| kept.parse.morphemes.len() <= parsed.parse.morphemes.len())
         {
             continue;
         }
@@ -597,7 +636,8 @@ fn propose(
             Ranked {
                 stem: stem.nfc().collect(),
                 class: StemClass::new(session.grammar(), class.clone()),
-                parse,
+                parse: parsed.parse,
+                non_root: parsed.non_root,
             },
         );
     }
@@ -620,6 +660,7 @@ fn propose(
             .then(a.stem.cmp(&b.stem))
     });
     let mut choices: Vec<StemChoice> = Vec::new();
+    let mut choice_non_root: Vec<Vec<(String, u32)>> = Vec::new();
     let mut at: HashMap<String, usize> = HashMap::new();
     for (_, pair) in pairs {
         match at.get(&pair.stem) {
@@ -631,12 +672,14 @@ fn propose(
                     classes: vec![pair.class],
                     parse: pair.parse,
                 });
+                choice_non_root.push(pair.non_root);
             }
         }
     }
     let unoffered = limit.is_some_and(|limit| choices.len() > limit);
     if let Some(limit) = limit {
         choices.truncate(limit);
+        choice_non_root.truncate(limit);
     }
     // One stopReason per word: a parse bound first, then the cap, then `max_choices` (the cap still shows in `limits` and `classesNotTried`).
     if not_tried > 0 {
@@ -648,7 +691,11 @@ fn propose(
     } else {
         StemsStatus::Choices
     };
-    Ok(answer(run, status, None, choices, more, not_tried))
+    let used_morphemes = choice_non_root.into_iter().flatten().collect();
+    Ok((
+        answer(run, status, None, choices, more, not_tried),
+        used_morphemes,
+    ))
 }
 
 fn lexicon_error(error: pg_lexicon::StructuredError) -> ErrorBody {
@@ -680,7 +727,7 @@ fn preview(
     form: CaseForm,
     stem: &str,
     class: &str,
-) -> Result<StemsAnswer, ErrorBody> {
+) -> Result<(StemsAnswer, Vec<(String, u32)>), ErrorBody> {
     let id = SignatureId::parse(class).expect("validated with the request");
     let Some(resolved) = lexicon.catalog().resolved(&id) else {
         return Err(ErrorBody::new(
@@ -720,10 +767,10 @@ fn preview(
     if stem.is_empty() || pg_lexicon::validate_shape(session.grammar(), &stem).is_err() {
         // A stem the orthography cannot write is a stem that does not parse the word, not a broken request.
         run.note(limit_code(pg_analyzer::LimitReason::InvalidShape));
-        return Ok(answer(run, None));
+        return Ok((answer(run, None), Vec::new()));
     }
     if run.stop_now() {
-        return Ok(answer(run, None));
+        return Ok((answer(run, None), Vec::new()));
     }
     let candidate = PreviewCandidate {
         stem: &stem,
@@ -733,9 +780,9 @@ fn preview(
         .preview_morpher(&[candidate])
         .map_err(preview_error)?;
     let Some(outcome) = run.parse(&morpher, word, &ParseOptions::default(), None) else {
-        return Ok(answer(run, None));
+        return Ok((answer(run, None), Vec::new()));
     };
-    let parse = outcome
+    let best = outcome
         .structured
         .iter()
         .filter(|analysis| {
@@ -744,8 +791,12 @@ fn preview(
         .map(|analysis| stem_parse(session, &stem, analysis))
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
-        .min_by_key(|parse| parse.morphemes.len());
-    Ok(answer(run, parse))
+        .min_by_key(|parsed| parsed.parse.morphemes.len());
+    let (parse, non_root) = match best {
+        Some(parsed) => (Some(parsed.parse), parsed.non_root),
+        None => (None, Vec::new()),
+    };
+    Ok((answer(run, parse), non_root))
 }
 
 /// Answers one `stems` request.
@@ -770,9 +821,15 @@ pub(crate) fn run(
         let mut run = new_run();
         let nfd: String = word.nfd().collect();
         let (word, form) = searched_form(&mut run, &morpher, &nfd);
-        let answer = preview(session, lexicon, &mut run, &word, form, stem, class)?;
+        let (answer, used_morphemes) =
+            preview(session, lexicon, &mut run, &word, form, stem, class)?;
         let class_info = class_info_of(lexicon, std::slice::from_ref(&answer));
-        return Ok(StemsBody::Preview(StemsPreview { answer, class_info }));
+        let morpheme_info = morpheme_info_of(session.grammar(), used_morphemes);
+        return Ok(StemsBody::Preview(StemsPreview {
+            answer,
+            class_info,
+            morpheme_info,
+        }));
     }
     let words = request.words.as_deref().unwrap_or_default();
     let limit = request.limit;
@@ -782,6 +839,7 @@ pub(crate) fn run(
         .map_err(lexicon_error)?;
     let ranker = StemRanker::new(lexicon);
     let mut results = Vec::with_capacity(words.len());
+    let mut used_morphemes: Vec<(String, u32)> = Vec::new();
     let mut stop = None;
     for text in words {
         let mut run = new_run();
@@ -797,7 +855,7 @@ pub(crate) fn run(
         }
         let nfd: String = text.nfd().collect();
         let (word, form) = searched_form(&mut run, &morpher, &nfd);
-        let answer = propose(
+        let (answer, answer_morphemes) = propose(
             session,
             lexicon,
             &mut run,
@@ -810,6 +868,7 @@ pub(crate) fn run(
             match run.request_ended() {
                 Some(StopReason::Deadline) if first => {
                     results.push(answer);
+                    used_morphemes.extend(answer_morphemes);
                     stop = Some(StopReason::Deadline);
                     break;
                 }
@@ -821,13 +880,16 @@ pub(crate) fn run(
             }
         }
         results.push(answer);
+        used_morphemes.extend(answer_morphemes);
     }
     let class_info = class_info_of(lexicon, &results);
+    let morpheme_info = morpheme_info_of(session.grammar(), used_morphemes);
     Ok(StemsBody::Proposals(StemsBatch {
         results,
         complete: stop.is_none(),
         stop_reason: stop,
         class_info,
+        morpheme_info,
     }))
 }
 
@@ -849,6 +911,299 @@ fn class_info_of(
         }
     }
     used
+}
+
+/// Display metadata for each distinct non-root morpheme key referenced in the returned choices, once each.
+fn morpheme_info_of(
+    grammar: &pg_grammar::model::Grammar,
+    used: impl IntoIterator<Item = (String, u32)>,
+) -> BTreeMap<String, MorphemeDisplayInfo> {
+    let mut pending: HashMap<u32, String> = HashMap::new();
+    for (key, id) in used {
+        pending.entry(id).or_insert(key);
+    }
+    if pending.is_empty() {
+        return BTreeMap::new();
+    }
+    let mut info = BTreeMap::new();
+    for rule in &grammar.mrules {
+        if pending.is_empty() {
+            break;
+        }
+        let Some(mid) = rule.morpheme() else {
+            continue;
+        };
+        if let Some(key) = pending.remove(&mid.0) {
+            info.insert(
+                key.clone(),
+                display_info_for_rule(grammar, &key, mid.0, rule),
+            );
+        }
+    }
+    if !pending.is_empty() {
+        for entry in &grammar.entries {
+            if pending.is_empty() {
+                break;
+            }
+            if let Some(key) = pending.remove(&entry.morpheme.0) {
+                info.insert(
+                    key.clone(),
+                    display_info_for_entry(grammar, &key, entry.morpheme.0, entry),
+                );
+            }
+        }
+    }
+    for (id, key) in pending {
+        info.insert(key.clone(), display_info_fallback(grammar, &key, id));
+    }
+    info
+}
+
+fn morpheme_parts(
+    grammar: &pg_grammar::model::Grammar,
+    id: u32,
+) -> (Option<String>, Option<String>) {
+    let m = &grammar.morphemes[id as usize];
+    let trim_nfc = |s: &Option<String>| {
+        s.as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(|v| v.nfc().collect::<String>())
+    };
+    (trim_nfc(&m.gloss), trim_nfc(&m.morph_id))
+}
+
+fn display_info_for_rule(
+    grammar: &pg_grammar::model::Grammar,
+    key: &str,
+    id: u32,
+    rule: &pg_grammar::model::MorphRuleDef,
+) -> MorphemeDisplayInfo {
+    let (gloss, morph_id) = morpheme_parts(grammar, id);
+    let (allo_form, allo_kind) = rule
+        .affix_allomorphs()
+        .map(|allos| affix_rule_display(grammar, allos))
+        .unwrap_or((None, None));
+    let rule_name = rule
+        .authored_name()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(|name| name.nfc().collect::<String>());
+    let form = allo_form
+        .or(rule_name)
+        .or(morph_id)
+        .or_else(|| gloss.clone())
+        .unwrap_or_else(|| key.nfc().collect());
+    MorphemeDisplayInfo {
+        form,
+        gloss,
+        kind: allo_kind.map(str::to_string),
+    }
+}
+
+fn display_info_for_entry(
+    grammar: &pg_grammar::model::Grammar,
+    key: &str,
+    id: u32,
+    entry: &pg_grammar::model::LexEntryDef,
+) -> MorphemeDisplayInfo {
+    let (gloss, morph_id) = morpheme_parts(grammar, id);
+    let entry_form = entry.allomorphs.iter().find_map(|allo| {
+        source_form_text_of(grammar, allo.id).or_else(|| {
+            let t = allo.shape.text.trim();
+            (!t.is_empty()).then(|| t.nfc().collect())
+        })
+    });
+    let form = entry_form
+        .or(morph_id)
+        .or_else(|| gloss.clone())
+        .unwrap_or_else(|| key.nfc().collect());
+    MorphemeDisplayInfo {
+        form,
+        gloss,
+        kind: None,
+    }
+}
+
+fn display_info_fallback(
+    grammar: &pg_grammar::model::Grammar,
+    key: &str,
+    id: u32,
+) -> MorphemeDisplayInfo {
+    let (gloss, morph_id) = morpheme_parts(grammar, id);
+    let form = morph_id
+        .or_else(|| gloss.clone())
+        .unwrap_or_else(|| key.nfc().collect());
+    MorphemeDisplayInfo {
+        form,
+        gloss,
+        kind: None,
+    }
+}
+
+fn source_form_text_of(
+    grammar: &pg_grammar::model::Grammar,
+    allo_id: pg_grammar::model::AllomorphId,
+) -> Option<String> {
+    let source = grammar.allomorph_sources.get(allo_id.0 as usize)?;
+    let texts: Vec<String> = source
+        .form_texts
+        .iter()
+        .flatten()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.nfc().collect())
+        .collect();
+    (!texts.is_empty()).then(|| texts.join(" ... "))
+}
+
+fn affix_rule_display(
+    grammar: &pg_grammar::model::Grammar,
+    allos: &[pg_grammar::model::AffixAllomorphDef],
+) -> (Option<String>, Option<&'static str>) {
+    let mut fallback_kind = None;
+    for allo in allos {
+        let (form, kind) = affix_allomorph_display(grammar, allo);
+        if fallback_kind.is_none() {
+            fallback_kind = kind;
+        }
+        if form.is_some() {
+            return (form, kind);
+        }
+    }
+    (None, fallback_kind.or(Some("affix")))
+}
+
+fn affix_allomorph_display(
+    grammar: &pg_grammar::model::Grammar,
+    allo: &pg_grammar::model::AffixAllomorphDef,
+) -> (Option<String>, Option<&'static str>) {
+    let (rhs_form, rhs_kind) = affix_rhs_display(grammar, &allo.rhs);
+    if let Some(source) = grammar.allomorph_sources.get(allo.id.0 as usize) {
+        let texts: Vec<String> = source
+            .form_texts
+            .iter()
+            .flatten()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.nfc().collect())
+            .collect();
+        if !texts.is_empty() {
+            let form = texts.join(" ... ");
+            let kind = if texts.len() >= 2 {
+                Some("circumfix")
+            } else {
+                rhs_kind
+                    .filter(|&k| k != "affix")
+                    .or_else(|| {
+                        if matches!(
+                            source.placement,
+                            pg_grammar::model::SourceMorphPlacement::InsertBeforeLast
+                        ) {
+                            Some("infix")
+                        } else {
+                            kind_from_formatted_text(&texts[0]).or(rhs_kind)
+                        }
+                    })
+                    .or(Some("affix"))
+            };
+            return (Some(form), kind);
+        }
+    }
+    (rhs_form, rhs_kind.or(Some("affix")))
+}
+
+fn kind_from_formatted_text(text: &str) -> Option<&'static str> {
+    let starts = text.starts_with('-');
+    let ends = text.ends_with('-');
+    match (starts, ends) {
+        (false, true) if text.len() > 1 => Some("prefix"),
+        (true, false) if text.len() > 1 => Some("suffix"),
+        (true, true) if text.len() > 2 => Some("infix"),
+        _ => None,
+    }
+}
+
+fn affix_rhs_display(
+    grammar: &pg_grammar::model::Grammar,
+    rhs: &[pg_grammar::model::OutputAction],
+) -> (Option<String>, Option<&'static str>) {
+    use pg_grammar::model::OutputAction;
+    let first_stem = rhs
+        .iter()
+        .position(|a| matches!(a, OutputAction::Copy(_) | OutputAction::Modify(_, _)));
+    let last_stem = rhs
+        .iter()
+        .rposition(|a| matches!(a, OutputAction::Copy(_) | OutputAction::Modify(_, _)));
+
+    let (Some(first), Some(last)) = (first_stem, last_stem) else {
+        let mut unanchored = String::new();
+        for action in rhs {
+            if let OutputAction::InsertSegments { table, shape } = action {
+                push_inserted_segments(grammar, *table, shape, &mut unanchored);
+            }
+        }
+        return (
+            (!unanchored.is_empty()).then_some(unanchored),
+            Some("affix"),
+        );
+    };
+
+    let mut prefix = String::new();
+    let mut infix = String::new();
+    let mut suffix = String::new();
+    for (index, action) in rhs.iter().enumerate() {
+        if let OutputAction::InsertSegments { table, shape } = action {
+            let target = if index < first {
+                &mut prefix
+            } else if index > last {
+                &mut suffix
+            } else {
+                &mut infix
+            };
+            push_inserted_segments(grammar, *table, shape, target);
+        }
+    }
+
+    match (!prefix.is_empty(), !infix.is_empty(), !suffix.is_empty()) {
+        (true, false, false) => (Some(format!("{prefix}-")), Some("prefix")),
+        (false, false, true) => (Some(format!("-{suffix}")), Some("suffix")),
+        (false, true, false) => (Some(format!("-{infix}-")), Some("infix")),
+        (true, false, true) => (Some(format!("{prefix}- ... -{suffix}")), Some("circumfix")),
+        (false, false, false) => (None, Some("affix")),
+        _ => {
+            let parts: Vec<String> = [
+                (!prefix.is_empty()).then(|| format!("{prefix}-")),
+                (!infix.is_empty()).then(|| format!("-{infix}-")),
+                (!suffix.is_empty()).then(|| format!("-{suffix}")),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            (Some(parts.join(" ... ")), Some("affix"))
+        }
+    }
+}
+
+fn push_inserted_segments(
+    grammar: &pg_grammar::model::Grammar,
+    table: pg_grammar::model::TableId,
+    shape: &pg_grammar::model::SegmentedText,
+    out: &mut String,
+) {
+    let nfd: String = shape.text.nfd().collect();
+    if let Some(table_ref) = grammar.char_tables.get(table.0 as usize) {
+        if let Some(spans) =
+            pg_rules::pattern_match::segment_byte_spans(table_ref, &shape.shape, &nfd)
+        {
+            let segs: String = spans.into_iter().map(|(s, e)| &nfd[s..e]).collect();
+            out.extend(segs.nfc());
+            return;
+        }
+    }
+    if !shape.shape.is_empty() {
+        out.extend(shape.text.trim().nfc());
+    }
 }
 
 #[cfg(test)]

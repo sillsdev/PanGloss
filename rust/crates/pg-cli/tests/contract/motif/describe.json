@@ -2415,6 +2415,14 @@
                   "wordChars": 64,
                   "words": 500
                 },
+                "morphemeInfo": {
+                  "fields": [
+                    "form",
+                    "gloss",
+                    "kind"
+                  ],
+                  "keyedBy": "parse.morphemes[] (non-root), byte for byte"
+                },
                 "readOnly": true,
                 "reasons": [
                   "already_parses"

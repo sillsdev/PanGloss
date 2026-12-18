@@ -2176,6 +2176,12 @@ export interface StemsBatch {
    */
   complete: boolean;
   /**
+   * Display info for each distinct non-root morpheme key appearing in `results[].choices[].parse.morphemes`; `{}` when there are no choices or no non-root morphemes.
+   */
+  morphemeInfo: {
+    [k: string]: MorphemeDisplayInfo;
+  };
+  /**
    * The finished words, a prefix of the request's `words` in the same order. When the request stopped early, `results.len()` is where to resume.
    */
   results: StemsAnswer[];
@@ -2183,6 +2189,23 @@ export interface StemsBatch {
    * `deadline` or `cancelled` when the request stopped early.
    */
   stopReason?: StopReason | null;
+}
+/**
+ * Display metadata for a non-root morpheme key referenced in `parse.morphemes`.
+ */
+export interface MorphemeDisplayInfo {
+  /**
+   * Citation or representative surface form of the morpheme (never empty).
+   */
+  form: string;
+  /**
+   * Authored gloss from the grammar, omitted when absent or empty.
+   */
+  gloss?: string | null;
+  /**
+   * Affix position kind (`"prefix"`, `"suffix"`, `"infix"`, `"circumfix"`, or `"affix"`), omitted when unknown.
+   */
+  kind?: string | null;
 }
 /**
  * One word's answer: `status` and `choices`, up to `limit` of them for a proposal and at most one for a preview.
@@ -2297,6 +2320,12 @@ export interface StemsPreview {
    * What cut a parse short or the search list: `capped`, `capture_capped`, `timed_out`, `invalid_shape`, `classes_capped`, `stems_unwritable`, `hidden_segments_left_out`.
    */
   limits?: string[];
+  /**
+   * Display info for each distinct non-root morpheme key appearing in `choices[].parse.morphemes`; `{}` when there are no choices or no non-root morphemes.
+   */
+  morphemeInfo: {
+    [k: string]: MorphemeDisplayInfo;
+  };
   /**
    * Why there is nothing to add, when `status` is `accepted`.
    */
