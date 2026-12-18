@@ -165,9 +165,10 @@ a rustfmt failure in the fix, which was verified with bare `cargo clippy` instea
 Also: `corpus-test` (refuses before Cargo if a declared corpus is missing), `release`, `doc` (the
 only thing enforcing `broken_intra_doc_links`), `doctor`, `gc`, `run`, `new-worktree`.
 
-**`-Mode preland` is required before landing on main.** The default is light: the merge queue reruns the
-heavy gates. Add `-Full` for changes to analyses or work counters (parser, rules, grammar crates, `pg-cost`)
-or the FST crates; steps, CI map and timings are in `docs/preland.md`.
+**`-Mode preland` is required before landing on main.** The default is light: default PR CI runs `lint`,
+containment, WASM, and path-filtered Windows while `build + test`, `FST`, and `conformance` run in `merge_group`
+(opt in on a PR with `[full-ci]` in the title or the `full-ci` label). Add `-Full` for changes to analyses or work
+counters (parser, rules, grammar crates, `pg-cost`) or the FST crates; steps, CI map and timings are in `docs/preland.md`.
 
 Preland discovers the C# driver in a pin-keyed cache outside worktree `bin/obj`:
 `$XDG_CACHE_HOME/pangloss/hc-conformance/<pin>` (default `~/.cache/pangloss/hc-conformance/<pin>`)
