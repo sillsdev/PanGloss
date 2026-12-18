@@ -195,7 +195,7 @@ fn counts_stop_the_search_at_max_only_when_no_unseen_word_can_beat_what_is_held(
         "morphemeStats",
         json!({"document": serde_json::to_value(doc).unwrap()}),
     );
-    let lowered = tuned("units_per_nat = 0.05", "units_per_nat = 10.0")
+    let lowered = tuned("units_per_nat = 0.1", "units_per_nat = 10.0")
         .replace("edit2_offset = 101.0", "edit2_offset = 0.0");
     for (label, file, stops) in [
         ("default", DEFAULT.to_string(), true),
@@ -271,7 +271,7 @@ fn suggest_reply_reports_weights_language_and_sha_for_default_and_custom_files()
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("custom.toml");
     let custom_v1 = tuned("language = \"default\"", "language = \"swh\"")
-        .replace("units_per_nat = 0.05", "units_per_nat = 0.2");
+        .replace("units_per_nat = 0.1", "units_per_nat = 0.2");
     std::fs::write(&path, &custom_v1).unwrap();
     let custom_ans = ask(
         &session,

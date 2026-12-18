@@ -34,7 +34,7 @@ fn the_default_scores_are_the_ones_that_gave_the_old_order() {
     assert!(w.score(edit, 1, 100 * UNIT, false) < w.score(edit, 2, 0, false));
     assert_eq!(w.vouched(edit, 2), 101 * UNIT);
     assert_eq!(w.vouched(edit, 1), 0);
-    assert_eq!(w.frequency.units_per_nat, 0.05 * UNIT as f64);
+    assert_eq!(w.frequency.units_per_nat, 0.1 * UNIT as f64);
     assert_eq!(w.frequency.document_weight, 0.0);
 }
 
@@ -107,7 +107,7 @@ fn an_unknown_key_is_named() {
 fn a_wrong_type_is_named() {
     let message = refused(&DEFAULT.replace("sub = 1.0", "sub = \"high\""));
     assert!(message.contains("sub"), "{message}");
-    let message = refused(&DEFAULT.replace("units_per_nat = 0.05", "units_per_nat = \"high\""));
+    let message = refused(&DEFAULT.replace("units_per_nat = 0.1", "units_per_nat = \"high\""));
     assert!(message.contains("units_per_nat"), "{message}");
 }
 
@@ -118,7 +118,7 @@ fn a_value_out_of_range_is_named() {
         ("sub = 1.0", "sub = 101.0", "edit.sub"),
         ("scale = 1.0", "scale = nan", "decimal"),
         (
-            "units_per_nat = 0.05",
+            "units_per_nat = 0.1",
             "units_per_nat = 11.0",
             "frequency.units_per_nat",
         ),
@@ -250,8 +250,8 @@ fn the_removed_frequency_keys_are_refused_by_name() {
         "stays_inside_cost_step = true",
     ] {
         let message = refused(&DEFAULT.replace(
-            "units_per_nat = 0.05",
-            &format!("units_per_nat = 0.05\n{key}"),
+            "units_per_nat = 0.1",
+            &format!("units_per_nat = 0.1\n{key}"),
         ));
         let name = key.split(' ').next().unwrap();
         assert!(message.contains(name), "{name}: {message}");
@@ -261,7 +261,7 @@ fn the_removed_frequency_keys_are_refused_by_name() {
 #[test]
 fn zero_nats_weigh_nothing() {
     assert!(SuggestWeights::default_weights().counts_weigh());
-    assert!(!held_with("units_per_nat = 0.05", "units_per_nat = 0.0").counts_weigh());
+    assert!(!held_with("units_per_nat = 0.1", "units_per_nat = 0.0").counts_weigh());
 }
 
 #[test]

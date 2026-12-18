@@ -111,7 +111,7 @@ fn weights(rng: &mut Rng) -> String {
     text = set(
         &text,
         "units_per_nat",
-        rng.pick(&["0.0", "0.05", "0.05", "1.0", "10.0"]),
+        rng.pick(&["0.0", "0.1", "0.1", "1.0", "10.0"]),
     );
     set(&text, "scale", rng.pick(&["1.0", "1.0", "0.5", "2.0"]))
 }
