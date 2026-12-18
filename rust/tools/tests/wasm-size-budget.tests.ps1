@@ -5,6 +5,7 @@
 . "$PSScriptRoot\_test-harness.ps1"
 
 $budgetScript = Join-Path $PSScriptRoot '..\wasm-size-budget.js'
+$packageScript = Join-Path $PSScriptRoot '..\wasm-package.sh'
 
 function New-DummyWasm {
     param([int]$Length = 4096)
@@ -120,6 +121,99 @@ Test-Case 'check passes when non-growing even if remaining headroom is under 0.5
     $shrank = Invoke-Budget -Mode 'check' -WasmPath $fx.Wasm -BudgetPath $fx.Budget
     Assert-Equal 0 $shrank.Exit $shrank.All
     Assert-True ($shrank.Out.Contains('(0 bytes headroom)')) "expected 0 bytes headroom: $($shrank.Out)"
+}
+
+function Invoke-PackageScriptWithStubs {
+    param(
+        [Parameter(Mandatory)][string]$HomeDir,
+        [Parameter(Mandatory)][string]$StubBinDir,
+        [Parameter(Mandatory)][string]$RawWasm,
+        [Parameter(Mandatory)][string]$OutDir
+    )
+    $psi = [System.Diagnostics.ProcessStartInfo]::new('bash')
+    foreach ($a in @($packageScript, $OutDir)) { $psi.ArgumentList.Add($a) }
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.UseShellExecute = $false
+    $psi.Environment['HOME'] = $HomeDir
+    $psi.Environment['PATH'] = "$StubBinDir`:/usr/bin:/bin"
+    $psi.Environment['PANGLOSS_WASM_RAW'] = $RawWasm
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $errTask = $proc.StandardError.ReadToEndAsync()
+    $stdout = $proc.StandardOutput.ReadToEnd()
+    $stderr = $errTask.GetAwaiter().GetResult()
+    $proc.WaitForExit()
+    return [PSCustomObject]@{
+        Exit = $proc.ExitCode
+        Out  = $stdout
+        Err  = $stderr
+        All  = $stdout + $stderr
+    }
+}
+
+Test-Case 'wasm-package.sh falls back to ~/.local/binaryen wasm-opt when absent from PATH and fails loudly otherwise (#1421)' {
+    if ($IsWindows) { return }
+    $dir = New-TestTempDir -Prefix 'wasm-pkg-opt'
+    try {
+        $stubBin = Join-Path $dir 'bin'
+        $fakeHome = Join-Path $dir 'home'
+        $outDir = Join-Path $dir 'out'
+        $rawWasm = Join-Path $dir 'raw.wasm'
+        $null = New-Item -ItemType Directory -Force -Path $stubBin, $fakeHome
+        [System.IO.File]::WriteAllText($rawWasm, 'dummy-wasm')
+
+        $bindgenStub = Join-Path $stubBin 'wasm-bindgen'
+        [System.IO.File]::WriteAllText($bindgenStub, @"
+#!/usr/bin/env bash
+set -euo pipefail
+out=""
+while [[ `$# -gt 0 ]]; do
+  if [[ "`$1" == "--out-dir" ]]; then out="`$2"; shift 2; else shift; fi
+done
+mkdir -p "`$out"
+cp "$rawWasm" "`$out/pg_wasm_bg.wasm"
+"@)
+        & chmod +x $bindgenStub
+
+        $missing = Invoke-PackageScriptWithStubs -HomeDir $fakeHome -StubBinDir $stubBin -RawWasm $rawWasm -OutDir $outDir
+        Assert-True ($missing.Exit -ne 0) 'missing wasm-opt must fail'
+        Assert-True ($missing.Err.Contains('npm install --prefix ~/.local/binaryen binaryen@132.0.0')) "expected install hint: $($missing.Err)"
+
+        $binaryenBin = Join-Path (Join-Path (Join-Path (Join-Path $fakeHome '.local') 'binaryen') 'node_modules') 'binaryen/bin'
+        $null = New-Item -ItemType Directory -Force -Path $binaryenBin
+        $optStub = Join-Path $binaryenBin 'wasm-opt'
+        $marker = Join-Path $dir 'used-fallback-opt'
+
+        [System.IO.File]::WriteAllText($optStub, @"
+#!/usr/bin/env bash
+if [[ "`${1:-}" == "--version" ]]; then echo "wasm-opt version 131 (version_131)"; exit 0; fi
+exit 1
+"@)
+        & chmod +x $optStub
+        $wrongVer = Invoke-PackageScriptWithStubs -HomeDir $fakeHome -StubBinDir $stubBin -RawWasm $rawWasm -OutDir $outDir
+        Assert-True ($wrongVer.Exit -ne 0) 'wrong wasm-opt version must fail'
+        Assert-True ($wrongVer.Err.Contains('binaryen 132 required')) "expected version error: $($wrongVer.Err)"
+
+        [System.IO.File]::WriteAllText($optStub, @"
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "`${1:-}" == "--version" ]]; then echo "wasm-opt version 132 (version_132)"; exit 0; fi
+out=""
+while [[ `$# -gt 0 ]]; do
+  if [[ "`$1" == "-o" ]]; then out="`$2"; shift 2; else shift; fi
+done
+touch "$marker"
+printf 'opt-wasm' > "`$out"
+"@)
+        & chmod +x $optStub
+        $ok = Invoke-PackageScriptWithStubs -HomeDir $fakeHome -StubBinDir $stubBin -RawWasm $rawWasm -OutDir $outDir
+        Assert-Equal 0 $ok.Exit "fallback wasm-opt should succeed: $($ok.All)"
+        Assert-True (Test-Path -LiteralPath $marker) 'fallback wasm-opt must have been invoked'
+        Assert-True (Test-Path -LiteralPath (Join-Path $outDir 'web/pg_wasm_bg.wasm')) 'web wasm must exist'
+        Assert-True (Test-Path -LiteralPath (Join-Path $outDir 'node/pg_wasm_bg.wasm')) 'node wasm must exist'
+    } finally {
+        Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 Write-TestSummary

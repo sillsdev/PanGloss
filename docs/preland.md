@@ -35,6 +35,7 @@ before a release. A light preland that passes can still fail in the queue; that 
 | `conformance` | `build + test`, `run-conformance.sh` | analysis, fixture or pin diff |
 | `motif-contract` | the `motif_contract` test of `FST build + test (required)`, which needs `pg-cli/foma-tools` | by default when pg-cli or pg-service changed and `pg-cli-gates` does not run (#1346) |
 | `wasm-api` | `HC-only WASM JS smoke (required)`, `check-wasm-api.js` | by default when `rust/crates/pg-wasm/` or `rust/tools/check-wasm-api.js` changed (#1353) |
+| `wasm-size` | `HC-only WASM JS smoke (required)`, `wasm-size-budget.sh check` | by default when the `pg-wasm` wasm32 dependency closure or wasm packaging/size-budget scripts change (#1421) |
 | `pg-cli-gates` | `FST build + test (required)`, always in merge_group | `-Full`; `conformance_fixtures_gate` also runs by default on a conformance pin or fixture diff (#796) |
 | `stats-manifest` | `build + test` and FST nextest | `-Full` |
 

@@ -901,4 +901,85 @@ Test-Case 'preland.ps1 wires wasm-api with wasm32 target, wasm-bindgen and check
     Assert-True ($preland -match "Add-Result 'wasm-api'") 'preland records wasm-api result'
 }
 
+Test-Case 'wasm-size runs on pg-wasm dependency closure or wasm size/package scripts, and skips otherwise (#1421)' {
+    foreach ($p in @(
+        'rust/crates/pg-wasm/src/lib.rs',
+        'rust/crates/pg-service/src/lib.rs',
+        'rust/crates/pg-grammar/src/lib.rs',
+        'rust/crates/pg-lexicon/src/lib.rs',
+        'rust/tools/wasm-package.sh',
+        'rust/tools/wasm-size-budget.sh',
+        'rust/tools/wasm-size-budget.js',
+        'rust/tools/wasm-size-budget.json',
+        'rust/tools/f4-wasm-smoke.js',
+        'rust/Cargo.lock'
+    )) {
+        Assert-True (Get-PrelandWasmSizeGate -ChangedPaths @($p)).Run "$p must trigger wasm-size"
+    }
+    foreach ($p in @('rust/crates/pg-cli/src/main.rs', 'rust/crates/pg-foma/src/lib.rs', 'rust/crates/pg-keyboard/src/lib.rs', 'docs/notes.md')) {
+        Assert-False (Get-PrelandWasmSizeGate -ChangedPaths @($p)).Run "$p must not trigger wasm-size"
+    }
+    Assert-True (Get-PrelandWasmSizeGate -ChangedPaths @() -ForceReason 'forced by -All').Run 'forced'
+    Assert-Equal '-Mode build -Package pg-wasm --target wasm32-unknown-unknown' ($script:PrelandWasmSizeBuildArgs -join ' ')
+}
+
+Test-Case 'PrelandWasmSizeRoots covers every non-optional normal workspace dependency of pg-wasm (#1421)' {
+    $manifest = Join-Path $PSScriptRoot '..\..\Cargo.toml'
+    $json = & cargo metadata --no-deps --offline --format-version 1 --manifest-path $manifest 2>$null
+    Assert-Equal 0 $LASTEXITCODE 'cargo metadata must succeed'
+    $meta = ($json -join "`n") | ConvertFrom-Json
+    $byName = @{}
+    foreach ($pkg in $meta.packages) { $byName[$pkg.name] = $pkg }
+    $seen = [System.Collections.Generic.HashSet[string]]::new()
+    $queue = [System.Collections.Generic.Queue[string]]::new()
+    $queue.Enqueue('pg-wasm')
+    while ($queue.Count -gt 0) {
+        $name = $queue.Dequeue()
+        if (-not $seen.Add($name)) { continue }
+        foreach ($dep in $byName[$name].dependencies) {
+            if ($dep.path -and -not $dep.optional -and $dep.kind -ne 'dev') {
+                $queue.Enqueue($dep.name)
+            }
+        }
+    }
+    foreach ($crate in $seen) {
+        Assert-True ($script:PrelandWasmSizeRoots -contains "rust/crates/$crate/") "PrelandWasmSizeRoots is missing pg-wasm closure crate: $crate"
+    }
+}
+
+Test-Case 'wasm-size locates release pg_wasm.wasm, resolves ~/.local/binaryen wasm-opt, and gives install hints (#1421)' {
+    $lines = @('[pg] cargo build --release -p pg-wasm --target wasm32-unknown-unknown  (target-dir: D:\t\wt, runner: cargo build)')
+    Assert-Equal ([IO.Path]::Combine('D:\t\wt', 'wasm32-unknown-unknown', 'release', 'pg_wasm.wasm')) (Get-PgWasmFromBuildOutput -Lines $lines -RustRoot 'R:\rust' -Release)
+    $default = @('[pg] cargo build --release -p pg-wasm --target wasm32-unknown-unknown  (target-dir: <default>, runner: cargo build)')
+    Assert-Equal ([IO.Path]::Combine('R:\rust', 'target', 'wasm32-unknown-unknown', 'release', 'pg_wasm.wasm')) (Get-PgWasmFromBuildOutput -Lines $default -RustRoot 'R:\rust' -Release)
+
+    $temp = New-TestTempDir -Prefix 'pg-wasm-opt-resolve'
+    try {
+        $noOpt = Resolve-WasmOptPath -HomeDir $temp -CommandResolver { param($n) $null }
+        Assert-True ($null -eq $noOpt) 'absent wasm-opt returns null'
+        $binDir = Join-Path (Join-Path (Join-Path (Join-Path $temp '.local') 'binaryen') 'node_modules') 'binaryen/bin'
+        $null = New-Item -ItemType Directory -Force -Path $binDir
+        $fallback = Join-Path $binDir 'wasm-opt'
+        Set-Content -LiteralPath $fallback -Value 'stub'
+        $found = Resolve-WasmOptPath -HomeDir $temp -CommandResolver { param($n) $null }
+        Assert-Equal $fallback $found 'fallback ~/.local/binaryen wasm-opt must be resolved when absent from PATH'
+    } finally {
+        Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    Assert-True ($null -eq (Get-WasmSizePrereqError -HasWasmTarget $true -HasWasmBindgen $true -HasNode $true -HasWasmOpt $true -HasBash $true)) 'all tools present'
+    $noWasmOpt = Get-WasmSizePrereqError -HasWasmTarget $true -HasWasmBindgen $true -HasNode $true -HasWasmOpt $false -HasBash $true
+    Assert-True ($noWasmOpt -match 'binaryen@132\.0\.0') "missing wasm-opt names install hint: $noWasmOpt"
+    $noBash = Get-WasmSizePrereqError -HasWasmTarget $true -HasWasmBindgen $true -HasNode $true -HasWasmOpt $true -HasBash $false
+    Assert-True ($noBash -match 'bash') "missing bash is named: $noBash"
+}
+
+Test-Case 'preland.ps1 wires wasm-size with wasm-size-budget.sh and isolated temp dir (#1421)' {
+    $preland = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\preland.ps1')
+    Assert-True ($preland -match 'Get-PrelandWasmSizeGate') 'preland gates wasm-size'
+    Assert-True ($preland -match 'wasm-size-budget\.sh') 'preland runs wasm-size-budget.sh'
+    Assert-True ($preland -match 'PANGLOSS_WASM_SIZE_DIR') 'preland isolates wasm-size temp dir'
+    Assert-True ($preland -match "Add-Result 'wasm-size'") 'preland records wasm-size result'
+}
+
 Write-TestSummary
