@@ -529,7 +529,7 @@ fn blended_document_weight_interpolates_training_and_live_document_probabilities
     let with_weight = |w: &str| {
         default_toml
             .replace("document_weight = 0.0", &format!("document_weight = {w}"))
-            .replace("units_per_nat = 0.05", "units_per_nat = 0.5")
+            .replace("units_per_nat = 0.1", "units_per_nat = 0.5")
     };
 
     // w = 0.0: training wins (`a` first), even with `documentId` pointing at `b`-heavy doc.

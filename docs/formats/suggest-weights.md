@@ -38,7 +38,7 @@ Every key is required except `frequency.document_weight` (optional, default `0.0
 | `variant.script` | 0.0 | added once to every suggestion made from a script-swapped word |
 | `tier.edit1_offset`, `tier.edit2_offset` | 0.0, 101.0 | added by edit count |
 | `wordlist.vouched_cost_scale` | 0.0 | multiplies a vouched word's edit cost |
-| `frequency.units_per_nat` | 0.05 | cost of a nat of a word's surprise under the loaded counts, 0 to 10; 0 makes counts change nothing |
+| `frequency.units_per_nat` | 0.1 | cost of a nat of a word's surprise under the loaded counts, 0 to 10; 0 makes counts change nothing |
 | `frequency.document_weight` | 0.0 | optional blend weight (`0.0..=1.0`) for an open `documentStats` document's word-shape counts vs static training; `0.0` ignores open documents |
 | `keyboard.scale` | 1.0 | multiplies every `costTable` price when scoring |
 
