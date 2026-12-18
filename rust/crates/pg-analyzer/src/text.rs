@@ -4,8 +4,9 @@ use crate::alternatives::DEFAULT_MAX_ALTERNATIVES;
 use crate::detect::{detect, Detection};
 use crate::dictionary::DictionaryPack;
 use crate::occurrence::check_occurrence;
+use crate::segment::Joining;
 use crate::statistics::{summarize, Statistics};
-use crate::{analyze, ProfileInput, SegmentationProfile, StyledRun};
+use crate::{analyze, analyze_with_joining, ProfileInput, SegmentationProfile, StyledRun};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -41,7 +42,28 @@ pub struct TextInput<'a> {
     pub styles: &'a [StyledRun],
 }
 
-/// Bounds on one request.
+/// How a word's case is treated before the grammar sees it. The engine itself is case-exact.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum CasePolicy {
+    /// The word as written, then its lowercase when that differs (Motif ADR 0019 D9): the check is `accepted` when either form is.
+    WrittenThenLower,
+    /// The word as written and nothing else.
+    #[default]
+    Exact,
+}
+
+/// The form of the word that matched: as written, or its lowercase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum CaseForm {
+    Written,
+    Lowercase,
+}
+
+/// Bounds and policy options on one request.
 #[derive(Clone, Debug, Default)]
 pub struct AnalyzeOptions {
     /// Occurrences past this count, over all texts, are reported unattempted.
@@ -52,6 +74,12 @@ pub struct AnalyzeOptions {
     pub all_readings: bool,
     /// Longest form (default 64 chars) searched for suggestions; longer is `SuggestionsCapped`.
     pub max_suggestion_chars: Option<usize>,
+    /// Which characters other than word-forming ones stay inside a word (default `Joining::None`).
+    pub joining: Joining,
+    /// How a word's case is treated before checking (default `CasePolicy::Exact`).
+    pub case_policy: CasePolicy,
+    /// Normalize each checked form to Unicode NFD before calling grammar [`WordChecker`]s (default `false`).
+    pub normalize_nfd: bool,
 }
 
 /// Default for [`AnalyzeOptions::max_suggestion_chars`].
@@ -324,7 +352,12 @@ pub fn analyze_text(request: &TextRequest<'_>) -> Result<TextAnalysis, String> {
         .unwrap_or(DEFAULT_MAX_SUGGESTION_CHARS);
     let mut results = Vec::new();
     for input in request.texts {
-        let segmented = analyze(input.text, ProfileInput::Profile(&profile), input.styles)?;
+        let segmented = analyze_with_joining(
+            input.text,
+            ProfileInput::Profile(&profile),
+            input.styles,
+            request.options.joining,
+        )?;
         let occurrences: Vec<OccurrenceResult> = segmented
             .occurrences
             .into_iter()
@@ -345,6 +378,8 @@ pub fn analyze_text(request: &TextRequest<'_>) -> Result<TextAnalysis, String> {
                     max_alternatives,
                     request.options.all_readings,
                     max_suggestion_chars,
+                    request.options.case_policy,
+                    request.options.normalize_nfd,
                 )
             })
             .collect();

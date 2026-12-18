@@ -26,25 +26,10 @@ const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
 /// Checks one request may carry.
 pub const MAX_CHECKS: usize = 65_536;
 
-/// How a word's case is treated before the grammar sees it. The engine itself is case-exact.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "kebab-case")]
-pub enum CasePolicy {
-    /// The word as written, then its lowercase when that differs (Motif ADR 0019 D9): the check is `accepted` when either form is.
-    #[default]
-    WrittenThenLower,
-    /// The word as written and nothing else.
-    Exact,
-}
+pub use pg_analyzer::{CaseForm, CasePolicy};
 
-/// The form of the word that matched: as written, or its lowercase.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "kebab-case")]
-pub enum CaseForm {
-    Written,
-    Lowercase,
+fn default_case_policy() -> CasePolicy {
+    CasePolicy::WrittenThenLower
 }
 
 /// A `check` request.
@@ -58,7 +43,7 @@ pub struct CheckRequest {
     #[serde(default)]
     pub languages: Option<Vec<String>>,
     /// How case is treated; absent is `written-then-lower`.
-    #[serde(default)]
+    #[serde(default = "default_case_policy")]
     pub case_policy: CasePolicy,
 }
 
@@ -464,19 +449,7 @@ pub(super) fn judge_dictionary(
     word: &str,
     policy: CasePolicy,
 ) -> Judged {
-    // Packs are not normalised; a published one is NFC nearly always, so the NFC form is asked first.
-    let ask = |form: &str| {
-        let nfc: String = form.nfc().collect();
-        pack.accepts(&nfc) || (nfc != form && pack.accepts(form))
-    };
-    let lower = word.to_lowercase();
-    let form = if ask(word) {
-        Some(CaseForm::Written)
-    } else if policy == CasePolicy::WrittenThenLower && lower != word && ask(&lower) {
-        Some(CaseForm::Lowercase)
-    } else {
-        None
-    };
+    let form = pack.accepts_with_policy(word, policy);
     Judged {
         status: if form.is_some() {
             Status::Accepted

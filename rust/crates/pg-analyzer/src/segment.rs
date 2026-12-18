@@ -9,9 +9,10 @@ pub const JOINERS: [char; 4] = ['\u{27}', '\u{2019}', '\u{200d}', '\u{200c}'];
 pub const HYPHENS: [char; 3] = ['\u{2d}', '\u{2010}', '\u{2011}'];
 
 /// Which characters, other than word-forming ones, may stay inside a word when word-forming characters are on both sides.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Joining {
     /// None: only profile-listed characters join (FieldWorks parity, ADR 0011).
+    #[default]
     None,
     /// The [`JOINERS`] (Motif ADR 0026).
     Joiners,
