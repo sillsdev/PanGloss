@@ -25,7 +25,15 @@ use crate::session::Session;
 use crate::StopReason;
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 6] = ["words", "limit", "word", "stem", "class", "timeoutMs"];
+const REQUEST_FIELDS: [&str; 7] = [
+    "words",
+    "limit",
+    "word",
+    "stem",
+    "class",
+    "timeoutMs",
+    "documentId",
+];
 const ERROR_CODES: [&str; 3] = ["bad_request", "lexicon_unavailable", "internal"];
 /// Most words one proposals request carries; a server bound, not a request field.
 pub const MAX_WORDS: usize = 500;
@@ -55,6 +63,9 @@ pub struct StemsRequest {
     /// Total wall clock for the whole request, every word of a batch included, in milliseconds, 1 to 10000; absent is 1000.
     #[serde(default)]
     pub timeout_ms: Option<u64>,
+    /// Optional open `documentStats` document id whose live class-group counts blend into class ranking when `documentWeight > 0`. Unknown id returns `bad_request` (`reason: "document_unknown"`).
+    #[serde(default)]
+    pub document_id: Option<String>,
 }
 
 impl OpRequest for StemsRequest {
@@ -121,6 +132,9 @@ impl OpRequest for StemsRequest {
             (None, Some(_), None, Some(_)) => {
                 return Err("\"class\" needs \"stem\": name the stem to preview".to_string())
             }
+        }
+        if let Some(doc_id) = &self.document_id {
+            super::document_stats::validate_document_id(doc_id)?;
         }
         match self.timeout_ms {
             Some(n) if !(1..=MAX_TIMEOUT_MS).contains(&n) => Err(format!(
@@ -319,7 +333,7 @@ pub fn describe() -> Value {
         "request": REQUEST_FIELDS,
         "batch": "results",
         "statuses": ["choices", "none", "accepted"],
-        "reasons": ["already_parses"],
+        "reasons": ["already_parses", "document_unknown"],
         "choice": {"fields": CHOICE_FIELDS, "class": CLASS_FIELDS, "parse": PARSE_FIELDS},
         "classInfo": {"keyedBy": "classes[].id, byte for byte", "fields": CLASS_INFO_FIELDS},
         "morphemeInfo": {"keyedBy": "parse.morphemes[] (non-root), byte for byte", "fields": MORPHEME_INFO_FIELDS},
@@ -805,6 +819,31 @@ pub(crate) fn run(
     request: &StemsRequest,
     bounds: &Bounds,
 ) -> Result<StemsBody, ErrorBody> {
+    let doc_weight = crate::suggest_weights::Weights::Shipped
+        .for_language(session.check_language())
+        .frequency
+        .document_weight;
+    run_with_document_weight(session, request, bounds, doc_weight)
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn run_with_document_weight(
+    session: &Session,
+    request: &StemsRequest,
+    bounds: &Bounds,
+    doc_weight: f64,
+) -> Result<StemsBody, ErrorBody> {
+    let doc_probs = match &request.document_id {
+        Some(doc_id) => {
+            let docs = session
+                .documents()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            docs.class_probabilities(doc_id, session, doc_weight > 0.0)
+                .map_err(|e| super::document_stats::rank_document_error("stems", e))?
+        }
+        None => None,
+    };
     let started = Instant::now();
     let timeout = Duration::from_millis(request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
     let new_run = || Run {
@@ -837,7 +876,7 @@ pub(crate) fn run(
     let wildcards = lexicon
         .wildcard_morpher(MAX_WILDCARD_SYNTH)
         .map_err(lexicon_error)?;
-    let ranker = StemRanker::new(lexicon);
+    let ranker = StemRanker::new(lexicon, doc_probs.as_ref(), doc_weight);
     let mut results = Vec::with_capacity(words.len());
     let mut used_morphemes: Vec<(String, u32)> = Vec::new();
     let mut stop = None;
@@ -1213,5 +1252,73 @@ mod tests {
         super::super::tests_support::assert_request_fields::<super::StemsRequest>(
             &super::REQUEST_FIELDS,
         );
+    }
+
+    #[test]
+    fn document_class_counts_reorder_tied_classes_when_document_weight_is_positive() {
+        use pg_parse::EngineConfig;
+        use serde_json::json;
+
+        use crate::{CallCtx, CancelToken, GrammarSource, LoadReport, Request, Session};
+
+        let xml = include_str!("../../tests/data/stems-guess.xml");
+        let grammar = std::sync::Arc::new(pg_grammar::load(xml).unwrap());
+        let session = Session::open(
+            grammar,
+            GrammarSource {
+                semantic_hash: "ab".repeat(32),
+                writing_system_digest: None,
+            },
+            EngineConfig::cli().with_work_cap(5_000_000),
+            LoadReport::default(),
+        );
+        let cancel = CancelToken::new();
+        let bounds = crate::bounds::Bounds::unbounded(&cancel);
+        let req_plain: super::StemsRequest =
+            serde_json::from_value(json!({"words": ["da"]})).unwrap();
+        let classes_of = |body: super::StemsBody| -> Vec<String> {
+            let super::StemsBody::Proposals(batch) = body else {
+                panic!("expected proposals");
+            };
+            batch.results[0].choices[0]
+                .classes
+                .iter()
+                .map(|c| c.signature.pos.as_ref().unwrap().label.clone())
+                .collect()
+        };
+
+        let base_classes = classes_of(super::run(&session, &req_plain, &bounds).unwrap());
+        assert_eq!(base_classes.len(), 2, "{base_classes:?}");
+        let second_pos = base_classes[1].clone();
+        let doc_text = if second_pos == "N" { "ga gad" } else { "gd" };
+
+        // Populate open document with words from the second-ranked class, flipping it to rank first when w > 0.
+        let ds_req = Request::from_value(json!({
+            "id": "ds",
+            "op": "documentStats",
+            "documentId": "doc1",
+            "replace": doc_text,
+        }))
+        .unwrap();
+        crate::handle(
+            &session,
+            ds_req,
+            &CallCtx {
+                cancel: &cancel,
+                marks: None,
+            },
+        );
+
+        let req_doc: super::StemsRequest =
+            serde_json::from_value(json!({"words": ["da"], "documentId": "doc1"})).unwrap();
+        // With w=0.0 (default), class order is unchanged.
+        assert_eq!(
+            classes_of(super::run(&session, &req_doc, &bounds).unwrap()),
+            base_classes
+        );
+        // With w=1.0, the class observed in the open document ranks first.
+        let reordered =
+            classes_of(super::run_with_document_weight(&session, &req_doc, &bounds, 1.0).unwrap());
+        assert_eq!(reordered[0], second_pos, "{reordered:?}");
     }
 }

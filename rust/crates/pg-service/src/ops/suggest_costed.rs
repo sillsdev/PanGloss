@@ -125,6 +125,7 @@ impl Search<'_> {
         let mut tail = self.found.split_off(start);
         for s in &mut tail {
             if let Some(&c) = cost.get(&nfd(&s.word)) {
+                s.base_cost_units = self.score(SuggestionKind::Edit, 1, c);
                 s.cost_units = self.scored(SuggestionKind::Edit, 1, c, s.penalty_units);
             }
         }

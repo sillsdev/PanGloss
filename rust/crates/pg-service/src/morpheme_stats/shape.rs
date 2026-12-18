@@ -920,8 +920,8 @@ impl Shape {
         self.p_root_count(reading.roots.len()) * self.chain_probability(reading, added)
     }
 
-    /// `-ln` of the summed probability of the readings; `None` when there are none.
-    pub fn word_surprise<'a>(
+    /// Summed probability of the readings; `None` when there are none.
+    pub fn word_probability<'a>(
         &self,
         readings: impl IntoIterator<Item = ShapeReading<'a>>,
         added: &[u32],
@@ -932,7 +932,16 @@ impl Shape {
             sum += self.reading_probability(reading, added);
             any = true;
         }
-        any.then(|| -sum.ln())
+        any.then_some(sum)
+    }
+
+    /// `-ln` of the summed probability of the readings; `None` when there are none.
+    pub fn word_surprise<'a>(
+        &self,
+        readings: impl IntoIterator<Item = ShapeReading<'a>>,
+        added: &[u32],
+    ) -> Option<f64> {
+        self.word_probability(readings, added).map(|sum| -sum.ln())
     }
 }
 

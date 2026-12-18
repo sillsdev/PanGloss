@@ -39,6 +39,8 @@ const MAX_NATS: f64 = 10.0;
 pub struct Frequency {
     /// The cost of one nat of a word's surprise, in `UNIT`s.
     pub units_per_nat: f64,
+    /// Blend weight in `0.0..=1.0` for live `documentStats` counts vs static training (`0.0` ignores documents).
+    pub document_weight: f64,
 }
 
 /// One validated weights file.
@@ -129,6 +131,11 @@ impl SuggestWeights {
             vouched_scale: number(d, "wordlist.vouched_cost_scale", MAX_SCALE)?,
             frequency: Frequency {
                 units_per_nat: number(d, "frequency.units_per_nat", MAX_NATS)? * UNIT as f64,
+                document_weight: if d.has("frequency.document_weight") {
+                    number(d, "frequency.document_weight", 1.0)?
+                } else {
+                    0.0
+                },
             },
             scale: number(d, "keyboard.scale", MAX_SCALE)?,
             id: String::new(),
@@ -141,12 +148,13 @@ impl SuggestWeights {
     /// Fills `id`: the SHA-256 of the values, so the same weights are one identity whatever the file's comments, order or layout.
     fn identified(mut self) -> Self {
         let canonical = format!(
-            "{FORMAT}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n",
+            "{FORMAT}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n",
             self.edit,
             [self.case, self.diacritic, self.script],
             self.offset,
             self.vouched_scale.to_bits(),
             self.frequency.units_per_nat.to_bits(),
+            self.frequency.document_weight.to_bits(),
             self.scale.to_bits(),
         );
         self.id = format!("{:x}", Sha256::digest(canonical.as_bytes()));
@@ -235,6 +243,23 @@ impl SuggestWeights {
         self.score(kind, edits, max_cost, swapped)
     }
 
+    /// Adds `penalty` to `base`, clamped to `max_cost`'s ceiling; script swaps are never lifted.
+    pub(crate) fn clamp_penalty(
+        &self,
+        base: u64,
+        kind: SuggestionKind,
+        edits: u8,
+        max_cost: Option<u64>,
+        swapped: bool,
+        penalty: u64,
+    ) -> u64 {
+        if penalty == 0 || kind == SuggestionKind::Script {
+            return base;
+        }
+        let ceiling = max_cost.map_or(u64::MAX, |max| self.ceiling(kind, edits, max, swapped));
+        base.saturating_add(penalty).min(ceiling.max(base))
+    }
+
     /// Whether the search's stages (swap, variants, edit-1, edit-2) rank strictly in that order, so a search that has `max` suggestions of an earlier stage may stop: the score of anything it has not seen is at least `offset + variant cost` of its stage, and the score of what it has is at most that of its own stage. `min_edit` is the cheapest single edit, in `UNIT`s, of the table or prices the search uses. A search that holds counts uses [`Self::stage_floors`] instead.
     pub(crate) fn stages_are_ordered(&self, min_edit: u64) -> bool {
         #[cfg(test)]
@@ -259,6 +284,11 @@ impl SuggestWeights {
     /// Whether counts are held and weigh anything.
     pub(crate) fn counts_weigh(&self) -> bool {
         self.frequency.units_per_nat > 0.0
+    }
+
+    /// Whether an open document's live counts participate in ranking.
+    pub(crate) fn uses_document(&self) -> bool {
+        self.frequency.units_per_nat > 0.0 && self.frequency.document_weight > 0.0
     }
 }
 
@@ -305,6 +335,17 @@ impl Weights {
         match self {
             Self::Shipped => choose(shipped(), language, SuggestWeights::default_weights()),
             Self::Host(own) => own,
+        }
+    }
+
+    /// Whether any file this `Weights` can pick uses open-document counts.
+    pub(crate) fn any_uses_document(&self) -> bool {
+        match self {
+            Self::Host(own) => own.uses_document(),
+            Self::Shipped => {
+                SuggestWeights::default_weights().uses_document()
+                    || shipped().iter().any(|w| w.uses_document())
+            }
         }
     }
 

@@ -19,13 +19,14 @@ use crate::bounds::Bounds;
 use crate::candidates::{self, Alphabet, Candidate, Kind, Tier2};
 use crate::cost_table::{self, CostTable, CostTableWire};
 use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
+use crate::morpheme_stats::{CoverageState, LiveShape};
 use crate::session::{Session, SpellingSource};
 use crate::suggest_weights::{SuggestWeights, Weights};
 use crate::verdict::Status;
 use crate::{ScriptChange, Source, StopReason};
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 11] = [
+const REQUEST_FIELDS: [&str; 12] = [
     "word",
     "languages",
     "maxSuggestions",
@@ -37,6 +38,7 @@ const REQUEST_FIELDS: [&str; 11] = [
     "maxCandidates",
     "suggestWeights",
     "suggestWeightsPath",
+    "documentId",
 ];
 const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
 /// Longest word, in characters, a request may name; edit candidates grow with its length.
@@ -95,6 +97,9 @@ pub struct SuggestRequest {
     /// A file holding the same weights as UTF-8 TOML, a regular file of at most 16 MiB, read when the request runs. Not with `suggestWeights`.
     #[serde(default)]
     pub suggest_weights_path: Option<String>,
+    /// Optional open `documentStats` document id whose live word-shape counts blend with static training when `frequency.document_weight > 0`, and whose coverage state is reported in `documentCoverage`.
+    #[serde(default)]
+    pub document_id: Option<String>,
 }
 
 fn out_of_range(field: &str, least: u64, most: u64) -> String {
@@ -135,6 +140,9 @@ impl OpRequest for SuggestRequest {
                 return Err("\"suggestWeightsPath\" must not be empty".to_string())
             }
             _ => {}
+        }
+        if let Some(doc_id) = &self.document_id {
+            super::document_stats::validate_document_id(doc_id)?;
         }
         if let Some(first) = self.first_answer_ms {
             let timeout = self.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
@@ -190,10 +198,22 @@ pub struct Suggestion {
     #[serde(rename = "cost", serialize_with = "serialize_cost")]
     #[cfg_attr(feature = "schema", schemars(with = "f64"))]
     pub cost_units: u64,
-    /// What the training counts the search held add to `cost_units` when a reply is ranked; 0 with none. Never sent.
+    /// What the training/document counts the search held add to `cost_units` when a reply is ranked; 0 with none. Never sent.
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub(crate) penalty_units: u64,
+    /// Unpenalized base score in `UNIT`s (before frequency counts). Never sent.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub(crate) base_cost_units: u64,
+    /// Pre-sort search order index for restoring tie-break order on cache re-ranking. Never sent.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub(crate) search_index: u32,
+    /// Whether this suggestion was verified by the grammar (subject to count penalty), vs vouched-only. Never sent.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub(crate) from_grammar: bool,
 }
 
 fn serialize_cost<S: serde::Serializer>(cost: &u64, out: S) -> Result<S::Ok, S::Error> {
@@ -283,6 +303,9 @@ pub struct SuggestAnswer {
     /// Why the screen did or did not back the search: `used`, or `building` (the background build is not done; the answer did not wait), `absent` (a build without the screen), `refused` (the grammar's layers), `rootsSupplied` (the lexicon holds supplied roots) or `failed` (the build thread died); every state but `used` caps edits at 1. Describes the grammar screen only: absent when no language of the answer is a grammar's, and a client must not read absence as "slow".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screen: Option<ScreenState>,
+    /// Coverage state (`"complete"` or `"partial"`) of the `documentId` requested, absent when `documentId` was omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document_coverage: Option<CoverageState>,
     /// The most edits any group's search made (each group's own is `results[].maxEditsApplied`).
     pub max_edits_applied: u64,
     /// One group per language tried, in language order.
@@ -302,6 +325,8 @@ pub fn describe() -> Value {
         "statuses": ["suggestions", "none", "accepted", "unknown-language"],
         "kinds": ["case", "diacritic", "edit", "script"],
         "errors": ERROR_CODES,
+        "reasons": ["document_unknown"],
+        "documentCoverage": ["complete", "partial"],
         "stopReasons": StopReason::codes(&[StopReason::Deadline, StopReason::Cancelled, StopReason::MaxSuggestions, StopReason::WorkLimit, StopReason::Stage]),
         "stages": true,
         "stageBound": if cfg!(target_arch = "wasm32") { "poll" } else { "timer" },
@@ -365,7 +390,7 @@ struct Screening<'a> {
     state: ScreenState,
     /// Whether the edit tiers may use the ball screen; off, they are screened candidate by candidate.
     ball: bool,
-    training: Option<&'a crate::morpheme_stats::Training>,
+    ranker: Option<&'a rank::CountRanker<'a>>,
     /// The weights that rank this language's group.
     weights: &'a SuggestWeights,
     /// The cheapest single edit of the table or prices this search uses, in `UNIT`s.
@@ -403,9 +428,7 @@ struct Search<'a> {
     swaps: Vec<ScriptChange>,
     /// The first-answer state, when the request asked for one.
     stage: Option<&'a stage::Stage>,
-    training: Option<&'a crate::morpheme_stats::Training>,
-    /// Active added stems per class for `training`, empty when none are added.
-    added: Vec<u32>,
+    ranker: Option<&'a rank::CountRanker<'a>>,
     weights: &'a SuggestWeights,
     /// `weights` order the search's stages (swap, variants, edit-1, edit-2) strictly, so reaching `max` ends the search; otherwise a later stage may still rank among the first `max` and the search runs on.
     ordered: bool,
@@ -456,13 +479,9 @@ impl<'a> Search<'a> {
             settle: None,
             swaps: Vec::new(),
             stage: screening.stage,
-            training: screening.training,
-            added: screening
-                .training
-                .map(|t| t.added_roots(session))
-                .unwrap_or_default(),
+            ranker: screening.ranker,
             weights: screening.weights,
-            ordered: screening.training.is_none()
+            ordered: screening.ranker.is_none()
                 && screening.weights.stages_are_ordered(screening.min_edit),
             floors: screening.weights.stage_floors(screening.min_edit),
             stage_now: 0,
@@ -484,14 +503,14 @@ impl<'a> Search<'a> {
     /// The score of a suggestion with its counts: the penalty is added, never past the score a `maxCost` suggestion of its kind and edit count has, and never to a script swap.
     fn scored(&self, kind: SuggestionKind, edits: u8, raw: u64, penalty: u64) -> u64 {
         let base = self.score(kind, edits, raw);
-        if penalty == 0 || kind == SuggestionKind::Script {
-            return base;
-        }
-        let ceiling = self.max_cost.map_or(u64::MAX, |max| {
-            self.weights
-                .ceiling(kind, edits, max, !self.swaps.is_empty())
-        });
-        base.saturating_add(penalty).min(ceiling.max(base))
+        self.weights.clamp_penalty(
+            base,
+            kind,
+            edits,
+            self.max_cost,
+            !self.swaps.is_empty(),
+            penalty,
+        )
     }
 
     /// Whether the search may stop with `max` suggestions held: with no counts, when the stages are strictly ordered; with counts, when no unseen candidate can score below the `max`-th best held score, an unseen word having a penalty of at least 0.
@@ -503,7 +522,7 @@ impl<'a> Search<'a> {
         if self.found.len() < self.max {
             return false;
         }
-        if self.training.is_none() {
+        if self.ranker.is_none() {
             return self.ordered;
         }
         let mut scores: Vec<u64> = self.found.iter().map(|s| s.cost_units).collect();
@@ -517,7 +536,7 @@ impl<'a> Search<'a> {
     /// Between tiers: with counts held, whether `max` suggestions are in hand that no candidate of `stage` or later can beat. `more` is whether such candidates exist.
     fn done_before(&mut self, stage: usize, more: bool) -> bool {
         self.stage_now = stage;
-        if self.training.is_some() && self.may_stop(stage) {
+        if self.ranker.is_some() && self.may_stop(stage) {
             self.more_after_full |= more;
             return true;
         }
@@ -673,9 +692,8 @@ impl<'a> Search<'a> {
                 }
             }
         }
-        if let (Some(training), Status::Accepted) = (self.training, verdict.status) {
-            self.penalty =
-                rank::penalty_of(training, &verdict, &self.added, &self.weights.frequency);
+        if let (Some(ranker), Status::Accepted) = (self.ranker, verdict.status) {
+            self.penalty = ranker.penalty_of(&verdict, &self.weights.frequency);
         }
         Some(verdict.status == Status::Accepted)
     }
@@ -693,14 +711,18 @@ impl<'a> Search<'a> {
         };
         self.tried += 1;
         if accepted {
+            let base = self.score(SuggestionKind::Script, 0, 0);
             self.found.push(Suggestion {
                 word: mapped.nfc().collect(),
                 kind: SuggestionKind::Script,
                 edits: 0,
                 changes: self.swaps.clone(),
                 source: None,
-                cost_units: self.score(SuggestionKind::Script, 0, 0),
+                cost_units: base,
+                base_cost_units: base,
                 penalty_units: std::mem::take(&mut self.penalty),
+                search_index: 0,
+                from_grammar: true,
             });
             if self.may_stop(0) {
                 self.more_after_full = true;
@@ -747,6 +769,7 @@ impl<'a> Search<'a> {
                     Kind::Diacritic => SuggestionKind::Diacritic,
                     Kind::Edit => SuggestionKind::Edit,
                 };
+                let base = self.score(kind, candidate.edits, candidate.cost);
                 self.found.push(Suggestion {
                     word: candidate.word.nfc().collect(),
                     kind,
@@ -754,7 +777,10 @@ impl<'a> Search<'a> {
                     changes: self.swaps.clone(),
                     source: None,
                     cost_units: self.scored(kind, candidate.edits, candidate.cost, self.penalty),
+                    base_cost_units: base,
                     penalty_units: std::mem::take(&mut self.penalty),
+                    search_index: 0,
+                    from_grammar: true,
                 });
                 self.publish();
                 if self.may_stop(self.stage_now) {
@@ -837,6 +863,9 @@ fn search_language(
                 search.note(suggest_words::SCAN_CUT.to_string());
             }
             suggest_words::merge(&mut search.found, &vouched);
+        }
+        for (idx, suggestion) in search.found.iter_mut().enumerate() {
+            suggestion.search_index = idx as u32;
         }
         // `cost` is the score, so the answer is in `cost` order; a tie keeps the search's order, which is the old tier order.
         search.found.sort_by_key(|s| s.cost_units);
@@ -1000,6 +1029,51 @@ fn weights_of(request: &SuggestRequest) -> Result<Weights, ErrorBody> {
     )))
 }
 
+/// Re-applies frequency ranking (training + optional live document) to a cached unranked answer.
+fn rerank_cached_answer(
+    session: &Session,
+    answer: &mut SuggestAnswer,
+    bounds: &Bounds,
+    training: Option<&crate::morpheme_stats::Training>,
+    doc: Option<&LiveShape>,
+    weights: &Weights,
+    max_cost: Option<u64>,
+) {
+    for group in &mut answer.results {
+        let own = weights.for_language(group.language.as_deref());
+        group.weights = own.used();
+        if group.source != Source::Grammar || group.status != SuggestStatus::Suggestions {
+            continue;
+        }
+        let active_doc = doc.filter(|_| own.uses_document());
+        if own.counts_weigh() {
+            if let Some(ranker) = rank::CountRanker::new(session, training, active_doc) {
+                for suggestion in &mut group.suggestions {
+                    if suggestion.from_grammar && suggestion.kind != SuggestionKind::Script {
+                        let nfd: String = suggestion.word.nfd().collect();
+                        let verdict = session.check_word_bounded(&nfd, bounds);
+                        let penalty = if verdict.status == Status::Accepted {
+                            ranker.penalty_of(&verdict, &own.frequency)
+                        } else {
+                            0
+                        };
+                        suggestion.penalty_units = penalty;
+                        suggestion.cost_units = own.clamp_penalty(
+                            suggestion.base_cost_units,
+                            suggestion.kind,
+                            suggestion.edits,
+                            max_cost,
+                            !suggestion.changes.is_empty(),
+                            penalty,
+                        );
+                    }
+                }
+            }
+        }
+        group.suggestions.sort_by_key(|s| s.cost_units);
+    }
+}
+
 /// `run` with the training counts it holds named: one set for the key, the search and the ranking, whatever a load or clear does meanwhile.
 fn run_with_training(
     session: &Session,
@@ -1008,6 +1082,20 @@ fn run_with_training(
     training: Option<&crate::morpheme_stats::Training>,
 ) -> Result<SuggestAnswer, ErrorBody> {
     let weights = weights_of(request)?;
+    let (doc_coverage, doc_shape) = match &request.document_id {
+        Some(doc_id) => {
+            let (cov, shape) = {
+                let docs = session
+                    .documents()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                docs.rank_snapshot(doc_id, session, weights.any_uses_document())
+                    .map_err(|e| super::document_stats::rank_document_error("suggest", e))?
+            };
+            (Some(cov), shape)
+        }
+        None => (None, None),
+    };
     let key = stage::key_of(
         session,
         request,
@@ -1019,14 +1107,28 @@ fn run_with_training(
     if let Some(hit) = stage::lookup(session, &key).filter(|_| !bounds.is_cancelled()) {
         let mut answer = SuggestAnswer {
             stage: request.first_answer_ms.map(|_| 2),
+            document_coverage: doc_coverage,
             ..(*hit).clone()
         };
-        for group in &mut answer.results {
-            group.weights = weights.for_language(group.language.as_deref()).used();
-        }
+        rerank_cached_answer(
+            session,
+            &mut answer,
+            bounds,
+            training,
+            doc_shape.as_ref(),
+            &weights,
+            request.max_cost.map(CostTable::units_of),
+        );
         return Ok(answer);
     }
-    let answer = run_with(session, request, bounds, true, training, &weights)?;
+    let answer = run_pooled_with_doc(
+        session,
+        request,
+        bounds,
+        true,
+        candidates::MAX_COSTED_CANDIDATES,
+        (training, doc_shape.as_ref(), doc_coverage, &weights),
+    )?;
     if stage::cacheable(&answer) {
         stage::keep(session, key, &answer);
     }
@@ -1034,6 +1136,7 @@ fn run_with_training(
 }
 
 /// `run`, with the ball screen on or off; off is the candidate-at-a-time path a test compares it with.
+#[cfg(all(test, feature = "screen"))]
 fn run_with(
     session: &Session,
     request: &SuggestRequest,
@@ -1053,6 +1156,7 @@ fn run_with(
 }
 
 /// `run_with`, with the cost pool's edit-2 cap named.
+#[cfg(all(test, feature = "screen"))]
 fn run_pooled(
     session: &Session,
     request: &SuggestRequest,
@@ -1061,13 +1165,41 @@ fn run_pooled(
     pool_cap: usize,
     (training, weights): (Option<&crate::morpheme_stats::Training>, &Weights),
 ) -> Result<SuggestAnswer, ErrorBody> {
+    run_pooled_with_doc(
+        session,
+        request,
+        bounds,
+        use_ball,
+        pool_cap,
+        (training, None, None, weights),
+    )
+}
+
+fn run_pooled_with_doc(
+    session: &Session,
+    request: &SuggestRequest,
+    bounds: &Bounds,
+    use_ball: bool,
+    pool_cap: usize,
+    (training, doc_shape, document_coverage, weights): (
+        Option<&crate::morpheme_stats::Training>,
+        Option<&LiveShape>,
+        Option<CoverageState>,
+        &Weights,
+    ),
+) -> Result<SuggestAnswer, ErrorBody> {
     let started = Instant::now();
     let timeout = Duration::from_millis(request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
     let order: Vec<Option<&str>> = match &request.languages {
         None => vec![None],
         Some(set) => set.iter().map(|tag| Some(tag.as_str())).collect(),
     };
-    let stage = stage::Stage::of(request, bounds, request.word.nfc().collect());
+    let stage = stage::Stage::of(
+        request,
+        bounds,
+        request.word.nfc().collect(),
+        document_coverage,
+    );
     let mut held: Vec<(Option<String>, SpellingSource<'_>)> = Vec::new();
     for tag in order {
         let entry = match tag {
@@ -1136,26 +1268,33 @@ fn run_pooled(
             pool_cap,
         });
         let group = match source {
-            SpellingSource::Grammar => search_language(
-                session,
-                request,
-                bounds,
-                Screening {
-                    state: screen.unwrap_or(ScreenState::Absent),
-                    ball: use_ball,
-                    stage: stage.as_ref(),
-                    training: training.filter(|_| own.counts_weigh()),
-                    weights: own,
-                    min_edit: costing
-                        .as_ref()
-                        .or(flat.as_ref())
-                        .map_or_else(|| own.cheapest_flat_edit(), |c| c.table.cheapest_edit()),
-                    max_cost: request.max_cost.map(CostTable::units_of),
-                },
-                (started, timeout),
-                language,
-                costing.as_ref().or(flat.as_ref()),
-            ),
+            SpellingSource::Grammar => {
+                let active_doc = doc_shape.filter(|_| own.uses_document());
+                let ranker = own
+                    .counts_weigh()
+                    .then(|| rank::CountRanker::new(session, training, active_doc))
+                    .flatten();
+                search_language(
+                    session,
+                    request,
+                    bounds,
+                    Screening {
+                        state: screen.unwrap_or(ScreenState::Absent),
+                        ball: use_ball,
+                        stage: stage.as_ref(),
+                        ranker: ranker.as_ref(),
+                        weights: own,
+                        min_edit: costing
+                            .as_ref()
+                            .or(flat.as_ref())
+                            .map_or_else(|| own.cheapest_flat_edit(), |c| c.table.cheapest_edit()),
+                        max_cost: request.max_cost.map(CostTable::units_of),
+                    },
+                    (started, timeout),
+                    language,
+                    costing.as_ref().or(flat.as_ref()),
+                )
+            }
             SpellingSource::Dictionary(pack) => suggest_dictionary::search_dictionary(
                 pack,
                 request,
@@ -1179,6 +1318,7 @@ fn run_pooled(
     Ok(SuggestAnswer {
         word: request.word.nfc().collect(),
         screen,
+        document_coverage,
         max_edits_applied: applied,
         results,
         stage: request.first_answer_ms.map(|_| 2),

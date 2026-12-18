@@ -10,6 +10,7 @@ use super::{
     SuggestStatus,
 };
 use crate::bounds::{Bounds, PartialSink};
+use crate::morpheme_stats::CoverageState;
 use crate::suggest_cache::SuggestKey;
 use crate::{AnswerBody, Session};
 
@@ -23,6 +24,7 @@ struct State {
     sent: bool,
     done: bool,
     screen: Option<ScreenState>,
+    document_coverage: Option<CoverageState>,
     prior: Vec<SuggestGroup>,
     current: Option<SuggestGroup>,
 }
@@ -92,6 +94,7 @@ impl Shared {
         self.sink.send(AnswerBody::Suggest(SuggestAnswer {
             word: self.word.clone(),
             screen: state.screen,
+            document_coverage: state.document_coverage,
             max_edits_applied,
             results,
             stage: Some(1),
@@ -131,7 +134,12 @@ pub(super) struct Stage {
 
 impl Stage {
     /// `None` unless the request asked for a first answer and the call can carry one.
-    pub(super) fn of(request: &SuggestRequest, bounds: &Bounds, word: String) -> Option<Self> {
+    pub(super) fn of(
+        request: &SuggestRequest,
+        bounds: &Bounds,
+        word: String,
+        document_coverage: Option<CoverageState>,
+    ) -> Option<Self> {
         let shared = Arc::new(Shared {
             at: Duration::from_millis(request.first_answer_ms?),
             started: Instant::now(),
@@ -141,6 +149,7 @@ impl Stage {
                 sent: false,
                 done: false,
                 screen: None,
+                document_coverage,
                 prior: Vec::new(),
                 current: None,
             }),
@@ -309,11 +318,23 @@ pub(super) fn lookup(session: &Session, key: &SuggestKey) -> Option<Arc<SuggestA
 }
 
 pub(super) fn keep(session: &Session, key: SuggestKey, answer: &SuggestAnswer) {
+    let mut unranked = answer.clone();
+    unranked.document_coverage = None;
+    unranked.stage = None;
+    for group in &mut unranked.results {
+        if group.source == Source::Grammar {
+            group.suggestions.sort_by_key(|s| s.search_index);
+            for suggestion in &mut group.suggestions {
+                suggestion.cost_units = suggestion.base_cost_units;
+                suggestion.penalty_units = 0;
+            }
+        }
+    }
     session
         .suggestions
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(key, Arc::new(answer.clone()));
+        .insert(key, Arc::new(unranked));
 }
 
 #[cfg(test)]

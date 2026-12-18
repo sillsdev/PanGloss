@@ -320,6 +320,10 @@ export type Request =
        */
       costTable?: CostTableWire | null;
       /**
+       * Optional open `documentStats` document id whose live word-shape counts blend with static training when `frequency.document_weight > 0`, and whose coverage state is reported in `documentCoverage`.
+       */
+      documentId?: string | null;
+      /**
        * Ask for a first answer: after this many milliseconds, if the search is still running, a `partial` frame carries the suggestions found so far (at most `maxSuggestions` per language), `stage` 1, and the final `result` (`stage` 2) follows for the same `id`. Replace the partial's list with the final one, never append: with a `costTable` the final may re-cost, reorder and drop edit-1 suggestions the partial showed; without one each partial list is a prefix of the final. 1 to 9999 and less than `timeoutMs`. Absent means one response. `ready.suggestStaging` says what PanGloss recommends.
        */
       firstAnswerMs?: number | null;
@@ -387,6 +391,10 @@ export type Request =
        * The class to preview the stem in: a `class.id` from an earlier answer (`sig_` and 64 hex digits); with `stem`.
        */
       class?: string | null;
+      /**
+       * Optional open `documentStats` document id whose live class-group counts blend into class ranking when `documentWeight > 0`. Unknown id returns `bad_request` (`reason: "document_unknown"`).
+       */
+      documentId?: string | null;
       /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
@@ -879,6 +887,10 @@ export type Status =
   | "ignored"
   | "other-script";
 /**
+ * Whether live document counts cover every word in the document.
+ */
+export type CoverageState = "complete" | "partial";
+/**
  * What one language's search came to.
  */
 export type SuggestStatus = "suggestions" | "none" | "accepted" | "ignored" | "unknown-language";
@@ -906,10 +918,6 @@ export type StemsStatus = "choices" | "none" | "accepted";
  * Why a document's live counts are partial.
  */
 export type PartialReason = "pending" | "recount" | "cap";
-/**
- * Whether live document counts cover every word in the document.
- */
-export type CoverageState = "complete" | "partial";
 /**
  * What became of a `cancel`.
  */
@@ -2047,6 +2055,10 @@ export interface ForeignLetter {
  * The answer to `suggest`.
  */
 export interface SuggestAnswer {
+  /**
+   * Coverage state (`"complete"` or `"partial"`) of the `documentId` requested, absent when `documentId` was omitted.
+   */
+  documentCoverage?: CoverageState | null;
   /**
    * The most edits any group's search made (each group's own is `results[].maxEditsApplied`).
    */

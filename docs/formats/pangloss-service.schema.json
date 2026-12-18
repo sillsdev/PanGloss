@@ -3805,6 +3805,14 @@
               "default": null,
               "description": "A `pangloss.costTable/1` document (`docs/formats/cost-table.md`). With it, a grammar group's edit candidates are tried edit-1 first and then edit-2, cheapest first inside each; the default weights add 101 to an edit-2 score, so the table never lifts an edit-2 word above an edit-1 word. A dictionary group ignores it. Absent means every edit costs 1.0. Every suggestion carries `cost` either way."
             },
+            "documentId": {
+              "default": null,
+              "description": "Optional open `documentStats` document id whose live word-shape counts blend with static training when `frequency.document_weight > 0`, and whose coverage state is reported in `documentCoverage`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "firstAnswerMs": {
               "default": null,
               "description": "Ask for a first answer: after this many milliseconds, if the search is still running, a `partial` frame carries the suggestions found so far (at most `maxSuggestions` per language), `stage` 1, and the final `result` (`stage` 2) follows for the same `id`. Replace the partial's list with the final one, never append: with a `costTable` the final may re-cost, reorder and drop edit-1 suggestions the partial showed; without one each partial list is a prefix of the final. 1 to 9999 and less than `timeoutMs`. Absent means one response. `ready.suggestStaging` says what PanGloss recommends.",
@@ -3954,6 +3962,14 @@
             "class": {
               "default": null,
               "description": "The class to preview the stem in: a `class.id` from an earlier answer (`sig_` and 64 hex digits); with `stem`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "documentId": {
+              "default": null,
+              "description": "Optional open `documentStats` document id whose live class-group counts blend into class ranking when `documentWeight > 0`. Unknown id returns `bad_request` (`reason: \"document_unknown\"`).",
               "type": [
                 "string",
                 "null"
@@ -5958,6 +5974,17 @@
     "SuggestAnswer": {
       "description": "The answer to `suggest`.",
       "properties": {
+        "documentCoverage": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CoverageState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Coverage state (`\"complete\"` or `\"partial\"`) of the `documentId` requested, absent when `documentId` was omitted."
+        },
         "maxEditsApplied": {
           "description": "The most edits any group's search made (each group's own is `results[].maxEditsApplied`).",
           "format": "uint64",

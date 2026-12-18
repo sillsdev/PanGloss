@@ -150,6 +150,7 @@ mod tests {
         Arc::new(SuggestAnswer {
             word: String::new(),
             screen: None,
+            document_coverage: None,
             max_edits_applied: 0,
             results: Vec::new(),
             stage: None,

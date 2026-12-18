@@ -500,3 +500,109 @@ fn a_document_whose_counts_overflow_is_refused() {
     assert_eq!(refused["reason"], "row", "{refused}");
     assert!(session.training().is_none());
 }
+
+#[test]
+fn blended_document_weight_interpolates_training_and_live_document_probabilities() {
+    let session = open(XML);
+    let base = words(&vom(&session));
+    let (a, b) = (base[0].clone(), base[1].clone());
+    let forms_of = |root: &str| -> String {
+        if root == "fom" {
+            "fom fomes fomid fomut fomon fomidon".to_string()
+        } else {
+            "vem vemid vemut vemon vemidon".to_string()
+        }
+    };
+    // Static training strongly favors `a`.
+    load(&session, &format!("{a} {a} {a} {a} {a} {a} {b}\n"));
+    let doc_res = ask(
+        &session,
+        "documentStats",
+        json!({
+            "documentId": "doc1",
+            "replace": forms_of(&b),
+        }),
+    );
+    assert_eq!(doc_res["type"], "result", "{doc_res}");
+
+    let default_toml = include_str!("../../weights/default.toml");
+    let with_weight = |w: &str| {
+        default_toml
+            .replace("document_weight = 0.0", &format!("document_weight = {w}"))
+            .replace("units_per_nat = 0.05", "units_per_nat = 0.5")
+    };
+
+    // w = 0.0: training wins (`a` first), even with `documentId` pointing at `b`-heavy doc.
+    let ans_w0 = ask(
+        &session,
+        "suggest",
+        json!({
+            "word": "vom",
+            "maxEdits": 1,
+            "documentId": "doc1",
+            "suggestWeights": with_weight("0.0"),
+        }),
+    );
+    assert_eq!(words(&ans_w0)[0], a, "{ans_w0}");
+    assert_eq!(ans_w0["documentCoverage"], "complete");
+
+    // w = 1.0: live document wins (`b` first), overriding static training.
+    let ans_w1 = ask(
+        &session,
+        "suggest",
+        json!({
+            "word": "vom",
+            "maxEdits": 1,
+            "documentId": "doc1",
+            "suggestWeights": with_weight("1.0"),
+        }),
+    );
+    assert_eq!(words(&ans_w1)[0], b, "{ans_w1}");
+    assert_eq!(ans_w1["documentCoverage"], "complete");
+
+    // w = 0.5: blended probability puts `b` ahead when doc strongly favors `b`, and cost sits between w=0 and w=1.
+    let ans_w05 = ask(
+        &session,
+        "suggest",
+        json!({
+            "word": "vom",
+            "maxEdits": 1,
+            "documentId": "doc1",
+            "suggestWeights": with_weight("0.5"),
+        }),
+    );
+    let cost_for = |ans: &Value, target: &str| {
+        suggestions(ans)
+            .into_iter()
+            .find(|(w, _)| w == target)
+            .unwrap()
+            .1
+    };
+    let c0 = cost_for(&ans_w0, &b);
+    let c05 = cost_for(&ans_w05, &b);
+    let c1 = cost_for(&ans_w1, &b);
+    assert!(c1 < c05 && c05 < c0, "c1={c1} c05={c05} c0={c0}");
+
+    // Cache hit re-ranking: editing the document reuses the same SuggestCache entry and flips order.
+    let cache_len = session.suggestions.lock().unwrap().len();
+    assert_eq!(
+        ask(
+            &session,
+            "documentStats",
+            json!({"documentId": "doc1", "replace": forms_of(&a)}),
+        )["type"],
+        "result"
+    );
+    let ans_after = ask(
+        &session,
+        "suggest",
+        json!({
+            "word": "vom",
+            "maxEdits": 1,
+            "documentId": "doc1",
+            "suggestWeights": with_weight("1.0"),
+        }),
+    );
+    assert_eq!(words(&ans_after)[0], a, "{ans_after}");
+    assert_eq!(session.suggestions.lock().unwrap().len(), cache_len);
+}
