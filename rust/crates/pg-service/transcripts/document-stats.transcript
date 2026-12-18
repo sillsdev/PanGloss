@@ -1,0 +1,33 @@
+# Acceptance transcript for the `documentStats` op (#1339), replayed across serve, C ABI and browser WASM.
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any"}
+
+# open via edits, query with include:stats, step, replace and close
+> {"id":"1","op":"documentStats","documentId":"doc1","edits":[{"removed":"","added":"vem zzzz"}]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"1","op":"documentStats","documentId":"doc1","open":true,"coverage":{"state":"complete","reason":null,"tokens":2,"types":2,"checkedTypes":2,"pendingTypes":0,"uncountedTypes":0,"unparsedTypes":1,"incompleteTypes":0,"revision":"rev_0"},"totals":{"tokens":2,"types":2,"parsedTypes":1,"unparsedTypes":1,"incompleteTypes":0},"limits":{"maxBytes":"$any","maxDocs":8},"openDocs":1,"usedBytes":"$any"}
+
+> {"id":"2","op":"documentStats","documentId":"doc1","edits":[{"removed":"zzzz","added":"vem"}],"include":"stats"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"2","op":"documentStats","documentId":"doc1","open":true,"coverage":{"state":"complete","reason":null,"tokens":2,"types":1,"checkedTypes":1,"pendingTypes":0,"uncountedTypes":0,"unparsedTypes":0,"incompleteTypes":0,"revision":"rev_0"},"totals":{"tokens":2,"types":1,"parsedTypes":1,"unparsedTypes":0,"incompleteTypes":0},"stats":{"schema":"pangloss.morpheme-stats","schemaVersion":2,"inventoryDigest":"$str","splitScale":720720,"texts":1,"totals":{"tokens":2,"types":1,"parsedTypes":1,"unparsedTypes":0,"incompleteTypes":0},"compoundReadings":0,"singleReadings":720720,"classes":"$any","affixes":"$any","roots":"$any","seqs":"$any","classRows":"$any","rootTotals":"$any","rootRows":"$any"},"limits":{"maxBytes":"$any","maxDocs":8},"openDocs":1,"usedBytes":"$any"}
+
+# deferred checking via maxChecks: 0 then stepping with empty edits
+> {"id":"3","op":"documentStats","documentId":"doc2","replace":"vem","maxChecks":0}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"3","op":"documentStats","documentId":"doc2","open":true,"coverage":{"state":"partial","reason":"pending","tokens":1,"types":1,"checkedTypes":0,"pendingTypes":1,"uncountedTypes":0,"unparsedTypes":0,"incompleteTypes":0,"revision":"rev_0"},"totals":{"tokens":1,"types":1,"parsedTypes":0,"unparsedTypes":0,"incompleteTypes":0},"limits":{"maxBytes":"$any","maxDocs":8},"openDocs":2,"usedBytes":"$any"}
+
+> {"id":"4","op":"documentStats","documentId":"doc2","edits":[]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"4","op":"documentStats","documentId":"doc2","open":true,"coverage":{"state":"complete","reason":null,"tokens":1,"types":1,"checkedTypes":1,"pendingTypes":0,"uncountedTypes":0,"unparsedTypes":0,"incompleteTypes":0,"revision":"rev_0"},"totals":{"tokens":1,"types":1,"parsedTypes":1,"unparsedTypes":0,"incompleteTypes":0},"limits":{"maxBytes":"$any","maxDocs":8},"openDocs":2,"usedBytes":"$any"}
+
+# refusals: drift, unknown document, bad combination
+> {"id":"5","op":"documentStats","documentId":"doc2","edits":[{"removed":"zzzz","added":""}]}
+< {"type":"error","id":"5","code":"bad_request","reason":"document_drift","documentId":"doc2","word":"zzzz","message":"$any"}
+
+> {"id":"6","op":"documentStats","documentId":"missing"}
+< {"type":"error","id":"6","code":"bad_request","reason":"document_unknown","documentId":"missing","message":"$any"}
+
+> {"id":"7","op":"documentStats","documentId":"doc1","close":true,"edits":[]}
+< {"type":"error","id":"7","code":"bad_request","reason":"bad_combination","message":"$any"}
+
+# close frees documents
+> {"id":"8","op":"documentStats","documentId":"doc1","close":true}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"8","op":"documentStats","documentId":"doc1","open":false,"limits":{"maxBytes":"$any","maxDocs":8},"openDocs":1,"usedBytes":"$any"}
+
+> {"id":"9","op":"documentStats","documentId":"doc2","close":true}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"9","op":"documentStats","documentId":"doc2","open":false,"limits":{"maxBytes":"$any","maxDocs":8},"openDocs":0,"usedBytes":0}

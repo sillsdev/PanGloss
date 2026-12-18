@@ -3,7 +3,7 @@
 `pangloss serve` keeps one compiled project resident and answers parse requests over stdin and stdout, so a host pays the project load and grammar compile once instead of on every word. Measured on a 22,237-entry project: load and compile cost 7-9 s per process, the parse itself 70-90 ms.
 
 ```
-pangloss serve --project <path.fwdata|snapshot.json> [--work-cap N|unbounded] [--word-mem-cap-mib N] [--word-timeout-ms N] [--guess[=true|false]] [--timing]
+pangloss serve --project <path.fwdata|snapshot.json> [--work-cap N|unbounded] [--word-mem-cap-mib N] [--word-timeout-ms N] [--guess[=true|false]] [--timing] [--document-stats-max-bytes N] [--document-stats-max-docs N]
 ```
 
 `--project` accepts whatever `pangloss parse` accepts as `<grammar>`. The cap, timeout and guess flags mean what they mean for `parse` and apply to every request. Unknown options are refused, including the removed `--step-cap`.
@@ -47,7 +47,7 @@ After loading and compiling, one line:
 - `writingSystems` is a diagnostic part: it is a projection of the data `semantic` already hashes, so it never changes alone.
 - Stability: stable, additive within `schemaVersion` 4.
 
-`inputsStamp` (64 lowercase hex digits) is one opaque content stamp covering every session input that a `check` answer depends on: `grammarId`, `configHash`, the project's default vernacular writing system and exemplar characters, loaded Hunspell dictionaries, spelling marks (`sourceSha256`), word lists (`sourceSha256`), and active supplied lexicon roots and overrides (canonical content, never monotonic `revision` counters or entry timestamps). It appears on `ready`, every `check` reply, and the `lexicon` and `wordLists` replies. Because it is content-based, restarting `serve` with identical inputs, or reverting a `lexicon` or `wordLists` edit back to an earlier state, restores the identical `inputsStamp`. It excludes per-request fields (`checks`, `languages`, `casePolicy`, `maxWork`, `wordTimeoutMs`, `maxMemMib`) and inputs `check` ignores (`morphemeStats`). Each `check`, `lexicon` and `wordLists` reply stamps the exact snapshot it used or produced, so a host caching `check` results can drop a late reply whose `inputsStamp` no longer matches.
+`inputsStamp` (64 lowercase hex digits) is one opaque content stamp covering every session input that a `check` answer depends on: `grammarId`, `configHash`, the project's default vernacular writing system and exemplar characters, loaded Hunspell dictionaries, spelling marks (`sourceSha256`), word lists (`sourceSha256`), and active supplied lexicon roots and overrides (canonical content, never monotonic `revision` counters or entry timestamps). It appears on `ready`, every `check` reply, and the `lexicon` and `wordLists` replies. Because it is content-based, restarting `serve` with identical inputs, or reverting a `lexicon` or `wordLists` edit back to an earlier state, restores the identical `inputsStamp`. It excludes per-request fields (`checks`, `languages`, `casePolicy`, `maxWork`, `wordTimeoutMs`, `maxMemMib`) and inputs `check` ignores (`morphemeStats`, `documentStats`). Each `check`, `lexicon` and `wordLists` reply stamps the exact snapshot it used or produced, so a host caching `check` results can drop a late reply whose `inputsStamp` no longer matches.
 
 `writingSystems` is optional and display-only: it is not part of `grammarId` or `configHash`, and a change to a writing system's LDML direction or font leaves `grammarId` unchanged. The project's current vernacular and analysis writing systems (`LangProject.CurVernWss`, `CurAnalysisWss`) in project order, so a host can set direction, font and the gloss language without a parse.
 
@@ -140,7 +140,7 @@ The process keeps running after every `error`.
 |---|---|
 | `malformed_json` | the line is not valid JSON, or not valid UTF-8; `id` is `null` |
 | `bad_request` | not an object, or `id`, `op` or `word` (empty counts) missing or of the wrong type, `schemaVersion` not a non-negative integer, any field of the op present and mistyped, an unknown field, `morphSpans` without `analyses`, `analyses` with `traceDetails`, `ruleTrace` or `ruleCosts`, or `ruleCosts` present and not a boolean or positive integer; the message names the field; `id` is `null` when it could not be read |
-| `unknown_op` | `op` is a string other than `parse`, `generate`, `inventory`, `match`, `effects`, `segment`, `check`, `suggest`, `stems`, `lexicon`, `wordLists`, `morphemeStats`, `keyboardCostTable` (a server built with it), `screen` (a server built with it) or `shutdown` |
+| `unknown_op` | `op` is a string other than `parse`, `generate`, `inventory`, `match`, `effects`, `segment`, `check`, `suggest`, `stems`, `lexicon`, `wordLists`, `morphemeStats`, `documentStats`, `keyboardCostTable` (a server built with it), `screen` (a server built with it) or `shutdown` |
 | `unsupported_version` | the request's `schemaVersion` is greater than the server's |
 | `request_too_large` | the line exceeds 1,048,576 bytes (newline excluded); the line is discarded, `id` is `null` |
 | `render_failed` | the trace document could not be built (the cold command would exit 1 with no output) |
@@ -470,6 +470,30 @@ A language whose one spelling source is a Hunspell pack (see "Dictionary packs")
 - **What is held.** The word-shape tables the document counts, derived at load; the document itself is not kept.
 - **Answer.** `loaded`, `sourceSha256` (of the bytes read), `classRows` and `rootRows` (how many), `parsedTypes` and `changed` (false when the session already held the same tables).
 - **Use.** `suggest` only (see **Training counts** there). `check`, `parse` and every other op ignore the counts, and counts never accept, reject or hide a word.
+
+## Op `documentStats`: live word-shape counts for open documents
+
+`interfaces.serveOps.documentStats` in `pangloss --describe` declares the op, and `ready.capabilities` lists `documentStats`. It is serve-only (`serveOnly: true`, no CLI twin; `pangloss morpheme-stats` stays the offline twin, and a complete document's `stats` snapshot matches it byte for byte). It runs in the service dispatcher, so `serve`, the C ABI and the browser binding answer it alike. Counts stay in session memory only, never change `configHash` or `inputsStamp`, and are lost when the document closes or the session ends.
+
+```json
+{"id":"1","op":"documentStats","documentId":"doc1","edits":[{"removed":"","added":"bolu boluit"}]}
+{"id":"1","type":"result","op":"documentStats","documentId":"doc1","open":true,"coverage":{"state":"complete","reason":null,"tokens":2,"types":2,"checkedTypes":2,"pendingTypes":0,"uncountedTypes":0,"unparsedTypes":0,"incompleteTypes":0,"revision":"rev_0"},"totals":{"tokens":2,"types":2,"parsedTypes":2,"unparsedTypes":0,"incompleteTypes":0},"limits":{"maxBytes":8388608,"maxDocs":8},"openDocs":1,"usedBytes":768}
+{"id":"2","op":"documentStats","documentId":"doc1","include":"stats"}
+{"id":"3","op":"documentStats","documentId":"doc1","replace":""}
+{"id":"4","op":"documentStats","documentId":"doc1","close":true}
+```
+
+- **Document lifecycle.** `documentId` is required, non-empty and at most 256 UTF-8 bytes. The first `edits` or `replace` opens `documentId`.
+  - `edits`: an array of `{removed, added}` text replacements in edit order (exclusive with `replace` and `close`). PanGloss segments and NFC-normalizes each slice with the session's default segmentation profile, subtracts removed occurrences and adds new ones. An empty `edits: []` on an open document steps pending words (or opens an empty document if `documentId` was not yet open).
+  - `replace`: whole document text to resync from scratch (exclusive with `edits` and `close`; `""` clears the document's words while keeping it open).
+  - `close: true`: closes `documentId` and frees its tracked bytes (idempotent when not open; exclusive with `edits`, `replace`, `include` and `maxChecks`).
+  - Neither `edits`, `replace` nor `close` (e.g. `include: "stats"` alone): steps pending words and queries the open document (`bad_request` `reason: "document_unknown"` when `documentId` is not open).
+- **Stepping and bounds.** A single call checks at most `maxChecks` new or pending distinct words (0 to 4096; absent is 4096; `0` records additions as `pending` without parsing) and stops early if `maxWork`, `wordTimeoutMs` or `cancel` triggers (reporting `stopReason`). Unchecked words stay `pending` until another step (`edits: []` or query) finishes them. If the session's `lexicon` revision changes between calls, existing records become `pending` (`reason: "recount"`) and recount incrementally on subsequent steps.
+- **Coverage and `stats`.** When `open` is `true`, every reply reports `coverage` (`state`: `"complete"` or `"partial"`, `reason`: `"pending" | "recount" | "cap" | null`, token/type counts, `revision`) and `totals`. Sending `include: "stats"` also returns `stats`, a `pangloss.morpheme-stats` 2 document over the counted words.
+- **Tunable limits (`DocumentStatsLimits`).** Every reply reports active session `limits` (`maxBytes`, `maxDocs`), `openDocs` and `usedBytes`. Defaults are 8 MiB (`8388608` bytes) native / 4 MiB (`4194304` bytes) `wasm32`, and `8` open documents; `serve` tunes them with `--document-stats-max-bytes` and `--document-stats-max-docs`, and `pg-wasm` with `PanGlossGrammar.withDocumentStatsLimits(maxBytes, maxDocs)`. Passing `0` for either cap disables live document counting explicitly (`documents_full`). Over-limit behavior is never silent:
+  - Opening a new document when `openDocs >= maxDocs` or `usedBytes + overhead > maxBytes` is refused with `bad_request` (`reason: "documents_full"`).
+  - Adding a new distinct word to an open document that would exceed `maxBytes` refuses only that word's storage, counts it in `uncountedTypes`/`uncountedTokens`, and sets `coverage.state` to `"partial"` with `reason: "cap"`.
+- **Refusals (`bad_request`).** `reason` names the fault: `document_drift` (a removed word has no remaining occurrence; nothing changes, resend with `replace`), `documents_full`, `document_unknown`, `too_large` (request text over 1,048,576 bytes), `bad_combination`, `no_inventory` and `overflow`.
 
 ## Bounds and cancel
 

@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pg_service::{
-    Bye, CallCtx, CancelToken, ErrorBody, ErrorCode, GrammarSource, LoadReport, LoadTiming,
-    Request, Response, Session,
+    Bye, CallCtx, CancelToken, DocumentStatsLimits, ErrorBody, ErrorCode, GrammarSource,
+    LoadReport, LoadTiming, Request, Response, Session,
 };
 use pg_stats::WorkCap;
 use serde_json::{json, Value};
@@ -38,6 +38,7 @@ pub(crate) struct ServeArgs {
     dictionaries: Vec<(String, String)>,
     /// `(language, path)` of each `--spelling-marks`, in order given.
     spelling_marks: Vec<(String, String)>,
+    doc_stats_limits: DocumentStatsLimits,
 }
 
 pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
@@ -51,6 +52,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
     let mut timing = false;
     let mut dictionaries = Vec::new();
     let mut spelling_marks = Vec::new();
+    let mut doc_stats_limits = DocumentStatsLimits::default();
     for flag in cli.flags() {
         let value = flag.value.as_deref().unwrap_or_default();
         match flag.name {
@@ -73,6 +75,20 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
                     |_| crate::cli_error::usage("--word-timeout-ms must be an integer"),
                 )?));
             }
+            "--document-stats-max-bytes" => {
+                doc_stats_limits.max_bytes = value.parse::<usize>().map_err(|_| {
+                    crate::cli_error::usage(
+                        "--document-stats-max-bytes must be a non-negative integer",
+                    )
+                })?;
+            }
+            "--document-stats-max-docs" => {
+                doc_stats_limits.max_docs = value.parse::<usize>().map_err(|_| {
+                    crate::cli_error::usage(
+                        "--document-stats-max-docs must be a non-negative integer",
+                    )
+                })?;
+            }
             other => unreachable!("serve declares no flag {other}"),
         }
     }
@@ -86,6 +102,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
         timing,
         dictionaries,
         spelling_marks,
+        doc_stats_limits,
     })
 }
 
@@ -181,7 +198,8 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             }),
             metadata,
         },
-    );
+    )
+    .with_document_stats_limits(parsed.doc_stats_limits);
     let session = match hold_dictionaries(session, &parsed.dictionaries) {
         Ok(session) => Arc::new(session),
         Err(refused) => {

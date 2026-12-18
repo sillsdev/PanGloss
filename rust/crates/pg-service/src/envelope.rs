@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use crate::bounds::CancelState;
 use crate::ops::check::{CheckAnswer, CheckRequest};
+use crate::ops::document_stats::{DocumentStatsAnswer, DocumentStatsRequest};
 use crate::ops::effects::{EffectsAnswer, EffectsRequest};
 use crate::ops::generate::{GenerateAnswer, GenerateRequest};
 use crate::ops::inventory::{InventoryAnswer, InventoryRequest};
@@ -64,6 +65,7 @@ pub enum Op {
     Lexicon(LexiconRequest),
     WordLists(WordListsRequest),
     MorphemeStats(MorphemeStatsRequest),
+    DocumentStats(DocumentStatsRequest),
     Cancel(CancelRequest),
     #[cfg(feature = "screen")]
     Screen(ScreenRequest),
@@ -125,6 +127,7 @@ impl Op {
         "lexicon",
         "wordLists",
         "morphemeStats",
+        "documentStats",
         "cancel",
         #[cfg(feature = "screen")]
         "screen",
@@ -147,6 +150,7 @@ impl Op {
             Self::Lexicon(_) => "lexicon replacement panicked; see stderr",
             Self::WordLists(_) => "word lists replacement panicked; see stderr",
             Self::MorphemeStats(_) => "morpheme stats loading panicked; see stderr",
+            Self::DocumentStats(_) => "document stats update panicked; see stderr",
             Self::Cancel(_) => "cancel panicked; see stderr",
             #[cfg(feature = "screen")]
             Self::Screen(_) => "screen panicked; see stderr",
@@ -178,6 +182,7 @@ impl Op {
             "lexicon" => Self::Lexicon(read(fields)?),
             "wordLists" => Self::WordLists(read(fields)?),
             "morphemeStats" => Self::MorphemeStats(read(fields)?),
+            "documentStats" => Self::DocumentStats(read(fields)?),
             "cancel" => Self::Cancel(read(fields)?),
             #[cfg(feature = "screen")]
             "screen" => Self::Screen(read(fields)?),
@@ -382,6 +387,7 @@ pub enum AnswerBody {
     Lexicon(LexiconAnswer),
     WordLists(WordListsAnswer),
     MorphemeStats(MorphemeStatsAnswer),
+    DocumentStats(Box<DocumentStatsAnswer>),
     Cancel(CancelAnswer),
     #[cfg(feature = "screen")]
     Screen(ScreenAnswer),

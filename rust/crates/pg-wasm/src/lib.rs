@@ -6,7 +6,7 @@
 #![forbid(unsafe_code)]
 
 use pg_parse::EngineConfig;
-use pg_service::{CallCtx, CancelToken, Session, Sources, SpellingMarks};
+use pg_service::{CallCtx, CancelToken, DocumentStatsLimits, Session, Sources, SpellingMarks};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
@@ -65,6 +65,19 @@ impl PanGlossGrammar {
         };
         let policy = EngineConfig::browser().with_word_mem_cap(word_mem_cap);
         Self::with_policy(xml, policy)
+    }
+
+    /// Configure live `documentStats` caps (`maxBytes` and `maxDocs`). Pass `0` for either cap to disable live document counting.
+    #[wasm_bindgen(js_name = withDocumentStatsLimits)]
+    pub fn with_document_stats_limits(
+        mut self,
+        max_bytes: usize,
+        max_docs: usize,
+    ) -> PanGlossGrammar {
+        self.session = self
+            .session
+            .with_document_stats_limits(DocumentStatsLimits::new(max_bytes, max_docs));
+        self
     }
 
     fn with_policy(xml: &str, config: EngineConfig) -> Result<PanGlossGrammar, JsValue> {

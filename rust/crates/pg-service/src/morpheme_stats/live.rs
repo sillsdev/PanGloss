@@ -5,14 +5,14 @@ use std::sync::{Arc, OnceLock};
 
 use pg_analyzer::{segment_words, Joining};
 use pg_lexicon::Revision;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
 use super::count::{classify_reading, extract_readings, shares, ReadingShape};
 use super::document::{MorphemeStats, Totals};
 use super::inventory::Inventory;
 use super::shape::ShapeCounts;
-use crate::{Bounds, CancelToken, Session};
+use crate::{Bounds, CancelToken, Session, StopReason};
 
 /// Fixed per-entry overhead in [`DocumentCounts::words`] (`HashMap` bucket + `Box<str>` heap header).
 const WORD_ENTRY_OVERHEAD: usize = 64;
@@ -24,11 +24,13 @@ const PARSED_BOX_OVERHEAD: usize = std::mem::size_of::<ParsedData>() + 16;
 const SLICE_HEADER_OVERHEAD: usize = 16;
 
 /// Memory and document caps for live session document counting (#1339).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DocumentStatsLimits {
-    /// Maximum tracked bytes across all open documents in a session.
+    /// Maximum tracked bytes across all open documents in a session (`0` disables live counting).
     pub max_bytes: usize,
-    /// Maximum number of concurrently open documents in a session.
+    /// Maximum number of concurrently open documents in a session (`0` disables live counting).
     pub max_docs: usize,
 }
 
@@ -41,6 +43,39 @@ impl DocumentStatsLimits {
     pub const DEFAULT_MAX_BYTES: usize = 8 * 1024 * 1024;
     /// Default maximum number of concurrently open documents in a session.
     pub const DEFAULT_MAX_DOCS: usize = 8;
+
+    /// Constructs explicit live document counting limits (`0` for either disables counting).
+    pub const fn new(max_bytes: usize, max_docs: usize) -> Self {
+        Self {
+            max_bytes,
+            max_docs,
+        }
+    }
+
+    /// Disables live document counting (every open request is refused with `documents_full`).
+    pub const fn disabled() -> Self {
+        Self {
+            max_bytes: 0,
+            max_docs: 0,
+        }
+    }
+
+    /// Returns a copy with `max_bytes` overridden.
+    pub const fn with_max_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_bytes = max_bytes;
+        self
+    }
+
+    /// Returns a copy with `max_docs` overridden.
+    pub const fn with_max_docs(mut self, max_docs: usize) -> Self {
+        self.max_docs = max_docs;
+        self
+    }
+
+    /// True when either cap is zero so no live document can be opened.
+    pub const fn is_disabled(&self) -> bool {
+        self.max_bytes == 0 || self.max_docs == 0
+    }
 }
 
 impl Default for DocumentStatsLimits {
@@ -61,6 +96,7 @@ pub struct TextEdit<'a> {
 
 /// Whether live document counts cover every word in the document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum CoverageState {
     Complete,
@@ -69,6 +105,7 @@ pub enum CoverageState {
 
 /// Why a document's live counts are partial.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum PartialReason {
     Pending,
@@ -78,6 +115,7 @@ pub enum PartialReason {
 
 /// Explicit coverage report for a live document's counts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Coverage {
     pub state: CoverageState,
@@ -706,6 +744,7 @@ impl Documents {
         let rem: Vec<String> = removed.iter().map(|w| to_nfc(w).into_owned()).collect();
         let add: Vec<String> = added.iter().map(|w| to_nfc(w).into_owned()).collect();
         self.apply_word_edit_batches(doc_id, session, [(rem, add)], max_checks, bounds)
+            .map(|(coverage, _)| coverage)
     }
 
     /// Segments `edits` using the session's segmentation profile and applies them atomically.
@@ -729,6 +768,18 @@ impl Documents {
         max_checks: usize,
         bounds: &Bounds,
     ) -> Result<Coverage, LiveError> {
+        self.apply_text_edits_bounded_with_stop(doc_id, session, edits, max_checks, bounds)
+            .map(|(coverage, _)| coverage)
+    }
+
+    pub(crate) fn apply_text_edits_bounded_with_stop(
+        &mut self,
+        doc_id: &str,
+        session: &Session,
+        edits: &[TextEdit<'_>],
+        max_checks: usize,
+        bounds: &Bounds,
+    ) -> Result<(Coverage, Option<StopReason>), LiveError> {
         let (_, profile) = session
             .segmentation_profile(None)
             .map_err(|e| LiveError::Inventory(e.message))?;
@@ -764,6 +815,18 @@ impl Documents {
         max_checks: usize,
         bounds: &Bounds,
     ) -> Result<Coverage, LiveError> {
+        self.replace_text_bounded_with_stop(doc_id, session, text, max_checks, bounds)
+            .map(|(coverage, _)| coverage)
+    }
+
+    pub(crate) fn replace_text_bounded_with_stop(
+        &mut self,
+        doc_id: &str,
+        session: &Session,
+        text: &str,
+        max_checks: usize,
+        bounds: &Bounds,
+    ) -> Result<(Coverage, Option<StopReason>), LiveError> {
         let inventory = self.inventory(session)?;
         let (_, profile) = session
             .segmentation_profile(None)
@@ -787,7 +850,7 @@ impl Documents {
             None => DocumentCounts::new(doc_id, rev),
         };
         let other_docs_bytes = self.bytes;
-        self.apply_additions(
+        let stop_reason = self.apply_additions(
             &mut doc,
             session,
             &inventory,
@@ -799,7 +862,7 @@ impl Documents {
         self.bytes += doc.bytes();
         let coverage = doc.coverage();
         self.docs.insert(doc_id.to_string(), doc);
-        Ok(coverage)
+        Ok((coverage, stop_reason))
     }
 
     /// Checks up to `max_checks` pending words in `doc_id` under `bounds`.
@@ -810,6 +873,17 @@ impl Documents {
         max_checks: usize,
         bounds: &Bounds,
     ) -> Result<Coverage, LiveError> {
+        self.step_with_stop(doc_id, session, max_checks, bounds)
+            .map(|(coverage, _)| coverage)
+    }
+
+    pub(crate) fn step_with_stop(
+        &mut self,
+        doc_id: &str,
+        session: &Session,
+        max_checks: usize,
+        bounds: &Bounds,
+    ) -> Result<(Coverage, Option<StopReason>), LiveError> {
         if !self.docs.contains_key(doc_id) {
             return Err(LiveError::UnknownDocument {
                 doc_id: doc_id.to_string(),
@@ -824,6 +898,7 @@ impl Documents {
         if doc.revision != current_rev {
             doc.invalidate_for_revision(current_rev);
         }
+        let mut stop_reason = None;
         if doc.pending_types > 0 && max_checks > 0 {
             let mut pending_words: Vec<String> = doc
                 .words
@@ -834,7 +909,11 @@ impl Documents {
             pending_words.sort();
             let mut checks_done = 0usize;
             for word in pending_words {
-                if checks_done >= max_checks || bounds.stop_now(checks_done).is_some() {
+                if checks_done >= max_checks {
+                    break;
+                }
+                if let Some(reason) = bounds.stop_now(0) {
+                    stop_reason = Some(reason);
                     break;
                 }
                 match check_word_record(session, &inventory, &word, &doc.revision, bounds) {
@@ -842,7 +921,10 @@ impl Documents {
                         doc.invalidate_for_revision(new_rev);
                         break;
                     }
-                    CheckOutcome::Interrupted => break,
+                    CheckOutcome::Interrupted(reason) => {
+                        stop_reason = Some(reason);
+                        break;
+                    }
                     CheckOutcome::Resolved(record) => {
                         checks_done += 1;
                         doc.resolve_pending_within_cap(
@@ -859,7 +941,7 @@ impl Documents {
         self.bytes += doc.bytes();
         let coverage = doc.coverage();
         self.docs.insert(doc_id.to_string(), doc);
-        Ok(coverage)
+        Ok((coverage, stop_reason))
     }
 
     fn apply_word_edit_batches(
@@ -869,7 +951,7 @@ impl Documents {
         batches: impl IntoIterator<Item = (Vec<String>, Vec<String>)>,
         max_checks: usize,
         bounds: &Bounds,
-    ) -> Result<Coverage, LiveError> {
+    ) -> Result<(Coverage, Option<StopReason>), LiveError> {
         let inventory = self.inventory(session)?;
         self.ensure_can_open(doc_id)?;
 
@@ -913,7 +995,7 @@ impl Documents {
             }
         };
 
-        self.apply_additions(
+        let stop_reason = self.apply_additions(
             &mut doc,
             session,
             &inventory,
@@ -926,7 +1008,7 @@ impl Documents {
         self.bytes += doc.bytes();
         let coverage = doc.coverage();
         self.docs.insert(doc_id.to_string(), doc);
-        Ok(coverage)
+        Ok((coverage, stop_reason))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -939,8 +1021,9 @@ impl Documents {
         other_docs_bytes: usize,
         max_checks: usize,
         bounds: &Bounds,
-    ) {
+    ) -> Option<StopReason> {
         let mut checks_done = 0usize;
+        let mut stop_reason = None;
         for (word, count) in added {
             if doc
                 .add_existing(&word, count)
@@ -958,22 +1041,38 @@ impl Documents {
                 doc.uncounted_tokens += u64::from(count);
                 continue;
             }
-            let record = if checks_done < max_checks && bounds.stop_now(checks_done).is_none() {
-                match check_word_record(session, inventory, &word, &doc.revision, bounds) {
-                    CheckOutcome::RevisionChanged(new_rev) => {
-                        doc.invalidate_for_revision(new_rev);
-                        checks_done += 1;
-                        match check_word_record(session, inventory, &word, &doc.revision, bounds) {
-                            CheckOutcome::Resolved(rec) => rec,
-                            CheckOutcome::Interrupted | CheckOutcome::RevisionChanged(_) => {
-                                Record::Pending
+            let record = if checks_done < max_checks && stop_reason.is_none() {
+                if let Some(reason) = bounds.stop_now(0) {
+                    stop_reason = Some(reason);
+                    Record::Pending
+                } else {
+                    match check_word_record(session, inventory, &word, &doc.revision, bounds) {
+                        CheckOutcome::RevisionChanged(new_rev) => {
+                            doc.invalidate_for_revision(new_rev);
+                            checks_done += 1;
+                            match check_word_record(
+                                session,
+                                inventory,
+                                &word,
+                                &doc.revision,
+                                bounds,
+                            ) {
+                                CheckOutcome::Resolved(rec) => rec,
+                                CheckOutcome::Interrupted(reason) => {
+                                    stop_reason = Some(reason);
+                                    Record::Pending
+                                }
+                                CheckOutcome::RevisionChanged(_) => Record::Pending,
                             }
                         }
-                    }
-                    CheckOutcome::Interrupted => Record::Pending,
-                    CheckOutcome::Resolved(rec) => {
-                        checks_done += 1;
-                        rec
+                        CheckOutcome::Interrupted(reason) => {
+                            stop_reason = Some(reason);
+                            Record::Pending
+                        }
+                        CheckOutcome::Resolved(rec) => {
+                            checks_done += 1;
+                            rec
+                        }
                     }
                 }
             } else {
@@ -981,6 +1080,7 @@ impl Documents {
             };
             doc.insert_new_within_cap(word, count, record, other_docs_bytes, self.limits.max_bytes);
         }
+        stop_reason
     }
 }
 
@@ -1017,8 +1117,20 @@ fn validate_and_merge_batches(
 
 enum CheckOutcome {
     Resolved(Record),
-    Interrupted,
+    Interrupted(StopReason),
     RevisionChanged(Revision),
+}
+
+fn interrupt_reason(verdict: &crate::WordVerdict) -> StopReason {
+    if verdict.cancelled {
+        StopReason::Cancelled
+    } else if verdict.timed_out {
+        StopReason::Deadline
+    } else if verdict.word_mem_capped || verdict.capture_capped {
+        StopReason::MemoryLimit
+    } else {
+        StopReason::WorkLimit
+    }
 }
 
 fn check_word_record(
@@ -1033,7 +1145,7 @@ fn check_word_record(
         return CheckOutcome::RevisionChanged(written.revision.clone());
     }
     if written.cancelled || (bounds.names_a_bound() && written.stopped()) {
-        return CheckOutcome::Interrupted;
+        return CheckOutcome::Interrupted(interrupt_reason(&written));
     }
     let mut stopped = written.stopped();
     let mut readings = extract_readings(&written.structured);
@@ -1044,7 +1156,7 @@ fn check_word_record(
             return CheckOutcome::RevisionChanged(lower_verdict.revision.clone());
         }
         if lower_verdict.cancelled || (bounds.names_a_bound() && lower_verdict.stopped()) {
-            return CheckOutcome::Interrupted;
+            return CheckOutcome::Interrupted(interrupt_reason(&lower_verdict));
         }
         stopped |= lower_verdict.stopped();
         readings = extract_readings(&lower_verdict.structured);

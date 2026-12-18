@@ -543,6 +543,46 @@ fn request_only_fields_and_non_check_inputs_do_not_change_the_stamp() {
         ),
         base
     );
+
+    // Live documentStats never changes check answers or inputsStamp either.
+    let ds_open = ask(
+        &session,
+        "documentStats",
+        json!({"documentId": "d1", "replace": "pani"}),
+    );
+    assert_eq!(ds_open["type"], "result", "{ds_open}");
+    assert!(ds_open.get("inputsStamp").is_none(), "{ds_open}");
+    assert_eq!(
+        stamp_of(
+            &serde_json::to_value(session.ready()).unwrap(),
+            "ready after documentStats"
+        ),
+        base
+    );
+    assert_eq!(
+        stamp_of(
+            &ask(&session, "check", json!({"checks": [{"word": "pani"}]})),
+            "check after documentStats",
+        ),
+        base
+    );
+    let limited_ready = open_with(
+        &"ab".repeat(32),
+        Some(&"cd".repeat(32)),
+        &["xx"],
+        &["a", "i", "u"],
+        EngineConfig::cli().with_work_cap(5_000_000),
+        vec![pack("yy", YY_DIC, &"ef".repeat(32))],
+    )
+    .with_document_stats_limits(pg_service::DocumentStatsLimits::disabled())
+    .ready();
+    assert_eq!(
+        stamp_of(
+            &serde_json::to_value(limited_ready).unwrap(),
+            "ready with disabled documentStats"
+        ),
+        base
+    );
 }
 
 #[test]

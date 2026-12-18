@@ -169,6 +169,8 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         "--fw-project" | "--kind" | "--object" | "--stratum" | "--word" => TEXT,
         "--dictionary" => repeated(TEXT),
         "--spelling-marks" => at(repeated(TEXT), Experimental),
+        "--document-stats-max-bytes" => at(with_default(INT, "8388608"), Experimental),
+        "--document-stats-max-docs" => at(with_default(INT, "8"), Experimental),
         // Enums
         "--morphemes" => with_default(choice(&["none", "sets"]), "none"),
         "--template-stage" => with_default(choice(&["on", "off"]), "off"),
