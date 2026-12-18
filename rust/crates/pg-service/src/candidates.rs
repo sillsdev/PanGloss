@@ -1,6 +1,7 @@
 //! Spelling candidates for `suggest`: case, diacritic and edit-1 and edit-2 variants over NFD units; pure string work.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 
 pub(crate) use pg_grammar::letter_edit::{is_mark, units};
 use unicode_normalization::UnicodeNormalization;
@@ -29,6 +30,7 @@ pub(crate) struct Candidate {
 
 impl Candidate {
     /// The tier a candidate belongs to; the table orders candidates only inside one. Case, diacritic and script variants are 0, edit-1 is 10, edit-2 is 20; the gaps leave room for later phonetic tiers (5 and 15).
+    #[cfg(test)]
     pub(crate) fn tier(&self) -> u8 {
         match self.kind {
             Kind::Edit => 10 * self.edits,
@@ -341,16 +343,18 @@ pub(crate) fn edit1(row: &[&str], alphabet: &Alphabet) -> Vec<String> {
 }
 
 /// What bounds a costed search: the cost ceiling, the raw edit count, and how many edit-2 candidates are kept.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CostLimits {
     pub(crate) max_cost: Option<u64>,
     pub(crate) max_edits: u8,
     pub(crate) cap: usize,
-    /// Most edits generated (and so cost lookups made) before edit-2 generation stops; `None` is no bound but `stop`.
+    /// Most unique edit candidates before edit-2 generation stops; `None` is no bound but `stop`.
     pub(crate) work: Option<u64>,
 }
 
 /// A costed pool, edit-1 then edit-2 and cheapest first inside each, and why it may be short of every candidate.
+#[cfg(test)]
 #[derive(Debug)]
 pub(crate) struct CostedPool {
     pub(crate) candidates: Vec<Candidate>,
@@ -364,51 +368,290 @@ pub(crate) struct CostedPool {
     pub(crate) generated: u64,
 }
 
-/// Keeps the `cap` cheapest edit-2 words by (cost, form), each at its lowest cost, whatever order they arrive in.
-struct Cheapest {
-    cap: usize,
-    cost: HashMap<String, u64>,
-    worst: std::collections::BinaryHeap<(u64, String)>,
-    cut: bool,
+/// The edit-1 candidates of a word with costs, plus the full edit-1 map for edit-2.
+pub(crate) struct CostedEdit1 {
+    /// Edit-1 candidates within `max_cost`, sorted by `(cost, word)`.
+    pub(crate) candidates: Vec<Candidate>,
+    /// All unique edit-1 words in NFD mapped to their lowest 1-edit cost (including any over `max_cost`).
+    pub(crate) one: HashMap<String, u64>,
+    /// Edit-1 parents within `max_cost`, sorted by `(cost, word)`.
+    pub(crate) parents: Vec<(String, u64)>,
+    /// Largest 1-edit cost in `one` (0 if `one` is empty).
+    pub(crate) max_one_cost: u64,
+    /// Raw `edit1_with` calls made while generating edit-1.
+    pub(crate) generated: u64,
 }
 
-impl Cheapest {
-    fn new(cap: usize) -> Self {
-        Cheapest {
+/// Generates and prices every edit-1 candidate of `word`, keeping those within `max_cost` sorted by `(cost, word)`.
+pub(crate) fn costed_edit1(
+    word: &str,
+    alphabet: &Alphabet,
+    seen: &HashSet<String>,
+    table: &crate::cost_table::CostTable,
+    max_cost: Option<u64>,
+) -> CostedEdit1 {
+    let over = |cost: u64| max_cost.is_some_and(|m| cost > m);
+    let lower = lower_nfd(word);
+    let row = units(&lower);
+    let mut one: HashMap<String, u64> = HashMap::new();
+    let mut generated = 0u64;
+    edit1_with(&row, alphabet, &mut |w, op| {
+        generated += 1;
+        if !seen.contains(&w) {
+            let cost = table.cost(op);
+            let best = one.entry(w).or_insert(cost);
+            *best = (*best).min(cost);
+        }
+    });
+    let max_one_cost = one.values().copied().max().unwrap_or(0);
+    let mut parents: Vec<(String, u64)> = one
+        .iter()
+        .filter(|(_, c)| !over(**c))
+        .map(|(w, c)| (w.clone(), *c))
+        .collect();
+    parents.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    let candidates = parents
+        .iter()
+        .map(|(w, c)| Candidate {
+            word: w.clone(),
+            kind: Kind::Edit,
+            edits: 1,
+            cost: *c,
+        })
+        .collect();
+    CostedEdit1 {
+        candidates,
+        one,
+        parents,
+        max_one_cost,
+        generated,
+    }
+}
+
+/// Lazy best-first edit-2 candidates with costs, emitted in exact `(cost, word)` order.
+pub(crate) struct CostedTier2<'a> {
+    alphabet: &'a Alphabet,
+    table: &'a crate::cost_table::CostTable,
+    cheapest_edit: u64,
+    seen: &'a HashSet<String>,
+    /// All unique edit-1 words mapped to their lowest cost so far (never emitted as edit-2).
+    one: HashMap<String, u64>,
+    /// Edit-1 words whose cost was lowered by a 2-edit path during parent expansion.
+    pub(crate) lowered: HashMap<String, u64>,
+    /// Edit-1 words initially over `max_cost` whose 2-edit path lowered them into `<= max_cost`.
+    promoted: HashMap<String, u64>,
+    unverified_one: HashSet<String>,
+    parents: Vec<(String, u64)>,
+    next_parent: usize,
+    max_cost: Option<u64>,
+    cap: usize,
+    work: Option<u64>,
+    /// Unique edit candidates discovered (`one.len() + unique_edit2`; if `cap` evicts a word and it is later re-added, it counts again).
+    unique_made: u64,
+    /// Raw `edit1_with` calls made while expanding edit-2 parents.
+    pub(crate) generated: u64,
+    /// Unique edit-2 words kept so far (`(cost, yielded)`). Yielded entries stay so later parents never re-emit them.
+    best: HashMap<String, (u64, bool)>,
+    /// Min-heap of `(cost, word)` for unyielded edit-2 candidates (may hold stale entries).
+    frontier: BinaryHeap<Reverse<(u64, String)>>,
+    /// Max-heap of `(cost, word)` for evicting the costliest unyielded candidate when `best.len() >= cap`.
+    worst: BinaryHeap<(u64, String)>,
+    yielded_count: usize,
+    pub(crate) capped: bool,
+    pub(crate) stopped: bool,
+    pub(crate) work_stopped: bool,
+    stop: &'a mut dyn FnMut() -> bool,
+}
+
+impl<'a> CostedTier2<'a> {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        alphabet: &'a Alphabet,
+        table: &'a crate::cost_table::CostTable,
+        seen: &'a HashSet<String>,
+        one: HashMap<String, u64>,
+        parents: Vec<(String, u64)>,
+        max_cost: Option<u64>,
+        cap: usize,
+        work: Option<u64>,
+        stop: &'a mut dyn FnMut() -> bool,
+    ) -> Self {
+        let unverified_one = match max_cost {
+            Some(m) => one
+                .iter()
+                .filter(|(_, c)| **c > m)
+                .map(|(w, _)| w.clone())
+                .collect(),
+            None => HashSet::new(),
+        };
+        let unique_made = one.len() as u64;
+        Self {
+            alphabet,
+            table,
+            cheapest_edit: table.cheapest_edit(),
+            seen,
+            one,
+            lowered: HashMap::new(),
+            promoted: HashMap::new(),
+            unverified_one,
+            parents,
+            next_parent: 0,
+            max_cost,
             cap,
-            cost: HashMap::new(),
-            worst: Default::default(),
-            cut: false,
+            work,
+            unique_made,
+            generated: 0,
+            best: HashMap::new(),
+            frontier: BinaryHeap::new(),
+            worst: BinaryHeap::new(),
+            yielded_count: 0,
+            capped: false,
+            stopped: false,
+            work_stopped: false,
+            stop,
         }
     }
 
-    fn offer(&mut self, word: String, cost: u64) {
-        if let Some(held) = self.cost.get_mut(&word) {
+    pub(crate) fn has_unverified_one(&self) -> bool {
+        !self.unverified_one.is_empty()
+    }
+
+    pub(crate) fn one_cost(&self, word: &str) -> Option<u64> {
+        self.one.get(word).copied()
+    }
+
+    /// Expands parents while `base + cheapest_edit < bound` so all edit-1 lowerings below `bound` are known.
+    pub(crate) fn settle_below(&mut self, bound: u64) {
+        while !self.stopped
+            && self.next_parent < self.parents.len()
+            && self.parents[self.next_parent]
+                .1
+                .saturating_add(self.cheapest_edit)
+                < bound
+        {
+            if !self.expand_next_parent() {
+                break;
+            }
+        }
+    }
+
+    /// Drains and sorts any edit-1 words that started over `max_cost` and were lowered into `<= max_cost`.
+    pub(crate) fn take_promoted(&mut self) -> Vec<Candidate> {
+        let mut out: Vec<Candidate> = self
+            .promoted
+            .drain()
+            .map(|(word, cost)| Candidate {
+                word,
+                kind: Kind::Edit,
+                edits: 1,
+                cost,
+            })
+            .collect();
+        out.sort_by(|a, b| (a.cost, &a.word).cmp(&(b.cost, &b.word)));
+        out
+    }
+
+    /// True if at least one edit-2 candidate remains to be emitted, expanding at most until one is ready.
+    pub(crate) fn peek_has_next(&mut self) -> bool {
+        self.ensure_next()
+    }
+
+    /// All edit-1 words within `max_cost` in their settled `(cost, word)` order.
+    pub(crate) fn settled_edit1_order(&self) -> Vec<(u64, &str)> {
+        let mut out: Vec<(u64, &str)> = self
+            .one
+            .iter()
+            .filter(|(_, c)| !self.max_cost.is_some_and(|m| **c > m))
+            .map(|(w, c)| (*c, w.as_str()))
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    fn expand_next_parent(&mut self) -> bool {
+        if self.stopped || self.next_parent >= self.parents.len() {
+            return false;
+        }
+        if self.work.is_some_and(|w| self.unique_made >= w) {
+            self.stopped = true;
+            self.work_stopped = true;
+            return false;
+        }
+        if (self.stop)() {
+            self.stopped = true;
+            return false;
+        }
+        let (parent, base) = self.parents[self.next_parent].clone();
+        self.next_parent += 1;
+        let parent_row = units(&parent);
+        let alphabet = self.alphabet;
+        let table = self.table;
+        let max_cost = self.max_cost;
+        let seen = self.seen;
+        let mut generated = 0u64;
+        // Collect accepted children of this parent so `edit1_with` does not borrow `self`.
+        let mut batch: Vec<(String, u64)> = Vec::new();
+        edit1_with(&parent_row, alphabet, &mut |w, op| {
+            generated += 1;
+            let cost = base + table.cost(op);
+            if max_cost.is_some_and(|m| cost > m) || seen.contains(&w) {
+                return;
+            }
+            batch.push((w, cost));
+        });
+        self.generated += generated;
+        for (w, cost) in batch {
+            if let Some(best_one) = self.one.get_mut(&w) {
+                if cost < *best_one {
+                    *best_one = cost;
+                    self.lowered.insert(w.clone(), cost);
+                    if self.unverified_one.contains(&w) {
+                        let entry = self.promoted.entry(w).or_insert(cost);
+                        *entry = (*entry).min(cost);
+                    }
+                }
+            } else {
+                self.offer_edit2(w, cost);
+            }
+        }
+        true
+    }
+
+    fn offer_edit2(&mut self, word: String, cost: u64) {
+        if let Some((held, yielded)) = self.best.get_mut(&word) {
             if cost < *held {
+                debug_assert!(!*yielded, "yielded candidate cannot be undercut");
                 *held = cost;
+                self.frontier.push(Reverse((cost, word.clone())));
                 self.worst.push((cost, word));
                 self.trim_stale();
             }
             return;
         }
-        if self.cost.len() >= self.cap {
-            self.cut = true;
-            self.drop_stale_tops();
+        if self.best.len() >= self.cap {
+            self.capped = true;
+            if self.yielded_count >= self.cap {
+                return;
+            }
+            self.drop_stale_worst();
             match self.worst.peek() {
                 Some((c, w)) if (cost, &word) < (*c, w) => {
                     let (_, gone) = self.worst.pop().expect("peeked");
-                    self.cost.remove(&gone);
+                    self.best.remove(&gone);
+                    self.trim_stale();
                 }
                 _ => return,
             }
         }
-        self.cost.insert(word.clone(), cost);
+        self.unique_made += 1;
+        self.best.insert(word.clone(), (cost, false));
+        self.frontier.push(Reverse((cost, word.clone())));
         self.worst.push((cost, word));
     }
 
-    fn drop_stale_tops(&mut self) {
+    fn drop_stale_worst(&mut self) {
         while let Some((c, w)) = self.worst.peek() {
-            if self.cost.get(w) == Some(c) {
+            if self.best.get(w) == Some(&(*c, false)) {
                 break;
             }
             self.worst.pop();
@@ -416,13 +659,83 @@ impl Cheapest {
     }
 
     fn trim_stale(&mut self) {
-        if self.worst.len() > 2 * self.cost.len() + 1024 {
-            self.worst = self.cost.iter().map(|(w, c)| (*c, w.clone())).collect();
+        if self.worst.len() > 2 * self.best.len() + 1024 {
+            self.worst = self
+                .best
+                .iter()
+                .filter(|(_, (_, yielded))| !*yielded)
+                .map(|(w, (c, _))| (*c, w.clone()))
+                .collect();
+        }
+        if self.frontier.len() > 2 * self.best.len() + 1024 {
+            self.frontier = self
+                .best
+                .iter()
+                .filter(|(_, (_, yielded))| !*yielded)
+                .map(|(w, (c, _))| Reverse((*c, w.clone())))
+                .collect();
+        }
+    }
+
+    fn ensure_next(&mut self) -> bool {
+        loop {
+            while let Some(Reverse((cost, word))) = self.frontier.peek() {
+                if self.best.get(word) == Some(&(*cost, false)) {
+                    break;
+                }
+                self.frontier.pop();
+            }
+            if self.yielded_count >= self.cap && self.capped {
+                return false;
+            }
+            let need_more = match self.frontier.peek() {
+                None => true,
+                Some(Reverse((top_cost, _))) => {
+                    self.next_parent < self.parents.len()
+                        && self.parents[self.next_parent]
+                            .1
+                            .saturating_add(self.cheapest_edit)
+                            <= *top_cost
+                }
+            };
+            if need_more
+                && !self.stopped
+                && self.next_parent < self.parents.len()
+                && self.expand_next_parent()
+            {
+                continue;
+            }
+            return self.frontier.peek().is_some();
         }
     }
 }
 
+impl Iterator for CostedTier2<'_> {
+    type Item = Candidate;
+
+    fn next(&mut self) -> Option<Candidate> {
+        if !self.ensure_next() {
+            return None;
+        }
+        let Reverse((cost, word)) = self.frontier.pop()?;
+        let entry = self.best.get_mut(&word).expect("ensure_next checked best");
+        if self.yielded_count >= self.cap {
+            self.capped = true;
+            return None;
+        }
+        entry.1 = true;
+        self.yielded_count += 1;
+        Some(Candidate {
+            word,
+            kind: Kind::Edit,
+            edits: 2,
+            cost,
+        })
+    }
+}
+
 /// Edit-1 and edit-2 candidates with costs, sorted by (tier, cost, form): edit-1 first, then edit-2. Edit-1 is always whole; edit-2 parents are expanded cheapest first until `stop` says so, and only the cheapest `cap` children are kept.
+#[cfg(test)]
 pub(crate) fn costed(
     word: &str,
     alphabet: &Alphabet,
@@ -437,89 +750,45 @@ pub(crate) fn costed(
         cap,
         work,
     } = limits;
-    let over = |cost: u64| max_cost.is_some_and(|m| cost > m);
-    let lower = lower_nfd(word);
-    let row = units(&lower);
-    let mut one: HashMap<String, u64> = HashMap::new();
-    let mut generated = 0u64;
-    edit1_with(&row, alphabet, &mut |w, op| {
-        generated += 1;
-        if !seen.contains(&w) {
-            let cost = table.cost(op);
-            let best = one.entry(w).or_insert(cost);
-            *best = (*best).min(cost);
-        }
-    });
-    let mut two = Cheapest::new(cap);
+    let edit1 = costed_edit1(word, alphabet, seen, table, max_cost);
+    let mut generated = edit1.generated;
+    let mut candidates = edit1.candidates;
+    let mut capped = false;
     let mut stopped = false;
     let mut work_stopped = false;
-    if max_edits >= 2 {
-        let mut parents: Vec<(String, u64)> = one
-            .iter()
-            .filter(|(_, c)| !over(**c))
-            .map(|(w, c)| (w.clone(), *c))
-            .collect();
-        parents.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-        let mut raised: Vec<(String, u64)> = Vec::new();
-        for (parent, base) in parents {
-            if work.is_some_and(|w| generated >= w) {
-                stopped = true;
-                work_stopped = true;
-                break;
-            }
-            if stop() {
-                stopped = true;
-                break;
-            }
-            let parent_row = units(&parent);
-            edit1_with(&parent_row, alphabet, &mut |w, op| {
-                generated += 1;
-                let cost = base + table.cost(op);
-                if over(cost) || seen.contains(&w) {
-                    return;
+    if max_edits >= 2 && !edit1.parents.is_empty() {
+        let mut tier2 = CostedTier2::new(
+            alphabet,
+            table,
+            seen,
+            edit1.one,
+            edit1.parents,
+            max_cost,
+            cap,
+            work,
+            stop,
+        );
+        let edit2: Vec<Candidate> = tier2.by_ref().collect();
+        let promoted = tier2.take_promoted();
+        generated += tier2.generated;
+        capped = tier2.capped;
+        stopped = tier2.stopped;
+        work_stopped = tier2.work_stopped;
+        if !tier2.lowered.is_empty() {
+            for c in &mut candidates {
+                if let Some(&lowered) = tier2.lowered.get(&c.word) {
+                    c.cost = lowered;
                 }
-                if one.contains_key(&w) {
-                    raised.push((w, cost));
-                } else {
-                    two.offer(w, cost);
-                }
-            });
-        }
-        for (w, cost) in raised {
-            if let Some(best) = one.get_mut(&w) {
-                *best = (*best).min(cost);
             }
+            candidates.extend(promoted);
+            candidates
+                .sort_by(|a, b| (a.tier(), a.cost, &a.word).cmp(&(b.tier(), b.cost, &b.word)));
         }
+        candidates.extend(edit2);
     }
-    let Cheapest {
-        cost: two_cost,
-        worst,
-        cut,
-        ..
-    } = two;
-    drop(worst);
-    let mut candidates: Vec<Candidate> = Vec::with_capacity(one.len() + two_cost.len());
-    let mut push = |word: String, cost: u64, edits: u8| {
-        if !over(cost) {
-            candidates.push(Candidate {
-                word,
-                kind: Kind::Edit,
-                edits,
-                cost,
-            });
-        }
-    };
-    for (word, cost) in one {
-        push(word, cost, 1);
-    }
-    for (word, cost) in two_cost {
-        push(word, cost, 2);
-    }
-    // Strict tiers: every edit-1 candidate precedes every edit-2 one, and the table orders only inside a tier.
-    candidates.sort_by(|a, b| (a.tier(), a.cost, &a.word).cmp(&(b.tier(), b.cost, &b.word)));
     CostedPool {
         candidates,
-        capped: cut,
+        capped,
         stopped,
         work_stopped,
         generated,

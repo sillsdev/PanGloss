@@ -427,7 +427,7 @@ fn a_max_cost_request_cuts_edit_2_generation_and_keeps_edit_1() {
     assert_eq!(search.pool_cut, Some(StopReason::Deadline));
 }
 
-/// A timeout already spent stops a `maxCost` request's generation without the hook.
+/// A timeout already spent stops a `maxCost` request during edit-1 before edit-2 is ever made.
 #[test]
 fn a_max_cost_request_with_a_spent_timeout_returns_at_once() {
     let session = session();
@@ -443,7 +443,7 @@ fn a_max_cost_request_with_a_spent_timeout_returns_at_once() {
     let at = Instant::now();
     search.run_costed(("vom", &alphabet, &seen), (&costing, 2), &mut |_| false);
     assert!(at.elapsed() < Duration::from_secs(2));
-    assert!(search
+    assert!(!search
         .limits
         .contains(&"cost_generation_stopped".to_string()));
     assert_eq!(search.stop, Some(StopReason::Deadline));
@@ -496,4 +496,337 @@ fn made_counts_edit_1_once_in_the_split_path() {
     );
     assert!(split > 100, "{split}");
     assert_eq!(split, one_pool);
+}
+
+#[test]
+fn settled_edit_1_never_generates_edit_2_even_with_counts_and_max_candidates() {
+    use crate::{CallCtx, Request};
+    use serde_json::{json, Value};
+
+    let session = session();
+    // Load counts so `may_stop(1)` is false inside edit-1 (forces full edit-1 verification, then `done_before(2, true)`).
+    let doc = crate::morpheme_stats::count_texts(&session, [b"vem fom vem".as_slice()], 1).unwrap();
+    let loaded = crate::handle(
+        &session,
+        Request::from_value(json!({"id": "m", "op": "morphemeStats", "document": serde_json::to_value(doc).unwrap()})).unwrap(),
+        &CallCtx {
+            cancel: &CancelToken::new(),
+            marks: None,
+        },
+    );
+    assert_eq!(serde_json::to_value(loaded).unwrap()["type"], "result");
+
+    // Table with costs in [0.5, 1.0]: 2 * cheapest_edit (1.0) >= max_edit1 (1.0), so edit-2 cannot undercut edit-1.
+    let table = json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "cldr-like", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 1.0, "ins": 0.5, "del": 0.5, "trans": 0.8}
+    });
+    // `maxCandidates: 150` exceeds edit-1 (~100) so an eager edit-2 build would hit WorkLimit instead of MaxSuggestions.
+    let response = crate::handle(
+        &session,
+        Request::from_value(json!({
+            "id": "s",
+            "op": "suggest",
+            "word": "vom",
+            "maxSuggestions": 1,
+            "maxEdits": 2,
+            "maxCandidates": 150,
+            "costTable": table,
+        }))
+        .unwrap(),
+        &CallCtx {
+            cancel: &CancelToken::new(),
+            marks: None,
+        },
+    );
+    let answer: Value = serde_json::to_value(response).unwrap();
+    let group = &answer["results"][0];
+    assert_eq!(group["stopReason"], "max_suggestions", "{answer}");
+    assert!(
+        group["limits"].as_array().is_none_or(Vec::is_empty),
+        "no cost_generation_stopped when edit-1 already settled: {answer}"
+    );
+    let alphabet = super::alphabet_of(&session);
+    let seen = std::collections::HashSet::from(["vom".to_string()]);
+    let edit1_only = candidates::costed(
+        "vom",
+        &alphabet,
+        &seen,
+        &costing_of(json!({
+            "schema": "pangloss.costTable", "schemaVersion": 1, "id": "cldr-like", "version": "1", "source": "user",
+            "defaultCosts": {"sub": 1.0, "ins": 0.5, "del": 0.5, "trans": 0.8}
+        }))
+        .table,
+        candidates::CostLimits {
+            max_cost: None,
+            max_edits: 1,
+            cap: candidates::MAX_COSTED_CANDIDATES,
+            work: None,
+        },
+        &mut || false,
+    );
+    assert_eq!(
+        group["candidatesMade"].as_u64(),
+        Some(edit1_only.generated),
+        "zero edit-2 candidates generated: {answer}"
+    );
+}
+
+#[test]
+fn a_max_cost_request_verifies_edit_1_before_edit_2_is_made() {
+    let session = session();
+    let mut costing = costing();
+    costing.max_cost = Some(crate::cost_table::UNIT * 10);
+    let token = CancelToken::new();
+    let bounds = Bounds::unbounded(&token);
+    let mut search = search(&session, &bounds, 50);
+    let alphabet = super::alphabet_of(&session);
+    let seen = std::collections::HashSet::from(["vom".to_string()]);
+    let mut verified_at_generation = None;
+    search.run_costed(("vom", &alphabet, &seen), (&costing, 2), &mut |verified| {
+        verified_at_generation.get_or_insert(verified);
+        true
+    });
+    let edit1 = pool(&session, &costing).len() as u64;
+    assert_eq!(verified_at_generation, Some(edit1));
+}
+
+#[test]
+fn settled_edit_1_without_counts_stops_before_generating_edit_2() {
+    let session = session();
+    let cldr = costing_of(serde_json::json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "cldr-like", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 1.0, "ins": 0.5, "del": 0.5, "trans": 0.8}
+    }));
+    let token = CancelToken::new();
+    let bounds = Bounds::unbounded(&token);
+    let alphabet = super::alphabet_of(&session);
+    let seen = std::collections::HashSet::from(["vom".to_string()]);
+    let mut search = search(&session, &bounds, 1);
+    search.work = Some(150);
+    let mut gen_called = false;
+    search.run_costed(("vom", &alphabet, &seen), (&cldr, 2), &mut |_| {
+        gen_called = true;
+        false
+    });
+    assert!(
+        !gen_called,
+        "edit-2 generation must not start once edit-1 fills max"
+    );
+    assert_eq!(search.pool_cut, None);
+    assert!(search.more_after_full);
+    assert!(search.limits.is_empty(), "{:?}", search.limits);
+    let edit1_only = candidates::costed_edit1("vom", &alphabet, &seen, &cldr.table, None);
+    assert_eq!(search.made, edit1_only.generated);
+}
+
+#[test]
+fn custom_table_with_edit2_offset_preserves_settled_order() {
+    let session = session();
+    let token = CancelToken::new();
+    let bounds = Bounds::unbounded(&token);
+    let alphabet = super::alphabet_of(&session);
+    let seen = std::collections::HashSet::from(["vom".to_string()]);
+    // sub=1.0, ins=0.3, del=0.3: 2 * cheapest (0.6) < max_edit1 (1.0), so 2-edit path lowers `fom` (1.0 -> 0.6).
+    let custom = costing_of(serde_json::json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "custom", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 1.0, "ins": 0.3, "del": 0.3, "trans": 1.0}
+    }));
+    for (label, offset) in [
+        ("default-101", None),
+        ("offset-0.6", Some("0.6")),
+        ("offset-0", Some("0.0")),
+    ] {
+        let custom_weights = offset.map(|o| {
+            let text = include_str!("../../weights/default.toml")
+                .replace("edit2_offset = 101.0", &format!("edit2_offset = {o}"));
+            crate::suggest_weights::SuggestWeights::from_text(&text).unwrap()
+        });
+        for max in [1usize, 2, 5, 50] {
+            let mut before = search(&session, &bounds, max);
+            let mut after = search(&session, &bounds, max);
+            if let Some(cw) = custom_weights.as_ref() {
+                for s in [&mut before, &mut after] {
+                    s.weights = cw;
+                    s.ordered = cw.stages_are_ordered(custom.table.cheapest_edit());
+                    s.floors = cw.stage_floors(custom.table.cheapest_edit());
+                }
+            }
+            one_pool(&mut before, "vom", &custom);
+            after.run_costed(("vom", &alphabet, &seen), (&custom, 2), &mut |_| false);
+            // Match final `group()` post-processing (stable sort by `cost_units` and truncate to `max`).
+            for s in [&mut before, &mut after] {
+                s.found.sort_by_key(|item| item.cost_units);
+                if s.found.len() > s.max {
+                    s.found.truncate(s.max);
+                    s.more_after_full = true;
+                }
+            }
+            assert_eq!(outcome(&after), outcome(&before), "{label} max={max}");
+        }
+    }
+}
+
+#[test]
+fn max_candidates_over_unique_candidates_reaches_dearer_edit2_ops() {
+    let session = session();
+    let token = CancelToken::new();
+    let bounds = Bounds::unbounded(&token);
+    let alphabet = super::alphabet_of(&session);
+    let seen = std::collections::HashSet::from(["kib".to_string()]);
+    // Cheap 0.5 subs, dearer 0.6 indels and 0.8 transposes.
+    let cldr = costing_of(serde_json::json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "cldr-ops", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 0.5, "ins": 0.6, "del": 0.6, "trans": 0.8}
+    }));
+    let edit1 = candidates::costed_edit1("kib", &alphabet, &seen, &cldr.table, None);
+    let budget = edit1.one.len() as u64 + 150;
+    let mut search = search(&session, &bounds, 50);
+    search.work = Some(budget);
+    search.run_costed(("kib", &alphabet, &seen), (&cldr, 2), &mut |_| false);
+    // Counting unique candidates rather than raw `edit1_with` emissions lets `made` exceed `budget` while bounding unique work.
+    assert!(search.made > budget, "made={} budget={budget}", search.made);
+    assert_eq!(search.stop.or(search.pool_cut), Some(StopReason::WorkLimit));
+}
+
+#[test]
+fn max_cost_with_promoted_words_keeps_cheaper_promoted_when_found_is_nearly_full() {
+    let xml = GRAMMAR.replacen(
+        "</LexicalEntries>",
+        "<LexicalEntry id=\"eBom\" partOfSpeech=\"posV\"><Allomorphs><Allomorph id=\"aBom\"><PhoneticShape>bom</PhoneticShape></Allomorph></Allomorphs><MorphemeId>BOM</MorphemeId></LexicalEntry></LexicalEntries>",
+        1,
+    );
+    let grammar = Arc::new(pg_grammar::load(&xml).unwrap());
+    let session = Session::open(
+        grammar,
+        GrammarSource {
+            semantic_hash: "cd".repeat(32),
+            writing_system_digest: None,
+        },
+        EngineConfig::cli().with_work_cap(5_000_000),
+        LoadReport::default(),
+    );
+    let mut costing = costing_of(serde_json::json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "promote", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 5.0, "ins": 5.0, "del": 5.0, "trans": 5.0},
+        "sub": {"e": {"o": 0.7}},
+        "ins": {"v": 0.05},
+        "del": {"f": 0.05, "b": 0.05}
+    }));
+    costing.max_cost = Some(crate::cost_table::CostTable::units_of(0.7));
+
+    let token = CancelToken::new();
+    let bounds = Bounds::unbounded(&token);
+    let alphabet = super::alphabet_of(&session);
+    let seen = std::collections::HashSet::from(["vom".to_string()]);
+
+    // With max=1, `found` already holds `vem` (0.7); promoted `bom` (0.1) must replace it.
+    let mut s1 = search(&session, &bounds, 1);
+    s1.run_costed(("vom", &alphabet, &seen), (&costing, 2), &mut |_| false);
+    assert_eq!(
+        s1.found
+            .iter()
+            .map(|s| (s.word.as_str(), s.cost_units))
+            .collect::<Vec<_>>(),
+        [("bom", 100_000)]
+    );
+    assert!(s1.more_after_full);
+
+    // With max=2, `found` holds `vem` (0.7) = max - 1; BOTH promoted `bom` and `fom` (0.1) must be verified and kept.
+    let mut s2 = search(&session, &bounds, 2);
+    s2.run_costed(("vom", &alphabet, &seen), (&costing, 2), &mut |_| false);
+    assert_eq!(
+        s2.found
+            .iter()
+            .map(|s| (s.word.as_str(), s.cost_units))
+            .collect::<Vec<_>>(),
+        [("bom", 100_000), ("fom", 100_000)]
+    );
+    assert!(s2.more_after_full);
+}
+
+#[test]
+fn unordered_weights_preserve_completeness_and_do_not_drop_cheaper_edit1() {
+    use crate::{CallCtx, Request};
+    use serde_json::{json, Value};
+
+    let session = session();
+    let table = json!({
+        "schema": "pangloss.costTable", "schemaVersion": 1, "id": "u", "version": "1", "source": "user",
+        "defaultCosts": {"sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 1.0}
+    });
+    let offset0 = include_str!("../../weights/default.toml")
+        .replace("edit2_offset = 101.0", "edit2_offset = 0.0");
+
+    // Find total valid suggestions for "vom" at maxEdits=2, then ask with maxSuggestions == total.
+    let full: Value = serde_json::to_value(crate::handle(
+        &session,
+        Request::from_value(json!({
+            "id": "f",
+            "op": "suggest",
+            "word": "vom",
+            "maxEdits": 2,
+            "maxSuggestions": 50,
+            "costTable": table,
+            "suggestWeights": offset0,
+        }))
+        .unwrap(),
+        &CallCtx {
+            cancel: &CancelToken::new(),
+            marks: None,
+        },
+    ))
+    .unwrap();
+    let total = full["results"][0]["suggestions"].as_array().unwrap().len() as u64;
+    assert!(total >= 2, "{full}");
+    let exact: Value = serde_json::to_value(crate::handle(
+        &session,
+        Request::from_value(json!({
+            "id": "e",
+            "op": "suggest",
+            "word": "vom",
+            "maxEdits": 2,
+            "maxSuggestions": total,
+            "costTable": table,
+            "suggestWeights": offset0,
+        }))
+        .unwrap(),
+        &CallCtx {
+            cancel: &CancelToken::new(),
+            marks: None,
+        },
+    ))
+    .unwrap();
+    assert_eq!(exact["results"][0]["complete"], true, "{exact}");
+    assert!(exact["results"][0].get("stopReason").is_none(), "{exact}");
+
+    // When `variant.diacritic > edit1`, edit-1 `vem` (1.0) must not be dropped behind diacritic `kém` (5.0).
+    let costly_diacritic =
+        include_str!("../../weights/default.toml").replace("diacritic = 0.0", "diacritic = 5.0");
+    let reply: Value = serde_json::to_value(crate::handle(
+        &session,
+        Request::from_value(json!({
+            "id": "d",
+            "op": "suggest",
+            "word": "kem",
+            "maxEdits": 2,
+            "maxSuggestions": 1,
+            "costTable": table,
+            "suggestWeights": costly_diacritic,
+        }))
+        .unwrap(),
+        &CallCtx {
+            cancel: &CancelToken::new(),
+            marks: None,
+        },
+    ))
+    .unwrap();
+    assert_eq!(
+        reply["results"][0]["suggestions"][0]["word"], "vem",
+        "{reply}"
+    );
+    assert_eq!(
+        reply["results"][0]["suggestions"][0]["cost"], 1.0,
+        "{reply}"
+    );
 }

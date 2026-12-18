@@ -515,6 +515,130 @@ mod costed_pool {
         // A missing c is del[c] (unlisted here), not ins[c].
         assert_eq!(cost("abc"), Some(1_000_000));
     }
+
+    #[test]
+    fn lazy_costed_tier2_expands_only_needed_parents_and_matches_eager_order() {
+        let mut json = base();
+        json["defaultCosts"] =
+            serde_json::json!({"sub": 1.0, "ins": 0.6, "del": 0.6, "trans": 0.8});
+        json["sub"] = serde_json::json!({"b": {"a": 0.2}, "c": {"b": 0.2}});
+        let t = table(json);
+        let a = alphabet(&["a", "b", "c", "d", "e", "f"]);
+        let seen = HashSet::from(["abc".to_string()]);
+        let edit1 = costed_edit1("abc", &a, &seen, &t, None);
+        let total_parents = edit1.parents.len();
+        let mut stop = || false;
+        let mut tier2 = CostedTier2::new(
+            &a,
+            &t,
+            &seen,
+            edit1.one,
+            edit1.parents,
+            None,
+            MAX_COSTED_CANDIDATES,
+            None,
+            &mut stop,
+        );
+        let first_one: Vec<Candidate> = tier2.by_ref().take(1).collect();
+        assert_eq!(first_one.len(), 1);
+        assert!(
+            tier2.next_parent < total_parents / 2,
+            "lazy frontier expanded only {} of {} parents",
+            tier2.next_parent,
+            total_parents
+        );
+        let rest: Vec<Candidate> = tier2.by_ref().collect();
+        let all_lazy: Vec<Candidate> = first_one.into_iter().chain(rest).collect();
+        let eager: Vec<Candidate> = costed(
+            "abc",
+            &a,
+            &seen,
+            &t,
+            CostLimits {
+                max_cost: None,
+                max_edits: 2,
+                cap: MAX_COSTED_CANDIDATES,
+                work: None,
+            },
+            &mut || false,
+        )
+        .candidates
+        .into_iter()
+        .filter(|c| c.edits == 2)
+        .collect();
+        assert_eq!(all_lazy, eager);
+        let unique: HashSet<&str> = all_lazy.iter().map(|c| c.word.as_str()).collect();
+        assert_eq!(unique.len(), all_lazy.len(), "every edit-2 candidate once");
+    }
+
+    #[test]
+    fn max_candidates_in_costed_tier2_counts_unique_candidates_not_raw_emissions() {
+        let mut json = base();
+        // Cheap 0.5 subs vs dearer 0.6 indels and 0.8 transposes: unique counting preserves budget past duplicates.
+        json["defaultCosts"] =
+            serde_json::json!({"sub": 0.5, "ins": 0.6, "del": 0.6, "trans": 0.8});
+        let t = table(json);
+        let a = alphabet(&["a", "b", "c", "d", "e", "f"]);
+        let seen = HashSet::from(["abcd".to_string()]);
+        let edit1 = costed_edit1("abcd", &a, &seen, &t, None);
+        let unique_e1 = edit1.one.len() as u64;
+        // Budget allows `unique_e1 + 120` unique edit candidates.
+        let budget = unique_e1 + 120;
+        let mut stop = || false;
+        let mut tier2 = CostedTier2::new(
+            &a,
+            &t,
+            &seen,
+            edit1.one,
+            edit1.parents,
+            None,
+            MAX_COSTED_CANDIDATES,
+            Some(budget),
+            &mut stop,
+        );
+        let emitted: Vec<Candidate> = tier2.by_ref().collect();
+        assert!(tier2.work_stopped && tier2.stopped);
+        // Total raw lookups (edit-1 + edit-2) exceed `budget` because duplicates and re-visited edit-1 words do not burn `maxCandidates`.
+        let total_raw = edit1.generated + tier2.generated;
+        assert!(
+            total_raw > budget,
+            "raw lookups ({total_raw}) exceeded unique budget ({budget})"
+        );
+        assert!(emitted.len() >= 120, "emitted {} >= 120", emitted.len());
+    }
+
+    #[test]
+    fn lazy_costed_tier2_emits_cheaper_path_when_higher_cost_parent_discovers_word_first() {
+        let mut json = base();
+        json["defaultCosts"] =
+            serde_json::json!({"sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 1.0});
+        json["trans"] = serde_json::json!({"b": {"a": 0.1}});
+        json["ins"] = serde_json::json!({"b": 0.3});
+        json["del"] = serde_json::json!({"c": 0.3});
+        let t = table(json);
+        let a = alphabet(&["a", "b", "c"]);
+        let seen = HashSet::from(["ab".to_string()]);
+        let edit1 = costed_edit1("ab", &a, &seen, &t, None);
+        let mut stop = || false;
+        let tier2 = CostedTier2::new(
+            &a,
+            &t,
+            &seen,
+            edit1.one,
+            edit1.parents,
+            None,
+            MAX_COSTED_CANDIDATES,
+            None,
+            &mut stop,
+        );
+        let emitted: Vec<Candidate> = tier2.collect();
+        let ca: Vec<&Candidate> = emitted.iter().filter(|c| c.word == "ca").collect();
+        assert_eq!(ca.len(), 1, "ca emitted once: {emitted:?}");
+        assert_eq!(
+            ca[0].cost, 600_000,
+            "undercut path 0.3+0.3 wins over 0.1+1.0"
+        );
+    }
 }
 
 #[test]
