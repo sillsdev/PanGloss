@@ -423,3 +423,48 @@ fn without_each_rule_kind_succeeds_on_a_real_fwdata_project() {
         );
     }
 }
+
+#[test]
+fn describe_without_kinds_matches_every_accepted_object_kind() {
+    let describe = Command::new(BIN).arg("--describe").output().unwrap();
+    assert!(describe.status.success());
+    let doc: Value = serde_json::from_slice(&describe.stdout).unwrap();
+    let declared: Vec<&str> = doc["interfaces"]["withoutKinds"]
+        .as_array()
+        .expect("interfaces.withoutKinds array")
+        .iter()
+        .map(|k| k.as_str().expect("kind string"))
+        .collect();
+    assert_eq!(
+        declared,
+        vec![
+            "lexical_entry",
+            "allomorph",
+            "phonological_rule",
+            "compound_rule",
+            "affix_template",
+            "adhoc_prohibition",
+        ]
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("grammar.json");
+    std::fs::write(&path, snapshot().to_json()).unwrap();
+    let guid_for = |kind: &str| match kind {
+        "lexical_entry" => "entry-kat",
+        "allomorph" => "allo-kat",
+        "phonological_rule" => "prule-t-s",
+        "compound_rule" => "crule-vv",
+        "affix_template" => "tmpl-verb",
+        "adhoc_prohibition" => "coocc-ma-u",
+        other => panic!("undeclared test mapping for withoutKinds entry {other}"),
+    };
+    for kind in &declared {
+        let output = parse(&path, "kasi", Some(guid_for(kind)));
+        assert!(
+            output.status.success(),
+            "declared kind {kind} must be accepted by --without: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}

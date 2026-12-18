@@ -13,13 +13,13 @@ them in one release window with Motif, with no aliases or legacy spellings kept 
 - A plain-text `parse` stopped at a cap or timeout exits 0 and shows its verdict only as `parse incomplete: ...` on stderr; read it from `--trace --json` or the serve response.
 
 ## Discovery
-- The `--trace-*` rejection flags are declared per command, but a host cannot probe a flag's output schema without reading `outputSchema` rows by hand.
+- Fixed (#539): per-flag `outputSchema` is now exposed in `--describe` for `--trace-*` and other format-switching flags.
 
 ## Versions and parity
 - Diagnostic output has three names: `rejection-trace-v1.md`, `pangloss.diagnostic`, `--trace-rejections`.
 - serve-only ops (inventory, match, effects) cannot be scripted from the CLI; CLI-only features (why-not, stats, analyze-text,
   `--without`, `--gloss`) have no serve op; serve `parse` has no per-request `guess` or `without` (per-request `maxWork`, `wordTimeoutMs` and `maxMemMib` are supported, tightening server ceilings).
-- `--without` object kinds widened in #531 after #509 said entries and allomorphs only, with no capability bit to probe.
+- Fixed (#539): `--without` object kinds widened in #531 after #509 said entries and allomorphs only; `interfaces.withoutKinds` in `--describe` now exposes the accepted kinds directly from the `--without` parser.
 - No Motif caller and no plan (caller map, 2026-11-27), with the owner's decisions of the same day: `--without` and `--retire` are
   supported API (stable, kept for future capability); `--rule-costs`, `--query-fields`, `--include-selectable` are frozen (no growth);
   serve `shutdown` stays. Planned: `--shadowed` (motif#438), `generate --requests` (motif#278).

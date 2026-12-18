@@ -39,6 +39,8 @@ pub(super) struct FlagDetailOut {
     pub(super) value_form: ValueForm,
     pub(super) repeatable: bool,
     pub(super) level: Level,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) output_schema: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -101,6 +103,7 @@ pub(super) fn command_out(spec: &'static CommandSpec) -> CommandOut {
                         },
                         repeatable: d.repeatable,
                         level: d.level.unwrap_or(level),
+                        output_schema: d.output_schema,
                     },
                 }
             })
@@ -148,6 +151,8 @@ pub(super) struct InterfacesDescribe {
     pub(super) batch_tsv: crate::formats::Format,
     pub(super) diagnostic: serde_json::Value,
     pub(super) why_not: WhyNotDescribe,
+    /// Object kinds accepted by `--without`, derived directly from the `--without` parser.
+    pub(super) without_kinds: Vec<&'static str>,
     pub(super) serve_ops: serde_json::Value,
     /// The error document a failing `--json` command prints on stdout, and the codes every command shares.
     pub(super) error: serde_json::Value,
@@ -178,6 +183,7 @@ pub(super) fn interfaces() -> InterfacesDescribe {
             expect_guid_choices: true,
             kinds: pg_parse::why_not::FailureKind::answered(),
         },
+        without_kinds: crate::without::supported_kinds(),
         serve_ops: {
             #[cfg_attr(not(feature = "foma-tools"), allow(unused_mut))]
             let mut ops = serde_json::json!({

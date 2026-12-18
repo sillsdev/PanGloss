@@ -20,21 +20,53 @@ fn walk_pos_mut(pos: &mut [PartOfSpeech], f: &mut impl FnMut(&mut PartOfSpeech))
     }
 }
 
-/// What kind of object `id` names when it is a rule-like object this reduction can remove.
+/// Every kind of object `--without` accepts and removes from a snapshot.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Removable {
-    Phonological,
-    Compound,
-    Template,
+pub(crate) enum WithoutKind {
+    LexicalEntry,
+    Allomorph,
+    PhonologicalRule,
+    CompoundRule,
+    AffixTemplate,
     AdhocProhibition,
 }
 
-fn classify(snapshot: &Snapshot, id: &str) -> Option<Removable> {
+impl WithoutKind {
+    pub(crate) const ALL: [Self; 6] = [
+        Self::LexicalEntry,
+        Self::Allomorph,
+        Self::PhonologicalRule,
+        Self::CompoundRule,
+        Self::AffixTemplate,
+        Self::AdhocProhibition,
+    ];
+
+    pub(crate) const fn wire_name(self) -> &'static str {
+        match self {
+            Self::LexicalEntry => "lexical_entry",
+            Self::Allomorph => "allomorph",
+            Self::PhonologicalRule => "phonological_rule",
+            Self::CompoundRule => "compound_rule",
+            Self::AffixTemplate => "affix_template",
+            Self::AdhocProhibition => "adhoc_prohibition",
+        }
+    }
+}
+
+/// The `--without` object kinds in wire order, derived directly from [`WithoutKind`].
+pub(crate) fn supported_kinds() -> Vec<&'static str> {
+    WithoutKind::ALL
+        .into_iter()
+        .map(WithoutKind::wire_name)
+        .collect()
+}
+
+fn classify(snapshot: &Snapshot, id: &str) -> Option<WithoutKind> {
     if snapshot.phonology.rules.iter().any(|r| match r {
         pg_snapshot::PhonologicalRule::Rewrite(r) => guid_eq(&r.guid, id),
         pg_snapshot::PhonologicalRule::Metathesis(r) => guid_eq(&r.guid, id),
     }) {
-        return Some(Removable::Phonological);
+        return Some(WithoutKind::PhonologicalRule);
     }
     if snapshot
         .morphology
@@ -42,7 +74,7 @@ fn classify(snapshot: &Snapshot, id: &str) -> Option<Removable> {
         .iter()
         .any(|r| guid_eq(r.guid(), id))
     {
-        return Some(Removable::Compound);
+        return Some(WithoutKind::CompoundRule);
     }
     let mut all = Vec::new();
     walk_pos(&snapshot.morphology.parts_of_speech, &mut all);
@@ -50,7 +82,7 @@ fn classify(snapshot: &Snapshot, id: &str) -> Option<Removable> {
         .iter()
         .any(|p| p.affix_templates.iter().any(|t| guid_eq(&t.guid, id)))
     {
-        return Some(Removable::Template);
+        return Some(WithoutKind::AffixTemplate);
     }
     if snapshot
         .morphology
@@ -58,7 +90,23 @@ fn classify(snapshot: &Snapshot, id: &str) -> Option<Removable> {
         .iter()
         .any(|r| guid_eq(adhoc_guid(r), id))
     {
-        return Some(Removable::AdhocProhibition);
+        return Some(WithoutKind::AdhocProhibition);
+    }
+    if snapshot
+        .lexicon
+        .entries
+        .iter()
+        .any(|e| guid_eq(&e.guid, id))
+    {
+        return Some(WithoutKind::LexicalEntry);
+    }
+    if snapshot
+        .lexicon
+        .entries
+        .iter()
+        .any(|e| e.allomorphs.iter().any(|a| guid_eq(&a.guid, id)))
+    {
+        return Some(WithoutKind::Allomorph);
     }
     None
 }
@@ -123,20 +171,18 @@ pub(crate) fn remove_rule_objects(
     flag: &str,
 ) -> Result<Vec<String>, String> {
     let mut rest = Vec::new();
-    let mut removed: Vec<(String, Removable)> = Vec::new();
+    let mut removed: Vec<(String, WithoutKind)> = Vec::new();
     for id in ids {
-        if let Some(kind) = classify(snapshot, id) {
-            removed.push((id.clone(), kind));
-            continue;
-        }
-        let lexical = snapshot
-            .lexicon
-            .entries
-            .iter()
-            .any(|e| guid_eq(&e.guid, id) || e.allomorphs.iter().any(|a| guid_eq(&a.guid, id)));
-        if lexical {
-            rest.push(id.clone());
-            continue;
+        match classify(snapshot, id) {
+            Some(WithoutKind::LexicalEntry | WithoutKind::Allomorph) => {
+                rest.push(id.clone());
+                continue;
+            }
+            Some(kind) => {
+                removed.push((id.clone(), kind));
+                continue;
+            }
+            None => {}
         }
         return Err(match kind_of(snapshot, id) {
             Some(kind) if kind.starts_with("an affix template slot") => format!(
@@ -192,10 +238,13 @@ pub(crate) fn remove_rule_objects(
                 return Err(format!(
                     "{flag}: {id} names {} that something else in the grammar still refers to, so deleting it would leave a dangling reference; not modelled",
                     match kind {
-                        Removable::Phonological => "a phonological rule",
-                        Removable::Compound => "a compound rule",
-                        Removable::Template => "an affix template",
-                        Removable::AdhocProhibition => "an ad hoc co-occurrence rule",
+                        WithoutKind::PhonologicalRule => "a phonological rule",
+                        WithoutKind::CompoundRule => "a compound rule",
+                        WithoutKind::AffixTemplate => "an affix template",
+                        WithoutKind::AdhocProhibition => "an ad hoc co-occurrence rule",
+                        WithoutKind::LexicalEntry | WithoutKind::Allomorph => {
+                            unreachable!("lexical entries and allomorphs go through retire_from_snapshot")
+                        }
                     }
                 ));
             }
