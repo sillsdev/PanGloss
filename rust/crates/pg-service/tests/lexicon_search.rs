@@ -670,3 +670,260 @@ fn deduplicates_across_strata_and_counts_multi_slot_rules() {
         1
     );
 }
+
+fn load_kat_snapshot() -> pg_snapshot::Snapshot {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../docs/divergences/evidence/071/kat-snapshot.json");
+    let text = std::fs::read_to_string(&path).unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+fn session_of_snapshot(snapshot: &pg_snapshot::Snapshot) -> Session {
+    let (grammar, _) = pg_grammar::compile::test_support::compile_grammar(snapshot).unwrap();
+    Session::open(
+        Arc::new(grammar),
+        pg_service::GrammarSource {
+            semantic_hash: snapshot.grammar_hash(),
+            writing_system_digest: Some(snapshot.writing_system_digest()),
+        },
+        EngineConfig::cli(),
+        LoadReport::default(),
+    )
+}
+
+#[test]
+fn multi_sense_entries_return_and_match_distinct_per_sense_glosses() {
+    use pg_snapshot::lexicon::Sense;
+    use pg_snapshot::WsForm;
+
+    let mut snapshot = load_kat_snapshot();
+
+    // Give root `kat` a second sense with a distinct gloss and a third with no gloss (entry fallback).
+    let kat = snapshot
+        .lexicon
+        .entries
+        .iter_mut()
+        .find(|e| e.guid == "00000000-0000-0000-0000-000000000030")
+        .expect("kat entry");
+    let kat_msa = kat.senses[0].msa.clone().unwrap();
+    let kat_sense2 = "00000000-0000-0000-0000-000000000133".to_string();
+    let kat_sense3 = "00000000-0000-0000-0000-000000000233".to_string();
+    kat.senses.push(Sense {
+        guid: kat_sense2.clone(),
+        gloss: vec![WsForm {
+            ws: "en".into(),
+            form: "cougar".into(),
+        }],
+        definition: Vec::new(),
+        msa: Some(kat_msa.clone()),
+    });
+    kat.senses.push(Sense {
+        guid: kat_sense3.clone(),
+        gloss: Vec::new(),
+        definition: Vec::new(),
+        msa: Some(kat_msa),
+    });
+
+    // Give suffix `-s` a second sense pointing to its existing MSA with a distinct gloss.
+    let suf = snapshot
+        .lexicon
+        .entries
+        .iter_mut()
+        .find(|e| e.guid == "00000000-0000-0000-0000-000000000050")
+        .expect("-s entry");
+    let suf_msa = suf.senses[0].msa.clone().unwrap();
+    let suf_sense2 = "00000000-0000-0000-0000-000000000153".to_string();
+    suf.senses.push(Sense {
+        guid: suf_sense2.clone(),
+        gloss: vec![WsForm {
+            ws: "en".into(),
+            form: "associative.plural".into(),
+        }],
+        definition: Vec::new(),
+        msa: Some(suf_msa),
+    });
+
+    let session = session_of_snapshot(&snapshot);
+
+    // Querying `kat` returns 3 rows, each with its own senseGuid and gloss (fallback for empty sense 3).
+    let by_form = search(&session, json!({"query": "kat", "wholeWord": true}));
+    let kat_rows: Vec<&Value> = by_form["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["entryGuid"] == "00000000-0000-0000-0000-000000000030")
+        .collect();
+    assert_eq!(kat_rows.len(), 3, "{by_form}");
+    let gloss_of = |sid: &str| {
+        kat_rows
+            .iter()
+            .find(|r| r["senseGuid"] == sid)
+            .and_then(|r| r["gloss"].as_str())
+    };
+    assert_eq!(
+        gloss_of("00000000-0000-0000-0000-000000000033"),
+        Some("cat")
+    );
+    assert_eq!(gloss_of(&kat_sense2), Some("cougar"));
+    assert_eq!(gloss_of(&kat_sense3), Some("cat"));
+
+    // Searching by the second root sense's gloss finds sense 2 alone.
+    let by_root_gloss2 = search(&session, json!({"query": "cougar"}));
+    assert_eq!(by_root_gloss2["totalMatched"], 1, "{by_root_gloss2}");
+    assert_eq!(by_root_gloss2["rows"][0]["senseGuid"], kat_sense2);
+    assert_eq!(by_root_gloss2["rows"][0]["gloss"], "cougar");
+    assert_eq!(by_root_gloss2["rows"][0]["matchedField"], "gloss");
+
+    // Searching by the second affix sense's gloss finds that affix sense.
+    let by_affix_gloss2 = search(&session, json!({"query": "associative"}));
+    assert_eq!(by_affix_gloss2["totalMatched"], 1, "{by_affix_gloss2}");
+    assert_eq!(by_affix_gloss2["rows"][0]["senseGuid"], suf_sense2);
+    assert_eq!(by_affix_gloss2["rows"][0]["gloss"], "associative.plural");
+    assert_eq!(by_affix_gloss2["rows"][0]["matchedField"], "gloss");
+}
+
+#[test]
+fn citation_form_returned_matched_and_omitted_when_absent() {
+    use pg_snapshot::WsForm;
+
+    let mut snapshot = load_kat_snapshot();
+
+    // Root `kat`: set a distinct citationForm (with combining mark normalized to NFC on output).
+    let kat = snapshot
+        .lexicon
+        .entries
+        .iter_mut()
+        .find(|e| e.guid == "00000000-0000-0000-0000-000000000030")
+        .expect("kat entry");
+    kat.citation_form = vec![WsForm {
+        ws: "fx".into(),
+        form: "k\u{0061}\u{0301}ttus".into(),
+    }];
+
+    // Root `ranna`: clear citationForm so it must be omitted on the wire.
+    let ranna = snapshot
+        .lexicon
+        .entries
+        .iter_mut()
+        .find(|e| e.guid == "00000000-0000-0000-0000-000000000040")
+        .expect("ranna entry");
+    ranna.citation_form.clear();
+
+    // Suffix `-s`: set a distinct citationForm.
+    let suf = snapshot
+        .lexicon
+        .entries
+        .iter_mut()
+        .find(|e| e.guid == "00000000-0000-0000-0000-000000000050")
+        .expect("-s entry");
+    suf.citation_form = vec![WsForm {
+        ws: "fx".into(),
+        form: "-es".into(),
+    }];
+
+    let session = session_of_snapshot(&snapshot);
+
+    // Querying by distinct root citationForm (without diacritic) matches `citationForm`.
+    let by_cit = search(&session, json!({"query": "kattus"}));
+    assert_eq!(by_cit["totalMatched"], 1, "{by_cit}");
+    let row = &by_cit["rows"][0];
+    assert_eq!(row["form"], "kat");
+    assert_eq!(row["citationForm"], "k\u{00e1}ttus");
+    assert_eq!(row["matchedField"], "citationForm");
+    // UTF-8 byte length of NFC "káttus" is 7 bytes (`k` + `á`(2) + `ttus`(4)).
+    assert_eq!(row["matchedSpans"], json!([{"start": 0, "end": 7}]));
+
+    // Querying by distinct affix citationForm matches `citationForm`.
+    let by_suf_cit = search(&session, json!({"query": "-es", "wholeWord": true}));
+    let suf_row = by_suf_cit["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["entryGuid"] == "00000000-0000-0000-0000-000000000050")
+        .expect("affix row matched by citationForm");
+    assert_eq!(suf_row["citationForm"], "-es");
+    assert_eq!(suf_row["matchedField"], "citationForm");
+
+    // Entry without citationForm omits the field completely on the wire.
+    let ranna_res = search(&session, json!({"query": "ranna", "wholeWord": true}));
+    assert_eq!(ranna_res["totalMatched"], 1, "{ranna_res}");
+    assert!(
+        ranna_res["rows"][0].get("citationForm").is_none(),
+        "expected citationForm omitted when absent: {}",
+        ranna_res["rows"][0]
+    );
+
+    // HC XML entries also omit citationForm.
+    let xml_session = session_of(SEARCH_XML);
+    let xml_res = search(&xml_session, json!({"query": "kitabu"}));
+    assert!(xml_res["rows"][0].get("citationForm").is_none());
+}
+
+#[test]
+fn grammar_id_unchanged_by_citation_form_and_per_sense_glosses() {
+    use pg_service::GrammarIdParts;
+    use pg_snapshot::lexicon::Sense;
+    use pg_snapshot::WsForm;
+
+    let mut snapshot = load_kat_snapshot();
+    let kat = snapshot
+        .lexicon
+        .entries
+        .iter_mut()
+        .find(|e| e.guid == "00000000-0000-0000-0000-000000000030")
+        .expect("kat entry");
+    kat.citation_form = vec![WsForm {
+        ws: "fx".into(),
+        form: "kattus".into(),
+    }];
+    let kat_msa = kat.senses[0].msa.clone().unwrap();
+    kat.senses.push(Sense {
+        guid: "00000000-0000-0000-0000-000000000333".into(),
+        gloss: vec![WsForm {
+            ws: "en".into(),
+            form: "puma".into(),
+        }],
+        definition: Vec::new(),
+        msa: Some(kat_msa),
+    });
+
+    let (grammar, _) = pg_grammar::compile::test_support::compile_grammar(&snapshot).unwrap();
+    assert!(grammar
+        .entry_citation_forms
+        .contains_key("00000000-0000-0000-0000-000000000030"));
+    assert!(grammar
+        .sense_glosses
+        .contains_key("00000000-0000-0000-0000-000000000333"));
+
+    let (mut stripped, _) = pg_grammar::compile::test_support::compile_grammar(&snapshot).unwrap();
+    stripped.entry_citation_forms.clear();
+    stripped.sense_glosses.clear();
+
+    let source = GrammarSource {
+        semantic_hash: snapshot.grammar_hash(),
+        writing_system_digest: Some(snapshot.writing_system_digest()),
+    };
+    let with_meta = Session::open(
+        Arc::new(grammar),
+        source.clone(),
+        EngineConfig::cli(),
+        LoadReport::default(),
+    );
+    let without_meta = Session::open(
+        Arc::new(stripped),
+        source.clone(),
+        EngineConfig::cli(),
+        LoadReport::default(),
+    );
+
+    let ready_with = with_meta.ready();
+    let ready_without = without_meta.ready();
+    let expected = GrammarIdParts::new(&source, &ready_with.engine);
+    assert_eq!(ready_with.grammar_id, expected.id());
+    assert_eq!(ready_with.grammar_id_parts.semantic, expected.semantic);
+    assert_eq!(ready_with.grammar_id, ready_without.grammar_id);
+    assert_eq!(
+        ready_with.grammar_id_parts.semantic,
+        ready_without.grammar_id_parts.semantic
+    );
+}

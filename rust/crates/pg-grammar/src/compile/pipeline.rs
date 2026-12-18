@@ -344,6 +344,21 @@ pub(crate) fn compile_project_recording_with(
             })
         })
         .collect();
+    let default_vernacular_ws = snapshot
+        .project
+        .vernacular_writing_systems
+        .first()
+        .map(String::as_str);
+    let entry_citation_forms: BTreeMap<String, String> = snapshot
+        .lexicon
+        .entries
+        .iter()
+        .filter_map(|entry| {
+            let citation =
+                super::snapshot_text::best_ws(&entry.citation_form, default_vernacular_ws)?.trim();
+            (!citation.is_empty()).then(|| (entry.guid.clone(), citation.to_string()))
+        })
+        .collect();
 
     let mut grammar = Grammar {
         name: Some(snapshot.project.name.clone()),
@@ -399,6 +414,7 @@ pub(crate) fn compile_project_recording_with(
             })
             .collect(),
         sense_glosses,
+        entry_citation_forms,
         guess_roots: snapshot.morphology.parser_parameters.guess_roots,
     };
 
