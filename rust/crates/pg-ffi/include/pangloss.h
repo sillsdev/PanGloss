@@ -37,7 +37,7 @@ void hc_buf_free(HcResultBuf *buf);
  * The marks belong to the service, so services opened on one grammar may hold different marks; they are no part of grammarId or configHash.
  * hc_service_open writes the UTF-8 `ready` JSON record to `ready` (free it with hc_buf_free; may be NULL);
  * read `capabilities` and `schemaVersion` from it (the `screen` op is listed only by a library built with the `screen` feature). hc_service_call takes one request JSON object (the same
- * object `pangloss serve` reads per line, see docs/formats/service-protocol.md) and writes one response JSON
+ * object `pangloss serve` reads per line, see docs/formats/serve-protocol.md) and writes one response JSON
  * object to `out`. A refusal or failure of the request is a response ("type":"error") returned with HC_OK; a
  * nonzero code means the call itself was unusable (HC_ERR_NULL_ARG, HC_ERR_UTF8, HC_ERR_PANIC) and `out` is empty. */
 typedef void *HcServiceHandle;

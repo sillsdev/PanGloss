@@ -23,10 +23,11 @@ pangloss parse <grammar> <word> [--gloss] [--without <guid>[,<guid>...]] [--work
 affix templates or ad hoc co-occurrence rules were deleted. `batch` takes it too (see
 [`retire-format.md`](retire-format.md)).
 
-Plain parsing and ordinary tracing exit with failure when the HC engine reports `capped`,
-`timed_out` or `invalid_shape`. The applicable flags appear on stderr, and any printed signature is
-diagnostic partial output. Complete hits and complete rejections keep the `word\tsignature` stdout
-format and exit successfully. `--word-timeout-ms 0` requests an immediate deadline.
+Plain parsing and ordinary tracing exit 0 when the HC engine reports `capped`,
+`timed_out` or `invalid_shape`. The applicable flags appear in a `parse incomplete: ...` note on
+stderr, and any printed `word\tsignature` stdout is diagnostic partial output rather than a confirmed
+result. Complete hits and complete rejections keep the `word\tsignature` stdout format and exit 0
+without that note. `--word-timeout-ms 0` requests an immediate deadline.
 
 When snapshot or FieldWorks loading auto-creates phonology, stderr records each inferred segment or
 boundary and its compiler-owned evidence, plus unresolved or ambiguous source uses. This report is
@@ -82,14 +83,12 @@ the same Tamil list is 32 to 58 MiB and the North Sami list 298 to 309 MiB. User
 
 ## Run the FST path
 
-The proposing FST is compiled at grammar load when `compile_analyzer` is called from Rust. The
-emitter turns the grammar's lexicon, morphotactics and pre-expanded phonology into foma lexc source
-and compiles it in-process with a pure-Rust foma, so there are no external binaries and no
-artifacts to manage. Compile time is interactive-scale: milliseconds to a few seconds on the
-reference grammars. The compiled FST (`batch --engine=fst`, `batch --prefilter`, `fst-verify`,
-`fst-health`, `make-report`, `recipe-optimize`, `grammar-health --fst`) was removed (ADR 0019): the
-flags and commands do not exist, and `--engine` accepts only `hc`. `pangloss screen` (the backward
-cascade screen) is unaffected.
+The compiled proposing FST (`compile_analyzer`, `batch --engine=fst`, `batch --prefilter`,
+`fst-verify`, `fst-health`, `make-report`, `recipe-optimize`, `grammar-health --fst`) was removed
+(ADR 0019): those flags, commands, and Rust APIs do not exist, and `batch --engine` accepts only
+`hc`. The live FST path is `pangloss screen` (and the `serve` `screen` op, built with `foma-tools`
+/ `screen`), which compiles and runs the backward cascade screen in-process (see
+[screen.md](formats/screen.md)).
 
 ## Generate a surface form
 
@@ -113,10 +112,11 @@ is not surface order. In one Swahili analysis, surface `SM + stem + FV + RELSUF`
 `pangloss serve --project <project.fwdata|snapshot.json>` is a resident parser speaking JSONL on
 stdin and stdout (`pangloss.serve` 4, see [serve-protocol.md](formats/serve-protocol.md)). Its operations
 are `parse` (with `traceDetails`, `ruleTrace`, `ruleCosts`, `analyses` and `morphSpans`), `generate` (with `morphSpans`),
-`inventory`, `match`, `effects` and `shutdown`. `pangloss --describe` lists them under
-`interfaces.serveOps`.
+`inventory`, `match`, `effects`, `segment`, `check`, `suggest`, `stems`, `lexicon`, `wordLists`,
+`morphemeStats`, `documentStats`, `cancel`, `keyboardCostTable`, `screen` (on builds with `foma-tools`),
+and `shutdown`. `pangloss --describe` lists the service ops under `interfaces.serveOps` (everything except the `cancel` and `shutdown` controls).
 
-Serve flags: `--work-cap N|unbounded`, `--word-mem-cap-mib N`, `--word-timeout-ms N`, `--guess[=true|false]`, `--remove-redundant-deletion-unapplications[=true|false]` and `--timing`.
+Serve flags: `--work-cap N|unbounded`, `--word-mem-cap-mib N`, `--word-timeout-ms N`, `--guess[=true|false]`, `--remove-redundant-deletion-unapplications[=true|false]`, `--timing`, `--spelling-marks <language>=<path>`, `--dictionary <language>=<prefix>`, `--document-stats-max-bytes N` and `--document-stats-max-docs N`.
 
 ## Redundant deletion unapplications
 
@@ -124,7 +124,7 @@ Serve flags: `--work-cap N|unbounded`, `--word-mem-cap-mib N`, `--word-timeout-m
 
 What it does, in one paragraph: HermitCrab undoes a deletion rule one copy per position per pass, so a word like `ti` could read as the root `taai` only when an unrelated rule's optional node happened to add a position. With the flag on, PanGloss undoes a rule that deletes one segment as "any number of copies" at each gap, so `taai` is found whatever other rules exist and at every `DeletionReapplications`, and a gap whose candidate a neighbouring star already builds is skipped (machine#655). The rule, in a linguist's words, is in [deletion-unapplication.md](deletion-unapplication.md); the mechanism is in [formats/hc-mechanics.md](formats/hc-mechanics.md#deletion-rules-one-unapplication-per-position-and-the-taai-quirk). Deletions of two or more segments and narrowing rules still use `DeletionReapplications`.
 
-Use `=false` to turn the star and the pruning off together, which restores `hc.dll`'s answers, to compare with a Machine build that has not merged them. It is refused with `--stats` (the stats cache does not record it) and with `--engine=fst`. `batch --retire` and `--result-cache` honour it (the cache keys on the flag). `pangloss --describe` lists it under `batch`, `parse` and `serve`.
+Use `=false` to turn the star and the pruning off together, which restores `hc.dll`'s answers, to compare with a Machine build that has not merged them. It is refused with `--stats` (the stats cache does not record it), while `batch --engine=hc` (the only accepted `--engine` value) honours it. `batch --retire` and `--result-cache` honour it (the cache keys on the flag). `pangloss --describe` lists it under `batch`, `parse` and `serve`.
 
 ## Import a grammar
 
@@ -155,11 +155,4 @@ immutable SQLite contract is in [Grammar facts format](grammar-facts-format.md);
 
 ## Rust API
 
-From Rust, the FST path is `pg_foma::composite::FomaAnalyzer`:
-
-```rust
-let grammar = pg_grammar::load(&xml)?;                  // or compile_project(&snapshot, &options).map(|o| o.grammar)
-let mut analyzer = pg_foma::composite::compile_analyzer(&grammar)?;
-let outcome = analyzer.analyze_word("kufuna");          // propose + confirm
-let outcomes = analyzer.analyze_words(&words);          // parallel confirm across words
-```
+For embedding from Rust, use `pg_parse::Morpher` (`rust/crates/pg-parse`) for direct word or batch parsing, or `pg_service::Session` and `pg_service::handle` (`rust/crates/pg-service`) for the `pangloss.serve` JSON request contract.

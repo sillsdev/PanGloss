@@ -18,7 +18,7 @@ them in one release window with Motif, with no aliases or legacy spellings kept 
 ## Versions and parity
 - Diagnostic output has three names: `rejection-trace-v1.md`, `pangloss.diagnostic`, `--trace-rejections`.
 - serve-only ops (inventory, match, effects) cannot be scripted from the CLI; CLI-only features (why-not, stats, analyze-text,
-  `--without`, `--gloss`) have no serve op; serve `parse` has no per-request caps, guess or `without`.
+  `--without`, `--gloss`) have no serve op; serve `parse` has no per-request `guess` or `without` (per-request `maxWork`, `wordTimeoutMs` and `maxMemMib` are supported, tightening server ceilings).
 - `--without` object kinds widened in #531 after #509 said entries and allomorphs only, with no capability bit to probe.
 - No Motif caller and no plan (caller map, 2026-11-27), with the owner's decisions of the same day: `--without` and `--retire` are
   supported API (stable, kept for future capability); `--rule-costs`, `--query-fields`, `--include-selectable` are frozen (no growth);

@@ -1,11 +1,11 @@
-# Text analysis (`pangloss-text-analysis/v2`)
+# Text analysis (`pangloss.text-analysis`, schemaVersion 3)
 
 The analyzer takes text, a Segmentation profile and loaded Language Packs, and returns per-Occurrence evidence and statistics. `pangloss analyze-text` prints this result as one JSON document; the library entry point is `pg_analyzer::analyze_text`.
 
 ## Request
 
 ```
-pangloss analyze-text --profile <qaa.ldml|profile.json> --pack <language>=<grammar> [--pack ...] [--dictionary <language>=<prefix> ...] [--max-suggestion-chars N] [--work-cap N] [--word-timeout-ms N] [--max-checked-occurrences N] [--max-alternatives N] [--all-readings] <text-file>...
+pangloss analyze-text --profile <qaa.ldml|profile.json> --pack <language>=<grammar> [--pack ...] [--dictionary <language>=<prefix> ...] [--max-suggestion-chars N] [--work-cap N] [--word-mem-cap-mib N] [--word-timeout-ms N] [--max-checked-occurrences N] [--max-alternatives N] [--all-readings] <text-file>...
 ```
 
 A Dictionary pack manifest can set `max_edit_distance` (a nonnegative integer, default 2). It sets the Levenshtein distance over Unicode scalar values used to identify bounded edits. The suggestion search length is controlled separately by `--max-suggestion-chars`.
@@ -16,7 +16,8 @@ Each text file is one text, identified by its path. A pack is a grammar the `par
 
 | Field | Meaning |
 | --- | --- |
-| `schema` | `pangloss-text-analysis/v2` |
+| `schema` | `pangloss.text-analysis` |
+| `schemaVersion` | `3` |
 | `profile` | The Segmentation profile used, as a JSON profile (source identity and SHA-256 of the LDML bytes). |
 | `resources` | The profile first, then each pack, then each Dictionary pack, in request order: `kind` (`segmentation_profile`, `language_pack`, `dictionary_pack`), `source_id`, `source_sha256` (a Dictionary pack hashes its `.aff`, `.dic`, `.pgdict.json` manifest and word list), `language` for a pack, and `version`, `licence` and `max_edit_distance` for a Dictionary pack. |
 | `texts[]` | One per input text: `id`, `occurrences[]`, `statistics`. |
@@ -80,8 +81,8 @@ A proposal has `language`, `status`, and `occurrences`, `dictionary`, `shared` a
 - `occurrences` is `dictionary` plus `ngram`.
 - `status` is `proposed` when at least 5 Occurrences are explained by this language alone (valid only here, or n-gram winner); otherwise `ambiguous`. Short input, or words shared by several languages, therefore stays `ambiguous`, and the evidence is still shown.
 
-The thresholds (5 Occurrences, 4 characters, 80% coverage, 20-point lead) are untuned initial values, set against tiny fixtures and not yet checked on real text; expect them to change. `detection` was added in v1. V2 keeps the existing field shapes and adds suggestion methods, the pack's edit-distance bound, and grammar support on analysed alternatives. The outcome and per-language count semantics change in v2, so consumers must explicitly recognize it. Missing additive fields in saved v1 results provide no evidence of a suggestion method or grammar support.
+The thresholds (5 Occurrences, 4 characters, 80% coverage, 20-point lead) are untuned initial values, set against tiny fixtures and not yet checked on real text; expect them to change. `detection` was added in v1. V2 keeps the existing field shapes and adds suggestion methods, the pack's edit-distance bound, and grammar support on analysed alternatives. The outcome and per-language count semantics change in v2, so consumers must explicitly recognize it. Missing additive fields in saved v1 results provide no evidence of a suggestion method or grammar support. Version 3 (`schemaVersion: 3`) replaces the combined `"pangloss-text-analysis/v2"` schema string with `"schema": "pangloss.text-analysis"` and `"schemaVersion": 3` while keeping v2's field shapes and semantics.
 
 The n-gram profile is built when a Dictionary pack loads, from that pack's own `.dic` stems and word list, and kept as a set of trigrams in memory. Its size is bounded by the alphabet: 8,351 trigrams for a 49,568-stem English dictionary and 11,428 for a 146,269-stem Russian one, about 0.13 and 0.18 MB. Nothing else is bundled; see ADR 0012, "Addendum: language-detection data".
 
-Offsets are in the units named by their keys; callers never have to guess. The format is versioned: a consumer rejects an unknown `schema`.
+Offsets are in the units named by their keys; callers never have to guess. The format is versioned: a consumer rejects an unknown `schema` or `schemaVersion`.
