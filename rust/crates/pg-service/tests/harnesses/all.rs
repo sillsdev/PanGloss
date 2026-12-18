@@ -17,6 +17,8 @@ mod inputs_stamp;
 mod keyboard_table;
 #[path = "../lexicon.rs"]
 mod lexicon;
+#[path = "../lexicon_search.rs"]
+mod lexicon_search;
 #[path = "../schema_drift.rs"]
 mod schema_drift;
 #[cfg(feature = "screen")]

@@ -501,6 +501,62 @@ export type Request =
     }
   | {
       /**
+       * Optional part-of-speech filter (abbreviation, name or GUID).
+       */
+      category?: string | null;
+      /**
+       * Optional `pangloss.costTable/1` weighting fuzzy edits; absent prices every edit at 1.0.
+       */
+      costTable?: CostTableWire | null;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Optional morpheme kind filter (`"root"`, `"prefix"`, `"suffix"`, `"infix"`, `"clitic"`, `"circumfix"`, `"affix"`).
+       */
+      kind?: MorphemeKind | null;
+      /**
+       * Maximum rows to return, 1 to 500; absent is 50.
+       */
+      limit?: number | null;
+      /**
+       * Require case-sensitive matching (default `false`).
+       */
+      matchCase?: boolean | null;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      op: "lexiconSearch";
+      /**
+       * Search query matched against form, allomorphs, gloss, citation form and feature abbreviations in NFD. Empty or whitespace-only browses all filtered rows.
+       */
+      query: string;
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Optional template slot filter (slot name or GUID).
+       */
+      slot?: string | null;
+      /**
+       * Require whole-word or token-boundary matching; disallows mid-word substring matches (default `false`).
+       */
+      wholeWord?: boolean | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+    }
+  | {
+      /**
        * The whole `pangloss-word-lists/v2` document inline, as one string of TOML text: the text a file would hold. A language with empty lists clears them.
        */
       document?: string | null;
@@ -767,6 +823,10 @@ export type CanonicalFeatureValue =
       complex: CanonicalFeature[];
     };
 /**
+ * Morpheme kind of a lexicon row.
+ */
+export type MorphemeKind = "root" | "prefix" | "suffix" | "infix" | "clitic" | "circumfix" | "affix";
+/**
  * Optional extra payload to return from `documentStats`.
  */
 export type DocumentStatsInclude = "stats";
@@ -833,6 +893,9 @@ export type Answer1 =
     })
   | (LexiconAnswer & {
       op: "lexicon";
+    })
+  | (LexiconSearchAnswer & {
+      op: "lexiconSearch";
     })
   | (WordListsAnswer & {
       op: "wordLists";
@@ -949,6 +1012,10 @@ export type StemsReason = "already_parses";
  * What a proposal came to.
  */
 export type StemsStatus = "choices" | "none" | "accepted";
+/**
+ * Which field produced the winning match on a row.
+ */
+export type MatchedField = "form" | "allomorph" | "citationForm" | "gloss" | "feature";
 /**
  * Why a document's live counts are partial.
  */
@@ -2511,6 +2578,59 @@ export interface InactiveEntry {
   diagnostics: string[];
   id: string;
   stem: string;
+}
+/**
+ * The answer to `lexiconSearch`.
+ */
+export interface LexiconSearchAnswer {
+  counts: FacetCounts;
+  didYouMean?: string | null;
+  rows: LexiconSearchRow[];
+  stopReason?: StopReason | null;
+  totalMatched: number;
+}
+/**
+ * Cross-filter facet counts computed over matching rows before `limit` truncation.
+ */
+export interface FacetCounts {
+  category: {
+    [k: string]: number;
+  };
+  kind: {
+    [k: string]: number;
+  };
+  slot: {
+    [k: string]: number;
+  };
+}
+/**
+ * One matched lexicon sense or MSA entry.
+ */
+export interface LexiconSearchRow {
+  allomorphs?: string[] | null;
+  category?: string | null;
+  citationForm?: string | null;
+  entryGuid?: string | null;
+  features?: string[] | null;
+  form: string;
+  gloss?: string | null;
+  kind: MorphemeKind;
+  matchedField: MatchedField;
+  matchedSpans: MatchedSpan[];
+  msaGuid?: string | null;
+  /**
+   * Match score; lower is better (`0.0` is an exact match, `< 0.5` non-fuzzy, `>= 1.0` fuzzy).
+   */
+  score: number;
+  senseGuid?: string | null;
+  slot?: string | null;
+}
+/**
+ * Half-open UTF-8 byte range inside the matched field string (NFC).
+ */
+export interface MatchedSpan {
+  end: number;
+  start: number;
 }
 /**
  * The answer to `wordLists`.

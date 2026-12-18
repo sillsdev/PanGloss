@@ -192,6 +192,7 @@ pub(super) fn interfaces() -> InterfacesDescribe {
                 "templates": pg_service::ops::templates::describe(),
                 "stems": pg_service::ops::stems::describe(),
                 "lexicon": pg_service::ops::lexicon::describe(),
+                "lexiconSearch": pg_service::ops::lexicon_search::describe(),
                 "wordLists": pg_service::ops::word_lists::describe(),
                 "morphemeStats": pg_service::ops::morpheme_stats::describe(),
                 "documentStats": pg_service::ops::document_stats::describe(),

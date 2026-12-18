@@ -8,6 +8,7 @@ pub mod inventory;
 #[cfg(feature = "keyboard")]
 pub mod keyboard;
 pub mod lexicon;
+pub mod lexicon_search;
 pub mod match_;
 pub mod morpheme_stats;
 pub mod parse;

@@ -2145,6 +2145,63 @@
                 "serveOnly": true,
                 "version": 1
               },
+              "lexiconSearch": {
+                "answer": [
+                  "rows",
+                  "totalMatched",
+                  "didYouMean",
+                  "counts",
+                  "stopReason"
+                ],
+                "errors": [
+                  "bad_request",
+                  "internal"
+                ],
+                "facets": "cross-filtered over all query-matching rows before truncation",
+                "kinds": [
+                  "root",
+                  "prefix",
+                  "suffix",
+                  "infix",
+                  "clitic",
+                  "circumfix",
+                  "affix"
+                ],
+                "limits": {
+                  "defaultLimit": 50,
+                  "maxLimit": 500,
+                  "maxQueryBytes": 4096
+                },
+                "matchedFields": [
+                  "form",
+                  "allomorph",
+                  "citationForm",
+                  "gloss",
+                  "feature"
+                ],
+                "offsets": "utf8ByteOffsetsInMatchedFieldText",
+                "readOnly": true,
+                "request": [
+                  "query",
+                  "kind",
+                  "category",
+                  "slot",
+                  "matchCase",
+                  "wholeWord",
+                  "limit",
+                  "costTable",
+                  "maxWork",
+                  "wordTimeoutMs",
+                  "maxMemMib"
+                ],
+                "serveOnly": true,
+                "stopReasons": [
+                  "work_limit",
+                  "deadline",
+                  "cancelled"
+                ],
+                "version": 1
+              },
               "match": {
                 "constructs": {
                   "gated": [

@@ -12,6 +12,7 @@ use crate::ops::inventory::{InventoryAnswer, InventoryRequest};
 #[cfg(feature = "keyboard")]
 use crate::ops::keyboard::{KeyboardCostTableAnswer, KeyboardCostTableRequest};
 use crate::ops::lexicon::{LexiconAnswer, LexiconRequest};
+use crate::ops::lexicon_search::{LexiconSearchAnswer, LexiconSearchRequest};
 use crate::ops::match_::{MatchAnswer, MatchRequest};
 use crate::ops::morpheme_stats::{MorphemeStatsAnswer, MorphemeStatsRequest};
 use crate::ops::parse::{ParseAnswer, ParseRequest};
@@ -65,6 +66,7 @@ pub enum Op {
     Templates(TemplatesRequest),
     Stems(StemsRequest),
     Lexicon(LexiconRequest),
+    LexiconSearch(LexiconSearchRequest),
     WordLists(WordListsRequest),
     MorphemeStats(MorphemeStatsRequest),
     DocumentStats(DocumentStatsRequest),
@@ -128,6 +130,7 @@ impl Op {
         "templates",
         "stems",
         "lexicon",
+        "lexiconSearch",
         "wordLists",
         "morphemeStats",
         "documentStats",
@@ -152,6 +155,7 @@ impl Op {
             Self::Templates(_) => "templates panicked; see stderr",
             Self::Stems(_) => "stem proposer panicked; see stderr",
             Self::Lexicon(_) => "lexicon replacement panicked; see stderr",
+            Self::LexiconSearch(_) => "lexicon search panicked; see stderr",
             Self::WordLists(_) => "word lists replacement panicked; see stderr",
             Self::MorphemeStats(_) => "morpheme stats loading panicked; see stderr",
             Self::DocumentStats(_) => "document stats update panicked; see stderr",
@@ -185,6 +189,7 @@ impl Op {
             "templates" => Self::Templates(read(fields)?),
             "stems" => Self::Stems(read(fields)?),
             "lexicon" => Self::Lexicon(read(fields)?),
+            "lexiconSearch" => Self::LexiconSearch(read(fields)?),
             "wordLists" => Self::WordLists(read(fields)?),
             "morphemeStats" => Self::MorphemeStats(read(fields)?),
             "documentStats" => Self::DocumentStats(read(fields)?),
@@ -391,6 +396,7 @@ pub enum AnswerBody {
     Templates(TemplatesAnswer),
     Stems(StemsBody),
     Lexicon(LexiconAnswer),
+    LexiconSearch(Box<LexiconSearchAnswer>),
     WordLists(WordListsAnswer),
     MorphemeStats(MorphemeStatsAnswer),
     DocumentStats(Box<DocumentStatsAnswer>),

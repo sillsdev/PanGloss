@@ -1,0 +1,1 @@
+- `serve` / C ABI / WASM add read-only `lexiconSearch` op: forgiving NFD search (diacritics, case, token boundaries, Damerau-Levenshtein with optional `costTable`) across grammar senses and active supplied stems with `kind`/`category`/`slot` filters, cross-filter facet `counts`, `didYouMean`, and `matchedSpans` (#1310).
