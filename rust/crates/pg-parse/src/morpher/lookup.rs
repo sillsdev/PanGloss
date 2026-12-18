@@ -162,8 +162,9 @@ impl Morpher {
             if !pg_fst::work::consume() {
                 break;
             }
-            // Lookup fails when the entry's syntactic features do not unify with the input's: no synthesis is attempted.
-            if !pg_featstruct::is_unifiable(g.fs_interner.get(entry.syn_fs), &aw.syn_fs) {
+            // Lookup fails when the root is not applicable to the input (stratum or syntactic features): no synthesis is attempted.
+            let root_stratum = g.morphemes[entry.morpheme.0 as usize].stratum;
+            if !root_applies(root_stratum, g.fs_interner.get(entry.syn_fs), aw) {
                 if aw.collect_partials() {
                     pg_rules::partials::record(
                         pg_rules::partials::FailureKind::RootGate,
@@ -221,6 +222,9 @@ impl Morpher {
             let ResolvedRoot::Supplied(root) = root else {
                 continue;
             };
+            if !root_applies(root.stratum, &root.syn_fs, aw) {
+                continue;
+            }
             let table = &g.char_tables[g.strata[root.stratum.0 as usize].table.0 as usize];
             let Ok(shape) = segment_with_features(g, table, &root.lexical_spelling) else {
                 continue;
@@ -420,6 +424,17 @@ impl Morpher {
 
 #[cfg(test)]
 mod root_cache_tests;
+#[cfg(test)]
+mod tests;
+
+/// Whether a root in `root_stratum` with `root_syn_fs` applies to `aw`: shared across grammar lookup, supplied lookup, and wildcard guessing.
+pub(crate) fn root_applies(
+    root_stratum: StratumId,
+    root_syn_fs: &pg_featstruct::FeatureStruct,
+    aw: &Word,
+) -> bool {
+    root_stratum == aw.stratum && pg_featstruct::is_unifiable(root_syn_fs, &aw.syn_fs)
+}
 
 /// The analysis word `aw` rerooted on the supplied `root`, whose stem is `shape`: what a real root's materialisation and a wildcard root's both produce.
 pub(crate) fn supplied_word(

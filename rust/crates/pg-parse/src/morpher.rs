@@ -216,7 +216,7 @@ mod generate;
 mod generate_spans;
 mod generate_trace;
 mod lookup;
-pub(crate) use lookup::supplied_word;
+pub(crate) use lookup::{root_applies, supplied_word};
 mod non_head_lookup;
 pub mod options;
 pub mod outcome;

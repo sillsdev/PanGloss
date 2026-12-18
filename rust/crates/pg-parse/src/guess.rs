@@ -37,7 +37,7 @@ use pg_rules::word::{GuessedRoot, MorphRecord, SuppliedRootData, Word};
 use pg_shape::{CdSet, NodeKind, Shape, NO_CHAR_DEF};
 use rustc_hash::FxHashSet as HashSet;
 
-use crate::morpher::supplied_word;
+use crate::morpher::{root_applies, supplied_word};
 use crate::surface::matching_reps_for_node;
 
 /// A resolved, table-independent view of one shape node — the `(kind, char_def, lanes, cd_set,
@@ -613,10 +613,9 @@ impl<'a> WildcardGuess<'a> {
         None
     }
 
-    /// A class applies to an analysis word of its stratum whose syntactic features it can unify with, the test a real
-    /// root passes in lexical lookup.
+    /// A class applies to an analysis word when root lookup would admit it.
     pub(crate) fn applies(root: &SuppliedRootData, aw: &Word) -> bool {
-        root.stratum == aw.stratum && pg_featstruct::is_unifiable(&root.syn_fs, &aw.syn_fs)
+        root_applies(root.stratum, &root.syn_fs, aw)
     }
 
     /// The lane's next synthesis word, or none when it has tried every class.
