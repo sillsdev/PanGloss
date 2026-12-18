@@ -456,21 +456,28 @@ fn kinds_are_followed_refused_by_name_or_unknown() {
     let g = grammar(false);
     let code = |kind: &str| one(&g, kind, Some("x"), false).code;
     assert_eq!(code("phon-rule"), Some(UNKNOWN_ID));
-    assert_eq!(
-        code("template"),
-        Some("mark.unfollowable.template-structure")
-    );
+    assert_eq!(code("template"), Some(UNKNOWN_ID));
+    assert_eq!(code("slot"), Some(UNKNOWN_ID));
+    assert_eq!(code("category"), Some(UNKNOWN_ID));
+    assert_eq!(code("part-of-speech"), Some(UNKNOWN_ID));
     assert_eq!(code("natural-class"), Some(UNKNOWN_ID));
     assert_eq!(code("stratum"), Some("mark.unfollowable.stratum"));
     assert_eq!(code("character-table"), Some("mark.unfollowable.alphabet"));
-    assert_eq!(code("category"), Some("mark.unfollowable.category"));
     assert_eq!(code("flux-capacitor"), Some(UNKNOWN_KIND));
     // a refused kind is refused even when its id is absent and flagged
     let q = one(&g, "stratum", Some("x"), true);
     assert_eq!(q.code, Some("mark.unfollowable.stratum"));
     // a followed kind with an absent, flagged id marks nothing
-    let q = one(&g, "phon-rule", Some("x"), true);
-    assert_eq!(q.status, MemberStatus::Absent);
+    for kind in [
+        "phon-rule",
+        "template",
+        "slot",
+        "category",
+        "part-of-speech",
+    ] {
+        let q = one(&g, kind, Some("x"), true);
+        assert_eq!(q.status, MemberStatus::Absent, "{kind}");
+    }
 }
 
 #[test]

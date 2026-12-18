@@ -9,6 +9,7 @@
 
 pub mod env_gate;
 mod follow;
+mod reach;
 
 use pg_cascade::PhonologyLayer;
 use pg_cascade::{MarkSpec, Tag};
@@ -54,6 +55,10 @@ pub const KIND_PHON_RULE: &str = "phon-rule";
 pub const KIND_NATURAL_CLASS: &str = "natural-class";
 pub const KIND_ENVIRONMENT: &str = "environment";
 pub const KIND_FEATURE: &str = "feature";
+pub const KIND_TEMPLATE: &str = "template";
+pub const KIND_SLOT: &str = "slot";
+pub const KIND_CATEGORY: &str = "category";
+pub const KIND_PART_OF_SPEECH: &str = "part-of-speech";
 
 /// Names of the two synthesised default compounding rules (`compile/compounding.rs`).
 const DEFAULT_COMPOUNDING: [&str; 2] = [
@@ -74,10 +79,8 @@ const UNFOLLOWABLE_TEMPLATE: &str = "mark.unfollowable.template-structure";
 
 fn unfollowable_code(kind: &str) -> Option<&'static str> {
     Some(match kind {
-        "template" | "slot" => "mark.unfollowable.template-structure",
         "stratum" => "mark.unfollowable.stratum",
         "character-table" | "phoneme" => "mark.unfollowable.alphabet",
-        "category" | "part-of-speech" => "mark.unfollowable.category",
         _ => return None,
     })
 }
@@ -94,6 +97,10 @@ pub fn kind_is_known(kind: &str) -> bool {
             | KIND_NATURAL_CLASS
             | KIND_ENVIRONMENT
             | KIND_FEATURE
+            | KIND_TEMPLATE
+            | KIND_SLOT
+            | KIND_CATEGORY
+            | KIND_PART_OF_SPEECH
     ) || unfollowable_code(kind).is_some()
 }
 
@@ -108,6 +115,10 @@ pub fn kind_needs_id(kind: &str) -> bool {
             | KIND_NATURAL_CLASS
             | KIND_ENVIRONMENT
             | KIND_FEATURE
+            | KIND_TEMPLATE
+            | KIND_SLOT
+            | KIND_CATEGORY
+            | KIND_PART_OF_SPEECH
     )
 }
 
@@ -344,7 +355,24 @@ fn any_other_family(g: &Grammar, id: &str, skip: &str) -> bool {
             .iter()
             .any(|r| matches!(r, MorphRuleDef::Compounding(c) if compound_key_matches(c, id)));
     let phon = skip != KIND_PHON_RULE && g.prules.iter().any(|r| phon_key(r) == id);
-    roots || affix || compound || phon || any_reference_kind(g, id, skip)
+    let templates = skip != KIND_TEMPLATE
+        && g.templates
+            .iter()
+            .any(|t| t.source_guid.as_deref() == Some(id));
+    let slots = skip != KIND_SLOT
+        && g.templates
+            .iter()
+            .any(|t| t.slots.iter().any(|s| s.source_guid.as_deref() == Some(id)));
+    let categories =
+        !matches!(skip, KIND_CATEGORY | KIND_PART_OF_SPEECH) && reach::pos_matches(g, id) > 0;
+    roots
+        || affix
+        || compound
+        || phon
+        || templates
+        || slots
+        || categories
+        || any_reference_kind(g, id, skip)
 }
 
 /// What a reference kind reaches (or why it cannot be followed), and how many source objects the id named.
@@ -518,6 +546,28 @@ pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> R
                     if phon_key(r) == id {
                         phons.push(i as u32);
                     }
+                }
+            }
+            (KIND_TEMPLATE, Some(id)) => {
+                let tis = reach::template_matches(g, id);
+                found = Some(tis.len());
+                if !tis.is_empty() {
+                    (entries, rules) = reach::resolve_templates(g, &tis);
+                }
+            }
+            (KIND_SLOT, Some(id)) => {
+                let (tis, matched) = reach::slot_matches(g, id);
+                found = Some(matched);
+                if matched > 0 {
+                    (entries, rules) = reach::resolve_templates(g, &tis);
+                }
+            }
+            (KIND_CATEGORY | KIND_PART_OF_SPEECH, Some(id)) => {
+                if let Some((bits, matched)) = reach::pos_bits(g, id) {
+                    found = Some(matched);
+                    (entries, rules, phons) = reach::resolve_category(g, bits);
+                } else {
+                    found = Some(0);
                 }
             }
             _ => {
@@ -700,3 +750,5 @@ fn environment_gate(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_reach;
