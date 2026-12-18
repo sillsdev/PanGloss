@@ -381,6 +381,7 @@ function Get-TestSourceCrateSpecs {
             'inputs_stamp.rs'
             'keyboard_table.rs'
             'lexicon.rs'
+            'lexicon_search.rs'
             'schema_drift.rs'
             'screen_stop.rs'
             'segment.rs'

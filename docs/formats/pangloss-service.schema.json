@@ -293,6 +293,23 @@
         {
           "allOf": [
             {
+              "$ref": "#/definitions/LexiconSearchAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "lexiconSearch",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
               "$ref": "#/definitions/WordListsAnswer"
             }
           ],
@@ -1736,6 +1753,41 @@
         }
       ]
     },
+    "FacetCounts": {
+      "description": "Cross-filter facet counts computed over matching rows before `limit` truncation.",
+      "properties": {
+        "category": {
+          "additionalProperties": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "kind": {
+          "additionalProperties": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "slot": {
+          "additionalProperties": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "kind",
+        "category",
+        "slot"
+      ],
+      "type": "object"
+    },
     "FeatureAbbreviations": {
       "description": "The standard Leipzig feature abbreviations, the grammar's inflectional abbreviations mapped onto them, and any undefined grammar abbreviations.",
       "properties": {
@@ -2258,6 +2310,140 @@
       ],
       "type": "object"
     },
+    "LexiconSearchAnswer": {
+      "description": "The answer to `lexiconSearch`.",
+      "properties": {
+        "counts": {
+          "$ref": "#/definitions/FacetCounts"
+        },
+        "didYouMean": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/definitions/LexiconSearchRow"
+          },
+          "type": "array"
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StopReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "totalMatched": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "rows",
+        "totalMatched",
+        "counts"
+      ],
+      "type": "object"
+    },
+    "LexiconSearchRow": {
+      "description": "One matched lexicon sense or MSA entry.",
+      "properties": {
+        "allomorphs": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "category": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "citationForm": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "entryGuid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "features": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "form": {
+          "type": "string"
+        },
+        "gloss": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/definitions/MorphemeKind"
+        },
+        "matchedField": {
+          "$ref": "#/definitions/MatchedField"
+        },
+        "matchedSpans": {
+          "items": {
+            "$ref": "#/definitions/MatchedSpan"
+          },
+          "type": "array"
+        },
+        "msaGuid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "score": {
+          "description": "Match score; lower is better (`0.0` is an exact match, `< 0.5` non-fuzzy, `>= 1.0` fuzzy).",
+          "format": "double",
+          "type": "number"
+        },
+        "senseGuid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "slot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "form",
+        "matchedField",
+        "matchedSpans",
+        "score"
+      ],
+      "type": "object"
+    },
     "Limits": {
       "additionalProperties": false,
       "description": "Per-word bounds. On a [`Session`](crate::Session) they are the ceilings the adapter's flags set; on a request they\nnarrow those ceilings for that request. Every field is optional; absent means that bound is off (a session) or\nunchanged (a request).",
@@ -2409,6 +2595,37 @@
       ],
       "type": "object"
     },
+    "MatchedField": {
+      "description": "Which field produced the winning match on a row.",
+      "enum": [
+        "form",
+        "allomorph",
+        "citationForm",
+        "gloss",
+        "feature"
+      ],
+      "type": "string"
+    },
+    "MatchedSpan": {
+      "description": "Half-open UTF-8 byte range inside the matched field string (NFC).",
+      "properties": {
+        "end": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "start": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "type": "object"
+    },
     "MayApply": {
       "description": "Whether a rule can apply to the morpheme's form; never a claim that it cannot change it.",
       "enum": [
@@ -2464,6 +2681,19 @@
         "msaClass"
       ],
       "type": "object"
+    },
+    "MorphemeKind": {
+      "description": "Morpheme kind of a lexicon row.",
+      "enum": [
+        "root",
+        "prefix",
+        "suffix",
+        "infix",
+        "clitic",
+        "circumfix",
+        "affix"
+      ],
+      "type": "string"
     },
     "MorphemeRef": {
       "additionalProperties": false,
@@ -4364,6 +4594,132 @@
           },
           "required": [
             "op",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A `lexiconSearch` request.",
+          "properties": {
+            "category": {
+              "default": null,
+              "description": "Optional part-of-speech filter (abbreviation, name or GUID).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "costTable": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/CostTableWire"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Optional `pangloss.costTable/1` weighting fuzzy edits; absent prices every edit at 1.0."
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "kind": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/MorphemeKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Optional morpheme kind filter (`\"root\"`, `\"prefix\"`, `\"suffix\"`, `\"infix\"`, `\"clitic\"`, `\"circumfix\"`, `\"affix\"`)."
+            },
+            "limit": {
+              "default": null,
+              "description": "Maximum rows to return, 1 to 500; absent is 50.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "matchCase": {
+              "default": null,
+              "description": "Require case-sensitive matching (default `false`).",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "lexiconSearch",
+              "type": "string"
+            },
+            "query": {
+              "description": "Search query matched against form, allomorphs, gloss, citation form and feature abbreviations in NFD. Empty or whitespace-only browses all filtered rows.",
+              "type": "string"
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "slot": {
+              "default": null,
+              "description": "Optional template slot filter (slot name or GUID).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wholeWord": {
+              "default": null,
+              "description": "Require whole-word or token-boundary matching; disallows mid-word substring matches (default `false`).",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "query",
             "id"
           ],
           "type": "object"

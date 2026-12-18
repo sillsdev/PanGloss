@@ -262,6 +262,8 @@ pub struct Session {
     identities: OnceLock<StatsIdentityCatalog>,
     /// Grammar inflectional feature abbreviations mapped onto the standard Leipzig set, built once on open.
     feature_abbreviations: FeatureAbbreviations,
+    /// Pre-extracted immutable grammar rows for `lexiconSearch`, built once per session.
+    lexicon_search_rows: OnceLock<Vec<crate::ops::lexicon_search::IndexedRow>>,
     grammar_id_parts: GrammarIdParts,
     grammar_id: String,
     config_hash: String,
@@ -381,6 +383,7 @@ impl Session {
             alphabet: OnceLock::new(),
             identities: OnceLock::new(),
             feature_abbreviations,
+            lexicon_search_rows: OnceLock::new(),
             grammar_id,
             grammar_id_parts,
             config_hash,
@@ -680,6 +683,12 @@ impl Session {
 
     pub fn grammar(&self) -> &Grammar {
         &self.grammar
+    }
+
+    /// Pre-extracted immutable grammar sense rows for `lexiconSearch`, built once per session.
+    pub(crate) fn lexicon_search_rows(&self) -> &[crate::ops::lexicon_search::IndexedRow] {
+        self.lexicon_search_rows
+            .get_or_init(|| crate::ops::lexicon_search::extract_grammar_rows(&self.grammar))
     }
 
     /// The shared grammar, for a host that builds a second engine over it.

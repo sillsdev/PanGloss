@@ -172,6 +172,8 @@ pub fn handle_framed(
             Op::Lexicon(lexicon) => {
                 ops::lexicon::run(session, &lexicon, bounds).map(AnswerBody::Lexicon)
             }
+            Op::LexiconSearch(search) => ops::lexicon_search::run(session, &search, bounds)
+                .map(|answer| AnswerBody::LexiconSearch(Box::new(answer))),
             Op::WordLists(lists) => {
                 ops::word_lists::run(session, &lists, bounds).map(AnswerBody::WordLists)
             }

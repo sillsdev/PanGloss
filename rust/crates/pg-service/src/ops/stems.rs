@@ -1080,7 +1080,7 @@ fn display_info_fallback(
     }
 }
 
-fn source_form_text_of(
+pub(super) fn source_form_text_of(
     grammar: &pg_grammar::model::Grammar,
     allo_id: pg_grammar::model::AllomorphId,
 ) -> Option<String> {
