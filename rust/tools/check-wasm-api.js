@@ -46,7 +46,7 @@ function checkGeneratedWasmApi(root, pkgDir) {
   );
   for (const file of [jsPath, dtsPath, wasmPath]) {
     if (fs.statSync(file).mtimeMs < sourceMtime) {
-      throw new Error(`stale generated binding: ${file}; run wasm-pack build first`);
+      throw new Error(`stale generated binding: ${file}; run tools/wasm-package.sh or wasm-bindgen first`);
     }
   }
   const js = fs.readFileSync(jsPath, "utf8");

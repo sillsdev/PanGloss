@@ -1,6 +1,5 @@
-// Usage: from rust/, first build the package, then run:
-//   wasm-pack build crates/pg-wasm --target nodejs --dev --out-dir pkg
-//   node tools/f4-wasm-smoke.js
+// Usage: from rust/, build the package and run:
+//   bash tools/wasm-package.sh target/wasm-size && PANGLOSS_WASM_PACKAGE_DIR=target/wasm-size/node node tools/f4-wasm-smoke.js
 // (Expects the reference grammars under ../samples/data — skips a grammar if absent.)
 const fs = require("fs");
 const path = require("path");
@@ -15,7 +14,7 @@ const BINDING_FIXTURE = JSON.parse(fs.readFileSync(path.join(ROOT, "tools/fixtur
 const { checkGeneratedWasmApi } = require("./check-wasm-api.js");
 
 if (!fs.existsSync(PKG)) {
-  console.error(`missing ${PKG}\nbuild first: wasm-pack build crates/pg-wasm --target nodejs --dev --out-dir pkg`);
+  console.error(`missing ${PKG}\nbuild first from rust/: bash tools/wasm-package.sh target/wasm-size (or set PANGLOSS_WASM_PACKAGE_DIR)`);
   process.exit(2);
 }
 const pkg = require(PKG);
