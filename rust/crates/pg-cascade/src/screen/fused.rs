@@ -3,7 +3,7 @@
 use rustc_hash::FxHashSet;
 
 use super::table::{Table, EPS};
-use super::{import, Scratch, ScreenCaps, ScreenReason, Stop, PAIR_BYTES};
+use super::{import, trim_vec, Scratch, ScreenCaps, ScreenReason, Stop, PAIR_BYTES};
 use crate::layer::{ReduceMutation, SetOut, TokenNfa};
 
 /// Accounted bytes of one visited triple of the search.
@@ -15,6 +15,17 @@ pub(super) struct FusedScratch {
     seen: FxHashSet<(u32, u32, u32)>,
     stack: Vec<(u32, u32, u32)>,
     next: Vec<(u32, u32, u32)>,
+}
+
+impl FusedScratch {
+    pub(super) fn trim(&mut self, max_elems: usize) {
+        self.seen.clear();
+        if self.seen.capacity() > max_elems {
+            self.seen.shrink_to(max_elems);
+        }
+        trim_vec(&mut self.stack, max_elems);
+        trim_vec(&mut self.next, max_elems);
+    }
 }
 
 /// A planted fault of the search; each must turn a comparison red.

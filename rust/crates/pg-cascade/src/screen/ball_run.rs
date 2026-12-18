@@ -64,6 +64,7 @@ impl Screen {
         let word_steps = self.caps.max_steps;
         self.caps.max_steps = word_steps.saturating_mul(BALL_STEP_FACTOR);
         let out = self.ball_run(ball, &mut steps, stop);
+        self.scratch.trim_excess(self.caps.max_bytes);
         self.caps.max_steps = word_steps;
         self.stats.steps += steps;
         match out {
@@ -440,6 +441,7 @@ pub(super) fn determinise_nfa(
     ids.insert(vec![0], 0);
     reduce.begin();
     let mut moves: Vec<(u32, u32)> = Vec::new();
+    let mut by_target: Vec<(u32, u32)> = Vec::new();
     let mut i = 0;
     while i < subsets.len() {
         if subsets.len() > limit {
@@ -467,8 +469,8 @@ pub(super) fn determinise_nfa(
         *steps += moves.len() as u64 + 1;
         moves.sort_unstable();
         moves.dedup();
-        let mut by_target: Vec<(u32, u32)> = Vec::new();
         let mut k = 0;
+        by_target.clear();
         while k < moves.len() {
             let tok = moves[k].0;
             let mut e = k;

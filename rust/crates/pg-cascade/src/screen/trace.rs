@@ -192,6 +192,7 @@ impl Screen {
         }
         self.stats.steps += steps;
         tr.labels.clone_from(&self.scratch.labels);
+        self.scratch.trim_excess(self.caps.max_bytes);
         tr
     }
 
