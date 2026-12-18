@@ -1011,6 +1011,10 @@ export interface Ready {
    */
   grammarIdParts: GrammarIdParts;
   /**
+   * Whether the grammar's script inventory (character-table segments and `exemplarCharacters`) holds at least one letter, so `check` can report `wrong-script` and `other-script`.
+   */
+  hasScriptInventory: boolean;
+  /**
    * Opaque content stamp of every session input that `check` answers depend on (grammar, config, dictionaries, spelling marks, word lists and supplied lexicon).
    */
   inputsStamp: string;

@@ -1,6 +1,6 @@
 # project: tests/data/screen-no-guess.fwdata
 # suggest with maxCandidates (#1052): a bound by count, not the clock. "dax" with the screen used reaches edit 2; maxCandidates stops the edit-2 pool after that many generated edits.
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","writingSystems":"$any","capabilities":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","hasScriptInventory":"$any","writingSystems":"$any","capabilities":"$any"}
 
 # requires: screen
 # unbounded: edit 2 is made whole and the answer is complete

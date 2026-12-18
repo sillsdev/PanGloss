@@ -1,5 +1,5 @@
 # Acceptance transcript for the `documentStats` op (#1339), replayed across serve, C ABI and browser WASM.
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","hasScriptInventory":"$any","capabilities":"$any"}
 
 # open via edits, query with include:stats, step, replace and close
 > {"id":"1","op":"documentStats","documentId":"doc1","edits":[{"removed":"","added":"vem zzzz"}]}

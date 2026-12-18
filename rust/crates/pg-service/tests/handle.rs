@@ -426,3 +426,75 @@ fn a_request_cannot_carry_an_engine_switch() {
         }
     });
 }
+
+#[test]
+fn ready_reports_whether_the_grammar_has_a_script_inventory() {
+    const EMPTY_INVENTORY_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>EmptyInventory</Name>
+    <PartsOfSpeech><PartOfSpeech id="posV"><Name>V</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions/>
+    </CharacterDefinitionTable>
+    <Strata>
+      <Stratum characterDefinitionTable="t1"><Name>S</Name></Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+    let empty_grammar =
+        std::sync::Arc::new(pg_grammar::load(EMPTY_INVENTORY_XML).expect("empty grammar loads"));
+    let empty_session = Session::open(
+        std::sync::Arc::clone(&empty_grammar),
+        GrammarSource {
+            semantic_hash: "ab".repeat(32),
+            writing_system_digest: None,
+        },
+        EngineConfig::cli().with_work_cap(5_000_000),
+        LoadReport::default(),
+    );
+    let empty_ready = serde_json::to_value(empty_session.ready()).unwrap();
+    assert_eq!(empty_ready["hasScriptInventory"], false, "{empty_ready}");
+    let unchecked = ask(
+        &empty_session,
+        r#"{"id":"1","op":"check","checks":[{"word":"k\u03bbm"}]}"#,
+    );
+    assert_eq!(
+        unchecked["results"][0]["status"], "incomplete",
+        "{unchecked}"
+    );
+    assert_eq!(
+        unchecked["results"][0]["limits"],
+        json!(["invalid_shape"]),
+        "{unchecked}"
+    );
+
+    // Exemplar characters alone populate the script inventory.
+    let mut exemplar_report = LoadReport::default();
+    exemplar_report.metadata.exemplar_characters = vec!["a".to_string()];
+    let exemplar_session = Session::open(
+        empty_grammar,
+        GrammarSource {
+            semantic_hash: "ab".repeat(32),
+            writing_system_digest: None,
+        },
+        EngineConfig::cli().with_work_cap(5_000_000),
+        exemplar_report,
+    );
+    let exemplar_ready = serde_json::to_value(exemplar_session.ready()).unwrap();
+    assert_eq!(
+        exemplar_ready["hasScriptInventory"], true,
+        "{exemplar_ready}"
+    );
+
+    with_session(false, |session| {
+        let ready = serde_json::to_value(session.ready()).unwrap();
+        assert_eq!(ready["hasScriptInventory"], true, "{ready}");
+        let flagged = ask(
+            session,
+            r#"{"id":"1","op":"check","checks":[{"word":"\u03bb"}]}"#,
+        );
+        assert_eq!(flagged["results"][0]["status"], "other-script", "{flagged}");
+    });
+}

@@ -1,6 +1,6 @@
 # Vern acceptance transcript for #913, replayed against the trace-family grammar (plain HC XML: no writing systems, so the Unicode baseline).
 # Offsets are UTF-16 code units. Spans and offsetMap indexes are into the decoded text; answers are raw when an offsetMap is sent.
-< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","capabilities":"$any"}
+< {"type":"ready","schema":"pangloss.serve","schemaVersion":4,"loadMs":"$any","diagnostics":"$any","engine":"$any","grammarId":"$str","grammarIdParts":"$any","configHash":"$str","inputsStamp":"$str","limits":"$any","suggestStaging":"$any","hasScriptInventory":"$any","capabilities":"$any"}
 
 # requires: segment
 # letters, digits, a combining mark and an astral letter form words; an apostrophe, a hyphen and a space do not

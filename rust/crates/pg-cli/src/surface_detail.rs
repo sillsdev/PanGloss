@@ -119,6 +119,7 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
         ("analyze-text", "--pack") => repeated(TEXT),
         ("export-spelling-marks" | "import-fieldworks-words", "--language") => TEXT,
         ("import-fieldworks-words", "--dic" | "--dir") => TEXT,
+        ("import-fieldworks-words", "--force") => NONE,
         ("keyboard-cost-table", "--layout" | "--language" | "--kmx-id" | "--kmx-version") => TEXT,
         ("keyboard-cost-table", "--kmx" | "--kmx-report") => PATH,
         ("generate", "--out" | "--append" | "--max-rows" | "--start-line" | "--trace-all") => {

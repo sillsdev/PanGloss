@@ -36,10 +36,10 @@ There is one reader function (`WordListsDocument::from_text`), so a host's path,
 FieldWorks keeps the words a person adds in a Hunspell `.dic` file, one per writing system.
 
 ```
-pangloss import-fieldworks-words --language <tag> (--dic <file> | --dir <folder>) --out <file> [--json]
+pangloss import-fieldworks-words --language <tag> (--dic <file> | --dir <folder>) --out <file> [--force] [--json]
 ```
 
-It writes a new document with the words as `accepted` and an empty `ignored`. A host merges it into its own file. An existing `--out` is never replaced. With neither `--dic` nor `--dir`, Windows reads `%APPDATA%\hunspell`; elsewhere one of them is required because FieldWorks has no fixed place there.
+It writes a new document with the words as `accepted` and an empty `ignored`. A host merges it into its own file. An existing `--out` is refused unless `--force` is passed (which overwrites it in place). With neither `--dic` nor `--dir`, Windows reads `%APPDATA%\hunspell`; elsewhere one of them is required because FieldWorks has no fixed place there.
 
 Reading the `.dic` (the rules vern applied, unchanged):
 
@@ -52,4 +52,4 @@ Reading the `.dic` (the rules vern applied, unchanged):
 
 Finding the file in a folder (`--dir`): the file stem has `_` turned into `-` (`fil_Latn_PH` is `fil-Latn-PH`); the file whose tag equals `--language` wins, else the tag falls back to shorter forms (`fil-Latn-PH`, `fil-Latn`, `fil`), ASCII case-insensitively. Only `.dic` files count. If two files share a tag, the later name in sorted order wins.
 
-Errors (exit 1, `--json` prints a `pangloss.error`): `dictionary_not_found` (no file for the language), `dictionary_unreadable` (cannot be read), `dictionary_malformed` (not UTF-8, empty, holds a NUL byte, or has no count line, placeholder or word), `output_unwritable` (including an existing `--out`), `bad_request`. A malformed file is never an empty list. A rerun with an existing `--out` fails, even when the bytes would be identical; a write that fails part-way removes the file it created. `usage` (exit 2) covers a missing `--language` or `--out`, and `--dic` with `--dir`.
+Errors (exit 1, `--json` prints a `pangloss.error`): `dictionary_not_found` (no file for the language), `dictionary_unreadable` (cannot be read), `dictionary_malformed` (not UTF-8, empty, holds a NUL byte, or has no count line, placeholder or word), `output_unwritable` (including an existing `--out` without `--force`), `bad_request`. A malformed file is never an empty list. Without `--force`, a rerun with an existing `--out` fails, even when the bytes would be identical; a write that fails part-way removes the file it created. `usage` (exit 2) covers a missing `--language` or `--out`, and `--dic` with `--dir`.

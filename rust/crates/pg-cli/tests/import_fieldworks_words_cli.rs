@@ -57,6 +57,47 @@ fn an_existing_output_is_never_replaced() {
 }
 
 #[test]
+fn force_overwrites_an_existing_output_cleanly() {
+    let dir = tempfile::tempdir().unwrap();
+    let dic = dir.path().join("swh.dic");
+    std::fs::write(&dic, DIC).unwrap();
+    let out = dir.path().join("replaced.toml");
+    std::fs::write(&out, "stale content that is longer than the output").unwrap();
+    let o = import(
+        &[
+            "--language",
+            "swh",
+            "--dic",
+            dic.to_str().unwrap(),
+            "--force",
+        ],
+        &out,
+    );
+    assert!(o.status.success(), "{}", stderr(&o));
+    let text = std::fs::read_to_string(&out).unwrap();
+    assert_eq!(
+        text,
+        "format = \"pangloss-word-lists/v2\"\nlanguage = \"swh\"\naccepted = [\n  \"chenchihi\",\n  \"embunduki\",\n  \"na/me\",\n]\nignored = []\n"
+    );
+
+    // A failing dictionary read with --force leaves the existing output untouched.
+    let bad = dir.path().join("empty.dic");
+    std::fs::write(&bad, "").unwrap();
+    let o = import(
+        &[
+            "--language",
+            "swh",
+            "--dic",
+            bad.to_str().unwrap(),
+            "--force",
+        ],
+        &out,
+    );
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), text);
+}
+
+#[test]
 fn a_folder_is_searched_by_the_tag_chain() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -150,6 +191,7 @@ fn flags_are_checked() {
         "import-fieldworks-words".as_ref(),
         "--language".as_ref(),
         "swh".as_ref(),
+        "--force".as_ref(),
     ]);
     assert_eq!(o.status.code(), Some(2));
     assert!(stderr(&o).contains("--out"), "{}", stderr(&o));
