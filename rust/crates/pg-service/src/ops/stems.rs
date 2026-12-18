@@ -918,75 +918,119 @@ fn morpheme_info_of(
     grammar: &pg_grammar::model::Grammar,
     used: impl IntoIterator<Item = (String, u32)>,
 ) -> BTreeMap<String, MorphemeDisplayInfo> {
-    let mut info = BTreeMap::new();
+    let mut pending: HashMap<u32, String> = HashMap::new();
     for (key, id) in used {
-        info.entry(key.clone())
-            .or_insert_with(|| morpheme_display_info(grammar, &key, id));
+        pending.entry(id).or_insert(key);
+    }
+    if pending.is_empty() {
+        return BTreeMap::new();
+    }
+    let mut info = BTreeMap::new();
+    for rule in &grammar.mrules {
+        if pending.is_empty() {
+            break;
+        }
+        let Some(mid) = rule.morpheme() else {
+            continue;
+        };
+        if let Some(key) = pending.remove(&mid.0) {
+            info.insert(
+                key.clone(),
+                display_info_for_rule(grammar, &key, mid.0, rule),
+            );
+        }
+    }
+    if !pending.is_empty() {
+        for entry in &grammar.entries {
+            if pending.is_empty() {
+                break;
+            }
+            if let Some(key) = pending.remove(&entry.morpheme.0) {
+                info.insert(
+                    key.clone(),
+                    display_info_for_entry(grammar, &key, entry.morpheme.0, entry),
+                );
+            }
+        }
+    }
+    for (id, key) in pending {
+        info.insert(key.clone(), display_info_fallback(grammar, &key, id));
     }
     info
 }
 
-fn morpheme_display_info(
+fn morpheme_parts(
+    grammar: &pg_grammar::model::Grammar,
+    id: u32,
+) -> (Option<String>, Option<String>) {
+    let m = &grammar.morphemes[id as usize];
+    let trim_nfc = |s: &Option<String>| {
+        s.as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(|v| v.nfc().collect::<String>())
+    };
+    (trim_nfc(&m.gloss), trim_nfc(&m.morph_id))
+}
+
+fn display_info_for_rule(
+    grammar: &pg_grammar::model::Grammar,
+    key: &str,
+    id: u32,
+    rule: &pg_grammar::model::MorphRuleDef,
+) -> MorphemeDisplayInfo {
+    let (gloss, morph_id) = morpheme_parts(grammar, id);
+    let (allo_form, allo_kind) = rule
+        .affix_allomorphs()
+        .map(|allos| affix_rule_display(grammar, allos))
+        .unwrap_or((None, None));
+    let rule_name = rule
+        .authored_name()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(|name| name.nfc().collect::<String>());
+    let form = allo_form
+        .or(rule_name)
+        .or(morph_id)
+        .or_else(|| gloss.clone())
+        .unwrap_or_else(|| key.nfc().collect());
+    MorphemeDisplayInfo {
+        form,
+        gloss,
+        kind: allo_kind.map(str::to_string),
+    }
+}
+
+fn display_info_for_entry(
+    grammar: &pg_grammar::model::Grammar,
+    key: &str,
+    id: u32,
+    entry: &pg_grammar::model::LexEntryDef,
+) -> MorphemeDisplayInfo {
+    let (gloss, morph_id) = morpheme_parts(grammar, id);
+    let entry_form = entry.allomorphs.iter().find_map(|allo| {
+        source_form_text_of(grammar, allo.id).or_else(|| {
+            let t = allo.shape.text.trim();
+            (!t.is_empty()).then(|| t.nfc().collect())
+        })
+    });
+    let form = entry_form
+        .or(morph_id)
+        .or_else(|| gloss.clone())
+        .unwrap_or_else(|| key.nfc().collect());
+    MorphemeDisplayInfo {
+        form,
+        gloss,
+        kind: None,
+    }
+}
+
+fn display_info_fallback(
     grammar: &pg_grammar::model::Grammar,
     key: &str,
     id: u32,
 ) -> MorphemeDisplayInfo {
-    let m = &grammar.morphemes[id as usize];
-    let gloss = m
-        .gloss
-        .as_deref()
-        .map(str::trim)
-        .filter(|g| !g.is_empty())
-        .map(|g| g.nfc().collect::<String>());
-    let morph_id = m
-        .morph_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| s.nfc().collect::<String>());
-
-    if let Some(rule) = grammar
-        .mrules
-        .iter()
-        .find(|rule| rule.morpheme().is_some_and(|mid| mid.0 == id))
-    {
-        let (allo_form, allo_kind) = rule
-            .affix_allomorphs()
-            .map(|allos| affix_rule_display(grammar, allos))
-            .unwrap_or((None, None));
-        let rule_name = rule
-            .authored_name()
-            .map(|name| name.nfc().collect::<String>());
-        let form = allo_form
-            .or(rule_name)
-            .or(morph_id)
-            .or_else(|| gloss.clone())
-            .unwrap_or_else(|| key.nfc().collect());
-        return MorphemeDisplayInfo {
-            form,
-            gloss,
-            kind: allo_kind.map(str::to_string),
-        };
-    }
-
-    if let Some(entry) = grammar.entries.iter().find(|entry| entry.morpheme.0 == id) {
-        let entry_form = entry.allomorphs.iter().find_map(|allo| {
-            source_form_text_of(grammar, allo.id).or_else(|| {
-                let t = allo.shape.text.trim();
-                (!t.is_empty()).then(|| t.nfc().collect())
-            })
-        });
-        let form = entry_form
-            .or(morph_id)
-            .or_else(|| gloss.clone())
-            .unwrap_or_else(|| key.nfc().collect());
-        return MorphemeDisplayInfo {
-            form,
-            gloss,
-            kind: None,
-        };
-    }
-
+    let (gloss, morph_id) = morpheme_parts(grammar, id);
     let form = morph_id
         .or_else(|| gloss.clone())
         .unwrap_or_else(|| key.nfc().collect());

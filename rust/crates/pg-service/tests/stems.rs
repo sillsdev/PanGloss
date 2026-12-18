@@ -1688,4 +1688,14 @@ fn morpheme_info_handles_multiple_allomorphs_infix_circumfix_and_fallback() {
         Some(&json!({"form": "dup_affix", "kind": "affix"})),
         "{reply}"
     );
+
+    // Blank/whitespace rule <Name> with no InsertSegments falls back cleanly to key/MorphemeId (never whitespace).
+    let blank_name_xml = xml.replace("<Name>dup_affix</Name>", "<Name>   </Name>");
+    let blank_session = self::session(&blank_name_xml);
+    let blank_reply = ask(&blank_session, "stems", json!({"words": ["dada"]}));
+    assert_eq!(
+        blank_reply["morphemeInfo"].get("mrRedup"),
+        Some(&json!({"form": "mrRedup", "kind": "affix"})),
+        "{blank_reply}"
+    );
 }
