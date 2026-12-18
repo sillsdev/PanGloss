@@ -12,6 +12,8 @@
 mod compound;
 pub use compound::{CompoundRole, CompoundSide};
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::common::Guid;
@@ -58,6 +60,9 @@ pub struct Morphology {
     /// ← `ILexEntryInflTypeRepository.AllInstances()`.
     pub lex_entry_infl_types: Vec<LexEntryInflType>,
     pub parser_parameters: ParserParameters,
+    /// Optional display-only descriptions (`CmPossibility.Description`), keyed by object GUID (`PartOfSpeech`, `InflectionClass`, `ExceptionFeature`, `LexEntryInflType`). Excluded from `Snapshot::grammar_hash`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub descriptions: BTreeMap<Guid, String>,
 }
 
 /// A part-of-speech category. ← `PartOfSpeech` (a `CmPossibility` subclass; `Name`/

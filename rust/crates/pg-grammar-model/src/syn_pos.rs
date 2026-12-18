@@ -23,6 +23,14 @@ pub struct PosInfo {
     pub parent_guid: Option<String>,
 }
 
+/// Display metadata for a compiled part of speech (`xml_id` matches the POS symbol id).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PosDisplayInfo {
+    pub xml_id: String,
+    pub abbreviation: Option<String>,
+    pub description: Option<String>,
+}
+
 /// The syntactic feature system: POS plus the head and foot complex features.
 #[derive(Debug)]
 pub struct SynFeatureSystem {
@@ -38,6 +46,8 @@ pub struct SynFeatureSystem {
     proper_noun_pos: Vec<String>,
     /// Authored metadata for each POS symbol, indexed by symbol bit when populated.
     pos_info: Vec<PosInfo>,
+    /// Display-only abbreviation and description per POS id (empty for HC XML grammars).
+    pos_display: Vec<PosDisplayInfo>,
 }
 
 impl SynFeatureSystem {
@@ -75,6 +85,7 @@ impl SynFeatureSystem {
             foot,
             proper_noun_pos: Vec::new(),
             pos_info,
+            pos_display: Vec::new(),
         }
     }
 
@@ -91,6 +102,21 @@ impl SynFeatureSystem {
     /// Records the ids of the POS symbols that are GOLD ProperNoun or under one.
     pub fn set_proper_noun_pos(&mut self, ids: Vec<String>) {
         self.proper_noun_pos = ids;
+    }
+
+    /// Records display-only abbreviation and description metadata for parts of speech.
+    pub fn set_pos_display(&mut self, display: Vec<PosDisplayInfo>) {
+        self.pos_display = display;
+    }
+
+    /// Returns `(abbreviation, description)` for `pos_id` when recorded.
+    pub fn pos_display(&self, pos_id: &str) -> (Option<&str>, Option<&str>) {
+        self.pos_display
+            .iter()
+            .find(|info| info.xml_id == pos_id)
+            .map_or((None, None), |info| {
+                (info.abbreviation.as_deref(), info.description.as_deref())
+            })
     }
 
     /// Whether any POS symbol is a proper noun.

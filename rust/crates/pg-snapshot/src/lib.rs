@@ -256,7 +256,7 @@ struct GrammarHashInput<'a> {
     project: ProjectHashInput<'a>,
     feature_systems: &'a FeatureSystems,
     phonology: &'a Phonology,
-    morphology: &'a Morphology,
+    morphology: MorphologyHashInput<'a>,
     lexicon: &'a Lexicon,
 }
 
@@ -278,7 +278,7 @@ impl<'a> From<&'a Snapshot> for GrammarHashInput<'a> {
             project: ProjectHashInput::from(project),
             feature_systems,
             phonology,
-            morphology,
+            morphology: MorphologyHashInput::from(morphology),
             lexicon,
         }
     }
@@ -309,6 +309,44 @@ impl<'a> From<&'a Project> for ProjectHashInput<'a> {
             vernacular_writing_systems,
             analysis_writing_systems,
             exemplar_characters,
+        }
+    }
+}
+
+/// `Morphology` less its display-only `descriptions` map, serialized identically to `Morphology` before `descriptions` existed so existing `grammarId` hashes hold.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MorphologyHashInput<'a> {
+    parts_of_speech: &'a [PartOfSpeech],
+    compound_rules: &'a [morphology::CompoundRule],
+    adhoc_prohibitions: &'a [morphology::AdhocProhibition],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    adhoc_prohibition_groups: &'a Option<Vec<morphology::AdhocProhibitionGroup>>,
+    exception_features: &'a [morphology::ExceptionFeature],
+    lex_entry_infl_types: &'a [morphology::LexEntryInflType],
+    parser_parameters: &'a morphology::ParserParameters,
+}
+
+impl<'a> From<&'a Morphology> for MorphologyHashInput<'a> {
+    fn from(morphology: &'a Morphology) -> Self {
+        let Morphology {
+            parts_of_speech,
+            compound_rules,
+            adhoc_prohibitions,
+            adhoc_prohibition_groups,
+            exception_features,
+            lex_entry_infl_types,
+            parser_parameters,
+            descriptions: _,
+        } = morphology;
+        MorphologyHashInput {
+            parts_of_speech,
+            compound_rules,
+            adhoc_prohibitions,
+            adhoc_prohibition_groups,
+            exception_features,
+            lex_entry_infl_types,
+            parser_parameters,
         }
     }
 }

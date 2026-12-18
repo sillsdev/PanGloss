@@ -15,7 +15,7 @@ use pg_snapshot::{InventoryKey, InventoryKind, IssueClass, SelectionRecorder, Sn
 
 use crate::featsys::{PhonFeatureSystem, RawFeature};
 use crate::model::{
-    PosInfo, StemNameDef, StemNameId, SynFeature, SynFeatureKind, SynFeatureSystem,
+    PosDisplayInfo, PosInfo, StemNameDef, StemNameId, SynFeature, SynFeatureKind, SynFeatureSystem,
 };
 use crate::GrammarError;
 
@@ -185,19 +185,40 @@ pub(crate) fn build_syn_features(
     let mut pos_symbols: Vec<(String, String)> = Vec::new();
     let mut proper_noun_pos: Vec<String> = Vec::new();
     let mut pos_info: Vec<PosInfo> = Vec::new();
+    let mut pos_display: Vec<PosDisplayInfo> = Vec::new();
+    let clean = |s: &str| {
+        let t = s.trim();
+        (!t.is_empty()).then(|| t.to_string())
+    };
+    let descriptions = &snapshot.morphology.descriptions;
     fn collect(
         items: &[PartOfSpeech],
         parent: Option<(u32, &str)>,
         under_proper_noun: bool,
+        clean: &dyn Fn(&str) -> Option<String>,
+        descriptions: &std::collections::BTreeMap<String, String>,
         out: &mut Vec<(String, String)>,
         proper: &mut Vec<String>,
         info: &mut Vec<PosInfo>,
+        display: &mut Vec<PosDisplayInfo>,
     ) {
         for pos in items {
             let is_proper =
                 under_proper_noun || pos.catalog_source_id.as_deref() == Some(GOLD_PROPER_NOUN);
             let bit = out.len() as u32;
             out.push((pos.guid.clone(), pos.abbreviation.clone()));
+            let abbreviation = clean(&pos.abbreviation);
+            let description = descriptions
+                .get(&pos.guid)
+                .map(String::as_str)
+                .and_then(clean);
+            if abbreviation.is_some() || description.is_some() {
+                display.push(PosDisplayInfo {
+                    xml_id: pos.guid.clone(),
+                    abbreviation,
+                    description,
+                });
+            }
             if is_proper {
                 proper.push(pos.guid.clone());
             }
@@ -214,9 +235,12 @@ pub(crate) fn build_syn_features(
                 &pos.children,
                 Some((bit, pos.guid.as_str())),
                 is_proper,
+                clean,
+                descriptions,
                 out,
                 proper,
                 info,
+                display,
             );
         }
     }
@@ -224,9 +248,12 @@ pub(crate) fn build_syn_features(
         &snapshot.morphology.parts_of_speech,
         None,
         false,
+        &clean,
+        descriptions,
         &mut pos_symbols,
         &mut proper_noun_pos,
         &mut pos_info,
+        &mut pos_display,
     );
 
     let pos_key = InventoryKey::synthetic(InventoryKind::FeatureDefinition, "__pos__");
@@ -263,6 +290,7 @@ pub(crate) fn build_syn_features(
     let mut system = SynFeatureSystem::new(features, FeatId(0), Some(head), None);
     system.set_proper_noun_pos(proper_noun_pos);
     system.set_pos_info(pos_info);
+    system.set_pos_display(pos_display);
     Ok((system, pos_table))
 }
 

@@ -17,6 +17,10 @@ use unicode_normalization::UnicodeNormalization;
 use web_time::{Duration, Instant};
 
 use super::check::CaseForm;
+use super::stems_detail::{
+    self, DetailTarget, StemChoiceDetail, DEFAULT_DETAIL_LIMIT, MAX_DETAIL_LIMIT, MAX_DETAIL_STEMS,
+    MAX_DISTINGUISHING_FORMS,
+};
 use super::stems_rank::StemRanker;
 use super::suggest::{limit_code, DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS, MAX_WORD_CHARS};
 use crate::bounds::Bounds;
@@ -25,7 +29,7 @@ use crate::session::Session;
 use crate::StopReason;
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 7] = [
+const REQUEST_FIELDS: [&str; 10] = [
     "words",
     "limit",
     "word",
@@ -33,6 +37,9 @@ const REQUEST_FIELDS: [&str; 7] = [
     "class",
     "timeoutMs",
     "documentId",
+    "detail",
+    "detailStems",
+    "detailLimit",
 ];
 const ERROR_CODES: [&str; 3] = ["bad_request", "lexicon_unavailable", "internal"];
 /// Most words one proposals request carries; a server bound, not a request field.
@@ -66,6 +73,15 @@ pub struct StemsRequest {
     /// Optional open `documentStats` document id whose live class-group counts blend into class ranking when `documentWeight > 0`. Unknown id returns `bad_request` (`reason: "document_unknown"`).
     #[serde(default)]
     pub document_id: Option<String>,
+    /// Proposals or preview: compute opt-in per-class distinguishing "looks like" derivations for targeted choices. Default false.
+    #[serde(default)]
+    pub detail: bool,
+    /// Proposals with `detail: true`: only compute `detail` for choices whose `stem` (compared in NFC) is in this list (1 to 50 stems). Exclusive with `detailLimit`.
+    #[serde(default)]
+    pub detail_stems: Option<Vec<String>>,
+    /// Proposals with `detail: true`: how many top choices per word receive `detail`, 1 to 50; absent is 5. Exclusive with `detailStems`.
+    #[serde(default)]
+    pub detail_limit: Option<usize>,
 }
 
 impl OpRequest for StemsRequest {
@@ -136,6 +152,35 @@ impl OpRequest for StemsRequest {
         if let Some(doc_id) = &self.document_id {
             super::document_stats::validate_document_id(doc_id)?;
         }
+        if !self.detail && (self.detail_stems.is_some() || self.detail_limit.is_some()) {
+            return Err("\"detailStems\" and \"detailLimit\" require \"detail\": true".to_string());
+        }
+        if self.word.is_some() && (self.detail_stems.is_some() || self.detail_limit.is_some()) {
+            return Err(
+                "\"detailStems\" and \"detailLimit\" belong to proposals (\"words\")".to_string(),
+            );
+        }
+        if self.detail_stems.is_some() && self.detail_limit.is_some() {
+            return Err("send at most one of \"detailStems\" and \"detailLimit\"".to_string());
+        }
+        if let Some(stems) = &self.detail_stems {
+            if stems.is_empty() || stems.len() > MAX_DETAIL_STEMS {
+                return Err(format!(
+                    "\"detailStems\" must hold 1 to {MAX_DETAIL_STEMS} stems; it has {}",
+                    stems.len()
+                ));
+            }
+            for (at, stem) in stems.iter().enumerate() {
+                one_word(&format!("detailStems[{at}]"), stem)?;
+            }
+        }
+        if let Some(limit) = self.detail_limit {
+            if limit == 0 || limit > MAX_DETAIL_LIMIT {
+                return Err(format!(
+                    "\"detailLimit\" must be an integer from 1 to {MAX_DETAIL_LIMIT}"
+                ));
+            }
+        }
         match self.timeout_ms {
             Some(n) if !(1..=MAX_TIMEOUT_MS).contains(&n) => Err(format!(
                 "\"timeoutMs\" must be an integer from 1 to {MAX_TIMEOUT_MS}"
@@ -204,6 +249,9 @@ pub struct StemChoice {
     pub classes: Vec<StemClass>,
     /// The parse with the first class.
     pub parse: StemParse,
+    /// Opt-in per-class distinguishing "looks like" derivations, present only on targeted choices when `detail: true` was requested.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<StemChoiceDetail>,
 }
 
 /// A class as the roots file holds it, plus what the grammar knows about its part of speech.
@@ -310,7 +358,7 @@ pub struct StemsAnswer {
     pub classes_not_tried: Option<usize>,
 }
 
-const CHOICE_FIELDS: [&str; 3] = ["stem", "classes", "parse"];
+const CHOICE_FIELDS: [&str; 4] = ["stem", "classes", "parse", "detail"];
 const CLASS_FIELDS: [&str; 7] = [
     "id",
     "pos",
@@ -320,7 +368,15 @@ const CLASS_FIELDS: [&str; 7] = [
     "entryCount",
     "properNoun",
 ];
-const CLASS_INFO_FIELDS: [&str; 3] = ["name", "parts", "sampleRoots"];
+const CLASS_INFO_FIELDS: [&str; 5] = [
+    "name",
+    "parts",
+    "abbreviation",
+    "description",
+    "sampleRoots",
+];
+const DETAIL_FIELDS: [&str; 3] = ["complete", "stopReason", "byClass"];
+const DETAIL_FORM_FIELDS: [&str; 2] = ["morphemes", "surface"];
 const MORPHEME_INFO_FIELDS: [&str; 3] = ["form", "gloss", "kind"];
 const PARSE_FIELDS: [&str; 2] = ["morphemes", "rootIndex"];
 
@@ -334,7 +390,12 @@ pub fn describe() -> Value {
         "batch": "results",
         "statuses": ["choices", "none", "accepted"],
         "reasons": ["already_parses", "document_unknown"],
-        "choice": {"fields": CHOICE_FIELDS, "class": CLASS_FIELDS, "parse": PARSE_FIELDS},
+        "choice": {
+            "fields": CHOICE_FIELDS,
+            "class": CLASS_FIELDS,
+            "parse": PARSE_FIELDS,
+            "detail": {"fields": DETAIL_FIELDS, "form": DETAIL_FORM_FIELDS},
+        },
         "classInfo": {"keyedBy": "classes[].id, byte for byte", "fields": CLASS_INFO_FIELDS},
         "morphemeInfo": {"keyedBy": "parse.morphemes[] (non-root), byte for byte", "fields": MORPHEME_INFO_FIELDS},
         "errors": ERROR_CODES,
@@ -351,27 +412,30 @@ pub fn describe() -> Value {
             "timeoutMs": MAX_TIMEOUT_MS,
             "wordChars": MAX_WORD_CHARS,
             "wildcardSynthesis": MAX_WILDCARD_SYNTH,
+            "detailLimit": MAX_DETAIL_LIMIT,
+            "detailStems": MAX_DETAIL_STEMS,
+            "detailForms": MAX_DISTINGUISHING_FORMS,
         },
-        "defaults": {"timeoutMs": DEFAULT_TIMEOUT_MS},
+        "defaults": {"timeoutMs": DEFAULT_TIMEOUT_MS, "detailLimit": DEFAULT_DETAIL_LIMIT},
     })
 }
 
 /// One request's clock, cancel and notes.
-struct Run<'a> {
-    bounds: &'a Bounds,
+pub(super) struct Run<'a> {
+    pub(super) bounds: &'a Bounds,
     started: Instant,
     timeout: Duration,
-    stop: Option<StopReason>,
+    pub(super) stop: Option<StopReason>,
     limits: Vec<String>,
 }
 
 impl Run<'_> {
-    fn remaining(&self) -> Duration {
+    pub(super) fn remaining(&self) -> Duration {
         self.timeout.saturating_sub(self.started.elapsed())
     }
 
     /// Latches why the request must stop now, if it must.
-    fn stop_now(&mut self) -> bool {
+    pub(super) fn stop_now(&mut self) -> bool {
         if self.stop.is_none() {
             if self.bounds.is_cancelled() {
                 self.stop = Some(StopReason::Cancelled);
@@ -685,6 +749,7 @@ fn propose(
                     stem: pair.stem,
                     classes: vec![pair.class],
                     parse: pair.parse,
+                    detail: None,
                 });
                 choice_non_root.push(pair.non_root);
             }
@@ -771,6 +836,7 @@ fn preview(
                     resolved.signature.clone(),
                 )],
                 parse,
+                detail: None,
             })
             .collect(),
         complete: run.stop.is_none(),
@@ -860,8 +926,23 @@ pub(crate) fn run_with_document_weight(
         let mut run = new_run();
         let nfd: String = word.nfd().collect();
         let (word, form) = searched_form(&mut run, &morpher, &nfd);
-        let (answer, used_morphemes) =
+        let (mut answer, mut used_morphemes) =
             preview(session, lexicon, &mut run, &word, form, stem, class)?;
+        if request.detail && !answer.choices.is_empty() && run.request_ended().is_none() {
+            stems_detail::populate_detail(
+                session.grammar(),
+                lexicon,
+                &morpher,
+                &mut run,
+                &mut answer.choices,
+                DetailTarget::Top(1),
+                &mut used_morphemes,
+            );
+            if let Some(ended) = run.stop {
+                answer.complete = false;
+                answer.stop_reason.get_or_insert(ended);
+            }
+        }
         let class_info = class_info_of(lexicon, std::slice::from_ref(&answer));
         let morpheme_info = morpheme_info_of(session.grammar(), used_morphemes);
         return Ok(StemsBody::Preview(StemsPreview {
@@ -894,7 +975,7 @@ pub(crate) fn run_with_document_weight(
         }
         let nfd: String = text.nfd().collect();
         let (word, form) = searched_form(&mut run, &morpher, &nfd);
-        let (answer, answer_morphemes) = propose(
+        let (mut answer, mut answer_morphemes) = propose(
             session,
             lexicon,
             &mut run,
@@ -902,6 +983,21 @@ pub(crate) fn run_with_document_weight(
             limit,
             (&wildcards, &ranker),
         )?;
+        if request.detail && !answer.choices.is_empty() && run.request_ended().is_none() {
+            let detail_target = match request.detail_stems.as_deref() {
+                Some(stems) => DetailTarget::Stems(stems),
+                None => DetailTarget::Top(request.detail_limit.unwrap_or(DEFAULT_DETAIL_LIMIT)),
+            };
+            stems_detail::populate_detail(
+                session.grammar(),
+                lexicon,
+                &morpher,
+                &mut run,
+                &mut answer.choices,
+                detail_target,
+                &mut answer_morphemes,
+            );
+        }
         // A word cut short by the request's own deadline or a cancel is not finished: the client resumes at it.
         if matches!(run.stop, Some(StopReason::Deadline | StopReason::Cancelled)) {
             match run.request_ended() {
@@ -955,7 +1051,7 @@ fn class_info_of(
 /// Display metadata for each distinct non-root morpheme key referenced in the returned choices, once each.
 fn morpheme_info_of(
     grammar: &pg_grammar::model::Grammar,
-    used: impl IntoIterator<Item = (String, u32)>,
+    used: Vec<(String, u32)>,
 ) -> BTreeMap<String, MorphemeDisplayInfo> {
     let mut pending: HashMap<u32, String> = HashMap::new();
     for (key, id) in used {

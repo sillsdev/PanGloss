@@ -453,10 +453,7 @@ pub fn load(xml: &str) -> Result<Grammar, GrammarError> {
                 MprId::try_from(mpr_names.len())
                     .map_err(|_| crate::limits::mpr_features(count, "this grammar file has", ""))?,
             );
-            mpr_features.push(MprFeatureDef {
-                xml_id: id,
-                name: mf.text.clone(),
-            });
+            mpr_features.push(MprFeatureDef::plain(id, mf.text.clone()));
             mpr_names.push(mf.text.clone());
         }
     }

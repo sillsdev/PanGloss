@@ -113,6 +113,20 @@ pub use crate::mpr::{MprId, MprIds, MprSet};
 pub struct MprFeatureDef {
     pub xml_id: String,
     pub name: String,
+    pub abbreviation: Option<String>,
+    pub description: Option<String>,
+}
+
+impl MprFeatureDef {
+    /// An MPR feature with no separate abbreviation or description (as HC XML loads).
+    pub fn plain(xml_id: String, name: String) -> Self {
+        Self {
+            xml_id,
+            name,
+            abbreviation: None,
+            description: None,
+        }
+    }
 }
 
 mod display_name;
@@ -126,7 +140,7 @@ pub use skipped::{
     SkippedAllomorphPart, SkippedClassMember, SkippedCompoundOption, SkippedPatternNode,
 };
 
-pub use crate::syn_pos::{PosInfo, SynFeatureSystem};
+pub use crate::syn_pos::{PosDisplayInfo, PosInfo, SynFeatureSystem};
 
 #[derive(Debug)]
 pub struct SynFeature {

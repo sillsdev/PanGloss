@@ -2393,10 +2393,22 @@
                     "entryCount",
                     "properNoun"
                   ],
+                  "detail": {
+                    "fields": [
+                      "complete",
+                      "stopReason",
+                      "byClass"
+                    ],
+                    "form": [
+                      "morphemes",
+                      "surface"
+                    ]
+                  },
                   "fields": [
                     "stem",
                     "classes",
-                    "parse"
+                    "parse",
+                    "detail"
                   ],
                   "parse": [
                     "morphemes",
@@ -2407,11 +2419,14 @@
                   "fields": [
                     "name",
                     "parts",
+                    "abbreviation",
+                    "description",
                     "sampleRoots"
                   ],
                   "keyedBy": "classes[].id, byte for byte"
                 },
                 "defaults": {
+                  "detailLimit": 5,
                   "timeoutMs": 1000
                 },
                 "errors": [
@@ -2420,6 +2435,9 @@
                   "internal"
                 ],
                 "limits": {
+                  "detailForms": 6,
+                  "detailLimit": 50,
+                  "detailStems": 50,
                   "timeoutMs": 10000,
                   "wildcardSynthesis": 512,
                   "wordChars": 64,
@@ -2445,7 +2463,10 @@
                   "stem",
                   "class",
                   "timeoutMs",
-                  "documentId"
+                  "documentId",
+                  "detail",
+                  "detailStems",
+                  "detailLimit"
                 ],
                 "serveOnly": true,
                 "statuses": [
