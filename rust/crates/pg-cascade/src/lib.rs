@@ -31,7 +31,7 @@ pub use product::{
 };
 pub use query::{
     build_marked_query, with_query_screen, with_query_screen_until, MarkSpec, MarkedQuery,
-    QueryAnswer, QueryCaps, QueryReason, QueryScreen, QuerySet,
+    QueryAnswer, QueryBase, QueryCaps, QueryReason, QueryScreen, QuerySet,
 };
 pub use readout::{PinGroup, Readout, ReadoutBudget, ReadoutMode, ReadoutStop, ReadoutUsed};
 pub use screen::{pin_readout, PinReadout, PinScreen};

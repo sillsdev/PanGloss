@@ -173,6 +173,7 @@ fn answers_past_the_budget_are_undecided_with_a_code_never_no() {
         &specs,
         |s| resolve(&session.grammar, phonology, s),
         &words(&["kat", "tak"]),
+        &[],
         &mut reasons,
         one_query,
         1,
@@ -786,6 +787,7 @@ fn query_answers_on_several_threads_equal_those_on_one_in_the_same_order() {
             &specs,
             |s| resolve(&session.grammar, phonology, s),
             &words(&list),
+            &[],
             &mut reasons,
             MAX_CELL_BYTES,
             threads,
@@ -1012,4 +1014,195 @@ fn with_the_stage_off_a_plain_no_word_keeps_a_uniform_query_reason_and_its_undec
     let counts = &run.queries.unwrap()["q"]["counts"];
     assert_eq!(counts["undecided"], 4, "{counts}");
     assert_eq!(counts["no"], 0, "{counts}");
+}
+
+#[test]
+fn plain_no_skips_marked_chain_for_non_skip_queries_and_keeps_phon_queries() {
+    let session = ScreenSession::build(Arc::new(grammar(STAGE_GRAMMAR)));
+    let specs = vec![root_query("q")];
+    let no_only = ["kat", "at", "katt"];
+    let mut no_rows = Vec::new();
+    let no_run = session
+        .run(
+            &words(&no_only),
+            &specs,
+            1,
+            None,
+            |_| false,
+            |row| {
+                no_rows.push(row);
+                Ok(())
+            },
+        )
+        .unwrap();
+    for row in &no_rows {
+        assert_eq!(row.outcome, Verdict::No);
+        assert_eq!(row.affected, Some("no"));
+        assert!(row.uses.is_empty());
+    }
+    let no_q = &no_run.queries.unwrap()["q"];
+    assert_eq!(
+        no_q["counts"],
+        serde_json::json!({"maybe": 0, "no": 3, "undecided": 0})
+    );
+    assert_eq!(
+        no_q["screen"]["preimages"], 0,
+        "marked chain must not run on plain-no words: {no_q}"
+    );
+
+    let mixed = ["taks", "kat", "tasm", "at"];
+    let mut mixed_rows = Vec::new();
+    let mixed_run = session
+        .run(
+            &words(&mixed),
+            &specs,
+            1,
+            None,
+            |_| false,
+            |row| {
+                mixed_rows.push(row);
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(mixed_rows[0].outcome, Verdict::Yes);
+    assert_eq!(mixed_rows[0].uses, vec!["q"]);
+    assert_eq!(mixed_rows[1].outcome, Verdict::No);
+    assert_eq!(mixed_rows[2].outcome, Verdict::Yes);
+    assert_eq!(mixed_rows[3].outcome, Verdict::No);
+    assert_eq!(
+        mixed_run.queries.unwrap()["q"]["counts"],
+        serde_json::json!({"maybe": 2, "no": 2, "undecided": 0})
+    );
+
+    let phon_xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE HermitCrabInput SYSTEM "HermitCrabInput.dtd">
+<HermitCrabInput>
+  <Language>
+    <Name>ObligPhon</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+    <CharacterDefinitionTable id="tbl"><Name>Main</Name><SegmentDefinitions>
+      <SegmentDefinition id="sa"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+      <SegmentDefinition id="sb"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+      <SegmentDefinition id="sk"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+    </SegmentDefinitions></CharacterDefinitionTable>
+    <NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+    <PhonologicalRuleDefinitions>
+      <PhonologicalRule id="prOblig"><Name>aToB</Name>
+        <PhoneticInput><PhoneticSequence><Segment segment="sa" /></PhoneticSequence></PhoneticInput>
+        <PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><Segment segment="sb" /></PhoneticSequence></PhoneticOutput></PhonologicalSubrule></PhonologicalSubrules>
+      </PhonologicalRule>
+    </PhonologicalRuleDefinitions>
+    <Strata>
+      <Stratum characterDefinitionTable="tbl" phonologicalRules="prOblig" morphologicalRuleOrder="unordered" morphologicalRules="" isActive="yes">
+        <Name>Main</Name>
+        <LexicalEntries>
+          <LexicalEntry id="leKa" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="aKa"><PhoneticShape>ka</PhoneticShape></Allomorph></Allomorphs>
+            <MorphemeId>KA</MorphemeId><Gloss>ka</Gloss>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+    let phon_session = ScreenSession::build(Arc::new(grammar(phon_xml)));
+    assert!(
+        phon_session.refusal().is_none(),
+        "{:?}",
+        phon_session.refusal()
+    );
+    let phon_query = QuerySpec {
+        name: "pr".to_string(),
+        objects: vec![QueryObject {
+            kind: "phon-rule".to_string(),
+            id: Some("prOblig".to_string()),
+            may_be_absent: false,
+        }],
+    };
+    let mut phon_rows = Vec::new();
+    let phon_run = phon_session
+        .run(
+            &words(&["bb"]),
+            &[phon_query],
+            1,
+            None,
+            |_| false,
+            |row| {
+                phon_rows.push(row);
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(phon_rows[0].outcome, Verdict::No, "bb is plain-no");
+    assert!(phon_rows[0].uses.is_empty());
+    let phon_q = &phon_run.queries.unwrap()["pr"];
+    assert_eq!(
+        phon_q["counts"],
+        serde_json::json!({"maybe": 0, "no": 1, "undecided": 0})
+    );
+    assert!(
+        phon_q["screen"]["preimages"].as_u64().unwrap() > 0,
+        "skip-track query must not skip M on plain-no word: {phon_q}"
+    );
+}
+
+#[test]
+fn parallel_query_build_and_run_matches_single_thread_across_many_queries() {
+    let session = ScreenSession::build(Arc::new(grammar(STAGE_GRAMMAR)));
+    let specs: Vec<QuerySpec> = (0..20)
+        .map(|i| {
+            let (kind, id) = match i % 5 {
+                0 => ("root", "le1"),
+                1 => ("affix", "mr0"),
+                2 => ("affix", "mr1"),
+                3 => ("affix", "mr2"),
+                _ => ("root", "missing"),
+            };
+            QuerySpec {
+                name: format!("q{i:02}"),
+                objects: vec![QueryObject {
+                    kind: kind.to_string(),
+                    id: Some(id.to_string()),
+                    may_be_absent: false,
+                }],
+            }
+        })
+        .collect();
+    let base = ["ta", "tak", "taks", "taksm", "tas", "kat", "at"];
+    let list: Vec<&str> = (0..200).map(|i| base[i * 5 % base.len()]).collect();
+    let run_with = |threads: usize| {
+        let mut rows = Vec::new();
+        let run = session
+            .run(
+                &words(&list),
+                &specs,
+                threads,
+                None,
+                |_| false,
+                |row| {
+                    rows.push(serde_json::to_value(&row).unwrap());
+                    Ok(())
+                },
+            )
+            .unwrap();
+        let mut queries = run.queries.unwrap();
+        for obj in queries.as_object_mut().unwrap().values_mut() {
+            let m = obj.as_object_mut().unwrap();
+            m.remove("buildSeconds");
+            m.remove("runSeconds");
+        }
+        (rows, queries, run.queries_refused, run.whole_corpus)
+    };
+    let one = run_with(1);
+    assert_eq!(one.2, 4, "four unknown-id queries refused");
+    assert!(one.3, "refused queries mark wholeCorpus");
+    assert_eq!(one.1["q00"]["status"], "followed");
+    assert_eq!(one.1["q01"]["status"], "followed");
+    assert_eq!(one.1["q02"]["status"], "followed");
+    assert_eq!(one.1["q03"]["status"], "followed");
+    assert_eq!(one.1["q04"]["status"], "refused");
+    for threads in [2, 4, 8] {
+        assert_eq!(run_with(threads), one, "{threads} threads");
+    }
 }

@@ -1,13 +1,12 @@
 //! The queries of a screen: per word and named query, `maybe`, `no` or `undecided` (docs/formats/screen.md).
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use web_time::Instant;
 
 use pg_cascade::screen::ScreenReason;
 use pg_cascade::{
-    build_marked_query, Interrupt, InterruptReason, MarkSpec, NfaLayer, QueryAnswer, QueryReason,
-    QuerySet,
+    Interrupt, InterruptReason, MarkSpec, NfaLayer, QueryAnswer, QueryBase, QueryReason, QuerySet,
 };
 use pg_foma::cascade_intersect::head_class;
 use pg_foma::cascade_intersect::query::{MemberStatus, QuerySpec, ResolvedQuery};
@@ -218,6 +217,7 @@ pub(super) fn run_queries(
     specs: &[QuerySpec],
     resolve: impl Fn(&QuerySpec) -> ResolvedQuery,
     words: &[Word],
+    plain_no: &[bool],
     reasons: &mut Reasons,
     max_cell_bytes: u64,
     threads: usize,
@@ -417,6 +417,7 @@ pub(super) fn run_queries(
                 &[job],
                 &mut slots,
                 &tokenized,
+                plain_no,
                 threads,
                 interrupt,
             ) {
@@ -425,7 +426,9 @@ pub(super) fn run_queries(
         }
     }
     if stopped.is_none() {
-        if let Err(reason) = run_plans(session, &mut slots, &tokenized, threads, interrupt) {
+        if let Err(reason) = run_plans(
+            session, &mut slots, &tokenized, plain_no, threads, interrupt,
+        ) {
             stopped = Some(reason);
         }
     }
@@ -477,17 +480,10 @@ fn run_plans(
     session: &ScreenSession,
     slots: &mut [Slot],
     tokenized: &[Option<Tokenized>],
+    plain_no: &[bool],
     threads: usize,
     interrupt: &Interrupt,
 ) -> Result<(), InterruptReason> {
-    if !slots.iter().any(|slot| matches!(slot, Slot::Screen(_))) {
-        return Ok(());
-    }
-    let analyzer = session
-        .analyzer
-        .as_ref()
-        .expect("a screen answerer has its layers");
-    let caps = session.query_caps;
     let mut full_jobs: Vec<Job> = Vec::new();
     for (si, slot) in slots.iter().enumerate() {
         if let Slot::Screen(plan) = slot {
@@ -499,71 +495,181 @@ fn run_plans(
             }
         }
     }
+    if full_jobs.is_empty() {
+        return Ok(());
+    }
+    let analyzer = session
+        .analyzer
+        .as_ref()
+        .expect("a screen answerer has its layers");
+    let caps = session.query_caps;
+    let base_started = Instant::now();
+    let base = QueryBase::new(&analyzer.layers, caps, interrupt)?;
+    let mut build = base_started.elapsed().as_secs_f64();
     let mut members = Vec::new();
     let mut jobs: Vec<Job> = Vec::new();
     let mut bytes = 0u64;
-    let mut build = 0.0;
-    for job in full_jobs {
-        let started = Instant::now();
-        let member = match &slots[job.0] {
-            Slot::Screen(plan) => {
-                let mark = plan.mark(plan.passes[job.1]);
-                build_marked_query(&analyzer.layers, mark, caps, interrupt)?
-            }
-            Slot::Done(_) => unreachable!("a job belongs to a plan"),
-        };
-        build += started.elapsed().as_secs_f64();
-        bytes += member.table_bytes();
-        members.push(member);
-        jobs.push(job);
-        if bytes >= SET_TABLE_BYTES {
+    if threads <= 1 || full_jobs.len() <= 1 {
+        for job in full_jobs {
             let started = Instant::now();
-            let set = QuerySet::new(&analyzer.layers, caps, std::mem::take(&mut members));
+            let member = match &slots[job.0] {
+                Slot::Screen(plan) => {
+                    let mark = plan.mark(plan.passes[job.1]);
+                    base.build_query(mark, interrupt)?
+                }
+                Slot::Done(_) => unreachable!("a job belongs to a plan"),
+            };
             build += started.elapsed().as_secs_f64();
-            run_members(
-                set,
-                &std::mem::take(&mut jobs),
-                build,
-                slots,
-                tokenized,
-                threads,
-                interrupt,
-            )?;
-            (bytes, build) = (0, 0.0);
+            bytes += member.table_bytes();
+            members.push(member);
+            jobs.push(job);
+            if bytes >= SET_TABLE_BYTES {
+                let started = Instant::now();
+                let set = base.build_set(std::mem::take(&mut members));
+                build += started.elapsed().as_secs_f64();
+                run_members(
+                    set,
+                    &std::mem::take(&mut jobs),
+                    build,
+                    slots,
+                    tokenized,
+                    plain_no,
+                    threads,
+                    interrupt,
+                )?;
+                (bytes, build) = (0, 0.0);
+            }
+        }
+    } else {
+        let marks: Vec<MarkSpec> = full_jobs
+            .iter()
+            .map(|&(si, pi)| match &slots[si] {
+                Slot::Screen(plan) => plan.mark(plan.passes[pi]).clone(),
+                Slot::Done(_) => unreachable!("a job belongs to a plan"),
+            })
+            .collect();
+        let mut pos = 0usize;
+        while pos < full_jobs.len() {
+            let started = Instant::now();
+            let wave = build_wave(&base, &marks, pos, bytes, threads, interrupt)?;
+            build += started.elapsed().as_secs_f64();
+            let wave_len = wave.len();
+            for (offset, member) in wave.into_iter().enumerate() {
+                let idx = pos + offset;
+                bytes += member.table_bytes();
+                members.push(member);
+                jobs.push(full_jobs[idx]);
+                if bytes >= SET_TABLE_BYTES {
+                    let started = Instant::now();
+                    let set = base.build_set(std::mem::take(&mut members));
+                    build += started.elapsed().as_secs_f64();
+                    run_members(
+                        set,
+                        &std::mem::take(&mut jobs),
+                        build,
+                        slots,
+                        tokenized,
+                        plain_no,
+                        threads,
+                        interrupt,
+                    )?;
+                    (bytes, build) = (0, 0.0);
+                }
+            }
+            pos += wave_len;
         }
     }
     if !jobs.is_empty() {
         let started = Instant::now();
-        let set = QuerySet::new(&analyzer.layers, caps, members);
+        let set = base.build_set(members);
         build += started.elapsed().as_secs_f64();
-        run_members(set, &jobs, build, slots, tokenized, threads, interrupt)?;
+        run_members(
+            set, &jobs, build, slots, tokenized, plain_no, threads, interrupt,
+        )?;
     }
     Ok(())
 }
 
+/// Builds a bounded-byte wave of marked queries from `marks[pos..]` across up to `threads` workers, returning them in index order.
+fn build_wave(
+    base: &QueryBase<'_>,
+    marks: &[MarkSpec],
+    pos: usize,
+    initial_bytes: u64,
+    threads: usize,
+    interrupt: &Interrupt,
+) -> Result<Vec<pg_cascade::MarkedQuery>, InterruptReason> {
+    let workers = threads.min(marks.len() - pos);
+    let next = AtomicUsize::new(pos);
+    let claimed_bytes = AtomicU64::new(initial_bytes);
+    let results: Vec<Result<Vec<(usize, pg_cascade::MarkedQuery)>, InterruptReason>> =
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    let (next, claimed_bytes) = (&next, &claimed_bytes);
+                    scope.spawn(move || {
+                        let mut mine = Vec::new();
+                        loop {
+                            if let Some(reason) = interrupt.why() {
+                                return Err(reason);
+                            }
+                            if claimed_bytes.load(Ordering::Relaxed) >= SET_TABLE_BYTES {
+                                break;
+                            }
+                            let idx = next.fetch_add(1, Ordering::Relaxed);
+                            if idx >= marks.len() {
+                                break;
+                            }
+                            let member = base.build_query(&marks[idx], interrupt)?;
+                            claimed_bytes.fetch_add(member.table_bytes(), Ordering::Relaxed);
+                            mine.push((idx, member));
+                        }
+                        Ok(mine)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                })
+                .collect()
+        });
+    let mut wave = Vec::new();
+    for res in results {
+        wave.extend(res?);
+    }
+    wave.sort_by_key(|(idx, _)| *idx);
+    Ok(wave.into_iter().map(|(_, m)| m).collect())
+}
+
 /// Builds and runs a set over `layers` for `jobs`.
+#[allow(clippy::too_many_arguments)]
 fn run_set(
     layers: &[NfaLayer],
     caps: pg_cascade::QueryCaps,
     jobs: &[Job],
     slots: &mut [Slot],
     tokenized: &[Option<Tokenized>],
+    plain_no: &[bool],
     threads: usize,
     interrupt: &Interrupt,
 ) -> Result<(), InterruptReason> {
     let started = Instant::now();
+    let base = QueryBase::new(layers, caps, interrupt)?;
     let members = jobs
         .iter()
         .map(|&(si, pi)| match &slots[si] {
-            Slot::Screen(plan) => {
-                build_marked_query(layers, plan.mark(plan.passes[pi]), caps, interrupt)
-            }
+            Slot::Screen(plan) => base.build_query(plan.mark(plan.passes[pi]), interrupt),
             Slot::Done(_) => unreachable!("a job belongs to a plan"),
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let set = QuerySet::new(layers, caps, members);
+    let set = base.build_set(members);
     let build = started.elapsed().as_secs_f64();
-    run_members(set, jobs, build, slots, tokenized, threads, interrupt)
+    run_members(
+        set, jobs, build, slots, tokenized, plain_no, threads, interrupt,
+    )
 }
 
 /// One word's answers, per job of the set; `None` when no job needs the word.
@@ -577,6 +683,7 @@ fn answer_words(
     set: &mut QuerySet,
     needs: &[Vec<bool>],
     tokenized: &[Option<Tokenized>],
+    plain_no: &[bool],
     range: std::ops::Range<usize>,
     interrupt: &Interrupt,
 ) -> Result<Vec<WordAnswers>, InterruptReason> {
@@ -594,7 +701,8 @@ fn answer_words(
                 *w = n[i];
                 any |= *w;
             }
-            any.then(|| set.answer(tokens, |m| wanted[m]))
+            let skip_no = plain_no.get(i).copied().unwrap_or(false);
+            any.then(|| set.answer_masked(tokens, |m| wanted[m], skip_no))
         })
         .collect())
 }
@@ -622,12 +730,14 @@ fn record(slots: &mut [Slot], jobs: &[Job], start: usize, block: Vec<WordAnswers
 }
 
 /// Answers every word on up to `threads` workers, each on its own fork of `set`, recording each block as it arrives.
+#[allow(clippy::too_many_arguments)]
 fn run_blocks(
     set: &mut QuerySet,
     jobs: &[Job],
     slots: &mut [Slot],
     needs: &[Vec<bool>],
     tokenized: &[Option<Tokenized>],
+    plain_no: &[bool],
     threads: usize,
     interrupt: &Interrupt,
 ) -> Result<(), InterruptReason> {
@@ -639,7 +749,7 @@ fn run_blocks(
         for block in 0..blocks {
             let range = range(block);
             let start = range.start;
-            let answers = answer_words(set, needs, tokenized, range, interrupt)?;
+            let answers = answer_words(set, needs, tokenized, plain_no, range, interrupt)?;
             record(slots, jobs, start, answers);
         }
         return Ok(());
@@ -660,7 +770,8 @@ fn run_blocks(
                         }
                         let range = range(block);
                         let start = range.start;
-                        match answer_words(&mut fork, needs, tokenized, range, interrupt) {
+                        match answer_words(&mut fork, needs, tokenized, plain_no, range, interrupt)
+                        {
                             Ok(answers) => {
                                 if sender.send((start, answers)).is_err() {
                                     break;
@@ -704,6 +815,7 @@ fn run_members(
     build: f64,
     slots: &mut [Slot],
     tokenized: &[Option<Tokenized>],
+    plain_no: &[bool],
     threads: usize,
     interrupt: &Interrupt,
 ) -> Result<(), InterruptReason> {
@@ -716,7 +828,9 @@ fn run_members(
             Slot::Done(_) => unreachable!("a job belongs to a plan"),
         })
         .collect();
-    let outcome = run_blocks(&mut set, jobs, slots, &needs, tokenized, threads, interrupt);
+    let outcome = run_blocks(
+        &mut set, jobs, slots, &needs, tokenized, plain_no, threads, interrupt,
+    );
     for (&(si, _), n) in jobs.iter().zip(needs) {
         if let Slot::Screen(plan) = &mut slots[si] {
             plan.needs = n;

@@ -173,17 +173,6 @@ impl ScreenSession {
             .analyzer
             .as_ref()
             .map_or(&[][..], |a| a.phonology.as_slice());
-        let mut interned = Reasons::default();
-        let (mut query_runs, queries_stopped) = run_queries(
-            self,
-            specs,
-            |spec| resolve(&self.grammar, phonology, spec),
-            words,
-            &mut interned,
-            MAX_CELL_BYTES,
-            threads,
-            interrupt,
-        );
         let mut screen = match &self.answerer {
             Answerer::Screen(screen) => Some(screen.lock().unwrap_or_else(PoisonError::into_inner)),
             Answerer::Refused(_) => None,
@@ -191,46 +180,120 @@ impl ScreenSession {
         if let Some(screen) = screen.as_mut() {
             screen.begin_run(mem_bytes);
         }
-        let mut answers = match screen.as_deref_mut() {
-            Some(primary) if threads > 1 && words.len() > BLOCK => {
-                self.answer_in_parallel(primary, words, threads, interrupt)
-            }
-            primary => Answers::Serial(primary),
-        };
-        let staged = *self.template_stage() == StageStatus::Built;
-        let mut cell_spent = cell_bytes_spent(&query_runs, words.len());
         let mut tally = Tally::default();
         let mut distinct = HashSet::new();
-        let mut stopped = queries_stopped.is_some();
-        for (row_index, word) in words.iter().enumerate() {
-            let steps = answers.steps();
-            if stopped || stop(steps) {
-                stopped = true;
-                break;
-            }
-            let Some((verdict, reason)) = answers.next(self, word) else {
-                stopped = true;
-                break;
-            };
-            if staged && verdict == Verdict::No {
-                for run in &mut query_runs {
-                    run.word_is_no(row_index, words.len(), &mut cell_spent);
+        let mut interned = Reasons::default();
+        if specs.is_empty() {
+            let mut answers = match screen.as_deref_mut() {
+                Some(primary) if threads > 1 && words.len() > BLOCK => {
+                    self.answer_in_parallel(primary, words, threads, interrupt)
                 }
+                primary => Answers::Serial(primary),
+            };
+            let mut stopped = false;
+            for word in words {
+                let steps = answers.steps();
+                if stop(steps) {
+                    stopped = true;
+                    break;
+                }
+                let Some((verdict, reason)) = answers.next(self, word) else {
+                    stopped = true;
+                    break;
+                };
+                tally.add(verdict, reason.as_deref(), word.count);
+                distinct.insert(pg_grammar::nfd::nfd(&word.wordform));
+                emit(row_of(word, verdict, reason, &[], &interned, 0))?;
             }
-            tally.add(verdict, reason.as_deref(), word.count);
-            distinct.insert(pg_grammar::nfd::nfd(&word.wordform));
-            emit(row_of(
-                word,
-                verdict,
-                reason,
-                &query_runs,
-                &interned,
-                row_index,
-            ))?;
+            drop(answers);
+            let stats = screen.as_ref().map(|screen| screen.stats());
+            drop(screen);
+            return Ok(ScreenRun {
+                tally,
+                distinct: distinct.len(),
+                stats,
+                queries: None,
+                queries_refused: 0,
+                whole_corpus: self.refusal.is_some(),
+                stopped,
+            });
         }
-        drop(answers);
+        let parallel_plain = screen.is_some() && threads > 1 && words.len() > BLOCK;
+        let (plain_answers, plain_stopped) = if parallel_plain {
+            let primary = screen.as_deref_mut().expect("checked is_some");
+            let Answers::Ready(iter, _) =
+                self.answer_in_parallel(primary, words, threads, interrupt)
+            else {
+                unreachable!("parallel answerer returns Ready");
+            };
+            let collected: Vec<Timed> = iter.collect();
+            let short = collected.len() < words.len();
+            (collected, short)
+        } else {
+            let mut collected = Vec::with_capacity(words.len());
+            let mut short = false;
+            let mut steps = 0u64;
+            for word in words {
+                if stop(steps) {
+                    short = true;
+                    break;
+                }
+                let answer = self.answer(screen.as_deref_mut(), &word.wordform);
+                let after = screen.as_deref().map_or(0, |s| s.stats().steps);
+                collected.push((answer, after.saturating_sub(steps)));
+                steps = after;
+            }
+            (collected, short)
+        };
         let stats = screen.as_ref().map(|screen| screen.stats());
         drop(screen);
+        let plain_no: Vec<bool> = (0..words.len())
+            .map(|i| {
+                plain_answers
+                    .get(i)
+                    .is_some_and(|((verdict, _), _)| *verdict == Verdict::No)
+            })
+            .collect();
+        let (mut query_runs, queries_stopped) = run_queries(
+            self,
+            specs,
+            |spec| resolve(&self.grammar, phonology, spec),
+            words,
+            &plain_no,
+            &mut interned,
+            MAX_CELL_BYTES,
+            threads,
+            interrupt,
+        );
+        let staged = *self.template_stage() == StageStatus::Built;
+        let mut cell_spent = cell_bytes_spent(&query_runs, words.len());
+        let mut stopped = plain_stopped || queries_stopped.is_some();
+        if queries_stopped.is_none() {
+            let mut steps = 0u64;
+            for (row_index, ((verdict, reason), used)) in plain_answers.into_iter().enumerate() {
+                if parallel_plain && stop(steps) {
+                    stopped = true;
+                    break;
+                }
+                steps = steps.saturating_add(used);
+                let word = &words[row_index];
+                if staged && verdict == Verdict::No {
+                    for run in &mut query_runs {
+                        run.word_is_no(row_index, words.len(), &mut cell_spent);
+                    }
+                }
+                tally.add(verdict, reason.as_deref(), word.count);
+                distinct.insert(pg_grammar::nfd::nfd(&word.wordform));
+                emit(row_of(
+                    word,
+                    verdict,
+                    reason,
+                    &query_runs,
+                    &interned,
+                    row_index,
+                ))?;
+            }
+        }
         let counts: Vec<u64> = words.iter().map(|w| w.count).collect();
         let queries =
             (!query_runs.is_empty()).then(|| summary_json(&query_runs, &interned, &counts));

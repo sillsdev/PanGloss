@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use super::{pinned_layers, MarkedQuery, QueryAnswer, QueryCaps, QueryReason};
+use super::{
+    pinned_layers, screen_caps_for, MarkedQuery, QueryAnswer, QueryBase, QueryCaps, QueryReason,
+};
 use crate::layer::{NfaLayer, ScreenLayers, Token};
 use crate::screen::trace::UTrace;
 use crate::screen::{Screen, ScreenStats};
@@ -20,6 +22,34 @@ pub struct QuerySet {
 impl QuerySet {
     /// The queries `members`, built over `layers`. The chain is only built when some query has a carrier.
     pub fn new(layers: &[NfaLayer], caps: QueryCaps, members: Vec<MarkedQuery>) -> QuerySet {
+        Self::assemble(layers.len(), members, |pinned, source_depth| {
+            let built = ScreenLayers::build_pinned(layers, caps.reduce, pinned);
+            let positions = pinned
+                .iter()
+                .enumerate()
+                .map(|(s, &p)| p.then(|| built.position(s)))
+                .collect();
+            let depth = built.position(source_depth);
+            (
+                Screen::new(&built.refs(), screen_caps_for(caps)),
+                depth,
+                positions,
+            )
+        })
+    }
+
+    /// Builds a [`QuerySet`] reusing pre-reduced plain layers and cached `Table`s from `base`.
+    pub(super) fn with_base(base: &QueryBase<'_>, members: Vec<MarkedQuery>) -> QuerySet {
+        Self::assemble(base.layers.len(), members, |pinned, source_depth| {
+            base.build_plain_screen(pinned, source_depth)
+        })
+    }
+
+    fn assemble(
+        layer_len: usize,
+        members: Vec<MarkedQuery>,
+        build_plain: impl FnOnce(&[bool], usize) -> (Screen, usize, Arc<[Option<usize>]>),
+    ) -> QuerySet {
         let source_depth = members
             .iter()
             .filter_map(MarkedQuery::trace_depth)
@@ -28,21 +58,15 @@ impl QuerySet {
         let mut depth = source_depth;
         let mut positions: Arc<[Option<usize>]> = Arc::from(Vec::new());
         let plain = members.iter().any(MarkedQuery::needs_trace).then(|| {
-            let mut screen_caps = caps.screen;
-            screen_caps.max_bytes = screen_caps.max_bytes.min(caps.total_table_bytes);
             // Runs of layers no query carries compose, as in each query's own chain: the trace is read only at carriers, which stay apart.
             let pinned = pinned_layers(
-                layers.len(),
+                layer_len,
                 members.iter().flat_map(MarkedQuery::carrier_sources),
             );
-            let built = ScreenLayers::build_pinned(layers, caps.reduce, &pinned);
-            positions = pinned
-                .iter()
-                .enumerate()
-                .map(|(s, &p)| p.then(|| built.position(s)))
-                .collect();
-            depth = built.position(source_depth);
-            Screen::new(&built.refs(), screen_caps)
+            let (screen, built_depth, built_positions) = build_plain(&pinned, source_depth);
+            depth = built_depth;
+            positions = built_positions;
+            screen
         });
         QuerySet {
             plain,
@@ -104,11 +128,21 @@ impl QuerySet {
         word: &[Token],
         wanted: impl Fn(usize) -> bool,
     ) -> Vec<Option<QueryAnswer>> {
+        self.answer_masked(word, wanted, false)
+    }
+
+    /// Like [`Self::answer`], skipping the marked chain on live queries without a skip track when `plain_no` is true.
+    pub fn answer_masked(
+        &mut self,
+        word: &[Token],
+        wanted: impl Fn(usize) -> bool,
+        plain_no: bool,
+    ) -> Vec<Option<QueryAnswer>> {
         let need = self
             .members
             .iter()
             .enumerate()
-            .any(|(i, m)| wanted(i) && m.needs_trace());
+            .any(|(i, m)| wanted(i) && m.needs_trace() && !(plain_no && !m.has_skip()));
         let trace = match (&mut self.plain, need) {
             (Some(plain), true) => {
                 let mut trace = plain.trace(word, self.depth);
@@ -122,9 +156,14 @@ impl QuerySet {
             .iter_mut()
             .enumerate()
             .map(|(i, m)| {
-                wanted(i).then(|| match &trace {
-                    Some(t) => m.answer(word, t),
-                    None => m.answer(word, &empty),
+                wanted(i).then(|| {
+                    if plain_no && !m.has_skip() && m.needs_trace() {
+                        return QueryAnswer::No;
+                    }
+                    match &trace {
+                        Some(t) => m.answer(word, t),
+                        None => m.answer(word, &empty),
+                    }
                 })
             })
             .collect()
@@ -141,6 +180,10 @@ impl QueryScreen {
         QueryScreen {
             set: QuerySet::new(layers, caps, vec![member]),
         }
+    }
+
+    pub(super) fn from_set(set: QuerySet) -> QueryScreen {
+        QueryScreen { set }
     }
 
     /// Does some derivation of the word use a member? `Undecided` when a cap was hit.
