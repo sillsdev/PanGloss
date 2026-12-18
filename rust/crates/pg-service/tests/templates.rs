@@ -427,6 +427,7 @@ fn snapshot_fixture() -> Snapshot {
             exception_features: Vec::new(),
             lex_entry_infl_types: Vec::new(),
             parser_parameters: ParserParameters::default(),
+            descriptions: Default::default(),
         },
         Lexicon {
             entries: vec![
