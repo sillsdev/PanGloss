@@ -606,6 +606,39 @@ mod costed_pool {
         );
         assert!(emitted.len() >= 120, "emitted {} >= 120", emitted.len());
     }
+
+    #[test]
+    fn lazy_costed_tier2_emits_cheaper_path_when_higher_cost_parent_discovers_word_first() {
+        let mut json = base();
+        json["defaultCosts"] =
+            serde_json::json!({"sub": 1.0, "ins": 1.0, "del": 1.0, "trans": 1.0});
+        json["trans"] = serde_json::json!({"b": {"a": 0.1}});
+        json["ins"] = serde_json::json!({"b": 0.3});
+        json["del"] = serde_json::json!({"c": 0.3});
+        let t = table(json);
+        let a = alphabet(&["a", "b", "c"]);
+        let seen = HashSet::from(["ab".to_string()]);
+        let edit1 = costed_edit1("ab", &a, &seen, &t, None);
+        let mut stop = || false;
+        let tier2 = CostedTier2::new(
+            &a,
+            &t,
+            &seen,
+            edit1.one,
+            edit1.parents,
+            None,
+            MAX_COSTED_CANDIDATES,
+            None,
+            &mut stop,
+        );
+        let emitted: Vec<Candidate> = tier2.collect();
+        let ca: Vec<&Candidate> = emitted.iter().filter(|c| c.word == "ca").collect();
+        assert_eq!(ca.len(), 1, "ca emitted once: {emitted:?}");
+        assert_eq!(
+            ca[0].cost, 600_000,
+            "undercut path 0.3+0.3 wins over 0.1+1.0"
+        );
+    }
 }
 
 #[test]

@@ -71,14 +71,46 @@ impl Search<'_> {
         if let Some(bound) = settle_bound {
             tier2.settle_below(bound);
         }
-        let promoted = tier2.take_promoted();
+        let mut promoted = tier2.take_promoted();
         if !promoted.is_empty() {
             self.apply_lowered_edit1(&tier2.lowered);
-            if !self.run_tier(promoted.into_iter(), true) {
-                self.made = base_made + tier2.generated;
-                self.note_tier2(&tier2);
-                self.found.truncate(self.max);
-                return;
+            let mut skipped_promoted = false;
+            if self.ordered && self.ranker.is_none() && self.found.len() >= self.max {
+                if let Some(kth_raw) = self
+                    .found
+                    .get(self.max - 1)
+                    .filter(|s| s.edits == 1)
+                    .and_then(|s| tier2.one_cost(&s.word.nfd().collect::<String>()))
+                {
+                    let keep = promoted.partition_point(|c| c.cost <= kth_raw);
+                    if keep < promoted.len() {
+                        promoted.truncate(keep);
+                        skipped_promoted = true;
+                    }
+                }
+            }
+            if skipped_promoted {
+                self.more_after_full = true;
+            }
+            if !promoted.is_empty() {
+                // Verify promoted edit-1 words without stopping mid-list on `may_stop`, then sort before any truncation.
+                self.settle = Some(0);
+                let ok = self.run_tier(promoted.into_iter(), true);
+                self.settle = None;
+                if !ok {
+                    if self.ordered {
+                        self.sort_edit1_found();
+                    } else {
+                        self.found.sort_by_key(|s| s.cost_units);
+                    }
+                    if self.found.len() > self.max {
+                        self.found.truncate(self.max);
+                        self.more_after_full = true;
+                    }
+                    self.made = base_made + tier2.generated;
+                    self.note_tier2(&tier2);
+                    return;
+                }
             }
         }
 
@@ -125,6 +157,16 @@ impl Search<'_> {
         self.found.extend(tail);
     }
 
+    fn sort_edit1_found(&mut self) {
+        let Some(start) = self.found.iter().position(|s| s.edits == 1) else {
+            return;
+        };
+        let nfd = |word: &str| -> String { word.nfd().collect() };
+        let mut tail = self.found.split_off(start);
+        tail.sort_by_key(|a| (a.cost_units, nfd(&a.word)));
+        self.found.extend(tail);
+    }
+
     fn note_tier2(&mut self, tier2: &candidates::CostedTier2<'_>) {
         if tier2.capped {
             self.note("cost_candidates_capped".to_string());
@@ -139,7 +181,7 @@ impl Search<'_> {
         };
     }
 
-    /// Puts the edit-1 suggestions in the settled order with lowered costs, and cuts them to `max`. `true` when `max` is reached with candidates left.
+    /// Puts the edit-1 suggestions in the settled order with lowered costs, and cuts them to `max` when stages are strictly ordered. `true` when `max` is reached with candidates left.
     fn settle_edit1(
         &mut self,
         edit1: &[Candidate],
@@ -150,7 +192,7 @@ impl Search<'_> {
         };
         let nfd = |word: &str| -> String { word.nfd().collect() };
         let mut tail = self.found.split_off(start);
-        if !tier2.lowered.is_empty() {
+        if !tier2.lowered.is_empty() || self.ranker.is_some() {
             for s in &mut tail {
                 if let Some(&c) = tier2.lowered.get(&nfd(&s.word)) {
                     s.base_cost_units = self.score(SuggestionKind::Edit, 1, c);
@@ -158,8 +200,10 @@ impl Search<'_> {
                 }
             }
             tail.sort_by_key(|a| (a.cost_units, nfd(&a.word)));
-        } else if self.ranker.is_some() {
-            tail.sort_by_key(|a| (a.cost_units, nfd(&a.word)));
+        }
+        if !self.ordered {
+            self.found.extend(tail);
+            return false;
         }
         let room = self.max.saturating_sub(start);
         let more = if tail.len() > room {
@@ -173,18 +217,13 @@ impl Search<'_> {
                     .rposition(|c| kept.contains(&c.word))
                     .is_some_and(|at| at + 1 < edit1.len())
             } else {
-                let mut settled: Vec<(u64, &str)> = edit1
-                    .iter()
-                    .map(|c| (tier2.one_cost(&c.word).unwrap_or(c.cost), c.word.as_str()))
-                    .collect();
-                settled.sort_unstable();
+                let settled = tier2.settled_edit1_order();
                 settled
                     .iter()
                     .rposition(|(_, w)| kept.contains(*w))
                     .is_some_and(|at| at + 1 < settled.len())
             };
-            // Avoid generating edit-2 when `ranker` is active (`done_before(2, true)` treats edit-2 as remaining).
-            more_edit1 || (self.ranker.is_some() || tier2.peek_has_next())
+            more_edit1 || tier2.peek_has_next()
         } else {
             false
         };

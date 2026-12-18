@@ -446,7 +446,7 @@ pub(crate) struct CostedTier2<'a> {
     max_cost: Option<u64>,
     cap: usize,
     work: Option<u64>,
-    /// Unique edit candidates discovered (`one.len() + unique_edit2`).
+    /// Unique edit candidates discovered (`one.len() + unique_edit2`; if `cap` evicts a word and it is later re-added, it counts again).
     unique_made: u64,
     /// Raw `edit1_with` calls made while expanding edit-2 parents.
     pub(crate) generated: u64,
@@ -556,6 +556,18 @@ impl<'a> CostedTier2<'a> {
         self.ensure_next()
     }
 
+    /// All edit-1 words within `max_cost` in their settled `(cost, word)` order.
+    pub(crate) fn settled_edit1_order(&self) -> Vec<(u64, &str)> {
+        let mut out: Vec<(u64, &str)> = self
+            .one
+            .iter()
+            .filter(|(_, c)| !self.max_cost.is_some_and(|m| **c > m))
+            .map(|(w, c)| (*c, w.as_str()))
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
     fn expand_next_parent(&mut self) -> bool {
         if self.stopped || self.next_parent >= self.parents.len() {
             return false;
@@ -626,6 +638,7 @@ impl<'a> CostedTier2<'a> {
                 Some((c, w)) if (cost, &word) < (*c, w) => {
                     let (_, gone) = self.worst.pop().expect("peeked");
                     self.best.remove(&gone);
+                    self.trim_stale();
                 }
                 _ => return,
             }
