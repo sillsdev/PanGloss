@@ -4,13 +4,20 @@ use std::sync::Arc;
 
 use pg_cascade::{with_query_screen, BuildMeter, QueryAnswer, QueryCaps, Token};
 use pg_grammar::compile::test_support::compile_grammar;
-use pg_grammar::model::{FamilyDef, Grammar, LexEntryId};
+use pg_grammar::model::{
+    AffixAllomorphDef, AllomorphId, FamilyDef, Grammar, LexEntryId, MRuleId, MorphemeId,
+    MorphemeInfo, MprId, MprSet, OutputAction, PartRef, Pattern, RealizationalRuleDef,
+    ReduplicationHint, VarTable,
+};
 use pg_parse::{Morpher, ParseOptions};
-use pg_snapshot::feature::FeatureSystems;
+use pg_snapshot::feature::{
+    ClosedFeature, FeatureStructure, FeatureSystems, FeatureValue, FeatureValueKind,
+    FeatureValueSymbol,
+};
 use pg_snapshot::lexicon::{Allomorph, EntryRef, LexEntry, Lexicon, Msa, RefType, Sense};
 use pg_snapshot::morphology::{
     AffixSlot, AffixTemplate, CompoundConstituentRequirement, CompoundOutcome, CompoundRule,
-    LexEntryInflType, MorphType, Morphology, PartOfSpeech,
+    InflectionClass, LexEntryInflType, MorphType, Morphology, PartOfSpeech, StemName,
 };
 use pg_snapshot::phonology::{BoundaryMarker, Phoneme, Phonology};
 use pg_snapshot::project::Project;
@@ -18,7 +25,10 @@ use pg_snapshot::{Snapshot, WsForm};
 
 use super::super::build_cascade;
 use super::super::head_class::restricted_layers;
-use super::reach::{pos_bits, reach_target_capped, resolve_templates_capped};
+use super::reach::{
+    is_null_rule, pos_bits, reach_rule_capped, reach_target_capped, resolve_null_rule,
+    resolve_templates_capped,
+};
 use super::*;
 
 const POS_N: &str = "pos-noun";
@@ -709,5 +719,734 @@ fn kind_mismatch_and_multi_stratum_gating_hold() {
     assert!(
         !rules_n.contains(&(deriv_nv as u32)),
         "stratum 1 rule must not mark stratum 0 template"
+    );
+}
+
+fn infl_class(guid: &str, name: &str) -> InflectionClass {
+    InflectionClass {
+        guid: guid.to_string(),
+        name: name.to_string(),
+        abbreviation: name.to_string(),
+        children: Vec::new(),
+    }
+}
+
+fn stem_entry_with_class(guid: &str, pos: &str, form: &str, ic: Option<&str>) -> LexEntry {
+    let mut e = stem_entry(guid, pos, form);
+    if let Some(ic) = ic {
+        if let Msa::Stem {
+            inflection_class, ..
+        } = &mut e.msas[0]
+        {
+            *inflection_class = Some(ic.to_string());
+        }
+    }
+    e
+}
+
+fn deriv_suffix_with_ic(
+    guid: &str,
+    from_pos: &str,
+    to_pos: &str,
+    from_ic: Option<&str>,
+    to_ic: Option<&str>,
+    form: &str,
+) -> LexEntry {
+    let mut e = deriv_suffix(guid, from_pos, to_pos, form);
+    if let Msa::Derivational {
+        from_inflection_class,
+        to_inflection_class,
+        ..
+    } = &mut e.msas[0]
+    {
+        *from_inflection_class = from_ic.map(str::to_string);
+        *to_inflection_class = to_ic.map(str::to_string);
+    }
+    e
+}
+
+#[test]
+fn null_suffix_with_from_inflection_class_narrows_to_class_and_derivations() {
+    let mut s = base_snapshot();
+    let ic_a = "ic-a";
+    let ic_b = "ic-b";
+    let pos_n_sub = "pos-n-sub";
+    let sub_noun = pos(pos_n_sub, "NSub", Vec::new());
+    s.morphology.parts_of_speech[0].inflection_classes =
+        vec![infl_class(ic_a, "A"), infl_class(ic_b, "B")];
+    s.morphology.parts_of_speech[0].default_inflection_class = Some(ic_a.to_string());
+    s.morphology.parts_of_speech[0].children.push(sub_noun);
+
+    // Replace noun entry with explicit IC-A, inherited-IC-A, and IC-B stems.
+    s.lexicon.entries.retain(|e| e.guid != "entry-noun");
+    s.lexicon
+        .entries
+        .push(stem_entry_with_class("entry-a", POS_N, "kuma", Some(ic_a)));
+    s.lexicon
+        .entries
+        .push(stem_entry_with_class("entry-inh", pos_n_sub, "mali", None));
+    s.lexicon
+        .entries
+        .push(stem_entry_with_class("entry-b", POS_N, "pala", Some(ic_b)));
+    // Non-null derivation IC-B -> IC-A (`-ze`), plus null rule requiring IC-A (`N -> Adj`).
+    s.lexicon.entries.retain(|e| e.guid != "deriv-n-v");
+    s.lexicon.entries.push(deriv_suffix_with_ic(
+        "deriv-b-a",
+        POS_N,
+        POS_N,
+        Some(ic_b),
+        Some(ic_a),
+        "ze",
+    ));
+    s.lexicon.entries.push(deriv_suffix_with_ic(
+        "null-appl",
+        POS_N,
+        POS_ADJ,
+        Some(ic_a),
+        None,
+        "^0",
+    ));
+    // Make TMPL_N optional so bare stems parse.
+    s.morphology.parts_of_speech[0].affix_slots[0].optional = true;
+    s.morphology.parts_of_speech[2].affix_slots[0].optional = true;
+
+    let before = Arc::new(compile_grammar(&s).unwrap().0);
+    let mut s_without = s.clone();
+    s_without.lexicon.entries.retain(|e| e.guid != "null-appl");
+    let after = Arc::new(compile_grammar(&s_without).unwrap().0);
+
+    // `kumako` (explicit IC-A), `maliko` (inherited DefaultInflectionClass = IC-A), and `palazeko` (derived IC-B->IC-A) parse only with `null-appl`.
+    assert_sound_pair(
+        &before,
+        &after,
+        "affix",
+        "msa-null-appl",
+        &["kumako", "maliko", "palazeko", "palako", "takava"],
+    );
+    assert_eq!(
+        screen_query(&before, "affix", "msa-null-appl", false, "kumako"),
+        QueryAnswer::Maybe
+    );
+    assert_eq!(
+        screen_query(&before, "affix", "msa-null-appl", false, "maliko"),
+        QueryAnswer::Maybe
+    );
+    assert_eq!(
+        screen_query(&before, "affix", "msa-null-appl", false, "palazeko"),
+        QueryAnswer::Maybe
+    );
+    // Unrelated IC-B stem `pala` (without `-ze`) and Verb `takava` must be answered `No`.
+    assert_eq!(
+        screen_query(&before, "affix", "msa-null-appl", false, "palako"),
+        QueryAnswer::No
+    );
+    assert_eq!(
+        screen_query(&before, "affix", "msa-null-appl", false, "takava"),
+        QueryAnswer::No
+    );
+}
+
+#[test]
+fn null_rule_excluded_mpr_and_overwrite_group_caught_including_under_cap() {
+    let mut s = base_snapshot();
+    let ic_a = "ic-a";
+    let ic_b = "ic-b";
+    s.morphology.parts_of_speech[0].inflection_classes =
+        vec![infl_class(ic_a, "A"), infl_class(ic_b, "B")];
+    s.morphology.parts_of_speech[0].affix_slots[0].optional = true;
+    s.morphology.parts_of_speech[2].affix_slots[0].optional = true;
+
+    s.lexicon.entries.retain(|e| e.guid != "entry-noun");
+    s.lexicon
+        .entries
+        .push(stem_entry_with_class("entry-a", POS_N, "kuma", Some(ic_a)));
+    s.lexicon
+        .entries
+        .push(stem_entry_with_class("entry-b", POS_N, "pala", Some(ic_b)));
+    s.lexicon.entries.retain(|e| e.guid != "deriv-n-v");
+    s.lexicon.entries.push(deriv_suffix_with_ic(
+        "deriv-b-a",
+        POS_N,
+        POS_N,
+        Some(ic_b),
+        Some(ic_a),
+        "ze",
+    ));
+    s.lexicon
+        .entries
+        .push(deriv_suffix("null-excl", POS_N, POS_ADJ, "^0"));
+
+    let mut g = compile_grammar(&s).unwrap().0;
+    let ic_b_bit = g
+        .mpr_features
+        .iter()
+        .position(|f| f.xml_id == ic_b)
+        .expect("ic-b bit");
+    let null_idx = g
+        .mrules
+        .iter()
+        .position(|r| {
+            r.morpheme()
+                .is_some_and(|m| g.morphemes[m.0 as usize].xml_key == "msa-null-excl")
+        })
+        .expect("null-excl rule");
+    if let MorphRuleDef::AffixProcess(a) = &mut g.mrules[null_idx] {
+        a.allomorphs[0].excluded_mpr.insert(MprId(ic_b_bit as u32));
+    }
+    let before = Arc::new(g);
+    let mut s_without = s.clone();
+    s_without.lexicon.entries.retain(|e| e.guid != "null-excl");
+    let after = Arc::new(compile_grammar(&s_without).unwrap().0);
+
+    // `palazeko` (`pala` [excluded IC-B] + `ze` [overwrites IC-B -> IC-A] + `null-excl` + `ko`) parses only when `null-excl` is present.
+    assert_sound_pair(
+        &before,
+        &after,
+        "affix",
+        "msa-null-excl",
+        &["palazeko", "kumako", "pala", "takava"],
+    );
+    assert_eq!(
+        screen_query(&before, "affix", "msa-null-excl", false, "palazeko"),
+        QueryAnswer::Maybe
+    );
+    assert_eq!(
+        screen_query(&before, "affix", "msa-null-excl", false, "pala"),
+        QueryAnswer::No
+    );
+
+    // Under CLOSURE_CAP = 1 fallback, `deriv-b-a` (which overwrites excluded `ic-b` -> `ic-a`) is still caught, while Verb suffix `sfx-v` is not.
+    let (direct_cap, entering_cap, hit_cap) = reach_rule_capped(&before, null_idx as u32, 1);
+    assert!(hit_cap);
+    let deriv_ba_idx = before
+        .mrules
+        .iter()
+        .position(|r| {
+            r.morpheme()
+                .is_some_and(|m| before.morphemes[m.0 as usize].xml_key == "msa-deriv-b-a")
+        })
+        .unwrap() as u32;
+    let sfx_v_idx = before
+        .mrules
+        .iter()
+        .position(|r| {
+            r.morpheme()
+                .is_some_and(|m| before.morphemes[m.0 as usize].xml_key == "msa-sfx-v")
+        })
+        .unwrap() as u32;
+    let entry_b_idx = before
+        .entries
+        .iter()
+        .position(|e| e.source_guid.as_deref() == Some("entry-b"))
+        .unwrap() as u32;
+    assert!(!direct_cap.contains(&entry_b_idx));
+    assert!(entering_cap.contains(&deriv_ba_idx));
+    assert!(!entering_cap.contains(&sfx_v_idx));
+}
+
+#[test]
+fn null_rule_required_stem_name_prefilter_excludes_non_matching_roots() {
+    let mut s = base_snapshot();
+    s.feature_systems.morphosyntactic.closed_features.extend([
+        ClosedFeature {
+            guid: "feat-num".to_string(),
+            name: "Num".to_string(),
+            abbreviation: "num".to_string(),
+            values: vec![FeatureValueSymbol {
+                guid: "val-sg".to_string(),
+                name: "Sg".to_string(),
+                abbreviation: "sg".to_string(),
+            }],
+        },
+        ClosedFeature {
+            guid: "feat-case".to_string(),
+            name: "Case".to_string(),
+            abbreviation: "case".to_string(),
+            values: vec![FeatureValueSymbol {
+                guid: "val-acc".to_string(),
+                name: "Acc".to_string(),
+                abbreviation: "acc".to_string(),
+            }],
+        },
+    ]);
+    s.morphology.parts_of_speech[0].affix_slots[0].optional = true;
+    s.morphology.parts_of_speech[2].affix_slots[0].optional = true;
+    let sn_guid = "sn-special";
+    s.morphology.parts_of_speech[0].stem_names.push(StemName {
+        guid: sn_guid.to_string(),
+        name: "Special".to_string(),
+        abbreviation: None,
+        regions: vec![FeatureStructure {
+            values: vec![FeatureValue {
+                feature: "feat-num".to_string(),
+                value: FeatureValueKind::Closed {
+                    value: "val-sg".to_string(),
+                },
+            }],
+        }],
+    });
+    s.lexicon
+        .entries
+        .retain(|e| e.guid != "entry-noun" && e.guid != "sfx-n" && e.guid != "deriv-n-v");
+    let sg_fs = FeatureStructure {
+        values: vec![FeatureValue {
+            feature: "feat-num".to_string(),
+            value: FeatureValueKind::Closed {
+                value: "val-sg".to_string(),
+            },
+        }],
+    };
+    let acc_fs = FeatureStructure {
+        values: vec![FeatureValue {
+            feature: "feat-case".to_string(),
+            value: FeatureValueKind::Closed {
+                value: "val-acc".to_string(),
+            },
+        }],
+    };
+    let mut e_match = stem_entry("entry-sn", POS_N, "kuma");
+    if let Msa::Stem { features, .. } = &mut e_match.msas[0] {
+        *features = Some(sg_fs.clone());
+    }
+    e_match.allomorphs[0].stem_name = Some(sn_guid.to_string());
+    s.lexicon.entries.push(e_match);
+    let mut e_plain = stem_entry("entry-plain", POS_N, "pala");
+    if let Msa::Stem { features, .. } = &mut e_plain.msas[0] {
+        *features = Some(sg_fs);
+    }
+    s.lexicon.entries.push(e_plain);
+    s.lexicon
+        .entries
+        .push(deriv_suffix("deriv-n-n", POS_N, POS_N, "ze"));
+    let mut deriv_acc = deriv_suffix("deriv-acc", POS_N, POS_N, "ta");
+    if let Msa::Derivational { from_features, .. } = &mut deriv_acc.msas[0] {
+        *from_features = Some(acc_fs.clone());
+    }
+    s.lexicon.entries.push(deriv_acc);
+    let mut null_sn = deriv_suffix("null-sn", POS_N, POS_N, "^0");
+    if let Msa::Derivational {
+        from_stem_name,
+        to_features,
+        ..
+    } = &mut null_sn.msas[0]
+    {
+        *from_stem_name = Some(sn_guid.to_string());
+        *to_features = Some(acc_fs);
+    }
+    s.lexicon.entries.push(null_sn);
+
+    let before = Arc::new(compile_grammar(&s).unwrap().0);
+    let mut s_without = s.clone();
+    s_without.lexicon.entries.retain(|e| e.guid != "null-sn");
+    let after = Arc::new(compile_grammar(&s_without).unwrap().0);
+
+    assert_sound_pair(
+        &before,
+        &after,
+        "affix",
+        "msa-null-sn",
+        &["kumata", "kumazeta", "palata", "palazeta"],
+    );
+    assert_eq!(
+        screen_query(&before, "affix", "msa-null-sn", false, "kumata"),
+        QueryAnswer::Maybe
+    );
+    assert_eq!(
+        screen_query(&before, "affix", "msa-null-sn", false, "palata"),
+        QueryAnswer::No
+    );
+    assert_eq!(
+        screen_query(&before, "affix", "msa-null-sn", false, "palazeta"),
+        QueryAnswer::No
+    );
+}
+
+#[test]
+fn null_rule_allo_required_syn_fs_soundness_guard() {
+    let mut s = base_snapshot();
+    s.feature_systems
+        .morphosyntactic
+        .closed_features
+        .push(ClosedFeature {
+            guid: "feat-num".to_string(),
+            name: "Num".to_string(),
+            abbreviation: "num".to_string(),
+            values: vec![FeatureValueSymbol {
+                guid: "val-pl".to_string(),
+                name: "Pl".to_string(),
+                abbreviation: "pl".to_string(),
+            }],
+        });
+    s.morphology.parts_of_speech[0].affix_slots[0].optional = true;
+    s.morphology.parts_of_speech[2].affix_slots[0].optional = false;
+    // Downstream `sfx-v` (`-va` in `TMPL_V`) sets `feat-num = val-pl`.
+    if let Some(sfx_v) = s.lexicon.entries.iter_mut().find(|e| e.guid == "sfx-v") {
+        if let Msa::Inflectional { features, .. } = &mut sfx_v.msas[0] {
+            *features = Some(FeatureStructure {
+                values: vec![FeatureValue {
+                    feature: "feat-num".to_string(),
+                    value: FeatureValueKind::Closed {
+                        value: "val-pl".to_string(),
+                    },
+                }],
+            });
+        }
+    }
+    // Null rule `null-num` (`N -> V`) has `allo.required_syn_fs = {feat-num: val-pl}` (supplied ONLY downstream by `-va`!).
+    let mut null_num = deriv_suffix("null-num", POS_N, POS_V, "^0");
+    null_num.allomorphs[0].ms_env_features = Some(FeatureStructure {
+        values: vec![FeatureValue {
+            feature: "feat-num".to_string(),
+            value: FeatureValueKind::Closed {
+                value: "val-pl".to_string(),
+            },
+        }],
+    });
+    s.lexicon.entries.push(null_num);
+
+    let before = Arc::new(compile_grammar(&s).unwrap().0);
+    let mut s_without = s.clone();
+    s_without.lexicon.entries.retain(|e| e.guid != "null-num");
+    let after = Arc::new(compile_grammar(&s_without).unwrap().0);
+
+    // `kumava` (`kuma` + `null-num` + `va`) gets `feat-num=val-pl` only AFTER `null-num`; must NOT be a false `No`.
+    assert_sound_pair(
+        &before,
+        &after,
+        "affix",
+        "msa-null-num",
+        &["kumava", "palava", "kumata"],
+    );
+    assert_eq!(
+        screen_query(&before, "affix", "msa-null-num", false, "kumava"),
+        QueryAnswer::Maybe
+    );
+    assert_eq!(
+        screen_query(&before, "affix", "msa-null-num", false, "palava"),
+        QueryAnswer::No
+    );
+}
+
+#[test]
+fn chained_and_cyclic_null_entering_rules_expand_without_eps_loop() {
+    let mut s = base_snapshot();
+    let (ic_a, ic_b, ic_c, ic_d) = ("ic-a", "ic-b", "ic-c", "ic-d");
+    s.morphology.parts_of_speech[0].inflection_classes = vec![
+        infl_class(ic_a, "A"),
+        infl_class(ic_b, "B"),
+        infl_class(ic_c, "C"),
+        infl_class(ic_d, "D"),
+    ];
+    s.morphology.parts_of_speech[0].affix_slots[0].optional = true;
+    s.morphology.parts_of_speech[2].affix_slots[0].optional = true;
+    s.lexicon.entries.retain(|e| e.guid != "entry-noun");
+    s.lexicon
+        .entries
+        .push(stem_entry_with_class("entry-a", POS_N, "kuma", Some(ic_a)));
+    s.lexicon
+        .entries
+        .push(stem_entry_with_class("entry-b", POS_N, "pala", Some(ic_b)));
+
+    // Chain: `entry-a` (`IC-A`) -> `null-1` (`IC-A -> IC-C`) -> `null-2` (`IC-C -> Adj`) -> `ko`.
+    s.lexicon.entries.push(deriv_suffix_with_ic(
+        "null-1",
+        POS_N,
+        POS_N,
+        Some(ic_a),
+        Some(ic_c),
+        "^0",
+    ));
+    s.lexicon.entries.push(deriv_suffix_with_ic(
+        "null-2",
+        POS_N,
+        POS_ADJ,
+        Some(ic_c),
+        None,
+        "^0",
+    ));
+
+    let before = Arc::new(compile_grammar(&s).unwrap().0);
+    let mut s_without = s.clone();
+    s_without.lexicon.entries.retain(|e| e.guid != "null-2");
+    let after = Arc::new(compile_grammar(&s_without).unwrap().0);
+
+    assert_sound_pair(
+        &before,
+        &after,
+        "affix",
+        "msa-null-2",
+        &["kumako", "palako", "takava"],
+    );
+    assert_eq!(
+        screen_query(&before, "affix", "msa-null-2", false, "kumako"),
+        QueryAnswer::Maybe
+    );
+    assert_eq!(
+        screen_query(&before, "affix", "msa-null-2", false, "palako"),
+        QueryAnswer::No
+    );
+
+    // Cycle: `null-cyc1` (`IC-C -> IC-D`) <-> `null-cyc2` (`IC-D -> IC-C`), entered by non-null `deriv-b-c` (`IC-B -> IC-C`, `-ze`).
+    let mut s_cyc = base_snapshot();
+    s_cyc.morphology.parts_of_speech[0].inflection_classes = vec![
+        infl_class(ic_a, "A"),
+        infl_class(ic_b, "B"),
+        infl_class(ic_c, "C"),
+        infl_class(ic_d, "D"),
+    ];
+    s_cyc.morphology.parts_of_speech[0].affix_slots[0].optional = true;
+    s_cyc.morphology.parts_of_speech[2].affix_slots[0].optional = true;
+    s_cyc
+        .lexicon
+        .entries
+        .retain(|e| e.guid != "entry-noun" && e.guid != "deriv-n-v");
+    s_cyc
+        .lexicon
+        .entries
+        .push(stem_entry_with_class("entry-a", POS_N, "kuma", Some(ic_a)));
+    s_cyc
+        .lexicon
+        .entries
+        .push(stem_entry_with_class("entry-b", POS_N, "pala", Some(ic_b)));
+    s_cyc.lexicon.entries.push(deriv_suffix_with_ic(
+        "deriv-b-c",
+        POS_N,
+        POS_N,
+        Some(ic_b),
+        Some(ic_c),
+        "ze",
+    ));
+    s_cyc.lexicon.entries.push(deriv_suffix_with_ic(
+        "null-cyc1",
+        POS_N,
+        POS_N,
+        Some(ic_c),
+        Some(ic_d),
+        "^0",
+    ));
+    s_cyc.lexicon.entries.push(deriv_suffix_with_ic(
+        "null-cyc2",
+        POS_N,
+        POS_ADJ,
+        Some(ic_d),
+        Some(ic_c),
+        "^0",
+    ));
+
+    let g_cyc = Arc::new(compile_grammar(&s_cyc).unwrap().0);
+    let mut s_cyc_off = s_cyc.clone();
+    s_cyc_off.lexicon.entries.retain(|e| e.guid != "null-cyc2");
+    let g_cyc_off = Arc::new(compile_grammar(&s_cyc_off).unwrap().0);
+
+    assert_sound_pair(
+        &g_cyc,
+        &g_cyc_off,
+        "affix",
+        "msa-null-cyc2",
+        &["palazeko", "kumako", "palako"],
+    );
+    assert_eq!(
+        screen_query(&g_cyc, "affix", "msa-null-cyc2", false, "palazeko"),
+        QueryAnswer::Maybe
+    );
+    assert_eq!(
+        screen_query(&g_cyc, "affix", "msa-null-cyc2", false, "kumako"),
+        QueryAnswer::No
+    );
+}
+
+#[test]
+fn realizational_null_rule_and_compounding_head_producing_required_mpr() {
+    // Part A: Realizational rule ignores `out_mpr`, and null Realizational rule itself narrows via `resolve_null_rule`.
+    let mut s_real = base_snapshot();
+    s_real.morphology.parts_of_speech[0].inflection_classes =
+        vec![infl_class("ic-a", "A"), infl_class("ic-b", "B")];
+    s_real.lexicon.entries.retain(|e| e.guid != "entry-noun");
+    s_real.lexicon.entries.push(stem_entry_with_class(
+        "entry-a",
+        POS_N,
+        "kuma",
+        Some("ic-a"),
+    ));
+    s_real.lexicon.entries.push(stem_entry_with_class(
+        "entry-b",
+        POS_N,
+        "pala",
+        Some("ic-b"),
+    ));
+    s_real.lexicon.entries.push(deriv_suffix_with_ic(
+        "null-a",
+        POS_N,
+        POS_ADJ,
+        Some("ic-a"),
+        None,
+        "^0",
+    ));
+
+    let mut g_real = compile_grammar(&s_real).unwrap().0;
+    let ic_a_bit = g_real
+        .mpr_features
+        .iter()
+        .position(|f| f.xml_id == "ic-a")
+        .unwrap();
+    let ic_b_bit = g_real
+        .mpr_features
+        .iter()
+        .position(|f| f.xml_id == "ic-b")
+        .unwrap();
+    let mut req_a = MprSet::EMPTY;
+    req_a.insert(MprId(ic_a_bit as u32));
+    let mut req_b = MprSet::EMPTY;
+    req_b.insert(MprId(ic_b_bit as u32));
+    let empty_fs = g_real
+        .fs_interner
+        .intern(pg_featstruct::FeatureStruct::EMPTY);
+    let real_morpheme = MorphemeId(g_real.morphemes.len() as u32);
+    g_real.morphemes.push(MorphemeInfo {
+        xml_key: "real-null".to_string(),
+        source_msa_guid: None,
+        source_msa_class: None,
+        source_infl_type_guid: None,
+        owner: None,
+        morph_id: None,
+        gloss: None,
+        stratum: pg_grammar::model::StratumId(0),
+        properties: Vec::new(),
+        co_occurrence: Vec::new(),
+    });
+    let real_allo_id = AllomorphId(g_real.allomorph_owners.len() as u32);
+    let real_mrule_id = MRuleId(g_real.mrules.len() as u32);
+    g_real
+        .allomorph_owners
+        .push(pg_grammar::model::AllomorphOwner::Affix(real_mrule_id, 0));
+    let stem_pat = match &g_real.mrules[0] {
+        MorphRuleDef::AffixProcess(a) => a.allomorphs[0].lhs[0].clone(),
+        _ => Pattern { nodes: Vec::new() },
+    };
+    g_real
+        .mrules
+        .push(MorphRuleDef::Realizational(RealizationalRuleDef {
+            morpheme: real_morpheme,
+            name: Some("real-null".to_string()),
+            blockable: true,
+            required_syn_fs: empty_fs,
+            real_fs: empty_fs,
+            allomorphs: vec![AffixAllomorphDef {
+                id: real_allo_id,
+                xml_key: "real-null-a".to_string(),
+                environments: Vec::new(),
+                env_guids: Vec::new(),
+                co_occurrence: Vec::new(),
+                required_syn_fs: empty_fs,
+                vars: VarTable::default(),
+                required_mpr: req_b,
+                excluded_mpr: MprSet::EMPTY,
+                out_mpr: req_a,
+                redup_hint: ReduplicationHint::Implicit,
+                lhs: vec![stem_pat],
+                rhs: vec![OutputAction::Copy(PartRef::Input(0))],
+                properties: Vec::new(),
+            }],
+        }));
+    g_real.strata[0].mrules.push(real_mrule_id);
+    assert!(is_null_rule(
+        &g_real,
+        &g_real.mrules[real_mrule_id.0 as usize]
+    ));
+
+    let null_a_idx = g_real
+        .mrules
+        .iter()
+        .position(|r| {
+            r.morpheme()
+                .is_some_and(|m| g_real.morphemes[m.0 as usize].xml_key == "msa-null-a")
+        })
+        .unwrap() as u32;
+    let (_, entering_a, _) = reach_rule_capped(&g_real, null_a_idx, 4096);
+    assert!(
+        !entering_a.contains(&real_mrule_id.0),
+        "Realizational rule must ignore `out_mpr` and not enter `null-a`"
+    );
+    let (real_entries, real_rules) =
+        resolve_null_rule(&g_real, real_mrule_id.0).expect("Realizational null rule narrows");
+    let entry_a_idx = g_real
+        .entries
+        .iter()
+        .position(|e| e.source_guid.as_deref() == Some("entry-a"))
+        .unwrap() as u32;
+    let entry_b_idx = g_real
+        .entries
+        .iter()
+        .position(|e| e.source_guid.as_deref() == Some("entry-b"))
+        .unwrap() as u32;
+    assert!(real_entries.contains(&entry_b_idx));
+    assert!(!real_entries.contains(&entry_a_idx));
+    assert!(real_rules.is_empty());
+
+    // Part B: Compounding head rule producing `required_mpr` (`IC-B`).
+    let mut s_cmp = base_snapshot();
+    s_cmp.morphology.parts_of_speech[0].inflection_classes =
+        vec![infl_class("ic-a", "A"), infl_class("ic-b", "B")];
+    s_cmp.morphology.parts_of_speech[0].affix_slots[0].optional = true;
+    s_cmp.morphology.parts_of_speech[2].affix_slots[0].optional = true;
+    s_cmp
+        .lexicon
+        .entries
+        .retain(|e| e.guid != "entry-noun" && e.guid != "deriv-n-v");
+    s_cmp.lexicon.entries.push(stem_entry_with_class(
+        "entry-a",
+        POS_N,
+        "kuma",
+        Some("ic-a"),
+    ));
+    s_cmp
+        .morphology
+        .compound_rules
+        .push(CompoundRule::Exocentric {
+            guid: "cmp-vv-nb".to_string(),
+            name: "VVtoNB".to_string(),
+            disabled: false,
+            left: CompoundConstituentRequirement {
+                part_of_speech: Some(POS_V.to_string()),
+                ..CompoundConstituentRequirement::default()
+            },
+            right: CompoundConstituentRequirement {
+                part_of_speech: Some(POS_V.to_string()),
+                ..CompoundConstituentRequirement::default()
+            },
+            to: CompoundOutcome {
+                part_of_speech: Some(POS_N.to_string()),
+                inflection_class: Some("ic-b".to_string()),
+            },
+        });
+    s_cmp.lexicon.entries.push(deriv_suffix_with_ic(
+        "null-b",
+        POS_N,
+        POS_ADJ,
+        Some("ic-b"),
+        None,
+        "^0",
+    ));
+
+    let before_cmp = Arc::new(compile_grammar(&s_cmp).unwrap().0);
+    let mut s_cmp_off = s_cmp.clone();
+    s_cmp_off.lexicon.entries.retain(|e| e.guid != "null-b");
+    let after_cmp = Arc::new(compile_grammar(&s_cmp_off).unwrap().0);
+
+    // `taka+takako` compounds V+V -> N[IC-B], then applies `null-b` (`N[IC-B] -> Adj`), then `-ko`.
+    assert_sound_pair(
+        &before_cmp,
+        &after_cmp,
+        "affix",
+        "msa-null-b",
+        &["taka+takako", "kumako", "palava"],
+    );
+    assert_eq!(
+        screen_query(&before_cmp, "affix", "msa-null-b", false, "taka+takako"),
+        QueryAnswer::Maybe
+    );
+    assert_eq!(
+        screen_query(&before_cmp, "affix", "msa-null-b", false, "kumako"),
+        QueryAnswer::No
     );
 }

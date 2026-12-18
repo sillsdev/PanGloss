@@ -306,10 +306,11 @@ fn an_affix_msa_guid_marks_its_rule_and_a_null_affix_resolves_through_its_inflec
     assert_eq!(q.status, MemberStatus::Followed);
     assert_eq!(rule_keys(&g, &q), vec![SUFFIX_MSA.to_string()]);
     assert!(entry_ids(&g, &q).is_empty());
-    // the inflection type marks the null affix AND the variant copy of that type, both at once
+    // the inflection type resolves the null affix AND the variant copy; null-rule reachability narrows `null-affix#{INFL_TYPE}` to the variant entry
     let t = one(&g, "affix", Some(INFL_TYPE), false);
     assert_eq!(t.status, MemberStatus::Followed);
-    assert_eq!(rule_keys(&g, &t), vec![format!("null-affix#{INFL_TYPE}")]);
+    assert!(rule_keys(&g, &t).is_empty());
+    assert_eq!(t.expands.rules, 1);
     assert_eq!(
         entry_ids(&g, &t),
         vec![format!("{VARIANT_ENTRY}#{STEM_MSA}")]
