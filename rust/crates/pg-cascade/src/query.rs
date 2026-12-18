@@ -14,10 +14,12 @@
 use rustc_hash::FxHashSet;
 
 use super::budget::{BuildMeter, Interrupt, InterruptReason};
+use super::layer::reduce::PlainLayerCache;
 use super::layer::{
     LayerMark, MarkFault, NfaBuilder, NfaLayer, ReduceCaps, ScreenLayers, Tag, TagKind, Token,
 };
 use super::screen::chain::CarrierLayers;
+use super::screen::shared::TableCache;
 use super::screen::trace::UTrace;
 use super::screen::{Screen, ScreenCaps, ScreenReason, ScreenStats, Screened};
 
@@ -106,6 +108,7 @@ pub struct MarkedQuery {
     screen: Option<Screen>,
     refused: Option<QueryReason>,
     carriers: usize,
+    has_skip: bool,
 }
 
 impl MarkedQuery {
@@ -115,6 +118,7 @@ impl MarkedQuery {
             screen: self.screen.as_ref().map(Screen::fork),
             refused: self.refused,
             carriers: self.carriers,
+            has_skip: self.has_skip,
         }
     }
 
@@ -179,6 +183,96 @@ impl MarkedQuery {
     pub fn carriers(&self) -> usize {
         self.carriers
     }
+
+    /// Whether any carrier has a skip track (`changed_layers`), so a plain-`no` word may still be `Maybe`.
+    pub fn has_skip(&self) -> bool {
+        self.has_skip
+    }
+}
+
+fn screen_caps_for(caps: QueryCaps) -> ScreenCaps {
+    let mut screen_caps = caps.screen;
+    screen_caps.max_bytes = screen_caps.max_bytes.min(caps.total_table_bytes);
+    screen_caps
+}
+
+/// Pre-reduced plain layers and cached `Table`s shared across queries on one layer stack (#739).
+pub struct QueryBase<'l> {
+    layers: &'l [NfaLayer],
+    caps: QueryCaps,
+    plain_cache: PlainLayerCache<'l>,
+    table_cache: TableCache,
+}
+
+impl<'l> QueryBase<'l> {
+    /// Reduces each distinct plain layer once; stops with the reason when `interrupt` fires.
+    pub fn new(
+        layers: &'l [NfaLayer],
+        caps: QueryCaps,
+        interrupt: &Interrupt,
+    ) -> Result<Self, InterruptReason> {
+        let screen_caps = screen_caps_for(caps);
+        let plain_cache = PlainLayerCache::build(layers, caps.reduce, interrupt)?;
+        let table_cache = TableCache::new(screen_caps.max_bytes);
+        Ok(QueryBase {
+            layers,
+            caps,
+            plain_cache,
+            table_cache,
+        })
+    }
+
+    /// Builds one query over the shared plain layers and tables, stopping when `interrupt` fires.
+    pub fn build_query(
+        &self,
+        spec: &MarkSpec,
+        interrupt: &Interrupt,
+    ) -> Result<MarkedQuery, InterruptReason> {
+        query_screen_with(
+            self.layers,
+            Some(self),
+            spec,
+            self.caps,
+            MarkFault::None,
+            interrupt,
+        )
+    }
+
+    /// Builds a [`QuerySet`] reusing the shared plain layers and tables.
+    pub fn build_set(&self, members: Vec<MarkedQuery>) -> QuerySet {
+        QuerySet::with_base(self, members)
+    }
+
+    pub(super) fn build_plain_screen(
+        &self,
+        pinned: &[bool],
+        source_depth: usize,
+    ) -> (Screen, usize, std::sync::Arc<[Option<usize>]>) {
+        let built = self
+            .plain_cache
+            .compose_pinned(pinned, &Interrupt::never())
+            .expect("a plain build that never stops composes to the end");
+        let positions = pinned
+            .iter()
+            .enumerate()
+            .map(|(s, &p)| p.then(|| built.position(s)))
+            .collect();
+        let depth = built.position(source_depth);
+        let screen = Screen::from_cached(
+            &built.ids,
+            &built.refs(),
+            &[],
+            Vec::new(),
+            &self.table_cache,
+            screen_caps_for(self.caps),
+        );
+        (screen, depth, positions)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cached_table_count(&self) -> usize {
+        self.table_cache.cached_count()
+    }
 }
 
 /// The source layers a plain chain must keep apart: `carriers`, each read on its own.
@@ -216,8 +310,9 @@ pub fn with_query_screen_until<R>(
     interrupt: &Interrupt,
     f: impl FnOnce(&mut QueryScreen) -> R,
 ) -> Result<R, InterruptReason> {
-    let marked = build_marked_query(layers, spec, caps, interrupt)?;
-    Ok(f(&mut QueryScreen::of(layers, caps, marked)))
+    let base = QueryBase::new(layers, caps, interrupt)?;
+    let marked = base.build_query(spec, interrupt)?;
+    Ok(f(&mut QueryScreen::from_set(base.build_set(vec![marked]))))
 }
 
 /// [`with_query_screen`] with a planted defect.
@@ -229,7 +324,7 @@ pub fn with_query_screen_fault<R>(
     fault: MarkFault,
     f: impl FnOnce(&mut QueryScreen) -> R,
 ) -> R {
-    match query_screen(layers, spec, caps, fault, &Interrupt::never()) {
+    match query_screen_with(layers, None, spec, caps, fault, &Interrupt::never()) {
         Ok(marked) => f(&mut QueryScreen::of(layers, caps, marked)),
         Err(reason) => unreachable!("a build that is never interrupted stopped: {reason:?}"),
     }
@@ -242,11 +337,12 @@ pub fn build_marked_query(
     caps: QueryCaps,
     interrupt: &Interrupt,
 ) -> Result<MarkedQuery, InterruptReason> {
-    query_screen(layers, spec, caps, MarkFault::None, interrupt)
+    query_screen_with(layers, None, spec, caps, MarkFault::None, interrupt)
 }
 
-fn query_screen(
+fn query_screen_with(
     layers: &[NfaLayer],
+    base: Option<&QueryBase<'_>>,
     spec: &MarkSpec,
     caps: QueryCaps,
     fault: MarkFault,
@@ -256,15 +352,14 @@ fn query_screen(
     let mut meter = BuildMeter::default_limits().with_interrupt(interrupt.clone());
     let mut marked: Vec<(usize, NfaLayer, Option<NfaLayer>)> = Vec::new();
     let mut refused = None;
+    let mut has_skip = false;
     for (li, layer) in layers.iter().enumerate() {
-        let mark = LayerMark {
-            tag: &tag,
-            changes: spec.changed_layers.contains(&li),
-        };
+        let changes = spec.changed_layers.contains(&li);
+        let mark = LayerMark { tag: &tag, changes };
         match layer.marked_with_fault(&mark, fault, &mut meter) {
             Ok(Some(m)) => {
                 // A rule built without its environments fires only where its first site is; the marked copy reads only those inputs.
-                let sites = if spec.changed_layers.contains(&li) {
+                let sites = if changes {
                     layer.sites().map(|sites| {
                         let sites = match fault {
                             MarkFault::EmptySites => empty_layer(sites.universe(), &mut meter),
@@ -276,6 +371,7 @@ fn query_screen(
                 } else {
                     None
                 };
+                has_skip |= changes;
                 marked.push((li, m, sites));
             }
             Ok(None) => {}
@@ -292,8 +388,15 @@ fn query_screen(
         return Err(reason);
     }
     let carriers = marked.len();
-    let mut screen_caps = caps.screen;
-    screen_caps.max_bytes = screen_caps.max_bytes.min(caps.total_table_bytes);
+    if carriers == 0 {
+        return Ok(MarkedQuery {
+            screen: None,
+            refused,
+            carriers: 0,
+            has_skip: false,
+        });
+    }
+    let screen_caps = screen_caps_for(caps);
     let pinned = pinned_layers(
         layers.len(),
         marked
@@ -301,35 +404,58 @@ fn query_screen(
             .filter(|_| fault != MarkFault::UnpinnedCarriers)
             .map(|(li, _, _)| *li),
     );
-    let plain = ScreenLayers::build_pinned(layers, caps.reduce, &pinned);
     let own: Vec<NfaLayer> = marked
         .iter()
         .flat_map(|(_, m, sites)| std::iter::once(m.clone()).chain(sites.clone()))
         .collect();
     let reduced = ScreenLayers::build_per_layer(&own, caps.reduce);
-    let mut rest = reduced.refs().into_iter();
-    let carrier_layers: Vec<CarrierLayers<'_>> = marked
+    let screen = if let Some(base) = base {
+        let plain = base.plain_cache.compose_pinned(&pinned, interrupt)?;
+        let carrier_layers =
+            build_carrier_layers(&marked, fault, |li| plain.position(li), reduced.refs());
+        Screen::from_cached(
+            &plain.ids,
+            &plain.refs(),
+            &carrier_layers,
+            plain.source_layers(),
+            &base.table_cache,
+            screen_caps,
+        )
+    } else {
+        let plain = ScreenLayers::build_pinned(layers, caps.reduce, &pinned);
+        let carrier_layers =
+            build_carrier_layers(&marked, fault, |li| plain.position(li), reduced.refs());
+        Screen::with_carriers(&plain.refs(), &carrier_layers, screen_caps)
+            .with_source_layers(plain.source_layers())
+    };
+    Ok(MarkedQuery {
+        screen: Some(screen),
+        refused,
+        carriers,
+        has_skip,
+    })
+}
+
+fn build_carrier_layers<'r>(
+    marked: &[(usize, NfaLayer, Option<NfaLayer>)],
+    fault: MarkFault,
+    position: impl Fn(usize) -> usize,
+    reduced_refs: Vec<&'r dyn crate::layer::Layer>,
+) -> Vec<CarrierLayers<'r>> {
+    let mut rest = reduced_refs.into_iter();
+    marked
         .iter()
         .map(|(li, _, sites)| CarrierLayers {
             layer: match fault {
                 MarkFault::SourceCarrierIndex => *li,
-                _ => plain.position(*li),
+                _ => position(*li),
             },
             marked: rest.next().expect("one reduced layer per marked layer"),
             sites: sites
                 .as_ref()
                 .map(|_| rest.next().expect("one reduced layer per sites layer")),
         })
-        .collect();
-    let screen = (carriers > 0).then(|| {
-        Screen::with_carriers(&plain.refs(), &carrier_layers, screen_caps)
-            .with_source_layers(plain.source_layers())
-    });
-    Ok(MarkedQuery {
-        screen,
-        refused,
-        carriers,
-    })
+        .collect()
 }
 
 #[cfg(test)]

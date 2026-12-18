@@ -64,10 +64,12 @@ mod labels;
 mod layers;
 mod nfa;
 mod pieces;
+mod shared;
 
 pub use labels::LabelTable;
 pub(crate) use nfa::{ReduceScratch, ReduceStop, TokenNfa};
 pub use pieces::{SetArc, SetOut, NO_INPUT};
+pub(crate) use shared::PlainLayerCache;
 
 use super::{Arc, Input, Layer, LayerScratch, NfaLayer, Output, StateId, Tag, Token, NO_IMAGE};
 use crate::{Interrupt, InterruptReason};
@@ -300,7 +302,7 @@ impl ReducedLayer<'_> {
 pub struct LayerPool<'l> {
     caps: ReduceCaps,
     mutation: Mutation,
-    reduced: Vec<ReducedLayer<'l>>,
+    reduced: Vec<std::sync::Arc<ReducedLayer<'l>>>,
     seen: FxHashMap<u64, Vec<(&'l NfaLayer, usize)>>,
     /// Per id: whether the layer may join a composed run (minimal, no edit arcs; a tag-writing layer joins because the screen reads no tags).
     eligible: Vec<bool>,
@@ -341,7 +343,7 @@ impl<'l> LayerPool<'l> {
         };
         self.eligible.push(table_size.is_some() && !layer.has_edits);
         self.weight.push(table_size.unwrap_or(0));
-        self.reduced.push(reduced);
+        self.reduced.push(std::sync::Arc::new(reduced));
         slot.push((layer, id));
         id
     }
@@ -454,32 +456,12 @@ impl<'l> ScreenLayers<'l> {
     /// Where source layer `source` sits in the built stack: each composed run before it is one layer.
     /// A layer inside a run has no position of its own; pin the layers that must keep one.
     pub fn position(&self, source: usize) -> usize {
-        let folded: usize = self
-            .composed
-            .iter()
-            .filter(|&&(_, last)| last < source)
-            .map(|&(first, last)| last - first)
-            .sum();
-        source - folded
+        position_of(&self.composed, source)
     }
 
     /// Per built layer, the highest source layer it stands for.
     pub fn source_layers(&self) -> Vec<usize> {
-        let mut tops = Vec::new();
-        let mut s = 0;
-        while s < self.order.len() + self.composed.iter().map(|&(f, l)| l - f).sum::<usize>() {
-            match self.composed.iter().find(|&&(first, _)| first == s) {
-                Some(&(_, last)) => {
-                    tops.push(last);
-                    s = last + 1;
-                }
-                None => {
-                    tops.push(s);
-                    s += 1;
-                }
-            }
-        }
-        tops
+        source_layers_of(&self.composed, self.order.len())
     }
 
     /// The (first, last) source layer of every composed run, in layer order.
@@ -499,9 +481,37 @@ impl<'l> ScreenLayers<'l> {
     pub fn refs(&self) -> Vec<&dyn Layer> {
         self.order
             .iter()
-            .map(|&i| self.pool.layer(i) as &dyn Layer)
+            .map(|&i| &*self.pool.reduced[i] as &dyn Layer)
             .collect()
     }
+}
+
+pub(super) fn position_of(composed: &[(usize, usize)], source: usize) -> usize {
+    let folded: usize = composed
+        .iter()
+        .filter(|&&(_, last)| last < source)
+        .map(|&(first, last)| last - first)
+        .sum();
+    source - folded
+}
+
+pub(super) fn source_layers_of(composed: &[(usize, usize)], built_len: usize) -> Vec<usize> {
+    let total = built_len + composed.iter().map(|&(f, l)| l - f).sum::<usize>();
+    let mut tops = Vec::with_capacity(built_len);
+    let mut s = 0;
+    while s < total {
+        match composed.iter().find(|&&(first, _)| first == s) {
+            Some(&(_, last)) => {
+                tops.push(last);
+                s = last + 1;
+            }
+            None => {
+                tops.push(s);
+                s += 1;
+            }
+        }
+    }
+    tops
 }
 
 /// Largest minimal layer that still replaces a raw one: a few extra states, never a blow-up.

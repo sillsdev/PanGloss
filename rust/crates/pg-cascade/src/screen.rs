@@ -107,6 +107,7 @@ pub use pin_readout::{pin_readout, PinReadout, PinScreen};
 mod pin_readout_tests;
 #[cfg(test)]
 mod set_arc_tests;
+pub(crate) mod shared;
 mod table;
 #[cfg(test)]
 mod table_tests;
@@ -593,7 +594,7 @@ struct Block {
 /// The backward screen over one layer stack. One per thread; it owns its tables and keeps nothing
 /// between words but counters.
 pub struct Screen {
-    tables: Arc<Vec<Table>>,
+    tables: Arc<Vec<Arc<Table>>>,
     /// Table index per layer: layers with equal tables share one.
     ids: Arc<Vec<usize>>,
     /// The blocks of the layer stack from the top down, fixed by the tables: computed once.
@@ -734,11 +735,11 @@ impl Screen {
             let mut h = FxHasher::default();
             t.hash(&mut h);
             let slot = by_key.entry(h.finish()).or_default();
-            let id = match slot.iter().copied().find(|&i| tables[i] == t) {
+            let id = match slot.iter().copied().find(|&i| *tables[i] == t) {
                 Some(i) => i,
                 None => {
                     self.stats.table_bytes += t.bytes();
-                    tables.push(t);
+                    tables.push(Arc::new(t));
                     slot.push(tables.len() - 1);
                     tables.len() - 1
                 }

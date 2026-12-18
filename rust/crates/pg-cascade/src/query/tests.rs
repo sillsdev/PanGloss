@@ -3,7 +3,8 @@ use super::super::{
     BuildMeter, Input, NfaBuilder, NfaLayer, Output, QueryAnswer, QueryCaps, Tag, TokenSet,
 };
 use super::{
-    build_marked_query, with_query_screen, with_query_screen_fault, MarkFault, MarkSpec, QuerySet,
+    build_marked_query, with_query_screen, with_query_screen_fault, MarkFault, MarkSpec, QueryBase,
+    QuerySet,
 };
 use crate::budget::Interrupt;
 fn layers() -> Vec<NfaLayer> {
@@ -398,4 +399,126 @@ fn a_cap_hit_in_the_shared_chain_is_undecided_for_every_carrier_below_it() {
         "{seen:?}"
     );
     assert!(!seen.contains(&Some(QueryAnswer::No)), "{seen:?}");
+}
+
+#[test]
+fn query_base_shares_plain_tables_and_matches_single_query_answers() {
+    let ls = composable_around_a_carrier();
+    let specs = [
+        root_mark(),
+        rule_mark(),
+        changed(&[2]),
+        changed(&[3]),
+        changed(&[4]),
+        changed(&[1, 4]),
+        changed(&[]),
+    ];
+    let base = QueryBase::new(&ls, QueryCaps::default(), &Interrupt::never()).unwrap();
+    let members: Vec<_> = specs
+        .iter()
+        .map(|s| base.build_query(s, &Interrupt::never()).unwrap())
+        .collect();
+    let alone_built: Vec<_> = specs
+        .iter()
+        .map(|s| build_marked_query(&ls, s, QueryCaps::default(), &Interrupt::never()).unwrap())
+        .collect();
+    for (i, (shared, alone)) in members.iter().zip(&alone_built).enumerate() {
+        assert_eq!(shared.table_bytes(), alone.table_bytes(), "query {i}");
+        assert_eq!(shared.carriers(), alone.carriers(), "query {i}");
+        assert_eq!(shared.refusal(), alone.refusal(), "query {i}");
+    }
+    let mut set = base.build_set(members);
+    let cached_after_set = base.cached_table_count();
+    assert!(
+        cached_after_set <= ls.len() * 2,
+        "shared base should reuse plain tables across all queries and QuerySet: {cached_after_set}"
+    );
+    let words: [&[u32]; 5] = [&[0], &[1], &[0, 0], &[1, 0], &[1, 1, 0]];
+    for w in words {
+        let got = set.answer(w, |_| true);
+        for (i, spec) in specs.iter().enumerate() {
+            let alone = with_query_screen(&ls, spec, QueryCaps::default(), |q| q.answer(w));
+            assert_eq!(got[i], Some(alone), "query {i}, word {w:?}");
+        }
+    }
+    assert_eq!(
+        base.cached_table_count(),
+        cached_after_set,
+        "answering words builds no new tables"
+    );
+
+    let cancel = Interrupt::from_poll(|| Some(super::InterruptReason::Cancelled));
+    assert_eq!(
+        QueryBase::new(&ls, QueryCaps::default(), &cancel).err(),
+        Some(super::InterruptReason::Cancelled)
+    );
+    assert_eq!(
+        base.build_query(&specs[0], &cancel).err(),
+        Some(super::InterruptReason::Cancelled)
+    );
+
+    let tiny = QueryCaps {
+        total_table_bytes: 1,
+        ..QueryCaps::default()
+    };
+    let refused_base = QueryBase::new(&ls, tiny, &Interrupt::never()).unwrap();
+    let refused_member = refused_base
+        .build_query(&changed(&[3]), &Interrupt::never())
+        .unwrap();
+    let mut refused_set = refused_base.build_set(vec![refused_member]);
+    assert!(matches!(
+        refused_set.answer(&[1], |_| true)[0],
+        Some(QueryAnswer::Undecided(_))
+    ));
+}
+
+#[test]
+fn answer_masked_skips_non_skip_queries_on_plain_no_and_keeps_skip_and_refused() {
+    let ls = layers();
+    let caps = QueryCaps::default();
+    let base = QueryBase::new(&ls, caps, &Interrupt::never()).unwrap();
+
+    // Word &[0] (`a`) is plain-no because P2 rewrites `a` -> `b`; word &[1] (`b`) is plain-yes.
+    let mut non_skip_set = base.build_set(vec![
+        base.build_query(&rule_mark(), &Interrupt::never()).unwrap(),
+        base.build_query(&root_mark(), &Interrupt::never()).unwrap(),
+    ]);
+    let skipped = non_skip_set.answer_masked(&[0], |_| true, true);
+    assert_eq!(skipped, vec![Some(QueryAnswer::No), Some(QueryAnswer::No)]);
+    assert_eq!(
+        non_skip_set.plain_stats().preimages,
+        0,
+        "plain trace is skipped when all wanted queries are non-skip on plain-no"
+    );
+    assert_eq!(non_skip_set.member(0).stats().preimages, 0);
+    assert_eq!(non_skip_set.member(1).stats().preimages, 0);
+
+    let yes_word = non_skip_set.answer_masked(&[1], |_| true, false);
+    assert_eq!(
+        yes_word,
+        vec![Some(QueryAnswer::Maybe), Some(QueryAnswer::Maybe)]
+    );
+    assert!(non_skip_set.member(0).stats().preimages > 0);
+
+    // A query with `changed_layers` (skip track) and a refused query keep exact behavior on plain-no.
+    let refused_caps = QueryCaps {
+        total_table_bytes: 1,
+        ..caps
+    };
+    let refused =
+        build_marked_query(&ls, &changed(&[2]), refused_caps, &Interrupt::never()).unwrap();
+    let mut mixed_set = base.build_set(vec![
+        base.build_query(&rule_mark(), &Interrupt::never()).unwrap(),
+        base.build_query(&changed(&[2]), &Interrupt::never())
+            .unwrap(),
+        refused,
+    ]);
+    let mixed = mixed_set.answer_masked(&[0], |_| true, true);
+    assert_eq!(mixed[0], Some(QueryAnswer::No));
+    assert_eq!(mixed_set.member(0).stats().preimages, 0);
+    assert_eq!(mixed[1], Some(QueryAnswer::Maybe));
+    assert!(
+        matches!(mixed[2], Some(QueryAnswer::Undecided(_))),
+        "{mixed:?}"
+    );
 }

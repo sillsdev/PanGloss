@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+use std::sync::Arc;
+
 use super::{
     minimise_pairs, mutated, LayerPool, Pair, ReduceCaps, ReduceMutation, ReducedLayer, TableLayer,
     NOSYM,
@@ -148,7 +150,7 @@ pub(crate) type ComposedOrder = (Vec<usize>, Vec<(usize, usize)>);
 const MAX_COMPOSED_COPIES: usize = 3;
 
 /// Layers in a repeated block (a unit of at most `MAX_UNIT` layers repeating back to back more than `MAX_COMPOSED_COPIES` times).
-fn in_repeated_block(tables: &[Option<&TableLayer>]) -> Vec<bool> {
+pub(super) fn in_repeated_block(tables: &[Option<&TableLayer>]) -> Vec<bool> {
     let n = tables.len();
     let mut ids: Vec<usize> = (0..n).collect();
     for i in 0..n {
@@ -191,7 +193,7 @@ impl<'l> LayerPool<'l> {
         }
         let tables: Vec<Option<&TableLayer>> = order
             .iter()
-            .map(|&id| match &self.reduced[id] {
+            .map(|&id| match &*self.reduced[id] {
                 ReducedLayer::Minimal(t) => Some(t),
                 _ => None,
             })
@@ -244,23 +246,35 @@ impl<'l> LayerPool<'l> {
 
     fn compose_pair(&mut self, a: usize, b: usize) -> Option<usize> {
         let (ReducedLayer::Minimal(first), ReducedLayer::Minimal(next)) =
-            (&self.reduced[a], &self.reduced[b])
+            (&*self.reduced[a], &*self.reduced[b])
         else {
             return None;
         };
-        let per_state = self.caps.compose_max_arcs_per_state;
-        if first.dense(per_state) || next.dense(per_state) {
-            return None;
-        }
         let weighed = self.weight[a] + self.weight[b];
-        let table = first.compose(next, step_caps(self.caps, weighed), self.mutation)?;
-        if table.size() * 100 > weighed * self.caps.compose_keep_percent || table.dense(per_state) {
-            return None;
-        }
+        let table = compose_tables(first, next, weighed, self.caps, self.mutation)?;
         let id = self.reduced.len();
-        self.reduced.push(ReducedLayer::Minimal(table));
+        self.reduced.push(Arc::new(ReducedLayer::Minimal(table)));
         self.eligible.push(false);
         self.weight.push(weighed);
         Some(id)
     }
+}
+
+/// Composes `first o next` and checks size and density caps against `weighed`.
+pub(super) fn compose_tables(
+    first: &TableLayer,
+    next: &TableLayer,
+    weighed: usize,
+    caps: ReduceCaps,
+    mutation: super::Mutation,
+) -> Option<TableLayer> {
+    let per_state = caps.compose_max_arcs_per_state;
+    if first.dense(per_state) || next.dense(per_state) {
+        return None;
+    }
+    let table = first.compose(next, step_caps(caps, weighed), mutation)?;
+    if table.size() * 100 > weighed * caps.compose_keep_percent || table.dense(per_state) {
+        return None;
+    }
+    Some(table)
 }
