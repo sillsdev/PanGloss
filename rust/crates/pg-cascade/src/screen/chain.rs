@@ -46,6 +46,7 @@ fn union(
     steps: &mut u64,
     fault: Option<ReduceMutation>,
     labels: &mut LabelTable,
+    raw: &mut ReduceScratch,
 ) -> Result<TokenNfa, Stop> {
     if a.is_empty() {
         return Ok(b.clone());
@@ -55,7 +56,6 @@ fn union(
     }
     let off_a = 1u32;
     let off_b = 1 + a.states() as u32;
-    let mut raw = ReduceScratch::default();
     raw.begin();
     // The new start state reaches both starts by epsilon; each side's states follow, shifted.
     raw.eps.extend([off_a, off_b]);
@@ -153,6 +153,7 @@ impl Screen {
         }
         let mut steps = 0u64;
         let out = self.run_marked(trace, &mut steps);
+        self.scratch.trim_excess(self.caps.max_bytes);
         self.stats.steps += steps;
         match out {
             Ok(true) => {
@@ -218,6 +219,7 @@ impl Screen {
             self.caps,
             held,
             steps,
+            &mut self.scratch.top,
         )? {
             return Ok(true);
         }
@@ -236,6 +238,7 @@ impl Screen {
                 self.caps,
                 held,
                 steps,
+                &mut self.scratch.top,
             ),
             Some(sites) => {
                 let through = self.step(mark.marked, u, steps)?;
@@ -246,6 +249,7 @@ impl Screen {
                     self.caps,
                     held,
                     steps,
+                    &mut self.scratch.top,
                 )
             }
         }
@@ -310,7 +314,8 @@ impl Screen {
         };
         #[cfg(not(test))]
         let fault = None;
-        let out = union(a, b, self.caps, steps, fault, &mut self.scratch.labels)?;
+        let super::Scratch { reduce, labels, .. } = &mut self.scratch;
+        let out = union(a, b, self.caps, steps, fault, labels, reduce)?;
         if *steps > self.caps.max_steps {
             return Err(ScreenReason::StepCap);
         }

@@ -96,6 +96,7 @@ pub mod chain;
 mod coreach;
 #[cfg(test)]
 mod coreach_tests;
+mod dense;
 mod fused;
 #[cfg(test)]
 mod fused_tests;
@@ -116,11 +117,18 @@ pub mod trace;
 #[cfg(test)]
 mod witness_tests;
 
+use dense::DenseIndex;
 use fused::FusedScratch;
 use table::{Table, EPS};
 
 /// Most cells of the dense node index of one pre-image.
 const DENSE_LIMIT: usize = 1 << 22;
+
+/// Retained dense cells kept across words without shrinking (4 MiB at 8 bytes/cell).
+const SOFT_DENSE_CELLS: usize = 1 << 19;
+
+/// Retained elements per scratch buffer kept across words without shrinking.
+const SOFT_BUF_ELEMS: usize = 1 << 16;
 
 /// Accounted bytes of one visited pair of a hash set or map.
 const PAIR_BYTES: u64 = 24;
@@ -254,9 +262,34 @@ pub(crate) enum Mutation {
 /// Why one word stopped.
 type Stop = ScreenReason;
 
-/// Scratch of one screen: the raw pre-image, its reduction and the dense node index. It is reused by every
-/// pre-image of every word and keeps nothing a later one reads: the index is all `u32::MAX` between
-/// pre-images (each one resets the cells it set), and every other buffer is cleared before it is filled.
+/// Buffers of [`top_writes_into`], kept by the screen so top-layer checks avoid per-state allocations.
+#[derive(Default)]
+pub(crate) struct TopScratch {
+    seen: FxHashSet<(u32, u32)>,
+    stack: Vec<(u32, u32)>,
+    next: Vec<(u32, u32)>,
+}
+
+impl TopScratch {
+    fn trim(&mut self, max_elems: usize) {
+        self.seen.clear();
+        if self.seen.capacity() > max_elems {
+            self.seen.shrink_to(max_elems);
+        }
+        trim_vec(&mut self.stack, max_elems);
+        trim_vec(&mut self.next, max_elems);
+    }
+}
+
+pub(super) fn trim_vec<T>(v: &mut Vec<T>, max_elems: usize) {
+    v.clear();
+    if v.capacity() > max_elems {
+        v.shrink_to(max_elems);
+    }
+}
+
+/// Scratch of one screen: the raw pre-image, its reduction and the stamped dense node index. Reused by
+/// every pre-image of every word and reset between pre-images (no semantic state survives a pre-image).
 pub(crate) struct Scratch {
     reduce: ReduceScratch,
     /// The set labels of the word being screened; cleared by `Screen::run` before each word.
@@ -267,30 +300,70 @@ pub(crate) struct Scratch {
     members: Vec<u32>,
     /// Per set of the table being read, its label in this word's table, or `u32::MAX`.
     tcache: Vec<u32>,
-    /// `dense[q * na + s]` is the node of `(q, s)`, or `u32::MAX`.
-    dense: Vec<u32>,
-    /// Most cells of the dense index; a pre-image over more cells uses the hash map.
-    dense_limit: usize,
+    dense: DenseIndex,
     nodes: Vec<(u32, u32)>,
     ids: FxHashMap<(u32, u32), u32>,
     /// The buffers of the fused last-layer search.
     fused: FusedScratch,
+    /// The buffers of the top-layer emptiness check.
+    top: TopScratch,
 }
 
 impl Default for Scratch {
     fn default() -> Self {
+        Self::with_dense_limit(DENSE_LIMIT)
+    }
+}
+
+impl Scratch {
+    #[cfg(test)]
+    pub(crate) fn with_dense_limit(limit: usize) -> Self {
         Scratch {
             reduce: ReduceScratch::default(),
             labels: LabelTable::default(),
             parts: Vec::new(),
             members: Vec::new(),
             tcache: Vec::new(),
-            dense: Vec::new(),
-            dense_limit: DENSE_LIMIT,
+            dense: DenseIndex::with_limit(limit),
             nodes: Vec::new(),
             ids: FxHashMap::default(),
             fused: FusedScratch::default(),
+            top: TopScratch::default(),
         }
+    }
+
+    #[cfg(not(test))]
+    fn with_dense_limit(limit: usize) -> Self {
+        Scratch {
+            reduce: ReduceScratch::default(),
+            labels: LabelTable::default(),
+            parts: Vec::new(),
+            members: Vec::new(),
+            tcache: Vec::new(),
+            dense: DenseIndex::with_limit(limit),
+            nodes: Vec::new(),
+            ids: FxHashMap::default(),
+            fused: FusedScratch::default(),
+            top: TopScratch::default(),
+        }
+    }
+
+    /// Shrinks buffers that grew past the high-water mark or `max_bytes` during a heavy word.
+    pub(crate) fn trim_excess(&mut self, max_bytes: u64) {
+        let dense_cap = ((max_bytes / DenseIndex::CELL_BYTES) as usize).min(SOFT_DENSE_CELLS);
+        self.dense.trim(dense_cap);
+        let buf_cap = ((max_bytes / 64) as usize).min(SOFT_BUF_ELEMS);
+        trim_vec(&mut self.parts, buf_cap);
+        trim_vec(&mut self.members, buf_cap);
+        trim_vec(&mut self.tcache, buf_cap);
+        trim_vec(&mut self.nodes, buf_cap);
+        self.ids.clear();
+        if self.ids.capacity() > buf_cap {
+            self.ids.shrink_to(buf_cap);
+        }
+        self.reduce.trim(buf_cap);
+        self.fused.trim(buf_cap);
+        self.top.trim(buf_cap);
     }
 }
 
@@ -308,27 +381,11 @@ fn preimage(
         return Ok(TokenNfa::empty());
     }
     let (nq, na) = (t.finals.len(), a.states());
-    let dense_cells = if nq * na <= scratch.dense_limit {
-        nq * na
-    } else {
-        0
-    };
-    if scratch.dense.len() < dense_cells {
-        scratch.dense.resize(dense_cells, u32::MAX);
-    }
-    #[cfg(test)]
-    assert!(
-        scratch.dense.iter().all(|&c| c == u32::MAX),
-        "a pre-image left cells in the dense index"
-    );
-    let out = product(t, a, caps, held, steps, fault, scratch, dense_cells);
-    // put back the cells this pre-image set, so the next one starts from an all-empty index
+    let dense_cells = scratch.dense.cells_for(nq, na);
     if dense_cells > 0 {
-        for &(q, s) in &scratch.nodes {
-            scratch.dense[q as usize * na + s as usize] = u32::MAX;
-        }
+        scratch.dense.begin(dense_cells);
     }
-    out
+    product(t, a, caps, held, steps, fault, scratch, dense_cells)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -360,13 +417,14 @@ fn product(
     } = scratch;
     let use_dense = dense_cells > 0;
     let node_bytes = NODE_BYTES + if use_dense { 0 } else { PAIR_BYTES };
-    let fixed = held + dense_cells as u64 * 4;
+    let fixed = held + dense_cells as u64 * DenseIndex::CELL_BYTES;
     let mut entry_bytes = 0u64;
     ids.clear();
     nodes.clear();
     nodes.push((t.start, 0));
     if use_dense {
-        dense[t.start as usize * na] = 0;
+        let inserted = dense.get_or_insert(t.start as usize * na, || 0);
+        debug_assert_eq!(inserted, 0);
     } else {
         ids.insert((t.start, 0), 0);
     }
@@ -390,12 +448,10 @@ fn product(
             let n = nodes.len() as u32;
             let nn = (to, s);
             if use_dense {
-                let slot = &mut dense[to as usize * na + s as usize];
-                if *slot == u32::MAX {
-                    *slot = n;
+                dense.get_or_insert(to as usize * na + s as usize, || {
                     nodes.push(nn);
-                }
-                *slot
+                    n
+                })
             } else {
                 *ids.entry(nn).or_insert_with(|| {
                     nodes.push(nn);
@@ -546,13 +602,16 @@ fn top_writes_into(
     caps: ScreenCaps,
     held: u64,
     steps: &mut u64,
+    top: &mut TopScratch,
 ) -> Result<bool, Stop> {
     if a.is_empty() {
         return Ok(false);
     }
     let held = held + a.bytes() + labels.bytes();
-    let mut seen: FxHashSet<(u32, u32)> = FxHashSet::default();
-    let mut stack = vec![(t.start, 0u32)];
+    let TopScratch { seen, stack, next } = top;
+    seen.clear();
+    stack.clear();
+    stack.push((t.start, 0u32));
     seen.insert((t.start, 0));
     while let Some((q, s)) = stack.pop() {
         if t.finals[q as usize] && a.finals[s as usize] {
@@ -564,7 +623,7 @@ fn top_writes_into(
         if held + seen.len() as u64 * (PAIR_BYTES + 8) > caps.max_bytes {
             return Err(ScreenReason::ByteCap);
         }
-        let mut next: Vec<(u32, u32)> = Vec::new();
+        next.clear();
         t.each_quiet_to(q, |to| next.push((to, s)));
         for &(label, s2) in a.row(s) {
             *steps += if labels.is_set(label) {
@@ -575,7 +634,7 @@ fn top_writes_into(
             *steps += t.each_target(q, labels, label, |to| next.push((to, s2)));
         }
         *steps += next.len() as u64 + 1;
-        for nn in next {
+        for &nn in next.iter() {
             if seen.insert(nn) {
                 stack.push(nn);
             }
@@ -811,6 +870,7 @@ impl Screen {
     /// Starts a run: zeroes every counter but `table_bytes` so the next words are counted alone, and holds each word's automata to `max_bytes` (never above the construction cap).
     pub fn begin_run(&mut self, max_bytes: Option<u64>) {
         self.caps.max_bytes = max_bytes.map_or(self.ceiling, |bytes| bytes.min(self.ceiling));
+        self.scratch.trim_excess(self.caps.max_bytes);
         self.stats = ScreenStats {
             table_bytes: self.stats.table_bytes,
             ..ScreenStats::default()
@@ -828,6 +888,7 @@ impl Screen {
         }
         let mut steps = 0u64;
         let out = self.run(word, &mut steps);
+        self.scratch.trim_excess(self.caps.max_bytes);
         self.stats.steps += steps + self.witness_steps;
         self.witness_steps = 0;
         match out {
@@ -903,6 +964,7 @@ impl Screen {
             self.caps,
             held,
             steps,
+            &mut self.scratch.top,
         )
     }
 
@@ -1002,6 +1064,7 @@ impl Screen {
             caps,
             self.stats.table_bytes,
             &mut spent,
+            &mut self.scratch.top,
         );
         self.witness_steps += spent;
         if matches!(hit, Ok(true)) {

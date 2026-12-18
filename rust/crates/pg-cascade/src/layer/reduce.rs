@@ -899,6 +899,27 @@ pub(crate) struct RefineBufs {
     merge: Vec<(u32, u32)>,
 }
 
+pub(super) fn trim_vec<T>(v: &mut Vec<T>, max_elems: usize) {
+    v.clear();
+    if v.capacity() > max_elems {
+        v.shrink_to(max_elems);
+    }
+}
+
+impl RefineBufs {
+    /// Clears and shrinks buffers whose capacity grew past `max_elems`.
+    pub(crate) fn trim(&mut self, max_elems: usize) {
+        trim_vec(&mut self.block, max_elems);
+        trim_vec(&mut self.next, max_elems);
+        trim_vec(&mut self.states, max_elems);
+        trim_vec(&mut self.arcs, max_elems);
+        trim_vec(&mut self.buf, max_elems);
+        trim_vec(&mut self.span, max_elems);
+        trim_vec(&mut self.sorted, max_elems);
+        trim_vec(&mut self.merge, max_elems);
+    }
+}
+
 /// Moore refinement of the live states: block ids (`u32::MAX` for a dead state, left in `bufs.block`) and their count,
 /// in at most `max_rounds` rounds. `push_arcs(q, out)` appends the `(symbol, target)` arcs of state
 /// `q`; block ids are ranks of the sorted signatures, so isomorphic automata get identical ids.

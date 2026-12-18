@@ -1,6 +1,6 @@
 //! The screen's token automaton (epsilon-free, flat rows, one set-labelled arc per target state) and the scratch that reduces a raw pre-image with epsilon arcs into one: `live_states` and `refine` passes over reused buffers.
 
-use super::{mutated, refine, LabelTable, Mutation, ReduceMutation, RefineBufs};
+use super::{mutated, refine, trim_vec, LabelTable, Mutation, ReduceMutation, RefineBufs};
 
 /// Which cap stopped a reduction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,6 +121,35 @@ impl ReduceScratch {
         self.arc_off.clear();
         self.arc_off.push(0);
         self.arcs.clear();
+    }
+
+    /// Clears and shrinks all reduction buffers whose capacity grew past `max_elems`.
+    pub(crate) fn trim(&mut self, max_elems: usize) {
+        trim_vec(&mut self.finals, max_elems);
+        trim_vec(&mut self.eps_off, max_elems);
+        trim_vec(&mut self.eps, max_elems);
+        trim_vec(&mut self.arc_off, max_elems);
+        trim_vec(&mut self.arcs, max_elems);
+        trim_vec(&mut self.start_of, max_elems);
+        trim_vec(&mut self.fill, max_elems);
+        trim_vec(&mut self.rev, max_elems);
+        trim_vec(&mut self.live, max_elems);
+        trim_vec(&mut self.stack, max_elems);
+        trim_vec(&mut self.idx, max_elems);
+        trim_vec(&mut self.order, max_elems);
+        trim_vec(&mut self.mark, max_elems);
+        trim_vec(&mut self.row_finals, max_elems);
+        trim_vec(&mut self.row_off, max_elems);
+        trim_vec(&mut self.rows, max_elems);
+        trim_vec(&mut self.split, max_elems);
+        trim_vec(&mut self.all_live, max_elems);
+        self.refine.trim(max_elems);
+        trim_vec(&mut self.member_start, max_elems);
+        trim_vec(&mut self.members, max_elems);
+        trim_vec(&mut self.block_final, max_elems);
+        trim_vec(&mut self.merged_off, max_elems);
+        trim_vec(&mut self.merged, max_elems);
+        trim_vec(&mut self.number, max_elems);
     }
 
     /// Closes the node just pushed, sorting its epsilon row from `eps_from`; its arcs from `arcs_from` are one per target already.

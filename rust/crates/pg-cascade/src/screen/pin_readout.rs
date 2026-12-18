@@ -167,25 +167,30 @@ impl PinScreen {
             self.screen.caps,
             held_base,
             &mut steps,
+            &mut self.screen.scratch.top,
         ) {
             Ok(true) => {}
             Ok(false) => {
+                self.screen.scratch.trim_excess(self.screen.caps.max_bytes);
                 self.screen.stats.steps += steps - trace_steps;
                 self.screen.stats.no += 1;
                 return PinReadout::Empty;
             }
             Err(r) => {
+                self.screen.scratch.trim_excess(self.screen.caps.max_bytes);
                 self.screen.stats.steps += steps - trace_steps;
                 self.screen.stats.undecided += 1;
                 return PinReadout::Incomplete(r);
             }
         }
         let Some(last) = self.last_tagged else {
+            self.screen.scratch.trim_excess(self.screen.caps.max_bytes);
             self.screen.stats.steps += steps - trace_steps;
             self.screen.stats.yes += 1;
             return PinReadout::Complete(PinGroup::default());
         };
         let out = self.forward_collect(layers, &tr, last, held_base, &mut steps);
+        self.screen.scratch.trim_excess(self.screen.caps.max_bytes);
         self.screen.stats.steps += steps - trace_steps;
         match &out {
             PinReadout::Empty => self.screen.stats.no += 1,

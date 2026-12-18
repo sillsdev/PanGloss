@@ -188,10 +188,7 @@ fn the_dense_and_the_hash_index_give_the_same_pre_image() {
     let layers = [identity(), identity()];
     let table = Table::read(&layers[1], u64::MAX).unwrap();
     let run = |limit: usize, word: &[u32]| {
-        let mut scratch = Scratch {
-            dense_limit: limit,
-            ..Scratch::default()
-        };
+        let mut scratch = Scratch::with_dense_limit(limit);
         scratch.labels.begin_word(2, None);
         let mut steps = 0;
         let out = preimage(
@@ -214,6 +211,133 @@ fn the_dense_and_the_hash_index_give_the_same_pre_image() {
         );
         assert_eq!(dense.1, hashed.1, "the two indexes counted different steps");
     }
+}
+
+#[test]
+fn the_dense_stamped_index_and_hash_index_agree_across_wraparound_and_caps() {
+    // Mix epsilon moves, narrow arcs, and multiple states so pre-images visit sparse subsets of q x s.
+    let layer = nfa(
+        3,
+        &[false, false, true],
+        &[
+            (0, None, None, 1),
+            (0, Some(0), Some(1), 1),
+            (1, Some(1), Some(0), 2),
+            (1, Some(2), None, 2),
+            (2, Some(0), Some(0), 0),
+            (2, Some(2), Some(2), 2),
+        ],
+    );
+    let table = Table::read(&layer, u64::MAX).unwrap();
+    let mut dense_scratch = Scratch::with_dense_limit(DENSE_LIMIT);
+    dense_scratch.dense.set_stamp_for_test(u32::MAX - 2);
+    let mut hash_scratch = Scratch::with_dense_limit(0);
+
+    let words: &[&[u32]] = &[
+        &[1, 0, 2],
+        &[0; 25],
+        &[2, 1, 0, 1, 2],
+        &[1],
+        &[],
+        &[0, 1, 2, 0],
+    ];
+    for (idx, &word) in words.iter().enumerate() {
+        let nfa_w = TokenNfa::word(word);
+        // On idx == 1 (stamp reaches u32::MAX), trip StateCap mid-product before wrapping to 1 on idx == 2.
+        let cap = if idx == 1 {
+            ScreenCaps {
+                max_states: 2,
+                ..ScreenCaps::default()
+            }
+        } else {
+            ScreenCaps::default()
+        };
+        dense_scratch.labels.begin_word(3, None);
+        hash_scratch.labels.begin_word(3, None);
+        let mut dense_steps = 0;
+        let mut hash_steps = 0;
+        let dense_out = preimage(
+            &table,
+            &nfa_w,
+            cap,
+            0,
+            &mut dense_steps,
+            None,
+            &mut dense_scratch,
+        );
+        let hash_out = preimage(
+            &table,
+            &nfa_w,
+            cap,
+            0,
+            &mut hash_steps,
+            None,
+            &mut hash_scratch,
+        );
+        assert!(
+            dense_out == hash_out,
+            "word {idx} differed across stamped dense and hash index"
+        );
+        assert_eq!(
+            dense_steps, hash_steps,
+            "word {idx} step counts differed across stamped dense and hash index"
+        );
+    }
+}
+
+#[test]
+fn scratch_trim_excess_bounds_retained_capacity_and_preserves_correctness() {
+    let arcs: Vec<_> = (0..19).map(|i| (i, Some(0), Some(0), i + 1)).collect();
+    let layer = nfa(2, &[true; 20], &arcs);
+    let table = Table::read(&layer, u64::MAX).unwrap();
+    let mut scratch = Scratch::default();
+    scratch.labels.begin_word(2, None);
+    let mut steps = 0;
+    let big = preimage(
+        &table,
+        &TokenNfa::word(&[0; 200]),
+        ScreenCaps::default(),
+        0,
+        &mut steps,
+        None,
+        &mut scratch,
+    );
+    assert!(big.is_ok());
+    assert!(scratch.dense.capacity() >= 20 * 201);
+
+    scratch.trim_excess(20_000);
+    assert!(
+        scratch.dense.capacity() <= (20_000 / dense::DenseIndex::CELL_BYTES) as usize,
+        "dense capacity stayed at {}",
+        scratch.dense.capacity()
+    );
+
+    scratch.labels.begin_word(2, None);
+    let mut steps_reused = 0;
+    let reused = preimage(
+        &table,
+        &TokenNfa::word(&[0, 0]),
+        ScreenCaps::default(),
+        0,
+        &mut steps_reused,
+        None,
+        &mut scratch,
+    )
+    .unwrap();
+    let mut fresh = Scratch::default();
+    fresh.labels.begin_word(2, None);
+    let mut steps_fresh = 0;
+    let expected = preimage(
+        &table,
+        &TokenNfa::word(&[0, 0]),
+        ScreenCaps::default(),
+        0,
+        &mut steps_fresh,
+        None,
+        &mut fresh,
+    )
+    .unwrap();
+    assert!(reused == expected && steps_reused == steps_fresh);
 }
 
 #[test]
