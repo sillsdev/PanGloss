@@ -2,9 +2,13 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::config::{
-    choose_mixed_edits, counts_weight_variants, edit_tiers, read_types, split_types,
-    validate_counts_weights, validate_mixed_e1_pct, Config, CountsCfg, Part, Rng, Split,
-    DEFAULT_MIXED_E1_PCT, DEFAULT_MIXED_MAX_CANDIDATES, DEFAULT_WEIGHTS,
+    build_counts_doc, choose_mixed_edits, counts_weight_variants, edit_tiers, read_types,
+    split_types, validate_counts_weights, validate_mixed_e1_pct, Config, CountsCfg, DocJsonl, Part,
+    Rng, Split, DEFAULT_MIXED_E1_PCT, DEFAULT_MIXED_MAX_CANDIDATES, DEFAULT_WEIGHTS,
+};
+use super::doc::{
+    close_document_stats, doc_close_request, doc_open_requests, doc_step_request,
+    drive_document_stats, parse_doc_jsonl, split_doc_chunks, DOC_CHUNK_BYTES,
 };
 use super::report::{
     evaluate_mixed_verdict, paired_counts, render, screen_works, verdict, weights_verdicts,
@@ -15,7 +19,9 @@ use super::typos::{
     parse_real_typos, pick, qwerty_pool, se_pool, segment_typo, uniform_pool, units, Stream,
     OVERLAPS_OWN_SOURCES, SOUND_NEIGHBOURS,
 };
-use super::{keyboard_table, measure, Case, GrammarRow, MixedTiers, Tier};
+use super::{
+    build_suggest_request, keyboard_table, measure, Arm, Case, GrammarRow, MixedTiers, Tier,
+};
 
 #[test]
 fn speller_measure_harness_runs_on_the_fixture_grammar() {
@@ -1082,5 +1088,347 @@ fn mixed_mode_runs_on_fixture_grammar_asking_max_edits_2() {
         md.contains("### Mixed-tier edit2_offset verdicts (#1384)"),
         "{md}"
     );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn doc_jsonl_parsing_handles_valid_malformed_and_empty_targets() {
+    let valid = concat!(
+        "\n",
+        r#"{"docId":"d1","text":"kat tak","targets":["e\u0301k","kak"],"slice":" short "}"#,
+        "\n",
+        r#"{"docId":"d2","text":"tata","targets":[]}"#,
+        "\n",
+        r#"{"docId":"d3","text":"katat","targets":["","taka"],"slice":"  "}"#,
+        "\n",
+    );
+    let entries = parse_doc_jsonl(valid).expect("valid JSONL parses");
+    assert_eq!(entries.len(), 2, "empty-targets entry d2 is skipped");
+    assert_eq!(entries[0].doc_id, "d1");
+    assert_eq!(entries[0].text, "kat tak");
+    assert_eq!(entries[0].targets, vec!["\u{00E9}k", "kak"]);
+    assert_eq!(entries[0].slice.as_deref(), Some("short"));
+    assert_eq!(entries[1].doc_id, "d3");
+    assert_eq!(entries[1].targets, vec!["taka"]);
+    assert_eq!(entries[1].slice, None);
+
+    for bad in [
+        r#"{"docId":"d1","text":"kat"}"#,
+        r#"not json"#,
+        r#"{"docId":"","text":"kat","targets":["tak"]}"#,
+        &format!(
+            r#"{{"docId":"{}","text":"kat","targets":["tak"]}}"#,
+            "x".repeat(257)
+        ),
+    ] {
+        assert!(
+            parse_doc_jsonl(bad).is_err(),
+            "malformed line {bad:?} must fail"
+        );
+    }
+}
+
+#[test]
+fn doc_jsonl_env_var_parses_single_and_per_lang_and_validates() {
+    let dir = std::env::temp_dir().join(format!("speller-measure-doccfg-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let doc_a = dir.join("a.jsonl");
+    let doc_b = dir.join("b.jsonl");
+    std::fs::write(&doc_a, "").unwrap();
+    std::fs::write(&doc_b, "").unwrap();
+    let w = weights_file(&dir, "dw.toml", 0.2);
+
+    let cfg_from = |pairs: &[(&str, &str)]| {
+        let map: HashMap<&str, &str> = pairs.iter().copied().collect();
+        Config::from_lookup(|k| map.get(k).map(|v| (*v).to_string()))
+    };
+
+    let off = cfg_from(&[]);
+    assert_eq!(off.counts.doc_jsonl, DocJsonl::None);
+    assert_eq!(off.counts.doc_jsonl.path_for("tam", "tam"), None);
+
+    let single = cfg_from(&[("SPELLER_MEASURE_DOC_JSONL", doc_a.to_str().unwrap())]);
+    assert_eq!(
+        single.counts.doc_jsonl.path_for("tam", "tam"),
+        Some(doc_a.as_path())
+    );
+    assert_eq!(
+        single.counts.doc_jsonl.path_for("swh", "swh"),
+        Some(doc_a.as_path())
+    );
+
+    let by_lang_val = format!("tam={},swh={}", doc_a.display(), doc_b.display());
+    let by_lang = cfg_from(&[
+        ("SPELLER_MEASURE_DOC_JSONL", &by_lang_val),
+        ("SPELLER_MEASURE_WEIGHTS", w.to_str().unwrap()),
+    ]);
+    assert_eq!(
+        by_lang.counts.doc_jsonl.path_for("tam", "tam"),
+        Some(doc_a.as_path())
+    );
+    assert_eq!(
+        by_lang.counts.doc_jsonl.path_for("swh-clean", "swh"),
+        Some(doc_b.as_path())
+    );
+    assert_eq!(by_lang.counts.doc_jsonl.path_for("sme", "sme"), None);
+    validate_counts_weights(&by_lang.counts);
+
+    let missing = cfg_from(&[("SPELLER_MEASURE_DOC_JSONL", "/no/such/file.jsonl")]);
+    assert!(std::panic::catch_unwind(|| validate_counts_weights(&missing.counts)).is_err());
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn document_stats_open_step_close_framing_handles_steps_chunking_cap_and_close() {
+    let single = doc_open_requests("d1", "kat tak");
+    assert_eq!(single.len(), 1);
+    assert_eq!(single[0]["op"], "documentStats");
+    assert_eq!(single[0]["documentId"], "d1");
+    assert_eq!(single[0]["replace"], "kat tak");
+
+    let big_word = "kat ".repeat((DOC_CHUNK_BYTES / 4) + 50);
+    let chunks = split_doc_chunks(&big_word, DOC_CHUNK_BYTES);
+    assert!(chunks.len() >= 2);
+    assert_eq!(chunks.concat(), big_word);
+    assert!(chunks[0].ends_with(' '));
+    let multi = doc_open_requests("d1", &big_word);
+    assert_eq!(multi.len(), chunks.len());
+    assert_eq!(multi[0]["replace"], chunks[0]);
+    assert_eq!(multi[0]["maxChecks"], 0);
+    assert_eq!(multi[1]["edits"][0]["removed"], "");
+    assert_eq!(multi[1]["edits"][0]["added"], chunks[1]);
+    assert!(multi.last().unwrap().get("maxChecks").is_none());
+
+    assert_eq!(
+        doc_step_request("d1"),
+        serde_json::json!({"op":"documentStats","documentId":"d1","edits":[]})
+    );
+    assert_eq!(
+        doc_close_request("d1"),
+        serde_json::json!({"op":"documentStats","documentId":"d1","close":true})
+    );
+
+    // Multi-step pending -> complete.
+    let mut sent = Vec::new();
+    let mut call = 0usize;
+    drive_document_stats("d1", "kat tak", |req| {
+        sent.push(req);
+        call += 1;
+        match call {
+            1 => serde_json::json!({
+                "type": "result",
+                "open": true,
+                "coverage": {"state":"partial","reason":"pending","pendingTypes":2,"uncountedTypes":0,"checkedTypes":0}
+            }),
+            2 => serde_json::json!({
+                "type": "result",
+                "open": true,
+                "coverage": {"state":"partial","reason":"pending","pendingTypes":1,"uncountedTypes":0,"checkedTypes":1}
+            }),
+            _ => serde_json::json!({
+                "type": "result",
+                "open": true,
+                "coverage": {"state":"complete","reason":null,"pendingTypes":0,"uncountedTypes":0,"checkedTypes":2}
+            }),
+        }
+    })
+    .expect("multi-step completes");
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[0]["replace"], "kat tak");
+    assert_eq!(sent[1]["edits"], serde_json::json!([]));
+    assert_eq!(sent[2]["edits"], serde_json::json!([]));
+
+    // Cap refusal must fail loudly.
+    let cap_err = drive_document_stats("d1", "kat", |_| {
+        serde_json::json!({
+            "type": "result",
+            "open": true,
+            "usedBytes": 8388608,
+            "limits": {"maxBytes": 8388608},
+            "coverage": {"state":"partial","reason":"cap","pendingTypes":0,"uncountedTypes":1,"checkedTypes":0}
+        })
+    });
+    assert!(cap_err.unwrap_err().contains("cap"));
+
+    // Stall without progress must fail loudly.
+    let mut step_n = 0;
+    let stall_err = drive_document_stats("d1", "kat", |_| {
+        step_n += 1;
+        serde_json::json!({
+            "type": "result",
+            "open": true,
+            "coverage": {"state":"partial","reason":"pending","pendingTypes":1,"uncountedTypes":0,"checkedTypes":0}
+        })
+    });
+    assert!(stall_err.unwrap_err().contains("no progress"));
+    assert_eq!(step_n, 2);
+
+    // Close verifies open == false.
+    let mut closed = Vec::new();
+    close_document_stats("d1", |req| {
+        closed.push(req);
+        serde_json::json!({"type": "result", "open": false})
+    })
+    .expect("close succeeds");
+    assert_eq!(closed.len(), 1);
+    assert_eq!(closed[0]["close"], true);
+
+    let bad_close = close_document_stats(
+        "d1",
+        |_| serde_json::json!({"type": "error", "code": "bad_request", "message": "boom"}),
+    );
+    assert!(bad_close.unwrap_err().contains("boom"));
+}
+
+#[test]
+fn ask_arm_includes_document_id_only_when_arm_uses_document() {
+    let cfg = Config::from_lookup(|_| None);
+    let bare = Arm {
+        baseline: false,
+        table: None,
+        counts: None,
+        weights: None,
+        use_document: false,
+    };
+    let doc_arm = Arm {
+        baseline: false,
+        table: None,
+        counts: None,
+        weights: Some(PathBuf::from("dw.toml")),
+        use_document: true,
+    };
+
+    let bare_req = build_suggest_request(&bare, "kxt", 1, &cfg, Some("d1"));
+    assert!(
+        bare_req.get("documentId").is_none(),
+        "bare arm must omit documentId: {bare_req}"
+    );
+
+    let doc_req = build_suggest_request(&doc_arm, "kxt", 1, &cfg, Some("d1"));
+    assert_eq!(doc_req["documentId"], "d1");
+
+    let doc_none = build_suggest_request(&doc_arm, "kxt", 1, &cfg, None);
+    assert!(doc_none.get("documentId").is_none());
+}
+
+fn dw_weights_file(dir: &Path, name: &str, units_per_nat: f64, doc_weight: f64) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join(name);
+    std::fs::write(
+        &path,
+        format!("format = \"pangloss-suggest-weights/v1\"\nlanguage = \"default\"\n[edit]\nsub = 1.0\nins = 1.0\ndel = 1.0\ntrans = 1.0\n[variant]\ncase = 0.0\ndiacritic = 0.0\nscript = 0.0\n[tier]\nedit1_offset = 0.0\nedit2_offset = 101.0\n[wordlist]\nvouched_cost_scale = 0.0\n[frequency]\nunits_per_nat = {units_per_nat}\ndocument_weight = {doc_weight}\n[keyboard]\nscale = 1.0\n"),
+    )
+    .unwrap();
+    path
+}
+
+#[test]
+fn doc_jsonl_end_to_end_runs_on_fixture_with_weights_verdicts() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let grammar = data.join("tests/data/speller_measure_fixture.xml");
+    let dir = std::env::temp_dir().join(format!("speller-measure-doc-e2e-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let jsonl = dir.join("docs.jsonl");
+    std::fs::write(
+        &jsonl,
+        concat!(
+            r#"{"docId":"d1","text":"kat kat tata","targets":["tak","kak"],"slice":"short"}"#,
+            "\n",
+            r#"{"docId":"d2","text":"taka taka katat","targets":["kat","tata"],"slice":"long"}"#,
+            "\n",
+            r#"{"docId":"d-empty","text":"kat","targets":[]}"#,
+            "\n",
+        ),
+    )
+    .unwrap();
+
+    let counts_doc = build_counts_doc(
+        &grammar,
+        &read_types(&data.join("tests/data/speller_measure_fixture_types.txt")),
+        &dir,
+        "fixture",
+    );
+    let cfg = Config {
+        accepted_words: 4,
+        min_len: 3,
+        max_len: 14,
+        timeout_ms: 5000,
+        seed: 7,
+        baseline: false,
+        keyboard: None,
+        table: false,
+        unit_table: false,
+        edit_one: true,
+        edit_two: false,
+        mixed: true,
+        mixed_e1_pct: DEFAULT_MIXED_E1_PCT,
+        max_candidates: 20_000,
+        counts: CountsCfg {
+            counts_from: Some(counts_doc),
+            dir: Some(dir.clone()),
+            weights: vec![
+                dw_weights_file(&dir, "dw-0.toml", 0.2, 0.0),
+                dw_weights_file(&dir, "dw-0.5.toml", 0.2, 0.5),
+            ],
+            counts_table: true,
+            doc_jsonl: DocJsonl::Single(jsonl),
+            ..CountsCfg::default()
+        },
+    };
+    let rows = measure(
+        "fixture",
+        &grammar,
+        None,
+        &cfg,
+        uniform_pool,
+        &[Stream::Uniform],
+        None,
+        "swh",
+    );
+    // Two slices (long, short), each with bare + 3 counts/doc arms (default, dw-0, dw-0.5).
+    for pop in ["long", "short"] {
+        let bare = rows
+            .iter()
+            .find(|r| r.population == pop && r.counts.is_none())
+            .unwrap_or_else(|| panic!("bare row missing for {pop}"));
+        let doc_arms: Vec<_> = rows
+            .iter()
+            .filter(|r| r.population == pop && r.counts.is_some())
+            .collect();
+        assert_eq!(doc_arms.len(), 3, "default + two dw weights ({pop})");
+        assert!(doc_arms.iter().all(|r| r.e1.n == bare.e1.n && r.e1.n > 0));
+        assert!(doc_arms.iter().all(|r| {
+            r.mixed.as_ref().unwrap().overall.n == bare.mixed.as_ref().unwrap().overall.n
+        }));
+    }
+    for r in &rows {
+        assert!(screen_works(r, cfg.edit_one, cfg.edit_two));
+    }
+    let md = render(&rows, &cfg);
+    assert!(md.contains("## Counts against none (#1389)"), "{md}");
+    assert!(md.contains("## Weights verdicts (#1384)"), "{md}");
+    assert!(md.contains("weights dw-0.5.toml"), "{md}");
+    assert!(md.contains("(short words)"), "{md}");
+    assert!(md.contains("(long words)"), "{md}");
+
+    // Deterministic across runs with the same seed.
+    let rows2 = measure(
+        "fixture",
+        &grammar,
+        None,
+        &cfg,
+        uniform_pool,
+        &[Stream::Uniform],
+        None,
+        "swh",
+    );
+    let sig = |rs: &[GrammarRow]| -> Vec<_> {
+        rs.iter()
+            .map(|r| (r.population.clone(), r.counts.clone(), r.e1.n, r.e1.top1))
+            .collect()
+    };
+    assert_eq!(sig(&rows), sig(&rows2));
+
     std::fs::remove_dir_all(&dir).ok();
 }

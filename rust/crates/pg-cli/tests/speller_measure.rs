@@ -1,6 +1,6 @@
 //! Speller 1.0 measurement (#1059): typo recall, latency, incomplete and screen rejection rate per grammar, counts and timings only.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -11,6 +11,8 @@ use unicode_normalization::UnicodeNormalization;
 
 #[path = "speller_measure/config.rs"]
 mod config;
+#[path = "speller_measure/doc.rs"]
+mod doc;
 #[path = "speller_measure/report.rs"]
 mod report;
 #[cfg(test)]
@@ -24,6 +26,7 @@ use config::{
     edit_tiers, read_types, split_types, validate_counts_weights, validate_mixed_e1_pct, Config,
     Part, Rng, DEFAULT_WEIGHTS,
 };
+use doc::{close_document_stats, drive_document_stats, read_doc_jsonl, DocEntry};
 use report::{load_one_minute, out_dir, pct, render, screen_works};
 use typos::{
     default_layout, is_word_text, keyboard_pool, osa, own_swaps, real_typos_from_env,
@@ -122,6 +125,7 @@ struct Serve {
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
     next_id: u64,
+    has_document_stats: bool,
 }
 
 impl Serve {
@@ -141,11 +145,15 @@ impl Serve {
         stdout.read_line(&mut ready).unwrap();
         let v: Value = serde_json::from_str(&ready).unwrap_or_else(|_| panic!("ready line"));
         assert_eq!(v["type"], "ready", "serve did not start: {}", v["code"]);
+        let has_document_stats = v["capabilities"]
+            .as_array()
+            .is_some_and(|caps| caps.iter().any(|c| c == "documentStats"));
         let mut serve = Serve {
             child,
             stdin,
             stdout,
             next_id: 0,
+            has_document_stats,
         };
         // A suggest never waits for the background build; a `screen` request does.
         serve.ask(json!({"op": "screen", "words": ["a"]}));
@@ -294,6 +302,8 @@ struct Arm {
     counts: Option<PathBuf>,
     /// A weights file the arm's requests name.
     weights: Option<PathBuf>,
+    /// Whether this arm opens `documentStats` documents and passes `documentId` (#1339).
+    use_document: bool,
 }
 
 /// Counts one answer into the tier of its arm; panics immediately on a `serve` error reply.
@@ -407,15 +417,14 @@ fn make_case_typo(
     TypoOutcome::Skipped
 }
 
-/// Sends one `suggest` request to `arm_serve` and returns `(response, elapsed_ms)`.
-fn ask_arm(
-    arm_serve: &mut Serve,
+/// Builds a `suggest` request for `arm`, including `documentId` only when `arm.use_document` is true.
+fn build_suggest_request(
     arm: &Arm,
     typo: &str,
     max_edits: u64,
     cfg: &Config,
-) -> (Value, f64) {
-    let started = Instant::now();
+    doc_id: Option<&str>,
+) -> Value {
     let mut req = json!({
         "op": "suggest",
         "word": typo,
@@ -435,9 +444,87 @@ fn ask_arm(
     if let Some(weights) = &arm.weights {
         req["suggestWeightsPath"] = json!(weights.to_string_lossy());
     }
+    if arm.use_document {
+        if let Some(id) = doc_id {
+            req["documentId"] = json!(id);
+        }
+    }
+    req
+}
+
+/// Sends one `suggest` request to `arm_serve` and returns `(response, elapsed_ms)`.
+fn ask_arm(
+    arm_serve: &mut Serve,
+    arm: &Arm,
+    typo: &str,
+    max_edits: u64,
+    cfg: &Config,
+    doc_id: Option<&str>,
+) -> (Value, f64) {
+    let req = build_suggest_request(arm, typo, max_edits, cfg, doc_id);
+    let started = Instant::now();
     let a = arm_serve.ask(req);
     let ms = started.elapsed().as_secs_f64() * 1000.0;
     (a, ms)
+}
+
+/// Accumulates one batch of `cases` into existing `tiers` for each arm, optionally scoped to `doc_id`.
+#[allow(clippy::too_many_arguments)]
+fn run_tier_into(
+    serve: &mut Serve,
+    arm_serves: &mut [Serve],
+    cases: &[Case],
+    stream: Stream,
+    typist: &Typist,
+    edits: u64,
+    arms: &[Arm],
+    cfg: &Config,
+    rng: &mut Rng,
+    alphabet: &[String],
+    pool: SubstitutionPool,
+    doc_id: Option<&str>,
+    tiers: &mut [Tier],
+    asked: &mut usize,
+) {
+    for case in cases {
+        let tag = case.recorded.as_ref().map(|(_, t)| t.clone());
+        let typo = match make_case_typo(serve, case, stream, typist, edits, rng, alphabet, pool) {
+            TypoOutcome::Typo(t) => t,
+            TypoOutcome::NoSwap => {
+                tiers.iter_mut().for_each(|t| t.no_swap += 1);
+                continue;
+            }
+            TypoOutcome::Skipped => continue,
+        };
+        // The arms alternate who goes first, so load drift and warm-up fall on both equally.
+        *asked += 1;
+        if (*asked).is_multiple_of(250) {
+            println!(
+                "progress: {} edits {edits}: {} typos asked",
+                stream.name(),
+                *asked
+            );
+        }
+        let mut order: Vec<usize> = (0..arms.len()).collect();
+        order.rotate_left(*asked % arms.len());
+        for i in order {
+            let (a, ms) = ask_arm(&mut arm_serves[i], &arms[i], &typo, edits, cfg, doc_id);
+            if arms[i].use_document && doc_id.is_some() {
+                assert_eq!(
+                    a["documentCoverage"], "complete",
+                    "suggest did not report complete coverage for {doc_id:?}"
+                );
+            }
+            record(
+                &mut tiers[i],
+                &a,
+                ms,
+                &case.original,
+                tag.as_deref(),
+                *asked,
+            );
+        }
+    }
 }
 
 /// One tier per arm. Every typo is asked once per arm, in arm order, before the next typo is made.
@@ -457,40 +544,19 @@ fn run_tier(
 ) -> Vec<Tier> {
     let mut tiers: Vec<Tier> = arms.iter().map(|_| Tier::new()).collect();
     let mut asked = 0;
-    for case in cases {
-        let tag = case.recorded.as_ref().map(|(_, t)| t.clone());
-        let typo = match make_case_typo(serve, case, stream, typist, edits, rng, alphabet, pool) {
-            TypoOutcome::Typo(t) => t,
-            TypoOutcome::NoSwap => {
-                tiers.iter_mut().for_each(|t| t.no_swap += 1);
-                continue;
-            }
-            TypoOutcome::Skipped => continue,
-        };
-        // The arms alternate who goes first, so load drift and warm-up fall on both equally.
-        asked += 1;
-        if asked % 250 == 0 {
-            println!(
-                "progress: {} edits {edits}: {asked} typos asked",
-                stream.name()
-            );
-        }
-        let mut order: Vec<usize> = (0..arms.len()).collect();
-        order.rotate_left(asked % arms.len());
-        for i in order {
-            let (a, ms) = ask_arm(&mut arm_serves[i], &arms[i], &typo, edits, cfg);
-            record(&mut tiers[i], &a, ms, &case.original, tag.as_deref(), asked);
-        }
-    }
+    run_tier_into(
+        serve, arm_serves, cases, stream, typist, edits, arms, cfg, rng, alphabet, pool, None,
+        &mut tiers, &mut asked,
+    );
     for tier in &mut tiers {
         tier.latencies_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
     }
     tiers
 }
 
-/// Mixed 1- and 2-edit typos asked at `maxEdits=2` across all arms, partitioned deterministically per target (#1384).
+/// Accumulates mixed 1- and 2-edit typos into existing `mixed` slices, optionally scoped to `doc_id` (#1384).
 #[allow(clippy::too_many_arguments)]
-fn run_mixed_tier(
+fn run_mixed_tier_into(
     serve: &mut Serve,
     arm_serves: &mut [Serve],
     cases: &[Case],
@@ -501,12 +567,10 @@ fn run_mixed_tier(
     rng: &mut Rng,
     alphabet: &[String],
     pool: SubstitutionPool,
-) -> Vec<MixedTiers> {
-    let mut mixed: Vec<MixedTiers> = arms
-        .iter()
-        .map(|_| MixedTiers::new(cfg.mixed_e1_pct))
-        .collect();
-    let mut asked = 0;
+    doc_id: Option<&str>,
+    mixed: &mut [MixedTiers],
+    asked: &mut usize,
+) {
     for case in cases {
         let tag = case.recorded.as_ref().map(|(_, t)| t.clone());
         let (true_edits, typo) = match &case.recorded {
@@ -535,7 +599,7 @@ fn run_mixed_tier(
                 ) {
                     TypoOutcome::Typo(t) => (target_edits, t),
                     TypoOutcome::NoSwap => {
-                        for m in &mut mixed {
+                        for m in mixed.iter_mut() {
                             m.overall.no_swap += 1;
                             if target_edits == 1 {
                                 m.e1_at_max2.no_swap += 1;
@@ -549,30 +613,61 @@ fn run_mixed_tier(
                 }
             }
         };
-        asked += 1;
-        if asked % 250 == 0 {
-            println!("progress: {} mixed: {asked} typos asked", stream.name());
+        *asked += 1;
+        if (*asked).is_multiple_of(250) {
+            println!("progress: {} mixed: {} typos asked", stream.name(), *asked);
         }
         let mut order: Vec<usize> = (0..arms.len()).collect();
-        order.rotate_left(asked % arms.len());
+        order.rotate_left(*asked % arms.len());
         for i in order {
-            let (a, ms) = ask_arm(&mut arm_serves[i], &arms[i], &typo, 2, cfg);
+            let (a, ms) = ask_arm(&mut arm_serves[i], &arms[i], &typo, 2, cfg, doc_id);
+            if arms[i].use_document && doc_id.is_some() {
+                assert_eq!(
+                    a["documentCoverage"], "complete",
+                    "suggest did not report complete coverage for {doc_id:?}"
+                );
+            }
             record(
                 &mut mixed[i].overall,
                 &a,
                 ms,
                 &case.original,
                 tag.as_deref(),
-                asked,
+                *asked,
             );
             let sub = if true_edits == 1 {
                 &mut mixed[i].e1_at_max2
             } else {
                 &mut mixed[i].e2_at_max2
             };
-            record(sub, &a, ms, &case.original, tag.as_deref(), asked);
+            record(sub, &a, ms, &case.original, tag.as_deref(), *asked);
         }
     }
+}
+
+/// Mixed 1-edit and 2-edit typos asked at `maxEdits=2` across all arms, partitioned deterministically per target (#1384).
+#[allow(clippy::too_many_arguments)]
+fn run_mixed_tier(
+    serve: &mut Serve,
+    arm_serves: &mut [Serve],
+    cases: &[Case],
+    stream: Stream,
+    typist: &Typist,
+    arms: &[Arm],
+    cfg: &Config,
+    rng: &mut Rng,
+    alphabet: &[String],
+    pool: SubstitutionPool,
+) -> Vec<MixedTiers> {
+    let mut mixed: Vec<MixedTiers> = arms
+        .iter()
+        .map(|_| MixedTiers::new(cfg.mixed_e1_pct))
+        .collect();
+    let mut asked = 0;
+    run_mixed_tier_into(
+        serve, arm_serves, cases, stream, typist, arms, cfg, rng, alphabet, pool, None, &mut mixed,
+        &mut asked,
+    );
     for m in &mut mixed {
         for t in [&mut m.overall, &mut m.e1_at_max2, &mut m.e2_at_max2] {
             t.latencies_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
@@ -630,6 +725,179 @@ fn probe_suggest_options(
     );
 }
 
+struct SelectedDoc {
+    doc_id: String,
+    text: String,
+    targets: Vec<String>,
+    slice: Option<String>,
+}
+
+struct DocSelection {
+    groups: Vec<(String, Vec<SelectedDoc>)>,
+    accepted: Vec<(String, bool)>,
+}
+
+/// Selects accepted target words per document from `path` up to `cfg.accepted_words`, preserving deterministic `rng` order.
+fn select_doc_groups(
+    name: &str,
+    path: &Path,
+    serve: &mut Serve,
+    cfg: &Config,
+    real_only_targets: Option<&HashSet<String>>,
+    rng: &mut Rng,
+) -> DocSelection {
+    let mut entries: Vec<DocEntry> = read_doc_jsonl(path).unwrap_or_else(|e| panic!("{name}: {e}"));
+    for i in (1..entries.len()).rev() {
+        entries.swap(i, rng.below(i + 1));
+    }
+    let mut selected = Vec::new();
+    let mut accepted = Vec::new();
+    for entry in entries {
+        if accepted.len() >= cfg.accepted_words {
+            break;
+        }
+        let mut seen = HashSet::new();
+        let mut cands: Vec<String> = entry
+            .targets
+            .into_iter()
+            .filter(|w| (cfg.min_len..=cfg.max_len).contains(&units(w).len()) && is_word_text(w))
+            .filter(|w| real_only_targets.is_none_or(|set| set.contains(w)))
+            .filter(|w| seen.insert(w.clone()))
+            .collect();
+        for i in (1..cands.len()).rev() {
+            cands.swap(i, rng.below(i + 1));
+        }
+        let mut got = Vec::new();
+        for batch in cands.chunks(64) {
+            if accepted.len() + got.len() >= cfg.accepted_words {
+                break;
+            }
+            for (w, ok) in batch.iter().zip(serve.accepted(batch)) {
+                if ok && accepted.len() + got.len() < cfg.accepted_words {
+                    got.push(w.clone());
+                }
+            }
+        }
+        if !got.is_empty() {
+            accepted.extend(got.iter().map(|w| (w.clone(), true)));
+            selected.push(SelectedDoc {
+                doc_id: entry.doc_id,
+                text: entry.text,
+                targets: got,
+                slice: entry.slice,
+            });
+        }
+    }
+    assert!(
+        !selected.is_empty(),
+        "{name}: doc JSONL {} yielded 0 accepted targets",
+        path.display()
+    );
+    let any_sliced = selected.iter().any(|d| d.slice.is_some());
+    let groups = if any_sliced {
+        let mut by_slice: BTreeMap<String, Vec<SelectedDoc>> = BTreeMap::new();
+        for d in selected {
+            let key = d.slice.as_deref().unwrap_or("unsliced").to_string();
+            by_slice.entry(key).or_default().push(d);
+        }
+        by_slice.into_iter().collect()
+    } else {
+        vec![(String::new(), selected)]
+    };
+    DocSelection { groups, accepted }
+}
+
+/// Filters `real` misspellings to targets inside `doc`, deterministically shuffled and capped at `remaining_cap`.
+fn doc_real_cases(
+    doc: &SelectedDoc,
+    real: Option<&[RealTypo]>,
+    cfg: &Config,
+    rng: &mut Rng,
+    remaining_cap: usize,
+) -> Vec<Case> {
+    let Some(list) = real else {
+        return Vec::new();
+    };
+    if remaining_cap == 0 {
+        return Vec::new();
+    }
+    let targets: HashSet<&str> = doc.targets.iter().map(String::as_str).collect();
+    let mut seen_pairs = HashSet::new();
+    let mut pairs: Vec<&RealTypo> = list
+        .iter()
+        .filter(|r| (cfg.min_len..=cfg.max_len).contains(&units(&r.correct).len()))
+        .filter(|r| {
+            let nfc: String = r.correct.nfc().collect();
+            targets.contains(nfc.as_str())
+        })
+        .filter(|r| seen_pairs.insert((r.typo.clone(), r.correct.clone())))
+        .collect();
+    for i in (1..pairs.len()).rev() {
+        pairs.swap(i, rng.below(i + 1));
+    }
+    pairs.truncate(remaining_cap);
+    pairs
+        .into_iter()
+        .map(|r| Case {
+            original: r.correct.nfc().collect(),
+            recorded: Some((r.typo.clone(), r.tag.clone())),
+        })
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_arm_rows(
+    rows: &mut Vec<GrammarRow>,
+    name: &str,
+    stream: Stream,
+    population: &str,
+    arms: &[Arm],
+    e1s: Vec<Tier>,
+    e2s: Vec<Tier>,
+    mixeds: Vec<Option<MixedTiers>>,
+    accepted_corpus: usize,
+    accepted_stem: usize,
+    load_start: &str,
+) {
+    for (((arm, e1), e2), mixed) in arms.iter().zip(e1s).zip(e2s).zip(mixeds) {
+        for (label, t) in [("E1", &e1), ("E2", &e2)] {
+            println!(
+                "{name} {} {label}: screen unavailable {} of {} at request positions {:?}",
+                stream.label(),
+                t.unavailable_at.len(),
+                t.n,
+                t.unavailable_at
+                    .iter()
+                    .take(5)
+                    .chain(t.unavailable_at.iter().rev().take(2))
+                    .collect::<Vec<_>>()
+            );
+        }
+        rows.push(GrammarRow {
+            name: name.to_string(),
+            stream,
+            baseline: arm.baseline,
+            table: arm.table.as_ref().map(|(_, source)| source.clone()),
+            counts: (arm.counts.is_some() || arm.use_document).then(|| {
+                arm.weights
+                    .as_ref()
+                    .and_then(|w| w.file_name())
+                    .map_or(DEFAULT_WEIGHTS.to_string(), |f| {
+                        format!("weights {}", f.to_string_lossy())
+                    })
+            }),
+            population: population.to_string(),
+            accepted_corpus,
+            accepted_stem,
+            e1,
+            e2,
+            mixed,
+            load_start: load_start.to_string(),
+            load_end: load_one_minute(),
+        });
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn measure(
     name: &str,
@@ -643,16 +911,36 @@ fn measure(
 ) -> Vec<GrammarRow> {
     validate_counts_weights(&cfg.counts);
     validate_mixed_e1_pct(cfg.mixed_e1_pct);
+    let doc_jsonl_path = cfg.counts.doc_jsonl.path_for(name, lang);
+    if !cfg.counts.weights.is_empty() {
+        assert!(
+            cfg.counts.split.is_some()
+                || cfg.counts.counts_from.is_some()
+                || doc_jsonl_path.is_some(),
+            "{name}: SPELLER_MEASURE_WEIGHTS requires split, counts_from, or doc JSONL for this grammar"
+        );
+    }
+    // The recorded list is North Sami: it makes no sense against another language's lexicon.
+    let streams: Vec<Stream> = streams
+        .iter()
+        .copied()
+        .filter(|s| *s != Stream::Real || (lang == REAL_TYPO_LANG && real.is_some()))
+        .collect();
+    let streams = &streams[..];
     let split = cfg
         .counts
         .split
         .as_ref()
         .map(|p| split_types(&read_types(p), &cfg.counts));
-    let (mut corpus, mut stems) = match (&split, words_path) {
-        // Targets of a split come from its held-out words alone.
-        (Some(_), _) => (Vec::new(), Vec::new()),
-        (None, Some(p)) => (words_file(p), Vec::new()),
-        (None, None) => project_words(project),
+    let (mut corpus, mut stems) = if doc_jsonl_path.is_some() {
+        (Vec::new(), Vec::new())
+    } else {
+        match (&split, words_path) {
+            // Targets of a split come from its held-out words alone.
+            (Some(_), _) => (Vec::new(), Vec::new()),
+            (None, Some(p)) => (words_file(p), Vec::new()),
+            (None, None) => project_words(project),
+        }
     };
     let load_start = load_one_minute();
     let mut rng = Rng(cfg.seed);
@@ -674,57 +962,78 @@ fn measure(
     let mut accepted: Vec<(String, bool)> = Vec::new();
     // The accepted held-out words of each population, in the order drawn.
     let mut pools: Vec<(&str, Vec<String>)> = Vec::new();
-    if let Some(s) = &split {
-        for (label, list) in [("unseen", &s.unseen), ("seen", &s.seen)] {
+    let mut doc_groups: Vec<(String, Vec<SelectedDoc>)> = Vec::new();
+    if let Some(doc_path) = doc_jsonl_path {
+        let real_only_targets: Option<HashSet<String>> = if streams == [Stream::Real] {
+            real.map(|list| list.iter().map(|r| r.correct.nfc().collect()).collect())
+        } else {
+            None
+        };
+        let sel = select_doc_groups(
+            name,
+            doc_path,
+            &mut serve,
+            cfg,
+            real_only_targets.as_ref(),
+            &mut rng,
+        );
+        doc_groups = sel.groups;
+        accepted = sel.accepted;
+    } else {
+        if let Some(s) = &split {
+            for (label, list) in [("unseen", &s.unseen), ("seen", &s.seen)] {
+                let mut cands: Vec<String> = list
+                    .iter()
+                    .filter(|w| {
+                        (cfg.min_len..=cfg.max_len).contains(&units(w).len()) && is_word_text(w)
+                    })
+                    .cloned()
+                    .collect();
+                for i in (1..cands.len()).rev() {
+                    cands.swap(i, rng.below(i + 1));
+                }
+                let mut got = Vec::new();
+                for batch in cands.chunks(64) {
+                    if got.len() >= cfg.accepted_words {
+                        break;
+                    }
+                    for (w, ok) in batch.iter().zip(serve.accepted(batch)) {
+                        if ok && got.len() < cfg.accepted_words {
+                            got.push(w.clone());
+                        }
+                    }
+                }
+                accepted.extend(got.iter().map(|w| (w.clone(), true)));
+                println!(
+                    "{name}: split {label}: {} held-out words, {} drawn from them, {} accepted by the grammar",
+                    list.len(),
+                    cands.len(),
+                    got.len()
+                );
+                pools.push((label, got));
+            }
+        }
+        let mut seen = HashSet::new();
+        for (list, is_corpus) in [(&mut corpus, true), (&mut stems, false)] {
             let mut cands: Vec<String> = list
-                .iter()
+                .drain(..)
+                .map(|w| w.nfc().collect::<String>())
                 .filter(|w| {
                     (cfg.min_len..=cfg.max_len).contains(&units(w).len()) && is_word_text(w)
                 })
-                .cloned()
+                .filter(|w| seen.insert(w.clone()))
                 .collect();
             for i in (1..cands.len()).rev() {
                 cands.swap(i, rng.below(i + 1));
             }
-            let mut got = Vec::new();
             for batch in cands.chunks(64) {
-                if got.len() >= cfg.accepted_words {
+                if accepted.len() >= cfg.accepted_words {
                     break;
                 }
                 for (w, ok) in batch.iter().zip(serve.accepted(batch)) {
-                    if ok && got.len() < cfg.accepted_words {
-                        got.push(w.clone());
+                    if ok && accepted.len() < cfg.accepted_words {
+                        accepted.push((w.clone(), is_corpus));
                     }
-                }
-            }
-            accepted.extend(got.iter().map(|w| (w.clone(), true)));
-            println!(
-                "{name}: split {label}: {} held-out words, {} drawn from them, {} accepted by the grammar",
-                list.len(),
-                cands.len(),
-                got.len()
-            );
-            pools.push((label, got));
-        }
-    }
-    let mut seen = HashSet::new();
-    for (list, is_corpus) in [(&mut corpus, true), (&mut stems, false)] {
-        let mut cands: Vec<String> = list
-            .drain(..)
-            .map(|w| w.nfc().collect::<String>())
-            .filter(|w| (cfg.min_len..=cfg.max_len).contains(&units(w).len()) && is_word_text(w))
-            .filter(|w| seen.insert(w.clone()))
-            .collect();
-        for i in (1..cands.len()).rev() {
-            cands.swap(i, rng.below(i + 1));
-        }
-        for batch in cands.chunks(64) {
-            if accepted.len() >= cfg.accepted_words {
-                break;
-            }
-            for (w, ok) in batch.iter().zip(serve.accepted(batch)) {
-                if ok && accepted.len() < cfg.accepted_words {
-                    accepted.push((w.clone(), is_corpus));
                 }
             }
         }
@@ -742,13 +1051,6 @@ fn measure(
             serve.ask(json!({"op":"suggest","word":originals[0],"maxEdits":1,"timeoutMs":10000}));
         println!("{name}: warm-up screen state {}", warm["screen"]);
     }
-    // The recorded list is North Sami: it makes no sense against another language's lexicon.
-    let streams: Vec<Stream> = streams
-        .iter()
-        .copied()
-        .filter(|s| *s != Stream::Real || lang == REAL_TYPO_LANG)
-        .collect();
-    let streams = &streams[..];
     let typist = Typist {
         own: if streams.contains(&Stream::OwnPairs) {
             own_swaps(project)
@@ -818,34 +1120,32 @@ fn measure(
         ));
     };
     // One population per row group: the whole sample, or the held-out words with and without a training token.
-    let populations: Vec<(String, Vec<Case>, Vec<Case>)> = match &split {
-        None => {
-            let recorded = recorded_of(&|_| true, &mut serve);
-            record_edit_shares("all", &recorded);
-            vec![(String::new(), generated_of(&originals), recorded)]
+    let populations: Vec<(String, Vec<Case>, Vec<Case>)> = if doc_jsonl_path.is_some() {
+        Vec::new()
+    } else {
+        match &split {
+            None => {
+                let recorded = recorded_of(&|_| true, &mut serve);
+                record_edit_shares("all", &recorded);
+                vec![(String::new(), generated_of(&originals), recorded)]
+            }
+            Some(s) => [("unseen", &s.unseen), ("seen", &s.seen)]
+                .into_iter()
+                .map(|(label, words)| {
+                    let members: HashSet<&str> = words.iter().map(String::as_str).collect();
+                    let recorded = recorded_of(&|w| members.contains(w), &mut serve);
+                    let drawn = pools.iter().find(|(l, _)| *l == label).unwrap();
+                    record_edit_shares(label, &recorded);
+                    println!(
+                        "{name}: split {label}: {} generated targets, {} recorded targets",
+                        drawn.1.len(),
+                        recorded.len()
+                    );
+                    (label.to_string(), generated_of(&drawn.1), recorded)
+                })
+                .collect(),
         }
-        Some(s) => [("unseen", &s.unseen), ("seen", &s.seen)]
-            .into_iter()
-            .map(|(label, words)| {
-                let members: HashSet<&str> = words.iter().map(String::as_str).collect();
-                let recorded = recorded_of(&|w| members.contains(w), &mut serve);
-                let drawn = pools.iter().find(|(l, _)| *l == label).unwrap();
-                record_edit_shares(label, &recorded);
-                println!(
-                    "{name}: split {label}: {} generated targets, {} recorded targets",
-                    drawn.1.len(),
-                    recorded.len()
-                );
-                (label.to_string(), generated_of(&drawn.1), recorded)
-            })
-            .collect(),
     };
-    let streams: Vec<Stream> = streams
-        .iter()
-        .copied()
-        .filter(|s| *s != Stream::Real || real.is_some())
-        .collect();
-    let streams = &streams[..];
     // The `phonetic` request field exists only in an engine with the phonetic tiers; without it the baseline cannot be told from the main run, so it is skipped with a message and never fails.
     let baseline_ok = cfg.baseline
         && !originals.is_empty()
@@ -904,6 +1204,7 @@ fn measure(
         table: None,
         counts: None,
         weights: None,
+        use_document: false,
     }];
     if baseline_ok {
         arms.push(Arm {
@@ -911,6 +1212,7 @@ fn measure(
             table: None,
             counts: None,
             weights: None,
+            use_document: false,
         });
     }
     if cfg.table {
@@ -920,6 +1222,7 @@ fn measure(
                 table: Some(table),
                 counts: None,
                 weights: None,
+                use_document: false,
             }),
             None => println!(
                 "{name}: no table arm, there is no table for this keyboard (Tamil99 has none yet)"
@@ -935,9 +1238,11 @@ fn measure(
             )),
             counts: None,
             weights: None,
+            use_document: false,
         });
     }
-    if let Some(doc) = &counts_doc {
+    let has_doc = doc_jsonl_path.is_some();
+    if counts_doc.is_some() || has_doc {
         let table = if cfg.counts.counts_table {
             let t = keyboard_table(cfg, lang);
             if t.is_none() {
@@ -951,14 +1256,21 @@ fn measure(
             arms.push(Arm {
                 baseline: false,
                 table: table.clone(),
-                counts: Some(doc.clone()),
+                counts: counts_doc.clone(),
                 weights,
+                use_document: has_doc,
             });
         }
     }
     // One serve per arm, so no arm's word verdicts warm another's: a shared session lets whichever arm asks first pay for every verification and the rest read them from the verdict cache.
     let mut arm_serves: Vec<Serve> = arms.iter().map(|_| Serve::start(project)).collect();
     for (arm, arm_serve) in arms.iter().zip(&mut arm_serves) {
+        if arm.use_document {
+            assert!(
+                arm_serve.has_document_stats,
+                "{name}: serve binary does not advertise capability \"documentStats\" in ready"
+            );
+        }
         if let Some(doc) = &arm.counts {
             let loaded = arm_serve.ask(json!({"op":"morphemeStats","path":doc.to_string_lossy()}));
             assert_eq!(
@@ -992,100 +1304,220 @@ fn measure(
             );
         }
     }
+    let accepted_corpus = accepted.iter().filter(|(_, c)| *c).count();
+    let accepted_stem = accepted.iter().filter(|(_, c)| !*c).count();
     let mut rows = Vec::new();
-    for (population, generated, recorded) in &populations {
-        for (index, &stream) in streams.iter().enumerate() {
-            // Reseeded per stream so a stream's typos do not depend on which streams ran before it; every arm asks the same typos.
-            rng = Rng(cfg.seed ^ (index as u64 + 1).wrapping_mul(0x9E37_79B9));
-            let cases = if stream == Stream::Real {
-                recorded
-            } else {
-                generated
-            };
-            let e1s = run_tier(
-                &mut serve,
-                &mut arm_serves,
-                if cfg.edit_one { cases } else { &[] },
-                stream,
-                &typist,
-                1,
-                &arms,
-                cfg,
-                &mut rng,
-                &alphabet,
-                pool,
-            );
-            let e2s = run_tier(
-                &mut serve,
-                &mut arm_serves,
-                if cfg.edit_two { cases } else { &[] },
-                stream,
-                &typist,
-                2,
-                &arms,
-                cfg,
-                &mut rng,
-                &alphabet,
-                pool,
-            );
-            let mixeds: Vec<Option<MixedTiers>> = if cfg.mixed {
-                let mut mixed_rng = Rng(cfg.seed
-                    ^ (index as u64 + 1).wrapping_mul(0x9E37_79B9)
-                    ^ 0xA24B_AED4_963E_E407);
-                run_mixed_tier(
+    if has_doc {
+        for (population, docs) in &doc_groups {
+            let pop_accepted = docs.iter().map(|d| d.targets.len()).sum();
+            for (index, &stream) in streams.iter().enumerate() {
+                let stream_seed = cfg.seed ^ (index as u64 + 1).wrapping_mul(0x9E37_79B9);
+                let mut rng_e1 = Rng(stream_seed);
+                let mut rng_e2 = Rng(stream_seed ^ 0x517C_C1B7_2722_0A95);
+                let mut rng_mixed = Rng(stream_seed ^ 0xA24B_AED4_963E_E407);
+                let mut rng_real = Rng(stream_seed ^ 0x94D0_49BB_1331_11EB);
+                let mut e1s: Vec<Tier> = arms.iter().map(|_| Tier::new()).collect();
+                let mut e2s: Vec<Tier> = arms.iter().map(|_| Tier::new()).collect();
+                let mut mixeds: Vec<Option<MixedTiers>> = arms
+                    .iter()
+                    .map(|_| cfg.mixed.then(|| MixedTiers::new(cfg.mixed_e1_pct)))
+                    .collect();
+                let (mut asked_e1, mut asked_e2, mut asked_mixed) = (0usize, 0usize, 0usize);
+                let mut real_collected = Vec::new();
+                for doc in docs {
+                    let cases = if stream == Stream::Real {
+                        let rem = cfg.accepted_words.saturating_sub(real_collected.len());
+                        let c = doc_real_cases(doc, real, cfg, &mut rng_real, rem);
+                        real_collected.extend(c.iter().map(|x| Case {
+                            original: x.original.clone(),
+                            recorded: x.recorded.clone(),
+                        }));
+                        c
+                    } else {
+                        generated_of(&doc.targets)
+                    };
+                    if cases.is_empty() {
+                        continue;
+                    }
+                    for (arm, arm_serve) in arms.iter().zip(&mut arm_serves) {
+                        if arm.use_document {
+                            drive_document_stats(&doc.doc_id, &doc.text, |req| arm_serve.ask(req))
+                                .unwrap_or_else(|e| panic!("{name}: {e}"));
+                        }
+                    }
+                    if cfg.edit_one {
+                        run_tier_into(
+                            &mut serve,
+                            &mut arm_serves,
+                            &cases,
+                            stream,
+                            &typist,
+                            1,
+                            &arms,
+                            cfg,
+                            &mut rng_e1,
+                            &alphabet,
+                            pool,
+                            Some(&doc.doc_id),
+                            &mut e1s,
+                            &mut asked_e1,
+                        );
+                    }
+                    if cfg.edit_two {
+                        run_tier_into(
+                            &mut serve,
+                            &mut arm_serves,
+                            &cases,
+                            stream,
+                            &typist,
+                            2,
+                            &arms,
+                            cfg,
+                            &mut rng_e2,
+                            &alphabet,
+                            pool,
+                            Some(&doc.doc_id),
+                            &mut e2s,
+                            &mut asked_e2,
+                        );
+                    }
+                    if cfg.mixed {
+                        let mut active_mixed: Vec<MixedTiers> = mixeds
+                            .iter_mut()
+                            .map(|m| m.take().expect("mixed initialized"))
+                            .collect();
+                        run_mixed_tier_into(
+                            &mut serve,
+                            &mut arm_serves,
+                            &cases,
+                            stream,
+                            &typist,
+                            &arms,
+                            cfg,
+                            &mut rng_mixed,
+                            &alphabet,
+                            pool,
+                            Some(&doc.doc_id),
+                            &mut active_mixed,
+                            &mut asked_mixed,
+                        );
+                        mixeds = active_mixed.into_iter().map(Some).collect();
+                    }
+                    for (arm, arm_serve) in arms.iter().zip(&mut arm_serves) {
+                        if arm.use_document {
+                            close_document_stats(&doc.doc_id, |req| arm_serve.ask(req))
+                                .unwrap_or_else(|e| panic!("{name}: {e}"));
+                        }
+                    }
+                }
+                if stream == Stream::Real {
+                    let label = if population.is_empty() {
+                        "all"
+                    } else {
+                        population.as_str()
+                    };
+                    record_edit_shares(label, &real_collected);
+                }
+                for tier in &mut e1s {
+                    tier.latencies_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                }
+                for tier in &mut e2s {
+                    tier.latencies_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                }
+                for m in mixeds.iter_mut().flatten() {
+                    for t in [&mut m.overall, &mut m.e1_at_max2, &mut m.e2_at_max2] {
+                        t.latencies_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                    }
+                    if stream == Stream::Real && m.overall.n > 0 {
+                        m.e1_pct = 100.0 * m.e1_at_max2.n as f64 / m.overall.n as f64;
+                    }
+                }
+                push_arm_rows(
+                    &mut rows,
+                    name,
+                    stream,
+                    population,
+                    &arms,
+                    e1s,
+                    e2s,
+                    mixeds,
+                    pop_accepted,
+                    0,
+                    &load_start,
+                );
+            }
+        }
+    } else {
+        for (population, generated, recorded) in &populations {
+            for (index, &stream) in streams.iter().enumerate() {
+                // Reseeded per stream so a stream's typos do not depend on which streams ran before it; every arm asks the same typos.
+                rng = Rng(cfg.seed ^ (index as u64 + 1).wrapping_mul(0x9E37_79B9));
+                let cases = if stream == Stream::Real {
+                    recorded
+                } else {
+                    generated
+                };
+                let e1s = run_tier(
                     &mut serve,
                     &mut arm_serves,
-                    cases,
+                    if cfg.edit_one { cases } else { &[] },
                     stream,
                     &typist,
+                    1,
                     &arms,
                     cfg,
-                    &mut mixed_rng,
+                    &mut rng,
                     &alphabet,
                     pool,
-                )
-                .into_iter()
-                .map(Some)
-                .collect()
-            } else {
-                arms.iter().map(|_| None).collect()
-            };
-            for (((arm, e1), e2), mixed) in arms.iter().zip(e1s).zip(e2s).zip(mixeds) {
-                for (label, t) in [("E1", &e1), ("E2", &e2)] {
-                    println!(
-                        "{name} {} {label}: screen unavailable {} of {} at request positions {:?}",
-                        stream.label(),
-                        t.unavailable_at.len(),
-                        t.n,
-                        t.unavailable_at
-                            .iter()
-                            .take(5)
-                            .chain(t.unavailable_at.iter().rev().take(2))
-                            .collect::<Vec<_>>()
-                    );
-                }
-                rows.push(GrammarRow {
-                    name: name.to_string(),
+                );
+                let e2s = run_tier(
+                    &mut serve,
+                    &mut arm_serves,
+                    if cfg.edit_two { cases } else { &[] },
                     stream,
-                    baseline: arm.baseline,
-                    table: arm.table.as_ref().map(|(_, source)| source.clone()),
-                    counts: arm.counts.as_ref().map(|_| {
-                        arm.weights
-                            .as_ref()
-                            .and_then(|w| w.file_name())
-                            .map_or(DEFAULT_WEIGHTS.to_string(), |f| {
-                                format!("weights {}", f.to_string_lossy())
-                            })
-                    }),
-                    population: population.clone(),
-                    accepted_corpus: accepted.iter().filter(|(_, c)| *c).count(),
-                    accepted_stem: accepted.iter().filter(|(_, c)| !*c).count(),
-                    e1,
-                    e2,
-                    mixed,
-                    load_start: load_start.clone(),
-                    load_end: load_one_minute(),
-                });
+                    &typist,
+                    2,
+                    &arms,
+                    cfg,
+                    &mut rng,
+                    &alphabet,
+                    pool,
+                );
+                let mixeds: Vec<Option<MixedTiers>> = if cfg.mixed {
+                    let mut mixed_rng = Rng(cfg.seed
+                        ^ (index as u64 + 1).wrapping_mul(0x9E37_79B9)
+                        ^ 0xA24B_AED4_963E_E407);
+                    run_mixed_tier(
+                        &mut serve,
+                        &mut arm_serves,
+                        cases,
+                        stream,
+                        &typist,
+                        &arms,
+                        cfg,
+                        &mut mixed_rng,
+                        &alphabet,
+                        pool,
+                    )
+                    .into_iter()
+                    .map(Some)
+                    .collect()
+                } else {
+                    arms.iter().map(|_| None).collect()
+                };
+                push_arm_rows(
+                    &mut rows,
+                    name,
+                    stream,
+                    population,
+                    &arms,
+                    e1s,
+                    e2s,
+                    mixeds,
+                    accepted_corpus,
+                    accepted_stem,
+                    &load_start,
+                );
             }
         }
     }
@@ -1093,7 +1525,7 @@ fn measure(
 }
 
 #[test]
-#[ignore = "lane measurement of local grammars; counts arm (#1389): SPELLER_MEASURE_SPLIT=<types file: word<TAB>count rows or a JSON object> deals every token to training or held out (SPELLER_MEASURE_SPLIT_SEED, SPELLER_MEASURE_HELD_OUT_PCT, SPELLER_MEASURE_TUNE_PCT, SPELLER_MEASURE_SPLIT_PART=report|tune), draws targets from held-out words only and adds an arm with the counts of the training part (built by the binary under test), SPELLER_MEASURE_COUNTS_FROM=<document> uses a ready document, SPELLER_MEASURE_WEIGHTS=<toml>[,<toml>...] each file is its own counts arm beside the counts arm with the default weights, all on the same typos, SPELLER_MEASURE_COUNTS_TABLE=1 makes the counts arms send the keyboard cost table too (#1384); mixed-tier mode (#1384): SPELLER_MEASURE_MIXED=1 mixes 1-edit and 2-edit targets (SPELLER_MEASURE_MIXED_E1_PCT=85.2, SPELLER_MEASURE_MAX_CANDIDATES=20000 default when unset) with every request asking maxEdits=2 and reporting overall, E1-at-max2 and E2-at-max2; streams: SPELLER_MEASURE_STREAMS=uniform,own-pairs,phonetic,mixed,real,keyboard (keyboard layout: SPELLER_MEASURE_KEYBOARD=qwerty|azerty|tamil99|se, default se for an sme grammar; real fetches the typo list by rust/tools/fetch-sme-typos.ps1, or reads SPELLER_MEASURE_REAL_TYPOS; it skips with a message when neither works); SPELLER_MEASURE_BASELINE=1 also runs every stream with phonetic: false; SPELLER_MEASURE_TABLE=1 also asks every typo with the keyboard cost table of the stream's layout (not for tamil99), request by request beside the run without; SPELLER_MEASURE_NO_DEADLINE=1 sets the 10 s request timeout (the most the engine allows); real runs only on a grammar whose language tag is sme, as name or name@lang; runner: SPELLER_MEASURE=tam=<fwdata>,swh=<fwdata>,sme=<fwdata>:<words.tsv> rust/tools/pg.ps1 -Mode test -Package pg-cli -Filter speller_measure_rig --features pg-cli/foma-tools -- --ignored"]
+#[ignore = "lane measurement of local grammars; counts arm (#1389): SPELLER_MEASURE_SPLIT=<types file: word<TAB>count rows or a JSON object> deals every token to training or held out (SPELLER_MEASURE_SPLIT_SEED, SPELLER_MEASURE_HELD_OUT_PCT, SPELLER_MEASURE_TUNE_PCT, SPELLER_MEASURE_SPLIT_PART=report|tune), draws targets from held-out words only and adds an arm with the counts of the training part (built by the binary under test), SPELLER_MEASURE_COUNTS_FROM=<document> uses a ready document, SPELLER_MEASURE_DOC_JSONL=<path>|<lang>=<path>,... opens per-document context via documentStats and evaluates targets from each doc (#1339), SPELLER_MEASURE_WEIGHTS=<toml>[,<toml>...] each file is its own counts arm beside the counts arm with the default weights, all on the same typos, SPELLER_MEASURE_COUNTS_TABLE=1 makes the counts arms send the keyboard cost table too (#1384); mixed-tier mode (#1384): SPELLER_MEASURE_MIXED=1 mixes 1-edit and 2-edit targets (SPELLER_MEASURE_MIXED_E1_PCT=85.2, SPELLER_MEASURE_MAX_CANDIDATES=20000 default when unset) with every request asking maxEdits=2 and reporting overall, E1-at-max2 and E2-at-max2; streams: SPELLER_MEASURE_STREAMS=uniform,own-pairs,phonetic,mixed,real,keyboard (keyboard layout: SPELLER_MEASURE_KEYBOARD=qwerty|azerty|tamil99|se, default se for an sme grammar; real fetches the typo list by rust/tools/fetch-sme-typos.ps1, or reads SPELLER_MEASURE_REAL_TYPOS; it skips with a message when neither works); SPELLER_MEASURE_BASELINE=1 also runs every stream with phonetic: false; SPELLER_MEASURE_TABLE=1 also asks every typo with the keyboard cost table of the stream's layout (not for tamil99), request by request beside the run without; SPELLER_MEASURE_NO_DEADLINE=1 sets the 10 s request timeout (the most the engine allows); real runs only on a grammar whose language tag is sme, as name or name@lang; runner: SPELLER_MEASURE=tam=<fwdata>,swh=<fwdata>,sme=<fwdata>:<words.tsv> rust/tools/pg.ps1 -Mode test -Package pg-cli -Filter speller_measure_rig --features pg-cli/foma-tools -- --ignored"]
 fn speller_measure_rig() {
     let spec = std::env::var("SPELLER_MEASURE").expect("SPELLER_MEASURE=name=path[:words.tsv],...");
     let cfg = Config::from_env();
