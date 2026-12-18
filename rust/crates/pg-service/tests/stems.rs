@@ -2067,6 +2067,266 @@ fn stems_detail_is_scoped_to_top_five_and_follow_up_detail_stems() {
     }
 }
 
+/// #1262: word-level bounds (`classes_capped`) do not abort `detail`, server `work_cap` constrains `SynthesisBudget` independently of `propose`, and mid-probe truncation drops incomplete partial rows.
+#[test]
+fn stems_detail_runs_after_word_bound_and_enforces_server_work_cap() {
+    let mprs: String = (0..32)
+        .map(|i| format!(r#"<MorphologicalPhonologicalRuleFeature id="m{i:02}">M{i:02}</MorphologicalPhonologicalRuleFeature>"#))
+        .collect();
+    let entries: String = (0..32)
+        .map(|i| format!(r#"<LexicalEntry id="e{i:02}" partOfSpeech="posN" ruleFeatures="m{i:02}"><Allomorphs><Allomorph id="a{i:02}"><PhoneticShape>b</PhoneticShape></Allomorph></Allomorphs><Gloss>g{i:02}</Gloss></LexicalEntry>"#))
+        .collect();
+    let cap_xml = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput><Language><Name>Cap</Name>
+  <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+  <MorphologicalPhonologicalRuleFeatures>{mprs}<MorphologicalPhonologicalRuleFeatureGroup matchType="any" features="{grp}"><Name>inflClasses</Name></MorphologicalPhonologicalRuleFeatureGroup></MorphologicalPhonologicalRuleFeatures>
+  <CharacterDefinitionTable id="t1"><Name>Main</Name><SegmentDefinitions>
+    <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+    <SegmentDefinition id="cB"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+    <SegmentDefinition id="cC"><Representations><Representation>c</Representation></Representations></SegmentDefinition>
+  </SegmentDefinitions><BoundaryDefinitions><BoundaryDefinition id="cPlus"><Representations><Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions></CharacterDefinitionTable>
+  <NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+  <Strata><Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="mrC"><Name>Main</Name>
+    <MorphologicalRuleDefinitions>
+      <MorphologicalRule id="mrC" requiredPartsOfSpeech="posN" multipleApplication="20"><Name>c</Name><MorphologicalSubrules><MorphologicalSubrule id="subC">
+        <MorphologicalInput><PhoneticSequence id="stem"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+        <MorphologicalOutput><CopyFromInput index="stem" /><InsertSegments><PhoneticShape>+c</PhoneticShape></InsertSegments></MorphologicalOutput>
+      </MorphologicalSubrule></MorphologicalSubrules></MorphologicalRule>
+    </MorphologicalRuleDefinitions>
+    <LexicalEntries>{entries}</LexicalEntries>
+  </Stratum></Strata>
+</Language></HermitCrabInput>"#,
+        grp = (0..32)
+            .map(|i| format!("m{i:02}"))
+            .collect::<Vec<_>>()
+            .join(" "),
+    );
+    let cap_session = session(&cap_xml);
+    let capped = ask(
+        &cap_session,
+        "stems",
+        json!({"words": [format!("a{}", "c".repeat(18))], "detail": true, "detailLimit": 1}),
+    );
+    assert_eq!(
+        capped["results"][0]["stopReason"], "classes_capped",
+        "{capped}"
+    );
+    let cap_detail = &capped["results"][0]["choices"][0]["detail"];
+    assert!(
+        cap_detail.is_object(),
+        "word-level stop must not abort detail: {capped}"
+    );
+    assert!(
+        !cap_detail["byClass"].as_object().unwrap().is_empty(),
+        "{cap_detail}"
+    );
+
+    // Server `work_cap` enforces `SynthesisBudget` independently of `propose`, and mid-probe truncation drops incomplete rows.
+    let many_rules: String = (0..40)
+        .map(|i| {
+            format!(
+                r#"<MorphologicalRule id="mr{i:02}" requiredPartsOfSpeech="posN"><Name>r{i:02}</Name><MorphologicalSubrules><MorphologicalSubrule id="sub{i:02}"><MorphologicalInput><PhoneticSequence id="stem"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="stem" /><InsertSegments><PhoneticShape>+a</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules></MorphologicalRule>"#
+            )
+        })
+        .collect();
+    let many_rule_ids: String = (0..40)
+        .map(|i| format!("mr{i:02}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let budget_xml = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput><Language><Name>BudgetDetail</Name>
+  <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+  <MorphologicalPhonologicalRuleFeatures>
+    <MorphologicalPhonologicalRuleFeature id="clsA">A</MorphologicalPhonologicalRuleFeature>
+    <MorphologicalPhonologicalRuleFeature id="clsB">B</MorphologicalPhonologicalRuleFeature>
+    <MorphologicalPhonologicalRuleFeatureGroup matchType="any" features="clsA clsB"><Name>inflClasses</Name></MorphologicalPhonologicalRuleFeatureGroup>
+  </MorphologicalPhonologicalRuleFeatures>
+  <CharacterDefinitionTable id="t1"><Name>Main</Name><SegmentDefinitions>
+    <SegmentDefinition id="cD"><Representations><Representation>d</Representation></Representations></SegmentDefinition>
+    <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+    <SegmentDefinition id="cB"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+  </SegmentDefinitions><BoundaryDefinitions><BoundaryDefinition id="cPlus"><Representations><Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions></CharacterDefinitionTable>
+  <NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+  <Strata><Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="{many_rule_ids}"><Name>Main</Name>
+    <MorphologicalRuleDefinitions>{many_rules}</MorphologicalRuleDefinitions>
+    <LexicalEntries>
+      <LexicalEntry id="eA" partOfSpeech="posN" ruleFeatures="clsA"><Allomorphs><Allomorph id="aA"><PhoneticShape>b</PhoneticShape></Allomorph></Allomorphs><Gloss>a</Gloss></LexicalEntry>
+      <LexicalEntry id="eB" partOfSpeech="posN" ruleFeatures="clsB"><Allomorphs><Allomorph id="aB"><PhoneticShape>b</PhoneticShape></Allomorph></Allomorphs><Gloss>b</Gloss></LexicalEntry>
+    </LexicalEntries>
+  </Stratum></Strata>
+</Language></HermitCrabInput>"#
+    );
+    let small_server = Session::open(
+        std::sync::Arc::new(pg_grammar::load(&budget_xml).expect("budget_xml loads")),
+        GrammarSource {
+            semantic_hash: "cd".repeat(32),
+            writing_system_digest: None,
+        },
+        EngineConfig::cli().with_work_cap(400),
+        LoadReport::default(),
+    );
+    let srv_bounded = ask(
+        &small_server,
+        "stems",
+        json!({"words": ["dd"], "detail": true, "detailLimit": 1}),
+    );
+    assert_eq!(
+        srv_bounded["results"][0]["status"], "choices",
+        "{srv_bounded}"
+    );
+    assert!(
+        srv_bounded["results"][0].get("stopReason").is_none(),
+        "propose succeeds under cap 400: {srv_bounded}"
+    );
+    let srv_detail = &proposals(&srv_bounded["results"][0])[0]["detail"];
+    assert_eq!(srv_detail["complete"], false, "{srv_detail}");
+    assert_eq!(srv_detail["stopReason"], "work_limit", "{srv_detail}");
+
+    // Two-class grammar with only shared rules and low `work_cap`: a probe cut off mid-classes never emits a bogus one-sided partial row.
+    let same_rules: String = (0..10)
+        .map(|i| {
+            format!(
+                r#"<MorphologicalRule id="mrSame{i}" requiredPartsOfSpeech="posN"><Name>same{i}</Name><MorphologicalSubrules><MorphologicalSubrule id="subSame{i}"><MorphologicalInput><PhoneticSequence id="stem"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="stem" /><InsertSegments><PhoneticShape>+a</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule></MorphologicalSubrules></MorphologicalRule>"#
+            )
+        })
+        .collect();
+    let same_rule_ids: String = (0..10)
+        .map(|i| format!("mrSame{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mid_probe_xml = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput><Language><Name>MidProbe</Name>
+  <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+  <MorphologicalPhonologicalRuleFeatures>
+    <MorphologicalPhonologicalRuleFeature id="clsA">A</MorphologicalPhonologicalRuleFeature>
+    <MorphologicalPhonologicalRuleFeature id="clsB">B</MorphologicalPhonologicalRuleFeature>
+    <MorphologicalPhonologicalRuleFeatureGroup matchType="any" features="clsA clsB"><Name>inflClasses</Name></MorphologicalPhonologicalRuleFeatureGroup>
+  </MorphologicalPhonologicalRuleFeatures>
+  <CharacterDefinitionTable id="t1"><Name>Main</Name><SegmentDefinitions>
+    <SegmentDefinition id="cD"><Representations><Representation>d</Representation></Representations></SegmentDefinition>
+    <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+    <SegmentDefinition id="cB"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+  </SegmentDefinitions><BoundaryDefinitions><BoundaryDefinition id="cPlus"><Representations><Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions></CharacterDefinitionTable>
+  <NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+  <Strata><Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="{same_rule_ids}"><Name>Main</Name>
+    <MorphologicalRuleDefinitions>{same_rules}</MorphologicalRuleDefinitions>
+    <LexicalEntries>
+      <LexicalEntry id="eA" partOfSpeech="posN" ruleFeatures="clsA"><Allomorphs><Allomorph id="aA"><PhoneticShape>b</PhoneticShape></Allomorph></Allomorphs><Gloss>a</Gloss></LexicalEntry>
+      <LexicalEntry id="eB" partOfSpeech="posN" ruleFeatures="clsB"><Allomorphs><Allomorph id="aB"><PhoneticShape>b</PhoneticShape></Allomorph></Allomorphs><Gloss>b</Gloss></LexicalEntry>
+    </LexicalEntries>
+  </Stratum></Strata>
+</Language></HermitCrabInput>"#
+    );
+    let tiny_two = Session::open(
+        std::sync::Arc::new(pg_grammar::load(&mid_probe_xml).unwrap()),
+        GrammarSource {
+            semantic_hash: "ef".repeat(32),
+            writing_system_digest: None,
+        },
+        EngineConfig::cli().with_work_cap(80),
+        LoadReport::default(),
+    );
+    let mid_res = ask(&tiny_two, "stems", json!({"words": ["dd"], "detail": true}));
+    let mid_choice = &proposals(&mid_res["results"][0])[0];
+    assert_eq!(
+        mid_choice["classes"].as_array().unwrap().len(),
+        2,
+        "propose must include both classes so distinguishing logic runs: {mid_res}"
+    );
+    let mid_detail = &mid_choice["detail"];
+    assert_eq!(mid_detail["complete"], false, "{mid_detail}");
+    assert_eq!(mid_detail["stopReason"], "work_limit", "{mid_detail}");
+    for (_, forms) in mid_detail["byClass"].as_object().unwrap() {
+        assert!(
+            forms.as_array().unwrap().is_empty(),
+            "incomplete probe must not emit partial forms: {mid_detail}"
+        );
+    }
+}
+
+/// #1262: stratum >= 1 obligatory template probes are not skipped when stratum 0 precedes them.
+#[test]
+fn stems_detail_probes_stratum_above_zero_templates() {
+    let stratum_tmpl_xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput><Language><Name>Stratum1Tmpl</Name>
+  <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+  <MorphologicalPhonologicalRuleFeatures>
+    <MorphologicalPhonologicalRuleFeature id="clsA">A</MorphologicalPhonologicalRuleFeature>
+    <MorphologicalPhonologicalRuleFeature id="clsB">B</MorphologicalPhonologicalRuleFeature>
+    <MorphologicalPhonologicalRuleFeatureGroup matchType="any" features="clsA clsB"><Name>inflClasses</Name></MorphologicalPhonologicalRuleFeatureGroup>
+  </MorphologicalPhonologicalRuleFeatures>
+  <CharacterDefinitionTable id="t1"><Name>Main</Name><SegmentDefinitions>
+    <SegmentDefinition id="cD"><Representations><Representation>d</Representation></Representations></SegmentDefinition>
+    <SegmentDefinition id="cA"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+    <SegmentDefinition id="cB"><Representations><Representation>b</Representation></Representations></SegmentDefinition>
+    <SegmentDefinition id="cK"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+    <SegmentDefinition id="cP"><Representations><Representation>p</Representation></Representations></SegmentDefinition>
+    <SegmentDefinition id="cU"><Representations><Representation>u</Representation></Representations></SegmentDefinition>
+  </SegmentDefinitions><BoundaryDefinitions><BoundaryDefinition id="cPlus"><Representations><Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions></CharacterDefinitionTable>
+  <NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+  <Strata>
+    <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered"><Name>S0</Name></Stratum>
+    <Stratum characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="">
+      <Name>S1</Name>
+      <MorphologicalRuleDefinitions>
+        <MorphologicalRule id="mrSlot1" requiredPartsOfSpeech="posN"><Name>s1</Name><MorphologicalSubrules>
+          <MorphologicalSubrule id="sub1"><MorphologicalInput><PhoneticSequence id="stem"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="stem" /><InsertSegments><PhoneticShape>+p</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule>
+        </MorphologicalSubrules></MorphologicalRule>
+        <MorphologicalRule id="mrSlot2" requiredPartsOfSpeech="posN"><Name>s2</Name><MorphologicalSubrules>
+          <MorphologicalSubrule id="sub2"><MorphologicalInput><PhoneticSequence id="stem"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="stem" /><InsertSegments><PhoneticShape>+k</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule>
+        </MorphologicalSubrules></MorphologicalRule>
+        <MorphologicalRule id="mrSlot3" requiredPartsOfSpeech="posN"><Name>s3</Name><MorphologicalSubrules>
+          <MorphologicalSubrule id="sub3A"><MorphologicalInput requiredMPRFeatures="clsA"><PhoneticSequence id="stem"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="stem" /><InsertSegments><PhoneticShape>+ka</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule>
+          <MorphologicalSubrule id="sub3B"><MorphologicalInput requiredMPRFeatures="clsB"><PhoneticSequence id="stem"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="stem" /><InsertSegments><PhoneticShape>+ku</PhoneticShape></InsertSegments></MorphologicalOutput></MorphologicalSubrule>
+        </MorphologicalSubrules></MorphologicalRule>
+      </MorphologicalRuleDefinitions>
+      <AffixTemplates>
+        <AffixTemplate id="tmplShared" requiredPartsOfSpeech="posN" final="true"><Name>TmplShared</Name>
+          <Slot id="sl1" optional="false" morphologicalRules="mrSlot1"><Name>Sl1</Name></Slot>
+          <Slot id="sl2" optional="false" morphologicalRules="mrSlot2"><Name>Sl2</Name></Slot>
+        </AffixTemplate>
+        <AffixTemplate id="tmplDiff" requiredPartsOfSpeech="posN" final="true"><Name>TmplDiff</Name>
+          <Slot id="sl3" optional="false" morphologicalRules="mrSlot1"><Name>Sl3</Name></Slot>
+          <Slot id="sl4" optional="false" morphologicalRules="mrSlot3"><Name>Sl4</Name></Slot>
+        </AffixTemplate>
+      </AffixTemplates>
+      <LexicalEntries>
+        <LexicalEntry id="eA" partOfSpeech="posN" ruleFeatures="clsA"><Allomorphs><Allomorph id="aA"><PhoneticShape>b</PhoneticShape></Allomorph></Allomorphs><Gloss>a</Gloss></LexicalEntry>
+        <LexicalEntry id="eB" partOfSpeech="posN" ruleFeatures="clsB"><Allomorphs><Allomorph id="aB"><PhoneticShape>b</PhoneticShape></Allomorph></Allomorphs><Gloss>b</Gloss></LexicalEntry>
+      </LexicalEntries>
+    </Stratum>
+  </Strata>
+</Language></HermitCrabInput>"#;
+    let s1_res = ask(
+        &session(stratum_tmpl_xml),
+        "stems",
+        json!({"words": ["ddpk"], "detail": true}),
+    );
+    let s1_detail = &proposals(&s1_res["results"][0])
+        .iter()
+        .find(|c| c["stem"] == "dd")
+        .expect("dd choice via tmplShared")["detail"];
+    let mut s1_surfaces: Vec<String> = s1_detail["byClass"]
+        .as_object()
+        .unwrap()
+        .values()
+        .flat_map(|v| {
+            v.as_array()
+                .unwrap()
+                .iter()
+                .map(|f| f["surface"].as_str().unwrap().to_string())
+        })
+        .collect();
+    s1_surfaces.sort();
+    assert!(
+        s1_surfaces.contains(&"ddpka".to_string()) && s1_surfaces.contains(&"ddpku".to_string()),
+        "stratum >= 1 template probe must surface differing template forms: {s1_detail}"
+    );
+}
+
 /// #1262: FieldWorks `PartOfSpeech` / `MoInflClass` abbreviation and description flow into `inventory.stemClasses` and `stems.classInfo` without altering `grammarId`.
 #[test]
 fn class_info_carries_fwdata_abbreviation_and_description_without_moving_grammar_id() {

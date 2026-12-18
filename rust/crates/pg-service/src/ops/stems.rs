@@ -447,7 +447,7 @@ impl Run<'_> {
     }
 
     /// Why the whole request is over, if it is: a cancel, or the request's clock. A word's own bound running out is not this.
-    fn request_ended(&self) -> Option<StopReason> {
+    pub(super) fn request_ended(&self) -> Option<StopReason> {
         if self.bounds.is_cancelled() {
             Some(StopReason::Cancelled)
         } else if self.remaining().is_zero() {

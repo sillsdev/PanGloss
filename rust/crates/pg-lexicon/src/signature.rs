@@ -411,7 +411,7 @@ fn class_info(
     let joined = |kind: ClassPartKind| {
         parts
             .iter()
-            .filter(|p| p.kind == kind)
+            .filter(|p| p.kind == kind && !p.name.is_empty())
             .map(|p| p.name.as_str())
             .collect::<Vec<_>>()
             .join(", ")
@@ -422,7 +422,7 @@ fn class_info(
         ClassPartKind::RuleFeature,
     ]
     .into_iter()
-    .find(|&kind| parts.iter().any(|p| p.kind == kind));
+    .find(|&kind| parts.iter().any(|p| p.kind == kind && !p.name.is_empty()));
     let name = primary_kind
         .map(joined)
         .filter(|name| !name.is_empty())

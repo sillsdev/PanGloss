@@ -300,4 +300,17 @@ fn class_info_carries_abbreviation_and_description_when_present_and_omits_when_a
     let json = serde_json::to_value(infl).unwrap();
     assert_eq!(json["abbreviation"], "1/2");
     assert_eq!(json["description"], "Animate nouns");
+
+    // Empty-label inflection class falls back to POS for `name`, `abbreviation` and `description`.
+    grammar.mpr_features[mpr_a_id].name.clear();
+    let fallback_catalog = ClassCatalog::from_grammar(&grammar).unwrap();
+    let fallback_infl = fallback_catalog
+        .infos_with(std::iter::empty())
+        .into_iter()
+        .find(|(_, info)| info.parts.len() == 2)
+        .map(|(_, info)| info)
+        .unwrap();
+    assert_eq!(fallback_infl.name, "noun");
+    assert_eq!(fallback_infl.abbreviation.as_deref(), Some("n"));
+    assert_eq!(fallback_infl.description.as_deref(), Some("Naming words"));
 }

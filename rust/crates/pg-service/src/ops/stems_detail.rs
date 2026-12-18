@@ -98,10 +98,11 @@ pub(super) fn populate_detail(
             continue;
         }
         targeted += 1;
-        if run.stop_now() {
+        if let Some(ended) = run.request_ended() {
+            run.stop = Some(ended);
             choice.detail = Some(StemChoiceDetail {
                 complete: false,
-                stop_reason: run.stop,
+                stop_reason: Some(ended),
                 by_class: BTreeMap::new(),
             });
             break;
@@ -114,7 +115,12 @@ pub(super) fn populate_detail(
             choice,
             used_morphemes,
         ));
-        if matches!(run.stop, Some(StopReason::Deadline | StopReason::Cancelled)) {
+        if run.request_ended().is_some()
+            || matches!(
+                choice.detail.as_ref().and_then(|d| d.stop_reason),
+                Some(StopReason::Deadline | StopReason::Cancelled)
+            )
+        {
             break;
         }
     }
@@ -154,10 +160,8 @@ fn detail_for_choice(
     let stem_nfd: String = choice.stem.nfd().collect();
     let work_cap = run
         .bounds
-        .requested_work()
-        .map_or(DEFAULT_DETAIL_WORK_PER_CHOICE, |w| {
-            w.min(DEFAULT_DETAIL_WORK_PER_CHOICE)
-        });
+        .work_or(DEFAULT_DETAIL_WORK_PER_CHOICE)
+        .min(DEFAULT_DETAIL_WORK_PER_CHOICE);
     let budget = SynthesisBudget::new(work_cap, MAX_DETAIL_CANDIDATES_PER_CHOICE, run.remaining());
 
     let mut probe_outcomes: Vec<Vec<Option<String>>> = Vec::with_capacity(probes.len());
@@ -210,12 +214,10 @@ fn detail_for_choice(
                 break;
             }
         }
-        if !row.is_empty() {
-            probe_outcomes.push(row);
-        }
         if stopped {
             break;
         }
+        probe_outcomes.push(row);
     }
 
     if stop_reason.is_none() && (truncated_classes || truncated_probes) {
@@ -405,7 +407,10 @@ fn build_probes(grammar: &Grammar, classes: &[&ResolvedSignature]) -> (Vec<Probe
     // Multi-slot obligatory template probes (2..=4 non-optional slots) so template-gated classes also surface forms.
     let mut template_count = 0usize;
     for (s_idx, stratum) in grammar.strata.iter().enumerate() {
-        if (s_idx as u8) < min_class_stratum || template_count >= MAX_TEMPLATE_PROBES {
+        if (s_idx as u8) < min_class_stratum {
+            continue;
+        }
+        if template_count >= MAX_TEMPLATE_PROBES {
             break;
         }
         for &tid in &stratum.templates {
