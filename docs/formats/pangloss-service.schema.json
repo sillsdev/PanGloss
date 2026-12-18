@@ -1669,6 +1669,35 @@
         }
       ]
     },
+    "FeatureAbbreviations": {
+      "description": "The standard Leipzig feature abbreviations, the grammar's inflectional abbreviations mapped onto them, and any undefined grammar abbreviations.",
+      "properties": {
+        "grammar": {
+          "items": {
+            "$ref": "#/definitions/GrammarFeatureAbbreviation"
+          },
+          "type": "array"
+        },
+        "standard": {
+          "items": {
+            "$ref": "#/definitions/StandardFeatureAbbreviation"
+          },
+          "type": "array"
+        },
+        "undefined": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "standard",
+        "grammar",
+        "undefined"
+      ],
+      "type": "object"
+    },
     "FeatureEntry": {
       "description": "One phonological feature.",
       "properties": {
@@ -1795,6 +1824,28 @@
       ],
       "type": "object"
     },
+    "GrammarFeatureAbbreviation": {
+      "description": "One inflectional feature abbreviation used by the grammar, mapped onto the standard Leipzig set.",
+      "properties": {
+        "abbreviation": {
+          "type": "string"
+        },
+        "fullForm": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "standard": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "abbreviation",
+        "standard"
+      ],
+      "type": "object"
+    },
     "GrammarIdParts": {
       "description": "The three parts of a `grammarId`, so a host can see which one changed.",
       "properties": {
@@ -1869,6 +1920,14 @@
         "complete": {
           "type": "boolean"
         },
+        "featureAbbreviations": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/FeatureAbbreviations"
+            }
+          ],
+          "description": "Standard Leipzig feature abbreviations, the grammar's inflectional feature abbreviations mapped onto them, and undefined grammar abbreviations."
+        },
         "features": {
           "items": {
             "$ref": "#/definitions/FeatureEntry"
@@ -1899,7 +1958,8 @@
       "required": [
         "complete",
         "classes",
-        "features"
+        "features",
+        "featureAbbreviations"
       ],
       "type": "object"
     },
@@ -5393,6 +5453,22 @@
         "sourceSha256",
         "correct",
         "incorrect"
+      ],
+      "type": "object"
+    },
+    "StandardFeatureAbbreviation": {
+      "description": "One standard Leipzig feature abbreviation and its lowercase English full form.",
+      "properties": {
+        "abbreviation": {
+          "type": "string"
+        },
+        "fullForm": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "abbreviation",
+        "fullForm"
       ],
       "type": "object"
     },

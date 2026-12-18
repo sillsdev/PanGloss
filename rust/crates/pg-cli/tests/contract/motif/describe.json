@@ -1774,7 +1774,8 @@
                   "stopReason",
                   "classes",
                   "features",
-                  "stemClasses"
+                  "stemClasses",
+                  "featureAbbreviations"
                 ],
                 "classFields": [
                   "token",
@@ -1791,6 +1792,11 @@
                 "errors": [
                   "bad_request",
                   "internal"
+                ],
+                "featureAbbreviationFields": [
+                  "standard",
+                  "grammar",
+                  "undefined"
                 ],
                 "featureFields": [
                   "name",

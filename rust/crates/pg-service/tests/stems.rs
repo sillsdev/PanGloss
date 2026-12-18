@@ -1082,6 +1082,60 @@ fn a_work_bound_inside_the_stem_classes_is_an_incomplete_answer() {
     assert_eq!(stem_classes(&cut).len(), 1, "{cut}");
 }
 
+#[test]
+fn inventory_feature_abbreviations_map_standard_and_warn_undefined() {
+    let empty_reply = ask(&session(GUESSING), "inventory", json!({}));
+    let empty_abbr = &empty_reply["featureAbbreviations"];
+    assert!(
+        !empty_abbr["standard"].as_array().unwrap().is_empty(),
+        "{empty_reply}"
+    );
+    assert_eq!(empty_abbr["grammar"], json!([]), "{empty_reply}");
+    assert_eq!(empty_abbr["undefined"], json!([]), "{empty_reply}");
+
+    let with_features = GUESSING.replacen(
+        "</PartsOfSpeech>",
+        concat!(
+            "</PartsOfSpeech>",
+            "<HeadFeatures>",
+            "<SymbolicFeature id=\"fNum\"><Name>num</Name><Symbols>",
+            "<Symbol id=\"sSg\">sg</Symbol>",
+            "<Symbol id=\"s1Sg\">1SG</Symbol>",
+            "<Symbol id=\"sPl\"> pl </Symbol>",
+            "<Symbol id=\"sCustom\">customX</Symbol>",
+            "</Symbols></SymbolicFeature>",
+            "</HeadFeatures>",
+            "<FootFeatures>",
+            "<SymbolicFeature id=\"fTense\"><Name>tense</Name><Symbols>",
+            "<Symbol id=\"sSgDup\">sg</Symbol>",
+            "<Symbol id=\"sPstPfv\">PST.PFV</Symbol>",
+            "<Symbol id=\"sWeird\">weirdFeat</Symbol>",
+            "</Symbols></SymbolicFeature>",
+            "</FootFeatures>",
+        ),
+        1,
+    );
+    let reply = ask(&session(&with_features), "inventory", json!({}));
+    let abbr = &reply["featureAbbreviations"];
+    assert_eq!(
+        abbr["grammar"],
+        json!([
+            {"abbreviation": "1SG", "fullForm": "first person singular", "standard": true},
+            {"abbreviation": "customX", "standard": false},
+            {"abbreviation": "pl", "fullForm": "plural", "standard": true},
+            {"abbreviation": "PST.PFV", "fullForm": "past perfective", "standard": true},
+            {"abbreviation": "sg", "fullForm": "singular", "standard": true},
+            {"abbreviation": "weirdFeat", "standard": false},
+        ]),
+        "{reply}"
+    );
+    assert_eq!(
+        abbr["undefined"],
+        json!(["customX", "weirdFeat"]),
+        "{reply}"
+    );
+}
+
 /// Where one character definition has an independent and a dependent spelling, the stem is spelled as the word was typed.
 #[test]
 fn a_proposed_stem_uses_the_vowel_sign_the_word_was_typed_with() {

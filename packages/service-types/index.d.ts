@@ -1654,6 +1654,10 @@ export interface Step {
 export interface InventoryAnswer {
   classes: ClassEntry[];
   complete: boolean;
+  /**
+   * Standard Leipzig feature abbreviations, the grammar's inflectional feature abbreviations mapped onto them, and undefined grammar abbreviations.
+   */
+  featureAbbreviations: FeatureAbbreviations;
   features: FeatureEntry[];
   /**
    * The classes an added stem can be stored in, the `class` of a `stems` choice, by the same ids. Absent when the grammar cannot hold added stems (`stems` answers `lexicon_unavailable` for it).
@@ -1674,6 +1678,29 @@ export interface ClassEntry {
    * empty, repeated by an earlier class, or not writable in brackets; `null` when neither spelling reaches the class.
    */
   token?: string | null;
+}
+/**
+ * The standard Leipzig feature abbreviations, the grammar's inflectional abbreviations mapped onto them, and any undefined grammar abbreviations.
+ */
+export interface FeatureAbbreviations {
+  grammar: GrammarFeatureAbbreviation[];
+  standard: StandardFeatureAbbreviation[];
+  undefined: string[];
+}
+/**
+ * One inflectional feature abbreviation used by the grammar, mapped onto the standard Leipzig set.
+ */
+export interface GrammarFeatureAbbreviation {
+  abbreviation: string;
+  fullForm?: string | null;
+  standard: boolean;
+}
+/**
+ * One standard Leipzig feature abbreviation and its lowercase English full form.
+ */
+export interface StandardFeatureAbbreviation {
+  abbreviation: string;
+  fullForm: string;
 }
 /**
  * One phonological feature.

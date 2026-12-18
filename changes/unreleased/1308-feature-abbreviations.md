@@ -1,0 +1,1 @@
+- `serve` `inventory` gains `featureAbbreviations` (`standard`, `grammar`, `undefined`) with standard Leipzig Glossing Rules abbreviations and full forms, the grammar's inflectional feature abbreviations mapped onto them, and an `undefined` list for non-standard grammar abbreviations (#1308)
