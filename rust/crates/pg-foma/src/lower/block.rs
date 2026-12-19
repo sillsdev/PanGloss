@@ -1,6 +1,6 @@
 //! Block relation: the proposing fallback for focus shapes the per-site construction refuses.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::meter::Meter;
 use foma::{options::FomaOptions, types::Fsm};
@@ -11,6 +11,7 @@ use pg_grammar::{
 };
 use pg_rules::rewrite::{focus_outputs, BlockNode};
 
+use super::intermediate::modified_row;
 use super::IntermediateBundles;
 use crate::replace::{
     chardef_token, has_quantified_target, PhonologyLoweringError, SegAlphabet,
@@ -38,27 +39,58 @@ pub(crate) enum BlockPlan {
     Widened,
 }
 
-/// Whether `rule` has a multi-token focus the site construction does not take: an iterative one, or a simultaneous one whose sites cannot overlap.
-pub(crate) fn is_block_rule(g: &Grammar, rule: &RewriteRuleDef) -> bool {
-    let simple = |nodes: &[PatternNode]| {
-        nodes
-            .iter()
-            .all(|node| matches!(node, PatternNode::CharDef(_) | PatternNode::Context(_)))
+fn is_simple_nodes(nodes: &[PatternNode]) -> bool {
+    nodes
+        .iter()
+        .all(|node| matches!(node, PatternNode::CharDef(_) | PatternNode::Context(_)))
+}
+
+/// Whether `rule` is a same-length simultaneous multi-token rule with simple nodes and no boundary-creating replacement on an all-segment focus.
+pub(crate) fn is_same_length_simultaneous_shape(g: &Grammar, rule: &RewriteRuleDef) -> bool {
+    if rule.mode != RewriteMode::Simultaneous
+        || rule.lhs.nodes.len() < 2
+        || rule.subrules.is_empty()
+        || has_quantified_target(rule)
+        || !is_simple_nodes(&rule.lhs.nodes)
+        || rule.subrules.iter().any(|subrule| {
+            subrule.rhs.nodes.len() != rule.lhs.nodes.len()
+                || !is_simple_nodes(&subrule.rhs.nodes)
+        })
+    {
+        return false;
+    }
+    let Some(table_id) = crate::replace::owning_table_id(g, rule) else {
+        return false;
     };
+    let table = &g.char_tables[table_id.0 as usize];
+    let is_boundary = |node: &PatternNode| {
+        matches!(node, PatternNode::CharDef(id) if table.get(*id).kind() == CharDefKind::Boundary)
+    };
+    rule.lhs.nodes.iter().any(is_boundary)
+        || !rule
+            .subrules
+            .iter()
+            .any(|subrule| subrule.rhs.nodes.iter().any(is_boundary))
+}
+
+/// Whether `rule` has a multi-token focus the site construction does not take: an iterative one, a non-overlapping simultaneous one, or a same-length overlapping simultaneous one.
+pub(crate) fn is_block_rule(g: &Grammar, rule: &RewriteRuleDef) -> bool {
     let focus_shape = match rule.mode {
         RewriteMode::Iterative => rule.lhs.nodes.len() >= 2,
         RewriteMode::Simultaneous => {
-            rule.lhs.nodes.len() >= 2 && !focus_may_self_overlap(g, rule)
+            rule.lhs.nodes.len() >= 2
+                && (!focus_may_self_overlap(g, rule)
+                    || is_same_length_simultaneous_shape(g, rule))
         }
     };
     focus_shape
         && !rule.subrules.is_empty()
         && !has_quantified_target(rule)
-        && simple(&rule.lhs.nodes)
+        && is_simple_nodes(&rule.lhs.nodes)
         && rule
             .subrules
             .iter()
-            .all(|subrule| simple(&subrule.rhs.nodes))
+            .all(|subrule| is_simple_nodes(&subrule.rhs.nodes))
 }
 
 /// Whether two sites of the focus may share a segment at a different offset, which HC then rewrites in sequence on the unchanged string; any node it cannot decide counts as sharing.
@@ -300,6 +332,10 @@ pub(super) fn close_rule(
     rule: &RewriteRuleDef,
     widen_variables: bool,
 ) -> Result<BlockPlan, PhonologyLoweringError> {
+    // Overlapping simultaneous rules cannot use single-site exact blocks; fall back to closure updates.
+    if rule.mode == RewriteMode::Simultaneous && focus_may_self_overlap(g, rule) {
+        return Ok(BlockPlan::Widened);
+    }
     // Without features a row cannot tell segments apart, so tuples carry no exact outputs.
     if g.phon_features.is_empty() {
         return Ok(BlockPlan::Widened);
@@ -422,6 +458,17 @@ pub(crate) fn compile_block(
     } else {
         Some(format!("{}*", union(&boundaries)))
     };
+    if rule.mode == RewriteMode::Simultaneous && focus_may_self_overlap(g, rule) {
+        return compile_overlapping_simultaneous(
+            meter,
+            opts,
+            g,
+            bundles,
+            rule,
+            skip.as_deref(),
+            &union,
+        );
+    }
     let plan = bundles.blocks.get(&rule.xml_id).ok_or_else(unsupported)?;
     let (alternatives, count) = match plan {
         BlockPlan::Exact { blocks, .. } => {
@@ -447,6 +494,177 @@ pub(crate) fn compile_block(
     parts.extend(alternatives);
     let net = meter
         .regex(opts, &format!("[{}]*", parts.join(" | ")))
+        .ok_or_else(unsupported)?;
+    Ok((net, count))
+}
+
+/// One `(subrule, offset)` feature update for `Out*(x)` closure.
+struct PosUpdate {
+    pins: Vec<(usize, u64)>,
+    alpha_lanes: Vec<usize>,
+}
+
+/// Context-gated optional parallel replace `x (->) Out*(x) || L_k _ R_k` for same-length overlapping simultaneous rules.
+fn compile_overlapping_simultaneous(
+    meter: &Meter,
+    opts: &FomaOptions,
+    g: &Grammar,
+    bundles: &IntermediateBundles,
+    rule: &RewriteRuleDef,
+    skip: Option<&str>,
+    union: &dyn Fn(&[CharDefId]) -> String,
+) -> Result<(Fsm, usize), PhonologyLoweringError> {
+    let unsupported = || PhonologyLoweringError::UnsupportedRewrite(rule.xml_id.clone());
+    let table = &g.char_tables[bundles.table.0 as usize];
+    let is_boundary = |node: &PatternNode| {
+        matches!(node, PatternNode::CharDef(id) if table.get(*id).kind() == CharDefKind::Boundary)
+    };
+    if rule.lhs.nodes.iter().any(is_boundary) {
+        let net = meter.regex(opts, "[?]*").ok_or_else(unsupported)?;
+        return Ok((net, 0));
+    }
+    let focus_sets: Vec<Vec<CharDefId>> = rule
+        .lhs
+        .nodes
+        .iter()
+        .map(|node| bundles.node_members(g, node).ok_or_else(unsupported))
+        .collect::<Result<_, _>>()?;
+    if focus_sets.iter().any(Vec::is_empty) {
+        let net = meter.regex(opts, "[?]*").ok_or_else(unsupported)?;
+        return Ok((net, 0));
+    }
+
+    let m = focus_sets.len();
+    let f_exprs: Vec<String> = focus_sets.iter().map(|slot| union(slot)).collect();
+    let contexts: Vec<String> = (0..m)
+        .map(|k| {
+            let mut left = Vec::new();
+            for expr in &f_exprs[..k] {
+                left.push(expr.as_str());
+                if let Some(skip) = skip {
+                    left.push(skip);
+                }
+            }
+            let mut right = Vec::new();
+            for expr in &f_exprs[k + 1..] {
+                if let Some(skip) = skip {
+                    right.push(skip);
+                }
+                right.push(expr.as_str());
+            }
+            match (left.is_empty(), right.is_empty()) {
+                (true, false) => format!("_ {}", right.join(" ")),
+                (false, true) => format!("{} _", left.join(" ")),
+                (false, false) => format!("{} _ {}", left.join(" "), right.join(" ")),
+                (true, true) => unreachable!("focus length is at least 2"),
+            }
+        })
+        .collect();
+
+    let mut offsets_by_id: BTreeMap<CharDefId, Vec<usize>> = BTreeMap::new();
+    for (k, slot) in focus_sets.iter().enumerate() {
+        for &id in slot {
+            offsets_by_id.entry(id).or_default().push(k);
+        }
+    }
+
+    let featured = !g.phon_features.is_empty();
+    let updates_by_pos: Vec<Vec<PosUpdate>> = if featured {
+        (0..m)
+            .map(|k| {
+                rule.subrules
+                    .iter()
+                    .map(|subrule| {
+                        let node = &subrule.rhs.nodes[k];
+                        let alpha_lanes = match node {
+                            PatternNode::Context(ctx) => {
+                                ctx.vars.iter().map(|v| v.feature.0 as usize).collect()
+                            }
+                            _ => Vec::new(),
+                        };
+                        PosUpdate {
+                            pins: pg_rules::rewrite::mut_shape::node_pins(g, table, node),
+                            alpha_lanes,
+                        }
+                    })
+                    .collect()
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let row_by_id: HashMap<CharDefId, &[u64]> = if featured {
+        bundles
+            .row_table()
+            .iter()
+            .map(|(id, row)| (*id, row.as_slice()))
+            .collect()
+    } else {
+        HashMap::new()
+    };
+    let type_lane = if featured {
+        g.phon_features.type_flat().0 as usize
+    } else {
+        0
+    };
+
+    let mut grouped: BTreeMap<(Vec<usize>, Vec<CharDefId>), Vec<CharDefId>> = BTreeMap::new();
+    for (x_id, offsets) in offsets_by_id {
+        let mut reachable: BTreeSet<CharDefId> = BTreeSet::new();
+        if !featured {
+            for &k in &offsets {
+                for subrule in &rule.subrules {
+                    let members = bundles
+                        .node_members(g, &subrule.rhs.nodes[k])
+                        .ok_or_else(unsupported)?;
+                    reachable.extend(members);
+                }
+            }
+            reachable.remove(&x_id);
+        } else {
+            let x_row = row_by_id.get(&x_id).ok_or_else(unsupported)?;
+            reachable.insert(x_id);
+            let mut queue: Vec<Vec<u64>> = vec![x_row.to_vec()];
+            while let Some(base) = queue.pop() {
+                for &k in &offsets {
+                    for update in &updates_by_pos[k] {
+                        let next =
+                            modified_row(&base, &update.pins, &update.alpha_lanes, type_lane);
+                        let next_id = bundles.interned_id(&next).ok_or_else(unsupported)?;
+                        if reachable.insert(next_id) {
+                            queue.push(next);
+                        }
+                    }
+                }
+            }
+            reachable.remove(&x_id);
+        }
+        if reachable.is_empty() {
+            continue;
+        }
+        let targets: Vec<CharDefId> = reachable.into_iter().collect();
+        grouped.entry((offsets, targets)).or_default().push(x_id);
+    }
+
+    if grouped.is_empty() {
+        let net = meter.regex(opts, "[?]*").ok_or_else(unsupported)?;
+        return Ok((net, 0));
+    }
+    let branches: Vec<String> = grouped
+        .into_iter()
+        .map(|((offsets, targets), sources)| {
+            let ctxs: Vec<&str> = offsets.iter().map(|&k| contexts[k].as_str()).collect();
+            format!(
+                "{} (->) {} || {}",
+                union(&sources),
+                union(&targets),
+                ctxs.join(" , ")
+            )
+        })
+        .collect();
+    let count = branches.len();
+    let net = meter
+        .regex(opts, &branches.join(" ,, "))
         .ok_or_else(unsupported)?;
     Ok((net, count))
 }

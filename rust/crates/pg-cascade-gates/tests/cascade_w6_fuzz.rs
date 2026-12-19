@@ -2279,13 +2279,8 @@ const N_FULL: &str = "<FeatureValue feature=\"f0\" symbolValues=\"f0M\" /><Featu
 
 #[test]
 fn simul_focus_disjoint_on_lanes_a_partly_specified_segment_leaves_unset_is_refused() {
-    // `n` matches both `[f0+ f1-]` and `[f0- f1+]`, so `kantk` has overlapping sites `a n` and `n t`.
-    for out in [
-        &["ncK"][..],
-        &["ncK", "ncK"][..],
-        &["ncK", "ncK", "ncK"][..],
-        &[][..],
-    ] {
+    // `n` matches both `[f0+ f1-]` and `[f0- f1+]`, so length-changing overlapping outputs stay refused while same-length outputs are admitted.
+    for out in [&["ncK"][..], &["ncK", "ncK", "ncK"][..], &[][..]] {
         let rule = rewrite_n("prW", SIMULTANEOUS, &["ncFA", "ncFT"], out, (None, None));
         let (_, grammar) = partly_specified_grammar(rule, &["kantk", "kat", "kan", "knt"], N_UNSET);
         let texts: Vec<String> = check_all(&grammar, false)
@@ -2299,6 +2294,19 @@ fn simul_focus_disjoint_on_lanes_a_partly_specified_segment_leaves_unset_is_refu
             "{out:?}: {texts:?}"
         );
     }
+    let rule = rewrite_n(
+        "prW",
+        SIMULTANEOUS,
+        &["ncFA", "ncFT"],
+        &["ncK", "ncK"],
+        (None, None),
+    );
+    let (x, grammar) = partly_specified_grammar(rule, &["kantk", "kat", "kan", "knt"], N_UNSET);
+    let refusals = check_all(&grammar, false);
+    assert!(refusals.is_empty(), "{refusals:?}");
+    let words = all_words(&["a", "t", "k", "n"], 5);
+    let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+    assert!(agree(&x, &refs) >= 1);
 }
 
 #[test]
@@ -2320,28 +2328,23 @@ fn simul_focus_disjoint_on_lanes_with_every_segment_fully_specified_is_admitted_
 
 #[test]
 fn simul_focus_disjoint_on_lanes_a_rule_created_segment_leaves_unset_is_refused() {
-    // Every table segment is fully specified, but `prI` inserts `[f2+]`, which leaves `f0` and `f1` unset: the inserted segment matches both `ncFA` and `ncFT`.
-    for out in [
-        &[][..],
-        &["ncK"][..],
-        &["ncK", "ncK"][..],
-        &["ncT", "ncA"][..],
-    ] {
-        let strata = [linear(vec![], &["kat", "katk", "kaat"])];
-        let base = xml(&[&["a"], &["t"], &["k"]], None, &strata);
-        let mut classes = tak_classes().to_vec();
-        classes.push(feature_class("ncFA", &[("f0", "P"), ("f1", "M")]));
-        classes.push(feature_class("ncFT", &[("f0", "M"), ("f1", "P")]));
-        classes.push(feature_class("ncFK", &[("f2", "P")]));
-        let ins = rewrite_n(
-            "prI",
-            SIMULTANEOUS,
-            &[],
-            &["ncFK"],
-            (Some("ncA"), Some("ncT")),
-        );
+    // Every table segment is fully specified, but `prI` inserts `[f2+]`, which leaves `f0` and `f1` unset: length-changing overlapping outputs stay refused while same-length ones agree with HC.
+    let strata = [linear(vec![], &["kat", "katk", "kaat"])];
+    let base = xml(&[&["a"], &["t"], &["k"]], None, &strata);
+    let mut classes = tak_classes().to_vec();
+    classes.push(feature_class("ncFA", &[("f0", "P"), ("f1", "M")]));
+    classes.push(feature_class("ncFT", &[("f0", "M"), ("f1", "P")]));
+    classes.push(feature_class("ncFK", &[("f2", "P")]));
+    let ins = rewrite_n(
+        "prI",
+        SIMULTANEOUS,
+        &[],
+        &["ncFK"],
+        (Some("ncA"), Some("ncT")),
+    );
+    for out in [&[][..], &["ncK"][..]] {
         let rule = rewrite_n("prW", SIMULTANEOUS, &["ncFA", "ncFT"], out, (None, None));
-        let x = with_rules(&base, &classes, &[ins, rule], &["prI", "prW"]);
+        let x = with_rules(&base, &classes, &[ins.clone(), rule], &["prI", "prW"]);
         let grammar = pg_grammar::load(&x).unwrap_or_else(|e| panic!("{e}\n{x}"));
         let texts: Vec<String> = check_all(&grammar, false)
             .iter()
@@ -2354,4 +2357,67 @@ fn simul_focus_disjoint_on_lanes_a_rule_created_segment_leaves_unset_is_refused(
             "{out:?}: {texts:?}"
         );
     }
+    let words = all_words(&["a", "t", "k"], 5);
+    let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+    for out in [&["ncK", "ncK"][..], &["ncT", "ncA"][..]] {
+        let rule = rewrite_n("prW", SIMULTANEOUS, &["ncFA", "ncFT"], out, (None, None));
+        let x = with_rules(&base, &classes, &[ins.clone(), rule], &["prI", "prW"]);
+        let grammar = pg_grammar::load(&x).unwrap_or_else(|e| panic!("{e}\n{x}"));
+        let refusals = check_all(&grammar, false);
+        assert!(refusals.is_empty(), "{out:?}: {refusals:?}");
+        // None of `["kat", "katk", "kaat"]` spell to an attested 3-segment word after `prI + prW`; `agree` still checks all 363 words for parity.
+        let _ = agree(&x, &refs);
+    }
+}
+
+#[test]
+fn simul_same_length_overlapping_focus_matches_hc_through_cascade_analyzer() {
+    let geminate = rewrite_n(
+        "prW",
+        SIMULTANEOUS,
+        &["ncT", "ncT"],
+        &["ncK", "ncK"],
+        (None, None),
+    );
+    let roots = ["t", "tt", "ttt", "tttt", "ta", "at", "tat"];
+    assert!(
+        w6b_agree(&[geminate], &["prW"], &roots, None, 5) >= 4,
+        "geminate devoicing should analyse roots via cascade"
+    );
+    // Boundary-separated roots and morpheme boundaries between focus sites stay sound.
+    let bound_roots = ["t", "tt", "ttt", "t+t", "t+t+t"];
+    let gem_bound = rewrite_n(
+        "prW",
+        SIMULTANEOUS,
+        &["ncT", "ncT"],
+        &["ncK", "ncK"],
+        (None, None),
+    );
+    assert!(
+        w6b_agree(&[gem_bound], &["prW"], &bound_roots, Some("+"), 5) >= 2,
+        "boundary-bearing geminate rule should agree with HC"
+    );
+    // Chained multi-subrule overlap where subrule 0 moves a segment outside `ncT` before subrule 1 fires.
+    let sc = |c: &str| format!("<SimpleContext naturalClass=\"{c}\" />");
+    let chain = format!(
+        "<PhonologicalRule id=\"prChain\" multipleApplicationOrder=\"simultaneous\"><Name>prChain</Name>\
+         <PhoneticInput><PhoneticSequence>{}{}</PhoneticSequence></PhoneticInput>\
+         <PhonologicalSubrules>\
+           <PhonologicalSubrule><PhoneticOutput><PhoneticSequence>{}{}</PhoneticSequence></PhoneticOutput>\
+             <Environment><LeftEnvironment>{}</LeftEnvironment></Environment></PhonologicalSubrule>\
+           <PhonologicalSubrule><PhoneticOutput><PhoneticSequence>{}{}</PhoneticSequence></PhoneticOutput></PhonologicalSubrule>\
+         </PhonologicalSubrules></PhonologicalRule>",
+        sc("ncT"),
+        sc("ncT"),
+        sc("ncK"),
+        sc("ncK"),
+        template(&sc("ncA")),
+        sc("ncA"),
+        sc("ncA"),
+    );
+    let chain_roots = ["att", "attt", "tt", "ttt", "tat"];
+    assert!(
+        w6b_agree(&[chain], &["prChain"], &chain_roots, None, 5) >= 3,
+        "chained multi-subrule overlap should match HC"
+    );
 }

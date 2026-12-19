@@ -1,0 +1,1 @@
+- Admit same-length overlapping simultaneous multi-token phonological rules in the screen cascade via context-gated optional parallel replacement, while keeping length-changing overlapping rules refused.

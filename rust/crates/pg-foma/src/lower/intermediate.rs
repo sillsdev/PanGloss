@@ -11,7 +11,7 @@ use pg_grammar::{
     chardef::{CharDefId, CharDefKind, CharDefTable},
     featsys::TYPE_SEGMENT_BITS,
     model::{
-        Grammar, MorphRuleDef, NaturalClassKind, OutputAction, Pattern, PatternNode,
+        Grammar, MorphRuleDef, NaturalClassKind, OutputAction, Pattern, PatternNode, RewriteMode,
         RewriteRuleDef, TableId,
     },
 };
@@ -71,23 +71,12 @@ impl RhsUpdate {
     }
 
     fn apply(&self, base: &[u64], type_lane: usize) -> Vec<u64> {
-        let mut row = base.to_vec();
-        for &(lane, bits) in &self.pins {
-            if lane < row.len() {
-                row[lane] = bits;
-            }
-        }
-        row[type_lane] = TYPE_SEGMENT_BITS;
-        // A zero lane is unconstrained in `compatible`: one row covers every binding, negation and absent value.
-        for &lane in &self.alpha_lanes {
-            row[lane] = 0;
-        }
-        row
+        modified_row(base, &self.pins, &self.alpha_lanes, type_lane)
     }
 }
 
-/// `base` with a `Modify`'s pins written over it and its alpha lanes left unconstrained: the row the closure interns.
-fn modified_row(
+/// `base` with pins written over it and alpha lanes left unconstrained (`0`).
+pub(super) fn modified_row(
     base: &[u64],
     pins: &[(usize, u64)],
     alpha: &[usize],
@@ -95,7 +84,9 @@ fn modified_row(
 ) -> Vec<u64> {
     let mut row = base.to_vec();
     for &(lane, bits) in pins {
-        row[lane] = bits;
+        if lane < row.len() {
+            row[lane] = bits;
+        }
     }
     for &lane in alpha {
         row[lane] = 0;
@@ -421,6 +412,11 @@ impl IntermediateBundles {
         self.interned.get(&row).copied()
     }
 
+    /// The token id of an already-interned row.
+    pub(super) fn interned_id(&self, row: &[u64]) -> Option<CharDefId> {
+        self.interned.get(row).copied()
+    }
+
     /// The row's token id, retaining it as a new private row when no row has its lanes.
     pub(super) fn intern(
         &mut self,
@@ -449,6 +445,9 @@ impl IntermediateBundles {
                 .nodes
                 .iter()
                 .all(|node| matches!(node, PatternNode::CharDef(_) | PatternNode::Context(_)));
+        let overlapping_simultaneous = rule.mode == RewriteMode::Simultaneous
+            && rule.lhs.nodes.len() >= 2
+            && block::focus_may_self_overlap(g, rule);
         for subrule in &rule.subrules {
             let rewrites_focus = rule.lhs.nodes.len() == subrule.rhs.nodes.len();
             for (position, node) in subrule.rhs.nodes.iter().enumerate() {
@@ -470,6 +469,8 @@ impl IntermediateBundles {
                 };
                 let source = if rule.lhs.nodes.is_empty() || !rewrites_focus {
                     UpdateSource::Created
+                } else if overlapping_simultaneous {
+                    UpdateSource::Unrestricted
                 } else if focus_is_positional {
                     UpdateSource::Focus(focus_lanes(g, table, &rule.lhs.nodes[position]))
                 } else {

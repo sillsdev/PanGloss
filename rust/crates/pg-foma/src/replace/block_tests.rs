@@ -579,3 +579,298 @@ fn an_alpha_bound_only_by_the_environment_keeps_every_synthesis_output() {
     }
     assert!(changed > 0, "the rule rewrites some word");
 }
+
+fn simult_overlap_grammar(extra_rules: &str, rule_ids: &str, roots: &[&str]) -> Grammar {
+    let entries: String = roots
+        .iter()
+        .enumerate()
+        .map(|(i, shape)| {
+            format!(
+                r#"<LexicalEntry id="e{i}" partOfSpeech="posN"><Allomorphs><Allomorph id="a{i}"><PhoneticShape>{shape}</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R{i}</MorphemeId></LexicalEntry>"#
+            )
+        })
+        .collect();
+    let segments = [
+        segment_xml("cD", "d", &[("fv", "vd"), ("fn", "oral"), ("fp", "cor")]),
+        segment_xml("cT", "t", &[("fv", "vl"), ("fn", "oral"), ("fp", "cor")]),
+        segment_xml("cN", "n", &[("fv", "vd"), ("fn", "nasal"), ("fp", "cor")]),
+        segment_xml("cA", "a", &[("fv", "vd"), ("fn", "oral"), ("fp", "vel")]),
+    ]
+    .concat();
+    let classes = [
+        class_xml("ncVd", &[("fv", "vd")]),
+        class_xml("ncVl", &[("fv", "vl")]),
+        class_xml("ncOral", &[("fn", "oral")]),
+        class_xml("ncNasal", &[("fn", "nasal")]),
+        class_xml("ncCor", &[("fp", "cor")]),
+        class_xml("ncCorVd", &[("fp", "cor"), ("fv", "vd")]),
+        class_xml("ncCorOral", &[("fp", "cor"), ("fn", "oral")]),
+        class_xml("ncCorNasal", &[("fp", "cor"), ("fn", "nasal")]),
+    ]
+    .concat();
+    let xml = format!(
+        r#"{HEAD}<PhonologicalFeatureSystem>{}{}{}</PhonologicalFeatureSystem>
+<CharacterDefinitionTable id="tbl"><Name>Main</Name><SegmentDefinitions>{segments}</SegmentDefinitions>
+<BoundaryDefinitions><BoundaryDefinition id="cplus"><Representations><Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions></CharacterDefinitionTable>
+<NaturalClasses>{classes}</NaturalClasses>
+<PhonologicalRuleDefinitions>{extra_rules}</PhonologicalRuleDefinitions>
+<Strata><Stratum characterDefinitionTable="tbl" phonologicalRules="{rule_ids}"><Name>Main</Name><LexicalEntries>{entries}</LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#,
+        feature_xml("fv", &["vd", "vl"]),
+        feature_xml("fn", &["oral", "nasal"]),
+        feature_xml("fp", &["cor", "vel"]),
+    );
+    pg_grammar::load(&xml).expect("simultaneous overlap grammar loads")
+}
+
+fn simult_rule_xml(id: &str, lhs: &str, subrules: &[(&str, &str, &str)]) -> String {
+    let subs: String = subrules
+        .iter()
+        .map(|(rhs, left, right)| {
+            let l = if left.is_empty() {
+                String::new()
+            } else {
+                format!("<LeftEnvironment>{}</LeftEnvironment>", seq(left))
+            };
+            let r = if right.is_empty() {
+                String::new()
+            } else {
+                format!("<RightEnvironment>{}</RightEnvironment>", seq(right))
+            };
+            let env = if l.is_empty() && r.is_empty() {
+                String::new()
+            } else {
+                format!("<Environment>{l}{r}</Environment>")
+            };
+            format!(
+                "<PhonologicalSubrule><PhoneticOutput><PhoneticSequence>{rhs}</PhoneticSequence></PhoneticOutput>{env}</PhonologicalSubrule>"
+            )
+        })
+        .collect();
+    format!(
+        r#"<PhonologicalRule id="{id}" multipleApplicationOrder="simultaneous"><Name>{id}</Name>
+<PhoneticInput><PhoneticSequence>{lhs}</PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules>{subs}</PhonologicalSubrules>
+</PhonologicalRule>"#
+    )
+}
+
+#[test]
+fn overlapping_simultaneous_same_len_dd_tt_soundness_and_precision() {
+    let rule = simult_rule_xml(
+        "rDevoice",
+        &(context("ncCorVd", &[]) + &context("ncCorVd", &[])),
+        &[(&(context("ncVl", &[]) + &context("ncVl", &[])), "", "")],
+    );
+    let g = simult_overlap_grammar(
+        &rule,
+        "rDevoice",
+        &["d", "dd", "ddd", "dddd", "d+d", "d+d+d"],
+    );
+    assert_eq!(crate::cascade_intersect::check_all(&g, false), vec![]);
+    let nets = crate::cascade_intersect::phon::compile_nets(
+        &g,
+        u64::MAX,
+        crate::cascade_intersect::phon::OpCaps::NONE,
+        &pg_cascade::Interrupt::never(),
+    )
+    .expect("compile_nets admits same-len overlap")
+    .expect("one layer");
+    let (composed, _) = nets.parts().compose(&FomaOptions::default()).unwrap();
+    for word in ["dd", "ddd", "dddd"] {
+        let input = encoded(&g, word).unwrap();
+        let expected = hc_output(&g, 0, word).unwrap();
+        assert_ne!(expected, input, "{word} should rewrite in HC");
+        let got = down(&composed, &input);
+        assert!(
+            got.contains(&expected),
+            "{word}: missing HC output {expected:?} in {got:?}"
+        );
+    }
+    for (word, rewritten) in [("d+d", "t+t"), ("d+d+d", "t+t+t")] {
+        let input = encoded(&g, word).unwrap();
+        let got = down(&composed, &input);
+        assert!(got.contains(&hc_output(&g, 0, word).unwrap()), "{word}");
+        assert!(
+            got.contains(&encoded(&g, rewritten).unwrap()),
+            "{word}: missing {rewritten} across boundary in {got:?}"
+        );
+    }
+    // Singleton `d` and boundary-separated singletons never match `_ B* d` or `d B* _`, so `t` is excluded.
+    let rule_net = &nets.parts().rules[0].net;
+    let t_tok = encoded(&g, "t").unwrap();
+    for singleton in ["d", "da", "ad", "d+a", "a+d"] {
+        let input = encoded(&g, singleton).unwrap();
+        assert_eq!(
+            down(rule_net, &input),
+            BTreeSet::from([input.clone()]),
+            "precision loss in rule net on {singleton}"
+        );
+        let spelled = down(&composed, &input);
+        assert!(
+            spelled.iter().all(|s| !s.contains(&t_tok)),
+            "precision loss on {singleton}: {spelled:?}"
+        );
+    }
+}
+
+#[test]
+fn overlapping_simultaneous_same_len_chained_multi_subrule_overlap() {
+    // On `addd`, site `[1, 2]` moves pos 2 outside `ncCorVd` (`d -> t`) before `[2, 3]` writes `ncNasal`.
+    let rule = simult_rule_xml(
+        "rChain",
+        &(context("ncCorVd", &[]) + &context("ncCorVd", &[])),
+        &[
+            (
+                &(context("ncVl", &[]) + &context("ncVl", &[])),
+                r#"<Segment segment="cA" />"#,
+                "",
+            ),
+            (
+                &(context("ncNasal", &[]) + &context("ncNasal", &[])),
+                "",
+                "",
+            ),
+        ],
+    );
+    let g = simult_overlap_grammar(&rule, "rChain", &["add", "addd", "nnn", "ndd"]);
+    assert_eq!(crate::cascade_intersect::check_all(&g, false), vec![]);
+    let nets = crate::cascade_intersect::phon::compile_nets(
+        &g,
+        u64::MAX,
+        crate::cascade_intersect::phon::OpCaps::NONE,
+        &pg_cascade::Interrupt::never(),
+    )
+    .expect("compile_nets admits multi-subrule overlap")
+    .expect("one layer");
+    let parts = nets.parts();
+    let rule_net = &parts.rules[0].net;
+    let table = &g.char_tables[0];
+    let alphabet = SegAlphabet::new(table);
+    let PhonRuleDef::Rewrite(pr) = &g.prules[0] else {
+        panic!("rewrite");
+    };
+    let width = g.phon_features.len();
+    for word in ["d", "dd", "ad", "add", "addd", "ddd", "ndd", "dad"] {
+        let shape = lane_shape(&g, word).unwrap();
+        let input = encoded(&g, word).unwrap();
+        let outputs = pg_rules::rewrite::synthesis::synthesize(&g, pr, &shape);
+        let expected_shape = outputs.first().unwrap_or(&shape);
+        let expected_tokens: String = expected_shape
+            .interior()
+            .map(|(idx, kind, cd, _)| {
+                if kind == pg_shape::NodeKind::Boundary {
+                    return alphabet.token(CharDefId(cd));
+                }
+                let lanes = expected_shape.node_lanes(idx);
+                let row_id = parts
+                    .rows()
+                    .iter()
+                    .find(|(_, row)| row == &lanes[..width])
+                    .map(|(id, _)| *id)
+                    .expect("closure row covers chained multi-subrule output");
+                alphabet.token(row_id)
+            })
+            .collect();
+        let got = down(rule_net, &input);
+        assert!(
+            got.contains(&expected_tokens),
+            "{word}: missing chained output {expected_tokens:?} in {got:?}"
+        );
+    }
+}
+
+#[test]
+fn overlapping_simultaneous_length_changing_stays_refused() {
+    let seg_d = r#"<Segment segment="cD" />"#;
+    let seg_t = r#"<Segment segment="cT" />"#;
+    for (id, subrules) in [
+        ("rNarrow", vec![(seg_t.to_owned(), "", "")]),
+        ("rExpand", vec![(format!("{seg_t}{seg_t}{seg_t}"), "", "")]),
+        ("rDelete", vec![(String::new(), "", "")]),
+        (
+            "rMixed",
+            vec![
+                (format!("{seg_t}{seg_t}"), "", ""),
+                (seg_t.to_owned(), "", ""),
+            ],
+        ),
+    ] {
+        let subs: Vec<(&str, &str, &str)> = subrules
+            .iter()
+            .map(|(r, l, ri)| (r.as_str(), *l, *ri))
+            .collect();
+        let rule = simult_rule_xml(id, &format!("{seg_d}{seg_d}"), &subs);
+        let g = simult_overlap_grammar(&rule, id, &["dd", "ddd"]);
+        let refusals = crate::cascade_intersect::check_all(&g, false);
+        assert!(
+            refusals
+                .iter()
+                .any(|r| r.construct
+                    == crate::cascade_intersect::refusal::construct::OVERLAPPING_FOCUS),
+            "{id}: expected OVERLAPPING_FOCUS refusal, got {refusals:?}"
+        );
+    }
+}
+
+#[test]
+fn overlapping_simultaneous_same_len_featureless_includes_hc() {
+    let segments: String = ["d", "t", "a"]
+        .iter()
+        .map(|rep| segment_xml(&format!("c{rep}"), rep, &[]))
+        .collect();
+    let seg_d = r#"<Segment segment="cd" />"#;
+    let seg_t = r#"<Segment segment="ct" />"#;
+    let rule = simult_rule_xml(
+        "rDD",
+        &format!("{seg_d}{seg_d}"),
+        &[(&format!("{seg_t}{seg_t}"), "", "")],
+    );
+    let xml = format!(
+        r#"{HEAD}<CharacterDefinitionTable id="tbl"><Name>Main</Name><SegmentDefinitions>{segments}</SegmentDefinitions>
+<BoundaryDefinitions><BoundaryDefinition id="cplus"><Representations><Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions></CharacterDefinitionTable>
+<NaturalClasses />
+<PhonologicalRuleDefinitions>{rule}</PhonologicalRuleDefinitions>
+<Strata><Stratum characterDefinitionTable="tbl" phonologicalRules="rDD"><Name>Main</Name><LexicalEntries>
+<LexicalEntry id="e1" partOfSpeech="posN"><Allomorphs><Allomorph id="a1"><PhoneticShape>ddd</PhoneticShape></Allomorph></Allomorphs><MorphemeId>R</MorphemeId></LexicalEntry>
+</LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#
+    );
+    let g = pg_grammar::load(&xml).expect("featureless overlap loads");
+    assert_eq!(crate::cascade_intersect::check_all(&g, false), vec![]);
+    let (net, _) = cascade(&g, &[0]);
+    for word in ["dd", "ddd", "d+d", "d+d+d"] {
+        let input = encoded(&g, word).unwrap();
+        let expected = hc_output(&g, 0, word).unwrap();
+        assert!(down(&net, &input).contains(&expected), "{word}");
+    }
+    let single = encoded(&g, "d").unwrap();
+    assert_eq!(down(&net, &single), BTreeSet::from([single]));
+}
+
+#[test]
+fn overlapping_simultaneous_same_len_anchor_and_alpha_include_hc() {
+    let lhs = context("ncCor", &[]) + &context("ncCor", &["vN"]);
+    let rhs = context("ncVd", &["vN"]) + r#"<Segment segment="cT" />"#;
+    let rule = format!(
+        r#"<PhonologicalRule id="rAnchorAlpha" multipleApplicationOrder="simultaneous"><Name>rAnchorAlpha</Name>
+<VariableFeatures><VariableFeature id="vN" name="n" phonologicalFeature="fn" /></VariableFeatures>
+<PhoneticInput><PhoneticSequence>{lhs}</PhoneticSequence></PhoneticInput>
+<PhonologicalSubrules><PhonologicalSubrule>
+<PhoneticOutput><PhoneticSequence>{rhs}</PhoneticSequence></PhoneticOutput>
+<Environment><LeftEnvironment><PhoneticTemplate initialBoundaryCondition="true"><PhoneticSequence /></PhoneticTemplate></LeftEnvironment></Environment>
+</PhonologicalSubrule></PhonologicalSubrules>
+</PhonologicalRule>"#
+    );
+    let g = simult_overlap_grammar(&rule, "rAnchorAlpha", &["dn", "nd", "dnd", "adn"]);
+    assert_eq!(crate::cascade_intersect::check_all(&g, false), vec![]);
+    let (net, _) = cascade(&g, &[0]);
+    for word in ["dn", "nd", "dd", "dnd", "ndn", "adn", "d"] {
+        let input = encoded(&g, word).unwrap();
+        let expected = hc_output(&g, 0, word).unwrap();
+        assert!(
+            down(&net, &input).contains(&expected),
+            "{word}: missing {expected:?}"
+        );
+    }
+    let single = encoded(&g, "d").unwrap();
+    assert_eq!(down(&net, &single), BTreeSet::from([single]));
+}
