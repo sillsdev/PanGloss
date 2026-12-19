@@ -30,9 +30,9 @@ A `.fwdata` listed as HermitCrab needs `-HcProjectDll` or `-XampleProjector`; th
 
 ## What a run does
 
-1. Start the run as `stile run --class background -- pwsh -NoProfile -File tools/bench/compare-hermitcrab.ps1 ...`: stile admits it before it starts (there is no exclusive mode; the load gate below checks the machine is quiet).
+1. On Linux, start the run as `stile run --class normal --memory-max 4096M -- pwsh -NoProfile -File tools/bench/compare-hermitcrab.ps1 ...` (matching `-MemoryCapGB 4`, or `--memory-max $((MemoryCapGB * 1024))M`): stile admits the run once and caps its cgroup (`outer cgroup (MemoryMax + MemorySwapMax=0)`). When already inside a matching outer cgroup (`memory.max <= cap` and `memory.swap.max == 0`), each child runs directly under `taskset` inside the stopwatch so `stile` startup/admission time and Python RSS never enter the measurement; otherwise each child is wrapped with `stile run --class background --memory-max`.
 2. Per run, waits until the 1-minute load average (Linux, first run only) and the cores other processes keep busy are below the thresholds; records the busy cores before and after as `load_before` and `load_after`. A row is **contested** when other processes' busy cores rose by more than `-ContestedCores` over the run's mean or any 5 s window.
-3. Runs the comparator under `taskset` (Linux) or processor affinity (Windows) and the memory cap (`stile run --class background --memory-max`; a Windows Job Object commit limit). Working set is sampled every 250 ms for average and peak. A run killed by the cap is `hit_memory_cap`.
+3. Runs the comparator under `taskset` (Linux) or processor affinity (Windows) and the memory cap (outer cgroup or `stile run --class background --memory-max` on Linux; a Windows Job Object commit limit). Process exit is polled in 25 ms increments while working set / RSS and cgroup `memory.events` are sampled every ~250 ms for average and peak. A run killed by the cap is `hit_memory_cap`.
 4. HermitCrab has no time limit of its own: `hc-runner` stops taking words at the limit, reports words attempted (always a prefix of the list), words finished and the runner's `GC.GetTotalPauseDuration` and collection counts, and exits.
    Counting rule: a word is finished only if its parse returned before the deadline (limit minus grammar load). A word still running at the deadline, or returning after it, is attempted but not finished; a word that throws `OutOfMemoryException` is neither finished nor retried. Attempted is always a prefix of the list. Any comparator whose wall time exceeds the limit counts as stopped at the limit, and gets a matched row.
 5. PanGloss runs on all words (`batch --threads`, per-word timeout above the limit) and is stopped at the same limit.
@@ -40,7 +40,7 @@ A `.fwdata` listed as HermitCrab needs `-HcProjectDll` or `-XampleProjector`; th
 7. Each row has `wall_ms`, `load_ms` and `parse_ms` (wall minus grammar/project load; for XAmple the load includes opening the FieldWorks project): speed-ups use `parse_ms`, the time limit applies to total wall.
 `parse_ms` is wall minus load, so for every engine it includes process start, output writing and teardown. A XAmple claim needs a `XampleProjector` built from this checkout (an older one reports no load time).
 
-Each row is written to `results.csv` and `results.md` as it completes, so a run killed overnight keeps the finished grammars. A grammar that throws gets an `error` row and the run goes on; the script exits 1 at the end if any grammar errored or a Windows Job Object or affinity call failed (these are also row notes).
+Each row is written to `results.csv` and `results.md` as it completes, so a run killed overnight keeps the finished grammars. A grammar that throws gets an `error` row and the run goes on; the script exits 1 at the end if any grammar errored or a Windows Job Object or affinity call failed (these are also row notes). Tests: `pwsh -NoProfile -File tools/bench/compare-hermitcrab.tests.ps1`.
 
 ## When a speed-up is printed
 
@@ -57,7 +57,7 @@ Row fields: grammar, engine, version, row (comparator, all-words, matched), comp
 
 ## Memory-cap detection
 
-A run `hit_memory_cap` when any of these holds, and the row's note says which: (Linux) the kernel OOM-killed it (exit 137, or `oom_kill` above 0 in the scope's cgroup `memory.events`, sampled every 250 ms), or the HermitCrab runner reports `OutOfMemoryException` (exit 3; .NET sets its GC heap limit from the cgroup cap, so a cap often shows up as that exception before any kill). A cap hit during grammar load is recorded the same way, with words finished = 0, never as a generic exit 2. (Windows) the Job Object commit limit: a failing exit with a peak working set within 15% of the cap, or the runner's `OutOfMemoryException` report. The row is marked and the speed-up section prints "hit the cap" instead of a claim.
+A run `hit_memory_cap` when any of these holds, and the row's note says which: (Linux) the kernel OOM-killed it (exit 137, or an `oom_kill` increase in the cgroup's `memory.events` during the run, sampled every ~250 ms and checked on exit), or the HermitCrab runner reports `OutOfMemoryException` (exit 3; .NET sets its GC heap limit from the cgroup cap, so a cap often shows up as that exception before any kill). A cap hit during grammar load is recorded the same way, with words finished = 0, never as a generic exit 2. (Windows) the Job Object commit limit: a failing exit with a peak working set within 15% of the cap, or the runner's `OutOfMemoryException` report. The row is marked and the speed-up section prints "hit the cap" instead of a claim.
 
 ## The stored Machine baseline
 
@@ -93,10 +93,10 @@ To add a run: copy its `results.csv` into a new subfolder, point `headline.json`
 
 To refresh only the PanGloss side (a new PanGloss release against the stored Machine baseline): run `compare-hermitcrab.ps1 -PanGlossOnly` once per Machine version (3.8.1 and 3.9.8) on the same grammar lists, copy each `results.csv` into a new folder under a new dated results folder, point that folder's `headline.json` at them (new `date` and `pangloss`; keep `harness` naming the Machine baseline), and run `update-numbers.ps1` on it. The Machine columns of the table are then the stored 2026-12-14 values and only the PanGloss times and ratios change. Tests: `pwsh -NoProfile -File tools/bench/headline.tests.ps1`.
 
-### Numbers from 2026-12-14
+### Numbers from 2026-12-19
 
 <!-- bench:begin -->
-Harness `bench-baseline-2026-12-14 (e1fdae014)`, 2026-12-14. Windows 10, Intel i7-12700 (12 cores, 20 threads), 63.7 GB RAM. 10-minute limit per engine, 4 GB memory cap, 8 CPUs. HermitCrab for every grammar. PanGloss v0.40.0.
+Harness `bench-baseline-2026-12-14 (e1fdae014) + -PanGlossOnly (25 ms poll, outer 4 GB cgroup)`, 2026-12-19. Intel i7-12700 (12 cores, 20 threads); PanGloss v0.47.0 on Ubuntu 26.04 LTS (WSL2, 31.3 GB RAM) vs stored Machine baseline on Windows 10 (63.7 GB RAM). 10-minute limit per engine, 4 GB memory cap, 8 CPUs. HermitCrab for every grammar. PanGloss v0.47.0.
 
 Total wall time, grammar loading included. PanGloss is timed on exactly the words the Machine run attempted and finished at least as many. "Faster" is rounded down.
 
@@ -104,40 +104,41 @@ Total wall time, grammar loading included. PanGloss is timed on exactly the word
 
 | grammar | Machine | PanGloss, same words | PanGloss faster by at least |
 |---|---|---|---:|
-| indonesian | 70 words in 3.5 s | 70 words in 0.30 s | 11x |
-| aweti | 13 words in 600 s (out of memory) ‡ † | 24 words in 0.28 s | 2,100x |
-| amharic | 136 words in 600 s (time limit) ‡ † | 175 words in 0.28 s | 2,100x |
-| mbugwe | 126 words in 600 s (time limit) ‡ † | 140 words in 0.27 s | 2,200x |
-| sena | 3,142 words in 297 s (out of memory) ‡ † | 3,143 words in 0.81 s | 360x |
-| tam | 6,959 words in 10.1 s | 6,959 words in 0.28 s | 36x |
-| swh | 143 words in 203 s (out of memory) ‡ | 151 words in 0.28 s | 720x |
-| sme | 0 words in 602 s (time limit) † | 8 words in 0.27 s | 2,200x § |
+| indonesian | no claim: PanGloss wall time under 100 ms: use more words | | |
+| aweti | 13 words in 600 s (out of memory) ‡ † | 24 words in 0.15 s | 3,900x |
+| amharic | no claim: PanGloss wall time under 100 ms: use more words | | |
+| mbugwe | 126 words in 600 s (time limit) ‡ † | 140 words in 0.15 s | 3,800x |
+| sena | 3,142 words in 297 s (out of memory) ‡ † | 3,143 words in 0.33 s | 900x |
+| tam | 6,959 words in 10.1 s | 6,959 words in 0.12 s | 82x |
+| swh | 143 words in 203 s (out of memory) ‡ | 151 words in 0.10 s | 1,900x |
+| sme | 0 words in 602 s (time limit) † | 8 words in 0.16 s | 3,700x § |
 
 **Machine today** (HermitCrab 3.9.8)
 
 | grammar | Machine | PanGloss, same words | PanGloss faster by at least |
 |---|---|---|---:|
-| indonesian | 70 words in 2.2 s | 70 words in 0.28 s | 7x |
-| aweti | 194 words in 14 s ‡ † | 194 words in 0.81 s | 17x |
-| amharic | 669 words in 23 s ‡ † | 669 words in 0.27 s | 84x |
-| mbugwe | 560 words in 600 s (time limit) ‡ | 577 words in 2.4 s | 240x |
-| sena | 5,134 words in 67 s ‡ † | 5,134 words in 1.1 s | 61x |
-| tam | 6,959 words in 6.7 s | 6,959 words in 0.28 s | 24x |
-| swh | 4,421 words in 58 s ‡ | 4,421 words in 0.80 s | 73x |
-| sme | 164 words in 600 s (time limit) ‡ † | 172 words in 0.82 s | 730x |
+| indonesian | no claim: PanGloss wall time under 100 ms: use more words | | |
+| aweti | 194 words in 14 s ‡ † | 194 words in 0.60 s | 23x |
+| amharic | 669 words in 23 s ‡ † | 669 words in 0.17 s | 130x |
+| mbugwe | 560 words in 600 s (time limit) ‡ | 577 words in 1.5 s | 390x |
+| sena | 5,134 words in 67 s ‡ † | 5,134 words in 0.54 s | 120x |
+| tam | 6,959 words in 6.7 s | 6,959 words in 0.12 s | 56x |
+| swh | 4,421 words in 58 s ‡ | 4,421 words in 0.42 s | 130x |
+| sme | 164 words in 600 s (time limit) ‡ † | 172 words in 0.41 s | 1,400x |
 
 Read with these:
 
 - Loading is included in every time (total wall time).
+- Machine rows come from the stored 2026-12-14 Windows 10 baseline (tools/bench/baseline); PanGloss v0.47.0 ran via -PanGlossOnly on the same Intel i7-12700 under Ubuntu 26.04 LTS (WSL2) inside a 4 GB outer cgroup (MemoryMax + MemorySwapMax=0) with quiet-load gating (-MaxLoad 4.0 -MaxForeignCores 3.0; all PanGloss rows uncontested).
+- Same-host v0.40.0 -> v0.47.0 Linux 3-trial medians (8 CPUs) improved 6 of 8 grammars: sena -34.1%, mbugwe -11.4%, tam -9.7%, indonesian -8.8%, swh -7.5%, amharic -6.5% (aweti +2.1%, sme +5.2% load-dominated). Short-run wall times also reflect fixing the 250 ms polling floor in compare-hermitcrab.ps1 / measure.ps1.
 - tam, swh and sme have phonological rules, so they are compared in HermitCrab. Their FieldWorks projects have no ActiveParser set (XAmple by default); FieldWorks' own loader converted them and that conversion is in no time.
 - swh uses the 2026-12-10 grammar: the 2026-11-03 copy has two "+" boundary markers and FieldWorks refuses it. Same 6,346 words.
 - Words with characters a grammar does not define are not counted (swh 1,925, sena 1,012 of the full lists). sme uses 2,000 word types from the screen set.
-- One measurement per cell, and the quiet wait was off (other load on the machine was allowed), so treat a ratio as the least it can be, not a precise figure.
 - PanGloss is equivalent* to Machine: the asterisk is the documented divergences ([list](https://github.com/sillsdev/PanGloss/blob/main/docs/divergences/README.md)), mostly HermitCrab bugs PanGloss does not copy and work limits. PanGloss is timed on exactly the words Machine attempted and finishes at least as many.
 - ‡ Machine errored on some words in this row. Errored words are not counted as finished; for swh and sena they are the words with characters the grammar does not define, for aweti, amharic and mbugwe the cause is unconfirmed.
 - † Other load on the machine rose while this Machine row ran (a contested row).
 - § Machine finished 0 words, so this is a ratio of times, not of work done.
-- Run data and the manifest that picks each row: [tools/bench/results/2026-12-14](https://github.com/sillsdev/PanGloss/tree/main/tools/bench/results/2026-12-14).
+- Run data and the manifest that picks each row: [tools/bench/results/2026-12-19](https://github.com/sillsdev/PanGloss/tree/main/tools/bench/results/2026-12-19).
 <!-- bench:end -->
 
 A published table states the machine (CPU, cores, RAM, OS; `results.md` prints it), both versions, the limit and cap, and whether any row was contested.
