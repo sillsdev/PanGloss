@@ -29,7 +29,9 @@ already migrated:
   and `UnsegmentableAt::from_sent_and_nfd_char_index` in `pg-parse`.
 - **Target architecture (remaining / planned):** Routing `pg-wasm`, `pg-ffi`, `analyze-text`
   policy/non-word options, and future word prediction through the same `pg-analyzer::intake`
-  entry points, plus unifying `check_lid.rs` sentence-LID and `DictionaryPack` locale/title-case
+  entry points; routing `check_lid.rs` through raw-defect scanning before normalization/non-word
+  checks (currently `check_lid.rs` scans raw defects only on rejected grammar words after policy
+  preparation); and unifying `check_lid.rs` sentence-LID and `DictionaryPack` locale/title-case
   handling onto `CaseEval` directly.
 
 ## Context

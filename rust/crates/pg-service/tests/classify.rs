@@ -1010,3 +1010,47 @@ fn classify_fieldworks_rejected_skips_script_and_preserves_source() {
     assert_eq!(rs[1]["source"], "fieldworks", "{}", rs[1]);
     assert_eq!(rs[1]["evidence"]["similaritySkipped"], "word_too_long");
 }
+
+#[test]
+fn classify_non_word_runs_after_normalization_and_remaps_evidence() {
+    let session = trace_session(&["qaa"], &["t", "y", "a"]);
+    let policy = r#"
+format = "pangloss-text-policy/v1"
+
+[normalization]
+unicode = "nfc"
+
+[[normalization.equivalences]]
+id = "a-acute-to-t"
+from = "á"
+to = "t"
+
+[non_word_rules]
+digit_mixed = true
+"#;
+    let tp = ask_full(
+        &session,
+        None,
+        &CancelToken::new(),
+        "textPolicy",
+        json!({"document": policy}),
+    );
+    assert_eq!(tp["type"], "result", "{tp}");
+
+    // NFD "a\u{0301}" (2 chars, 3 bytes) -> NFC "\u{00e1}" -> eq "t": digit '7' at sent (1, 1) remaps to raw (2, 3).
+    let reply = ask(&session, json!({"words": ["a\u{0301}7"]}));
+    let item = &reply["results"][0];
+    assert_eq!(item["bucket"], "non-word", "{item}");
+    assert_eq!(item["source"], "policy", "{item}");
+    assert_eq!(item["ruleId"], "policy.digit-mixed", "{item}");
+    assert_eq!(
+        item["normalized"],
+        json!({"text": "t7", "appliedEquivalences": ["a-acute-to-t"]}),
+        "{item}"
+    );
+    assert_eq!(
+        item["evidence"]["matched"],
+        json!({"charIndex": 2, "offset": 3, "matched": "7"}),
+        "{item}"
+    );
+}
