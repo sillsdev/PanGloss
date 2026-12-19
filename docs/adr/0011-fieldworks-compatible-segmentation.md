@@ -80,5 +80,6 @@ The styled-run exclusion was checked directly in LibLCM `d564a719`:
 exclusion before both ordinary word-forming classification and numeric acceptance.
 
 Related: [widened purpose](0010-multi-language-spelling-prediction-and-analysis.md),
-[multi-language word evidence](0012-multi-language-word-evidence.md), and
-[text intake, normalization, and prefiltering](0024-text-intake-normalization-and-prefiltering.md). Terms: [CONTEXT.md](../../CONTEXT.md).
+[multi-language word evidence](0012-multi-language-word-evidence.md),
+[text intake, normalization, and prefiltering](0024-text-intake-normalization-and-prefiltering.md), and
+[modular warm runtime and pluggable ranking](0025-modular-warm-runtime-and-pluggable-ranking.md). Terms: [CONTEXT.md](../../CONTEXT.md).

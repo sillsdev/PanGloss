@@ -148,5 +148,6 @@ Feed the resulting normalized candidate forms and language order across the narr
 Related: [widened purpose](0010-multi-language-spelling-prediction-and-analysis.md),
 [FieldWorks-compatible segmentation](0011-fieldworks-compatible-segmentation.md),
 [multi-language word evidence](0012-multi-language-word-evidence.md),
-[one spelling source per language](0020-one-spelling-source-per-language.md), and
-[look-alike letters are flagged, not folded](0021-lookalike-letters-are-flagged-not-folded.md).
+[one spelling source per language](0020-one-spelling-source-per-language.md),
+[look-alike letters are flagged, not folded](0021-lookalike-letters-are-flagged-not-folded.md), and
+[modular warm runtime and pluggable ranking](0025-modular-warm-runtime-and-pluggable-ranking.md).

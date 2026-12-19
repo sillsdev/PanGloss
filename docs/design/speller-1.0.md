@@ -197,3 +197,5 @@ The vern-only items run in parallel throughout. Measurement (#1059) runs against
 - Harvesting words people approve in FieldWorks back into Motif.
 - N-grams and frequency ranking.
 - A bulk "approve and replace across the project" action and an invalid-character verdict (both listed as later in the #1051 design comment).
+
+Related: [modular warm runtime and pluggable ranking](../adr/0025-modular-warm-runtime-and-pluggable-ranking.md) and [suggest weights format](../formats/suggest-weights.md).
