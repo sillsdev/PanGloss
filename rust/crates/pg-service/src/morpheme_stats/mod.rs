@@ -11,6 +11,7 @@ mod inventory;
 pub mod live;
 #[cfg(test)]
 mod live_tests;
+pub mod pack;
 mod shape;
 #[cfg(test)]
 mod shape_real_tests;
@@ -29,6 +30,12 @@ pub use document::{MorphemeStats, Totals, SCHEMA, SCHEMA_VERSION, SPLIT_SCALE};
 pub use live::{
     Coverage, CoverageState, DocumentCounts, DocumentStatsLimits, Documents, LiveError,
     PartialReason, TextEdit,
+};
+pub use pack::{
+    canonical_stats_sha256, decode_pack_morpheme_stats, encode_pack_morpheme_stats,
+    inventory_digest_of, PackMorphemeStats, PackMorphemeStatsSource, TrainingCountsOrigin,
+    TrainingCountsReport, TrainingCountsSource, TrainingCountsStatus, TrainingMismatch,
+    PACK_STATS_SCHEMA, PACK_STATS_SCHEMA_VERSION,
 };
 pub use shape::{Shape, ShapeCounts, ShapeError, ShapeLexicon, ShapeReading, ShapeRoot};
 pub use training::{

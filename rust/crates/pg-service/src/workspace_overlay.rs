@@ -14,6 +14,7 @@ use crate::session::ParseView;
 pub(crate) struct SlotOverlay {
     lexicon: OnceLock<Result<SuppliedLexiconRuntime, StructuredError>>,
     training: RwLock<Option<Arc<crate::morpheme_stats::Training>>>,
+    training_report: RwLock<Option<crate::morpheme_stats::TrainingCountsReport>>,
 }
 
 impl SlotOverlay {
@@ -102,6 +103,20 @@ impl SlotOverlay {
             *held = new;
         }
         changed
+    }
+
+    fn training_report(&self) -> Option<crate::morpheme_stats::TrainingCountsReport> {
+        self.training_report
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set_training_report(&self, report: Option<crate::morpheme_stats::TrainingCountsReport>) {
+        *self
+            .training_report
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = report;
     }
 }
 
@@ -232,6 +247,21 @@ impl WorkspaceOverlay {
             self.bump_revision();
         }
         changed
+    }
+
+    pub(crate) fn training_report_of(
+        &self,
+        slot_idx: usize,
+    ) -> Option<crate::morpheme_stats::TrainingCountsReport> {
+        self.slots[slot_idx].training_report()
+    }
+
+    pub(crate) fn set_training_report_of(
+        &self,
+        slot_idx: usize,
+        report: Option<crate::morpheme_stats::TrainingCountsReport>,
+    ) {
+        self.slots[slot_idx].set_training_report(report);
     }
 
     pub(crate) fn word_lists(&self) -> crate::held_word_lists::HeldWordLists {

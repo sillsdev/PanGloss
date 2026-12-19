@@ -48,9 +48,9 @@ use crate::signature::{self, SignatureState};
 pub mod v2;
 
 pub use v2::{
-    write_pack_v2, PackV2Sections, KNOWN_SECTION_FLAGS, MAX_SECTIONS_V2, SECTION_DIR_ENTRY_LEN,
-    SECTION_FLAG_GZIP, TAG_FOMA, TAG_META, TAG_MNFT, TAG_RUNT, TAG_SCRN, TAG_T0AC, TAG_TRNG,
-    V2_HEADER_PREFIX_LEN,
+    replace_training_section_v2, write_pack_v2, PackV2Sections, KNOWN_SECTION_FLAGS,
+    MAX_SECTIONS_V2, SECTION_DIR_ENTRY_LEN, SECTION_FLAG_GZIP, TAG_FOMA, TAG_META, TAG_MNFT,
+    TAG_RUNT, TAG_SCRN, TAG_T0AC, TAG_TRNG, V2_HEADER_PREFIX_LEN,
 };
 
 /// Fixed PanGloss magic bytes opening every `.pgpack` container.

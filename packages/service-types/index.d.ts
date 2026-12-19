@@ -6,6 +6,14 @@
  */
 
 /**
+ * Where training counts came from.
+ */
+export type TrainingCountsOrigin = "pack" | "file" | "op";
+/**
+ * Status of training counts reported on `ready.trainingCounts` (and `ready.grammars[].trainingCounts`).
+ */
+export type TrainingCountsStatus = "loaded" | "mismatch" | "ignored";
+/**
  * Script direction of a writing system.
  */
 export type Direction = "ltr" | "rtl";
@@ -1414,6 +1422,10 @@ export interface Ready {
    */
   suggestStaging: SuggestStaging;
   timing?: LoadTiming | null;
+  /**
+   * Training-text morpheme counts status for the primary grammar; omitted when absent.
+   */
+  trainingCounts?: TrainingCountsReport | null;
   type: ReadyType;
   /**
    * The primary project's current vernacular and analysis writing systems, for display. Not part of `grammarId`.
@@ -1498,6 +1510,10 @@ export interface GrammarEntry {
   languages?: string[];
   timing?: LoadTiming | null;
   /**
+   * Training-text morpheme counts status for this grammar; omitted when absent.
+   */
+  trainingCounts?: TrainingCountsReport | null;
+  /**
    * This grammar's writing systems, if any.
    */
   writingSystems?: WritingSystems | null;
@@ -1508,6 +1524,37 @@ export interface GrammarEntry {
 export interface LoadTiming {
   compileMs: number;
   importMs: number;
+}
+/**
+ * Additive `ready.trainingCounts` (and `ready.grammars[].trainingCounts`) status object (`#1340`).
+ * Omitted entirely when no training counts are present so sessions without counts remain wire-identical.
+ */
+export interface TrainingCountsReport {
+  mismatch?: TrainingMismatch | null;
+  origin: TrainingCountsOrigin;
+  source?: TrainingCountsSource | null;
+  status: TrainingCountsStatus;
+}
+/**
+ * Details reported when training counts could not be loaded or did not match the grammar inventory.
+ */
+export interface TrainingMismatch {
+  documentDigest?: string | null;
+  documentGrammarId?: string | null;
+  grammarDigest?: string | null;
+  grammarId?: string | null;
+  message: string;
+  reason: string;
+}
+/**
+ * Provenance summary surfaced on `ready.trainingCounts.source`.
+ */
+export interface TrainingCountsSource {
+  corpusName?: string | null;
+  parseRate?: number | null;
+  rights?: string | null;
+  sha256: string;
+  wordTotal?: number | null;
 }
 /**
  * The project's writing systems in project order, the first of each list marked `default`.

@@ -49,6 +49,9 @@ pub struct GrammarEntry {
     pub diagnostics: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing: Option<LoadTiming>,
+    /// Training-text morpheme counts status for this grammar; omitted when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub training_counts: Option<crate::morpheme_stats::TrainingCountsReport>,
 }
 
 /// The writing systems a `segment` request may name, each with the profile that decides its word-forming characters.

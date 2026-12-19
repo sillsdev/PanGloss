@@ -127,10 +127,12 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
         ("batch", "--capture-cap-mib") => with_default(INT_OR_UNBOUNDED, "256"),
         ("analyze-text", "--pack") => repeated(TEXT),
         ("pack", "--out") => at(by_name(flag)?, Level::Experimental),
-        ("pack", "--tier0" | "--sign-key") => at(PATH, Level::Experimental),
+        ("pack", "--tier0" | "--training-counts" | "--sign-key") => at(PATH, Level::Experimental),
         ("pack", "--no-screen" | "--compress") => at(NONE, Level::Experimental),
         ("pack", "--license-class") => at(choice(&["open", "commercial"]), Level::Experimental),
-        ("pack", "--license-spdx" | "--key-id") => at(TEXT, Level::Experimental),
+        ("pack", "--license-spdx" | "--key-id" | "--corpus-name" | "--corpus-rights") => {
+            at(TEXT, Level::Experimental)
+        }
         ("pack", "--template-stage" | "--json" | "--text-policy" | "--diagnostics-out") => {
             at(by_name(flag)?, Level::Experimental)
         }

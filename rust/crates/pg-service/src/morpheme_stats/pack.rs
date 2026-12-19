@@ -1,0 +1,486 @@
+//! `.pgpack` `TRNG` section envelope and `ready.trainingCounts` report types (`#1340`).
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use super::document::MorphemeStats;
+use super::training::{LoadError, Training};
+use crate::Session;
+
+/// The `schema` string of the `TRNG` section JSON envelope.
+pub const PACK_STATS_SCHEMA: &str = "pangloss.pack-morpheme-stats";
+/// The `schemaVersion` of the `TRNG` section JSON envelope.
+pub const PACK_STATS_SCHEMA_VERSION: u32 = 1;
+
+/// Provenance recorded inside a `.pgpack` `TRNG` envelope alongside verbatim `pangloss.morpheme-stats/2`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PackMorphemeStatsSource {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corpus_name: Option<String>,
+    pub word_total: u64,
+    pub parse_rate: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rights: Option<String>,
+}
+
+/// Versioned JSON envelope carried by the optional `.pgpack` v2 `TRNG` section.
+///
+/// Wraps [`MorphemeStats`] v2 unchanged so one reader validates both sidecar files and packed counts.
+/// `TRNG` sits outside `package_fingerprint` and the Ed25519 publisher signature; it is protected
+/// by the container's outer SHA-256 and this envelope's own `stats_sha256`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PackMorphemeStats {
+    pub schema: String,
+    pub schema_version: u32,
+    pub stats_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grammar_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semantic_hash: Option<String>,
+    pub source: PackMorphemeStatsSource,
+    pub stats: MorphemeStats,
+}
+
+/// Status of training counts reported on `ready.trainingCounts` (and `ready.grammars[].trainingCounts`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TrainingCountsStatus {
+    Loaded,
+    Mismatch,
+    Ignored,
+}
+
+/// Where training counts came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TrainingCountsOrigin {
+    Pack,
+    File,
+    Op,
+}
+
+/// Provenance summary surfaced on `ready.trainingCounts.source`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct TrainingCountsSource {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corpus_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word_total: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parse_rate: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rights: Option<String>,
+    pub sha256: String,
+}
+
+/// Details reported when training counts could not be loaded or did not match the grammar inventory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct TrainingMismatch {
+    pub reason: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grammar_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document_grammar_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grammar_id: Option<String>,
+}
+
+/// Additive `ready.trainingCounts` (and `ready.grammars[].trainingCounts`) status object (`#1340`).
+/// Omitted entirely when no training counts are present so sessions without counts remain wire-identical.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct TrainingCountsReport {
+    pub status: TrainingCountsStatus,
+    pub origin: TrainingCountsOrigin,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<TrainingCountsSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mismatch: Option<TrainingMismatch>,
+}
+
+/// Computes lowercase-hex SHA-256 over the canonical compact JSON serialization of `stats`.
+pub fn canonical_stats_sha256(stats: &MorphemeStats) -> Result<String, String> {
+    let bytes = serde_json::to_vec(stats).map_err(|e| e.to_string())?;
+    Ok(Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+/// Wraps a `pangloss.morpheme-stats/2` document and its provenance into canonical `TRNG` JSON bytes.
+pub fn encode_pack_morpheme_stats(
+    stats: &MorphemeStats,
+    corpus_name: Option<String>,
+    rights: Option<String>,
+    grammar_id: Option<String>,
+    semantic_hash: Option<String>,
+) -> Result<Vec<u8>, String> {
+    if stats.schema != super::document::SCHEMA
+        || stats.schema_version != super::document::SCHEMA_VERSION
+    {
+        return Err(format!(
+            "expected {} version {}, found {} version {}",
+            super::document::SCHEMA,
+            super::document::SCHEMA_VERSION,
+            stats.schema,
+            stats.schema_version
+        ));
+    }
+    if stats.split_scale != super::document::SPLIT_SCALE {
+        return Err(format!(
+            "splitScale must be {}, not {}",
+            super::document::SPLIT_SCALE,
+            stats.split_scale
+        ));
+    }
+    let stats_sha256 = canonical_stats_sha256(stats)?;
+    let parse_rate = if stats.totals.types == 0 {
+        0.0
+    } else {
+        stats.totals.parsed_types as f64 / stats.totals.types as f64
+    };
+    let envelope = PackMorphemeStats {
+        schema: PACK_STATS_SCHEMA.to_string(),
+        schema_version: PACK_STATS_SCHEMA_VERSION,
+        stats_sha256,
+        grammar_id,
+        semantic_hash,
+        source: PackMorphemeStatsSource {
+            corpus_name,
+            word_total: stats.totals.tokens,
+            parse_rate,
+            rights,
+        },
+        stats: stats.clone(),
+    };
+    serde_json::to_vec(&envelope).map_err(|e| e.to_string())
+}
+
+/// Decodes and integrity-checks a `TRNG` section envelope against `max_bytes` and its own `statsSha256`.
+pub fn decode_pack_morpheme_stats(
+    bytes: &[u8],
+    max_bytes: usize,
+) -> Result<PackMorphemeStats, Box<TrainingMismatch>> {
+    if bytes.len() > max_bytes {
+        return Err(Box::new(TrainingMismatch {
+            reason: "too_large".to_string(),
+            message: format!(
+                "TRNG section length {} exceeds limit of {max_bytes} byte(s)",
+                bytes.len()
+            ),
+            document_digest: None,
+            grammar_digest: None,
+            document_grammar_id: None,
+            grammar_id: None,
+        }));
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct EnvelopeVersionPeek {
+        schema: String,
+        schema_version: u32,
+        #[serde(default)]
+        grammar_id: Option<String>,
+    }
+    let peek: EnvelopeVersionPeek = serde_json::from_slice(bytes).map_err(|e| {
+        Box::new(TrainingMismatch {
+            reason: "decode_error".to_string(),
+            message: format!("invalid TRNG envelope JSON: {e}"),
+            document_digest: None,
+            grammar_digest: None,
+            document_grammar_id: None,
+            grammar_id: None,
+        })
+    })?;
+    if peek.schema != PACK_STATS_SCHEMA || peek.schema_version != PACK_STATS_SCHEMA_VERSION {
+        return Err(Box::new(TrainingMismatch {
+            reason: "unsupported_schema".to_string(),
+            message: format!(
+                "expected {PACK_STATS_SCHEMA} version {PACK_STATS_SCHEMA_VERSION}, found {} version {}",
+                peek.schema, peek.schema_version
+            ),
+            document_digest: None,
+            grammar_digest: None,
+            document_grammar_id: peek.grammar_id,
+            grammar_id: None,
+        }));
+    }
+    let envelope: PackMorphemeStats = serde_json::from_slice(bytes).map_err(|e| {
+        Box::new(TrainingMismatch {
+            reason: "decode_error".to_string(),
+            message: format!("invalid TRNG envelope JSON: {e}"),
+            document_digest: None,
+            grammar_digest: None,
+            document_grammar_id: peek.grammar_id,
+            grammar_id: None,
+        })
+    })?;
+    let actual_sha = canonical_stats_sha256(&envelope.stats).map_err(|e| {
+        Box::new(TrainingMismatch {
+            reason: "decode_error".to_string(),
+            message: format!("failed to canonicalize TRNG stats: {e}"),
+            document_digest: None,
+            grammar_digest: None,
+            document_grammar_id: envelope.grammar_id.clone(),
+            grammar_id: None,
+        })
+    })?;
+    if envelope.stats_sha256 != actual_sha {
+        return Err(Box::new(TrainingMismatch {
+            reason: "sha256_mismatch".to_string(),
+            message: format!(
+                "TRNG statsSha256 mismatch: envelope says {}, computed {actual_sha}",
+                envelope.stats_sha256
+            ),
+            document_digest: Some(envelope.stats.inventory_digest),
+            grammar_digest: None,
+            document_grammar_id: envelope.grammar_id,
+            grammar_id: None,
+        }));
+    }
+    Ok(envelope)
+}
+
+/// Validates and attaches a `.pgpack` `TRNG` payload onto `session`'s `slot_idx`.
+///
+/// Never fails session startup: on corrupt envelopes, `statsSha256` failure, or inventory-digest
+/// mismatch, leaves the slot without pack training counts and returns a structured report.
+///
+/// Compatibility is governed by `stats.inventory_digest` (`#1340` / D15): a grammar edit that
+/// leaves the morpheme/group inventory intact keeps counts valid even if `grammarId` changed.
+pub(crate) fn load_pack_training_into_session(
+    session: &Session,
+    slot_idx: usize,
+    training_bytes: &[u8],
+    max_bytes: usize,
+) -> TrainingCountsReport {
+    let envelope = match decode_pack_morpheme_stats(training_bytes, max_bytes) {
+        Ok(env) => env,
+        Err(mut mismatch) => {
+            mismatch.grammar_id = Some(session.grammar_id_of(slot_idx).to_string());
+            return TrainingCountsReport {
+                status: TrainingCountsStatus::Ignored,
+                origin: TrainingCountsOrigin::Pack,
+                source: None,
+                mismatch: Some(*mismatch),
+            };
+        }
+    };
+    let source = TrainingCountsSource {
+        corpus_name: envelope.source.corpus_name,
+        word_total: Some(envelope.source.word_total),
+        parse_rate: Some(envelope.source.parse_rate),
+        rights: envelope.source.rights,
+        sha256: envelope.stats_sha256,
+    };
+    match Training::load_for(session, slot_idx, &envelope.stats) {
+        Ok(training) => {
+            session.replace_training_of(slot_idx, Some(training));
+            TrainingCountsReport {
+                status: TrainingCountsStatus::Loaded,
+                origin: TrainingCountsOrigin::Pack,
+                source: Some(source),
+                mismatch: None,
+            }
+        }
+        Err(LoadError::Inventory { document, grammar }) => {
+            let slot_grammar_id = session.grammar_id_of(slot_idx).to_string();
+            let doc_grammar_id = envelope.grammar_id;
+            let mismatch = TrainingMismatch {
+                reason: "inventory_digest".to_string(),
+                message: format!(
+                    "the counts are for another grammar inventory: the document says {document}, this grammar's is {grammar}"
+                ),
+                document_digest: Some(document),
+                grammar_digest: Some(grammar),
+                document_grammar_id: doc_grammar_id,
+                grammar_id: Some(slot_grammar_id),
+            };
+            TrainingCountsReport {
+                status: TrainingCountsStatus::Mismatch,
+                origin: TrainingCountsOrigin::Pack,
+                source: Some(source),
+                mismatch: Some(mismatch),
+            }
+        }
+        Err(err) => {
+            let reason = match err {
+                LoadError::Format(_) => "document",
+                LoadError::Row(_) => "row",
+                LoadError::TooLarge { .. } => "too_large",
+                LoadError::Inventory { .. } => unreachable!(),
+            };
+            TrainingCountsReport {
+                status: TrainingCountsStatus::Ignored,
+                origin: TrainingCountsOrigin::Pack,
+                source: Some(source),
+                mismatch: Some(TrainingMismatch {
+                    reason: reason.to_string(),
+                    message: err.to_string(),
+                    document_digest: Some(envelope.stats.inventory_digest),
+                    grammar_digest: None,
+                    document_grammar_id: envelope.grammar_id,
+                    grammar_id: Some(session.grammar_id_of(slot_idx).to_string()),
+                }),
+            }
+        }
+    }
+}
+
+/// Computes the grammar's `pangloss.morpheme-stats` inventory digest for pack-time checks.
+pub fn inventory_digest_of(grammar: &pg_grammar::model::Grammar) -> Result<String, String> {
+    super::inventory::Inventory::of(grammar).map(|inv| inv.digest)
+}
+
+#[cfg(test)]
+mod tests {
+    use pg_parse::EngineConfig;
+    use serde_json::json;
+
+    use super::*;
+
+    const XML: &str = r#"<HermitCrabInput><Language><Name>T</Name><PartsOfSpeech><PartOfSpeech id="n"><Name>n</Name></PartOfSpeech></PartsOfSpeech><CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions><SegmentDefinition id="a"><Representations><Representation>a</Representation></Representations></SegmentDefinition><SegmentDefinition id="b"><Representations><Representation>b</Representation></Representations></SegmentDefinition></SegmentDefinitions></CharacterDefinitionTable><Strata><Stratum characterDefinitionTable="t"><Name>S</Name><LexicalEntries><LexicalEntry id="official-a" partOfSpeech="n"><Gloss>official</Gloss><Allomorphs><Allomorph id="ao"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs></LexicalEntry></LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#;
+
+    fn sample_stats(session: &Session) -> MorphemeStats {
+        crate::morpheme_stats::count_texts(session, [std::io::Cursor::new("a a\n")], 1).unwrap()
+    }
+
+    #[test]
+    fn encode_decode_roundtrip_and_validation() {
+        let session = Session::open_hc_xml(XML, EngineConfig::cli()).unwrap();
+        let stats = sample_stats(&session);
+
+        let encoded = encode_pack_morpheme_stats(
+            &stats,
+            Some("Test Corpus".into()),
+            Some("CC0-1.0".into()),
+            Some("pg1:aaa:none:0.47.0+0".into()),
+            Some("a".repeat(64)),
+        )
+        .unwrap();
+        let decoded = decode_pack_morpheme_stats(&encoded, 1024 * 1024).unwrap();
+        assert_eq!(decoded.schema, PACK_STATS_SCHEMA);
+        assert_eq!(decoded.schema_version, PACK_STATS_SCHEMA_VERSION);
+        assert_eq!(decoded.source.corpus_name.as_deref(), Some("Test Corpus"));
+        assert_eq!(decoded.source.rights.as_deref(), Some("CC0-1.0"));
+        assert_eq!(decoded.source.word_total, stats.totals.tokens);
+        assert_eq!(decoded.stats, stats);
+
+        // Encode rejects wrong schema, schemaVersion, and splitScale.
+        let mut bad = stats.clone();
+        bad.schema = "other.schema".into();
+        assert!(encode_pack_morpheme_stats(&bad, None, None, None, None).is_err());
+
+        let mut bad = stats.clone();
+        bad.schema_version = 99;
+        assert!(encode_pack_morpheme_stats(&bad, None, None, None, None).is_err());
+
+        let mut bad = stats;
+        bad.split_scale = 1;
+        assert!(encode_pack_morpheme_stats(&bad, None, None, None, None).is_err());
+
+        // Decode rejects oversized envelopes before parsing.
+        let err = decode_pack_morpheme_stats(&encoded, encoded.len() - 1).unwrap_err();
+        assert_eq!(err.reason, "too_large");
+
+        // Decode rejects invalid JSON.
+        let err = decode_pack_morpheme_stats(b"{not-json", 1024).unwrap_err();
+        assert_eq!(err.reason, "decode_error");
+
+        // Decode pre-checks schemaVersion so future shapes report unsupported_schema, not decode_error.
+        let future_v2 = serde_json::to_vec(&json!({
+            "schema": PACK_STATS_SCHEMA,
+            "schemaVersion": 2,
+            "futureOnlyField": true,
+            "stats": { "completelyDifferentShape": 42 }
+        }))
+        .unwrap();
+        let err = decode_pack_morpheme_stats(&future_v2, 1024).unwrap_err();
+        assert_eq!(err.reason, "unsupported_schema");
+
+        // Decode rejects wrong schema string via pre-check.
+        let wrong_schema = serde_json::to_vec(&json!({
+            "schema": "pangloss.other",
+            "schemaVersion": 1,
+            "extra": true
+        }))
+        .unwrap();
+        let err = decode_pack_morpheme_stats(&wrong_schema, 1024).unwrap_err();
+        assert_eq!(err.reason, "unsupported_schema");
+
+        // Decode rejects corrupted statsSha256.
+        let mut val: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+        val["statsSha256"] = json!("f".repeat(64));
+        let bad_sha = serde_json::to_vec(&val).unwrap();
+        let err = decode_pack_morpheme_stats(&bad_sha, 1024 * 1024).unwrap_err();
+        assert_eq!(err.reason, "sha256_mismatch");
+    }
+
+    #[test]
+    fn load_pack_training_reports_loaded_mismatch_and_ignored() {
+        let session = Session::open_hc_xml(XML, EngineConfig::cli()).unwrap();
+        let stats = sample_stats(&session);
+
+        // Matching inventory loads cleanly.
+        let ok_bytes = encode_pack_morpheme_stats(
+            &stats,
+            Some("C".into()),
+            None,
+            Some("pg1:old:none:0.47.0+0".into()),
+            None,
+        )
+        .unwrap();
+        let report = load_pack_training_into_session(&session, 0, &ok_bytes, 1024 * 1024);
+        assert_eq!(report.status, TrainingCountsStatus::Loaded);
+        assert_eq!(report.origin, TrainingCountsOrigin::Pack);
+        assert!(session.training().is_some());
+
+        // Mismatched inventoryDigest reports mismatch cleanly.
+        let mut stale = stats.clone();
+        stale.inventory_digest = "sha256:0000".into();
+        let stale_bytes = encode_pack_morpheme_stats(
+            &stale,
+            None,
+            None,
+            Some("pg1:other:none:0.47.0+0".into()),
+            None,
+        )
+        .unwrap();
+        let session2 = Session::open_hc_xml(XML, EngineConfig::cli()).unwrap();
+        let report = load_pack_training_into_session(&session2, 0, &stale_bytes, 1024 * 1024);
+        assert_eq!(report.status, TrainingCountsStatus::Mismatch);
+        assert_eq!(report.mismatch.as_ref().unwrap().reason, "inventory_digest");
+        assert_eq!(
+            report
+                .mismatch
+                .as_ref()
+                .unwrap()
+                .document_grammar_id
+                .as_deref(),
+            Some("pg1:other:none:0.47.0+0")
+        );
+        assert!(session2.training().is_none());
+
+        // Valid envelope with invalid row reports ignored cleanly.
+        let mut bad_row = stats;
+        bad_row.roots = vec!["missing-root".into()];
+        let bad_row_bytes = encode_pack_morpheme_stats(&bad_row, None, None, None, None).unwrap();
+        let session3 = Session::open_hc_xml(XML, EngineConfig::cli()).unwrap();
+        let report = load_pack_training_into_session(&session3, 0, &bad_row_bytes, 1024 * 1024);
+        assert_eq!(report.status, TrainingCountsStatus::Ignored);
+        assert_eq!(report.mismatch.as_ref().unwrap().reason, "row");
+        assert!(session3.training().is_none());
+    }
+}

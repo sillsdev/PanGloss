@@ -2715,6 +2715,17 @@
             }
           ]
         },
+        "trainingCounts": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TrainingCountsReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Training-text morpheme counts status for this grammar; omitted when absent."
+        },
         "writingSystems": {
           "anyOf": [
             {
@@ -4601,6 +4612,17 @@
               "type": "null"
             }
           ]
+        },
+        "trainingCounts": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TrainingCountsReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Training-text morpheme counts status for the primary grammar; omitted when absent."
         },
         "type": {
           "$ref": "#/definitions/ReadyType"
@@ -8988,6 +9010,139 @@
         "parsedTypes",
         "unparsedTypes",
         "incompleteTypes"
+      ],
+      "type": "object"
+    },
+    "TrainingCountsOrigin": {
+      "description": "Where training counts came from.",
+      "enum": [
+        "pack",
+        "file",
+        "op"
+      ],
+      "type": "string"
+    },
+    "TrainingCountsReport": {
+      "description": "Additive `ready.trainingCounts` (and `ready.grammars[].trainingCounts`) status object (`#1340`).\nOmitted entirely when no training counts are present so sessions without counts remain wire-identical.",
+      "properties": {
+        "mismatch": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TrainingMismatch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "origin": {
+          "$ref": "#/definitions/TrainingCountsOrigin"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TrainingCountsSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "#/definitions/TrainingCountsStatus"
+        }
+      },
+      "required": [
+        "status",
+        "origin"
+      ],
+      "type": "object"
+    },
+    "TrainingCountsSource": {
+      "description": "Provenance summary surfaced on `ready.trainingCounts.source`.",
+      "properties": {
+        "corpusName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parseRate": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "rights": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "wordTotal": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "sha256"
+      ],
+      "type": "object"
+    },
+    "TrainingCountsStatus": {
+      "description": "Status of training counts reported on `ready.trainingCounts` (and `ready.grammars[].trainingCounts`).",
+      "enum": [
+        "loaded",
+        "mismatch",
+        "ignored"
+      ],
+      "type": "string"
+    },
+    "TrainingMismatch": {
+      "description": "Details reported when training counts could not be loaded or did not match the grammar inventory.",
+      "properties": {
+        "documentDigest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "documentGrammarId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "grammarDigest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "grammarId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason",
+        "message"
       ],
       "type": "object"
     },

@@ -630,6 +630,18 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--training-counts",
+                  "takes_value": true
+                },
+                {
+                  "name": "--corpus-name",
+                  "takes_value": true
+                },
+                {
+                  "name": "--corpus-rights",
+                  "takes_value": true
+                },
+                {
                   "name": "--no-screen",
                   "takes_value": false
                 },

@@ -176,6 +176,7 @@ impl GrammarRuntime {
             has_script_inventory,
             diagnostics: self.diagnostics(),
             timing: self.report.timing,
+            training_counts: None,
         }
     }
 }

@@ -65,7 +65,12 @@ pub use feature_abbr::{
     FeatureAbbreviations, GrammarFeatureAbbreviation, StandardFeatureAbbreviation,
 };
 pub use held_word_lists::HeldWordLists;
-pub use morpheme_stats::DocumentStatsLimits;
+pub use morpheme_stats::{
+    canonical_stats_sha256, decode_pack_morpheme_stats, encode_pack_morpheme_stats,
+    inventory_digest_of, DocumentStatsLimits, PackMorphemeStats, PackMorphemeStatsSource,
+    TrainingCountsOrigin, TrainingCountsReport, TrainingCountsSource, TrainingCountsStatus,
+    TrainingMismatch, PACK_STATS_SCHEMA, PACK_STATS_SCHEMA_VERSION,
+};
 pub use non_word_rules::{
     match_non_word, NonWordEvidence, NonWordMatch, NonWordRuleId, NonWordRules,
 };
