@@ -1574,3 +1574,364 @@ mod head_classes {
         resolve(g, &[], &spec)
     }
 }
+
+mod env_split {
+    use super::*;
+    use pg_featstruct::{FeatId, FeatureStructBuilder, FeatureValue, SymbolBits};
+    use pg_grammar::model::{SynFeature, SynFeatureKind};
+    use pg_snapshot::phonology::Environment;
+
+    const ENV_U: &str = "env-u";
+    const ENV_Q: &str = "env-q";
+    const ENV_WIDE: &str = "env-wide";
+    const STEM2_ENTRY: &str = "entry-stem2";
+    const STEM2_MSA: &str = "msa-stem2";
+
+    fn env_grammar() -> Grammar {
+        let noun = PartOfSpeech {
+            guid: "pos-noun".to_string(),
+            name: "Noun".to_string(),
+            abbreviation: "n".to_string(),
+            children: Vec::new(),
+            inflection_classes: Vec::new(),
+            default_inflection_class: None,
+            inflectable_features: Vec::new(),
+            stem_names: Vec::new(),
+            affix_slots: vec![AffixSlot {
+                guid: SLOT.to_string(),
+                name: "Pl".to_string(),
+                optional: true,
+            }],
+            catalog_source_id: None,
+            affix_templates: vec![AffixTemplate {
+                guid: "tmpl".to_string(),
+                name: "T".to_string(),
+                disabled: false,
+                prefix_slots: Vec::new(),
+                suffix_slots: vec![SLOT.to_string()],
+                is_final: true,
+            }],
+        };
+        let stem = LexEntry {
+            guid: STEM_ENTRY.to_string(),
+            citation_form: vec![ws("kuma")],
+            lexeme_morph_type: MorphType::Stem,
+            allomorphs: vec![allomorph("allo-stem", MorphType::Stem, "kuma")],
+            msas: vec![Msa::Stem {
+                guid: STEM_MSA.to_string(),
+                part_of_speech: Some("pos-noun".to_string()),
+                inflection_class: None,
+                features: None,
+                exception_features: Vec::new(),
+                from_parts_of_speech: Vec::new(),
+                slots: Vec::new(),
+            }],
+            senses: vec![Sense {
+                guid: "sense-stem".to_string(),
+                gloss: vec![WsForm {
+                    ws: "en".to_string(),
+                    form: "dog".to_string(),
+                }],
+                definition: Vec::new(),
+                msa: Some(STEM_MSA.to_string()),
+            }],
+            entry_refs: Vec::new(),
+        };
+        let stem2 = LexEntry {
+            guid: STEM2_ENTRY.to_string(),
+            citation_form: vec![ws("sata")],
+            lexeme_morph_type: MorphType::Stem,
+            allomorphs: vec![allomorph("allo-stem2", MorphType::Stem, "sata")],
+            msas: vec![Msa::Stem {
+                guid: STEM2_MSA.to_string(),
+                part_of_speech: Some("pos-noun".to_string()),
+                inflection_class: None,
+                features: None,
+                exception_features: Vec::new(),
+                from_parts_of_speech: Vec::new(),
+                slots: Vec::new(),
+            }],
+            senses: vec![Sense {
+                guid: "sense-stem2".to_string(),
+                gloss: vec![WsForm {
+                    ws: "en".to_string(),
+                    form: "cat".to_string(),
+                }],
+                definition: Vec::new(),
+                msa: Some(STEM2_MSA.to_string()),
+            }],
+            entry_refs: Vec::new(),
+        };
+        let mut allo_suf = allomorph("allo-suffix", MorphType::Suffix, "ta");
+        allo_suf.environments = vec![ENV_U.to_string(), ENV_Q.to_string()];
+        let suffix = LexEntry {
+            guid: SUFFIX_ENTRY.to_string(),
+            citation_form: vec![ws("-ta")],
+            lexeme_morph_type: MorphType::Suffix,
+            allomorphs: vec![allo_suf],
+            msas: vec![Msa::Inflectional {
+                guid: SUFFIX_MSA.to_string(),
+                part_of_speech: Some("pos-noun".to_string()),
+                slots: vec![SLOT.to_string()],
+                features: None,
+                exception_features: Vec::new(),
+            }],
+            senses: vec![Sense {
+                guid: "sense-suffix".to_string(),
+                gloss: vec![WsForm {
+                    ws: "en".to_string(),
+                    form: "PL".to_string(),
+                }],
+                definition: Vec::new(),
+                msa: Some(SUFFIX_MSA.to_string()),
+            }],
+            entry_refs: Vec::new(),
+        };
+        let mut allo_wide = allomorph("allo-suffix-wide", MorphType::Suffix, "mi");
+        allo_wide.environments = vec![ENV_U.to_string(), ENV_WIDE.to_string()];
+        let suffix_wide = LexEntry {
+            guid: "entry-suffix-wide".to_string(),
+            citation_form: vec![ws("-mi")],
+            lexeme_morph_type: MorphType::Suffix,
+            allomorphs: vec![allo_wide],
+            msas: vec![Msa::Inflectional {
+                guid: "msa-suffix-wide".to_string(),
+                part_of_speech: Some("pos-noun".to_string()),
+                slots: vec![SLOT.to_string()],
+                features: None,
+                exception_features: Vec::new(),
+            }],
+            senses: vec![Sense {
+                guid: "sense-suffix-wide".to_string(),
+                gloss: vec![WsForm {
+                    ws: "en".to_string(),
+                    form: "WIDE".to_string(),
+                }],
+                definition: Vec::new(),
+                msa: Some("msa-suffix-wide".to_string()),
+            }],
+            entry_refs: Vec::new(),
+        };
+        let morphology = Morphology {
+            parts_of_speech: vec![noun],
+            compound_rules: vec![CompoundRule::Endocentric {
+                guid: ENDO.to_string(),
+                name: "Endo".to_string(),
+                disabled: false,
+                head_last: true,
+                left: CompoundConstituentRequirement::default(),
+                right: CompoundConstituentRequirement::default(),
+                overriding: CompoundOutcome::default(),
+            }],
+            ..Morphology::default()
+        };
+        let snapshot = Snapshot::new(
+            Project {
+                name: "EnvSplitTest".to_string(),
+                vernacular_writing_systems: vec!["sen".to_string()],
+                analysis_writing_systems: vec!["en".to_string()],
+                exemplar_characters: Vec::new(),
+                writing_systems: Vec::new(),
+            },
+            FeatureSystems::default(),
+            Phonology {
+                phonemes: ["k", "t", "m", "s", "a", "i", "u"]
+                    .iter()
+                    .map(|p| phoneme(p))
+                    .collect(),
+                boundary_markers: vec![BoundaryMarker {
+                    guid: "bd-plus".to_string(),
+                    name: "+".to_string(),
+                    representations: vec![ws("+")],
+                }],
+                environments: vec![
+                    Environment {
+                        guid: ENV_U.to_string(),
+                        name: "u".to_string(),
+                        representation: "/_m".to_string(),
+                    },
+                    Environment {
+                        guid: ENV_Q.to_string(),
+                        name: "q".to_string(),
+                        representation: "/_kk".to_string(),
+                    },
+                    Environment {
+                        guid: ENV_WIDE.to_string(),
+                        name: "w".to_string(),
+                        representation: "/k_".to_string(),
+                    },
+                ],
+                ..Phonology::default()
+            },
+            morphology,
+            Lexicon {
+                msa_equality: None,
+                entries: vec![stem, stem2, suffix, suffix_wide],
+            },
+        );
+        compile_grammar(&snapshot)
+            .expect("env split fixture compiles")
+            .0
+    }
+
+    fn resolved(g: &Grammar, members: &[(&str, &str, bool)]) -> ResolvedQuery {
+        let spec = QuerySpec {
+            name: "q".to_string(),
+            objects: members
+                .iter()
+                .map(|(k, i, may_be_absent)| QueryObject {
+                    kind: (*k).to_string(),
+                    id: Some((*i).to_string()),
+                    may_be_absent: *may_be_absent,
+                })
+                .collect(),
+        };
+        resolve(g, &[], &spec)
+    }
+
+    #[test]
+    fn mixed_env_and_disjoint_root_emits_env_split_with_gate() {
+        let g = env_grammar();
+        let pure_e = resolved(&g, &[("environment", ENV_Q, false)]);
+        let pure_o = resolved(&g, &[("root", STEM2_ENTRY, false)]);
+        let mixed = resolved(
+            &g,
+            &[("environment", ENV_Q, false), ("root", STEM2_ENTRY, false)],
+        );
+        assert_eq!(mixed.status, MemberStatus::Followed);
+        assert!(mixed.env_gate.is_some());
+        assert_eq!(mixed.env_gate, pure_e.env_gate);
+        assert_eq!(mixed.env_gate_wide, None);
+        let split = mixed.env_split.as_ref().expect("mixed query splits");
+        assert_eq!(split.env, pure_e.mark);
+        assert_eq!(split.other, pure_o.mark);
+        assert_eq!(mixed.mark, union_marks(&pure_e.mark, &pure_o.mark));
+    }
+
+    #[test]
+    fn mixed_env_whose_mark_is_subset_of_other_does_not_split() {
+        let g = env_grammar();
+        let mixed = resolved(
+            &g,
+            &[("environment", ENV_Q, false), ("affix", SUFFIX_MSA, false)],
+        );
+        assert_eq!(mixed.status, MemberStatus::Followed);
+        assert!(mixed.env_split.is_none(), "E.mark is subset of O.mark");
+        assert!(mixed.env_gate.is_none());
+        assert!(mixed.env_gate_wide.is_none());
+    }
+
+    #[test]
+    fn mixed_wide_env_falls_back_without_split() {
+        let g = env_grammar();
+        let mixed = resolved(
+            &g,
+            &[
+                ("environment", ENV_WIDE, false),
+                ("root", STEM2_ENTRY, false),
+            ],
+        );
+        assert_eq!(mixed.status, MemberStatus::Followed);
+        assert!(mixed.env_split.is_none());
+        assert!(mixed.env_gate.is_none());
+        assert!(mixed.env_gate_wide.is_none());
+    }
+
+    #[test]
+    fn mixed_env_preserves_refusal_order_and_handles_absent_parts() {
+        let g = env_grammar();
+        let refused_other_first = resolved(
+            &g,
+            &[
+                ("root", "missing-root", false),
+                ("environment", ENV_Q, false),
+            ],
+        );
+        assert_eq!(refused_other_first.status, MemberStatus::Refused);
+        assert_eq!(refused_other_first.code, Some(UNKNOWN_ID));
+        assert!(refused_other_first.env_split.is_none());
+        assert!(refused_other_first.env_gate.is_none());
+
+        let refused_env_first = resolved(
+            &g,
+            &[
+                ("environment", "missing-env", false),
+                ("root", STEM2_ENTRY, false),
+            ],
+        );
+        assert_eq!(refused_env_first.status, MemberStatus::Refused);
+        assert_eq!(refused_env_first.code, Some(UNKNOWN_ID));
+        assert!(refused_env_first.env_split.is_none());
+
+        // Absent O reduces Q to E cleanly without an empty Other pass.
+        let absent_other = resolved(
+            &g,
+            &[
+                ("environment", ENV_Q, false),
+                ("root", "missing-root", true),
+            ],
+        );
+        assert_eq!(absent_other.status, MemberStatus::Followed);
+        assert!(absent_other.env_split.is_none());
+        assert!(absent_other.env_gate.is_some());
+
+        // Absent E falls back to O without an Env pass.
+        let absent_env = resolved(
+            &g,
+            &[
+                ("environment", "missing-env", true),
+                ("root", STEM2_ENTRY, false),
+            ],
+        );
+        assert_eq!(absent_env.status, MemberStatus::Followed);
+        assert!(absent_env.env_split.is_none());
+        assert!(absent_env.env_gate.is_none());
+    }
+
+    #[test]
+    fn mixed_env_and_compound_rule_combines_env_split_with_head_split() {
+        let mut g = env_grammar();
+        g.syn_features.features.push(SynFeature {
+            xml_id: "syn-a".to_string(),
+            name: "A".to_string(),
+            kind: SynFeatureKind::Symbolic {
+                symbols: vec![
+                    ("syn-ax".to_string(), "x".to_string()),
+                    ("syn-ay".to_string(), "y".to_string()),
+                ],
+                default_symbol: None,
+            },
+        });
+        let a = FeatId((g.syn_features.features.len() - 1) as u16);
+        let mut bx = FeatureStructBuilder::new();
+        bx.add(a, FeatureValue::Symbolic(SymbolBits(1)));
+        let x = g.fs_interner.intern(bx.build());
+        let mut by = FeatureStructBuilder::new();
+        by.add(a, FeatureValue::Symbolic(SymbolBits(2)));
+        let y = g.fs_interner.intern(by.build());
+        g.entries[0].syn_fs = x;
+        g.entries[1].syn_fs = y;
+        let ci = g
+            .mrules
+            .iter()
+            .position(|r| matches!(r, MorphRuleDef::Compounding(_)))
+            .unwrap();
+        if let MorphRuleDef::Compounding(c) = &mut g.mrules[ci] {
+            c.head_required_syn_fs = x;
+        }
+
+        let mixed = resolved(
+            &g,
+            &[
+                ("environment", ENV_Q, false),
+                ("compound-rule", ENDO, false),
+            ],
+        );
+        assert_eq!(mixed.status, MemberStatus::Followed);
+        assert!(mixed.env_gate.is_some());
+        assert!(mixed.env_split.is_some());
+        let head = mixed.head.as_ref().expect("compound rule has head split");
+        assert!(head.other.is_none());
+        assert!(head.excluded > 0);
+    }
+}

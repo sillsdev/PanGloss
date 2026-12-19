@@ -25,6 +25,8 @@ mod run;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_env_split;
+#[cfg(test)]
 mod tests_magg;
 
 use std::sync::{Arc, Mutex};

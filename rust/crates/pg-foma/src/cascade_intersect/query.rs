@@ -192,6 +192,17 @@ pub struct ResolvedQuery {
     pub env_gate_wide: Option<&'static str>,
     /// Set when the query marks compounding rules and some roots cannot head any of them (#832).
     pub head: Option<HeadSplit>,
+    /// Set when a followed mixed query (`E ∪ O`) splits narrowed environments (`E`) from its other members (`O`) (#839).
+    pub env_split: Option<EnvSplit>,
+}
+
+/// A followed mixed query (`E ∪ O`) split into its surface-gated environments (`E`) and its non-environment members (`O`) (#839).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnvSplit {
+    /// The environment members' marks, run on words passing `env_gate`.
+    pub env: MarkSpec,
+    /// The non-environment members' marks (the union of `head.compound` and `head.other` when `head` is `Some`), run on all words.
+    pub other: MarkSpec,
 }
 
 /// A followed query split in two: its compounding rules, marked in a stack whose `Lex` holds only the
@@ -460,10 +471,108 @@ fn report(
     }
 }
 
+fn mark_is_empty(mark: &MarkSpec) -> bool {
+    mark.tags.is_empty() && !mark.any_nonhead && mark.changed_layers.is_empty()
+}
+
+fn mark_is_subset(sub: &MarkSpec, sup: &MarkSpec) -> bool {
+    (!sub.any_nonhead || sup.any_nonhead)
+        && sub.tags.iter().all(|t| {
+            sup.tags.contains(t)
+                || (sup.any_nonhead && matches!(t.kind(), Ok(pg_cascade::TagKind::NonHead(_))))
+        })
+        && sub
+            .changed_layers
+            .iter()
+            .all(|l| sup.changed_layers.contains(l))
+}
+
+fn union_marks(a: &MarkSpec, b: &MarkSpec) -> MarkSpec {
+    let mut out = a.clone();
+    out.tags.extend(b.tags.iter().copied());
+    out.any_nonhead |= b.any_nonhead;
+    out.changed_layers.extend(b.changed_layers.iter().copied());
+    out.changed_layers.sort_unstable();
+    out.changed_layers.dedup();
+    out
+}
+
 /// Resolves `spec` against the grammar and the phonology layers its cascade placed.
 pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> ResolvedQuery {
     // Built at most once per resolve, by whichever of the feature refusal or the head split needs it first.
     let classes = std::cell::OnceCell::new();
+    let has_env = spec.objects.iter().any(|o| o.kind == KIND_ENVIRONMENT);
+    let has_other = spec.objects.iter().any(|o| o.kind != KIND_ENVIRONMENT);
+    let combined = resolve_inner(g, phonology, spec, &classes);
+    if !(has_env && has_other)
+        || combined.status != MemberStatus::Followed
+        || combined.undecided.is_some()
+    {
+        return combined;
+    }
+    let spec_e = QuerySpec {
+        name: spec.name.clone(),
+        objects: spec
+            .objects
+            .iter()
+            .filter(|o| o.kind == KIND_ENVIRONMENT)
+            .cloned()
+            .collect(),
+    };
+    let spec_o = QuerySpec {
+        name: spec.name.clone(),
+        objects: spec
+            .objects
+            .iter()
+            .filter(|o| o.kind != KIND_ENVIRONMENT)
+            .cloned()
+            .collect(),
+    };
+    let res_e = resolve_inner(g, phonology, &spec_e, &classes);
+    let res_o = resolve_inner(g, phonology, &spec_o, &classes);
+    if res_o.status != MemberStatus::Followed || mark_is_empty(&res_o.mark) {
+        return ResolvedQuery {
+            mark: res_e.mark,
+            status: combined.status,
+            code: combined.code,
+            members: combined.members,
+            expands: combined.expands,
+            undecided: combined.undecided,
+            env_gate: res_e.env_gate,
+            env_gate_wide: res_e.env_gate_wide,
+            head: res_e.head,
+            env_split: None,
+        };
+    }
+    if let Some(gate) = res_e.env_gate {
+        if !mark_is_subset(&res_e.mark, &res_o.mark) {
+            let mark = union_marks(&res_e.mark, &res_o.mark);
+            return ResolvedQuery {
+                mark,
+                status: combined.status,
+                code: combined.code,
+                members: combined.members,
+                expands: combined.expands,
+                undecided: combined.undecided,
+                env_gate: Some(gate),
+                env_gate_wide: None,
+                head: res_o.head,
+                env_split: Some(EnvSplit {
+                    env: res_e.mark,
+                    other: res_o.mark,
+                }),
+            };
+        }
+    }
+    combined
+}
+
+fn resolve_inner(
+    g: &Grammar,
+    phonology: &[PhonologyLayer],
+    spec: &QuerySpec,
+    classes: &std::cell::OnceCell<HeadClasses>,
+) -> ResolvedQuery {
     let mut mark = MarkSpec::default();
     let mut undecided = None;
     let mut members = Vec::new();
@@ -500,7 +609,7 @@ pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> R
         let mut found: Option<usize> = None;
         match (kind, id) {
             (KIND_NATURAL_CLASS | KIND_ENVIRONMENT | KIND_FEATURE, Some(id)) => {
-                match follow_reference(g, kind, id, &classes) {
+                match follow_reference(g, kind, id, classes) {
                     Err(code) => {
                         members.push(report(object, MemberStatus::Refused, Some(code), 0));
                         continue;
@@ -660,7 +769,7 @@ pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> R
     };
     let head = if status == MemberStatus::Followed {
         let active_rules = narrow_null_rules(g, &mut mark, &rules_marked);
-        head_split(g, &classes, &mark, &active_rules)
+        head_split(g, classes, &mark, &active_rules)
     } else {
         None
     };
@@ -674,6 +783,7 @@ pub fn resolve(g: &Grammar, phonology: &[PhonologyLayer], spec: &QuerySpec) -> R
         env_gate,
         env_gate_wide,
         head,
+        env_split: None,
     }
 }
 
