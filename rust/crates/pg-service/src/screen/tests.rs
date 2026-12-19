@@ -7,7 +7,7 @@ use pg_foma::cascade_intersect::TemplateStage;
 use pg_grammar::model::Grammar;
 use pg_parse::{Morpher, ParseOptions};
 
-use super::query_run::{run_queries, Cell, Reasons, CELLS_BUDGET, MAX_CELL_BYTES};
+use super::query_run::{run_queries, Cell, Reasons, CELLS_BUDGET, CELL_BYTES, MAX_CELL_BYTES};
 use super::{BuildLimits, ScreenSession, Verdict, Word};
 
 const ROOTS_GRAMMAR: &str = include_str!("../../tests/data/screen-guess-roots-grammar.xml");
@@ -166,8 +166,8 @@ fn answers_past_the_budget_are_undecided_with_a_code_never_no() {
     let specs = vec![spec("a"), spec("b")];
     let phonology = &session.analyzer.as_ref().unwrap().phonology;
     let mut reasons = Reasons::default();
-    // room for exactly one query's answers
-    let one_query = 2 * std::mem::size_of::<(Cell, Option<u32>)>() as u64;
+    // room for exactly one query's answers (1 B/cell)
+    let one_query = 2 * CELL_BYTES as u64;
     let runs = run_queries(
         &session,
         &specs,
@@ -183,9 +183,9 @@ fn answers_past_the_budget_are_undecided_with_a_code_never_no() {
     assert!(runs[0].refusal.is_none());
     assert_eq!(runs[1].refusal.as_deref(), Some(CELLS_BUDGET));
     for row in 0..2 {
-        let (cell, reason) = runs[1].cell(row);
+        let (cell, reason) = runs[1].cell_code(row, &reasons, false);
         assert_eq!(cell, Cell::Undecided);
-        assert_eq!(reasons.code(reason.unwrap()), CELLS_BUDGET);
+        assert_eq!(reason, Some(CELLS_BUDGET));
     }
 }
 
@@ -797,7 +797,12 @@ fn query_answers_on_several_threads_equal_those_on_one_in_the_same_order() {
         runs.iter()
             .map(|r| {
                 (
-                    (0..list.len()).map(|i| r.cell(i)).collect::<Vec<_>>(),
+                    (0..list.len())
+                        .map(|i| {
+                            let (c, code) = r.cell_code(i, &reasons, false);
+                            (c, code.map(str::to_string))
+                        })
+                        .collect::<Vec<_>>(),
                     r.stats,
                 )
             })
@@ -1447,4 +1452,147 @@ fn shape_invalid_rows_carry_unsegmentable_at_in_sent_coordinates() {
             "{rows:?}"
         );
     }
+}
+
+#[test]
+fn compact_cells_stream_identical_rows_and_summaries_for_normal_refused_stopped_and_staged_no() {
+    let g = Arc::new(grammar(STAGE_GRAMMAR));
+    let staged = ScreenSession::build_within(
+        Arc::clone(&g),
+        BuildLimits {
+            template_stage: Some(TemplateStage::default()),
+            ..BuildLimits::default()
+        },
+    )
+    .expect("staged session builds");
+    assert_eq!(*staged.template_stage(), super::StageStatus::Built);
+    let specs = vec![
+        QuerySpec {
+            name: "le1".to_string(),
+            objects: vec![QueryObject {
+                kind: "root".to_string(),
+                id: Some("le1".to_string()),
+                may_be_absent: false,
+            }],
+        },
+        QuerySpec {
+            name: "missing".to_string(),
+            objects: vec![QueryObject {
+                kind: "root".to_string(),
+                id: Some("does-not-exist".to_string()),
+                may_be_absent: false,
+            }],
+        },
+        QuerySpec {
+            name: "absent".to_string(),
+            objects: vec![QueryObject {
+                kind: "root".to_string(),
+                id: Some("nope".to_string()),
+                may_be_absent: true,
+            }],
+        },
+    ];
+    let list = words(&["ta", "zzz", "ta!"]);
+
+    // Normal + refused + absent + staged-No run.
+    let mut rows = Vec::new();
+    let run = staged
+        .run(
+            &list,
+            &specs,
+            1,
+            None,
+            |_| false,
+            |row| {
+                rows.push(serde_json::to_value(&row).unwrap());
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert!(!run.stopped);
+    assert_eq!(run.queries_refused, 1);
+    assert!(run.whole_corpus);
+    assert_eq!(rows[0]["outcome"], "yes");
+    assert_eq!(rows[0]["uses"], serde_json::json!(["le1"]));
+    assert_eq!(rows[0]["affected"], "maybe");
+    assert_eq!(rows[1]["outcome"], "no");
+    assert_eq!(rows[1]["affected"], "no");
+    assert!(rows[1].get("uses").is_none());
+    assert_eq!(rows[2]["outcome"], "no");
+    assert_eq!(rows[2]["reason"], "shape.invalid");
+    let q = run.queries.unwrap();
+    assert_eq!(
+        q["le1"]["counts"],
+        serde_json::json!({"maybe": 1, "no": 2, "undecided": 0})
+    );
+    assert_eq!(q["missing"]["status"], "refused");
+    assert_eq!(
+        q["missing"]["counts"],
+        serde_json::json!({"maybe": 0, "no": 0, "undecided": 3})
+    );
+    assert_eq!(
+        q["absent"]["counts"],
+        serde_json::json!({"maybe": 0, "no": 3, "undecided": 0})
+    );
+
+    // Stopped run refuses unfinished queries and emits zero rows.
+    let mut stopped_rows = 0usize;
+    let stop = pg_cascade::Interrupt::from_poll(|| Some(pg_cascade::InterruptReason::Cancelled));
+    let stopped_run = staged
+        .run_until(
+            &list,
+            &specs,
+            1,
+            None,
+            &stop,
+            |_| false,
+            |_| {
+                stopped_rows += 1;
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert!(stopped_run.stopped);
+    assert_eq!(stopped_rows, 0);
+    assert!(stopped_run.whole_corpus);
+    let sq = stopped_run.queries.unwrap();
+    for name in ["le1", "missing", "absent"] {
+        assert_eq!(sq[name]["status"], "refused");
+        assert_eq!(sq[name]["code"], "stopped.cancelled");
+        assert_eq!(
+            sq[name]["counts"],
+            serde_json::json!({"maybe": 0, "no": 0, "undecided": 3})
+        );
+    }
+
+    // `cell_code` honors `override_no` only on unrefused uniform/answer cells.
+    let mut reasons = Reasons::default();
+    let refused_id = reasons.id("mark.unknown-id");
+    let undecided_id = reasons.id("construct.unknown");
+    let unrefused_all = super::query_run::QueryRun {
+        name: "u".to_string(),
+        resolved: resolve(&g, &[], &specs[2]),
+        refusal: None,
+        cells: super::query_run::Cells::All(Cell::Undecided, Some(undecided_id)),
+        build_seconds: 0.0,
+        run_seconds: 0.0,
+        carriers: 0,
+        stats: None,
+        env_gate: None,
+        head: None,
+    };
+    assert_eq!(
+        unrefused_all.cell_code(0, &reasons, false),
+        (Cell::Undecided, Some("construct.unknown"))
+    );
+    assert_eq!(unrefused_all.cell_code(0, &reasons, true), (Cell::No, None));
+    let refused_all = super::query_run::QueryRun {
+        refusal: Some("mark.unknown-id".to_string()),
+        cells: super::query_run::Cells::All(Cell::Undecided, Some(refused_id)),
+        ..unrefused_all
+    };
+    assert_eq!(
+        refused_all.cell_code(0, &reasons, true),
+        (Cell::Undecided, Some("mark.unknown-id"))
+    );
 }

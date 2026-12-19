@@ -163,7 +163,7 @@ impl PinScreen {
         match top_writes_into(
             &self.screen.tables[self.screen.ids[0]],
             u1,
-            &self.screen.scratch.labels,
+            &tr.labels,
             self.screen.caps,
             held_base,
             &mut steps,
@@ -189,6 +189,8 @@ impl PinScreen {
             self.screen.stats.yes += 1;
             return PinReadout::Complete(PinGroup::default());
         };
+        // `Screen::trace` trims `scratch.labels` after copying into `tr.labels`; restore it for `forward_collect`.
+        self.screen.scratch.labels.clone_from(&tr.labels);
         let out = self.forward_collect(layers, &tr, last, held_base, &mut steps);
         self.screen.scratch.trim_excess(self.screen.caps.max_bytes);
         self.screen.stats.steps += steps - trace_steps;

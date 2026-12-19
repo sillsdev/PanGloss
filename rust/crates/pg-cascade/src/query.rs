@@ -21,7 +21,7 @@ use super::layer::{
 use super::screen::chain::CarrierLayers;
 use super::screen::shared::TableCache;
 use super::screen::trace::UTrace;
-use super::screen::{Screen, ScreenCaps, ScreenReason, ScreenStats, Screened};
+use super::screen::{Scratch, Screen, ScreenCaps, ScreenReason, ScreenStats, Screened};
 
 /// What a query counts as a use of its members.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -131,6 +131,7 @@ impl MarkedQuery {
 
     /// Does some derivation of the word use a member? `Undecided` when a cap was hit.
     /// `trace` is the word's plain chain, built to [`QueryScreen::trace_depth`].
+    #[allow(dead_code)]
     pub(super) fn answer(&mut self, word: &[Token], trace: &UTrace) -> QueryAnswer {
         if let Some(reason) = self.refused {
             return QueryAnswer::Undecided(reason);
@@ -139,6 +140,26 @@ impl MarkedQuery {
             return QueryAnswer::No;
         };
         match screen.query(word, trace) {
+            Screened::Yes => QueryAnswer::Maybe,
+            Screened::No => QueryAnswer::No,
+            Screened::Undecided(r) => QueryAnswer::Undecided(QueryReason::Screen(r)),
+        }
+    }
+
+    /// Like [`Self::answer`], reusing a caller-owned [`Scratch`] arena across queries on one worker.
+    pub(super) fn answer_with_scratch(
+        &mut self,
+        word: &[Token],
+        trace: &UTrace,
+        scratch: &mut Scratch,
+    ) -> QueryAnswer {
+        if let Some(reason) = self.refused {
+            return QueryAnswer::Undecided(reason);
+        }
+        let Some(screen) = &mut self.screen else {
+            return QueryAnswer::No;
+        };
+        match screen.query_with_scratch(word, trace, scratch) {
             Screened::Yes => QueryAnswer::Maybe,
             Screened::No => QueryAnswer::No,
             Screened::Undecided(r) => QueryAnswer::Undecided(QueryReason::Screen(r)),
@@ -166,6 +187,13 @@ impl MarkedQuery {
     /// Accounted bytes of the tables this query holds.
     pub fn table_bytes(&self) -> u64 {
         self.stats().table_bytes
+    }
+
+    /// Adds bytes of `Arc<Table>` allocations not yet in `seen` (keyed by `Arc::as_ptr` address).
+    pub(crate) fn add_distinct_table_bytes(&self, seen: &mut FxHashSet<usize>) -> u64 {
+        self.screen
+            .as_ref()
+            .map_or(0, |s| s.add_distinct_table_bytes(seen))
     }
 
     /// The chain's counters: `table_bytes` of the plain and marked tables (each distinct table once), and the

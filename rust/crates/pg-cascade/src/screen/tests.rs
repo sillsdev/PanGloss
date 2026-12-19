@@ -1200,4 +1200,35 @@ mod chain {
         assert_eq!(wrong_no, 0, "a byte cap answered no");
         assert!(undecided > 0);
     }
+
+    #[test]
+    fn scratch_trim_excess_shrinks_oversized_label_table() {
+        let mut scratch = Scratch::default();
+        let oversized = SOFT_BUF_ELEMS * 2;
+        scratch.labels_mut().grow_for_test(oversized);
+        let (words_before, heads_before, chain_before, acc_before) =
+            scratch.labels_mut().buffer_capacities();
+        assert!(words_before >= oversized);
+        assert!(heads_before >= oversized);
+        assert!(chain_before >= oversized);
+        assert!(acc_before >= oversized);
+
+        scratch.trim_excess(256 << 20);
+        let (words_after, heads_after, chain_after, acc_after) =
+            scratch.labels_mut().buffer_capacities();
+        assert!(
+            words_after < words_before,
+            "{words_after} >= {words_before}"
+        );
+        assert!(
+            heads_after < heads_before,
+            "{heads_after} >= {heads_before}"
+        );
+        assert!(
+            chain_after < chain_before,
+            "{chain_after} >= {chain_before}"
+        );
+        assert!(acc_after < acc_before, "{acc_after} >= {acc_before}");
+        assert_eq!(scratch.labels_mut().bytes(), 0);
+    }
 }

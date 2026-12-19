@@ -362,9 +362,15 @@ impl Scratch {
         if self.ids.capacity() > buf_cap {
             self.ids.shrink_to(buf_cap);
         }
+        self.labels.trim(buf_cap);
         self.reduce.trim(buf_cap);
         self.fused.trim(buf_cap);
         self.top.trim(buf_cap);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn labels_mut(&mut self) -> &mut LabelTable {
+        &mut self.labels
     }
 }
 
@@ -863,6 +869,17 @@ impl Screen {
         self.stats
     }
 
+    /// Adds bytes of `Arc<Table>` allocations not yet in `seen` (keyed by `Arc::as_ptr` address).
+    pub(crate) fn add_distinct_table_bytes(&self, seen: &mut FxHashSet<usize>) -> u64 {
+        let mut total = 0u64;
+        for table in self.tables.iter() {
+            if seen.insert(Arc::as_ptr(table) as usize) {
+                total += table.bytes();
+            }
+        }
+        total
+    }
+
     /// The bytes a run may hold, after `begin_run` lowered them to the request's bound.
     pub fn byte_budget(&self) -> u64 {
         self.caps.max_bytes
@@ -1132,6 +1149,30 @@ impl Screen {
             fault,
             &mut self.scratch,
         )?;
+        if *steps > self.caps.max_steps {
+            return Err(ScreenReason::StepCap);
+        }
+        self.stats.preimages += 1;
+        self.stats.peak_states = self.stats.peak_states.max(next.states());
+        Ok(next)
+    }
+
+    pub(super) fn step_with_scratch(
+        &mut self,
+        id: usize,
+        a: &TokenNfa,
+        steps: &mut u64,
+        scratch: &mut Scratch,
+    ) -> Result<TokenNfa, Stop> {
+        #[cfg(test)]
+        let fault = match self.mutation {
+            Some(Mutation::Reduce(m)) => Some(m),
+            _ => None,
+        };
+        #[cfg(not(test))]
+        let fault = None;
+        let held = self.stats.table_bytes;
+        let next = preimage(&self.tables[id], a, self.caps, held, steps, fault, scratch)?;
         if *steps > self.caps.max_steps {
             return Err(ScreenReason::StepCap);
         }

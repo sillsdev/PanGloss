@@ -1,10 +1,10 @@
 //! The queries of a screen: per word and named query, `maybe`, `no` or `undecided` (docs/formats/screen.md).
 
 use pg_cascade::query_engine::{
-    FullPassJob, QueryEngine, QueryEngineConfig, QueryPass, QueryState,
+    BitSet, FullPassJob, QueryEngine, QueryEngineConfig, QueryPass, QueryState,
 };
 use pg_cascade::screen::ScreenReason;
-use pg_cascade::{Interrupt, InterruptReason, MarkSpec, QueryAnswer};
+use pg_cascade::{Interrupt, InterruptReason, MarkSpec, QueryAnswer, QueryReason};
 use pg_foma::cascade_intersect::head_class;
 use pg_foma::cascade_intersect::query::{MemberStatus, QuerySpec, ResolvedQuery};
 use pg_foma::env_witness::WitnessIndex;
@@ -14,17 +14,12 @@ use serde_json::{json, Value};
 use super::outcome::Tokenized;
 use super::{Answerer, ScreenSession, Word};
 
-/// Accounted bytes of answers one run keeps across its queries (twelve per row and query); a query that would pass it is refused with `CELLS_BUDGET`, never answered `no`.
-pub(super) const MAX_CELL_BYTES: u64 = 1 << 30;
+/// Accounted bytes per per-row answer slot (`Option<QueryAnswer>` is niche-packed into 1 byte).
+pub(super) const CELL_BYTES: usize = std::mem::size_of::<Option<QueryAnswer>>();
+const _: () = assert!(CELL_BYTES == 1);
 
-/// The accounted bytes the queries' per-row answers already hold.
-pub(super) fn cell_bytes_spent(runs: &[QueryRun], rows: usize) -> u64 {
-    let row_bytes = (rows as u64).saturating_mul(std::mem::size_of::<(Cell, Option<u32>)>() as u64);
-    runs.iter()
-        .filter(|r| matches!(r.cells, Cells::Rows(_)))
-        .count() as u64
-        * row_bytes
-}
+/// Accounted bytes of answers one run keeps across its queries (1 byte per row and query); a query that would pass it is refused with `CELLS_BUDGET`, never answered `no`.
+pub(super) const MAX_CELL_BYTES: u64 = 1 << 30;
 
 /// The refusal code of a query the answer budget cannot hold.
 pub(super) const CELLS_BUDGET: &str = "budget.query-answers";
@@ -37,9 +32,9 @@ pub(super) enum Cell {
     Undecided,
 }
 
-/// How one query's rows are stored: one answer per row, or one answer for every row.
+/// How one query's rows are stored: compact 1-byte answers per row, or one uniform answer for every row.
 pub(super) enum Cells {
-    Rows(Vec<(Cell, Option<u32>)>),
+    Answers(Vec<Option<QueryAnswer>>),
     All(Cell, Option<u32>),
 }
 
@@ -61,29 +56,23 @@ pub(super) struct QueryRun {
 }
 
 impl QueryRun {
-    pub(super) fn cell(&self, row: usize) -> (Cell, Option<u32>) {
+    /// Converts `row` into `(Cell, Option<&str>)`, returning `No` when `override_no` applies to an unrefused query.
+    pub(super) fn cell_code<'a>(
+        &self,
+        row: usize,
+        reasons: &'a Reasons,
+        override_no: bool,
+    ) -> (Cell, Option<&'a str>) {
+        if override_no && !self.refused() {
+            return (Cell::No, None);
+        }
         match &self.cells {
-            Cells::Rows(rows) => rows[row],
-            Cells::All(cell, reason) => (*cell, *reason),
-        }
-    }
-
-    /// A word the screen answers `no` uses no object: its answer here is `no` whatever the query's own screens said; a uniform answer expands to rows only inside the cell budget `spent` tracks.
-    pub(super) fn word_is_no(&mut self, row: usize, rows: usize, spent: &mut u64) {
-        if self.refusal.is_some() {
-            return;
-        }
-        if let Cells::All(cell, reason) = self.cells {
-            let row_bytes =
-                (rows as u64).saturating_mul(std::mem::size_of::<(Cell, Option<u32>)>() as u64);
-            if cell == Cell::No || spent.saturating_add(row_bytes) > MAX_CELL_BYTES {
-                return;
-            }
-            *spent += row_bytes;
-            self.cells = Cells::Rows(vec![(cell, reason); rows]);
-        }
-        if let Cells::Rows(cells) = &mut self.cells {
-            cells[row] = (Cell::No, None);
+            Cells::Answers(answers) => match answers[row].expect("finished cell has an answer") {
+                QueryAnswer::Maybe => (Cell::Maybe, None),
+                QueryAnswer::No => (Cell::No, None),
+                QueryAnswer::Undecided(reason) => (Cell::Undecided, Some(reason.code())),
+            },
+            Cells::All(cell, reason) => (*cell, reason.map(|id| reasons.code(id))),
         }
     }
 
@@ -92,7 +81,7 @@ impl QueryRun {
     }
 }
 
-/// Reasons interned across the queries of one run, so a cell is two words.
+/// Reasons interned across the queries of one run for uniform (`Cells::All`) answers.
 #[derive(Default)]
 pub(super) struct Reasons {
     list: Vec<String>,
@@ -109,14 +98,6 @@ impl Reasons {
 
     pub(super) fn code(&self, id: u32) -> &str {
         &self.list[id as usize]
-    }
-}
-
-pub(super) fn cell_of(answer: QueryAnswer, reasons: &mut Reasons) -> (Cell, Option<u32>) {
-    match answer {
-        QueryAnswer::Maybe => (Cell::Maybe, None),
-        QueryAnswer::No => (Cell::No, None),
-        QueryAnswer::Undecided(reason) => (Cell::Undecided, Some(reasons.id(reason.code()))),
     }
 }
 
@@ -141,17 +122,15 @@ pub(super) fn affected(cells: impl Iterator<Item = Cell>, screen_no: bool) -> &'
 }
 
 /// A row's answer when no screen is needed for it, or `None` when it is screened.
-fn fixed(t: &Option<Tokenized>, reasons: &mut Reasons) -> Option<(Cell, Option<u32>)> {
+fn fixed_answer(t: &Option<Tokenized>) -> Option<QueryAnswer> {
     match t {
         Some(Tokenized::Tokens(_)) => None,
-        Some(Tokenized::InvalidShape(_)) => Some((Cell::No, None)),
-        Some(Tokenized::NoLayers) => Some((
-            Cell::Undecided,
-            Some(reasons.id(ScreenReason::NoLayers.code())),
-        )),
-        Some(Tokenized::UnknownCharacter) | None => Some((
-            Cell::Undecided,
-            Some(reasons.id(ScreenReason::TokenOutsideAlphabet.code())),
+        Some(Tokenized::InvalidShape(_)) => Some(QueryAnswer::No),
+        Some(Tokenized::NoLayers) => Some(QueryAnswer::Undecided(QueryReason::Screen(
+            ScreenReason::NoLayers,
+        ))),
+        Some(Tokenized::UnknownCharacter) | None => Some(QueryAnswer::Undecided(
+            QueryReason::Screen(ScreenReason::TokenOutsideAlphabet),
         )),
     }
 }
@@ -170,7 +149,7 @@ struct PlanInputs {
     spec_index: usize,
     query: ResolvedQuery,
     env_gate: Option<Value>,
-    needs: Vec<bool>,
+    needs: BitSet,
     was_restricted: bool,
     passes: Vec<(Pass, QueryPass)>,
 }
@@ -234,8 +213,7 @@ pub(super) fn run_queries(
     };
     let mut witness: Option<Result<WitnessIndex, String>> = None;
     let mut cell_bytes: u64 = 0;
-    let row_bytes =
-        (words.len() as u64).saturating_mul(std::mem::size_of::<(Cell, Option<u32>)>() as u64);
+    let row_bytes = (words.len() as u64).saturating_mul(CELL_BYTES as u64);
     let mut stopped: Option<InterruptReason> = None;
     let mut slots: Vec<Slot> = Vec::with_capacity(specs.len());
     let mut states: Vec<QueryState> = Vec::new();
@@ -317,7 +295,7 @@ pub(super) fn run_queries(
             .expect("a screen answerer has its layers");
         let grammar: &Grammar = &session.grammar;
         let mut env_gate = None;
-        let mut gate_needs = vec![true; tokenized.len()];
+        let mut gate_needs = BitSet::filled(tokenized.len(), true);
         if let Some(gate) = &query.env_gate {
             match witness.get_or_insert_with(|| WitnessIndex::build(grammar)) {
                 Ok(index) if index.informative() => {
@@ -332,7 +310,7 @@ pub(super) fn run_queries(
                             let word: Vec<char> =
                                 pg_grammar::nfd::nfd(&words[i].wordform).chars().collect();
                             if !compiled.iter().any(|c| index.witness(c, &word)) {
-                                gate_needs[i] = false;
+                                gate_needs.set(i, false);
                                 answered += 1;
                             }
                         }
@@ -357,16 +335,16 @@ pub(super) fn run_queries(
             env_gate = Some(json!({"status": "wide", "reason": why}));
         }
         let is_env_split = query.env_split.is_some();
-        if !is_env_split && !gate_needs.iter().any(|n| *n) {
-            let cells = tokenized
+        if !is_env_split && !gate_needs.any() {
+            let answers = tokenized
                 .iter()
-                .map(|t| fixed(t, reasons).unwrap_or((Cell::No, None)))
+                .map(|t| Some(fixed_answer(t).unwrap_or(QueryAnswer::No)))
                 .collect();
             slots.push(Slot::Done(Box::new(QueryRun {
                 name: spec.name.clone(),
                 resolved: query,
                 refusal: None,
-                cells: Cells::Rows(cells),
+                cells: Cells::Answers(answers),
                 build_seconds: 0.0,
                 run_seconds: 0.0,
                 carriers: 0,
@@ -377,7 +355,7 @@ pub(super) fn run_queries(
             continue;
         }
         let (needs, gate_env_needs) = if is_env_split {
-            (vec![true; tokenized.len()], Some(gate_needs))
+            (BitSet::filled(tokenized.len(), true), Some(gate_needs))
         } else {
             (gate_needs, None)
         };
@@ -396,9 +374,10 @@ pub(super) fn run_queries(
             _ => vec![Pass::Whole],
         };
         let env_needs = gate_env_needs.filter(|en| {
-            en.iter()
-                .zip(&tokenized)
-                .any(|(&n, t)| n && matches!(t, Some(Tokenized::Tokens(_))))
+            tokenized
+                .iter()
+                .enumerate()
+                .any(|(i, t)| en.get(i) && matches!(t, Some(Tokenized::Tokens(_))))
         });
         if env_needs.is_some() {
             pass_kinds.push(Pass::Env);
@@ -460,6 +439,8 @@ pub(super) fn run_queries(
             }
         }
     }
+    // `WitnessIndex` is only consulted while building `gate_needs` above; drop it before Phase 1/2 allocate.
+    drop(witness);
     if stopped.is_none() {
         let full_jobs: Vec<FullPassJob<'_>> = slots
             .iter()
@@ -492,6 +473,10 @@ pub(super) fn run_queries(
             let config = QueryEngineConfig::default()
                 .with_caps(session.query_caps)
                 .with_threads(threads)
+                .with_set_table_bytes(
+                    crate::resource_profile::ResourceProfile::default().screen_query_table_bytes()
+                        as u64,
+                )
                 .with_skip_magg(skip_magg);
             if let Err(reason) = QueryEngine::run_full_passes(
                 &analyzer.layers,
@@ -520,7 +505,7 @@ pub(super) fn run_queries(
                     Some(reason) if state.finished_passes < plan.passes.len() => {
                         refused_by_stop(spec, plan.query, reason, reasons)
                     }
-                    _ => finish(*plan, state, spec, &tokenized, reasons),
+                    _ => finish(*plan, state, spec, &tokenized),
                 }
             }
         })
@@ -550,27 +535,27 @@ fn refused_by_stop(
     }
 }
 
-/// The cells and summary of a screened query.
+/// The cells and summary of a screened query, reusing `state.answers` in place (1 B/cell).
 fn finish(
     plan: PlanInputs,
     state: QueryState,
     spec: &QuerySpec,
     tokenized: &[Option<Tokenized>],
-    reasons: &mut Reasons,
 ) -> QueryRun {
     let restricted = plan.was_restricted;
-    let cells: Vec<(Cell, Option<u32>)> = tokenized
-        .iter()
-        .enumerate()
-        .map(|(i, t)| match (fixed(t, reasons), t) {
-            (Some(cell), _) => cell,
-            (None, Some(Tokenized::Tokens(_))) if plan.needs[i] => cell_of(
-                state.answers[i].expect("a screened word has an answer"),
-                reasons,
-            ),
-            (None, _) => (Cell::No, None),
-        })
-        .collect();
+    let refusal = state
+        .first_refusal()
+        .map(|reason| reason.code().to_string());
+    let mut answers = state.answers;
+    for (i, t) in tokenized.iter().enumerate() {
+        answers[i] = Some(match fixed_answer(t) {
+            Some(answer) => answer,
+            None if matches!(t, Some(Tokenized::Tokens(_))) && plan.needs.get(i) => {
+                answers[i].expect("a screened word has an answer")
+            }
+            None => QueryAnswer::No,
+        });
+    }
     let head_json = plan.query.head.as_ref().map(|h| {
         let named = |c: &[u64; 3]| json!({"maybe": c[0], "no": c[1], "undecided": c[2]});
         let compound_idx = plan
@@ -603,10 +588,8 @@ fn finish(
     QueryRun {
         name: spec.name.clone(),
         resolved: plan.query,
-        refusal: state
-            .first_refusal()
-            .map(|reason| reason.code().to_string()),
-        cells: Cells::Rows(cells),
+        refusal,
+        cells: Cells::Answers(answers),
         build_seconds: state.build_seconds,
         run_seconds: state.run_seconds,
         carriers: state.carriers,

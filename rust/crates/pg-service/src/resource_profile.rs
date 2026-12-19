@@ -95,6 +95,17 @@ impl ResourceProfile {
         }
     }
 
+    /// Distinct table byte budget per `QuerySet` batch during `screen --query`.
+    ///
+    /// [`ResourceProfile::Balanced`] matches `pg_cascade::query_engine::SET_TABLE_BYTES` (`256 MiB`).
+    pub const fn screen_query_table_bytes(&self) -> usize {
+        match self {
+            Self::LowMemory => 128 * MIB,
+            Self::Balanced => 256 * MIB,
+            Self::Throughput => 1024 * MIB,
+        }
+    }
+
     /// Cascade screen [`BuildLimits`](crate::screen::BuildLimits) for `self`.
     ///
     /// [`ResourceProfile::Balanced`] equals [`BuildLimits::default`](crate::screen::BuildLimits::default).
@@ -236,6 +247,12 @@ mod tests {
             )
         );
         assert_eq!(profile.screen_build_bytes(), 4096 * CASCADE_MIB);
+        assert_eq!(profile.screen_query_table_bytes(), 256 * MIB);
+        #[cfg(feature = "screen-runtime")]
+        assert_eq!(
+            profile.screen_query_table_bytes() as u64,
+            pg_cascade::query_engine::SET_TABLE_BYTES
+        );
         #[cfg(feature = "screen-runtime")]
         assert_eq!(
             profile.build_limits().bytes,
@@ -269,6 +286,8 @@ mod tests {
 
         assert!(low.screen_build_bytes() <= bal.screen_build_bytes());
         assert!(bal.screen_build_bytes() <= hi.screen_build_bytes());
+        assert!(low.screen_query_table_bytes() <= bal.screen_query_table_bytes());
+        assert!(bal.screen_query_table_bytes() <= hi.screen_query_table_bytes());
 
         #[cfg(feature = "screen-runtime")]
         {

@@ -17,7 +17,7 @@ use serde::Serialize as SerializeDerive;
 use super::outcome::Verdict;
 #[cfg(feature = "screen")]
 use super::query_run::{
-    affected, cell_bytes_spent, run_queries, stopped_runs, Cell, QueryRun, Reasons, MAX_CELL_BYTES,
+    affected, run_queries, stopped_runs, Cell, QueryRun, Reasons, MAX_CELL_BYTES,
 };
 #[cfg(feature = "screen")]
 use super::query_summary::summary_json;
@@ -140,7 +140,7 @@ impl ScreenRun {
             tally: Tally::default(),
             distinct: 0,
             stats: None,
-            queries: (!runs.is_empty()).then(|| summary_json(&runs, &interned, &counts)),
+            queries: (!runs.is_empty()).then(|| summary_json(&runs, &interned, &counts, &[], 0)),
             queries_refused: runs.len(),
             whole_corpus: true,
             stopped: true,
@@ -307,7 +307,7 @@ impl ScreenSession {
                     .is_some_and(|((verdict, _, _), _)| *verdict == Verdict::No)
             })
             .collect();
-        let (mut query_runs, queries_stopped) = run_queries(
+        let (query_runs, queries_stopped) = run_queries(
             self,
             specs,
             |spec| resolve(&self.grammar, phonology, spec),
@@ -319,7 +319,7 @@ impl ScreenSession {
             interrupt,
         );
         let staged = *self.template_stage() == StageStatus::Built;
-        let mut cell_spent = cell_bytes_spent(&query_runs, words.len());
+        let mut staged_no_limit = 0usize;
         let mut stopped = plain_stopped || queries_stopped.is_some();
         if queries_stopped.is_none() {
             let mut steps = 0u64;
@@ -332,10 +332,9 @@ impl ScreenSession {
                 }
                 steps = steps.saturating_add(used);
                 let word = &words[row_index];
-                if staged && verdict == Verdict::No {
-                    for run in &mut query_runs {
-                        run.word_is_no(row_index, words.len(), &mut cell_spent);
-                    }
+                let staged_no = staged && verdict == Verdict::No;
+                if staged {
+                    staged_no_limit = row_index + 1;
                 }
                 tally.add(verdict, reason.as_deref(), word.count);
                 distinct.insert(pg_grammar::nfd::nfd(&word.wordform));
@@ -347,12 +346,13 @@ impl ScreenSession {
                     &query_runs,
                     &interned,
                     row_index,
+                    staged_no,
                 ))?;
             }
         }
         let counts: Vec<u64> = words.iter().map(|w| w.count).collect();
-        let queries =
-            (!query_runs.is_empty()).then(|| summary_json(&query_runs, &interned, &counts));
+        let queries = (!query_runs.is_empty())
+            .then(|| summary_json(&query_runs, &interned, &counts, &plain_no, staged_no_limit));
         let queries_refused = query_runs.iter().filter(|run| run.refused()).count();
         Ok(ScreenRun {
             tally,
@@ -528,6 +528,7 @@ fn plain_row_of(
 }
 
 #[cfg(feature = "screen")]
+#[allow(clippy::too_many_arguments)]
 fn row_of(
     word: &Word,
     verdict: Verdict,
@@ -536,6 +537,7 @@ fn row_of(
     query_runs: &[QueryRun],
     interned: &Reasons,
     row_index: usize,
+    staged_no: bool,
 ) -> ScreenRow {
     let mut row = plain_row_of(word, verdict, reason, unsegmentable_at);
     row.query_reasons = (!query_runs.is_empty())
@@ -544,9 +546,9 @@ fn row_of(
                 .iter()
                 .filter(|run| !run.refused())
                 .filter_map(|run| {
-                    run.cell(row_index)
+                    run.cell_code(row_index, interned, staged_no)
                         .1
-                        .map(|r| (run.name.clone(), interned.code(r).to_string()))
+                        .map(|r| (run.name.clone(), r.to_string()))
                 })
                 .collect::<Vec<_>>()
         })
@@ -554,12 +556,14 @@ fn row_of(
         .map(RowReasons);
     row.uses = query_runs
         .iter()
-        .filter(|run| run.cell(row_index).0 == Cell::Maybe)
+        .filter(|run| run.cell_code(row_index, interned, staged_no).0 == Cell::Maybe)
         .map(|run| run.name.clone())
         .collect();
     row.affected = (!query_runs.is_empty()).then(|| {
         affected(
-            query_runs.iter().map(|run| run.cell(row_index).0),
+            query_runs
+                .iter()
+                .map(|run| run.cell_code(row_index, interned, staged_no).0),
             verdict == Verdict::No,
         )
     });

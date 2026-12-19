@@ -63,6 +63,48 @@ impl LabelTable {
         self.fault = fault;
     }
 
+    /// Clears all interned sets and shrinks backing buffers past `max_elems`.
+    pub(crate) fn trim(&mut self, max_elems: usize) {
+        self.words.clear();
+        if self.words.capacity() > max_elems {
+            self.words.shrink_to(max_elems);
+        }
+        self.heads.clear();
+        if self.heads.capacity() > max_elems {
+            self.heads.shrink_to(max_elems);
+        }
+        self.chain.clear();
+        if self.chain.capacity() > max_elems {
+            self.chain.shrink_to(max_elems);
+        }
+        self.acc.clear();
+        let acc_cap = max_elems.max(self.stride);
+        if self.acc.capacity() > acc_cap {
+            self.acc.shrink_to(acc_cap);
+        }
+        self.acc.resize(self.stride, 0);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn buffer_capacities(&self) -> (usize, usize, usize, usize) {
+        (
+            self.words.capacity(),
+            self.heads.capacity(),
+            self.chain.capacity(),
+            self.acc.capacity(),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn grow_for_test(&mut self, elems: usize) {
+        self.words.reserve(elems);
+        self.chain.reserve(elems);
+        self.acc.reserve(elems);
+        for i in 0..elems as u64 {
+            self.heads.insert(i, i as u32);
+        }
+    }
+
     /// The index of set `label` among the table's sets.
     pub(crate) fn set_index(&self, label: u32) -> usize {
         (label & !SET) as usize

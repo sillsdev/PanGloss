@@ -143,6 +143,20 @@ impl Screen {
     /// Is a derivation of `word` through a marked arc possible? `Yes` is the query's `maybe`.
     /// `trace` is the plain chain of this word, built down to [`Screen::first_carrier`].
     pub fn query(&mut self, word: &[Token], trace: &UTrace) -> Screened {
+        let mut scratch = std::mem::take(&mut self.scratch);
+        let out = self.query_with_scratch(word, trace, &mut scratch);
+        self.scratch = scratch;
+        out
+    }
+
+    /// Like [`Screen::query`], reusing caller-owned `scratch` so a [`QuerySet`](crate::QuerySet)
+    /// keeps one arena per worker instead of one per `(worker, query)` pair.
+    pub(crate) fn query_with_scratch(
+        &mut self,
+        word: &[Token],
+        trace: &UTrace,
+        scratch: &mut super::Scratch,
+    ) -> Screened {
         if let Some(r) = self.refusal {
             self.stats.undecided += 1;
             return Screened::Undecided(r);
@@ -152,8 +166,8 @@ impl Screen {
             return Screened::Undecided(ScreenReason::TokenOutsideAlphabet);
         }
         let mut steps = 0u64;
-        let out = self.run_marked(trace, &mut steps);
-        self.scratch.trim_excess(self.caps.max_bytes);
+        let out = self.run_marked(trace, &mut steps, scratch);
+        scratch.trim_excess(self.caps.max_bytes);
         self.stats.steps += steps;
         match out {
             Ok(true) => {
@@ -189,11 +203,16 @@ impl Screen {
     }
 
     /// The marked automaton `M` up the stack, reading the plain one from the word's `trace`.
-    fn run_marked(&mut self, trace: &UTrace, steps: &mut u64) -> Result<bool, Stop> {
+    fn run_marked(
+        &mut self,
+        trace: &UTrace,
+        steps: &mut u64,
+        scratch: &mut super::Scratch,
+    ) -> Result<bool, Stop> {
         let Some(top) = self.first_carrier() else {
             return Ok(false);
         };
-        self.scratch.labels.clone_from(&trace.labels);
+        scratch.labels.clone_from(&trace.labels);
         let mut m = TokenNfa::empty();
         let mut k = self.ids.len() - 1;
         while k >= 1 {
@@ -208,18 +227,18 @@ impl Screen {
                 .take(unit)
                 .map(|j| self.position(j))
                 .collect();
-            m = self.marked_block(trace, &positions, m, reps, steps)?;
+            m = self.marked_block(trace, &positions, m, reps, steps, scratch)?;
             k = from;
         }
         let held = self.stats.table_bytes;
         if top_writes_into(
             &self.tables[self.ids[0]],
             &m,
-            &self.scratch.labels,
+            &scratch.labels,
             self.caps,
             held,
             steps,
-            &mut self.scratch.top,
+            &mut scratch.top,
         )? {
             return Ok(true);
         }
@@ -234,22 +253,22 @@ impl Screen {
             None => top_writes_into(
                 &self.tables[mark.marked],
                 u,
-                &self.scratch.labels,
+                &scratch.labels,
                 self.caps,
                 held,
                 steps,
-                &mut self.scratch.top,
+                &mut scratch.top,
             ),
             Some(sites) => {
-                let through = self.step(mark.marked, u, steps)?;
+                let through = self.step_with_scratch(mark.marked, u, steps, scratch)?;
                 top_writes_into(
                     &self.tables[sites],
                     &through,
-                    &self.scratch.labels,
+                    &scratch.labels,
                     self.caps,
                     held,
                     steps,
-                    &mut self.scratch.top,
+                    &mut scratch.top,
                 )
             }
         }
@@ -280,11 +299,12 @@ impl Screen {
         layer: usize,
         m: &TokenNfa,
         steps: &mut u64,
+        scratch: &mut super::Scratch,
     ) -> Result<TokenNfa, Stop> {
         let mut next_m = if m.is_empty() {
             TokenNfa::empty()
         } else {
-            self.step(at.id, m, steps)?
+            self.step_with_scratch(at.id, m, steps, scratch)?
         };
         #[cfg(test)]
         let at = Position {
@@ -296,17 +316,23 @@ impl Screen {
         if let Some(mark) = at.mark {
             let u = trace.fed_to(self.source_of(layer))?;
             if !u.is_empty() {
-                let mut term = self.step(mark.marked, u, steps)?;
+                let mut term = self.step_with_scratch(mark.marked, u, steps, scratch)?;
                 if let Some(sites) = mark.sites {
-                    term = self.step(sites, &term, steps)?;
+                    term = self.step_with_scratch(sites, &term, steps, scratch)?;
                 }
-                next_m = self.union_of(&next_m, &term, steps)?;
+                next_m = self.union_of(&next_m, &term, steps, scratch)?;
             }
         }
         Ok(next_m)
     }
 
-    fn union_of(&mut self, a: &TokenNfa, b: &TokenNfa, steps: &mut u64) -> Result<TokenNfa, Stop> {
+    fn union_of(
+        &mut self,
+        a: &TokenNfa,
+        b: &TokenNfa,
+        steps: &mut u64,
+        scratch: &mut super::Scratch,
+    ) -> Result<TokenNfa, Stop> {
         #[cfg(test)]
         let fault = match self.mutation {
             Some(super::Mutation::Reduce(m)) => Some(m),
@@ -314,7 +340,7 @@ impl Screen {
         };
         #[cfg(not(test))]
         let fault = None;
-        let super::Scratch { reduce, labels, .. } = &mut self.scratch;
+        let super::Scratch { reduce, labels, .. } = scratch;
         let out = union(a, b, self.caps, steps, fault, labels, reduce)?;
         if *steps > self.caps.max_steps {
             return Err(ScreenReason::StepCap);
@@ -331,11 +357,12 @@ impl Screen {
         t: usize,
         m: &TokenNfa,
         steps: &mut u64,
+        scratch: &mut super::Scratch,
     ) -> Result<TokenNfa, Stop> {
         let down = t * unit.len();
-        let mut m = self.marked_step(trace, unit[0], unit[0].layer - down, m, steps)?;
+        let mut m = self.marked_step(trace, unit[0], unit[0].layer - down, m, steps, scratch)?;
         for &at in &unit[1..] {
-            m = self.marked_step(trace, at, at.layer - down, &m, steps)?;
+            m = self.marked_step(trace, at, at.layer - down, &m, steps, scratch)?;
         }
         Ok(m)
     }
@@ -348,12 +375,13 @@ impl Screen {
         m: TokenNfa,
         len: usize,
         steps: &mut u64,
+        scratch: &mut super::Scratch,
     ) -> Result<TokenNfa, Stop> {
         if m.is_empty() && unit.iter().all(|p| p.mark.is_none()) {
             return Ok(m);
         }
         if len == 1 {
-            return self.marked_unit(trace, unit, 0, &m, steps);
+            return self.marked_unit(trace, unit, 0, &m, steps, scratch);
         }
         let first = unit[0].layer;
         let unit_len = unit.len();
@@ -385,7 +413,7 @@ impl Screen {
             let t = seen.len();
             let nm = {
                 let m = seen[t - 1].clone();
-                self.marked_unit(trace, unit, t - 1, &m, steps)?
+                self.marked_unit(trace, unit, t - 1, &m, steps, scratch)?
             };
             if t == len {
                 return Ok(nm);

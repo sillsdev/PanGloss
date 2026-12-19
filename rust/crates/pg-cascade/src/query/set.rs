@@ -7,12 +7,14 @@ use super::{
 };
 use crate::layer::{NfaLayer, ScreenLayers, Token};
 use crate::screen::trace::UTrace;
-use crate::screen::{Screen, ScreenStats};
+use crate::screen::{Scratch, Screen, ScreenStats};
 
 /// The queries of one layer stack and the plain screen that builds each word's chain.
 pub struct QuerySet {
     plain: Option<Screen>,
     members: Vec<MarkedQuery>,
+    /// Shared scratch arena reused sequentially across every member query on this worker.
+    query_scratch: Scratch,
     /// How far down the plain chain any query reads, as a built layer of `plain`.
     depth: usize,
     /// The built layer of each source layer some query carries, which is a layer of its own in `plain`.
@@ -71,6 +73,7 @@ impl QuerySet {
         QuerySet {
             plain,
             members,
+            query_scratch: Scratch::default(),
             depth,
             positions,
         }
@@ -81,6 +84,7 @@ impl QuerySet {
         QuerySet {
             plain: self.plain.as_ref().map(Screen::fork),
             members: self.members.iter().map(MarkedQuery::fork).collect(),
+            query_scratch: Scratch::default(),
             depth: self.depth,
             positions: Arc::clone(&self.positions),
         }
@@ -108,13 +112,17 @@ impl QuerySet {
         &self.members[i]
     }
 
-    /// Accounted bytes of every query's tables and of the plain screen's.
+    /// Accounted bytes of every distinct `Arc<Table>` held by the queries and plain screen.
     pub fn table_bytes(&self) -> u64 {
-        self.members
-            .iter()
-            .map(MarkedQuery::table_bytes)
-            .sum::<u64>()
-            + self.plain.as_ref().map_or(0, |p| p.stats().table_bytes)
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut total = self
+            .plain
+            .as_ref()
+            .map_or(0, |p| p.add_distinct_table_bytes(&mut seen));
+        for member in &self.members {
+            total += member.add_distinct_table_bytes(&mut seen);
+        }
+        total
     }
 
     /// The counters of the plain chain, over every word.
@@ -152,6 +160,7 @@ impl QuerySet {
             _ => None,
         };
         let empty = UTrace::unused();
+        let query_scratch = &mut self.query_scratch;
         self.members
             .iter_mut()
             .enumerate()
@@ -161,8 +170,8 @@ impl QuerySet {
                         return QueryAnswer::No;
                     }
                     match &trace {
-                        Some(t) => m.answer(word, t),
-                        None => m.answer(word, &empty),
+                        Some(t) => m.answer_with_scratch(word, t, query_scratch),
+                        None => m.answer_with_scratch(word, &empty, query_scratch),
                     }
                 })
             })
