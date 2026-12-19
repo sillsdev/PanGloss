@@ -290,3 +290,54 @@ fn unicode_set_pattern_whitespace_and_unsupported_strings() {
         .is_ok());
     }
 }
+
+#[test]
+fn analyze_with_joining_controls_joiners_and_hyphens_while_default_matches_wordmaker() {
+    use crate::{analyze_with_joining, Joining};
+
+    let ldml =
+        "<ldml><characters><exemplarCharacters>[a-z]</exemplarCharacters></characters></ldml>";
+    let text = "kib'vem kib-vem kib\u{2019}vem 'kib kib-";
+    let words = |joining| -> Vec<String> {
+        analyze_with_joining(
+            text,
+            ProfileInput::Ldml {
+                identity: "qaa.ldml",
+                xml: ldml,
+            },
+            &[],
+            joining,
+        )
+        .unwrap()
+        .occurrences
+        .into_iter()
+        .map(|o| o.text)
+        .collect()
+    };
+    let default_words: Vec<String> = analyze(
+        text,
+        ProfileInput::Ldml {
+            identity: "qaa.ldml",
+            xml: ldml,
+        },
+        &[],
+    )
+    .unwrap()
+    .occurrences
+    .into_iter()
+    .map(|o| o.text)
+    .collect();
+    assert_eq!(default_words, words(Joining::None));
+    assert_eq!(
+        default_words,
+        ["kib", "vem", "kib", "vem", "kib", "vem", "kib", "kib"]
+    );
+    assert_eq!(
+        words(Joining::Joiners),
+        ["kib'vem", "kib", "vem", "kib\u{2019}vem", "kib", "kib"]
+    );
+    assert_eq!(
+        words(Joining::JoinersAndHyphens),
+        ["kib'vem", "kib-vem", "kib\u{2019}vem", "kib", "kib"]
+    );
+}

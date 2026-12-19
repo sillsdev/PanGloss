@@ -21,10 +21,10 @@ pub use segment::{
 use serde::{Deserialize, Serialize};
 pub use statistics::{LanguageCounts, Pair, Statistics};
 pub use text::{
-    analyze_text, AnalyzeOptions, CheckStatus, EvidenceKind, LanguagePack, LimitReason,
-    OccurrenceOutcome, OccurrenceResult, PackCheck, Part, Reading, ReadingKind, ResourceIdentity,
-    ResourceKind, Span, SplitSupport, SuggestionMethod, TextAnalysis, TextInput, TextRequest,
-    TextResult, WordCheck, WordChecker, SCHEMA, SCHEMA_VERSION,
+    analyze_text, AnalyzeOptions, CaseForm, CasePolicy, CheckStatus, EvidenceKind, LanguagePack,
+    LimitReason, OccurrenceOutcome, OccurrenceResult, PackCheck, Part, Reading, ReadingKind,
+    ResourceIdentity, ResourceKind, Span, SplitSupport, SuggestionMethod, TextAnalysis, TextInput,
+    TextRequest, TextResult, WordCheck, WordChecker, SCHEMA, SCHEMA_VERSION,
 };
 
 /// A profile derived from LDML or supplied as its serialized representation.
@@ -77,6 +77,18 @@ pub fn analyze(
     input: ProfileInput<'_>,
     styles: &[StyledRun],
 ) -> Result<Analysis, String> {
+    // FieldWorks parity (ADR 0011): only a profile-listed character joins.
+    analyze_with_joining(text, input, styles, Joining::None)
+}
+
+/// Segment original text with an explicit [`Joining`] rule. Styles are non-overlapping scalar ranges.
+/// Chapter Number and Verse Number runs exclude all characters, including letters.
+pub fn analyze_with_joining(
+    text: &str,
+    input: ProfileInput<'_>,
+    styles: &[StyledRun],
+    joining: Joining,
+) -> Result<Analysis, String> {
     let profile = match input {
         ProfileInput::Ldml { identity, xml } => profile::from_ldml(identity, xml)?,
         ProfileInput::Json(json) => serde_json::from_str(json).map_err(|e| e.to_string())?,
@@ -112,8 +124,7 @@ pub fn analyze(
             .unwrap_or(&profile);
         forming.push(!label && is_word_forming(active_profile, ch));
     }
-    // FieldWorks parity (ADR 0011): only a profile-listed character joins.
-    let occurrences = scan_runs(text, &forming, Joining::None);
+    let occurrences = scan_runs(text, &forming, joining);
     Ok(Analysis {
         profile,
         occurrences,

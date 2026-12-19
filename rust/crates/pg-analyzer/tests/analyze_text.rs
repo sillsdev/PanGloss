@@ -1,8 +1,9 @@
 //! Tests call only the public `analyze_text` entry point.
 
 use pg_analyzer::{
-    analyze_text, AnalyzeOptions, CheckStatus, LanguagePack, LimitReason, OccurrenceOutcome,
-    ProfileInput, ReadingKind, ResourceKind, TextAnalysis, TextInput, TextRequest,
+    analyze_text, AnalyzeOptions, CasePolicy, CheckStatus, Joining, LanguagePack, LimitReason,
+    OccurrenceOutcome, ProfileInput, ReadingKind, ResourceKind, TextAnalysis, TextInput,
+    TextRequest, WordCheck, WordChecker,
 };
 #[path = "support/direct.rs"]
 mod direct;
@@ -565,4 +566,191 @@ fn part_spans_are_exact_in_every_unit_for_multibyte_text() {
     assert_eq!(split.parts[1].span.code_points, [7, 8]);
     assert_eq!(split.parts[1].span.utf8, [11, 13]);
     assert_eq!(split.parts[1].span.utf16, [8, 9]);
+}
+
+#[test]
+fn analyze_text_joining_modes_keep_default_wordmaker_and_enable_joiners_and_hyphens() {
+    let grammar = std::sync::Arc::new(pg_grammar::load(GRAMMAR).unwrap());
+    let morpher = Direct::new(grammar, 5_000_000);
+    let text = "kib'vem kib-vem kibes";
+    let default_res = run(
+        &[("xx", &morpher)],
+        &[("t", text)],
+        AnalyzeOptions::default(),
+    );
+    let default_words: Vec<_> = default_res.texts[0]
+        .occurrences
+        .iter()
+        .map(|o| o.wordform.as_str())
+        .collect();
+    assert_eq!(default_words, ["kib", "vem", "kib", "vem", "kibes"]);
+
+    let joiners_res = run(
+        &[("xx", &morpher)],
+        &[("t", text)],
+        AnalyzeOptions {
+            joining: Joining::Joiners,
+            ..AnalyzeOptions::default()
+        },
+    );
+    let joiners_occ = &joiners_res.texts[0].occurrences;
+    let joiners_words: Vec<_> = joiners_occ.iter().map(|o| o.wordform.as_str()).collect();
+    assert_eq!(joiners_words, ["kib'vem", "kib", "vem", "kibes"]);
+    assert_eq!(joiners_occ[0].outcome, OccurrenceOutcome::Valid);
+    assert_eq!(parts(&joiners_occ[0].readings[1]), ["kib", "vem"]);
+
+    let both_res = run(
+        &[("xx", &morpher)],
+        &[("t", text)],
+        AnalyzeOptions {
+            joining: Joining::JoinersAndHyphens,
+            ..AnalyzeOptions::default()
+        },
+    );
+    let both_occ = &both_res.texts[0].occurrences;
+    let both_words: Vec<_> = both_occ.iter().map(|o| o.wordform.as_str()).collect();
+    assert_eq!(both_words, ["kib'vem", "kib-vem", "kibes"]);
+    assert_eq!(both_occ[0].outcome, OccurrenceOutcome::Valid);
+    assert_eq!(both_occ[1].outcome, OccurrenceOutcome::Valid);
+    assert_eq!(parts(&both_occ[1].readings[1]), ["kib", "vem"]);
+}
+
+#[test]
+fn case_policy_written_then_lower_vs_exact_for_grammar_checker() {
+    let grammar = std::sync::Arc::new(pg_grammar::load(GRAMMAR).unwrap());
+    let morpher = Direct::new(grammar, 5_000_000);
+    let text = "Kibes VEM Zzzz";
+
+    let exact = run(
+        &[("xx", &morpher)],
+        &[("t", text)],
+        AnalyzeOptions::default(),
+    );
+    let exact_occ = &exact.texts[0].occurrences;
+    assert_eq!(exact_occ[0].outcome, OccurrenceOutcome::Incomplete);
+    assert_eq!(exact_occ[0].checks[0].limits, [LimitReason::InvalidShape]);
+    assert_eq!(exact_occ[1].outcome, OccurrenceOutcome::Incomplete);
+    assert_eq!(exact_occ[2].outcome, OccurrenceOutcome::Incomplete);
+
+    let folded = run(
+        &[("xx", &morpher)],
+        &[("t", text)],
+        AnalyzeOptions {
+            case_policy: CasePolicy::WrittenThenLower,
+            ..AnalyzeOptions::default()
+        },
+    );
+    let folded_occ = &folded.texts[0].occurrences;
+    assert_eq!(folded_occ[0].wordform, "Kibes");
+    assert_eq!(folded_occ[0].span.code_points, [0, 5]);
+    assert_eq!(folded_occ[0].outcome, OccurrenceOutcome::Valid);
+    assert_eq!(folded_occ[1].wordform, "VEM");
+    assert_eq!(folded_occ[1].outcome, OccurrenceOutcome::Valid);
+    assert_eq!(folded_occ[2].wordform, "Zzzz");
+    // Written uppercase is InvalidShape, lowercase "zzzz" is NoAnalysis -> defers to NoAnalysis.
+    assert_eq!(folded_occ[2].outcome, OccurrenceOutcome::NoAnalysis);
+    assert!(folded_occ[2].checks[0].limits.is_empty());
+}
+
+#[test]
+fn normalize_nfd_and_case_policy_on_grammar_word_checker_preserve_surface_spans() {
+    use std::cell::RefCell;
+
+    struct NfdOnlyChecker {
+        seen: RefCell<Vec<String>>,
+    }
+
+    impl WordChecker for NfdOnlyChecker {
+        fn check(&self, word: &str) -> WordCheck {
+            self.seen.borrow_mut().push(word.to_owned());
+            if word == "te\u{0301}p" {
+                WordCheck {
+                    status: CheckStatus::Valid,
+                    analyses: 1,
+                    limits: Vec::new(),
+                }
+            } else if word == "Capped" {
+                WordCheck {
+                    status: CheckStatus::Incomplete,
+                    analyses: 0,
+                    limits: vec![LimitReason::Capped],
+                }
+            } else if word.chars().any(char::is_uppercase) {
+                WordCheck {
+                    status: CheckStatus::Incomplete,
+                    analyses: 0,
+                    limits: vec![LimitReason::InvalidShape],
+                }
+            } else {
+                WordCheck {
+                    status: CheckStatus::NoAnalysis,
+                    analyses: 0,
+                    limits: Vec::new(),
+                }
+            }
+        }
+    }
+
+    let check_with = |text: &str, case_policy: CasePolicy, normalize_nfd: bool| {
+        let checker = NfdOnlyChecker {
+            seen: RefCell::new(Vec::new()),
+        };
+        let packs = [LanguagePack {
+            language: "xx".into(),
+            source_id: "mock".into(),
+            source_sha256: "ab".repeat(32),
+            checker: &checker,
+        }];
+        let texts = [TextInput {
+            id: "t".into(),
+            text,
+            styles: &[],
+        }];
+        let analysis = analyze_text(&TextRequest {
+            profile: ProfileInput::Ldml {
+                identity: "qaa.ldml",
+                xml: "<ldml/>",
+            },
+            packs: &packs,
+            dictionaries: &[],
+            texts: &texts,
+            options: AnalyzeOptions {
+                case_policy,
+                normalize_nfd,
+                ..AnalyzeOptions::default()
+            },
+        })
+        .unwrap();
+        (analysis, checker.seen.into_inner())
+    };
+
+    // Composed NFC vs decomposed NFD input.
+    let text = "t\u{00e9}p T\u{00e9}p te\u{0301}p Capped";
+    let (unnorm, seen_unnorm) = check_with(text, CasePolicy::WrittenThenLower, false);
+    assert_eq!(
+        unnorm.texts[0].occurrences[0].outcome,
+        OccurrenceOutcome::NoAnalysis
+    );
+    assert_eq!(
+        unnorm.texts[0].occurrences[2].outcome,
+        OccurrenceOutcome::Valid
+    );
+    assert!(seen_unnorm.contains(&"t\u{00e9}p".to_owned()));
+
+    let (norm, seen_norm) = check_with(text, CasePolicy::WrittenThenLower, true);
+    let occ = &norm.texts[0].occurrences;
+    assert_eq!(occ[0].wordform, "t\u{00e9}p");
+    assert_eq!(occ[0].span.code_points, [0, 3]);
+    assert_eq!(occ[0].span.utf8, [0, 4]);
+    assert_eq!(occ[0].outcome, OccurrenceOutcome::Valid);
+    assert_eq!(occ[1].wordform, "T\u{00e9}p");
+    assert_eq!(occ[1].outcome, OccurrenceOutcome::Valid);
+    assert_eq!(occ[2].wordform, "te\u{0301}p");
+    assert_eq!(occ[2].outcome, OccurrenceOutcome::Valid);
+    // Stop on written form keeps Incomplete even when lowercase is NoAnalysis.
+    assert_eq!(occ[3].outcome, OccurrenceOutcome::Incomplete);
+    assert_eq!(occ[3].checks[0].limits, [LimitReason::Capped]);
+    assert!(seen_norm.contains(&"te\u{0301}p".to_owned()));
+    assert!(seen_norm.contains(&"Te\u{0301}p".to_owned()));
+    assert!(!seen_norm.contains(&"t\u{00e9}p".to_owned()));
 }

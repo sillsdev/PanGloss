@@ -1,9 +1,10 @@
 //! Dictionary packs: Hunspell evidence behind a PanGloss interface; no Spellbook type escapes.
 
 use crate::detect::NgramProfile;
-use crate::text::SuggestionMethod;
+use crate::text::{CaseForm, CasePolicy, SuggestionMethod};
 use spellbook::Dictionary;
 use std::collections::BTreeSet;
+use unicode_normalization::UnicodeNormalization;
 
 /// Who a Dictionary pack is: language, source, content hash, version and licence.
 #[derive(Clone, Debug)]
@@ -22,6 +23,12 @@ pub struct DictionaryPack {
     word_list: BTreeSet<String>,
     pub(crate) ngrams: NgramProfile,
     pub(crate) max_edit_distance: usize,
+}
+
+#[derive(Clone, Copy)]
+enum MatchKind {
+    Hunspell,
+    WordList,
 }
 
 /// What one pack says about one Wordform.
@@ -95,9 +102,60 @@ impl DictionaryPack {
 
     /// Whether the pack accepts `word` exactly as written: Hunspell accepts it, or the word list holds it (as written or lowercase).
     pub fn accepts(&self, word: &str) -> bool {
-        self.hunspell.check(word)
-            || self.word_list.contains(word)
-            || self.word_list.contains(&word.to_lowercase())
+        self.match_exact(word).is_some()
+    }
+
+    /// Whether the pack accepts `word` under `case_policy` (trying NFC then NFD on each candidate form), returning the form that matched.
+    pub fn accepts_with_policy(&self, word: &str, case_policy: CasePolicy) -> Option<CaseForm> {
+        self.match_with_policy(word, case_policy)
+            .map(|(form, _)| form)
+    }
+
+    fn match_exact(&self, form: &str) -> Option<MatchKind> {
+        if self.hunspell.check(form) {
+            Some(MatchKind::Hunspell)
+        } else if self.word_list.contains(form) || self.word_list.contains(&form.to_lowercase()) {
+            Some(MatchKind::WordList)
+        } else {
+            None
+        }
+    }
+
+    fn match_normalized(&self, form: &str) -> Option<MatchKind> {
+        // Packs are not normalised; a published one is NFC nearly always, so the NFC form is asked first.
+        let nfc: String = form.nfc().collect();
+        if let Some(kind) = self.match_exact(&nfc) {
+            return Some(kind);
+        }
+        let nfd: String = form.nfd().collect();
+        if nfd != nfc {
+            if let Some(kind) = self.match_exact(&nfd) {
+                return Some(kind);
+            }
+        }
+        if form != nfc && form != nfd {
+            return self.match_exact(form);
+        }
+        None
+    }
+
+    fn match_with_policy(
+        &self,
+        word: &str,
+        case_policy: CasePolicy,
+    ) -> Option<(CaseForm, MatchKind)> {
+        if let Some(kind) = self.match_normalized(word) {
+            return Some((CaseForm::Written, kind));
+        }
+        if case_policy == CasePolicy::WrittenThenLower {
+            let lower = word.to_lowercase();
+            if lower != word {
+                if let Some(kind) = self.match_normalized(&lower) {
+                    return Some((CaseForm::Lowercase, kind));
+                }
+            }
+        }
+        None
     }
 
     /// Spellbook's corrections for a rejected `word`, best first, without how each was found (one search); `None` when it is over `max_chars`.
@@ -145,17 +203,23 @@ impl DictionaryPack {
     }
 
     /// `suggestions` is `Some(max_chars)` when corrections are wanted; a longer word is not searched.
-    pub(crate) fn check(&self, word: &str, suggestions: Option<usize>) -> Verdict {
-        if self.hunspell.check(word) {
-            return Verdict::Accepted;
-        }
-        if self.word_list.contains(word) || self.word_list.contains(&word.to_lowercase()) {
-            return Verdict::Listed;
+    pub(crate) fn check_with_policy(
+        &self,
+        word: &str,
+        case_policy: CasePolicy,
+        suggestions: Option<usize>,
+    ) -> Verdict {
+        if let Some((_, kind)) = self.match_with_policy(word, case_policy) {
+            return match kind {
+                MatchKind::Hunspell => Verdict::Accepted,
+                MatchKind::WordList => Verdict::Listed,
+            };
         }
         let Some(max_chars) = suggestions else {
             return Verdict::Rejected(Vec::new());
         };
-        match self.suggest(word, max_chars) {
+        let nfc: String = word.nfc().collect();
+        match self.suggest(&nfc, max_chars) {
             None => Verdict::SuggestionsCapped,
             Some(found) => Verdict::Rejected(found),
         }

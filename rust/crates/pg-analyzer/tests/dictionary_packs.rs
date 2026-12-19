@@ -1,9 +1,9 @@
 //! Dictionary packs through the public `analyze_text` entry point only.
 
 use pg_analyzer::{
-    analyze_text, AnalyzeOptions, CheckStatus, DictionaryIdentity, DictionaryPack, EvidenceKind,
-    LanguagePack, LimitReason, OccurrenceOutcome, ProfileInput, ResourceKind, SplitSupport,
-    SuggestionMethod, TextAnalysis, TextInput, TextRequest,
+    analyze_text, AnalyzeOptions, CaseForm, CasePolicy, CheckStatus, DictionaryIdentity,
+    DictionaryPack, EvidenceKind, LanguagePack, LimitReason, OccurrenceOutcome, ProfileInput,
+    ResourceKind, SplitSupport, SuggestionMethod, TextAnalysis, TextInput, TextRequest,
 };
 #[path = "support/direct.rs"]
 mod direct;
@@ -643,4 +643,133 @@ fn an_alternative_only_win_hides_primary_misspellings_and_misses() {
         "the primary's miss is ignored"
     );
     assert_eq!(en.valid.occurrences, 0);
+}
+
+#[test]
+fn dictionary_pack_respects_case_policy_written_then_lower_and_exact() {
+    let pack = dictionary("xx", "2\nzzaq\nbep\n");
+    assert_eq!(
+        pack.accepts_with_policy("zzaq", CasePolicy::Exact),
+        Some(CaseForm::Written)
+    );
+    // Hunspell accepts lowercase, Titlecase, and ALLCAPS natively, but rejects mixed case.
+    assert_eq!(pack.accepts_with_policy("zZaQ", CasePolicy::Exact), None);
+    assert_eq!(
+        pack.accepts_with_policy("zZaQ", CasePolicy::WrittenThenLower),
+        Some(CaseForm::Lowercase)
+    );
+    assert_eq!(
+        pack.accepts_with_policy("zzaq", CasePolicy::WrittenThenLower),
+        Some(CaseForm::Written)
+    );
+    assert_eq!(
+        pack.accepts_with_policy("zzaqz", CasePolicy::WrittenThenLower),
+        None
+    );
+
+    let exact = run(&[], &[pack], "zZaQ bEp zzaq", AnalyzeOptions::default());
+    assert_ne!(
+        exact.texts[0].occurrences[0].outcome,
+        OccurrenceOutcome::Valid
+    );
+    assert_ne!(
+        exact.texts[0].occurrences[1].outcome,
+        OccurrenceOutcome::Valid
+    );
+    assert_eq!(
+        exact.texts[0].occurrences[2].outcome,
+        OccurrenceOutcome::Valid
+    );
+
+    let pack2 = dictionary("xx", "2\nzzaq\nbep\n");
+    let folded = run(
+        &[],
+        &[pack2],
+        "zZaQ bEp zzaqz",
+        AnalyzeOptions {
+            case_policy: CasePolicy::WrittenThenLower,
+            ..AnalyzeOptions::default()
+        },
+    );
+    let occ = &folded.texts[0].occurrences;
+    assert_eq!(occ[0].wordform, "zZaQ");
+    assert_eq!(occ[0].outcome, OccurrenceOutcome::Valid);
+    assert_eq!(
+        occ[0].checks[0].evidence_kind,
+        EvidenceKind::DictionaryAcceptance
+    );
+    assert_eq!(occ[1].wordform, "bEp");
+    assert_eq!(occ[1].outcome, OccurrenceOutcome::Valid);
+    assert_eq!(occ[2].outcome, OccurrenceOutcome::Misspelled);
+}
+
+#[test]
+fn dictionary_pack_normalizes_nfc_and_nfd_inputs_against_nfc_and_nfd_packs() {
+    let nfc_pack = dictionary("xx", "1\nt\u{00e9}p\n").with_word_list(["b\u{00e9}p"]);
+    let nfd_pack = dictionary("xx", "1\nte\u{0301}p\n").with_word_list(["be\u{0301}p"]);
+
+    for pack in [&nfc_pack, &nfd_pack] {
+        assert_eq!(
+            pack.accepts_with_policy("t\u{00e9}p", CasePolicy::Exact),
+            Some(CaseForm::Written)
+        );
+        assert_eq!(
+            pack.accepts_with_policy("te\u{0301}p", CasePolicy::Exact),
+            Some(CaseForm::Written)
+        );
+        assert_eq!(
+            pack.accepts_with_policy("b\u{00e9}p", CasePolicy::Exact),
+            Some(CaseForm::Written)
+        );
+        assert_eq!(
+            pack.accepts_with_policy("be\u{0301}p", CasePolicy::Exact),
+            Some(CaseForm::Written)
+        );
+        assert_eq!(
+            pack.accepts_with_policy("t\u{00c9}p", CasePolicy::WrittenThenLower),
+            Some(CaseForm::Lowercase)
+        );
+        assert_eq!(
+            pack.accepts_with_policy("tE\u{0301}p", CasePolicy::WrittenThenLower),
+            Some(CaseForm::Lowercase)
+        );
+        assert_eq!(
+            pack.accepts_with_policy("t\u{00c9}p", CasePolicy::Exact),
+            None
+        );
+    }
+
+    let ldml = "<ldml/>";
+    let result = run_with(
+        ldml,
+        5_000_000,
+        &[],
+        &[nfc_pack],
+        "t\u{00e9}p te\u{0301}p t\u{00c9}p be\u{0301}p te\u{0301}z",
+        AnalyzeOptions {
+            case_policy: CasePolicy::WrittenThenLower,
+            normalize_nfd: true,
+            ..AnalyzeOptions::default()
+        },
+    );
+    let occ = &result.texts[0].occurrences;
+    assert_eq!(occ[0].wordform, "t\u{00e9}p");
+    assert_eq!(occ[0].span.code_points, [0, 3]);
+    assert_eq!(occ[0].outcome, OccurrenceOutcome::Valid);
+    assert_eq!(occ[1].wordform, "te\u{0301}p");
+    assert_eq!(occ[1].span.code_points, [4, 8]);
+    assert_eq!(occ[1].outcome, OccurrenceOutcome::Valid);
+    assert_eq!(occ[2].wordform, "t\u{00c9}p");
+    assert_eq!(occ[2].outcome, OccurrenceOutcome::Valid);
+    assert_eq!(occ[3].wordform, "be\u{0301}p");
+    assert_eq!(occ[3].outcome, OccurrenceOutcome::Valid);
+    assert_eq!(
+        occ[3].checks[0].evidence_kind,
+        EvidenceKind::WordListMembership
+    );
+    assert_eq!(occ[4].wordform, "te\u{0301}z");
+    assert_eq!(occ[4].outcome, OccurrenceOutcome::Misspelled);
+    assert!(occ[4].checks[0]
+        .suggestions
+        .contains(&"t\u{00e9}p".to_owned()));
 }

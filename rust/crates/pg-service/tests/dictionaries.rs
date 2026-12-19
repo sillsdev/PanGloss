@@ -619,3 +619,128 @@ fn dictionary_only_checks_report_other_script_when_all_tags_name_scripts() {
     assert_eq!(results[7]["status"], "other-script", "{answer}");
     assert_eq!(results[8]["status"], "misspelled", "{answer}");
 }
+
+#[test]
+fn analyze_text_with_joiners_case_policy_and_nfd_agrees_with_serve_segment_and_check() {
+    use pg_analyzer::{
+        analyze_text, AnalyzeOptions, CasePolicy, CheckStatus, Joining, LanguagePack, ProfileInput,
+        TextInput, TextRequest,
+    };
+
+    let accented_grammar = GRAMMAR
+        .replace(
+            "<SegmentDefinitions>",
+            "<SegmentDefinitions><SegmentDefinition id=\"ceAcute\"><Representations><Representation>\u{00e9}</Representation></Representations></SegmentDefinition>",
+        )
+        .replace(
+            "</LexicalEntries>",
+            "<LexicalEntry id=\"eTek\" partOfSpeech=\"posV\"><Allomorphs><Allomorph id=\"aTek\"><PhoneticShape>t\u{00e9}k</PhoneticShape></Allomorph></Allomorphs><MorphemeId>TEK</MorphemeId></LexicalEntry></LexicalEntries>",
+        );
+    let grammar = std::sync::Arc::new(pg_grammar::load(&accented_grammar).unwrap());
+    let dict_dic = "3\nzzaq/S\nk\u{00e9}z\nbep\n";
+    let dict_pack = pack("xx", dict_dic);
+    let session = Session::open(
+        grammar,
+        GrammarSource {
+            semantic_hash: "ab".repeat(32),
+            writing_system_digest: None,
+        },
+        EngineConfig::cli().with_work_cap(5_000_000),
+        LoadReport {
+            metadata: TraceMetadata {
+                vernacular_writing_systems: vec!["qaa".into()],
+                ..TraceMetadata::default()
+            },
+            ..LoadReport::default()
+        },
+    )
+    .with_dictionaries(vec![pack("xx", dict_dic)])
+    .unwrap();
+
+    let text = "kibes Kibes VEM t\u{00e9}k te\u{0301}k T\u{00e9}k Te\u{0301}k Zzaqs zZaQs k\u{00e9}z Ke\u{0301}z k\u{00c9}z kE\u{0301}z kib'vem kib-vem Zzzz zzaqz";
+    let segmented = serde_json::to_value(pg_service::handle(
+        &session,
+        Request::from_value(json!({
+            "id": "seg",
+            "op": "segment",
+            "mode": "words",
+            "text": text,
+        }))
+        .unwrap(),
+        &CallCtx {
+            cancel: &CancelToken::new(),
+            marks: None,
+        },
+    ))
+    .unwrap();
+    let serve_words: Vec<(usize, usize, String)> = segmented["words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| {
+            (
+                w["start"].as_u64().unwrap() as usize,
+                w["end"].as_u64().unwrap() as usize,
+                w["text"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+
+    let analysis = analyze_text(&TextRequest {
+        profile: ProfileInput::Ldml {
+            identity: "qaa.ldml",
+            xml: "<ldml/>",
+        },
+        packs: &[LanguagePack {
+            language: "qaa".into(),
+            source_id: "qaa.xml".into(),
+            source_sha256: "ab".repeat(32),
+            checker: &session,
+        }],
+        dictionaries: &[dict_pack],
+        texts: &[TextInput {
+            id: "t".into(),
+            text,
+            styles: &[],
+        }],
+        options: AnalyzeOptions {
+            joining: Joining::Joiners,
+            case_policy: CasePolicy::WrittenThenLower,
+            normalize_nfd: true,
+            ..AnalyzeOptions::default()
+        },
+    })
+    .unwrap();
+
+    let occurrences = &analysis.texts[0].occurrences;
+    let analyzer_words: Vec<(usize, usize, String)> = occurrences
+        .iter()
+        .map(|o| (o.span.utf16[0], o.span.utf16[1], o.wordform.clone()))
+        .collect();
+    assert_eq!(analyzer_words, serve_words);
+
+    for occ in occurrences {
+        for (lang, check) in [("qaa", &occ.checks[0]), ("xx", &occ.checks[1])] {
+            let answer = ask(
+                &session,
+                json!({
+                    "languages": [lang],
+                    "casePolicy": "written-then-lower",
+                    "checks": [{"word": occ.wordform}],
+                }),
+            );
+            let serve_status = answer["results"][0]["status"].as_str().unwrap();
+            let expected = match check.status {
+                CheckStatus::Valid => "accepted",
+                CheckStatus::Incomplete => "incomplete",
+                CheckStatus::NoAnalysis | CheckStatus::Misspelled => "misspelled",
+                CheckStatus::Unattempted => "skipped",
+            };
+            assert_eq!(
+                expected, serve_status,
+                "parity mismatch for word {:?} in {lang}: analyzer={:?}, serve={answer}",
+                occ.wordform, check
+            );
+        }
+    }
+}

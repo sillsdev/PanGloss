@@ -3,11 +3,14 @@
 use crate::alternatives::{generate, part_span};
 use crate::dictionary::{DictionaryPack, Verdict};
 use crate::text::{
-    CheckStatus, EvidenceKind, LanguagePack, LimitReason, OccurrenceOutcome, OccurrenceResult,
-    PackCheck, Part, Reading, ReadingKind, Span, SplitSupport,
+    CasePolicy, CheckStatus, EvidenceKind, LanguagePack, LimitReason, OccurrenceOutcome,
+    OccurrenceResult, PackCheck, Part, Reading, ReadingKind, Span, SplitSupport, WordCheck,
 };
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use unicode_normalization::UnicodeNormalization;
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn check_occurrence(
     packs: &[LanguagePack<'_>],
     dictionaries: &[DictionaryPack],
@@ -16,6 +19,8 @@ pub(crate) fn check_occurrence(
     max_alternatives: usize,
     all_readings: bool,
     max_suggestion_chars: usize,
+    case_policy: CasePolicy,
+    normalize_nfd: bool,
 ) -> OccurrenceResult {
     let span = Span {
         code_points: occurrence.code_points,
@@ -23,7 +28,15 @@ pub(crate) fn check_occurrence(
         utf16: occurrence.utf16,
     };
     let suggest = Some(max_suggestion_chars);
-    let checks = pack_checks(packs, dictionaries, &occurrence.text, attempt, suggest);
+    let checks = pack_checks(
+        packs,
+        dictionaries,
+        &occurrence.text,
+        attempt,
+        suggest,
+        case_policy,
+        normalize_nfd,
+    );
     let primary = Reading {
         kind: ReadingKind::Primary,
         analysed: checks.iter().any(|c| c.status == CheckStatus::Valid),
@@ -46,7 +59,15 @@ pub(crate) fn check_occurrence(
                 .into_iter()
                 .map(|range| {
                     let word: String = chars[range.0..range.1].iter().collect();
-                    let checks = pack_checks(packs, dictionaries, &word, true, None);
+                    let checks = pack_checks(
+                        packs,
+                        dictionaries,
+                        &word,
+                        true,
+                        None,
+                        case_policy,
+                        normalize_nfd,
+                    );
                     part(word, part_span(&occurrence.text, &span, range), checks)
                 })
                 .collect::<Vec<_>>();
@@ -190,10 +211,12 @@ fn pack_checks(
     word: &str,
     attempt: bool,
     suggest: Option<usize>,
+    case_policy: CasePolicy,
+    normalize_nfd: bool,
 ) -> Vec<PackCheck> {
     let grammar = packs.iter().enumerate().map(|(index, pack)| {
         if attempt {
-            run_check(index + 1, pack, word)
+            run_check(index + 1, pack, word, case_policy, normalize_nfd)
         } else {
             unattempted(
                 index + 1,
@@ -205,7 +228,7 @@ fn pack_checks(
     let dictionary = dictionaries.iter().enumerate().map(|(index, pack)| {
         let resource = 1 + packs.len() + index;
         if attempt {
-            dictionary_check(resource, pack, word, suggest)
+            dictionary_check(resource, pack, word, case_policy, suggest)
         } else {
             unattempted(
                 resource,
@@ -236,27 +259,29 @@ fn dictionary_check(
     resource: usize,
     pack: &DictionaryPack,
     word: &str,
+    case_policy: CasePolicy,
     suggest: Option<usize>,
 ) -> PackCheck {
     use EvidenceKind::{DictionaryAcceptance as Spelling, WordListMembership as Listed};
-    let (evidence_kind, status, corrections, limits) = match pack.check(word, suggest) {
-        Verdict::Accepted => (Spelling, CheckStatus::Valid, Vec::new(), Vec::new()),
-        Verdict::Listed => (Listed, CheckStatus::Valid, Vec::new(), Vec::new()),
-        Verdict::Rejected(corrections) => {
-            let status = if corrections.is_empty() {
-                CheckStatus::NoAnalysis
-            } else {
-                CheckStatus::Misspelled
-            };
-            (Spelling, status, corrections, Vec::new())
-        }
-        Verdict::SuggestionsCapped => (
-            Spelling,
-            CheckStatus::Incomplete,
-            Vec::new(),
-            vec![LimitReason::SuggestionsCapped],
-        ),
-    };
+    let (evidence_kind, status, corrections, limits) =
+        match pack.check_with_policy(word, case_policy, suggest) {
+            Verdict::Accepted => (Spelling, CheckStatus::Valid, Vec::new(), Vec::new()),
+            Verdict::Listed => (Listed, CheckStatus::Valid, Vec::new(), Vec::new()),
+            Verdict::Rejected(corrections) => {
+                let status = if corrections.is_empty() {
+                    CheckStatus::NoAnalysis
+                } else {
+                    CheckStatus::Misspelled
+                };
+                (Spelling, status, corrections, Vec::new())
+            }
+            Verdict::SuggestionsCapped => (
+                Spelling,
+                CheckStatus::Incomplete,
+                Vec::new(),
+                vec![LimitReason::SuggestionsCapped],
+            ),
+        };
     let (suggestions, suggestion_methods) = corrections.into_iter().unzip();
     PackCheck {
         resource,
@@ -271,11 +296,68 @@ fn dictionary_check(
     }
 }
 
-fn run_check(resource: usize, pack: &LanguagePack<'_>, word: &str) -> PackCheck {
-    let check = pack.checker.check(word);
+fn normalized_word(word: &str, normalize_nfd: bool) -> Cow<'_, str> {
+    if !normalize_nfd || unicode_normalization::is_nfd(word) {
+        Cow::Borrowed(word)
+    } else {
+        Cow::Owned(word.nfd().collect())
+    }
+}
+
+fn run_check(
+    resource: usize,
+    pack: &LanguagePack<'_>,
+    word: &str,
+    case_policy: CasePolicy,
+    normalize_nfd: bool,
+) -> PackCheck {
+    let written_word = normalized_word(word, normalize_nfd);
+    let written = pack.checker.check(&written_word);
+    if case_policy == CasePolicy::Exact || written.status == CheckStatus::Valid {
+        return pack_check_from_word(resource, &pack.language, written);
+    }
+    let lower_raw = written_word.to_lowercase();
+    let lower_word = normalized_word(&lower_raw, normalize_nfd);
+    if lower_word.as_ref() == written_word.as_ref() {
+        return pack_check_from_word(resource, &pack.language, written);
+    }
+    let lower = pack.checker.check(&lower_word);
+    if lower.status == CheckStatus::Valid {
+        return pack_check_from_word(resource, &pack.language, lower);
+    }
+    // A stop leaves the word undecided; an unsearchable shape defers to the other form.
+    let stopped = |c: &WordCheck| {
+        c.status == CheckStatus::Incomplete
+            && (c.limits.is_empty() || c.limits.iter().any(|l| *l != LimitReason::InvalidShape))
+    };
+    let rejected = |c: &WordCheck| c.status == CheckStatus::NoAnalysis;
+    let (status, limits) =
+        if stopped(&written) || stopped(&lower) || (!rejected(&written) && !rejected(&lower)) {
+            let mut limits = written.limits;
+            for limit in lower.limits {
+                if !limits.contains(&limit) {
+                    limits.push(limit);
+                }
+            }
+            (CheckStatus::Incomplete, limits)
+        } else {
+            (CheckStatus::NoAnalysis, Vec::new())
+        };
+    pack_check_from_word(
+        resource,
+        &pack.language,
+        WordCheck {
+            status,
+            analyses: 0,
+            limits,
+        },
+    )
+}
+
+fn pack_check_from_word(resource: usize, language: &str, check: WordCheck) -> PackCheck {
     PackCheck {
         resource,
-        language: pack.language.clone(),
+        language: language.to_owned(),
         evidence_kind: EvidenceKind::LanguagePackAnalysis,
         status: check.status,
         analyses: check.analyses,

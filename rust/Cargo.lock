@@ -779,10 +779,12 @@ dependencies = [
  "pg-grammar",
  "pg-parse",
  "quick-xml",
+ "schemars",
  "serde",
  "serde_json",
  "sha2",
  "spellbook",
+ "unicode-normalization",
 ]
 
 [[package]]
