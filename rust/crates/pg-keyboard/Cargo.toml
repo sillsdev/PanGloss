@@ -5,6 +5,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 description = "Keyboard layouts to pangloss.costTable/1: CLDR release-42 prefab layouts and the typing-slip cost priors."
+autotests = false
+
+[[test]]
+name = "all"
+path = "tests/harnesses/all.rs"
 
 [dependencies]
 pg-grammar.workspace = true
