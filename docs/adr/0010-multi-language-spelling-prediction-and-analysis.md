@@ -51,5 +51,6 @@ and Spec seams decisions, of `corpus-flow-decisions.md` (2026-11-07), supported 
 distinction remains applicable.
 
 Related: [runtime feature compatibility](0004-runtime-feature-compatibility.md),
-[FieldWorks-compatible segmentation](0011-fieldworks-compatible-segmentation.md), and
-[multi-language word evidence](0012-multi-language-word-evidence.md). Terms: [CONTEXT.md](../../CONTEXT.md).
+[FieldWorks-compatible segmentation](0011-fieldworks-compatible-segmentation.md),
+[multi-language word evidence](0012-multi-language-word-evidence.md), and
+[text intake, normalization, and prefiltering](0024-text-intake-normalization-and-prefiltering.md). Terms: [CONTEXT.md](../../CONTEXT.md).

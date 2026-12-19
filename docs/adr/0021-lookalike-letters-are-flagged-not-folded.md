@@ -46,3 +46,5 @@ different matter and is always done (it changes no letters).
 - Checking maps characters only for words that were otherwise rejected, so it costs nothing for accepted words.
 - Detection depends on a language inventory; a language with none flags nothing as wrong-script.
 - An invalid-character verdict and a project-wide replace are later work.
+
+Related: [text intake, normalization, and prefiltering](0024-text-intake-normalization-and-prefiltering.md).
