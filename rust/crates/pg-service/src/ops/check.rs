@@ -279,19 +279,26 @@ impl Verdicts<'_> {
         }
     }
 
-    fn of(&mut self, slot_idx: usize, form: &str) -> Arc<WordVerdict> {
+    pub(super) fn of_bounded(
+        &mut self,
+        slot_idx: usize,
+        form: &str,
+        bounds: &Bounds,
+    ) -> Arc<WordVerdict> {
         if let Some(seen) = self.seen.get(&slot_idx).and_then(|m| m.get(form)) {
             return Arc::clone(seen);
         }
         let view = self.views[slot_idx].get_or_insert_with(|| self.session.parse_view_of(slot_idx));
         let verdict = self
             .session
-            .check_word_in_view_of(slot_idx, form, self.bounds, view);
+            .check_word_in_view_of(slot_idx, form, bounds, view);
         self.cancelled |= verdict.cancelled;
-        self.seen
-            .entry(slot_idx)
-            .or_default()
-            .insert(form.to_string(), Arc::clone(&verdict));
+        if !verdict.cancelled && !verdict.timed_out {
+            self.seen
+                .entry(slot_idx)
+                .or_default()
+                .insert(form.to_string(), Arc::clone(&verdict));
+        }
         verdict
     }
 }
@@ -299,7 +306,7 @@ impl Verdicts<'_> {
 /// One language's verdict on a word under the case policy: the combined status, the form accepted and the verdicts' limits.
 pub(crate) struct Judged {
     pub(crate) status: Status,
-    form: Option<CaseForm>,
+    pub(super) form: Option<CaseForm>,
     pub(crate) limits: Vec<String>,
     pub(crate) invalid_shape_position: Option<usize>,
     /// Set when a person's decision decided the word and not the source: a FieldWorks mark or a word list.
@@ -375,7 +382,17 @@ fn judge_with_case_eval(
     word: &str,
     case_eval: CaseEval<'_>,
 ) -> Judged {
-    let written = verdicts.of(slot_idx, word);
+    judge_with_case_eval_bounded(verdicts, slot_idx, word, case_eval, verdicts.bounds)
+}
+
+fn judge_with_case_eval_bounded(
+    verdicts: &mut Verdicts<'_>,
+    slot_idx: usize,
+    word: &str,
+    case_eval: CaseEval<'_>,
+    call_bounds: &Bounds,
+) -> Judged {
+    let written = verdicts.of_bounded(slot_idx, word, call_bounds);
     let mut outcomes = vec![(CaseForm::Written, outcome_of(&written), written)];
     let lower = lowercase_for_locale(word, case_eval.locale);
     if case_eval.should_try_lower(word)
@@ -383,7 +400,7 @@ fn judge_with_case_eval(
         && outcomes[0].1 != Outcome::Accepted
         && !verdicts.cancelled
     {
-        let verdict = verdicts.of(slot_idx, &lower);
+        let verdict = verdicts.of_bounded(slot_idx, &lower, call_bounds);
         outcomes.push((CaseForm::Lowercase, outcome_of(&verdict), verdict));
     }
     if let Some((form, ..)) = outcomes.iter().find(|(_, o, _)| *o == Outcome::Accepted) {
@@ -528,7 +545,7 @@ pub(crate) fn judge_marked(
     )
 }
 
-fn judge_marked_with_case_eval(
+pub(super) fn judge_marked_with_case_eval(
     marks: &crate::SpellingMarks,
     lists: &crate::HeldWordLists,
     language: Option<&str>,
@@ -570,7 +587,7 @@ fn judge_marked_with_case_eval(
 }
 
 /// The grammar's verdict on a word with a person's mark over it; the verdict cache holds no mark, so changed marks are read on the next request.
-fn judge_with_marks(
+pub(super) fn judge_with_marks(
     verdicts: &mut Verdicts<'_>,
     slot_idx: usize,
     language: Option<&str>,
@@ -578,9 +595,29 @@ fn judge_with_marks(
     word: &str,
     case_eval: CaseEval<'_>,
 ) -> Judged {
+    judge_with_marks_bounded(
+        verdicts,
+        slot_idx,
+        language,
+        marked,
+        word,
+        case_eval,
+        verdicts.bounds,
+    )
+}
+
+pub(super) fn judge_with_marks_bounded(
+    verdicts: &mut Verdicts<'_>,
+    slot_idx: usize,
+    language: Option<&str>,
+    marked: &mut HashSet<(Option<usize>, String)>,
+    word: &str,
+    case_eval: CaseEval<'_>,
+    call_bounds: &Bounds,
+) -> Judged {
     let mut hit = HashSet::new();
     let judged = judge_marked_with_case_eval(
-        verdicts.bounds.marks(),
+        call_bounds.marks(),
         &verdicts.lists,
         language,
         &mut hit,
@@ -592,7 +629,9 @@ fn judge_with_marks(
             marked.insert((Some(slot_idx), w));
         }
     }
-    judged.unwrap_or_else(|| judge_with_case_eval(verdicts, slot_idx, word, case_eval))
+    judged.unwrap_or_else(|| {
+        judge_with_case_eval_bounded(verdicts, slot_idx, word, case_eval, call_bounds)
+    })
 }
 
 /// One dictionary's verdict on a word under the case policy; a dictionary never stops short.
@@ -612,7 +651,7 @@ pub(super) fn judge_dictionary(
     )
 }
 
-fn judge_dictionary_with_case_eval(
+pub(super) fn judge_dictionary_with_case_eval(
     pack: &pg_analyzer::DictionaryPack,
     word: &str,
     case_eval: CaseEval<'_>,
@@ -663,7 +702,7 @@ fn language_order<'a>(request: &'a CheckRequest, check: &'a CheckItem) -> Vec<Op
         .collect()
 }
 
-fn effective_case_eval<'a>(
+pub(super) fn effective_case_eval<'a>(
     session: &'a Session,
     policy_snap: &'a crate::text_policy::TextPolicySnapshot,
     request_policy: Option<CasePolicy>,
@@ -685,6 +724,35 @@ fn effective_case_eval<'a>(
         .or(held_language)
         .or_else(|| session.check_language());
     CaseEval::from_policy(request_policy, eff.normalization.case_policy, locale)
+}
+
+pub(super) fn effective_case_eval_for_override<'a>(
+    session: &'a Session,
+    policy_snap: &'a crate::text_policy::TextPolicySnapshot,
+    override_policy: Option<CasePolicy>,
+    held_language: Option<&'a str>,
+) -> CaseEval<'a> {
+    match override_policy {
+        Some(policy) => {
+            let locale = if policy_snap.is_default() {
+                None
+            } else {
+                let eff = &policy_snap.effective;
+                eff.normalization
+                    .case_locale
+                    .as_deref()
+                    .or(eff.language.as_deref())
+                    .or(held_language)
+                    .or_else(|| session.check_language())
+            };
+            CaseEval {
+                policy,
+                title_case_only: false,
+                locale,
+            }
+        }
+        None => effective_case_eval(session, policy_snap, None, held_language),
+    }
 }
 
 #[inline(never)]
@@ -998,7 +1066,7 @@ fn check_non_word_policy(
 }
 
 #[inline(never)]
-fn map_sent_to_raw(
+pub(super) fn map_sent_to_raw(
     char_index: usize,
     offset: usize,
     nfc_rw: Option<&EquivalenceRewrite>,
@@ -1082,10 +1150,10 @@ fn remap_check_offsets(
 }
 
 /// The limit a rejected word carries when its swapped form could not be decided.
-const SCRIPT_CHECK_INCOMPLETE: &str = "script_check_incomplete";
+pub(super) const SCRIPT_CHECK_INCOMPLETE: &str = "script_check_incomplete";
 
 /// Whether the language turned the word down: it was searched and not found, or the orthography cannot hold a letter of it.
-fn rejected(status: Status, limits: &[String]) -> bool {
+pub(super) fn rejected(status: Status, limits: &[String]) -> bool {
     status == Status::Misspelled || (status == Status::Incomplete && limits == ["invalid_shape"])
 }
 

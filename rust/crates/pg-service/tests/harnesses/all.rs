@@ -3,6 +3,8 @@
 mod build_script_worktree;
 #[path = "../check.rs"]
 mod check;
+#[path = "../classify.rs"]
+mod classify;
 #[path = "../dependency_graph.rs"]
 mod dependency_graph;
 #[path = "../dictionaries.rs"]

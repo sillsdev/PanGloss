@@ -356,6 +356,54 @@ export type Request =
     }
   | {
       /**
+       * Optional case policy override; defaults to the effective text policy / session default.
+       */
+      casePolicy?: CasePolicy | null;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Emit `summary` totals and bucket counts when `true`.
+       */
+      includeSummary?: boolean;
+      /**
+       * Optional per-request ordered contact languages overriding `[contact_languages].ordered`.
+       */
+      languages?: string[] | null;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      op: "classify";
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Optional bounded similarity search settings for remaining `misspelled` tokens.
+       */
+      similarity?: ClassifySimilarityOptions | null;
+      /**
+       * Optional whole-request wall-clock deadline in milliseconds (must be >= 1).
+       */
+      timeoutMs?: number | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+      /**
+       * Non-empty tokens to classify, in input order (1..=65536).
+       */
+      words: string[];
+    }
+  | {
+      /**
        * A `pangloss.costTable/1` document (`docs/formats/cost-table.md`). With it, a grammar group's edit candidates are tried edit-1 first and then edit-2, cheapest first inside each; the default weights add 101 to an edit-2 score, so the table never lifts an edit-2 word above an edit-1 word. A dictionary group ignores it. Absent means every edit costs 1.0. Every suggestion carries `cost` either way.
        */
       costTable?: CostTableWire | null;
@@ -1030,6 +1078,9 @@ export type Answer1 =
   | (CheckAnswer & {
       op: "check";
     })
+  | (ClassifyAnswer & {
+      op: "classify";
+    })
   | (SuggestAnswer & {
       op: "suggest";
     })
@@ -1150,6 +1201,30 @@ export type Status =
   | "wrong-script"
   | "ignored"
   | "other-script";
+/**
+ * The 12 mutually exclusive classification buckets.
+ */
+export type ClassifyBucket =
+  | "accepted"
+  | "ignored"
+  | "non-word"
+  | "encoding-defect"
+  | "other-script"
+  | "wrong-script"
+  | "mixed-script"
+  | "out-of-inventory"
+  | "other-language"
+  | "likely-typo"
+  | "incomplete"
+  | "unknown";
+/**
+ * Which resource or stage decided a classified token.
+ */
+export type ClassifySource = "wordlist" | "fieldworks" | "policy" | "grammar" | "dictionary" | "similarity";
+/**
+ * Why a `classify` request stopped before processing every token.
+ */
+export type ClassifyStopReason = "timed_out" | "cancelled";
 /**
  * Whether live document counts cover every word in the document.
  */
@@ -1542,6 +1617,27 @@ export interface CheckItem {
 export interface CheckRun {
   language: string;
   text: string;
+}
+/**
+ * Options controlling bounded similarity fallback on remaining `misspelled` tokens.
+ */
+export interface ClassifySimilarityOptions {
+  /**
+   * Enable bounded edit-distance near-miss lookup on remaining `misspelled` tokens.
+   */
+  enabled?: boolean;
+  /**
+   * Per-word candidate verification cap (1..=256; default 64).
+   */
+  maxCandidates?: number | null;
+  /**
+   * Maximum near-misses emitted per token (1..=20; default 5).
+   */
+  maxResults?: number | null;
+  /**
+   * Cap on unique eligible rejected types evaluated via similarity (1..=2000; default 500).
+   */
+  maxSimilarityWords?: number | null;
 }
 /**
  * A `pangloss.costTable/1` document, as it arrives in a request's `costTable`.
@@ -2441,6 +2537,91 @@ export interface ForeignLetter {
    * The letter's script, as an ISO 15924 code such as `Grek`.
    */
   script: string;
+}
+/**
+ * The answer to `classify`.
+ */
+export interface ClassifyAnswer {
+  complete: boolean;
+  inputsStamp: string;
+  results: ClassifyResult[];
+  stopReason?: ClassifyStopReason | null;
+  summary?: ClassifySummary | null;
+}
+/**
+ * Classification result for one input token.
+ */
+export interface ClassifyResult {
+  bucket: ClassifyBucket;
+  evidence?: ClassifyEvidence | null;
+  language?: string | null;
+  normalized?: ClassifyNormalized | null;
+  ruleId?: string | null;
+  source?: ClassifySource | null;
+}
+/**
+ * Supporting evidence for a classified token; omitted completely when empty.
+ */
+export interface ClassifyEvidence {
+  encodingDefects?: EncodingDefect[];
+  fix?: ScriptFix | null;
+  foreignLetters?: ForeignLetter[];
+  limits?: string[];
+  matched?: NonWordEvidence | null;
+  nearMisses?: ClassifyNearMiss[];
+  outOfInventoryLetters?: ForeignLetter[];
+  similaritySkipped?: string | null;
+  unsegmentableAt?: UnsegmentableAt | null;
+}
+/**
+ * Span inside the checked token that triggered a rule.
+ */
+export interface NonWordEvidence {
+  /**
+   * Unicode scalar index from 0 within the token.
+   */
+  charIndex: number;
+  /**
+   * Triggering token, character, or substring, bounded to at most 64 UTF-8 bytes.
+   */
+  matched: string;
+  /**
+   * UTF-8 byte offset from 0 within the token.
+   */
+  offset: number;
+}
+/**
+ * A near-miss candidate found by bounded similarity.
+ */
+export interface ClassifyNearMiss {
+  distance: number;
+  word: string;
+}
+/**
+ * Normalized surface form when normalization or equivalence rewriting changed the input token.
+ */
+export interface ClassifyNormalized {
+  appliedEquivalences?: string[];
+  text: string;
+}
+/**
+ * Aggregate token and unique-type counts when `includeSummary: true`.
+ */
+export interface ClassifySummary {
+  buckets: ClassifyBucketSummary[];
+  processedTokens: number;
+  processedTypes: number;
+  totalTokens: number;
+  totalTypes: number;
+}
+/**
+ * Per-`(bucket, ruleId)` aggregate counts in `ClassifySummary`.
+ */
+export interface ClassifyBucketSummary {
+  bucket: ClassifyBucket;
+  ruleId?: string | null;
+  tokens: number;
+  types: number;
 }
 /**
  * The answer to `suggest`.

@@ -88,6 +88,7 @@ fn ready_names_the_contract_the_engine_and_what_it_answers() {
             "effects",
             "segment",
             "check",
+            "classify",
             "suggest",
             "templates",
             "stems",

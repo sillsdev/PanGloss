@@ -200,6 +200,8 @@ pub fn handle_framed(
             Op::Check(check) => {
                 ops::check::run(session, &check, bounds).map(|body| (0, AnswerBody::Check(body)))
             }
+            Op::Classify(classify) => ops::classify::run(session, &classify, bounds)
+                .map(|body| (0, AnswerBody::Classify(body))),
             Op::Suggest(suggest) => ops::suggest::run(session, &suggest, bounds)
                 .map(|body| (0, AnswerBody::Suggest(body))),
             Op::Templates(templates) => {
