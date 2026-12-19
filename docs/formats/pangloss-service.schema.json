@@ -327,6 +327,23 @@
         {
           "allOf": [
             {
+              "$ref": "#/definitions/TextPolicyAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "textPolicy",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
               "$ref": "#/definitions/MorphemeStatsAnswer"
             }
           ],
@@ -719,6 +736,17 @@
           },
           "type": "array"
         },
+        "ruleId": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/NonWordRuleId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For `ignored` via `source: \"policy\"`: the non-word rule id that matched. Absent otherwise."
+        },
         "source": {
           "anyOf": [
             {
@@ -954,6 +982,31 @@
         "mpr",
         "canonicalEncoding",
         "entryCount"
+      ],
+      "type": "object"
+    },
+    "ContactLanguagesPolicy": {
+      "description": "Effective `[contact_languages]` settings.",
+      "properties": {
+        "ordered": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "ContactLanguagesProvenance": {
+      "description": "Per-key provenance for `[contact_languages]`.",
+      "properties": {
+        "ordered": {
+          "$ref": "#/definitions/PolicyOrigin"
+        }
+      },
+      "required": [
+        "ordered"
       ],
       "type": "object"
     },
@@ -1458,6 +1511,44 @@
       ],
       "type": "object"
     },
+    "EffectiveTextPolicy": {
+      "description": "Complete merged text policy after applying Layer 1 (default), Layer 2 (pgpack), and Layer 3 (workspace).",
+      "properties": {
+        "contactLanguages": {
+          "$ref": "#/definitions/ContactLanguagesPolicy"
+        },
+        "format": {
+          "type": "string"
+        },
+        "language": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "nonWordRules": {
+          "$ref": "#/definitions/NonWordRules"
+        },
+        "normalization": {
+          "$ref": "#/definitions/NormalizationPolicy"
+        },
+        "pack": {
+          "$ref": "#/definitions/PackPolicyInfo"
+        },
+        "segmentation": {
+          "$ref": "#/definitions/SegmentationPolicy"
+        }
+      },
+      "required": [
+        "format",
+        "pack",
+        "normalization",
+        "segmentation",
+        "nonWordRules",
+        "contactLanguages"
+      ],
+      "type": "object"
+    },
     "EffectsAnswer": {
       "description": "The answer to `effects`.",
       "properties": {
@@ -1629,6 +1720,32 @@
           "type": "object"
         }
       ]
+    },
+    "EquivalenceRule": {
+      "description": "One ordered equivalence rewrite rule in `[normalization].equivalences`.",
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "from",
+        "to"
+      ],
+      "type": "object"
     },
     "ErrorBody": {
       "additionalProperties": true,
@@ -3114,6 +3231,224 @@
       ],
       "type": "object"
     },
+    "NonWordRuleId": {
+      "description": "Stable wire identifier for a matched non-word rule.",
+      "enum": [
+        "policy.no-letter",
+        "policy.urls",
+        "policy.emails",
+        "policy.mentions",
+        "policy.hashtags",
+        "policy.paths-and-dates",
+        "policy.all-caps",
+        "policy.camel-case",
+        "policy.snake-case",
+        "policy.digit-mixed",
+        "policy.emoji-mixed"
+      ],
+      "type": "string"
+    },
+    "NonWordRules": {
+      "additionalProperties": false,
+      "description": "Configuration toggles for [`match_non_word`].\n\n[`Default`] enables no rules so callers without an explicit policy see zero behavioral change;\n[`NonWordRules::built_in_defaults`] provides the starter non-word preset.",
+      "properties": {
+        "allCaps": {
+          "default": false,
+          "type": "boolean"
+        },
+        "allCapsMinLen": {
+          "default": 2,
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "camelCase": {
+          "default": false,
+          "type": "boolean"
+        },
+        "digitMixed": {
+          "default": false,
+          "type": "boolean"
+        },
+        "emails": {
+          "default": false,
+          "type": "boolean"
+        },
+        "emojiMixed": {
+          "default": false,
+          "type": "boolean"
+        },
+        "hashtags": {
+          "default": false,
+          "type": "boolean"
+        },
+        "mentions": {
+          "default": false,
+          "type": "boolean"
+        },
+        "noLetter": {
+          "default": false,
+          "description": "Matches tokens with zero Unicode letters (`is_alphabetic() && !is_combining_mark() && !is_numeric()`).\n\nCombining marks (general category Mn, Mc, Me, including Indic spacing vowel signs) and letter\nnumerals (Nl) do not count as letters; the only residual non-letter characters matched as\nletters are Other_Alphabetic symbols such as U+24B6..U+24E9.",
+          "type": "boolean"
+        },
+        "pathsAndDates": {
+          "default": false,
+          "type": "boolean"
+        },
+        "snakeCase": {
+          "default": false,
+          "type": "boolean"
+        },
+        "urls": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "NonWordRulesProvenance": {
+      "description": "Per-key provenance for `[non_word_rules]`.",
+      "properties": {
+        "allCaps": {
+          "$ref": "#/definitions/PolicyOrigin"
+        },
+        "allCapsMinLen": {
+          "$ref": "#/definitions/PolicyOrigin"
+        },
+        "camelCase": {
+          "$ref": "#/definitions/PolicyOrigin"
+        },
+        "digitMixed": {
+          "$ref": "#/definitions/PolicyOrigin"
+        },
+        "emails": {
+          "$ref": "#/definitions/PolicyOrigin"
+        },
+        "emojiMixed": {
+          "$ref": "#/definitions/PolicyOrigin"
+        },
+        "hashtags": {
+          "$ref": "#/definitions/PolicyOrigin"
+        },
+        "mentions": {
+          "$ref": "#/definitions/PolicyOrigin"
+        },
+        "noLetter": {
+          "$ref": "#/definitions/PolicyOrigin"
+        },
+        "pathsAndDates": {
+          "$ref": "#/definitions/PolicyOrigin"
+        },
+        "snakeCase": {
+          "$ref": "#/definitions/PolicyOrigin"
+        },
+        "urls": {
+          "$ref": "#/definitions/PolicyOrigin"
+        }
+      },
+      "required": [
+        "noLetter",
+        "urls",
+        "emails",
+        "mentions",
+        "hashtags",
+        "pathsAndDates",
+        "allCaps",
+        "camelCase",
+        "snakeCase",
+        "digitMixed",
+        "emojiMixed",
+        "allCapsMinLen"
+      ],
+      "type": "object"
+    },
+    "NormalizationPolicy": {
+      "description": "Effective `[normalization]` settings.",
+      "properties": {
+        "caseLocale": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "casePolicy": {
+          "$ref": "#/definitions/PolicyCasePolicy"
+        },
+        "equivalences": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/EquivalenceRule"
+          },
+          "type": "array"
+        },
+        "unicode": {
+          "$ref": "#/definitions/UnicodeNormalizationPolicy"
+        }
+      },
+      "required": [
+        "unicode",
+        "casePolicy"
+      ],
+      "type": "object"
+    },
+    "NormalizationProvenance": {
+      "description": "Per-key provenance for `[normalization]`.",
+      "properties": {
+        "caseLocale": {
+          "$ref": "#/definitions/PolicyOrigin"
+        },
+        "casePolicy": {
+          "$ref": "#/definitions/PolicyOrigin"
+        },
+        "equivalences": {
+          "$ref": "#/definitions/PolicyOrigin"
+        },
+        "unicode": {
+          "$ref": "#/definitions/PolicyOrigin"
+        }
+      },
+      "required": [
+        "unicode",
+        "casePolicy",
+        "caseLocale",
+        "equivalences"
+      ],
+      "type": "object"
+    },
+    "PackPolicyInfo": {
+      "description": "Informational `[pack]` provenance metadata (PanGloss never fetches URLs).",
+      "properties": {
+        "sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PackPolicyProvenance": {
+      "description": "Per-key provenance for `[pack]`.",
+      "properties": {
+        "sha256": {
+          "$ref": "#/definitions/PolicyOrigin"
+        },
+        "url": {
+          "$ref": "#/definitions/PolicyOrigin"
+        }
+      },
+      "required": [
+        "url",
+        "sha256"
+      ],
+      "type": "object"
+    },
     "ParseAnswer": {
       "description": "A `parse` answer.",
       "properties": {
@@ -3518,6 +3853,25 @@
         "pending",
         "recount",
         "cap"
+      ],
+      "type": "string"
+    },
+    "PolicyCasePolicy": {
+      "description": "Case handling policy declared in `[normalization]`.",
+      "enum": [
+        "preserve",
+        "case-insensitive",
+        "title-case"
+      ],
+      "type": "string"
+    },
+    "PolicyOrigin": {
+      "description": "Layer that supplied the effective value for a policy field.",
+      "enum": [
+        "default",
+        "pgpack",
+        "workspace",
+        "request"
       ],
       "type": "string"
     },
@@ -4354,13 +4708,16 @@
           "description": "A `check` request.",
           "properties": {
             "casePolicy": {
-              "allOf": [
+              "anyOf": [
                 {
                   "$ref": "#/definitions/CasePolicy"
+                },
+                {
+                  "type": "null"
                 }
               ],
-              "default": "written-then-lower",
-              "description": "How case is treated; absent is `written-then-lower`."
+              "default": null,
+              "description": "How case is treated; absent inherits the active text policy (or `written-then-lower` by default)."
             },
             "checks": {
               "description": "What to check, at most 65,536. The answer has one result per check, in order.",
@@ -5111,6 +5468,89 @@
             "path": {
               "default": null,
               "description": "A file holding the same document as UTF-8 TOML: a regular file of at most 16 MiB, read when the request runs.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A `textPolicy` request.",
+          "properties": {
+            "document": {
+              "default": null,
+              "description": "Inline `pangloss-text-policy/v1` TOML document (at most 256 KiB).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "mode": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/TextPolicyMode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "`\"get\"`, `\"set\"`, or `\"clear\"`; defaults to `\"set\"` when `document` or `path` is sent, else `\"get\"`."
+            },
+            "op": {
+              "const": "textPolicy",
+              "type": "string"
+            },
+            "path": {
+              "default": null,
+              "description": "Path to a UTF-8 `pangloss-text-policy/v1` TOML file (at most 256 KiB).",
               "type": [
                 "string",
                 "null"
@@ -6277,6 +6717,42 @@
         }
       ]
     },
+    "SegmentationPolicy": {
+      "description": "Effective `[segmentation]` settings.",
+      "properties": {
+        "joiners": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "strippableEdgeChars": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "SegmentationProvenance": {
+      "description": "Per-key provenance for `[segmentation]`.",
+      "properties": {
+        "joiners": {
+          "$ref": "#/definitions/PolicyOrigin"
+        },
+        "strippableEdgeChars": {
+          "$ref": "#/definitions/PolicyOrigin"
+        }
+      },
+      "required": [
+        "joiners",
+        "strippableEdgeChars"
+      ],
+      "type": "object"
+    },
     "SlotEntry": {
       "description": "One slot in an inflectional template.",
       "properties": {
@@ -6340,6 +6816,11 @@
         {
           "const": "wordlist",
           "description": "A person's accepted or ignored word (`wordLists`), which outranks the grammar.",
+          "type": "string"
+        },
+        {
+          "const": "policy",
+          "description": "A text policy's `[non_word_rules]` match.",
           "type": "string"
         }
       ]
@@ -7567,6 +8048,83 @@
       ],
       "type": "object"
     },
+    "TextPolicyAnswer": {
+      "description": "The answer to `textPolicy`.",
+      "properties": {
+        "changed": {
+          "type": "boolean"
+        },
+        "hasPgpackBaseline": {
+          "type": "boolean"
+        },
+        "hasWorkspaceOverride": {
+          "type": "boolean"
+        },
+        "inputsStamp": {
+          "type": "string"
+        },
+        "policy": {
+          "$ref": "#/definitions/EffectiveTextPolicy"
+        },
+        "provenance": {
+          "$ref": "#/definitions/TextPolicyProvenance"
+        },
+        "sourceSha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "policy",
+        "provenance",
+        "sourceSha256",
+        "hasPgpackBaseline",
+        "hasWorkspaceOverride",
+        "changed",
+        "inputsStamp"
+      ],
+      "type": "object"
+    },
+    "TextPolicyMode": {
+      "description": "Operation mode for `textPolicy`.",
+      "enum": [
+        "get",
+        "set",
+        "clear"
+      ],
+      "type": "string"
+    },
+    "TextPolicyProvenance": {
+      "description": "Per-key provenance across all effective keys.",
+      "properties": {
+        "contactLanguages": {
+          "$ref": "#/definitions/ContactLanguagesProvenance"
+        },
+        "language": {
+          "$ref": "#/definitions/PolicyOrigin"
+        },
+        "nonWordRules": {
+          "$ref": "#/definitions/NonWordRulesProvenance"
+        },
+        "normalization": {
+          "$ref": "#/definitions/NormalizationProvenance"
+        },
+        "pack": {
+          "$ref": "#/definitions/PackPolicyProvenance"
+        },
+        "segmentation": {
+          "$ref": "#/definitions/SegmentationProvenance"
+        }
+      },
+      "required": [
+        "language",
+        "pack",
+        "normalization",
+        "segmentation",
+        "nonWordRules",
+        "contactLanguages"
+      ],
+      "type": "object"
+    },
     "Totals": {
       "additionalProperties": false,
       "description": "How many words there were and what became of them. A type is a distinct word of one text.",
@@ -7608,6 +8166,14 @@
         "incompleteTypes"
       ],
       "type": "object"
+    },
+    "UnicodeNormalizationPolicy": {
+      "description": "Unicode normalization applied to tokens before equivalence rewriting.",
+      "enum": [
+        "nfc",
+        "none"
+      ],
+      "type": "string"
     },
     "Unprintable": {
       "description": "A part of a rule that has no exact match text.",

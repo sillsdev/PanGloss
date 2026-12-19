@@ -42,6 +42,8 @@ mod suggest_order_golden;
 mod suggest_weights;
 #[path = "../templates.rs"]
 mod templates;
+#[path = "../text_policy.rs"]
+mod text_policy;
 #[path = "../transcripts.rs"]
 mod transcripts;
 #[path = "../verdict.rs"]

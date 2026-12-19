@@ -100,8 +100,19 @@ impl HeldWordLists {
         word: &str,
         lower_too: bool,
     ) -> Option<(Listed, bool)> {
+        self.lookup_with_locale(language, word, lower_too, None)
+    }
+
+    /// Locale-aware variant of `lookup`.
+    pub(crate) fn lookup_with_locale(
+        &self,
+        language: Option<&str>,
+        word: &str,
+        lower_too: bool,
+        case_locale: Option<&str>,
+    ) -> Option<(Listed, bool)> {
         let lists = self.lists_of(language)?;
-        let lower = word.to_lowercase();
+        let lower = crate::text_policy::rewrite::lowercase_for_locale(word, case_locale);
         let lower = (lower_too && lower != word).then_some(lower);
         let forms = std::iter::once((word, false)).chain(lower.as_deref().map(|l| (l, true)));
         let mut accepted = None;

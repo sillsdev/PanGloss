@@ -533,6 +533,11 @@ const SERVE_FLAGS: &[FlagSpec] = &[
         takes_value: true,
         summary: "resource preset (low-memory, balanced, throughput; default balanced); explicit cap flags override it",
     },
+    FlagSpec {
+        name: "--text-policy",
+        takes_value: true,
+        summary: "path to a pangloss-text-policy/v1 TOML document (<= 256 KiB) loaded as Layer 3 workspace override",
+    },
 ];
 
 const PARSE_FLAGS: &[FlagSpec] = &[

@@ -137,6 +137,13 @@ fn scripts_of(c: char) -> impl Iterator<Item = Script> {
     c.script_extension().iter().filter(|s| is_real(*s))
 }
 
+pub(crate) fn scan_encoding_defects(text: &str) -> Vec<EncodingDefect> {
+    text.chars()
+        .enumerate()
+        .filter_map(|(at, c)| encoding_defect_at(at, c))
+        .collect()
+}
+
 fn encoding_defect_at(at: usize, c: char) -> Option<EncodingDefect> {
     let kind = if ('\u{FB00}'..='\u{FB4F}').contains(&c) {
         EncodingDefectKind::CompatibilityLigature

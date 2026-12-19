@@ -85,8 +85,12 @@ fn unreadable(what: &str, path: &str, why: impl std::fmt::Display) -> ErrorBody 
     .with_field("reason", "unreadable")
 }
 
-/// A regular file of at most [`MAX_DOCUMENT_BYTES`] as UTF-8; `what` names the document in a refusal.
-pub(crate) fn read_text(what: &str, path: &str) -> Result<String, ErrorBody> {
+/// A regular file of at most `max_bytes` as UTF-8; `what` names the document in a refusal.
+pub(crate) fn read_text_with_limit(
+    what: &str,
+    path: &str,
+    max_bytes: u64,
+) -> Result<String, ErrorBody> {
     let unreadable = |path: &str, why: &dyn std::fmt::Display| unreadable(what, path, why);
     // Stat first: opening a FIFO blocks until a writer appears.
     let stat = std::fs::metadata(path).map_err(|e| unreadable(path, &e))?;
@@ -98,16 +102,18 @@ pub(crate) fn read_text(what: &str, path: &str) -> Result<String, ErrorBody> {
         return Err(unreadable(path, &"it is not a regular file"));
     }
     let mut bytes = Vec::new();
-    file.take(MAX_DOCUMENT_BYTES + 1)
+    file.take(max_bytes + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| unreadable(path, &e))?;
-    if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
-        return Err(unreadable(
-            path,
-            &format!("it is over {MAX_DOCUMENT_BYTES} bytes"),
-        ));
+    if bytes.len() as u64 > max_bytes {
+        return Err(unreadable(path, &format!("it is over {max_bytes} bytes")));
     }
     String::from_utf8(bytes).map_err(|e| unreadable(path, &e))
+}
+
+/// A regular file of at most [`MAX_DOCUMENT_BYTES`] as UTF-8; `what` names the document in a refusal.
+pub(crate) fn read_text(what: &str, path: &str) -> Result<String, ErrorBody> {
+    read_text_with_limit(what, path, MAX_DOCUMENT_BYTES)
 }
 
 /// Answers one `wordLists` request.
@@ -139,8 +145,13 @@ pub(crate) fn run(
     };
     let (before, after, held_lists) =
         session.replace_word_lists(own, grammar_slot.is_some(), &document);
-    let inputs_stamp =
-        session.inputs_stamp(bounds.marks(), &held_lists, &session.lexicon_content_hash());
+    let policy_sha = bounds.text_policy().stamp_sha256.as_deref();
+    let inputs_stamp = session.inputs_stamp(
+        bounds.marks(),
+        &held_lists,
+        &session.lexicon_content_hash(),
+        policy_sha,
+    );
     let grammar_stamp = if session.is_multi_grammar() {
         grammar_slot.map(|slot_idx| {
             session.grammar_stamp(
@@ -148,6 +159,7 @@ pub(crate) fn run(
                 bounds.marks(),
                 &held_lists,
                 &session.lexicon_content_hash_of(slot_idx),
+                policy_sha,
             )
         })
     } else {

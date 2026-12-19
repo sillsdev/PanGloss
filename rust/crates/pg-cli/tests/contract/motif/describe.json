@@ -584,6 +584,10 @@
                 {
                   "name": "--resource-profile",
                   "takes_value": true
+                },
+                {
+                  "name": "--text-policy",
+                  "takes_value": true
                 }
               ],
               "hidden": false,
@@ -1404,7 +1408,8 @@
                   "grammar",
                   "dictionary",
                   "fieldworks",
-                  "wordlist"
+                  "wordlist",
+                  "policy"
                 ],
                 "statuses": [
                   "accepted",
@@ -2729,6 +2734,38 @@
                   "final",
                   "slots"
                 ],
+                "version": 1
+              },
+              "textPolicy": {
+                "answer": [
+                  "policy",
+                  "provenance",
+                  "sourceSha256",
+                  "hasPgpackBaseline",
+                  "hasWorkspaceOverride",
+                  "changed",
+                  "inputsStamp"
+                ],
+                "documentFormat": "pangloss-text-policy/v1",
+                "errors": [
+                  "bad_request",
+                  "internal"
+                ],
+                "limits": {
+                  "documentBytes": 262144
+                },
+                "modes": [
+                  "get",
+                  "set",
+                  "clear"
+                ],
+                "readOnly": false,
+                "request": [
+                  "mode",
+                  "document",
+                  "path"
+                ],
+                "serveOnly": false,
                 "version": 1
               },
               "wordLists": {

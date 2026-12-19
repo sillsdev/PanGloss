@@ -40,7 +40,8 @@ impl Doc {
     }
 }
 
-fn fail(what: &str, text: &str, at: usize, message: impl std::fmt::Display) -> ErrorBody {
+#[inline(never)]
+pub(crate) fn fail_str(what: &str, text: &str, at: usize, message: &str) -> ErrorBody {
     let before = &text[..at.min(text.len())];
     let line = before.matches('\n').count() + 1;
     let column = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
@@ -48,6 +49,15 @@ fn fail(what: &str, text: &str, at: usize, message: impl std::fmt::Display) -> E
         ErrorCode::BadRequest,
         format!("{what}: {message} at line {line}, column {column}"),
     )
+}
+
+pub(crate) fn fail(
+    what: &str,
+    text: &str,
+    at: usize,
+    message: impl std::fmt::Display,
+) -> ErrorBody {
+    fail_str(what, text, at, &message.to_string())
 }
 
 fn scalar(what: &str, text: &str, raw: Raw<'_>, span: Span) -> Result<Scalar, ErrorBody> {
@@ -79,13 +89,18 @@ fn scalar(what: &str, text: &str, raw: Raw<'_>, span: Span) -> Result<Scalar, Er
     })
 }
 
-fn key_text(what: &str, text: &str, raw: Raw<'_>, span: Span) -> Result<String, ErrorBody> {
+pub(crate) fn key_text(
+    what: &str,
+    text: &str,
+    raw: Raw<'_>,
+    span: Span,
+) -> Result<String, ErrorBody> {
     let mut out = String::new();
     let mut errors: Vec<ParseError> = Vec::new();
     raw.decode_key(&mut out, &mut errors);
     match errors.first() {
         None => Ok(out),
-        Some(e) => Err(fail(
+        Some(e) => Err(fail_str(
             what,
             text,
             e.unexpected().map_or(span.start(), |s| s.start()),
@@ -94,20 +109,25 @@ fn key_text(what: &str, text: &str, raw: Raw<'_>, span: Span) -> Result<String, 
     }
 }
 
+pub(crate) fn lex_and_parse(what: &str, text: &str) -> Result<Vec<Event>, ErrorBody> {
+    let source = Source::new(text);
+    let tokens = source.lex().into_vec();
+    let mut events: Vec<Event> = Vec::new();
+    let mut errors: Vec<ParseError> = Vec::new();
+    toml_parser::parser::parse_document(&tokens, &mut |e: Event| events.push(e), &mut errors);
+    if let Some(e) = errors.first() {
+        let at = e
+            .unexpected()
+            .or(e.context())
+            .map_or(text.len(), |s| s.start());
+        return Err(fail_str(what, text, at, e.description()));
+    }
+    Ok(events)
+}
+
 impl Doc {
     pub(crate) fn read(what: &'static str, text: &str) -> Result<Self, ErrorBody> {
-        let source = Source::new(text);
-        let tokens = source.lex().into_vec();
-        let mut events: Vec<Event> = Vec::new();
-        let mut errors: Vec<ParseError> = Vec::new();
-        toml_parser::parser::parse_document(&tokens, &mut |e: Event| events.push(e), &mut errors);
-        if let Some(e) = errors.first() {
-            let at = e
-                .unexpected()
-                .or(e.context())
-                .map_or(text.len(), |s| s.start());
-            return Err(fail(what, text, at, e.description()));
-        }
+        let events = lex_and_parse(what, text)?;
         let mut doc = Doc {
             what,
             text: text.to_string(),

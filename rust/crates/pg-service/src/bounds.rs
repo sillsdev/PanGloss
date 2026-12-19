@@ -161,6 +161,8 @@ pub struct Bounds {
     marks: crate::SpellingMarks,
     /// The word lists as they were when the request began: the one snapshot a cache key and the search both read.
     lists: crate::HeldWordLists,
+    /// The effective text policy snapshot as it was when the request began.
+    text_policy: Arc<crate::text_policy::TextPolicySnapshot>,
     /// Where an op sends a `partial` frame, when the call has a sink; `None` means the op sends none.
     partial: Option<PartialSink>,
 }
@@ -231,6 +233,7 @@ impl Bounds {
             started: web_time::Instant::now(),
             marks: crate::SpellingMarks::default(),
             lists: crate::HeldWordLists::default(),
+            text_policy: Arc::new(crate::text_policy::TextPolicySnapshot::default()),
             partial: None,
         })
     }
@@ -260,9 +263,23 @@ impl Bounds {
         self
     }
 
+    /// These bounds, carrying the one text-policy snapshot the request reads.
+    pub(crate) fn with_text_policy(
+        mut self,
+        text_policy: Arc<crate::text_policy::TextPolicySnapshot>,
+    ) -> Self {
+        self.text_policy = text_policy;
+        self
+    }
+
     /// The word lists as they were when the request began.
     pub(crate) fn lists(&self) -> &crate::HeldWordLists {
         &self.lists
+    }
+
+    /// The effective text policy snapshot as it was when the request began.
+    pub(crate) fn text_policy(&self) -> &crate::text_policy::TextPolicySnapshot {
+        &self.text_policy
     }
 
     /// The spelling marks the request's service holds.
