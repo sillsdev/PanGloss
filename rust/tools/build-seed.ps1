@@ -166,15 +166,8 @@ function Convert-UInt64ToLeHex {
     return [Convert]::ToHexString($bytes).ToLowerInvariant()
 }
 
+# Prunes dead incremental/ dirs and superseded hashed deps/+.fingerprint/ entries in a seed snapshot while keeping newest-per-unit transitive deps and build/ closures.
 function Prune-SeedTarget {
-    <#
-      Removes dead incremental/ directories and superseded hashed deps/ artifacts (plus their matching .fingerprint/ dirs)
-      inside a seed target snapshot. For each unique Cargo unit identity recorded in .fingerprint/<pkg>-<hash>/*.json, the
-      newest hash (by invoked.timestamp, else json mtime) is kept, then expanded to its full transitive closure across
-      meta.deps (little-endian u64 fingerprint markers) and dep-* references to build/<pkg>-<hash>/. Unchanged crates,
-      distinct profiles/features, unhashed files, orphan hashes, and unreadable/partially corrupt fingerprint entries
-      are always preserved.
-    #>
     param([Parameter(Mandatory)][string]$TargetPath, [switch]$DryRun)
     $incrRemoved = 0
     $depsRemoved = 0

@@ -272,8 +272,7 @@ Test-Case 'Prune-SeedTarget preserves transitive meta.deps (incl. high-bit u64),
     $oldTime = [DateTime]::new(2026, 12, 1, 0, 0, 0, [DateTimeKind]::Utc)
     $newTime = [DateTime]::new(2026, 12, 19, 0, 0, 0, [DateTimeKind]::Utc)
 
-    # 2-hop transitive meta.deps closure with high-bit u64 (>= 2^63):
-    # Note the LE byte for high bit set is the LAST byte >= 0x80.
+    # High-bit u64 (>= 2^63) has its last little-endian byte >= 0x80 for 2-hop transitive meta.deps closure.
     $hop2OldMarker = '01020304050607ff'
     $hop2OldVal = Convert-MarkerHexToUInt64 -MarkerHex $hop2OldMarker
     Assert-True ($hop2OldVal -ge ([uint64]1 -shl 63)) "test value has high bit set: $hop2OldVal"
