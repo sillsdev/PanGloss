@@ -8,27 +8,32 @@ mod ball;
 pub(crate) use ball::{Ball, BallFilter};
 
 /// Plants or removes the wrong exclusion `ball_excludes` makes for the tests that prove the comparison catches one.
-#[cfg(test)]
+#[cfg(all(test, feature = "screen"))]
 pub(crate) fn tests_support_wrong_drop(on: bool) {
     ball::tests_support::WRONG_DROP.with(|w| w.set(on));
 }
-#[cfg(test)]
+#[cfg(all(test, feature = "screen"))]
 mod ball_gate;
-#[cfg(test)]
+#[cfg(all(test, feature = "screen"))]
 mod ball_tests;
 pub(crate) mod builds;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "screen", not(target_arch = "wasm32")))]
 mod cache;
 mod outcome;
+#[cfg(feature = "screen")]
 mod query_file;
+#[cfg(feature = "screen")]
 mod query_run;
+#[cfg(feature = "screen")]
 mod query_summary;
 mod run;
 #[cfg(test)]
+mod runtime_tests;
+#[cfg(all(test, feature = "screen"))]
 mod tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "screen"))]
 mod tests_env_split;
-#[cfg(test)]
+#[cfg(all(test, feature = "screen"))]
 mod tests_magg;
 
 use std::sync::{Arc, Mutex};
@@ -38,6 +43,7 @@ use pg_cascade::screen::{Screen, ScreenCaps, ScreenReason};
 use pg_cascade::CascadeLayers;
 use pg_cascade::QueryCaps;
 use pg_cascade::{BuildMeter, Interrupt, InterruptReason};
+#[cfg(feature = "screen")]
 use pg_foma::cascade_intersect::{
     build_cascade, build_cascade_staged, build_cascade_with_nets, compile_phon_nets,
     phon::PhonNets, template_stage_need_metered, BuildError, OpCaps, StageNeed, TemplateStage,
@@ -47,9 +53,10 @@ use pg_grammar::model::Grammar;
 use serde_json::{json, Value};
 
 pub use builds::ScreenWaitError;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "screen", not(target_arch = "wasm32")))]
 pub use cache::{CascadeCacheConfig, DEFAULT_CACHE_MAX_BYTES};
 pub use outcome::Verdict;
+#[cfg(feature = "screen")]
 pub use query_file::{parse_queries_text, parse_queries_value, QUERIES_SCHEMA, QUERIES_VERSION};
 pub use run::{ScreenRow, ScreenRun, Tally, Word};
 
@@ -67,9 +74,10 @@ pub struct BuildLimits {
     /// Asked between construction operations; the default never stops a build.
     pub interrupt: Interrupt,
     /// The template stage to build, or `None` (the default) for the plain screen alone.
+    #[cfg(feature = "screen")]
     pub template_stage: Option<TemplateStage>,
     /// Explicit opt-in disk cache for compiled `CascadeLayers` (`None` performs no disk I/O).
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "screen", not(target_arch = "wasm32")))]
     pub cache: Option<CascadeCacheConfig>,
 }
 
@@ -78,8 +86,9 @@ impl Default for BuildLimits {
         BuildLimits {
             bytes: BuildMeter::default_limits().limits().0,
             interrupt: Interrupt::never(),
+            #[cfg(feature = "screen")]
             template_stage: None,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "screen", not(target_arch = "wasm32")))]
             cache: None,
         }
     }
@@ -132,12 +141,13 @@ pub struct ScreenSession {
     build_limits: (u64, u64),
     caps: ScreenCaps,
     query_caps: QueryCaps,
-    #[cfg(test)]
+    #[cfg(all(test, feature = "screen"))]
     pub(crate) plain_cache_hit: bool,
-    #[cfg(test)]
+    #[cfg(all(test, feature = "screen"))]
     pub(crate) staged_cache_hit: bool,
 }
 
+#[cfg(feature = "screen")]
 /// A stable code from a construct's name: `phonology rules` is `construct.phonology-rules`.
 fn construct_code(construct: &str) -> String {
     let slug: Vec<&str> = construct
@@ -147,6 +157,7 @@ fn construct_code(construct: &str) -> String {
     format!("construct.{}", slug.join("-").to_ascii_lowercase())
 }
 
+#[cfg(feature = "screen")]
 fn refusal_of(error: &BuildError) -> BuildRefusal {
     let code = match error {
         BuildError::Refused(refusal) => construct_code(refusal.construct),
@@ -159,8 +170,86 @@ fn refusal_of(error: &BuildError) -> BuildRefusal {
     }
 }
 
+fn answerer_from_screen(screen: Result<Screen, ScreenReason>) -> (Answerer, Option<BuildRefusal>) {
+    match screen {
+        Ok(screen) => (Answerer::Screen(Box::new(Mutex::new(screen))), None),
+        Err(reason) => (
+            Answerer::Refused(reason.code().to_string()),
+            Some(BuildRefusal {
+                code: reason.code().to_string(),
+                detail: format!(
+                    "the screen cannot read the cascade layers ({})",
+                    reason.code()
+                ),
+            }),
+        ),
+    }
+}
+
 impl ScreenSession {
+    /// Constructs a live screen directly from precompiled `layers` (for example decoded from a `.pgpack` `SCRN` section) without `pg-foma`.
+    pub fn from_layers(grammar: Arc<Grammar>, layers: CascadeLayers) -> Self {
+        match Self::from_layers_inner(
+            grammar,
+            layers,
+            ScreenCaps::default(),
+            QueryCaps::default(),
+            BuildLimits::default(),
+        ) {
+            Ok(session) => session,
+            Err(reason) => unreachable!("a build that is never interrupted stopped: {reason:?}"),
+        }
+    }
+
+    /// [`Self::from_layers`] under `limits`, checking `limits.interrupt` between layer reductions.
+    pub fn from_layers_within(
+        grammar: Arc<Grammar>,
+        layers: CascadeLayers,
+        limits: BuildLimits,
+    ) -> Result<Self, InterruptReason> {
+        Self::from_layers_inner(
+            grammar,
+            layers,
+            ScreenCaps::default(),
+            QueryCaps::default(),
+            limits,
+        )
+    }
+
+    fn from_layers_inner(
+        grammar: Arc<Grammar>,
+        layers: CascadeLayers,
+        caps: ScreenCaps,
+        query_caps: QueryCaps,
+        limits: BuildLimits,
+    ) -> Result<Self, InterruptReason> {
+        let build_limits =
+            BuildMeter::new(limits.bytes, BuildMeter::default_limits().limits().1).limits();
+        let reduced = layers.screen_layers_until(ReduceCaps::default(), &limits.interrupt)?;
+        let screen = Screen::new(&reduced.refs(), caps);
+        let screen_result = match screen.refusal() {
+            None => Ok(screen),
+            Some(reason) => Err(reason),
+        };
+        let (answerer, refusal) = answerer_from_screen(screen_result);
+        Ok(Self {
+            grammar,
+            analyzer: Some(layers),
+            refusal,
+            stage: StageStatus::Off,
+            answerer,
+            build_limits,
+            caps,
+            query_caps,
+            #[cfg(all(test, feature = "screen"))]
+            plain_cache_hit: false,
+            #[cfg(all(test, feature = "screen"))]
+            staged_cache_hit: false,
+        })
+    }
+
     /// Builds the cascade of `grammar` and reads it into a screen.
+    #[cfg(feature = "screen")]
     pub fn build(grammar: Arc<Grammar>) -> Self {
         Self::build_capped(grammar, ScreenCaps::default(), QueryCaps::default())
     }
@@ -168,6 +257,7 @@ impl ScreenSession {
     /// [`Self::build`] under `limits`: its byte ceiling, and the `interrupt` it checks between construction operations,
     /// stopping with that reason. A stopped build says nothing about the grammar, so there is no session to keep
     /// (ADR 0017).
+    #[cfg(feature = "screen")]
     pub fn build_within(
         grammar: Arc<Grammar>,
         limits: BuildLimits,
@@ -175,6 +265,7 @@ impl ScreenSession {
         Self::build_inner(grammar, ScreenCaps::default(), QueryCaps::default(), limits)
     }
 
+    #[cfg(feature = "screen")]
     fn build_capped(grammar: Arc<Grammar>, caps: ScreenCaps, query_caps: QueryCaps) -> Self {
         match Self::build_inner(grammar, caps, query_caps, BuildLimits::default()) {
             Ok(session) => session,
@@ -182,6 +273,7 @@ impl ScreenSession {
         }
     }
 
+    #[cfg(feature = "screen")]
     fn build_inner(
         grammar: Arc<Grammar>,
         caps: ScreenCaps,
@@ -241,24 +333,14 @@ impl ScreenSession {
                 )?;
                 stage = status;
                 staged_cache_hit = staged_hit;
-                match screen {
-                    Ok(screen) => Answerer::Screen(Box::new(Mutex::new(screen))),
-                    Err(reason) => {
-                        screen_refusal = Some(BuildRefusal {
-                            code: reason.code().to_string(),
-                            detail: format!(
-                                "the screen cannot read the cascade layers ({})",
-                                reason.code()
-                            ),
-                        });
-                        Answerer::Refused(reason.code().to_string())
-                    }
-                }
+                let (answerer, refusal) = answerer_from_screen(screen);
+                screen_refusal = refusal;
+                answerer
             }
             (None, None) => unreachable!("a build either yields layers or a refusal"),
         };
         let refusal = refusal.or(screen_refusal);
-        #[cfg(not(test))]
+        #[cfg(not(all(test, feature = "screen")))]
         let _ = (plain_cache_hit, staged_cache_hit);
         Ok(Self {
             grammar,
@@ -269,13 +351,14 @@ impl ScreenSession {
             build_limits,
             caps,
             query_caps,
-            #[cfg(test)]
+            #[cfg(all(test, feature = "screen"))]
             plain_cache_hit,
-            #[cfg(test)]
+            #[cfg(all(test, feature = "screen"))]
             staged_cache_hit,
         })
     }
 
+    #[cfg(feature = "screen")]
     fn cached_or_build(
         limits: &BuildLimits,
         build_limits: (u64, u64),
@@ -302,6 +385,7 @@ impl ScreenSession {
     }
 
     /// The screen over the stage cascade when the stage binds (it alone answers every word), else over the plain cascade, with the stage's status.
+    #[cfg(feature = "screen")]
     fn build_screen(
         grammar: &Grammar,
         analyzer: &CascadeLayers,
@@ -419,5 +503,10 @@ impl ScreenSession {
     /// The per-word caps of the screen.
     pub fn caps(&self) -> ScreenCaps {
         self.caps
+    }
+
+    /// The per-word query caps of the screen.
+    pub fn query_caps(&self) -> QueryCaps {
+        self.query_caps
     }
 }

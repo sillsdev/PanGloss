@@ -165,9 +165,9 @@ fn a_deadline_that_cuts_the_pool_loses_only_the_costliest() {
         signals,
         policy: crate::ranking::CandidateScorer::suggest_policy(scorer, signals),
         stage_now: 0,
-        #[cfg(feature = "screen")]
+        #[cfg(feature = "screen-runtime")]
         use_ball: false,
-        #[cfg(feature = "screen")]
+        #[cfg(feature = "screen-runtime")]
         ball: None,
     };
     // The wall clock runs out as the second batch is read; the first batch is the 64 cheapest.
@@ -275,9 +275,9 @@ fn search<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search<'a
         signals,
         policy: crate::ranking::CandidateScorer::suggest_policy(scorer, signals),
         stage_now: 0,
-        #[cfg(feature = "screen")]
+        #[cfg(feature = "screen-runtime")]
         use_ball: false,
-        #[cfg(feature = "screen")]
+        #[cfg(feature = "screen-runtime")]
         ball: None,
     }
 }

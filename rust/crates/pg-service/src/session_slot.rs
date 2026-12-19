@@ -160,7 +160,7 @@ pub(crate) struct GrammarSlot {
     pub(crate) static_inputs_hash: String,
     pub(crate) segmentation: Segmentation,
     pub(crate) bound_languages: Vec<String>,
-    #[cfg(feature = "screen")]
+    #[cfg(feature = "screen-runtime")]
     pub(crate) screens: Arc<crate::screen::builds::ScreenBuilds>,
 }
 
@@ -195,7 +195,7 @@ impl GrammarSlot {
             &report.metadata,
             &[],
         );
-        #[cfg(feature = "screen")]
+        #[cfg(feature = "screen-runtime")]
         let screens = crate::screen::builds::ScreenBuilds::new(
             Arc::clone(&grammar),
             crate::screen::BuildLimits::default().bytes,
@@ -221,7 +221,7 @@ impl GrammarSlot {
             static_inputs_hash,
             segmentation,
             bound_languages,
-            #[cfg(feature = "screen")]
+            #[cfg(feature = "screen-runtime")]
             screens,
         }
     }

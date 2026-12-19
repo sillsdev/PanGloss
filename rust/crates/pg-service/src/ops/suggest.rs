@@ -122,10 +122,10 @@ struct Search<'a> {
     stage_now: usize,
     /// The edits this group's search makes, for a snapshot's `maxEditsApplied`.
     max_edits: u64,
-    #[cfg(feature = "screen")]
+    #[cfg(feature = "screen-runtime")]
     use_ball: bool,
     /// The ball screen's survivors for the edit tier now running; `None` screens candidate by candidate.
-    #[cfg(feature = "screen")]
+    #[cfg(feature = "screen-runtime")]
     ball: Option<crate::screen::BallFilter>,
 }
 
@@ -139,7 +139,7 @@ impl<'a> Search<'a> {
         timeout: Duration,
         max: usize,
     ) -> Self {
-        #[cfg(not(feature = "screen"))]
+        #[cfg(not(feature = "screen-runtime"))]
         let _ = screening.ball;
         let policy = screening.scorer.suggest_policy(screening.signals);
         Self {
@@ -169,9 +169,9 @@ impl<'a> Search<'a> {
             policy,
             stage_now: 0,
             max_edits: 0,
-            #[cfg(feature = "screen")]
+            #[cfg(feature = "screen-runtime")]
             use_ball: screening.ball,
-            #[cfg(feature = "screen")]
+            #[cfg(feature = "screen-runtime")]
             ball: None,
         }
     }
@@ -237,7 +237,7 @@ impl<'a> Search<'a> {
     }
 
     /// Runs the ball screen, for at most `limit`, ahead of the edit tier that follows. A cancel or the request's own deadline latches the stop; a ball that overran only its `limit`, or cannot decide, leaves the tier on the per-candidate screen.
-    #[cfg(feature = "screen")]
+    #[cfg(feature = "screen-runtime")]
     fn ball_screen(&mut self, word: &str, alphabet: &Alphabet, edits: u8, limit: Duration) {
         use crate::screen::Ball;
         self.ball = None;
@@ -267,11 +267,11 @@ impl<'a> Search<'a> {
         }
     }
 
-    #[cfg(not(feature = "screen"))]
+    #[cfg(not(feature = "screen-runtime"))]
     fn ball_screen(&mut self, _word: &str, _alphabet: &Alphabet, _edits: u8, _limit: Duration) {}
 
     /// The candidates of an edit tier the ball excludes, by position; `None` without a ball.
-    #[cfg(feature = "screen")]
+    #[cfg(feature = "screen-runtime")]
     fn ball_rejects(&self, chunk: &[Candidate]) -> Option<Vec<bool>> {
         let ball = self.ball.as_ref()?;
         let Ok(screen) = self
@@ -288,13 +288,13 @@ impl<'a> Search<'a> {
         )
     }
 
-    #[cfg(not(feature = "screen"))]
+    #[cfg(not(feature = "screen-runtime"))]
     fn ball_rejects(&self, _chunk: &[Candidate]) -> Option<Vec<bool>> {
         None
     }
 
     /// The candidates the screen proves unparsable, by position. Anything it cannot say, or does not reach, stays in.
-    #[cfg(feature = "screen")]
+    #[cfg(feature = "screen-runtime")]
     fn screen_rejects(&self, chunk: &[Candidate]) -> Vec<bool> {
         use crate::screen::{Verdict, Word};
         let words: Vec<Word> = chunk
@@ -314,9 +314,8 @@ impl<'a> Search<'a> {
         else {
             return rejected;
         };
-        let ran = screen.run(
+        let ran = screen.run_plain(
             &words,
-            &[],
             1,
             self.bounds.mem_bytes().map(|b| b as u64),
             |_| self.bounds.is_cancelled() || self.remaining().is_zero(),
@@ -332,7 +331,7 @@ impl<'a> Search<'a> {
         rejected
     }
 
-    #[cfg(not(feature = "screen"))]
+    #[cfg(not(feature = "screen-runtime"))]
     fn screen_rejects(&self, chunk: &[Candidate]) -> Vec<bool> {
         vec![false; chunk.len()]
     }

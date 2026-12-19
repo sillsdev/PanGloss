@@ -196,7 +196,7 @@ impl ScreenSession {
             unicode_normalization::is_nfd(candidate),
             "candidates are NFD"
         );
-        #[cfg(test)]
+        #[cfg(all(test, feature = "screen"))]
         if tests_support::WRONG_DROP.with(std::cell::Cell::get) && filter.words.contains(candidate)
         {
             return true;
@@ -207,7 +207,7 @@ impl ScreenSession {
 }
 
 /// A planted fault for the tests that prove a wrong exclusion is caught.
-#[cfg(test)]
+#[cfg(all(test, feature = "screen"))]
 pub(crate) mod tests_support {
     thread_local! {
         /// While set, `ball_excludes` also excludes every survivor.
