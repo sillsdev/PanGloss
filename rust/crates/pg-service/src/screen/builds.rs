@@ -145,6 +145,9 @@ impl ScreenBuilds {
     /// Rebuilds the slot with `screen_bytes` while preserving any unconsumed precompiled layers.
     pub(crate) fn with_bytes(&self, grammar: Arc<Grammar>, screen_bytes: u64) -> Arc<Self> {
         let preloaded = lock(&self.preloaded).take();
+        if preloaded.is_some() {
+            self.has_preloaded.store(false, Ordering::Relaxed);
+        }
         Self::with_preloaded(grammar, preloaded, screen_bytes)
     }
 
@@ -284,7 +287,7 @@ impl ScreenBuilds {
     pub(crate) fn prebuild_sequential(_builds: Vec<Arc<Self>>) {}
 
     /// The screen if built, `None` while a warm-up already under way builds it; never waits for that warm-up. A host that
-    /// started no warm-up ([`ScreenBuilds::prebuild`]: the C ABI, a browser session, a test) builds here, as wasm always does,
+    /// started no warm-up (`ScreenBuilds::prebuild`: the C ABI, a browser session, a test) builds here, as wasm always does,
     /// so the answer is `Used` or `Refused` and never `Building`: with nothing building, a later ask would find nothing new.
     pub(crate) fn peek(self: &Arc<Self>) -> Result<Option<&ScreenSession>, ScreenWaitError> {
         #[cfg(target_arch = "wasm32")]

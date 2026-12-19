@@ -340,6 +340,6 @@ pub fn describe() -> Value {
             "appliesTo": ["grammar"],
         },
         "defaults": {"maxSuggestions": DEFAULT_SUGGESTIONS, "maxEdits": MAX_EDITS, "timeoutMs": DEFAULT_TIMEOUT_MS},
-        "screenPrefilter": cfg!(feature = "screen"),
+        "screenPrefilter": cfg!(feature = "screen-runtime"),
     })
 }

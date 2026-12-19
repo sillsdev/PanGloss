@@ -225,6 +225,27 @@ impl ScreenSession {
     ) -> Result<Self, InterruptReason> {
         let build_limits =
             BuildMeter::new(limits.bytes, BuildMeter::default_limits().limits().1).limits();
+        if layers.supplied_roots {
+            let refusal = BuildRefusal {
+                code: "construct.supplied-roots".to_string(),
+                detail: "not modelled: supplied roots: precompiled layers were built with supplied roots"
+                    .to_string(),
+            };
+            return Ok(Self {
+                grammar,
+                analyzer: None,
+                answerer: Answerer::Refused(refusal.code.clone()),
+                refusal: Some(refusal),
+                stage: StageStatus::Off,
+                build_limits,
+                caps,
+                query_caps,
+                #[cfg(all(test, feature = "screen"))]
+                plain_cache_hit: false,
+                #[cfg(all(test, feature = "screen"))]
+                staged_cache_hit: false,
+            });
+        }
         let reduced = layers.screen_layers_until(ReduceCaps::default(), &limits.interrupt)?;
         let screen = Screen::new(&reduced.refs(), caps);
         let screen_result = match screen.refusal() {

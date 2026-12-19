@@ -195,7 +195,8 @@ impl ScreenSession {
                 stopped = true;
                 break;
             }
-            let Some((verdict, reason, unsegmentable_at)) = answers.next(self, word) else {
+            let Some((verdict, reason, unsegmentable_at)) = answers.next(self, word, interrupt)
+            else {
                 stopped = true;
                 break;
             };
@@ -286,7 +287,7 @@ impl ScreenSession {
             let mut short = false;
             let mut steps = 0u64;
             for word in words {
-                if stop(steps) {
+                if stop(steps) || interrupt.why().is_some() {
                     short = true;
                     break;
                 }
@@ -396,10 +397,20 @@ impl Answers<'_> {
         }
     }
 
-    /// The answer for `word`; `None` when the workers were interrupted before they reached it.
-    fn next(&mut self, session: &ScreenSession, word: &Word) -> Option<Answer> {
+    /// The answer for `word`; `None` when interrupted or when the workers were interrupted before reaching it.
+    fn next(
+        &mut self,
+        session: &ScreenSession,
+        word: &Word,
+        interrupt: &Interrupt,
+    ) -> Option<Answer> {
         match self {
-            Answers::Serial(screen) => Some(session.answer(screen.as_deref_mut(), &word.wordform)),
+            Answers::Serial(screen) => {
+                if interrupt.why().is_some() {
+                    return None;
+                }
+                Some(session.answer(screen.as_deref_mut(), &word.wordform))
+            }
             #[cfg(not(target_arch = "wasm32"))]
             Answers::Ready(answers, steps) => {
                 let (answer, used) = answers.next()?;

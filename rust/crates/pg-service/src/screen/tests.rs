@@ -603,7 +603,7 @@ fn an_interrupt_in_the_word_loop_leaves_exactly_the_words_before_it() {
             1,
             None,
             &interrupt,
-            |_| interrupt.why().is_some(),
+            |_| false,
             |row| {
                 rows.push(row.index);
                 Ok(())

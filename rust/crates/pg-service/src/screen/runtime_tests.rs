@@ -176,3 +176,88 @@ fn screen_builds_and_session_with_screen_layers_back_suggest_without_foma() {
     );
     assert_eq!(group["suggestions"][0]["word"], "kat", "{val}");
 }
+
+#[test]
+fn run_plain_until_stops_on_serial_interrupt() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let g = Arc::new(grammar());
+    let session = ScreenSession::from_layers(g, roundtripped_kat_layers());
+    let words: Vec<Word> = ["kat", "tak", "kat"]
+        .iter()
+        .enumerate()
+        .map(|(index, w)| Word {
+            index,
+            wordform: (*w).to_string(),
+            count: 1,
+        })
+        .collect();
+    let polls = AtomicUsize::new(0);
+    let interrupt = Interrupt::from_poll(move || {
+        (polls.fetch_add(1, Ordering::Relaxed) >= 1).then_some(InterruptReason::Cancelled)
+    });
+    let mut emitted = Vec::new();
+    let run = session
+        .run_plain_until(
+            &words,
+            1,
+            None,
+            &interrupt,
+            |_| false,
+            |row| {
+                emitted.push((row.index, row.outcome));
+                Ok(())
+            },
+        )
+        .expect("run_plain_until succeeds");
+    assert!(run.stopped);
+    assert_eq!(emitted, vec![(0, Verdict::Yes)]);
+    assert_eq!(run.tally.rows, [1, 0, 0]);
+}
+
+#[test]
+fn screen_session_from_layers_refuses_supplied_roots() {
+    let g = Arc::new(grammar());
+    let mut layers = roundtripped_kat_layers();
+    layers.supplied_roots = true;
+    let bytes = layers.encode_bytes();
+    let decoded = CascadeLayers::decode_bytes(&bytes, DecodeLimits::default())
+        .expect("encoded layers decode");
+    let session = ScreenSession::from_layers(g, decoded);
+    let refusal = session
+        .refusal()
+        .expect("supplied_roots=true layers must be refused");
+    assert_eq!(refusal.code, "construct.supplied-roots");
+    assert_eq!(session.build_json()["status"], "refused");
+    assert_eq!(
+        session.build_json()["reason"],
+        json!("construct.supplied-roots")
+    );
+
+    let words = [Word {
+        index: 0,
+        wordform: "kat".to_string(),
+        count: 1,
+    }];
+    let mut rows = Vec::new();
+    let run = session
+        .run_plain(
+            &words,
+            1,
+            None,
+            |_| false,
+            |row| {
+                rows.push((row.outcome, row.reason));
+                Ok(())
+            },
+        )
+        .expect("run_plain succeeds on refused session");
+    assert!(run.whole_corpus);
+    assert_eq!(
+        rows,
+        vec![(
+            Verdict::Undecided,
+            Some("construct.supplied-roots".to_string())
+        )]
+    );
+}
