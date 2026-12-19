@@ -12,6 +12,7 @@ pub mod codec;
 pub mod layer;
 pub mod product;
 pub mod query;
+pub mod query_engine;
 pub mod readout;
 pub mod screen;
 pub mod stack;
@@ -34,6 +35,9 @@ pub use product::{
 pub use query::{
     build_marked_query, with_query_screen, with_query_screen_until, MarkSpec, MarkedQuery,
     QueryAnswer, QueryBase, QueryCaps, QueryReason, QueryScreen, QuerySet,
+};
+pub use query_engine::{
+    FullPassJob, QueryEngine, QueryEngineConfig, QueryOutcome, QueryPass, QueryState, QueryTask,
 };
 pub use readout::{PinGroup, Readout, ReadoutBudget, ReadoutMode, ReadoutStop, ReadoutUsed};
 pub use screen::{pin_readout, PinReadout, PinScreen};

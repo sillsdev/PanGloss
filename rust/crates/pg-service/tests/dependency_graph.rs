@@ -124,6 +124,43 @@ fn the_core_reaches_no_loader_compiler_or_store() {
     }
 }
 
+#[test]
+fn screen_runtime_feature_reaches_pg_cascade_without_pg_foma() {
+    let manifest_path = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    let output = Command::new(env!("CARGO"))
+        .args([
+            "metadata",
+            "--format-version",
+            "1",
+            "--filter-platform",
+            "wasm32-unknown-unknown",
+            "--features",
+            "screen-runtime",
+            "--manifest-path",
+            manifest_path,
+        ])
+        .output()
+        .unwrap_or_else(|error| panic!("failed to spawn `cargo metadata`: {error}"));
+    assert!(
+        output.status.success(),
+        "cargo metadata --features screen-runtime failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let metadata: Value =
+        serde_json::from_slice(&output.stdout).expect("cargo metadata must emit valid JSON");
+    let reachable = reachable_package_names(&metadata, "pg-service");
+    assert!(
+        reachable.contains("pg-cascade"),
+        "screen-runtime must include pg-cascade: {reachable:?}"
+    );
+    for forbidden in ["pg-foma", "pg-foma-runtime", "foma"] {
+        assert!(
+            !reachable.contains(forbidden),
+            "pg-service --features screen-runtime must never reach `{forbidden}`: {reachable:?}"
+        );
+    }
+}
+
 /// `cargo metadata` unifies features across the workspace, so the graph above shows `pg-fwdata` behind `pg-load` whenever any member (the CLI) turns the importer on. What keeps the importer out of the wasm build is that the core asks for `pg-load` without it, so that declaration is what this checks.
 #[test]
 fn the_core_asks_for_the_loader_without_the_fieldworks_importer() {

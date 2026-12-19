@@ -1,21 +1,29 @@
 //! One run: every word of a list answered, with the per-word rows streamed out and the totals kept.
 
 use std::collections::{BTreeMap, HashSet};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::PoisonError;
 
 use pg_cascade::screen::{Screen, ScreenStats};
-use pg_cascade::{Interrupt, InterruptReason};
+use pg_cascade::Interrupt;
+#[cfg(feature = "screen")]
+use pg_cascade::InterruptReason;
+#[cfg(feature = "screen")]
 use pg_foma::cascade_intersect::query::{resolve, QuerySpec};
 use serde::ser::{Serialize, SerializeMap, Serializer};
 use serde::Serialize as SerializeDerive;
 
 use super::outcome::Verdict;
+#[cfg(feature = "screen")]
 use super::query_run::{
     affected, cell_bytes_spent, run_queries, stopped_runs, Cell, QueryRun, Reasons, MAX_CELL_BYTES,
 };
+#[cfg(feature = "screen")]
 use super::query_summary::summary_json;
-use super::{Answerer, ScreenSession, StageStatus};
+#[cfg(feature = "screen")]
+use super::StageStatus;
+use super::{Answerer, ScreenSession};
 use crate::UnsegmentableAt;
 
 /// One wordform to answer.
@@ -123,6 +131,7 @@ pub struct ScreenRun {
 
 impl ScreenRun {
     /// The run of a request that stopped while the cascade built: no word was screened, and each of `specs` is refused with the stop and undecided for every row.
+    #[cfg(feature = "screen")]
     pub fn stopped_in_build(specs: &[QuerySpec], words: &[Word], reason: InterruptReason) -> Self {
         let mut interned = Reasons::default();
         let runs = stopped_runs(specs, reason, &mut interned);
@@ -140,7 +149,77 @@ impl ScreenRun {
 }
 
 impl ScreenSession {
+    /// Answers `words` in order without queries, handing each row to `emit`.
+    pub fn run_plain(
+        &self,
+        words: &[Word],
+        threads: usize,
+        mem_bytes: Option<u64>,
+        stop: impl FnMut(u64) -> bool,
+        emit: impl FnMut(ScreenRow) -> Result<(), String>,
+    ) -> Result<ScreenRun, String> {
+        self.run_plain_until(words, threads, mem_bytes, &Interrupt::never(), stop, emit)
+    }
+
+    /// [`Self::run_plain`] where `interrupt` also stops the run.
+    pub fn run_plain_until(
+        &self,
+        words: &[Word],
+        threads: usize,
+        mem_bytes: Option<u64>,
+        interrupt: &Interrupt,
+        mut stop: impl FnMut(u64) -> bool,
+        mut emit: impl FnMut(ScreenRow) -> Result<(), String>,
+    ) -> Result<ScreenRun, String> {
+        let mut screen = match &self.answerer {
+            Answerer::Screen(screen) => Some(screen.lock().unwrap_or_else(PoisonError::into_inner)),
+            Answerer::Refused(_) => None,
+        };
+        if let Some(screen) = screen.as_mut() {
+            screen.begin_run(mem_bytes);
+        }
+        let mut tally = Tally::default();
+        let mut distinct = HashSet::new();
+        let mut answers = match screen.as_deref_mut() {
+            Some(primary)
+                if !cfg!(target_arch = "wasm32") && threads > 1 && words.len() > BLOCK =>
+            {
+                self.answer_in_parallel(primary, words, threads, interrupt)
+            }
+            primary => Answers::Serial(primary),
+        };
+        let mut stopped = false;
+        for word in words {
+            let steps = answers.steps();
+            if stop(steps) {
+                stopped = true;
+                break;
+            }
+            let Some((verdict, reason, unsegmentable_at)) = answers.next(self, word, interrupt)
+            else {
+                stopped = true;
+                break;
+            };
+            tally.add(verdict, reason.as_deref(), word.count);
+            distinct.insert(pg_grammar::nfd::nfd(&word.wordform));
+            emit(plain_row_of(word, verdict, reason, unsegmentable_at))?;
+        }
+        drop(answers);
+        let stats = screen.as_ref().map(|screen| screen.stats());
+        drop(screen);
+        Ok(ScreenRun {
+            tally,
+            distinct: distinct.len(),
+            stats,
+            queries: None,
+            queries_refused: 0,
+            whole_corpus: self.refusal.is_some(),
+            stopped,
+        })
+    }
+
     /// Answers `words` in order, handing each row to `emit`; an `Err` from `emit` stops the run. `stop` is asked before each word with the screen steps this run has used, and a `true` ends the run there. On several threads the steps are those the words before it used, so `stop` ends the run at the same word and the rows are a prefix in input order; the workers' counters still cover every word they answered before the run ended.
+    #[cfg(feature = "screen")]
     pub fn run(
         &self,
         words: &[Word],
@@ -162,6 +241,7 @@ impl ScreenSession {
     }
 
     /// [`Self::run`] where `interrupt` also ends the run: every worker thread asks it before each word, so a threaded run stops within one word per thread. The rows written are the words answered in input order up to the first word no worker reached, and `stopped` is set.
+    #[cfg(feature = "screen")]
     #[allow(clippy::too_many_arguments)]
     pub fn run_until(
         &self,
@@ -173,6 +253,9 @@ impl ScreenSession {
         mut stop: impl FnMut(u64) -> bool,
         mut emit: impl FnMut(ScreenRow) -> Result<(), String>,
     ) -> Result<ScreenRun, String> {
+        if specs.is_empty() {
+            return self.run_plain_until(words, threads, mem_bytes, interrupt, stop, emit);
+        }
         let phonology = self
             .analyzer
             .as_ref()
@@ -187,50 +270,8 @@ impl ScreenSession {
         let mut tally = Tally::default();
         let mut distinct = HashSet::new();
         let mut interned = Reasons::default();
-        if specs.is_empty() {
-            let mut answers = match screen.as_deref_mut() {
-                Some(primary) if threads > 1 && words.len() > BLOCK => {
-                    self.answer_in_parallel(primary, words, threads, interrupt)
-                }
-                primary => Answers::Serial(primary),
-            };
-            let mut stopped = false;
-            for word in words {
-                let steps = answers.steps();
-                if stop(steps) {
-                    stopped = true;
-                    break;
-                }
-                let Some((verdict, reason, unsegmentable_at)) = answers.next(self, word) else {
-                    stopped = true;
-                    break;
-                };
-                tally.add(verdict, reason.as_deref(), word.count);
-                distinct.insert(pg_grammar::nfd::nfd(&word.wordform));
-                emit(row_of(
-                    word,
-                    verdict,
-                    reason,
-                    unsegmentable_at,
-                    &[],
-                    &interned,
-                    0,
-                ))?;
-            }
-            drop(answers);
-            let stats = screen.as_ref().map(|screen| screen.stats());
-            drop(screen);
-            return Ok(ScreenRun {
-                tally,
-                distinct: distinct.len(),
-                stats,
-                queries: None,
-                queries_refused: 0,
-                whole_corpus: self.refusal.is_some(),
-                stopped,
-            });
-        }
-        let parallel_plain = screen.is_some() && threads > 1 && words.len() > BLOCK;
+        let parallel_plain =
+            screen.is_some() && !cfg!(target_arch = "wasm32") && threads > 1 && words.len() > BLOCK;
         let (plain_answers, plain_stopped) = if parallel_plain {
             let primary = screen.as_deref_mut().expect("checked is_some");
             let Answers::Ready(iter, _) =
@@ -246,7 +287,7 @@ impl ScreenSession {
             let mut short = false;
             let mut steps = 0u64;
             for word in words {
-                if stop(steps) {
+                if stop(steps) || interrupt.why().is_some() {
                     short = true;
                     break;
                 }
@@ -331,15 +372,18 @@ const BLOCK: usize = 32;
 type Answer = (Verdict, Option<String>, Option<UnsegmentableAt>);
 
 /// An answer and the screen steps its word used.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 type Timed = (Answer, u64);
 
 /// One worker's finished blocks (block number, answers) and its counters.
+#[cfg(not(target_arch = "wasm32"))]
 type WorkerDone = (Vec<(usize, Vec<Timed>)>, ScreenStats);
 
 /// The answers to a word list, in input order: made one by one on the caller's screen, or all ready from the workers.
 enum Answers<'a> {
     Serial(Option<&'a mut Screen>),
     /// The answers in order, and the steps the words handed out so far used.
+    #[cfg(not(target_arch = "wasm32"))]
     Ready(std::vec::IntoIter<Timed>, u64),
 }
 
@@ -348,14 +392,26 @@ impl Answers<'_> {
     fn steps(&self) -> u64 {
         match self {
             Answers::Serial(screen) => screen.as_ref().map_or(0, |screen| screen.stats().steps),
+            #[cfg(not(target_arch = "wasm32"))]
             Answers::Ready(_, steps) => *steps,
         }
     }
 
-    /// The answer for `word`; `None` when the workers were interrupted before they reached it.
-    fn next(&mut self, session: &ScreenSession, word: &Word) -> Option<Answer> {
+    /// The answer for `word`; `None` when interrupted or when the workers were interrupted before reaching it.
+    fn next(
+        &mut self,
+        session: &ScreenSession,
+        word: &Word,
+        interrupt: &Interrupt,
+    ) -> Option<Answer> {
         match self {
-            Answers::Serial(screen) => Some(session.answer(screen.as_deref_mut(), &word.wordform)),
+            Answers::Serial(screen) => {
+                if interrupt.why().is_some() {
+                    return None;
+                }
+                Some(session.answer(screen.as_deref_mut(), &word.wordform))
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             Answers::Ready(answers, steps) => {
                 let (answer, used) = answers.next()?;
                 *steps = steps.saturating_add(used);
@@ -367,6 +423,7 @@ impl Answers<'_> {
 
 impl ScreenSession {
     /// Splits `words` into blocks that `threads` workers take in turn, each on its own fork of `primary` (the tables are shared, the working state is not), and returns the answers in input order; the workers' counters are added to `primary`.
+    #[cfg(not(target_arch = "wasm32"))]
     fn answer_in_parallel<'a>(
         &self,
         primary: &mut Screen,
@@ -438,8 +495,39 @@ impl ScreenSession {
         }
         Answers::Ready(all.into_iter(), 0)
     }
+
+    #[cfg(target_arch = "wasm32")]
+    fn answer_in_parallel<'a>(
+        &self,
+        _primary: &mut Screen,
+        _words: &[Word],
+        _threads: usize,
+        _interrupt: &Interrupt,
+    ) -> Answers<'a> {
+        unreachable!("wasm32 runs serial")
+    }
 }
 
+fn plain_row_of(
+    word: &Word,
+    verdict: Verdict,
+    reason: Option<String>,
+    unsegmentable_at: Option<UnsegmentableAt>,
+) -> ScreenRow {
+    ScreenRow {
+        kind: "screen-row",
+        index: word.index,
+        wordform: word.wordform.clone(),
+        outcome: verdict,
+        reason,
+        unsegmentable_at,
+        uses: Vec::new(),
+        affected: None,
+        query_reasons: None,
+    }
+}
+
+#[cfg(feature = "screen")]
 fn row_of(
     word: &Word,
     verdict: Verdict,
@@ -449,7 +537,8 @@ fn row_of(
     interned: &Reasons,
     row_index: usize,
 ) -> ScreenRow {
-    let query_reasons = (!query_runs.is_empty())
+    let mut row = plain_row_of(word, verdict, reason, unsegmentable_at);
+    row.query_reasons = (!query_runs.is_empty())
         .then(|| {
             query_runs
                 .iter()
@@ -463,26 +552,16 @@ fn row_of(
         })
         .filter(|v| !v.is_empty())
         .map(RowReasons);
-    let uses: Vec<String> = query_runs
+    row.uses = query_runs
         .iter()
         .filter(|run| run.cell(row_index).0 == Cell::Maybe)
         .map(|run| run.name.clone())
         .collect();
-    let row_affected = (!query_runs.is_empty()).then(|| {
+    row.affected = (!query_runs.is_empty()).then(|| {
         affected(
             query_runs.iter().map(|run| run.cell(row_index).0),
             verdict == Verdict::No,
         )
     });
-    ScreenRow {
-        kind: "screen-row",
-        index: word.index,
-        wordform: word.wordform.clone(),
-        outcome: verdict,
-        reason,
-        unsegmentable_at,
-        uses,
-        affected: row_affected,
-        query_reasons,
-    }
+    row
 }

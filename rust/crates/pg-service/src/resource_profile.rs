@@ -97,7 +97,7 @@ impl ResourceProfile {
     /// Cascade screen [`BuildLimits`](crate::screen::BuildLimits) for `self`.
     ///
     /// [`ResourceProfile::Balanced`] equals [`BuildLimits::default`](crate::screen::BuildLimits::default).
-    #[cfg(feature = "screen")]
+    #[cfg(feature = "screen-runtime")]
     pub fn build_limits(&self) -> crate::screen::BuildLimits {
         match self {
             Self::Balanced => crate::screen::BuildLimits::default(),
@@ -193,7 +193,7 @@ mod tests {
             DocumentStatsLimits::default()
         );
         assert_eq!(profile.screen_build_bytes(), 4096 * CASCADE_MIB);
-        #[cfg(feature = "screen")]
+        #[cfg(feature = "screen-runtime")]
         assert_eq!(
             profile.build_limits().bytes,
             crate::screen::BuildLimits::default().bytes
@@ -227,7 +227,7 @@ mod tests {
         assert!(low.screen_build_bytes() <= bal.screen_build_bytes());
         assert!(bal.screen_build_bytes() <= hi.screen_build_bytes());
 
-        #[cfg(feature = "screen")]
+        #[cfg(feature = "screen-runtime")]
         {
             assert!(low.build_limits().bytes <= bal.build_limits().bytes);
             assert!(bal.build_limits().bytes <= hi.build_limits().bytes);

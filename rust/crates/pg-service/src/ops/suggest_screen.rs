@@ -29,8 +29,11 @@ pub(super) fn screen_state_of(session: &Session, slot_idx: usize) -> ScreenState
     if session.lexicon_has_roots_of(slot_idx) {
         return ScreenState::RootsSupplied;
     }
-    #[cfg(feature = "screen")]
+    #[cfg(feature = "screen-runtime")]
     {
+        if !session.has_screen_source_of(slot_idx) {
+            return ScreenState::Absent;
+        }
         match session.screen_now_of(slot_idx) {
             Ok(Some(screen)) if screen.refusal().is_some() => ScreenState::Refused,
             Ok(Some(_)) => ScreenState::Used,
@@ -38,7 +41,7 @@ pub(super) fn screen_state_of(session: &Session, slot_idx: usize) -> ScreenState
             Err(crate::screen::ScreenWaitError::BuildFailed(_)) => ScreenState::Failed,
         }
     }
-    #[cfg(not(feature = "screen"))]
+    #[cfg(not(feature = "screen-runtime"))]
     {
         let _ = session;
         ScreenState::Absent

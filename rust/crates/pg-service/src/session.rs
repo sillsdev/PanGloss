@@ -629,18 +629,41 @@ impl Session {
     }
 
     /// Replaces the cascade screen build byte ceiling for every grammar slot in this session.
-    /// Call before [`Session::prebuild_screen`] or [`Session::screen`].
-    #[cfg(feature = "screen")]
+    /// Call before `Session::prebuild_screen` or `Session::screen`.
+    #[cfg(feature = "screen-runtime")]
     pub fn with_build_limits(mut self, limits: crate::screen::BuildLimits) -> Self {
         for slot in &mut self.grammars {
-            slot.screens =
-                crate::screen::builds::ScreenBuilds::new(Arc::clone(&slot.grammar), limits.bytes);
+            slot.screens = slot
+                .screens
+                .with_bytes(Arc::clone(&slot.grammar), limits.bytes);
         }
         self
     }
 
+    /// Loads precompiled cascade `layers` into the primary grammar slot so `screen` and `suggest` run without `pg-foma`.
+    #[cfg(feature = "screen-runtime")]
+    pub fn with_screen_layers(self, layers: pg_cascade::CascadeLayers) -> Self {
+        self.with_slot_screen_layers(0, layers)
+    }
+
+    /// Loads precompiled cascade `layers` into grammar slot `slot_idx`.
+    #[cfg(feature = "screen-runtime")]
+    pub fn with_slot_screen_layers(
+        mut self,
+        slot_idx: usize,
+        layers: pg_cascade::CascadeLayers,
+    ) -> Self {
+        let slot = &mut self.grammars[slot_idx];
+        slot.screens = crate::screen::builds::ScreenBuilds::from_layers(
+            Arc::clone(&slot.grammar),
+            layers,
+            slot.screens.screen_bytes(),
+        );
+        self
+    }
+
     /// Configured cascade screen build byte ceiling for this session.
-    #[cfg(feature = "screen")]
+    #[cfg(feature = "screen-runtime")]
     pub fn screen_build_bytes(&self) -> u64 {
         self.grammars[0].screens.screen_bytes()
     }
@@ -1052,7 +1075,7 @@ impl Session {
         &self.grammars[slot_idx].report.metadata
     }
 
-    #[cfg(feature = "screen")]
+    #[cfg(feature = "screen-runtime")]
     pub fn screen(
         &self,
         interrupt: &pg_cascade::Interrupt,
@@ -1060,7 +1083,7 @@ impl Session {
         self.screen_of(0, interrupt)
     }
 
-    #[cfg(feature = "screen")]
+    #[cfg(feature = "screen-runtime")]
     pub(crate) fn screen_of(
         &self,
         slot_idx: usize,
@@ -1069,12 +1092,17 @@ impl Session {
         self.grammars[slot_idx].screens.get(interrupt)
     }
 
-    #[cfg(feature = "screen")]
+    #[cfg(feature = "screen-runtime")]
     pub(crate) fn screen_now_of(
         &self,
         slot_idx: usize,
     ) -> Result<Option<&crate::screen::ScreenSession>, crate::screen::ScreenWaitError> {
         self.grammars[slot_idx].screens.peek()
+    }
+
+    #[cfg(feature = "screen-runtime")]
+    pub(crate) fn has_screen_source_of(&self, slot_idx: usize) -> bool {
+        self.grammars[slot_idx].screens.has_source()
     }
 
     /// Makes every grammar's screen build add the template stage (`screen --template-stage on`).
@@ -1093,7 +1121,7 @@ impl Session {
     }
 
     /// Starts background screen warm-up sequentially across all grammars on one nice-10 worker thread.
-    #[cfg(feature = "screen")]
+    #[cfg(feature = "screen-runtime")]
     pub fn prebuild_screen(&self) {
         let builds: Vec<_> = self
             .grammars
@@ -1127,7 +1155,7 @@ impl Session {
     }
 }
 
-#[cfg(feature = "screen")]
+#[cfg(feature = "screen-runtime")]
 impl Drop for Session {
     /// Closing the session stops any screen builds still running.
     fn drop(&mut self) {

@@ -806,6 +806,7 @@ dependencies = [
  "pg-grammar",
  "rustc-hash",
  "serde_json",
+ "web-time",
 ]
 
 [[package]]

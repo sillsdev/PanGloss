@@ -215,9 +215,9 @@ fn search_of<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search
         signals,
         policy: crate::ranking::CandidateScorer::suggest_policy(scorer, signals),
         stage_now: 0,
-        #[cfg(feature = "screen")]
+        #[cfg(feature = "screen-runtime")]
         use_ball: false,
-        #[cfg(feature = "screen")]
+        #[cfg(feature = "screen-runtime")]
         ball: None,
     }
 }
