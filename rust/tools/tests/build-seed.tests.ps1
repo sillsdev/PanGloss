@@ -148,6 +148,12 @@ Test-Case 'the shipped producer list runs no second check pass and pg.ps1 gates 
     Assert-True $pg.Contains('$env:STILE_SEED_PRODUCER -eq ''1'' -and $Mode -eq ''test'' -and $CompileOnly') 'flag needs -Mode test -CompileOnly'
 }
 
+function Convert-MarkerHexToUInt64 {
+    param([string]$MarkerHex)
+    $bytes = [Convert]::FromHexString($MarkerHex)
+    return [System.Buffers.Binary.BinaryPrimitives]::ReadUInt64LittleEndian($bytes)
+}
+
 function Add-FakeUnit {
     param(
         [string]$ProfileDir,
@@ -158,37 +164,41 @@ function Add-FakeUnit {
         [long]$ProfileId = 100,
         [string]$Features = '[]',
         [string[]]$DepFiles = @(),
+        [string]$MarkerHex = '',
+        [uint64[]]$Deps = @(),
+        [string]$DepFileName = '',
+        [string]$DepFileContent = '',
         [switch]$NoInvokedTimestamp,
         [string]$RawJson = ''
     )
     $fp = Join-Path $ProfileDir ".fingerprint/$Pkg-$Hash"
-    $deps = Join-Path $ProfileDir 'deps'
-    New-Item -ItemType Directory -Force -Path $fp, $deps | Out-Null
+    $depsDir = Join-Path $ProfileDir 'deps'
+    New-Item -ItemType Directory -Force -Path $fp, $depsDir | Out-Null
     $jsonPath = Join-Path $fp "$Unit.json"
+    $depsJson = @($Deps | ForEach-Object { "[1,`"dep`",false,$_]" }) -join ','
     $json = if ($RawJson) {
         $RawJson
     } else {
-        ([ordered]@{
-            rustc = 5244445300240561903
-            features = $Features
-            declared_features = '[]'
-            target = 10076695872926012870
-            profile = $ProfileId
-            path = 4336960977789350747
-            rustflags = @()
-            config = 9396254390672932401
-            compile_kind = 0
-        } | ConvertTo-Json -Compress)
+        '{"rustc":5244445300240561903,"features":' + (ConvertTo-Json -InputObject $Features -Compress) +
+        ',"declared_features":"[]","target":10076695872926012870,"profile":' + $ProfileId +
+        ',"path":4336960977789350747,"deps":[' + $depsJson + '],"rustflags":[],"config":9396254390672932401,"compile_kind":0}'
     }
     Set-Content -Path $jsonPath -Value $json
     [IO.FileInfo]::new($jsonPath).LastWriteTimeUtc = $WhenUtc
+    if ($MarkerHex) {
+        $markerPath = Join-Path $fp $Unit
+        Set-Content -Path $markerPath -Value $MarkerHex
+    }
+    if ($DepFileName) {
+        [IO.File]::WriteAllText((Join-Path $fp $DepFileName), $DepFileContent)
+    }
     if (-not $NoInvokedTimestamp) {
         $invPath = Join-Path $fp 'invoked.timestamp'
         Set-Content -Path $invPath -Value 'stamp'
         [IO.FileInfo]::new($invPath).LastWriteTimeUtc = $WhenUtc
     }
     foreach ($df in $DepFiles) {
-        $p = Join-Path $deps $df
+        $p = Join-Path $depsDir $df
         Set-Content -Path $p -Value $Hash
         [IO.FileInfo]::new($p).LastWriteTimeUtc = $WhenUtc
     }
@@ -252,6 +262,69 @@ Test-Case 'Prune-SeedTarget removes incremental dirs and superseded deps hashes 
     Assert-False (Test-Path (Join-Path $local '.fingerprint/pg-cli-1111111111111111')) 'stale fp dir removed'
     Assert-True (Test-Path (Join-Path $local '.fingerprint/pg-cli-2222222222222222')) 'fresh fp dir kept'
     Assert-True (Test-Path (Join-Path $local '.fingerprint/broken-bbbbbbbbbbbbbbbb')) 'unreadable fp dir kept'
+}
+
+Test-Case 'Prune-SeedTarget preserves transitive meta.deps (incl. high-bit u64), dep-* build refs, partial corrupt dirs, and strict-mode optional fields' {
+    $target = Join-Path $scratch ('prune-closure-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+    $local = Join-Path $target 'pg-test-local'
+    New-Item -ItemType Directory -Force -Path (Join-Path $local 'deps') | Out-Null
+
+    $oldTime = [DateTime]::new(2026, 12, 1, 0, 0, 0, [DateTimeKind]::Utc)
+    $newTime = [DateTime]::new(2026, 12, 19, 0, 0, 0, [DateTimeKind]::Utc)
+
+    # 2-hop transitive meta.deps closure with high-bit u64 (>= 2^63):
+    # Note the LE byte for high bit set is the LAST byte >= 0x80.
+    $hop2OldMarker = '01020304050607ff'
+    $hop2OldVal = Convert-MarkerHexToUInt64 -MarkerHex $hop2OldMarker
+    Assert-True ($hop2OldVal -ge ([uint64]1 -shl 63)) "test value has high bit set: $hop2OldVal"
+    Add-FakeUnit -ProfileDir $local -Pkg 'tempfile' -Hash '1010101010101010' -Unit 'lib-tempfile' -WhenUtc $oldTime -MarkerHex $hop2OldMarker -DepFiles @('libtempfile-1010101010101010.rlib')
+    Add-FakeUnit -ProfileDir $local -Pkg 'tempfile' -Hash '2020202020202020' -Unit 'lib-tempfile' -WhenUtc $newTime -MarkerHex 'aaaaaaaaaaaaaaaa' -DepFiles @('libtempfile-2020202020202020.rlib')
+    # Unused older version of tempfile should still be pruned.
+    Add-FakeUnit -ProfileDir $local -Pkg 'tempfile' -Hash '0909090909090909' -Unit 'lib-tempfile' -WhenUtc $oldTime -MarkerHex 'bbbbbbbbbbbbbbbb' -DepFiles @('libtempfile-0909090909090909.rlib')
+
+    $hop1OldMarker = '1122334455667788'
+    $hop1OldVal = Convert-MarkerHexToUInt64 -MarkerHex $hop1OldMarker
+    Add-FakeUnit -ProfileDir $local -Pkg 'pg-service' -Hash '3030303030303030' -Unit 'lib-pg_service' -WhenUtc $oldTime -MarkerHex $hop1OldMarker -Deps @($hop2OldVal) -DepFiles @('libpg_service-3030303030303030.rlib')
+    Add-FakeUnit -ProfileDir $local -Pkg 'pg-service' -Hash '4040404040404040' -Unit 'lib-pg_service' -WhenUtc $newTime -MarkerHex 'cccccccccccccccc' -DepFiles @('libpg_service-4040404040404040.rlib')
+
+    # Kept leaf references hop1-old via a different profile so it initially survives and pulls in hop1-old -> hop2-old.
+    Add-FakeUnit -ProfileDir $local -Pkg 'pg-cli' -Hash '5050505050505050' -Unit 'bin-pangloss' -WhenUtc $newTime -ProfileId 999 -Deps @($hop1OldVal) -DepFiles @('pangloss-5050505050505050')
+
+    # dep-* reference to build/<pkg>-<hash>/ keeps the older build-script fp dir (and its transitive meta.deps!).
+    $bsDepMarker = 'deadbeefcafeba99'
+    $bsDepVal = Convert-MarkerHexToUInt64 -MarkerHex $bsDepMarker
+    Add-FakeUnit -ProfileDir $local -Pkg 'cc' -Hash '6060606060606060' -Unit 'lib-cc' -WhenUtc $oldTime -MarkerHex $bsDepMarker -DepFiles @('libcc-6060606060606060.rlib')
+    Add-FakeUnit -ProfileDir $local -Pkg 'cc' -Hash '6161616161616161' -Unit 'lib-cc' -WhenUtc $newTime -MarkerHex 'dddddddddddddddd' -DepFiles @('libcc-6161616161616161.rlib')
+    Add-FakeUnit -ProfileDir $local -Pkg 'serde' -Hash '7070707070707070' -Unit 'run-build-script-build-script-build' -WhenUtc $oldTime -Deps @($bsDepVal) -DepFiles @('serde_bs-7070707070707070.d')
+    Add-FakeUnit -ProfileDir $local -Pkg 'serde' -Hash '7171717171717171' -Unit 'run-build-script-build-script-build' -WhenUtc $newTime -DepFiles @('serde_bs-7171717171717171.d')
+    Add-FakeUnit -ProfileDir $local -Pkg 'serde' -Hash '7272727272727272' -Unit 'lib-serde' -WhenUtc $newTime -DepFileName 'dep-lib-serde' -DepFileContent "/stable/rust/target/pg-test-local/build/serde-7070707070707070/out/private.rs`0" -DepFiles @('libserde-7272727272727272.rlib')
+
+    # Multi-JSON fp dir with 1 corrupt + 1 valid JSON goes strictly to unclassified and must NOT shadow the older valid hash.
+    Add-FakeUnit -ProfileDir $local -Pkg 'mixed' -Hash '8080808080808080' -Unit 'lib-mixed' -WhenUtc $oldTime -DepFiles @('libmixed-8080808080808080.rlib')
+    Add-FakeUnit -ProfileDir $local -Pkg 'mixed' -Hash '8181818181818181' -Unit 'lib-mixed' -WhenUtc $newTime -DepFiles @('libmixed-8181818181818181.rlib')
+    Set-Content -Path (Join-Path $local '.fingerprint/mixed-8181818181818181/corrupt.json') -Value '{ bad json'
+
+    # Minimal JSON omitting optional fields must not throw under Set-StrictMode -Version Latest.
+    Add-FakeUnit -ProfileDir $local -Pkg 'minimal' -Hash '9090909090909090' -Unit 'lib-minimal' -WhenUtc $oldTime -RawJson '{}' -DepFiles @('libminimal-9090909090909090.rlib')
+
+    # .rcgu.o / .rcgu.bc files must NOT be matched as crate hashes even if they contain a stale 16-hex hash.
+    Set-Content -Path (Join-Path $local 'deps/tempfile-0909090909090909.0123456789abcdef.rcgu.o') -Value 'obj'
+    Set-Content -Path (Join-Path $local 'deps/tempfile-0909090909090909.0123456789abcdef.rcgu.bc') -Value 'bc'
+
+    $summary = & { Set-StrictMode -Version Latest; Prune-SeedTarget -TargetPath $target }
+    Assert-Equal 1 $summary.DepsFilesRemoved 'only unreferenced tempfile-0909090909090909.rlib pruned'
+    Assert-Equal 1 $summary.FingerprintDirsRemoved 'only unreferenced tempfile-0909090909090909 fp dir pruned'
+
+    Assert-False (Test-Path (Join-Path $local 'deps/libtempfile-0909090909090909.rlib')) 'unreferenced old tempfile pruned'
+    foreach ($kept in 'libtempfile-1010101010101010.rlib', 'libtempfile-2020202020202020.rlib',
+        'libpg_service-3030303030303030.rlib', 'libpg_service-4040404040404040.rlib',
+        'pangloss-5050505050505050', 'libcc-6060606060606060.rlib', 'libcc-6161616161616161.rlib',
+        'serde_bs-7070707070707070.d', 'serde_bs-7171717171717171.d', 'libserde-7272727272727272.rlib',
+        'libmixed-8080808080808080.rlib', 'libmixed-8181818181818181.rlib',
+        'libminimal-9090909090909090.rlib',
+        'tempfile-0909090909090909.0123456789abcdef.rcgu.o', 'tempfile-0909090909090909.0123456789abcdef.rcgu.bc') {
+        Assert-True (Test-Path (Join-Path $local "deps/$kept")) "$kept preserved"
+    }
 }
 
 Test-Case 'pg-test-local disables incremental compilation and pg.ps1 sets CARGO_INCREMENTAL=0 under sccache' {
