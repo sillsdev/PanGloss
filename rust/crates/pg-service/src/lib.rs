@@ -28,6 +28,7 @@ mod held_word_lists;
 pub mod morpheme_stats;
 pub mod non_word_rules;
 pub mod ops;
+pub mod ranking;
 pub mod readings;
 pub mod resource_profile;
 pub mod rich_trace;

@@ -358,6 +358,8 @@ mod screen {
         bounds: &'a crate::bounds::Bounds,
         timeout: std::time::Duration,
     ) -> super::super::Search<'a> {
+        let scorer = crate::ranking::WeightedLinearScorer::default_static();
+        let signals = crate::ranking::SignalStore::empty_static();
         super::super::Search::new(
             session,
             0,
@@ -366,10 +368,8 @@ mod screen {
                 state: ScreenState::Used,
                 ball: true,
                 stage: None,
-                ranker: None,
-                weights: crate::suggest_weights::SuggestWeights::default_weights(),
-                min_edit: crate::cost_table::UNIT,
-                max_cost: None,
+                scorer,
+                signals,
             },
             web_time::Instant::now(),
             timeout,

@@ -7,6 +7,7 @@ use web_time::{Duration, Instant};
 
 use super::{pool_cut_reason, Costing, Search, SuggestionKind};
 use crate::candidates::{self, Alphabet, Candidate};
+use crate::ranking::{CandidateOrigin, SuggestFeatures};
 use crate::StopReason;
 
 impl Search<'_> {
@@ -75,7 +76,10 @@ impl Search<'_> {
         if !promoted.is_empty() {
             self.apply_lowered_edit1(&tier2.lowered);
             let mut skipped_promoted = false;
-            if self.ordered && self.ranker.is_none() && self.found.len() >= self.max {
+            if self.policy.stages_strictly_ordered
+                && !self.policy.has_dynamic_signals
+                && self.found.len() >= self.max
+            {
                 if let Some(kth_raw) = self
                     .found
                     .get(self.max - 1)
@@ -98,10 +102,10 @@ impl Search<'_> {
                 let ok = self.run_tier(promoted.into_iter(), true);
                 self.settle = None;
                 if !ok {
-                    if self.ordered {
+                    if self.policy.stages_strictly_ordered {
                         self.sort_edit1_found();
                     } else {
-                        self.found.sort_by_key(|s| s.cost_units);
+                        self.scorer.sort_suggest(&mut self.found);
                     }
                     if self.found.len() > self.max {
                         self.found.truncate(self.max);
@@ -116,7 +120,10 @@ impl Search<'_> {
 
         // Unless the weights keep the stages in order, a two-edit word may still rank among the first `max`, so edit-2 runs even with `max` edit-1 words in hand.
         let full = self.settle_edit1(&edit1.candidates, &mut tier2);
-        if (full && self.ordered) || self.done_before(2, true) || !tier2.peek_has_next() {
+        if (full && self.policy.stages_strictly_ordered)
+            || self.done_before(2, true)
+            || !tier2.peek_has_next()
+        {
             self.made = base_made + tier2.generated;
             self.note_tier2(&tier2);
             return;
@@ -146,14 +153,28 @@ impl Search<'_> {
             return;
         };
         let nfd = |word: &str| -> String { word.nfd().collect() };
+        let swapped = !self.swaps.is_empty();
         let mut tail = self.found.split_off(start);
         for s in &mut tail {
             if let Some(&c) = lowered.get(&nfd(&s.word)) {
-                s.base_cost_units = self.score(SuggestionKind::Edit, 1, c);
-                s.cost_units = self.scored(SuggestionKind::Edit, 1, c, s.penalty_units);
+                let score = self.scorer.rescore_suggest_with_penalty(
+                    &SuggestFeatures {
+                        word: &s.word,
+                        kind: SuggestionKind::Edit,
+                        edits: 1,
+                        raw_edit_cost_units: c,
+                        script_swapped: swapped,
+                        origin: CandidateOrigin::Grammar,
+                        readings: &[],
+                    },
+                    s.penalty_units,
+                    self.signals,
+                );
+                s.base_cost_units = score.base_cost_units;
+                s.cost_units = score.cost_units;
             }
         }
-        tail.sort_by_key(|a| (a.cost_units, nfd(&a.word)));
+        self.scorer.sort_costed_edit1(&mut tail);
         self.found.extend(tail);
     }
 
@@ -161,9 +182,8 @@ impl Search<'_> {
         let Some(start) = self.found.iter().position(|s| s.edits == 1) else {
             return;
         };
-        let nfd = |word: &str| -> String { word.nfd().collect() };
         let mut tail = self.found.split_off(start);
-        tail.sort_by_key(|a| (a.cost_units, nfd(&a.word)));
+        self.scorer.sort_costed_edit1(&mut tail);
         self.found.extend(tail);
     }
 
@@ -191,17 +211,31 @@ impl Search<'_> {
             return false;
         };
         let nfd = |word: &str| -> String { word.nfd().collect() };
+        let swapped = !self.swaps.is_empty();
         let mut tail = self.found.split_off(start);
-        if !tier2.lowered.is_empty() || self.ranker.is_some() {
+        if !tier2.lowered.is_empty() || self.policy.has_dynamic_signals {
             for s in &mut tail {
                 if let Some(&c) = tier2.lowered.get(&nfd(&s.word)) {
-                    s.base_cost_units = self.score(SuggestionKind::Edit, 1, c);
-                    s.cost_units = self.scored(SuggestionKind::Edit, 1, c, s.penalty_units);
+                    let score = self.scorer.rescore_suggest_with_penalty(
+                        &SuggestFeatures {
+                            word: &s.word,
+                            kind: SuggestionKind::Edit,
+                            edits: 1,
+                            raw_edit_cost_units: c,
+                            script_swapped: swapped,
+                            origin: CandidateOrigin::Grammar,
+                            readings: &[],
+                        },
+                        s.penalty_units,
+                        self.signals,
+                    );
+                    s.base_cost_units = score.base_cost_units;
+                    s.cost_units = score.cost_units;
                 }
             }
-            tail.sort_by_key(|a| (a.cost_units, nfd(&a.word)));
+            self.scorer.sort_costed_edit1(&mut tail);
         }
-        if !self.ordered {
+        if !self.policy.stages_strictly_ordered {
             self.found.extend(tail);
             return false;
         }

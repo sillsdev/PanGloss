@@ -17,6 +17,7 @@ use super::suggest_words;
 use crate::bounds::Bounds;
 use crate::cost_table::UNIT;
 use crate::envelope::{ErrorBody, ErrorCode};
+use crate::ranking::{CandidateScorer, SignalStore};
 use crate::{Source, StopReason};
 
 /// What the pack's search came to, before the group is made.
@@ -130,7 +131,7 @@ pub(super) fn search_dictionary(
     started: Instant,
     timeout: Duration,
     language: String,
-    weights: &crate::suggest_weights::SuggestWeights,
+    scorer: &dyn CandidateScorer,
 ) -> Result<SuggestGroup, ErrorBody> {
     let cap = request
         .max_edits
@@ -153,7 +154,7 @@ pub(super) fn search_dictionary(
                 verified: 0,
                 screened_out: 0,
                 candidates_made: 0,
-                weights: weights.used(),
+                weights: scorer.weights_used(),
                 screen: None,
             }
         };
@@ -209,7 +210,11 @@ pub(super) fn search_dictionary(
     found
         .suggestions
         .retain(|s| !super::check::never_offered(bounds, Some(&language), &s.word));
-    let (vouched, scan_cut) = suggest_words::scan(bounds, Some(&language), &word, cap, weights);
+    let signals = SignalStore::empty()
+        .with_word_lists(Some(bounds.lists()))
+        .with_spelling_marks(Some(bounds.marks()));
+    let (vouched, scan_cut) =
+        suggest_words::scan(bounds, Some(&language), &word, cap, scorer, &signals);
     let stop_reason = if suggest_words::prepend(&mut found.suggestions, &vouched, max) {
         stop_reason.or(Some(StopReason::MaxSuggestions))
     } else {

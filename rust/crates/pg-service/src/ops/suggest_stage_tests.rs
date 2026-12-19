@@ -186,6 +186,8 @@ fn a_partial_shows_grammar_words_only_and_the_final_adds_the_vouched_ones() {
 
 /// A search over the fixture grammar for at most `max` suggestions.
 fn search_of<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search<'a> {
+    let scorer = crate::ranking::WeightedLinearScorer::default_static();
+    let signals = crate::ranking::SignalStore::empty_static();
     Search {
         session,
         slot_idx: 0,
@@ -209,14 +211,10 @@ fn search_of<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search
         swaps: Vec::new(),
         stage: None,
         max_edits: 2,
-        ranker: None,
-        weights: crate::suggest_weights::SuggestWeights::default_weights(),
-        ordered: true,
-        floors: crate::suggest_weights::SuggestWeights::default_weights()
-            .stage_floors(crate::cost_table::UNIT),
+        scorer,
+        signals,
+        policy: crate::ranking::CandidateScorer::suggest_policy(scorer, signals),
         stage_now: 0,
-        max_cost: None,
-        penalty: 0,
         #[cfg(feature = "screen")]
         use_ball: false,
         #[cfg(feature = "screen")]

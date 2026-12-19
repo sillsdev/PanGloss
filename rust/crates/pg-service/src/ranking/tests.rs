@@ -1,0 +1,647 @@
+//! Unit tests proving exact score/tie-break parity and custom [`CandidateScorer`] swapability.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use pg_parse::{EngineConfig, SettleRank};
+use serde_json::json;
+
+use super::*;
+use crate::bounds::Bounds;
+use crate::cost_table::UNIT;
+use crate::morpheme_stats::{blended_penalty, count_texts, Training};
+use crate::ops::stems::{self, StemsBody, StemsRequest};
+use crate::ops::suggest::{self, SuggestRequest, SuggestWeightsUsed, Suggestion, SuggestionKind};
+use crate::suggest_weights::SuggestWeights;
+use crate::{CallCtx, CancelToken, Request, Session, Source};
+
+const DIACRITIC_XML: &str = include_str!("../../tests/data/suggest-diacritic.xml");
+const STEMS_GUESS_XML: &str = include_str!("../../tests/data/stems-guess.xml");
+const DEFAULT_TOML: &str = include_str!("../../weights/default.toml");
+
+fn suggestion_stub(
+    word: &str,
+    kind: SuggestionKind,
+    edits: u8,
+    cost_units: u64,
+    idx: u32,
+) -> Suggestion {
+    Suggestion {
+        word: word.to_string(),
+        kind,
+        edits,
+        changes: Vec::new(),
+        source: None,
+        cost_units,
+        base_cost_units: cost_units,
+        penalty_units: 0,
+        search_index: idx,
+        from_grammar: true,
+    }
+}
+
+#[test]
+fn default_scorer_matches_default_toml_formula_for_every_kind_tier_vouch_and_clamp() {
+    let weights = SuggestWeights::default_weights();
+    let scorer = WeightedLinearScorer::default_scorer();
+    let empty = SignalStore::empty();
+
+    let policy = scorer.suggest_policy(&empty);
+    assert!(policy.stages_strictly_ordered);
+    assert!(!policy.has_dynamic_signals);
+    assert_eq!(policy.stage_floors, weights.stage_floors(UNIT));
+    assert_eq!(scorer.weights_used(), weights.used());
+    assert!(!scorer.uses_document());
+    assert!(scorer.uses_word_shape_signals());
+    assert!(!scorer.wants_document_class_probabilities());
+    assert_eq!(scorer.flat_edit_costs(), None);
+
+    let zero_freq_toml = DEFAULT_TOML.replace("units_per_nat = 0.1", "units_per_nat = 0.0");
+    let zero_freq_scorer = WeightedLinearScorer::new(Arc::new(
+        SuggestWeights::from_text(&zero_freq_toml).unwrap(),
+    ));
+    assert!(!zero_freq_scorer.uses_word_shape_signals());
+    assert_eq!(scorer.cheapest_flat_edit(), weights.cheapest_flat_edit());
+    assert!(empty.cost_table().is_none());
+
+    for kind in [
+        SuggestionKind::Script,
+        SuggestionKind::Case,
+        SuggestionKind::Diacritic,
+        SuggestionKind::Edit,
+    ] {
+        for edits in 0..=2u8 {
+            for raw in [0u64, UNIT / 2, UNIT, 2 * UNIT] {
+                for swapped in [false, true] {
+                    let expected_base = weights.score(kind, edits, raw, swapped);
+                    let got = scorer.score_suggest(
+                        &SuggestFeatures {
+                            word: "fom",
+                            kind,
+                            edits,
+                            raw_edit_cost_units: raw,
+                            script_swapped: swapped,
+                            origin: CandidateOrigin::Grammar,
+                            readings: &[],
+                        },
+                        &empty,
+                    );
+                    assert_eq!(got.base_cost_units, expected_base);
+                    assert_eq!(got.penalty_units, 0);
+                    assert_eq!(got.cost_units, expected_base);
+
+                    // Verify clamping with max_cost and penalty preservation.
+                    let clamped_signals = SignalStore::empty().with_max_cost_units(Some(UNIT));
+                    let rescored = scorer.rescore_suggest_with_penalty(
+                        &SuggestFeatures {
+                            word: "fom",
+                            kind,
+                            edits,
+                            raw_edit_cost_units: raw,
+                            script_swapped: swapped,
+                            origin: CandidateOrigin::Grammar,
+                            readings: &[],
+                        },
+                        750,
+                        &clamped_signals,
+                    );
+                    assert_eq!(rescored.base_cost_units, expected_base);
+                    assert_eq!(rescored.penalty_units, 750);
+                    assert_eq!(
+                        rescored.cost_units,
+                        weights.clamp_penalty(expected_base, kind, edits, Some(UNIT), swapped, 750)
+                    );
+                }
+            }
+        }
+    }
+
+    for source in [Source::Wordlist, Source::Fieldworks] {
+        for (kind, edits) in [
+            (SuggestionKind::Case, 0),
+            (SuggestionKind::Diacritic, 0),
+            (SuggestionKind::Edit, 1),
+            (SuggestionKind::Edit, 2),
+        ] {
+            let expected = weights.vouched(kind, edits);
+            let got = scorer.score_suggest(
+                &SuggestFeatures {
+                    word: "Vom",
+                    kind,
+                    edits,
+                    raw_edit_cost_units: 999,
+                    script_swapped: false,
+                    origin: CandidateOrigin::Vouched(source),
+                    readings: &[],
+                },
+                &empty,
+            );
+            assert_eq!(
+                got,
+                SuggestScore {
+                    cost_units: expected,
+                    base_cost_units: expected,
+                    penalty_units: 0,
+                }
+            );
+        }
+    }
+
+    // `sort_suggest` preserves `search_index` on ties; `sort_costed_edit1` breaks ties by NFD word.
+    let mut items = vec![
+        suggestion_stub("zeta", SuggestionKind::Edit, 1, 1000, 0),
+        suggestion_stub("alpha", SuggestionKind::Edit, 1, 1000, 1),
+        suggestion_stub("beta", SuggestionKind::Case, 0, 0, 2),
+    ];
+    scorer.sort_suggest(&mut items);
+    let order: Vec<&str> = items.iter().map(|s| s.word.as_str()).collect();
+    assert_eq!(order, ["beta", "zeta", "alpha"]);
+
+    scorer.sort_costed_edit1(&mut items);
+    let costed_order: Vec<&str> = items.iter().map(|s| s.word.as_str()).collect();
+    assert_eq!(costed_order, ["beta", "alpha", "zeta"]);
+}
+
+#[test]
+fn default_scorer_matches_blended_penalty_and_rerank_parity() {
+    let session =
+        Session::open_hc_xml(DIACRITIC_XML, EngineConfig::cli().with_work_cap(5_000_000)).unwrap();
+    let texts: Vec<&[u8]> = ["fom", "fom", "fom", "vem"]
+        .into_iter()
+        .map(str::as_bytes)
+        .collect();
+    let stats = count_texts(&session, texts, 1).unwrap();
+    let training = Training::load(&session, &stats).unwrap();
+
+    let cancel = CancelToken::new();
+    let ctx = CallCtx {
+        cancel: &cancel,
+        marks: None,
+    };
+    let doc_req = Request::from_value(json!({
+        "id": "doc",
+        "op": "documentStats",
+        "documentId": "d1",
+        "replace": "vem vemid vemut",
+    }))
+    .unwrap();
+    crate::handle(&session, doc_req, &ctx);
+
+    let custom_toml = DEFAULT_TOML
+        .replace("document_weight = 0.0", "document_weight = 0.5")
+        .replace("units_per_nat = 0.1", "units_per_nat = 0.5");
+    let weights = Arc::new(SuggestWeights::from_text(&custom_toml).unwrap());
+    let scorer = WeightedLinearScorer::new(Arc::clone(&weights));
+
+    let (_owner, _cov, doc_shape) = {
+        let mut docs = session.documents().lock().unwrap();
+        docs.rank_snapshot("d1", &session, scorer.uses_document())
+            .unwrap()
+    };
+    let doc_shape = doc_shape.expect("live document shape built");
+    let bounds = Bounds::unbounded(&cancel);
+    let signals = suggest_signals(
+        &session,
+        0,
+        &bounds,
+        Some(&training),
+        Some(&doc_shape),
+        None,
+        Some(UNIT),
+        scorer.cheapest_flat_edit(),
+    );
+
+    let policy = scorer.suggest_policy(&signals);
+    assert!(policy.has_dynamic_signals);
+    assert!(!policy.stages_strictly_ordered);
+
+    let added = training.mapper().added_roots(&session);
+    for candidate in ["fom", "vem"] {
+        let verdict = session.check_word(candidate, &ctx);
+        let expected_penalty = blended_penalty(
+            training.mapper(),
+            Some(training.shape()),
+            Some(doc_shape.shape()),
+            verdict.structured.iter().filter(|a| !a.guessed),
+            &added,
+            &weights.frequency,
+        );
+        let expected_base = weights.score(SuggestionKind::Edit, 1, UNIT, false);
+        let expected_cost = weights.clamp_penalty(
+            expected_base,
+            SuggestionKind::Edit,
+            1,
+            Some(UNIT),
+            false,
+            expected_penalty,
+        );
+
+        let scored = scorer.score_suggest(
+            &SuggestFeatures {
+                word: candidate,
+                kind: SuggestionKind::Edit,
+                edits: 1,
+                raw_edit_cost_units: UNIT,
+                script_swapped: false,
+                origin: CandidateOrigin::Grammar,
+                readings: &verdict.structured,
+            },
+            &signals,
+        );
+        assert_eq!(scored.base_cost_units, expected_base);
+        assert_eq!(scored.penalty_units, expected_penalty);
+        assert_eq!(scored.cost_units, expected_cost);
+
+        let reranked = scorer.rerank_cached_suggest(
+            &CachedSuggestFeatures {
+                word: candidate,
+                kind: SuggestionKind::Edit,
+                edits: 1,
+                base_cost_units: expected_base,
+                script_swapped: false,
+                from_grammar: true,
+                readings: &verdict.structured,
+            },
+            &signals,
+        );
+        assert_eq!(reranked, scored);
+    }
+}
+
+#[test]
+fn default_scorer_matches_stems_formula_and_tie_breaks() {
+    let grammar = Arc::new(pg_grammar::load(STEMS_GUESS_XML).unwrap());
+    let session = Session::open(
+        grammar,
+        crate::GrammarSource {
+            semantic_hash: "ab".repeat(32),
+            writing_system_digest: None,
+        },
+        EngineConfig::cli().with_work_cap(5_000_000),
+        crate::LoadReport::default(),
+    );
+    let lexicon = session.lexicon().unwrap();
+    let signatures = lexicon.catalog().signatures();
+    assert_eq!(signatures.len(), 2);
+
+    let mut doc_probs = HashMap::new();
+    doc_probs.insert(signatures[0].id.as_str().to_string(), 0.1);
+    doc_probs.insert(signatures[1].id.as_str().to_string(), 0.9);
+
+    for doc_weight in [0.0, 0.5, 1.0] {
+        let weights = Arc::clone(SuggestWeights::default_weights());
+        let scorer = WeightedLinearScorer::with_stem_document_weight(weights, doc_weight);
+        let signals = stems_signals(lexicon, Some(&doc_probs));
+        let stem_scorer = scorer.prepare_stems(&signals);
+        let settle = SettleAdapter::new(stem_scorer.as_ref(), "da");
+
+        let shape = lexicon.stem_shape();
+        let w = &super::weighted_linear::StemWeights::FIXED;
+        let total: f64 = signatures.iter().map(|s| s.entry_count as f64).sum();
+        let spread = 0.5 * signatures.len() as f64;
+        let roots = shape.roots() as f64;
+        let earned = roots / (roots + w.shape_half_roots);
+        let morpheme_w = w.morpheme + w.few_roots_morpheme * (1.0 - earned).powi(2);
+        let shape_w = w.shape * earned;
+
+        for sig in signatures {
+            let p_base = (sig.entry_count as f64 + 0.5) / (total + spread);
+            let p = if doc_weight > 0.0 {
+                (1.0 - doc_weight) * p_base + doc_weight * doc_probs[sig.id.as_str()]
+            } else {
+                p_base
+            };
+            let class_cost = -p.ln();
+            let expected_score =
+                morpheme_w * 1.0 + w.class * class_cost + shape_w * shape.cost("da") + w.whole_word;
+            let got_score = settle.score("da", &format!("wild:{}", sig.id.as_str()), 1);
+            assert!(
+                (got_score - expected_score).abs() < 1e-12,
+                "doc_weight={doc_weight} got={got_score} want={expected_score}"
+            );
+
+            let stem_cost = shape.cost("d");
+            let expected_order = morpheme_w * 2.0
+                + w.class * class_cost
+                + shape_w * (w.order_shape * stem_cost + w.order_per_char * stem_cost);
+            let got_order = settle.order("d", &format!("wild:{}", sig.id.as_str()), 2);
+            assert!((got_order - expected_order).abs() < 1e-12);
+            let got_two_morph_score = settle.score("d", &format!("wild:{}", sig.id.as_str()), 2);
+            assert!(settle.lower_bound(1) <= got_score + 1e-12);
+            assert!(settle.lower_bound(2) <= got_two_morph_score + 1e-12);
+            assert!(settle.order_bound(2) <= got_order + 1e-12);
+        }
+
+        // Deterministic tie-breaking: score first, then class_id, then stem.
+        assert_eq!(
+            stem_scorer.cmp_rows((1.0, "sig_a", "z"), (1.0, "sig_b", "a")),
+            std::cmp::Ordering::Less
+        );
+        assert_eq!(
+            stem_scorer.cmp_rows((1.0, "sig_a", "a"), (1.0, "sig_a", "b")),
+            std::cmp::Ordering::Less
+        );
+    }
+}
+
+/// Prototype scorer rewarding live open-document probabilities and left-context prediction priors.
+struct DocumentBoostedScorer {
+    preferred_word_for_context: &'static str,
+}
+
+impl CandidateScorer for DocumentBoostedScorer {
+    fn weights_used(&self) -> SuggestWeightsUsed {
+        SuggestWeightsUsed {
+            language: "custom-doc-boost".to_string(),
+            sha: "0".repeat(64),
+        }
+    }
+
+    fn uses_document(&self) -> bool {
+        true
+    }
+
+    fn wants_document_class_probabilities(&self) -> bool {
+        true
+    }
+
+    fn suggest_policy(&self, _signals: &SignalStore<'_>) -> SuggestSearchPolicy {
+        SuggestSearchPolicy {
+            stages_strictly_ordered: false,
+            has_dynamic_signals: true,
+            stage_floors: [0, 0, 0],
+        }
+    }
+
+    fn score_suggest(
+        &self,
+        features: &SuggestFeatures<'_>,
+        signals: &SignalStore<'_>,
+    ) -> SuggestScore {
+        let base = u64::from(features.edits) * UNIT;
+        // Strongly reward candidates attested in the live open document (lower cost_units).
+        let doc_prob = signals
+            .word_probabilities(features.readings)
+            .and_then(|(_, p_doc)| p_doc)
+            .unwrap_or(0.0);
+        let boost = (doc_prob * 500.0).round().min(base as f64) as u64;
+        SuggestScore {
+            cost_units: base.saturating_sub(boost),
+            base_cost_units: base,
+            penalty_units: 0,
+        }
+    }
+
+    fn rescore_suggest_with_penalty(
+        &self,
+        features: &SuggestFeatures<'_>,
+        penalty_units: u64,
+        _signals: &SignalStore<'_>,
+    ) -> SuggestScore {
+        let base = features.raw_edit_cost_units;
+        SuggestScore {
+            cost_units: base.saturating_add(penalty_units),
+            base_cost_units: base,
+            penalty_units,
+        }
+    }
+
+    fn rerank_cached_suggest(
+        &self,
+        cached: &CachedSuggestFeatures<'_>,
+        signals: &SignalStore<'_>,
+    ) -> SuggestScore {
+        let doc_prob = signals
+            .word_probabilities(cached.readings)
+            .and_then(|(_, p_doc)| p_doc)
+            .unwrap_or(0.0);
+        let boost = (doc_prob * 500.0)
+            .round()
+            .min(cached.base_cost_units as f64) as u64;
+        SuggestScore {
+            cost_units: cached.base_cost_units.saturating_sub(boost),
+            base_cost_units: cached.base_cost_units,
+            penalty_units: 0,
+        }
+    }
+
+    fn prepare_stems<'a>(&'a self, signals: &'a SignalStore<'a>) -> Box<dyn StemScorer + 'a> {
+        Box::new(DocPriorityStemScorer {
+            _owner: self,
+            doc_probs: signals.doc_class_probs(),
+        })
+    }
+
+    fn score_predict(&self, features: &PredictFeatures<'_>, signals: &SignalStore<'_>) -> u64 {
+        let context_bonus = if signals
+            .context()
+            .left_context
+            .last()
+            .copied()
+            .is_some_and(|prev| prev == "prefix-trigger")
+            && features.word == self.preferred_word_for_context
+        {
+            400
+        } else {
+            signals
+                .context()
+                .extra
+                .and_then(|src| src.feature(features.word))
+                .map_or(0, |score| score.round() as u64)
+        };
+        features.model_cost_units.saturating_sub(context_bonus)
+    }
+}
+
+struct DocPriorityStemScorer<'a> {
+    _owner: &'a DocumentBoostedScorer,
+    doc_probs: Option<&'a HashMap<String, f64>>,
+}
+
+impl StemScorer for DocPriorityStemScorer<'_> {
+    fn score_row(&self, features: &StemFeatures<'_>) -> f64 {
+        let p_doc = self
+            .doc_probs
+            .and_then(|probs| probs.get(features.class_id).copied())
+            .unwrap_or(0.0);
+        features.morphemes as f64 * 10.0 - p_doc * 50.0
+    }
+
+    fn order_row(&self, features: &StemFeatures<'_>) -> f64 {
+        self.score_row(features)
+    }
+
+    fn order_bound(&self, floor_morphemes: usize) -> f64 {
+        floor_morphemes as f64 * 10.0 - 50.0
+    }
+
+    fn lower_bound(&self, floor_morphemes: usize) -> f64 {
+        floor_morphemes as f64 * 10.0 - 50.0
+    }
+}
+
+struct StaticContextSource(HashMap<String, f64>);
+
+impl ContextSignalSource for StaticContextSource {
+    fn feature(&self, key: &str) -> Option<f64> {
+        self.0.get(key).copied()
+    }
+}
+
+#[test]
+fn custom_scorer_swaps_suggest_stems_and_predict_without_touching_ops_or_session() {
+    let custom_scorer = DocumentBoostedScorer {
+        preferred_word_for_context: "fomes",
+    };
+
+    // 1. `suggest` swapability: live document has `vem` while training favors `fom`.
+    let session =
+        Session::open_hc_xml(DIACRITIC_XML, EngineConfig::cli().with_work_cap(5_000_000)).unwrap();
+    let cancel = CancelToken::new();
+    let ctx = CallCtx {
+        cancel: &cancel,
+        marks: None,
+    };
+    let stats = count_texts(
+        &session,
+        ["fom", "fom", "fom", "fom", "vem"]
+            .into_iter()
+            .map(str::as_bytes),
+        1,
+    )
+    .unwrap();
+    let training = Training::load(&session, &stats).unwrap();
+    let doc_req = Request::from_value(json!({
+        "id": "d",
+        "op": "documentStats",
+        "documentId": "doc1",
+        "replace": "vem vemid vemut vemon",
+    }))
+    .unwrap();
+    crate::handle(&session, doc_req, &ctx);
+    let (_owner, _cov, doc_shape) = {
+        let mut docs = session.documents().lock().unwrap();
+        docs.rank_snapshot("doc1", &session, true).unwrap()
+    };
+    let doc_shape = doc_shape.expect("live doc shape");
+    let bounds = Bounds::unbounded(&cancel);
+    let req: SuggestRequest =
+        serde_json::from_value(json!({"word": "vom", "maxEdits": 1})).unwrap();
+
+    let default_group = suggest::run_grammar_with_scorer(
+        &session,
+        0,
+        &req,
+        &bounds,
+        Some(&training),
+        Some(&doc_shape),
+        &WeightedLinearScorer::default_scorer(),
+    )
+    .unwrap();
+    assert_eq!(default_group.suggestions[0].word, "fom");
+
+    let custom_group = suggest::run_grammar_with_scorer(
+        &session,
+        0,
+        &req,
+        &bounds,
+        Some(&training),
+        Some(&doc_shape),
+        &custom_scorer,
+    )
+    .unwrap();
+    assert_eq!(custom_group.weights.language, "custom-doc-boost");
+    assert_eq!(custom_group.suggestions[0].word, "vem");
+    assert!(custom_group.suggestions[0].cost_units < custom_group.suggestions[1].cost_units);
+
+    // 2. `stems` swapability: live document counts flip class order through `run_slot_with_scorer`.
+    let stems_grammar = Arc::new(pg_grammar::load(STEMS_GUESS_XML).unwrap());
+    let stems_session = Session::open(
+        stems_grammar,
+        crate::GrammarSource {
+            semantic_hash: "ab".repeat(32),
+            writing_system_digest: None,
+        },
+        EngineConfig::cli().with_work_cap(5_000_000),
+        crate::LoadReport::default(),
+    );
+    let stems_req: StemsRequest = serde_json::from_value(json!({"words": ["da"]})).unwrap();
+    let base_body = stems::run_slot_with_scorer(
+        &stems_session,
+        0,
+        &stems_req,
+        &bounds,
+        &WeightedLinearScorer::default_scorer(),
+    )
+    .unwrap();
+    let classes_of = |body: StemsBody| -> Vec<String> {
+        let StemsBody::Proposals(batch) = body else {
+            panic!("expected proposals");
+        };
+        batch.results[0].choices[0]
+            .classes
+            .iter()
+            .map(|c| c.signature.pos.as_ref().unwrap().label.clone())
+            .collect()
+    };
+    let base_classes = classes_of(base_body);
+    let second_pos = base_classes[1].clone();
+    let doc_text = if second_pos == "N" { "ga gad" } else { "gd" };
+    let ds_req = Request::from_value(json!({
+        "id": "ds",
+        "op": "documentStats",
+        "documentId": "stems-doc",
+        "replace": doc_text,
+    }))
+    .unwrap();
+    crate::handle(&stems_session, ds_req, &ctx);
+
+    let stems_doc_req: StemsRequest =
+        serde_json::from_value(json!({"words": ["da"], "documentId": "stems-doc"})).unwrap();
+    let custom_body =
+        stems::run_slot_with_scorer(&stems_session, 0, &stems_doc_req, &bounds, &custom_scorer)
+            .unwrap();
+    let custom_classes = classes_of(custom_body);
+    assert_eq!(custom_classes[0], second_pos);
+
+    // 3. `predict` swapability: context hook reorders prefix completions cleanly.
+    let extra = StaticContextSource(HashMap::from([("fomid".to_string(), 100.0)]));
+    let left = ["prefix-trigger"];
+    let pred_signals = SignalStore::empty().with_context(ContextSignals {
+        left_context: &left,
+        prefix: Some("fom"),
+        priors: None,
+        extra: Some(&extra),
+    });
+    let mut predictions = [
+        (
+            "fomid",
+            custom_scorer.score_predict(
+                &PredictFeatures {
+                    word: "fomid",
+                    prefix: "fom",
+                    readings: &[],
+                    model_cost_units: 1000,
+                },
+                &pred_signals,
+            ),
+        ),
+        (
+            "fomes",
+            custom_scorer.score_predict(
+                &PredictFeatures {
+                    word: "fomes",
+                    prefix: "fom",
+                    readings: &[],
+                    model_cost_units: 1100,
+                },
+                &pred_signals,
+            ),
+        ),
+    ];
+    predictions.sort_by_key(|(_, cost)| *cost);
+    assert_eq!(predictions[0].0, "fomes");
+    assert_eq!(predictions[0].1, 700);
+    assert_eq!(predictions[1].0, "fomid");
+    assert_eq!(predictions[1].1, 900);
+}
