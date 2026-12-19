@@ -288,6 +288,26 @@ pub fn handle_parse(
     .map_err(|error| error.with_id(id.to_string()))
 }
 
+/// [`handle_parse`] with the rule-trace tree rendered as indented text (for `pangloss parse --trace`).
+pub fn handle_parse_text_trace(
+    session: &Session,
+    id: &str,
+    request: ops::parse::ParseRequest,
+    limits: Option<Limits>,
+    ctx: &CallCtx<'_>,
+) -> Result<ops::parse::ParseParts, ErrorBody> {
+    bounded(
+        session,
+        id,
+        (limits.as_ref(), None),
+        ctx,
+        ops::parse::PANICKED,
+        None,
+        |bounds| ops::parse::run_text_trace(session, request, bounds),
+    )
+    .map_err(|error| error.with_id(id.to_string()))
+}
+
 /// Runs `op` registered under `id`, within the session's ceilings, with a panic turned into an `internal` error.
 fn bounded<T>(
     session: &Session,
