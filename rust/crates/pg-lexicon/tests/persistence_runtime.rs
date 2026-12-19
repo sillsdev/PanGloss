@@ -537,6 +537,106 @@ fn the_wildcard_morpher_shares_the_base_rule_cache_once_per_revision() {
     assert!(!new_wild.shares_rule_cache_with(&wild));
 }
 
+#[test]
+fn shared_base_morpher_reuses_rule_cache_across_revisions_and_previews() {
+    let grammar = Arc::new(pg_grammar::load(XML).unwrap());
+    let policy = pg_parse::EngineConfig::browser();
+    let base = Arc::new(policy.build(Arc::clone(&grammar)));
+    let shared = SuppliedLexiconRuntime::with_policy(Arc::clone(&grammar), XML, policy)
+        .unwrap()
+        .sharing_rule_cache_with(Arc::clone(&base));
+    let unshared = SuppliedLexiconRuntime::with_policy(Arc::clone(&grammar), XML, policy).unwrap();
+
+    let sig = shared.catalog().signatures()[0].id.clone();
+    let snap0 = shared.snapshot();
+    assert!(shared.morpher(&snap0).shares_rule_cache_with(&base));
+    assert!(shared
+        .wildcard_morpher(10)
+        .unwrap()
+        .shares_rule_cache_with(&base));
+    let preview_before = shared
+        .preview_morpher(&[PreviewCandidate {
+            stem: "b",
+            signatures: std::slice::from_ref(&sig),
+        }])
+        .unwrap();
+    assert!(preview_before.shares_rule_cache_with(&base));
+    let unshared_preview_before = unshared
+        .preview_morpher(&[PreviewCandidate {
+            stem: "b",
+            signatures: std::slice::from_ref(&sig),
+        }])
+        .unwrap();
+
+    add_b(&shared).unwrap();
+    unshared.import_document(shared.export_document()).unwrap();
+    let snap1 = shared.snapshot();
+    let unshared_snap1 = unshared.snapshot();
+    assert!(shared.morpher(&snap1).shares_rule_cache_with(&base));
+    assert!(shared
+        .wildcard_morpher(10)
+        .unwrap()
+        .shares_rule_cache_with(&base));
+    let preview_after = shared
+        .preview_morpher(&[PreviewCandidate {
+            stem: "b",
+            signatures: std::slice::from_ref(&sig),
+        }])
+        .unwrap();
+    assert!(preview_after.shares_rule_cache_with(&base));
+    let outcome_key = |o: pg_parse::ParseOutcome| {
+        (
+            o.analyses,
+            o.structured,
+            o.capped,
+            o.capture_capped,
+            o.word_mem_capped,
+            o.invalid_shape,
+            o.work_steps,
+            o.timed_out,
+            o.guessed,
+            o.candidates_generated,
+        )
+    };
+    for word in ["a", "b", "bb"] {
+        assert_eq!(
+            outcome_key(shared.morpher(&snap1).parse_word(word)),
+            outcome_key(unshared.morpher(&unshared_snap1).parse_word(word))
+        );
+    }
+    assert_eq!(
+        outcome_key(preview_before.parse_word("b")),
+        outcome_key(unshared_preview_before.parse_word("b"))
+    );
+    assert_eq!(
+        outcome_key(preview_after.parse_word("b")),
+        outcome_key(
+            unshared
+                .preview_morpher(&[PreviewCandidate {
+                    stem: "b",
+                    signatures: std::slice::from_ref(&sig),
+                }])
+                .unwrap()
+                .parse_word("b")
+        )
+    );
+
+    // Mismatched cache switches are ignored rather than silently sharing the wrong cache.
+    let alt_policy =
+        pg_parse::EngineConfig::browser().with_switches(pg_parse::engine_config::EngineSwitches {
+            mpr_pair_gate: false,
+            ..pg_parse::engine_config::EngineSwitches::production()
+        });
+    let mismatched = SuppliedLexiconRuntime::with_policy(Arc::clone(&grammar), XML, alt_policy)
+        .unwrap()
+        .sharing_rule_cache_with(Arc::clone(&base));
+    let snap_m = mismatched.snapshot();
+    assert!(!mismatched.morpher(&snap_m).shares_rule_cache_with(&base));
+    assert!(mismatched
+        .morpher(&snap_m)
+        .matches_rule_cache_switches(&alt_policy.switches));
+}
+
 fn preview_root_of(analysis: &pg_parse::WordAnalysis) -> SignatureId {
     preview_root(analysis.supplied_root.as_ref().unwrap())
         .unwrap()

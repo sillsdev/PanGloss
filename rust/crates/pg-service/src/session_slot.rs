@@ -1,22 +1,18 @@
-//! Per-grammar slots, language binding, multi-grammar identity hashes, and `ready.grammars` entries.
+//! Per-grammar identity hashes, language binding, segmentation, and `ready.grammars` entries.
 
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::Arc;
 
 use pg_analyzer::{DictionaryPack, SegmentationProfile};
 use pg_grammar::model::Grammar;
-use pg_grammar::stats_identity::StatsIdentityCatalog;
-use pg_lexicon::{Revision, StructuredError, SuppliedLexiconRuntime};
-use pg_parse::{EngineConfig, Morpher, ParseOptions};
+use pg_parse::EngineConfig;
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::envelope::{ErrorBody, ErrorCode, Limits};
-use crate::feature_abbr::FeatureAbbreviations;
+use crate::grammar_runtime::GrammarRuntime;
 use crate::rich_trace::TraceMetadata;
-use crate::session::{
-    Engine, GrammarIdParts, GrammarSource, LoadReport, LoadTiming, ParseView, WritingSystems,
-};
+use crate::session::{GrammarIdParts, GrammarSource, LoadReport, LoadTiming, WritingSystems};
 
 /// One grammar supplied to [`crate::Session::open_multi`].
 pub struct GrammarInput {
@@ -138,242 +134,8 @@ pub(crate) fn compute_bound_languages(
     out
 }
 
-/// Immutable (plus lazily initialized) state owned by one grammar slot inside a [`crate::Session`].
-pub(crate) struct GrammarSlot {
-    pub(crate) grammar: Arc<Grammar>,
-    pub(crate) morpher: OnceLock<Arc<Morpher>>,
-    pub(crate) lexicon: OnceLock<Result<SuppliedLexiconRuntime, StructuredError>>,
-    pub(crate) lexicon_source: String,
-    pub(crate) training: RwLock<Option<Arc<crate::morpheme_stats::Training>>>,
-    pub(crate) config: EngineConfig,
-    pub(crate) opts: ParseOptions,
-    pub(crate) report: LoadReport,
-    pub(crate) script_inventory: OnceLock<crate::script::Inventory>,
-    /// Static grammar lexicon trigrams (root allomorphs + affix shapes, never SuppliedRoots).
-    pub(crate) static_ngrams: OnceLock<pg_analyzer::NgramProfile>,
-    #[cfg(not(test))]
-    pub(crate) alphabet: OnceLock<crate::candidates::Alphabet>,
-    pub(crate) identities: OnceLock<StatsIdentityCatalog>,
-    pub(crate) feature_abbreviations: FeatureAbbreviations,
-    pub(crate) lexicon_search_rows: OnceLock<Vec<crate::ops::lexicon_search::IndexedRow>>,
-    pub(crate) grammar_id_parts: GrammarIdParts,
-    pub(crate) grammar_id: String,
-    pub(crate) config_hash: String,
-    pub(crate) static_inputs_hash: String,
-    pub(crate) segmentation: Segmentation,
-    pub(crate) bound_languages: Vec<String>,
-    #[cfg(feature = "screen-runtime")]
-    pub(crate) screens: Arc<crate::screen::builds::ScreenBuilds>,
-}
-
-impl GrammarSlot {
-    pub(crate) fn new(input: GrammarInput, engine: &Engine, ceilings: &Limits) -> Self {
-        let GrammarInput {
-            grammar,
-            source,
-            config,
-            report,
-            language_override,
-        } = input;
-        let grammar_id_parts = GrammarIdParts::new(&source, engine);
-        let guess_roots = config.guess.unwrap_or(grammar.guess_roots);
-        let identity = ConfigIdentity {
-            limits: ceilings,
-            guess_roots,
-            remove_redundant_deletion_unapplications: config.redundant_deletions.unwrap_or(true),
-            engine_overrides: config.identity_overrides(),
-            dictionaries: Vec::new(),
-        };
-        let segmentation = Segmentation::new(&report.metadata, language_override.as_deref());
-        let bound_languages =
-            compute_bound_languages(&report.metadata, language_override.as_deref());
-        let config_hash = hash_config(&identity);
-        let grammar_id = grammar_id_parts.id();
-        let feature_abbreviations = FeatureAbbreviations::for_grammar(&grammar);
-        let static_inputs_hash = compute_static_inputs_hash(
-            &grammar_id,
-            &config_hash,
-            &segmentation,
-            &report.metadata,
-            &[],
-        );
-        #[cfg(feature = "screen-runtime")]
-        let screens = crate::screen::builds::ScreenBuilds::new(
-            Arc::clone(&grammar),
-            crate::screen::BuildLimits::default().bytes,
-        );
-        Self {
-            opts: ParseOptions::default().with_guess_root(guess_roots),
-            grammar,
-            morpher: OnceLock::new(),
-            lexicon: OnceLock::new(),
-            lexicon_source: source.semantic_hash,
-            training: RwLock::new(None),
-            config,
-            report,
-            script_inventory: OnceLock::new(),
-            static_ngrams: OnceLock::new(),
-            #[cfg(not(test))]
-            alphabet: OnceLock::new(),
-            identities: OnceLock::new(),
-            feature_abbreviations,
-            lexicon_search_rows: OnceLock::new(),
-            grammar_id,
-            grammar_id_parts,
-            config_hash,
-            static_inputs_hash,
-            segmentation,
-            bound_languages,
-            #[cfg(feature = "screen-runtime")]
-            screens,
-        }
-    }
-
-    pub(crate) fn matches_language(&self, tag: &str) -> bool {
-        self.bound_languages
-            .iter()
-            .any(|lang| lang.eq_ignore_ascii_case(tag))
-    }
-
-    pub(crate) fn matched_language(&self, tag: &str) -> Option<&str> {
-        self.bound_languages
-            .iter()
-            .find(|lang| lang.eq_ignore_ascii_case(tag))
-            .map(String::as_str)
-    }
-
-    pub(crate) fn grammar_morpher(&self) -> &Arc<Morpher> {
-        self.morpher
-            .get_or_init(|| Arc::new(self.config.build(Arc::clone(&self.grammar))))
-    }
-
-    pub(crate) fn lexicon(&self) -> Result<&SuppliedLexiconRuntime, StructuredError> {
-        self.lexicon
-            .get_or_init(|| {
-                SuppliedLexiconRuntime::with_policy(
-                    Arc::clone(&self.grammar),
-                    &self.lexicon_source,
-                    self.config,
-                )
-            })
-            .as_ref()
-            .map_err(Clone::clone)
-    }
-
-    pub(crate) fn lexicon_revision(&self) -> Revision {
-        if let Some(Ok(lexicon)) = self.lexicon.get() {
-            return lexicon.snapshot().revision().clone();
-        }
-        Revision::initial()
-    }
-
-    pub(crate) fn lexicon_content_hash(&self) -> String {
-        match self.lexicon.get() {
-            Some(Ok(lexicon)) => lexicon.snapshot().active_content_hash().to_string(),
-            _ => pg_lexicon::empty_active_content_hash().to_string(),
-        }
-    }
-
-    pub(crate) fn parse_view(&self) -> ParseView {
-        if let Some(Ok(lexicon)) = self.lexicon.get() {
-            let snapshot = lexicon.snapshot();
-            let morpher = if snapshot.has_roots() {
-                lexicon.morpher(&snapshot)
-            } else {
-                Arc::clone(self.grammar_morpher())
-            };
-            let overridden = pg_lexicon::active_override_ids(snapshot.entries());
-            return ParseView {
-                revision: snapshot.revision().clone(),
-                morpher,
-                overridden,
-                lexicon_hash: snapshot.active_content_hash().to_string(),
-            };
-        }
-        ParseView {
-            revision: Revision::initial(),
-            morpher: Arc::clone(self.grammar_morpher()),
-            overridden: Vec::new(),
-            lexicon_hash: pg_lexicon::empty_active_content_hash().to_string(),
-        }
-    }
-
-    pub(crate) fn lexicon_snapshot(&self) -> Option<Arc<pg_lexicon::LexiconSnapshot>> {
-        let Some(Ok(lexicon)) = self.lexicon.get() else {
-            return None;
-        };
-        let snapshot = lexicon.snapshot();
-        snapshot.has_roots().then_some(snapshot)
-    }
-
-    pub(crate) fn diagnostics(&self) -> Value {
-        if self.report.diagnostics.is_null() {
-            Value::Array(Vec::new())
-        } else {
-            self.report.diagnostics.clone()
-        }
-    }
-
-    pub(crate) fn training(&self) -> Option<Arc<crate::morpheme_stats::Training>> {
-        self.training
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    }
-
-    pub(crate) fn replace_training(
-        &self,
-        training: Option<crate::morpheme_stats::Training>,
-    ) -> bool {
-        let mut held = self
-            .training
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let new = training.map(Arc::new);
-        let changed = match (&*held, &new) {
-            (None, None) => false,
-            (Some(a), Some(b)) => **a != **b,
-            _ => true,
-        };
-        if changed {
-            *held = new;
-        }
-        changed
-    }
-
-    pub(crate) fn entry(
-        &self,
-        default: bool,
-        marks: &crate::SpellingMarks,
-        lists: &crate::HeldWordLists,
-        has_script_inventory: bool,
-        text_policy_sha256: Option<&str>,
-    ) -> GrammarEntry {
-        let inputs_stamp = compute_slot_inputs_stamp(
-            &self.static_inputs_hash,
-            &self.bound_languages,
-            marks,
-            lists,
-            &self.lexicon_content_hash(),
-            text_policy_sha256,
-        );
-        GrammarEntry {
-            grammar_id: self.grammar_id.clone(),
-            grammar_id_parts: self.grammar_id_parts.clone(),
-            languages: self.bound_languages.clone(),
-            default: default.then_some(true),
-            config_hash: self.config_hash.clone(),
-            inputs_stamp,
-            writing_systems: WritingSystems::from_metadata(&self.report.metadata),
-            has_script_inventory,
-            diagnostics: self.diagnostics(),
-            timing: self.report.timing,
-        }
-    }
-}
-
 /// Validates ADR 0020 uniqueness; refuses unlabelled grammars when `grammars.len() > 1`.
-pub(crate) fn validate_grammar_bindings(grammars: &[GrammarSlot]) -> Result<(), ErrorBody> {
+pub(crate) fn validate_grammar_bindings(grammars: &[GrammarRuntime]) -> Result<(), ErrorBody> {
     if grammars.is_empty() {
         return Err(ErrorBody::new(
             ErrorCode::BadRequest,
@@ -462,7 +224,7 @@ pub(crate) fn hash_config(identity: &ConfigIdentity<'_>) -> String {
 
 pub(crate) fn hash_session_config(
     ceilings: &Limits,
-    grammars: &[GrammarSlot],
+    grammars: &[GrammarRuntime],
     dictionaries: &[DictionaryPack],
 ) -> String {
     if grammars.len() == 1 {
@@ -558,7 +320,7 @@ struct MultiStaticCheckInputs<'a> {
 
 pub(crate) fn compute_session_static_inputs_hash(
     config_hash: &str,
-    grammars: &[GrammarSlot],
+    grammars: &[GrammarRuntime],
     dictionaries: &[DictionaryPack],
 ) -> String {
     if grammars.len() == 1 {

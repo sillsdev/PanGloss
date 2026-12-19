@@ -302,8 +302,8 @@ pub(crate) fn run_slot(
 ) -> Result<LexiconSearchAnswer, ErrorBody> {
     let has_cost_table = request.cost_table.is_some();
     let compiled_table = match &request.cost_table {
-        Some(wire) => wire
-            .compiled()
+        Some(wire) => session
+            .cost_table_of(slot_idx, wire)
             .map_err(|msg| ErrorBody::new(crate::envelope::ErrorCode::BadRequest, msg))?,
         None => std::sync::Arc::new(CostTable::flat([cost_table::UNIT; 4])),
     };

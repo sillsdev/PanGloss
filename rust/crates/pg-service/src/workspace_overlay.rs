@@ -1,0 +1,504 @@
+//! Mutable per-workspace overlay state separated from immutable [`crate::grammar_runtime::GrammarRuntime`].
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+
+use pg_lexicon::{Revision, StructuredError, SuppliedLexiconRuntime};
+
+use crate::envelope::ErrorBody;
+use crate::grammar_runtime::GrammarRuntime;
+use crate::session::ParseView;
+
+/// Mutable overlay state scoped to one grammar slot (lexicon overlay and training counts).
+#[derive(Default)]
+pub(crate) struct SlotOverlay {
+    lexicon: OnceLock<Result<SuppliedLexiconRuntime, StructuredError>>,
+    training: RwLock<Option<Arc<crate::morpheme_stats::Training>>>,
+}
+
+impl SlotOverlay {
+    fn lexicon(
+        &self,
+        runtime: &GrammarRuntime,
+    ) -> Result<&SuppliedLexiconRuntime, StructuredError> {
+        self.lexicon
+            .get_or_init(|| {
+                SuppliedLexiconRuntime::with_policy(
+                    Arc::clone(&runtime.grammar),
+                    &runtime.lexicon_source,
+                    runtime.config,
+                )
+                .map(|rt| rt.sharing_rule_cache_with(Arc::clone(runtime.grammar_morpher())))
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    fn lexicon_revision(&self) -> Revision {
+        if let Some(Ok(lexicon)) = self.lexicon.get() {
+            return lexicon.snapshot().revision().clone();
+        }
+        Revision::initial()
+    }
+
+    fn lexicon_content_hash(&self) -> String {
+        match self.lexicon.get() {
+            Some(Ok(lexicon)) => lexicon.snapshot().active_content_hash().to_string(),
+            _ => pg_lexicon::empty_active_content_hash().to_string(),
+        }
+    }
+
+    fn lexicon_snapshot(&self) -> Option<Arc<pg_lexicon::LexiconSnapshot>> {
+        let Some(Ok(lexicon)) = self.lexicon.get() else {
+            return None;
+        };
+        let snapshot = lexicon.snapshot();
+        snapshot.has_roots().then_some(snapshot)
+    }
+
+    fn parse_view(&self, runtime: &GrammarRuntime) -> ParseView {
+        if let Some(Ok(lexicon)) = self.lexicon.get() {
+            let snapshot = lexicon.snapshot();
+            let morpher = if snapshot.has_roots() {
+                lexicon.morpher(&snapshot)
+            } else {
+                Arc::clone(runtime.grammar_morpher())
+            };
+            let overridden = pg_lexicon::active_override_ids(snapshot.entries());
+            return ParseView {
+                revision: snapshot.revision().clone(),
+                morpher,
+                overridden,
+                lexicon_hash: snapshot.active_content_hash().to_string(),
+            };
+        }
+        ParseView {
+            revision: Revision::initial(),
+            morpher: Arc::clone(runtime.grammar_morpher()),
+            overridden: Vec::new(),
+            lexicon_hash: pg_lexicon::empty_active_content_hash().to_string(),
+        }
+    }
+
+    fn training(&self) -> Option<Arc<crate::morpheme_stats::Training>> {
+        self.training
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn replace_training(&self, training: Option<crate::morpheme_stats::Training>) -> bool {
+        let mut held = self
+            .training
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let new = training.map(Arc::new);
+        let changed = match (&*held, &new) {
+            (None, None) => false,
+            (Some(a), Some(b)) => **a != **b,
+            _ => true,
+        };
+        if changed {
+            *held = new;
+        }
+        changed
+    }
+}
+
+/// Mutable workspace state layered over one or more immutable [`GrammarRuntime`]s; per-request [`crate::ranking::SignalStore`] views borrow snapshots from here.
+pub(crate) struct WorkspaceOverlay {
+    slots: Vec<SlotOverlay>,
+    /// Session-wide word-verdict cache keyed by `(grammar_slot, nfd_word)`.
+    pub(crate) verdicts: Mutex<crate::verdict::VerdictCache>,
+    /// Session-wide finished `suggest` answers cache.
+    pub(crate) suggestions: Mutex<crate::suggest_cache::SuggestCache>,
+    /// A person's accepted and ignored words, replaced by `wordLists`. Never part of a verdict cache key: read after it.
+    word_lists: RwLock<crate::held_word_lists::HeldWordLists>,
+    /// Three-layer effective text policy (`default` -> `pgpack` -> `workspace`), replaced by `textPolicy`.
+    text_policy: RwLock<crate::text_policy::TextPolicyState>,
+    /// Session-wide live word-shape counts for open documents (`documentStats`), enforcing `maxDocs`/`maxBytes` across all grammars.
+    documents: Mutex<crate::morpheme_stats::Documents>,
+    /// Monotonic revision bumped whenever workspace-level overlay state (`word_lists`, `text_policy`, or `training`) changes.
+    revision: AtomicU64,
+}
+
+impl WorkspaceOverlay {
+    pub(crate) fn new(slot_count: usize) -> Self {
+        let slots = (0..slot_count).map(|_| SlotOverlay::default()).collect();
+        Self {
+            slots,
+            verdicts: Mutex::new(crate::verdict::VerdictCache::default()),
+            suggestions: Mutex::new(crate::suggest_cache::SuggestCache::default()),
+            word_lists: RwLock::default(),
+            text_policy: RwLock::default(),
+            documents: Mutex::new(crate::morpheme_stats::Documents::default()),
+            revision: AtomicU64::new(0),
+        }
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn revision(&self) -> u64 {
+        let lexicon_revs: u64 = self
+            .slots
+            .iter()
+            .map(|slot| slot.lexicon_revision().number())
+            .sum();
+        self.revision
+            .load(Ordering::Acquire)
+            .saturating_add(lexicon_revs)
+    }
+
+    pub(crate) fn bump_revision(&self) {
+        self.revision.fetch_add(1, Ordering::Release);
+    }
+
+    pub(crate) fn set_cache_profile(&self, profile: crate::ResourceProfile) {
+        self.verdicts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .set_limits(profile.verdict_cache_limits());
+        self.suggestions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .set_limits(profile.suggest_cache_limits());
+    }
+
+    pub(crate) fn set_document_stats_limits(
+        &mut self,
+        limits: crate::morpheme_stats::DocumentStatsLimits,
+    ) {
+        self.documents = Mutex::new(crate::morpheme_stats::Documents::new(limits));
+    }
+
+    pub(crate) fn document_stats_limits(&self) -> crate::morpheme_stats::DocumentStatsLimits {
+        self.documents
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .limits()
+    }
+
+    pub(crate) fn documents(&self) -> &Mutex<crate::morpheme_stats::Documents> {
+        &self.documents
+    }
+
+    pub(crate) fn document_owner(&self, document_id: &str) -> Option<usize> {
+        self.documents
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .owner_of(document_id)
+    }
+
+    pub(crate) fn lexicon_of<'a>(
+        &'a self,
+        slot_idx: usize,
+        runtime: &GrammarRuntime,
+    ) -> Result<&'a SuppliedLexiconRuntime, StructuredError> {
+        self.slots[slot_idx].lexicon(runtime)
+    }
+
+    pub(crate) fn lexicon_revision_of(&self, slot_idx: usize) -> Revision {
+        self.slots[slot_idx].lexicon_revision()
+    }
+
+    pub(crate) fn lexicon_content_hash_of(&self, slot_idx: usize) -> String {
+        self.slots[slot_idx].lexicon_content_hash()
+    }
+
+    pub(crate) fn lexicon_snapshot_of(
+        &self,
+        slot_idx: usize,
+    ) -> Option<Arc<pg_lexicon::LexiconSnapshot>> {
+        self.slots[slot_idx].lexicon_snapshot()
+    }
+
+    pub(crate) fn parse_view_of(&self, slot_idx: usize, runtime: &GrammarRuntime) -> ParseView {
+        self.slots[slot_idx].parse_view(runtime)
+    }
+
+    pub(crate) fn training_of(
+        &self,
+        slot_idx: usize,
+    ) -> Option<Arc<crate::morpheme_stats::Training>> {
+        self.slots[slot_idx].training()
+    }
+
+    pub(crate) fn replace_training_of(
+        &self,
+        slot_idx: usize,
+        training: Option<crate::morpheme_stats::Training>,
+    ) -> bool {
+        let changed = self.slots[slot_idx].replace_training(training);
+        if changed {
+            self.bump_revision();
+        }
+        changed
+    }
+
+    pub(crate) fn word_lists(&self) -> crate::held_word_lists::HeldWordLists {
+        self.word_lists
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(crate) fn replace_word_lists(
+        &self,
+        language: &str,
+        grammar: bool,
+        document: &crate::WordListsDocument,
+    ) -> (
+        Option<String>,
+        Option<String>,
+        crate::held_word_lists::HeldWordLists,
+    ) {
+        let mut held = self
+            .word_lists
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let before = held.sha256_of(language).map(str::to_string);
+        *held = held.with(language, grammar, document);
+        let after = held.sha256_of(language).map(str::to_string);
+        if before != after {
+            self.bump_revision();
+        }
+        (before, after, held.clone())
+    }
+
+    pub(crate) fn text_policy(&self) -> Arc<crate::text_policy::TextPolicySnapshot> {
+        self.text_policy
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .snapshot()
+    }
+
+    pub(crate) fn set_pgpack_text_policy(
+        &self,
+        baseline: Option<crate::text_policy::TextPolicyDelta>,
+    ) -> Result<(), ErrorBody> {
+        let mut state = self
+            .text_policy
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let before = state.snapshot();
+        state.set_pgpack_baseline(baseline)?;
+        let after = state.snapshot();
+        if before.effective != after.effective {
+            self.bump_revision();
+        }
+        Ok(())
+    }
+
+    pub(crate) fn set_workspace_text_policy(
+        &self,
+        delta: crate::text_policy::TextPolicyDelta,
+    ) -> Result<
+        (
+            Arc<crate::text_policy::TextPolicySnapshot>,
+            Arc<crate::text_policy::TextPolicySnapshot>,
+        ),
+        ErrorBody,
+    > {
+        let (before, after) = self
+            .text_policy
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .set_workspace_override(delta)?;
+        if before.effective != after.effective {
+            self.bump_revision();
+        }
+        Ok((before, after))
+    }
+
+    pub(crate) fn clear_workspace_text_policy(
+        &self,
+    ) -> Result<
+        (
+            Arc<crate::text_policy::TextPolicySnapshot>,
+            Arc<crate::text_policy::TextPolicySnapshot>,
+        ),
+        ErrorBody,
+    > {
+        let (before, after) = self
+            .text_policy
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear_workspace_override()?;
+        if before.effective != after.effective {
+            self.bump_revision();
+        }
+        Ok((before, after))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pg_lexicon::{AddRequest, PreviewCandidate};
+    use pg_parse::EngineConfig;
+    use serde_json::json;
+
+    use crate::cost_table::CostTableWire;
+    use crate::Session;
+
+    const XML: &str = r#"<HermitCrabInput><Language><Name>T</Name><PartsOfSpeech><PartOfSpeech id="n"><Name>n</Name></PartOfSpeech></PartsOfSpeech><CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions><SegmentDefinition id="a"><Representations><Representation>a</Representation></Representations></SegmentDefinition><SegmentDefinition id="b"><Representations><Representation>b</Representation></Representations></SegmentDefinition></SegmentDefinitions></CharacterDefinitionTable><Strata><Stratum characterDefinitionTable="t"><Name>S</Name><LexicalEntries><LexicalEntry id="official-a" partOfSpeech="n"><Gloss>official</Gloss><Allomorphs><Allomorph id="ao"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs></LexicalEntry></LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#;
+
+    #[test]
+    fn lexicon_overlay_shares_base_rule_cache_and_cost_table_stays_warm() {
+        let session = Session::open_hc_xml(XML, EngineConfig::cli()).unwrap();
+        let base = std::sync::Arc::clone(session.grammar_morpher_of(0));
+        let lexicon = session.lexicon().unwrap();
+        let sig = lexicon.catalog().signatures()[0].id.clone();
+
+        // Revision 0 overlay, preview, and wildcard parsers all share the base RuleCache.
+        let snap0 = lexicon.snapshot();
+        assert!(lexicon.morpher(&snap0).shares_rule_cache_with(&base));
+        assert!(lexicon
+            .wildcard_morpher(8)
+            .unwrap()
+            .shares_rule_cache_with(&base));
+        let preview = lexicon
+            .preview_morpher(&[PreviewCandidate {
+                stem: "b",
+                signatures: std::slice::from_ref(&sig),
+            }])
+            .unwrap();
+        assert!(preview.shares_rule_cache_with(&base));
+
+        // Adding a supplied root bumps the lexicon revision while still reusing the base RuleCache.
+        lexicon
+            .add(AddRequest {
+                stem: "b".into(),
+                gloss: String::new(),
+                signatures: vec![sig],
+                expected_revision: Some(snap0.revision().clone()),
+            })
+            .unwrap();
+        assert!(session.parse_morpher().shares_rule_cache_with(&base));
+        assert!(!session
+            .parse_morpher()
+            .parse_word("b")
+            .structured
+            .is_empty());
+
+        // Cost table is cached on GrammarRuntime and returns the same Arc on repeat lookup.
+        let wire: CostTableWire = serde_json::from_value(json!({
+            "schema": "pangloss.costTable",
+            "schemaVersion": 1,
+            "id": "flat",
+            "version": "1",
+            "source": "user"
+        }))
+        .unwrap();
+        let first = session.cost_table_of(0, &wire).unwrap();
+        let second = session.cost_table_of(0, &wire).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&first, &second));
+    }
+
+    #[test]
+    fn overlay_revision_tracks_all_mutators_and_skips_noops() {
+        let session = Session::open_hc_xml(XML, EngineConfig::cli()).unwrap();
+        assert_eq!(session.overlay.revision(), 0);
+
+        // No-op word list keeps revision at 0; real change bumps it.
+        let empty = crate::WordListsDocument::from_lists("en", [], []).unwrap();
+        session.replace_word_lists("en", true, &empty);
+        assert_eq!(session.overlay.revision(), 0);
+        let accepted = crate::WordListsDocument::from_lists("en", ["ab"], []).unwrap();
+        session.replace_word_lists("en", true, &accepted);
+        let r_lists = session.overlay.revision();
+        assert!(r_lists > 0);
+        session.replace_word_lists("en", true, &accepted);
+        assert_eq!(session.overlay.revision(), r_lists);
+
+        // Effective text policy change bumps revision; repeating the same effective policy does not.
+        let delta = crate::text_policy::TextPolicyDelta::from_text(
+            "format = \"pangloss-text-policy/v1\"\n[normalization]\nunicode = \"none\"\n",
+        )
+        .unwrap();
+        session.set_workspace_text_policy(delta.clone()).unwrap();
+        let r_policy = session.overlay.revision();
+        assert!(r_policy > r_lists);
+        session.set_workspace_text_policy(delta).unwrap();
+        assert_eq!(session.overlay.revision(), r_policy);
+        session.clear_workspace_text_policy().unwrap();
+        let r_policy_clear = session.overlay.revision();
+        assert!(r_policy_clear > r_policy);
+        session.clear_workspace_text_policy().unwrap();
+        assert_eq!(session.overlay.revision(), r_policy_clear);
+
+        // Lexicon mutation advances revision automatically; no-op remove keeps it stable.
+        let lex = session.lexicon().unwrap();
+        let sig = lex.catalog().signatures()[0].id.clone();
+        let added = lex
+            .add(AddRequest {
+                stem: "b".into(),
+                gloss: String::new(),
+                signatures: vec![sig],
+                expected_revision: None,
+            })
+            .unwrap();
+        let r_lex = session.overlay.revision();
+        assert!(r_lex > r_policy_clear);
+        lex.remove(pg_lexicon::RemoveRequest {
+            id: added.value.id,
+            expected_revision: None,
+        })
+        .unwrap();
+        let r_lex_rm = session.overlay.revision();
+        assert!(r_lex_rm > r_lex);
+
+        // Training mutation bumps revision; clearing empty training does not.
+        assert!(!session.replace_training_of(0, None));
+        assert_eq!(session.overlay.revision(), r_lex_rm);
+        let stats =
+            crate::morpheme_stats::count_texts(&session, [std::io::Cursor::new("a\n")], 1).unwrap();
+        let training = crate::morpheme_stats::Training::load(&session, &stats).unwrap();
+        assert!(session.replace_training_of(0, Some(training)));
+        let r_train = session.overlay.revision();
+        assert!(r_train > r_lex_rm);
+
+        // Document open/replace/close bumps revision via documentStats op; closing missing doc does not.
+        let cancel = crate::CancelToken::new();
+        let ctx = crate::CallCtx {
+            cancel: &cancel,
+            marks: None,
+        };
+        let open_req = crate::Request::from_value(json!({
+            "id": "d1",
+            "op": "documentStats",
+            "documentId": "doc1",
+            "replace": "a b"
+        }))
+        .unwrap();
+        assert!(matches!(
+            crate::handle(&session, open_req, &ctx),
+            crate::Response::Result(_)
+        ));
+        let r_doc = session.overlay.revision();
+        assert!(r_doc > r_train);
+        let close_req = crate::Request::from_value(json!({
+            "id": "d2",
+            "op": "documentStats",
+            "documentId": "doc1",
+            "close": true
+        }))
+        .unwrap();
+        assert!(matches!(
+            crate::handle(&session, close_req, &ctx),
+            crate::Response::Result(_)
+        ));
+        let r_close = session.overlay.revision();
+        assert!(r_close > r_doc);
+        let close_again = crate::Request::from_value(json!({
+            "id": "d3",
+            "op": "documentStats",
+            "documentId": "doc1",
+            "close": true
+        }))
+        .unwrap();
+        assert!(matches!(
+            crate::handle(&session, close_again, &ctx),
+            crate::Response::Result(_)
+        ));
+        assert_eq!(session.overlay.revision(), r_close);
+    }
+}

@@ -152,6 +152,8 @@ pub struct SuppliedLexiconRuntime {
     grammar_name: String,
     source_fingerprint: String,
     engine_config: pg_parse::EngineConfig,
+    /// Optional base parser compiled from the same grammar and config whose `Arc<RuleCache>` every overlay parser reuses.
+    shared_base: Option<Arc<Morpher>>,
     mutation: Mutex<()>,
     ids: Mutex<Box<dyn IdSource + Send>>,
     clock: Mutex<Box<dyn Clock + Send>>,
@@ -242,6 +244,7 @@ impl SuppliedLexiconRuntime {
             grammar_name,
             source_fingerprint: grammar_source_fingerprint(grammar_source),
             engine_config,
+            shared_base: None,
             mutation: Mutex::new(()),
             ids: Mutex::new(Box::new(ids)),
             clock: Mutex::new(Box::new(clock)),
@@ -269,6 +272,17 @@ impl SuppliedLexiconRuntime {
         self.engine_config
     }
 
+    /// Reuses `base`'s compiled rule cache when building overlay, preview, and wildcard parsers if `base`
+    /// was compiled from this same grammar with matching cache switches; otherwise ignores `base` and builds its own.
+    pub fn sharing_rule_cache_with(mut self, base: Arc<Morpher>) -> Self {
+        if std::ptr::eq(base.grammar(), self.grammar.as_ref())
+            && base.matches_rule_cache_switches(&self.engine_config.switches)
+        {
+            self.shared_base = Some(base);
+        }
+        self
+    }
+
     /// The parser that sees `snapshot`'s overlay. One is built per revision, so a run of lookups pays for the build once.
     pub fn morpher(&self, snapshot: &LexiconSnapshot) -> Arc<Morpher> {
         let mut engine = self
@@ -280,10 +294,14 @@ impl SuppliedLexiconRuntime {
                 return Arc::clone(morpher);
             }
         }
-        let morpher = Arc::new(
-            self.engine_config
+        let morpher = Arc::new(match &self.shared_base {
+            Some(base) => self
+                .engine_config
+                .build_with_overlay_sharing(base, Arc::clone(snapshot.overlay())),
+            None => self
+                .engine_config
                 .build_with_overlay(Arc::clone(&self.grammar), Arc::clone(snapshot.overlay())),
-        );
+        });
         *engine = Some((snapshot.revision().clone(), Arc::clone(&morpher)));
         morpher
     }
@@ -295,7 +313,8 @@ impl SuppliedLexiconRuntime {
         &self,
         candidates: &[PreviewCandidate<'_>],
     ) -> Result<Morpher, StructuredError> {
-        let mut roots: Vec<SuppliedRoot> = self.snapshot().roots.values().cloned().collect();
+        let snapshot = self.snapshot();
+        let mut roots: Vec<SuppliedRoot> = snapshot.roots.values().cloned().collect();
         for (index, candidate) in candidates.iter().enumerate() {
             if candidate.stem.is_empty() {
                 return Err(error("invalid_stem", "stem cannot be empty"));
@@ -327,9 +346,13 @@ impl SuppliedLexiconRuntime {
         }
         let overlay = SuppliedRootOverlay::build(&self.grammar, roots)
             .map_err(|message| error("invalid_overlay", message))?;
+        let base = match &self.shared_base {
+            Some(base) => Arc::clone(base),
+            None => self.morpher(&snapshot),
+        };
         Ok(self
             .engine_config
-            .build_with_overlay(Arc::clone(&self.grammar), Arc::new(overlay)))
+            .build_with_overlay_sharing(&base, Arc::new(overlay)))
     }
 
     /// A parser that sees the lexicon as it is now plus one wildcard root per class of the catalog, for "what stems could
@@ -391,8 +414,11 @@ impl SuppliedLexiconRuntime {
                     })
             })
             .map_err(|message| error("invalid_overlay", message))?;
-        // The base parser of this revision compiled the rule cache; the wildcard parser reads the same one.
-        let base = self.morpher(&snapshot);
+        // Reuse the runtime's shared base rule cache when present; otherwise share the current revision parser's cache.
+        let base = match &self.shared_base {
+            Some(base) => Arc::clone(base),
+            None => self.morpher(&snapshot),
+        };
         let morpher = Arc::new(
             self.engine_config
                 .build_with_overlay_sharing(&base, Arc::new(overlay)),

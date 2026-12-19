@@ -1,0 +1,179 @@
+//! Immutable compiled-grammar runtime state held per grammar slot inside a [`crate::Session`].
+
+use std::sync::{Arc, Mutex, OnceLock};
+
+use pg_grammar::model::Grammar;
+use pg_grammar::stats_identity::StatsIdentityCatalog;
+use pg_parse::{EngineConfig, Morpher, ParseOptions};
+use serde_json::Value;
+
+use crate::cost_table::{CostTable, CostTableWire, CostTables};
+use crate::envelope::Limits;
+use crate::feature_abbr::FeatureAbbreviations;
+use crate::rich_trace::TraceMetadata;
+use crate::session::{
+    Engine, GrammarEntry, GrammarIdParts, GrammarInput, LoadReport, WritingSystems,
+};
+use crate::session_slot::{
+    compute_bound_languages, compute_slot_inputs_stamp, compute_static_inputs_hash, hash_config,
+    ConfigIdentity, Segmentation,
+};
+
+/// Immutable (plus lazily compiled) runtime artifacts for one loaded grammar; mutable state lives in [`crate::workspace_overlay::WorkspaceOverlay`].
+pub(crate) struct GrammarRuntime {
+    pub(crate) grammar: Arc<Grammar>,
+    pub(crate) morpher: OnceLock<Arc<Morpher>>,
+    cost_tables: Mutex<CostTables>,
+    pub(crate) lexicon_source: String,
+    pub(crate) config: EngineConfig,
+    pub(crate) opts: ParseOptions,
+    pub(crate) report: LoadReport,
+    pub(crate) script_inventory: OnceLock<crate::script::Inventory>,
+    /// Static grammar lexicon trigrams (root allomorphs + affix shapes, never SuppliedRoots).
+    pub(crate) static_ngrams: OnceLock<pg_analyzer::NgramProfile>,
+    #[cfg(not(test))]
+    pub(crate) alphabet: OnceLock<crate::candidates::Alphabet>,
+    pub(crate) identities: OnceLock<StatsIdentityCatalog>,
+    pub(crate) feature_abbreviations: FeatureAbbreviations,
+    pub(crate) lexicon_search_rows: OnceLock<Vec<crate::ops::lexicon_search::IndexedRow>>,
+    pub(crate) grammar_id_parts: GrammarIdParts,
+    pub(crate) grammar_id: String,
+    pub(crate) config_hash: String,
+    pub(crate) static_inputs_hash: String,
+    pub(crate) segmentation: Segmentation,
+    pub(crate) bound_languages: Vec<String>,
+    #[cfg(feature = "screen-runtime")]
+    pub(crate) screens: Arc<crate::screen::builds::ScreenBuilds>,
+}
+
+impl GrammarRuntime {
+    pub(crate) fn new(input: GrammarInput, engine: &Engine, ceilings: &Limits) -> Self {
+        let GrammarInput {
+            grammar,
+            source,
+            config,
+            report,
+            language_override,
+        } = input;
+        let grammar_id_parts = GrammarIdParts::new(&source, engine);
+        let guess_roots = config.guess.unwrap_or(grammar.guess_roots);
+        let identity = ConfigIdentity {
+            limits: ceilings,
+            guess_roots,
+            remove_redundant_deletion_unapplications: config.redundant_deletions.unwrap_or(true),
+            engine_overrides: config.identity_overrides(),
+            dictionaries: Vec::new(),
+        };
+        let segmentation = Segmentation::new(&report.metadata, language_override.as_deref());
+        let bound_languages =
+            compute_bound_languages(&report.metadata, language_override.as_deref());
+        let config_hash = hash_config(&identity);
+        let grammar_id = grammar_id_parts.id();
+        let feature_abbreviations = FeatureAbbreviations::for_grammar(&grammar);
+        let static_inputs_hash = compute_static_inputs_hash(
+            &grammar_id,
+            &config_hash,
+            &segmentation,
+            &report.metadata,
+            &[],
+        );
+        #[cfg(feature = "screen-runtime")]
+        let screens = crate::screen::builds::ScreenBuilds::new(
+            Arc::clone(&grammar),
+            crate::screen::BuildLimits::default().bytes,
+        );
+        Self {
+            opts: ParseOptions::default().with_guess_root(guess_roots),
+            grammar,
+            morpher: OnceLock::new(),
+            cost_tables: Mutex::new(CostTables::new()),
+            lexicon_source: source.semantic_hash,
+            config,
+            report,
+            script_inventory: OnceLock::new(),
+            static_ngrams: OnceLock::new(),
+            #[cfg(not(test))]
+            alphabet: OnceLock::new(),
+            identities: OnceLock::new(),
+            feature_abbreviations,
+            lexicon_search_rows: OnceLock::new(),
+            grammar_id,
+            grammar_id_parts,
+            config_hash,
+            static_inputs_hash,
+            segmentation,
+            bound_languages,
+            #[cfg(feature = "screen-runtime")]
+            screens,
+        }
+    }
+
+    pub(crate) fn matches_language(&self, tag: &str) -> bool {
+        self.bound_languages
+            .iter()
+            .any(|lang| lang.eq_ignore_ascii_case(tag))
+    }
+
+    pub(crate) fn matched_language(&self, tag: &str) -> Option<&str> {
+        self.bound_languages
+            .iter()
+            .find(|lang| lang.eq_ignore_ascii_case(tag))
+            .map(String::as_str)
+    }
+
+    pub(crate) fn grammar_morpher(&self) -> &Arc<Morpher> {
+        self.morpher
+            .get_or_init(|| Arc::new(self.config.build(Arc::clone(&self.grammar))))
+    }
+
+    /// Returns the warm compiled [`CostTable`] for `wire`, compiling and caching it on first use.
+    pub(crate) fn cost_table(&self, wire: &CostTableWire) -> Result<Arc<CostTable>, String> {
+        self.cost_tables
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(wire)
+    }
+
+    pub(crate) fn trace_metadata(&self) -> &TraceMetadata {
+        &self.report.metadata
+    }
+
+    pub(crate) fn diagnostics(&self) -> Value {
+        if self.report.diagnostics.is_null() {
+            Value::Array(Vec::new())
+        } else {
+            self.report.diagnostics.clone()
+        }
+    }
+
+    pub(crate) fn entry(
+        &self,
+        default: bool,
+        marks: &crate::SpellingMarks,
+        lists: &crate::HeldWordLists,
+        lexicon_hash: &str,
+        has_script_inventory: bool,
+        text_policy_sha256: Option<&str>,
+    ) -> GrammarEntry {
+        let inputs_stamp = compute_slot_inputs_stamp(
+            &self.static_inputs_hash,
+            &self.bound_languages,
+            marks,
+            lists,
+            lexicon_hash,
+            text_policy_sha256,
+        );
+        GrammarEntry {
+            grammar_id: self.grammar_id.clone(),
+            grammar_id_parts: self.grammar_id_parts.clone(),
+            languages: self.bound_languages.clone(),
+            default: default.then_some(true),
+            config_hash: self.config_hash.clone(),
+            inputs_stamp,
+            writing_systems: WritingSystems::from_metadata(&self.report.metadata),
+            has_script_inventory,
+            diagnostics: self.diagnostics(),
+            timing: self.report.timing,
+        }
+    }
+}

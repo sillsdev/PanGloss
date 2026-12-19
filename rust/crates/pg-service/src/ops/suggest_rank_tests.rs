@@ -153,12 +153,12 @@ fn a_cached_answer_is_kept_per_counts_document_and_never_served_for_another() {
     let (a, b) = (&base[0], &base[1]);
     load(&session, &format!("{a} {a} {a} {b}\n"));
     assert_eq!(&words(&vom(&session))[0], a);
-    let one = session.suggestions.lock().unwrap().len();
+    let one = session.overlay.suggestions.lock().unwrap().len();
     assert_eq!(&words(&vom(&session))[0], a, "a hit ranks the same");
-    assert_eq!(session.suggestions.lock().unwrap().len(), one);
+    assert_eq!(session.overlay.suggestions.lock().unwrap().len(), one);
     load(&session, &format!("{b} {b} {b} {a}\n"));
     assert_eq!(&words(&vom(&session))[0], b, "new counts, new answer");
-    assert_eq!(session.suggestions.lock().unwrap().len(), one + 1);
+    assert_eq!(session.overlay.suggestions.lock().unwrap().len(), one + 1);
     ask(&session, "morphemeStats", json!({"clear": true}));
     assert_eq!(
         words(&vom(&session)),
@@ -584,7 +584,7 @@ fn blended_document_weight_interpolates_training_and_live_document_probabilities
     assert!(c1 < c05 && c05 < c0, "c1={c1} c05={c05} c0={c0}");
 
     // Cache hit re-ranking: editing the document reuses the same SuggestCache entry and flips order.
-    let cache_len = session.suggestions.lock().unwrap().len();
+    let cache_len = session.overlay.suggestions.lock().unwrap().len();
     assert_eq!(
         ask(
             &session,
@@ -604,5 +604,5 @@ fn blended_document_weight_interpolates_training_and_live_document_probabilities
         }),
     );
     assert_eq!(words(&ans_after)[0], a, "{ans_after}");
-    assert_eq!(session.suggestions.lock().unwrap().len(), cache_len);
+    assert_eq!(session.overlay.suggestions.lock().unwrap().len(), cache_len);
 }

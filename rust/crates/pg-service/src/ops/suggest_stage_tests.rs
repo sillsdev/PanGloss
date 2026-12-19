@@ -375,7 +375,7 @@ fn a_cancel_between_the_partial_and_the_final_ends_the_search_and_keeps_nothing(
     assert_eq!(frames.len(), 1);
     assert_eq!(last["type"], "result");
     assert_eq!(last["results"][0]["stopReason"], "cancelled", "{last}");
-    assert_eq!(session.suggestions.lock().unwrap().len(), 0);
+    assert_eq!(session.overlay.suggestions.lock().unwrap().len(), 0);
 }
 
 #[test]
@@ -441,14 +441,14 @@ fn a_finished_answer_is_kept_and_a_repeat_is_not_searched() {
     let session = session();
     let (_, first) = ask(&session, json!({"word": "kem"}));
     assert_eq!(first["results"][0]["complete"], true, "{first}");
-    assert_eq!(session.suggestions.lock().unwrap().len(), 1);
+    assert_eq!(session.overlay.suggestions.lock().unwrap().len(), 1);
     let before = session.cached_verdicts();
     let (_, second) = ask(&session, json!({"word": "kem"}));
     assert_eq!(first, second);
     assert_eq!(session.cached_verdicts(), before, "a hit asks no verdict");
     // A different bound that changes the answer is a different key.
     let _ = ask(&session, json!({"word": "kem", "maxSuggestions": 20}));
-    assert_eq!(session.suggestions.lock().unwrap().len(), 2);
+    assert_eq!(session.overlay.suggestions.lock().unwrap().len(), 2);
 }
 
 #[test]
@@ -456,7 +456,7 @@ fn a_cut_answer_is_never_kept() {
     let session = session();
     let (_, cut) = ask(&session, json!({"word": "kem", "maxSuggestions": 1}));
     if cut["results"][0]["complete"] == false {
-        assert_eq!(session.suggestions.lock().unwrap().len(), 0);
+        assert_eq!(session.overlay.suggestions.lock().unwrap().len(), 0);
     }
     let token = CancelToken::new();
     token.cancel();
@@ -469,7 +469,7 @@ fn a_cut_answer_is_never_kept() {
             marks: None,
         },
     );
-    let kept = session.suggestions.lock().unwrap().len();
+    let kept = session.overlay.suggestions.lock().unwrap().len();
     assert!(kept <= 1, "a cancelled search stores nothing: {kept}");
 }
 

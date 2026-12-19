@@ -24,6 +24,7 @@ pub mod cost_table;
 pub mod envelope;
 pub mod feature_abbr;
 pub mod fieldworks_dic;
+mod grammar_runtime;
 mod held_word_lists;
 pub mod morpheme_stats;
 pub mod non_word_rules;
@@ -37,6 +38,7 @@ pub mod schema;
 #[cfg(feature = "screen-runtime")]
 pub mod screen;
 mod script;
+pub mod second_chance_cache;
 pub mod session;
 mod session_slot;
 mod spelling_marks;
@@ -51,6 +53,7 @@ pub mod verdict;
 mod verdict_cache;
 mod wire;
 mod word_lists;
+mod workspace_overlay;
 
 pub use bounds::{Bounds, CallCtx, CancelState, CancelToken, Inflight, PartialSink};
 pub use envelope::{
@@ -68,6 +71,7 @@ pub use non_word_rules::{
 pub use pg_parse::UnsegmentableAt;
 pub use resource_profile::{EngineTarget, ResourceProfile};
 pub use script::{EncodingDefect, EncodingDefectKind, ForeignLetter, ScriptChange, ScriptFix};
+pub use second_chance_cache::{CacheLimits, CacheStats};
 pub use session::{
     DictionaryEntry, Direction, Engine, GrammarEntry, GrammarIdParts, GrammarInput, GrammarSource,
     LoadReport, LoadTiming, Ready, Session, Source, SuggestStaging, WritingSystemEntry,

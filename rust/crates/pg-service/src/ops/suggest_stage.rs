@@ -319,6 +319,7 @@ pub(super) fn cacheable(answer: &SuggestAnswer) -> bool {
 /// The cached answer for `key`, as this request's final frame.
 pub(super) fn lookup(session: &Session, key: &SuggestKey) -> Option<Arc<SuggestAnswer>> {
     session
+        .overlay
         .suggestions
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -339,6 +340,7 @@ pub(super) fn keep(session: &Session, key: SuggestKey, answer: &SuggestAnswer) {
         }
     }
     session
+        .overlay
         .suggestions
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)

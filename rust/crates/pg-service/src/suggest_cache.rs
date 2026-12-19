@@ -1,14 +1,17 @@
 //! Finished `suggest` answers kept per session; second-chance eviction, bounded in entries and bytes.
 
-use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use crate::ops::suggest::SuggestAnswer;
+use crate::resource_profile::ResourceProfile;
+#[cfg(test)]
+use crate::second_chance_cache::CacheStats;
+use crate::second_chance_cache::{CacheLimits, SecondChanceCache};
 use pg_lexicon::Revision;
 
-/// The most answers a session keeps.
+/// The most answers a session keeps under [`ResourceProfile::Balanced`].
 pub const MAX_ENTRIES: usize = 16 * 1024;
-/// The most bytes (an estimate: the words, keys and a fixed cost per suggestion) a session keeps.
+/// The most bytes (an estimate: the words, keys and a fixed cost per suggestion) a session keeps under [`ResourceProfile::Balanced`].
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 
 /// Everything that changes a `suggest` answer.
@@ -34,19 +37,15 @@ pub struct SuggestKey {
     pub marks: Vec<String>,
 }
 
-struct Entry {
-    answer: Arc<SuggestAnswer>,
-    bytes: usize,
-    /// Set by a hit; the clock hand clears it before it evicts.
-    used: bool,
+/// The answers of one session, for one lexicon revision at a time.
+pub struct SuggestCache {
+    cache: SecondChanceCache<SuggestKey, Arc<SuggestAnswer>>,
 }
 
-/// The answers of one session, for one lexicon revision at a time.
-#[derive(Default)]
-pub struct SuggestCache {
-    entries: HashMap<SuggestKey, Entry>,
-    order: VecDeque<SuggestKey>,
-    bytes: usize,
+impl Default for SuggestCache {
+    fn default() -> Self {
+        Self::with_limits(ResourceProfile::Balanced.suggest_cache_limits())
+    }
 }
 
 /// A rough size of `answer`: what a bound on memory needs, not an exact count.
@@ -61,87 +60,60 @@ fn weigh(key: &SuggestKey, answer: &SuggestAnswer) -> usize {
 }
 
 impl SuggestCache {
+    pub fn with_limits(limits: CacheLimits) -> Self {
+        Self {
+            cache: SecondChanceCache::new(limits),
+        }
+    }
+
+    pub fn set_limits(&mut self, limits: CacheLimits) {
+        self.cache.set_limits(limits);
+    }
+
+    #[cfg(test)]
+    pub fn limits(&self) -> CacheLimits {
+        self.cache.limits()
+    }
+
+    #[cfg(test)]
+    pub fn stats(&self) -> CacheStats {
+        self.cache.stats()
+    }
+
     pub fn get(&mut self, key: &SuggestKey) -> Option<Arc<SuggestAnswer>> {
-        let entry = self.entries.get_mut(key)?;
-        entry.used = true;
-        Some(Arc::clone(&entry.answer))
+        self.cache.get(key).map(Arc::clone)
     }
 
     pub fn insert(&mut self, key: SuggestKey, answer: Arc<SuggestAnswer>) {
         if !key.slot_revisions.is_empty() {
-            let mut freed = 0usize;
-            self.entries.retain(|existing, entry| {
-                let stale = key.slot_revisions.iter().any(|(slot, rev)| {
+            let slot_revisions = &key.slot_revisions;
+            self.cache.retain(|existing, _| {
+                !slot_revisions.iter().any(|(slot, rev)| {
                     existing
                         .slot_revisions
                         .iter()
                         .any(|(eslot, erev)| eslot == slot && erev != rev)
-                });
-                if stale {
-                    freed += entry.bytes;
-                    false
-                } else {
-                    true
-                }
+                })
             });
-            if freed > 0 {
-                self.bytes = self.bytes.saturating_sub(freed);
-                self.order.retain(|k| self.entries.contains_key(k));
-            }
         } else if self
-            .order
-            .front()
+            .cache
+            .oldest_key()
             .is_some_and(|oldest| oldest.revision != key.revision)
         {
-            self.entries.clear();
-            self.order.clear();
-            self.bytes = 0;
+            self.cache.clear();
         }
         let bytes = weigh(&key, &answer);
-        if bytes > MAX_BYTES {
-            return;
-        }
-        if let Some(old) = self.entries.remove(&key) {
-            self.bytes -= old.bytes;
-            self.order.retain(|k| *k != key);
-        }
-        while self.entries.len() >= MAX_ENTRIES || self.bytes + bytes > MAX_BYTES {
-            let Some(hand) = self.order.pop_front() else {
-                break;
-            };
-            match self.entries.get_mut(&hand) {
-                Some(entry) if entry.used => {
-                    entry.used = false;
-                    self.order.push_back(hand);
-                }
-                Some(_) => {
-                    if let Some(gone) = self.entries.remove(&hand) {
-                        self.bytes -= gone.bytes;
-                    }
-                }
-                None => {}
-            }
-        }
-        self.bytes += bytes;
-        self.order.push_back(key.clone());
-        self.entries.insert(
-            key,
-            Entry {
-                answer,
-                bytes,
-                used: false,
-            },
-        );
+        self.cache.insert(key, answer, bytes);
     }
 
     #[cfg(test)]
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.cache.len()
     }
 
     #[cfg(test)]
     pub fn bytes(&self) -> usize {
-        self.bytes
+        self.cache.bytes()
     }
 }
 
@@ -202,5 +174,36 @@ mod tests {
         }
         assert!(cache.bytes() <= MAX_BYTES);
         assert!(cache.len() < 32);
+    }
+
+    #[test]
+    fn profile_limits_and_stats_and_revision_invalidation_hold() {
+        let low = ResourceProfile::LowMemory.suggest_cache_limits();
+        let mut cache = SuggestCache::with_limits(low);
+        assert_eq!(cache.limits(), low);
+        cache.set_limits(CacheLimits::new(2, 16 * 1024));
+        assert_eq!(cache.limits(), CacheLimits::new(2, 16 * 1024));
+
+        let mut k1 = key("a");
+        let mut k2 = key("b");
+        let mut k3 = key("c");
+        let r1: Revision = serde_json::from_str("\"rev_1\"").expect("a revision");
+        k1.revision = Revision::initial();
+        k2.revision = Revision::initial();
+        k3.revision = r1.clone();
+
+        cache.insert(k1.clone(), answer());
+        cache.insert(k2.clone(), answer());
+        assert!(cache.get(&k1).is_some());
+        assert!(cache.get(&k3).is_none());
+        cache.insert(k3.clone(), answer());
+        assert_eq!(cache.len(), 1);
+        assert!(cache.get(&k3).is_some());
+
+        let stats = cache.stats();
+        assert_eq!(stats.insertions, 3);
+        assert_eq!(stats.invalidations, 2);
+        assert_eq!(stats.hits, 2);
+        assert_eq!(stats.misses, 1);
     }
 }
