@@ -100,6 +100,16 @@ impl DictionaryPack {
         &self.identity
     }
 
+    /// Read-only character trigram profile built from `.dic` stems and word list (or a future optional `#223` profile).
+    pub fn ngrams(&self) -> &NgramProfile {
+        &self.ngrams
+    }
+
+    /// Whole percent of `word`'s trigrams held by this pack's profile; 0 for forms shorter than [`crate::MIN_NGRAM_CHARS`].
+    pub fn ngram_coverage_percent(&self, word: &str) -> usize {
+        self.ngrams.coverage_percent(word)
+    }
+
     /// Whether the pack accepts `word` exactly as written: Hunspell accepts it, or the word list holds it (as written or lowercase).
     pub fn accepts(&self, word: &str) -> bool {
         self.match_exact(word).is_some()

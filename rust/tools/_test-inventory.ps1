@@ -374,6 +374,7 @@ function Get-TestSourceCrateSpecs {
         ExpectedSourceNames = @(
             'build_script_worktree.rs'
             'check.rs'
+            'check_sentence_lid.rs'
             'dependency_graph.rs'
             'dictionaries.rs'
             'document_stats.rs'

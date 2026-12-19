@@ -496,6 +496,24 @@ impl Session {
             .get_or_init(|| crate::script::Inventory::of_slot(self, slot_idx))
     }
 
+    /// Static grammar lexicon trigram profile (cached lazily; never includes live `SuppliedRoots`).
+    pub(crate) fn static_ngrams_of(&self, slot_idx: usize) -> &pg_analyzer::NgramProfile {
+        self.grammars[slot_idx].static_ngrams.get_or_init(|| {
+            use unicode_normalization::UnicodeNormalization;
+            let mut profile = pg_analyzer::NgramProfile::default();
+            for form in crate::script::lexicon_forms_of(self, slot_idx) {
+                let nfc: String = form.nfc().collect();
+                profile.add(&nfc);
+            }
+            profile
+        })
+    }
+
+    /// Unicode-only baseline segmentation profile (used when checking dictionary-only languages in `text` mode).
+    pub(crate) fn baseline_segmentation_profile(&self) -> &SegmentationProfile {
+        &self.grammars[0].segmentation.baseline
+    }
+
     /// The Hunspell packs this session holds.
     pub fn dictionaries(&self) -> &[DictionaryPack] {
         &self.dictionaries

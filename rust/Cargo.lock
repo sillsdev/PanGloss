@@ -1193,6 +1193,7 @@ dependencies = [
  "unicode-normalization",
  "unicode-script",
  "unicode-security",
+ "unicode-segmentation",
  "web-time",
  "windows-sys",
 ]

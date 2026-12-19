@@ -11,8 +11,8 @@ mod text;
 mod unicode;
 
 pub use detect::{
-    Detection, LanguageProposal, ProposalStatus, MIN_DECISIVE_OCCURRENCES, MIN_NGRAM_CHARS,
-    MIN_NGRAM_COVERAGE_PERCENT, MIN_NGRAM_MARGIN_PERCENT,
+    Detection, LanguageProposal, NgramProfile, ProposalStatus, MIN_DECISIVE_OCCURRENCES,
+    MIN_NGRAM_CHARS, MIN_NGRAM_COVERAGE_PERCENT, MIN_NGRAM_MARGIN_PERCENT,
 };
 pub use dictionary::{DictionaryIdentity, DictionaryPack};
 pub use segment::{

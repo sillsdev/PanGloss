@@ -2,6 +2,7 @@
 //! rules: `docs/formats/serve-protocol.md`, "Op `check`". The verdict on a word is [`Session::check_word_bounded`];
 //! this module owns the request's shape, the dedupe, the language order and the case policy.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -9,6 +10,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use unicode_normalization::UnicodeNormalization;
 
+use super::check_lid::{self, CheckSpan, DocumentLanguageSummary, SentenceResult};
+pub use super::check_lid::{
+    CheckSpan as CheckSpanType, DocumentLanguageSummary as CheckDocumentLanguageSummary,
+    LanguageShare, LanguageVote, SentenceResult as CheckSentenceResult, TieBreaker,
+};
+use super::segment::{HyphenMode, MAX_SPANS, MAX_TEXT_BYTES};
 use crate::bounds::Bounds;
 use crate::envelope::{ErrorBody, OpRequest};
 use crate::held_word_lists::Listed;
@@ -18,7 +25,7 @@ use crate::text_policy::rewrite::{
     apply_equivalences, is_title_case, lowercase_for_locale, normalize_nfc_with_map,
     EquivalenceRewrite,
 };
-use crate::text_policy::{PolicyCasePolicy, UnicodeNormalizationPolicy};
+use crate::text_policy::{PolicyCasePolicy, TextPolicySnapshot, UnicodeNormalizationPolicy};
 use crate::verdict::{Status, WordVerdict};
 use crate::Source;
 use crate::SpellingMark;
@@ -27,8 +34,23 @@ use crate::UnsegmentableAt;
 use crate::{EncodingDefect, ForeignLetter, ScriptFix};
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 3] = ["checks", "languages", "casePolicy"];
-const CHECK_FIELDS: [&str; 4] = ["word", "runs", "languages", "detectedLanguage"];
+const REQUEST_FIELDS: [&str; 7] = [
+    "checks",
+    "text",
+    "spans",
+    "hyphens",
+    "languages",
+    "casePolicy",
+    "detectLanguages",
+];
+const CHECK_FIELDS: [&str; 6] = [
+    "word",
+    "runs",
+    "languages",
+    "detectedLanguage",
+    "sentence",
+    "explicit",
+];
 const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
 /// Checks one request may carry.
 pub const MAX_CHECKS: usize = 65_536;
@@ -40,14 +62,27 @@ pub use pg_analyzer::{CaseForm, CasePolicy};
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct CheckRequest {
-    /// What to check, at most 65,536. The answer has one result per check, in order.
+    /// What to check, at most 65,536. Exclusive with `text` when `text` is present; defaults to `[]`.
+    #[serde(default)]
     pub checks: Vec<CheckItem>,
-    /// The ordered language set of every check that names none. Absent means the session's own language.
+    /// Optional decoded text (max 1 MiB) for PanGloss-owned UAX #29 sentence splitting and word segmentation.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// Decoded UTF-16 spans over `text`. Absent means one non-explicit span over all `text`. Refused without `text`.
+    #[serde(default)]
+    pub spans: Option<Vec<CheckSpan>>,
+    /// Hyphen rule when `text` is segmented (`end` default or `join`). Refused without `text`.
+    #[serde(default)]
+    pub hyphens: Option<HyphenMode>,
+    /// The ordered language set of every check/span that names none. Absent means the session's own language.
     #[serde(default)]
     pub languages: Option<Vec<String>>,
     /// How case is treated; absent inherits the active text policy (or `written-then-lower` by default).
     #[serde(default)]
     pub case_policy: Option<CasePolicy>,
+    /// Opt into #916 sentence-level LID, `sentences[]`, and `documentLanguage`. Default `false`.
+    #[serde(default)]
+    pub detect_languages: bool,
 }
 
 /// One check: a word, or the runs of one word that are in different languages.
@@ -58,24 +93,32 @@ pub struct CheckItem {
     /// The word as written, not normalised; not empty. Exactly one of `word` and `runs`.
     #[serde(default)]
     pub word: Option<String>,
-    /// The pieces of one word and the language each is in. Two languages make the check `mixed` and nothing is parsed.
+    /// The pieces of one word and the language each is in. All tagged = explicit markup (`>1` tags -> `mixed`); all untagged = votes like `word`.
     #[serde(default)]
     pub runs: Option<Vec<CheckRun>>,
-    /// The ordered language set of this check, first is preferred; replaces the request's. Not with `runs`.
+    /// The ordered language set of this check, first is preferred; replaces the request's. Not with tagged `runs`.
     #[serde(default)]
     pub languages: Option<Vec<String>>,
     /// The language the sentence was detected to be in; it is tried first and must be one of the check's languages.
     #[serde(default)]
     pub detected_language: Option<String>,
+    /// Optional 0-based sentence index for sentence-level LID (`detectLanguages: true`).
+    #[serde(default)]
+    pub sentence: Option<usize>,
+    /// True when the word's language came from explicit markup; never overridden by sentence detection.
+    #[serde(default)]
+    pub explicit: Option<bool>,
 }
 
-/// One stretch of a word in one language.
+/// One stretch of a word, optionally tagged with a language.
 #[derive(Debug, Clone, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct CheckRun {
     pub text: String,
-    pub language: String,
+    /// Explicit language tag for this run; absent means untagged (must be all-present or all-absent within one word).
+    #[serde(default)]
+    pub language: Option<String>,
 }
 
 pub(crate) fn validate_languages(field: &str, languages: &[String]) -> Result<(), String> {
@@ -97,6 +140,33 @@ pub(crate) fn validate_languages(field: &str, languages: &[String]) -> Result<()
 
 impl OpRequest for CheckRequest {
     fn validate(&self) -> Result<(), String> {
+        if self.text.is_some() && !self.checks.is_empty() {
+            return Err("\"text\" and \"checks\" are exclusive".to_string());
+        }
+        if self.spans.is_some() && self.text.is_none() {
+            return Err("\"spans\" requires \"text\"".to_string());
+        }
+        if self.hyphens.is_some() && self.text.is_none() {
+            return Err("\"hyphens\" requires \"text\"".to_string());
+        }
+        if let Some(text) = &self.text {
+            if text.len() > MAX_TEXT_BYTES {
+                return Err(format!(
+                    "\"text\" is {} bytes; the most is {MAX_TEXT_BYTES}",
+                    text.len()
+                ));
+            }
+        }
+        if let Some(spans) = &self.spans {
+            if spans.len() > MAX_SPANS {
+                return Err(format!("\"spans\" has more than {MAX_SPANS} entries"));
+            }
+            for (i, span) in spans.iter().enumerate() {
+                if let Some(languages) = &span.languages {
+                    validate_languages(&format!("\"spans\"[{i}]: \"languages\""), languages)?;
+                }
+            }
+        }
         if self.checks.len() > MAX_CHECKS {
             return Err(format!(
                 "\"checks\" has {} entries; the most is {MAX_CHECKS}",
@@ -121,21 +191,27 @@ impl OpRequest for CheckRequest {
                         return Err(format!("{at}: \"runs\" must not be empty"));
                     }
                     for (r, run) in runs.iter().enumerate() {
-                        if run.text.is_empty() || run.language.is_empty() {
+                        if run.text.is_empty() {
+                            return Err(format!("{at}: \"runs\"[{r}] needs a non-empty \"text\""));
+                        }
+                        if matches!(&run.language, Some(lang) if lang.trim().is_empty()) {
                             return Err(format!(
-                                "{at}: \"runs\"[{r}] needs a non-empty \"text\" and \"language\""
+                                "{at}: \"runs\"[{r}] \"language\" must not be empty or whitespace"
                             ));
                         }
                     }
-                    if check.languages.is_some() {
-                        return Err(format!(
-                            "{at}: \"languages\" does not go with \"runs\", whose runs name theirs"
-                        ));
-                    }
-                    if check.detected_language.is_some() {
-                        return Err(format!(
-                            "{at}: \"detectedLanguage\" does not go with \"runs\""
-                        ));
+                    let all_some = runs.iter().all(|r| r.language.is_some());
+                    if all_some {
+                        if check.languages.is_some() {
+                            return Err(format!(
+                                "{at}: \"languages\" does not go with \"runs\", whose runs name theirs"
+                            ));
+                        }
+                        if check.detected_language.is_some() {
+                            return Err(format!(
+                                "{at}: \"detectedLanguage\" does not go with \"runs\""
+                            ));
+                        }
                     }
                 }
                 _ => {}
@@ -194,6 +270,15 @@ pub struct CheckResult {
     /// For `ignored` via `source: "policy"`: the non-word rule id that matched. Absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rule_id: Option<NonWordRuleId>,
+    /// UTF-16 half-open start offset in decoded `text` (present in `text` mode).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<usize>,
+    /// UTF-16 half-open end offset in decoded `text` (present in `text` mode).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<usize>,
+    /// 0-based index into `sentences` (present when `detectLanguages: true`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sentence: Option<usize>,
 }
 
 /// The answer to `check`.
@@ -203,10 +288,16 @@ pub struct CheckResult {
 pub struct CheckAnswer {
     /// Content stamp of every session input (`ready.inputsStamp`) that this reply actually used.
     pub inputs_stamp: String,
-    /// One per check, in request order.
+    /// One per check (or segmented word in `text` mode), in order.
     pub results: Vec<CheckResult>,
     /// The distinct wordforms the grammar was asked about; a word repeated in the request is asked once.
     pub wordforms: usize,
+    /// Per-sentence language detection results (present when `detectLanguages: true`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sentences: Option<Vec<SentenceResult>>,
+    /// Document-level primary language summary over accepted words (present when `detectLanguages: true`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document_language: Option<DocumentLanguageSummary>,
     /// Why the answer is partial: the checks after the stop are `skipped`. Absent when it ran to the end.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<StopReason>,
@@ -223,9 +314,10 @@ pub fn describe() -> Value {
         "forms": ["written", "lowercase"],
         "statuses": ["accepted", "misspelled", "unknown-language", "mixed", "incomplete", "skipped", "wrong-script", "ignored", "other-script"],
         "casePolicies": ["written-then-lower", "exact"],
+        "tieBreakers": ["accepted-words", "trigram", "declared-order"],
         "errors": ERROR_CODES,
         "stopReasons": StopReason::codes(&[StopReason::Cancelled]),
-        "limits": {"checks": MAX_CHECKS},
+        "limits": {"checks": MAX_CHECKS, "textBytes": MAX_TEXT_BYTES, "spans": MAX_SPANS},
         "suggestions": "none; a check never asks the parser to guess and carries no suggestions",
     })
 }
@@ -299,7 +391,7 @@ impl Verdicts<'_> {
 /// One language's verdict on a word under the case policy: the combined status, the form accepted and the verdicts' limits.
 pub(crate) struct Judged {
     pub(crate) status: Status,
-    form: Option<CaseForm>,
+    pub(super) form: Option<CaseForm>,
     pub(crate) limits: Vec<String>,
     pub(crate) invalid_shape_position: Option<usize>,
     /// Set when a person's decision decided the word and not the source: a FieldWorks mark or a word list.
@@ -436,7 +528,7 @@ fn judge_with_case_eval(
     }
 }
 
-fn result(status: Status) -> CheckResult {
+pub(super) fn result(status: Status) -> CheckResult {
     CheckResult {
         status,
         language: None,
@@ -449,6 +541,9 @@ fn result(status: Status) -> CheckResult {
         out_of_inventory_letters: Vec::new(),
         encoding_defects: Vec::new(),
         rule_id: None,
+        start: None,
+        end: None,
+        sentence: None,
     }
 }
 
@@ -528,7 +623,7 @@ pub(crate) fn judge_marked(
     )
 }
 
-fn judge_marked_with_case_eval(
+pub(super) fn judge_marked_with_case_eval(
     marks: &crate::SpellingMarks,
     lists: &crate::HeldWordLists,
     language: Option<&str>,
@@ -570,7 +665,7 @@ fn judge_marked_with_case_eval(
 }
 
 /// The grammar's verdict on a word with a person's mark over it; the verdict cache holds no mark, so changed marks are read on the next request.
-fn judge_with_marks(
+pub(super) fn judge_with_marks(
     verdicts: &mut Verdicts<'_>,
     slot_idx: usize,
     language: Option<&str>,
@@ -612,7 +707,7 @@ pub(super) fn judge_dictionary(
     )
 }
 
-fn judge_dictionary_with_case_eval(
+pub(super) fn judge_dictionary_with_case_eval(
     pack: &pg_analyzer::DictionaryPack,
     word: &str,
     case_eval: CaseEval<'_>,
@@ -646,26 +741,9 @@ fn judge_dictionary_with_case_eval(
     }
 }
 
-/// The languages a check is asked in, preferred first: the detected one, then the rest of the set in its order. `None` is the session's own language.
-fn language_order<'a>(request: &'a CheckRequest, check: &'a CheckItem) -> Vec<Option<&'a str>> {
-    let Some(set) = check.languages.as_ref().or(request.languages.as_ref()) else {
-        return vec![None];
-    };
-    let detected = check.detected_language.as_deref();
-    detected
-        .into_iter()
-        .chain(
-            set.iter()
-                .map(String::as_str)
-                .filter(|tag| detected.is_none_or(|d| !d.eq_ignore_ascii_case(tag))),
-        )
-        .map(Some)
-        .collect()
-}
-
-fn effective_case_eval<'a>(
+pub(super) fn effective_case_eval<'a>(
     session: &'a Session,
-    policy_snap: &'a crate::text_policy::TextPolicySnapshot,
+    policy_snap: &'a TextPolicySnapshot,
     request_policy: Option<CasePolicy>,
     held_language: Option<&'a str>,
 ) -> CaseEval<'a> {
@@ -687,265 +765,80 @@ fn effective_case_eval<'a>(
     CaseEval::from_policy(request_policy, eff.normalization.case_policy, locale)
 }
 
-#[inline(never)]
-fn check_one(
-    session: &Session,
-    request: &CheckRequest,
-    check: &CheckItem,
-    verdicts: &mut Verdicts<'_>,
-    marked: &mut HashSet<(Option<usize>, String)>,
-) -> Result<CheckResult, ErrorBody> {
-    let mut run_language: Option<&str> = None;
-    let joined;
-    let raw_word: &str = match (&check.word, &check.runs) {
-        (Some(word), _) => word,
-        (None, Some(runs)) => {
-            let first = runs[0].language.as_str();
-            if runs.iter().any(|r| !r.language.eq_ignore_ascii_case(first)) {
-                return Ok(result(Status::Mixed));
-            }
-            run_language = Some(first);
-            joined = runs.iter().map(|r| r.text.as_str()).collect::<String>();
-            &joined
-        }
-        (None, None) => unreachable!("validated to carry a word or runs"),
-    };
-    let order: Vec<Option<&str>> = match run_language {
-        Some(tag) => vec![Some(tag)],
-        None => language_order(request, check),
-    };
-    // Each language goes to its one spelling source; the order and the any-accept rule hold across different languages.
-    let mut held: Vec<(Option<String>, SpellingSource<'_>)> = Vec::new();
-    for tag in order {
-        match tag {
-            None => {
-                if session.is_multi_grammar() {
-                    return Err(ErrorBody::new(
-                        crate::envelope::ErrorCode::BadRequest,
-                        "this session holds multiple grammars; \"languages\" is required",
-                    )
-                    .with_field("reason", "languages_required"));
-                }
-                held.push((
-                    session.check_language().map(str::to_string),
-                    SpellingSource::Grammar(0),
-                ));
-            }
-            Some(tag) => {
-                if let Some((own, source)) = session.spelling_source(tag) {
-                    held.push((Some(own.to_string()), source));
-                }
-            }
-        }
+/// Active text-policy rewrite state for one word; borrows without allocating when no policy is active.
+pub(super) struct PolicyWord<'a> {
+    pub(super) nfc_rewrite: Option<EquivalenceRewrite>,
+    pub(super) eq_rewrite: Option<EquivalenceRewrite>,
+    pub(super) sent: Cow<'a, str>,
+    pub(super) nfd: Cow<'a, str>,
+}
+
+pub(super) fn prepare_policy_word<'a>(
+    policy_snap: &TextPolicySnapshot,
+    raw_word: &'a str,
+    raw_nfd: &'a str,
+) -> PolicyWord<'a> {
+    if policy_snap.is_default() {
+        return PolicyWord {
+            nfc_rewrite: None,
+            eq_rewrite: None,
+            sent: Cow::Borrowed(raw_word),
+            nfd: Cow::Borrowed(raw_nfd),
+        };
     }
-    if held.is_empty() {
-        return Ok(result(Status::UnknownLanguage));
-    }
-    let policy_snap = verdicts.bounds.text_policy();
-    let policy_active = !policy_snap.is_default();
-    let nfc_rewrite = if policy_active
-        && policy_snap.effective.normalization.unicode == UnicodeNormalizationPolicy::Nfc
+    let nfc_rewrite = if policy_snap.effective.normalization.unicode
+        == UnicodeNormalizationPolicy::Nfc
         && !unicode_normalization::is_nfc(raw_word)
     {
         Some(normalize_nfc_with_map(raw_word))
     } else {
         None
     };
-    let normalized: &str = nfc_rewrite
-        .as_ref()
-        .map_or(raw_word, |rw| rw.rewritten.as_str());
-    let eq_rewrite =
-        if policy_active && !policy_snap.effective.normalization.equivalences.is_empty() {
-            Some(apply_equivalences(
-                normalized,
-                &policy_snap.effective.normalization.equivalences,
-            ))
-        } else {
-            None
-        };
-    // `sent` preserves the token before NFD folding so wrong-script diagnostics track offsets back to `raw_word`.
-    let sent: &str = eq_rewrite
-        .as_ref()
-        .map_or(normalized, |rw| rw.rewritten.as_str());
-    // The one normalization point: the verdict cache, the dedupe and the overlay all key on NFD.
-    let word_nfd: String = sent.nfd().collect();
-    let word: &str = &word_nfd;
-    if policy_active && policy_snap.effective.non_word_rules.any_enabled() {
-        if let Some(early) = check_non_word_policy(request, verdicts, marked, &held, sent, word) {
-            return Ok(early);
-        }
-    }
-    let mut undecided: Option<(Option<String>, Source, Judged)> = None;
-    // The first grammar slot that rejected the word, and its language.
-    let mut grammar_rejected: Option<(usize, Option<String>)> = None;
-    let mut saw_grammar = false;
-    let mut dict_scripts: Option<HashSet<unicode_script::Script>> = Some(HashSet::new());
-    for (language, spelling_source) in held {
-        let case_eval = effective_case_eval(
-            session,
-            policy_snap,
-            request.case_policy,
-            language.as_deref(),
-        );
-        let (source, judged) = match spelling_source {
-            SpellingSource::Grammar(slot_idx) => {
-                saw_grammar = true;
-                let judged = judge_with_marks(
-                    verdicts,
-                    slot_idx,
-                    language.as_deref(),
-                    marked,
-                    word,
-                    case_eval,
-                );
-                let source = judged.by.unwrap_or(Source::Grammar);
-                if source == Source::Grammar && rejected(judged.status, &judged.limits) {
-                    grammar_rejected.get_or_insert_with(|| (slot_idx, language.clone()));
-                }
-                (source, judged)
-            }
-            SpellingSource::Dictionary(pack) => {
-                if let Some(scripts) = &mut dict_scripts {
-                    let pack_scripts = crate::script::scripts_from_bcp47(&pack.identity().language);
-                    if pack_scripts.is_empty() {
-                        dict_scripts = None;
-                    } else {
-                        scripts.extend(pack_scripts);
-                    }
-                }
-                let mut hit = HashSet::new();
-                let decided = judge_marked_with_case_eval(
-                    verdicts.bounds.marks(),
-                    &verdicts.lists,
-                    language.as_deref(),
-                    &mut hit,
-                    word,
-                    case_eval,
-                );
-                for w in hit {
-                    marked.insert((None, w));
-                }
-                match decided {
-                    Some(judged) => (judged.by.unwrap_or(Source::Fieldworks), judged),
-                    None => (
-                        Source::Dictionary,
-                        judge_dictionary_with_case_eval(pack, word, case_eval),
-                    ),
-                }
-            }
-        };
-        // An ignored word is a person's decision to stay silent; no later language reopens it.
-        if matches!(judged.status, Status::Accepted | Status::Ignored) {
-            return Ok(CheckResult {
-                status: judged.status,
-                language,
-                source: Some(source),
-                form: judged.form,
-                ..result(judged.status)
-            });
-        }
-        // An incomplete language outranks a misspelling: the next one may have been the one that accepts.
-        let better = match &undecided {
-            None => true,
-            Some((_, _, kept)) => {
-                kept.status == Status::Misspelled && judged.status == Status::Incomplete
-            }
-        };
-        if better {
-            undecided = Some((language, source, judged));
-        }
-    }
-    let (language, source, judged) = undecided.expect("at least one language was held");
-    let unsegmentable_at = if judged.status == Status::Incomplete {
-        judged
-            .invalid_shape_position
-            .and_then(|pos| UnsegmentableAt::from_sent_and_nfd_char_index(sent, pos))
+    let eq_rewrite = if !policy_snap.effective.normalization.equivalences.is_empty() {
+        let normalized = nfc_rewrite
+            .as_ref()
+            .map_or(raw_word, |rw| rw.rewritten.as_str());
+        Some(apply_equivalences(
+            normalized,
+            &policy_snap.effective.normalization.equivalences,
+        ))
     } else {
         None
     };
-    let mut answer = CheckResult {
-        status: judged.status,
-        language,
-        source: Some(source),
-        form: judged.form,
-        limits: judged.limits,
-        unsegmentable_at,
-        fix: None,
-        foreign_letters: Vec::new(),
-        out_of_inventory_letters: Vec::new(),
-        encoding_defects: Vec::new(),
-        rule_id: None,
-    };
-    if let (true, Some((slot_idx, language))) =
-        (rejected(answer.status, &answer.limits), grammar_rejected)
-    {
-        let pre = nfc_rewrite.as_ref().map(|_| {
-            (
-                answer.status,
-                answer.form,
-                answer.limits.clone(),
-                answer.unsegmentable_at,
-            )
-        });
-        let flag_lang = language.clone();
-        let flag_case_eval = effective_case_eval(
-            session,
-            policy_snap,
-            request.case_policy,
-            flag_lang.as_deref(),
-        );
-        flag_script(
-            session,
-            slot_idx,
-            flag_case_eval,
-            verdicts,
-            marked,
-            sent,
-            language,
-            &mut answer,
-        );
-        if answer.status != Status::WrongScript && (nfc_rewrite.is_some() || eq_rewrite.is_some()) {
-            let raw_defects = crate::script::scan_encoding_defects(raw_word);
-            if !raw_defects.is_empty() {
-                if let Some(pre_saved) = pre {
-                    strip_nfc_decomposed_defects(
-                        &mut answer,
-                        &raw_defects,
-                        nfc_rewrite.as_ref(),
-                        eq_rewrite.as_ref(),
-                        pre_saved,
-                    );
-                }
-                answer.encoding_defects = raw_defects;
-            }
-        }
-    } else if !saw_grammar
-        && answer.status == Status::Misspelled
-        && answer.source == Some(Source::Dictionary)
-    {
-        if let Some(known) = dict_scripts {
-            if let Some(foreign) = crate::script::foreign_if_wholly_other_script(sent, &known) {
-                answer.status = Status::OtherScript;
-                answer.form = None;
-                answer.limits.clear();
-                answer.foreign_letters = foreign;
-            }
-        }
-    }
-    if nfc_rewrite
+    let changed = nfc_rewrite
         .as_ref()
         .is_some_and(|r| !r.replacements.is_empty())
         || eq_rewrite
             .as_ref()
-            .is_some_and(|r| !r.replacements.is_empty())
+            .is_some_and(|r| !r.replacements.is_empty());
+    let sent = if eq_rewrite
+        .as_ref()
+        .is_some_and(|r| !r.replacements.is_empty())
     {
-        remap_check_offsets(&mut answer, nfc_rewrite.as_ref(), eq_rewrite.as_ref());
+        Cow::Owned(eq_rewrite.as_ref().unwrap().rewritten.clone())
+    } else if nfc_rewrite
+        .as_ref()
+        .is_some_and(|r| !r.replacements.is_empty())
+    {
+        Cow::Owned(nfc_rewrite.as_ref().unwrap().rewritten.clone())
+    } else {
+        Cow::Borrowed(raw_word)
+    };
+    let nfd = if changed {
+        Cow::Owned(sent.nfd().collect())
+    } else {
+        Cow::Borrowed(raw_nfd)
+    };
+    PolicyWord {
+        nfc_rewrite,
+        eq_rewrite,
+        sent,
+        nfd,
     }
-    Ok(answer)
 }
 
 #[inline(never)]
-fn check_non_word_policy(
+pub(super) fn check_non_word_policy(
     request: &CheckRequest,
     verdicts: &Verdicts<'_>,
     marked: &mut HashSet<(Option<usize>, String)>,
@@ -1011,7 +904,7 @@ fn map_sent_to_raw(
 }
 
 #[inline(never)]
-fn strip_nfc_decomposed_defects(
+pub(super) fn strip_nfc_decomposed_defects(
     answer: &mut CheckResult,
     raw_defects: &[EncodingDefect],
     nfc_rw: Option<&EquivalenceRewrite>,
@@ -1058,7 +951,7 @@ fn strip_nfc_decomposed_defects(
 }
 
 #[inline(never)]
-fn remap_check_offsets(
+pub(super) fn remap_check_offsets(
     answer: &mut CheckResult,
     nfc_rw: Option<&EquivalenceRewrite>,
     eq_rw: Option<&EquivalenceRewrite>,
@@ -1080,19 +973,18 @@ fn remap_check_offsets(
         l.at = map_sent_to_raw(l.at, 0, nfc_rw, eq_rw).0;
     }
 }
-
 /// The limit a rejected word carries when its swapped form could not be decided.
 const SCRIPT_CHECK_INCOMPLETE: &str = "script_check_incomplete";
 
 /// Whether the language turned the word down: it was searched and not found, or the orthography cannot hold a letter of it.
-fn rejected(status: Status, limits: &[String]) -> bool {
+pub(super) fn rejected(status: Status, limits: &[String]) -> bool {
     status == Status::Misspelled || (status == Status::Incomplete && limits == ["invalid_shape"])
 }
 
 /// Flags a rejected word's wrong-script letters: `wrong-script` with a fix when the grammar accepts the swapped word.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn flag_script(
+pub(super) fn flag_script(
     session: &Session,
     slot_idx: usize,
     case_eval: CaseEval<'_>,
@@ -1114,6 +1006,7 @@ fn flag_script(
             case_eval,
         );
         if judged.status == Status::Accepted {
+            let (start, end, sentence) = (answer.start, answer.end, answer.sentence);
             *answer = CheckResult {
                 status: Status::WrongScript,
                 language,
@@ -1126,6 +1019,9 @@ fn flag_script(
                 out_of_inventory_letters: Vec::new(),
                 encoding_defects: Vec::new(),
                 rule_id: None,
+                start,
+                end,
+                sentence,
             };
             return;
         }
@@ -1156,37 +1052,55 @@ pub(crate) fn run(
     request: &CheckRequest,
     bounds: &Bounds,
 ) -> Result<CheckAnswer, ErrorBody> {
-    if session.is_multi_grammar()
-        && ((request.checks.is_empty() && request.languages.is_none())
-            || request
-                .checks
-                .iter()
-                .any(|c| c.runs.is_none() && c.languages.is_none() && request.languages.is_none()))
-    {
-        return Err(ErrorBody::new(
-            crate::envelope::ErrorCode::BadRequest,
-            "this session holds multiple grammars; \"languages\" is required",
-        )
-        .with_field("reason", "languages_required"));
-    }
     let mut verdicts = Verdicts::new(session, bounds);
     let mut marked: HashSet<(Option<usize>, String)> = HashSet::new();
-    let mut results = Vec::with_capacity(request.checks.len());
-    let mut stop_reason = None;
-    for check in &request.checks {
-        if bounds.is_cancelled() || verdicts.cancelled {
-            stop_reason = Some(StopReason::Cancelled);
-            results.push(result(Status::Skipped));
-            continue;
+    let prepared = if request.text.is_some() {
+        check_lid::prepare_text_words(session, request)?
+    } else {
+        let prepared = check_lid::prepare_check_words(&request.checks, request)?;
+        if session.is_multi_grammar()
+            && ((request.checks.is_empty() && request.languages.is_none())
+                || request.checks.iter().any(|c| {
+                    let all_some = c
+                        .runs
+                        .as_ref()
+                        .is_some_and(|rs| rs.iter().all(|r| r.language.is_some()));
+                    !all_some && c.languages.is_none() && request.languages.is_none()
+                }))
+        {
+            return Err(ErrorBody::new(
+                crate::envelope::ErrorCode::BadRequest,
+                "this session holds multiple grammars; \"languages\" is required",
+            )
+            .with_field("reason", "languages_required"));
         }
-        let one = check_one(session, request, check, &mut verdicts, &mut marked)?;
-        // A cancel that cut this word short makes its answer undecided, which `incomplete` already says.
-        results.push(one);
-    }
+        prepared
+    };
+    let (results, sentences, document_language, mut stop_reason) = if request.detect_languages {
+        let (res, sents, doc, stop) = check_lid::run_with_lid(
+            session,
+            request,
+            &prepared,
+            bounds,
+            &mut verdicts,
+            &mut marked,
+        )?;
+        (res, Some(sents), Some(doc), stop)
+    } else {
+        let (res, stop) = check_lid::run_text_plain(
+            session,
+            request,
+            &prepared,
+            bounds,
+            &mut verdicts,
+            &mut marked,
+        )?;
+        (res, None, None, stop)
+    };
     if stop_reason.is_none() && verdicts.cancelled {
         stop_reason = Some(StopReason::Cancelled);
     }
-    if request.checks.is_empty() && bounds.is_cancelled() {
+    if prepared.is_empty() && bounds.is_cancelled() {
         stop_reason = Some(StopReason::Cancelled);
     }
     let lexicon_hashes: Vec<String> = (0..session.grammar_count())
@@ -1220,6 +1134,8 @@ pub(crate) fn run(
         inputs_stamp,
         results,
         wordforms: seen_count + extra_marked,
+        sentences,
+        document_language,
         stop_reason,
     })
 }

@@ -596,16 +596,37 @@
     "CheckAnswer": {
       "description": "The answer to `check`.",
       "properties": {
+        "documentLanguage": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DocumentLanguageSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Document-level primary language summary over accepted words (present when `detectLanguages: true`)."
+        },
         "inputsStamp": {
           "description": "Content stamp of every session input (`ready.inputsStamp`) that this reply actually used.",
           "type": "string"
         },
         "results": {
-          "description": "One per check, in request order.",
+          "description": "One per check (or segmented word in `text` mode), in order.",
           "items": {
             "$ref": "#/definitions/CheckResult"
           },
           "type": "array"
+        },
+        "sentences": {
+          "description": "Per-sentence language detection results (present when `detectLanguages: true`).",
+          "items": {
+            "$ref": "#/definitions/SentenceResult"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "stopReason": {
           "anyOf": [
@@ -644,9 +665,17 @@
             "null"
           ]
         },
+        "explicit": {
+          "default": null,
+          "description": "True when the word's language came from explicit markup; never overridden by sentence detection.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "languages": {
           "default": null,
-          "description": "The ordered language set of this check, first is preferred; replaces the request's. Not with `runs`.",
+          "description": "The ordered language set of this check, first is preferred; replaces the request's. Not with tagged `runs`.",
           "items": {
             "type": "string"
           },
@@ -656,12 +685,22 @@
           ]
         },
         "runs": {
-          "description": "The pieces of one word and the language each is in. Two languages make the check `mixed` and nothing is parsed.",
+          "description": "The pieces of one word and the language each is in. All tagged = explicit markup (`>1` tags -> `mixed`); all untagged = votes like `word`.",
           "items": {
             "$ref": "#/definitions/CheckRun"
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "sentence": {
+          "default": null,
+          "description": "Optional 0-based sentence index for sentence-level LID (`detectLanguages: true`).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -685,6 +724,15 @@
             "$ref": "#/definitions/EncodingDefect"
           },
           "type": "array"
+        },
+        "end": {
+          "description": "UTF-16 half-open end offset in decoded `text` (present in `text` mode).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "fix": {
           "anyOf": [
@@ -747,6 +795,15 @@
           ],
           "description": "For `ignored` via `source: \"policy\"`: the non-word rule id that matched. Absent otherwise."
         },
+        "sentence": {
+          "description": "0-based index into `sentences` (present when `detectLanguages: true`).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "source": {
           "anyOf": [
             {
@@ -757,6 +814,15 @@
             }
           ],
           "description": "Which kind of resource decided: the language's one spelling source, a grammar or a dictionary, or `fieldworks` when a person's FieldWorks mark decided. Absent for `mixed`, `unknown-language` and `skipped`, where nothing was asked."
+        },
+        "start": {
+          "description": "UTF-16 half-open start offset in decoded `text` (present in `text` mode).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "status": {
           "$ref": "#/definitions/Status"
@@ -780,18 +846,66 @@
     },
     "CheckRun": {
       "additionalProperties": false,
-      "description": "One stretch of a word in one language.",
+      "description": "One stretch of a word, optionally tagged with a language.",
       "properties": {
         "language": {
-          "type": "string"
+          "default": null,
+          "description": "Explicit language tag for this run; absent means untagged (must be all-present or all-absent within one word).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "text": {
           "type": "string"
         }
       },
       "required": [
-        "text",
-        "language"
+        "text"
+      ],
+      "type": "object"
+    },
+    "CheckSpan": {
+      "additionalProperties": false,
+      "description": "One decoded UTF-16 span over `CheckRequest::text`.",
+      "properties": {
+        "end": {
+          "description": "End, exclusive, in UTF-16 code units of the decoded text.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "explicit": {
+          "default": false,
+          "description": "True when `languages` came from explicit inline markup; never overridden by sentence detection.",
+          "type": "boolean"
+        },
+        "languages": {
+          "default": null,
+          "description": "Ordered language set for this span; absent inherits `request.languages` (or session language).",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "mixed": {
+          "default": false,
+          "description": "True when a word spans multiple explicit runs/tags (`mixed` without parsing).",
+          "type": "boolean"
+        },
+        "start": {
+          "description": "Start, in UTF-16 code units of the decoded text.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start",
+        "end"
       ],
       "type": "object"
     },
@@ -1252,6 +1366,45 @@
         "rtl"
       ],
       "type": "string"
+    },
+    "DocumentLanguageSummary": {
+      "description": "Document-level primary language summary over accepted words (90% threshold).",
+      "properties": {
+        "acceptedWords": {
+          "description": "Total `Status::Accepted` words across all `results`.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "complete": {
+          "description": "False when zero words were accepted or the request stopped early (`cancelled`).",
+          "type": "boolean"
+        },
+        "multilingual": {
+          "description": "True when `acceptedWords > 0` and `top_words * 10 < accepted_words * 9`.",
+          "type": "boolean"
+        },
+        "primary": {
+          "description": "Highest-share language, or `None` when zero words were accepted.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shares": {
+          "description": "Per-language shares sorted descending by words, chars, then language tag.",
+          "items": {
+            "$ref": "#/definitions/LanguageShare"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "multilingual",
+        "complete",
+        "acceptedWords"
+      ],
+      "type": "object"
     },
     "DocumentStatsAnswer": {
       "description": "The answer to `documentStats`.",
@@ -2466,6 +2619,55 @@
         "contextRules",
         "otherSkippedRules",
         "notes"
+      ],
+      "type": "object"
+    },
+    "LanguageShare": {
+      "description": "Accepted word and character share for one language in `documentLanguage`.",
+      "properties": {
+        "chars": {
+          "description": "Word-forming grapheme clusters (`[\\p{L}\\p{N}]`).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "language": {
+          "type": "string"
+        },
+        "share": {
+          "description": "Share of accepted words in `0.0..=1.0`.",
+          "format": "double",
+          "type": "number"
+        },
+        "words": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "language",
+        "words",
+        "chars",
+        "share"
+      ],
+      "type": "object"
+    },
+    "LanguageVote": {
+      "description": "Accepted word count for one candidate language inside a sentence.",
+      "properties": {
+        "acceptedWords": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "language": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "language",
+        "acceptedWords"
       ],
       "type": "object"
     },
@@ -4720,11 +4922,28 @@
               "description": "How case is treated; absent inherits the active text policy (or `written-then-lower` by default)."
             },
             "checks": {
-              "description": "What to check, at most 65,536. The answer has one result per check, in order.",
+              "description": "What to check, at most 65,536. Exclusive with `text` when `text` is present; defaults to `[]`.",
               "items": {
                 "$ref": "#/definitions/CheckItem"
               },
               "type": "array"
+            },
+            "detectLanguages": {
+              "default": false,
+              "description": "Opt into #916 sentence-level LID, `sentences[]`, and `documentLanguage`. Default `false`.",
+              "type": "boolean"
+            },
+            "hyphens": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/HyphenMode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Hyphen rule when `text` is segmented (`end` default or `join`). Refused without `text`."
             },
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
@@ -4732,7 +4951,7 @@
             },
             "languages": {
               "default": null,
-              "description": "The ordered language set of every check that names none. Absent means the session's own language.",
+              "description": "The ordered language set of every check/span that names none. Absent means the session's own language.",
               "items": {
                 "type": "string"
               },
@@ -4772,6 +4991,24 @@
                 "null"
               ]
             },
+            "spans": {
+              "description": "Decoded UTF-16 spans over `text`. Absent means one non-explicit span over all `text`. Refused without `text`.",
+              "items": {
+                "$ref": "#/definitions/CheckSpan"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "text": {
+              "default": null,
+              "description": "Optional decoded text (max 1 MiB) for PanGloss-owned UAX #29 sentence splitting and word segmentation.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "wordTimeoutMs": {
               "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
               "format": "uint64",
@@ -4784,7 +5021,6 @@
           },
           "required": [
             "op",
-            "checks",
             "id"
           ],
           "type": "object"
@@ -6753,6 +6989,73 @@
       ],
       "type": "object"
     },
+    "SentenceResult": {
+      "description": "Per-sentence language detection outcome emitted when `detectLanguages: true`.",
+      "properties": {
+        "assumed": {
+          "description": "True when zero non-explicit words were accepted by any declared language.",
+          "type": "boolean"
+        },
+        "end": {
+          "description": "UTF-16 half-open end offset in decoded `text` (present in `text` mode).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "explicit": {
+          "description": "True when every word in the sentence was governed by explicit markup (no voting ran).",
+          "type": "boolean"
+        },
+        "language": {
+          "description": "Chosen language for non-explicit words in this sentence (or the fallback primary when `assumed: true`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start": {
+          "description": "UTF-16 half-open start offset in decoded `text` (present in `text` mode).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tieBreaker": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TieBreaker"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the winner was chosen when `assumed == false` and `explicit == false`."
+        },
+        "totalWords": {
+          "description": "Total non-explicit words evaluated in this sentence.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "votes": {
+          "description": "Accepted word counts per candidate language in declared order.",
+          "items": {
+            "$ref": "#/definitions/LanguageVote"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "assumed",
+        "totalWords"
+      ],
+      "type": "object"
+    },
     "SlotEntry": {
       "description": "One slot in an inflectional template.",
       "properties": {
@@ -8124,6 +8427,15 @@
         "contactLanguages"
       ],
       "type": "object"
+    },
+    "TieBreaker": {
+      "description": "How a sentence's winning language was selected when `assumed` and `explicit` are both `false`.",
+      "enum": [
+        "accepted-words",
+        "trigram",
+        "declared-order"
+      ],
+      "type": "string"
     },
     "Totals": {
       "additionalProperties": false,

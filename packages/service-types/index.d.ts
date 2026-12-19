@@ -324,15 +324,23 @@ export type Request =
        */
       casePolicy?: CasePolicy | null;
       /**
-       * What to check, at most 65,536. The answer has one result per check, in order.
+       * What to check, at most 65,536. Exclusive with `text` when `text` is present; defaults to `[]`.
        */
-      checks: CheckItem[];
+      checks?: CheckItem[];
+      /**
+       * Opt into #916 sentence-level LID, `sentences[]`, and `documentLanguage`. Default `false`.
+       */
+      detectLanguages?: boolean;
+      /**
+       * Hyphen rule when `text` is segmented (`end` default or `join`). Refused without `text`.
+       */
+      hyphens?: HyphenMode | null;
       /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
       /**
-       * The ordered language set of every check that names none. Absent means the session's own language.
+       * The ordered language set of every check/span that names none. Absent means the session's own language.
        */
       languages?: string[] | null;
       /**
@@ -349,6 +357,14 @@ export type Request =
        * `unsupported_version`.
        */
       schemaVersion?: number | null;
+      /**
+       * Decoded UTF-16 spans over `text`. Absent means one non-explicit span over all `text`. Refused without `text`.
+       */
+      spans?: CheckSpan[] | null;
+      /**
+       * Optional decoded text (max 1 MiB) for PanGloss-owned UAX #29 sentence splitting and word segmentation.
+       */
+      text?: string | null;
       /**
        * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
        */
@@ -1151,6 +1167,10 @@ export type Status =
   | "ignored"
   | "other-script";
 /**
+ * How a sentence's winning language was selected when `assumed` and `explicit` are both `false`.
+ */
+export type TieBreaker = "accepted-words" | "trigram" | "declared-order";
+/**
  * Whether live document counts cover every word in the document.
  */
 export type CoverageState = "complete" | "partial";
@@ -1524,24 +1544,60 @@ export interface CheckItem {
    */
   detectedLanguage?: string | null;
   /**
-   * The ordered language set of this check, first is preferred; replaces the request's. Not with `runs`.
+   * True when the word's language came from explicit markup; never overridden by sentence detection.
+   */
+  explicit?: boolean | null;
+  /**
+   * The ordered language set of this check, first is preferred; replaces the request's. Not with tagged `runs`.
    */
   languages?: string[] | null;
   /**
-   * The pieces of one word and the language each is in. Two languages make the check `mixed` and nothing is parsed.
+   * The pieces of one word and the language each is in. All tagged = explicit markup (`>1` tags -> `mixed`); all untagged = votes like `word`.
    */
   runs?: CheckRun[] | null;
+  /**
+   * Optional 0-based sentence index for sentence-level LID (`detectLanguages: true`).
+   */
+  sentence?: number | null;
   /**
    * The word as written, not normalised; not empty. Exactly one of `word` and `runs`.
    */
   word?: string | null;
 }
 /**
- * One stretch of a word in one language.
+ * One stretch of a word, optionally tagged with a language.
  */
 export interface CheckRun {
-  language: string;
+  /**
+   * Explicit language tag for this run; absent means untagged (must be all-present or all-absent within one word).
+   */
+  language?: string | null;
   text: string;
+}
+/**
+ * One decoded UTF-16 span over `CheckRequest::text`.
+ */
+export interface CheckSpan {
+  /**
+   * End, exclusive, in UTF-16 code units of the decoded text.
+   */
+  end: number;
+  /**
+   * True when `languages` came from explicit inline markup; never overridden by sentence detection.
+   */
+  explicit?: boolean;
+  /**
+   * Ordered language set for this span; absent inherits `request.languages` (or session language).
+   */
+  languages?: string[] | null;
+  /**
+   * True when a word spans multiple explicit runs/tags (`mixed` without parsing).
+   */
+  mixed?: boolean;
+  /**
+   * Start, in UTF-16 code units of the decoded text.
+   */
+  start: number;
 }
 /**
  * A `pangloss.costTable/1` document, as it arrives in a request's `costTable`.
@@ -2317,13 +2373,21 @@ export interface Word {
  */
 export interface CheckAnswer {
   /**
+   * Document-level primary language summary over accepted words (present when `detectLanguages: true`).
+   */
+  documentLanguage?: DocumentLanguageSummary | null;
+  /**
    * Content stamp of every session input (`ready.inputsStamp`) that this reply actually used.
    */
   inputsStamp: string;
   /**
-   * One per check, in request order.
+   * One per check (or segmented word in `text` mode), in order.
    */
   results: CheckResult[];
+  /**
+   * Per-sentence language detection results (present when `detectLanguages: true`).
+   */
+  sentences?: SentenceResult[] | null;
   /**
    * Why the answer is partial: the checks after the stop are `skipped`. Absent when it ran to the end.
    */
@@ -2334,6 +2398,46 @@ export interface CheckAnswer {
   wordforms: number;
 }
 /**
+ * Document-level primary language summary over accepted words (90% threshold).
+ */
+export interface DocumentLanguageSummary {
+  /**
+   * Total `Status::Accepted` words across all `results`.
+   */
+  acceptedWords: number;
+  /**
+   * False when zero words were accepted or the request stopped early (`cancelled`).
+   */
+  complete: boolean;
+  /**
+   * True when `acceptedWords > 0` and `top_words * 10 < accepted_words * 9`.
+   */
+  multilingual: boolean;
+  /**
+   * Highest-share language, or `None` when zero words were accepted.
+   */
+  primary?: string | null;
+  /**
+   * Per-language shares sorted descending by words, chars, then language tag.
+   */
+  shares?: LanguageShare[];
+}
+/**
+ * Accepted word and character share for one language in `documentLanguage`.
+ */
+export interface LanguageShare {
+  /**
+   * Word-forming grapheme clusters (`[\p{L}\p{N}]`).
+   */
+  chars: number;
+  language: string;
+  /**
+   * Share of accepted words in `0.0..=1.0`.
+   */
+  share: number;
+  words: number;
+}
+/**
  * One check's answer.
  */
 export interface CheckResult {
@@ -2341,6 +2445,10 @@ export interface CheckResult {
    * For a rejected grammar word: characters in the word as sent with an encoding defect (compatibility ligature, replacement character, or control character), detected without NFKC folding. Absent when there are none.
    */
   encodingDefects?: EncodingDefect[];
+  /**
+   * UTF-16 half-open end offset in decoded `text` (present in `text` mode).
+   */
+  end?: number | null;
   /**
    * For `wrong-script`: the word with its look-alike letters replaced, which the language accepts. Absent otherwise.
    */
@@ -2370,9 +2478,17 @@ export interface CheckResult {
    */
   ruleId?: NonWordRuleId | null;
   /**
+   * 0-based index into `sentences` (present when `detectLanguages: true`).
+   */
+  sentence?: number | null;
+  /**
    * Which kind of resource decided: the language's one spelling source, a grammar or a dictionary, or `fieldworks` when a person's FieldWorks mark decided. Absent for `mixed`, `unknown-language` and `skipped`, where nothing was asked.
    */
   source?: Source | null;
+  /**
+   * UTF-16 half-open start offset in decoded `text` (present in `text` mode).
+   */
+  start?: number | null;
   status: Status;
   /**
    * For `incomplete` with `invalid_shape`: where the word as sent stopped segmenting. Absent otherwise.
@@ -2441,6 +2557,50 @@ export interface ForeignLetter {
    * The letter's script, as an ISO 15924 code such as `Grek`.
    */
   script: string;
+}
+/**
+ * Per-sentence language detection outcome emitted when `detectLanguages: true`.
+ */
+export interface SentenceResult {
+  /**
+   * True when zero non-explicit words were accepted by any declared language.
+   */
+  assumed: boolean;
+  /**
+   * UTF-16 half-open end offset in decoded `text` (present in `text` mode).
+   */
+  end?: number | null;
+  /**
+   * True when every word in the sentence was governed by explicit markup (no voting ran).
+   */
+  explicit?: boolean;
+  /**
+   * Chosen language for non-explicit words in this sentence (or the fallback primary when `assumed: true`).
+   */
+  language?: string | null;
+  /**
+   * UTF-16 half-open start offset in decoded `text` (present in `text` mode).
+   */
+  start?: number | null;
+  /**
+   * How the winner was chosen when `assumed == false` and `explicit == false`.
+   */
+  tieBreaker?: TieBreaker | null;
+  /**
+   * Total non-explicit words evaluated in this sentence.
+   */
+  totalWords: number;
+  /**
+   * Accepted word counts per candidate language in declared order.
+   */
+  votes?: LanguageVote[];
+}
+/**
+ * Accepted word count for one candidate language inside a sentence.
+ */
+export interface LanguageVote {
+  acceptedWords: number;
+  language: string;
 }
 /**
  * The answer to `suggest`.
