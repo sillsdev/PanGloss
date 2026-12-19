@@ -122,6 +122,8 @@ pub struct Session {
     pub(crate) suggestions: Mutex<crate::suggest_cache::SuggestCache>,
     /// A person's accepted and ignored words, replaced by `wordLists`. Never part of a cache key of the verdict cache: they are read after it.
     word_lists: RwLock<crate::held_word_lists::HeldWordLists>,
+    /// Three-layer effective text policy (`default` -> `pgpack` -> `workspace`), replaced by `textPolicy`.
+    text_policy: RwLock<crate::text_policy::TextPolicyState>,
     /// Session-wide live word-shape counts for open documents (`documentStats`), enforcing `maxDocs`/`maxBytes` across all grammars.
     documents: Mutex<crate::morpheme_stats::Documents>,
     engine: Engine,
@@ -178,6 +180,7 @@ impl Session {
             verdicts: Mutex::new(crate::verdict::VerdictCache::default()),
             suggestions: Mutex::new(crate::suggest_cache::SuggestCache::default()),
             word_lists: RwLock::default(),
+            text_policy: RwLock::default(),
             documents: Mutex::new(crate::morpheme_stats::Documents::default()),
             engine,
             ceilings,
@@ -506,6 +509,97 @@ impl Session {
             .clone()
     }
 
+    /// The effective text-policy snapshot held now.
+    pub fn text_policy(&self) -> Arc<crate::text_policy::TextPolicySnapshot> {
+        self.text_policy
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .snapshot()
+    }
+
+    /// Validates that a policy document's optional `language` matches the session's language when set.
+    pub(crate) fn validate_text_policy_language(
+        &self,
+        delta: &crate::text_policy::TextPolicyDelta,
+    ) -> Result<(), ErrorBody> {
+        let Some(lang) = delta.language.as_deref() else {
+            return Ok(());
+        };
+        if self.spelling_source(lang).is_none() {
+            return Err(ErrorBody::new(
+                ErrorCode::BadRequest,
+                format!(
+                    "text policy language {lang:?} does not match session ({})",
+                    self.spelling_sources_description()
+                ),
+            )
+            .with_field("language", lang)
+            .with_field("reason", "language"));
+        }
+        Ok(())
+    }
+
+    /// Loads an optional `pangloss-text-policy/v1` document from a `.pgpack` manifest as Layer 2 (`pgpack` baseline).
+    pub fn with_pgpack_text_policy(self, raw_toml: Option<&str>) -> Result<Self, ErrorBody> {
+        let baseline = match raw_toml {
+            Some(text) => {
+                let delta = crate::text_policy::TextPolicyDelta::from_text(text)?;
+                self.validate_text_policy_language(&delta)?;
+                Some(delta)
+            }
+            None => None,
+        };
+        self.text_policy
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .set_pgpack_baseline(baseline)?;
+        Ok(self)
+    }
+
+    /// Loads `manifest.text_policy` (when present) as Layer 2 (`pgpack` baseline) on this session.
+    pub fn with_pack_manifest(self, manifest: &pg_pack::PackManifest) -> Result<Self, ErrorBody> {
+        self.with_pgpack_text_policy(manifest.text_policy.as_deref())
+    }
+
+    /// Loads a `pangloss-text-policy/v1` TOML document as Layer 3 (`workspace` override) on this session.
+    pub fn with_workspace_text_policy(self, raw_toml: &str) -> Result<Self, ErrorBody> {
+        let delta = crate::text_policy::TextPolicyDelta::from_text(raw_toml)?;
+        self.set_workspace_text_policy(delta)?;
+        Ok(self)
+    }
+
+    pub(crate) fn set_workspace_text_policy(
+        &self,
+        delta: crate::text_policy::TextPolicyDelta,
+    ) -> Result<
+        (
+            Arc<crate::text_policy::TextPolicySnapshot>,
+            Arc<crate::text_policy::TextPolicySnapshot>,
+        ),
+        ErrorBody,
+    > {
+        self.validate_text_policy_language(&delta)?;
+        self.text_policy
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .set_workspace_override(delta)
+    }
+
+    pub(crate) fn clear_workspace_text_policy(
+        &self,
+    ) -> Result<
+        (
+            Arc<crate::text_policy::TextPolicySnapshot>,
+            Arc<crate::text_policy::TextPolicySnapshot>,
+        ),
+        ErrorBody,
+    > {
+        self.text_policy
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear_workspace_override()
+    }
+
     /// Replaces the live document-stats caps for this session (`0` for either cap disables live counting).
     /// Does not change `configHash` or `inputsStamp`.
     pub fn with_document_stats_limits(
@@ -732,6 +826,7 @@ impl Session {
         marks: &crate::SpellingMarks,
         lists: &crate::HeldWordLists,
         lexicon_hash: &str,
+        text_policy_sha256: Option<&str>,
     ) -> String {
         if self.grammars.len() == 1 {
             return compute_multi_inputs_stamp(
@@ -739,6 +834,7 @@ impl Session {
                 marks,
                 lists,
                 &[lexicon_hash],
+                text_policy_sha256,
             );
         }
         let hashes: Vec<String> = (0..self.grammars.len())
@@ -751,7 +847,13 @@ impl Session {
             })
             .collect();
         let refs: Vec<&str> = hashes.iter().map(String::as_str).collect();
-        compute_multi_inputs_stamp(&self.static_inputs_hash, marks, lists, &refs)
+        compute_multi_inputs_stamp(
+            &self.static_inputs_hash,
+            marks,
+            lists,
+            &refs,
+            text_policy_sha256,
+        )
     }
 
     /// Session-wide `inputsStamp` given explicit lexicon hashes for every slot.
@@ -760,8 +862,15 @@ impl Session {
         marks: &crate::SpellingMarks,
         lists: &crate::HeldWordLists,
         lexicon_hashes: &[&str],
+        text_policy_sha256: Option<&str>,
     ) -> String {
-        compute_multi_inputs_stamp(&self.static_inputs_hash, marks, lists, lexicon_hashes)
+        compute_multi_inputs_stamp(
+            &self.static_inputs_hash,
+            marks,
+            lists,
+            lexicon_hashes,
+            text_policy_sha256,
+        )
     }
 
     /// Per-grammar `inputsStamp` for `slot_idx`.
@@ -771,6 +880,7 @@ impl Session {
         marks: &crate::SpellingMarks,
         lists: &crate::HeldWordLists,
         lexicon_hash: &str,
+        text_policy_sha256: Option<&str>,
     ) -> String {
         let slot = &self.grammars[slot_idx];
         compute_slot_inputs_stamp(
@@ -779,6 +889,7 @@ impl Session {
             marks,
             lists,
             lexicon_hash,
+            text_policy_sha256,
         )
     }
 
@@ -822,8 +933,14 @@ impl Session {
             .collect();
         let hash_refs: Vec<&str> = lexicon_hashes.iter().map(String::as_str).collect();
         let empty_marks = crate::SpellingMarks::default();
-        let inputs_stamp =
-            compute_multi_inputs_stamp(&self.static_inputs_hash, &empty_marks, &lists, &hash_refs);
+        let policy_sha = self.text_policy().stamp_sha256.clone();
+        let inputs_stamp = compute_multi_inputs_stamp(
+            &self.static_inputs_hash,
+            &empty_marks,
+            &lists,
+            &hash_refs,
+            policy_sha.as_deref(),
+        );
         let grammars = if self.grammars.len() > 1 {
             self.grammars
                 .iter()
@@ -834,6 +951,7 @@ impl Session {
                         &empty_marks,
                         &lists,
                         !self.script_inventory_of(i).is_empty(),
+                        policy_sha.as_deref(),
                     )
                 })
                 .collect()
@@ -860,6 +978,7 @@ impl Session {
             lists,
             lexicon_hashes,
             slot_stamps,
+            text_policy_sha256: policy_sha,
         };
         let primary = &self.grammars[0];
         let mut capabilities: Vec<String> = Op::NAMES
@@ -1081,6 +1200,7 @@ struct ReadyStampInputs {
     lists: crate::HeldWordLists,
     lexicon_hashes: Vec<String>,
     slot_stamps: Vec<(String, Vec<String>, String)>,
+    text_policy_sha256: Option<String>,
 }
 
 impl Ready {
@@ -1100,6 +1220,7 @@ impl Ready {
                 marks,
                 &self.stamp_inputs.lists,
                 &refs,
+                self.stamp_inputs.text_policy_sha256.as_deref(),
             );
             for (entry, (static_hash, bound_languages, lexicon_hash)) in
                 self.grammars.iter_mut().zip(&self.stamp_inputs.slot_stamps)
@@ -1110,6 +1231,7 @@ impl Ready {
                     marks,
                     &self.stamp_inputs.lists,
                     lexicon_hash,
+                    self.stamp_inputs.text_policy_sha256.as_deref(),
                 );
             }
         }
@@ -1154,6 +1276,8 @@ pub enum Source {
     Fieldworks,
     /// A person's accepted or ignored word (`wordLists`), which outranks the grammar.
     Wordlist,
+    /// A text policy's `[non_word_rules]` match.
+    Policy,
 }
 
 /// The project's writing systems in project order, the first of each list marked `default`.

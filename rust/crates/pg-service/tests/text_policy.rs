@@ -1,0 +1,593 @@
+//! End-to-end `textPolicy` op, 3-layer merge, `PackManifest.text_policy`, `inputsStamp`, and `check` / `segment` integration.
+
+use std::sync::Arc;
+
+use pg_pack::PackManifest;
+use pg_parse::EngineConfig;
+use pg_service::rich_trace::TraceMetadata;
+use pg_service::{
+    CallCtx, CancelToken, GrammarSource, LoadReport, MarksDocument, Request, Session, SpellingMark,
+    SpellingMarks, WordListsDocument, MAX_TEXT_POLICY_BYTES,
+};
+use serde_json::{json, Value};
+
+const TOY_XML: &str = include_str!("../../../tools/fixtures/supplied-lexicon-host-smoke.xml");
+const KAT_SNAPSHOT: &str =
+    include_str!("../../../../docs/divergences/evidence/071/kat-snapshot.json");
+
+fn toy_session(vernacular: Option<&str>) -> Session {
+    let grammar = Arc::new(pg_grammar::load(TOY_XML).expect("toy fixture loads"));
+    let mut metadata = TraceMetadata::default();
+    if let Some(lang) = vernacular {
+        metadata.vernacular_writing_systems = vec![lang.to_string()];
+    }
+    Session::open(
+        grammar,
+        GrammarSource {
+            semantic_hash: "ab".repeat(32),
+            writing_system_digest: vernacular.map(|_| "cd".repeat(32)),
+        },
+        EngineConfig::cli().with_work_cap(5_000_000),
+        LoadReport {
+            metadata,
+            ..LoadReport::default()
+        },
+    )
+}
+
+fn kat_session() -> Session {
+    let snapshot = pg_snapshot::Snapshot::from_json(KAT_SNAPSHOT).expect("kat snapshot");
+    let compiled =
+        pg_grammar::compile_project(&snapshot, &pg_grammar::compile::CompileOptions::default())
+            .expect("kat compiles");
+    let metadata = TraceMetadata {
+        vernacular_writing_systems: snapshot.project.vernacular_writing_systems.clone(),
+        exemplar_characters: vec!["k".into(), "a".into(), "d".into(), "t".into(), "'".into()],
+        ..TraceMetadata::default()
+    };
+    Session::open(
+        Arc::new(compiled.grammar),
+        GrammarSource {
+            semantic_hash: snapshot.grammar_hash(),
+            writing_system_digest: Some(snapshot.writing_system_digest()),
+        },
+        EngineConfig::cli().with_work_cap(5_000_000),
+        LoadReport {
+            metadata,
+            ..LoadReport::default()
+        },
+    )
+}
+
+fn ask_with_marks(
+    session: &Session,
+    marks: Option<&SpellingMarks>,
+    op: &str,
+    fields: Value,
+) -> Value {
+    let mut line = fields;
+    line["id"] = json!("req1");
+    line["op"] = json!(op);
+    let response = match Request::from_value(line) {
+        Ok(request) => pg_service::handle(
+            session,
+            request,
+            &CallCtx {
+                cancel: &CancelToken::new(),
+                marks,
+            },
+        ),
+        Err(refused) => *refused,
+    };
+    serde_json::to_value(response).expect("response serializes")
+}
+
+fn ask(session: &Session, op: &str, fields: Value) -> Value {
+    ask_with_marks(session, None, op, fields)
+}
+
+fn pack_manifest_with_policy(policy_toml: Option<&str>) -> PackManifest {
+    let json = json!({
+        "manifest_schema_version": pg_pack::MANIFEST_SCHEMA_VERSION,
+        "grammar_id": "synthetic-grammar",
+        "package_fingerprint": "0".repeat(64),
+        "required_runtime_features": {
+            "payload_format_version": 1,
+            "runtime_operations": [],
+            "foma_feature_level": 1,
+            "hc_port_semver": [1, 0, 0],
+            "extensions": []
+        },
+        "fst_health": {
+            "schema": "pangloss.fst-health",
+            "schemaVersion": 7,
+            "admission": "within_limits",
+            "findings": []
+        },
+        "backend_assessments": [],
+        "created_by": "synthetic-test",
+        "created_at": "2026-12-19T00:00:00Z",
+        "text_policy": policy_toml,
+    });
+    PackManifest::from_json(&json.to_string()).expect("synthetic PackManifest JSON parses")
+}
+
+#[test]
+fn text_policy_op_modes_validation_and_file_path() {
+    let session = toy_session(Some("xx"));
+
+    // Default mode with neither document nor path -> get.
+    let get0 = ask(&session, "textPolicy", json!({}));
+    assert_eq!(get0["type"], "result");
+    assert_eq!(get0["changed"], false);
+    assert_eq!(get0["hasPgpackBaseline"], false);
+    assert_eq!(get0["hasWorkspaceOverride"], false);
+    assert_eq!(get0["policy"]["format"], "pangloss-text-policy/v1");
+    assert_eq!(get0["policy"]["nonWordRules"]["noLetter"], false);
+    assert_eq!(get0["provenance"]["nonWordRules"]["noLetter"], "default");
+
+    // Invalid combinations fail loudly with bad_request.
+    for bad in [
+        json!({"document": "format = \"pangloss-text-policy/v1\"", "path": "/tmp/x.toml"}),
+        json!({"mode": "get", "document": "format = \"pangloss-text-policy/v1\""}),
+        json!({"mode": "clear", "path": "/tmp/x.toml"}),
+        json!({"mode": "set"}),
+        json!({"path": ""}),
+        json!({"extraField": true}),
+        json!({"document": "format = \"pangloss-text-policy/v1\"\nlanguage = \"fr\"\n"}),
+    ] {
+        let err = ask(&session, "textPolicy", bad);
+        assert_eq!(err["type"], "error", "expected error: {err}");
+        assert_eq!(err["code"], "bad_request", "{err}");
+    }
+
+    // Set via path and verify oversized file is refused.
+    let dir = tempfile::tempdir().unwrap();
+    let policy_path = dir.path().join("policy.toml");
+    std::fs::write(
+        &policy_path,
+        "format = \"pangloss-text-policy/v1\"\n[non_word_rules]\nurls = true\n",
+    )
+    .unwrap();
+    let set_via_path = ask(
+        &session,
+        "textPolicy",
+        json!({"path": policy_path.to_str().unwrap()}),
+    );
+    assert_eq!(set_via_path["type"], "result", "{set_via_path}");
+    assert_eq!(set_via_path["changed"], true);
+    assert_eq!(set_via_path["hasWorkspaceOverride"], true);
+    assert_eq!(set_via_path["policy"]["nonWordRules"]["urls"], true);
+    assert_eq!(
+        set_via_path["provenance"]["nonWordRules"]["urls"],
+        "workspace"
+    );
+
+    let big_path = dir.path().join("too-big.toml");
+    std::fs::write(
+        &big_path,
+        format!(
+            "format = \"pangloss-text-policy/v1\"\n# {}\n",
+            "x".repeat(MAX_TEXT_POLICY_BYTES + 1)
+        ),
+    )
+    .unwrap();
+    let big_err = ask(
+        &session,
+        "textPolicy",
+        json!({"path": big_path.to_str().unwrap()}),
+    );
+    assert_eq!(big_err["type"], "error");
+    assert_eq!(big_err["code"], "bad_request");
+}
+
+#[test]
+fn pgpack_baseline_workspace_merge_and_inputs_stamp_invariants() {
+    let base_toml = r#"
+format = "pangloss-text-policy/v1"
+language = "xx"
+
+[non_word_rules]
+urls = true
+no_letter = true
+
+[segmentation]
+joiners = ["'", "-"]
+"#;
+    let manifest = pack_manifest_with_policy(Some(base_toml));
+    let session = toy_session(Some("xx"))
+        .with_pack_manifest(&manifest)
+        .expect("pack text_policy loads");
+    let plain_session = toy_session(Some("xx"));
+
+    let plain_stamp = plain_session.ready().inputs_stamp;
+    let base_ready = session.ready().inputs_stamp;
+    assert_ne!(base_ready, plain_stamp);
+
+    let get_base = ask(&session, "textPolicy", json!({"mode": "get"}));
+    assert_eq!(get_base["hasPgpackBaseline"], true);
+    assert_eq!(get_base["hasWorkspaceOverride"], false);
+    assert_eq!(get_base["provenance"]["nonWordRules"]["urls"], "pgpack");
+    assert_eq!(get_base["provenance"]["nonWordRules"]["emails"], "default");
+    assert_eq!(get_base["inputsStamp"], base_ready);
+
+    // Apply sparse Layer 3 workspace override on top of Layer 2.
+    let ws_toml = r#"
+format = "pangloss-text-policy/v1"
+
+[non_word_rules]
+emails = true
+no_letter = false
+
+[segmentation.joiners]
+remove = ["-"]
+add = ["’"]
+"#;
+    let after_set = ask(&session, "textPolicy", json!({"document": ws_toml}));
+    assert_eq!(after_set["changed"], true);
+    assert_eq!(after_set["hasPgpackBaseline"], true);
+    assert_eq!(after_set["hasWorkspaceOverride"], true);
+    assert_eq!(after_set["policy"]["nonWordRules"]["urls"], true);
+    assert_eq!(after_set["policy"]["nonWordRules"]["emails"], true);
+    assert_eq!(after_set["policy"]["nonWordRules"]["noLetter"], false);
+    assert_eq!(after_set["provenance"]["nonWordRules"]["urls"], "pgpack");
+    assert_eq!(
+        after_set["provenance"]["nonWordRules"]["emails"],
+        "workspace"
+    );
+    assert_eq!(
+        after_set["provenance"]["nonWordRules"]["noLetter"],
+        "workspace"
+    );
+    assert_eq!(
+        after_set["policy"]["segmentation"]["joiners"],
+        json!(["'", "’"])
+    );
+    let stamp_after_set = after_set["inputsStamp"].as_str().unwrap().to_string();
+    assert_ne!(stamp_after_set, base_ready);
+
+    // Setting the exact same workspace override again reports changed: false.
+    let after_repeat = ask(&session, "textPolicy", json!({"document": ws_toml}));
+    assert_eq!(after_repeat["changed"], false);
+    assert_eq!(after_repeat["inputsStamp"], stamp_after_set);
+
+    // Another session with an identical effective policy in a single workspace layer has the same inputsStamp.
+    let single_layer_toml = r#"
+format = "pangloss-text-policy/v1"
+language = "xx"
+
+[non_word_rules]
+urls = true
+emails = true
+no_letter = false
+
+[segmentation]
+joiners = ["'", "’"]
+"#;
+    let single = toy_session(Some("xx"))
+        .with_workspace_text_policy(single_layer_toml)
+        .unwrap();
+    assert_eq!(single.ready().inputs_stamp, stamp_after_set);
+
+    // Clearing Layer 3 reverts back to Layer 2 baseline and restores base_ready stamp.
+    let cleared = ask(&session, "textPolicy", json!({"mode": "clear"}));
+    assert_eq!(cleared["changed"], true);
+    assert_eq!(cleared["hasPgpackBaseline"], true);
+    assert_eq!(cleared["hasWorkspaceOverride"], false);
+    assert_eq!(cleared["inputsStamp"], base_ready);
+
+    // Clearing a plain session back to Layer 1 default restores plain_stamp.
+    ask(
+        &plain_session,
+        "textPolicy",
+        json!({"document": "format = \"pangloss-text-policy/v1\"\n[non_word_rules]\nurls = true\n"}),
+    );
+    assert_ne!(plain_session.ready().inputs_stamp, plain_stamp);
+    let plain_cleared = ask(&plain_session, "textPolicy", json!({"mode": "clear"}));
+    assert_eq!(plain_cleared["changed"], true);
+    assert_eq!(plain_cleared["inputsStamp"], plain_stamp);
+}
+
+#[test]
+fn check_applies_non_word_rules_precedence_equivalences_and_case_policy() {
+    let base = kat_session();
+    // Without textPolicy, check output matches Layer-1 baseline (no ruleId, URLs/dates not ignored).
+    let baseline = ask(
+        &base,
+        "check",
+        json!({"checks": [{"word": "https://example.invalid"}, {"word": "2026-12-18"}, {"word": "kad"}]}),
+    );
+    assert_eq!(baseline["results"][0]["status"], "incomplete");
+    assert!(baseline["results"][0].get("ruleId").is_none());
+    assert_eq!(baseline["results"][1]["status"], "incomplete");
+    assert_eq!(baseline["results"][2]["status"], "accepted");
+
+    let policy = r#"
+format = "pangloss-text-policy/v1"
+
+[normalization]
+case_policy = "title-case"
+
+[[normalization.equivalences]]
+id = "double-saltillo"
+from = "ʼʼ"
+to = "'"
+
+[[normalization.equivalences]]
+id = "saltillo"
+from = "ʼ"
+to = "'"
+
+[[normalization.equivalences]]
+id = "macron-a"
+from = "ā"
+to = "a"
+
+[non_word_rules]
+no_letter = true
+urls = true
+paths_and_dates = true
+all_caps = true
+snake_case = true
+"#;
+    let res = ask(&base, "textPolicy", json!({"document": policy}));
+    assert_eq!(res["type"], "result", "{res}");
+
+    // Word lists accepted and spelling-marks correct outrank non_word_rules.
+    let wl = WordListsDocument::from_lists(
+        base.ready().writing_systems.as_ref().unwrap().vernacular[0]
+            .tag
+            .as_str(),
+        ["QXZR"],
+        [],
+    )
+    .unwrap();
+    ask(&base, "wordLists", json!({"document": wl.to_file_text()}));
+    let marks = SpellingMarks::bind(
+        &base,
+        vec![MarksDocument::from_marks(
+            base.ready().writing_systems.as_ref().unwrap().vernacular[0]
+                .tag
+                .as_str(),
+            None,
+            [("qaa_bbb", SpellingMark::Approved)],
+        )],
+    )
+    .unwrap();
+
+    let checked = ask_with_marks(
+        &base,
+        Some(&marks),
+        "check",
+        json!({"checks": [
+            {"word": "https://example.invalid"},
+            {"word": "2026-12-18"},
+            {"word": "12345"},
+            {"word": "QXZK"},
+            {"word": "QXZR"},
+            {"word": "qaa_bbb"},
+            {"word": "Kad"},
+            {"word": "KAD"},
+            {"word": "k\u{02bc}ad"},
+            {"word": "k\u{0101}d"},
+            {"word": "\u{02bc}\u{02bc}\u{03bb}d"}
+        ]}),
+    );
+    let results = checked["results"].as_array().unwrap();
+    assert_eq!(results[0]["status"], "ignored");
+    assert_eq!(results[0]["source"], "policy");
+    assert_eq!(results[0]["ruleId"], "policy.urls");
+
+    assert_eq!(results[1]["status"], "ignored");
+    assert_eq!(results[1]["source"], "policy");
+    assert_eq!(results[1]["ruleId"], "policy.paths-and-dates");
+
+    assert_eq!(results[2]["status"], "ignored");
+    assert_eq!(results[2]["source"], "policy");
+    assert_eq!(results[2]["ruleId"], "policy.no-letter");
+
+    assert_eq!(results[3]["status"], "ignored");
+    assert_eq!(results[3]["source"], "policy");
+    assert_eq!(results[3]["ruleId"], "policy.all-caps");
+
+    // Wordlist accepted wins over policy.all-caps.
+    assert_eq!(results[4]["status"], "accepted");
+    assert_eq!(results[4]["source"], "wordlist");
+    assert!(results[4].get("ruleId").is_none());
+
+    // FieldWorks correct mark wins over policy.snake-case.
+    assert_eq!(results[5]["status"], "accepted");
+    assert_eq!(results[5]["source"], "fieldworks");
+
+    // Title-case folds "Kad" -> "kad" (accepted), while all-caps "KAD" (if not caught by all_caps) wouldn't fold.
+    assert_eq!(results[6]["status"], "accepted");
+    assert_eq!(results[6]["form"], "lowercase");
+    assert_eq!(results[7]["status"], "ignored");
+    assert_eq!(results[7]["ruleId"], "policy.all-caps");
+
+    // Equivalence U+02BC -> ' runs before script_inventory: no outOfInventoryLetters for U+02BC.
+    assert_eq!(results[8]["status"], "incomplete");
+    assert!(results[8].get("outOfInventoryLetters").is_none());
+
+    // Equivalence U+0101 -> a rewrites before script_inventory and grammar lookup: accepted without outOfInventoryLetters!
+    assert_eq!(results[9]["status"], "accepted");
+    assert!(results[9].get("outOfInventoryLetters").is_none());
+
+    // Equivalence U+02BC U+02BC -> ' before Greek lambda maps foreign letter at=1 back to original at=2.
+    assert_eq!(results[10]["foreignLetters"][0]["at"], 2);
+}
+
+#[test]
+fn check_rejected_mark_with_non_word_policy_does_not_inflate_wordforms() {
+    let base = toy_session(Some("xx"));
+    let policy = r#"
+format = "pangloss-text-policy/v1"
+
+[non_word_rules]
+all_caps = true
+"#;
+    ask(&base, "textPolicy", json!({"document": policy}));
+    let marks = MarksDocument::from_marks("xx", None, [("QXZK", SpellingMark::Rejected)]);
+    let marks = SpellingMarks::bind(&base, vec![marks]).unwrap();
+    let checked = ask_with_marks(
+        &base,
+        Some(&marks),
+        "check",
+        json!({"checks": [{"word": "QXZK"}]}),
+    );
+    assert_eq!(checked["results"][0]["status"], "ignored");
+    assert_eq!(checked["results"][0]["source"], "policy");
+    assert_eq!(checked["results"][0]["ruleId"], "policy.all-caps");
+    assert_eq!(checked["wordforms"], 0);
+}
+
+#[test]
+fn check_turkic_case_locale_and_segment_joiners() {
+    let session = toy_session(Some("tr"));
+    let wl = WordListsDocument::from_lists("tr", ["\u{0131}kaz\u{0131}", "iboko"], []).unwrap();
+    ask(
+        &session,
+        "wordLists",
+        json!({"document": wl.to_file_text()}),
+    );
+
+    let policy = r#"
+format = "pangloss-text-policy/v1"
+language = "tr"
+
+[normalization]
+case_policy = "case-insensitive"
+case_locale = "tr"
+
+[segmentation]
+joiners = ["-"]
+"#;
+    ask(&session, "textPolicy", json!({"document": policy}));
+
+    let checked = ask(
+        &session,
+        "check",
+        json!({"checks": [{"word": "IKAZI"}, {"word": "\u{0130}BOKO"}]}),
+    );
+    assert_eq!(checked["results"][0]["status"], "accepted");
+    assert_eq!(checked["results"][0]["form"], "lowercase");
+    assert_eq!(checked["results"][1]["status"], "accepted");
+    assert_eq!(checked["results"][1]["form"], "lowercase");
+
+    let seg_joins = ask(
+        &session,
+        "segment",
+        json!({"mode": "joinsWords", "chars": ["-", "'", "x"]}),
+    );
+    assert_eq!(seg_joins["results"], json!([true, true, false]));
+
+    let seg_words = ask(
+        &session,
+        "segment",
+        json!({"mode": "words", "text": "ka-ta ta"}),
+    );
+    let words: Vec<&str> = seg_words["words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(words, vec!["ka-ta", "ta"]);
+}
+
+#[test]
+fn check_preserves_raw_encoding_defects_and_remaps_nfc_and_unsegmentable_coordinates() {
+    let base = kat_session();
+    let policy_nfc = r#"
+format = "pangloss-text-policy/v1"
+
+[normalization]
+unicode = "nfc"
+"#;
+    ask(&base, "textPolicy", json!({"document": policy_nfc}));
+
+    // U+FB1D decomposes under NFC; raw encodingDefects keeps compatibility-ligature and never leaks into foreignLetters.
+    let hebrew = ask(
+        &base,
+        "check",
+        json!({"checks": [{"word": "\u{FB1D}"}, {"word": "\u{FB1D}\u{03BB}"}]}),
+    );
+    assert_eq!(hebrew["results"][0]["status"], "incomplete");
+    assert!(hebrew["results"][0].get("foreignLetters").is_none());
+    assert_eq!(
+        hebrew["results"][0]["encodingDefects"],
+        json!([{"at": 0, "char": "\u{FB1D}", "kind": "compatibility-ligature"}])
+    );
+    assert_eq!(
+        hebrew["results"][1]["encodingDefects"],
+        json!([{"at": 0, "char": "\u{FB1D}", "kind": "compatibility-ligature"}])
+    );
+    assert_eq!(hebrew["results"][1]["foreignLetters"][0]["at"], 1);
+
+    // NFD prefix "a\u{0301}" composes under NFC; diagnostic `at` must report raw scalar index 2.
+    let nfd = ask(
+        &base,
+        "check",
+        json!({"checks": [
+            {"word": "a\u{0301}\u{03BB}"},
+            {"word": "a\u{0301}c"},
+            {"word": "a\u{0301}\u{FB01}"}
+        ]}),
+    );
+    assert_eq!(nfd["results"][0]["foreignLetters"][0]["at"], 2);
+    assert_eq!(nfd["results"][1]["outOfInventoryLetters"][0]["at"], 2);
+    assert_eq!(nfd["results"][2]["encodingDefects"][0]["at"], 2);
+
+    // Combined NFC + equivalence remaps fix.changes, foreignLetters, and unsegmentableAt while keeping raw encodingDefects.
+    let combined_policy = r#"
+format = "pangloss-text-policy/v1"
+
+[normalization]
+unicode = "nfc"
+case_policy = "case-insensitive"
+
+[[normalization.equivalences]]
+id = "precomposed-a-acute-to-k"
+from = "á"
+to = "k"
+
+[[normalization.equivalences]]
+id = "fi-lig-to-x"
+from = "ﬁ"
+to = "x"
+"#;
+    ask(&base, "textPolicy", json!({"document": combined_policy}));
+    let combined = ask(
+        &base,
+        "check",
+        json!({"checks": [
+            {"word": "a\u{0301}\u{0430}d"},
+            {"word": "a\u{0301}\u{03BB}"},
+            {"word": "k\u{FB01}d"}
+        ]}),
+    );
+    assert_eq!(combined["results"][0]["status"], "wrong-script");
+    assert_eq!(combined["results"][0]["fix"]["changes"][0]["at"], 2);
+
+    assert_eq!(combined["results"][1]["foreignLetters"][0]["at"], 2);
+    assert_eq!(
+        combined["results"][1]["unsegmentableAt"],
+        json!({"charIndex": 2, "offset": 3})
+    );
+    assert_eq!(
+        combined["results"][2]["encodingDefects"],
+        json!([{"at": 1, "char": "\u{FB01}", "kind": "compatibility-ligature"}])
+    );
+
+    // Explicit per-request `casePolicy: "exact"` wins over active policy `case_policy = "case-insensitive"`.
+    let default_case = ask(&base, "check", json!({"checks": [{"word": "Kad"}]}));
+    assert_eq!(default_case["results"][0]["status"], "accepted");
+    assert_eq!(default_case["results"][0]["form"], "lowercase");
+
+    let explicit_exact = ask(
+        &base,
+        "check",
+        json!({"casePolicy": "exact", "checks": [{"word": "Kad"}]}),
+    );
+    assert_ne!(explicit_exact["results"][0]["status"], "accepted");
+}

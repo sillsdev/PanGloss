@@ -344,6 +344,7 @@ impl GrammarSlot {
         marks: &crate::SpellingMarks,
         lists: &crate::HeldWordLists,
         has_script_inventory: bool,
+        text_policy_sha256: Option<&str>,
     ) -> GrammarEntry {
         let inputs_stamp = compute_slot_inputs_stamp(
             &self.static_inputs_hash,
@@ -351,6 +352,7 @@ impl GrammarSlot {
             marks,
             lists,
             &self.lexicon_content_hash(),
+            text_policy_sha256,
         );
         GrammarEntry {
             grammar_id: self.grammar_id.clone(),
@@ -597,6 +599,8 @@ struct CheckInputsIdentity<'a> {
     spelling_marks: Vec<(String, String)>,
     word_lists: Vec<(&'a str, &'a str)>,
     lexicon_hash: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text_policy_sha256: Option<&'a str>,
 }
 
 pub(crate) fn compute_inputs_stamp(
@@ -604,6 +608,7 @@ pub(crate) fn compute_inputs_stamp(
     marks: &crate::SpellingMarks,
     lists: &crate::HeldWordLists,
     lexicon_hash: &str,
+    text_policy_sha256: Option<&str>,
 ) -> String {
     let mut spelling_marks: Vec<(String, String)> = marks
         .entries()
@@ -620,6 +625,7 @@ pub(crate) fn compute_inputs_stamp(
         spelling_marks,
         word_lists: lists.entries(),
         lexicon_hash,
+        text_policy_sha256,
     };
     sha256_hex(&serde_json::to_vec(&identity).expect("check inputs identity serializes"))
 }
@@ -630,6 +636,7 @@ pub(crate) fn compute_slot_inputs_stamp(
     marks: &crate::SpellingMarks,
     lists: &crate::HeldWordLists,
     lexicon_hash: &str,
+    text_policy_sha256: Option<&str>,
 ) -> String {
     let belongs = |lang: &str| {
         bound_languages.is_empty()
@@ -658,6 +665,7 @@ pub(crate) fn compute_slot_inputs_stamp(
         spelling_marks,
         word_lists,
         lexicon_hash,
+        text_policy_sha256,
     };
     sha256_hex(&serde_json::to_vec(&identity).expect("slot check inputs identity serializes"))
 }
@@ -669,6 +677,8 @@ struct MultiCheckInputsIdentity<'a> {
     spelling_marks: Vec<(String, String)>,
     word_lists: Vec<(&'a str, &'a str)>,
     lexicon_hashes: Vec<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text_policy_sha256: Option<&'a str>,
 }
 
 pub(crate) fn compute_multi_inputs_stamp(
@@ -676,9 +686,16 @@ pub(crate) fn compute_multi_inputs_stamp(
     marks: &crate::SpellingMarks,
     lists: &crate::HeldWordLists,
     lexicon_hashes: &[&str],
+    text_policy_sha256: Option<&str>,
 ) -> String {
     if lexicon_hashes.len() == 1 {
-        return compute_inputs_stamp(static_hash, marks, lists, lexicon_hashes[0]);
+        return compute_inputs_stamp(
+            static_hash,
+            marks,
+            lists,
+            lexicon_hashes[0],
+            text_policy_sha256,
+        );
     }
     let mut spelling_marks: Vec<(String, String)> = marks
         .entries()
@@ -695,6 +712,7 @@ pub(crate) fn compute_multi_inputs_stamp(
         spelling_marks,
         word_lists: lists.entries(),
         lexicon_hashes: lexicon_hashes.to_vec(),
+        text_policy_sha256,
     };
     sha256_hex(&serde_json::to_vec(&identity).expect("multi check inputs identity serializes"))
 }

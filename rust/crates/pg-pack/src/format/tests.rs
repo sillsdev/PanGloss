@@ -19,6 +19,7 @@ fn synthetic_manifest_for(runtime_payload: &[u8], foma_payload: &[u8]) -> PackMa
         license: None,
         created_by: "synthetic-test-builder".to_string(),
         created_at: "2026-07-24T00:00:00Z".to_string(),
+        text_policy: None,
         signature: None,
     }
 }
@@ -741,4 +742,56 @@ fn gzip_check_unavailable_fails_loudly_when_limits_requested() {
         read_pack_with_limits(&pack, limits),
         Err(PgPackError::GzipCheckUnavailable)
     );
+}
+
+#[test]
+fn text_policy_round_trips_and_enforces_max_text_policy_bytes() {
+    let mut manifest = synthetic_manifest_for(SYNTHETIC_RUNTIME_PAYLOAD, SYNTHETIC_FOMA_PAYLOAD);
+    manifest.text_policy = Some("format = \"pangloss-text-policy/v1\"\n".to_string());
+    let manifest_no_sig_json = manifest.to_canonical_json();
+    let message = signature::domain_separated_signed_bytes(
+        CONTAINER_VERSION,
+        manifest_no_sig_json.as_bytes(),
+        SYNTHETIC_RUNTIME_PAYLOAD,
+        SYNTHETIC_FOMA_PAYLOAD,
+    );
+    manifest.signature = Some(signature::sign(&[7u8; 32], &message, None));
+    let bytes = write_pack(&manifest, SYNTHETIC_RUNTIME_PAYLOAD, SYNTHETIC_FOMA_PAYLOAD).unwrap();
+
+    let read = read_pack(&bytes).expect("pack with valid text_policy reads");
+    assert_eq!(read.manifest.text_policy, manifest.text_policy);
+    assert_eq!(read.signature_state, SignatureState::Valid);
+
+    let mut tight = PackLimits::trusted_v1();
+    tight.max_text_policy_bytes = 16;
+    assert_eq!(
+        read_pack_with_limits(&bytes, tight),
+        Err(PgPackError::TextPolicyExceedsLimit {
+            declared: manifest.text_policy.as_ref().unwrap().len(),
+            limit: 16,
+        })
+    );
+
+    let mut oversized_manifest =
+        synthetic_manifest_for(SYNTHETIC_RUNTIME_PAYLOAD, SYNTHETIC_FOMA_PAYLOAD);
+    oversized_manifest.text_policy = Some("x".repeat(DEFAULT_MAX_TEXT_POLICY_BYTES + 1));
+    let oversized_pack = write_pack(
+        &oversized_manifest,
+        SYNTHETIC_RUNTIME_PAYLOAD,
+        SYNTHETIC_FOMA_PAYLOAD,
+    )
+    .unwrap();
+    for limits in [
+        PackLimits::trusted_v1(),
+        PackLimits::untrusted_native(),
+        PackLimits::untrusted_wasm(),
+    ] {
+        assert_eq!(
+            read_pack_with_limits(&oversized_pack, limits),
+            Err(PgPackError::TextPolicyExceedsLimit {
+                declared: DEFAULT_MAX_TEXT_POLICY_BYTES + 1,
+                limit: DEFAULT_MAX_TEXT_POLICY_BYTES,
+            })
+        );
+    }
 }

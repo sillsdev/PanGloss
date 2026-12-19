@@ -320,9 +320,9 @@ export type Request =
     }
   | {
       /**
-       * How case is treated; absent is `written-then-lower`.
+       * How case is treated; absent inherits the active text policy (or `written-then-lower` by default).
        */
-      casePolicy?: CasePolicy & string;
+      casePolicy?: CasePolicy | null;
       /**
        * What to check, at most 65,536. The answer has one result per check, in order.
        */
@@ -673,6 +673,42 @@ export type Request =
     }
   | {
       /**
+       * Inline `pangloss-text-policy/v1` TOML document (at most 256 KiB).
+       */
+      document?: string | null;
+      /**
+       * Echoed on the answer; the handle for any later cancel. Not empty.
+       */
+      id: string;
+      /**
+       * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
+       */
+      maxMemMib?: number | null;
+      /**
+       * Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).
+       */
+      maxWork?: number | null;
+      /**
+       * `"get"`, `"set"`, or `"clear"`; defaults to `"set"` when `document` or `path` is sent, else `"get"`.
+       */
+      mode?: TextPolicyMode | null;
+      op: "textPolicy";
+      /**
+       * Path to a UTF-8 `pangloss-text-policy/v1` TOML file (at most 256 KiB).
+       */
+      path?: string | null;
+      /**
+       * The contract version the caller was written against. Absent means current; greater than the server's is
+       * `unsupported_version`.
+       */
+      schemaVersion?: number | null;
+      /**
+       * Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.
+       */
+      wordTimeoutMs?: number | null;
+    }
+  | {
+      /**
        * `true` drops the training counts, so `suggest` orders by edit cost alone again.
        */
       clear?: boolean | null;
@@ -935,6 +971,10 @@ export type CanonicalFeatureValue =
  */
 export type MorphemeKind = "root" | "prefix" | "suffix" | "infix" | "clitic" | "circumfix" | "affix";
 /**
+ * Operation mode for `textPolicy`.
+ */
+export type TextPolicyMode = "get" | "set" | "clear";
+/**
  * Optional extra payload to return from `documentStats`.
  */
 export type DocumentStatsInclude = "stats";
@@ -1008,6 +1048,9 @@ export type Answer1 =
   | (WordListsAnswer & {
       op: "wordLists";
     })
+  | (TextPolicyAnswer & {
+      op: "textPolicy";
+    })
   | (MorphemeStatsAnswer & {
       op: "morphemeStats";
     })
@@ -1075,9 +1118,24 @@ export type EncodingDefectKind = "compatibility-ligature" | "replacement-char" |
  */
 export type CaseForm = "written" | "lowercase";
 /**
+ * Stable wire identifier for a matched non-word rule.
+ */
+export type NonWordRuleId =
+  | "policy.no-letter"
+  | "policy.urls"
+  | "policy.emails"
+  | "policy.mentions"
+  | "policy.hashtags"
+  | "policy.paths-and-dates"
+  | "policy.all-caps"
+  | "policy.camel-case"
+  | "policy.snake-case"
+  | "policy.digit-mixed"
+  | "policy.emoji-mixed";
+/**
  * Which kind of resource answered a check: the language's one spelling source.
  */
-export type Source = "grammar" | "dictionary" | "fieldworks" | "wordlist";
+export type Source = "grammar" | "dictionary" | "fieldworks" | "wordlist" | "policy";
 /**
  * What a check concludes. The vocabulary is the resident `check` op's (#911): a word verdict produces `accepted`,
  * `misspelled` and `incomplete`; the others describe a span or a text, and are the vocabulary's, not this module's.
@@ -1128,6 +1186,18 @@ export type StemsStatus = "choices" | "none" | "accepted";
  * Which field produced the winning match on a row.
  */
 export type MatchedField = "form" | "allomorph" | "citationForm" | "gloss" | "feature";
+/**
+ * Case handling policy declared in `[normalization]`.
+ */
+export type PolicyCasePolicy = "preserve" | "case-insensitive" | "title-case";
+/**
+ * Unicode normalization applied to tokens before equivalence rewriting.
+ */
+export type UnicodeNormalizationPolicy = "nfc" | "none";
+/**
+ * Layer that supplied the effective value for a policy field.
+ */
+export type PolicyOrigin = "default" | "pgpack" | "workspace" | "request";
 /**
  * Why a document's live counts are partial.
  */
@@ -2296,6 +2366,10 @@ export interface CheckResult {
    */
   outOfInventoryLetters?: ForeignLetter[];
   /**
+   * For `ignored` via `source: "policy"`: the non-word rule id that matched. Absent otherwise.
+   */
+  ruleId?: NonWordRuleId | null;
+  /**
    * Which kind of resource decided: the language's one spelling source, a grammar or a dictionary, or `fieldworks` when a person's FieldWorks mark decided. Absent for `mixed`, `unknown-language` and `skipped`, where nothing was asked.
    */
   source?: Source | null;
@@ -2886,6 +2960,152 @@ export interface WordListsAnswer {
    * The hash of the document read, the canonical form of its lists.
    */
   sourceSha256: string;
+}
+/**
+ * The answer to `textPolicy`.
+ */
+export interface TextPolicyAnswer {
+  changed: boolean;
+  hasPgpackBaseline: boolean;
+  hasWorkspaceOverride: boolean;
+  inputsStamp: string;
+  policy: EffectiveTextPolicy;
+  provenance: TextPolicyProvenance;
+  sourceSha256: string;
+}
+/**
+ * Complete merged text policy after applying Layer 1 (default), Layer 2 (pgpack), and Layer 3 (workspace).
+ */
+export interface EffectiveTextPolicy {
+  contactLanguages: ContactLanguagesPolicy;
+  format: string;
+  language?: string | null;
+  nonWordRules: NonWordRules;
+  normalization: NormalizationPolicy;
+  pack: PackPolicyInfo;
+  segmentation: SegmentationPolicy;
+}
+/**
+ * Effective `[contact_languages]` settings.
+ */
+export interface ContactLanguagesPolicy {
+  ordered?: string[];
+}
+/**
+ * Configuration toggles for [`match_non_word`].
+ *
+ * [`Default`] enables no rules so callers without an explicit policy see zero behavioral change;
+ * [`NonWordRules::built_in_defaults`] provides the starter non-word preset.
+ */
+export interface NonWordRules {
+  allCaps?: boolean;
+  allCapsMinLen?: number;
+  camelCase?: boolean;
+  digitMixed?: boolean;
+  emails?: boolean;
+  emojiMixed?: boolean;
+  hashtags?: boolean;
+  mentions?: boolean;
+  /**
+   * Matches tokens with zero Unicode letters (`is_alphabetic() && !is_combining_mark() && !is_numeric()`).
+   *
+   * Combining marks (general category Mn, Mc, Me, including Indic spacing vowel signs) and letter
+   * numerals (Nl) do not count as letters; the only residual non-letter characters matched as
+   * letters are Other_Alphabetic symbols such as U+24B6..U+24E9.
+   */
+  noLetter?: boolean;
+  pathsAndDates?: boolean;
+  snakeCase?: boolean;
+  urls?: boolean;
+}
+/**
+ * Effective `[normalization]` settings.
+ */
+export interface NormalizationPolicy {
+  caseLocale?: string | null;
+  casePolicy: PolicyCasePolicy;
+  equivalences?: EquivalenceRule[];
+  unicode: UnicodeNormalizationPolicy;
+}
+/**
+ * One ordered equivalence rewrite rule in `[normalization].equivalences`.
+ */
+export interface EquivalenceRule {
+  from: string;
+  id: string;
+  note?: string | null;
+  to: string;
+}
+/**
+ * Informational `[pack]` provenance metadata (PanGloss never fetches URLs).
+ */
+export interface PackPolicyInfo {
+  sha256?: string | null;
+  url?: string | null;
+}
+/**
+ * Effective `[segmentation]` settings.
+ */
+export interface SegmentationPolicy {
+  joiners?: string[];
+  strippableEdgeChars?: string[];
+}
+/**
+ * Per-key provenance across all effective keys.
+ */
+export interface TextPolicyProvenance {
+  contactLanguages: ContactLanguagesProvenance;
+  language: PolicyOrigin;
+  nonWordRules: NonWordRulesProvenance;
+  normalization: NormalizationProvenance;
+  pack: PackPolicyProvenance;
+  segmentation: SegmentationProvenance;
+}
+/**
+ * Per-key provenance for `[contact_languages]`.
+ */
+export interface ContactLanguagesProvenance {
+  ordered: PolicyOrigin;
+}
+/**
+ * Per-key provenance for `[non_word_rules]`.
+ */
+export interface NonWordRulesProvenance {
+  allCaps: PolicyOrigin;
+  allCapsMinLen: PolicyOrigin;
+  camelCase: PolicyOrigin;
+  digitMixed: PolicyOrigin;
+  emails: PolicyOrigin;
+  emojiMixed: PolicyOrigin;
+  hashtags: PolicyOrigin;
+  mentions: PolicyOrigin;
+  noLetter: PolicyOrigin;
+  pathsAndDates: PolicyOrigin;
+  snakeCase: PolicyOrigin;
+  urls: PolicyOrigin;
+}
+/**
+ * Per-key provenance for `[normalization]`.
+ */
+export interface NormalizationProvenance {
+  caseLocale: PolicyOrigin;
+  casePolicy: PolicyOrigin;
+  equivalences: PolicyOrigin;
+  unicode: PolicyOrigin;
+}
+/**
+ * Per-key provenance for `[pack]`.
+ */
+export interface PackPolicyProvenance {
+  sha256: PolicyOrigin;
+  url: PolicyOrigin;
+}
+/**
+ * Per-key provenance for `[segmentation]`.
+ */
+export interface SegmentationProvenance {
+  joiners: PolicyOrigin;
+  strippableEdgeChars: PolicyOrigin;
 }
 /**
  * The answer to `morphemeStats`.

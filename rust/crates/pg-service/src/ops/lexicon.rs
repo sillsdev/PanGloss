@@ -255,13 +255,16 @@ fn replace(
         })
         .collect();
     let hash_refs: Vec<&str> = hashes.iter().map(String::as_str).collect();
-    let inputs_stamp = session.inputs_stamp_with_hashes(bounds.marks(), bounds.lists(), &hash_refs);
+    let policy_sha = bounds.text_policy().stamp_sha256.as_deref();
+    let inputs_stamp =
+        session.inputs_stamp_with_hashes(bounds.marks(), bounds.lists(), &hash_refs, policy_sha);
     let grammar_stamp = session.is_multi_grammar().then(|| {
         session.grammar_stamp(
             slot_idx,
             bounds.marks(),
             bounds.lists(),
             snapshot.active_content_hash(),
+            policy_sha,
         )
     });
     Ok(LexiconAnswer {

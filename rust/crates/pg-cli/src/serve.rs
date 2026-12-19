@@ -42,6 +42,8 @@ pub(crate) struct ServeArgs {
     dictionaries: Vec<(String, String)>,
     /// `(language, path)` of each `--spelling-marks`, in order given.
     spelling_marks: Vec<(String, String)>,
+    /// Optional `pangloss-text-policy/v1` TOML path for Layer 3 workspace override.
+    text_policy: Option<String>,
     doc_stats_limits: DocumentStatsLimits,
 }
 
@@ -83,6 +85,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
     let mut timing = false;
     let mut dictionaries = Vec::new();
     let mut spelling_marks = Vec::new();
+    let mut text_policy = None;
     let mut doc_stats_max_bytes_override = None;
     let mut doc_stats_max_docs_override = None;
     for flag in cli.flags() {
@@ -106,6 +109,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
             "--spelling-marks" => {
                 spelling_marks.push(crate::serve::spelling_marks::parse_marks_arg(value)?)
             }
+            "--text-policy" => text_policy = Some(value.to_string()),
             "--work-cap" => work_cap_override = Some(crate::parse_work_cap(value)?),
             "--word-mem-cap-mib" => word_mem_cap_override = Some(crate::parse_word_mem_cap(value)?),
             "--word-timeout-ms" => {
@@ -157,6 +161,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
         timing,
         dictionaries,
         spelling_marks,
+        text_policy,
         doc_stats_limits,
     })
 }
@@ -287,6 +292,13 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
     #[cfg(feature = "foma-tools")]
     let session = session.with_build_limits(parsed.resource_profile.build_limits());
     let session = match hold_dictionaries(session, &parsed.dictionaries) {
+        Ok(session) => session,
+        Err(refused) => {
+            eprintln!("pangloss serve: {}", refused.message);
+            return fatal_refusal(&refused);
+        }
+    };
+    let session = match hold_text_policy(session, parsed.text_policy.as_deref()) {
         Ok(session) => Arc::new(session),
         Err(refused) => {
             eprintln!("pangloss serve: {}", refused.message);
@@ -398,6 +410,53 @@ fn hold_dictionaries(
         })
         .collect::<Result<Vec<_>, _>>()?;
     session.with_dictionaries(packs)
+}
+
+fn hold_text_policy(session: Session, path: Option<&str>) -> Result<Session, ErrorBody> {
+    let Some(path) = path else {
+        return Ok(session);
+    };
+    let max_bytes = pg_service::MAX_TEXT_POLICY_BYTES as u64;
+    let stat = std::fs::metadata(path).map_err(|e| {
+        ErrorBody::new(
+            ErrorCode::BadRequest,
+            format!("cannot read text policy file {path}: {e}"),
+        )
+    })?;
+    if !stat.is_file() {
+        return Err(ErrorBody::new(
+            ErrorCode::BadRequest,
+            format!("cannot read text policy file {path}: it is not a regular file"),
+        ));
+    }
+    let file = std::fs::File::open(path).map_err(|e| {
+        ErrorBody::new(
+            ErrorCode::BadRequest,
+            format!("cannot read text policy file {path}: {e}"),
+        )
+    })?;
+    let mut bytes = Vec::new();
+    file.take(max_bytes + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| {
+            ErrorBody::new(
+                ErrorCode::BadRequest,
+                format!("cannot read text policy file {path}: {e}"),
+            )
+        })?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(ErrorBody::new(
+            ErrorCode::BadRequest,
+            format!("cannot read text policy file {path}: it is over {max_bytes} bytes"),
+        ));
+    }
+    let text = String::from_utf8(bytes).map_err(|e| {
+        ErrorBody::new(
+            ErrorCode::BadRequest,
+            format!("cannot read text policy file {path}: {e}"),
+        )
+    })?;
+    session.with_workspace_text_policy(&text)
 }
 
 /// A `fatal` line for a refusal, with its members (the `language` a second source was refused for) beside the code.

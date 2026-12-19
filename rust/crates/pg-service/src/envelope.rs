@@ -22,6 +22,7 @@ use crate::ops::segment::{SegmentAnswer, SegmentRequest};
 use crate::ops::stems::{StemsBody, StemsRequest};
 use crate::ops::suggest::{SuggestAnswer, SuggestRequest};
 use crate::ops::templates::{TemplatesAnswer, TemplatesRequest};
+use crate::ops::text_policy::{TextPolicyAnswer, TextPolicyRequest};
 use crate::ops::word_lists::{WordListsAnswer, WordListsRequest};
 
 /// The contract's `schema` id.
@@ -68,6 +69,7 @@ pub enum Op {
     Lexicon(LexiconRequest),
     LexiconSearch(LexiconSearchRequest),
     WordLists(WordListsRequest),
+    TextPolicy(TextPolicyRequest),
     MorphemeStats(MorphemeStatsRequest),
     DocumentStats(DocumentStatsRequest),
     Cancel(CancelRequest),
@@ -132,6 +134,7 @@ impl Op {
         "lexicon",
         "lexiconSearch",
         "wordLists",
+        "textPolicy",
         "morphemeStats",
         "documentStats",
         "cancel",
@@ -157,6 +160,7 @@ impl Op {
             Self::Lexicon(_) => "lexicon replacement panicked; see stderr",
             Self::LexiconSearch(_) => "lexicon search panicked; see stderr",
             Self::WordLists(_) => "word lists replacement panicked; see stderr",
+            Self::TextPolicy(_) => "text policy evaluation panicked; see stderr",
             Self::MorphemeStats(_) => "morpheme stats loading panicked; see stderr",
             Self::DocumentStats(_) => "document stats update panicked; see stderr",
             Self::Cancel(_) => "cancel panicked; see stderr",
@@ -191,6 +195,7 @@ impl Op {
             "lexicon" => Self::Lexicon(read(fields)?),
             "lexiconSearch" => Self::LexiconSearch(read(fields)?),
             "wordLists" => Self::WordLists(read(fields)?),
+            "textPolicy" => Self::TextPolicy(read(fields)?),
             "morphemeStats" => Self::MorphemeStats(read(fields)?),
             "documentStats" => Self::DocumentStats(read(fields)?),
             "cancel" => Self::Cancel(read(fields)?),
@@ -398,6 +403,7 @@ pub enum AnswerBody {
     Lexicon(LexiconAnswer),
     LexiconSearch(Box<LexiconSearchAnswer>),
     WordLists(WordListsAnswer),
+    TextPolicy(Box<TextPolicyAnswer>),
     MorphemeStats(MorphemeStatsAnswer),
     DocumentStats(Box<DocumentStatsAnswer>),
     Cancel(CancelAnswer),
