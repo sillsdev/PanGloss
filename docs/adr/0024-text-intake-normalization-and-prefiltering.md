@@ -4,10 +4,25 @@ status: accepted
 
 # Canonical pre-parser text intake, normalization, and prefiltering pipeline
 
-Owner decision, 2026-12-19. Refs #1484 (Slice 1). PanGloss codifies one canonical, ordered
-7-stage pre-parser text intake pipeline in `pg-analyzer` (`wasm32`-safe, zero `serve`-protocol
-dependence), shared by `analyze-text`, `serve` (`check`, `classify`, `suggest`), `pg-wasm`,
-`pg-ffi`, and future word prediction.
+Owner decision, 2026-12-19. Refs #1484 (Slice 1), #1460, #1462, #916. PanGloss codifies one
+canonical, ordered 7-stage pre-parser text intake pipeline whose target home is `pg-analyzer`
+(`wasm32`-safe, zero `serve`-protocol dependence), to be shared by `analyze-text`, `serve`
+(`check`, `classify`, `suggest`), `pg-wasm`, `pg-ffi`, and future word prediction.
+
+## Current state vs target architecture
+
+Following ADRs 0010, 0011, and 0012, naming this shared contract does not claim every piece is
+already migrated:
+
+- **Already landed:** `SegmentationProfile`, `scan_runs`, segmentation alternatives, `CasePolicy`, and
+  corpus `Detection` (`NgramProfile`) in `pg-analyzer`; `non_word_rules`, `EncodingDefect`,
+  `script::Inventory` (`wrong-script`, `other-script`, `foreignLetters`, `outOfInventoryLetters`),
+  and `check`/`suggest` case and language routing in `pg-service`; and
+  `UnsegmentableAt::from_sent_and_nfd_char_index` in `pg-parse`.
+- **Target architecture (in flight / planned):** `pangloss-text-policy/v1` (`#1460`), `classify`
+  (`#1462`), sentence-level LID (`#916`), and consolidating `non_word_rules`, `EncodingDefect`,
+  `script::Inventory`, and the `WordJudgement` seam from `pg-service` into `pg-analyzer` (Epic
+  `#1484` Slice 1).
 
 ## Context
 
@@ -24,15 +39,15 @@ I/O, and native-only dependencies.
 
 ## Decision
 
-Every PanGloss caller routes text through one ordered 7-stage pipeline in `pg-analyzer`. Stage
+Every PanGloss text-intake caller targets one ordered 7-stage pipeline in `pg-analyzer`. Stage
 order is a hard invariant; reordering or skipping stages invalidates offset fidelity, defect
 detection, or explicit-override precedence.
 
 ### 1. Spans, explicit markup, and sentence boundaries
 
-Accept caller spans/runs (`text` + `spans` XOR `checks[]`, never both on one item) and compute UAX
-#29 sentence boundaries. Explicit markup or run language tags always take precedence over statistical
-language identification (LID).
+Accept caller spans/runs (`text` + `spans` XOR `checks[]` per request; `word` XOR `runs` per item
+inside `checks[]`) and compute UAX #29 sentence boundaries. Explicit markup or run language tags
+always take precedence over statistical language identification (LID).
 
 ### 2. Segmentation ([ADR 0011](0011-fieldworks-compatible-segmentation.md))
 
@@ -45,7 +60,9 @@ segmentation alternatives.
 
 Scan each **raw sent token** for `EncodingDefect` items — compatibility ligatures (including Hebrew
 presentation forms `U+FB1D..=U+FB4E` that NFC decomposes, across `U+FB00..=U+FB4F`), `U+FFFD`
-replacement characters, and control/format defects.
+replacement characters, and `Cc` control characters (`char::is_control()`). `Cf` format joiners
+(`U+200C` ZWNJ and `U+200D` ZWJ, `JOINERS` in `pg-analyzer`) are word-forming joiners, **not**
+encoding defects.
 
 This stage MUST run before Unicode normalization (Stage 4) and before any `TextPolicy` equivalence
 rewrite. Running NFC or policy folding first would silently decompose or rewrite defective characters
@@ -73,10 +90,13 @@ or hidden.
 
 ### 6. Script inventory and out-of-inventory classification ([ADR 0021](0021-lookalike-letters-are-flagged-not-folded.md))
 
-Evaluate tokens against the grammar or dictionary script inventory for `other-script`,
-`foreignLetters` (other-script letters without a unique UTS #39 look-alike), `wrong-script`
-look-alike repairs, and `outOfInventoryLetters` (outside-inventory letters in a script the
-inventory already uses).
+Per ADR 0021, only **grammars** have a script inventory (grammar character tables plus
+`exemplarCharacters`): rejected grammar tokens are checked for `wrong-script` look-alike repairs,
+`outOfInventoryLetters` (outside-inventory letters in a script the inventory already uses),
+`other-script`, and `foreignLetters` (other-script letters without a unique UTS #39 look-alike).
+**Dictionaries** do **not** carry a script inventory and never receive `wrong-script` fixes or
+`outOfInventoryLetters`; they receive only the BCP 47 script check (`other-script` and
+`foreignLetters`).
 
 Every reported `at` offset MUST map back to caller-sent coordinates via the Stage 4 offset map
 (never shifted by NFC/NFD normalization or equivalence rewrites) — the same caller-coordinate
@@ -97,10 +117,11 @@ Feed the resulting normalized candidate forms and language order across the narr
 
 ## Hard invariants and boundary rules
 
-- **Single source of truth in `pg-analyzer`:** Pre-parser intake lives in `pg-analyzer`
-  (consolidating code split across `pg-service` and `pg-analyzer`, tracked in Epic `#1484` Slice 1).
+- **Single source of truth in `pg-analyzer` (target, Epic `#1484` Slice 1):** Pre-parser intake
+  converges in `pg-analyzer`, consolidating `non_word_rules`, `EncodingDefect`, and
+  `script::Inventory` currently in `pg-service` with `pg-analyzer`'s segmentation and detection so
   `analyze-text`, `serve` (`check`, `classify`, `suggest`), `pg-wasm`, `pg-ffi`, and word
-  prediction consume this shared pipeline instead of duplicating intake rules.
+  prediction consume one shared pipeline instead of duplicating intake rules.
 - **Zero `serve`-protocol dependence and `wasm32`-clean:** `pg-analyzer` has no dependency on
   `pg-service`, JSONL framing, filesystem I/O, or native compiler crates, and uses zero unapproved
   crates.
@@ -115,11 +136,12 @@ Feed the resulting normalized candidate forms and language order across the narr
 
 ## Consequences
 
-- `pg-service` delegates pre-parser intake (`non_word_rules`, raw encoding-hygiene scanning, script
-  classification, and coordinate mapping) to `pg-analyzer`, keeping protocol framing, bounds,
-  session state, and verdict caching in `pg-service`.
-- All callers (`analyze-text`, `serve`, `pg-wasm`, `pg-ffi`, and prediction) agree on token
-  boundaries, defect reports, policy overrides, non-word classifications, and diagnostic offsets.
+- Under Epic `#1484` Slice 1, `pg-service` migrates and delegates pre-parser intake (`non_word_rules`,
+  raw encoding-hygiene scanning, script classification, and coordinate mapping) to `pg-analyzer`,
+  keeping protocol framing, bounds, session state, and verdict caching in `pg-service`.
+- Once consolidated, all callers (`analyze-text`, `serve`, `pg-wasm`, `pg-ffi`, and prediction)
+  agree on token boundaries, defect reports, policy overrides, non-word classifications, and
+  diagnostic offsets.
 - Any new intake rewrite or prefilter must sit in its stage order and preserve the inverse coordinate
   map to caller-sent text.
 
