@@ -132,6 +132,17 @@ impl TokenSet {
         (0..self.universe).filter(move |&t| self.contains(t))
     }
 
+    /// Alphabet size `0..universe`.
+    pub(crate) fn universe(&self) -> u32 {
+        self.universe
+    }
+
+    /// Builds a token set from validated raw words.
+    pub(crate) fn from_raw_parts(universe: u32, words: Vec<u64>) -> Self {
+        debug_assert_eq!(words.len(), (universe as usize).div_ceil(64));
+        TokenSet { universe, words }
+    }
+
     /// The bitset words, token `t` at bit `t % 64` of word `t / 64`.
     pub(crate) fn words(&self) -> &[u64] {
         &self.words
@@ -395,38 +406,38 @@ pub enum Output {
     Image(u32),
 }
 
-const NO_IMAGE: Token = Token::MAX;
+pub(crate) const NO_IMAGE: Token = Token::MAX;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct TableArc {
-    input: Input,
-    output: Output,
-    to: StateId,
-    tags: Box<[Tag]>,
-    weight: u32,
-    edits: u8,
+pub(crate) struct TableArc {
+    pub(crate) input: Input,
+    pub(crate) output: Output,
+    pub(crate) to: StateId,
+    pub(crate) tags: Box<[Tag]>,
+    pub(crate) weight: u32,
+    pub(crate) edits: u8,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-struct NState {
-    is_final: bool,
-    eps: Vec<u32>,
-    toks: Vec<(Token, u32)>,
-    classes: Vec<u32>,
+pub(crate) struct NState {
+    pub(crate) is_final: bool,
+    pub(crate) eps: Vec<u32>,
+    pub(crate) toks: Vec<(Token, u32)>,
+    pub(crate) classes: Vec<u32>,
 }
 
 /// An eager NFA layer in the backend's own tables. Never determinised.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct NfaLayer {
-    universe: u32,
-    start: StateId,
-    sets: Vec<TokenSet>,
-    images: Vec<Vec<Token>>,
-    states: Vec<NState>,
-    arcs: Vec<TableArc>,
-    has_edits: bool,
+    pub(crate) universe: u32,
+    pub(crate) start: StateId,
+    pub(crate) sets: Vec<TokenSet>,
+    pub(crate) images: Vec<Vec<Token>>,
+    pub(crate) states: Vec<NState>,
+    pub(crate) arcs: Vec<TableArc>,
+    pub(crate) has_edits: bool,
     /// The identity on the inputs where this phonological layer could first fire, when its environments were dropped from the net; a query restricts its marked copy to them.
-    sites: Option<std::sync::Arc<NfaLayer>>,
+    pub(crate) sites: Option<std::sync::Arc<NfaLayer>>,
 }
 
 impl NfaLayer {

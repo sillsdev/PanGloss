@@ -644,7 +644,7 @@ fn an_interior_rule_with_a_huge_max_apps_is_refused_for_its_layer_count() {
     let x = w9_xml("linear", &[r(vec![infix()], 300)], &["tak"], &[]);
     let g = load_checked(&x);
     let mut meter = BuildMeter::default_limits();
-    let err = build_cascade(g, false, &mut meter).err().expect("refused");
+    let err = build_cascade(g, false, &mut meter).expect_err("refused");
     assert!(err.text().contains("layer count"), "{}", err.text());
 }
 

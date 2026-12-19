@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod budget;
+pub mod codec;
 pub mod layer;
 pub mod product;
 pub mod query;
@@ -20,6 +21,7 @@ pub use budget::{
     BuildMeter, BuildRefused, BuildStop, CascadeStop, Interrupt, InterruptReason, PrepassBudget,
     WordBudget,
 };
+pub use codec::{CodecError, DecodeLimits, CASCADE_CODEC_VERSION};
 pub use layer::{
     identity_layer, prepare_layer, Arc, BadTag, Input, Layer, LayerScratch, NfaBuilder, NfaLayer,
     Output, QuotientLayer, ReduceCaps, ReducedLayer, Reduction, ScreenLayers, StateId, TableLayer,
