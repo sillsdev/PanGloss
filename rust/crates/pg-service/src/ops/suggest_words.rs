@@ -6,7 +6,7 @@ use unicode_normalization::UnicodeNormalization;
 use super::suggest::{Suggestion, SuggestionKind};
 use super::suggest_dictionary::classify;
 use crate::bounds::Bounds;
-use crate::suggest_weights::SuggestWeights;
+use crate::ranking::{CandidateOrigin, CandidateScorer, SignalStore, SuggestFeatures};
 use crate::Source;
 
 /// The most words one scan looks at (about 0.5 microseconds each, so about 10 ms); only a word within `max_edits` of the request's length counts. The words are taken in a fixed order, the accepted list then the FieldWorks marks, each sorted, so the same request gives the same answer on any machine. A longer list is cut and the answer says `word_list_scan_cut`.
@@ -75,10 +75,11 @@ pub(super) fn scan(
     language: Option<&str>,
     word: &str,
     max_edits: u64,
-    weights: &SuggestWeights,
+    scorer: &dyn CandidateScorer,
+    signals: &SignalStore<'_>,
 ) -> (Vec<Suggestion>, bool) {
-    let lists = bounds.lists();
-    let marks = bounds.marks();
+    let lists = signals.word_lists().unwrap_or_else(|| bounds.lists());
+    let marks = signals.spelling_marks().unwrap_or_else(|| bounds.marks());
     let approved = marks.approved(language).map(|w| (w, Source::Fieldworks));
     let accepted = lists.accepted(language).map(|w| (w, Source::Wordlist));
     let nfc_word: String = word.nfc().collect();
@@ -109,16 +110,27 @@ pub(super) fn scan(
             continue;
         }
         let edits = edits.min(usize::from(u8::MAX)) as u8;
-        let cost_units = weights.vouched(kind, edits);
+        let score = scorer.score_suggest(
+            &SuggestFeatures {
+                word: &candidate,
+                kind,
+                edits,
+                raw_edit_cost_units: 0,
+                script_swapped: false,
+                origin: CandidateOrigin::Vouched(source),
+                readings: &[],
+            },
+            signals,
+        );
         found.push(Suggestion {
             word: candidate,
             kind,
             edits,
             changes: Vec::new(),
             source: Some(source),
-            cost_units,
-            base_cost_units: cost_units,
-            penalty_units: 0,
+            cost_units: score.cost_units,
+            base_cost_units: score.base_cost_units,
+            penalty_units: score.penalty_units,
             search_index: 0,
             from_grammar: false,
         });

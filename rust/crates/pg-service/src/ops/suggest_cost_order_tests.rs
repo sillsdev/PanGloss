@@ -136,6 +136,8 @@ fn a_deadline_that_cuts_the_pool_loses_only_the_costliest() {
     assert_eq!(pool.last().unwrap().word, "fom");
     let token = CancelToken::new();
     let bounds = Bounds::unbounded(&token);
+    let scorer = crate::ranking::WeightedLinearScorer::default_static();
+    let signals = crate::ranking::SignalStore::empty_static();
     let mut search = Search {
         session: &session,
         slot_idx: 0,
@@ -159,14 +161,10 @@ fn a_deadline_that_cuts_the_pool_loses_only_the_costliest() {
         swaps: Vec::new(),
         stage: None,
         max_edits: 0,
-        ranker: None,
-        weights: crate::suggest_weights::SuggestWeights::default_weights(),
-        ordered: true,
-        floors: crate::suggest_weights::SuggestWeights::default_weights()
-            .stage_floors(crate::cost_table::UNIT),
+        scorer,
+        signals,
+        policy: crate::ranking::CandidateScorer::suggest_policy(scorer, signals),
         stage_now: 0,
-        max_cost: None,
-        penalty: 0,
         #[cfg(feature = "screen")]
         use_ball: false,
         #[cfg(feature = "screen")]
@@ -248,6 +246,8 @@ fn a_cut_pool_names_why_it_is_incomplete() {
 }
 
 fn search<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search<'a> {
+    let scorer = crate::ranking::WeightedLinearScorer::default_static();
+    let signals = crate::ranking::SignalStore::empty_static();
     Search {
         session,
         slot_idx: 0,
@@ -271,14 +271,10 @@ fn search<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search<'a
         swaps: Vec::new(),
         stage: None,
         max_edits: 0,
-        ranker: None,
-        weights: crate::suggest_weights::SuggestWeights::default_weights(),
-        ordered: true,
-        floors: crate::suggest_weights::SuggestWeights::default_weights()
-            .stage_floors(crate::cost_table::UNIT),
+        scorer,
+        signals,
+        policy: crate::ranking::CandidateScorer::suggest_policy(scorer, signals),
         stage_now: 0,
-        max_cost: None,
-        penalty: 0,
         #[cfg(feature = "screen")]
         use_ball: false,
         #[cfg(feature = "screen")]
@@ -644,14 +640,20 @@ fn custom_table_with_edit2_offset_preserves_settled_order() {
                 .replace("edit2_offset = 101.0", &format!("edit2_offset = {o}"));
             crate::suggest_weights::SuggestWeights::from_text(&text).unwrap()
         });
+        let custom_scorer = custom_weights
+            .map(std::sync::Arc::new)
+            .map(crate::ranking::WeightedLinearScorer::new);
+        let custom_signals =
+            crate::ranking::SignalStore::empty().with_min_edit_units(custom.table.cheapest_edit());
         for max in [1usize, 2, 5, 50] {
             let mut before = search(&session, &bounds, max);
             let mut after = search(&session, &bounds, max);
-            if let Some(cw) = custom_weights.as_ref() {
+            if let Some(cs) = custom_scorer.as_ref() {
+                let policy = crate::ranking::CandidateScorer::suggest_policy(cs, &custom_signals);
                 for s in [&mut before, &mut after] {
-                    s.weights = cw;
-                    s.ordered = cw.stages_are_ordered(custom.table.cheapest_edit());
-                    s.floors = cw.stage_floors(custom.table.cheapest_edit());
+                    s.scorer = cs;
+                    s.signals = &custom_signals;
+                    s.policy = policy;
                 }
             }
             one_pool(&mut before, "vom", &custom);

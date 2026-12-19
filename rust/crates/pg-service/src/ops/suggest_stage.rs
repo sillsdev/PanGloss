@@ -241,7 +241,7 @@ impl Search<'_> {
             verified: self.verified,
             screened_out: self.screened_out,
             candidates_made: self.made,
-            weights: self.weights.used(),
+            weights: self.scorer.weights_used(),
             screen: self.session.is_multi_grammar().then_some(self.screen),
         }
     }
