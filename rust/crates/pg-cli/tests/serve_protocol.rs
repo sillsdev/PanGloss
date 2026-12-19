@@ -843,3 +843,33 @@ fn serve_text_policy_flag_loads_workspace_policy_and_refuses_bad_files() {
     assert_eq!(fatal["type"], "fatal");
     assert_eq!(fatal["code"], "bad_request");
 }
+
+#[test]
+fn serve_classify_op_and_describe_capability() {
+    let project = circumfix_project();
+    let (mut server, ready) = Server::start(&project, &[]);
+    assert!(ready["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c == "classify"));
+    let got = server.ask(json!({
+        "id": "cl1",
+        "op": "classify",
+        "words": ["kati", "kati", "123"],
+        "includeSummary": true
+    }));
+    assert_eq!(got["type"], "result", "{got}");
+    assert_eq!(got["op"], "classify");
+    assert_eq!(got["complete"], true);
+    assert_eq!(got["inputsStamp"], ready["inputsStamp"]);
+    assert_eq!(got["results"].as_array().unwrap().len(), 3);
+    assert_eq!(got["summary"]["totalTokens"], 3);
+    assert_eq!(got["summary"]["totalTypes"], 2);
+    assert!(server.finish().success());
+
+    let out = Command::new(BIN).arg("--describe").output().unwrap();
+    assert!(out.status.success());
+    let desc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(desc["interfaces"]["serveOps"]["classify"].is_object());
+}

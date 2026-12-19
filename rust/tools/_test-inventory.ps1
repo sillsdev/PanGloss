@@ -375,6 +375,7 @@ function Get-TestSourceCrateSpecs {
             'build_script_worktree.rs'
             'check.rs'
             'check_sentence_lid.rs'
+            'classify.rs'
             'dependency_graph.rs'
             'dictionaries.rs'
             'document_stats.rs'

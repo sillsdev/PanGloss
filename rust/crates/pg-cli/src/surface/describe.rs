@@ -194,6 +194,7 @@ pub(super) fn interfaces() -> InterfacesDescribe {
                 "match": pg_service::ops::match_::describe(),
                 "segment": pg_service::ops::segment::describe(),
             "check": pg_service::ops::check::describe(),
+                "classify": pg_service::ops::classify::describe(),
                 "suggest": pg_service::ops::suggest::describe(),
                 "templates": pg_service::ops::templates::describe(),
                 "stems": pg_service::ops::stems::describe(),

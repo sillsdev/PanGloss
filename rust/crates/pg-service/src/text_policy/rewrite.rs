@@ -8,6 +8,7 @@ use super::EquivalenceRule;
 /// One applied equivalence replacement recorded for coordinate mapping.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EquivalenceReplacement {
+    pub rule_id: String,
     pub orig_char_index: usize,
     pub orig_offset: usize,
     pub orig_char_len: usize,
@@ -60,6 +61,7 @@ pub fn apply_equivalences(text: &str, rules: &[EquivalenceRule]) -> EquivalenceR
             let new_byte_len = rule.to.len();
             let new_char_len = rule.to.chars().count();
             replacements.push(EquivalenceReplacement {
+                rule_id: rule.id.clone(),
                 orig_char_index: orig_char,
                 orig_offset: orig_byte,
                 orig_char_len,
@@ -155,6 +157,7 @@ pub fn normalize_nfc_with_map(text: &str) -> EquivalenceRewrite {
             let prefix_chars = orig_slice[..pbytes].chars().count();
             let suffix_chars = orig_slice[ob.len() - sbytes..].chars().count();
             replacements.push(EquivalenceReplacement {
+                rule_id: String::new(),
                 orig_char_index: orig_char_start + prefix_chars,
                 orig_offset: orig_byte_start + pbytes,
                 orig_char_len: cluster_chars - prefix_chars - suffix_chars,

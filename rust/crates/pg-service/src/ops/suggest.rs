@@ -244,15 +244,19 @@ impl<'a> Search<'a> {
         if !self.use_ball || self.screen != ScreenState::Used || self.stop_now() {
             return;
         }
-        // `screen_state` built it, so this only reads the kept one.
-        let Ok(screen) = self
-            .session
-            .screen_of(self.slot_idx, &pg_cascade::Interrupt::never())
-        else {
+        let budget = limit.min(self.remaining());
+        let Some(outcome) = super::suggest_screen::ball_filter_for_words(
+            self.session,
+            self.slot_idx,
+            word,
+            edits,
+            alphabet,
+            self.bounds,
+            budget,
+        ) else {
             return;
         };
-        let budget = limit.min(self.remaining());
-        match screen.ball_filter(word, edits, alphabet, self.bounds, budget) {
+        match outcome {
             Ball::Filter(filter) => self.ball = Some(filter),
             Ball::Undecided(why) => self.note(why.limit_code().to_string()),
             Ball::Stopped => {
@@ -274,17 +278,11 @@ impl<'a> Search<'a> {
     #[cfg(feature = "screen-runtime")]
     fn ball_rejects(&self, chunk: &[Candidate]) -> Option<Vec<bool>> {
         let ball = self.ball.as_ref()?;
-        let Ok(screen) = self
-            .session
-            .screen_of(self.slot_idx, &pg_cascade::Interrupt::never())
-        else {
-            return None;
-        };
-        Some(
-            chunk
-                .iter()
-                .map(|c| screen.ball_excludes(ball, &c.word))
-                .collect(),
+        super::suggest_screen::ball_excludes_words(
+            self.session,
+            self.slot_idx,
+            ball,
+            chunk.iter().map(|c| c.word.as_str()),
         )
     }
 

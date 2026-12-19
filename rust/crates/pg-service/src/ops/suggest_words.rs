@@ -78,6 +78,19 @@ pub(super) fn scan(
     scorer: &dyn CandidateScorer,
     signals: &SignalStore<'_>,
 ) -> (Vec<Suggestion>, bool) {
+    scan_until(bounds, language, word, max_edits, scorer, signals, None)
+}
+
+/// [`scan`], also stopping if `deadline` has passed when polling.
+pub(super) fn scan_until(
+    bounds: &Bounds,
+    language: Option<&str>,
+    word: &str,
+    max_edits: u64,
+    scorer: &dyn CandidateScorer,
+    signals: &SignalStore<'_>,
+    deadline: Option<web_time::Instant>,
+) -> (Vec<Suggestion>, bool) {
     let lists = signals.word_lists().unwrap_or_else(|| bounds.lists());
     let marks = signals.spelling_marks().unwrap_or_else(|| bounds.marks());
     let approved = marks.approved(language).map(|w| (w, Source::Fieldworks));
@@ -89,7 +102,9 @@ pub(super) fn scan(
     let mut found: Vec<Suggestion> = Vec::new();
     let mut looked_at = 0;
     for (at, (form, source)) in accepted.chain(approved).enumerate() {
-        if at % 256 == 0 && bounds.is_cancelled() {
+        if at % 256 == 0
+            && (bounds.is_cancelled() || deadline.is_some_and(|dl| web_time::Instant::now() >= dl))
+        {
             return (finish(found), true);
         }
         // Most of a long list is out of reach: decide that on reused buffers, before any allocation. A word outside the length window uses none of the budget.
