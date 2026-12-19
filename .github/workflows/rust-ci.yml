@@ -150,7 +150,7 @@ jobs:
           if [[ "$code" == true && -n "$files" && ( "$EVENT" == pull_request || "$EVENT" == merge_group ) ]]; then
             windows=false
             fst=false
-            # The FST job tests pg-foma, pg-foma-runtime, pg-cascade-gates and pg-cli, so a change to any crate
+            # The FST job tests pg-foma, pg-cascade-gates and pg-cli, so a change to any crate
             # they depend on can break it. The closure is read from the manifests, never listed by hand; if it
             # cannot be read, the pull request runs FST.
             if ! fst_crates=$(python3 -I rust/tools/ci-fst-paths.py) || [[ -z "$fst_crates" ]]; then
@@ -165,7 +165,7 @@ jobs:
               case "$f" in
                 rust/Cargo.toml|rust/Cargo.lock|rust/rust-toolchain.toml|rust/.config/*|rust/crates/*/Cargo.toml|rust/crates/*/build.rs|.gitattributes|rust/tools/*|tools/*|.github/*|.cargo/*|rust-toolchain|rust-toolchain.toml|conformance-staging/*|conformance.commit|machine) windows=true ;;
                 rust/crates/pg-worker-containment/*|rust/crates/pg-cost/src/lib.rs|rust/crates/pg-ffi/tests/header_abi.rs) windows=true ;;
-                rust/crates/pg-stats/src/path.rs|rust/crates/pg-stats/src/cache/staged/stage_file.rs|rust/crates/pg-facts/src/write.rs|rust/crates/pg-foma-runtime/src/construction.rs) windows=true ;;
+                rust/crates/pg-stats/src/path.rs|rust/crates/pg-stats/src/cache/staged/stage_file.rs|rust/crates/pg-facts/src/write.rs) windows=true ;;
                 rust/crates/pg-rules/tests/shape_graph_heap.rs) windows=true ;;
                 rust/crates/pg-cli/src/main.rs|rust/crates/pg-cli/src/stats_manifest.rs|rust/crates/pg-cli/src/fst_verify/tests.rs|rust/crates/pg-cli/tests/*) windows=true ;;
               esac

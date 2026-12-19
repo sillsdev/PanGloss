@@ -13,7 +13,6 @@ members = [
     "crates/pg-health",
     "crates/pg-cascade",
     "crates/pg-cascade-gates",
-    "crates/pg-foma-runtime",
     "crates/pg-foma",
     "crates/pg-fst",
     "crates/pg-rules",
@@ -180,7 +179,6 @@ pg-shape = { path = "crates/pg-shape" }
 # only), so `pg-wasm`/`pg-pack` depend on this instead of the compiler crate below.
 pg-health = { path = "crates/pg-health" }
 pg-cascade = { path = "crates/pg-cascade" }
-pg-foma-runtime = { path = "crates/pg-foma-runtime" }
 pg-foma = { path = "crates/pg-foma" }
 pg-fst = { path = "crates/pg-fst" }
 pg-rules = { path = "crates/pg-rules" }

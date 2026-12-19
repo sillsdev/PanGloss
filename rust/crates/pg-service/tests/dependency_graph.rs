@@ -109,14 +109,7 @@ fn reachable_package_names(metadata: &Value, root_package_name: &str) -> HashSet
 fn the_core_reaches_no_loader_compiler_or_store() {
     let metadata = wasm32_metadata();
     let reachable = reachable_package_names(&metadata, "pg-service");
-    for forbidden in [
-        "pg-cli",
-        "pg-foma",
-        "pg-foma-runtime",
-        "foma",
-        "pg-stats",
-        "rusqlite",
-    ] {
+    for forbidden in ["pg-cli", "pg-foma", "foma", "pg-stats", "rusqlite"] {
         assert!(
             !reachable.contains(forbidden),
             "pg-service's wasm32 dependency graph must never reach `{forbidden}`: {reachable:?}"

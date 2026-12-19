@@ -6,11 +6,11 @@ use std::path::PathBuf;
 use pg_cascade::layer::{Layer, ReduceCaps, Reduction};
 use pg_cascade::screen::{Screen, ScreenCaps, Screened};
 use pg_cascade::BuildMeter;
+use pg_foma::cascade_analyzer::CascadeAnalyzer;
 use pg_foma::cascade_intersect::{
     build_cascade_capped, build_cascade_staged, check_all, template_stage_need, BuildError, OpCaps,
     StageNeed, TemplateStage, FOMA_BUILD_UNITS,
 };
-use pg_foma_runtime::cascade_analyzer::CascadeAnalyzer;
 use pg_grammar::model::Grammar;
 use serde_json::{json, Value};
 

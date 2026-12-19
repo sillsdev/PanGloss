@@ -4,9 +4,9 @@ mod cascade_fuzz;
 
 use cascade_fuzz::hc::{self, Outcome, Status};
 use pg_cascade::BuildMeter;
+use pg_foma::cascade_analyzer::{CascadeAnalyzer, CascadeStatus};
 use pg_foma::cascade_intersect::build_cascade;
 use pg_foma::differential::multiset;
-use pg_foma_runtime::cascade_analyzer::{CascadeAnalyzer, CascadeStatus};
 use pg_grammar::model::Grammar;
 
 pub(crate) struct Rule {

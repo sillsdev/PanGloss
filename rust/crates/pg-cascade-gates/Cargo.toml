@@ -17,7 +17,6 @@ pg-featstruct.workspace = true
 pg-grammar-gen = { workspace = true, features = ["oracle"] }
 foma = "=0.5.2"
 pg-foma.workspace = true
-pg-foma-runtime.workspace = true
 pg-grammar.workspace = true
 pg-parse.workspace = true
 pg-rules.workspace = true

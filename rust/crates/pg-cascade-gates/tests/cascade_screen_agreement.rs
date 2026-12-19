@@ -11,8 +11,8 @@ use pg_cascade::product::Outcome;
 use pg_cascade::screen::{Screen, ScreenCaps, Screened};
 use pg_cascade::BuildMeter;
 use pg_cascade::ReduceCaps;
+use pg_foma::cascade_analyzer::CascadeAnalyzer;
 use pg_foma::cascade_intersect::{build_cascade, check_all};
-use pg_foma_runtime::cascade_analyzer::CascadeAnalyzer;
 
 fn forms(generated: &Generated) -> Vec<String> {
     let alpha = match generated.plan.alphabet {

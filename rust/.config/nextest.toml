@@ -71,7 +71,7 @@ priority = 100
 # that feature: `pangloss screen` (screen_cli, screen_query_cli, screen_queries_schema, screen_affected_mutation, screen_cmd, screen_query) and the speller_measure module (#1059, #1190).
 #
 # The job tests the lazy cascade, `pangloss screen` and what they share: `replace`, `lower`, `Meter`
-# (`meter`), `pin_confirm`, `compose_budget`, `construction`, and the `cascade_*` gates.
+# (`meter`), `pin_confirm`, and the `cascade_*` gates.
 # A NEW pg-cli test that is compiled only with foma-tools must match the pattern below, or it runs in neither job.
 # A pg-cli test whose RESULT depends on the feature set (it replays the screen transcripts, or pins the shipped binary's
 # `--describe`) must also run here, because the default job builds without foma-tools: `serve_transcripts` (the

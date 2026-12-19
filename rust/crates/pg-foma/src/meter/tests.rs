@@ -19,13 +19,19 @@ fn self_opaquing_grammar() -> pg_grammar::model::Grammar {
 fn an_operation_that_does_not_fit_is_not_run_and_ends_the_build() {
     let opts = FomaOptions::default();
     let probe = Meter::default();
-    probe.symbol("a");
+    probe.symbol("a").expect("fits");
     let symbol = probe.units();
     let meter = Meter::within(4 * symbol - 1);
-    let (a, b) = (meter.symbol("a"), meter.symbol("b"));
+    let (a, b) = (
+        meter.symbol("a").expect("fits"),
+        meter.symbol("b").expect("fits"),
+    );
     assert_eq!(meter.units(), 2 * symbol);
     let both = meter.union(&opts, a, b);
-    assert_eq!(both.arccount, 0, "the union was not made");
+    assert!(
+        matches!(both, Err(AdmissionRefusal::ConstructionBudget { .. })),
+        "a refused union returns Err immediately instead of an empty net"
+    );
     assert_eq!(
         meter.units(),
         2 * symbol,
@@ -36,23 +42,73 @@ fn an_operation_that_does_not_fit_is_not_run_and_ends_the_build() {
         Err(AdmissionRefusal::ConstructionBudget { .. })
     ));
     let c = meter.symbol("c");
-    let more = meter.star(&opts, c);
-    assert_eq!(more.arccount, 0);
-    assert!(!meter.equivalent(&opts, &more, &more));
+    assert!(matches!(
+        c,
+        Err(AdmissionRefusal::ConstructionBudget { .. })
+    ));
+    let probe_c = probe.symbol("c").expect("fits");
+    assert!(matches!(
+        meter.star(&opts, probe_c.clone()),
+        Err(AdmissionRefusal::ConstructionBudget { .. })
+    ));
+    assert!(matches!(
+        meter.equivalent(&opts, &probe_c, &probe_c),
+        Err(AdmissionRefusal::ConstructionBudget { .. })
+    ));
     assert_eq!(meter.units(), 2 * symbol);
     assert!(!meter.allows(0));
+}
+
+#[test]
+fn an_operation_whose_output_passes_the_budget_returns_err_immediately_and_charges_output() {
+    let opts = FomaOptions::default();
+    let probe = Meter::default();
+    let a = probe.symbol("a").expect("fits");
+    let symbol = probe.units();
+    let budget = 4 * symbol;
+    let meter = Meter::within(budget);
+    let (ma, mb) = (
+        meter.symbol("a").expect("fits"),
+        meter.symbol("b").expect("fits"),
+    );
+    assert_eq!(meter.units(), 2 * symbol);
+    // Input charge (2 * symbol) fits within 4 * symbol; the output union pushes past the budget.
+    let result = meter.union(&opts, ma, mb);
+    match result {
+        Err(AdmissionRefusal::ConstructionBudget { spent, budget: b }) => {
+            assert_eq!(b, budget);
+            assert!(spent > budget, "output growth charged: {spent} of {budget}");
+            assert_eq!(meter.units(), spent);
+        }
+        other => panic!("expected ConstructionBudget from output growth, got {other:?}"),
+    }
+    assert!(meter.refused());
+    assert!(
+        meter.stopped_by().is_some(),
+        "output-growth refusal records a reason"
+    );
+    assert!(matches!(
+        meter.star(&opts, a),
+        Err(AdmissionRefusal::ConstructionBudget { .. })
+    ));
 }
 
 #[test]
 fn an_operation_charged_over_the_per_operation_cap_is_refused_before_it_runs_and_says_so() {
     let opts = FomaOptions::default();
     let probe = Meter::default();
-    probe.symbol("a");
+    probe.symbol("a").expect("fits");
     let symbol = probe.units();
     let meter = Meter::default().with_caps(symbol, u64::MAX);
-    let (a, b) = (meter.symbol("a"), meter.symbol("b"));
+    let (a, b) = (
+        meter.symbol("a").expect("fits"),
+        meter.symbol("b").expect("fits"),
+    );
     let both = meter.union(&opts, a, b);
-    assert_eq!(both.arccount, 0, "the union was not made");
+    assert!(
+        matches!(both, Err(AdmissionRefusal::ConstructionBudget { .. })),
+        "the union was not made"
+    );
     assert!(meter.refused());
     let why = meter.stopped_by().expect("a reason");
     assert!(
@@ -69,9 +125,15 @@ fn an_operation_charged_over_the_per_operation_cap_is_refused_before_it_runs_and
 fn a_net_over_the_arc_cap_ends_the_build_and_the_reason_names_its_size() {
     let opts = FomaOptions::default();
     let meter = Meter::default().with_caps(u64::MAX, 1);
-    let (a, b) = (meter.symbol("a"), meter.symbol("b"));
+    let (a, b) = (
+        meter.symbol("a").expect("fits"),
+        meter.symbol("b").expect("fits"),
+    );
     let both = meter.union(&opts, a, b);
-    assert_eq!(both.arccount, 0, "the oversized net is dropped");
+    assert!(
+        matches!(both, Err(AdmissionRefusal::ConstructionBudget { .. })),
+        "the oversized net is refused immediately"
+    );
     assert!(meter.refused());
     let why = meter.stopped_by().expect("a reason");
     assert!(
@@ -84,9 +146,12 @@ fn a_net_over_the_arc_cap_ends_the_build_and_the_reason_names_its_size() {
 fn an_operation_that_fits_runs_and_counts_its_operands_and_result() {
     let opts = FomaOptions::default();
     let meter = Meter::default();
-    let (a, b) = (meter.symbol("a"), meter.symbol("b"));
+    let (a, b) = (
+        meter.symbol("a").expect("fits"),
+        meter.symbol("b").expect("fits"),
+    );
     let before = meter.units();
-    let both = meter.union(&opts, a, b);
+    let both = meter.union(&opts, a, b).expect("fits");
     assert!(both.arccount >= 2);
     assert!(meter.units() > before);
     assert!(meter.check(0).is_ok() && meter.allows(u64::MAX / 2));
@@ -119,7 +184,11 @@ fn a_cascade_build_counts_its_operations_and_stops_when_refused() {
         );
     }
     let tight = Meter::within(spent / 2);
-    let partial = CascadeParts::build_within(&opts, &g, &prules, &tight).expect("parts");
+    let partial = CascadeParts::build_within(&opts, &g, &prules, &tight);
+    assert!(matches!(
+        partial,
+        Err(PhonologyLoweringError::BudgetRefused { .. })
+    ));
     assert!(matches!(
         tight.check(0),
         Err(AdmissionRefusal::ConstructionBudget { .. })
@@ -128,7 +197,6 @@ fn a_cascade_build_counts_its_operations_and_stops_when_refused() {
         tight.units() < spent,
         "the build stopped before its last operation"
     );
-    assert!(partial.rules.len() < whole.rules.len() || partial.spelling.arccount == 0);
     assert!(Meter::within(spent).check(0).is_ok());
 }
 
@@ -142,14 +210,18 @@ fn a_rule_is_charged_before_foma_parses_it_and_not_run_when_it_does_not_fit() {
         "a replace rule costs far more than a union of the same length"
     );
     let meter = Meter::within(regex_units(rule) - 1);
-    let net = meter
-        .regex(&opts, rule)
-        .expect("a refused parse returns the empty net");
-    assert_eq!(net.arccount, 0);
+    let net = meter.regex(&opts, rule);
+    assert!(
+        matches!(net, Err(AdmissionRefusal::ConstructionBudget { .. })),
+        "a refused parse returns Err immediately"
+    );
     assert_eq!(meter.units(), 0, "a parse that did not run is not counted");
     assert!(meter.check(0).is_err());
     let fits = Meter::within(regex_units(rule) + 1000);
-    let net = fits.regex(&opts, rule).expect("parses");
+    let net = fits
+        .regex(&opts, rule)
+        .expect("not refused")
+        .expect("parses");
     assert!(net.arccount > 0);
     assert!(fits.units() >= regex_units(rule));
     assert!(fits.check(0).is_ok());
@@ -176,12 +248,15 @@ fn an_interrupt_refuses_the_next_operation_and_names_the_reason() {
     let meter = Meter::default().with_interrupt(Interrupt::from_poll(move || {
         flag.load(Relaxed).then_some(InterruptReason::Deadline)
     }));
-    let a = meter.symbol("a");
+    let a = meter.symbol("a").expect("fits");
     assert!(meter.interrupted().is_none());
     assert!(meter.allows(1));
     fired.store(true, Relaxed);
     let star = meter.star(&opts, a);
-    assert_eq!(star.arccount, 0, "the operation was not run");
+    assert!(
+        matches!(star, Err(AdmissionRefusal::ConstructionBudget { .. })),
+        "the operation was not run"
+    );
     assert_eq!(meter.interrupted(), Some(InterruptReason::Deadline));
     assert!(meter.refused());
     assert!(meter.stopped_by().unwrap().contains("stopped"));

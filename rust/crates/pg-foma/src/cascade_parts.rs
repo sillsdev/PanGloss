@@ -69,8 +69,6 @@ pub struct CascadeParts {
     pub tokens: UpperTokens,
     pub reports: Vec<(String, Vec<TupleReport>)>,
     bundles: IntermediateBundles,
-    /// The rule whose net the meter refused, with the alphabet it was built over; `None` when no rule was refused.
-    pub(crate) refused_at: Option<RefusedAt>,
 }
 
 /// Where a metered build stopped.
@@ -82,6 +80,23 @@ pub(crate) struct RefusedAt {
     /// Rows attested in the table, before the closure added its own.
     pub attested: usize,
 }
+
+/// A failed [`CascadeParts`] build, carrying the rule and alphabet size when a meter stopped inside a rule.
+#[derive(Debug, Clone)]
+pub(crate) struct PartsBuildError {
+    pub error: PhonologyLoweringError,
+    pub refused_at: Option<RefusedAt>,
+}
+
+impl From<PhonologyLoweringError> for PartsBuildError {
+    fn from(error: PhonologyLoweringError) -> Self {
+        Self {
+            error,
+            refused_at: None,
+        }
+    }
+}
+
 impl CascadeParts {
     /// The one-pass relation of `rule` with its environments kept; its changing paths read the inputs with a first site. `None` when it does not compile or `meter` runs out.
     pub(crate) fn site_net(
@@ -94,8 +109,7 @@ impl CascadeParts {
         let (net, _) =
             compile_rewrite_rule_subset_inner(opts, g, rule, &|_| true, Some(&self.bundles), meter)
                 .ok()?;
-        let net = meter.minimize(opts, net);
-        (!meter.refused()).then_some(net)
+        meter.minimize(opts, net).ok()
     }
 
     /// Builds every structure for the rewrite rules in `prules_in_order`; metathesis and multi-table grammars are refused.
@@ -107,7 +121,7 @@ impl CascadeParts {
         Self::build_within(opts, g, prules_in_order, &Meter::default())
     }
 
-    /// [`CascadeParts::build`] counting every foma operation in `meter`; once the meter refuses, the rules after it are left out, so the caller checks the meter before using the result.
+    /// [`CascadeParts::build`] counting every foma operation in `meter`, returning `Err` immediately when the meter refuses.
     pub(crate) fn build_within(
         opts: &FomaOptions,
         g: &Grammar,
@@ -115,6 +129,7 @@ impl CascadeParts {
         meter: &Meter,
     ) -> Result<Self, PhonologyLoweringError> {
         on_large_stack(|| Self::build_on_this_stack(opts, g, prules_in_order, meter, false))
+            .map_err(|e| e.error)
     }
 
     /// [`CascadeParts::build_within`] with the rows closed to the joint fixpoint of every rule, `Modify` and `InsertContext` and an `Exact` pair and block plan where the tuple cap allows, for the cascade-intersection backend (plan 2.0).
@@ -123,7 +138,7 @@ impl CascadeParts {
         g: &Grammar,
         prules_in_order: &[&PhonRuleDef],
         meter: &Meter,
-    ) -> Result<Self, PhonologyLoweringError> {
+    ) -> Result<Self, PartsBuildError> {
         on_large_stack(|| Self::build_on_this_stack(opts, g, prules_in_order, meter, true))
     }
 
@@ -133,9 +148,9 @@ impl CascadeParts {
         prules_in_order: &[&PhonRuleDef],
         meter: &Meter,
         joint: bool,
-    ) -> Result<Self, PhonologyLoweringError> {
+    ) -> Result<Self, PartsBuildError> {
         if g.char_tables.len() != 1 {
-            return Err(PhonologyLoweringError::MultipleCascadeTablesUnavailable);
+            return Err(PhonologyLoweringError::MultipleCascadeTablesUnavailable.into());
         }
         let mut rewrites = Vec::new();
         let mut table_id = TableId(0);
@@ -150,7 +165,8 @@ impl CascadeParts {
                 PhonRuleDef::Metathesis(rule) => {
                     return Err(PhonologyLoweringError::PermissiveMetathesisUnavailable(
                         rule.xml_id.clone(),
-                    ))
+                    )
+                    .into())
                 }
             }
         }
@@ -161,17 +177,25 @@ impl CascadeParts {
         };
         let mut rules = Vec::new();
         let mut reports = Vec::new();
-        let mut refused_at = None;
         for rule in rewrites {
-            if meter.refused() {
-                break;
-            }
+            let at = |error: PhonologyLoweringError| PartsBuildError {
+                refused_at: matches!(error, PhonologyLoweringError::BudgetRefused { .. }).then(
+                    || RefusedAt {
+                        rule: rule.xml_id.clone(),
+                        rows: bundles.row_table().len(),
+                        attested: bundles.evidence.attested_rows,
+                    },
+                ),
+                error,
+            };
             let (net, part) = if joint && is_free_insertion_rule(rule) {
-                let net = crate::lower::compile_free_insertion(meter, opts, g, &bundles, rule)?;
+                let net = crate::lower::compile_free_insertion(meter, opts, g, &bundles, rule)
+                    .map_err(at)?;
                 reports.push((rule.xml_id.clone(), Vec::new()));
                 (net, (RuleConstruction::Block, 0, 0, false))
             } else if is_block_rule(g, rule) {
-                let (net, blocks) = crate::lower::compile_block(meter, opts, g, &bundles, rule)?;
+                let (net, blocks) =
+                    crate::lower::compile_block(meter, opts, g, &bundles, rule).map_err(at)?;
                 let (block_tuples, block_widened) = bundles.block_effort(&rule.xml_id);
                 reports.push((rule.xml_id.clone(), Vec::new()));
                 (
@@ -186,29 +210,29 @@ impl CascadeParts {
                     &|_| true,
                     Some(&bundles),
                     meter,
-                )?;
+                )
+                .map_err(at)?;
                 reports.push((rule.xml_id.clone(), tuples));
                 (net, (RuleConstruction::Site, 0, 0, false))
             };
+            let minimized = meter
+                .minimize(opts, net)
+                .map_err(|refusal| at(refusal.into()))?;
             rules.push(RulePart {
                 rule: rule.xml_id.clone(),
-                net: meter.minimize(opts, net),
+                net: minimized,
                 construction: part.0,
                 blocks: part.1,
                 block_tuples: part.2,
                 block_widened: part.3,
             });
-            if refused_at.is_none() && meter.refused() {
-                refused_at = Some(RefusedAt {
-                    rule: rule.xml_id.clone(),
-                    rows: bundles.row_table().len(),
-                    attested: bundles.evidence.attested_rows,
-                });
-            }
         }
-        let spelling = bundles.spelling(meter, opts, g).ok_or_else(|| {
-            PhonologyLoweringError::UnsupportedRewrite("final bundle spelling".to_owned())
-        })?;
+        let spelling = bundles
+            .spelling(meter, opts, g)
+            .map_err(PhonologyLoweringError::from)?
+            .ok_or_else(|| {
+                PhonologyLoweringError::UnsupportedRewrite("final bundle spelling".to_owned())
+            })?;
         bundles.evidence.unspelled_rows = bundles.unspelled_rows(g);
         let (attested, private) = bundles.row_ids();
         let tokens = UpperTokens {
@@ -226,7 +250,6 @@ impl CascadeParts {
             tokens,
             reports,
             bundles,
-            refused_at,
         })
     }
 

@@ -4,8 +4,8 @@ mod cascade_fuzz;
 
 use cascade_fuzz::hc;
 use pg_cascade::BuildMeter;
+use pg_foma::cascade_analyzer::CascadeAnalyzer;
 use pg_foma::cascade_intersect::{build_cascade, check_all};
-use pg_foma_runtime::cascade_analyzer::CascadeAnalyzer;
 use pg_grammar::model::Grammar;
 use pg_parse::Morpher;
 

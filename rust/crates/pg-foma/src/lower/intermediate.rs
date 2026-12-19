@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::block::{self, BlockPlan};
 use super::Slot;
-use crate::meter::Meter;
+use crate::meter::{AdmissionRefusal, Meter};
 use crate::replace::{BundleClosureEvidence, PhonologyLoweringError, SegAlphabet};
 use foma::{options::FomaOptions, types::Fsm};
 use pg_grammar::{
@@ -724,7 +724,12 @@ impl IntermediateBundles {
     }
 
     /// Spelling is postponed until all rules have seen the actual intermediate bundles.
-    pub(crate) fn spelling(&self, meter: &Meter, opts: &FomaOptions, g: &Grammar) -> Option<Fsm> {
+    pub(crate) fn spelling(
+        &self,
+        meter: &Meter,
+        opts: &FomaOptions,
+        g: &Grammar,
+    ) -> Result<Option<Fsm>, AdmissionRefusal> {
         let table = &g.char_tables[self.table.0 as usize];
         let alphabet = SegAlphabet::new(table);
         let mut pairs = Vec::new();
@@ -889,6 +894,7 @@ mod tests {
         assert!(matches!(&next_target[0], Slot::Union(members) if members.contains(&id)));
         let spelling = closure
             .spelling(&Meter::default(), &FomaOptions::default(), &g)
+            .unwrap()
             .unwrap();
         let input = SegAlphabet::new(table).token(id).to_string();
         let spelled: Vec<String> = foma::apply::apply_init(&spelling).down(&input).collect();

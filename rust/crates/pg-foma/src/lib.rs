@@ -11,15 +11,14 @@ macro_rules! workbench_module {
     };
 }
 
+pub mod cascade_analyzer;
 pub mod cascade_intersect;
 pub mod cascade_parts;
-pub(crate) mod simultaneous_admission;
-#[cfg(feature = "test-support")]
-pub use pg_foma_runtime::compose_budget;
-pub use pg_foma_runtime::construction;
 pub mod differential;
 pub mod env_witness;
 pub mod meter;
+pub mod pin_confirm;
+pub(crate) mod simultaneous_admission;
 pub use pg_health::health;
 workbench_module! {
     pub mod lower;

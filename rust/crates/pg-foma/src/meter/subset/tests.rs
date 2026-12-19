@@ -199,7 +199,7 @@ fn determinizing_the_reverse_and_its_reverse_gives_the_same_minimal_net() {
 fn a_net_that_outgrows_its_head_start_tries_its_reverse_and_ends_there_when_that_is_small() {
     let nfa = nth_from_the_end(12);
     let meter = Meter::default();
-    let ended = construct(&meter, &nfa);
+    let ended = construct(&meter, &nfa).expect("fits");
     let Ended::Reverse(reverse) = ended else {
         panic!("the reverse determinizes in 13 states and the net in 4,096");
     };
@@ -239,7 +239,7 @@ fn both_ends(back: u32) -> Nfa {
 fn a_reverse_that_does_not_end_within_its_bound_is_dropped_and_still_charged() {
     let nfa = both_ends(12);
     let meter = Meter::default();
-    let Ended::Forward(forward) = construct(&meter, &nfa) else {
+    let Ended::Forward(forward) = construct(&meter, &nfa).expect("fits") else {
         panic!("neither direction ends within sixteen times the net");
     };
     let tried = meter.units() - forward.size();
@@ -271,7 +271,8 @@ fn minimizing_charges_what_foma_determinizing_would_and_returns_the_same_net() {
     let meter = Meter::default();
     let ours = minimize(&meter, net.clone(), |_| {
         panic!("a large net does not go to foma")
-    });
+    })
+    .expect("fits");
     assert_eq!(meter.units(), size);
     assert_fomas_minimal(&ours, &net);
 }
@@ -282,7 +283,7 @@ fn small_nets_and_nets_that_accept_nothing_go_to_foma() {
     let mut small = fsm_kleene_plus(&opts, regex("a b | a c"));
     fsm_count(&mut small);
     let meter = Meter::default();
-    let ours = minimize(&meter, small.clone(), |net| fsm_minimize(&opts, net));
+    let ours = minimize(&meter, small.clone(), |net| Ok(fsm_minimize(&opts, net))).expect("fits");
     assert_fomas_minimal(&ours, &small);
     assert_eq!(
         meter.units(),
@@ -291,17 +292,20 @@ fn small_nets_and_nets_that_accept_nothing_go_to_foma() {
     );
     let [mut never, _, _, _] = loose();
     never.finalcount = 0;
-    let marker = minimize(&meter, never, |_| fsm_empty_set());
+    let marker = minimize(&meter, never, |_| Ok(fsm_empty_set())).expect("fits");
     assert_eq!(marker.statecount, 1);
 }
 
 #[test]
-fn a_refused_minimization_returns_the_empty_net_and_stops_within_a_turn() {
+fn a_refused_minimization_returns_err_and_stops_within_a_turn() {
     let [_, net, _, _] = loose();
     let size = (net.statecount + net.arccount) as u64;
     let meter = Meter::within(size / 2);
     let refused = minimize(&meter, net, |_| panic!("a large net does not go to foma"));
-    assert_eq!((refused.statecount, refused.arccount), (1, 0));
+    assert!(matches!(
+        refused,
+        Err(AdmissionRefusal::ConstructionBudget { .. })
+    ));
     assert!(meter.refused());
     assert_eq!(
         meter.units(),
@@ -331,7 +335,7 @@ fn joining_two_nets_gives_the_net_foma_concatenation_makes() {
     ];
     for (left, first, right, second) in pairs {
         let theirs = fsm_concat(&opts, left(first), right(second));
-        let ours = concat(&Meter::default(), &opts, left(first), right(second));
+        let ours = concat(&Meter::default(), &opts, left(first), right(second)).expect("fits");
         assert_eq!(shape(&ours), shape(&theirs));
         assert!(fsm_equivalent(&opts, ours, theirs));
     }
@@ -340,7 +344,7 @@ fn joining_two_nets_gives_the_net_foma_concatenation_makes() {
 #[test]
 fn joining_small_or_empty_nets_is_left_to_foma() {
     let opts = FomaOptions::default();
-    let small = concat(&Meter::default(), &opts, regex("a b"), regex("c | d"));
+    let small = concat(&Meter::default(), &opts, regex("a b"), regex("c | d")).expect("fits");
     assert_eq!(
         shape(&small),
         shape(&fsm_concat(&opts, regex("a b"), regex("c | d")))
@@ -350,7 +354,8 @@ fn joining_small_or_empty_nets_is_left_to_foma() {
         &opts,
         list(1, Written::default()),
         fsm_empty_set(),
-    );
+    )
+    .expect("fits");
     assert_eq!((none.statecount, none.arccount, none.finalcount), (1, 0, 0));
 }
 
@@ -380,10 +385,13 @@ fn joining_charges_its_subset_construction_and_stops_past_the_budget() {
     let opts = FomaOptions::default();
     let plain = Written::default();
     let meter = Meter::default();
-    let joined = concat(&meter, &opts, list(1, plain), list(2, plain));
+    let joined = concat(&meter, &opts, list(1, plain), list(2, plain)).expect("fits");
     assert!(meter.units() >= (joined.statecount + joined.arccount) as u64);
     let tight = Meter::within(meter.units() / 2);
     let refused = concat(&tight, &opts, list(1, plain), list(2, plain));
-    assert_eq!((refused.statecount, refused.arccount), (1, 0));
+    assert!(matches!(
+        refused,
+        Err(AdmissionRefusal::ConstructionBudget { .. })
+    ));
     assert!(tight.refused());
 }

@@ -11,7 +11,6 @@ use foma::minimize::fsm_minimize;
 use foma::options::FomaOptions;
 use foma::regex::fsm_parse_regex;
 use foma::reverse::fsm_reverse;
-use foma::structures::fsm_empty_set;
 use foma::types::{Fsm, Tern, OP_IGNORE_ALL};
 use pg_cascade::{Interrupt, InterruptReason};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -205,7 +204,7 @@ impl Meter {
         }
     }
 
-    /// Whether `next` more units fit; a build that is refused answers false to every operation after, and each returns an empty net.
+    /// Whether `next` more units fit; a build that is refused answers false to every operation after.
     pub(crate) fn allows(&self, next: u64) -> bool {
         if self.refused.load(Relaxed) {
             return false;
@@ -244,6 +243,7 @@ impl Meter {
     }
 
     /// Whether an operation has already been refused.
+    #[cfg(test)]
     pub(crate) fn refused(&self) -> bool {
         self.refused.load(Relaxed)
     }
@@ -253,11 +253,34 @@ impl Meter {
         self.units.load(Relaxed)
     }
 
-    pub(crate) fn spend(&self, units: u64) {
-        if !self.refused.load(Relaxed) {
-            self.units
-                .store(self.units.load(Relaxed).saturating_add(units), Relaxed);
+    /// Charges `next` units before running an operation; returns `Err` without spending if it does not fit.
+    pub(crate) fn charge_before(&self, next: u64) -> Result<(), AdmissionRefusal> {
+        if !self.allows(next) {
+            return Err(self.exhausted());
         }
+        self.units
+            .store(self.units.load(Relaxed).saturating_add(next), Relaxed);
+        Ok(())
+    }
+
+    /// Charges `out` units after running an operation; returns `Err` if total spend passes the budget.
+    pub(crate) fn charge_made(&self, out: u64) -> Result<(), AdmissionRefusal> {
+        if self.refused.load(Relaxed) {
+            return Err(self.exhausted());
+        }
+        let spent = self.units.load(Relaxed).saturating_add(out);
+        self.units.store(spent, Relaxed);
+        if spent > self.budget {
+            self.stop(|| {
+                format!(
+                    "{spent} foma construction units spent after an operation made {out} more, passing the budget of {}",
+                    self.budget
+                )
+            });
+            self.refused.store(true, Relaxed);
+            return Err(self.exhausted());
+        }
+        Ok(())
     }
 
     /// The refusal for a build that has run out of budget, with the units spent so far.
@@ -269,6 +292,7 @@ impl Meter {
     }
 
     /// Stops the build when what is spent plus `next` more passes the budget.
+    #[cfg(test)]
     pub(crate) fn check(&self, next: usize) -> Result<(), AdmissionRefusal> {
         match self.allows(next as u64) {
             true => Ok(()),
@@ -276,111 +300,147 @@ impl Meter {
         }
     }
 
-    /// Counts a net made by something other than a foma operation in this meter.
-    pub(crate) fn made(&self, net: Fsm) -> Fsm {
-        let arcs = net.arccount.max(0) as u64;
-        if arcs > self.arc_cap && !self.refused.swap(true, Relaxed) {
-            self.stop(|| {
-                format!(
-                    "an operation made a net of {arcs} arcs (about {} MB), over the cap of {} arcs",
-                    arcs * BYTES_PER_ARC / 1_000_000,
-                    self.arc_cap
-                )
-            });
-            return fsm_empty_set();
+    /// Counts a net made by a foma operation in this meter, refusing immediately if it exceeds the arc cap or budget.
+    pub(crate) fn made(&self, net: Fsm) -> Result<Fsm, AdmissionRefusal> {
+        if self.refused.load(Relaxed) {
+            return Err(self.exhausted());
         }
-        self.spend(weight(&net));
-        net
+        let arcs = net.arccount.max(0) as u64;
+        if arcs > self.arc_cap {
+            if !self.refused.swap(true, Relaxed) {
+                self.stop(|| {
+                    format!(
+                        "an operation made a net of {arcs} arcs (about {} MB), over the cap of {} arcs",
+                        arcs * BYTES_PER_ARC / 1_000_000,
+                        self.arc_cap
+                    )
+                });
+            }
+            return Err(self.exhausted());
+        }
+        self.charge_made(weight(&net))?;
+        Ok(net)
     }
 
-    pub(crate) fn unary(&self, net: Fsm, op: impl FnOnce(Fsm) -> Fsm) -> Fsm {
-        if !self.allows(weight(&net)) {
-            return fsm_empty_set();
-        }
-        self.spend(weight(&net));
+    pub(crate) fn unary(
+        &self,
+        net: Fsm,
+        op: impl FnOnce(Fsm) -> Fsm,
+    ) -> Result<Fsm, AdmissionRefusal> {
+        self.charge_before(weight(&net))?;
         self.made(op(net))
     }
 
-    pub(crate) fn binary(&self, left: Fsm, right: Fsm, op: impl FnOnce(Fsm, Fsm) -> Fsm) -> Fsm {
-        if !self.allows(weight(&left) + weight(&right)) {
-            return fsm_empty_set();
-        }
-        self.spend(weight(&left) + weight(&right));
+    pub(crate) fn binary(
+        &self,
+        left: Fsm,
+        right: Fsm,
+        op: impl FnOnce(Fsm, Fsm) -> Fsm,
+    ) -> Result<Fsm, AdmissionRefusal> {
+        self.charge_before(weight(&left).saturating_add(weight(&right)))?;
         self.made(op(left, right))
     }
 
-    /// Parses a regular expression into a counted net, charging what foma's parser is expected to spend before it runs; `None` when it does not compile.
-    pub(crate) fn regex(&self, opts: &FomaOptions, text: &str) -> Option<Fsm> {
-        let charge = regex_units(text);
-        if !self.allows(charge) {
-            return Some(fsm_empty_set());
+    /// Parses a regular expression into a counted net, charging what foma's parser is expected to spend before it runs; `Ok(None)` when it does not compile, `Err` when refused.
+    pub(crate) fn regex(
+        &self,
+        opts: &FomaOptions,
+        text: &str,
+    ) -> Result<Option<Fsm>, AdmissionRefusal> {
+        self.charge_before(regex_units(text))?;
+        match fsm_parse_regex(opts, text, None, None) {
+            Some(net) => self.made(net).map(Some),
+            None => Ok(None),
         }
-        self.spend(charge);
-        fsm_parse_regex(opts, text, None, None).map(|net| self.made(net))
     }
 
-    pub(crate) fn symbol(&self, text: &str) -> Fsm {
+    pub(crate) fn symbol(&self, text: &str) -> Result<Fsm, AdmissionRefusal> {
         self.made(fsm_symbol(text))
     }
 
-    pub(crate) fn union(&self, opts: &FomaOptions, left: Fsm, right: Fsm) -> Fsm {
+    pub(crate) fn union(
+        &self,
+        opts: &FomaOptions,
+        left: Fsm,
+        right: Fsm,
+    ) -> Result<Fsm, AdmissionRefusal> {
         self.binary(left, right, |l, r| fsm_union(opts, l, r))
     }
 
-    pub(crate) fn intersect(&self, opts: &FomaOptions, left: Fsm, right: Fsm) -> Fsm {
+    pub(crate) fn intersect(
+        &self,
+        opts: &FomaOptions,
+        left: Fsm,
+        right: Fsm,
+    ) -> Result<Fsm, AdmissionRefusal> {
         self.binary(left, right, |l, r| fsm_intersect(opts, l, r))
     }
 
-    pub(crate) fn compose(&self, opts: &FomaOptions, left: Fsm, right: Fsm) -> Fsm {
+    pub(crate) fn compose(
+        &self,
+        opts: &FomaOptions,
+        left: Fsm,
+        right: Fsm,
+    ) -> Result<Fsm, AdmissionRefusal> {
         self.binary(left, right, |l, r| fsm_compose(opts, l, r))
     }
 
     #[cfg(test)]
-    pub(crate) fn star(&self, opts: &FomaOptions, net: Fsm) -> Fsm {
+    pub(crate) fn star(&self, opts: &FomaOptions, net: Fsm) -> Result<Fsm, AdmissionRefusal> {
         self.unary(net, |n| fsm_kleene_star(opts, n))
     }
 
-    pub(crate) fn reverse(&self, net: Fsm) -> Fsm {
+    pub(crate) fn reverse(&self, net: Fsm) -> Result<Fsm, AdmissionRefusal> {
         self.unary(net, fsm_reverse)
     }
 
     /// `net` with `ignored` allowed between any two of its symbols.
-    pub(crate) fn ignore(&self, opts: &FomaOptions, net: Fsm, ignored: Fsm) -> Fsm {
+    pub(crate) fn ignore(
+        &self,
+        opts: &FomaOptions,
+        net: Fsm,
+        ignored: Fsm,
+    ) -> Result<Fsm, AdmissionRefusal> {
         self.binary(net, ignored, |n, i| fsm_ignore(opts, n, i, OP_IGNORE_ALL))
     }
 
     /// Minimization, counting the determinized net it works on, which can be far larger than the net it starts from or ends with.
     ///
     /// The determinized net is held in the compact tables of [`subset`], not as a foma net.
-    pub(crate) fn minimize(&self, opts: &FomaOptions, net: Fsm) -> Fsm {
-        self.unary(net, |mut n| {
-            if n.is_deterministic == Tern::Yes {
-                return fsm_minimize(opts, n);
-            }
-            let plain = |n: Fsm| {
+    pub(crate) fn minimize(
+        &self,
+        opts: &FomaOptions,
+        mut net: Fsm,
+    ) -> Result<Fsm, AdmissionRefusal> {
+        self.charge_before(weight(&net))?;
+        let min = if net.is_deterministic == Tern::Yes {
+            fsm_minimize(opts, net)
+        } else {
+            let plain = |n: Fsm| -> Result<Fsm, AdmissionRefusal> {
                 let mut determinized = fsm_determinize(n);
                 fsm_count(&mut determinized);
-                self.spend(weight(&determinized));
-                match self.allows(0) {
-                    true => fsm_minimize(opts, determinized),
-                    false => fsm_empty_set(),
-                }
+                self.charge_made(weight(&determinized))?;
+                Ok(fsm_minimize(opts, determinized))
             };
             if !opts.minimal {
-                return plain(n);
+                plain(net)?
+            } else {
+                fsm_count(&mut net);
+                subset::minimize(self, net, plain)?
             }
-            fsm_count(&mut n);
-            subset::minimize(self, n, plain)
-        })
+        };
+        self.made(min)
     }
 
-    /// Whether two nets accept the same strings; false once the build is refused.
+    /// Whether two nets accept the same strings; `Err` once the build is refused.
     #[cfg(test)]
-    pub(crate) fn equivalent(&self, opts: &FomaOptions, left: &Fsm, right: &Fsm) -> bool {
-        if !self.allows(weight(left) + weight(right)) {
-            return false;
-        }
-        self.spend(weight(left) + weight(right));
-        fsm_equivalent(opts, left.clone(), right.clone())
+    pub(crate) fn equivalent(
+        &self,
+        opts: &FomaOptions,
+        left: &Fsm,
+        right: &Fsm,
+    ) -> Result<bool, AdmissionRefusal> {
+        self.charge_before(weight(left).saturating_add(weight(right)))?;
+        Ok(fsm_equivalent(opts, left.clone(), right.clone()))
     }
 }
