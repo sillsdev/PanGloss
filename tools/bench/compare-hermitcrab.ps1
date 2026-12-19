@@ -393,7 +393,7 @@ function Invoke-BaselineGrammar($g, [string]$dir, $words, $hcXml, $skipNote) {
     if ("$($cmpRow.hit_memory_cap)" -eq 'True') { $prefix += '; cap hit: no speed claim' }
     $pgRow = Invoke-PanGloss $g $hcXml $pgWords $tag $(if ($limited) { 'matched' } else { 'all-words' }) 'hermitcrab' $attempted $prefix
     $tsv = Join-Path $dir "pangloss-$tag.tsv"
-    $machine = Read-BaselineWords $Baseline $entry
+    $machine = @(Read-BaselineWords $Baseline $entry)
     if ($machine.Count -eq 0 -or -not (Test-Path -LiteralPath $tsv)) { Add-Note $pgRow 'no word-by-word join: the baseline has no per-word file for this grammar or PanGloss wrote no TSV'; Write-Results; return }
     $j = Join-BaselineWords $machine $tsv
     $out = Join-Path $dir 'join.tsv'
@@ -406,7 +406,7 @@ function Invoke-BaselineGrammar($g, [string]$dir, $words, $hcXml, $skipNote) {
 function Invoke-Grammar($g) {
     $dir = Join-Path $OutDir $g.Name
     New-Item -ItemType Directory -Force $dir | Out-Null
-    $words = Read-WordsFile $g.Words
+    $words = @(Read-WordsFile $g.Words)
     if ($MaxWords -gt 0) { $words = @($words | Select-Object -First $MaxWords) }
     $wordsFile = Join-Path $dir 'words.txt'
     [IO.File]::WriteAllText($wordsFile, (($words -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))

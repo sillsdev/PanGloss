@@ -175,4 +175,49 @@ exit 0
     }
 }
 
+Test-Case 'compare-hermitcrab -PanGlossOnly handles a baseline entry without a per-word TSV (StrictMode)' -LinuxOnly 'tests Linux stub binary end-to-end' {
+    $dir = New-TestTempDir 'no-tsv'
+    New-Item -ItemType Directory "$dir/bl", "$dir/out/tools/pangloss-v0.0.0" | Out-Null
+    Set-Content "$dir/g.xml" '<g/>'
+    Set-Content "$dir/w.txt" "aa`nbb`ncc"
+    $gHash = (Get-FileHash "$dir/g.xml" -Algorithm SHA256).Hash.ToLowerInvariant()
+    $wBytes = [Text.UTF8Encoding]::new($false).GetBytes("aa`nbb`ncc`n")
+    $wHash = ([BitConverter]::ToString([Security.Cryptography.SHA256]::HashData($wBytes)) -replace '-', '').ToLowerInvariant()
+    $entry = @{
+        machineVersion = '3.8.1'; grammar = 'g'; grammarSha256 = $gHash; wordsSha256 = $wHash; wordsTotal = 3; wordsAttempted = 2
+        harness = 'h'; date = '2026-12-14'; file = ''
+        row = @{
+            grammar = 'g'; engine = 'HermitCrab'; version = '3.8.1'; row = 'comparator'; comparator = 'hermitcrab'; cpus = '1'
+            words_total = '3'; words_attempted = '2'; words_finished = '1'; words_errored = '0'; wall_ms = '500'; load_ms = '100'; parse_ms = '400'
+            exit_code = '137'; final = 'False'; stopped_at_limit = 'False'; avg_mb = '10'; peak_mb = '10'; hit_memory_cap = 'True'
+            gc_ms = '0'; parses = '1'; load_before = '0'; load_after = '0'; contested = 'False'; note = ''
+        }
+    }
+    ConvertTo-Json -Depth 6 @{ entries = @($entry) } | Set-Content "$dir/bl/baseline.json"
+    ConvertTo-Json @(@{ name = 'g'; project = 'g.xml'; words = 'w.txt'; comparator = 'hermitcrab' }) | Set-Content "$dir/list.json"
+    $stub = @"
+#!/usr/bin/env bash
+out=""
+while [ `$# -gt 0 ]; do
+  if [ "`$1" = "--out" ]; then out="`$2"; shift 2; else shift; fi
+done
+printf '0\taa\t1\tok\tx\n1\tbb\t1\tok\tx\n' > "`$out"
+printf 'LOADTIME\ttotal_ms=1\n' >&2
+exit 0
+"@
+    $stubPath = "$dir/out/tools/pangloss-v0.0.0/pangloss-linux-x64"
+    [IO.File]::WriteAllText($stubPath, ($stub -replace "`r`n", "`n"), [Text.UTF8Encoding]::new($false))
+    & chmod +x $stubPath
+
+    $script = Join-Path $PSScriptRoot 'compare-hermitcrab.ps1'
+    & pwsh -NoProfile -File $script -Grammars "$dir/list.json" -PanGlossOnly -Baseline "$dir/bl" `
+        -MachineVersion 3.8.1 -PanGlossVersion v0.0.0 -TimeLimit 1m -Cpus 1 -OutDir "$dir/out" -MaxForeignCores 99 -MaxLoad 99 | Out-Null
+    Assert-Equal 0 $LASTEXITCODE
+    $rows = Import-Csv "$dir/out/results.csv"
+    $pg = $rows | Where-Object { $_.engine -eq 'PanGloss' } | Select-Object -First 1
+    Assert-True ($null -ne $pg)
+    Assert-Equal 'matched' $pg.row
+    Assert-True ($pg.note -match 'no word-by-word join') "expected no-join note, got: $($pg.note)"
+}
+
 Write-TestSummary
