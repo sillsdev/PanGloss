@@ -1238,3 +1238,136 @@ fn staged_session_with_phonology_shares_nets_and_matches_stage_outcomes() {
         .collect();
     assert_eq!(outcomes, ["yes", "no", "yes"]);
 }
+
+#[test]
+fn cascade_cache_hits_on_warm_build_for_plain_template_stage_and_queries() {
+    let dir = tempfile::tempdir().unwrap();
+    let g = Arc::new(grammar(STAGE_GRAMMAR));
+    let list = ["ta", "tak", "taks", "taksm", "tas", "kat", "at", "zzz"];
+    let specs = vec![
+        QuerySpec {
+            name: "r1".to_string(),
+            objects: vec![QueryObject {
+                kind: "root".to_string(),
+                id: Some("le1".to_string()),
+                may_be_absent: false,
+            }],
+        },
+        QuerySpec {
+            name: "m0".to_string(),
+            objects: vec![QueryObject {
+                kind: "affix".to_string(),
+                id: Some("mr0".to_string()),
+                may_be_absent: false,
+            }],
+        },
+    ];
+    let run_rows = |session: &ScreenSession| {
+        let mut out = Vec::new();
+        session
+            .run(
+                &words(&list),
+                &specs,
+                2,
+                None,
+                |_| false,
+                |row| {
+                    out.push(serde_json::to_string(&row).unwrap());
+                    Ok(())
+                },
+            )
+            .unwrap();
+        out
+    };
+
+    let cache = super::CascadeCacheConfig::new(dir.path().to_path_buf(), "a".repeat(64));
+
+    let cold_plain = ScreenSession::build_within(
+        Arc::clone(&g),
+        BuildLimits {
+            cache: Some(cache.clone()),
+            ..BuildLimits::default()
+        },
+    )
+    .unwrap();
+    assert!(!cold_plain.plain_cache_hit);
+    assert!(!cold_plain.staged_cache_hit);
+
+    let warm_plain = ScreenSession::build_within(
+        Arc::clone(&g),
+        BuildLimits {
+            cache: Some(cache.clone()),
+            ..BuildLimits::default()
+        },
+    )
+    .unwrap();
+    assert!(warm_plain.plain_cache_hit);
+    assert!(!warm_plain.staged_cache_hit);
+    assert_eq!(run_rows(&warm_plain), run_rows(&cold_plain));
+
+    let cold_staged = ScreenSession::build_within(
+        Arc::clone(&g),
+        BuildLimits {
+            template_stage: Some(TemplateStage::default()),
+            cache: Some(cache.clone()),
+            ..BuildLimits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(cold_staged.template_stage(), &super::StageStatus::Built);
+    assert!(cold_staged.plain_cache_hit);
+    assert!(!cold_staged.staged_cache_hit);
+
+    let warm_staged = ScreenSession::build_within(
+        Arc::clone(&g),
+        BuildLimits {
+            template_stage: Some(TemplateStage::default()),
+            cache: Some(cache),
+            ..BuildLimits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(warm_staged.template_stage(), &super::StageStatus::Built);
+    assert!(warm_staged.plain_cache_hit);
+    assert!(warm_staged.staged_cache_hit);
+    assert_eq!(run_rows(&warm_staged), run_rows(&cold_staged));
+}
+
+#[test]
+fn cascade_cache_invalidates_on_build_limits_or_grammar_digest_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let g = Arc::new(grammar(ROOTS_GRAMMAR));
+    let cache_a = super::CascadeCacheConfig::new(dir.path().to_path_buf(), "a".repeat(64));
+
+    let first = ScreenSession::build_within(
+        Arc::clone(&g),
+        BuildLimits {
+            cache: Some(cache_a.clone()),
+            ..BuildLimits::default()
+        },
+    )
+    .unwrap();
+    assert!(!first.plain_cache_hit);
+
+    let diff_limit = ScreenSession::build_within(
+        Arc::clone(&g),
+        BuildLimits {
+            bytes: BuildLimits::default().bytes - 1,
+            cache: Some(cache_a),
+            ..BuildLimits::default()
+        },
+    )
+    .unwrap();
+    assert!(!diff_limit.plain_cache_hit);
+
+    let cache_b = super::CascadeCacheConfig::new(dir.path().to_path_buf(), "b".repeat(64));
+    let diff_grammar = ScreenSession::build_within(
+        Arc::clone(&g),
+        BuildLimits {
+            cache: Some(cache_b),
+            ..BuildLimits::default()
+        },
+    )
+    .unwrap();
+    assert!(!diff_grammar.plain_cache_hit);
+}

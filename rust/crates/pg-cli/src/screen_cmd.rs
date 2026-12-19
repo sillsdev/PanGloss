@@ -3,7 +3,7 @@
 
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -43,6 +43,11 @@ pub(crate) const SCREEN_FLAGS: &[FlagSpec] = &[
         name: "--template-stage",
         takes_value: true,
         summary: "on or off (default off): on builds the template stage for suffix-only template strata, which turns some false yes into no and never a word HermitCrab analyses; it costs start-up and per word on grammars with long templates (break-even in docs/formats/screen.md); off leaves every byte as before. CLI only: serve, the C ABI and wasm build the plain screen",
+    },
+    FlagSpec {
+        name: "--cache-dir",
+        takes_value: true,
+        summary: "directory in which to cache compiled cascade layers across runs (default: none; omitted runs perform zero disk cache reads or writes)",
     },
     FlagSpec {
         name: "--query",
@@ -137,6 +142,7 @@ fn check_paths(
     wordlist: &str,
     out: Option<&str>,
     summary: &str,
+    cache_dir: Option<&str>,
 ) -> Result<(), String> {
     for (label, path) in [
         ("grammar", Some(grammar)),
@@ -156,6 +162,22 @@ fn check_paths(
                             "--out cannot overwrite the {label} path: {out}"
                         )));
                     }
+                }
+            }
+        }
+    }
+    if let Some(cache_dir) = cache_dir {
+        for (label, path) in [
+            ("grammar", Some(grammar)),
+            ("word list", Some(wordlist)),
+            ("--out", out),
+            ("--summary-out", Some(summary)),
+        ] {
+            if let Some(path) = path {
+                if same(path, cache_dir) {
+                    return Err(usage(format!(
+                        "--cache-dir cannot overwrite the {label} path: {cache_dir}"
+                    )));
                 }
             }
         }
@@ -188,14 +210,29 @@ fn screen_inner(
     let grammar_path = cli.positionals()[0].as_str();
     let wordlist_path = cli.positionals()[1].as_str();
     let out_path = cli.value("--out");
+    let cache_dir = cli.value("--cache-dir").map(PathBuf::from);
     let morphemes = cli.value("--morphemes").unwrap_or("none");
     let Some(summary_path) = cli.value("--summary-out") else {
         return Err(usage(
             "--summary-out <path> is required: the summary is a separate document from the rows",
         ));
     };
-    check_paths(grammar_path, wordlist_path, out_path, summary_path)?;
+    check_paths(
+        grammar_path,
+        wordlist_path,
+        out_path,
+        summary_path,
+        cli.value("--cache-dir"),
+    )?;
     *error_path = Some(summary_path.to_string());
+    if let Some(dir) = &cache_dir {
+        fs::create_dir_all(dir).map_err(|e| {
+            cli_error::typed(
+                "output_unwritable",
+                format!("create --cache-dir {}: {e}", dir.display()),
+            )
+        })?;
+    }
     if morphemes == "sets" {
         return Err(cli_error::typed(
             "not_implemented",
@@ -267,6 +304,16 @@ fn screen_inner(
     );
     if template_stage {
         session.use_template_stage();
+    }
+    if let Some(dir) = cache_dir {
+        let current = fs::read(grammar_path)
+            .map_err(|e| cli_error::grammar_load_failed(format!("read {grammar_path}: {e}")))?;
+        if crate::stats_manifest::sha256_hex(&current) == fingerprint {
+            session.use_cascade_cache(pg_service::screen::CascadeCacheConfig::new(
+                dir,
+                fingerprint.clone(),
+            ));
+        }
     }
     let load_seconds = load_started.elapsed().as_secs_f64();
 

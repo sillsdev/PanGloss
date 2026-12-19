@@ -948,6 +948,13 @@ impl Session {
         }
     }
 
+    /// Enables explicit opt-in disk caching of compiled `CascadeLayers` (`screen --cache-dir`).
+    /// Call before the first `screen` or `prebuild_screen`; when omitted, no disk cache is read or written.
+    #[cfg(all(feature = "screen", not(target_arch = "wasm32")))]
+    pub fn use_cascade_cache(&self, cache: crate::screen::CascadeCacheConfig) {
+        self.grammars[0].screens.use_cascade_cache(cache);
+    }
+
     /// Starts background screen warm-up sequentially across all grammars on one nice-10 worker thread.
     #[cfg(feature = "screen")]
     pub fn prebuild_screen(&self) {

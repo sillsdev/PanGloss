@@ -740,6 +740,10 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--cache-dir",
+                  "takes_value": true
+                },
+                {
                   "name": "--query",
                   "takes_value": true
                 },

@@ -17,6 +17,8 @@ mod ball_gate;
 #[cfg(test)]
 mod ball_tests;
 pub(crate) mod builds;
+#[cfg(not(target_arch = "wasm32"))]
+mod cache;
 mod outcome;
 mod query_file;
 mod query_run;
@@ -37,13 +39,15 @@ use pg_cascade::CascadeLayers;
 use pg_cascade::QueryCaps;
 use pg_cascade::{BuildMeter, Interrupt, InterruptReason};
 use pg_foma::cascade_intersect::{
-    build_cascade, build_cascade_with_nets, compile_phon_nets, phon::PhonNets,
+    build_cascade, build_cascade_staged, build_cascade_with_nets, compile_phon_nets, phon::PhonNets,
     template_stage_need_metered, BuildError, OpCaps, StageNeed, TemplateStage, FOMA_BUILD_UNITS,
 };
 use pg_grammar::model::Grammar;
 use serde_json::{json, Value};
 
 pub use builds::ScreenWaitError;
+#[cfg(not(target_arch = "wasm32"))]
+pub use cache::{CascadeCacheConfig, DEFAULT_CACHE_MAX_BYTES};
 pub use outcome::Verdict;
 pub use query_file::{parse_queries_text, parse_queries_value, QUERIES_SCHEMA, QUERIES_VERSION};
 pub use run::{ScreenRow, ScreenRun, Tally, Word};
@@ -63,6 +67,9 @@ pub struct BuildLimits {
     pub interrupt: Interrupt,
     /// The template stage to build, or `None` (the default) for the plain screen alone.
     pub template_stage: Option<TemplateStage>,
+    /// Explicit opt-in disk cache for compiled `CascadeLayers` (`None` performs no disk I/O).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub cache: Option<CascadeCacheConfig>,
 }
 
 impl Default for BuildLimits {
@@ -71,6 +78,8 @@ impl Default for BuildLimits {
             bytes: BuildMeter::default_limits().limits().0,
             interrupt: Interrupt::never(),
             template_stage: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            cache: None,
         }
     }
 }
@@ -122,6 +131,10 @@ pub struct ScreenSession {
     build_limits: (u64, u64),
     caps: ScreenCaps,
     query_caps: QueryCaps,
+    #[cfg(test)]
+    pub(crate) plain_cache_hit: bool,
+    #[cfg(test)]
+    pub(crate) staged_cache_hit: bool,
 }
 
 /// A stable code from a construct's name: `phonology rules` is `construct.phonology-rules`.
@@ -179,48 +192,45 @@ impl ScreenSession {
             .with_interrupt(interrupt.clone());
         let build_limits = meter.limits();
         // a grammar with a lexical pattern is refused here, so guessing roots adds no reading: see `construct::PATTERN_ROOT`
-        let shared_nets = if limits.template_stage.is_some() {
-            match compile_phon_nets(&grammar, false, FOMA_BUILD_UNITS, OpCaps::SCREEN, interrupt) {
-                Ok(nets) => Ok(nets),
-                Err(error) => match error.interrupted() {
-                    Some(reason) => return Err(reason),
-                    None => Err(refusal_of(&error)),
-                },
-            }
-        } else {
-            Ok(None)
-        };
-        let (analyzer, refusal) = match &shared_nets {
-            Ok(nets) => {
-                let built = if limits.template_stage.is_some() {
-                    build_cascade_with_nets(
+        let mut shared_nets: Option<PhonNets> = None;
+        let (plain_result, plain_cache_hit) =
+            match Self::cached_or_build(&limits, build_limits, None, || {
+                if limits.template_stage.is_some() {
+                    let nets = compile_phon_nets(
+                        &grammar,
+                        false,
+                        FOMA_BUILD_UNITS,
+                        OpCaps::SCREEN,
+                        interrupt,
+                    )?;
+                    let (layers, _) = build_cascade_with_nets(
                         &grammar,
                         false,
                         &mut meter,
                         FOMA_BUILD_UNITS,
                         None,
                         nets.as_ref(),
-                    )
+                    )?;
+                    shared_nets = nets;
+                    Ok(layers)
                 } else {
-                    build_cascade(&grammar, false, &mut meter)
-                };
-                match built {
-                    Ok((layers, _)) => (Some(layers), None),
-                    Err(error) => match error.interrupted() {
-                        Some(reason) => return Err(reason),
-                        None => (None, Some(refusal_of(&error))),
-                    },
+                    build_cascade(&grammar, false, &mut meter).map(|(layers, _)| layers)
                 }
-            }
-            Err(refusal) => (None, Some(refusal.clone())),
-        };
-        let shared_nets = shared_nets.ok().flatten();
+            }) {
+                Ok((layers, hit)) => ((Some(layers), None), hit),
+                Err(error) => match error.interrupted() {
+                    Some(reason) => return Err(reason),
+                    None => ((None, Some(refusal_of(&error))), false),
+                },
+            };
+        let (analyzer, refusal) = plain_result;
         let mut screen_refusal = None;
         let mut stage = StageStatus::None;
+        let mut staged_cache_hit = false;
         let answerer = match (&analyzer, &refusal) {
             (_, Some(refusal)) => Answerer::Refused(refusal.code.clone()),
             (Some(analyzer), None) => {
-                let (screen, status) = Self::build_screen(
+                let (screen, status, staged_hit) = Self::build_screen(
                     &grammar,
                     analyzer,
                     shared_nets.as_ref(),
@@ -229,6 +239,7 @@ impl ScreenSession {
                     &mut meter,
                 )?;
                 stage = status;
+                staged_cache_hit = staged_hit;
                 match screen {
                     Ok(screen) => Answerer::Screen(Box::new(Mutex::new(screen))),
                     Err(reason) => {
@@ -246,6 +257,8 @@ impl ScreenSession {
             (None, None) => unreachable!("a build either yields layers or a refusal"),
         };
         let refusal = refusal.or(screen_refusal);
+        #[cfg(not(test))]
+        let _ = (plain_cache_hit, staged_cache_hit);
         Ok(Self {
             grammar,
             analyzer,
@@ -255,7 +268,36 @@ impl ScreenSession {
             build_limits,
             caps,
             query_caps,
+            #[cfg(test)]
+            plain_cache_hit,
+            #[cfg(test)]
+            staged_cache_hit,
         })
+    }
+
+    fn cached_or_build(
+        limits: &BuildLimits,
+        build_limits: (u64, u64),
+        stage: Option<TemplateStage>,
+        build: impl FnOnce() -> Result<CascadeLayers, BuildError>,
+    ) -> Result<(CascadeLayers, bool), BuildError> {
+        if let Some(reason) = limits.interrupt.why() {
+            return Err(BuildError::Budget(Interrupt::refusal(reason, "cascade")));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(cache) = &limits.cache {
+            let key = cache::cache_key(&cache.grammar_sha256, build_limits, stage);
+            let decode_limits = cache::decode_limits_for(limits.bytes);
+            if let Some(layers) = cache::load_entry(cache, &key, decode_limits) {
+                return Ok((layers, true));
+            }
+            let layers = build()?;
+            cache::store_entry(cache, &key, &layers);
+            return Ok((layers, false));
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = (build_limits, stage);
+        Ok((build()?, false))
     }
 
     /// The screen over the stage cascade when the stage binds (it alone answers every word), else over the plain cascade, with the stage's status.
@@ -266,7 +308,7 @@ impl ScreenSession {
         caps: ScreenCaps,
         limits: &BuildLimits,
         meter: &mut BuildMeter,
-    ) -> Result<(Result<Screen, ScreenReason>, StageStatus), InterruptReason> {
+    ) -> Result<(Result<Screen, ScreenReason>, StageStatus, bool), InterruptReason> {
         // the need is decided only when the stage is asked for, charged to the build's meter
         let need = limits
             .template_stage
@@ -282,17 +324,34 @@ impl ScreenSession {
                 None => StageStatus::Refused(refusal_of(&error).code),
             },
         };
+        let mut staged_hit = false;
         if let (StageStatus::Built, Some(stage)) = (&status, limits.template_stage) {
-            let built = build_cascade_with_nets(
-                grammar,
-                false,
-                meter,
-                FOMA_BUILD_UNITS,
-                Some(stage),
-                shared_nets,
-            );
+            let built = Self::cached_or_build(limits, meter.limits(), Some(stage), || {
+                if let Some(nets) = shared_nets {
+                    build_cascade_with_nets(
+                        grammar,
+                        false,
+                        meter,
+                        FOMA_BUILD_UNITS,
+                        Some(stage),
+                        Some(nets),
+                    )
+                    .map(|(layers, _)| layers)
+                } else {
+                    build_cascade_staged(
+                        grammar,
+                        false,
+                        meter,
+                        FOMA_BUILD_UNITS,
+                        OpCaps::SCREEN,
+                        Some(stage),
+                    )
+                    .map(|(layers, _)| layers)
+                }
+            });
             match built {
-                Ok((layers, _)) => {
+                Ok((layers, hit)) => {
+                    staged_hit = hit;
                     // the screen reads each layer determinised, trimmed and minimised once, not the raw NFAs (#669)
                     let reduced =
                         layers.screen_layers_until(ReduceCaps::default(), &limits.interrupt)?;
@@ -301,10 +360,10 @@ impl ScreenSession {
                         None => {
                             // the table only prunes the stage's search: a budget refusal keeps the stage, unpruned
                             match screen.add_coreach(meter) {
-                                Ok(()) => return Ok((Ok(screen), status)),
+                                Ok(()) => return Ok((Ok(screen), status, staged_hit)),
                                 Err(refused) => match BuildError::from(refused).interrupted() {
                                     Some(reason) => return Err(reason),
-                                    None => return Ok((Ok(screen), status)),
+                                    None => return Ok((Ok(screen), status, staged_hit)),
                                 },
                             }
                         }
@@ -326,6 +385,7 @@ impl ScreenSession {
                 Some(reason) => Err(reason),
             },
             status,
+            staged_hit,
         ))
     }
 
