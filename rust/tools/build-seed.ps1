@@ -113,7 +113,172 @@ function Test-SeedInUse {
 
 function Remove-SeedDirectory {
     param([string]$Path)
-    if (Test-Path -LiteralPath $Path) { & rm -rf -- $Path }
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    if ($IsWindows) { Remove-Item -LiteralPath $Path -Recurse -Force }
+    else { & rm -rf -- $Path }
+}
+
+function Test-SeedProfileDir {
+    param([string]$Path)
+    foreach ($sub in 'incremental', '.fingerprint', 'deps') {
+        if (Test-Path -LiteralPath (Join-Path $Path $sub) -PathType Container) { return $true }
+    }
+    return $false
+}
+
+function Get-SeedProfileDirs {
+    <# Finds Cargo profile directories at target/<profile> or target/<triple>/<profile>. #>
+    param([Parameter(Mandatory)][string]$TargetPath)
+    if (-not (Test-Path -LiteralPath $TargetPath -PathType Container)) { return @() }
+    $skip = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($s in 'tmp', 'nextest', '.fingerprint', 'deps', 'build', 'examples', 'incremental') { $null = $skip.Add($s) }
+    $profiles = [System.Collections.Generic.List[string]]::new()
+    foreach ($dir in [IO.Directory]::EnumerateDirectories($TargetPath)) {
+        $name = [IO.Path]::GetFileName($dir)
+        if ($name.StartsWith('.') -or $skip.Contains($name)) { continue }
+        if (Test-SeedProfileDir -Path $dir) {
+            $profiles.Add($dir)
+            continue
+        }
+        foreach ($sub in [IO.Directory]::EnumerateDirectories($dir)) {
+            $subName = [IO.Path]::GetFileName($sub)
+            if ($subName.StartsWith('.') -or $skip.Contains($subName)) { continue }
+            if (Test-SeedProfileDir -Path $sub) { $profiles.Add($sub) }
+        }
+    }
+    return @($profiles)
+}
+
+function Prune-SeedTarget {
+    <#
+      Removes dead incremental/ directories and superseded hashed deps/ artifacts (plus their matching .fingerprint/ dirs)
+      inside a seed target snapshot. For each unique Cargo unit identity recorded in .fingerprint/<pkg>-<hash>/*.json, only
+      the newest hash (by invoked.timestamp, else json mtime) is kept; unchanged crates, distinct profiles/features,
+      unhashed files, orphan hashes, and unreadable fingerprint entries are always preserved.
+    #>
+    param([Parameter(Mandatory)][string]$TargetPath)
+    $incrRemoved = 0
+    $depsRemoved = 0
+    $fpRemoved = 0
+    $fpDirRegex = [regex]'^(?<pkg>.+)-(?<hash>[0-9a-f]{16})$'
+    $depsFileRegex = [regex]'^.+-(?<hash>[0-9a-f]{16})(?:\.[^-]+)?$'
+
+    foreach ($profileDir in (Get-SeedProfileDirs -TargetPath $TargetPath)) {
+        $incrDir = Join-Path $profileDir 'incremental'
+        if (Test-Path -LiteralPath $incrDir -PathType Container) {
+            Remove-SeedDirectory -Path $incrDir
+            $incrRemoved++
+        }
+
+        $fpDir = Join-Path $profileDir '.fingerprint'
+        $depsDir = Join-Path $profileDir 'deps'
+        if (-not (Test-Path -LiteralPath $fpDir -PathType Container) -or -not (Test-Path -LiteralPath $depsDir -PathType Container)) {
+            continue
+        }
+
+        $allFpHashes = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $unclassified = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $fpPathsByHash = @{}
+        $groups = @{}
+
+        foreach ($entry in [IO.Directory]::EnumerateDirectories($fpDir)) {
+            $name = [IO.Path]::GetFileName($entry)
+            $m = $fpDirRegex.Match($name)
+            if (-not $m.Success) { continue }
+            $pkg = $m.Groups['pkg'].Value
+            $hash = $m.Groups['hash'].Value
+            $null = $allFpHashes.Add($hash)
+            if (-not $fpPathsByHash.ContainsKey($hash)) {
+                $fpPathsByHash[$hash] = [System.Collections.Generic.List[string]]::new()
+            }
+            $fpPathsByHash[$hash].Add($entry)
+
+            $jsonFiles = @([IO.Directory]::EnumerateFiles($entry, '*.json'))
+            if ($jsonFiles.Count -eq 0) {
+                $null = $unclassified.Add($hash)
+                continue
+            }
+
+            $invPath = Join-Path $entry 'invoked.timestamp'
+            $invTicks = if ([IO.File]::Exists($invPath)) { [IO.FileInfo]::new($invPath).LastWriteTimeUtc.Ticks } else { $null }
+            $classified = $false
+
+            foreach ($jsonPath in $jsonFiles) {
+                try {
+                    $meta = [IO.File]::ReadAllText($jsonPath) | ConvertFrom-Json -ErrorAction Stop
+                } catch {
+                    $null = $unclassified.Add($hash)
+                    continue
+                }
+                if ($null -eq $meta) {
+                    $null = $unclassified.Add($hash)
+                    continue
+                }
+                $ticks = if ($null -ne $invTicks) { $invTicks } else { [IO.FileInfo]::new($jsonPath).LastWriteTimeUtc.Ticks }
+                $unit = [IO.Path]::GetFileNameWithoutExtension($jsonPath)
+                $rustflags = if ($null -ne $meta.rustflags) {
+                    ConvertTo-Json -InputObject @($meta.rustflags) -Compress
+                } else {
+                    'null'
+                }
+                $key = "{0}`0{1}`0{2}`0{3}`0{4}`0{5}`0{6}`0{7}`0{8}`0{9}`0{10}" -f `
+                    $pkg, $unit, $meta.rustc, $meta.features, $meta.declared_features, `
+                    $meta.target, $meta.profile, $meta.path, $rustflags, $meta.config, $meta.compile_kind
+                if (-not $groups.ContainsKey($key)) {
+                    $groups[$key] = [System.Collections.Generic.List[object]]::new()
+                }
+                $groups[$key].Add([PSCustomObject]@{ Ticks = $ticks; Hash = $hash })
+                $classified = $true
+            }
+
+            if (-not $classified) { $null = $unclassified.Add($hash) }
+        }
+
+        $keepHashes = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($h in $unclassified) { $null = $keepHashes.Add($h) }
+        foreach ($items in $groups.Values) {
+            if ($items.Count -eq 1) {
+                $null = $keepHashes.Add($items[0].Hash)
+            } else {
+                $best = $items[0]
+                for ($i = 1; $i -lt $items.Count; $i++) {
+                    $cur = $items[$i]
+                    if ($cur.Ticks -gt $best.Ticks -or ($cur.Ticks -eq $best.Ticks -and [string]::CompareOrdinal($cur.Hash, $best.Hash) -gt 0)) {
+                        $best = $cur
+                    }
+                }
+                $null = $keepHashes.Add($best.Hash)
+            }
+        }
+
+        $staleHashes = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($h in $allFpHashes) {
+            if (-not $keepHashes.Contains($h)) { $null = $staleHashes.Add($h) }
+        }
+        if ($staleHashes.Count -eq 0) { continue }
+
+        foreach ($filePath in [IO.Directory]::EnumerateFiles($depsDir)) {
+            $fname = [IO.Path]::GetFileName($filePath)
+            $dm = $depsFileRegex.Match($fname)
+            if (-not $dm.Success) { continue }
+            if ($staleHashes.Contains($dm.Groups['hash'].Value)) {
+                [IO.File]::Delete($filePath)
+                $depsRemoved++
+            }
+        }
+        foreach ($h in $staleHashes) {
+            foreach ($fpPath in $fpPathsByHash[$h]) {
+                Remove-SeedDirectory -Path $fpPath
+                $fpRemoved++
+            }
+        }
+    }
+
+    return [PSCustomObject]@{
+        IncrementalDirsRemoved = $incrRemoved
+        DepsFilesRemoved       = $depsRemoved
+        FingerprintDirsRemoved = $fpRemoved
+    }
 }
 
 function Save-BuildSeed {
@@ -136,9 +301,11 @@ function Save-BuildSeed {
     $toolchain = Get-SeedToolchain -Root $Root
     New-Item -ItemType Directory -Force -Path $store | Out-Null
     $tmp = Join-Path $store ".tmp-$sha-$PID"
+    $pruned = $null
     try {
         New-Item -ItemType Directory -Force -Path $tmp | Out-Null
         Copy-SeedTree -From (Join-Path $Root 'rust/target') -To (Join-Path $tmp 'target')
+        $pruned = Prune-SeedTarget -TargetPath (Join-Path $tmp 'target')
         $lines = [System.Collections.Generic.List[string]]::new()
         foreach ($f in (Get-TrackedFiles -Root $Root)) {
             $p = Join-Path $Root $f
@@ -177,7 +344,10 @@ function Save-BuildSeed {
         $evicted++
         $kept--
     }
-    return "build seed: saved $($sha.Substring(0, 12)) ($($variants -join ', '); $($lines.Count) tracked files; evicted $evicted)"
+    $pruneNote = if ($pruned -and ($pruned.IncrementalDirsRemoved -gt 0 -or $pruned.DepsFilesRemoved -gt 0 -or $pruned.FingerprintDirsRemoved -gt 0)) {
+        "; pruned $($pruned.IncrementalDirsRemoved) incremental, $($pruned.DepsFilesRemoved) dep, $($pruned.FingerprintDirsRemoved) fp"
+    } else { '' }
+    return "build seed: saved $($sha.Substring(0, 12)) ($($variants -join ', '); $($lines.Count) tracked files; evicted $evicted$pruneNote)"
 }
 
 function Write-SeedLog {

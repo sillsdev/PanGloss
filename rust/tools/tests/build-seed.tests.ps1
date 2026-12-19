@@ -148,7 +148,147 @@ Test-Case 'the shipped producer list runs no second check pass and pg.ps1 gates 
     Assert-True $pg.Contains('$env:STILE_SEED_PRODUCER -eq ''1'' -and $Mode -eq ''test'' -and $CompileOnly') 'flag needs -Mode test -CompileOnly'
 }
 
+function Add-FakeUnit {
+    param(
+        [string]$ProfileDir,
+        [string]$Pkg,
+        [string]$Hash,
+        [string]$Unit,
+        [DateTime]$WhenUtc,
+        [long]$ProfileId = 100,
+        [string]$Features = '[]',
+        [string[]]$DepFiles = @(),
+        [switch]$NoInvokedTimestamp,
+        [string]$RawJson = ''
+    )
+    $fp = Join-Path $ProfileDir ".fingerprint/$Pkg-$Hash"
+    $deps = Join-Path $ProfileDir 'deps'
+    New-Item -ItemType Directory -Force -Path $fp, $deps | Out-Null
+    $jsonPath = Join-Path $fp "$Unit.json"
+    $json = if ($RawJson) {
+        $RawJson
+    } else {
+        ([ordered]@{
+            rustc = 5244445300240561903
+            features = $Features
+            declared_features = '[]'
+            target = 10076695872926012870
+            profile = $ProfileId
+            path = 4336960977789350747
+            rustflags = @()
+            config = 9396254390672932401
+            compile_kind = 0
+        } | ConvertTo-Json -Compress)
+    }
+    Set-Content -Path $jsonPath -Value $json
+    [IO.FileInfo]::new($jsonPath).LastWriteTimeUtc = $WhenUtc
+    if (-not $NoInvokedTimestamp) {
+        $invPath = Join-Path $fp 'invoked.timestamp'
+        Set-Content -Path $invPath -Value 'stamp'
+        [IO.FileInfo]::new($invPath).LastWriteTimeUtc = $WhenUtc
+    }
+    foreach ($df in $DepFiles) {
+        $p = Join-Path $deps $df
+        Set-Content -Path $p -Value $Hash
+        [IO.FileInfo]::new($p).LastWriteTimeUtc = $WhenUtc
+    }
+}
+
+Test-Case 'Prune-SeedTarget removes incremental dirs and superseded deps hashes while keeping current and distinct units' {
+    $target = Join-Path $scratch ('prune-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+    $local = Join-Path $target 'pg-test-local'
+    $nested = Join-Path $target 'wasm32-unknown-unknown/pg-test-local'
+    New-Item -ItemType Directory -Force -Path (Join-Path $local 'incremental/session'), (Join-Path $nested 'incremental/session'), (Join-Path $local 'deps') | Out-Null
+    Set-Content -Path (Join-Path $local 'incremental/session/dead.bin') -Value 'dead'
+    Set-Content -Path (Join-Path $nested 'incremental/session/dead.bin') -Value 'dead'
+
+    $oldTime = [DateTime]::new(2026, 12, 1, 0, 0, 0, [DateTimeKind]::Utc)
+    $midTime = [DateTime]::new(2026, 12, 10, 0, 0, 0, [DateTimeKind]::Utc)
+    $newTime = [DateTime]::new(2026, 12, 19, 0, 0, 0, [DateTimeKind]::Utc)
+
+    # Same unit rebuilt twice: old hash goes, new hash stays (including .exe, .d, extensionless binary).
+    Add-FakeUnit -ProfileDir $local -Pkg 'pg-cli' -Hash '1111111111111111' -Unit 'test-bin-pangloss' -WhenUtc $oldTime -DepFiles @('pangloss-1111111111111111', 'pangloss-1111111111111111.d', 'pangloss-1111111111111111.exe')
+    Add-FakeUnit -ProfileDir $local -Pkg 'pg-cli' -Hash '2222222222222222' -Unit 'test-bin-pangloss' -WhenUtc $newTime -DepFiles @('pangloss-2222222222222222', 'pangloss-2222222222222222.d', 'pangloss-2222222222222222.exe')
+
+    # Unchanged old third-party crate stays even though its mtime is ancient.
+    Add-FakeUnit -ProfileDir $local -Pkg 'serde' -Hash '3333333333333333' -Unit 'lib-serde' -WhenUtc $oldTime -ProfileId 200 -DepFiles @('libserde-3333333333333333.rlib')
+    # Same crate with a different profile (e.g., clippy .rmeta vs test .rlib) also stays.
+    Add-FakeUnit -ProfileDir $local -Pkg 'serde' -Hash '4444444444444444' -Unit 'lib-serde' -WhenUtc $oldTime -ProfileId 201 -DepFiles @('libserde-4444444444444444.rmeta')
+    # Same crate with a different feature set stays.
+    Add-FakeUnit -ProfileDir $local -Pkg 'pg-service' -Hash '5555555555555555' -Unit 'lib-pg_service' -WhenUtc $midTime -Features '["screen"]' -DepFiles @('libpg_service-5555555555555555.rmeta')
+    Add-FakeUnit -ProfileDir $local -Pkg 'pg-service' -Hash '6666666666666666' -Unit 'lib-pg_service' -WhenUtc $newTime -Features '[]' -DepFiles @('libpg_service-6666666666666666.rlib')
+
+    # Two distinct crates sharing the same integration test binary stem (`all`) both stay.
+    Add-FakeUnit -ProfileDir $local -Pkg 'pg-foma' -Hash '7777777777777777' -Unit 'test-integration-test-all' -WhenUtc $oldTime -DepFiles @('all-7777777777777777')
+    Add-FakeUnit -ProfileDir $local -Pkg 'pg-rules' -Hash '8888888888888888' -Unit 'test-integration-test-all' -WhenUtc $newTime -DepFiles @('all-8888888888888888')
+
+    # Units without invoked.timestamp fall back to json mtime (old goes, new stays).
+    Add-FakeUnit -ProfileDir $local -Pkg 'libc' -Hash '9999999999999999' -Unit 'run-build-script-build-script-build' -WhenUtc $oldTime -NoInvokedTimestamp -DepFiles @('libc_bs-9999999999999999.d')
+    Add-FakeUnit -ProfileDir $local -Pkg 'libc' -Hash 'aaaaaaaaaaaaaaaa' -Unit 'run-build-script-build-script-build' -WhenUtc $newTime -NoInvokedTimestamp -DepFiles @('libc_bs-aaaaaaaaaaaaaaaa.d')
+
+    # Unreadable fingerprint JSON, orphan hash, and unhashed file are never deleted.
+    Add-FakeUnit -ProfileDir $local -Pkg 'broken' -Hash 'bbbbbbbbbbbbbbbb' -Unit 'lib-broken' -WhenUtc $oldTime -RawJson '{ not json' -DepFiles @('libbroken-bbbbbbbbbbbbbbbb.rlib')
+    Set-Content -Path (Join-Path $local 'deps/orphan-cccccccccccccccc.rlib') -Value 'orphan'
+    Set-Content -Path (Join-Path $local 'deps/README.txt') -Value 'keep'
+    Set-Content -Path (Join-Path $local 'deps/unrelated-old.bin') -Value 'keep'
+
+    $summary = Prune-SeedTarget -TargetPath $target
+    Assert-Equal 2 $summary.IncrementalDirsRemoved 'both incremental dirs removed'
+    Assert-Equal 4 $summary.DepsFilesRemoved 'only the 4 superseded dep files removed'
+    Assert-Equal 2 $summary.FingerprintDirsRemoved 'only the 2 superseded fingerprint dirs removed'
+
+    Assert-False (Test-Path (Join-Path $local 'incremental')) 'local incremental removed'
+    Assert-False (Test-Path (Join-Path $nested 'incremental')) 'nested incremental removed'
+    foreach ($gone in 'pangloss-1111111111111111', 'pangloss-1111111111111111.d', 'pangloss-1111111111111111.exe', 'libc_bs-9999999999999999.d') {
+        Assert-False (Test-Path (Join-Path $local "deps/$gone")) "$gone pruned"
+    }
+    foreach ($kept in 'pangloss-2222222222222222', 'pangloss-2222222222222222.d', 'pangloss-2222222222222222.exe',
+        'libserde-3333333333333333.rlib', 'libserde-4444444444444444.rmeta',
+        'libpg_service-5555555555555555.rmeta', 'libpg_service-6666666666666666.rlib',
+        'all-7777777777777777', 'all-8888888888888888', 'libc_bs-aaaaaaaaaaaaaaaa.d',
+        'libbroken-bbbbbbbbbbbbbbbb.rlib', 'orphan-cccccccccccccccc.rlib', 'README.txt', 'unrelated-old.bin') {
+        Assert-True (Test-Path (Join-Path $local "deps/$kept")) "$kept preserved"
+    }
+    Assert-False (Test-Path (Join-Path $local '.fingerprint/pg-cli-1111111111111111')) 'stale fp dir removed'
+    Assert-True (Test-Path (Join-Path $local '.fingerprint/pg-cli-2222222222222222')) 'fresh fp dir kept'
+    Assert-True (Test-Path (Join-Path $local '.fingerprint/broken-bbbbbbbbbbbbbbbb')) 'unreadable fp dir kept'
+}
+
+Test-Case 'pg-test-local disables incremental compilation and pg.ps1 sets CARGO_INCREMENTAL=0 under sccache' {
+    $cargoToml = Get-Content -Raw (Join-Path $PSScriptRoot '..\..\Cargo.toml')
+    $block = [regex]::Match($cargoToml, '(?ms)^\[profile\.pg-test-local\]\s*(?<body>.*?)(?=^\[|\z)').Groups['body'].Value
+    Assert-True ($block -match '(?m)^\s*incremental\s*=\s*false\s*$') 'pg-test-local sets incremental = false'
+    $pg = Get-Content -Raw (Join-Path $PSScriptRoot '..\pg.ps1')
+    Assert-False $pg.Contains('SCCACHE_ALLOW_INCREMENTAL') 'SCCACHE_ALLOW_INCREMENTAL removed'
+    Assert-True $pg.Contains('if ($usedSccache) { $env:CARGO_INCREMENTAL = ''0'' }') 'CARGO_INCREMENTAL=0 set when sccache is active'
+}
+
 if ($reflinks) {
+    Test-Case 'save prunes incremental and stale deps inside the snapshot without mutating the source target' -LinuxOnly 'seeds are Linux-only' {
+        $repo = New-BuiltRepo
+        $srcProfile = Join-Path $repo 'rust/target/pg-test-local'
+        New-Item -ItemType Directory -Force -Path (Join-Path $srcProfile 'incremental/sess') | Out-Null
+        Set-Content -Path (Join-Path $srcProfile 'incremental/sess/x') -Value 'dead'
+        $oldTime = [DateTime]::new(2026, 12, 1, 0, 0, 0, [DateTimeKind]::Utc)
+        $newTime = [DateTime]::new(2026, 12, 19, 0, 0, 0, [DateTimeKind]::Utc)
+        Add-FakeUnit -ProfileDir $srcProfile -Pkg 'pg-cli' -Hash '1111111111111111' -Unit 'bin-pangloss' -WhenUtc $oldTime -DepFiles @('pangloss-1111111111111111')
+        Add-FakeUnit -ProfileDir $srcProfile -Pkg 'pg-cli' -Hash '2222222222222222' -Unit 'bin-pangloss' -WhenUtc $newTime -DepFiles @('pangloss-2222222222222222')
+        $sha = (& git -C $repo rev-parse HEAD)
+        $msg = Save-BuildSeed -Root $repo
+        Assert-True ($msg -match 'saved.*pruned 1 incremental, 1 dep, 1 fp') "message: $msg"
+        $dir = Join-Path (Get-BuildSeedStore -Root $repo) $sha
+        $snapProfile = Join-Path $dir 'target/pg-test-local'
+        Assert-False (Test-Path (Join-Path $snapProfile 'incremental')) 'snapshot incremental removed'
+        Assert-False (Test-Path (Join-Path $snapProfile 'deps/pangloss-1111111111111111')) 'snapshot stale dep removed'
+        Assert-True (Test-Path (Join-Path $snapProfile 'deps/pangloss-2222222222222222')) 'snapshot fresh dep kept'
+        # Source target is untouched.
+        Assert-True (Test-Path (Join-Path $srcProfile 'incremental/sess/x')) 'source incremental untouched'
+        Assert-True (Test-Path (Join-Path $srcProfile 'deps/pangloss-1111111111111111')) 'source stale dep untouched'
+        # Recorded entry count matches the pruned snapshot, so restore passes its completeness check.
+        $mf = Get-Content -Raw (Join-Path $dir 'MANIFEST.json') | ConvertFrom-Json
+        Assert-Equal (Get-SeedEntryCount -Path (Join-Path $dir 'target')) ([long]$mf.target_entries) 'manifest matches pruned entry count'
+    }
+
     Test-Case 'an exact seed is copied and every tracked file gets the recorded mtime' -LinuxOnly 'seeds are Linux-only' {
         $repo = New-SeedRepo
         $sha = (& git -C $repo rev-parse HEAD)

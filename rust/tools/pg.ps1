@@ -365,7 +365,7 @@ if ($Mode -eq 'preland') {
     if ($All) { $prelandArgs += '-All' }
     # Under the wrapper (PANGLOSS_ADMITTED) the outer process saves the report; here, with no outer, this process does.
     $keepReport = $env:PANGLOSS_ADMITTED -ne '1'
-    # Gate builds never reuse incremental state (about 8 GiB per worktree); interactive modes keep it.
+    # Gate builds never use incremental state.
     $env:CARGO_INCREMENTAL = '0'
     & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'preland.ps1') @prelandArgs 2>&1 | ForEach-Object { Write-Host "$_"; if ($keepReport) { $prelandLines.Add("$_") } }
     $prelandCode = $LASTEXITCODE
@@ -649,8 +649,8 @@ if ($usedSccache) {
     if (-not $warmHit) { $null = Set-SccacheServerPriority -Priority $Priority }
 }
 
-# Client-side env, so no daemon restart: lets sccache cache incremental crates instead of refusing them.
-if ($usedSccache -and $IsLinux -and -not $inCi -and $testProfileChoice.Local) { $env:SCCACHE_ALLOW_INCREMENTAL = 'cache' }
+# Disable incremental compilation whenever sccache is active so crates cache cleanly without accumulating stale session dirs.
+if ($usedSccache) { $env:CARGO_INCREMENTAL = '0' }
 # After the daemon is up: a daemon auto-started inside the namespace would pin its mount.
 $stableNsNote = 'off: mode keeps the real worktree path'
 if ($Mode -in $script:LocalProfileModes -and -not $HygieneBootstrap -and -not $inCi -and $usedSccache) { $stableNsNote = Initialize-StableNamespace -RepoRoot $repoRoot }

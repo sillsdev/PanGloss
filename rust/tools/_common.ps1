@@ -782,7 +782,7 @@ $script:LocalProfileModes = @('check', 'quick', 'test', 'corpus-test', 'conforma
 function Get-PgTestProfile {
     <#
       .DESCRIPTION
-      Pure: the cargo profile the check/test modes build with. pg-test-local (incremental, opt-level 1) only on a
+      Pure: the cargo profile the check/test modes build with. pg-test-local (non-incremental, opt-level 1) only on a
       local Linux run; CI, Windows, -DebugProfile and other modes keep pg-test-opt. -Override forces a profile name.
     #>
     param([string]$Mode, [bool]$IsLinuxHost, [bool]$InCi, [bool]$DebugProfile, [string]$Override = '')
@@ -791,7 +791,7 @@ function Get-PgTestProfile {
     if (-not $IsLinuxHost) { return [PSCustomObject]@{ Profile = 'pg-test-opt'; Local = $false; Reason = 'not Linux' } }
     if ($InCi) { return [PSCustomObject]@{ Profile = 'pg-test-opt'; Local = $false; Reason = 'CI' } }
     if ($DebugProfile) { return [PSCustomObject]@{ Profile = 'pg-test-opt'; Local = $false; Reason = '-DebugProfile' } }
-    [PSCustomObject]@{ Profile = 'pg-test-local'; Local = $true; Reason = 'local Linux: incremental, opt-level 1' }
+    [PSCustomObject]@{ Profile = 'pg-test-local'; Local = $true; Reason = 'local Linux: non-incremental, opt-level 1' }
 }
 
 function Get-StableRoot {
