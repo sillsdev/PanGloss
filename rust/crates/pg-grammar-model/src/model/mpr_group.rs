@@ -2,6 +2,26 @@
 
 use super::*;
 
+#[derive(Copy, Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+pub enum MprGroupMatchType {
+    All,
+    Any,
+}
+
+#[derive(Copy, Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+pub enum MprGroupOutput {
+    Overwrite,
+    Append,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub struct MprGroup {
+    pub name: Option<String>,
+    pub match_type: MprGroupMatchType,
+    pub output: MprGroupOutput,
+    pub members: MprSet,
+}
+
 // See `docs/research/mpr-group-bucket-partition.md` for ordering and first-group ownership.
 fn mpr_group_buckets<'a>(
     groups: &'a [MprGroup],
