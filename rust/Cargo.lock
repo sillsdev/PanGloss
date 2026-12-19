@@ -1125,6 +1125,7 @@ dependencies = [
  "pg-xample-oracle",
  "rayon",
  "rustc-hash",
+ "schemars",
  "serde",
  "serde_json",
  "sha2",

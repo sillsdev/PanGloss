@@ -9,15 +9,15 @@
 
 # a look-alike plus a typo (`x` is Latin but outside this grammar's inventory): the swapped word is still wrong, so the verdict is unchanged and `outOfInventoryLetters` lists `x`
 > {"id":"2","op":"check","checks":[{"word":"tаx"}]}
-< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"2","op":"check","results":[{"status":"incomplete","language":"$any","source":"grammar","limits":["invalid_shape"],"outOfInventoryLetters":[{"at":2,"letter":"x","script":"Latn"}]}],"wordforms":2}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"2","op":"check","results":[{"status":"incomplete","language":"$any","source":"grammar","limits":["invalid_shape"],"unsegmentableAt":{"charIndex":1,"offset":1},"outOfInventoryLetters":[{"at":2,"letter":"x","script":"Latn"}]}],"wordforms":2}
 
 # a foreign letter with no look-alike: the orthography cannot hold it (incomplete, invalid_shape), with a hint naming the letter and its script
 > {"id":"3","op":"check","checks":[{"word":"zλd"}]}
-< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"3","op":"check","results":[{"status":"incomplete","language":"$any","source":"grammar","limits":["invalid_shape"],"foreignLetters":[{"at":1,"letter":"λ","script":"Grek"}]}],"wordforms":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"3","op":"check","results":[{"status":"incomplete","language":"$any","source":"grammar","limits":["invalid_shape"],"unsegmentableAt":{"charIndex":1,"offset":1},"foreignLetters":[{"at":1,"letter":"λ","script":"Grek"}]}],"wordforms":1}
 
 # a same-script look-alike (Latin alpha) is neither fixed nor in `foreignLetters`, and is listed in `outOfInventoryLetters`
 > {"id":"4","op":"check","checks":[{"word":"tɑy"}]}
-< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"4","op":"check","results":[{"status":"incomplete","language":"$any","source":"grammar","limits":["invalid_shape"],"outOfInventoryLetters":[{"at":1,"letter":"ɑ","script":"Latn"}]}],"wordforms":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"4","op":"check","results":[{"status":"incomplete","language":"$any","source":"grammar","limits":["invalid_shape"],"unsegmentableAt":{"charIndex":1,"offset":1},"outOfInventoryLetters":[{"at":1,"letter":"ɑ","script":"Latn"}]}],"wordforms":1}
 
 # at counts code points in the word as sent: NFD puts the acute in its own code point, NFC does not; the echoed word is NFC either way
 > {"id":"5","op":"check","checks":[{"word":"kéо"},{"word":"kéо"}]}
@@ -29,7 +29,7 @@
 
 # a swapped word the search cannot finish under the work bound keeps the status and says so in limits
 > {"id":"6a","op":"check","maxWork":8,"checks":[{"word":"tаyаyаy"}]}
-< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"6a","op":"check","results":[{"status":"incomplete","language":"$any","source":"grammar","limits":["invalid_shape","script_check_incomplete"]}],"wordforms":2}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"6a","op":"check","results":[{"status":"incomplete","language":"$any","source":"grammar","limits":["invalid_shape","script_check_incomplete"],"unsegmentableAt":{"charIndex":1,"offset":1}}],"wordforms":2}
 
 # requires: suggest
 # the verified script fix is first, kind script, 0 edits, and lists its change
@@ -46,7 +46,7 @@
 
 # a word wholly in a script the inventory does not use, with a letter that has no look-alike, is other-script (#1348) and lists those letters; digits alone stay incomplete; Common characters beside a foreign word do not change it (γ and ο look like y and o, so only λ is listed)
 > {"id":"10","op":"check","checks":[{"word":"λογος"},{"word":"123"},{"word":"λογ-12"}]}
-< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"10","op":"check","results":[{"status":"other-script","source":"grammar","foreignLetters":[{"at":0,"letter":"λ","script":"Grek"},{"at":4,"letter":"ς","script":"Grek"}]},{"status":"incomplete","source":"grammar","limits":["invalid_shape"]},{"status":"other-script","source":"grammar","foreignLetters":[{"at":0,"letter":"λ","script":"Grek"}]}],"wordforms":3}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"10","op":"check","results":[{"status":"other-script","source":"grammar","foreignLetters":[{"at":0,"letter":"λ","script":"Grek"},{"at":4,"letter":"ς","script":"Grek"}]},{"status":"incomplete","source":"grammar","limits":["invalid_shape"],"unsegmentableAt":{"charIndex":0,"offset":0}},{"status":"other-script","source":"grammar","foreignLetters":[{"at":0,"letter":"λ","script":"Grek"}]}],"wordforms":3}
 
 # a word on the person's accepted list wins before the script is examined: the Greek word is accepted from the list, not other-script (#1348)
 > {"id":"11","op":"wordLists","document":"format = \"pangloss-word-lists/v2\"\nlanguage = \"xx\"\naccepted = [\"λογος\"]\nignored = []\n"}

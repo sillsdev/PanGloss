@@ -6,7 +6,7 @@ use pg_rules::pattern_match::{
     compile_match, compile_match_engine, has_stray_boundary, segment_byte_spans,
 };
 use pg_rules::pattern_text::{boundary_char_def, parse_pattern, PatternError};
-use pg_rules::shape_feat::segment_with_features;
+use pg_rules::shape_feat::{nfd_error_position, segment_with_features};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -218,16 +218,7 @@ pub enum WordReason {
     UnexpectedBoundary,
 }
 
-/// Where a word stops segmenting.
-#[derive(Debug, Clone, Copy, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct UnsegmentableAt {
-    /// The character index of the first character no definition covers.
-    pub char_index: usize,
-    /// Its UTF-8 byte offset in the word as sent.
-    pub offset: usize,
-}
+pub use crate::UnsegmentableAt;
 
 /// One matched span.
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -443,15 +434,9 @@ pub(crate) fn run_slot(
         let shape = match segment_with_features(g, table, word) {
             Ok(s) => s,
             Err(e) => {
-                let offset = word
-                    .char_indices()
-                    .nth(e.position)
-                    .map_or(word.len(), |(b, _)| b);
                 let mut entry = WordMatches::new(word, WordStatus::Unsegmentable);
-                entry.at = Some(UnsegmentableAt {
-                    char_index: e.position,
-                    offset,
-                });
+                let nfd_pos = nfd_error_position(table, word, &e);
+                entry.at = UnsegmentableAt::from_sent_and_nfd_char_index(word, nfd_pos);
                 entry.reason = Some(WordReason::NoCharacterDefinition);
                 out_words.push(entry);
                 continue;

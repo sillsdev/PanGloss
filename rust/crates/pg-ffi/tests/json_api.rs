@@ -139,6 +139,13 @@ fn catalog_crud_search_export_import_and_provenance_flow() {
         analysis["value"]["structured"][0]["provenance"]["entryId"],
         id
     );
+    let invalid = unsafe { call(hc_analyze_word_json, handle, &json!({"word":"z"})) };
+    assert_eq!(invalid["value"]["status"], "incomplete", "{invalid}");
+    assert_eq!(invalid["value"]["invalidShape"], true, "{invalid}");
+    assert!(
+        invalid["value"].get("invalidShapePosition").is_none(),
+        "{invalid}"
+    );
     let exported = unsafe { call(hc_lexicon_export_json, handle, &json!({})) };
     assert_eq!(
         unsafe { call(hc_lexicon_remove_json, handle, &json!({"id":id})) }["value"]["changed"],

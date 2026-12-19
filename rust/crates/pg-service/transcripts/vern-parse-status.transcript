@@ -19,8 +19,8 @@
 
 # SKIPPED: an invalid shape (a letter outside the grammar's inventory)
 > {"id":"5","op":"parse","word":"xyz"}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"5","op":"parse","exitCode":0,"status":"SKIPPED","guessed":false,"workSteps":"$any","result":"xyz\t-\n"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"5","op":"parse","exitCode":0,"status":"SKIPPED","guessed":false,"workSteps":"$any","unsegmentableAt":{"charIndex":0,"offset":0},"result":"xyz\t-\n"}
 
 # SKIPPED with analyses: two empty arrays, per "a word with no reading, or an invalid shape, gives two empty arrays"
 > {"id":"6","op":"parse","word":"xyz","analyses":true}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"parse","exitCode":0,"status":"SKIPPED","guessed":false,"workSteps":"$any","result":"xyz\t-\n","analyses":[],"unavailable":[]}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"6","op":"parse","exitCode":0,"status":"SKIPPED","guessed":false,"workSteps":"$any","unsegmentableAt":{"charIndex":0,"offset":0},"result":"xyz\t-\n","analyses":[],"unavailable":[]}

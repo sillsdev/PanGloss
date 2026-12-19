@@ -131,6 +131,7 @@ The report **always** has `results`, even for a single candidate, so one shape s
 | `results[].failure` | when rejected: the first failure (below). Otherwise null |
 | `results[].stop` | when unknown: `not_implemented`, `work_cap`, `deadline`, `failure_not_expressible` (a failure was found but cannot fill a required `failure` field; the C# tool emits this, so both engines share this schema), `no_root` (no position is a lexical entry), `unsupported_morpheme` (a position is neither a lexical entry nor an affix rule), `compounding_unsupported` (several are), `word_not_segmentable` (the word has no segmentation the parser can start from), `unclassified_failure` (HC stopped the derivation for a reason this release does not name: a feature clash that is not one single affix's stem requirement, an empty required slot the trace cannot attribute to one template, a stem name, a surface mismatch; the `plain`-style `stop_note` says which) or `choices_capped` (the candidate expands to more concrete sequences than the search tries). Otherwise null |
 | `results[].stop_note` | when unknown: one sentence saying what was reached. Optional |
+| `results[].unsegmentableAt` | when unknown with `stop: "word_not_segmentable"`: `{charIndex, offset}` in `word` as sent (`charIndex` counts scalar values from 0, `offset` is UTF-8 bytes). Optional; omitted otherwise |
 | `best` | index into `results` of the best candidate, or null |
 
 **`best`** is the first accepted candidate. If none is accepted, it is the rejected candidate that

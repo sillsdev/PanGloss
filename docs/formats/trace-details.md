@@ -14,7 +14,7 @@ to inspect one parse offline without reopening the project:
   XML hashes use `source-bytes-sha256-v1`. `provenance.writingSystems` records snapshot project
   writing-system tags when available. `hostCapture` is reserved for a host's capture metadata and
   is separate from parser provenance.
-- `search` retains completion, cap, timeout, invalid-shape, step, and parser elapsed field. No
+- `search` retains completion, cap, timeout, invalid-shape, step, and parser elapsed field (and optional `unsegmentableAt: {charIndex, offset}` when `invalidShape` is `true`). No
   per-node or per-rule durations are emitted.
 - `result.analyses` retains every parser result in result order. Each has a unique document-local
   `analysisId` (`analysis-0`, `analysis-1`, ...), its signature strings, a

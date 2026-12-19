@@ -16,6 +16,7 @@ use super::query_run::{
 };
 use super::query_summary::summary_json;
 use super::{Answerer, ScreenSession, StageStatus};
+use crate::UnsegmentableAt;
 
 /// One wordform to answer.
 #[derive(Debug, Clone)]
@@ -54,6 +55,9 @@ pub struct ScreenRow {
     /// Why the outcome is not `yes`: a stable code (`docs/formats/screen.md`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Where the wordform stopped segmenting; present only when `reason` is `shape.invalid`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsegmentable_at: Option<UnsegmentableAt>,
     /// The queries this word may use.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uses: Vec<String>,
@@ -197,13 +201,21 @@ impl ScreenSession {
                     stopped = true;
                     break;
                 }
-                let Some((verdict, reason)) = answers.next(self, word) else {
+                let Some((verdict, reason, unsegmentable_at)) = answers.next(self, word) else {
                     stopped = true;
                     break;
                 };
                 tally.add(verdict, reason.as_deref(), word.count);
                 distinct.insert(pg_grammar::nfd::nfd(&word.wordform));
-                emit(row_of(word, verdict, reason, &[], &interned, 0))?;
+                emit(row_of(
+                    word,
+                    verdict,
+                    reason,
+                    unsegmentable_at,
+                    &[],
+                    &interned,
+                    0,
+                ))?;
             }
             drop(answers);
             let stats = screen.as_ref().map(|screen| screen.stats());
@@ -251,7 +263,7 @@ impl ScreenSession {
             .map(|i| {
                 plain_answers
                     .get(i)
-                    .is_some_and(|((verdict, _), _)| *verdict == Verdict::No)
+                    .is_some_and(|((verdict, _, _), _)| *verdict == Verdict::No)
             })
             .collect();
         let (mut query_runs, queries_stopped) = run_queries(
@@ -270,7 +282,9 @@ impl ScreenSession {
         let mut stopped = plain_stopped || queries_stopped.is_some();
         if queries_stopped.is_none() {
             let mut steps = 0u64;
-            for (row_index, ((verdict, reason), used)) in plain_answers.into_iter().enumerate() {
+            for (row_index, ((verdict, reason, unsegmentable_at), used)) in
+                plain_answers.into_iter().enumerate()
+            {
                 if parallel_plain && stop(steps) {
                     stopped = true;
                     break;
@@ -288,6 +302,7 @@ impl ScreenSession {
                     word,
                     verdict,
                     reason,
+                    unsegmentable_at,
                     &query_runs,
                     &interned,
                     row_index,
@@ -313,7 +328,7 @@ impl ScreenSession {
 /// Words a worker takes at a time: small enough to balance a skewed list, large enough that the counter is not contended.
 const BLOCK: usize = 32;
 
-type Answer = (Verdict, Option<String>);
+type Answer = (Verdict, Option<String>, Option<UnsegmentableAt>);
 
 /// An answer and the screen steps its word used.
 type Timed = (Answer, u64);
@@ -429,6 +444,7 @@ fn row_of(
     word: &Word,
     verdict: Verdict,
     reason: Option<String>,
+    unsegmentable_at: Option<UnsegmentableAt>,
     query_runs: &[QueryRun],
     interned: &Reasons,
     row_index: usize,
@@ -464,6 +480,7 @@ fn row_of(
         wordform: word.wordform.clone(),
         outcome: verdict,
         reason,
+        unsegmentable_at,
         uses,
         affected: row_affected,
         query_reasons,

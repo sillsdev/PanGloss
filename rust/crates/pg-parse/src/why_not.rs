@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use pg_rules::trace::FailureReason;
 
-use crate::Morpher;
+use crate::{Morpher, UnsegmentableAt};
 
 /// The wire schema identifier written as `schema` in every report.
 pub const SCHEMA: &str = "pangloss.whynot";
@@ -106,6 +106,7 @@ fn stop_unclassified(note: &str) -> WhyNotOutcome {
     WhyNotOutcome::Unknown(Stop {
         reason: StopReason::UnclassifiedFailure,
         note: Some(note.to_string()),
+        unsegmentable_at: None,
     })
 }
 
@@ -114,11 +115,17 @@ fn stop_unclassified(note: &str) -> WhyNotOutcome {
 pub struct Stop {
     pub reason: StopReason,
     pub note: Option<String>,
+    /// Where segmentation stopped when `reason` is `WordNotSegmentable`.
+    pub unsegmentable_at: Option<UnsegmentableAt>,
 }
 
 impl From<StopReason> for Stop {
     fn from(reason: StopReason) -> Self {
-        Stop { reason, note: None }
+        Stop {
+            reason,
+            note: None,
+            unsegmentable_at: None,
+        }
     }
 }
 
@@ -449,6 +456,12 @@ struct CandidateWire {
     stop: Option<StopReason>,
     #[serde(default, rename = "stop_note", skip_serializing_if = "Option::is_none")]
     stop_note: Option<String>,
+    #[serde(
+        default,
+        rename = "unsegmentableAt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    unsegmentable_at: Option<UnsegmentableAt>,
 }
 
 impl From<CandidateResult> for CandidateWire {
@@ -460,6 +473,7 @@ impl From<CandidateResult> for CandidateWire {
             failure: None,
             stop: None,
             stop_note: None,
+            unsegmentable_at: None,
         };
         match r.outcome {
             WhyNotOutcome::Accepted(a) => {
@@ -473,6 +487,7 @@ impl From<CandidateResult> for CandidateWire {
             WhyNotOutcome::Unknown(s) => {
                 wire.stop = Some(s.reason);
                 wire.stop_note = s.note;
+                wire.unsegmentable_at = s.unsegmentable_at;
             }
         }
         wire
@@ -484,11 +499,19 @@ impl TryFrom<CandidateWire> for CandidateResult {
 
     fn try_from(w: CandidateWire) -> Result<Self, String> {
         let note = w.stop_note;
-        let outcome = match (w.result, w.analysis, w.failure, w.stop) {
-            (ResultTag::Accepted, Some(a), None, None) => WhyNotOutcome::Accepted(Box::new(a)),
-            (ResultTag::Rejected, None, Some(f), None) => WhyNotOutcome::Rejected(Box::new(f)),
-            (ResultTag::Unknown, None, None, Some(reason)) => {
-                WhyNotOutcome::Unknown(Stop { reason, note })
+        let outcome = match (w.result, w.analysis, w.failure, w.stop, w.unsegmentable_at) {
+            (ResultTag::Accepted, Some(a), None, None, None) => {
+                WhyNotOutcome::Accepted(Box::new(a))
+            }
+            (ResultTag::Rejected, None, Some(f), None, None) => {
+                WhyNotOutcome::Rejected(Box::new(f))
+            }
+            (ResultTag::Unknown, None, None, Some(reason), unsegmentable_at) => {
+                WhyNotOutcome::Unknown(Stop {
+                    reason,
+                    note,
+                    unsegmentable_at,
+                })
             }
             _ => return Err("result must carry exactly its own analysis, failure or stop".into()),
         };
@@ -885,6 +908,7 @@ fn answer(
                 "the choices multiply to more than {} sequences",
                 engine::pins::MAX_SEQUENCES
             )),
+            unsegmentable_at: None,
         }));
     }
     let mut unknown: Option<Stop> = None;
@@ -1205,5 +1229,72 @@ mod tests {
             Progress::of_failure(&failure(FailureKind::EnvironmentUnmet, 0))
                 > Progress::of_failure(&failure(FailureKind::NoMorphMatch, 5))
         );
+    }
+
+    #[test]
+    fn word_not_segmentable_carries_unsegmentable_at_and_round_trips() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>Synth</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+    <PhonologicalFeatureSystem/>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="s1"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s2"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s3"><Representations><Representation>e&#x0301;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s4"><Representations><Representation>λ</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s5"><Representations><Representation>&#x0958;</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <Strata>
+      <Stratum characterDefinitionTable="t1">
+        <Name>S</Name>
+        <LexicalEntries>
+          <LexicalEntry id="le1" partOfSpeech="posN"><Allomorphs><Allomorph id="a1"><PhoneticShape>ka</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+        let g = std::sync::Arc::new(pg_grammar::load(xml).unwrap());
+        let morpher = Morpher::new(g, 1_000_000);
+        let cand = Candidate {
+            positions: vec![vec![ExpectedMorph::new("le1")]],
+        };
+        for (word, expected) in [
+            ("xka", (0, 0)),
+            ("kax", (2, 2)),
+            ("éx", (1, 2)),
+            ("e\u{0301}éx", (3, 5)),
+            ("\u{0958}x", (1, 3)),
+            ("λx", (1, 2)),
+        ] {
+            let report = why_not(
+                &morpher,
+                &WhyNotRequest {
+                    word,
+                    candidates: vec![cand.clone()],
+                    root_index: None,
+                },
+            )
+            .unwrap();
+            let v = serde_json::to_value(&report).unwrap();
+            assert_eq!(v["results"][0]["result"], "unknown", "{word}: {v}");
+            assert_eq!(
+                v["results"][0]["stop"], "word_not_segmentable",
+                "{word}: {v}"
+            );
+            assert_eq!(
+                v["results"][0]["unsegmentableAt"],
+                serde_json::json!({"charIndex": expected.0, "offset": expected.1}),
+                "{word}: {v}"
+            );
+            let round_trip: CandidateResult =
+                serde_json::from_value(v["results"][0].clone()).unwrap();
+            assert_eq!(round_trip, report.results[0]);
+        }
     }
 }

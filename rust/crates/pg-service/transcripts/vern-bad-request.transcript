@@ -36,4 +36,4 @@
 
 # SURPRISING (not an error): a whitespace-only word is a valid request and answers SKIPPED
 > {"id":"w6","op":"parse","word":" "}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"w6","op":"parse","exitCode":0,"status":"SKIPPED","guessed":false,"workSteps":"$any","result":"$any"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"w6","op":"parse","exitCode":0,"status":"SKIPPED","guessed":false,"workSteps":"$any","unsegmentableAt":{"charIndex":0,"offset":0},"result":"$any"}

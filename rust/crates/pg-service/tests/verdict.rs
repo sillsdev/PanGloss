@@ -350,3 +350,14 @@ fn a_cancelled_word_is_incomplete_and_never_cached() {
     assert_eq!(after.status, Status::Accepted);
     assert!(Arc::ptr_eq(&after, &check(&session, "milusi")));
 }
+
+#[test]
+fn invalid_shape_verdict_serializes_without_raw_nfd_position_field() {
+    let session = open();
+    let verdict = check(&session, "miluz");
+    assert!(verdict.invalid_shape);
+    assert_eq!(verdict.invalid_shape_position, Some(4));
+    let json = serde_json::to_value(&*verdict).unwrap();
+    assert_eq!(json["invalidShape"], true);
+    assert!(json.get("invalidShapePosition").is_none(), "{json}");
+}

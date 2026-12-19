@@ -1786,6 +1786,10 @@ export interface ParseAnswer {
    */
   unavailable?: string[] | null;
   /**
+   * Where the word stopped segmenting; present only when `status` is `SKIPPED` and the failing position is known.
+   */
+  unsegmentableAt?: UnsegmentableAt | null;
+  /**
    * The word's parser work steps.
    */
   workSteps: number;
@@ -1796,6 +1800,19 @@ export interface ParseAnswer {
 export interface ParseTiming {
   parseMs: number;
   renderMs: number;
+}
+/**
+ * Where a word stops segmenting.
+ */
+export interface UnsegmentableAt {
+  /**
+   * The character index of the first character no definition covers.
+   */
+  charIndex: number;
+  /**
+   * Its UTF-8 byte offset in the word as sent.
+   */
+  offset: number;
 }
 /**
  * The answer to `generate`.
@@ -2037,19 +2054,6 @@ export interface WordMatches {
    */
   stop?: StopReason | null;
   word: string;
-}
-/**
- * Where a word stops segmenting.
- */
-export interface UnsegmentableAt {
-  /**
-   * The character index of the first character no definition covers.
-   */
-  charIndex: number;
-  /**
-   * Its UTF-8 byte offset in the word as sent.
-   */
-  offset: number;
 }
 /**
  * One matched span.
@@ -2296,6 +2300,10 @@ export interface CheckResult {
    */
   source?: Source | null;
   status: Status;
+  /**
+   * For `incomplete` with `invalid_shape`: where the word as sent stopped segmenting. Absent otherwise.
+   */
+  unsegmentableAt?: UnsegmentableAt | null;
 }
 /**
  * A character in the word as sent whose encoding is defective (ligature, replacement character, or control character).
@@ -3058,6 +3066,10 @@ export interface ScreenRow {
    */
   reason?: string | null;
   type: string;
+  /**
+   * Where the wordform stopped segmenting; present only when `reason` is `shape.invalid`.
+   */
+  unsegmentableAt?: UnsegmentableAt | null;
   /**
    * The queries this word may use.
    */

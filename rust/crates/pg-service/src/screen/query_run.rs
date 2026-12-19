@@ -152,7 +152,7 @@ const SET_TABLE_BYTES: u64 = 1 << 30;
 fn fixed(t: &Option<Tokenized>, reasons: &mut Reasons) -> Option<(Cell, Option<u32>)> {
     match t {
         Some(Tokenized::Tokens(_)) => None,
-        Some(Tokenized::InvalidShape) => Some((Cell::No, None)),
+        Some(Tokenized::InvalidShape(_)) => Some((Cell::No, None)),
         Some(Tokenized::NoLayers) => Some((
             Cell::Undecided,
             Some(reasons.id(ScreenReason::NoLayers.code())),

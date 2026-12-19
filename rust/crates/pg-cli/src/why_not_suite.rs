@@ -207,6 +207,12 @@ fn answer_line(g: &Grammar, morpher: &Morpher, line: &str) -> Value {
             if let Some(note) = stop.note {
                 s.insert("note".into(), json!(note));
             }
+            if let Some(at) = stop.unsegmentable_at {
+                s.insert(
+                    "unsegmentableAt".into(),
+                    serde_json::to_value(at).expect("UnsegmentableAt serializes"),
+                );
+            }
             row.insert("stop".into(), Value::Object(s));
         }
     }

@@ -26,6 +26,7 @@ serde.workspace = true
 # relocated out of `pg-assess` so `pg-foma` could share one projector without depending on the
 # assessment layer.
 serde_json.workspace = true
+schemars = { workspace = true, optional = true }
 
 [dev-dependencies]
 pg-grammar = { workspace = true, features = ["test-support"] }
@@ -42,6 +43,7 @@ sha2.workspace = true
 # `cargo test` but never for the shipped `pangloss_ffi.dll` (`cargo build --release -p pg-ffi`
 # builds only `[dependencies]`, never `[dev-dependencies]`). See `batch.rs::TEST_PANIC_WORD`.
 test-panic-hook = []
+schema = ["dep:schemars"]
 
 [[test]]
 name = "csharp_port"

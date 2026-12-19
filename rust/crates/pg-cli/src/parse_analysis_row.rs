@@ -1,0 +1,151 @@
+//! `pangloss.parse-analysis` v1 sidecar row projection and serialization for `batch --analyses`.
+
+use std::io::Write;
+
+use pg_grammar::model::Grammar;
+use pg_parse::{
+    project_parse_analysis, UnsegmentableAt, PARSE_ANALYSIS_PROFILE, PARSE_ANALYSIS_SCHEMA_VERSION,
+};
+
+use crate::{batch_query, batch_rules, engine};
+
+#[derive(serde::Serialize)]
+struct ParseAnalysisBatchRow {
+    schema: &'static str,
+    #[serde(rename = "schemaVersion")]
+    schema_version: u32,
+    index: usize,
+    word: String,
+    #[serde(rename = "elapsedMs")]
+    elapsed_ms: u128,
+    capped: bool,
+    #[serde(rename = "timedOut")]
+    timed_out: bool,
+    #[serde(rename = "invalidShape")]
+    invalid_shape: bool,
+    #[serde(rename = "unsegmentableAt", skip_serializing_if = "Option::is_none")]
+    unsegmentable_at: Option<UnsegmentableAt>,
+    analyses: Vec<ReadingOut>,
+    unavailable: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    completion: Option<engine::Completion>,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    query: Option<batch_query::RowFields>,
+}
+
+/// A reading as written: the plain v1 shape, or the `--query-fields` shape with entry and signature members.
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub(crate) enum ReadingOut {
+    Plain(pg_service::readings::ReadingRow),
+    Query(batch_query::QueryReading),
+}
+
+/// What a row writer needs of the per-reading reports a batch run asked for: which of them to write, and the rule identities `--rules-fired` names rules by.
+#[derive(Clone, Copy)]
+pub(crate) struct RowReports<'a> {
+    pub(crate) reports: &'a pg_parse::morpher::options::ReadingReports,
+    pub(crate) morph_spans: bool,
+    pub(crate) rules: Option<&'a batch_rules::RuleReport<'a>>,
+}
+
+fn projected_analyses(
+    word: &str,
+    outcome: &pg_parse::ParseOutcome,
+    grammar: &Grammar,
+    reports: Option<&RowReports<'_>>,
+    query: bool,
+) -> (Vec<ReadingOut>, Vec<String>) {
+    if outcome.invalid_shape {
+        return (Vec::new(), Vec::new());
+    }
+    let mut analyses = Vec::with_capacity(outcome.structured.len());
+    let mut unavailable = Vec::new();
+    for (index, analysis) in outcome.structured.iter().enumerate() {
+        let spans = reports.filter(|r| r.morph_spans).map(|r| {
+            pg_service::readings::render_morph_spans(
+                word,
+                r.reports.spans.get(index).and_then(Option::as_ref),
+            )
+        });
+        let rules = reports.and_then(|r| {
+            r.rules.map(|rules| {
+                rules.render(
+                    r.reports
+                        .rules_fired
+                        .get(index)
+                        .map_or(&[][..], Vec::as_slice),
+                )
+            })
+        });
+        if query {
+            match pg_parse::parse_morph::project_parse_analysis_with_morphemes(analysis, grammar) {
+                Ok(projected) => analyses.push(ReadingOut::Query(batch_query::reading(
+                    analysis, projected, grammar, spans, rules,
+                ))),
+                Err(error) => unavailable.push(error.to_string()),
+            }
+            continue;
+        }
+        match project_parse_analysis(analysis, grammar) {
+            Ok(projected) => analyses.push(ReadingOut::Plain(pg_service::readings::reading(
+                projected, spans, rules,
+            ))),
+            Err(error) => unavailable.push(error.to_string()),
+        }
+    }
+    (analyses, unavailable)
+}
+
+#[cfg(test)]
+pub(crate) fn write_parse_analysis_row<W: Write>(
+    w: &mut W,
+    index: usize,
+    word: &str,
+    elapsed_ms: u128,
+    outcome: &pg_parse::ParseOutcome,
+    grammar: &Grammar,
+    engine: Option<engine::Engine>,
+) -> std::io::Result<()> {
+    write_parse_analysis_row_spans(
+        w, index, word, elapsed_ms, outcome, grammar, engine, None, None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn write_parse_analysis_row_spans<W: Write>(
+    w: &mut W,
+    index: usize,
+    word: &str,
+    elapsed_ms: u128,
+    outcome: &pg_parse::ParseOutcome,
+    grammar: &Grammar,
+    engine: Option<engine::Engine>,
+    reports: Option<&RowReports<'_>>,
+    query: Option<batch_query::QueryFields>,
+) -> std::io::Result<()> {
+    let (analyses, unavailable) =
+        projected_analyses(word, outcome, grammar, reports, query.is_some());
+    let query =
+        query.map(|fields| batch_query::row_fields(fields, outcome, &analyses, &unavailable));
+    let row = ParseAnalysisBatchRow {
+        schema: PARSE_ANALYSIS_PROFILE,
+        schema_version: PARSE_ANALYSIS_SCHEMA_VERSION,
+        index,
+        word: word.to_string(),
+        elapsed_ms,
+        capped: outcome.capped,
+        timed_out: outcome.timed_out,
+        invalid_shape: outcome.invalid_shape,
+        unsegmentable_at: outcome
+            .invalid_shape_position
+            .and_then(|pos| UnsegmentableAt::from_sent_and_nfd_char_index(word, pos)),
+        analyses,
+        unavailable,
+        completion: engine.map(|engine| engine::Completion::new(engine, outcome)),
+        query,
+    };
+    serde_json::to_writer(&mut *w, &row)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    w.write_all(b"\n")
+}

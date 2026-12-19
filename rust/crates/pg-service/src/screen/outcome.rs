@@ -4,6 +4,7 @@ use pg_cascade::screen::{Screen, ScreenReason, Screened};
 use serde::Serialize;
 
 use super::{Answerer, ScreenSession};
+use crate::UnsegmentableAt;
 
 /// The `reason` of a `no` for a wordform the grammar's character table cannot segment, the parser's invalid shape.
 const SHAPE_INVALID: &str = "shape.invalid";
@@ -32,7 +33,7 @@ impl Verdict {
 pub(super) enum Tokenized {
     Tokens(Vec<u32>),
     /// The character table cannot segment it: the parser rejects it too.
-    InvalidShape,
+    InvalidShape(Option<UnsegmentableAt>),
     /// A character is outside the cascade alphabet.
     UnknownCharacter,
     /// The grammar has no surface stratum.
@@ -42,7 +43,7 @@ pub(super) enum Tokenized {
 impl Tokenized {
     /// True when the screen answers this wordform itself: its tokens, or the invalid shape.
     pub(super) fn is_decided(&self) -> bool {
-        matches!(self, Tokenized::Tokens(_) | Tokenized::InvalidShape)
+        matches!(self, Tokenized::Tokens(_) | Tokenized::InvalidShape(_))
     }
 }
 
@@ -58,8 +59,10 @@ impl ScreenSession {
         let table = &self.grammar.char_tables[surface.table.0 as usize];
         let nfd = pg_grammar::nfd::nfd(wordform);
         // The parser rejects a shape its character table cannot segment; the screen says so too.
-        if pg_grammar::segment::segment(table, &nfd).is_err() {
-            return Some(Tokenized::InvalidShape);
+        if let Err(err) = pg_grammar::segment::segment(table, &nfd) {
+            return Some(Tokenized::InvalidShape(
+                UnsegmentableAt::from_sent_and_nfd_char_index(wordform, err.position),
+            ));
         }
         let ids = &analyzer.char_ids;
         let tokens: Option<Vec<u32>> = nfd.chars().map(|c| ids.get(&c).copied()).collect();
@@ -71,26 +74,30 @@ impl ScreenSession {
         &self,
         screen: Option<&mut Screen>,
         wordform: &str,
-    ) -> (Verdict, Option<String>) {
+    ) -> (Verdict, Option<String>, Option<UnsegmentableAt>) {
         let tokenized = self.tokenize(wordform);
         match (&self.answerer, tokenized) {
-            (Answerer::Refused(code), _) => (Verdict::Undecided, Some(code.clone())),
+            (Answerer::Refused(code), _) => (Verdict::Undecided, Some(code.clone()), None),
             (_, Some(Tokenized::NoLayers)) => (
                 Verdict::Undecided,
                 Some(ScreenReason::NoLayers.code().to_string()),
+                None,
             ),
-            (_, Some(Tokenized::InvalidShape)) => (Verdict::No, Some(SHAPE_INVALID.to_string())),
+            (_, Some(Tokenized::InvalidShape(at))) => {
+                (Verdict::No, Some(SHAPE_INVALID.to_string()), at)
+            }
             (_, Some(Tokenized::UnknownCharacter)) => (
                 Verdict::Undecided,
                 Some(ScreenReason::TokenOutsideAlphabet.code().to_string()),
+                None,
             ),
             (Answerer::Screen(_), Some(Tokenized::Tokens(tokens))) => {
                 let screen = screen.expect("a screen answerer is run with its screen");
                 match screen.screen(&tokens) {
-                    Screened::Yes => (Verdict::Yes, None),
-                    Screened::No => (Verdict::No, None),
+                    Screened::Yes => (Verdict::Yes, None, None),
+                    Screened::No => (Verdict::No, None, None),
                     Screened::Undecided(reason) => {
-                        (Verdict::Undecided, Some(reason.code().to_string()))
+                        (Verdict::Undecided, Some(reason.code().to_string()), None)
                     }
                 }
             }

@@ -63,6 +63,7 @@ pub use morpheme_stats::DocumentStatsLimits;
 pub use non_word_rules::{
     match_non_word, NonWordEvidence, NonWordMatch, NonWordRuleId, NonWordRules,
 };
+pub use pg_parse::UnsegmentableAt;
 pub use resource_profile::{EngineTarget, ResourceProfile};
 pub use script::{EncodingDefect, EncodingDefectKind, ForeignLetter, ScriptChange, ScriptFix};
 pub use session::{

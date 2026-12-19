@@ -26,6 +26,7 @@ mod root_search_cache;
 pub mod root_trie;
 pub mod source_identity;
 pub mod surface;
+pub mod unsegmentable;
 pub mod why_not;
 
 pub use batch::{hc_parse_batch, hc_parse_batch_notify, run_in_ticket_order, BatchWordOutcome};
@@ -47,6 +48,7 @@ pub use phonology::{
     PhonologyRequest, PhonologyResult, PhonologyStopReason, PhonologyUnavailableReason,
 };
 pub use root_trie::{PrefixRootWalks, RootAllomorphIndex, RootAllomorphTrie};
+pub use unsegmentable::UnsegmentableAt;
 
 /// One analysis of a word: ordered morpheme ids, the root's index within that sequence, and an
 /// optional part-of-speech id — the Rust mirror of C# `WordAnalysis` (Morpher.cs:637).

@@ -56,6 +56,9 @@ pub struct WordVerdict {
     /// The per-word retained parser-state memory budget interrupted the search; `capped` is also true then.
     pub word_mem_capped: bool,
     pub invalid_shape: bool,
+    /// NFD character index where segmentation stopped; internal to `ops::check` and omitted from `WordVerdict` JSON.
+    #[serde(skip)]
+    pub invalid_shape_position: Option<usize>,
     pub timed_out: bool,
     /// A cancel stopped the search; the verdict is incomplete and is never cached.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -223,6 +226,7 @@ impl Session {
         let capture_capped = normal.capture_capped || confirmation_stop.capture_capped;
         let word_mem_capped = normal.word_mem_capped || confirmation_stop.word_mem_capped;
         let invalid_shape = normal.invalid_shape || confirmation_stop.invalid_shape;
+        let invalid_shape_position = normal.invalid_shape_position;
         let timed_out = normal.timed_out || confirmation_stop.timed_out;
         let stopped = capped || capture_capped || word_mem_capped || invalid_shape || timed_out;
         let status = if !structured.is_empty() {
@@ -241,6 +245,7 @@ impl Session {
             capture_capped,
             word_mem_capped,
             invalid_shape,
+            invalid_shape_position,
             timed_out,
             cancelled: false,
             candidates_generated,

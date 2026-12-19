@@ -27,6 +27,7 @@ The row schema is [pangloss-parse-analysis.schema.json](pangloss-parse-analysis.
 | `capped` | The per-word work cap interrupted the search. |
 | `timedOut` | The per-word time budget interrupted the search. |
 | `invalidShape` | Input could not be segmented. Both limit flags are false and both result arrays are empty. |
+| `unsegmentableAt` | Optional `{charIndex, offset}` in `word` as sent, present only when `invalidShape` is `true` and the failing position is known; absent otherwise. |
 | `analyses` | Successfully projected readings, retaining multiplicity. Morph order is significant. |
 | `unavailable` | One diagnostic string per reading that could not be projected authoritatively. Such a reading is not silently counted as no analysis. |
 

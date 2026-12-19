@@ -2410,7 +2410,8 @@
                   "reason",
                   "uses",
                   "affected",
-                  "queryReasons"
+                  "queryReasons",
+                  "unsegmentableAt"
                 ],
                 "session": "the cascade is built once per session, in the background, from the first screen request; a request cancelled or out of time while it builds answers build.status stopped and the build goes on for the next request",
                 "stopReasons": [

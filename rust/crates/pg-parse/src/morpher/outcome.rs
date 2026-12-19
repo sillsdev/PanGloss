@@ -63,6 +63,8 @@ pub struct ParseOutcome {
     pub word_mem_capped: bool,
     /// The surface word did not segment (C# `InvalidShapeException` → batch status `SKIPPED`).
     pub invalid_shape: bool,
+    /// NFD character index where segmentation stopped; `None` unless `invalid_shape` is true.
+    pub invalid_shape_position: Option<usize>,
     /// Total work steps consumed by all search phases under the one work cap.
     pub work_steps: usize,
     /// Whether the independent `--word-timeout-ms` deadline fired for this word.
@@ -124,6 +126,7 @@ pub(super) fn empty_outcome(invalid_shape: bool) -> ParseOutcome {
         capture_capped: false,
         word_mem_capped: false,
         invalid_shape,
+        invalid_shape_position: None,
         work_steps: 0,
         timed_out: false,
         guessed: false,

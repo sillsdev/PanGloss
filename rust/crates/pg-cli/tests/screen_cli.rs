@@ -112,6 +112,13 @@ fn rows_and_summary_count_yes_no_and_the_input_line() {
     );
     let reasons: Vec<Option<&str>> = rows.iter().map(|r| r["reason"].as_str()).collect();
     assert_eq!(reasons, vec![None, None, Some("shape.invalid"), None]);
+    assert!(rows[0].get("unsegmentableAt").is_none());
+    assert!(rows[1].get("unsegmentableAt").is_none());
+    assert_eq!(
+        rows[2]["unsegmentableAt"],
+        serde_json::json!({"charIndex": 2, "offset": 2})
+    );
+    assert!(rows[3].get("unsegmentableAt").is_none());
     let s = summary(dir.path());
     assert_eq!(s["schema"], "pangloss.screen");
     assert_eq!(s["schemaVersion"], 2);
