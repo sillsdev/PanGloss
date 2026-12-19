@@ -1,0 +1,64 @@
+{
+  "date": "2026-12-19",
+  "harness": "bench-baseline-2026-12-14 (e1fdae014) + -PanGlossOnly (25 ms poll, outer 4 GB cgroup)",
+  "pangloss": "v0.47.0",
+  "machine": "Intel i7-12700 (12 cores, 20 threads); PanGloss v0.47.0 on Ubuntu 26.04 LTS (WSL2, 31.3 GB RAM) vs stored Machine baseline on Windows 10 (63.7 GB RAM)",
+  "limitMinutes": 10,
+  "memoryCapGB": 4,
+  "cpus": 8,
+  "resultsPath": "tools/bench/results/2026-12-19",
+  "grammars": [
+    "indonesian",
+    "aweti",
+    "amharic",
+    "mbugwe",
+    "sena",
+    "tam",
+    "swh",
+    "sme"
+  ],
+  "columns": [
+    {
+      "key": "early",
+      "label": "Machine as of early 2026",
+      "version": "3.8.1",
+      "sources": {
+        "indonesian": "out-381",
+        "aweti": "out-381",
+        "amharic": "out-381",
+        "mbugwe": "out-381",
+        "sena": "out-381",
+        "tam": "out-381",
+        "swh": "out-381",
+        "sme": "out-381"
+      }
+    },
+    {
+      "key": "today",
+      "label": "Machine today",
+      "version": "3.9.8",
+      "sources": {
+        "indonesian": "out-398",
+        "aweti": "out-398",
+        "amharic": "out-398",
+        "mbugwe": "out-398",
+        "sena": "out-398",
+        "tam": "out-398",
+        "swh": "out-398",
+        "sme": "out-398"
+      }
+    }
+  ],
+  "notes": [
+    "Loading is included in every time (total wall time).",
+    "Machine rows come from the stored 2026-12-14 Windows 10 baseline (tools/bench/baseline); PanGloss v0.47.0 ran via -PanGlossOnly on the same Intel i7-12700 under Ubuntu 26.04 LTS (WSL2) inside a 4 GB outer cgroup (MemoryMax + MemorySwapMax=0) with quiet-load gating (-MaxLoad 4.0 -MaxForeignCores 3.0; all PanGloss rows uncontested).",
+    "Same-host v0.40.0 -> v0.47.0 Linux 3-trial medians (8 CPUs) improved 6 of 8 grammars: sena -34.1%, mbugwe -11.4%, tam -9.7%, indonesian -8.8%, swh -7.5%, amharic -6.5% (aweti +2.1%, sme +5.2% load-dominated). Short-run wall times also reflect fixing the 250 ms polling floor in compare-hermitcrab.ps1 / measure.ps1.",
+    "tam, swh and sme have phonological rules, so they are compared in HermitCrab. Their FieldWorks projects have no ActiveParser set (XAmple by default); FieldWorks' own loader converted them and that conversion is in no time.",
+    "swh uses the 2026-12-10 grammar: the 2026-11-03 copy has two \"+\" boundary markers and FieldWorks refuses it. Same 6,346 words.",
+    "Words with characters a grammar does not define are not counted (swh 1,925, sena 1,012 of the full lists). sme uses 2,000 word types from the screen set.",
+    "PanGloss is equivalent* to Machine: the asterisk is the documented divergences ([list](https://github.com/sillsdev/PanGloss/blob/main/docs/divergences/README.md)), mostly HermitCrab bugs PanGloss does not copy and work limits. PanGloss is timed on exactly the words Machine attempted and finishes at least as many."
+  ],
+  "resultsUrl": "https://github.com/sillsdev/PanGloss/tree/main/tools/bench/results/2026-12-19",
+  "divergencesUrl": "https://github.com/sillsdev/PanGloss/blob/main/docs/divergences/README.md",
+  "erroredNote": "Machine errored on some words in this row. Errored words are not counted as finished; for swh and sena they are the words with characters the grammar does not define, for aweti, amharic and mbugwe the cause is unconfirmed."
+}
