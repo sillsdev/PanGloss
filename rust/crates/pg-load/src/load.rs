@@ -183,6 +183,9 @@ fn load_path(
         let (snapshot, import_warnings, extras) = read_path(path, options.import)?;
         return compile_owned(snapshot, import_warnings, extras, options, started);
     }
+    if !cfg!(feature = "fieldworks") && kind.is_fieldworks() {
+        read_fieldworks(path, options.import)?;
+    }
     let bytes =
         fs::read(path).map_err(|error| LoadRefusal::Input(format!("read {shown}: {error}")))?;
     let mut loaded = match kind {
@@ -200,19 +203,24 @@ fn load_path(
         }
         SourceKind::FwData | SourceKind::FwBackup => {
             let (snapshot, import_warnings, extras) = read_fieldworks(path, options.import)?;
-            let after = fs::read(path).map_err(|error| {
-                LoadRefusal::Input(format!("read {shown} after import: {error}"))
-            })?;
-            if after != bytes {
-                return Err(LoadRefusal::Input(format!(
-                    "source changed while importing {shown}; refusing to identify a different input"
-                )));
-            }
+            verify_source_unchanged(path, &bytes)?;
             compile_owned(snapshot, import_warnings, extras, options, started)?
         }
     };
     loaded.source_bytes = Some(bytes);
     Ok(loaded)
+}
+
+fn verify_source_unchanged(path: &Path, before: &[u8]) -> Result<(), LoadRefusal> {
+    let shown = path.display();
+    let after = fs::read(path)
+        .map_err(|error| LoadRefusal::Input(format!("read {shown} after import: {error}")))?;
+    if after != before {
+        return Err(LoadRefusal::Input(format!(
+            "source changed while importing {shown}; refusing to identify a different input"
+        )));
+    }
+    Ok(())
 }
 
 fn read_path(
@@ -547,6 +555,53 @@ mod tests {
         let read = read_snapshot_with_extras(&path, ImportDetail::Lean).expect("reads");
         assert!(read.warnings.is_empty());
         assert!(!read.snapshot.validate().is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn capture_source_bytes_returns_exact_bytes_for_hc_xml() {
+        const SAMPLE_HC_XML: &str =
+            include_str!("../../pg-service/tests/data/effects-feature-segment-test.xml");
+        let dir = std::env::temp_dir().join(format!("pg-load-xml-bytes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sample.xml");
+        std::fs::write(&path, SAMPLE_HC_XML).unwrap();
+
+        let without = load(Source::Path(&path), &LoadOptions::default()).expect("loads");
+        assert!(without.source_bytes.is_none());
+
+        let with = load(
+            Source::Path(&path),
+            &LoadOptions {
+                capture_source_bytes: true,
+                ..Default::default()
+            },
+        )
+        .expect("loads");
+        assert_eq!(with.source_bytes.as_deref(), Some(SAMPLE_HC_XML.as_bytes()));
+        assert_eq!(with.diagnostics, without.diagnostics);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn verify_source_unchanged_accepts_same_bytes_and_refuses_mismatch() {
+        let dir = std::env::temp_dir().join(format!("pg-load-toctou-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("project.fwdata");
+        std::fs::write(&path, b"before").unwrap();
+
+        assert!(verify_source_unchanged(&path, b"before").is_ok());
+
+        std::fs::write(&path, b"after").unwrap();
+        let Err(LoadRefusal::Input(message)) = verify_source_unchanged(&path, b"before") else {
+            panic!("expected an input refusal on changed source bytes");
+        };
+        assert!(
+            message.starts_with("source changed while importing "),
+            "{message}"
+        );
+
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
