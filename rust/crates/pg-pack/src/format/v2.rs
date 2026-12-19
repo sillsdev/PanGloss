@@ -124,7 +124,14 @@ pub fn write_pack_v2(
 ) -> Result<Vec<u8>, PgPackError> {
     let limits = limits_for_version(CONTAINER_VERSION)
         .expect("CONTAINER_VERSION must always have limits registered for itself");
+    write_pack_v2_with_limits(manifest, sections, limits)
+}
 
+fn write_pack_v2_with_limits(
+    manifest: &PackManifest,
+    sections: &PackV2Sections<'_>,
+    limits: super::VersionLimits,
+) -> Result<Vec<u8>, PgPackError> {
     validate_manifest_schema(manifest)?;
     validate_health_schema(manifest)?;
     if let Some(text_policy) = &manifest.text_policy {
@@ -262,6 +269,98 @@ pub fn write_pack_v2(
     let digest = Sha256::digest(&out);
     out.extend_from_slice(&digest);
     Ok(out)
+}
+
+/// Attaches, replaces, or removes the optional `TRNG` section in a container v2 `.pgpack`
+/// without mutating `MNFT` (`package_fingerprint` or Ed25519 `signature`) or any analyzer section.
+/// Recomputes only the directory offsets and the trailing outer SHA-256 integrity digest.
+pub fn replace_training_section_v2(
+    pack_bytes: &[u8],
+    training_payload: Option<&[u8]>,
+    limits: PackLimits,
+) -> Result<Vec<u8>, PgPackError> {
+    if pack_bytes.len() < MAGIC_LEN + VERSION_LEN {
+        return Err(PgPackError::TooShort {
+            what: "container header",
+            expected: MAGIC_LEN + VERSION_LEN,
+            available: pack_bytes.len(),
+        });
+    }
+    let found_magic: [u8; 8] = pack_bytes[..MAGIC_LEN].try_into().unwrap();
+    if found_magic != MAGIC {
+        return Err(PgPackError::BadMagic {
+            expected: MAGIC,
+            found: found_magic,
+        });
+    }
+    let version = u32::from_le_bytes(
+        pack_bytes[MAGIC_LEN..MAGIC_LEN + VERSION_LEN]
+            .try_into()
+            .unwrap(),
+    );
+    if version != CONTAINER_VERSION {
+        return Err(PgPackError::UnsupportedVersion { found: version });
+    }
+
+    let version_limits = limits_for_version(CONTAINER_VERSION)
+        .expect("CONTAINER_VERSION must always have limits registered for itself");
+    let effective_limits = super::VersionLimits {
+        max_manifest_bytes: limits
+            .version
+            .max_manifest_bytes
+            .min(version_limits.max_manifest_bytes),
+        max_runtime_payload_bytes: limits
+            .version
+            .max_runtime_payload_bytes
+            .min(version_limits.max_runtime_payload_bytes),
+        max_foma_payload_bytes: limits
+            .version
+            .max_foma_payload_bytes
+            .min(version_limits.max_foma_payload_bytes),
+        max_meta_bytes: limits
+            .version
+            .max_meta_bytes
+            .min(version_limits.max_meta_bytes),
+        max_screen_bytes: limits
+            .version
+            .max_screen_bytes
+            .min(version_limits.max_screen_bytes),
+        max_tier0_bytes: limits
+            .version
+            .max_tier0_bytes
+            .min(version_limits.max_tier0_bytes),
+        max_training_bytes: limits
+            .version
+            .max_training_bytes
+            .min(version_limits.max_training_bytes),
+        max_total_bytes: limits
+            .version
+            .max_total_bytes
+            .min(version_limits.max_total_bytes),
+    };
+    if let Some(training) = training_payload {
+        check_section_limit(
+            "training payload",
+            training.len() as u64,
+            effective_limits.max_training_bytes,
+        )?;
+    }
+
+    let read = read_pack_v2(pack_bytes, limits)?;
+    write_pack_v2_with_limits(
+        &read.manifest,
+        &PackV2Sections {
+            runtime_payload: &read.runtime_payload,
+            runtime_flags: read.runtime_flags,
+            foma_payload: &read.foma_payload,
+            meta_payload: read.meta_payload.as_deref(),
+            screen_payload: read.screen_payload.as_deref(),
+            screen_flags: read.screen_flags,
+            tier0_payload: read.tier0_payload.as_deref(),
+            training_payload,
+        },
+        effective_limits,
+    )
 }
 
 #[derive(Clone, Copy)]

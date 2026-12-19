@@ -146,6 +146,7 @@ pub(crate) fn run_slot(
         (None, Some(path)) => super::word_lists::read_text("morpheme stats", path)?,
         (None, None) => {
             let changed = session.replace_training_of(slot_idx, None);
+            session.set_training_report_of(slot_idx, None);
             return Ok(MorphemeStatsAnswer {
                 loaded: false,
                 source_sha256: None,
@@ -160,9 +161,30 @@ pub(crate) fn run_slot(
     let training = Training::load_for(session, slot_idx, &stats).map_err(|e| refused(&e))?;
     let loaded = training.loaded();
     let changed = session.replace_training_of(slot_idx, Some(training));
+    let source_sha256 = format!("{:x}", Sha256::digest(text.as_bytes()));
+    let parse_rate = if stats.totals.types == 0 {
+        0.0
+    } else {
+        stats.totals.parsed_types as f64 / stats.totals.types as f64
+    };
+    session.set_training_report_of(
+        slot_idx,
+        Some(crate::morpheme_stats::TrainingCountsReport {
+            status: crate::morpheme_stats::TrainingCountsStatus::Loaded,
+            origin: crate::morpheme_stats::TrainingCountsOrigin::Op,
+            source: Some(crate::morpheme_stats::TrainingCountsSource {
+                corpus_name: None,
+                word_total: Some(stats.totals.tokens),
+                parse_rate: Some(parse_rate),
+                rights: None,
+                sha256: source_sha256.clone(),
+            }),
+            mismatch: None,
+        }),
+    );
     Ok(MorphemeStatsAnswer {
         loaded: true,
-        source_sha256: Some(format!("{:x}", Sha256::digest(text.as_bytes()))),
+        source_sha256: Some(source_sha256),
         class_rows: loaded.class_rows,
         root_rows: loaded.root_rows,
         parsed_types: loaded.parsed_types,

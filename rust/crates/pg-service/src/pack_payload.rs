@@ -168,6 +168,8 @@ pub struct LoadedPackBundle {
     pub trace_metadata: TraceMetadata,
     pub text_policy: Option<String>,
     pub tier0: Option<Tier0AcceptedList>,
+    pub training_payload: Option<Vec<u8>>,
+    pub max_training_bytes: usize,
     #[cfg(feature = "screen-runtime")]
     pub screen_layers: Option<pg_cascade::CascadeLayers>,
 }
@@ -526,6 +528,8 @@ pub fn decode_pack_bundle(
         None => None,
     };
 
+    let max_training_bytes =
+        usize::try_from(limits.version.max_training_bytes).unwrap_or(usize::MAX);
     Ok(LoadedPackBundle {
         grammar: Arc::new(runtime.grammar),
         source,
@@ -533,12 +537,14 @@ pub fn decode_pack_bundle(
         trace_metadata,
         text_policy: read.manifest.text_policy.clone(),
         tier0,
+        training_payload: read.training_payload.clone(),
+        max_training_bytes,
         #[cfg(feature = "screen-runtime")]
         screen_layers,
     })
 }
 
-/// Applies decoded pack extras (`text_policy`, `T0AC`, and pre-built `SCRN`) onto `slot_idx`.
+/// Applies decoded pack extras (`text_policy`, `T0AC`, `TRNG`, and pre-built `SCRN`) onto `slot_idx`.
 pub fn attach_pack_bundle_to_session(
     session: Session,
     slot_idx: usize,
@@ -546,6 +552,15 @@ pub fn attach_pack_bundle_to_session(
 ) -> Result<Session, PackPayloadError> {
     if let Some(tier0) = &bundle.tier0 {
         session.set_tier0_of(slot_idx, Arc::new(tier0.clone()));
+    }
+    if let Some(training_bytes) = bundle.training_payload.as_deref() {
+        let report = crate::morpheme_stats::pack::load_pack_training_into_session(
+            &session,
+            slot_idx,
+            training_bytes,
+            bundle.max_training_bytes,
+        );
+        session.set_training_report_of(slot_idx, Some(report));
     }
     #[cfg(feature = "screen-runtime")]
     let session = match &bundle.screen_layers {

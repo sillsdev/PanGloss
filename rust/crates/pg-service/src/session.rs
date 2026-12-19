@@ -679,6 +679,21 @@ impl Session {
         self.overlay.replace_training_of(slot_idx, training)
     }
 
+    pub(crate) fn training_report_of(
+        &self,
+        slot_idx: usize,
+    ) -> Option<crate::morpheme_stats::TrainingCountsReport> {
+        self.overlay.training_report_of(slot_idx)
+    }
+
+    pub(crate) fn set_training_report_of(
+        &self,
+        slot_idx: usize,
+        report: Option<crate::morpheme_stats::TrainingCountsReport>,
+    ) {
+        self.overlay.set_training_report_of(slot_idx, report);
+    }
+
     /// Replaces the lists of `language` (an empty document clears them), under one write lock so two replacements never interleave.
     pub(crate) fn replace_word_lists(
         &self,
@@ -964,14 +979,16 @@ impl Session {
                 .iter()
                 .enumerate()
                 .map(|(i, slot)| {
-                    slot.entry(
+                    let mut entry = slot.entry(
                         i == 0,
                         &empty_marks,
                         &lists,
                         &lexicon_hashes[i],
                         !self.script_inventory_of(i).is_empty(),
                         policy_sha.as_deref(),
-                    )
+                    );
+                    entry.training_counts = self.training_report_of(i);
+                    entry
                 })
                 .collect()
         } else {
@@ -1041,6 +1058,7 @@ impl Session {
             grammars,
             spelling_marks: Vec::new(),
             timing: primary.report.timing,
+            training_counts: self.training_report_of(0),
             stamp_inputs,
         }
     }
@@ -1207,6 +1225,9 @@ pub struct Ready {
     pub spelling_marks: Vec<crate::SpellingMarksEntry>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timing: Option<LoadTiming>,
+    /// Training-text morpheme counts status for the primary grammar; omitted when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub training_counts: Option<crate::morpheme_stats::TrainingCountsReport>,
 }
 
 /// The staging of a `suggest` request that PanGloss recommends: the first answer at `firstAnswerMs`, the final one by `timeoutMs`.

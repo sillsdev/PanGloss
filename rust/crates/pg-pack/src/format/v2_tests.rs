@@ -506,3 +506,167 @@ fn v2_tampering_meta_or_section_flags_is_detected() {
         Err(PgPackError::FingerprintMismatch)
     );
 }
+
+#[test]
+fn replace_training_section_v2_preserves_signature_and_fingerprint() {
+    let runtime = b"runtime-payload";
+    let meta = b"{\"meta\":1}";
+    let mut manifest = v2_manifest(runtime, b"", Some(meta), None, None);
+    let unsigned = manifest.to_canonical_json();
+    let msg = signature::domain_separated_signed_bytes_v2(
+        2,
+        unsigned.as_bytes(),
+        runtime,
+        0,
+        b"",
+        Some(meta),
+        None,
+        0,
+        None,
+    );
+    manifest.signature = Some(signature::sign(&[13u8; 32], &msg, Some("pub1".into())));
+
+    let original = write_pack_v2(
+        &manifest,
+        &PackV2Sections {
+            runtime_payload: runtime,
+            runtime_flags: 0,
+            foma_payload: b"",
+            meta_payload: Some(meta),
+            screen_payload: None,
+            screen_flags: 0,
+            tier0_payload: None,
+            training_payload: None,
+        },
+    )
+    .unwrap();
+    let limits = PackLimits::untrusted_native().with_require_valid_signature(true);
+
+    // Attach TRNG.
+    let trng_v1 = br#"{"schema":"pangloss.pack-morpheme-stats","v":1}"#;
+    let with_trng = replace_training_section_v2(&original, Some(trng_v1), limits).unwrap();
+    let read_v1 = read_pack_with_limits(&with_trng, limits).unwrap();
+    assert_eq!(read_v1.signature_state, SignatureState::Valid);
+    assert_eq!(
+        read_v1.manifest.package_fingerprint,
+        manifest.package_fingerprint
+    );
+    assert_eq!(read_v1.training_payload.as_deref(), Some(&trng_v1[..]));
+
+    // Replace TRNG.
+    let trng_v2 = br#"{"schema":"pangloss.pack-morpheme-stats","v":2}"#;
+    let replaced = replace_training_section_v2(&with_trng, Some(trng_v2), limits).unwrap();
+    let read_v2 = read_pack_with_limits(&replaced, limits).unwrap();
+    assert_eq!(read_v2.signature_state, SignatureState::Valid);
+    assert_eq!(
+        read_v2.manifest.package_fingerprint,
+        manifest.package_fingerprint
+    );
+    assert_eq!(read_v2.training_payload.as_deref(), Some(&trng_v2[..]));
+
+    // Remove TRNG.
+    let removed = replace_training_section_v2(&replaced, None, limits).unwrap();
+    let read_none = read_pack_with_limits(&removed, limits).unwrap();
+    assert_eq!(read_none.signature_state, SignatureState::Valid);
+    assert_eq!(read_none.training_payload, None);
+    assert_eq!(removed, original);
+
+    // Reject oversized TRNG on replace.
+    let too_big = vec![b'x'; limits.version.max_training_bytes as usize + 1];
+    assert_eq!(
+        replace_training_section_v2(&original, Some(&too_big), limits),
+        Err(PgPackError::LengthExceedsLimit {
+            what: "training payload",
+            declared: limits.version.max_training_bytes + 1,
+            limit: limits.version.max_training_bytes,
+        })
+    );
+
+    // Reject v1 container.
+    let v1_manifest = PackManifest {
+        package_fingerprint: fingerprint_hex(b"r", b""),
+        ..manifest.clone()
+    };
+    let v1_bytes = write_pack_v1(&v1_manifest, b"r", b"").unwrap();
+    assert_eq!(
+        replace_training_section_v2(&v1_bytes, Some(trng_v1), PackLimits::untrusted_native()),
+        Err(PgPackError::UnsupportedVersion { found: 1 })
+    );
+}
+
+#[test]
+fn v2_training_section_enforces_limits_and_disallows_gzip() {
+    let manifest_bytes = v2_manifest(b"r", b"", None, None, None)
+        .to_canonical_json()
+        .into_bytes();
+
+    // Declared TRNG exceeding 16 MiB native and 8 MiB WASM caps is rejected zero-alloc before SHA-256.
+    let craft_trng_len = |declared: u64| {
+        let count = 3u32;
+        let header_end = (V2_HEADER_PREFIX_LEN + (count as usize) * SECTION_DIR_ENTRY_LEN) as u64;
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&MAGIC);
+        buf.extend_from_slice(&2u32.to_le_bytes());
+        buf.extend_from_slice(&count.to_le_bytes());
+
+        let mnft_off = header_end;
+        let runt_off = mnft_off + manifest_bytes.len() as u64;
+        let trng_off = runt_off + 1;
+        for (tag, off, len) in [
+            (TAG_MNFT, mnft_off, manifest_bytes.len() as u64),
+            (TAG_RUNT, runt_off, 1u64),
+            (TAG_TRNG, trng_off, declared),
+        ] {
+            buf.extend_from_slice(&tag);
+            buf.extend_from_slice(&0u32.to_le_bytes());
+            buf.extend_from_slice(&off.to_le_bytes());
+            buf.extend_from_slice(&len.to_le_bytes());
+        }
+        buf.extend_from_slice(&manifest_bytes);
+        buf.extend_from_slice(b"r");
+        buf.extend_from_slice(&[0u8; 32]); // fake digest proves rejection happens before digest/alloc
+        buf
+    };
+
+    let native_limit = PackLimits::untrusted_native().version.max_training_bytes;
+    assert_eq!(native_limit, 16 * 1024 * 1024);
+    assert_eq!(
+        read_pack_with_limits(
+            &craft_trng_len(native_limit + 1),
+            PackLimits::untrusted_native()
+        ),
+        Err(PgPackError::LengthExceedsLimit {
+            what: "training payload",
+            declared: native_limit + 1,
+            limit: native_limit,
+        })
+    );
+
+    let wasm_limit = PackLimits::untrusted_wasm().version.max_training_bytes;
+    assert_eq!(wasm_limit, 8 * 1024 * 1024);
+    assert_eq!(
+        read_pack_with_limits(
+            &craft_trng_len(wasm_limit + 1),
+            PackLimits::untrusted_wasm()
+        ),
+        Err(PgPackError::LengthExceedsLimit {
+            what: "training payload",
+            declared: wasm_limit + 1,
+            limit: wasm_limit,
+        })
+    );
+
+    // Gzip flag on TRNG is rejected before allocation.
+    let gzip_trng = raw_v2(&[
+        (TAG_MNFT, 0, None, &manifest_bytes),
+        (TAG_RUNT, 0, None, b"r"),
+        (TAG_TRNG, SECTION_FLAG_GZIP, None, b"{}"),
+    ]);
+    assert_eq!(
+        read_pack_with_limits(&gzip_trng, PackLimits::untrusted_native()),
+        Err(PgPackError::SectionFlagsNotAllowed {
+            tag: TAG_TRNG,
+            flags: SECTION_FLAG_GZIP,
+        })
+    );
+}

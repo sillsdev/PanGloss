@@ -41,7 +41,7 @@ Everything here is **design**. No code, no spikes.
 | **D12 — Languages without a well-defined orthography are out of scope, explicitly deferred** | **DECIDED** (2026-07-25) |
 | **D13 — The speller ships only for languages meeting the then-current certification bar** | **DECIDED** (2026-07-25); re-expressed as a principle 2026-07-25 for the multi-FST rewrite |
 | **D14 — A warm cache ships with the language pack; runtime generation for uncached words is shelved** | **DECIDED** (2026-07-25); one reading assumed, flagged for correction; the shelved bucket **measured for the first time** 2026-07-30 (report 27) — see D14 § "Measured 2026-07-30" |
-| **D15 — Layer boundary: this whole plan is a corpus-trained add-on, not part of the analyzer pack** | **DECIDED** (2026-07-25); the training corpus is now the top unknown |
+| **D15 — Layer boundary: this whole plan is a corpus-trained add-on, not part of the analyzer pack** | **DECIDED** (2026-07-25); **revised 2026-12-19 (`#1340`)**: morpheme counts ship in optional `.pgpack` v2 `TRNG` with their own digest outside `package_fingerprint`/Ed25519 signature; D15 still stands for n-grams and the warm cache |
 | **D16 — The reference grammars are unrepresentative samples; this plan is research + plans, never calibration** | **DECIDED** (2026-07-25); **governs every other entry in this table** |
 | **D17 — The deliverable is a two-column ledger: analytically eliminated vs. empirically deferred. Carrying 2-3 live candidates is success, not indecision** | **DECIDED** (2026-07-25); **governs the shape of every other entry** |
 | **D18 — A cache miss is never grounds to flag. Flagging requires an attempted parse that failed** | **DECIDED** (2026-07-25, report 20); coupled to D14's challenged traffic model |
@@ -1834,6 +1834,13 @@ there is nothing slower behind it to degrade into.
 ---
 
 ## D15 — Layer boundary: this is an add-on trained on text, not part of the analyzer pack
+
+> **Note (2026-12-19, `#1340`):** Per the owner's 2026-12-15 decision, training-text morpheme counts
+> (`pangloss.morpheme-stats/2`) now ship inside the optional `.pgpack` container v2 `TRNG` section
+> (`pangloss.pack-morpheme-stats/1` envelope). `TRNG` sits outside `package_fingerprint` and the
+> publisher's Ed25519 signature (protected by the container's outer SHA-256 and its own
+> `statsSha256`), and binds to the grammar by `inventoryDigest`, preserving D15's decoupling
+> concern. **D15 still stands for n-grams and the warm cache.**
 
 **Decided 2026-07-25** (John): *"The warm cache and the precomputed n-gram require a significant
 amount of text that can be fully parsed (10k sentences?), again relying upon the double n-gram — one

@@ -7,14 +7,17 @@ use std::sync::Arc;
 
 use pg_health::health::HealthReport;
 use pg_pack::{
-    fingerprint_v2_hex, sign, signature, write_pack_v2, LicenseClass, LicenseDeclaration,
-    PackManifest, PackV2Sections, RequiredRuntimeFeatures, Tier0AcceptedList,
-    DEFAULT_MAX_TEXT_POLICY_BYTES, MANIFEST_SCHEMA_VERSION, MAX_TIER0_WORDS, SECTION_FLAG_GZIP,
+    fingerprint_v2_hex, read_pack_with_limits, replace_training_section_v2, sign, signature,
+    write_pack_v2, LicenseClass, LicenseDeclaration, PackLimits, PackManifest, PackV2Sections,
+    RequiredRuntimeFeatures, Tier0AcceptedList, DEFAULT_MAX_TEXT_POLICY_BYTES,
+    MANIFEST_SCHEMA_VERSION, MAX_TIER0_WORDS, SECTION_FLAG_GZIP,
 };
 use pg_parse::ParseOptions;
+use pg_service::morpheme_stats::MorphemeStats;
 use pg_service::session::{Engine, GrammarIdParts, GrammarSource};
 use pg_service::{
-    build_pack_metadata, encode_pack_metadata, encode_runtime_payload, TextPolicyDelta,
+    build_pack_metadata, encode_pack_metadata, encode_pack_morpheme_stats, encode_runtime_payload,
+    inventory_digest_of, TextPolicyDelta,
 };
 use serde_json::json;
 
@@ -33,6 +36,21 @@ pub(crate) const PACK_FLAGS: &[FlagSpec] = &[
         name: "--tier0",
         takes_value: true,
         summary: "optional word list (word or word<TAB>count per line) filtered to accepted forms (<= 10000) for T0AC",
+    },
+    FlagSpec {
+        name: "--training-counts",
+        takes_value: true,
+        summary: "optional pangloss.morpheme-stats/2 JSON embedded in TRNG (attaches/replaces when input is a .pgpack)",
+    },
+    FlagSpec {
+        name: "--corpus-name",
+        takes_value: true,
+        summary: "optional corpus name recorded in TRNG provenance",
+    },
+    FlagSpec {
+        name: "--corpus-rights",
+        takes_value: true,
+        summary: "optional rights statement recorded in TRNG provenance",
     },
     FlagSpec {
         name: "--no-screen",
@@ -82,6 +100,9 @@ struct PackArgs {
     out_path: String,
     text_policy: Option<String>,
     tier0: Option<String>,
+    training_counts: Option<String>,
+    corpus_name: Option<String>,
+    corpus_rights: Option<String>,
     no_screen: bool,
     template_stage: bool,
     compress: bool,
@@ -102,6 +123,9 @@ fn parse_args(args: &[String]) -> Result<PackArgs, String> {
     let mut out_path = None;
     let mut text_policy = None;
     let mut tier0 = None;
+    let mut training_counts = None;
+    let mut corpus_name = None;
+    let mut corpus_rights = None;
     let mut no_screen = false;
     let mut template_stage = false;
     let mut compress = false;
@@ -116,6 +140,9 @@ fn parse_args(args: &[String]) -> Result<PackArgs, String> {
             "--out" => out_path = Some(value.to_string()),
             "--text-policy" => text_policy = Some(value.to_string()),
             "--tier0" => tier0 = Some(value.to_string()),
+            "--training-counts" => training_counts = Some(value.to_string()),
+            "--corpus-name" => corpus_name = Some(value.to_string()),
+            "--corpus-rights" => corpus_rights = Some(value.to_string()),
             "--no-screen" => no_screen = true,
             "--template-stage" => {
                 template_stage = match value {
@@ -151,11 +178,19 @@ fn parse_args(args: &[String]) -> Result<PackArgs, String> {
             "--template-stage on cannot be combined with --no-screen",
         ));
     }
+    if (corpus_name.is_some() || corpus_rights.is_some()) && training_counts.is_none() {
+        return Err(crate::cli_args::usage(
+            "--corpus-name and --corpus-rights require --training-counts",
+        ));
+    }
     Ok(PackArgs {
         grammar: grammar.to_string(),
         out_path,
         text_policy,
         tier0,
+        training_counts,
+        corpus_name,
+        corpus_rights,
         no_screen,
         template_stage,
         compress,
@@ -420,8 +455,228 @@ fn engine_semver() -> (u32, u32, u32) {
     )
 }
 
+fn is_pgpack_input(path: &str) -> bool {
+    if Path::new(path)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pgpack"))
+    {
+        return true;
+    }
+    let Ok(stat) = fs::metadata(path) else {
+        return false;
+    };
+    if !stat.is_file() {
+        return false;
+    }
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 8];
+    file.read_exact(&mut magic).is_ok() && magic == pg_pack::MAGIC
+}
+
+fn read_training_counts(path: &str, max_bytes: u64) -> Result<MorphemeStats, String> {
+    let stat = fs::metadata(path).map_err(|e| {
+        cli_error::bad_request(format!("cannot read --training-counts {path}: {e}"))
+    })?;
+    if !stat.is_file() {
+        return Err(cli_error::bad_request(format!(
+            "cannot read --training-counts {path}: it is not a regular file"
+        )));
+    }
+    let file = fs::File::open(path).map_err(|e| {
+        cli_error::bad_request(format!("cannot read --training-counts {path}: {e}"))
+    })?;
+    let mut bytes = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| {
+            cli_error::bad_request(format!("cannot read --training-counts {path}: {e}"))
+        })?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(cli_error::bad_request(format!(
+            "--training-counts {path} exceeds {max_bytes} bytes"
+        )));
+    }
+    serde_json::from_slice(&bytes)
+        .map_err(|e| cli_error::bad_request(format!("invalid --training-counts {path}: {e}")))
+}
+
+fn encode_bounded_training(
+    stats: &MorphemeStats,
+    corpus_name: Option<String>,
+    corpus_rights: Option<String>,
+    grammar_id: Option<String>,
+    semantic_hash: Option<String>,
+    max_bytes: u64,
+) -> Result<Vec<u8>, String> {
+    let bytes =
+        encode_pack_morpheme_stats(stats, corpus_name, corpus_rights, grammar_id, semantic_hash)
+            .map_err(|e| cli_error::bad_request(format!("invalid --training-counts: {e}")))?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(cli_error::bad_request(format!(
+            "encoded TRNG envelope ({} bytes) exceeds limit of {max_bytes} bytes",
+            bytes.len()
+        )));
+    }
+    Ok(bytes)
+}
+
+fn write_atomic(out_path: &str, bytes: &[u8]) -> Result<(), String> {
+    let out = Path::new(out_path);
+    let parent = match out.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    fs::create_dir_all(parent).map_err(|e| {
+        cli_error::typed(
+            "output_unwritable",
+            format!("cannot create directory {}: {e}", parent.display()),
+        )
+    })?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|e| {
+        cli_error::typed(
+            "output_unwritable",
+            format!("cannot create temp file in {}: {e}", parent.display()),
+        )
+    })?;
+    std::io::Write::write_all(&mut tmp, bytes).map_err(|e| {
+        cli_error::typed("output_unwritable", format!("cannot write {out_path}: {e}"))
+    })?;
+    tmp.persist(out).map_err(|e| {
+        cli_error::typed(
+            "output_unwritable",
+            format!("cannot finalize {out_path}: {}", e.error),
+        )
+    })?;
+    Ok(())
+}
+
+fn attach_training_to_pgpack(parsed: PackArgs) -> Result<(), String> {
+    let Some(training_path) = parsed.training_counts.as_deref() else {
+        return Err(crate::cli_args::usage(
+            "when <grammar> is an existing .pgpack, pass --training-counts <path> to attach or replace TRNG",
+        ));
+    };
+    if parsed.text_policy.is_some()
+        || parsed.tier0.is_some()
+        || parsed.no_screen
+        || parsed.template_stage
+        || parsed.compress
+        || parsed.license_class.is_some()
+        || parsed.license_spdx.is_some()
+        || parsed.sign_key.is_some()
+        || parsed.key_id.is_some()
+    {
+        return Err(crate::cli_args::usage(
+            "attaching --training-counts to an existing .pgpack preserves its manifest and signature; omit pack-build flags",
+        ));
+    }
+
+    let limits = PackLimits::untrusted_native();
+    let stat = fs::metadata(&parsed.grammar)
+        .map_err(|e| cli_error::bad_request(format!("cannot read {}: {e}", parsed.grammar)))?;
+    if !stat.is_file() {
+        return Err(cli_error::bad_request(format!(
+            "cannot read {}: it is not a regular file",
+            parsed.grammar
+        )));
+    }
+    if stat.len() > limits.version.max_total_bytes {
+        return Err(cli_error::bad_request(format!(
+            "input pack {} ({} bytes) exceeds limit of {} bytes",
+            parsed.grammar,
+            stat.len(),
+            limits.version.max_total_bytes
+        )));
+    }
+    let file = fs::File::open(&parsed.grammar)
+        .map_err(|e| cli_error::bad_request(format!("cannot read {}: {e}", parsed.grammar)))?;
+    let mut existing = Vec::new();
+    file.take(limits.version.max_total_bytes.saturating_add(1))
+        .read_to_end(&mut existing)
+        .map_err(|e| cli_error::bad_request(format!("cannot read {}: {e}", parsed.grammar)))?;
+    if existing.len() as u64 > limits.version.max_total_bytes {
+        return Err(cli_error::bad_request(format!(
+            "input pack {} exceeds limit of {} bytes",
+            parsed.grammar, limits.version.max_total_bytes
+        )));
+    }
+
+    let read = read_pack_with_limits(&existing, limits)
+        .map_err(|e| cli_error::bad_request(format!("invalid input .pgpack: {e}")))?;
+    let stats = read_training_counts(training_path, limits.version.max_training_bytes)?;
+    let bundle = pg_service::decode_pack_bundle(&read, &limits)
+        .map_err(|e| cli_error::bad_request(format!("invalid input .pgpack payload: {e}")))?;
+    let inventory_match = inventory_digest_of(&bundle.grammar).map_err(|e| {
+        cli_error::bad_request(format!(
+            "cannot compute grammar inventory digest for --training-counts: {e}"
+        ))
+    })? == stats.inventory_digest;
+    let semantic_hash = Some(bundle.source.semantic_hash);
+    let training_bytes = encode_bounded_training(
+        &stats,
+        parsed.corpus_name,
+        parsed.corpus_rights,
+        Some(read.manifest.grammar_id.clone()),
+        semantic_hash,
+        limits.version.max_training_bytes,
+    )?;
+    let updated = replace_training_section_v2(&existing, Some(&training_bytes), limits)
+        .map_err(|e| cli_error::bad_request(format!("cannot update TRNG section: {e}")))?;
+    let updated_read = read_pack_with_limits(&updated, limits)
+        .map_err(|e| cli_error::typed("internal", format!("updated .pgpack failed check: {e}")))?;
+    write_atomic(&parsed.out_path, &updated)?;
+
+    if !parsed.json && !inventory_match {
+        crate::surface::notice(
+            "pangloss pack: TRNG inventoryDigest does not match the pack grammar; runtime will report mismatch",
+        );
+    }
+
+    if parsed.json {
+        let summary = json!({
+            "schema": "pangloss.pack",
+            "schemaVersion": 1,
+            "grammarId": updated_read.manifest.grammar_id,
+            "containerVersion": updated_read.container_version,
+            "out": parsed.out_path,
+            "totalBytes": updated.len(),
+            "sections": {
+                "runtimeBytes": updated_read.runtime_payload.len(),
+                "metaBytes": updated_read.meta_payload.as_ref().map_or(0, Vec::len),
+                "screenBytes": updated_read.screen_payload.as_ref().map_or(0, Vec::len),
+                "tier0Bytes": updated_read.tier0_payload.as_ref().map_or(0, Vec::len),
+                "trainingBytes": training_bytes.len(),
+                "compressed": updated_read.runtime_flags & SECTION_FLAG_GZIP != 0
+                    || updated_read.screen_flags & SECTION_FLAG_GZIP != 0,
+            },
+            "hasTextPolicy": updated_read.manifest.text_policy.is_some(),
+            "hasTrainingCounts": true,
+            "trainingInventoryMatch": inventory_match,
+            "signed": updated_read.manifest.signature.is_some(),
+            "signatureState": updated_read.signature_state,
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&summary).expect("pack summary serializes")
+        );
+    }
+
+    Ok(())
+}
+
 pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
     let parsed = parse_args(args)?;
+    if is_pgpack_input(&parsed.grammar) {
+        return attach_training_to_pgpack(parsed);
+    }
+    let limits = PackLimits::untrusted_native();
+    let training_stats = parsed
+        .training_counts
+        .as_deref()
+        .map(|p| read_training_counts(p, limits.version.max_training_bytes))
+        .transpose()?;
     let text_policy_pair = parsed
         .text_policy
         .as_deref()
@@ -515,6 +770,26 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
         None => (None, 0),
     };
 
+    let (training_payload, training_inventory_match) = match training_stats.as_ref() {
+        Some(stats) => {
+            let matches = inventory_digest_of(&loaded.grammar).map_err(|e| {
+                cli_error::bad_request(format!(
+                    "cannot compute grammar inventory digest for --training-counts: {e}"
+                ))
+            })? == stats.inventory_digest;
+            let bytes = encode_bounded_training(
+                stats,
+                parsed.corpus_name,
+                parsed.corpus_rights,
+                Some(grammar_id.clone()),
+                Some(source.semantic_hash.clone()),
+                limits.version.max_training_bytes,
+            )?;
+            (Some(bytes), Some(matches))
+        }
+        None => (None, None),
+    };
+
     let foma_payload: &[u8] = &[];
     let package_fingerprint = fingerprint_v2_hex(
         &runtime_payload,
@@ -571,76 +846,60 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
             screen_payload: screen_payload.as_deref(),
             screen_flags,
             tier0_payload: tier0_payload.as_deref(),
-            training_payload: None,
+            training_payload: training_payload.as_deref(),
         },
     )
     .map_err(|e| cli_error::bad_request(format!("cannot write .pgpack: {e}")))?;
 
     if parsed.compress {
-        pg_pack::read_pack_with_limits(&pack_bytes, pg_pack::PackLimits::untrusted_native())
-            .map_err(|e| {
-                cli_error::bad_request(format!(
-                    "compressed .pgpack fails untrusted_native limits (retry without --compress): {e}"
-                ))
-            })?;
+        read_pack_with_limits(&pack_bytes, limits).map_err(|e| {
+            cli_error::bad_request(format!(
+                "compressed .pgpack fails untrusted_native limits (retry without --compress): {e}"
+            ))
+        })?;
     }
 
-    let out_path = Path::new(&parsed.out_path);
-    let parent = match out_path.parent() {
-        Some(p) if !p.as_os_str().is_empty() => p,
-        _ => Path::new("."),
-    };
-    fs::create_dir_all(parent).map_err(|e| {
-        cli_error::typed(
-            "output_unwritable",
-            format!("cannot create directory {}: {e}", parent.display()),
-        )
-    })?;
-    let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|e| {
-        cli_error::typed(
-            "output_unwritable",
-            format!("cannot create temp file in {}: {e}", parent.display()),
-        )
-    })?;
-    std::io::Write::write_all(&mut tmp, &pack_bytes).map_err(|e| {
-        cli_error::typed(
-            "output_unwritable",
-            format!("cannot write {}: {e}", parsed.out_path),
-        )
-    })?;
-    tmp.persist(out_path).map_err(|e| {
-        cli_error::typed(
-            "output_unwritable",
-            format!("cannot finalize {}: {}", parsed.out_path, e.error),
-        )
-    })?;
+    write_atomic(&parsed.out_path, &pack_bytes)?;
 
     if !parsed.json && screen_status == "refused" {
         crate::surface::notice(
             "pangloss pack: SCRN cascade build was refused; pack written without SCRN",
         );
     }
+    if !parsed.json && training_inventory_match == Some(false) {
+        crate::surface::notice(
+            "pangloss pack: TRNG inventoryDigest does not match the packed grammar; runtime will report mismatch",
+        );
+    }
 
     if parsed.json {
-        let summary = json!({
+        let mut sections = json!({
+            "runtimeBytes": runtime_payload.len(),
+            "metaBytes": meta_payload.len(),
+            "screenBytes": screen_payload.as_ref().map_or(0, Vec::len),
+            "tier0Bytes": tier0_payload.as_ref().map_or(0, Vec::len),
+            "compressed": parsed.compress,
+        });
+        if let Some(trng) = &training_payload {
+            sections["trainingBytes"] = json!(trng.len());
+        }
+        let mut summary = json!({
             "schema": "pangloss.pack",
             "schemaVersion": 1,
             "grammarId": grammar_id,
             "containerVersion": pg_pack::CONTAINER_VERSION,
             "out": parsed.out_path,
             "totalBytes": pack_bytes.len(),
-            "sections": {
-                "runtimeBytes": runtime_payload.len(),
-                "metaBytes": meta_payload.len(),
-                "screenBytes": screen_payload.as_ref().map_or(0, Vec::len),
-                "tier0Bytes": tier0_payload.as_ref().map_or(0, Vec::len),
-                "compressed": parsed.compress,
-            },
+            "sections": sections,
             "tier0Words": tier0_words,
             "screenStatus": screen_status,
             "hasTextPolicy": manifest.text_policy.is_some(),
             "signed": signed,
         });
+        if training_payload.is_some() {
+            summary["hasTrainingCounts"] = json!(true);
+            summary["trainingInventoryMatch"] = json!(training_inventory_match);
+        }
         println!(
             "{}",
             serde_json::to_string_pretty(&summary).expect("pack summary serializes")
