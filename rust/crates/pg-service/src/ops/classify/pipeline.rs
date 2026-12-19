@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 
+use pg_analyzer::intake::{CaseEval, PreparedToken};
 use unicode_normalization::UnicodeNormalization;
 use web_time::Instant;
 
@@ -12,17 +13,13 @@ use super::{
     ClassifyResult, ClassifySource, ClassifyStopReason,
 };
 use crate::bounds::Bounds;
-use crate::non_word_rules::match_non_word;
-use crate::ops::check::{
-    effective_case_eval_for_override, judge_dictionary_with_case_eval, judge_marked_with_case_eval,
-    judge_with_marks_bounded, map_sent_to_raw, rejected, CaseEval, Judged, Verdicts,
-    SCRIPT_CHECK_INCOMPLETE,
-};
 use crate::script::{scan_encoding_defects, Analysis};
 use crate::session::{Session, SpellingSource};
-use crate::text_policy::rewrite::{apply_equivalences, normalize_nfc_with_map, EquivalenceRewrite};
-use crate::text_policy::UnicodeNormalizationPolicy;
-use crate::verdict::Status;
+use crate::verdict::{
+    effective_case_eval_for_override, judge_dictionary_with_case_eval, judge_marked_with_case_eval,
+    judge_with_marks_bounded, prepare_policy_word, rejected, remap_script_evidence, Judged, Status,
+    Verdicts, SCRIPT_CHECK_INCOMPLETE,
+};
 use crate::{Source, UnsegmentableAt};
 
 fn source_from_check(source: Source) -> ClassifySource {
@@ -125,32 +122,14 @@ fn accepted_or_ignored_result(
     }
 }
 
-fn remap_evidence(
-    evidence: &mut ClassifyEvidence,
-    nfc_rw: Option<&EquivalenceRewrite>,
-    eq_rw: Option<&EquivalenceRewrite>,
-) {
-    let has_nfc = nfc_rw.is_some_and(|r| !r.replacements.is_empty());
-    let has_eq = eq_rw.is_some_and(|r| !r.replacements.is_empty());
-    if !has_nfc && !has_eq {
-        return;
-    }
-    if let Some(ua) = &mut evidence.unsegmentable_at {
-        let (char_index, offset) = map_sent_to_raw(ua.char_index, ua.offset, nfc_rw, eq_rw);
-        ua.char_index = char_index;
-        ua.offset = offset;
-    }
-    if let Some(fix) = &mut evidence.fix {
-        for c in &mut fix.changes {
-            c.at = map_sent_to_raw(c.at, 0, nfc_rw, eq_rw).0;
-        }
-    }
-    for l in &mut evidence.foreign_letters {
-        l.at = map_sent_to_raw(l.at, 0, nfc_rw, eq_rw).0;
-    }
-    for l in &mut evidence.out_of_inventory_letters {
-        l.at = map_sent_to_raw(l.at, 0, nfc_rw, eq_rw).0;
-    }
+fn remap_evidence(evidence: &mut ClassifyEvidence, pw: &PreparedToken<'_>) {
+    remap_script_evidence(
+        pw,
+        &mut evidence.unsegmentable_at,
+        &mut evidence.fix,
+        &mut evidence.foreign_letters,
+        &mut evidence.out_of_inventory_letters,
+    );
 }
 
 fn unsegmentable_for(sent: &str, judged: &Judged) -> Option<UnsegmentableAt> {
@@ -196,7 +175,7 @@ pub(super) fn classify_one(
         }
     }
 
-    // Step 2: encoding_defects on raw_word BEFORE non_word_rules, nfc(), and apply_equivalences() (ADR 0024; no NFKC/NFC folding).
+    // Scan encoding defects on raw_word BEFORE normalization, equivalences, and non_word_rules (ADR 0024).
     let defects = scan_encoding_defects(raw_word);
     if !defects.is_empty() {
         return Ok(build_result(
@@ -212,15 +191,25 @@ pub(super) fn classify_one(
         ));
     }
 
-    // Step 3: [non_word_rules] on effective textPolicy (after raw encoding-defect scan per ADR 0024).
+    // Reversible canonical normalization (NFC, never NFKC) & opt-in [normalization].equivalences.
+    let pw = prepare_policy_word(policy_snap, raw_word, &raw_nfd);
+    let sent = pw.sent.as_ref();
+    let applied_equivalences = pw.applied_equivalences();
+    let normalized =
+        (sent != raw_word || !applied_equivalences.is_empty()).then(|| ClassifyNormalized {
+            text: sent.to_string(),
+            applied_equivalences,
+        });
+
+    // Apply [non_word_rules] on prepared token (remapped back to raw caller coordinates per ADR 0024).
     if policy_active && policy_snap.effective.non_word_rules.any_enabled() {
-        if let Some(non_word) = match_non_word(raw_word, &policy_snap.effective.non_word_rules) {
+        if let Some(non_word) = pw.match_non_word(&policy_snap.effective.non_word_rules) {
             return Ok(build_result(
                 ClassifyBucket::NonWord,
                 Some(ClassifySource::Policy),
                 Some(non_word.rule_id.as_str()),
                 primary_lang.map(str::to_string),
-                None,
+                normalized,
                 ClassifyEvidence {
                     matched: Some(non_word.evidence),
                     ..ClassifyEvidence::default()
@@ -229,53 +218,15 @@ pub(super) fn classify_one(
         }
     }
 
-    // Step 4: reversible NFC normalization (with map) & [normalization].equivalences.
-    let nfc_rewrite = if policy_active
-        && policy_snap.effective.normalization.unicode == UnicodeNormalizationPolicy::Nfc
-        && !unicode_normalization::is_nfc(raw_word)
-    {
-        Some(normalize_nfc_with_map(raw_word))
-    } else {
-        None
-    };
-    let unicode_normalized: &str = nfc_rewrite
-        .as_ref()
-        .map_or(raw_word, |rw| rw.rewritten.as_str());
-    let eq_rewrite =
-        if policy_active && !policy_snap.effective.normalization.equivalences.is_empty() {
-            Some(apply_equivalences(
-                unicode_normalized,
-                &policy_snap.effective.normalization.equivalences,
-            ))
-        } else {
-            None
-        };
-    let sent: &str = eq_rewrite
-        .as_ref()
-        .map_or(unicode_normalized, |rw| rw.rewritten.as_str());
-    let mut applied_equivalences: Vec<String> = Vec::new();
-    if let Some(rw) = &eq_rewrite {
-        for rep in &rw.replacements {
-            if !applied_equivalences.contains(&rep.rule_id) {
-                applied_equivalences.push(rep.rule_id.clone());
-            }
-        }
-    }
-    let normalized =
-        (sent != raw_word || !applied_equivalences.is_empty()).then(|| ClassifyNormalized {
-            text: sent.to_string(),
-            applied_equivalences,
-        });
-
-    // Step 5: primary grammar check & script_and_inventory.
-    let word_nfd: String = sent.nfd().collect();
+    // Primary grammar check and script/inventory classification.
+    let word_nfd = pw.nfd.as_ref();
     let call_bounds = call_bounds_for(verdicts.bounds, deadline)?;
     let judged = judge_with_marks_bounded(
         verdicts,
         0,
         primary_lang,
         None,
-        &word_nfd,
+        word_nfd,
         primary_case_eval,
         &call_bounds,
     );
@@ -293,7 +244,7 @@ pub(super) fn classify_one(
             limits: judged.limits,
             ..ClassifyEvidence::default()
         };
-        remap_evidence(&mut evidence, nfc_rewrite.as_ref(), eq_rewrite.as_ref());
+        remap_evidence(&mut evidence, &pw);
         return Ok(build_result(
             ClassifyBucket::Incomplete,
             classify_source,
@@ -317,8 +268,7 @@ pub(super) fn classify_one(
             primary_case_eval,
             verdicts,
             normalized.clone(),
-            nfc_rewrite.as_ref(),
-            eq_rewrite.as_ref(),
+            &pw,
             deadline,
             &mut script_incomplete,
             &mut swapped_mapped,
@@ -338,7 +288,7 @@ pub(super) fn classify_one(
             limits,
             ..ClassifyEvidence::default()
         };
-        remap_evidence(&mut evidence, nfc_rewrite.as_ref(), eq_rewrite.as_ref());
+        remap_evidence(&mut evidence, &pw);
         return Ok(build_result(
             ClassifyBucket::Incomplete,
             classify_source,
@@ -359,7 +309,7 @@ pub(super) fn classify_one(
         contact_order,
         request.case_policy,
         policy_snap,
-        &word_nfd,
+        word_nfd,
         verdicts,
         normalized.clone(),
         deadline,
@@ -369,7 +319,7 @@ pub(super) fn classify_one(
 
     // Step 7: bounded similarity (ONLY on remaining `misspelled` tokens when enabled).
     if sim_budget.enabled {
-        let search_word = swapped_mapped.as_deref().unwrap_or(&word_nfd);
+        let search_word = swapped_mapped.as_deref().unwrap_or(word_nfd);
         if search_word.nfc().count() > crate::ops::suggest::MAX_WORD_CHARS {
             return Ok(build_result(
                 ClassifyBucket::Unknown,
@@ -401,7 +351,7 @@ pub(super) fn classify_one(
             session,
             verdicts,
             primary_lang,
-            &word_nfd,
+            word_nfd,
             search_word,
             sim_budget.max_candidates,
             sim_budget.max_results,
@@ -441,8 +391,7 @@ fn classify_script(
     primary_case_eval: CaseEval<'_>,
     verdicts: &mut Verdicts<'_>,
     normalized: Option<ClassifyNormalized>,
-    nfc_rw: Option<&EquivalenceRewrite>,
-    eq_rw: Option<&EquivalenceRewrite>,
+    pw: &PreparedToken<'_>,
     deadline: Option<Instant>,
     script_incomplete: &mut bool,
     swapped_mapped: &mut Option<String>,
@@ -468,7 +417,7 @@ fn classify_script(
                 fix: Some(analysis.clone().into_fix()),
                 ..ClassifyEvidence::default()
             };
-            remap_evidence(&mut evidence, nfc_rw, eq_rw);
+            remap_evidence(&mut evidence, pw);
             return Ok(Some(build_result(
                 ClassifyBucket::WrongScript,
                 Some(source),
@@ -491,7 +440,7 @@ fn classify_script(
             foreign_letters: analysis.unmapped.clone(),
             ..ClassifyEvidence::default()
         };
-        remap_evidence(&mut evidence, nfc_rw, eq_rw);
+        remap_evidence(&mut evidence, pw);
         return Ok(Some(build_result(
             ClassifyBucket::OtherScript,
             Some(ClassifySource::Grammar),
@@ -507,7 +456,7 @@ fn classify_script(
             foreign_letters: analysis.unmapped.clone(),
             ..ClassifyEvidence::default()
         };
-        remap_evidence(&mut evidence, nfc_rw, eq_rw);
+        remap_evidence(&mut evidence, pw);
         return Ok(Some(build_result(
             ClassifyBucket::MixedScript,
             Some(ClassifySource::Grammar),
@@ -524,7 +473,7 @@ fn classify_script(
             unsegmentable_at: unsegmentable_for(sent, judged),
             ..ClassifyEvidence::default()
         };
-        remap_evidence(&mut evidence, nfc_rw, eq_rw);
+        remap_evidence(&mut evidence, pw);
         return Ok(Some(build_result(
             ClassifyBucket::OutOfInventory,
             Some(ClassifySource::Grammar),

@@ -12,6 +12,7 @@ use std::sync::Arc;
 use serde::Serialize;
 
 use crate::non_word_rules::NonWordRules;
+pub use pg_analyzer::rewrite::{EquivalenceRule, PolicyCasePolicy, UnicodeNormalizationPolicy};
 
 /// The `format` string required by every `pangloss-text-policy/v1` document.
 pub const TEXT_POLICY_FORMAT: &str = "pangloss-text-policy/v1";
@@ -32,39 +33,6 @@ pub enum PolicyOrigin {
     Pgpack,
     Workspace,
     Request,
-}
-
-/// Unicode normalization applied to tokens before equivalence rewriting.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "kebab-case")]
-pub enum UnicodeNormalizationPolicy {
-    #[default]
-    Nfc,
-    None,
-}
-
-/// Case handling policy declared in `[normalization]`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "kebab-case")]
-pub enum PolicyCasePolicy {
-    #[default]
-    Preserve,
-    CaseInsensitive,
-    TitleCase,
-}
-
-/// One ordered equivalence rewrite rule in `[normalization].equivalences`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct EquivalenceRule {
-    pub id: String,
-    pub from: String,
-    pub to: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
 }
 
 /// Informational `[pack]` provenance metadata (PanGloss never fetches URLs).
