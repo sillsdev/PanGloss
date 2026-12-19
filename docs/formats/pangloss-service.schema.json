@@ -1261,6 +1261,7 @@
           "type": "array"
         },
         "similaritySkipped": {
+          "description": "Explicit reason similarity was skipped (`\"max_similarity_words\"` or `\"word_too_long\"`).",
           "type": [
             "string",
             "null"
@@ -5504,7 +5505,7 @@
             },
             "timeoutMs": {
               "default": null,
-              "description": "Optional whole-request wall-clock deadline in milliseconds (must be >= 1).",
+              "description": "Optional whole-request wall-clock deadline in milliseconds (1..=600000).",
               "format": "uint64",
               "minimum": 0,
               "type": [

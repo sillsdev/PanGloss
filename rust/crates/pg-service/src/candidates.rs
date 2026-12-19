@@ -831,6 +831,11 @@ impl<'a> Tier2<'a> {
             alphabet,
         }
     }
+
+    #[cfg(all(test, feature = "screen"))]
+    pub(crate) fn parents_expanded(&self) -> usize {
+        self.next
+    }
 }
 
 impl Iterator for Tier2<'_> {

@@ -116,6 +116,8 @@ fn classify_rejects_invalid_requests_with_bad_request() {
         json!({"words": ["vem"], "similarity": {"enabled": true, "maxResults": 0}}),
         json!({"words": ["vem"], "similarity": {"enabled": true, "maxResults": 21}}),
         json!({"words": ["vem"], "timeoutMs": 0}),
+        json!({"words": ["vem"], "timeoutMs": 600_001}),
+        json!({"words": ["vem"], "timeoutMs": u64::MAX}),
         json!({"words": ["vem"], "unknownField": true}),
         json!({"words": ["vem"], "similarity": {"enabled": false, "unknownField": true}}),
     ] {
@@ -344,12 +346,37 @@ all_caps = true
     assert_eq!(r[13]["source"], "grammar");
     assert!(r[13].get("evidence").is_none(), "{}", r[13]);
 
-    // Summary check: all 12 buckets present!
+    // Summary check: all 12 buckets present in pipeline-precedence enum order (not alphabetical).
     let summary = &reply["summary"];
     assert_eq!(summary["totalTokens"], 14);
     assert_eq!(summary["totalTypes"], 14);
     assert_eq!(summary["processedTokens"], 14);
     assert_eq!(summary["processedTypes"], 14);
+    let bucket_order: Vec<&str> = summary["buckets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["bucket"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        bucket_order,
+        vec![
+            "accepted",
+            "accepted",
+            "accepted",
+            "ignored",
+            "non-word",
+            "encoding-defect",
+            "other-script",
+            "wrong-script",
+            "mixed-script",
+            "out-of-inventory",
+            "other-language",
+            "likely-typo",
+            "incomplete",
+            "unknown",
+        ]
+    );
 }
 
 #[test]
@@ -855,4 +882,131 @@ to = "t"
         r[4]["evidence"]["unsegmentableAt"],
         json!({"charIndex": 2, "offset": 3})
     );
+}
+
+#[test]
+fn classify_encoding_defects_precede_non_word_rules() {
+    let session = trace_session(&["qaa"], &["t", "y", "a"]);
+    let policy = r#"
+format = "pangloss-text-policy/v1"
+
+[non_word_rules]
+no_letter = true
+"#;
+    let tp = ask_full(
+        &session,
+        None,
+        &CancelToken::new(),
+        "textPolicy",
+        json!({"document": policy}),
+    );
+    assert_eq!(tp["type"], "result", "{tp}");
+
+    let reply = ask(
+        &session,
+        json!({"words": ["\u{FFFD}", "\u{0007}", "123\u{FFFD}", "123"]}),
+    );
+    let r = reply["results"].as_array().unwrap();
+    assert_eq!(r[0]["bucket"], "encoding-defect", "{}", r[0]);
+    assert_eq!(
+        r[0]["evidence"]["encodingDefects"][0]["kind"],
+        "replacement-char"
+    );
+    assert_eq!(r[1]["bucket"], "encoding-defect", "{}", r[1]);
+    assert_eq!(
+        r[1]["evidence"]["encodingDefects"][0]["kind"],
+        "control-char"
+    );
+    assert_eq!(r[2]["bucket"], "encoding-defect", "{}", r[2]);
+    assert_eq!(r[2]["evidence"]["encodingDefects"][0]["at"], 3);
+    assert_eq!(
+        r[2]["evidence"]["encodingDefects"][0]["kind"],
+        "replacement-char"
+    );
+    // Pure digits without any encoding defect still classify as non-word.
+    assert_eq!(r[3]["bucket"], "non-word", "{}", r[3]);
+    assert_eq!(r[3]["ruleId"], "policy.no-letter");
+}
+
+#[test]
+fn classify_skips_similarity_for_words_over_max_word_chars_without_spending_budget() {
+    let session = trace_session(&["qaa"], &["t", "a", "y"]);
+    let long_word = "t".repeat(pg_service::ops::suggest::MAX_WORD_CHARS + 1);
+    let reply = ask(
+        &session,
+        json!({
+            "words": [long_word, "taf"],
+            "similarity": {
+                "enabled": true,
+                "maxSimilarityWords": 1,
+                "maxCandidates": 256,
+                "maxResults": 3
+            }
+        }),
+    );
+    let r = reply["results"].as_array().unwrap();
+    assert_eq!(r[0]["bucket"], "unknown", "{}", r[0]);
+    assert_eq!(r[0]["evidence"]["similaritySkipped"], "word_too_long");
+    // The over-long word must NOT consume maxSimilarityWords=1, so "taf" still finds "tay".
+    assert_eq!(r[1]["bucket"], "likely-typo", "{}", r[1]);
+    assert!(r[1]["evidence"]["nearMisses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|nm| nm["word"] == "tay" && nm["distance"] == 1));
+}
+
+#[test]
+fn classify_fieldworks_rejected_skips_script_and_preserves_source() {
+    let session = trace_session(&["qaa"], &["t", "a", "y"]);
+    let long_rejected = "t".repeat(pg_service::ops::suggest::MAX_WORD_CHARS + 1);
+    let marks = SpellingMarks::bind(
+        &session,
+        vec![MarksDocument::from_marks(
+            "qaa",
+            None,
+            [
+                ("t\u{0430}y", SpellingMark::Rejected),
+                ("\u{03bb}\u{03bf}\u{03b3}", SpellingMark::Rejected),
+                (long_rejected.as_str(), SpellingMark::Rejected),
+            ],
+        )],
+    )
+    .unwrap();
+
+    // Without similarity, FieldWorks rejections skip classify_script and keep source "fieldworks".
+    let reply = ask_full(
+        &session,
+        Some(&marks),
+        &CancelToken::new(),
+        "classify",
+        json!({
+            "words": ["t\u{0430}y", "\u{03bb}\u{03bf}\u{03b3}", long_rejected]
+        }),
+    );
+    let r = reply["results"].as_array().unwrap();
+    for (idx, item) in r.iter().enumerate() {
+        assert_eq!(item["bucket"], "unknown", "word {idx}: {item}");
+        assert_eq!(item["source"], "fieldworks", "word {idx}: {item}");
+        assert!(item.get("ruleId").is_none(), "word {idx}: {item}");
+        assert!(item.get("evidence").is_none(), "word {idx}: {item}");
+    }
+
+    // With similarity enabled, skipped over-long FieldWorks rejections also preserve source "fieldworks".
+    let with_sim = ask_full(
+        &session,
+        Some(&marks),
+        &CancelToken::new(),
+        "classify",
+        json!({
+            "words": ["\u{03bb}\u{03bf}\u{03b3}", long_rejected],
+            "similarity": {"enabled": true}
+        }),
+    );
+    let rs = with_sim["results"].as_array().unwrap();
+    assert_eq!(rs[0]["bucket"], "unknown", "{}", rs[0]);
+    assert_eq!(rs[0]["source"], "fieldworks", "{}", rs[0]);
+    assert_eq!(rs[1]["bucket"], "unknown", "{}", rs[1]);
+    assert_eq!(rs[1]["source"], "fieldworks", "{}", rs[1]);
+    assert_eq!(rs[1]["evidence"]["similaritySkipped"], "word_too_long");
 }

@@ -406,7 +406,7 @@ export type Request =
        */
       similarity?: ClassifySimilarityOptions | null;
       /**
-       * Optional whole-request wall-clock deadline in milliseconds (must be >= 1).
+       * Optional whole-request wall-clock deadline in milliseconds (1..=600000).
        */
       timeoutMs?: number | null;
       /**
@@ -2730,6 +2730,9 @@ export interface ClassifyEvidence {
   matched?: NonWordEvidence | null;
   nearMisses?: ClassifyNearMiss[];
   outOfInventoryLetters?: ForeignLetter[];
+  /**
+   * Explicit reason similarity was skipped (`"max_similarity_words"` or `"word_too_long"`).
+   */
   similaritySkipped?: string | null;
   unsegmentableAt?: UnsegmentableAt | null;
 }

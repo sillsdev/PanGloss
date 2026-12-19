@@ -1474,6 +1474,7 @@
                   "maxCandidates": 256,
                   "maxResults": 20,
                   "maxSimilarityWords": 2000,
+                  "timeoutMs": 600000,
                   "words": 65536
                 },
                 "readOnly": true,

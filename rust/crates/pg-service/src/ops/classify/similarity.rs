@@ -1,7 +1,8 @@
-//! Bounded similarity search for `classify`: reuses `suggest` candidates, `CostedTier2`, and FST screen prefiltering.
+//! Bounded similarity search for `classify`: reuses `suggest` candidates, lazy `Tier2`, and FST screen prefiltering.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use unicode_normalization::UnicodeNormalization;
 use web_time::{Duration, Instant};
@@ -12,16 +13,23 @@ use super::{
 };
 use crate::bounds::Bounds;
 use crate::candidates::{self, Alphabet, Candidate, Kind};
-use crate::cost_table::{self, CostTable};
+use crate::cost_table;
 use crate::ops::check::{never_offered, Verdicts};
-use crate::ops::suggest::alphabet_of_slot;
+use crate::ops::suggest::{alphabet_of_slot, MAX_WORD_CHARS};
 use crate::ops::suggest_screen::{screen_rejects_words, screen_state_of, ScreenState};
 use crate::ops::suggest_words;
+use crate::ranking::{SignalStore, WeightedLinearScorer};
 use crate::session::Session;
 use crate::suggest_weights::SuggestWeights;
 use crate::verdict::Status;
 
 const CHUNK: usize = 64;
+/// Default wall-clock cap for each ball-filter build when `timeoutMs` is omitted.
+#[cfg(feature = "screen")]
+const DEFAULT_BALL_BUDGET: Duration = Duration::from_millis(500);
+/// Hard cap on unique edit-2 candidates inspected per rejected type (prevents spinning when the screen rejects everything).
+#[cfg(feature = "screen")]
+const MAX_TIER2_CANDIDATES: usize = 65_536;
 
 /// Per-request budget tracking unique eligible rejected types evaluated via similarity.
 pub(super) struct SimilarityBudget {
@@ -204,7 +212,12 @@ impl<'a, 'v> SearchCtx<'a, 'v> {
             return Ok(None);
         }
         let budget = match self.remaining() {
-            Some(rem) => cap_budget.min(rem),
+            Some(rem) => {
+                if rem.is_zero() {
+                    return Err(ClassifyStopReason::TimedOut);
+                }
+                cap_budget.min(rem)
+            }
             None => cap_budget,
         };
         let Some(outcome) = super::super::suggest_screen::ball_filter_for_words(
@@ -263,6 +276,9 @@ pub(super) fn find_near_misses(
     ctx.check_stop()?;
 
     let alphabet = alphabet_of_slot(session, 0);
+    if search_word_nfd.nfc().count() > MAX_WORD_CHARS {
+        return Ok(Vec::new());
+    }
     let (tier0, _) = candidates::tier0(search_word_nfd, &alphabet);
     let mut seen: HashSet<String> = tier0.iter().map(|c| c.word.clone()).collect();
     seen.insert(search_word_nfd.to_string());
@@ -276,12 +292,11 @@ pub(super) fn find_near_misses(
     )?;
 
     // Tier 1: edit-1 candidates (distance 1).
-    let flat = CostTable::flat([cost_table::UNIT; 4]);
-    let mut seen_tier1 = seen.clone();
+    let mut seen_tier1 = seen;
     let edit1_words = candidates::tier1(search_word_nfd, &alphabet, &mut seen_tier1);
     if !ctx.done() && !edit1_words.is_empty() {
         #[cfg(feature = "screen")]
-        let ball1 = ctx.ball_filter(search_word_nfd, &alphabet, 1, Duration::from_secs(2))?;
+        let ball1 = ctx.ball_filter(search_word_nfd, &alphabet, 1, DEFAULT_BALL_BUDGET)?;
         let tier1_candidates = edit1_words.iter().cloned().map(|word| Candidate {
             word,
             kind: Kind::Edit,
@@ -295,26 +310,31 @@ pub(super) fn find_near_misses(
         )?;
     }
 
-    // Tier 2: lazy best-first edit-2 via CostedTier2 (only when screen == Used).
+    // Tier 2: genuinely lazy one-parent-at-a-time edit-2 via `candidates::Tier2` (only when screen == Used).
     if max_edits >= 2 && !ctx.done() && !edit1_words.is_empty() {
         run_tier2(
             &mut ctx,
             search_word_nfd,
             &alphabet,
-            &flat,
-            &seen,
+            seen_tier1,
             &edit1_words,
         )?;
     }
 
     // Merge vouched words (wordLists accepted / fieldworks correct) within max_edits.
-    let weights = SuggestWeights::default_weights();
-    let (vouched, _) = suggest_words::scan(
+    ctx.check_stop()?;
+    let scorer = WeightedLinearScorer::new(Arc::clone(SuggestWeights::default_weights()));
+    let signals = SignalStore::empty()
+        .with_word_lists(Some(ctx.verdicts.bounds.lists()))
+        .with_spelling_marks(Some(ctx.verdicts.bounds.marks()));
+    let (vouched, _) = suggest_words::scan_until(
         ctx.verdicts.bounds,
         primary_lang,
         search_word_nfd,
         max_edits,
-        weights,
+        &scorer,
+        &signals,
+        ctx.deadline,
     );
     ctx.check_stop()?;
     for item in vouched {
@@ -345,40 +365,47 @@ fn run_tier2(
     ctx: &mut SearchCtx<'_, '_>,
     search_word_nfd: &str,
     alphabet: &Alphabet,
-    flat: &CostTable,
-    seen: &HashSet<String>,
+    seen: HashSet<String>,
     edit1_words: &[String],
 ) -> Result<(), ClassifyStopReason> {
-    let ball2 = ctx.ball_filter(search_word_nfd, alphabet, 2, Duration::from_secs(2))?;
-    let one: HashMap<String, u64> = edit1_words
-        .iter()
-        .map(|w| (w.clone(), cost_table::UNIT))
-        .collect();
-    let parents: Vec<(String, u64)> = edit1_words
-        .iter()
-        .map(|w| (w.clone(), cost_table::UNIT))
-        .collect();
-    let bounds = ctx.verdicts.bounds;
-    let deadline = ctx.deadline;
-    let mut stop = || bounds.is_cancelled() || deadline.is_some_and(|dl| Instant::now() >= dl);
-    let mut tier2 = candidates::CostedTier2::new(
-        alphabet,
-        flat,
-        seen,
-        one,
-        parents,
-        None,
-        candidates::MAX_COSTED_CANDIDATES,
-        Some(candidates::MAX_COSTED_CANDIDATES as u64),
-        &mut stop,
-    );
-    while !ctx.done() && tier2.peek_has_next() {
+    let ball2 = ctx.ball_filter(search_word_nfd, alphabet, 2, DEFAULT_BALL_BUDGET)?;
+    let mut tier2 = candidates::Tier2::new(edit1_words, alphabet, seen);
+    let mut inspected = 0usize;
+    run_lazy_tier2(
+        ctx,
+        &mut tier2,
+        &mut inspected,
+        MAX_TIER2_CANDIDATES,
+        ball2.as_ref(),
+    )
+}
+
+#[cfg(feature = "screen")]
+fn run_lazy_tier2(
+    ctx: &mut SearchCtx<'_, '_>,
+    tier2: &mut candidates::Tier2<'_>,
+    inspected: &mut usize,
+    max_tier2_candidates: usize,
+    ball: Option<&crate::screen::BallFilter>,
+) -> Result<(), ClassifyStopReason> {
+    while !ctx.done() && *inspected < max_tier2_candidates {
         ctx.check_stop()?;
-        let chunk: Vec<Candidate> = tier2.by_ref().take(CHUNK).collect();
+        let take = CHUNK.min(max_tier2_candidates - *inspected);
+        let chunk: Vec<Candidate> = tier2
+            .by_ref()
+            .take(take)
+            .map(|word| Candidate {
+                word,
+                kind: Kind::Edit,
+                edits: 2,
+                cost: 2 * cost_table::UNIT,
+            })
+            .collect();
         if chunk.is_empty() {
             break;
         }
-        let rejected = ctx.screen_chunk(&chunk, ball2.as_ref());
+        *inspected += chunk.len();
+        let rejected = ctx.screen_chunk(&chunk, ball);
         for (idx, candidate) in chunk.iter().enumerate() {
             if ctx.done() {
                 break;
@@ -398,9 +425,109 @@ fn run_tier2(
     _ctx: &mut SearchCtx<'_, '_>,
     _search_word_nfd: &str,
     _alphabet: &Alphabet,
-    _flat: &CostTable,
-    _seen: &HashSet<String>,
+    _seen: HashSet<String>,
     _edit1_words: &[String],
 ) -> Result<(), ClassifyStopReason> {
     Ok(())
+}
+
+#[cfg(all(test, feature = "screen"))]
+mod tests {
+    use super::*;
+    use crate::bounds::CancelToken;
+    use crate::rich_trace::TraceMetadata;
+    use crate::{GrammarSource, LoadReport};
+    use pg_parse::EngineConfig;
+
+    fn test_session() -> Session {
+        const TRACE_XML: &str = include_str!("../../../../pg-parse/tests/data/trace-family.xml");
+        let grammar = Arc::new(pg_grammar::load(TRACE_XML).expect("trace grammar loads"));
+        Session::open(
+            grammar,
+            GrammarSource {
+                semantic_hash: "aa".repeat(32),
+                writing_system_digest: Some("bb".repeat(32)),
+            },
+            EngineConfig::cli().with_work_cap(5_000_000),
+            LoadReport {
+                metadata: TraceMetadata {
+                    vernacular_writing_systems: vec!["qaa".into()],
+                    ..TraceMetadata::default()
+                },
+                ..LoadReport::default()
+            },
+        )
+    }
+
+    #[test]
+    fn lazy_tier2_stops_at_candidate_budget_without_expanding_all_parents() {
+        let session = test_session();
+        let cancel = CancelToken::new();
+        let bounds = Bounds::unbounded(&cancel);
+        let mut verdicts = Verdicts::new(&session, &bounds);
+        let alphabet = Alphabet::new(["a", "b", "c", "d", "e", "f"]);
+        let mut seen = HashSet::new();
+        let parents = candidates::tier1("abcdef", &alphabet, &mut seen);
+        assert!(parents.len() > 20, "need enough parents to prove laziness");
+
+        let mut tier2 = candidates::Tier2::new(&parents, &alphabet, seen);
+        let mut ctx = SearchCtx {
+            session: &session,
+            verdicts: &mut verdicts,
+            primary_lang: Some("qaa"),
+            screen_state: ScreenState::Absent,
+            max_candidates: 256,
+            max_results: 20,
+            deadline: None,
+            verified: 0,
+            found: HashMap::new(),
+            self_nfc: "abcdef".to_string(),
+        };
+        let mut inspected = 0usize;
+        run_lazy_tier2(&mut ctx, &mut tier2, &mut inspected, CHUNK, None).unwrap();
+
+        assert_eq!(inspected, CHUNK);
+        assert!(
+            tier2.parents_expanded() < parents.len(),
+            "expected lazy expansion, expanded {} of {} parents",
+            tier2.parents_expanded(),
+            parents.len()
+        );
+    }
+
+    #[test]
+    fn lazy_tier2_stops_immediately_when_deadline_expired() {
+        let session = test_session();
+        let cancel = CancelToken::new();
+        let bounds = Bounds::unbounded(&cancel);
+        let mut verdicts = Verdicts::new(&session, &bounds);
+        let alphabet = Alphabet::new(["a", "b", "c", "d"]);
+        let mut seen = HashSet::new();
+        let parents = candidates::tier1("abcd", &alphabet, &mut seen);
+        let mut tier2 = candidates::Tier2::new(&parents, &alphabet, seen);
+        let mut ctx = SearchCtx {
+            session: &session,
+            verdicts: &mut verdicts,
+            primary_lang: Some("qaa"),
+            screen_state: ScreenState::Absent,
+            max_candidates: 256,
+            max_results: 20,
+            deadline: Some(Instant::now()),
+            verified: 0,
+            found: HashMap::new(),
+            self_nfc: "abcd".to_string(),
+        };
+        let mut inspected = 0usize;
+        let err = run_lazy_tier2(
+            &mut ctx,
+            &mut tier2,
+            &mut inspected,
+            MAX_TIER2_CANDIDATES,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(err, ClassifyStopReason::TimedOut);
+        assert_eq!(inspected, 0);
+        assert_eq!(tier2.parents_expanded(), 0);
+    }
 }

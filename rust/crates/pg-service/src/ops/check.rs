@@ -694,7 +694,7 @@ pub(super) fn judge_with_marks(
         verdicts,
         slot_idx,
         language,
-        marked,
+        Some(marked),
         word,
         case_eval,
         verdicts.bounds,
@@ -705,7 +705,7 @@ pub(super) fn judge_with_marks_bounded(
     verdicts: &mut Verdicts<'_>,
     slot_idx: usize,
     language: Option<&str>,
-    marked: &mut HashSet<(Option<usize>, String)>,
+    marked: Option<&mut HashSet<(Option<usize>, String)>>,
     word: &str,
     case_eval: CaseEval<'_>,
     call_bounds: &Bounds,
@@ -719,7 +719,7 @@ pub(super) fn judge_with_marks_bounded(
         word,
         case_eval,
     );
-    if !hit.is_empty() {
+    if let Some(marked) = marked {
         for w in hit {
             marked.insert((Some(slot_idx), w));
         }

@@ -43,6 +43,8 @@ pub const MAX_CANDIDATES: usize = 256;
 pub const DEFAULT_MAX_RESULTS: usize = 5;
 /// Hard cap on `similarity.maxResults`.
 pub const MAX_RESULTS: usize = 20;
+/// Hard cap on `timeoutMs`.
+pub const MAX_TIMEOUT_MS: u64 = crate::bounds::MAX_WORD_TIMEOUT_MS;
 
 /// Options controlling bounded similarity fallback on remaining `misspelled` tokens.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -82,7 +84,7 @@ pub struct ClassifyRequest {
     /// Optional bounded similarity search settings for remaining `misspelled` tokens.
     #[serde(default)]
     pub similarity: Option<ClassifySimilarityOptions>,
-    /// Optional whole-request wall-clock deadline in milliseconds (must be >= 1).
+    /// Optional whole-request wall-clock deadline in milliseconds (1..=600000).
     #[serde(default)]
     pub timeout_ms: Option<u64>,
 }
@@ -128,8 +130,12 @@ impl OpRequest for ClassifyRequest {
             )?;
             validate_range("similarity.maxResults", sim.max_results, MAX_RESULTS)?;
         }
-        if self.timeout_ms == Some(0) {
-            return Err("\"timeoutMs\" must be at least 1".to_string());
+        if let Some(ms) = self.timeout_ms {
+            if ms == 0 || ms > MAX_TIMEOUT_MS {
+                return Err(format!(
+                    "\"timeoutMs\" must be an integer from 1 to {MAX_TIMEOUT_MS}"
+                ));
+            }
         }
         Ok(())
     }
@@ -216,6 +222,7 @@ pub struct ClassifyEvidence {
     pub limits: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub near_misses: Vec<ClassifyNearMiss>,
+    /// Explicit reason similarity was skipped (`"max_similarity_words"` or `"word_too_long"`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub similarity_skipped: Option<String>,
 }
@@ -321,6 +328,7 @@ pub fn describe() -> Value {
             "maxSimilarityWords": MAX_SIMILARITY_WORDS,
             "maxCandidates": MAX_CANDIDATES,
             "maxResults": MAX_RESULTS,
+            "timeoutMs": MAX_TIMEOUT_MS,
         },
         "defaults": {
             "includeSummary": false,
@@ -353,9 +361,8 @@ pub(crate) fn run(
 ) -> Result<ClassifyAnswer, ErrorBody> {
     let deadline = request
         .timeout_ms
-        .map(|ms| Instant::now() + Duration::from_millis(ms));
+        .and_then(|ms| Instant::now().checked_add(Duration::from_millis(ms)));
     let mut verdicts = Verdicts::new(session, bounds);
-    let mut marked: HashSet<(Option<usize>, String)> = HashSet::new();
     let mut seen: HashMap<&str, ClassifyResult> = HashMap::new();
     let mut results = Vec::with_capacity(request.words.len());
     let mut stop_reason = None;
@@ -375,7 +382,6 @@ pub(crate) fn run(
             request,
             raw_word,
             &mut verdicts,
-            &mut marked,
             &mut sim_state,
             deadline,
         ) {
