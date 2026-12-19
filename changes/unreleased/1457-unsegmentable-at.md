@@ -1,1 +1,0 @@
-- Expose `unsegmentableAt` (`{ charIndex, offset }` in the word as sent) additively when segmentation stops across `serve parse` (`SKIPPED` and `traceDetails` `search`), `batch --analyses` (`invalidShape`), `screen` (`shape.invalid`), `serve check` (`incomplete` with `invalid_shape`), and `why-not` (`word_not_segmentable`) (#1457)
