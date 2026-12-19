@@ -785,6 +785,8 @@ dependencies = [
  "sha2",
  "spellbook",
  "unicode-normalization",
+ "unicode-script",
+ "unicode-security",
 ]
 
 [[package]]

@@ -3,8 +3,11 @@
 mod alternatives;
 mod detect;
 mod dictionary;
+pub mod non_word_rules;
 mod occurrence;
 mod profile;
+pub mod rewrite;
+pub mod script;
 mod segment;
 mod statistics;
 mod text;
@@ -15,6 +18,19 @@ pub use detect::{
     MIN_NGRAM_CHARS, MIN_NGRAM_COVERAGE_PERCENT, MIN_NGRAM_MARGIN_PERCENT,
 };
 pub use dictionary::{DictionaryIdentity, DictionaryPack};
+pub use non_word_rules::{
+    match_non_word, NonWordEvidence, NonWordMatch, NonWordRuleId, NonWordRules,
+};
+pub use rewrite::{
+    apply_equivalences, is_title_case, lowercase_for_locale, map_sent_to_raw,
+    nfc_decomposed_defect_at, normalize_nfc_with_map, normalize_nfd, EquivalenceReplacement,
+    EquivalenceRewrite, EquivalenceRule, PolicyCasePolicy, UnicodeNormalizationPolicy,
+};
+pub use script::{
+    foreign_if_wholly_other_script, scan_encoding_defects, scripts_from_bcp47,
+    Analysis as ScriptAnalysis, EncodingDefect, EncodingDefectKind, ForeignLetter,
+    Inventory as ScriptInventory, ScriptChange, ScriptFix,
+};
 pub use segment::{
     is_word_forming, joins_words, scan_runs, segment_words, Joining, HYPHENS, JOINERS,
 };
