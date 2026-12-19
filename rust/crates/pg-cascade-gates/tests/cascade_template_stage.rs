@@ -375,7 +375,284 @@ fn a_partial_root_and_a_partial_rule_beside_a_three_slot_template_lose_nothing()
         );
         for x in [partial_root, partial_rule, partial_pool_rule] {
             assert!(binds(&x));
-            check_xml(x, required, &["ta", "ka"], 3);
+            let (analysed, _, _) = check_xml(x, required, &["ta", "ka"], 3);
+            assert!(analysed >= 4, "{analysed}");
         }
     }
+}
+
+/// Checks individual wordforms against both HC and the staged screen (`required_slots: true` vs `false`).
+fn screen_one(x: &str, required: bool, word: &str) -> Screened {
+    let grammar = pg_grammar::load(x).unwrap_or_else(|e| panic!("{e}\n{x}"));
+    let mut meter = BuildMeter::default_limits();
+    let (layers, _) = build_cascade_staged(
+        &grammar,
+        false,
+        &mut meter,
+        FOMA_BUILD_UNITS,
+        OpCaps::SCREEN,
+        Some(TemplateStage {
+            required_slots: required,
+        }),
+    )
+    .expect("staged builds");
+    let mut screen = screen_of(&layers);
+    let tokens: Vec<u32> = word.chars().map(|c| layers.char_ids[&c]).collect();
+    screen.screen(&tokens)
+}
+
+#[test]
+fn partial_root_and_partial_affix_escape_required_slot_final_template_with_zero_false_nos() {
+    // Partial root `e0` (`ta`), non-partial `e1` (`ka`), partial pool rule `mr3` (`a`), required slot `s`.
+    let mut s = stratum(
+        "unordered",
+        vec![
+            slot_rule("", "k"),
+            slot_rule("", "s"),
+            slot_rule("", "m"),
+            list_rule("", "a"),
+        ],
+        three_slots(),
+    );
+    s.entries = vec!["ta", "ka"];
+    let base = xml(&[s]);
+    let partial_root_xml = base.replacen(
+        "<LexicalEntry id=\"e0\" ",
+        "<LexicalEntry id=\"e0\" partial=\"true\" ",
+        1,
+    );
+    assert!(binds(&partial_root_xml));
+    let (analysed, plain, staged) = check_xml(partial_root_xml.clone(), true, &["ta", "ka"], 3);
+    assert!(
+        analysed >= 6 && staged < plain,
+        "{analysed} {plain} {staged}"
+    );
+    // Partial root `ta` escapes the required-slot final template:
+    assert_eq!(screen_one(&partial_root_xml, true, "ta"), Screened::Yes);
+    assert_eq!(screen_one(&partial_root_xml, true, "taa"), Screened::Yes);
+    // Non-partial `ka` missing required slot `s` with optional `k` is rejected when `required_slots: true`:
+    assert_eq!(screen_one(&partial_root_xml, false, "kak"), Screened::Yes);
+    assert_eq!(screen_one(&partial_root_xml, true, "kak"), Screened::No);
+
+    // Non-partial root `ka`, partial affix `mr3` (`-a`) in pool:
+    let partial_affix_xml = base.replacen(
+        "<MorphologicalRule id=\"mr3\" ",
+        "<MorphologicalRule id=\"mr3\" partial=\"true\" ",
+        1,
+    );
+    assert!(binds(&partial_affix_xml));
+    let (analysed, plain, staged) = check_xml(partial_affix_xml.clone(), true, &["ta", "ka"], 3);
+    assert!(
+        analysed >= 6 && staged < plain,
+        "{analysed} {plain} {staged}"
+    );
+    assert_eq!(screen_one(&partial_affix_xml, true, "taa"), Screened::Yes);
+    assert_eq!(screen_one(&partial_affix_xml, true, "tasa"), Screened::Yes);
+}
+
+#[test]
+fn non_final_template_and_two_templates_on_same_pos_lose_nothing_under_required_slots() {
+    // Non-final 3-slot template in stratum 0 (non-blocking) + pool rule `a` in stratum 1.
+    let s0 = stratum(
+        "unordered",
+        vec![slot_rule("", "k"), slot_rule("", "s"), slot_rule("", "m")],
+        vec![t(
+            false,
+            vec![(true, vec![0]), (false, vec![1]), (true, vec![2])],
+        )],
+    );
+    let s1 = stratum("unordered", vec![list_rule("", "a")], vec![]);
+    let two_strata_xml = xml(&[s0, s1]);
+    assert!(binds(&two_strata_xml));
+    let (analysed, plain, staged) = check_xml(two_strata_xml.clone(), true, &["ta"], 3);
+    assert!(
+        analysed >= 4 && staged < plain,
+        "{analysed} {plain} {staged}"
+    );
+    assert_eq!(screen_one(&two_strata_xml, true, "ta"), Screened::Yes);
+
+    let one_stratum = stratum(
+        "unordered",
+        vec![
+            slot_rule("", "k"),
+            slot_rule("", "s"),
+            slot_rule("", "m"),
+            list_rule("", "a"),
+        ],
+        vec![t(
+            false,
+            vec![(true, vec![0]), (false, vec![1]), (true, vec![2])],
+        )],
+    );
+    let one_stratum_xml = xml(&[one_stratum])
+        .replacen(
+            "<PartOfSpeech id=\"posV\"><Name>v</Name></PartOfSpeech>",
+            "<PartOfSpeech id=\"posV\"><Name>v</Name></PartOfSpeech><PartOfSpeech id=\"posN\"><Name>n</Name></PartOfSpeech>",
+            1,
+        )
+        .replacen(
+            "<AffixTemplate final=\"false\"><Name>t0</Name>",
+            "<AffixTemplate final=\"false\" requiredPartsOfSpeech=\"posV\"><Name>t0</Name>",
+            1,
+        );
+    let one_stratum_xml = typed(&one_stratum_xml, 3, "posV", "posN");
+    assert!(binds(&one_stratum_xml));
+    let (analysed, plain, staged) = check_xml(one_stratum_xml, true, &["ta"], 4);
+    assert!(
+        analysed >= 4 && staged < plain,
+        "{analysed} {plain} {staged}"
+    );
+
+    // Non-final all-optional template beside a final required-slot template on posV: bare stem escapes via pool or non-final template.
+    let nonfinal_beside_final = stratum(
+        "unordered",
+        vec![
+            slot_rule("", "k"),
+            slot_rule("", "s"),
+            slot_rule("", "m"),
+            list_rule("", "a"),
+        ],
+        vec![
+            t(
+                false,
+                vec![(true, vec![0]), (true, vec![1]), (true, vec![2])],
+            ),
+            t(
+                true,
+                vec![(false, vec![0]), (true, vec![1]), (true, vec![2])],
+            ),
+        ],
+    );
+    let nf_xml = xml(&[nonfinal_beside_final]);
+    assert!(binds(&nf_xml));
+    let (analysed, _, _) = check_xml(nf_xml.clone(), true, &["ta"], 3);
+    assert!(analysed >= 4, "{analysed}");
+    assert_eq!(screen_one(&nf_xml, true, "ta"), Screened::Yes);
+    assert_eq!(screen_one(&nf_xml, true, "taa"), Screened::Yes);
+
+    // Two templates on posV: t0 requires `k`, t1 requires `a`; taking only `a` must be Yes, only optional `s` must be No.
+    let two_tmpls = stratum(
+        "unordered",
+        vec![
+            slot_rule("", "k"),
+            slot_rule("", "s"),
+            slot_rule("", "m"),
+            slot_rule("", "a"),
+        ],
+        vec![
+            t(
+                true,
+                vec![(false, vec![0]), (true, vec![1]), (true, vec![2])],
+            ),
+            t(
+                true,
+                vec![(false, vec![3]), (true, vec![2]), (true, vec![1])],
+            ),
+        ],
+    );
+    let two_tmpls_xml = xml(&[two_tmpls]);
+    assert!(binds(&two_tmpls_xml));
+    let (analysed, plain, staged) = check_xml(two_tmpls_xml.clone(), true, &["ta"], 3);
+    assert!(
+        analysed >= 6 && staged < plain,
+        "{analysed} {plain} {staged}"
+    );
+    assert_eq!(screen_one(&two_tmpls_xml, true, "taa"), Screened::Yes);
+    assert_eq!(screen_one(&two_tmpls_xml, true, "tas"), Screened::No);
+    assert_eq!(screen_one(&two_tmpls_xml, false, "tas"), Screened::Yes);
+}
+
+#[test]
+fn compounding_rule_beside_required_slot_template_loses_no_hc_reading() {
+    for non_head_first in [false, true] {
+        let mut s = stratum(
+            "unordered",
+            vec![slot_rule("", "k"), slot_rule("", "s"), slot_rule("", "m")],
+            three_slots(),
+        );
+        s.entries = vec!["ta", "ma"];
+        let base = xml(&[s]);
+        let seq = |id: &str| {
+            format!(
+                "<PhoneticSequence id=\"{id}\"><OptionalSegmentSequence min=\"1\" max=\"-1\"><SimpleContext naturalClass=\"ncAny\" /></OptionalSegmentSequence></PhoneticSequence>"
+            )
+        };
+        let order_out = if non_head_first {
+            "<CopyFromInput index=\"n0\" /><CopyFromInput index=\"h0\" />"
+        } else {
+            "<CopyFromInput index=\"h0\" /><CopyFromInput index=\"n0\" />"
+        };
+        let compound = format!(
+            "<CompoundingRule id=\"cr0\" blockable=\"false\" multipleApplication=\"1\" headPartsOfSpeech=\"posV\" nonHeadPartsOfSpeech=\"posV\"><Name>cr0</Name><CompoundingSubrules>\
+<CompoundingSubrule><HeadMorphologicalInput>{}</HeadMorphologicalInput><NonHeadMorphologicalInput>{}</NonHeadMorphologicalInput>\
+<MorphologicalOutput>{order_out}</MorphologicalOutput></CompoundingSubrule></CompoundingSubrules></CompoundingRule>",
+            seq("h0"),
+            seq("n0")
+        );
+        let x = base
+            .replacen("morphologicalRules=\"\"", "morphologicalRules=\"cr0\"", 1)
+            .replacen(
+                "<MorphologicalRuleDefinitions>",
+                &format!("<MorphologicalRuleDefinitions>{compound}"),
+                1,
+            );
+        assert!(binds(&x), "non_head_first={non_head_first}");
+        let (analysed, plain, staged) = check_xml(x.clone(), true, &["ta"], 3);
+        assert!(
+            analysed >= 4 && staged <= plain,
+            "non_head_first={non_head_first}: {analysed} {plain} {staged}"
+        );
+    }
+}
+
+#[test]
+fn derivational_pos_changes_before_and_after_required_slot_template_lose_nothing() {
+    // Stratum 0 derives posV -> posN (`-a`); Stratum 1 has posN 3-slot template and pool rule `a` (`posN -> posV`).
+    let s0 = stratum("unordered", vec![list_rule("", "a")], vec![]);
+    let s1 = stratum(
+        "unordered",
+        vec![
+            slot_rule("", "k"),
+            slot_rule("", "s"),
+            slot_rule("", "m"),
+            list_rule("", "a"),
+        ],
+        three_slots(),
+    );
+    let x = xml(&[s0, s1]).replacen(
+        "<PartOfSpeech id=\"posV\"><Name>v</Name></PartOfSpeech>",
+        "<PartOfSpeech id=\"posV\"><Name>v</Name></PartOfSpeech><PartOfSpeech id=\"posN\"><Name>n</Name></PartOfSpeech>",
+        1,
+    );
+    let x = x.replacen(
+        "<AffixTemplate final=\"true\"><Name>t0</Name>",
+        "<AffixTemplate final=\"true\" requiredPartsOfSpeech=\"posN\"><Name>t0</Name>",
+        1,
+    );
+    let x = typed(&x, 0, "posV", "posN");
+    let x = typed(&x, 1, "posN", "posN");
+    let x = typed(&x, 2, "posN", "posN");
+    let x = typed(&x, 3, "posN", "posN");
+    let x = typed(&x, 4, "posN", "posV");
+    assert!(binds(&x));
+    let (analysed, plain, staged) = check_xml(x.clone(), true, &["ta"], 4);
+    assert!(
+        analysed >= 4 && staged < plain,
+        "{analysed} {plain} {staged}"
+    );
+
+    // Positive precision test on single-stratum final template: optional slot without required slot is No under `required_slots: true` vs Yes under `false`.
+    let precision_xml = xml(&[stratum(
+        "unordered",
+        vec![slot_rule("", "k"), slot_rule("", "s"), slot_rule("", "m")],
+        three_slots(),
+    )]);
+    assert_eq!(screen_one(&precision_xml, false, "tak"), Screened::Yes);
+    assert_eq!(screen_one(&precision_xml, true, "tak"), Screened::No);
+    assert_eq!(screen_one(&precision_xml, false, "tam"), Screened::Yes);
+    assert_eq!(screen_one(&precision_xml, true, "tam"), Screened::No);
+    assert_eq!(screen_one(&precision_xml, false, "takm"), Screened::Yes);
+    assert_eq!(screen_one(&precision_xml, true, "takm"), Screened::No);
+    assert_eq!(screen_one(&precision_xml, true, "tas"), Screened::Yes);
+    assert_eq!(screen_one(&precision_xml, true, "taks"), Screened::Yes);
 }
