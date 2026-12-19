@@ -5,7 +5,7 @@ use super::transfer::{
 };
 use crate::word::{MorphStatus, Word};
 use pg_featstruct::FeatureStruct;
-use pg_fst::{Fst, Segment, Transduce};
+use pg_fst::{Fst, FstResult, Segment, Transduce};
 use pg_grammar_model::model::{
     AffixAllomorphDef, Grammar, MorphemeId, OutputAction, PartRef, ReduplicationHint, TableId,
 };
@@ -142,146 +142,179 @@ pub(super) fn classify_redup(
     existing
 }
 
-/// One allomorph's synthesis (LHS match + RHS build), shared by affix-process and realizational paths; the realizational caller passes `obligatory: &[]`, `partial: None` (leave flags as cloned, not "non-partial"), `apply_out_mpr: false`.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn synth_process_allomorph(
-    g: &Grammar,
-    table: TableId,
-    word: &Word,
-    morpheme: MorphemeId,
-    obligatory: &[pg_featstruct::FeatId],
-    partial: Option<bool>,
-    apply_out_mpr: bool,
-    allo: &AffixAllomorphDef,
-    segs: &[Segment],
-    node_of: &[usize],
-    new_syn: &FeatureStruct,
-    fst: &Fst,
-    names: &[String],
-    passed: &[u16],
-) -> Option<Word> {
-    let result = Transduce::new(fst, segs)
-        .anchored(true, true)
-        .first_match()?;
-    let ranges = part_ranges(fst, names, &result);
+/// The part of one affix-type synthesis step that is the same for every allomorph of a rule and every caller: the word, its segments and the rule's constants. The realizational caller passes `obligatory: &[]`, `partial: None` (leave flags as cloned, not "non-partial"), `apply_out_mpr: false`.
+pub(super) struct AllomorphSite<'a> {
+    pub g: &'a Grammar,
+    pub table: TableId,
+    pub word: &'a Word,
+    pub morpheme: MorphemeId,
+    pub obligatory: &'a [pg_featstruct::FeatId],
+    pub partial: Option<bool>,
+    pub apply_out_mpr: bool,
+    pub segs: &'a [Segment],
+    pub node_of: &'a [usize],
+    pub new_syn: &'a FeatureStruct,
+}
 
-    // Empty unless the RHS actually repeats an `Input` part, so a non-reduplicating allomorph pays only for an empty map.
-    let redup = classify_redup(allo.lhs.len() as u16, &allo.rhs, allo.redup_hint);
+/// The LHS half: the first anchored match of the allomorph's pattern, which reads only the FST and the word's segments (no lane field).
+pub(super) fn match_allomorph(fst: &Fst, segs: &[Segment]) -> Option<FstResult> {
+    Transduce::new(fst, segs).anchored(true, true).first_match()
+}
 
-    let mut out: Vec<OutNode<'_>> = Vec::new();
-    for (rhs_idx, action) in allo.rhs.iter().enumerate() {
-        match action {
-            OutputAction::Copy(PartRef::Input(i)) => {
-                let src = PartSource {
-                    node_of,
-                    shape: &word.shape,
-                    range: ranges[*i as usize],
-                    head: true,
-                    deleted_gaps: word.extras.deleted_gaps(),
-                };
-                copy_part(g, table, &mut out, &src, None, redup.get(&rhs_idx).copied());
+impl AllomorphSite<'_> {
+    /// Match, then build: one allomorph's whole synthesis.
+    pub(super) fn synth(
+        &self,
+        allo: &AffixAllomorphDef,
+        fst: &Fst,
+        names: &[String],
+        passed: &[u16],
+    ) -> Option<Word> {
+        let result = match_allomorph(fst, self.segs)?;
+        Some(self.build(allo, fst, names, &result, passed))
+    }
+
+    /// The RHS half: the output word for a match, which reads the word, the allomorph and the allomorphs already applied.
+    pub(super) fn build(
+        &self,
+        allo: &AffixAllomorphDef,
+        fst: &Fst,
+        names: &[String],
+        result: &FstResult,
+        passed: &[u16],
+    ) -> Word {
+        let Self {
+            g,
+            table,
+            word,
+            morpheme,
+            obligatory,
+            partial,
+            apply_out_mpr,
+            segs: _,
+            node_of,
+            new_syn,
+        } = *self;
+        let ranges = part_ranges(fst, names, result);
+
+        // Empty unless the RHS actually repeats an `Input` part, so a non-reduplicating allomorph pays only for an empty map.
+        let redup = classify_redup(allo.lhs.len() as u16, &allo.rhs, allo.redup_hint);
+
+        let mut out: Vec<OutNode<'_>> = Vec::new();
+        for (rhs_idx, action) in allo.rhs.iter().enumerate() {
+            match action {
+                OutputAction::Copy(PartRef::Input(i)) => {
+                    let src = PartSource {
+                        node_of,
+                        shape: &word.shape,
+                        range: ranges[*i as usize],
+                        head: true,
+                        deleted_gaps: word.extras.deleted_gaps(),
+                    };
+                    copy_part(g, table, &mut out, &src, None, redup.get(&rhs_idx).copied());
+                }
+                OutputAction::Modify(PartRef::Input(i), ctx) => {
+                    let src = PartSource {
+                        node_of,
+                        shape: &word.shape,
+                        range: ranges[*i as usize],
+                        head: true,
+                        deleted_gaps: word.extras.deleted_gaps(),
+                    };
+                    copy_part(
+                        g,
+                        table,
+                        &mut out,
+                        &src,
+                        Some(ctx),
+                        redup.get(&rhs_idx).copied(),
+                    );
+                }
+                OutputAction::InsertSegments { shape, .. } => {
+                    insert_segments(g, table, &mut out, &shape.shape, Origin::Affix);
+                }
+                OutputAction::InsertContext(ctx) => {
+                    out.push(OutNode {
+                        kind: NodeKind::Segment,
+                        char_def: NO_CHAR_DEF,
+                        lanes: ctx_lanes(g, table, ctx).into(),
+                        optional: false,
+                        iterative: false,
+                        pinned: false,
+                        origin: Origin::Affix,
+                        cd_set: ctx_cd_set(g, table, ctx),
+                        unresolved_variables: Vec::new(),
+                        generated_full: Vec::new(),
+                    });
+                }
+                // Cross-list part refs never appear on an affix rule (loader invariant).
+                OutputAction::Copy(_) | OutputAction::Modify(_, _) => {}
             }
-            OutputAction::Modify(PartRef::Input(i), ctx) => {
-                let src = PartSource {
-                    node_of,
-                    shape: &word.shape,
-                    range: ranges[*i as usize],
-                    head: true,
-                    deleted_gaps: word.extras.deleted_gaps(),
-                };
-                copy_part(
-                    g,
-                    table,
-                    &mut out,
-                    &src,
-                    Some(ctx),
-                    redup.get(&rhs_idx).copied(),
-                );
-            }
-            OutputAction::InsertSegments { shape, .. } => {
-                insert_segments(g, table, &mut out, &shape.shape, Origin::Affix);
-            }
-            OutputAction::InsertContext(ctx) => {
-                out.push(OutNode {
-                    kind: NodeKind::Segment,
-                    char_def: NO_CHAR_DEF,
-                    lanes: ctx_lanes(g, table, ctx).into(),
-                    optional: false,
-                    iterative: false,
-                    pinned: false,
-                    origin: Origin::Affix,
-                    cd_set: ctx_cd_set(g, table, ctx),
-                    unresolved_variables: Vec::new(),
-                    generated_full: Vec::new(),
-                });
-            }
-            // Cross-list part refs never appear on an affix rule (loader invariant).
-            OutputAction::Copy(_) | OutputAction::Modify(_, _) => {}
         }
-    }
 
-    let morphs = attribute_morphs(&out, word, None, Some((allo.id, morpheme, passed)));
-    let mut w = word.clone();
-    w.shape = freeze_out(g, &out);
-    w.syn_fs = new_syn.clone();
-    if apply_out_mpr {
-        w.mpr = g.mpr_add_output(&word.mpr, &allo.out_mpr);
-    }
-    // A copied node that was bare stays outside every morph, as C# keeps its annotation off every morph's range.
-    let bare: Vec<u32> = out
-        .iter()
-        .enumerate()
-        .filter(|(_, node)| {
-            matches!(node.origin, Origin::Head(old) if word.extras.bare_nodes().contains(&(old as u32)))
-        })
-        .map(|(index, _)| index as u32)
-        .collect();
-    w.extras.clear_shape_marks();
-    w.extras.set_shape_marks(Vec::new(), bare);
-    if w.track_spans() {
-        let origins: Vec<Option<u32>> = out
+        let morphs = attribute_morphs(&out, word, None, Some((allo.id, morpheme, passed)));
+        let mut w = word.clone();
+        w.shape = freeze_out(g, &out);
+        w.syn_fs = new_syn.clone();
+        if apply_out_mpr {
+            w.mpr = g.mpr_add_output(&word.mpr, &allo.out_mpr);
+        }
+        // A copied node that was bare stays outside every morph, as C# keeps its annotation off every morph's range.
+        let bare: Vec<u32> = out
             .iter()
-            .map(|node| match node.origin {
-                Origin::Head(old) => Some(old as u32),
-                _ => None,
+            .enumerate()
+            .filter(|(_, node)| {
+                matches!(node.origin, Origin::Head(old) if word.extras.bare_nodes().contains(&(old as u32)))
             })
+            .map(|(index, _)| index as u32)
             .collect();
-        w.extras.span_marks_mut().follow(&origins);
-        if redup_copy_is_ambiguous(allo.lhs.len() as u16, &allo.rhs, allo.redup_hint) {
-            let latest = morphs
+        w.extras.clear_shape_marks();
+        w.extras.set_shape_marks(Vec::new(), bare);
+        if w.track_spans() {
+            let origins: Vec<Option<u32>> = out
                 .iter()
-                .filter(|r| r.allomorph == allo.id)
-                .map(|r| r.observation_occurrence)
-                .max();
-            if let Some(occurrence) = latest {
+                .map(|node| match node.origin {
+                    Origin::Head(old) => Some(old as u32),
+                    _ => None,
+                })
+                .collect();
+            w.extras.span_marks_mut().follow(&origins);
+            if redup_copy_is_ambiguous(allo.lhs.len() as u16, &allo.rhs, allo.redup_hint) {
+                let latest = morphs
+                    .iter()
+                    .filter(|r| r.allomorph == allo.id)
+                    .map(|r| r.observation_occurrence)
+                    .max();
+                if let Some(occurrence) = latest {
+                    let marks = w.extras.span_marks_mut();
+                    if !marks.ambiguous_copy.contains(&(allo.id, occurrence)) {
+                        marks.ambiguous_copy.push((allo.id, occurrence));
+                    }
+                }
+            }
+            // A singleton claim is a position, not a span, so the morph is remembered by identity.
+            for record in morphs
+                .iter()
+                .filter(|r| r.status == MorphStatus::SubsumedFirst)
+            {
+                let key = (record.allomorph, record.observation_occurrence);
                 let marks = w.extras.span_marks_mut();
-                if !marks.ambiguous_copy.contains(&(allo.id, occurrence)) {
-                    marks.ambiguous_copy.push((allo.id, occurrence));
+                if !marks.positional.contains(&key) {
+                    marks.positional.push(key);
                 }
             }
         }
-        // A singleton claim is a position, not a span, so the morph is remembered by identity.
-        for record in morphs
-            .iter()
-            .filter(|r| r.status == MorphStatus::SubsumedFirst)
-        {
-            let key = (record.allomorph, record.observation_occurrence);
-            let marks = w.extras.span_marks_mut();
-            if !marks.positional.contains(&key) {
-                marks.positional.push(key);
+        w.morphs = morphs;
+        w.obligatory.extend_from_slice(obligatory);
+        if let Some(is_partial_rule) = partial {
+            if !is_partial_rule {
+                w.flags.is_last_applied_rule_final = None;
+            } else {
+                w.flags.set_is_partial(true);
             }
         }
+        w
     }
-    w.morphs = morphs;
-    w.obligatory.extend_from_slice(obligatory);
-    if let Some(is_partial_rule) = partial {
-        if !is_partial_rule {
-            w.flags.is_last_applied_rule_final = None;
-        } else {
-            w.flags.set_is_partial(true);
-        }
-    }
-    Some(w)
 }
 
 // Affix process — analysis.
