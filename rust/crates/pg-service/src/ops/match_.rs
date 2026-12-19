@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::bounds::{Bounds, DEFAULT_MAX_WORK, DEFAULT_WORD_TIMEOUT_MS, MAX_WORD_TIMEOUT_MS};
-use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
+use crate::envelope::{AnswerBody, ErrorBody, ErrorCode, OpRequest};
+use crate::ops::ServiceOp;
 use crate::session::Session;
 use crate::stop::StopReason;
 
@@ -35,20 +36,6 @@ const SUPPORTED_CONSTRUCTS: [&str; 9] = [
     "alphaVariable",
 ];
 const GATED_CONSTRUCTS: [&str; 2] = ["featureValue", "alphaAcrossFeatures"];
-/// Every error code this op can emit.
-const ERROR_CODES: [&str; 11] = [
-    "bad_request",
-    "pattern_parse",
-    "unknown_natural_class",
-    "unknown_feature",
-    "unsupported_construct",
-    "boundary_needs_marked_input",
-    "unknown_boundary_marker",
-    "too_many_words",
-    "words_file_unreadable",
-    "pattern_compile_failed",
-    "internal",
-];
 /// Every `reason` an `unsegmentable` word can carry.
 const WORD_REASONS: [&str; 3] = [
     "no_character_definition",
@@ -67,31 +54,62 @@ const STOP_REASONS: [StopReason; 6] = [
 /// What a segment is tested by: `engine` as rule application does (features), `identity` by exact segment and class membership.
 const SEGMENT_TESTS: [&str; 2] = ["engine", "identity"];
 const DEFAULT_SEGMENT_TEST: &str = "engine";
-const REQUEST_FIELDS: [&str; 13] = [
-    "pattern",
-    "words",
-    "wordsFile",
-    "boundaryMarker",
-    "boundaryMarkers",
-    "maxWords",
-    "maxMatchesPerWord",
-    "maxWork",
-    "wordTimeoutMs",
-    "segmentTest",
-    "maxMemMib",
-    "language",
-    "grammarId",
-];
+
+impl ServiceOp for MatchRequest {
+    const NAME: &'static str = "match";
+    const PANIC_MESSAGE: &'static str = "matcher panicked; see stderr";
+    const REQUEST_FIELDS: &'static [&'static str] = &[
+        "pattern",
+        "words",
+        "wordsFile",
+        "boundaryMarker",
+        "boundaryMarkers",
+        "maxWords",
+        "maxMatchesPerWord",
+        "maxWork",
+        "wordTimeoutMs",
+        "segmentTest",
+        "maxMemMib",
+        "language",
+        "grammarId",
+    ];
+    const ERROR_CODES: &'static [&'static str] = &[
+        "bad_request",
+        "pattern_parse",
+        "unknown_natural_class",
+        "unknown_feature",
+        "unsupported_construct",
+        "boundary_needs_marked_input",
+        "unknown_boundary_marker",
+        "too_many_words",
+        "words_file_unreadable",
+        "pattern_compile_failed",
+        "internal",
+    ];
+
+    fn describe() -> Option<Value> {
+        Some(describe())
+    }
+
+    fn dispatch(
+        self,
+        session: &Session,
+        bounds: &Bounds,
+    ) -> Result<(usize, AnswerBody), ErrorBody> {
+        let slot = session.resolve_grammar(self.language.as_deref(), self.grammar_id.as_deref())?;
+        run_slot(session, slot, &self, bounds).map(|body| (slot, AnswerBody::Match(body)))
+    }
+}
 
 /// The `interfaces.serveOps.match` capability object; derived from the same constants the handler uses.
 pub fn describe() -> Value {
     json!({
         "version": VERSION,
         "constructs": {"supported": SUPPORTED_CONSTRUCTS, "gated": GATED_CONSTRUCTS},
-        "errors": ERROR_CODES,
+        "errors": MatchRequest::ERROR_CODES,
         "statuses": STATUSES,
         "stopReasons": StopReason::codes(&STOP_REASONS),
-        "request": REQUEST_FIELDS,
+        "request": MatchRequest::REQUEST_FIELDS,
         "wordReasons": WORD_REASONS,
         "segmentTests": SEGMENT_TESTS,
         "defaultSegmentTest": DEFAULT_SEGMENT_TEST,
@@ -524,14 +542,4 @@ pub(crate) fn run_slot(
         boundary_marker: marker.map(str::to_string),
         boundary_markers: extra_markers.clone(),
     })
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn describe_lists_the_request_fields_the_schema_has() {
-        super::super::tests_support::assert_request_fields::<super::MatchRequest>(
-            &super::REQUEST_FIELDS,
-        );
-    }
 }

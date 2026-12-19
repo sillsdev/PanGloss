@@ -15,20 +15,39 @@ use serde_json::{json, Value};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::bounds::Bounds;
-use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
+use crate::envelope::{AnswerBody, ErrorBody, ErrorCode, OpRequest};
 use crate::ops::stems::affix_allomorph_display;
+use crate::ops::ServiceOp;
 use crate::session::Session;
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 6] = [
-    "pos",
-    "language",
-    "grammarId",
-    "maxWork",
-    "wordTimeoutMs",
-    "maxMemMib",
-];
-const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
+
+impl ServiceOp for TemplatesRequest {
+    const NAME: &'static str = "templates";
+    const PANIC_MESSAGE: &'static str = "templates panicked; see stderr";
+    const REQUEST_FIELDS: &'static [&'static str] = &[
+        "pos",
+        "language",
+        "grammarId",
+        "maxWork",
+        "wordTimeoutMs",
+        "maxMemMib",
+    ];
+    const ERROR_CODES: &'static [&'static str] = &["bad_request", "internal"];
+
+    fn describe() -> Option<Value> {
+        Some(describe())
+    }
+
+    fn dispatch(
+        self,
+        session: &Session,
+        bounds: &Bounds,
+    ) -> Result<(usize, AnswerBody), ErrorBody> {
+        let slot = session.resolve_grammar(self.language.as_deref(), self.grammar_id.as_deref())?;
+        run_slot(session, slot, &self, bounds).map(|body| (slot, AnswerBody::Templates(body)))
+    }
+}
 
 /// A `templates` request: optionally filter inflectional templates to those applicable to `pos` (including inherited templates).
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -141,8 +160,8 @@ pub fn describe() -> Value {
         "version": VERSION,
         "readOnly": true,
         "serveOnly": true,
-        "request": REQUEST_FIELDS,
-        "errors": ERROR_CODES,
+        "request": TemplatesRequest::REQUEST_FIELDS,
+        "errors": TemplatesRequest::ERROR_CODES,
         "reasons": ["pos_unknown"],
         "answer": ["pos", "templates"],
         "posFields": ["guid", "abbreviation", "name"],
@@ -418,14 +437,4 @@ pub(crate) fn run_slot(
         pos: resolved.map(|r| r.entry),
         templates,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn describe_lists_the_request_fields_the_schema_has() {
-        super::super::tests_support::assert_request_fields::<super::TemplatesRequest>(
-            &super::REQUEST_FIELDS,
-        );
-    }
 }

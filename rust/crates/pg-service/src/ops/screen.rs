@@ -5,14 +5,34 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::bounds::Bounds;
-use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
+use crate::envelope::{AnswerBody, ErrorBody, ErrorCode, OpRequest};
+use crate::ops::ServiceOp;
 use crate::screen::{ScreenRow, StageStatus, Verdict, Word, QUERIES_SCHEMA, QUERIES_VERSION};
 use crate::session::Session;
 use crate::StopReason;
 
 const VERSION: u32 = 2;
-const REQUEST_FIELDS: [&str; 4] = ["words", "queries", "language", "grammarId"];
-const ERROR_CODES: [&str; 3] = ["bad_request", "too_many_words", "internal"];
+
+impl ServiceOp for ScreenRequest {
+    const NAME: &'static str = "screen";
+    const PANIC_MESSAGE: &'static str = "screen panicked; see stderr";
+    const REQUEST_FIELDS: &'static [&'static str] = &["words", "queries", "language", "grammarId"];
+    const ERROR_CODES: &'static [&'static str] = &["bad_request", "too_many_words", "internal"];
+
+    fn describe() -> Option<Value> {
+        Some(describe())
+    }
+
+    fn dispatch(
+        self,
+        session: &Session,
+        bounds: &Bounds,
+    ) -> Result<(usize, AnswerBody), ErrorBody> {
+        let slot = session.resolve_grammar(self.language.as_deref(), self.grammar_id.as_deref())?;
+        run_slot(session, slot, &self, bounds).map(|body| (slot, AnswerBody::Screen(body)))
+    }
+}
+
 /// Wordforms one request may carry; a longer list is several requests, which cost nothing extra on a resident session.
 pub const MAX_WORDS: usize = 100_000;
 
@@ -198,8 +218,8 @@ pub fn describe() -> Value {
     json!({
         "version": VERSION,
         "readOnly": true,
-        "request": REQUEST_FIELDS,
-        "errors": ERROR_CODES,
+        "request": ScreenRequest::REQUEST_FIELDS,
+        "errors": ScreenRequest::ERROR_CODES,
         "outcomes": ["yes", "no", "undecided"],
         "queryAnswers": ["maybe", "no", "undecided"],
         "rowFields": ["type", "index", "wordform", "outcome", "reason", "uses", "affected", "queryReasons", "unsegmentableAt"],
@@ -304,14 +324,4 @@ pub(crate) fn run_slot(
         whole_corpus: has_queries.then_some(run.whole_corpus),
         stop_reason,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn describe_lists_the_request_fields_the_schema_has() {
-        super::super::tests_support::assert_request_fields::<super::ScreenRequest>(
-            &super::REQUEST_FIELDS,
-        );
-    }
 }

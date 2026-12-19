@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::bounds::Bounds;
-use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
+use crate::envelope::{AnswerBody, ErrorBody, ErrorCode, OpRequest};
+use crate::ops::ServiceOp;
 use crate::readings;
 use crate::rich_trace;
 use crate::session::Session;
@@ -268,6 +269,37 @@ fn status_of(
 
 /// The `internal` error text when a parse panics, for the dispatcher and the in-process call alike.
 pub(crate) const PANICKED: &str = "parser panicked; see stderr";
+
+impl ServiceOp for ParseRequest {
+    const NAME: &'static str = "parse";
+    const PANIC_MESSAGE: &'static str = PANICKED;
+    const REQUEST_FIELDS: &'static [&'static str] = &[
+        "word",
+        "traceDetails",
+        "ruleTrace",
+        "ruleCosts",
+        "analyses",
+        "morphSpans",
+        "language",
+        "grammarId",
+    ];
+    const ERROR_CODES: &'static [&'static str] = &["bad_request", "internal"];
+
+    fn describe() -> Option<Value> {
+        Some(describe())
+    }
+
+    fn dispatch(
+        self,
+        session: &Session,
+        bounds: &Bounds,
+    ) -> Result<(usize, AnswerBody), ErrorBody> {
+        let slot = session.resolve_grammar(self.language.as_deref(), self.grammar_id.as_deref())?;
+        run_slot(session, slot, self, bounds)
+            .and_then(ParseParts::into_answer)
+            .map(|body| (slot, AnswerBody::Parse(body)))
+    }
+}
 
 /// The document a parse writes after its head.
 #[derive(Debug, Clone, PartialEq, Eq)]

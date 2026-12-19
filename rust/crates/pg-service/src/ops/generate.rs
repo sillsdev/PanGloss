@@ -16,7 +16,8 @@ use serde_json::{json, Value};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::bounds::Bounds;
-use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
+use crate::envelope::{AnswerBody, ErrorBody, ErrorCode, OpRequest};
+use crate::ops::ServiceOp;
 use crate::readings::{render_rule, render_surface_spans};
 use crate::session::Session;
 use crate::stop::StopReason;
@@ -104,21 +105,38 @@ pub const NONE_CAUSES: [&str; 3] = ["no_stem_msa", "generated_empty", "cap"];
 /// Error codes only a `target` row of `generate --requests` adds to the serve set.
 pub const TARGET_ERROR_CODES: [&str; 2] = ["unknown_sense", "sense_not_owned_by_entry"];
 
-/// The request fields the op takes.
-#[cfg(test)]
-const REQUEST_FIELDS: [&str; 11] = [
-    "request",
-    "trace",
-    "maxSeeds",
-    "maxTraceSteps",
-    "maxWork",
-    "wordTimeoutMs",
-    "attestedWords",
-    "attestedWordsFile",
-    "maxMemMib",
-    "language",
-    "grammarId",
-];
+impl ServiceOp for GenerateRequest {
+    const NAME: &'static str = "generate";
+    const PANIC_MESSAGE: &'static str = "generator panicked; see stderr";
+    const WORK_CEILING: Option<u64> = Some(DEFAULT_GENERATION_WORK_CAP as u64);
+    const REQUEST_FIELDS: &'static [&'static str] = &[
+        "request",
+        "trace",
+        "maxSeeds",
+        "maxTraceSteps",
+        "maxWork",
+        "wordTimeoutMs",
+        "attestedWords",
+        "attestedWordsFile",
+        "maxMemMib",
+        "language",
+        "grammarId",
+    ];
+    const ERROR_CODES: &'static [&'static str] = &ERROR_CODES;
+
+    fn describe() -> Option<Value> {
+        Some(describe())
+    }
+
+    fn dispatch(
+        self,
+        session: &Session,
+        bounds: &Bounds,
+    ) -> Result<(usize, AnswerBody), ErrorBody> {
+        let slot = session.resolve_grammar(self.language.as_deref(), self.grammar_id.as_deref())?;
+        run_slot(session, slot, &self, bounds).map(|body| (slot, AnswerBody::Generate(body)))
+    }
+}
 
 /// The `interfaces.serveOps.generate` capability document.
 pub fn describe() -> Value {
@@ -602,22 +620,6 @@ mod tests {
         let mut keys: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
         keys.sort();
         keys
-    }
-
-    #[test]
-    fn describe_lists_the_request_fields_the_schema_has() {
-        super::super::tests_support::assert_request_fields::<GenerateRequest>(&REQUEST_FIELDS);
-        let described = describe();
-        let mut keys: Vec<&str> = described["requestFields"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
-            .collect();
-        keys.sort_unstable();
-        let mut fields = REQUEST_FIELDS.to_vec();
-        fields.sort_unstable();
-        assert_eq!(keys, fields);
     }
 
     fn declared(field: &str) -> Vec<String> {

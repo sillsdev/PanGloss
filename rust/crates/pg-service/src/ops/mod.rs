@@ -14,6 +14,7 @@ pub mod lexicon_search;
 pub mod match_;
 pub mod morpheme_stats;
 pub mod parse;
+pub mod registry;
 #[cfg(feature = "screen")]
 pub mod screen;
 pub mod segment;
@@ -29,27 +30,7 @@ pub mod templates;
 pub mod text_policy;
 pub mod word_lists;
 
-#[cfg(test)]
-mod tests_support {
-    /// The described request fields are the struct's own, so a field added to one is added to both.
-    #[cfg(feature = "schema")]
-    pub(super) fn assert_request_fields<T: schemars::JsonSchema>(described: &[&str]) {
-        let schema = serde_json::to_value(schemars::schema_for!(T)).unwrap();
-        let mut fields: Vec<&str> = schema["properties"]
-            .as_object()
-            .map(|p| p.keys().map(String::as_str).collect())
-            .unwrap_or_default();
-        fields.sort_unstable();
-        // The envelope's bounds belong to every request, not to one op's struct.
-        let mut described: Vec<&str> = described
-            .iter()
-            .copied()
-            .filter(|name| !["maxWork", "wordTimeoutMs", "maxMemMib"].contains(name))
-            .collect();
-        described.sort_unstable();
-        assert_eq!(fields, described);
-    }
-}
+pub use registry::{describe_all, ServiceOp};
 
 /// Runs one request through [`crate::handle`] on a session with no extras, and reads the response as JSON.
 #[cfg(test)]

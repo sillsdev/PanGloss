@@ -25,27 +25,48 @@ use super::stems_display::morpheme_info_of;
 pub(crate) use super::stems_display::{affix_allomorph_display, source_form_text_of};
 use super::suggest::{limit_code, DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS, MAX_WORD_CHARS};
 use crate::bounds::Bounds;
-use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
+use crate::envelope::{AnswerBody, ErrorBody, ErrorCode, OpRequest};
+use crate::ops::ServiceOp;
 use crate::ranking::{self, CandidateScorer, SettleAdapter, StemScorer, WeightedLinearScorer};
 use crate::session::Session;
 use crate::StopReason;
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 12] = [
-    "words",
-    "limit",
-    "word",
-    "stem",
-    "class",
-    "timeoutMs",
-    "documentId",
-    "detail",
-    "detailStems",
-    "detailLimit",
-    "language",
-    "grammarId",
-];
-const ERROR_CODES: [&str; 3] = ["bad_request", "lexicon_unavailable", "internal"];
+
+impl ServiceOp for StemsRequest {
+    const NAME: &'static str = "stems";
+    const PANIC_MESSAGE: &'static str = "stem proposer panicked; see stderr";
+    const REQUEST_FIELDS: &'static [&'static str] = &[
+        "words",
+        "limit",
+        "word",
+        "stem",
+        "class",
+        "timeoutMs",
+        "documentId",
+        "detail",
+        "detailStems",
+        "detailLimit",
+        "language",
+        "grammarId",
+    ];
+    const ERROR_CODES: &'static [&'static str] =
+        &["bad_request", "lexicon_unavailable", "internal"];
+
+    fn describe() -> Option<Value> {
+        Some(describe())
+    }
+
+    fn dispatch(
+        self,
+        session: &Session,
+        bounds: &Bounds,
+    ) -> Result<(usize, AnswerBody), ErrorBody> {
+        let slot = session.resolve_grammar(self.language.as_deref(), self.grammar_id.as_deref())?;
+        run_slot(session, slot, &self, bounds).map(|body| (slot, AnswerBody::Stems(body)))
+    }
+}
+
 /// Most words one proposals request carries; a server bound, not a request field.
 pub const MAX_WORDS: usize = 500;
 /// Most (analysis word, class) syntheses one word's proposal tries; the rest are counted in `classesNotTried`.
@@ -396,7 +417,7 @@ pub fn describe() -> Value {
         "version": VERSION,
         "readOnly": true,
         "serveOnly": true,
-        "request": REQUEST_FIELDS,
+        "request": StemsRequest::REQUEST_FIELDS,
         "batch": "results",
         "statuses": ["choices", "none", "accepted"],
         "reasons": ["already_parses", "document_unknown", "document_wrong_grammar"],
@@ -408,7 +429,7 @@ pub fn describe() -> Value {
         },
         "classInfo": {"keyedBy": "classes[].id, byte for byte", "fields": CLASS_INFO_FIELDS},
         "morphemeInfo": {"keyedBy": "parse.morphemes[] (non-root), byte for byte", "fields": MORPHEME_INFO_FIELDS},
-        "errors": ERROR_CODES,
+        "errors": StemsRequest::ERROR_CODES,
         "stopReasons": StopReason::codes(&[
             StopReason::Deadline,
             StopReason::Cancelled,
@@ -1085,13 +1106,6 @@ fn class_info_of(
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn describe_lists_the_request_fields_the_schema_has() {
-        super::super::tests_support::assert_request_fields::<super::StemsRequest>(
-            &super::REQUEST_FIELDS,
-        );
-    }
-
     #[test]
     fn document_class_counts_reorder_tied_classes_when_document_weight_is_positive() {
         use pg_parse::EngineConfig;

@@ -6,22 +6,41 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::bounds::Bounds;
-use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
+use crate::envelope::{AnswerBody, ErrorBody, ErrorCode, OpRequest};
+use crate::ops::ServiceOp;
 use crate::session::Session;
 use crate::wire::{OffsetMap, Utf16Index};
 use crate::StopReason;
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 7] = [
-    "mode",
-    "lang",
-    "chars",
-    "text",
-    "spans",
-    "offsetMap",
-    "hyphens",
-];
-const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
+
+impl ServiceOp for SegmentRequest {
+    const NAME: &'static str = "segment";
+    const PANIC_MESSAGE: &'static str = "segmenter panicked; see stderr";
+    const REQUEST_FIELDS: &'static [&'static str] = &[
+        "mode",
+        "lang",
+        "chars",
+        "text",
+        "spans",
+        "offsetMap",
+        "hyphens",
+    ];
+    const ERROR_CODES: &'static [&'static str] = &["bad_request", "internal"];
+
+    fn describe() -> Option<Value> {
+        Some(describe())
+    }
+
+    fn dispatch(
+        self,
+        session: &Session,
+        bounds: &Bounds,
+    ) -> Result<(usize, AnswerBody), ErrorBody> {
+        run(session, &self, bounds).map(|body| (0, AnswerBody::Segment(body)))
+    }
+}
+
 const MODES: [&str; 3] = ["isWordForming", "joinsWords", "words"];
 /// Characters one `isWordForming` or `joinsWords` request may ask about.
 pub const MAX_CHARS: usize = 4096;
@@ -185,9 +204,9 @@ pub fn describe() -> Value {
     json!({
         "version": VERSION,
         "readOnly": true,
-        "request": REQUEST_FIELDS,
+        "request": SegmentRequest::REQUEST_FIELDS,
         "modes": MODES,
-        "errors": ERROR_CODES,
+        "errors": SegmentRequest::ERROR_CODES,
         "stopReasons": StopReason::codes(&[StopReason::WorkLimit, StopReason::Deadline, StopReason::Cancelled]),
         "units": "UTF-16 code units, half-open; spans and offsetMap indexes are into the decoded text, answers are raw when offsetMap is sent",
         "limits": {"chars": MAX_CHARS, "textBytes": MAX_TEXT_BYTES, "spans": MAX_SPANS},
@@ -347,14 +366,4 @@ fn segment_words_with_policy(
         }
     }
     scan_runs(text, &forming, joining)
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn describe_lists_the_request_fields_the_schema_has() {
-        super::super::tests_support::assert_request_fields::<super::SegmentRequest>(
-            &super::REQUEST_FIELDS,
-        );
-    }
 }

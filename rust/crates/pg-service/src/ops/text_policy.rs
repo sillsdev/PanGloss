@@ -4,8 +4,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::bounds::Bounds;
-use crate::envelope::{ErrorBody, OpRequest};
+use crate::envelope::{AnswerBody, ErrorBody, OpRequest};
 use crate::ops::word_lists::read_text_with_limit;
+use crate::ops::ServiceOp;
 use crate::session::Session;
 use crate::text_policy::{
     EffectiveTextPolicy, TextPolicyDelta, TextPolicyProvenance, MAX_TEXT_POLICY_BYTES,
@@ -13,8 +14,25 @@ use crate::text_policy::{
 };
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 3] = ["mode", "document", "path"];
-const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
+
+impl ServiceOp for TextPolicyRequest {
+    const NAME: &'static str = "textPolicy";
+    const PANIC_MESSAGE: &'static str = "text policy evaluation panicked; see stderr";
+    const REQUEST_FIELDS: &'static [&'static str] = &["mode", "document", "path"];
+    const ERROR_CODES: &'static [&'static str] = &["bad_request", "internal"];
+
+    fn describe() -> Option<Value> {
+        Some(describe())
+    }
+
+    fn dispatch(
+        self,
+        session: &Session,
+        bounds: &Bounds,
+    ) -> Result<(usize, AnswerBody), ErrorBody> {
+        run(session, &self, bounds).map(|answer| (0, AnswerBody::TextPolicy(Box::new(answer))))
+    }
+}
 
 /// Operation mode for `textPolicy`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,7 +117,7 @@ pub fn describe() -> Value {
         "version": VERSION,
         "readOnly": false,
         "serveOnly": false,
-        "request": REQUEST_FIELDS,
+        "request": TextPolicyRequest::REQUEST_FIELDS,
         "modes": ["get", "set", "clear"],
         "documentFormat": TEXT_POLICY_FORMAT,
         "answer": [
@@ -111,7 +129,7 @@ pub fn describe() -> Value {
             "changed",
             "inputsStamp",
         ],
-        "errors": ERROR_CODES,
+        "errors": TextPolicyRequest::ERROR_CODES,
         "limits": {"documentBytes": MAX_TEXT_POLICY_BYTES},
     })
 }
@@ -164,14 +182,4 @@ pub(crate) fn run(
         changed,
         inputs_stamp,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn describe_lists_the_request_fields_the_schema_has() {
-        super::super::tests_support::assert_request_fields::<super::TextPolicyRequest>(
-            &super::REQUEST_FIELDS,
-        );
-    }
 }

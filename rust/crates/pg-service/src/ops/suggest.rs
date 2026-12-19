@@ -29,8 +29,6 @@ use crate::verdict::Status;
 use crate::{ScriptChange, Source, StopReason};
 
 pub use super::suggest_screen::ScreenState;
-#[cfg(test)]
-use super::suggest_types::REQUEST_FIELDS;
 pub use super::suggest_types::{
     describe, SuggestAnswer, SuggestGroup, SuggestRequest, SuggestStatus, SuggestWeightsUsed,
     Suggestion, SuggestionKind, DEFAULT_SUGGESTIONS, DEFAULT_TIMEOUT_MS, MAX_CANDIDATES, MAX_EDITS,

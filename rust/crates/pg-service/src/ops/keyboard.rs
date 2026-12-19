@@ -6,13 +6,15 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::bounds::Bounds;
 use crate::cost_table::CostTableWire;
-use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
+use crate::envelope::{AnswerBody, ErrorBody, ErrorCode, OpRequest};
+use crate::ops::ServiceOp;
+use crate::session::Session;
 
 /// The most a compiled keyboard may be, decoded.
 pub const MAX_KMX_BYTES: usize = pg_keyboard::MAX_KMX_BYTES;
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 5] = ["layout", "language", "kmx", "keyboardId", "keyboardVersion"];
 const ANSWER_FIELDS: [&str; 6] = [
     "costTable",
     "layout",
@@ -21,7 +23,26 @@ const ANSWER_FIELDS: [&str; 6] = [
     "uncertain",
     "kmx",
 ];
-const ERROR_CODES: [&str; 3] = ["bad_request", "unknown_keyboard", "internal"];
+
+impl ServiceOp for KeyboardCostTableRequest {
+    const NAME: &'static str = "keyboardCostTable";
+    const PANIC_MESSAGE: &'static str = "keyboard cost table builder panicked; see stderr";
+    const REQUEST_FIELDS: &'static [&'static str] =
+        &["layout", "language", "kmx", "keyboardId", "keyboardVersion"];
+    const ERROR_CODES: &'static [&'static str] = &["bad_request", "unknown_keyboard", "internal"];
+
+    fn describe() -> Option<Value> {
+        Some(describe())
+    }
+
+    fn dispatch(
+        self,
+        _session: &Session,
+        _bounds: &Bounds,
+    ) -> Result<(usize, AnswerBody), ErrorBody> {
+        answer(&self).map(|ans| (0, AnswerBody::KeyboardCostTable(Box::new(ans))))
+    }
+}
 /// The longest `layout` or `language` the op reads, in characters; a longer one cannot name anything.
 const MAX_NAME_CHARS: usize = 64;
 
@@ -338,9 +359,9 @@ pub fn describe() -> Value {
         "readOnly": true,
         "serveOnly": false,
         "cliTwin": "keyboard-cost-table",
-        "request": REQUEST_FIELDS,
+        "request": KeyboardCostTableRequest::REQUEST_FIELDS,
         "answer": ANSWER_FIELDS,
-        "errors": ERROR_CODES,
+        "errors": KeyboardCostTableRequest::ERROR_CODES,
         "tableFormat": {"schema": crate::cost_table::SCHEMA, "schemaVersion": crate::cost_table::SCHEMA_VERSION},
         "default": pg_keyboard::default_layout_id(),
         "layouts": layouts,

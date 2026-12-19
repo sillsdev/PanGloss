@@ -6,13 +6,6 @@ thread_local! {
 }
 
 #[test]
-fn describe_lists_the_request_fields_the_schema_has() {
-    super::super::tests_support::assert_request_fields::<super::SuggestRequest>(
-        &super::REQUEST_FIELDS,
-    );
-}
-
-#[test]
 fn a_word_every_route_reaches_is_asked_once() {
     use pg_parse::EngineConfig;
     use serde_json::{json, Value};

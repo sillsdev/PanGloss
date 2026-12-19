@@ -8,26 +8,50 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::bounds::Bounds;
-use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
+use crate::envelope::{AnswerBody, ErrorBody, ErrorCode, OpRequest};
 use crate::morpheme_stats::{
     Coverage, DocumentCounts, DocumentStatsLimits, LiveError, MorphemeStats, TextEdit, Totals,
     SCHEMA, SCHEMA_VERSION,
 };
+use crate::ops::ServiceOp;
 use crate::session::Session;
 use crate::StopReason;
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 8] = [
-    "documentId",
-    "edits",
-    "replace",
-    "close",
-    "include",
-    "maxChecks",
-    "language",
-    "grammarId",
-];
-const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
+
+impl ServiceOp for DocumentStatsRequest {
+    const NAME: &'static str = "documentStats";
+    const PANIC_MESSAGE: &'static str = "document stats update panicked; see stderr";
+    const REQUEST_FIELDS: &'static [&'static str] = &[
+        "documentId",
+        "edits",
+        "replace",
+        "close",
+        "include",
+        "maxChecks",
+        "language",
+        "grammarId",
+    ];
+    const ERROR_CODES: &'static [&'static str] = &["bad_request", "internal"];
+
+    fn describe() -> Option<Value> {
+        Some(describe())
+    }
+
+    fn dispatch(
+        self,
+        session: &Session,
+        bounds: &Bounds,
+    ) -> Result<(usize, AnswerBody), ErrorBody> {
+        let slot = session.resolve_document_grammar(
+            &self.document_id,
+            self.language.as_deref(),
+            self.grammar_id.as_deref(),
+        )?;
+        run_slot(session, slot, &self, bounds)
+            .map(|answer| (slot, AnswerBody::DocumentStats(Box::new(answer))))
+    }
+}
 
 /// Longest `documentId`, in UTF-8 bytes.
 pub const MAX_DOCUMENT_ID_BYTES: usize = 256;
@@ -171,12 +195,12 @@ pub fn describe() -> Value {
         "version": VERSION,
         "readOnly": false,
         "serveOnly": true,
-        "request": REQUEST_FIELDS,
+        "request": DocumentStatsRequest::REQUEST_FIELDS,
         "include": ["stats"],
         "statsSchema": SCHEMA,
         "statsSchemaVersion": SCHEMA_VERSION,
         "answer": ["documentId", "open", "coverage", "totals", "stats", "stopReason", "limits", "openDocs", "usedBytes"],
-        "errors": ERROR_CODES,
+        "errors": DocumentStatsRequest::ERROR_CODES,
         "reasons": ["document_drift", "documents_full", "document_unknown", "document_wrong_grammar", "too_large", "bad_combination", "no_inventory", "overflow"],
         "stopReasons": StopReason::codes(&[StopReason::Cancelled, StopReason::Deadline, StopReason::WorkLimit, StopReason::MemoryLimit]),
         "limits": {
@@ -401,14 +425,4 @@ pub(crate) fn run_slot(
         open_docs: docs.doc_count(),
         used_bytes: docs.bytes(),
     })
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn describe_lists_the_request_fields_the_schema_has() {
-        super::super::tests_support::assert_request_fields::<super::DocumentStatsRequest>(
-            &super::REQUEST_FIELDS,
-        );
-    }
 }

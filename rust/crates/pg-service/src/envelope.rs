@@ -3,28 +3,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::bounds::CancelState;
-use crate::ops::check::{CheckAnswer, CheckRequest};
-use crate::ops::classify::{ClassifyAnswer, ClassifyRequest};
-use crate::ops::document_stats::{DocumentStatsAnswer, DocumentStatsRequest};
-use crate::ops::effects::{EffectsAnswer, EffectsRequest};
-use crate::ops::generate::{GenerateAnswer, GenerateRequest};
-use crate::ops::inventory::{InventoryAnswer, InventoryRequest};
-#[cfg(feature = "keyboard")]
-use crate::ops::keyboard::{KeyboardCostTableAnswer, KeyboardCostTableRequest};
-use crate::ops::lexicon::{LexiconAnswer, LexiconRequest};
-use crate::ops::lexicon_search::{LexiconSearchAnswer, LexiconSearchRequest};
-use crate::ops::match_::{MatchAnswer, MatchRequest};
-use crate::ops::morpheme_stats::{MorphemeStatsAnswer, MorphemeStatsRequest};
-use crate::ops::parse::{ParseAnswer, ParseRequest};
-#[cfg(feature = "screen")]
-use crate::ops::screen::{ScreenAnswer, ScreenRequest};
-use crate::ops::segment::{SegmentAnswer, SegmentRequest};
-use crate::ops::stems::{StemsBody, StemsRequest};
-use crate::ops::suggest::{SuggestAnswer, SuggestRequest};
-use crate::ops::templates::{TemplatesAnswer, TemplatesRequest};
-use crate::ops::text_policy::{TextPolicyAnswer, TextPolicyRequest};
-use crate::ops::word_lists::{WordListsAnswer, WordListsRequest};
+use crate::bounds::{Bounds, CancelState};
+use crate::ops::ServiceOp;
+
+pub use crate::ops::registry::{AnswerBody, Op};
 
 /// The contract's `schema` id.
 pub const SCHEMA: &str = "pangloss.serve";
@@ -50,35 +32,6 @@ pub struct Request {
     pub max_mem_mib: Option<u64>,
     #[cfg_attr(feature = "schema", serde(flatten))]
     pub op: Op,
-}
-
-/// The ops, tagged by `op`.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "schema", serde(tag = "op", rename_all = "camelCase"))]
-pub enum Op {
-    Parse(ParseRequest),
-    Generate(GenerateRequest),
-    Inventory(InventoryRequest),
-    Match(MatchRequest),
-    Effects(EffectsRequest),
-    Segment(SegmentRequest),
-    Check(CheckRequest),
-    Classify(ClassifyRequest),
-    Suggest(SuggestRequest),
-    Templates(TemplatesRequest),
-    Stems(StemsRequest),
-    Lexicon(LexiconRequest),
-    LexiconSearch(LexiconSearchRequest),
-    WordLists(WordListsRequest),
-    TextPolicy(TextPolicyRequest),
-    MorphemeStats(MorphemeStatsRequest),
-    DocumentStats(DocumentStatsRequest),
-    Cancel(CancelRequest),
-    #[cfg(feature = "screen")]
-    Screen(ScreenRequest),
-    #[cfg(feature = "keyboard")]
-    KeyboardCostTable(KeyboardCostTableRequest),
 }
 
 /// `cancel`: stop the request named `target`. A cancel is answered at once and the stop is the target's own answer.
@@ -114,102 +67,18 @@ pub trait OpRequest: serde::de::DeserializeOwned {
     fn validate(&self) -> Result<(), String>;
 }
 
-fn read<T: OpRequest>(fields: Value) -> Result<T, String> {
-    let request: T = serde_path_to_error::deserialize(fields).map_err(|e| field_message(&e))?;
-    request.validate()?;
-    Ok(request)
-}
+impl ServiceOp for CancelRequest {
+    const NAME: &'static str = "cancel";
+    const PANIC_MESSAGE: &'static str = "cancel panicked; see stderr";
+    const REQUEST_FIELDS: &'static [&'static str] = &["target"];
+    const ERROR_CODES: &'static [&'static str] = &["bad_request", "internal"];
 
-impl Op {
-    /// The `op` tag of every variant this build has, which is `ready.capabilities` from this crate. A test checks it against the schema.
-    pub const NAMES: &'static [&'static str] = &[
-        "parse",
-        "generate",
-        "inventory",
-        "match",
-        "effects",
-        "segment",
-        "check",
-        "classify",
-        "suggest",
-        "templates",
-        "stems",
-        "lexicon",
-        "lexiconSearch",
-        "wordLists",
-        "textPolicy",
-        "morphemeStats",
-        "documentStats",
-        "cancel",
-        #[cfg(feature = "screen")]
-        "screen",
-        #[cfg(feature = "keyboard")]
-        "keyboardCostTable",
-    ];
-
-    /// What an `internal` error says when this op panics.
-    pub(crate) fn panic_message(&self) -> &'static str {
-        match self {
-            Self::Parse(_) => crate::ops::parse::PANICKED,
-            Self::Generate(_) => "generator panicked; see stderr",
-            Self::Inventory(_) => "inventory panicked; see stderr",
-            Self::Match(_) => "matcher panicked; see stderr",
-            Self::Effects(_) => "effects scan panicked; see stderr",
-            Self::Segment(_) => "segmenter panicked; see stderr",
-            Self::Check(_) => "checker panicked; see stderr",
-            Self::Classify(_) => "classifier panicked; see stderr",
-            Self::Suggest(_) => "suggester panicked; see stderr",
-            Self::Templates(_) => "templates panicked; see stderr",
-            Self::Stems(_) => "stem proposer panicked; see stderr",
-            Self::Lexicon(_) => "lexicon replacement panicked; see stderr",
-            Self::LexiconSearch(_) => "lexicon search panicked; see stderr",
-            Self::WordLists(_) => "word lists replacement panicked; see stderr",
-            Self::TextPolicy(_) => "text policy evaluation panicked; see stderr",
-            Self::MorphemeStats(_) => "morpheme stats loading panicked; see stderr",
-            Self::DocumentStats(_) => "document stats update panicked; see stderr",
-            Self::Cancel(_) => "cancel panicked; see stderr",
-            #[cfg(feature = "screen")]
-            Self::Screen(_) => "screen panicked; see stderr",
-            #[cfg(feature = "keyboard")]
-            Self::KeyboardCostTable(_) => "keyboard cost table builder panicked; see stderr",
-        }
-    }
-
-    /// The most work steps a request's `limits.workSteps` may name for this op; `None` is no ceiling beyond the session's.
-    pub(crate) fn work_ceiling(&self) -> Option<u64> {
-        match self {
-            Self::Generate(_) => Some(crate::ops::generate::DEFAULT_GENERATION_WORK_CAP as u64),
-            _ => None,
-        }
-    }
-
-    /// Reads one op's fields; `Err` is the `bad_request` message.
-    fn from_fields(name: &str, fields: Value) -> Result<Self, String> {
-        Ok(match name {
-            "parse" => Self::Parse(read(fields)?),
-            "generate" => Self::Generate(read(fields)?),
-            "inventory" => Self::Inventory(read(fields)?),
-            "match" => Self::Match(read(fields)?),
-            "effects" => Self::Effects(read(fields)?),
-            "segment" => Self::Segment(read(fields)?),
-            "check" => Self::Check(read(fields)?),
-            "classify" => Self::Classify(read(fields)?),
-            "suggest" => Self::Suggest(read(fields)?),
-            "templates" => Self::Templates(read(fields)?),
-            "stems" => Self::Stems(read(fields)?),
-            "lexicon" => Self::Lexicon(read(fields)?),
-            "lexiconSearch" => Self::LexiconSearch(read(fields)?),
-            "wordLists" => Self::WordLists(read(fields)?),
-            "textPolicy" => Self::TextPolicy(read(fields)?),
-            "morphemeStats" => Self::MorphemeStats(read(fields)?),
-            "documentStats" => Self::DocumentStats(read(fields)?),
-            "cancel" => Self::Cancel(read(fields)?),
-            #[cfg(feature = "screen")]
-            "screen" => Self::Screen(read(fields)?),
-            #[cfg(feature = "keyboard")]
-            "keyboardCostTable" => Self::KeyboardCostTable(read(fields)?),
-            other => unreachable!("{other} is not in Op::NAMES"),
-        })
+    fn dispatch(
+        self,
+        _session: &crate::session::Session,
+        _bounds: &Bounds,
+    ) -> Result<(usize, AnswerBody), ErrorBody> {
+        unreachable!("cancel is answered before bounded dispatch")
     }
 }
 
@@ -340,7 +209,7 @@ pub fn bound_fields(object: &mut serde_json::Map<String, Value>) -> Result<Limit
 }
 
 /// `"field": what is wrong`, or just what is wrong when the path is the whole request.
-fn field_message(error: &serde_path_to_error::Error<serde_json::Error>) -> String {
+pub(crate) fn field_message(error: &serde_path_to_error::Error<serde_json::Error>) -> String {
     let path = error.path().to_string();
     let inner = error.inner().to_string();
     // serde_json appends " at line N column M" to a message about a parsed value; the value here was already parsed.
@@ -388,35 +257,6 @@ pub struct Answer {
     pub config_hash: Option<String>,
     #[serde(flatten)]
     pub body: AnswerBody,
-}
-
-/// The op's result, tagged by `op`.
-#[derive(Debug, Clone, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(tag = "op", rename_all = "camelCase")]
-pub enum AnswerBody {
-    Parse(ParseAnswer),
-    Generate(GenerateAnswer),
-    Inventory(InventoryAnswer),
-    Match(MatchAnswer),
-    Effects(EffectsAnswer),
-    Segment(SegmentAnswer),
-    Check(CheckAnswer),
-    Classify(ClassifyAnswer),
-    Suggest(SuggestAnswer),
-    Templates(TemplatesAnswer),
-    Stems(StemsBody),
-    Lexicon(LexiconAnswer),
-    LexiconSearch(Box<LexiconSearchAnswer>),
-    WordLists(WordListsAnswer),
-    TextPolicy(Box<TextPolicyAnswer>),
-    MorphemeStats(MorphemeStatsAnswer),
-    DocumentStats(Box<DocumentStatsAnswer>),
-    Cancel(CancelAnswer),
-    #[cfg(feature = "screen")]
-    Screen(ScreenAnswer),
-    #[cfg(feature = "keyboard")]
-    KeyboardCostTable(Box<KeyboardCostTableAnswer>),
 }
 
 /// The transport's goodbye.
