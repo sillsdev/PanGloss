@@ -522,3 +522,46 @@ fn answer_masked_skips_non_skip_queries_on_plain_no_and_keeps_skip_and_refused()
         "{mixed:?}"
     );
 }
+
+#[test]
+fn shared_scratch_queryset_and_fork_match_standalone_answers() {
+    let ls = layers();
+    let specs = [
+        root_mark(),
+        rule_mark(),
+        changed(&[2]),
+        changed(&[3]),
+        MarkSpec::default(),
+    ];
+    let caps = QueryCaps::default();
+    let base = QueryBase::new(&ls, caps, &Interrupt::never()).unwrap();
+    let members: Vec<_> = specs
+        .iter()
+        .map(|s| base.build_query(s, &Interrupt::never()).unwrap())
+        .collect();
+    let mut set = base.build_set(members);
+    let mut fork = set.fork();
+    let words: [&[u32]; 7] = [
+        &[0],
+        &[1],
+        &[0, 0],
+        &[0, 1],
+        &[1, 0],
+        &[1, 1, 0],
+        &[0, 1, 1],
+    ];
+    for w in words {
+        let got_main = set.answer(w, |_| true);
+        let got_fork = fork.answer(w, |_| true);
+        assert_eq!(got_main, got_fork, "fork mismatch on word {w:?}");
+        for (i, spec) in specs.iter().enumerate() {
+            let alone = with_query_screen(&ls, spec, caps, |q| q.answer(w));
+            assert_eq!(got_main[i], Some(alone), "query {i}, word {w:?}");
+        }
+    }
+    set.absorb(&fork);
+    assert_eq!(
+        set.member(0).stats().preimages,
+        fork.member(0).stats().preimages * 2
+    );
+}
