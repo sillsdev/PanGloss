@@ -96,6 +96,11 @@ impl WeightedLinearScorer {
         &self.weights
     }
 
+    fn effective_stem_doc_weight(&self) -> f64 {
+        self.stem_doc_weight_override
+            .unwrap_or(self.weights.frequency.document_weight)
+    }
+
     fn frequency_penalty(&self, readings: &[WordAnalysis], signals: &SignalStore<'_>) -> u64 {
         if !self.weights.counts_weigh() || readings.is_empty() {
             return 0;
@@ -133,9 +138,12 @@ impl CandidateScorer for WeightedLinearScorer {
         self.weights.uses_document()
     }
 
-    fn stems_document_weight(&self) -> f64 {
-        self.stem_doc_weight_override
-            .unwrap_or(self.weights.frequency.document_weight)
+    fn uses_word_shape_signals(&self) -> bool {
+        self.weights.counts_weigh()
+    }
+
+    fn wants_document_class_probabilities(&self) -> bool {
+        self.effective_stem_doc_weight() > 0.0
     }
 
     fn flat_edit_costs(&self) -> Option<[u64; 4]> {
@@ -250,10 +258,10 @@ impl CandidateScorer for WeightedLinearScorer {
         }
     }
 
-    fn prepare_stems<'s>(&self, signals: &'s SignalStore<'s>) -> Box<dyn StemScorer + 's> {
+    fn prepare_stems<'a>(&'a self, signals: &'a SignalStore<'a>) -> Box<dyn StemScorer + 'a> {
         Box::new(LinearStemScorer::from_signals(
             signals,
-            self.stems_document_weight(),
+            self.effective_stem_doc_weight(),
         ))
     }
 

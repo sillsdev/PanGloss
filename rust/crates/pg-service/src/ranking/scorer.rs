@@ -198,9 +198,14 @@ pub trait CandidateScorer: Send + Sync {
         false
     }
 
-    /// Blend weight in `0.0..=1.0` for live open-document class probabilities in `stems`.
-    fn stems_document_weight(&self) -> f64 {
-        0.0
+    /// Whether this scorer reads word-shape training/document counts when scoring `suggest` candidates.
+    fn uses_word_shape_signals(&self) -> bool {
+        true
+    }
+
+    /// Whether `stems` should compute live open-document class probabilities for this scorer.
+    fn wants_document_class_probabilities(&self) -> bool {
+        false
     }
 
     /// Flat `[sub, ins, del, trans]` edit prices in `UNIT`s when no `costTable` is active; `None` when every edit costs `1.0` (`UNIT`).
@@ -230,16 +235,13 @@ pub trait CandidateScorer: Send + Sync {
         signals: &SignalStore<'_>,
     ) -> SuggestScore;
 
-    /// Re-scores a `suggest` candidate whose `raw_edit_cost_units` was lowered while keeping its `penalty_units`.
+    /// Re-scores a `suggest` candidate whose `raw_edit_cost_units` was lowered while preserving `penalty_units`.
     fn rescore_suggest_with_penalty(
         &self,
         features: &SuggestFeatures<'_>,
         penalty_units: u64,
         signals: &SignalStore<'_>,
-    ) -> SuggestScore {
-        let _ = penalty_units;
-        self.score_suggest(features, signals)
-    }
+    ) -> SuggestScore;
 
     /// Re-scores a cached `suggest` candidate when training/document signals are re-applied.
     fn rerank_cached_suggest(
@@ -259,7 +261,7 @@ pub trait CandidateScorer: Send + Sync {
     }
 
     /// Builds a per-request stem scorer for `stems`.
-    fn prepare_stems<'s>(&self, signals: &'s SignalStore<'s>) -> Box<dyn StemScorer + 's>;
+    fn prepare_stems<'a>(&'a self, signals: &'a SignalStore<'a>) -> Box<dyn StemScorer + 'a>;
 
     /// Scores a morphological word-prediction candidate (prefix completion / next-word).
     fn score_predict(&self, features: &PredictFeatures<'_>, signals: &SignalStore<'_>) -> u64 {

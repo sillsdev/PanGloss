@@ -337,13 +337,13 @@ impl<'a> Search<'a> {
         vec![false; chunk.len()]
     }
 
-    /// Verifies and scores one candidate: `Some(Some(score))` accepted, `Some(None)` rejected, `None` the search must stop.
+    /// Verifies and scores one candidate: `Some(Some((word_nfc, score)))` accepted, `Some(None)` rejected, `None` the search must stop.
     fn verify(
         &mut self,
         candidate: &Candidate,
         kind: SuggestionKind,
         raw_edit_cost_units: u64,
-    ) -> Option<Option<SuggestScore>> {
+    ) -> Option<Option<(String, SuggestScore)>> {
         if self.stop_now() {
             return None;
         }
@@ -385,7 +385,7 @@ impl<'a> Search<'a> {
             },
             self.signals,
         );
-        Some(Some(score))
+        Some(Some((word_nfc, score)))
     }
 
     /// The script tier: the word with its wrong-script letters swapped, first when the grammar accepts it. `false` means the search is over.
@@ -396,13 +396,13 @@ impl<'a> Search<'a> {
             edits: 0,
             cost: 0,
         };
-        let Some(score_opt) = self.verify(&candidate, SuggestionKind::Script, 0) else {
+        let Some(accepted) = self.verify(&candidate, SuggestionKind::Script, 0) else {
             return false;
         };
         self.tried += 1;
-        if let Some(score) = score_opt {
+        if let Some((word_nfc, score)) = accepted {
             self.found.push(Suggestion {
-                word: mapped.nfc().collect(),
+                word: word_nfc,
                 kind: SuggestionKind::Script,
                 edits: 0,
                 changes: self.swaps.clone(),
@@ -451,15 +451,15 @@ impl<'a> Search<'a> {
                     Kind::Diacritic => SuggestionKind::Diacritic,
                     Kind::Edit => SuggestionKind::Edit,
                 };
-                let Some(score_opt) = self.verify(candidate, kind, candidate.cost) else {
+                let Some(accepted) = self.verify(candidate, kind, candidate.cost) else {
                     return false;
                 };
                 self.tried += 1;
-                let Some(score) = score_opt else {
+                let Some((word_nfc, score)) = accepted else {
                     continue;
                 };
                 self.found.push(Suggestion {
-                    word: candidate.word.nfc().collect(),
+                    word: word_nfc,
                     kind,
                     edits: candidate.edits,
                     changes: self.swaps.clone(),
@@ -735,8 +735,12 @@ fn rerank_cached_answer(
                 _ => None,
             })
             .unwrap_or(0);
-        let training = session.training_of(slot_idx);
-        let active_doc = doc.filter(|_| scorer.uses_document() && doc_owner == Some(slot_idx));
+        let counts_active = scorer.uses_word_shape_signals();
+        let training = counts_active
+            .then(|| session.training_of(slot_idx))
+            .flatten();
+        let active_doc =
+            doc.filter(|_| counts_active && scorer.uses_document() && doc_owner == Some(slot_idx));
         let signals = ranking::suggest_signals(
             session,
             slot_idx,
@@ -866,12 +870,13 @@ fn search_grammar_slot(
     let min_edit =
         effective_costing.map_or_else(|| scorer.cheapest_flat_edit(), |c| c.table.cheapest_edit());
     let max_cost_units = request.max_cost.map(CostTable::units_of);
+    let counts_active = scorer.uses_word_shape_signals();
     let signals = ranking::suggest_signals(
         session,
         slot_idx,
         bounds,
-        slot_training,
-        active_doc,
+        slot_training.filter(|_| counts_active),
+        active_doc.filter(|_| counts_active),
         effective_costing.map(|c| c.table.as_ref()),
         max_cost_units,
         min_edit,
@@ -1129,8 +1134,11 @@ fn run_pooled_with_doc(
 pub(crate) mod stage;
 
 #[cfg(test)]
-#[path = "suggest_rank.rs"]
-mod rank;
+#[path = "."]
+mod rank {
+    #[path = "suggest_rank_tests.rs"]
+    mod tests;
+}
 
 #[cfg(all(test, feature = "screen"))]
 #[path = "suggest_stop_property_tests.rs"]

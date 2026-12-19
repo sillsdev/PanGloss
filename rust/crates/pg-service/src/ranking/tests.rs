@@ -52,7 +52,15 @@ fn default_scorer_matches_default_toml_formula_for_every_kind_tier_vouch_and_cla
     assert_eq!(policy.stage_floors, weights.stage_floors(UNIT));
     assert_eq!(scorer.weights_used(), weights.used());
     assert!(!scorer.uses_document());
+    assert!(scorer.uses_word_shape_signals());
+    assert!(!scorer.wants_document_class_probabilities());
     assert_eq!(scorer.flat_edit_costs(), None);
+
+    let zero_freq_toml = DEFAULT_TOML.replace("units_per_nat = 0.1", "units_per_nat = 0.0");
+    let zero_freq_scorer = WeightedLinearScorer::new(Arc::new(
+        SuggestWeights::from_text(&zero_freq_toml).unwrap(),
+    ));
+    assert!(!zero_freq_scorer.uses_word_shape_signals());
     assert_eq!(scorer.cheapest_flat_edit(), weights.cheapest_flat_edit());
     assert!(empty.cost_table().is_none());
 
@@ -353,8 +361,8 @@ impl CandidateScorer for DocumentBoostedScorer {
         true
     }
 
-    fn stems_document_weight(&self) -> f64 {
-        1.0
+    fn wants_document_class_probabilities(&self) -> bool {
+        true
     }
 
     fn suggest_policy(&self, _signals: &SignalStore<'_>) -> SuggestSearchPolicy {
@@ -384,6 +392,20 @@ impl CandidateScorer for DocumentBoostedScorer {
         }
     }
 
+    fn rescore_suggest_with_penalty(
+        &self,
+        features: &SuggestFeatures<'_>,
+        penalty_units: u64,
+        _signals: &SignalStore<'_>,
+    ) -> SuggestScore {
+        let base = features.raw_edit_cost_units;
+        SuggestScore {
+            cost_units: base.saturating_add(penalty_units),
+            base_cost_units: base,
+            penalty_units,
+        }
+    }
+
     fn rerank_cached_suggest(
         &self,
         cached: &CachedSuggestFeatures<'_>,
@@ -403,9 +425,11 @@ impl CandidateScorer for DocumentBoostedScorer {
         }
     }
 
-    fn prepare_stems<'s>(&self, signals: &'s SignalStore<'s>) -> Box<dyn StemScorer + 's> {
-        let doc_probs = signals.doc_class_probs().cloned().unwrap_or_default();
-        Box::new(DocPriorityStemScorer { doc_probs })
+    fn prepare_stems<'a>(&'a self, signals: &'a SignalStore<'a>) -> Box<dyn StemScorer + 'a> {
+        Box::new(DocPriorityStemScorer {
+            _owner: self,
+            doc_probs: signals.doc_class_probs(),
+        })
     }
 
     fn score_predict(&self, features: &PredictFeatures<'_>, signals: &SignalStore<'_>) -> u64 {
@@ -429,16 +453,16 @@ impl CandidateScorer for DocumentBoostedScorer {
     }
 }
 
-struct DocPriorityStemScorer {
-    doc_probs: HashMap<String, f64>,
+struct DocPriorityStemScorer<'a> {
+    _owner: &'a DocumentBoostedScorer,
+    doc_probs: Option<&'a HashMap<String, f64>>,
 }
 
-impl StemScorer for DocPriorityStemScorer {
+impl StemScorer for DocPriorityStemScorer<'_> {
     fn score_row(&self, features: &StemFeatures<'_>) -> f64 {
         let p_doc = self
             .doc_probs
-            .get(features.class_id)
-            .copied()
+            .and_then(|probs| probs.get(features.class_id).copied())
             .unwrap_or(0.0);
         features.morphemes as f64 * 10.0 - p_doc * 50.0
     }

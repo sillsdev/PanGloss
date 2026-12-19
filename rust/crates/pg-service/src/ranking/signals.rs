@@ -11,7 +11,6 @@ use crate::cost_table::{CostTable, UNIT};
 use crate::held_word_lists::HeldWordLists;
 use crate::morpheme_stats::{LiveShape, ShapeMapper, ShapeReading, ShapeRoot, Training};
 use crate::spelling_marks::SpellingMarks;
-use crate::Source;
 
 /// Optional extensibility hook for caller-supplied context signals (e.g. prefix-DFA transitions or n-gram priors).
 pub trait ContextSignalSource: Send + Sync {
@@ -245,23 +244,6 @@ impl<'a> SignalStore<'a> {
     /// Held FieldWorks spelling marks, if available.
     pub fn spelling_marks(&self) -> Option<&'a SpellingMarks> {
         self.spelling_marks
-    }
-
-    /// Returns the vouching source if `word_nfd` is approved in `spelling_marks` or accepted in `word_lists`.
-    pub fn vouched_source(&self, language: Option<&str>, word_nfd: &str) -> Option<Source> {
-        if self
-            .spelling_marks
-            .is_some_and(|marks| marks.approved(language).any(|w| w == word_nfd))
-        {
-            return Some(Source::Fieldworks);
-        }
-        if self
-            .word_lists
-            .is_some_and(|lists| lists.accepted(language).any(|w| w == word_nfd))
-        {
-            return Some(Source::Wordlist);
-        }
-        None
     }
 
     /// Lexicon root-shape model for `stems`.

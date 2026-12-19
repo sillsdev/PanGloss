@@ -920,7 +920,6 @@ pub(crate) fn run_slot_with_scorer(
     bounds: &Bounds,
     scorer: &dyn CandidateScorer,
 ) -> Result<StemsBody, ErrorBody> {
-    let doc_weight = scorer.stems_document_weight();
     let grammar = session.grammar_of(slot_idx);
     let doc_probs = match &request.document_id {
         Some(doc_id) => {
@@ -928,15 +927,20 @@ pub(crate) fn run_slot_with_scorer(
                 .documents()
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            docs.class_probabilities(doc_id, session, slot_idx, doc_weight > 0.0)
-                .map_err(|e| match &e {
-                    crate::morpheme_stats::LiveError::WrongGrammar { owner_slot, .. } => {
-                        let gid = session.grammar_id_of(*owner_slot).to_string();
-                        super::document_stats::rank_document_error("stems", e)
-                            .with_field("grammarId", gid)
-                    }
-                    _ => super::document_stats::rank_document_error("stems", e),
-                })?
+            docs.class_probabilities(
+                doc_id,
+                session,
+                slot_idx,
+                scorer.wants_document_class_probabilities(),
+            )
+            .map_err(|e| match &e {
+                crate::morpheme_stats::LiveError::WrongGrammar { owner_slot, .. } => {
+                    let gid = session.grammar_id_of(*owner_slot).to_string();
+                    super::document_stats::rank_document_error("stems", e)
+                        .with_field("grammarId", gid)
+                }
+                _ => super::document_stats::rank_document_error("stems", e),
+            })?
         }
         None => None,
     };
