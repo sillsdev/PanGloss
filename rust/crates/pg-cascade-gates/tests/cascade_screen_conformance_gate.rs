@@ -105,12 +105,13 @@ fn tokens_of(analyzer: &CascadeAnalyzer, word: &str) -> Option<Vec<u32>> {
 /// How one run's grammar answers: a build refusal for every word, or a screen.
 enum Engine {
     Refused(String),
-    /// Analyzer, reduced screen, raw screen (the differential), reduced screen with the template stage (the answer).
+    /// Analyzer, reduced screen, raw screen (the differential), reduced screen with the template stage, and optional required-slots stage.
     Screen(
         &'static CascadeAnalyzer,
         Box<Screen>,
         Box<Screen>,
         Box<Screen>,
+        Option<Box<Screen>>,
     ),
 }
 
@@ -147,6 +148,7 @@ fn engine(
             let reduced_refs: &'static [&'static dyn Layer] =
                 Box::leak(reduced.refs().into_boxed_slice());
             let mut staged_refs = reduced_refs;
+            let mut req_staged = None;
             let need = template_stage_need(grammar);
             if need >= StageNeed::Short {
                 *stages += 1;
@@ -166,6 +168,31 @@ fn engine(
                 let stage_refs: &'static [&'static dyn Layer] =
                     Box::leak(stage_reduced.refs().into_boxed_slice());
                 staged_refs = stage_refs;
+                if need == StageNeed::Binds {
+                    let (req_layers, _) = build_cascade_staged(
+                        grammar,
+                        false,
+                        &mut BuildMeter::default_limits(),
+                        FOMA_BUILD_UNITS,
+                        caps,
+                        Some(TemplateStage {
+                            required_slots: true,
+                        }),
+                    )
+                    .unwrap_or_else(|e| {
+                        panic!("{label}: the required-slots stage does not build: {e:?}")
+                    });
+                    let req_layers: &'static _ = Box::leak(Box::new(req_layers));
+                    let req_reduced: &'static _ =
+                        Box::leak(Box::new(req_layers.screen_layers(ReduceCaps::default())));
+                    let req_refs: &'static [&'static dyn Layer] =
+                        Box::leak(req_reduced.refs().into_boxed_slice());
+                    let req_screen = Screen::new(req_refs, ScreenCaps::default());
+                    if let Some(reason) = req_screen.refusal() {
+                        panic!("{label}: the required-slots stage screen is refused: {reason:?}");
+                    }
+                    req_staged = Some(Box::new(req_screen));
+                }
             }
             let staged = Screen::new(staged_refs, ScreenCaps::default());
             if let Some(reason) = staged.refusal() {
@@ -176,6 +203,7 @@ fn engine(
                 Box::new(Screen::new(reduced_refs, ScreenCaps::default())),
                 Box::new(Screen::new(refs, ScreenCaps::default())),
                 Box::new(staged),
+                req_staged,
             )
         }
         Err(BuildError::Refused(r)) => Engine::Refused(construct_reason(r.construct)),
@@ -242,7 +270,7 @@ fn the_screen_loses_no_conformance_reading() {
                 let expected = !entry.expect_fail && !entry.parses.is_empty();
                 let outcome: Result<Screened, String> = match &mut engine {
                     Engine::Refused(reason) => Err(reason.clone()),
-                    Engine::Screen(analyzer, screen, raw, staged) => {
+                    Engine::Screen(analyzer, screen, raw, staged, req_staged) => {
                         match tokens_of(analyzer, &entry.word) {
                             Some(tokens) => {
                                 let answer = screen.screen(&tokens);
@@ -266,6 +294,23 @@ fn the_screen_loses_no_conformance_reading() {
                                     "{}: the stage says yes where the plain screen does not",
                                     fixture.label()
                                 );
+                                if let Some(req) = req_staged.as_mut() {
+                                    let req_answer = req.screen(&tokens);
+                                    assert!(
+                                        req_answer != Screened::Yes || narrowed == Screened::Yes,
+                                        "{}: required_slots says yes where staged does not",
+                                        fixture.label()
+                                    );
+                                    if expected {
+                                        assert_ne!(
+                                            req_answer,
+                                            Screened::No,
+                                            "{} {}: required_slots lost an expected conformance reading",
+                                            fixture.label(),
+                                            entry.word
+                                        );
+                                    }
+                                }
                                 Ok(narrowed)
                             }
                             None => Err(UNKNOWN_CHARACTER.to_string()),
@@ -413,7 +458,7 @@ fn a_deleting_rule_beside_partial_rules_never_loses_a_reading_on_the_screen_with
             Box::leak(Box::new(std::sync::Arc::new(loaded)));
         let named = fixture.label() == "machine:edge-cases/partial-rule-deleted-material";
         let mut ignored = (BTreeMap::new(), [0u64; 3], 0u64, 0u64);
-        let Engine::Screen(analyzer, _, _, mut screen) = engine(
+        let Engine::Screen(analyzer, _, _, mut screen, _) = engine(
             &fixture.label(),
             grammar,
             &mut ignored.0,

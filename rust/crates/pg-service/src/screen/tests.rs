@@ -1206,3 +1206,35 @@ fn parallel_query_build_and_run_matches_single_thread_across_many_queries() {
         assert_eq!(run_with(threads), one, "{threads} threads");
     }
 }
+
+#[test]
+fn staged_session_with_phonology_shares_nets_and_matches_stage_outcomes() {
+    let prule = "<PhonologicalRule id=\"pr0\" multipleApplicationOrder=\"simultaneous\"><Name>pr0</Name>\
+<PhoneticInput><PhoneticSequence><SimpleContext naturalClass=\"ncK\" /></PhoneticSequence></PhoneticInput>\
+<PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><SimpleContext naturalClass=\"ncM\" /></PhoneticSequence></PhoneticOutput>\
+<Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass=\"ncM\" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>";
+    let classes = "<FeatureNaturalClass id=\"ncAny\"><Name>Any</Name></FeatureNaturalClass>\
+<FeatureNaturalClass id=\"ncK\"><Name>K</Name><FeatureValue feature=\"f2\" symbolValues=\"f2P\" /></FeatureNaturalClass>\
+<FeatureNaturalClass id=\"ncM\"><Name>M</Name><FeatureValue feature=\"f2\" symbolValues=\"f2M\" /><FeatureValue feature=\"f4\" symbolValues=\"f4P\" /></FeatureNaturalClass>";
+    let xml = STAGE_GRAMMAR
+        .replace(
+            "<FeatureNaturalClass id=\"ncAny\"><Name>Any</Name></FeatureNaturalClass>",
+            classes,
+        )
+        .replace(
+            "<PhonologicalRuleDefinitions></PhonologicalRuleDefinitions>",
+            &format!("<PhonologicalRuleDefinitions>{prule}</PhonologicalRuleDefinitions>"),
+        )
+        .replace(
+            "<Stratum characterDefinitionTable=\"t1\"",
+            "<Stratum characterDefinitionTable=\"t1\" phonologicalRules=\"pr0\"",
+        );
+    let session = staged(&xml);
+    assert_eq!(session.build_json()["templateStage"], "built");
+    let (rows, _) = stage_run(&session);
+    let outcomes: Vec<&str> = rows
+        .iter()
+        .map(|r| r["outcome"].as_str().unwrap())
+        .collect();
+    assert_eq!(outcomes, ["yes", "no", "yes"]);
+}

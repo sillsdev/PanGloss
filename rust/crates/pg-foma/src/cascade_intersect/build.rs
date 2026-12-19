@@ -379,6 +379,59 @@ pub fn template_stage_need_metered(
     })
 }
 
+/// A built cascade together with its accounting report.
+pub type BuiltCascade = (CascadeLayers, Accounting);
+
+/// Compiles the phonology nets once for [`build_cascade_with_nets`], after validating grammar admission.
+#[doc(hidden)]
+pub fn compile_phon_nets(
+    g: &Grammar,
+    supplied_roots: bool,
+    foma_units: u64,
+    caps: OpCaps,
+    interrupt: &pg_cascade::Interrupt,
+) -> Result<Option<phon::PhonNets>, BuildError> {
+    check(g, supplied_roots)?;
+    phon::compile_nets(g, foma_units, caps, interrupt)
+}
+
+/// Compiles both the plain and template-staged cascades while compiling phonological nets once.
+#[doc(hidden)]
+pub fn build_cascade_pair(
+    g: &Grammar,
+    supplied_roots: bool,
+    meter: &mut BuildMeter,
+    foma_units: u64,
+    caps: OpCaps,
+    stage: TemplateStage,
+) -> Result<(BuiltCascade, BuiltCascade), BuildError> {
+    let nets = compile_phon_nets(g, supplied_roots, foma_units, caps, meter.interrupt())?;
+    let plain = build_cascade_inner(g, supplied_roots, meter, foma_units, None, nets.as_ref())?;
+    let staged = build_cascade_inner(
+        g,
+        supplied_roots,
+        meter,
+        foma_units,
+        Some(stage),
+        nets.as_ref(),
+    )?;
+    Ok((plain, staged))
+}
+
+/// [`build_cascade_staged`] reusing precompiled phonological nets from [`compile_phon_nets`].
+#[doc(hidden)]
+pub fn build_cascade_with_nets(
+    g: &Grammar,
+    supplied_roots: bool,
+    meter: &mut BuildMeter,
+    foma_units: u64,
+    stage: Option<TemplateStage>,
+    nets: Option<&phon::PhonNets>,
+) -> Result<(CascadeLayers, Accounting), BuildError> {
+    check(g, supplied_roots)?;
+    build_cascade_inner(g, supplied_roots, meter, foma_units, stage, nets)
+}
+
 /// [`build_cascade_capped`], with the template stage's pass zones when `stage` is set.
 #[doc(hidden)]
 pub fn build_cascade_staged(
@@ -389,9 +442,19 @@ pub fn build_cascade_staged(
     caps: OpCaps,
     stage: Option<TemplateStage>,
 ) -> Result<(CascadeLayers, Accounting), BuildError> {
-    check(g, supplied_roots)?;
+    let nets = compile_phon_nets(g, supplied_roots, foma_units, caps, meter.interrupt())?;
+    build_cascade_inner(g, supplied_roots, meter, foma_units, stage, nets.as_ref())
+}
+
+fn build_cascade_inner(
+    g: &Grammar,
+    supplied_roots: bool,
+    meter: &mut BuildMeter,
+    foma_units: u64,
+    stage: Option<TemplateStage>,
+    nets: Option<&phon::PhonNets>,
+) -> Result<(CascadeLayers, Accounting), BuildError> {
     let table = &g.char_tables[0];
-    let nets = phon::compile_nets(g, foma_units, caps, meter.interrupt())?;
     let mut spelling = spell_table(table, meter)?;
     let private = nets.as_ref().map_or(&[][..], |n| &n.private[..]);
     for (k, row) in private.iter().enumerate() {
@@ -896,7 +959,8 @@ fn pass_templates_of(
                 alts.extend(a);
             }
             slots.push(PassSlot {
-                optional: slot.optional,
+                // HC's `slot_optional` treats a slot with no rules as optional.
+                optional: slot.optional || slot.rules.is_empty(),
                 alts,
             });
         }
@@ -991,6 +1055,14 @@ fn pass_zone(
             .into_iter()
             .filter(|id| !tags.contains(id) && !open_rules.contains(id)),
     );
+    for (pi, &id) in z.pool.iter().enumerate() {
+        if modelled.model.pool_edges[pi].is_empty()
+            && !tags.contains(&id)
+            && !open_rules.contains(&id)
+        {
+            acct.model_closed_rules.insert(id);
+        }
+    }
     acct.pass_zones += 1;
     if let Some(why) = modelled.flat {
         acct.flat_pass_zones.push((z.si, why));

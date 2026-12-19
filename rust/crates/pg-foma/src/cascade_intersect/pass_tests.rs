@@ -7,8 +7,8 @@ use pg_grammar::model::Grammar;
 use std::collections::BTreeSet;
 
 use super::build::{
-    build_cascade, build_cascade_staged, template_stage_applies, template_stage_need, StageNeed,
-    TemplateStage,
+    build_cascade, build_cascade_pair, build_cascade_staged, template_stage_applies,
+    template_stage_need, StageNeed, TemplateStage,
 };
 use super::phon::OpCaps;
 use super::zone::{PassFault, PASS_FAULT};
@@ -689,4 +689,366 @@ fn a_long_vacuous_stratum_beside_a_short_one_reports_vacuous_not_short() {
         1,
     ));
     assert_eq!(template_stage_need(&g), StageNeed::Vacuous);
+}
+
+#[test]
+fn empty_required_slot_is_skippable_under_required_slots() {
+    let base = xml(
+        "unordered",
+        &[slot_rule("k"), slot_rule("s"), slot_rule("m")],
+        &[vec![(true, vec![0]), (false, vec![1]), (true, vec![2])]],
+    );
+    let with_empty_required = base.replacen(
+        "<Slot optional=\"true\" morphologicalRules=\"mr0\"><Name>s0</Name></Slot>",
+        "<Slot optional=\"false\" morphologicalRules=\"\"><Name>s_empty</Name></Slot><Slot optional=\"true\" morphologicalRules=\"mr0\"><Name>s0</Name></Slot>",
+        1,
+    );
+    assert_ne!(with_empty_required, base);
+    let g = load(&with_empty_required);
+    assert_eq!(
+        staged_language(&g, true, 3),
+        set(&["", "s", "ks", "sm", "ksm"])
+    );
+}
+
+#[test]
+fn closed_pool_rule_passes_accounting() {
+    let x = xml(
+        "unordered",
+        &[
+            slot_rule("k"),
+            slot_rule("s"),
+            slot_rule("m"),
+            typed(pool_rule("", "a"), "posN", "posN"),
+        ],
+        &[vec![(true, vec![0]), (false, vec![1]), (true, vec![2])]],
+    );
+    let g = load(&x);
+    let mut meter = BuildMeter::default_limits();
+    let (_, acct) = build_cascade_staged(
+        &g,
+        false,
+        &mut meter,
+        super::build::FOMA_BUILD_UNITS,
+        OpCaps::SCREEN,
+        Some(TemplateStage {
+            required_slots: true,
+        }),
+    )
+    .expect("closed pool rule must pass accounting");
+    assert!(acct
+        .model_closed_rules
+        .contains(&pg_grammar::model::MRuleId(3)));
+}
+
+#[test]
+fn build_cascade_pair_matches_separate_builds_with_phonology() {
+    // Rewrite rule k -> m at end of word, beside a 3-slot template with a required slot.
+    let mut x = xml(
+        "unordered",
+        &[slot_rule("k"), slot_rule("s"), slot_rule("m")],
+        &[vec![(true, vec![0]), (false, vec![1]), (true, vec![2])]],
+    );
+    let prule = "<PhonologicalRule id=\"pr0\" multipleApplicationOrder=\"simultaneous\"><Name>pr0</Name>\
+<PhoneticInput><PhoneticSequence><SimpleContext naturalClass=\"ncK\" /></PhoneticSequence></PhoneticInput>\
+<PhonologicalSubrules><PhonologicalSubrule><PhoneticOutput><PhoneticSequence><SimpleContext naturalClass=\"ncM\" /></PhoneticSequence></PhoneticOutput>\
+<Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass=\"ncS\" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule>";
+    let classes = "<FeatureNaturalClass id=\"ncAny\"><Name>Any</Name></FeatureNaturalClass>\
+<FeatureNaturalClass id=\"ncK\"><Name>K</Name><FeatureValue feature=\"f2\" symbolValues=\"f2P\" /></FeatureNaturalClass>\
+<FeatureNaturalClass id=\"ncS\"><Name>S</Name><FeatureValue feature=\"f3\" symbolValues=\"f3P\" /></FeatureNaturalClass>\
+<FeatureNaturalClass id=\"ncM\"><Name>M</Name><FeatureValue feature=\"f2\" symbolValues=\"f2M\" /><FeatureValue feature=\"f4\" symbolValues=\"f4P\" /></FeatureNaturalClass>";
+    x = x
+        .replace(
+            "<FeatureNaturalClass id=\"ncAny\"><Name>Any</Name></FeatureNaturalClass>",
+            classes,
+        )
+        .replace(
+            "<PhonologicalRuleDefinitions></PhonologicalRuleDefinitions>",
+            &format!("<PhonologicalRuleDefinitions>{prule}</PhonologicalRuleDefinitions>"),
+        )
+        .replace(
+            "<Stratum characterDefinitionTable=\"t1\"",
+            "<Stratum characterDefinitionTable=\"t1\" phonologicalRules=\"pr0\"",
+        );
+    let g = load(&x);
+    let stage = TemplateStage {
+        required_slots: true,
+    };
+
+    let mut sep_meter = BuildMeter::default_limits();
+    let (sep_plain, _) = build_cascade(&g, false, &mut sep_meter).expect("separate plain builds");
+    let (sep_staged, _) = build_cascade_staged(
+        &g,
+        false,
+        &mut sep_meter,
+        super::build::FOMA_BUILD_UNITS,
+        OpCaps::SCREEN,
+        Some(stage),
+    )
+    .expect("separate staged builds");
+
+    let mut pair_meter = BuildMeter::default_limits();
+    let ((pair_plain, _), (pair_staged, pair_acct)) = build_cascade_pair(
+        &g,
+        false,
+        &mut pair_meter,
+        super::build::FOMA_BUILD_UNITS,
+        OpCaps::SCREEN,
+        stage,
+    )
+    .expect("pair builds");
+
+    assert!(pair_acct.pass_zones > 0);
+    assert!(!pair_acct.placed_prules.is_empty());
+
+    assert_eq!(pair_plain.layers, sep_plain.layers);
+    assert_eq!(pair_plain.names, sep_plain.names);
+    assert_eq!(pair_plain.char_ids, sep_plain.char_ids);
+    assert_eq!(pair_plain.phonology.len(), sep_plain.phonology.len());
+    for (a, b) in pair_plain.phonology.iter().zip(&sep_plain.phonology) {
+        assert_eq!(a.layer, b.layer);
+        assert_eq!(a.rule, b.rule);
+    }
+
+    assert_eq!(pair_staged.layers, sep_staged.layers);
+    assert_eq!(pair_staged.names, sep_staged.names);
+    assert_eq!(pair_staged.char_ids, sep_staged.char_ids);
+    assert_eq!(pair_staged.phonology.len(), sep_staged.phonology.len());
+    for (a, b) in pair_staged.phonology.iter().zip(&sep_staged.phonology) {
+        assert_eq!(a.layer, b.layer);
+        assert_eq!(a.rule, b.rule);
+    }
+
+    let mut s_sep_plain = screen_of(&sep_plain);
+    let mut s_pair_plain = screen_of(&pair_plain);
+    let mut s_sep_staged = screen_of(&sep_staged);
+    let mut s_pair_staged = screen_of(&pair_staged);
+    for suf in suffixes(3) {
+        let word = format!("ta{suf}");
+        let t: Vec<u32> = word.chars().map(|c| pair_plain.char_ids[&c]).collect();
+        assert_eq!(s_sep_plain.screen(&t), s_pair_plain.screen(&t), "{word}");
+        assert_eq!(s_sep_staged.screen(&t), s_pair_staged.screen(&t), "{word}");
+    }
+}
+
+#[test]
+fn lex_entry_infl_type_null_affix_satisfies_required_slot_with_zero_false_nos() {
+    use pg_grammar::compile::test_support::compile_grammar;
+    use pg_parse::EngineConfig;
+    use pg_snapshot::feature::FeatureSystems;
+    use pg_snapshot::lexicon::{Allomorph, EntryRef, LexEntry, Lexicon, Msa, RefType, Sense};
+    use pg_snapshot::morphology::{
+        AffixSlot, AffixTemplate, LexEntryInflType, MorphType, Morphology, PartOfSpeech,
+    };
+    use pg_snapshot::phonology::{BoundaryMarker, Phoneme, Phonology};
+    use pg_snapshot::project::Project;
+    use pg_snapshot::{Snapshot, WsForm};
+    use std::sync::Arc;
+
+    let ws = |form: &str| WsForm {
+        ws: "lan".to_string(),
+        form: form.to_string(),
+    };
+    let allo = |guid: &str, morph_type: MorphType, form: &str| Allomorph {
+        guid: guid.to_string(),
+        morph_type,
+        is_abstract: false,
+        forms: vec![ws(form)],
+        environments: Vec::new(),
+        positions: Vec::new(),
+        stem_name: None,
+        inflection_classes: Vec::new(),
+        ms_env_features: None,
+        ms_env_part_of_speech: None,
+        process: None,
+    };
+    let phoneme = |rep: &str| Phoneme {
+        guid: format!("ph-{rep}"),
+        name: rep.to_string(),
+        representations: vec![ws(rep)],
+        features: None,
+        basic_ipa_symbol: None,
+    };
+
+    let slot_0 = "slot-0";
+    let slot_1 = "slot-1";
+    let slot_2 = "slot-2";
+    let infl_type_guid = "infl-irreg";
+    let stem_guid = "entry-reg";
+    let stem_msa = "msa-reg";
+
+    let noun = PartOfSpeech {
+        guid: "pos-noun".to_string(),
+        name: "Noun".to_string(),
+        abbreviation: "n".to_string(),
+        children: Vec::new(),
+        inflection_classes: Vec::new(),
+        default_inflection_class: None,
+        inflectable_features: Vec::new(),
+        stem_names: Vec::new(),
+        affix_slots: vec![
+            AffixSlot {
+                guid: slot_0.to_string(),
+                name: "S0".to_string(),
+                optional: true,
+            },
+            AffixSlot {
+                guid: slot_1.to_string(),
+                name: "S1".to_string(),
+                optional: false,
+            },
+            AffixSlot {
+                guid: slot_2.to_string(),
+                name: "S2".to_string(),
+                optional: true,
+            },
+        ],
+        catalog_source_id: None,
+        affix_templates: vec![AffixTemplate {
+            guid: "tmpl-noun".to_string(),
+            name: "T".to_string(),
+            disabled: false,
+            prefix_slots: Vec::new(),
+            suffix_slots: vec![slot_0.to_string(), slot_1.to_string(), slot_2.to_string()],
+            is_final: true,
+        }],
+    };
+    let suffix_entry = |guid: &str, msa_guid: &str, slot_guid: &str, form: &str| LexEntry {
+        guid: guid.to_string(),
+        citation_form: vec![ws(form)],
+        lexeme_morph_type: MorphType::Suffix,
+        allomorphs: vec![allo(&format!("allo-{guid}"), MorphType::Suffix, form)],
+        msas: vec![Msa::Inflectional {
+            guid: msa_guid.to_string(),
+            part_of_speech: Some("pos-noun".to_string()),
+            slots: vec![slot_guid.to_string()],
+            features: None,
+            exception_features: Vec::new(),
+        }],
+        senses: vec![Sense {
+            guid: format!("sense-{guid}"),
+            gloss: vec![WsForm {
+                ws: "en".to_string(),
+                form: guid.to_string(),
+            }],
+            definition: Vec::new(),
+            msa: Some(msa_guid.to_string()),
+        }],
+        entry_refs: Vec::new(),
+    };
+    let stem = LexEntry {
+        guid: stem_guid.to_string(),
+        citation_form: vec![ws("ta")],
+        lexeme_morph_type: MorphType::Stem,
+        allomorphs: vec![allo("allo-reg", MorphType::Stem, "ta")],
+        msas: vec![Msa::Stem {
+            guid: stem_msa.to_string(),
+            part_of_speech: Some("pos-noun".to_string()),
+            inflection_class: None,
+            features: None,
+            exception_features: Vec::new(),
+            from_parts_of_speech: Vec::new(),
+            slots: Vec::new(),
+        }],
+        senses: vec![Sense {
+            guid: "sense-reg".to_string(),
+            gloss: vec![WsForm {
+                ws: "en".to_string(),
+                form: "reg".to_string(),
+            }],
+            definition: Vec::new(),
+            msa: Some(stem_msa.to_string()),
+        }],
+        entry_refs: Vec::new(),
+    };
+    let variant = LexEntry {
+        guid: "entry-irreg".to_string(),
+        citation_form: vec![ws("ka")],
+        lexeme_morph_type: MorphType::Stem,
+        allomorphs: vec![allo("allo-irreg", MorphType::Stem, "ka")],
+        msas: Vec::new(),
+        senses: Vec::new(),
+        entry_refs: vec![EntryRef::Variant {
+            ref_type: RefType::Variant,
+            guid: "ref-irreg".to_string(),
+            component_lexemes: vec![stem_guid.to_string()],
+            variant_entry_types: vec![infl_type_guid.to_string()],
+        }],
+    };
+    let mut morphology = Morphology {
+        parts_of_speech: vec![noun],
+        lex_entry_infl_types: vec![LexEntryInflType {
+            guid: infl_type_guid.to_string(),
+            name: "Irregular".to_string(),
+            abbreviation: "irr".to_string(),
+            gloss_prepend: String::new(),
+            gloss_append: ".IRR".to_string(),
+            slots: vec![slot_1.to_string()],
+            inflection_features: None,
+        }],
+        ..Morphology::default()
+    };
+    morphology.parser_parameters.no_default_compounding = true;
+    let snapshot = Snapshot::new(
+        Project {
+            name: "InflTest".to_string(),
+            vernacular_writing_systems: vec!["lan".to_string()],
+            analysis_writing_systems: vec!["en".to_string()],
+            exemplar_characters: Vec::new(),
+            writing_systems: Vec::new(),
+        },
+        FeatureSystems::default(),
+        Phonology {
+            phonemes: ["t", "a", "k", "s", "m"]
+                .iter()
+                .map(|p| phoneme(p))
+                .collect(),
+            boundary_markers: vec![BoundaryMarker {
+                guid: "bd-plus".to_string(),
+                name: "+".to_string(),
+                representations: vec![ws("+")],
+            }],
+            ..Phonology::default()
+        },
+        morphology,
+        Lexicon {
+            msa_equality: None,
+            entries: vec![
+                stem,
+                variant,
+                suffix_entry("suf-k", "msa-k", slot_0, "k"),
+                suffix_entry("suf-s", "msa-s", slot_1, "s"),
+                suffix_entry("suf-m", "msa-m", slot_2, "m"),
+            ],
+        },
+    );
+    let grammar = Arc::new(compile_grammar(&snapshot).expect("snapshot compiles").0);
+    assert_eq!(template_stage_need(&grammar), StageNeed::Binds);
+    let morpher = EngineConfig::cli()
+        .with_work_cap(2_000_000)
+        .build(grammar.clone());
+    let mut s = screens(&grammar, true);
+    let mut hc_accepted = 0usize;
+    for root in ["ta", "ka"] {
+        for suf in suffixes(3) {
+            let word = format!("{root}{suf}");
+            let parsed = morpher.parse_word(&word);
+            if !parsed.analyses.is_empty() {
+                hc_accepted += 1;
+                assert!(s.plain(&word), "plain lost {word}");
+                assert!(s.staged(&word), "required_slots lost {word}");
+            }
+        }
+    }
+    assert!(hc_accepted >= 6, "{hc_accepted}");
+    // Irregular stem `ka` fills required slot `slot-1` via the synthesized null-affix rule:
+    assert!(!morpher.parse_word("ka").analyses.is_empty());
+    assert!(!morpher.parse_word("kak").analyses.is_empty());
+    assert!(s.staged("ka"));
+    assert!(s.staged("kak"));
+    // Regular `ta` without `s` still passes the screen via the MPR-ignored null affix; wrong order `task` is rejected:
+    assert!(morpher.parse_word("tak").analyses.is_empty());
+    assert!(s.plain("tak"));
+    assert!(s.plain("task"));
+    assert!(!s.staged("task"));
 }

@@ -33,8 +33,8 @@ use pg_cascade::CascadeLayers;
 use pg_cascade::QueryCaps;
 use pg_cascade::{BuildMeter, Interrupt, InterruptReason};
 use pg_foma::cascade_intersect::{
-    build_cascade, build_cascade_staged, template_stage_need_metered, BuildError, OpCaps,
-    StageNeed, TemplateStage, FOMA_BUILD_UNITS,
+    build_cascade, build_cascade_with_nets, compile_phon_nets, phon::PhonNets,
+    template_stage_need_metered, BuildError, OpCaps, StageNeed, TemplateStage, FOMA_BUILD_UNITS,
 };
 use pg_grammar::model::Grammar;
 use serde_json::{json, Value};
@@ -175,20 +175,55 @@ impl ScreenSession {
             .with_interrupt(interrupt.clone());
         let build_limits = meter.limits();
         // a grammar with a lexical pattern is refused here, so guessing roots adds no reading: see `construct::PATTERN_ROOT`
-        let (analyzer, refusal) = match build_cascade(&grammar, false, &mut meter) {
-            Ok((layers, _)) => (Some(layers), None),
-            Err(error) => match error.interrupted() {
-                Some(reason) => return Err(reason),
-                None => (None, Some(refusal_of(&error))),
-            },
+        let shared_nets = if limits.template_stage.is_some() {
+            match compile_phon_nets(&grammar, false, FOMA_BUILD_UNITS, OpCaps::SCREEN, interrupt) {
+                Ok(nets) => Ok(nets),
+                Err(error) => match error.interrupted() {
+                    Some(reason) => return Err(reason),
+                    None => Err(refusal_of(&error)),
+                },
+            }
+        } else {
+            Ok(None)
         };
+        let (analyzer, refusal) = match &shared_nets {
+            Ok(nets) => {
+                let built = if limits.template_stage.is_some() {
+                    build_cascade_with_nets(
+                        &grammar,
+                        false,
+                        &mut meter,
+                        FOMA_BUILD_UNITS,
+                        None,
+                        nets.as_ref(),
+                    )
+                } else {
+                    build_cascade(&grammar, false, &mut meter)
+                };
+                match built {
+                    Ok((layers, _)) => (Some(layers), None),
+                    Err(error) => match error.interrupted() {
+                        Some(reason) => return Err(reason),
+                        None => (None, Some(refusal_of(&error))),
+                    },
+                }
+            }
+            Err(refusal) => (None, Some(refusal.clone())),
+        };
+        let shared_nets = shared_nets.ok().flatten();
         let mut screen_refusal = None;
         let mut stage = StageStatus::None;
         let answerer = match (&analyzer, &refusal) {
             (_, Some(refusal)) => Answerer::Refused(refusal.code.clone()),
             (Some(analyzer), None) => {
-                let (screen, status) =
-                    Self::build_screen(&grammar, analyzer, caps, &limits, &mut meter)?;
+                let (screen, status) = Self::build_screen(
+                    &grammar,
+                    analyzer,
+                    shared_nets.as_ref(),
+                    caps,
+                    &limits,
+                    &mut meter,
+                )?;
                 stage = status;
                 match screen {
                     Ok(screen) => Answerer::Screen(Box::new(Mutex::new(screen))),
@@ -223,6 +258,7 @@ impl ScreenSession {
     fn build_screen(
         grammar: &Grammar,
         analyzer: &CascadeLayers,
+        shared_nets: Option<&PhonNets>,
         caps: ScreenCaps,
         limits: &BuildLimits,
         meter: &mut BuildMeter,
@@ -243,13 +279,13 @@ impl ScreenSession {
             },
         };
         if let (StageStatus::Built, Some(stage)) = (&status, limits.template_stage) {
-            let built = build_cascade_staged(
+            let built = build_cascade_with_nets(
                 grammar,
                 false,
                 meter,
                 FOMA_BUILD_UNITS,
-                OpCaps::SCREEN,
                 Some(stage),
+                shared_nets,
             );
             match built {
                 Ok((layers, _)) => {
