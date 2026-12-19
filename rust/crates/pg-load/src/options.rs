@@ -19,6 +19,8 @@ pub struct LoadOptions {
     pub detail: CompileDetail,
     pub import: ImportDetail,
     pub semantic_loss: SemanticLossPolicy,
+    /// When loading a [`Source::Path`](crate::Source::Path), keep the raw file bytes in [`Loaded::source_bytes`](crate::Loaded::source_bytes) for source-identity hashing, and re-read a FieldWorks path after import to refuse if it changed mid-load.
+    pub capture_source_bytes: bool,
 }
 
 impl Default for LoadOptions {
@@ -27,6 +29,7 @@ impl Default for LoadOptions {
             detail: CompileDetail::GrammarOnly,
             import: ImportDetail::Lean,
             semantic_loss: SemanticLossPolicy::Refuse,
+            capture_source_bytes: false,
         }
     }
 }
