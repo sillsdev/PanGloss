@@ -371,6 +371,36 @@ Result:
   - **`sentences[]` and `documentLanguage`** are emitted only when `detectLanguages: true`. Each `SentenceResult` carries `start?`/`end?` (UTF-16 in `text` mode), `language?`, `assumed`, `explicit?` (true when all words in the sentence were explicit), `votes[]` (`{language, acceptedWords}`), `totalWords`, and `tieBreaker?` (`"accepted-words" | "trigram" | "declared-order"`). `DocumentLanguageSummary` carries `primary?`, `multilingual` (`top_words * 10 < accepted_words * 9`, exact integer arithmetic over `Status::Accepted` words only), `complete`, `acceptedWords`, and `shares[]` (`{language, words, chars, share}`, where `chars` counts word-forming grapheme clusters and `share` is `0.0..=1.0`).
 - Refusals: an empty `checks` word, `word` with `runs`, `text` with non-empty `checks`, `spans` or `hyphens` without `text`, partially-tagged `runs` (`reason: "partial_run_language"`), empty or whitespace `CheckRun.language`, an empty or repeating language set, `detectedLanguage` outside the set, `languages` with tagged `runs`, more than 65,536 checks or spans, `text` over 1 MiB, an unknown field; each is `bad_request` naming the field. No new error code.
 
+## Op `classify`: batch token classification across 12 buckets
+
+`interfaces.serveOps.classify` in `pangloss --describe` declares the op; `ready.capabilities` lists `classify`. It is read-only, additive, serve-only (no CLI twin), and runs in the service dispatcher (`serve`, C ABI, WASM). Each input token is routed deterministically through the 7-stage pipeline below into one of 12 mutually exclusive buckets, with optional `summary` totals and optional bounded `similarity`.
+
+```json
+{"id":"10","op":"classify","words":["kati","t\u0430y","kato"],"similarity":{"enabled":true,"maxResults":3},"includeSummary":true}
+{"id":"10","type":"result","op":"classify","inputsStamp":"...","complete":true,"results":[{"bucket":"accepted","source":"grammar","language":"qaa"},{"bucket":"wrong-script","source":"grammar","ruleId":"script.wrong-script","language":"qaa","evidence":{"fix":{"word":"tay","changes":[{"at":1,"from":"\u0430","to":"a","fromScript":"Cyrl","toScript":"Latn"}]}}},{"bucket":"likely-typo","source":"similarity","ruleId":"similarity.near-miss","language":"qaa","evidence":{"nearMisses":[{"word":"kati","distance":1}]}}],"summary":{"totalTokens":3,"totalTypes":3,"processedTokens":3,"processedTypes":3,"buckets":[{"bucket":"accepted","types":1,"tokens":1},{"bucket":"wrong-script","ruleId":"script.wrong-script","types":1,"tokens":1},{"bucket":"likely-typo","ruleId":"similarity.near-miss","types":1,"tokens":1}]}}
+```
+
+- **Request:**
+  - `words` (required): 1 to 65,536 non-empty strings.
+  - `languages` (optional): ordered BCP 47 tag list overriding `[contact_languages].ordered`; empty array, empty tag, or repeated tag is `bad_request`.
+  - `casePolicy` (optional): `"written-then-lower"` or `"exact"`, overriding the effective text policy's `normalization.case_policy` / session default.
+  - `includeSummary` (optional boolean, default `false`): emits `summary: { totalTokens, totalTypes, processedTokens, processedTypes, buckets: [{ bucket, ruleId?, types, tokens }] }` sorted by `(bucket, ruleId)`.
+  - `similarity` (optional `{ enabled, maxSimilarityWords?, maxCandidates?, maxResults? }`):
+    - `maxSimilarityWords`: 1 to 2,000 (default 500) unique eligible rejected types in encounter order; remaining eligible types become `unknown` with `evidence.similaritySkipped: "max_similarity_words"`.
+    - `maxCandidates`: 1 to 256 (default 64) candidate verifications per token.
+    - `maxResults`: 1 to 20 (default 5) near-misses `{ word, distance }` per token.
+  - `timeoutMs` (optional integer >= 1): whole-request wall-clock deadline (`0` is `bad_request`).
+- **Precedence (7 stages):**
+  1. `wordLists/v2` (`accepted` -> `accepted` `wordlist.accepted`, `ignored` -> `ignored` `wordlist.ignored`) and `spelling-marks/v1` (`correct` -> `accepted` `fieldworks.correct`).
+  2. Effective `[non_word_rules]` via `match_non_word` -> `non-word` (`source: "policy"`, `ruleId: "policy.<rule>"`, `evidence.matched`).
+  3. Encoding defects without NFKC folding -> `encoding-defect` (`ruleId: "script.encoding-defect"`, `evidence.encodingDefects`).
+  4. Reversible `[normalization].unicode` / `[normalization].equivalences` -> sets `normalized: { text, appliedEquivalences? }` ONLY when the rewritten text differs or an equivalence applied.
+  5. Primary grammar check and `script_and_inventory` (when `ready.hasScriptInventory` is `true`): `accepted`, `wrong-script` (`evidence.fix`), `other-script` (`evidence.foreignLetters`), `mixed-script` (`evidence.foreignLetters`), `out-of-inventory` (`evidence.outOfInventoryLetters` + `evidence.unsegmentableAt` when `invalid_shape`), `incomplete` (`evidence.limits` + `evidence.unsegmentableAt`). All offset/position fields in `evidence` are mapped back to caller-sent coordinates.
+  6. `[contact_languages]` / request `languages` (ONLY when primary grammar verdict is `misspelled`; skips primary grammar language) across secondary grammar slots and Hunspell dictionaries in order -> `other-language` (`source: "grammar" | "dictionary"`, `language`).
+  7. Bounded `similarity` (ONLY on remaining `misspelled` tokens when `similarity.enabled: true`, capped at edit-1 when `screen` is `building`, `refused`, or absent; uses lazy edit-2 when `screen` is `used`) -> `likely-typo` (`source: "similarity"`, `ruleId: "similarity.near-miss"`, `evidence.nearMisses`), else `unknown`.
+- **Omissions & Dedup:** `normalized` is omitted completely when unchanged and no equivalences applied; `evidence` is omitted completely when all subfields are empty/`None`. Identical surface forms are deduplicated strictly per-request (no cross-request memoization).
+- **Cancel / deadline:** returns the processed prefix (`results.len() < words.len()`), `complete: false`, and `stopReason: "cancelled" | "timed_out"`.
+
 ## Op `suggest`: spelling suggestions for one word, each one verified by the grammar
 
 `interfaces.serveOps.suggest` in `pangloss --describe` declares the op; a binary without that key lacks it, and `ready.capabilities` lists `suggest`. It is read-only, additive and runs in the service dispatcher, so `serve`, the C ABI and the browser binding answer it alike. It makes candidate spellings of the word, asks the session's word verdict (`Session::check_word_bounded`, the same one `check` uses, with its cache) about each, and returns the ones the grammar accepts. There is no n-gram ranking: a suggestion is a word the grammar parses. With training counts held (Op `morphemeStats`), `cost` also reflects how common the suggestion's morphemes are; with none, nothing about order or `cost` changes.

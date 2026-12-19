@@ -225,6 +225,23 @@
         {
           "allOf": [
             {
+              "$ref": "#/definitions/ClassifyAnswer"
+            }
+          ],
+          "properties": {
+            "op": {
+              "const": "classify",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
               "$ref": "#/definitions/SuggestAnswer"
             }
           ],
@@ -1096,6 +1113,361 @@
         "mpr",
         "canonicalEncoding",
         "entryCount"
+      ],
+      "type": "object"
+    },
+    "ClassifyAnswer": {
+      "description": "The answer to `classify`.",
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "inputsStamp": {
+          "type": "string"
+        },
+        "results": {
+          "items": {
+            "$ref": "#/definitions/ClassifyResult"
+          },
+          "type": "array"
+        },
+        "stopReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ClassifyStopReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ClassifySummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "inputsStamp",
+        "complete",
+        "results"
+      ],
+      "type": "object"
+    },
+    "ClassifyBucket": {
+      "description": "The 12 mutually exclusive classification buckets.",
+      "enum": [
+        "accepted",
+        "ignored",
+        "non-word",
+        "encoding-defect",
+        "other-script",
+        "wrong-script",
+        "mixed-script",
+        "out-of-inventory",
+        "other-language",
+        "likely-typo",
+        "incomplete",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "ClassifyBucketSummary": {
+      "description": "Per-`(bucket, ruleId)` aggregate counts in `ClassifySummary`.",
+      "properties": {
+        "bucket": {
+          "$ref": "#/definitions/ClassifyBucket"
+        },
+        "ruleId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tokens": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "types": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "bucket",
+        "types",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "ClassifyEvidence": {
+      "description": "Supporting evidence for a classified token; omitted completely when empty.",
+      "properties": {
+        "encodingDefects": {
+          "items": {
+            "$ref": "#/definitions/EncodingDefect"
+          },
+          "type": "array"
+        },
+        "fix": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ScriptFix"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "foreignLetters": {
+          "items": {
+            "$ref": "#/definitions/ForeignLetter"
+          },
+          "type": "array"
+        },
+        "limits": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "matched": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/NonWordEvidence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nearMisses": {
+          "items": {
+            "$ref": "#/definitions/ClassifyNearMiss"
+          },
+          "type": "array"
+        },
+        "outOfInventoryLetters": {
+          "items": {
+            "$ref": "#/definitions/ForeignLetter"
+          },
+          "type": "array"
+        },
+        "similaritySkipped": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unsegmentableAt": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UnsegmentableAt"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ClassifyNearMiss": {
+      "description": "A near-miss candidate found by bounded similarity.",
+      "properties": {
+        "distance": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "word": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "word",
+        "distance"
+      ],
+      "type": "object"
+    },
+    "ClassifyNormalized": {
+      "description": "Normalized surface form when normalization or equivalence rewriting changed the input token.",
+      "properties": {
+        "appliedEquivalences": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "ClassifyResult": {
+      "description": "Classification result for one input token.",
+      "properties": {
+        "bucket": {
+          "$ref": "#/definitions/ClassifyBucket"
+        },
+        "evidence": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ClassifyEvidence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "language": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "normalized": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ClassifyNormalized"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ruleId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ClassifySource"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "bucket"
+      ],
+      "type": "object"
+    },
+    "ClassifySimilarityOptions": {
+      "additionalProperties": false,
+      "description": "Options controlling bounded similarity fallback on remaining `misspelled` tokens.",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "Enable bounded edit-distance near-miss lookup on remaining `misspelled` tokens.",
+          "type": "boolean"
+        },
+        "maxCandidates": {
+          "default": null,
+          "description": "Per-word candidate verification cap (1..=256; default 64).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxResults": {
+          "default": null,
+          "description": "Maximum near-misses emitted per token (1..=20; default 5).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxSimilarityWords": {
+          "default": null,
+          "description": "Cap on unique eligible rejected types evaluated via similarity (1..=2000; default 500).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ClassifySource": {
+      "description": "Which resource or stage decided a classified token.",
+      "enum": [
+        "wordlist",
+        "fieldworks",
+        "policy",
+        "grammar",
+        "dictionary",
+        "similarity"
+      ],
+      "type": "string"
+    },
+    "ClassifyStopReason": {
+      "description": "Why a `classify` request stopped before processing every token.",
+      "enum": [
+        "timed_out",
+        "cancelled"
+      ],
+      "type": "string"
+    },
+    "ClassifySummary": {
+      "description": "Aggregate token and unique-type counts when `includeSummary: true`.",
+      "properties": {
+        "buckets": {
+          "items": {
+            "$ref": "#/definitions/ClassifyBucketSummary"
+          },
+          "type": "array"
+        },
+        "processedTokens": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "processedTypes": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "totalTokens": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "totalTypes": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "totalTokens",
+        "totalTypes",
+        "processedTokens",
+        "processedTypes",
+        "buckets"
       ],
       "type": "object"
     },
@@ -3433,6 +3805,33 @@
       ],
       "type": "object"
     },
+    "NonWordEvidence": {
+      "description": "Span inside the checked token that triggered a rule.",
+      "properties": {
+        "charIndex": {
+          "description": "Unicode scalar index from 0 within the token.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "matched": {
+          "description": "Triggering token, character, or substring, bounded to at most 64 UTF-8 bytes.",
+          "type": "string"
+        },
+        "offset": {
+          "description": "UTF-8 byte offset from 0 within the token.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "charIndex",
+        "offset",
+        "matched"
+      ],
+      "type": "object"
+    },
     "NonWordRuleId": {
       "description": "Stable wire identifier for a matched non-word rule.",
       "enum": [
@@ -5021,6 +5420,118 @@
           },
           "required": [
             "op",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A `classify` request.",
+          "properties": {
+            "casePolicy": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/CasePolicy"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Optional case policy override; defaults to the effective text policy / session default."
+            },
+            "id": {
+              "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
+              "type": "string"
+            },
+            "includeSummary": {
+              "default": false,
+              "description": "Emit `summary` totals and bucket counts when `true`.",
+              "type": "boolean"
+            },
+            "languages": {
+              "default": null,
+              "description": "Optional per-request ordered contact languages overriding `[contact_languages].ordered`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "maxMemMib": {
+              "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxWork": {
+              "description": "Most work steps this request may use; at most the op's ceiling (the session's `ready.limits.workSteps`, for `generate` its own cap).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "classify",
+              "type": "string"
+            },
+            "schemaVersion": {
+              "description": "The contract version the caller was written against. Absent means current; greater than the server's is\n`unsupported_version`.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "similarity": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/ClassifySimilarityOptions"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional bounded similarity search settings for remaining `misspelled` tokens."
+            },
+            "timeoutMs": {
+              "default": null,
+              "description": "Optional whole-request wall-clock deadline in milliseconds (must be >= 1).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "wordTimeoutMs": {
+              "description": "Longest wall clock in milliseconds this request may take, at most 600000; 0 means the server's default.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "words": {
+              "description": "Non-empty tokens to classify, in input order (1..=65536).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "op",
+            "words",
             "id"
           ],
           "type": "object"

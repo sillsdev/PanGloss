@@ -2,6 +2,7 @@
 
 pub mod check;
 mod check_lid;
+pub mod classify;
 pub mod document_stats;
 pub mod effects;
 pub mod generate;

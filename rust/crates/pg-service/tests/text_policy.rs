@@ -319,6 +319,11 @@ from = "ʼ"
 to = "'"
 
 [[normalization.equivalences]]
+id = "double-macron-a"
+from = "āā"
+to = "a"
+
+[[normalization.equivalences]]
 id = "macron-a"
 from = "ā"
 to = "a"
@@ -370,7 +375,8 @@ snake_case = true
             {"word": "KAD"},
             {"word": "k\u{02bc}ad"},
             {"word": "k\u{0101}d"},
-            {"word": "\u{02bc}\u{02bc}\u{03bb}d"}
+            {"word": "\u{02bc}\u{02bc}\u{03bb}d"},
+            {"word": "k\u{0101}\u{0101}\u{03bb}d"}
         ]}),
     );
     let results = checked["results"].as_array().unwrap();
@@ -415,6 +421,13 @@ snake_case = true
 
     // Equivalence U+02BC U+02BC -> ' before Greek lambda maps foreign letter at=1 back to original at=2.
     assert_eq!(results[10]["foreignLetters"][0]["at"], 2);
+
+    // Equivalence U+0101 U+0101 -> a before Greek lambda maps unsegmentableAt (charIndex=2, offset=2) back to original (charIndex=3, offset=5).
+    assert_eq!(results[11]["foreignLetters"][0]["at"], 3);
+    assert_eq!(
+        results[11]["unsegmentableAt"],
+        json!({"charIndex": 3, "offset": 5})
+    );
 }
 
 #[test]
