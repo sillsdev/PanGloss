@@ -66,6 +66,9 @@ pub(crate) struct ScreenBuilds {
     closed: AtomicBool,
     /// Whether the build adds the template stage; set before the first build, default off.
     template_stage: AtomicBool,
+    /// Explicit opt-in disk cache for compiled `CascadeLayers`; set before the first build.
+    #[cfg(not(target_arch = "wasm32"))]
+    cascade_cache: Mutex<Option<super::CascadeCacheConfig>>,
     /// Why a prebuild could not start its thread; the first request reports it once.
     prebuild_failure: Mutex<Option<String>>,
     #[cfg(test)]
@@ -106,6 +109,8 @@ impl ScreenBuilds {
             screen: Slot::new(screen_bytes),
             closed: AtomicBool::new(false),
             template_stage: AtomicBool::new(false),
+            #[cfg(not(target_arch = "wasm32"))]
+            cascade_cache: Mutex::new(None),
             prebuild_failure: Mutex::new(None),
             #[cfg(test)]
             probe: tests::Probe::default(),
@@ -120,6 +125,12 @@ impl ScreenBuilds {
     /// Asks the next build to add the template stage; a build already started is unchanged.
     pub(crate) fn use_template_stage(&self) {
         self.template_stage.store(true, Ordering::Relaxed);
+    }
+
+    /// Enables explicit opt-in disk caching of compiled `CascadeLayers`; a build already started is unchanged.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn use_cascade_cache(&self, cache: super::CascadeCacheConfig) {
+        *lock(&self.cascade_cache) = Some(cache);
     }
 
     /// Stops every build in progress at its next poll; nothing starts after.
@@ -319,6 +330,8 @@ impl ScreenBuilds {
         #[cfg(test)]
         self.probe.started.fetch_add(1, Ordering::SeqCst);
         let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            #[cfg(not(target_arch = "wasm32"))]
+            let cache = lock(&self.cascade_cache).clone();
             ScreenSession::build_within(
                 Arc::clone(&self.grammar),
                 BuildLimits {
@@ -328,6 +341,8 @@ impl ScreenBuilds {
                         .template_stage
                         .load(Ordering::Relaxed)
                         .then(pg_foma::cascade_intersect::TemplateStage::default),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    cache,
                 },
             )
         }));

@@ -172,9 +172,9 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
     use Level::{Experimental, Frozen};
     let d = match flag {
         // Paths
-        "--out" | "--summary-out" | "--cache" | "--context" | "--stats" | "--facts-context"
-        | "--profile" | "--grammar" | "--pack" | "--request" | "--attested" | "--targets"
-        | "--counts-out" | "--query" | "--project" => PATH,
+        "--out" | "--summary-out" | "--cache" | "--cache-dir" | "--context" | "--stats"
+        | "--facts-context" | "--profile" | "--grammar" | "--pack" | "--request" | "--attested"
+        | "--targets" | "--counts-out" | "--query" | "--project" => PATH,
         "--analyses" => with_schema(PATH, f::PARSE_ANALYSIS),
         "--retire-out" => with_schema(PATH, f::RETIRE),
         "--stats-manifest" => PATH,

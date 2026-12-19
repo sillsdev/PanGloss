@@ -3,7 +3,7 @@
 
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -43,6 +43,11 @@ pub(crate) const SCREEN_FLAGS: &[FlagSpec] = &[
         name: "--template-stage",
         takes_value: true,
         summary: "on or off (default off): on builds the template stage for suffix-only template strata, which turns some false yes into no and never a word HermitCrab analyses; it costs start-up and per word on grammars with long templates (break-even in docs/formats/screen.md); off leaves every byte as before. CLI only: serve, the C ABI and wasm build the plain screen",
+    },
+    FlagSpec {
+        name: "--cache-dir",
+        takes_value: true,
+        summary: "directory in which to cache compiled cascade layers across runs (default: none; omitted runs perform zero disk cache reads or writes)",
     },
     FlagSpec {
         name: "--query",
@@ -135,8 +140,10 @@ fn same(left: &str, right: &str) -> bool {
 fn check_paths(
     grammar: &str,
     wordlist: &str,
+    query: Option<&str>,
     out: Option<&str>,
     summary: &str,
+    cache_dir: Option<&str>,
 ) -> Result<(), String> {
     for (label, path) in [
         ("grammar", Some(grammar)),
@@ -160,7 +167,50 @@ fn check_paths(
             }
         }
     }
+    if let Some(cache_dir) = cache_dir {
+        for (label, path) in [
+            ("grammar", Some(grammar)),
+            ("word list", Some(wordlist)),
+            ("--query", query),
+            ("--out", out),
+            ("--summary-out", Some(summary)),
+        ] {
+            if let Some(path) = path {
+                if same(path, cache_dir) {
+                    return Err(usage(format!(
+                        "--cache-dir cannot overwrite the {label} path: {cache_dir}"
+                    )));
+                }
+            }
+        }
+    }
     Ok(())
+}
+
+/// Hashes `grammar_bytes` plus `.fwdata` sibling `WritingSystemStore/*.ldml` side inputs when applicable.
+fn cache_grammar_digest(grammar_path: &str, grammar_bytes: &[u8]) -> Option<String> {
+    use sha2::{Digest, Sha256};
+
+    let path = Path::new(grammar_path);
+    if pg_load::SourceKind::sniff(path) != pg_load::SourceKind::FwData {
+        return Some(crate::stats_manifest::sha256_hex(grammar_bytes));
+    }
+    let side = pg_fwdata::import_side_inputs(path).ok()?;
+    let mut hasher = Sha256::new();
+    hasher.update(Sha256::digest(grammar_bytes));
+    for (name, content) in side {
+        hasher.update(b"\nside:");
+        hasher.update(name.len().to_string());
+        hasher.update(b":");
+        hasher.update(name);
+        hasher.update(Sha256::digest(&content));
+    }
+    let hex: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Some(hex)
 }
 
 pub(crate) fn run_screen(args: &[String]) -> Result<(), String> {
@@ -188,13 +238,21 @@ fn screen_inner(
     let grammar_path = cli.positionals()[0].as_str();
     let wordlist_path = cli.positionals()[1].as_str();
     let out_path = cli.value("--out");
+    let cache_dir = cli.value("--cache-dir").map(PathBuf::from);
     let morphemes = cli.value("--morphemes").unwrap_or("none");
     let Some(summary_path) = cli.value("--summary-out") else {
         return Err(usage(
             "--summary-out <path> is required: the summary is a separate document from the rows",
         ));
     };
-    check_paths(grammar_path, wordlist_path, out_path, summary_path)?;
+    check_paths(
+        grammar_path,
+        wordlist_path,
+        cli.value("--query"),
+        out_path,
+        summary_path,
+        cli.value("--cache-dir"),
+    )?;
     *error_path = Some(summary_path.to_string());
     if morphemes == "sets" {
         return Err(cli_error::typed(
@@ -248,10 +306,22 @@ fn screen_inner(
     let input = parse_input(&text, wordlist_path)?;
     drop(text);
 
+    if let Some(dir) = &cache_dir {
+        fs::create_dir_all(dir).map_err(|e| {
+            cli_error::typed(
+                "output_unwritable",
+                format!("create --cache-dir {}: {e}", dir.display()),
+            )
+        })?;
+    }
+
     let load_started = Instant::now();
     let grammar_bytes = fs::read(grammar_path)
         .map_err(|e| cli_error::grammar_load_failed(format!("read {grammar_path}: {e}")))?;
     let fingerprint = crate::stats_manifest::sha256_hex(&grammar_bytes);
+    let before_cache_digest = cache_dir
+        .as_ref()
+        .and_then(|_| cache_grammar_digest(grammar_path, &grammar_bytes));
     drop(grammar_bytes);
     let loaded = crate::load_grammar_impl(grammar_path, false, crate::StatsIdentityRequest::None)
         .map_err(|error| error.into_command_error())?;
@@ -267,6 +337,13 @@ fn screen_inner(
     );
     if template_stage {
         session.use_template_stage();
+    }
+    if let (Some(dir), Some(before)) = (cache_dir, before_cache_digest) {
+        let current = fs::read(grammar_path)
+            .map_err(|e| cli_error::grammar_load_failed(format!("read {grammar_path}: {e}")))?;
+        if cache_grammar_digest(grammar_path, &current).as_ref() == Some(&before) {
+            session.use_cascade_cache(pg_service::screen::CascadeCacheConfig::new(dir, before));
+        }
     }
     let load_seconds = load_started.elapsed().as_secs_f64();
 

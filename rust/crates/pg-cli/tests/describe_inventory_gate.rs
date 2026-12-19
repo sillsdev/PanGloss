@@ -21,6 +21,7 @@ const FEATURE_GATED_FLAGS: &[&str] = &[
     "--query",
     "--deadline-ms",
     "--template-stage",
+    "--cache-dir",
 ];
 
 fn describe() -> Value {

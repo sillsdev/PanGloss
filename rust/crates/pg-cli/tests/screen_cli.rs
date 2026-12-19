@@ -497,3 +497,377 @@ fn template_stage_refuses_any_other_value_as_a_usage_error() {
         "{out:?}"
     );
 }
+
+fn pgcl_entries(cache_dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut entries: Vec<std::path::PathBuf> = std::fs::read_dir(cache_dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|ext| ext == "pgcl"))
+        .collect();
+    entries.sort();
+    entries
+}
+
+#[test]
+fn omitting_cache_dir_writes_nothing_to_ambient_cache_locations() {
+    let dir = tempfile::tempdir().unwrap();
+    let ambient = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("grammar.xml"), GRAMMAR).unwrap();
+    std::fs::write(dir.path().join("words.tsv"), "kat\t1\ntak\t1\n").unwrap();
+    let out = Command::new(BIN)
+        .arg("screen")
+        .arg(dir.path().join("grammar.xml"))
+        .arg(dir.path().join("words.tsv"))
+        .arg("--out")
+        .arg(dir.path().join("rows.jsonl"))
+        .arg("--summary-out")
+        .arg(dir.path().join("summary.json"))
+        .env("XDG_CACHE_HOME", ambient.path())
+        .env("HOME", ambient.path())
+        .env("LOCALAPPDATA", ambient.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(std::fs::read_dir(ambient.path()).unwrap().count(), 0);
+    assert!(pgcl_entries(dir.path()).is_empty());
+}
+
+#[test]
+fn cache_dir_populates_reuses_and_keeps_rows_byte_identical() {
+    let cold_dir = tempfile::tempdir().unwrap();
+    let warm_dir = tempfile::tempdir().unwrap();
+    let baseline_dir = tempfile::tempdir().unwrap();
+    let cache_root = tempfile::tempdir().unwrap();
+    let nested_cache = cache_root.path().join("nested").join("cascade");
+    let cache_arg = nested_cache.to_string_lossy().into_owned();
+    let words = "taks\t2\ntask\t1\nta\t3\nzzz\t1\n";
+
+    let baseline = run(baseline_dir.path(), STAGE_GRAMMAR, words, &[]);
+    assert!(baseline.status.success());
+
+    let cold = run(
+        cold_dir.path(),
+        STAGE_GRAMMAR,
+        words,
+        &["--cache-dir", &cache_arg],
+    );
+    assert!(
+        cold.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cold.stderr)
+    );
+    assert!(cold.stderr.is_empty());
+    let entries = pgcl_entries(&nested_cache);
+    assert_eq!(entries.len(), 1, "cold run writes one .pgcl entry");
+    assert!(std::fs::read(&entries[0]).unwrap().starts_with(b"PGCL"));
+
+    let warm = run(
+        warm_dir.path(),
+        STAGE_GRAMMAR,
+        words,
+        &[&format!("--cache-dir={cache_arg}")],
+    );
+    assert!(
+        warm.status.success(),
+        "{}",
+        String::from_utf8_lossy(&warm.stderr)
+    );
+    assert!(warm.stderr.is_empty());
+    assert_eq!(pgcl_entries(&nested_cache), entries);
+
+    let baseline_rows = std::fs::read(baseline_dir.path().join("rows.jsonl")).unwrap();
+    let cold_rows = std::fs::read(cold_dir.path().join("rows.jsonl")).unwrap();
+    let warm_rows = std::fs::read(warm_dir.path().join("rows.jsonl")).unwrap();
+    assert_eq!(cold_rows, baseline_rows);
+    assert_eq!(warm_rows, cold_rows);
+
+    let cold_s = summary(cold_dir.path());
+    let warm_s = summary(warm_dir.path());
+    assert_eq!(warm_s["counts"], cold_s["counts"]);
+    assert_eq!(warm_s["tokenCounts"], cold_s["tokenCounts"]);
+    assert_eq!(warm_s["screen"], cold_s["screen"]);
+
+    // `--template-stage=on` reuses plain layers and stores a distinct staged entry.
+    let staged_cold = tempfile::tempdir().unwrap();
+    let staged_warm = tempfile::tempdir().unwrap();
+    let sc = run(
+        staged_cold.path(),
+        STAGE_GRAMMAR,
+        words,
+        &["--template-stage=on", "--cache-dir", &cache_arg],
+    );
+    assert!(
+        sc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&sc.stderr)
+    );
+    assert_eq!(pgcl_entries(&nested_cache).len(), 2);
+    let sw = run(
+        staged_warm.path(),
+        STAGE_GRAMMAR,
+        words,
+        &["--template-stage=on", "--cache-dir", &cache_arg],
+    );
+    assert!(
+        sw.status.success(),
+        "{}",
+        String::from_utf8_lossy(&sw.stderr)
+    );
+    assert_eq!(
+        std::fs::read(staged_warm.path().join("rows.jsonl")).unwrap(),
+        std::fs::read(staged_cold.path().join("rows.jsonl")).unwrap()
+    );
+}
+
+#[test]
+fn cache_dir_works_with_query_and_produces_byte_identical_rows() {
+    let cold_dir = tempfile::tempdir().unwrap();
+    let warm_dir = tempfile::tempdir().unwrap();
+    let cache_dir = tempfile::tempdir().unwrap();
+    let cache_arg = cache_dir.path().to_string_lossy().into_owned();
+    let queries = r#"{"schema":"pangloss.screen-queries","schemaVersion":1,"queries":[{"name":"r","objects":[{"kind":"root","id":"le1"}]},{"name":"m","objects":[{"kind":"affix","id":"mr0"}]}]}"#;
+    std::fs::write(cold_dir.path().join("q.json"), queries).unwrap();
+    std::fs::write(warm_dir.path().join("q.json"), queries).unwrap();
+    let words = "ta\ntak\ntaks\ntaksm\n";
+
+    let q_cold = cold_dir
+        .path()
+        .join("q.json")
+        .to_string_lossy()
+        .into_owned();
+    let q_warm = warm_dir
+        .path()
+        .join("q.json")
+        .to_string_lossy()
+        .into_owned();
+    let cold = run(
+        cold_dir.path(),
+        STAGE_GRAMMAR,
+        words,
+        &["--query", &q_cold, "--cache-dir", &cache_arg],
+    );
+    assert!(
+        cold.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cold.stderr)
+    );
+    let warm = run(
+        warm_dir.path(),
+        STAGE_GRAMMAR,
+        words,
+        &["--query", &q_warm, "--cache-dir", &cache_arg],
+    );
+    assert!(
+        warm.status.success(),
+        "{}",
+        String::from_utf8_lossy(&warm.stderr)
+    );
+    assert_eq!(
+        std::fs::read(warm_dir.path().join("rows.jsonl")).unwrap(),
+        std::fs::read(cold_dir.path().join("rows.jsonl")).unwrap()
+    );
+    assert_eq!(
+        summary(warm_dir.path())["queries"]["r"]["counts"],
+        summary(cold_dir.path())["queries"]["r"]["counts"]
+    );
+}
+
+#[test]
+fn cache_dir_invalidates_when_grammar_bytes_change() {
+    let dir1 = tempfile::tempdir().unwrap();
+    let dir2 = tempfile::tempdir().unwrap();
+    let cache_dir = tempfile::tempdir().unwrap();
+    let cache_arg = cache_dir.path().to_string_lossy().into_owned();
+
+    let o1 = run(
+        dir1.path(),
+        GRAMMAR,
+        "kat\ntak\n",
+        &["--cache-dir", &cache_arg],
+    );
+    assert!(o1.status.success());
+    assert_eq!(pgcl_entries(cache_dir.path()).len(), 1);
+    assert_eq!(outcomes(dir1.path()), ["yes", "no"]);
+
+    let changed = GRAMMAR.replace(
+        "<PhoneticShape>kat</PhoneticShape>",
+        "<PhoneticShape>tak</PhoneticShape>",
+    );
+    let o2 = run(
+        dir2.path(),
+        &changed,
+        "kat\ntak\n",
+        &["--cache-dir", &cache_arg],
+    );
+    assert!(o2.status.success());
+    assert_eq!(pgcl_entries(cache_dir.path()).len(), 2);
+    assert_eq!(outcomes(dir2.path()), ["no", "yes"]);
+}
+
+#[test]
+fn corrupt_truncated_bad_magic_and_bad_version_cache_files_fall_back_and_overwrite() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache_dir = tempfile::tempdir().unwrap();
+    let cache_arg = cache_dir.path().to_string_lossy().into_owned();
+
+    let cold = run(
+        dir.path(),
+        GRAMMAR,
+        "kat\ntak\n",
+        &["--cache-dir", &cache_arg],
+    );
+    assert!(cold.status.success());
+    let expected_rows = std::fs::read(dir.path().join("rows.jsonl")).unwrap();
+    let entry = pgcl_entries(cache_dir.path()).pop().unwrap();
+    let valid_bytes = std::fs::read(&entry).unwrap();
+
+    let mut bad_magic = valid_bytes.clone();
+    bad_magic[0..4].copy_from_slice(b"NOPE");
+    let mut bad_version = valid_bytes.clone();
+    bad_version[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+    let truncated = valid_bytes[..valid_bytes.len() / 2].to_vec();
+
+    for corrupt in [bad_magic, bad_version, truncated, b"garbage".to_vec()] {
+        std::fs::write(&entry, &corrupt).unwrap();
+        let o = run(
+            dir.path(),
+            GRAMMAR,
+            "kat\ntak\n",
+            &["--cache-dir", &cache_arg],
+        );
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        assert!(o.stderr.is_empty(), "silent cache fallback on stderr");
+        assert_eq!(
+            std::fs::read(dir.path().join("rows.jsonl")).unwrap(),
+            expected_rows
+        );
+        assert_eq!(std::fs::read(&entry).unwrap(), valid_bytes);
+    }
+}
+
+#[test]
+fn unwritable_cache_dir_reports_output_unwritable() {
+    let dir = tempfile::tempdir().unwrap();
+    let file_not_dir = dir.path().join("not-a-dir");
+    std::fs::write(&file_not_dir, b"file").unwrap();
+    let arg = file_not_dir.to_string_lossy().into_owned();
+    let o = run(dir.path(), GRAMMAR, "kat\n", &["--cache-dir", &arg]);
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(summary(dir.path())["code"], "output_unwritable");
+}
+
+#[test]
+fn morphemes_sets_does_not_create_cache_dir_and_query_collision_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache_dir = dir.path().join("should-not-exist");
+    let cache_arg = cache_dir.to_string_lossy().into_owned();
+    let o = run(
+        dir.path(),
+        GRAMMAR,
+        "kat\n",
+        &["--morphemes", "sets", "--cache-dir", &cache_arg],
+    );
+    assert_eq!(o.status.code(), Some(1));
+    assert!(!cache_dir.exists(), "refused run must not create cache dir");
+
+    let q_path = dir.path().join("queries.json");
+    std::fs::write(
+        &q_path,
+        r#"{"schema":"pangloss.screen-queries","schemaVersion":1,"queries":[{"name":"q","objects":[{"kind":"root","id":"le1"}]}]}"#,
+    )
+    .unwrap();
+    let q_arg = q_path.to_string_lossy().into_owned();
+    let collision = run(
+        dir.path(),
+        GRAMMAR,
+        "kat\n",
+        &["--query", &q_arg, "--cache-dir", &q_arg],
+    );
+    assert_eq!(collision.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&collision.stderr)
+        .contains("--cache-dir cannot overwrite the --query path"));
+}
+
+#[test]
+fn fwdata_cache_key_invalidates_when_sibling_ldml_is_added_edited_or_removed() {
+    let project = tempfile::tempdir().unwrap();
+    let cache_dir = tempfile::tempdir().unwrap();
+    let fwdata_src = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../pg-service/tests/data/screen-no-guess.fwdata");
+    let fwdata = project.path().join("project.fwdata");
+    std::fs::copy(&fwdata_src, &fwdata).unwrap();
+    let words = project.path().join("words.tsv");
+    std::fs::write(&words, "da\nza\n").unwrap();
+
+    let run_fw = |tag: &str| {
+        let out = project.path().join(format!("{tag}.jsonl"));
+        let sum = project.path().join(format!("{tag}.json"));
+        let o = Command::new(BIN)
+            .arg("screen")
+            .arg(&fwdata)
+            .arg(&words)
+            .arg("--out")
+            .arg(&out)
+            .arg("--summary-out")
+            .arg(&sum)
+            .arg("--cache-dir")
+            .arg(cache_dir.path())
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let parsed_rows: Vec<Value> = std::fs::read_to_string(&out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let parsed_sum: Value =
+            serde_json::from_str(&std::fs::read_to_string(&sum).unwrap()).unwrap();
+        (parsed_rows, parsed_sum)
+    };
+
+    // 1. No WritingSystemStore yet: 1 entry written; summary fingerprint hashes only project.fwdata.
+    let (rows_none, sum_none) = run_fw("none");
+    assert_eq!(rows_none[0]["outcome"], "yes");
+    assert_eq!(rows_none[1]["outcome"], "no");
+    assert_eq!(rows_none[1]["reason"], "shape.invalid");
+    assert_eq!(pgcl_entries(cache_dir.path()).len(), 1);
+    let fp_none = sum_none["grammar"]["fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // 2. Add `WritingSystemStore/fx.ldml`: must miss cache and write a second entry; summary fingerprint unchanged.
+    let ws_store = project.path().join("WritingSystemStore");
+    std::fs::create_dir_all(&ws_store).unwrap();
+    let ldml = ws_store.join("fx.ldml");
+    std::fs::write(
+        &ldml,
+        br#"<ldml><identity><language type="fx"/></identity><characters><exemplarCharacters>[a d t z]</exemplarCharacters></characters></ldml>"#,
+    )
+    .unwrap();
+    let (rows_add, sum_add) = run_fw("added");
+    assert_eq!(rows_add, rows_none);
+    assert_eq!(pgcl_entries(cache_dir.path()).len(), 2);
+    assert_eq!(sum_add["grammar"]["fingerprint"], fp_none);
+
+    // 3. Edit `fx.ldml`: must miss cache again and write a third entry.
+    std::fs::write(
+        &ldml,
+        br#"<ldml><identity><language type="fx"/></identity><characters><exemplarCharacters>[a d t]</exemplarCharacters></characters></ldml>"#,
+    )
+    .unwrap();
+    let (rows_edit, _) = run_fw("edited");
+    assert_eq!(rows_edit, rows_none);
+    assert_eq!(pgcl_entries(cache_dir.path()).len(), 3);
+
+    // 4. Remove `WritingSystemStore/fx.ldml`: reuses the first no-LDML entry (still 3 entries).
+    std::fs::remove_file(&ldml).unwrap();
+    let (rows_removed, _) = run_fw("removed");
+    assert_eq!(rows_removed, rows_none);
+    assert_eq!(pgcl_entries(cache_dir.path()).len(), 3);
+}
