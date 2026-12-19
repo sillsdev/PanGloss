@@ -1115,10 +1115,7 @@ impl Builder<'_> {
                     }
                     (Focus::Overlapping, _) => {
                         nodes += 1;
-                        (
-                            format!("{}{}", sc(&in_nc), sc(&in_nc)),
-                            format!("{}{}", sc(&out_nc), sc(&out_nc)),
-                        )
+                        (format!("{}{}", sc(&in_nc), sc(&in_nc)), sc(&out_nc))
                     }
                     (Focus::Quantified, _) => {
                         feats.push(Feature::FocusQuantified);

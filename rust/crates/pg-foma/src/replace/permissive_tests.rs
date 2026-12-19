@@ -116,10 +116,11 @@ fn matrix_relation(g: &Grammar, lhs: &str) -> Option<Fsm> {
         None
     } else if lhs.chars().count() > 1
         && rule.mode == RewriteMode::Simultaneous
-        && !crate::lower::focus_may_self_overlap(g, rule)
+        && (!crate::lower::focus_may_self_overlap(g, rule)
+            || crate::lower::is_same_length_simultaneous_shape(g, rule))
     {
-        // A focus whose sites cannot share a segment is a block relation, which drops environments, so the exact checks below skip it.
-        result.expect("a disjoint simultaneous focus is a block relation");
+        // Disjoint and same-length overlapping simultaneous foci lower as block relations with environments dropped, so exact env checks skip them.
+        result.expect("a disjoint or same-length simultaneous focus is a block relation");
         None
     } else if lhs.chars().count() > 1 && rule.mode == RewriteMode::Simultaneous {
         assert_eq!(

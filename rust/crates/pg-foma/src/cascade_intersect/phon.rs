@@ -60,6 +60,7 @@ pub fn rewrite_refusal(g: &Grammar, r: &RewriteRuleDef) -> Option<Refusal> {
     if r.mode == RewriteMode::Simultaneous
         && r.lhs.nodes.len() >= 2
         && crate::lower::focus_may_self_overlap(g, r)
+        && !crate::lower::is_same_length_simultaneous_shape(g, r)
     {
         return Some(Refusal::new(
             construct::OVERLAPPING_FOCUS,
@@ -72,7 +73,7 @@ pub fn rewrite_refusal(g: &Grammar, r: &RewriteRuleDef) -> Option<Refusal> {
     if !simple(&r.lhs.nodes) || r.subrules.iter().any(|s| !simple(&s.rhs.nodes)) {
         return shape("quantified or grouped focus or replacement");
     }
-    // One-token simultaneous rules are parallel replaces that offer every matching branch, so overlap needs no check; a multi-token focus that cannot overlap itself is a block rule, an optional any-value replace with its environments dropped.
+    // One-token simultaneous rules are parallel replaces; multi-token simultaneous rules are block rules when disjoint and context-gated parallel replaces when same-length overlapping.
     None
 }
 
