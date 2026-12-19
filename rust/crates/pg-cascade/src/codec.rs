@@ -23,6 +23,11 @@ pub const CASCADE_CODEC_VERSION: u32 = 1;
 const MAGIC: [u8; 4] = *b"PGCL";
 const MAX_SITES_DEPTH: usize = 8;
 
+/// WASM structural ceilings bound alongside `PackLimits::untrusted_wasm()`.
+pub const WASM_MAX_LAYERS: usize = 16_384;
+pub const WASM_MAX_STATES: usize = 2_000_000;
+pub const WASM_MAX_ARCS: usize = 8_000_000;
+
 /// Allocation and structural ceilings enforced while decoding a `CascadeLayers` payload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DecodeLimits {
@@ -38,6 +43,21 @@ impl DecodeLimits {
         Self {
             max_bytes,
             ..Self::default()
+        }
+    }
+
+    /// Returns native ceilings bound from a pack's `max_screen_bytes`.
+    pub fn for_native(max_screen_bytes: usize) -> Self {
+        Self::bounded(max_screen_bytes)
+    }
+
+    /// Returns WASM ceilings bound from a pack's `max_screen_bytes` (`16_384` layers, `2M` states, `8M` arcs).
+    pub fn for_wasm(max_screen_bytes: usize) -> Self {
+        Self {
+            max_bytes: max_screen_bytes,
+            max_layers: WASM_MAX_LAYERS,
+            max_states: WASM_MAX_STATES,
+            max_arcs: WASM_MAX_ARCS,
         }
     }
 }

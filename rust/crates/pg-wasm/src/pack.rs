@@ -55,7 +55,7 @@ pub use pg_health::runtime_features::RUNTIME_FEATURE_REDUPLICATION_PEEL as OP_RE
 /// - `extensions`: empty — no named optional extensions in this build yet.
 pub fn provided_runtime_features() -> ProvidedRuntimeFeatures {
     ProvidedRuntimeFeatures {
-        payload_format_versions: vec![pg_pack::CONTAINER_VERSION],
+        payload_format_versions: vec![pg_pack::CONTAINER_VERSION_V1, pg_pack::CONTAINER_VERSION],
         runtime_operations: vec![OP_REDUPLICATION_PEEL.to_string()],
         foma_feature_level: FOMA_FEATURE_LEVEL,
         hc_port_semver: this_crate_semver(),
@@ -146,6 +146,7 @@ pub fn load_pack_with_limits(
         runtime_payload,
         foma_payload,
         signature_state,
+        ..
     } = pg_pack::read_pack_with_limits(bytes, limits)?;
 
     let provided = provided_runtime_features();

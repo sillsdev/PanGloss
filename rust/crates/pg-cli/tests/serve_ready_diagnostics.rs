@@ -350,6 +350,7 @@ fn every_command_that_declares_the_flag_is_covered_here() {
         "generate",
         "import",
         "morpheme-stats",
+        "pack",
         "phonology-examples",
         "readings-histogram",
         "why-not",

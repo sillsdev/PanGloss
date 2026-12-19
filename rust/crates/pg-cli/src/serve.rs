@@ -210,6 +210,50 @@ fn fatal(code: &str, message: &str) -> ExitCode {
     ExitCode::from(crate::cli_error::CliError::new(code, message).exit_status())
 }
 
+fn is_pgpack_path(path: &str) -> bool {
+    if std::path::Path::new(path)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pgpack"))
+    {
+        return true;
+    }
+    let Ok(stat) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !stat.is_file() {
+        return false;
+    }
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 8];
+    file.read_exact(&mut magic).is_ok() && magic == pg_pack::MAGIC
+}
+
+fn read_bounded_pack_file(path: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
+    let stat = std::fs::metadata(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    if !stat.is_file() {
+        return Err(format!("cannot read {path}: it is not a regular file"));
+    }
+    if stat.len() > max_bytes {
+        return Err(format!(
+            "cannot read {path}: file size {} exceeds limit of {max_bytes} byte(s)",
+            stat.len()
+        ));
+    }
+    let file = std::fs::File::open(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    let mut bytes = Vec::with_capacity(usize::try_from(stat.len()).unwrap_or(0));
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("cannot read {path}: {e}"))?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(format!(
+            "cannot read {path}: file exceeds limit of {max_bytes} byte(s)"
+        ));
+    }
+    Ok(bytes)
+}
+
 pub(crate) fn run_serve(args: &[String]) -> ExitCode {
     let parsed = match parse_args(args) {
         Ok(p) => p,
@@ -233,11 +277,55 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
         .with_redundant_deletions(parsed.redundant_deletions_arg)
         .with_guess(parsed.guess_arg);
     let mut inputs: Vec<GrammarInput> = Vec::with_capacity(specs.len());
+    let mut pack_bundles: Vec<(usize, pg_service::LoadedPackBundle)> = Vec::new();
     let mut project_marks: Vec<pg_service::MarksDocument> = Vec::new();
-    for (language_override, path) in specs {
+    for (slot_idx, (language_override, path)) in specs.into_iter().enumerate() {
         let load_started = Instant::now();
         IMPORT_MS.store(0, Ordering::Relaxed);
         COMPILE_MS.store(0, Ordering::Relaxed);
+        if is_pgpack_path(&path) {
+            let limits = pg_pack::PackLimits::untrusted_native();
+            let bytes = match read_bounded_pack_file(&path, limits.version.max_total_bytes) {
+                Ok(b) => b,
+                Err(msg) => {
+                    eprintln!("pangloss serve: {msg}");
+                    return fatal(crate::cli_error::GRAMMAR_LOAD_FAILED, &msg);
+                }
+            };
+            let read = match pg_pack::read_pack_with_limits(&bytes, limits) {
+                Ok(r) => r,
+                Err(e) => {
+                    let msg = format!("invalid pack {path}: {e}");
+                    eprintln!("pangloss serve: {msg}");
+                    return fatal(crate::cli_error::GRAMMAR_LOAD_FAILED, &msg);
+                }
+            };
+            let bundle = match pg_service::decode_pack_bundle(&read, &limits) {
+                Ok(b) => b,
+                Err(e) => {
+                    let msg = format!("invalid pack payload {path}: {e}");
+                    eprintln!("pangloss serve: {msg}");
+                    return fatal(crate::cli_error::GRAMMAR_LOAD_FAILED, &msg);
+                }
+            };
+            inputs.push(GrammarInput {
+                grammar: Arc::clone(&bundle.grammar),
+                source: bundle.source.clone(),
+                config,
+                report: LoadReport {
+                    load_ms: load_started.elapsed().as_millis() as u64,
+                    diagnostics: json!([]),
+                    timing: parsed.timing.then_some(LoadTiming {
+                        import_ms: 0,
+                        compile_ms: 0,
+                    }),
+                    metadata: bundle.trace_metadata.clone(),
+                },
+                language_override,
+            });
+            pack_bundles.push((slot_idx, bundle));
+            continue;
+        }
         let ServeLoad {
             grammar,
             warnings,
@@ -282,6 +370,26 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             language_override,
         });
     }
+    // Refuse conflicting embedded text policies only when no --text-policy override is passed.
+    if parsed.text_policy.is_none() {
+        let mut seen_policy: Option<&str> = None;
+        for (_, bundle) in &pack_bundles {
+            if let Some(policy) = bundle.text_policy.as_deref() {
+                match seen_policy {
+                    None => seen_policy = Some(policy),
+                    Some(prev) if prev == policy => {}
+                    Some(_) => {
+                        let refused = ErrorBody::new(
+                            ErrorCode::BadRequest,
+                            "multiple .pgpack grammars carry conflicting embedded text_policy documents; pass a single --text-policy override or align the packs",
+                        );
+                        eprintln!("pangloss serve: {}", refused.message);
+                        return fatal_refusal(&refused);
+                    }
+                }
+            }
+        }
+    }
     let session = match Session::open_multi(inputs) {
         Ok(session) => session
             .with_cache_profile(parsed.resource_profile)
@@ -292,7 +400,19 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
         }
     };
     #[cfg(feature = "foma-tools")]
-    let session = session.with_build_limits(parsed.resource_profile.build_limits());
+    let mut session = session.with_build_limits(parsed.resource_profile.build_limits());
+    #[cfg(not(feature = "foma-tools"))]
+    let mut session = session;
+    for (slot_idx, bundle) in &pack_bundles {
+        session = match pg_service::attach_pack_bundle_to_session(session, *slot_idx, bundle) {
+            Ok(s) => s,
+            Err(e) => {
+                let msg = format!("cannot apply pack extras: {e}");
+                eprintln!("pangloss serve: {msg}");
+                return fatal(crate::cli_error::GRAMMAR_LOAD_FAILED, &msg);
+            }
+        };
+    }
     let session = match hold_dictionaries(session, &parsed.dictionaries) {
         Ok(session) => session,
         Err(refused) => {

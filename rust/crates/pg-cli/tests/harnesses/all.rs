@@ -49,6 +49,8 @@ mod keyboard_cost_table_cli;
 mod morpheme_stats_cli;
 #[path = "../motif_contract.rs"]
 mod motif_contract;
+#[path = "../pack_roundtrip.rs"]
+mod pack_roundtrip;
 #[cfg(any(unix, windows))]
 #[path = "../result_cache_cli.rs"]
 mod result_cache_cli;

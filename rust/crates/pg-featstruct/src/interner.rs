@@ -87,5 +87,28 @@ impl<V: Hash + Eq + Clone> Interner<V> {
     }
 }
 
+impl<V: Hash + Eq + Clone + serde::Serialize> serde::Serialize for Interner<V> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.values.serialize(serializer)
+    }
+}
+
+impl<'de, V: Hash + Eq + Clone + serde::Deserialize<'de>> serde::Deserialize<'de> for Interner<V> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let values = Vec::<V>::deserialize(deserializer)?;
+        let mut index = HashMap::with_capacity(values.len());
+        for (i, value) in values.iter().enumerate() {
+            let id = u32::try_from(i)
+                .map_err(|_| serde::de::Error::custom("interner length exceeds u32::MAX"))?;
+            if index.insert(value.clone(), id).is_some() {
+                return Err(serde::de::Error::custom(
+                    "interner contains duplicate values",
+                ));
+            }
+        }
+        Ok(Interner { values, index })
+    }
+}
+
 #[cfg(test)]
 mod tests;

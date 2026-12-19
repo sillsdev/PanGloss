@@ -830,6 +830,7 @@ dependencies = [
 name = "pg-cli"
 version = "0.47.0"
 dependencies = [
+ "flate2",
  "mimalloc",
  "pg-analyzer",
  "pg-assess",
@@ -843,8 +844,10 @@ dependencies = [
  "pg-fst",
  "pg-fwdata",
  "pg-grammar",
+ "pg-health",
  "pg-keyboard",
  "pg-load",
+ "pg-pack",
  "pg-parse",
  "pg-realize",
  "pg-rules",
@@ -1151,6 +1154,7 @@ dependencies = [
 name = "pg-service"
 version = "0.47.0"
 dependencies = [
+ "flate2",
  "libc",
  "pg-analyzer",
  "pg-cascade",
@@ -1160,6 +1164,7 @@ dependencies = [
  "pg-fst",
  "pg-fwdata",
  "pg-grammar",
+ "pg-health",
  "pg-keyboard",
  "pg-lexicon",
  "pg-load",
@@ -1190,6 +1195,7 @@ dependencies = [
  "hashbrown 0.15.5",
  "pg-featstruct",
  "rustc-hash",
+ "serde",
  "smallvec",
 ]
 

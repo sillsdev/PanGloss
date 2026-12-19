@@ -50,6 +50,9 @@ pg-rules.workspace = true
 pg-snapshot.workspace = true
 pg-fwdata.workspace = true
 pg-load = { workspace = true, features = ["fieldworks"] }
+pg-pack = { workspace = true, features = ["foma-gzip-check"] }
+pg-health.workspace = true
+flate2.workspace = true
 # Explicit batch FST selection; absent from the default dependency closure.
 pg-foma = { workspace = true, optional = true }
 # `pangloss screen` drives the cascade screen directly.

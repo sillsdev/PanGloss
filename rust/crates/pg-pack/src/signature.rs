@@ -134,6 +134,46 @@ pub fn domain_separated_signed_bytes(
     buf
 }
 
+/// Builds the domain-separated byte sequence signed for a container v2 pack.
+///
+/// Covers the domain tag, container version, unsigned canonical manifest JSON, `RUNT` (with
+/// directory `flags`), `FOMA`, and any present `META`, `SCRN` (with directory `flags`), and
+/// `T0AC` sections — deliberately **excluding** `TRNG` so training-text counts can be attached or
+/// recounted without invalidating the publisher signature.
+#[allow(clippy::too_many_arguments)]
+pub fn domain_separated_signed_bytes_v2(
+    container_version: u32,
+    manifest_json_without_signature: &[u8],
+    runtime_payload: &[u8],
+    runtime_flags: u32,
+    foma_payload: &[u8],
+    meta_payload: Option<&[u8]>,
+    screen_payload: Option<&[u8]>,
+    screen_flags: u32,
+    tier0_payload: Option<&[u8]>,
+) -> Vec<u8> {
+    let mut buf = domain_separated_signed_bytes(
+        container_version,
+        manifest_json_without_signature,
+        runtime_payload,
+        foma_payload,
+    );
+    buf.extend_from_slice(&runtime_flags.to_le_bytes());
+    for (tag, flags, payload) in [
+        (*b"META", 0u32, meta_payload),
+        (*b"SCRN", screen_flags, screen_payload),
+        (*b"T0AC", 0u32, tier0_payload),
+    ] {
+        if let Some(bytes) = payload {
+            buf.extend_from_slice(&tag);
+            buf.extend_from_slice(&flags.to_le_bytes());
+            buf.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+            buf.extend_from_slice(bytes);
+        }
+    }
+    buf
+}
+
 /// Signs `message` (normally the output of `domain_separated_signed_bytes`) with an Ed25519
 /// signing key, producing a `SignatureBlock`. `seed` is the 32-byte Ed25519 secret scalar seed;
 /// see this module's doc for why callers (including this crate's own tests) build it from a fixed

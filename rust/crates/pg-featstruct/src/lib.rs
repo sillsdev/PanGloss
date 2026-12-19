@@ -32,7 +32,9 @@ pub use tree::{
 ///
 /// Assigned by an `Interner`; equality is a `u32` compare, which is the whole point — it turns
 /// the analysis state key and every gating comparison into integer compares.
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[derive(
+    Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct FsId(pub u32);
 
 // Hot-struct size discipline: `SymbolBits`/`FsId` are compared/copied in the traversal hot paths, so a refactor must not silently fatten them.

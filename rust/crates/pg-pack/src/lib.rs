@@ -36,12 +36,16 @@ pub mod format;
 pub mod license;
 pub mod manifest;
 pub mod signature;
+pub mod tier0;
 
 pub use compat::{ProvidedRuntimeFeatures, RequiredRuntimeFeatures};
 pub use format::{
-    fingerprint_hex, limits_for_version, read_pack, read_pack_with_limits, write_pack, PackLimits,
-    PgPackError, ReadPack, VersionLimits, CONTAINER_VERSION, DEFAULT_FOMA_RATIO_FLOOR_BYTES,
-    DEFAULT_MAX_TEXT_POLICY_BYTES, MAGIC,
+    fingerprint_hex, fingerprint_v2_hex, limits_for_version, read_pack, read_pack_with_limits,
+    write_pack, write_pack_v1, write_pack_v2, PackLimits, PackV2Sections, PgPackError, ReadPack,
+    VersionLimits, CONTAINER_VERSION, CONTAINER_VERSION_V1, DEFAULT_FOMA_RATIO_FLOOR_BYTES,
+    DEFAULT_MAX_TEXT_POLICY_BYTES, KNOWN_SECTION_FLAGS, MAGIC, MAX_SECTIONS_V2,
+    SECTION_DIR_ENTRY_LEN, SECTION_FLAG_GZIP, TAG_FOMA, TAG_META, TAG_MNFT, TAG_RUNT, TAG_SCRN,
+    TAG_T0AC, TAG_TRNG, V2_HEADER_PREFIX_LEN,
 };
 pub use license::{LicenseClass, LicenseDeclaration};
 pub use manifest::{
@@ -49,3 +53,4 @@ pub use manifest::{
     PackManifest, MANIFEST_SCHEMA_VERSION,
 };
 pub use signature::{sign, verify, SignatureBlock, SignatureState};
+pub use tier0::{Tier0AcceptedList, Tier0Error, MAX_TIER0_WORDS};

@@ -29,6 +29,7 @@ mod held_word_lists;
 pub mod morpheme_stats;
 pub mod non_word_rules;
 pub mod ops;
+pub mod pack_payload;
 pub mod ranking;
 pub mod readings;
 pub mod resource_profile;
@@ -67,6 +68,11 @@ pub use held_word_lists::HeldWordLists;
 pub use morpheme_stats::DocumentStatsLimits;
 pub use non_word_rules::{
     match_non_word, NonWordEvidence, NonWordMatch, NonWordRuleId, NonWordRules,
+};
+pub use pack_payload::{
+    attach_pack_bundle_to_session, build_pack_metadata, decode_pack_bundle, encode_pack_metadata,
+    encode_runtime_payload, EncodedRuntime, LoadedPackBundle, PackMetadata, PackPayloadError,
+    RuntimePayload, PACK_METADATA_VERSION, RUNTIME_PAYLOAD_FORMAT_VERSION,
 };
 pub use pg_parse::UnsegmentableAt;
 pub use resource_profile::{EngineTarget, ResourceProfile};

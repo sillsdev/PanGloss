@@ -1045,6 +1045,16 @@ impl Session {
         }
     }
 
+    /// Stores a `.pgpack` `T0AC` tier-0 accepted list on slot `slot_idx`.
+    pub(crate) fn set_tier0_of(&self, slot_idx: usize, list: Arc<pg_pack::Tier0AcceptedList>) {
+        let _ = self.grammars[slot_idx].tier0.set(list);
+    }
+
+    /// Returns the `.pgpack` `T0AC` tier-0 accepted list loaded on slot `slot_idx`, if any.
+    pub fn tier0_of(&self, slot_idx: usize) -> Option<&Arc<pg_pack::Tier0AcceptedList>> {
+        self.grammars[slot_idx].tier0.get()
+    }
+
     pub(crate) fn parse_options_of(&self, slot_idx: usize) -> &ParseOptions {
         &self.grammars[slot_idx].opts
     }
