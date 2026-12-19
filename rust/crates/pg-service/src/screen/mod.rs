@@ -39,8 +39,9 @@ use pg_cascade::CascadeLayers;
 use pg_cascade::QueryCaps;
 use pg_cascade::{BuildMeter, Interrupt, InterruptReason};
 use pg_foma::cascade_intersect::{
-    build_cascade, build_cascade_staged, build_cascade_with_nets, compile_phon_nets, phon::PhonNets,
-    template_stage_need_metered, BuildError, OpCaps, StageNeed, TemplateStage, FOMA_BUILD_UNITS,
+    build_cascade, build_cascade_staged, build_cascade_with_nets, compile_phon_nets,
+    phon::PhonNets, template_stage_need_metered, BuildError, OpCaps, StageNeed, TemplateStage,
+    FOMA_BUILD_UNITS,
 };
 use pg_grammar::model::Grammar;
 use serde_json::{json, Value};

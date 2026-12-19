@@ -760,3 +760,114 @@ fn unwritable_cache_dir_reports_output_unwritable() {
     assert_eq!(o.status.code(), Some(1));
     assert_eq!(summary(dir.path())["code"], "output_unwritable");
 }
+
+#[test]
+fn morphemes_sets_does_not_create_cache_dir_and_query_collision_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache_dir = dir.path().join("should-not-exist");
+    let cache_arg = cache_dir.to_string_lossy().into_owned();
+    let o = run(
+        dir.path(),
+        GRAMMAR,
+        "kat\n",
+        &["--morphemes", "sets", "--cache-dir", &cache_arg],
+    );
+    assert_eq!(o.status.code(), Some(1));
+    assert!(!cache_dir.exists(), "refused run must not create cache dir");
+
+    let q_path = dir.path().join("queries.json");
+    std::fs::write(
+        &q_path,
+        r#"{"schema":"pangloss.screen-queries","schemaVersion":1,"queries":[{"name":"q","objects":[{"kind":"root","id":"le1"}]}]}"#,
+    )
+    .unwrap();
+    let q_arg = q_path.to_string_lossy().into_owned();
+    let collision = run(
+        dir.path(),
+        GRAMMAR,
+        "kat\n",
+        &["--query", &q_arg, "--cache-dir", &q_arg],
+    );
+    assert_eq!(collision.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&collision.stderr)
+        .contains("--cache-dir cannot overwrite the --query path"));
+}
+
+#[test]
+fn fwdata_cache_key_invalidates_when_sibling_ldml_is_added_edited_or_removed() {
+    let project = tempfile::tempdir().unwrap();
+    let cache_dir = tempfile::tempdir().unwrap();
+    let fwdata_src = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../pg-service/tests/data/screen-no-guess.fwdata");
+    let fwdata = project.path().join("project.fwdata");
+    std::fs::copy(&fwdata_src, &fwdata).unwrap();
+    let words = project.path().join("words.tsv");
+    std::fs::write(&words, "da\nza\n").unwrap();
+
+    let run_fw = |tag: &str| {
+        let out = project.path().join(format!("{tag}.jsonl"));
+        let sum = project.path().join(format!("{tag}.json"));
+        let o = Command::new(BIN)
+            .arg("screen")
+            .arg(&fwdata)
+            .arg(&words)
+            .arg("--out")
+            .arg(&out)
+            .arg("--summary-out")
+            .arg(&sum)
+            .arg("--cache-dir")
+            .arg(cache_dir.path())
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let parsed_rows: Vec<Value> = std::fs::read_to_string(&out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let parsed_sum: Value =
+            serde_json::from_str(&std::fs::read_to_string(&sum).unwrap()).unwrap();
+        (parsed_rows, parsed_sum)
+    };
+
+    // 1. No WritingSystemStore yet: 1 entry written; summary fingerprint hashes only project.fwdata.
+    let (rows_none, sum_none) = run_fw("none");
+    assert_eq!(rows_none[0]["outcome"], "yes");
+    assert_eq!(rows_none[1]["outcome"], "no");
+    assert_eq!(rows_none[1]["reason"], "shape.invalid");
+    assert_eq!(pgcl_entries(cache_dir.path()).len(), 1);
+    let fp_none = sum_none["grammar"]["fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // 2. Add `WritingSystemStore/fx.ldml`: must miss cache and write a second entry; summary fingerprint unchanged.
+    let ws_store = project.path().join("WritingSystemStore");
+    std::fs::create_dir_all(&ws_store).unwrap();
+    let ldml = ws_store.join("fx.ldml");
+    std::fs::write(
+        &ldml,
+        br#"<ldml><identity><language type="fx"/></identity><characters><exemplarCharacters>[a d t z]</exemplarCharacters></characters></ldml>"#,
+    )
+    .unwrap();
+    let (rows_add, sum_add) = run_fw("added");
+    assert_eq!(rows_add, rows_none);
+    assert_eq!(pgcl_entries(cache_dir.path()).len(), 2);
+    assert_eq!(sum_add["grammar"]["fingerprint"], fp_none);
+
+    // 3. Edit `fx.ldml`: must miss cache again and write a third entry.
+    std::fs::write(
+        &ldml,
+        br#"<ldml><identity><language type="fx"/></identity><characters><exemplarCharacters>[a d t]</exemplarCharacters></characters></ldml>"#,
+    )
+    .unwrap();
+    let (rows_edit, _) = run_fw("edited");
+    assert_eq!(rows_edit, rows_none);
+    assert_eq!(pgcl_entries(cache_dir.path()).len(), 3);
+
+    // 4. Remove `WritingSystemStore/fx.ldml`: reuses the first no-LDML entry (still 3 entries).
+    std::fs::remove_file(&ldml).unwrap();
+    let (rows_removed, _) = run_fw("removed");
+    assert_eq!(rows_removed, rows_none);
+    assert_eq!(pgcl_entries(cache_dir.path()).len(), 3);
+}

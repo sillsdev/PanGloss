@@ -101,7 +101,7 @@ fn cache_key_with_parts(
     hasher.update(op_caps.arcs.to_le_bytes());
     match template_stage {
         None => hasher.update([0]),
-        Some(stage) => hasher.update([1, u8::from(stage.required_slots)]),
+        Some(TemplateStage { required_slots }) => hasher.update([1, u8::from(required_slots)]),
     }
     hasher
         .finalize()
