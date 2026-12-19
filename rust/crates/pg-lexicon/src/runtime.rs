@@ -272,14 +272,14 @@ impl SuppliedLexiconRuntime {
         self.engine_config
     }
 
-    /// Reuses `base`'s compiled rule cache when building overlay, preview, and wildcard parsers.
-    /// `base` must have been built from this runtime's grammar and `engine_config`.
+    /// Reuses `base`'s compiled rule cache when building overlay, preview, and wildcard parsers if `base`
+    /// was compiled from this same grammar with matching cache switches; otherwise ignores `base` and builds its own.
     pub fn sharing_rule_cache_with(mut self, base: Arc<Morpher>) -> Self {
-        debug_assert!(
-            std::ptr::eq(base.grammar(), self.grammar.as_ref()),
-            "shared base Morpher must be compiled from the same Grammar"
-        );
-        self.shared_base = Some(base);
+        if std::ptr::eq(base.grammar(), self.grammar.as_ref())
+            && base.matches_rule_cache_switches(&self.engine_config.switches)
+        {
+            self.shared_base = Some(base);
+        }
         self
     }
 

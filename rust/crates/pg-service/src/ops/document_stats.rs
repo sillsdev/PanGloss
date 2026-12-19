@@ -286,7 +286,9 @@ pub(crate) fn run_slot(
                 .with_field("grammarId", session.grammar_id_of(owner)));
             }
         }
-        docs.close(&request.document_id);
+        if docs.close(&request.document_id) {
+            session.overlay.bump_revision();
+        }
         return Ok(DocumentStatsAnswer {
             document_id: request.document_id.clone(),
             open: false,
@@ -334,6 +336,11 @@ pub(crate) fn run_slot(
         _ => live_error(e),
     };
 
+    let before_open = docs.get(&request.document_id).is_some();
+    let before_totals = docs.get(&request.document_id).map(DocumentCounts::totals);
+    let before_checked = docs
+        .get(&request.document_id)
+        .map(|d| d.coverage().checked_types);
     let (coverage, stop_reason) = if let Some(text) = &request.replace {
         docs.replace_text_bounded_with_stop_for(
             &request.document_id,
@@ -372,6 +379,9 @@ pub(crate) fn run_slot(
     };
 
     let totals = docs.get(&request.document_id).map(DocumentCounts::totals);
+    if !before_open || before_totals != totals || before_checked != Some(coverage.checked_types) {
+        session.overlay.bump_revision();
+    }
     let stats = match request.include {
         Some(DocumentStatsInclude::Stats) => Some(
             docs.snapshot_for(&request.document_id, session, slot_idx)

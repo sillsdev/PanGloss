@@ -136,12 +136,19 @@ impl WorkspaceOverlay {
         }
     }
 
-    #[cfg(test)]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn revision(&self) -> u64 {
-        self.revision.load(Ordering::Acquire)
+        let lexicon_revs: u64 = self
+            .slots
+            .iter()
+            .map(|slot| slot.lexicon_revision().number())
+            .sum();
+        self.revision
+            .load(Ordering::Acquire)
+            .saturating_add(lexicon_revs)
     }
 
-    fn bump_revision(&self) {
+    pub(crate) fn bump_revision(&self) {
         self.revision.fetch_add(1, Ordering::Release);
     }
 
@@ -268,11 +275,16 @@ impl WorkspaceOverlay {
         &self,
         baseline: Option<crate::text_policy::TextPolicyDelta>,
     ) -> Result<(), ErrorBody> {
-        self.text_policy
+        let mut state = self
+            .text_policy
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .set_pgpack_baseline(baseline)?;
-        self.bump_revision();
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let before = state.snapshot();
+        state.set_pgpack_baseline(baseline)?;
+        let after = state.snapshot();
+        if before.effective != after.effective {
+            self.bump_revision();
+        }
         Ok(())
     }
 
@@ -286,13 +298,15 @@ impl WorkspaceOverlay {
         ),
         ErrorBody,
     > {
-        let changed = self
+        let (before, after) = self
             .text_policy
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .set_workspace_override(delta)?;
-        self.bump_revision();
-        Ok(changed)
+        if before.effective != after.effective {
+            self.bump_revision();
+        }
+        Ok((before, after))
     }
 
     pub(crate) fn clear_workspace_text_policy(
@@ -304,13 +318,15 @@ impl WorkspaceOverlay {
         ),
         ErrorBody,
     > {
-        let changed = self
+        let (before, after) = self
             .text_policy
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear_workspace_override()?;
-        self.bump_revision();
-        Ok(changed)
+        if before.effective != after.effective {
+            self.bump_revision();
+        }
+        Ok((before, after))
     }
 }
 
@@ -378,23 +394,111 @@ mod tests {
     }
 
     #[test]
-    fn overlay_revision_bumps_on_word_list_and_policy_changes() {
+    fn overlay_revision_tracks_all_mutators_and_skips_noops() {
         let session = Session::open_hc_xml(XML, EngineConfig::cli()).unwrap();
         assert_eq!(session.overlay.revision(), 0);
+
+        // No-op word list keeps revision at 0; real change bumps it.
         let empty = crate::WordListsDocument::from_lists("en", [], []).unwrap();
         session.replace_word_lists("en", true, &empty);
         assert_eq!(session.overlay.revision(), 0);
-
         let accepted = crate::WordListsDocument::from_lists("en", ["ab"], []).unwrap();
         session.replace_word_lists("en", true, &accepted);
-        let rev_after_lists = session.overlay.revision();
-        assert!(rev_after_lists > 0);
+        let r_lists = session.overlay.revision();
+        assert!(r_lists > 0);
+        session.replace_word_lists("en", true, &accepted);
+        assert_eq!(session.overlay.revision(), r_lists);
 
+        // Effective text policy change bumps revision; repeating the same effective policy does not.
         let delta = crate::text_policy::TextPolicyDelta::from_text(
             "format = \"pangloss-text-policy/v1\"\n[normalization]\nunicode = \"none\"\n",
         )
         .unwrap();
+        session.set_workspace_text_policy(delta.clone()).unwrap();
+        let r_policy = session.overlay.revision();
+        assert!(r_policy > r_lists);
         session.set_workspace_text_policy(delta).unwrap();
-        assert!(session.overlay.revision() > rev_after_lists);
+        assert_eq!(session.overlay.revision(), r_policy);
+        session.clear_workspace_text_policy().unwrap();
+        let r_policy_clear = session.overlay.revision();
+        assert!(r_policy_clear > r_policy);
+        session.clear_workspace_text_policy().unwrap();
+        assert_eq!(session.overlay.revision(), r_policy_clear);
+
+        // Lexicon mutation advances revision automatically; no-op remove keeps it stable.
+        let lex = session.lexicon().unwrap();
+        let sig = lex.catalog().signatures()[0].id.clone();
+        let added = lex
+            .add(AddRequest {
+                stem: "b".into(),
+                gloss: String::new(),
+                signatures: vec![sig],
+                expected_revision: None,
+            })
+            .unwrap();
+        let r_lex = session.overlay.revision();
+        assert!(r_lex > r_policy_clear);
+        lex.remove(pg_lexicon::RemoveRequest {
+            id: added.value.id,
+            expected_revision: None,
+        })
+        .unwrap();
+        let r_lex_rm = session.overlay.revision();
+        assert!(r_lex_rm > r_lex);
+
+        // Training mutation bumps revision; clearing empty training does not.
+        assert!(!session.replace_training_of(0, None));
+        assert_eq!(session.overlay.revision(), r_lex_rm);
+        let stats =
+            crate::morpheme_stats::count_texts(&session, [std::io::Cursor::new("a\n")], 1).unwrap();
+        let training = crate::morpheme_stats::Training::load(&session, &stats).unwrap();
+        assert!(session.replace_training_of(0, Some(training)));
+        let r_train = session.overlay.revision();
+        assert!(r_train > r_lex_rm);
+
+        // Document open/replace/close bumps revision via documentStats op; closing missing doc does not.
+        let cancel = crate::CancelToken::new();
+        let ctx = crate::CallCtx {
+            cancel: &cancel,
+            marks: None,
+        };
+        let open_req = crate::Request::from_value(json!({
+            "id": "d1",
+            "op": "documentStats",
+            "documentId": "doc1",
+            "replace": "a b"
+        }))
+        .unwrap();
+        assert!(matches!(
+            crate::handle(&session, open_req, &ctx),
+            crate::Response::Result(_)
+        ));
+        let r_doc = session.overlay.revision();
+        assert!(r_doc > r_train);
+        let close_req = crate::Request::from_value(json!({
+            "id": "d2",
+            "op": "documentStats",
+            "documentId": "doc1",
+            "close": true
+        }))
+        .unwrap();
+        assert!(matches!(
+            crate::handle(&session, close_req, &ctx),
+            crate::Response::Result(_)
+        ));
+        let r_close = session.overlay.revision();
+        assert!(r_close > r_doc);
+        let close_again = crate::Request::from_value(json!({
+            "id": "d3",
+            "op": "documentStats",
+            "documentId": "doc1",
+            "close": true
+        }))
+        .unwrap();
+        assert!(matches!(
+            crate::handle(&session, close_again, &ctx),
+            crate::Response::Result(_)
+        ));
+        assert_eq!(session.overlay.revision(), r_close);
     }
 }

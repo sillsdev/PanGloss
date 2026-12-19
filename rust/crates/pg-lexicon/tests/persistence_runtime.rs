@@ -620,6 +620,21 @@ fn shared_base_morpher_reuses_rule_cache_across_revisions_and_previews() {
                 .parse_word("b")
         )
     );
+
+    // Mismatched cache switches are ignored rather than silently sharing the wrong cache.
+    let alt_policy =
+        pg_parse::EngineConfig::browser().with_switches(pg_parse::engine_config::EngineSwitches {
+            mpr_pair_gate: false,
+            ..pg_parse::engine_config::EngineSwitches::production()
+        });
+    let mismatched = SuppliedLexiconRuntime::with_policy(Arc::clone(&grammar), XML, alt_policy)
+        .unwrap()
+        .sharing_rule_cache_with(Arc::clone(&base));
+    let snap_m = mismatched.snapshot();
+    assert!(!mismatched.morpher(&snap_m).shares_rule_cache_with(&base));
+    assert!(mismatched
+        .morpher(&snap_m)
+        .matches_rule_cache_switches(&alt_policy.switches));
 }
 
 fn preview_root_of(analysis: &pg_parse::WordAnalysis) -> SignatureId {

@@ -1319,4 +1319,19 @@ fn build_with_overlay_sharing_reuses_rule_cache_with_identical_parses() {
             outcome_key(unshared.parse_word(word))
         );
     }
+
+    // Mismatched cache switches rebuild instead of silently sharing base's rule cache.
+    let alt_cfg =
+        pg_parse::EngineConfig::cli().with_switches(pg_parse::engine_config::EngineSwitches {
+            edge_prefilter: false,
+            ..pg_parse::engine_config::EngineSwitches::production()
+        });
+    let alt_overlay = std::sync::Arc::new(SuppliedRootOverlay::empty(&g));
+    let rebuilt = alt_cfg.build_with_overlay_sharing(&base, alt_overlay);
+    assert!(!rebuilt.shares_rule_cache_with(&base));
+    assert!(rebuilt.matches_rule_cache_switches(&alt_cfg.switches));
+    assert_eq!(
+        semantic_key(rebuilt.parse_word("a")),
+        semantic_key(base.parse_word("a"))
+    );
 }

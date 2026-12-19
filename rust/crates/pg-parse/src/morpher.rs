@@ -160,6 +160,20 @@ impl Morpher {
         &self.g
     }
 
+    pub(crate) fn grammar_arc_clone(&self) -> Arc<Grammar> {
+        Arc::clone(&self.g)
+    }
+
+    /// Whether this parser's compiled rule cache matches `switches` on the three cache-level flags.
+    pub fn matches_rule_cache_switches(
+        &self,
+        switches: &crate::engine_config::EngineSwitches,
+    ) -> bool {
+        self.cache.edge_prefilter_enabled() == switches.edge_prefilter
+            && self.cache.edge_index_enabled() == switches.edge_index
+            && self.cache.mpr_pair_gate_enabled() == switches.mpr_pair_gate
+    }
+
     pub(crate) fn rule_cache(&self) -> &RuleCache {
         &self.cache
     }

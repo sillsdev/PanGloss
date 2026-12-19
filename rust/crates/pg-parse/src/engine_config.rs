@@ -226,15 +226,19 @@ impl EngineConfig {
         Morpher::new_with_overlay(grammar, self.work_cap, overlay).configure(self)
     }
 
-    /// [`build_with_overlay`](Self::build_with_overlay) for a parser that shares `base`'s grammar and compiled rule
-    /// cache. `base` must have been built by this configuration.
+    /// [`build_with_overlay`](Self::build_with_overlay) reusing `base`'s compiled rule cache when its three
+    /// cache-level switches match `self.switches`; otherwise rebuilds so `self.switches` take effect.
     pub fn build_with_overlay_sharing(
         &self,
         base: &Morpher,
         overlay: Arc<crate::SuppliedRootOverlay>,
     ) -> Morpher {
-        Morpher::new_with_overlay_sharing(base, self.work_cap, overlay)
-            .configure_sharing_cache(self)
+        if base.matches_rule_cache_switches(&self.switches) {
+            Morpher::new_with_overlay_sharing(base, self.work_cap, overlay)
+                .configure_sharing_cache(self)
+        } else {
+            self.build_with_overlay(base.grammar_arc_clone(), overlay)
+        }
     }
 }
 

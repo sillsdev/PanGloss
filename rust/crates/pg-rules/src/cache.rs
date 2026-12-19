@@ -301,6 +301,21 @@ impl RuleCache {
         self
     }
 
+    /// Whether the analysis edge-segment prefilter is enabled on this cache.
+    pub fn edge_prefilter_enabled(&self) -> bool {
+        self.edge_prefilter
+    }
+
+    /// Whether the rule-level edge index is enabled on this cache.
+    pub fn edge_index_enabled(&self) -> bool {
+        self.edge_index_enabled
+    }
+
+    /// Whether the adjacent-rule MPR pair gate is enabled on this cache.
+    pub fn mpr_pair_gate_enabled(&self) -> bool {
+        self.mpr_pair_gate
+    }
+
     /// The dead adjacent affix pairs, or `None` when the gate is off or no pair is dead.
     pub(crate) fn mpr_dead_pairs(&self) -> Option<&crate::pair_gate::MprDeadPairs> {
         (self.mpr_pair_gate && !self.mpr_dead_pairs.is_empty()).then_some(&self.mpr_dead_pairs)

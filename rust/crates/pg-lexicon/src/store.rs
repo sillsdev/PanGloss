@@ -223,7 +223,8 @@ impl Revision {
     pub(crate) fn new(number: u64) -> Self {
         Self(format!("rev_{number}"))
     }
-    pub(crate) fn number(&self) -> u64 {
+    /// Monotonic numeric revision counter parsed from `rev_<n>`.
+    pub fn number(&self) -> u64 {
         self.0
             .strip_prefix("rev_")
             .and_then(|value| value.parse().ok())
