@@ -6,11 +6,11 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use web_time::Instant;
 
 use super::budget::{Interrupt, InterruptReason};
-use super::layer::{NfaLayer, Token};
+use super::layer::{NfaLayer, Tag, Token};
 use super::query::{
     MarkSpec, MarkedQuery, QueryAnswer, QueryBase, QueryCaps, QueryReason, QuerySet,
 };
@@ -149,6 +149,14 @@ impl BitSet {
     #[inline]
     pub fn any(&self) -> bool {
         self.words.iter().any(|&w| w != 0)
+    }
+
+    /// Sets every bit in `self` that is set in `other`.
+    pub fn or_with(&mut self, other: &BitSet) {
+        assert_eq!(self.len, other.len, "BitSet length mismatch");
+        for (dst, src) in self.words.iter_mut().zip(&other.words) {
+            *dst |= *src;
+        }
     }
 
     /// Backing storage size in bytes.
@@ -301,8 +309,9 @@ impl QueryEngine {
         let set = base.build_set(vec![member]);
         let build = started.elapsed().as_secs_f64();
         let p2 = Phase2Job {
-            job,
-            needs_override: None,
+            mark: job.mark,
+            jobs: vec![job],
+            needs: job.needs.clone(),
         };
         let res = run_members(
             set,
@@ -354,12 +363,13 @@ impl QueryEngine {
         let base_started = Instant::now();
         let base = QueryBase::new(layers, config.caps, interrupt)?;
         let mut build = base_started.elapsed().as_secs_f64();
-        let agg_eligible: Vec<bool> = jobs.iter().map(|j| is_agg_eligible(j.mark)).collect();
+        let groups = deduplicate_jobs(jobs, words.len());
+        let agg_eligible: Vec<bool> = groups.iter().map(|g| is_agg_eligible(g.mark)).collect();
         let agg_count = agg_eligible.iter().filter(|&&e| e).count();
         let agg_outcome = if !config.skip_magg && agg_count >= MAGG_MIN_QUERIES {
             run_magg_phase(
                 &base,
-                jobs,
+                &groups,
                 &agg_eligible,
                 words,
                 plain_no,
@@ -369,7 +379,8 @@ impl QueryEngine {
         } else {
             AggOutcome::Fallback
         };
-        let mut phase2_jobs = prepare_phase2_jobs(jobs, &agg_eligible, agg_outcome, states, words);
+        let mut phase2_jobs =
+            prepare_phase2_jobs(groups, &agg_eligible, agg_outcome, states, words);
         if phase2_jobs.is_empty() {
             return Ok(());
         }
@@ -381,7 +392,7 @@ impl QueryEngine {
         if cfg!(target_arch = "wasm32") || config.threads <= 1 || phase2_jobs.len() <= 1 {
             for p2job in phase2_jobs {
                 let started = Instant::now();
-                let member = base.build_query(p2job.job.mark, interrupt)?;
+                let member = base.build_query(p2job.mark, interrupt)?;
                 build += started.elapsed().as_secs_f64();
                 bytes += member.add_distinct_table_bytes(&mut seen_tables);
                 members.push(member);
@@ -427,8 +438,12 @@ impl QueryEngine {
                     bytes += member.add_distinct_table_bytes(&mut seen_tables);
                     members.push(member);
                     batch_jobs.push(Phase2Job {
-                        job: phase2_jobs[idx].job,
-                        needs_override: std::mem::take(&mut phase2_jobs[idx].needs_override),
+                        mark: phase2_jobs[idx].mark,
+                        jobs: std::mem::take(&mut phase2_jobs[idx].jobs),
+                        needs: std::mem::replace(
+                            &mut phase2_jobs[idx].needs,
+                            BitSet::filled(0, false),
+                        ),
                     });
                     if !members.is_empty() {
                         est_per_query = est_per_query.max(bytes / members.len() as u64);
@@ -485,10 +500,66 @@ fn clear_unfinished_states(states: &mut [QueryState]) {
     }
 }
 
-/// A Phase 2 job with an optional `M_agg`-filtered per-word mask.
+/// Canonical key for exact `MarkSpec` equality independent of hash insertion order or duplicate layers.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct CanonicalMark {
+    tags: Vec<Tag>,
+    any_nonhead: bool,
+    changed_layers: Vec<usize>,
+}
+
+impl CanonicalMark {
+    fn from_spec(spec: &MarkSpec) -> Self {
+        let mut tags: Vec<Tag> = spec.tags.iter().copied().collect();
+        tags.sort_unstable();
+        let mut changed_layers = spec.changed_layers.clone();
+        changed_layers.sort_unstable();
+        changed_layers.dedup();
+        Self {
+            tags,
+            any_nonhead: spec.any_nonhead,
+            changed_layers,
+        }
+    }
+}
+
+/// One canonical `MarkSpec` paired with every job sharing it and the union of their `needs` masks.
+struct JobGroup<'a> {
+    mark: &'a MarkSpec,
+    union_needs: BitSet,
+    jobs: Vec<FullPassJob<'a>>,
+}
+
+/// Groups jobs sharing an identical canonical `MarkSpec` in deterministic order of first appearance.
+fn deduplicate_jobs<'a>(jobs: &[FullPassJob<'a>], word_count: usize) -> Vec<JobGroup<'a>> {
+    let mut index: FxHashMap<CanonicalMark, usize> = FxHashMap::default();
+    let mut groups: Vec<JobGroup<'a>> = Vec::new();
+    for &job in jobs {
+        let key = CanonicalMark::from_spec(job.mark);
+        if let Some(&slot) = index.get(&key) {
+            let group = &mut groups[slot];
+            group.union_needs.or_with(job.needs);
+            group.jobs.push(job);
+        } else {
+            let slot = groups.len();
+            index.insert(key, slot);
+            let mut union_needs = BitSet::filled(word_count, false);
+            union_needs.or_with(job.needs);
+            groups.push(JobGroup {
+                mark: job.mark,
+                union_needs,
+                jobs: vec![job],
+            });
+        }
+    }
+    groups
+}
+
+/// A Phase 2 execution group: one built `MarkedQuery` fanned out across every grouped job.
 struct Phase2Job<'a> {
-    job: FullPassJob<'a>,
-    needs_override: Option<BitSet>,
+    mark: &'a MarkSpec,
+    jobs: Vec<FullPassJob<'a>>,
+    needs: BitSet,
 }
 
 /// Result of Phase 1 (`M_agg`) over the union of eligible non-skip marks.
@@ -501,10 +572,10 @@ fn is_agg_eligible(mark: &MarkSpec) -> bool {
     mark.changed_layers.is_empty() && (!mark.tags.is_empty() || mark.any_nonhead)
 }
 
-/// Phase 1: runs one unioned `MarkSpec` (`M_agg`) over non-skip queries so `No` words skip Phase 2.
+/// Phase 1: runs one unioned `MarkSpec` (`M_agg`) over non-skip query groups so `No` words skip Phase 2.
 fn run_magg_phase(
     base: &QueryBase<'_>,
-    jobs: &[FullPassJob<'_>],
+    groups: &[JobGroup<'_>],
     agg_eligible: &[bool],
     words: &[Option<&[Token]>],
     plain_no: &[bool],
@@ -512,12 +583,15 @@ fn run_magg_phase(
     interrupt: &Interrupt,
 ) -> Result<AggOutcome, InterruptReason> {
     let mut agg_needs = BitSet::filled(words.len(), false);
-    for (job, &eligible) in jobs.iter().zip(agg_eligible) {
+    for (group, &eligible) in groups.iter().zip(agg_eligible) {
         if !eligible {
             continue;
         }
-        for (i, word) in words.iter().enumerate().take(job.needs.len()) {
-            if job.needs.get(i) && word.is_some() && !plain_no.get(i).copied().unwrap_or(false) {
+        for (i, word) in words.iter().enumerate().take(group.union_needs.len()) {
+            if group.union_needs.get(i)
+                && word.is_some()
+                && !plain_no.get(i).copied().unwrap_or(false)
+            {
                 agg_needs.set(i, true);
             }
         }
@@ -532,12 +606,12 @@ fn run_magg_phase(
         });
     }
     let mut agg_spec = MarkSpec::default();
-    for (job, &eligible) in jobs.iter().zip(agg_eligible) {
+    for (group, &eligible) in groups.iter().zip(agg_eligible) {
         if !eligible {
             continue;
         }
-        agg_spec.tags.extend(job.mark.tags.iter().copied());
-        agg_spec.any_nonhead |= job.mark.any_nonhead;
+        agg_spec.tags.extend(group.mark.tags.iter().copied());
+        agg_spec.any_nonhead |= group.mark.any_nonhead;
     }
     let started = Instant::now();
     let m_agg = base.build_query(&agg_spec, interrupt)?;
@@ -574,9 +648,9 @@ fn run_magg_phase(
     })
 }
 
-/// Filters Phase 2 jobs by Phase 1 survivors, recording `No` for eliminated words.
+/// Filters Phase 2 groups by Phase 1 survivors, recording `No` for eliminated words across every grouped job.
 fn prepare_phase2_jobs<'a>(
-    jobs: &[FullPassJob<'a>],
+    groups: Vec<JobGroup<'a>>,
     agg_eligible: &[bool],
     outcome: AggOutcome,
     states: &mut [QueryState],
@@ -587,51 +661,66 @@ fn prepare_phase2_jobs<'a>(
         agg_seconds,
     } = outcome
     else {
-        return jobs
-            .iter()
-            .copied()
-            .map(|job| Phase2Job {
-                job,
-                needs_override: None,
+        return groups
+            .into_iter()
+            .map(|g| Phase2Job {
+                mark: g.mark,
+                jobs: g.jobs,
+                needs: g.union_needs,
             })
             .collect();
     };
-    let agg_count = agg_eligible.iter().filter(|&&e| e).count().max(1);
-    let agg_share = agg_seconds / agg_count as f64;
-    let mut phase2 = Vec::with_capacity(jobs.len());
-    for (&job, &eligible) in jobs.iter().zip(agg_eligible) {
+    let agg_jobs: usize = groups
+        .iter()
+        .zip(agg_eligible)
+        .filter(|(_, &eligible)| eligible)
+        .map(|(g, _)| g.jobs.len())
+        .sum();
+    let agg_share = agg_seconds / agg_jobs.max(1) as f64;
+    let mut phase2 = Vec::with_capacity(groups.len());
+    for (group, &eligible) in groups.into_iter().zip(agg_eligible) {
         if !eligible {
             phase2.push(Phase2Job {
-                job,
-                needs_override: None,
+                mark: group.mark,
+                jobs: group.jobs,
+                needs: group.union_needs,
             });
             continue;
         }
-        let state = &mut states[job.query_index];
-        state.run_seconds += agg_share;
         let mut any_survived = false;
         let mut filtered = BitSet::filled(words.len(), false);
         for (i, word) in words.iter().enumerate() {
-            if word.is_some() && job.needs.get(i) {
+            if word.is_some() && group.union_needs.get(i) {
                 if survived.get(i) {
                     filtered.set(i, true);
                     any_survived = true;
                 } else {
-                    state.pass_counts[job.pass_index][1] += 1;
-                    state.answers[i] = Some(match state.answers[i] {
-                        Some(prev) => prev.or(QueryAnswer::No),
-                        None => QueryAnswer::No,
-                    });
+                    for job in &group.jobs {
+                        if job.needs.get(i) {
+                            let state = &mut states[job.query_index];
+                            state.pass_counts[job.pass_index][1] += 1;
+                            state.answers[i] = Some(match state.answers[i] {
+                                Some(prev) => prev.or(QueryAnswer::No),
+                                None => QueryAnswer::No,
+                            });
+                        }
+                    }
                 }
             }
         }
+        for job in &group.jobs {
+            states[job.query_index].run_seconds += agg_share;
+        }
         if any_survived {
             phase2.push(Phase2Job {
-                job,
-                needs_override: Some(filtered),
+                mark: group.mark,
+                jobs: group.jobs,
+                needs: filtered,
             });
         } else {
-            state.finished_passes += 1;
+            for job in &group.jobs {
+                states[job.query_index].finished_passes += 1;
+            }
         }
     }
     phase2
@@ -737,7 +826,7 @@ fn build_wave(
                             else {
                                 break;
                             };
-                            let member = base.build_query(jobs[idx].job.mark, interrupt)?;
+                            let member = base.build_query(jobs[idx].mark, interrupt)?;
                             budget
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -811,28 +900,33 @@ fn answer_words(
         .collect())
 }
 
-/// Records one block of answers from `start` into `states`.
+/// Records one block of grouped answers from `start` into every job needing each word.
 fn record(
     states: &mut [QueryState],
-    jobs: &[FullPassJob<'_>],
+    groups: &[&[FullPassJob<'_>]],
     start: usize,
     block: Vec<WordAnswers>,
 ) {
     for (offset, answers) in block.into_iter().enumerate() {
         let Some(answers) = answers else { continue };
         let i = start + offset;
-        for (job, answer) in jobs.iter().zip(answers) {
+        for (jobs, answer) in groups.iter().zip(answers) {
             let Some(a) = answer else { continue };
-            let state = &mut states[job.query_index];
-            state.pass_counts[job.pass_index][match a {
-                QueryAnswer::Maybe => 0,
-                QueryAnswer::No => 1,
-                QueryAnswer::Undecided(_) => 2,
-            }] += 1;
-            state.answers[i] = Some(match state.answers[i] {
-                Some(prev) => prev.or(a),
-                None => a,
-            });
+            for job in *jobs {
+                if !job.needs.get(i) {
+                    continue;
+                }
+                let state = &mut states[job.query_index];
+                state.pass_counts[job.pass_index][match a {
+                    QueryAnswer::Maybe => 0,
+                    QueryAnswer::No => 1,
+                    QueryAnswer::Undecided(_) => 2,
+                }] += 1;
+                state.answers[i] = Some(match state.answers[i] {
+                    Some(prev) => prev.or(a),
+                    None => a,
+                });
+            }
         }
     }
 }
@@ -939,11 +1033,8 @@ fn run_members(
     interrupt: &Interrupt,
 ) -> Result<(), InterruptReason> {
     let started = Instant::now();
-    let needs_refs: Vec<&BitSet> = jobs
-        .iter()
-        .map(|p2| p2.needs_override.as_ref().unwrap_or(p2.job.needs))
-        .collect();
-    let plain_jobs: Vec<FullPassJob<'_>> = jobs.iter().map(|p2| p2.job).collect();
+    let needs_refs: Vec<&BitSet> = jobs.iter().map(|p2| &p2.needs).collect();
+    let grouped_jobs: Vec<&[FullPassJob<'_>]> = jobs.iter().map(|p2| p2.jobs.as_slice()).collect();
     answer_blocks(
         &mut set,
         &needs_refs,
@@ -951,22 +1042,25 @@ fn run_members(
         plain_no,
         threads,
         interrupt,
-        |start, answers| record(states, &plain_jobs, start, answers),
+        |start, answers| record(states, &grouped_jobs, start, answers),
     )?;
     let run_seconds = started.elapsed().as_secs_f64();
-    let share = 1.0 / jobs.len().max(1) as f64;
+    let total_jobs: usize = jobs.iter().map(|p2| p2.jobs.len()).sum();
+    let share = 1.0 / total_jobs.max(1) as f64;
     for (m, p2) in jobs.iter().enumerate() {
-        let state = &mut states[p2.job.query_index];
         let member = set.member(m);
         let stats = member.stats();
-        state.pass_refusals[p2.job.pass_index] = member.refusal();
-        state.carriers += member.carriers();
-        state.preimages += stats.preimages;
-        state.cycle_skips += stats.cycle_skips;
-        state.table_bytes += stats.table_bytes;
-        state.run_seconds += run_seconds * share;
-        state.build_seconds += build * share;
-        state.finished_passes += 1;
+        for job in &p2.jobs {
+            let state = &mut states[job.query_index];
+            state.pass_refusals[job.pass_index] = member.refusal();
+            state.carriers += member.carriers();
+            state.preimages += stats.preimages;
+            state.cycle_skips += stats.cycle_skips;
+            state.table_bytes += stats.table_bytes;
+            state.run_seconds += run_seconds * share;
+            state.build_seconds += build * share;
+            state.finished_passes += 1;
+        }
     }
     Ok(())
 }
@@ -1108,8 +1202,8 @@ mod tests {
         let w_none = [3u32];
         let words = [Some(&w0[..]), Some(&w_none[..])];
         let needs = BitSet::filled(2, true);
-        // Five tasks trigger Phase 1 M_agg; w_none is eliminated as `No` in prepare_phase2_jobs before Phase 2 stops.
-        let tasks: Vec<QueryTask> = [10, 20, 30, 10, 20]
+        // Four distinct marks trigger Phase 1 M_agg; duplicates test grouped clearing on stop.
+        let tasks: Vec<QueryTask> = [10, 20, 30, 40, 10, 20]
             .into_iter()
             .map(|t| QueryTask {
                 passes: vec![QueryPass {
@@ -1255,6 +1349,120 @@ mod tests {
             };
             assert_eq!(empty.try_claim(), Some(0));
             assert_eq!(empty.try_claim(), None);
+        }
+    }
+
+    #[test]
+    fn canonical_mark_dedup_groups_identical_specs_and_matches_single_runs() {
+        let layers = test_layers();
+        let w0 = [0u32, 1];
+        let w1 = [2u32];
+        let w2 = [3u32];
+        let words = [Some(&w0[..]), Some(&w1[..]), Some(&w2[..])];
+        let plain_no = [false, false, true];
+
+        let mut tags_ab = FxHashSet::default();
+        tags_ab.insert(Tag::root(10));
+        tags_ab.insert(Tag::root(20));
+        let mut tags_ba = FxHashSet::default();
+        tags_ba.insert(Tag::root(20));
+        tags_ba.insert(Tag::root(10));
+        let mark_a = MarkSpec {
+            tags: tags_ab,
+            any_nonhead: false,
+            changed_layers: Vec::new(),
+        };
+        let mark_b = MarkSpec {
+            tags: tags_ba,
+            any_nonhead: false,
+            changed_layers: Vec::new(),
+        };
+        let mark_c = MarkSpec {
+            tags: FxHashSet::default(),
+            any_nonhead: false,
+            changed_layers: vec![0, 0],
+        };
+        let mark_d = MarkSpec {
+            tags: FxHashSet::default(),
+            any_nonhead: false,
+            changed_layers: vec![0],
+        };
+        let tasks = vec![
+            QueryTask {
+                passes: vec![QueryPass {
+                    mark: mark_a.clone(),
+                    needs: BitSet::from_bools(&[true, false, true]),
+                }],
+            },
+            QueryTask {
+                passes: vec![QueryPass {
+                    mark: mark_b,
+                    needs: BitSet::from_bools(&[false, true, false]),
+                }],
+            },
+            QueryTask {
+                passes: vec![QueryPass {
+                    mark: mark_a,
+                    needs: BitSet::from_bools(&[true, true, false]),
+                }],
+            },
+            QueryTask {
+                passes: vec![QueryPass {
+                    mark: mark_c,
+                    needs: BitSet::from_bools(&[true, false, true]),
+                }],
+            },
+            QueryTask {
+                passes: vec![QueryPass {
+                    mark: mark_d,
+                    needs: BitSet::from_bools(&[false, true, true]),
+                }],
+            },
+        ];
+        let jobs: Vec<FullPassJob<'_>> = tasks
+            .iter()
+            .enumerate()
+            .map(|(qi, t)| FullPassJob {
+                query_index: qi,
+                pass_index: 0,
+                mark: &t.passes[0].mark,
+                needs: &t.passes[0].needs,
+            })
+            .collect();
+        let groups = deduplicate_jobs(&jobs, words.len());
+        assert_eq!(groups.len(), 2, "5 jobs collapse to 2 canonical marks");
+        assert_eq!(groups[0].jobs.len(), 3);
+        assert_eq!(groups[1].jobs.len(), 2);
+        assert_eq!(
+            groups[0].union_needs.iter().collect::<Vec<_>>(),
+            vec![true, true, true]
+        );
+
+        let grouped = QueryEngine::run(
+            &layers,
+            &words,
+            &tasks,
+            &plain_no,
+            QueryEngineConfig::default().with_threads(2),
+            &Interrupt::never(),
+        );
+        assert!(grouped.stopped.is_none());
+        for (i, task) in tasks.iter().enumerate() {
+            let solo = QueryEngine::run(
+                &layers,
+                &words,
+                std::slice::from_ref(task),
+                &plain_no,
+                QueryEngineConfig::default().with_skip_magg(true),
+                &Interrupt::never(),
+            );
+            let got = &grouped.queries[i];
+            let want = &solo.queries[0];
+            assert_eq!(got.answers, want.answers, "task {i}");
+            assert_eq!(got.pass_counts, want.pass_counts, "task {i}");
+            assert_eq!(got.pass_refusals, want.pass_refusals, "task {i}");
+            assert_eq!(got.carriers, want.carriers, "task {i}");
+            assert_eq!(got.finished_passes, 1, "task {i}");
         }
     }
 }
