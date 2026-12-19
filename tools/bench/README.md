@@ -30,9 +30,9 @@ A `.fwdata` listed as HermitCrab needs `-HcProjectDll` or `-XampleProjector`; th
 
 ## What a run does
 
-1. Start the run as `stile run --class background -- pwsh -NoProfile -File tools/bench/compare-hermitcrab.ps1 ...`: stile admits it before it starts (there is no exclusive mode; the load gate below checks the machine is quiet).
+1. On Linux, start the run as `stile run --class normal --memory-max 4096M -- pwsh -NoProfile -File tools/bench/compare-hermitcrab.ps1 ...` (matching `-MemoryCapGB 4`, or `--memory-max $((MemoryCapGB * 1024))M`): stile admits the run once and caps its cgroup (`outer cgroup (MemoryMax + MemorySwapMax=0)`). When already inside a matching outer cgroup (`memory.max <= cap` and `memory.swap.max == 0`), each child runs directly under `taskset` inside the stopwatch so `stile` startup/admission time and Python RSS never enter the measurement; otherwise each child is wrapped with `stile run --class background --memory-max`.
 2. Per run, waits until the 1-minute load average (Linux, first run only) and the cores other processes keep busy are below the thresholds; records the busy cores before and after as `load_before` and `load_after`. A row is **contested** when other processes' busy cores rose by more than `-ContestedCores` over the run's mean or any 5 s window.
-3. Runs the comparator under `taskset` (Linux) or processor affinity (Windows) and the memory cap (`stile run --class background --memory-max`; a Windows Job Object commit limit). Working set is sampled every 250 ms for average and peak. A run killed by the cap is `hit_memory_cap`.
+3. Runs the comparator under `taskset` (Linux) or processor affinity (Windows) and the memory cap (outer cgroup or `stile run --class background --memory-max` on Linux; a Windows Job Object commit limit). Process exit is polled in 25 ms increments while working set / RSS and cgroup `memory.events` are sampled every ~250 ms for average and peak. A run killed by the cap is `hit_memory_cap`.
 4. HermitCrab has no time limit of its own: `hc-runner` stops taking words at the limit, reports words attempted (always a prefix of the list), words finished and the runner's `GC.GetTotalPauseDuration` and collection counts, and exits.
    Counting rule: a word is finished only if its parse returned before the deadline (limit minus grammar load). A word still running at the deadline, or returning after it, is attempted but not finished; a word that throws `OutOfMemoryException` is neither finished nor retried. Attempted is always a prefix of the list. Any comparator whose wall time exceeds the limit counts as stopped at the limit, and gets a matched row.
 5. PanGloss runs on all words (`batch --threads`, per-word timeout above the limit) and is stopped at the same limit.
@@ -40,7 +40,7 @@ A `.fwdata` listed as HermitCrab needs `-HcProjectDll` or `-XampleProjector`; th
 7. Each row has `wall_ms`, `load_ms` and `parse_ms` (wall minus grammar/project load; for XAmple the load includes opening the FieldWorks project): speed-ups use `parse_ms`, the time limit applies to total wall.
 `parse_ms` is wall minus load, so for every engine it includes process start, output writing and teardown. A XAmple claim needs a `XampleProjector` built from this checkout (an older one reports no load time).
 
-Each row is written to `results.csv` and `results.md` as it completes, so a run killed overnight keeps the finished grammars. A grammar that throws gets an `error` row and the run goes on; the script exits 1 at the end if any grammar errored or a Windows Job Object or affinity call failed (these are also row notes).
+Each row is written to `results.csv` and `results.md` as it completes, so a run killed overnight keeps the finished grammars. A grammar that throws gets an `error` row and the run goes on; the script exits 1 at the end if any grammar errored or a Windows Job Object or affinity call failed (these are also row notes). Tests: `pwsh -NoProfile -File tools/bench/compare-hermitcrab.tests.ps1`.
 
 ## When a speed-up is printed
 
@@ -57,7 +57,7 @@ Row fields: grammar, engine, version, row (comparator, all-words, matched), comp
 
 ## Memory-cap detection
 
-A run `hit_memory_cap` when any of these holds, and the row's note says which: (Linux) the kernel OOM-killed it (exit 137, or `oom_kill` above 0 in the scope's cgroup `memory.events`, sampled every 250 ms), or the HermitCrab runner reports `OutOfMemoryException` (exit 3; .NET sets its GC heap limit from the cgroup cap, so a cap often shows up as that exception before any kill). A cap hit during grammar load is recorded the same way, with words finished = 0, never as a generic exit 2. (Windows) the Job Object commit limit: a failing exit with a peak working set within 15% of the cap, or the runner's `OutOfMemoryException` report. The row is marked and the speed-up section prints "hit the cap" instead of a claim.
+A run `hit_memory_cap` when any of these holds, and the row's note says which: (Linux) the kernel OOM-killed it (exit 137, or an `oom_kill` increase in the cgroup's `memory.events` during the run, sampled every ~250 ms and checked on exit), or the HermitCrab runner reports `OutOfMemoryException` (exit 3; .NET sets its GC heap limit from the cgroup cap, so a cap often shows up as that exception before any kill). A cap hit during grammar load is recorded the same way, with words finished = 0, never as a generic exit 2. (Windows) the Job Object commit limit: a failing exit with a peak working set within 15% of the cap, or the runner's `OutOfMemoryException` report. The row is marked and the speed-up section prints "hit the cap" instead of a claim.
 
 ## The stored Machine baseline
 

@@ -73,6 +73,7 @@ Set-StrictMode -Version 3
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'claim.ps1')
 . (Join-Path $PSScriptRoot 'baseline.ps1')
+. (Join-Path $PSScriptRoot 'measure.ps1')
 $inv = [Globalization.CultureInfo]::InvariantCulture
 $onWindows = $IsWindows
 
@@ -90,39 +91,6 @@ function ConvertTo-Limit([string]$text) {
 function Format-Duration([double]$ms) {
     $s = [math]::Round($ms / 1000)
     '{0}h{1:00}m' -f [math]::Floor($s / 3600), [math]::Floor(($s % 3600) / 60)
-}
-
-function Get-CpuList([int]$count) {
-    if ($onWindows) {
-        $mask = [int64][System.Diagnostics.Process]::GetCurrentProcess().ProcessorAffinity
-        $ids = 0..62 | Where-Object { ($mask -shr $_) -band 1 }
-    } else {
-        $line = (Get-Content /proc/self/status | Where-Object { $_ -like 'Cpus_allowed_list:*' }) -replace '^Cpus_allowed_list:\s*', ''
-        $ids = foreach ($part in $line.Split(',')) {
-            if ($part -match '^(\d+)-(\d+)$') { [int]$Matches[1]..[int]$Matches[2] } else { [int]$part }
-        }
-    }
-    @($ids | Select-Object -First $count)
-}
-
-function Get-SystemBusySeconds {
-    if ($onWindows) {
-        $idle = 0L; $kernel = 0L; $user = 0L
-        [void][BenchNative]::GetSystemTimes([ref]$idle, [ref]$kernel, [ref]$user)
-        return ($kernel + $user - $idle) / 1e7
-    }
-    $f = (Get-Content /proc/stat -TotalCount 1) -split '\s+'
-    # user nice system idle iowait irq softirq steal, in USER_HZ (100) ticks
-    $busy = [double]$f[1] + [double]$f[2] + [double]$f[3] + [double]$f[6] + [double]$f[7] + [double]$f[8]
-    $busy / 100.0
-}
-
-function Get-ForeignCores([double]$windowSeconds) {
-    # Cores kept busy by everything except this script's own child: system busy time minus nothing of ours (idle window).
-    $a = Get-SystemBusySeconds; $t = [Diagnostics.Stopwatch]::StartNew()
-    Start-Sleep -Milliseconds ([int]($windowSeconds * 1000))
-    $b = Get-SystemBusySeconds
-    [math]::Max(0, ($b - $a) / $t.Elapsed.TotalSeconds)
 }
 
 function Get-LoadAverage {
@@ -187,149 +155,6 @@ function Get-ActiveParser([string]$fwdata) {
     'XAmple'
 }
 
-# ---------------------------------------------------------------- native helpers (Windows Job Object, system times)
-if ($onWindows) {
-    Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class BenchNative {
-    [DllImport("kernel32.dll")] public static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObject(IntPtr attrs, string name);
-    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int cls, IntPtr info, int len);
-    [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
-    [StructLayout(LayoutKind.Sequential)] struct BASIC { public long PerProcessUserTimeLimit, PerJobUserTimeLimit; public uint LimitFlags; public UIntPtr MinWs, MaxWs; public uint ActiveProcessLimit; public UIntPtr Affinity; public uint PriorityClass, SchedulingClass; }
-    [StructLayout(LayoutKind.Sequential)] struct IOC { public ulong a, b, c, d, e, f; }
-    [StructLayout(LayoutKind.Sequential)] struct EXTENDED { public BASIC Basic; public IOC Io; public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed; }
-    [StructLayout(LayoutKind.Sequential)] struct PMC { public uint cb, PageFaultCount; public UIntPtr PeakWorkingSetSize, WorkingSetSize, a, b, c, d, e, f; }
-    [DllImport("psapi.dll")] static extern bool GetProcessMemoryInfo(IntPtr process, out PMC counters, uint cb);
-    // Peak working set of a process, still readable through its handle after it exited; 0 when the call fails.
-    public static ulong PeakWorkingSet(IntPtr processHandle) { PMC c; return GetProcessMemoryInfo(processHandle, out c, (uint)Marshal.SizeOf(typeof(PMC))) ? c.PeakWorkingSetSize.ToUInt64() : 0UL; }
-    // JOB_OBJECT_LIMIT_JOB_MEMORY (0x200): a commit limit for the whole job; the process dies or fails allocations at the cap.
-    // Returns null on success, else a description of the failing call with its Win32 error.
-    public static string Cap(IntPtr processHandle, ulong bytes) {
-        IntPtr job = CreateJobObject(IntPtr.Zero, null);
-        if (job == IntPtr.Zero) return "CreateJobObject failed, Win32 error " + Marshal.GetLastWin32Error();
-        var info = new EXTENDED();
-        info.Basic.LimitFlags = 0x200;
-        info.JobMemoryLimit = new UIntPtr(bytes);
-        int len = Marshal.SizeOf(typeof(EXTENDED));
-        IntPtr buf = Marshal.AllocHGlobal(len);
-        try { Marshal.StructureToPtr(info, buf, false); if (!SetInformationJobObject(job, 9, buf, len)) return "SetInformationJobObject failed, Win32 error " + Marshal.GetLastWin32Error(); }
-        finally { Marshal.FreeHGlobal(buf); }
-        return AssignProcessToJobObject(job, processHandle) ? null : "AssignProcessToJobObject failed, Win32 error " + Marshal.GetLastWin32Error();
-    }
-}
-'@
-}
-
-# ---------------------------------------------------------------- measured process
-function Invoke-Measured {
-    param(
-        [Parameter(Mandatory)][string]$Exe,
-        [Parameter(Mandatory)][string[]]$Arguments,
-        [Parameter(Mandatory)][string]$StdoutFile,
-        [Parameter(Mandatory)][string]$StderrFile,
-        [Parameter(Mandatory)][int]$KillAfterMs,
-        [hashtable]$Environment = @{}
-    )
-    $capBytes = [int64]($MemoryCapGB * 1GB)
-    $cpuList = Get-CpuList $script:CpusEffective
-    $psi = [System.Diagnostics.ProcessStartInfo]::new()
-    if ($onWindows) {
-        $psi.FileName = $Exe
-        foreach ($a in $Arguments) { $psi.ArgumentList.Add($a) }
-    } elseif ($script:CapMethod -like 'stile run*') {
-        $psi.FileName = 'stile'
-        foreach ($a in @('run', '--class', 'background', '--memory-max', "$([int]($MemoryCapGB * 1024))M", '--', 'taskset', '-c', ($cpuList -join ','), $Exe) + $Arguments) { $psi.ArgumentList.Add($a) }
-    } else {
-        $psi.FileName = 'taskset'
-        foreach ($a in @('-c', ($cpuList -join ','), $Exe) + $Arguments) { $psi.ArgumentList.Add($a) }
-    }
-    $psi.UseShellExecute = $false
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
-    foreach ($k in $Environment.Keys) { $psi.Environment[$k] = [string]$Environment[$k] }
-
-    $before = Get-ForeignCores 2
-    $loadBefore = $before
-    $outStream = [IO.File]::Create($StdoutFile); $errStream = [IO.File]::Create($StderrFile)
-    $clock = [Diagnostics.Stopwatch]::StartNew()
-    $p = [System.Diagnostics.Process]::Start($psi)
-    $copyOut = $p.StandardOutput.BaseStream.CopyToAsync($outStream)
-    $copyErr = $p.StandardError.BaseStream.CopyToAsync($errStream)
-    $setupErrors = [System.Collections.Generic.List[string]]::new()
-    if ($onWindows) {
-        try { $p.ProcessorAffinity = [IntPtr]([int64](($cpuList | ForEach-Object { 1L -shl $_ } | Measure-Object -Sum).Sum)) }
-        catch { $setupErrors.Add("CPU affinity not enforced: $($_.Exception.Message)") }
-        $capError = [BenchNative]::Cap($p.Handle, [uint64]$capBytes)
-        if ($capError) { $setupErrors.Add("memory cap not enforced: $capError") }
-    }
-    $samples = [System.Collections.Generic.List[double]]::new()
-    $foreignSamples = [System.Collections.Generic.List[double]]::new()
-    $peakKb = 0.0
-    $oomKills = 0
-    $cgEvents = $null
-    $stoppedByUs = $false
-    $lastSys = Get-SystemBusySeconds; $lastOurs = 0.0; $lastTick = $clock.Elapsed.TotalSeconds
-    while (-not $p.HasExited) {
-        Start-Sleep -Milliseconds 250
-        try {
-            if ($onWindows) { $p.Refresh(); $kb = $p.WorkingSet64 / 1KB; $peakKb = [math]::Max($peakKb, $p.PeakWorkingSet64 / 1KB) }
-            else {
-                if (-not $cgEvents) {
-                    $cg = (Get-Content "/proc/$($p.Id)/cgroup" -ErrorAction SilentlyContinue | Select-Object -First 1) -replace '^0::', ''
-                    if ($cg -like '*.scope') { $cgEvents = "/sys/fs/cgroup$cg/memory.events" }
-                }
-                if ($cgEvents -and (Test-Path $cgEvents)) {
-                    $ev = Get-Content $cgEvents -ErrorAction SilentlyContinue | Where-Object { $_ -like 'oom_kill *' }
-                    if ($ev) { $oomKills = [math]::Max($oomKills, [int]($ev -replace '\D', '')) }
-                }
-                $status = Get-Content "/proc/$($p.Id)/status" -ErrorAction Stop
-                $rss = $status | Where-Object { $_ -like 'VmRSS:*' }; $hwm = $status | Where-Object { $_ -like 'VmHWM:*' }
-                $kb = if ($rss) { [double]($rss -replace '[^\d]', '') } else { 0.0 }
-                if ($hwm) { $peakKb = [math]::Max($peakKb, [double]($hwm -replace '[^\d]', '')) }
-            }
-            $samples.Add($kb); $peakKb = [math]::Max($peakKb, $kb)
-            $now = $clock.Elapsed.TotalSeconds
-            if ($now - $lastTick -ge 1.0) {
-                $sys = Get-SystemBusySeconds; $ours = $p.TotalProcessorTime.TotalSeconds
-                $foreignSamples.Add([math]::Max(0, (($sys - $lastSys) - ($ours - $lastOurs)) / ($now - $lastTick)))
-                $lastSys = $sys; $lastOurs = $ours; $lastTick = $now
-            }
-        } catch { }
-        if ($clock.ElapsedMilliseconds -ge $KillAfterMs -and -not $p.HasExited) {
-            $stoppedByUs = $true
-            try { $p.Kill($true) } catch { }
-            break
-        }
-    }
-    $p.WaitForExit()
-    $wallMs = $clock.ElapsedMilliseconds
-    $exit = $p.ExitCode
-    # A process shorter than the 250 ms sampling interval leaves no sample; Windows still reports its peak.
-    if ($onWindows) { $peakKb = [math]::Max($peakKb, [BenchNative]::PeakWorkingSet($p.Handle) / 1KB) }
-    $copyOut.Wait(); $copyErr.Wait(); $outStream.Dispose(); $errStream.Dispose()
-
-    $avgMb = if ($samples.Count) { ($samples | Measure-Object -Average).Average / 1024 } else { 0 }
-    $peakMb = $peakKb / 1024
-    $hitCap = $false
-    if (-not $stoppedByUs) {
-        if ($onWindows) { $hitCap = ($exit -ne 0) -and ($peakMb -ge 0.85 * $MemoryCapGB * 1024) }
-        else { $hitCap = ($exit -eq 137) -or ($exit -eq -9) -or ($oomKills -gt 0) }
-    }
-    # Contested: other processes' busy cores rose by more than -ContestedCores, in the run's mean or in any 5 s window.
-    $loadAfter = if ($foreignSamples.Count) { ($foreignSamples | Select-Object -Last 5 | Measure-Object -Average).Average } else { $loadBefore }
-    $worst = $loadAfter
-    for ($i = 0; $i + 5 -le $foreignSamples.Count; $i++) {
-        $m = ($foreignSamples.GetRange($i, 5) | Measure-Object -Average).Average
-        if ($m -gt $worst) { $worst = $m }
-    }
-    [pscustomobject]@{
-        WallMs = $wallMs; ExitCode = $exit; StoppedAtLimit = $stoppedByUs; OomKills = $oomKills; AvgMb = $avgMb; PeakMb = $peakMb; HitCap = $hitCap
-        LoadBefore = $loadBefore; LoadAfter = $loadAfter; Contested = ($worst -gt $loadBefore + $ContestedCores); SetupErrors = @($setupErrors)
-    }
-}
-
 # ---------------------------------------------------------------- setup
 $limit = ConvertTo-Limit $TimeLimit
 $limitMs = [int64]$limit.TotalMilliseconds
@@ -371,14 +196,14 @@ $OutDir = (Resolve-Path $OutDir).Path
 $toolsDir = Join-Path $OutDir 'tools'
 New-Item -ItemType Directory -Force $toolsDir | Out-Null
 
-# Memory cap method: stile run --memory-max on Linux when stile is on PATH, else documented as not enforced.
-if ($onWindows) { $script:CapMethod = 'Windows Job Object (JOB_OBJECT_LIMIT_JOB_MEMORY, a commit limit)' }
-else {
-    $script:CapMethod = 'none (stile not on PATH: the cap is NOT enforced)'
-    if (Get-Command stile -ErrorAction SilentlyContinue) {
-        & stile run --class background --memory-max 1G -- true 2>$null
-        if ($LASTEXITCODE -eq 0) { $script:CapMethod = 'stile run --class background --memory-max' }
-    }
+# Memory cap method: outer cgroup if already capped, else stile run --memory-max on Linux when stile is on PATH.
+if ($onWindows) {
+    $script:CapMethod = 'Windows Job Object (JOB_OBJECT_LIMIT_JOB_MEMORY, a commit limit)'
+    $script:OuterCgroupEvents = ''
+} else {
+    $capInfo = Resolve-LinuxCapMethod -CapBytes ([int64]($MemoryCapGB * 1GB))
+    $script:CapMethod = $capInfo.Method
+    $script:OuterCgroupEvents = if ($capInfo.OuterCgroup) { $capInfo.OuterCgroup.EventsFile } else { '' }
     if (-not (Get-Command taskset -ErrorAction SilentlyContinue)) { throw 'taskset not found (util-linux): needed to give both engines the same CPU set.' }
 }
 Write-Host "Memory cap: $MemoryCapGB GB via $script:CapMethod"
@@ -528,7 +353,8 @@ function Invoke-PanGloss($g, [string]$grammarFile, [string]$wordsFile, [string]$
     $script:first = $false
     $perWord = $limitMs + 60000
     $m = Invoke-Measured -Exe $pgExe -Arguments @('batch', $grammarFile, $wordsFile, '--out', $tsv, '--threads', "$script:CpusEffective", '--word-timeout-ms', "$perWord") `
-        -StdoutFile (Join-Path $dir "pangloss-$tag.stdout") -StderrFile (Join-Path $dir "pangloss-$tag.stderr") -KillAfterMs $limitMs
+        -StdoutFile (Join-Path $dir "pangloss-$tag.stdout") -StderrFile (Join-Path $dir "pangloss-$tag.stderr") -KillAfterMs $limitMs `
+        -Cpus $script:CpusEffective -MemoryCapGB $MemoryCapGB -CapMethod $script:CapMethod -OuterCgroupEvents $script:OuterCgroupEvents -ContestedCores $ContestedCores
     Set-Measured $row $m
     Set-ParseTime $row (Read-LoadTime (Join-Path $dir "pangloss-$tag.stderr"))
     $attempted = 0; $finished = 0; $errored = 0; $parses = 0L
@@ -628,7 +454,8 @@ function Invoke-Grammar($g) {
             if (Test-Path $resultJson) { Remove-Item $resultJson }
             $m = Invoke-Measured -Exe 'dotnet' -Arguments @($hcRunnerDll, $hcXml, $wordsFile, '--cpus', "$script:CpusEffective", '--limit-ms', "$limitMs", '--result', $resultJson, '--words-out', (Join-Path $dir 'hc-words.tsv')) `
                 -StdoutFile (Join-Path $dir 'hc.stdout') -StderrFile (Join-Path $dir 'hc.stderr') -KillAfterMs ($limitMs + 30000) `
-                -Environment @{ DOTNET_gcServer = '0'; DOTNET_TieredPGO = '1' }
+                -Environment @{ DOTNET_gcServer = '0'; DOTNET_TieredPGO = '1' } `
+                -Cpus $script:CpusEffective -MemoryCapGB $MemoryCapGB -CapMethod $script:CapMethod -OuterCgroupEvents $script:OuterCgroupEvents -ContestedCores $ContestedCores
             Set-Measured $row $m
             if (Test-Path $resultJson) {
                 $r = Get-Content -Raw $resultJson | ConvertFrom-Json
@@ -676,7 +503,8 @@ function Invoke-Grammar($g) {
                 $outJson = Join-Path $dir 'xample-parse.json'
                 if (Test-Path $outJson) { Remove-Item $outJson }
                 $m = Invoke-Measured -Exe $XampleProjector -Arguments @('parse', '--project', $g.Project, '--project-dir', $pdir, '--database', $g.Name, '--words', $wordsFile, '--out', $outJson) `
-                    -StdoutFile (Join-Path $dir 'xample.stdout') -StderrFile (Join-Path $dir 'xample.stderr') -KillAfterMs $limitMs
+                    -StdoutFile (Join-Path $dir 'xample.stdout') -StderrFile (Join-Path $dir 'xample.stderr') -KillAfterMs $limitMs `
+                    -Cpus $script:CpusEffective -MemoryCapGB $MemoryCapGB -CapMethod $script:CapMethod -OuterCgroupEvents $script:OuterCgroupEvents -ContestedCores $ContestedCores
                 Set-Measured $row $m
                 Set-ParseTime $row (Read-LoadTime (Join-Path $dir 'xample.stderr'))
                 $row.cpus = 1

@@ -1,0 +1,178 @@
+# Self-test of measurement timing, sampling and Linux outer-cgroup detection.
+# Run: pwsh -NoProfile -File tools/bench/compare-hermitcrab.tests.ps1
+. (Join-Path $PSScriptRoot '..\..\rust\tools\tests\_test-harness.ps1')
+. (Join-Path $PSScriptRoot 'measure.ps1')
+
+function New-FakeCgroupTree {
+    param([string]$Root, [string]$RelPath, [string]$MaxVal, [string]$SwapVal, [int]$OomKills = 0)
+    $dir = if ($RelPath) { Join-Path $Root $RelPath } else { $Root }
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    Set-Content -LiteralPath (Join-Path $dir 'memory.max') -Value $MaxVal
+    Set-Content -LiteralPath (Join-Path $dir 'memory.swap.max') -Value $SwapVal
+    Set-Content -LiteralPath (Join-Path $dir 'memory.events') -Value "low 0`nhigh 0`nmax 0`noom 0`noom_kill $OomKills`noom_group_kill 0"
+    $proc = Join-Path $Root 'proc_cgroup'
+    Set-Content -LiteralPath $proc -Value "0::/$RelPath"
+    [pscustomobject]@{ Dir = $dir; ProcFile = $proc; EventsFile = (Join-Path $dir 'memory.events') }
+}
+
+Test-Case 'Find-OuterMemoryCgroup matches when memory.max <= cap and memory.swap.max == 0' {
+    $dir = New-TestTempDir 'cg-match'
+    $cap = 4L * 1024 * 1024 * 1024
+    $cg = New-FakeCgroupTree -Root $dir -RelPath 'user.slice/stile.scope' -MaxVal "$cap" -SwapVal '0' -OomKills 2
+    $found = Find-OuterMemoryCgroup -CapBytes $cap -ProcCgroupPath $cg.ProcFile -CgroupRoot $dir
+    Assert-True ($null -ne $found)
+    Assert-Equal $cg.Dir $found.Dir
+    Assert-Equal $cap $found.MemoryMaxBytes
+    Assert-Equal 0L $found.MemorySwapMaxBytes
+    Assert-Equal $cg.EventsFile $found.EventsFile
+}
+
+Test-Case 'Find-OuterMemoryCgroup rejects unlimited, larger cap, or nonzero swap' {
+    $dir = New-TestTempDir 'cg-reject'
+    $cap = 4L * 1024 * 1024 * 1024
+    $cg1 = New-FakeCgroupTree -Root (Join-Path $dir 't1') -RelPath 'a.scope' -MaxVal 'max' -SwapVal '0'
+    Assert-True ($null -eq (Find-OuterMemoryCgroup -CapBytes $cap -ProcCgroupPath $cg1.ProcFile -CgroupRoot (Join-Path $dir 't1')))
+    $cg2 = New-FakeCgroupTree -Root (Join-Path $dir 't2') -RelPath 'a.scope' -MaxVal "$(8L * 1024 * 1024 * 1024)" -SwapVal '0'
+    Assert-True ($null -eq (Find-OuterMemoryCgroup -CapBytes $cap -ProcCgroupPath $cg2.ProcFile -CgroupRoot (Join-Path $dir 't2')))
+    $cg3 = New-FakeCgroupTree -Root (Join-Path $dir 't3') -RelPath 'a.scope' -MaxVal "$cap" -SwapVal 'max'
+    Assert-True ($null -eq (Find-OuterMemoryCgroup -CapBytes $cap -ProcCgroupPath $cg3.ProcFile -CgroupRoot (Join-Path $dir 't3')))
+    $cg4 = New-FakeCgroupTree -Root (Join-Path $dir 't4') -RelPath 'a.scope' -MaxVal "$cap" -SwapVal '1024'
+    Assert-True ($null -eq (Find-OuterMemoryCgroup -CapBytes $cap -ProcCgroupPath $cg4.ProcFile -CgroupRoot (Join-Path $dir 't4')))
+}
+
+Test-Case 'Find-OuterMemoryCgroup walks up to an ancestor cgroup with the cap' {
+    $dir = New-TestTempDir 'cg-walk'
+    $cap = 4L * 1024 * 1024 * 1024
+    $parent = New-FakeCgroupTree -Root $dir -RelPath 'user.slice/outer.scope' -MaxVal "$cap" -SwapVal '0'
+    $child = New-FakeCgroupTree -Root $dir -RelPath 'user.slice/outer.scope/child' -MaxVal 'max' -SwapVal 'max'
+    $found = Find-OuterMemoryCgroup -CapBytes $cap -ProcCgroupPath $child.ProcFile -CgroupRoot $dir
+    Assert-True ($null -ne $found)
+    Assert-Equal $parent.Dir $found.Dir
+}
+
+Test-Case 'Get-CgroupOomKills parses oom_kill and Resolve-LinuxCapMethod picks outer cgroup without calling stile' {
+    $dir = New-TestTempDir 'cg-resolve'
+    $cap = 4L * 1024 * 1024 * 1024
+    $cg = New-FakeCgroupTree -Root $dir -RelPath 'stile.scope' -MaxVal "$cap" -SwapVal '0' -OomKills 5
+    Assert-Equal 5 (Get-CgroupOomKills $cg.EventsFile)
+    Assert-Equal 0 (Get-CgroupOomKills (Join-Path $dir 'missing.events'))
+    $res = Resolve-LinuxCapMethod -CapBytes $cap -ProcCgroupPath $cg.ProcFile -CgroupRoot $dir
+    Assert-Equal 'outer cgroup (MemoryMax + MemorySwapMax=0)' $res.Method
+    Assert-Equal $cg.EventsFile $res.OuterCgroup.EventsFile
+}
+
+Test-Case 'Invoke-Measured finishes fast processes without a 250 ms polling floor' -LinuxOnly 'uses /bin/sh and taskset' {
+    $dir = New-TestTempDir 'fast'
+    $m = Invoke-Measured -Exe '/bin/sh' -Arguments @('-c', 'exit 0') `
+        -StdoutFile (Join-Path $dir 'out.txt') -StderrFile (Join-Path $dir 'err.txt') `
+        -KillAfterMs 10000 -Cpus 1 -CapMethod 'outer cgroup (MemoryMax + MemorySwapMax=0)' -IdleSampleSeconds 0
+    Assert-Equal 0 $m.ExitCode
+    Assert-False $m.StoppedAtLimit
+    Assert-True ($m.WallMs -lt 100) "expected WallMs < 100 for instant exit, got $($m.WallMs)"
+}
+
+Test-Case 'Invoke-Measured samples RSS every ~250 ms on longer runs and tracks oom_kill delta' -LinuxOnly 'uses /bin/sh and /proc/<pid>/status' {
+    $dir = New-TestTempDir 'long-oom'
+    $evFile = Join-Path $dir 'memory.events'
+    Set-Content -LiteralPath $evFile -Value "low 0`noom_kill 2`n"
+    # Baseline oom_kill = 2 stays 2 -> not an OOM kill.
+    $m1 = Invoke-Measured -Exe '/bin/sh' -Arguments @('-c', 'sleep 0.6') `
+        -StdoutFile (Join-Path $dir 'out1.txt') -StderrFile (Join-Path $dir 'err1.txt') `
+        -KillAfterMs 10000 -Cpus 1 -CapMethod 'outer cgroup (MemoryMax + MemorySwapMax=0)' `
+        -OuterCgroupEvents $evFile -IdleSampleSeconds 0
+    Assert-Equal 0 $m1.ExitCode
+    Assert-Equal 0 $m1.OomKills
+    Assert-False $m1.HitCap
+    Assert-True ($m1.AvgMb -gt 0 -and $m1.PeakMb -gt 0) "expected positive AvgMb/PeakMb, got $($m1.AvgMb)/$($m1.PeakMb)"
+    Assert-True ($m1.WallMs -ge 550 -and $m1.WallMs -lt 1000) "expected WallMs around 600 ms, got $($m1.WallMs)"
+
+    # Baseline oom_kill = 2 increments to 3 during the run -> OomKills = 1, HitCap = true.
+    $m2 = Invoke-Measured -Exe '/bin/sh' -Arguments @('-c', "sleep 0.15; printf 'low 0\noom_kill 3\n' > '$evFile'") `
+        -StdoutFile (Join-Path $dir 'out2.txt') -StderrFile (Join-Path $dir 'err2.txt') `
+        -KillAfterMs 10000 -Cpus 1 -CapMethod 'outer cgroup (MemoryMax + MemorySwapMax=0)' `
+        -OuterCgroupEvents $evFile -IdleSampleSeconds 0
+    Assert-Equal 1 $m2.OomKills
+    Assert-True $m2.HitCap
+}
+
+Test-Case 'Invoke-Measured stops at KillAfterMs without running the full child duration' -LinuxOnly 'uses /bin/sh' {
+    $dir = New-TestTempDir 'kill'
+    $m = Invoke-Measured -Exe '/bin/sh' -Arguments @('-c', 'sleep 5') `
+        -StdoutFile (Join-Path $dir 'out.txt') -StderrFile (Join-Path $dir 'err.txt') `
+        -KillAfterMs 150 -Cpus 1 -CapMethod 'outer cgroup (MemoryMax + MemorySwapMax=0)' -IdleSampleSeconds 0
+    Assert-True $m.StoppedAtLimit
+    Assert-False $m.HitCap
+    # Kill($true) walks /proc on Linux (~150 ms), so total is KillAfterMs + tree-kill, well below sleep 5.
+    Assert-True ($m.WallMs -ge 140 -and $m.WallMs -lt 1000) "expected kill around 150 ms (+ tree-kill), got $($m.WallMs)"
+}
+
+Test-Case 'Invoke-Measured exits promptly across multiple 25 ms poll ticks without a 250 ms floor' -LinuxOnly 'uses /bin/sh' {
+    $dir = New-TestTempDir 'mid-fast'
+    $m = Invoke-Measured -Exe '/bin/sh' -Arguments @('-c', 'sleep 0.06') `
+        -StdoutFile (Join-Path $dir 'out.txt') -StderrFile (Join-Path $dir 'err.txt') `
+        -KillAfterMs 10000 -Cpus 1 -CapMethod 'outer cgroup (MemoryMax + MemorySwapMax=0)' -IdleSampleSeconds 0
+    Assert-Equal 0 $m.ExitCode
+    Assert-True ($m.WallMs -ge 55 -and $m.WallMs -lt 180) "expected WallMs around 60-90 ms (< 180 ms), got $($m.WallMs)"
+}
+
+Test-Case 'compare-hermitcrab -PanGlossOnly under outer cgroup measures fast stub under 100 ms and reports outer cgroup' -LinuxOnly 'tests Linux outer cgroup + taskset end-to-end' {
+    $dir = New-TestTempDir 'e2e'
+    New-Item -ItemType Directory "$dir/bl", "$dir/out/tools/pangloss-v0.0.0" | Out-Null
+    Set-Content "$dir/g.xml" '<g/>'
+    Set-Content "$dir/w.txt" "aa`nbb"
+    $gHash = (Get-FileHash "$dir/g.xml" -Algorithm SHA256).Hash.ToLowerInvariant()
+    $wBytes = [Text.UTF8Encoding]::new($false).GetBytes("aa`nbb`n")
+    $wHash = ([BitConverter]::ToString([Security.Cryptography.SHA256]::HashData($wBytes)) -replace '-', '').ToLowerInvariant()
+    Set-Content "$dir/bl/m.tsv" "index`tparses`tms`n0`t1`t5`n1`t1`t5"
+    $entry = @{
+        machineVersion = '3.9.8'; grammar = 'g'; grammarSha256 = $gHash; wordsSha256 = $wHash; wordsTotal = 2; wordsAttempted = 2
+        harness = 'h'; date = '2026-12-14'; file = 'm.tsv'
+        row = @{
+            grammar = 'g'; engine = 'HermitCrab'; version = '3.9.8'; row = 'comparator'; comparator = 'hermitcrab'; cpus = '1'
+            words_total = '2'; words_attempted = '2'; words_finished = '2'; words_errored = '0'; wall_ms = '500'; load_ms = '100'; parse_ms = '400'
+            exit_code = '0'; final = 'True'; stopped_at_limit = 'False'; avg_mb = '10'; peak_mb = '10'; hit_memory_cap = 'False'
+            gc_ms = '0'; parses = '2'; load_before = '0'; load_after = '0'; contested = 'False'; note = ''
+        }
+    }
+    ConvertTo-Json -Depth 6 @{ entries = @($entry) } | Set-Content "$dir/bl/baseline.json"
+    ConvertTo-Json @(@{ name = 'g'; project = 'g.xml'; words = 'w.txt'; comparator = 'hermitcrab' }) | Set-Content "$dir/list.json"
+    $stub = @"
+#!/usr/bin/env bash
+out=""
+while [ `$# -gt 0 ]; do
+  if [ "`$1" = "--out" ]; then out="`$2"; shift 2; else shift; fi
+done
+printf '0\taa\t1\tok\tx\n1\tbb\t1\tok\tx\n' > "`$out"
+printf 'LOADTIME\ttotal_ms=1\n' >&2
+exit 0
+"@
+    $stubPath = "$dir/out/tools/pangloss-v0.0.0/pangloss-linux-x64"
+    [IO.File]::WriteAllText($stubPath, ($stub -replace "`r`n", "`n"), [Text.UTF8Encoding]::new($false))
+    & chmod +x $stubPath
+
+    $script = Join-Path $PSScriptRoot 'compare-hermitcrab.ps1'
+    $run = {
+        & pwsh -NoProfile -File $script -Grammars "$dir/list.json" -PanGlossOnly -Baseline "$dir/bl" `
+            -MachineVersion 3.9.8 -PanGlossVersion v0.0.0 -TimeLimit 1m -Cpus 1 -OutDir "$dir/out" -MaxForeignCores 99 -MaxLoad 99
+    }
+    $cap = Find-OuterMemoryCgroup -CapBytes (4L * 1024 * 1024 * 1024)
+    if ($null -ne $cap) {
+        & $run | Out-Null
+    } elseif (Get-Command stile -ErrorAction SilentlyContinue) {
+        & stile run --class normal --memory-max 4096M -- pwsh -NoProfile -File $script -Grammars "$dir/list.json" -PanGlossOnly -Baseline "$dir/bl" `
+            -MachineVersion 3.9.8 -PanGlossVersion v0.0.0 -TimeLimit 1m -Cpus 1 -OutDir "$dir/out" -MaxForeignCores 99 -MaxLoad 99 | Out-Null
+    } else {
+        & $run | Out-Null
+    }
+    Assert-Equal 0 $LASTEXITCODE
+    $rows = Import-Csv "$dir/out/results.csv"
+    $pg = $rows | Where-Object { $_.engine -eq 'PanGloss' } | Select-Object -First 1
+    Assert-True ($null -ne $pg)
+    Assert-True ([int64]$pg.wall_ms -lt 100) "expected fast stub wall_ms < 100, got $($pg.wall_ms)"
+    if ($null -ne $cap -or (Get-Command stile -ErrorAction SilentlyContinue)) {
+        $md = Get-Content -Raw "$dir/out/results.md"
+        Assert-True ($md -match [regex]::Escape('outer cgroup (MemoryMax + MemorySwapMax=0)')) "expected outer cgroup in results.md"
+    }
+}
+
+Write-TestSummary
