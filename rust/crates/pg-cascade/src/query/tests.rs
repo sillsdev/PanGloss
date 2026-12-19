@@ -565,3 +565,22 @@ fn shared_scratch_queryset_and_fork_match_standalone_answers() {
         fork.member(0).stats().preimages * 2
     );
 }
+
+#[test]
+fn queryset_table_bytes_counts_distinct_arc_tables() {
+    let ls = layers();
+    let specs = [root_mark(), rule_mark(), changed(&[2])];
+    let base = QueryBase::new(&ls, QueryCaps::default(), &Interrupt::never()).unwrap();
+    let members: Vec<_> = specs
+        .iter()
+        .map(|s| base.build_query(s, &Interrupt::never()).unwrap())
+        .collect();
+    let naive_sum: u64 = members.iter().map(super::MarkedQuery::table_bytes).sum();
+    let set = base.build_set(members);
+    let distinct = set.table_bytes();
+    assert!(
+        distinct > 0 && distinct < naive_sum + set.plain_stats().table_bytes,
+        "shared plain tables should not be counted once per member: distinct={distinct}, naive={naive_sum}, plain={}",
+        set.plain_stats().table_bytes
+    );
+}

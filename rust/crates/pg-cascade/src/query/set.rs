@@ -112,13 +112,17 @@ impl QuerySet {
         &self.members[i]
     }
 
-    /// Accounted bytes of every query's tables and of the plain screen's.
+    /// Accounted bytes of every distinct `Arc<Table>` held by the queries and plain screen.
     pub fn table_bytes(&self) -> u64 {
-        self.members
-            .iter()
-            .map(MarkedQuery::table_bytes)
-            .sum::<u64>()
-            + self.plain.as_ref().map_or(0, |p| p.stats().table_bytes)
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut total = self
+            .plain
+            .as_ref()
+            .map_or(0, |p| p.add_distinct_table_bytes(&mut seen));
+        for member in &self.members {
+            total += member.add_distinct_table_bytes(&mut seen);
+        }
+        total
     }
 
     /// The counters of the plain chain, over every word.

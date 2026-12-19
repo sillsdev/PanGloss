@@ -869,6 +869,17 @@ impl Screen {
         self.stats
     }
 
+    /// Adds bytes of `Arc<Table>` allocations not yet in `seen` (keyed by `Arc::as_ptr` address).
+    pub(crate) fn add_distinct_table_bytes(&self, seen: &mut FxHashSet<usize>) -> u64 {
+        let mut total = 0u64;
+        for table in self.tables.iter() {
+            if seen.insert(Arc::as_ptr(table) as usize) {
+                total += table.bytes();
+            }
+        }
+        total
+    }
+
     /// The bytes a run may hold, after `begin_run` lowered them to the request's bound.
     pub fn byte_budget(&self) -> u64 {
         self.caps.max_bytes

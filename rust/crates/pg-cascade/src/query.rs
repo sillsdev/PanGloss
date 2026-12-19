@@ -189,6 +189,13 @@ impl MarkedQuery {
         self.stats().table_bytes
     }
 
+    /// Adds bytes of `Arc<Table>` allocations not yet in `seen` (keyed by `Arc::as_ptr` address).
+    pub(crate) fn add_distinct_table_bytes(&self, seen: &mut FxHashSet<usize>) -> u64 {
+        self.screen
+            .as_ref()
+            .map_or(0, |s| s.add_distinct_table_bytes(seen))
+    }
+
     /// The chain's counters: `table_bytes` of the plain and marked tables (each distinct table once), and the
     /// pre-images (plain, marked and sites), cycle skips and steps of the one chain over every word.
     pub fn stats(&self) -> ScreenStats {

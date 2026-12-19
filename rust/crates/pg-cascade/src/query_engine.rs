@@ -6,6 +6,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use rustc_hash::FxHashSet;
 use web_time::Instant;
 
 use super::budget::{Interrupt, InterruptReason};
@@ -14,8 +15,8 @@ use super::query::{
     MarkSpec, MarkedQuery, QueryAnswer, QueryBase, QueryCaps, QueryReason, QuerySet,
 };
 
-/// Accounted table bytes a set of queries may hold before words run over it and the next set is built.
-pub const SET_TABLE_BYTES: u64 = 1 << 30;
+/// Default accounted table bytes a set of queries may hold before words run over it and the next set is built.
+pub const SET_TABLE_BYTES: u64 = 256 << 20;
 
 /// Minimum eligible non-skip passes before Phase 1 `M_agg` pre-filtering runs.
 pub const MAGG_MIN_QUERIES: usize = 4;
@@ -29,6 +30,8 @@ pub struct QueryEngineConfig {
     pub caps: QueryCaps,
     /// Worker threads for wave building and word answering; wasm32 always runs serial.
     pub threads: usize,
+    /// Distinct table byte budget per `QuerySet` batch before running words and rotating.
+    pub set_table_bytes: u64,
     /// Disables Phase 1 `M_agg` pre-filtering when true; intended for differential tests.
     pub skip_magg: bool,
 }
@@ -38,6 +41,7 @@ impl Default for QueryEngineConfig {
         Self {
             caps: QueryCaps::default(),
             threads: 1,
+            set_table_bytes: SET_TABLE_BYTES,
             skip_magg: false,
         }
     }
@@ -53,6 +57,12 @@ impl QueryEngineConfig {
     /// Overrides the query caps.
     pub fn with_caps(mut self, caps: QueryCaps) -> Self {
         self.caps = caps;
+        self
+    }
+
+    /// Overrides the distinct table byte budget per `QuerySet` batch.
+    pub fn with_set_table_bytes(mut self, bytes: u64) -> Self {
+        self.set_table_bytes = bytes;
         self
     }
 
@@ -365,16 +375,18 @@ impl QueryEngine {
         }
         let mut members = Vec::new();
         let mut batch_jobs: Vec<Phase2Job<'_>> = Vec::new();
+        let mut seen_tables: FxHashSet<usize> = FxHashSet::default();
         let mut bytes = 0u64;
+        let mut est_per_query = 0u64;
         if cfg!(target_arch = "wasm32") || config.threads <= 1 || phase2_jobs.len() <= 1 {
             for p2job in phase2_jobs {
                 let started = Instant::now();
                 let member = base.build_query(p2job.job.mark, interrupt)?;
                 build += started.elapsed().as_secs_f64();
-                bytes += member.table_bytes();
+                bytes += member.add_distinct_table_bytes(&mut seen_tables);
                 members.push(member);
                 batch_jobs.push(p2job);
-                if bytes >= SET_TABLE_BYTES {
+                if bytes >= config.set_table_bytes {
                     let started = Instant::now();
                     let set = base.build_set(std::mem::take(&mut members));
                     build += started.elapsed().as_secs_f64();
@@ -388,6 +400,7 @@ impl QueryEngine {
                         config.threads,
                         interrupt,
                     )?;
+                    seen_tables.clear();
                     (bytes, build) = (0, 0.0);
                 }
             }
@@ -395,18 +408,32 @@ impl QueryEngine {
             let mut pos = 0usize;
             while pos < phase2_jobs.len() {
                 let started = Instant::now();
-                let wave = build_wave(&base, &phase2_jobs, pos, bytes, config.threads, interrupt)?;
+                let wave = build_wave(
+                    &base,
+                    &phase2_jobs,
+                    pos,
+                    bytes,
+                    members.len() as u64,
+                    est_per_query,
+                    config.set_table_bytes,
+                    &mut seen_tables,
+                    config.threads,
+                    interrupt,
+                )?;
                 build += started.elapsed().as_secs_f64();
                 let wave_len = wave.len();
                 for (offset, member) in wave.into_iter().enumerate() {
                     let idx = pos + offset;
-                    bytes += member.table_bytes();
+                    bytes += member.add_distinct_table_bytes(&mut seen_tables);
                     members.push(member);
                     batch_jobs.push(Phase2Job {
                         job: phase2_jobs[idx].job,
                         needs_override: std::mem::take(&mut phase2_jobs[idx].needs_override),
                     });
-                    if bytes >= SET_TABLE_BYTES {
+                    if !members.is_empty() {
+                        est_per_query = est_per_query.max(bytes / members.len() as u64);
+                    }
+                    if bytes >= config.set_table_bytes {
                         let started = Instant::now();
                         let set = base.build_set(std::mem::take(&mut members));
                         build += started.elapsed().as_secs_f64();
@@ -420,6 +447,7 @@ impl QueryEngine {
                             config.threads,
                             interrupt,
                         )?;
+                        seen_tables.clear();
                         (bytes, build) = (0, 0.0);
                     }
                 }
@@ -609,40 +637,111 @@ fn prepare_phase2_jobs<'a>(
     phase2
 }
 
+/// Budget tracker for parallel wave building: avoids overshooting `limit` while guaranteeing progress.
+#[cfg(not(target_arch = "wasm32"))]
+struct WaveBudget {
+    next: usize,
+    end: usize,
+    limit: u64,
+    claimed: u64,
+    built: u64,
+    est_hint: u64,
+    in_flight: usize,
+    seen: FxHashSet<usize>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl WaveBudget {
+    fn try_claim(&mut self) -> Option<usize> {
+        if self.next >= self.end {
+            return None;
+        }
+        if self.built == 0 && self.in_flight == 0 {
+            let idx = self.next;
+            self.next += 1;
+            self.in_flight += 1;
+            return Some(idx);
+        }
+        if self.claimed >= self.limit {
+            return None;
+        }
+        let est = self
+            .claimed
+            .checked_div(self.built)
+            .map_or(self.est_hint, |avg| avg.max(self.est_hint));
+        if est == 0 && self.in_flight > 0 {
+            return None;
+        }
+        let projected = self
+            .claimed
+            .saturating_add(est.saturating_mul((self.in_flight + 1) as u64));
+        if projected > self.limit && (self.built > 0 || self.in_flight > 0) {
+            return None;
+        }
+        let idx = self.next;
+        self.next += 1;
+        self.in_flight += 1;
+        Some(idx)
+    }
+
+    fn finish(&mut self, member: &MarkedQuery) {
+        let added = member.add_distinct_table_bytes(&mut self.seen);
+        self.claimed = self.claimed.saturating_add(added);
+        self.built += 1;
+        self.in_flight = self.in_flight.saturating_sub(1);
+    }
+}
+
 /// Builds a bounded-byte wave of marked queries from `jobs[pos..]` across `threads` workers.
 #[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
 fn build_wave(
     base: &QueryBase<'_>,
     jobs: &[Phase2Job<'_>],
     pos: usize,
     initial_bytes: u64,
+    initial_built: u64,
+    est_hint: u64,
+    set_table_bytes: u64,
+    seen_tables: &mut FxHashSet<usize>,
     threads: usize,
     interrupt: &Interrupt,
 ) -> Result<Vec<MarkedQuery>, InterruptReason> {
-    use std::sync::atomic::AtomicU64;
+    use std::sync::Mutex;
     let workers = threads.min(jobs.len() - pos);
-    let next = AtomicUsize::new(pos);
-    let claimed_bytes = AtomicU64::new(initial_bytes);
+    let budget = Mutex::new(WaveBudget {
+        next: pos,
+        end: jobs.len(),
+        limit: set_table_bytes,
+        claimed: initial_bytes,
+        built: initial_built,
+        est_hint,
+        in_flight: 0,
+        seen: seen_tables.clone(),
+    });
     let results: Vec<Result<Vec<(usize, MarkedQuery)>, InterruptReason>> =
         std::thread::scope(|scope| {
             let handles: Vec<_> = (0..workers)
                 .map(|_| {
-                    let (next, claimed_bytes) = (&next, &claimed_bytes);
+                    let budget = &budget;
                     scope.spawn(move || {
                         let mut mine = Vec::new();
                         loop {
                             if let Some(reason) = interrupt.why() {
                                 return Err(reason);
                             }
-                            if claimed_bytes.load(Ordering::Relaxed) >= SET_TABLE_BYTES {
+                            let Some(idx) = budget
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .try_claim()
+                            else {
                                 break;
-                            }
-                            let idx = next.fetch_add(1, Ordering::Relaxed);
-                            if idx >= jobs.len() {
-                                break;
-                            }
+                            };
                             let member = base.build_query(jobs[idx].job.mark, interrupt)?;
-                            claimed_bytes.fetch_add(member.table_bytes(), Ordering::Relaxed);
+                            budget
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .finish(&member);
                             mine.push((idx, member));
                         }
                         Ok(mine)
@@ -666,11 +765,16 @@ fn build_wave(
 }
 
 #[cfg(target_arch = "wasm32")]
+#[allow(clippy::too_many_arguments)]
 fn build_wave(
     _base: &QueryBase<'_>,
     _jobs: &[Phase2Job<'_>],
     _pos: usize,
     _initial_bytes: u64,
+    _initial_built: u64,
+    _est_hint: u64,
+    _set_table_bytes: u64,
+    _seen_tables: &mut FxHashSet<usize>,
     _threads: usize,
     _interrupt: &Interrupt,
 ) -> Result<Vec<MarkedQuery>, InterruptReason> {
@@ -763,7 +867,8 @@ fn answer_blocks(
     #[cfg(not(target_arch = "wasm32"))]
     {
         let next = AtomicUsize::new(0);
-        let (sender, receiver) = std::sync::mpsc::channel::<(usize, Vec<WordAnswers>)>();
+        let (sender, receiver) =
+            std::sync::mpsc::sync_channel::<(usize, Vec<WordAnswers>)>(workers.max(1) * 2);
         let done: Vec<(QuerySet, Option<InterruptReason>)> = std::thread::scope(|scope| {
             let handles: Vec<_> = (0..workers)
                 .map(|_| {
@@ -1076,6 +1181,80 @@ mod tests {
             if len == 1000 {
                 assert_eq!(empty.byte_len(), 16 * 8);
             }
+        }
+    }
+
+    #[test]
+    fn small_set_table_bytes_batches_without_deadlock_and_guards_wave_overshoot() {
+        let layers = test_layers();
+        let w0 = [0u32, 1];
+        let w1 = [2u32];
+        let words = [Some(&w0[..]), Some(&w1[..])];
+        let needs = BitSet::filled(words.len(), true);
+        let tasks: Vec<QueryTask> = [10, 20, 30]
+            .into_iter()
+            .map(|t| QueryTask {
+                passes: vec![QueryPass {
+                    mark: tag_mark(t),
+                    needs: needs.clone(),
+                }],
+            })
+            .collect();
+        let unbounded = QueryEngine::run(
+            &layers,
+            &words,
+            &tasks,
+            &[false, false],
+            QueryEngineConfig::default().with_threads(4),
+            &Interrupt::never(),
+        );
+        // Tiny budget (`1 B`) forces 1-query batches yet still makes progress.
+        let tiny = QueryEngine::run(
+            &layers,
+            &words,
+            &tasks,
+            &[false, false],
+            QueryEngineConfig::default()
+                .with_threads(4)
+                .with_set_table_bytes(1),
+            &Interrupt::never(),
+        );
+        assert!(tiny.stopped.is_none());
+        for (got, want) in tiny.queries.iter().zip(&unbounded.queries) {
+            assert_eq!(got.answers, want.answers);
+            assert_eq!(got.pass_counts, want.pass_counts);
+            assert_eq!(got.finished_passes, 1);
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut budget = WaveBudget {
+                next: 0,
+                end: 10,
+                limit: 100,
+                claimed: 80,
+                built: 4,
+                est_hint: 0,
+                in_flight: 0,
+                seen: FxHashSet::default(),
+            };
+            // `est = 20`: one more query fits (`80 + 20 <= 100`), a second would overshoot (`80 + 40 > 100`).
+            assert_eq!(budget.try_claim(), Some(0));
+            assert_eq!(budget.try_claim(), None);
+
+            // Empty budget always allows the first probe query so huge single queries never deadlock.
+            let mut empty = WaveBudget {
+                next: 0,
+                end: 3,
+                limit: 1,
+                claimed: 0,
+                built: 0,
+                est_hint: 0,
+                in_flight: 0,
+                seen: FxHashSet::default(),
+            };
+            assert_eq!(empty.try_claim(), Some(0));
+            assert_eq!(empty.try_claim(), None);
         }
     }
 }
