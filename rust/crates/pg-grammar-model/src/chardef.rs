@@ -9,14 +9,16 @@ use pg_featstruct::flat_unifiable;
 use pg_shape::CdBits;
 
 /// Dense per-table identity of a character definition (segment or boundary).
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[derive(
+    Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct CharDefId(pub u32);
 
 /// Whether a character definition is a phonetic segment or a morpheme-boundary marker.
 ///
 /// Mirrors C#'s `HCFeatureSystem.Segment`/`Boundary` type symbols. Boundaries become optional
 /// shape nodes at segmentation time (`pg_shape::ShapeBuilder::push_boundary`).
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum CharDefKind {
     Segment,
     Boundary,
@@ -50,7 +52,7 @@ pub struct RawCharDef {
 
 /// A compiled character definition: its representations (original and NFD) and, for segments,
 /// its feature lanes.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct CharDef {
     xml_id: String,
     source_guid: Option<String>,
@@ -153,6 +155,28 @@ struct Lookup {
     max_rep_chars: usize,
 }
 
+impl serde::Serialize for Lookup {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut entries: Vec<(&str, CharDefId)> =
+            self.map.iter().map(|(k, &v)| (k.as_str(), v)).collect();
+        entries.sort_by_key(|(k, _)| *k);
+        entries.serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Lookup {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let entries = Vec::<(String, CharDefId)>::deserialize(deserializer)?;
+        let mut map = HashMap::with_capacity(entries.len());
+        let mut max_rep_chars = 0usize;
+        for (rep, id) in entries {
+            max_rep_chars = max_rep_chars.max(rep.chars().count());
+            map.insert(rep, id);
+        }
+        Ok(Lookup { map, max_rep_chars })
+    }
+}
+
 impl std::fmt::Debug for Lookup {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.map.fmt(f)
@@ -160,7 +184,7 @@ impl std::fmt::Debug for Lookup {
 }
 
 /// A later definition dropped whole because one of its representations was already claimed by an earlier one.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SkippedDuplicate {
     pub xml_id: String,
     pub kind: CharDefKind,
@@ -172,7 +196,7 @@ pub struct SkippedDuplicate {
 
 /// A compiled `CharacterDefinitionTable`: the segment/boundary inventory plus the NFD
 /// segmentation lookup (`nfd(representation) -> CharDefId`).
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize)]
 pub struct CharDefTable {
     xml_id: String,
     name: Option<String>,
@@ -185,6 +209,43 @@ pub struct CharDefTable {
     lookup: Lookup,
     /// Static segment unifiability closure; absent for zero-feature grammars, with boundary rows empty.
     unif_closure: Option<Vec<CdBits>>,
+}
+
+impl<'de> serde::Deserialize<'de> for CharDefTable {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        struct Wire {
+            xml_id: String,
+            name: Option<String>,
+            type_feature: FlatIndex,
+            source_guid: Option<String>,
+            defs: Vec<CharDef>,
+            skipped_duplicates: Vec<SkippedDuplicate>,
+            lookup: Lookup,
+            unif_closure: Option<Vec<CdBits>>,
+        }
+        let wire = Wire::deserialize(deserializer)?;
+        for (rep, id) in &wire.lookup.map {
+            if id.0 as usize >= wire.defs.len() {
+                return Err(serde::de::Error::custom(format!(
+                    "CharDefTable '{}' lookup entry {rep:?} references CharDefId {} out of bounds for {} defs",
+                    wire.xml_id,
+                    id.0,
+                    wire.defs.len()
+                )));
+            }
+        }
+        Ok(CharDefTable {
+            xml_id: wire.xml_id,
+            name: wire.name,
+            type_feature: wire.type_feature,
+            source_guid: wire.source_guid,
+            defs: wire.defs,
+            skipped_duplicates: wire.skipped_duplicates,
+            lookup: wire.lookup,
+            unif_closure: wire.unif_closure,
+        })
+    }
 }
 
 impl CharDefTable {

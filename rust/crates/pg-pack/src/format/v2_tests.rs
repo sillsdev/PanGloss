@@ -1,0 +1,508 @@
+use sha2::{Digest, Sha256};
+
+use super::*;
+use crate::compat::RequiredRuntimeFeatures;
+use crate::tier0::{Tier0AcceptedList, Tier0Error, MAX_TIER0_WORDS};
+use pg_health::health::HealthReport;
+
+fn v2_manifest(
+    runtime: &[u8],
+    foma: &[u8],
+    meta: Option<&[u8]>,
+    screen: Option<&[u8]>,
+    tier0: Option<&[u8]>,
+) -> PackManifest {
+    PackManifest {
+        manifest_schema_version: crate::manifest::MANIFEST_SCHEMA_VERSION,
+        grammar_id: "pg1:0000:none:0.47.0".to_string(),
+        package_fingerprint: fingerprint_v2_hex(runtime, foma, meta, screen, tier0),
+        required_runtime_features: RequiredRuntimeFeatures {
+            payload_format_version: CONTAINER_VERSION,
+            runtime_operations: vec![],
+            foma_feature_level: 1,
+            hc_port_semver: (0, 47, 0),
+            extensions: vec![],
+        },
+        fst_health: HealthReport::new(vec![]),
+        backend_assessments: vec![],
+        license: None,
+        created_by: "v2-test".to_string(),
+        created_at: "2026-12-19T00:00:00Z".to_string(),
+        text_policy: Some("schema = \"pangloss-text-policy\"\n".to_string()),
+        signature: None,
+    }
+}
+
+type RawV2Entry<'a> = ([u8; 4], u32, Option<u64>, &'a [u8]);
+
+fn raw_v2(entries: &[RawV2Entry<'_>]) -> Vec<u8> {
+    let header_end = (V2_HEADER_PREFIX_LEN + entries.len() * SECTION_DIR_ENTRY_LEN) as u64;
+    let mut out = Vec::new();
+    out.extend_from_slice(&MAGIC);
+    out.extend_from_slice(&2u32.to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+    let mut offset = header_end;
+    for (tag, flags, explicit_offset, data) in entries {
+        out.extend_from_slice(tag);
+        out.extend_from_slice(&flags.to_le_bytes());
+        out.extend_from_slice(&explicit_offset.unwrap_or(offset).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u64).to_le_bytes());
+        offset += data.len() as u64;
+    }
+    for (_, _, _, data) in entries {
+        out.extend_from_slice(data);
+    }
+    let digest = Sha256::digest(&out);
+    out.extend_from_slice(&digest);
+    out
+}
+
+#[test]
+fn v2_round_trip_all_sections_and_trng_outside_signature_and_fingerprint() {
+    let runtime = b"runtime-v2";
+    let foma = b"";
+    let meta = b"{\"meta\":1}";
+    let screen = b"PGCL\x01\x00\x00\x00";
+    let tier0 = Tier0AcceptedList::from_words(["beta", "alpha", "alpha"], MAX_TIER0_WORDS)
+        .unwrap()
+        .encode();
+    let trng_a = b"{\"counts\":1}";
+    let trng_b = b"{\"counts\":2}";
+
+    let mut manifest = v2_manifest(runtime, foma, Some(meta), Some(screen), Some(&tier0));
+    let unsigned = manifest.to_canonical_json();
+    let msg = signature::domain_separated_signed_bytes_v2(
+        2,
+        unsigned.as_bytes(),
+        runtime,
+        0,
+        foma,
+        Some(meta),
+        Some(screen),
+        0,
+        Some(&tier0),
+    );
+    manifest.signature = Some(signature::sign(&[9u8; 32], &msg, Some("k1".into())));
+
+    let bytes_a = write_pack_v2(
+        &manifest,
+        &PackV2Sections {
+            runtime_payload: runtime,
+            runtime_flags: 0,
+            foma_payload: foma,
+            meta_payload: Some(meta),
+            screen_payload: Some(screen),
+            screen_flags: 0,
+            tier0_payload: Some(&tier0),
+            training_payload: Some(trng_a),
+        },
+    )
+    .unwrap();
+    let bytes_b = write_pack_v2(
+        &manifest,
+        &PackV2Sections {
+            runtime_payload: runtime,
+            runtime_flags: 0,
+            foma_payload: foma,
+            meta_payload: Some(meta),
+            screen_payload: Some(screen),
+            screen_flags: 0,
+            tier0_payload: Some(&tier0),
+            training_payload: Some(trng_b),
+        },
+    )
+    .unwrap();
+
+    let read_a = read_pack_with_limits(&bytes_a, PackLimits::untrusted_native()).unwrap();
+    let read_b = read_pack_with_limits(&bytes_b, PackLimits::untrusted_native()).unwrap();
+    assert_eq!(read_a.container_version, 2);
+    assert_eq!(read_a.signature_state, SignatureState::Valid);
+    assert_eq!(read_b.signature_state, SignatureState::Valid);
+    assert_eq!(read_a.meta_payload.as_deref(), Some(&meta[..]));
+    assert_eq!(read_a.screen_payload.as_deref(), Some(&screen[..]));
+    assert_eq!(read_a.tier0_payload.as_deref(), Some(&tier0[..]));
+    assert_eq!(read_a.training_payload.as_deref(), Some(&trng_a[..]));
+    assert_eq!(read_b.training_payload.as_deref(), Some(&trng_b[..]));
+}
+
+#[test]
+fn v2_directory_hardening_rejects_before_allocation() {
+    let manifest_bytes = v2_manifest(b"r", b"", None, None, None)
+        .to_canonical_json()
+        .into_bytes();
+
+    // section_count == 0
+    let mut zero = Vec::new();
+    zero.extend_from_slice(&MAGIC);
+    zero.extend_from_slice(&2u32.to_le_bytes());
+    zero.extend_from_slice(&0u32.to_le_bytes());
+    zero.extend_from_slice(&[0u8; 32]);
+    assert_eq!(
+        read_pack(&zero),
+        Err(PgPackError::InvalidSectionCount {
+            count: 0,
+            max: MAX_SECTIONS_V2
+        })
+    );
+
+    // section_count > 16
+    let mut too_many = Vec::new();
+    too_many.extend_from_slice(&MAGIC);
+    too_many.extend_from_slice(&2u32.to_le_bytes());
+    too_many.extend_from_slice(&17u32.to_le_bytes());
+    too_many.extend_from_slice(&[0u8; 32]);
+    assert_eq!(
+        read_pack(&too_many),
+        Err(PgPackError::InvalidSectionCount {
+            count: 17,
+            max: MAX_SECTIONS_V2
+        })
+    );
+
+    // Unknown tag
+    let bad_tag = raw_v2(&[
+        (TAG_MNFT, 0, None, &manifest_bytes),
+        (*b"XXXX", 0, None, b"r"),
+    ]);
+    assert_eq!(
+        read_pack(&bad_tag),
+        Err(PgPackError::UnknownSectionTag { tag: *b"XXXX" })
+    );
+
+    // Duplicate tag
+    let dup_tag = raw_v2(&[
+        (TAG_MNFT, 0, None, &manifest_bytes),
+        (TAG_RUNT, 0, None, b"r"),
+        (TAG_RUNT, 0, None, b"r"),
+    ]);
+    assert_eq!(
+        read_pack(&dup_tag),
+        Err(PgPackError::DuplicateSectionTag { tag: TAG_RUNT })
+    );
+
+    // Unknown directory flags bit
+    let bad_flags = raw_v2(&[
+        (TAG_MNFT, 0, None, &manifest_bytes),
+        (TAG_RUNT, 1 << 7, None, b"r"),
+    ]);
+    assert_eq!(
+        read_pack(&bad_flags),
+        Err(PgPackError::UnknownSectionFlags { flags: 1 << 7 })
+    );
+
+    // Non-contiguous offset (gap)
+    let gap_offset =
+        (V2_HEADER_PREFIX_LEN + 2 * SECTION_DIR_ENTRY_LEN + manifest_bytes.len() + 4) as u64;
+    let gap = raw_v2(&[
+        (TAG_MNFT, 0, None, &manifest_bytes),
+        (TAG_RUNT, 0, Some(gap_offset), b"r"),
+    ]);
+    assert!(matches!(
+        read_pack(&gap),
+        Err(PgPackError::NonContiguousSection { tag: TAG_RUNT, .. })
+    ));
+
+    // MNFT not first
+    let wrong_order = raw_v2(&[
+        (TAG_RUNT, 0, None, b"r"),
+        (TAG_MNFT, 0, None, &manifest_bytes),
+    ]);
+    assert_eq!(read_pack(&wrong_order), Err(PgPackError::ManifestNotFirst));
+
+    // Missing RUNT
+    let no_runt = raw_v2(&[(TAG_MNFT, 0, None, &manifest_bytes)]);
+    assert_eq!(
+        read_pack(&no_runt),
+        Err(PgPackError::MissingRequiredSection { tag: TAG_RUNT })
+    );
+}
+
+#[test]
+fn v2_pack_limits_match_buckets_lead_sign_off() {
+    let native = PackLimits::untrusted_native().version;
+    assert_eq!(native.max_meta_bytes, 4 * 1024 * 1024);
+    assert_eq!(native.max_tier0_bytes, 2 * 1024 * 1024);
+    assert_eq!(native.max_training_bytes, 16 * 1024 * 1024);
+    assert_eq!(native.max_screen_bytes, 128 * 1024 * 1024);
+    assert_eq!(native.max_total_bytes, 200 * 1024 * 1024);
+
+    let wasm = PackLimits::untrusted_wasm().version;
+    assert_eq!(wasm.max_meta_bytes, 2 * 1024 * 1024);
+    assert_eq!(wasm.max_tier0_bytes, 2 * 1024 * 1024);
+    assert_eq!(wasm.max_training_bytes, 8 * 1024 * 1024);
+    assert_eq!(wasm.max_screen_bytes, 48 * 1024 * 1024);
+    assert_eq!(wasm.max_total_bytes, 64 * 1024 * 1024);
+    assert_eq!(
+        PackLimits::untrusted_wasm().max_text_policy_bytes,
+        256 * 1024
+    );
+}
+
+#[test]
+fn tier0_round_trips_and_validates() {
+    let list = Tier0AcceptedList::from_words(["z", "a", "m", "a"], MAX_TIER0_WORDS).unwrap();
+    assert_eq!(list.words(), &["a", "m", "z"]);
+    assert!(list.contains("m"));
+    assert!(!list.contains("b"));
+
+    let encoded = list.encode();
+    let decoded = Tier0AcceptedList::decode(&encoded, 1024).unwrap();
+    assert_eq!(decoded, list);
+
+    assert_eq!(
+        Tier0AcceptedList::decode(b"b\na\n", 1024),
+        Err(Tier0Error::NotSortedUnique)
+    );
+    assert_eq!(
+        Tier0AcceptedList::decode(b"a\na\n", 1024),
+        Err(Tier0Error::NotSortedUnique)
+    );
+    assert_eq!(
+        Tier0AcceptedList::decode(b"a\r\nb\n", 1024),
+        Err(Tier0Error::InvalidEntry)
+    );
+    assert_eq!(
+        Tier0AcceptedList::decode(&encoded, 2),
+        Err(Tier0Error::ExceedsLimit {
+            declared: encoded.len(),
+            limit: 2,
+        })
+    );
+}
+
+#[test]
+fn v2_rejects_gzip_flag_on_non_compressible_sections() {
+    let manifest_bytes = v2_manifest(b"r", b"", None, None, None)
+        .to_canonical_json()
+        .into_bytes();
+
+    for (tag, payload) in [
+        (TAG_MNFT, manifest_bytes.as_slice()),
+        (TAG_FOMA, b"f".as_slice()),
+        (TAG_META, b"{}".as_slice()),
+        (TAG_T0AC, b"a\n".as_slice()),
+        (TAG_TRNG, b"{}".as_slice()),
+    ] {
+        let mut entries = vec![(
+            TAG_MNFT,
+            if tag == TAG_MNFT {
+                SECTION_FLAG_GZIP
+            } else {
+                0
+            },
+            None,
+            manifest_bytes.as_slice(),
+        )];
+        entries.push((TAG_RUNT, 0, None, b"r"));
+        if tag != TAG_MNFT {
+            entries.push((tag, SECTION_FLAG_GZIP, None, payload));
+        }
+        let raw = raw_v2(&entries);
+        assert_eq!(
+            read_pack(&raw),
+            Err(PgPackError::SectionFlagsNotAllowed {
+                tag,
+                flags: SECTION_FLAG_GZIP,
+            }),
+            "tag {tag:?} must reject SECTION_FLAG_GZIP"
+        );
+    }
+}
+
+#[test]
+fn v2_rejects_overlap_truncated_trailing_and_oversized_text_policy() {
+    let manifest = v2_manifest(b"runtime", b"", None, None, None);
+    let manifest_bytes = manifest.to_canonical_json().into_bytes();
+
+    // Overlapping offset (offset < end of previous section)
+    let header_end = (V2_HEADER_PREFIX_LEN + 2 * SECTION_DIR_ENTRY_LEN) as u64;
+    let overlap_offset = header_end + manifest_bytes.len() as u64 - 1;
+    let overlap = raw_v2(&[
+        (TAG_MNFT, 0, None, &manifest_bytes),
+        (TAG_RUNT, 0, Some(overlap_offset), b"runtime"),
+    ]);
+    assert!(matches!(
+        read_pack(&overlap),
+        Err(PgPackError::NonContiguousSection { tag: TAG_RUNT, .. })
+    ));
+
+    // Truncated & trailing bytes
+    let valid = write_pack_v2(&manifest, &PackV2Sections::minimal(b"runtime", b"")).unwrap();
+    assert!(matches!(
+        read_pack(&valid[..valid.len() - 5]),
+        Err(PgPackError::Truncated { .. })
+    ));
+    let mut trailing = valid.clone();
+    trailing.push(0x42);
+    assert_eq!(
+        read_pack(&trailing),
+        Err(PgPackError::TrailingBytes { extra: 1 })
+    );
+
+    // Oversized text_policy (> 256 KiB) rejected on both write and read
+    let mut oversized_manifest = v2_manifest(b"runtime", b"", None, None, None);
+    oversized_manifest.text_policy = Some("x".repeat(super::DEFAULT_MAX_TEXT_POLICY_BYTES + 1));
+    assert_eq!(
+        write_pack_v2(
+            &oversized_manifest,
+            &PackV2Sections::minimal(b"runtime", b"")
+        ),
+        Err(PgPackError::TextPolicyExceedsLimit {
+            declared: super::DEFAULT_MAX_TEXT_POLICY_BYTES + 1,
+            limit: super::DEFAULT_MAX_TEXT_POLICY_BYTES,
+        })
+    );
+    let oversized_raw = raw_v2(&[
+        (
+            TAG_MNFT,
+            0,
+            None,
+            oversized_manifest.to_canonical_json().as_bytes(),
+        ),
+        (TAG_RUNT, 0, None, b"runtime"),
+    ]);
+    assert_eq!(
+        read_pack_with_limits(&oversized_raw, PackLimits::untrusted_native()),
+        Err(PgPackError::TextPolicyExceedsLimit {
+            declared: super::DEFAULT_MAX_TEXT_POLICY_BYTES + 1,
+            limit: super::DEFAULT_MAX_TEXT_POLICY_BYTES,
+        })
+    );
+}
+
+#[cfg(feature = "foma-gzip-check")]
+#[test]
+fn v2_compressed_runt_and_scrn_clamp_to_section_limit_and_ratio_cap() {
+    use std::io::Write;
+    let gzip = |data: &[u8]| {
+        let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+        enc.write_all(data).unwrap();
+        enc.finish().unwrap()
+    };
+
+    // High-ratio bomb above 1 MiB floor fails ratio cap on both RUNT and SCRN.
+    let bomb = gzip(&vec![0u8; 2 * 1024 * 1024]);
+    let manifest_runt = v2_manifest(&bomb, b"", None, None, None);
+    let pack_runt = write_pack_v2(
+        &manifest_runt,
+        &PackV2Sections {
+            runtime_payload: &bomb,
+            runtime_flags: SECTION_FLAG_GZIP,
+            foma_payload: b"",
+            meta_payload: None,
+            screen_payload: None,
+            screen_flags: 0,
+            tier0_payload: None,
+            training_payload: None,
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        read_pack_with_limits(&pack_runt, PackLimits::untrusted_native()),
+        Err(PgPackError::FomaCompressionRatioExceedsLimit { .. })
+    ));
+
+    // Uncompressed cap clamps to section_max (49 MiB > 48 MiB WASM cap, < 64 MiB foma cap).
+    let over_48_mib = gzip(&vec![0u8; 49 * 1024 * 1024]);
+    let mut wasm_no_ratio = PackLimits::untrusted_wasm();
+    wasm_no_ratio.max_foma_compression_ratio = None;
+    let manifest_scrn = v2_manifest(b"r", b"", None, Some(&over_48_mib), None);
+    let pack_scrn = write_pack_v2(
+        &manifest_scrn,
+        &PackV2Sections {
+            runtime_payload: b"r",
+            runtime_flags: 0,
+            foma_payload: b"",
+            meta_payload: None,
+            screen_payload: Some(&over_48_mib),
+            screen_flags: SECTION_FLAG_GZIP,
+            tier0_payload: None,
+            training_payload: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        read_pack_with_limits(&pack_scrn, wasm_no_ratio),
+        Err(PgPackError::FomaUncompressedExceedsLimit {
+            limit: 48 * 1024 * 1024,
+        })
+    );
+}
+
+#[cfg(not(feature = "foma-gzip-check"))]
+#[test]
+fn v2_compressed_runt_fails_loudly_without_gzip_check_feature() {
+    let fake_gz = [0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00];
+    let manifest = v2_manifest(&fake_gz, b"", None, None, None);
+    let pack = write_pack_v2(
+        &manifest,
+        &PackV2Sections {
+            runtime_payload: &fake_gz,
+            runtime_flags: SECTION_FLAG_GZIP,
+            foma_payload: b"",
+            meta_payload: None,
+            screen_payload: None,
+            screen_flags: 0,
+            tier0_payload: None,
+            training_payload: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        read_pack_with_limits(&pack, PackLimits::untrusted_wasm()),
+        Err(PgPackError::GzipCheckUnavailable)
+    );
+}
+
+#[test]
+fn v2_tampering_meta_or_section_flags_is_detected() {
+    let runtime = b"runtime-payload";
+    let meta = b"{\"meta\":1}";
+    let screen = b"PGCL\x01\x00\x00\x00";
+    let mut manifest = v2_manifest(runtime, b"", Some(meta), Some(screen), None);
+    let unsigned = manifest.to_canonical_json();
+    let msg = signature::domain_separated_signed_bytes_v2(
+        2,
+        unsigned.as_bytes(),
+        runtime,
+        0,
+        b"",
+        Some(meta),
+        Some(screen),
+        0,
+        None,
+    );
+    manifest.signature = Some(signature::sign(&[11u8; 32], &msg, None));
+    let manifest_bytes = manifest.to_canonical_json().into_bytes();
+
+    let flipped_flag = raw_v2(&[
+        (TAG_MNFT, 0, None, &manifest_bytes),
+        (TAG_RUNT, SECTION_FLAG_GZIP, None, runtime),
+        (TAG_META, 0, None, meta),
+        (TAG_SCRN, 0, None, screen),
+    ]);
+    assert_eq!(
+        read_pack_with_limits(
+            &flipped_flag,
+            PackLimits::untrusted_native().with_require_valid_signature(true)
+        ),
+        Err(PgPackError::InvalidSignature)
+    );
+
+    let unsigned_manifest = v2_manifest(runtime, b"", Some(meta), Some(screen), None);
+    let swapped_meta = raw_v2(&[
+        (
+            TAG_MNFT,
+            0,
+            None,
+            unsigned_manifest.to_canonical_json().as_bytes(),
+        ),
+        (TAG_RUNT, 0, None, runtime),
+        (TAG_META, 0, None, b"{\"meta\":2}"),
+        (TAG_SCRN, 0, None, screen),
+    ]);
+    assert_eq!(
+        read_pack(&swapped_meta),
+        Err(PgPackError::FingerprintMismatch)
+    );
+}

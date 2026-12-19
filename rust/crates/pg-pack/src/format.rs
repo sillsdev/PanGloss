@@ -45,13 +45,23 @@ use thiserror::Error;
 use crate::manifest::PackManifest;
 use crate::signature::{self, SignatureState};
 
+pub mod v2;
+
+pub use v2::{
+    write_pack_v2, PackV2Sections, KNOWN_SECTION_FLAGS, MAX_SECTIONS_V2, SECTION_DIR_ENTRY_LEN,
+    SECTION_FLAG_GZIP, TAG_FOMA, TAG_META, TAG_MNFT, TAG_RUNT, TAG_SCRN, TAG_T0AC, TAG_TRNG,
+    V2_HEADER_PREFIX_LEN,
+};
+
 /// Fixed PanGloss magic bytes opening every `.pgpack` container.
 pub const MAGIC: [u8; 8] = *b"PGLOPACK";
-/// The container framing version this build writes and reads. Distinct from
+/// The container framing version this build writes by default (`2`). Distinct from
 /// `crate::manifest::MANIFEST_SCHEMA_VERSION` (the manifest's own shape) and from
 /// `crate::compat::RequiredRuntimeFeatures::payload_format_version` (the runtime payload's own
-/// format) -- three independently-versioned dimensions.
-pub const CONTAINER_VERSION: u32 = 1;
+/// format) -- three independently-versioned dimensions. Container v1 reads remain supported.
+pub const CONTAINER_VERSION: u32 = 2;
+/// Legacy container framing version (still readable by `read_pack_with_limits`).
+pub const CONTAINER_VERSION_V1: u32 = 1;
 
 const MAGIC_LEN: usize = 8;
 const VERSION_LEN: usize = 4;
@@ -76,6 +86,10 @@ pub struct VersionLimits {
     pub max_manifest_bytes: u64,
     pub max_runtime_payload_bytes: u64,
     pub max_foma_payload_bytes: u64,
+    pub max_meta_bytes: u64,
+    pub max_screen_bytes: u64,
+    pub max_tier0_bytes: u64,
+    pub max_training_bytes: u64,
     pub max_total_bytes: u64,
 }
 
@@ -126,13 +140,29 @@ impl PackLimits {
         }
     }
 
-    /// Limits for untrusted `.pgpack` inputs on native hosts (`200 MiB` total, `256 MiB` uncompressed foma, `100:1` ratio above `1 MiB`).
+    /// Limits for trusted local v2 packs (reads both v1 and v2; no gzip cap, signature optional).
+    pub const fn trusted_v2() -> Self {
+        Self {
+            version: V2_LIMITS,
+            max_foma_uncompressed_bytes: None,
+            max_foma_compression_ratio: None,
+            foma_ratio_floor_bytes: DEFAULT_FOMA_RATIO_FLOOR_BYTES,
+            max_text_policy_bytes: DEFAULT_MAX_TEXT_POLICY_BYTES,
+            require_valid_signature: false,
+        }
+    }
+
+    /// Limits for untrusted `.pgpack` inputs on native hosts (`200 MiB` total, `128 MiB` screen, `4 MiB` meta, `2 MiB` tier0, `16 MiB` training, `256 MiB` uncompressed foma, `100:1` ratio above `1 MiB`).
     pub const fn untrusted_native() -> Self {
         Self {
             version: VersionLimits {
                 max_manifest_bytes: 4 * 1024 * 1024,
                 max_runtime_payload_bytes: 128 * 1024 * 1024,
                 max_foma_payload_bytes: 128 * 1024 * 1024,
+                max_meta_bytes: 4 * 1024 * 1024,
+                max_screen_bytes: 128 * 1024 * 1024,
+                max_tier0_bytes: 2 * 1024 * 1024,
+                max_training_bytes: 16 * 1024 * 1024,
                 max_total_bytes: 200 * 1024 * 1024,
             },
             max_foma_uncompressed_bytes: Some(256 * 1024 * 1024),
@@ -143,7 +173,7 @@ impl PackLimits {
         }
     }
 
-    /// Limits for untrusted `.pgpack` inputs in browser WASM (`64 MiB` total, `64 MiB` uncompressed foma and `100:1` ratio when `foma-gzip-check` is enabled).
+    /// Limits for untrusted `.pgpack` inputs in browser WASM (`64 MiB` total, `48 MiB` screen, `2 MiB` meta, `2 MiB` tier0, `8 MiB` training, `64 MiB` uncompressed foma and `100:1` ratio when `foma-gzip-check` is enabled).
     pub const fn untrusted_wasm() -> Self {
         #[cfg(feature = "foma-gzip-check")]
         let max_foma_uncompressed_bytes = Some(64 * 1024 * 1024);
@@ -160,6 +190,10 @@ impl PackLimits {
                 max_manifest_bytes: 4 * 1024 * 1024,
                 max_runtime_payload_bytes: 48 * 1024 * 1024,
                 max_foma_payload_bytes: 48 * 1024 * 1024,
+                max_meta_bytes: 2 * 1024 * 1024,
+                max_screen_bytes: 48 * 1024 * 1024,
+                max_tier0_bytes: 2 * 1024 * 1024,
+                max_training_bytes: 8 * 1024 * 1024,
                 max_total_bytes: 64 * 1024 * 1024,
             },
             max_foma_uncompressed_bytes,
@@ -185,7 +219,23 @@ pub const V1_LIMITS: VersionLimits = VersionLimits {
     max_manifest_bytes: 16 * 1024 * 1024, // 16 MiB
     max_runtime_payload_bytes: 2_000_000_000,
     max_foma_payload_bytes: 2_000_000_000,
+    max_meta_bytes: 0,
+    max_screen_bytes: 0,
+    max_tier0_bytes: 0,
+    max_training_bytes: 0,
     // Deliberately less than `max_runtime_payload_bytes + max_foma_payload_bytes`: a package can legally max out one section, but not both at once.
+    max_total_bytes: 3_000_000_000,
+};
+
+/// Container version 2's format ceilings (callers apply stricter profiles like `untrusted_native` or `untrusted_wasm`).
+pub const V2_LIMITS: VersionLimits = VersionLimits {
+    max_manifest_bytes: 16 * 1024 * 1024,
+    max_runtime_payload_bytes: 2_000_000_000,
+    max_foma_payload_bytes: 2_000_000_000,
+    max_meta_bytes: 16 * 1024 * 1024,
+    max_screen_bytes: 2_000_000_000,
+    max_tier0_bytes: 16 * 1024 * 1024,
+    max_training_bytes: 64 * 1024 * 1024,
     max_total_bytes: 3_000_000_000,
 };
 
@@ -194,6 +244,7 @@ pub const V1_LIMITS: VersionLimits = VersionLimits {
 pub const fn limits_for_version(version: u32) -> Option<VersionLimits> {
     match version {
         1 => Some(V1_LIMITS),
+        2 => Some(V2_LIMITS),
         _ => None,
     }
 }
@@ -254,6 +305,26 @@ pub enum PgPackError {
     GzipCheckUnavailable,
     #[error("embedded text policy length {declared} exceeds limit of {limit} byte(s)")]
     TextPolicyExceedsLimit { declared: usize, limit: usize },
+    #[error("invalid container v2 section count {count} (expected 1..={max})")]
+    InvalidSectionCount { count: u32, max: u32 },
+    #[error("unknown container v2 section tag {tag:?}")]
+    UnknownSectionTag { tag: [u8; 4] },
+    #[error("duplicate container v2 section tag {tag:?}")]
+    DuplicateSectionTag { tag: [u8; 4] },
+    #[error("unknown container v2 section directory flags {flags:#010x}")]
+    UnknownSectionFlags { flags: u32 },
+    #[error("container v2 section {tag:?} does not allow directory flags {flags:#010x}")]
+    SectionFlagsNotAllowed { tag: [u8; 4], flags: u32 },
+    #[error("container v2 first section must be MNFT")]
+    ManifestNotFirst,
+    #[error("container v2 section {tag:?} offset {actual_offset} is not contiguous (expected {expected_offset})")]
+    NonContiguousSection {
+        tag: [u8; 4],
+        expected_offset: u64,
+        actual_offset: u64,
+    },
+    #[error("container v2 is missing required section {tag:?}")]
+    MissingRequiredSection { tag: [u8; 4] },
 }
 
 fn validate_manifest_schema(manifest: &PackManifest) -> Result<(), PgPackError> {
@@ -294,6 +365,47 @@ pub fn fingerprint_hex(runtime_payload: &[u8], foma_payload: &[u8]) -> String {
     out
 }
 
+/// Anti-mix-across-grammars package fingerprint for container v2.
+///
+/// Matches [`fingerprint_hex`] identically when `meta_payload`, `screen_payload`, and
+/// `tier0_payload` are absent/empty, and mixes length-prefixed `META` / `SCRN` / `T0AC` payloads
+/// when present. Excludes `TRNG` so training counts can be attached or recounted without mutating
+/// the fingerprint.
+pub fn fingerprint_v2_hex(
+    runtime_payload: &[u8],
+    foma_payload: &[u8],
+    meta_payload: Option<&[u8]>,
+    screen_payload: Option<&[u8]>,
+    tier0_payload: Option<&[u8]>,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update((runtime_payload.len() as u64).to_le_bytes());
+    hasher.update(runtime_payload);
+    hasher.update((foma_payload.len() as u64).to_le_bytes());
+    hasher.update(foma_payload);
+    if let Some(meta) = meta_payload.filter(|b| !b.is_empty()) {
+        hasher.update(TAG_META);
+        hasher.update((meta.len() as u64).to_le_bytes());
+        hasher.update(meta);
+    }
+    if let Some(screen) = screen_payload {
+        hasher.update(TAG_SCRN);
+        hasher.update((screen.len() as u64).to_le_bytes());
+        hasher.update(screen);
+    }
+    if let Some(tier0) = tier0_payload {
+        hasher.update(TAG_T0AC);
+        hasher.update((tier0.len() as u64).to_le_bytes());
+        hasher.update(tier0);
+    }
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
 fn check_section_limit(what: &'static str, declared: u64, limit: u64) -> Result<(), PgPackError> {
     if declared > limit {
         return Err(PgPackError::LengthExceedsLimit {
@@ -305,21 +417,26 @@ fn check_section_limit(what: &'static str, declared: u64, limit: u64) -> Result<
     Ok(())
 }
 
-/// Writes a complete `.pgpack` container. `manifest.package_fingerprint` must already equal
-/// `fingerprint_hex` of `runtime_payload`/`foma_payload` (typically set via that function before
-/// constructing the manifest, and via `crate::signature::sign`-populated `manifest.signature` if
-/// the pack is to be signed) -- this function validates that consistency defensively and returns
-/// `PgPackError::FingerprintMismatch` rather than writing a self-inconsistent pack.
-///
-/// Performs the same versioned-limit validation `read_pack` performs on the way in, so a caller
-/// can never accidentally produce a pack this build's own reader would refuse.
+/// Writes a container v2 `.pgpack` holding `MNFT`, `RUNT`, and (if non-empty) `FOMA`.
 pub fn write_pack(
     manifest: &PackManifest,
     runtime_payload: &[u8],
     foma_payload: &[u8],
 ) -> Result<Vec<u8>, PgPackError> {
-    let limits = limits_for_version(CONTAINER_VERSION)
-        .expect("CONTAINER_VERSION must always have limits registered for itself");
+    write_pack_v2(
+        manifest,
+        &PackV2Sections::minimal(runtime_payload, foma_payload),
+    )
+}
+
+/// Writes a legacy container v1 `.pgpack` (kept for backward-compatibility tests of the v1 reader).
+pub fn write_pack_v1(
+    manifest: &PackManifest,
+    runtime_payload: &[u8],
+    foma_payload: &[u8],
+) -> Result<Vec<u8>, PgPackError> {
+    let limits = limits_for_version(CONTAINER_VERSION_V1)
+        .expect("CONTAINER_VERSION_V1 must always have limits registered for itself");
 
     validate_manifest_schema(manifest)?;
     validate_health_schema(manifest)?;
@@ -357,7 +474,7 @@ pub fn write_pack(
 
     let mut out = Vec::with_capacity(total as usize);
     out.extend_from_slice(&MAGIC);
-    out.extend_from_slice(&CONTAINER_VERSION.to_le_bytes());
+    out.extend_from_slice(&CONTAINER_VERSION_V1.to_le_bytes());
     out.extend_from_slice(&manifest_len.to_le_bytes());
     out.extend_from_slice(&runtime_len.to_le_bytes());
     out.extend_from_slice(&foma_len.to_le_bytes());
@@ -371,13 +488,20 @@ pub fn write_pack(
     Ok(out)
 }
 
-/// The result of a successful `read_pack` call: the parsed manifest, both payloads as owned
-/// bytes, and the derived signature state.
+/// The result of a successful `read_pack` call: the parsed manifest, section payloads,
+/// container version, and derived signature state.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReadPack {
     pub manifest: PackManifest,
+    pub container_version: u32,
     pub runtime_payload: Vec<u8>,
+    pub runtime_flags: u32,
     pub foma_payload: Vec<u8>,
+    pub meta_payload: Option<Vec<u8>>,
+    pub screen_payload: Option<Vec<u8>>,
+    pub screen_flags: u32,
+    pub tier0_payload: Option<Vec<u8>>,
+    pub training_payload: Option<Vec<u8>>,
     /// See `crate::signature::SignatureState`'s own doc: reported for the caller's information
     /// only. **Never used by this function to decide whether to return `Ok`** -- an `Invalid`
     /// signature state is returned inside a successful `ReadPack`, exactly like `Valid` and
@@ -386,14 +510,18 @@ pub struct ReadPack {
 }
 
 #[cfg(feature = "foma-gzip-check")]
-fn check_foma_gzip_limits(foma_bytes: &[u8], limits: &PackLimits) -> Result<(), PgPackError> {
+pub(crate) fn check_gzip_stream_limits(
+    what: &'static str,
+    gz_bytes: &[u8],
+    max_uncompressed: Option<u64>,
+    max_ratio: Option<u32>,
+    ratio_floor: u64,
+) -> Result<(), PgPackError> {
     use std::io::Read;
 
-    let compressed = foma_bytes.len() as u64;
-    let take_limit = limits
-        .max_foma_uncompressed_bytes
-        .map_or(u64::MAX, |limit| limit.saturating_add(1));
-    let mut decoder = flate2::read::MultiGzDecoder::new(foma_bytes).take(take_limit);
+    let compressed = gz_bytes.len() as u64;
+    let take_limit = max_uncompressed.map_or(u64::MAX, |limit| limit.saturating_add(1));
+    let mut decoder = flate2::read::MultiGzDecoder::new(gz_bytes).take(take_limit);
     let mut buf = [0u8; 8192];
     let mut uncompressed: u64 = 0;
 
@@ -402,13 +530,13 @@ fn check_foma_gzip_limits(foma_bytes: &[u8], limits: &PackLimits) -> Result<(), 
             Ok(0) => break,
             Ok(n) => {
                 uncompressed = uncompressed.saturating_add(n as u64);
-                if let Some(limit) = limits.max_foma_uncompressed_bytes {
+                if let Some(limit) = max_uncompressed {
                     if uncompressed > limit {
                         return Err(PgPackError::FomaUncompressedExceedsLimit { limit });
                     }
                 }
-                if let Some(max_ratio) = limits.max_foma_compression_ratio {
-                    if uncompressed >= limits.foma_ratio_floor_bytes
+                if let Some(max_ratio) = max_ratio {
+                    if uncompressed >= ratio_floor
                         && uncompressed > compressed.saturating_mul(u64::from(max_ratio))
                     {
                         return Err(PgPackError::FomaCompressionRatioExceedsLimit {
@@ -420,7 +548,7 @@ fn check_foma_gzip_limits(foma_bytes: &[u8], limits: &PackLimits) -> Result<(), 
                 }
             }
             Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(err) => return Err(PgPackError::FomaGzipCorrupt(err.to_string())),
+            Err(err) => return Err(PgPackError::FomaGzipCorrupt(format!("{what}: {err}"))),
         }
     }
 
@@ -428,37 +556,49 @@ fn check_foma_gzip_limits(foma_bytes: &[u8], limits: &PackLimits) -> Result<(), 
 }
 
 #[cfg(not(feature = "foma-gzip-check"))]
-fn check_foma_gzip_limits(_foma_bytes: &[u8], _limits: &PackLimits) -> Result<(), PgPackError> {
+pub(crate) fn check_gzip_stream_limits(
+    _what: &'static str,
+    _gz_bytes: &[u8],
+    _max_uncompressed: Option<u64>,
+    _max_ratio: Option<u32>,
+    _ratio_floor: u64,
+) -> Result<(), PgPackError> {
     Err(PgPackError::GzipCheckUnavailable)
 }
 
-/// Reads and fully validates a `.pgpack` container from `bytes` using `PackLimits::trusted_v1()`.
+fn check_foma_gzip_limits(foma_bytes: &[u8], limits: &PackLimits) -> Result<(), PgPackError> {
+    check_gzip_stream_limits(
+        "foma payload",
+        foma_bytes,
+        limits.max_foma_uncompressed_bytes,
+        limits.max_foma_compression_ratio,
+        limits.foma_ratio_floor_bytes,
+    )
+}
+
+/// Reads and fully validates a `.pgpack` container (v1 or v2) from `bytes` using `PackLimits::trusted_v2()`.
 ///
 /// See `read_pack_with_limits` for validation ordering and signature behavior.
 pub fn read_pack(bytes: &[u8]) -> Result<ReadPack, PgPackError> {
-    read_pack_with_limits(bytes, PackLimits::trusted_v1())
+    read_pack_with_limits(bytes, PackLimits::trusted_v2())
 }
 
-/// Reads and fully validates a `.pgpack` container from `bytes` under caller-supplied `limits`.
+/// Reads and fully validates a `.pgpack` container (v1 or v2) from `bytes` under caller-supplied `limits`.
 ///
 /// # Validation order (validate-before-allocate)
 /// Every check up to and including the SHA-256 structural-integrity digest uses only fixed-offset
 /// reads and (already-length-checked) slices of `bytes` -- **zero heap allocation** occurs before
-/// that point. Only after magic, version, every declared length's effective limit, total-package
-/// limit, truncation, trailing bytes, and the digest have all passed does this function parse the
-/// manifest JSON, verify fingerprint/signature policy, stream-check gzipped `foma_bytes` (when
-/// configured and gzip-framed), and finally allocate owned payload buffers.
+/// that point.
 ///
 /// # Signature policy
 /// When `limits.require_valid_signature` is `false`, `SignatureState` is reported for the caller's
 /// information only and never fails the read. When `true`, unsigned packs fail with
 /// `PgPackError::SignatureRequired` and invalid signatures fail with `PgPackError::InvalidSignature`.
 pub fn read_pack_with_limits(bytes: &[u8], limits: PackLimits) -> Result<ReadPack, PgPackError> {
-    // Fixed-size header reads only; no length-dependent slicing yet.
-    if bytes.len() < HEADER_LEN {
+    if bytes.len() < MAGIC_LEN + VERSION_LEN {
         return Err(PgPackError::TooShort {
             what: "container header",
-            expected: HEADER_LEN,
+            expected: MAGIC_LEN + VERSION_LEN,
             available: bytes.len(),
         });
     }
@@ -476,6 +616,23 @@ pub fn read_pack_with_limits(bytes: &[u8], limits: PackLimits) -> Result<ReadPac
             .try_into()
             .unwrap(),
     );
+    match version {
+        1 => read_pack_v1(bytes, limits),
+        2 => v2::read_pack_v2(bytes, limits),
+        _ => Err(PgPackError::UnsupportedVersion { found: version }),
+    }
+}
+
+fn read_pack_v1(bytes: &[u8], limits: PackLimits) -> Result<ReadPack, PgPackError> {
+    // Fixed-size header reads only; no length-dependent slicing yet.
+    if bytes.len() < HEADER_LEN {
+        return Err(PgPackError::TooShort {
+            what: "container header",
+            expected: HEADER_LEN,
+            available: bytes.len(),
+        });
+    }
+    let version = 1u32;
     let version_limits =
         limits_for_version(version).ok_or(PgPackError::UnsupportedVersion { found: version })?;
 
@@ -614,11 +771,20 @@ pub fn read_pack_with_limits(bytes: &[u8], limits: PackLimits) -> Result<ReadPac
 
     Ok(ReadPack {
         manifest,
+        container_version: 1,
         runtime_payload,
+        runtime_flags: 0,
         foma_payload,
+        meta_payload: None,
+        screen_payload: None,
+        screen_flags: 0,
+        tier0_payload: None,
+        training_payload: None,
         signature_state,
     })
 }
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod v2_tests;

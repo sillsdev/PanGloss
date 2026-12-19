@@ -126,6 +126,14 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
         ("batch", "--stats-profile") => with_default(choice(&["full", "word-only"]), "full"),
         ("batch", "--capture-cap-mib") => with_default(INT_OR_UNBOUNDED, "256"),
         ("analyze-text", "--pack") => repeated(TEXT),
+        ("pack", "--out") => at(by_name(flag)?, Level::Experimental),
+        ("pack", "--tier0" | "--sign-key") => at(PATH, Level::Experimental),
+        ("pack", "--no-screen" | "--compress") => at(NONE, Level::Experimental),
+        ("pack", "--license-class") => at(choice(&["open", "commercial"]), Level::Experimental),
+        ("pack", "--license-spdx" | "--key-id") => at(TEXT, Level::Experimental),
+        ("pack", "--template-stage" | "--json" | "--text-policy" | "--diagnostics-out") => {
+            at(by_name(flag)?, Level::Experimental)
+        }
         ("serve", "--grammar") => at(repeated(PATH), Level::Experimental),
         ("export-spelling-marks" | "import-fieldworks-words", "--language") => TEXT,
         ("import-fieldworks-words", "--dic" | "--dir") => TEXT,
@@ -305,6 +313,7 @@ pub(crate) fn command_level(command: &str) -> Option<Level> {
         | "cost-compare"
         | "keyboard-cost-table"
         | "morpheme-stats"
+        | "pack"
         | "readings-histogram"
         | "screen"
         | "cost-calibrate" => Experimental,
@@ -413,6 +422,12 @@ pub(crate) fn command_detail(command: &str) -> CommandDetail {
             OK_OR_FAIL,
             JSON_ERRORS_GRAMMAR,
             Some("pangloss import project.fwdata --out snapshot.json"),
+        ),
+        "pack" => row(
+            &[f::PACK, f::DIAGNOSTICS],
+            OK_OR_FAIL,
+            &["usage", "grammar_load_failed", "bad_request", "output_unwritable", "internal"],
+            Some("pangloss pack grammar.xml --out lang.pgpack"),
         ),
         "export-hc-xml" => CommandDetail {
             engine_error_codes: pg_grammar::HC_XML_REFUSAL_CODES,

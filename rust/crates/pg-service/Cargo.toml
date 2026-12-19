@@ -38,6 +38,7 @@ pg-load.workspace = true
 pg-lexicon.workspace = true
 # `default-features = false` on the workspace dep omits `flate2` in wasm32; native targets enable `foma-gzip-check` below.
 pg-pack.workspace = true
+pg-health.workspace = true
 pg-parse.workspace = true
 pg-rules.workspace = true
 pg-snapshot.workspace = true
@@ -63,6 +64,7 @@ windows-sys = { version = "0.61.2", features = ["Win32_System_Threading"] }
 # Native hosts enable `foma-gzip-check` while wasm32 keeps `flate2` out of its bundle.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pg-pack = { workspace = true, features = ["foma-gzip-check"] }
+flate2.workspace = true
 
 [dev-dependencies]
 # Tests compile fixtures through the shared `compile::test_support` helpers.

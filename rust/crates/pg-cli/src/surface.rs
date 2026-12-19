@@ -4,6 +4,7 @@
 mod import_words;
 mod keyboard_cost_table;
 mod morpheme_stats;
+mod pack_cmd;
 
 use std::process::ExitCode;
 
@@ -109,6 +110,9 @@ fn dispatch_serve(args: &[String]) -> ExitCode {
 fn dispatch_import(args: &[String]) -> ExitCode {
     dispatch("import", args, crate::run_import)
 }
+fn dispatch_pack(args: &[String]) -> ExitCode {
+    dispatch("pack", args, pack_cmd::run_pack)
+}
 fn dispatch_export_spelling_marks(args: &[String]) -> ExitCode {
     dispatch(
         "export-spelling-marks",
@@ -163,6 +167,11 @@ fn dispatch_phonology_examples(args: &[String]) -> ExitCode {
         args,
         crate::phonology_examples::run_phonology_examples,
     )
+}
+
+/// Writes a single non-fatal status notice to stderr without adding a new allow-list entry.
+pub(crate) fn notice(message: &str) {
+    eprintln!("{message}");
 }
 
 /// Prints `COMMANDS` as JSON, hidden rows marked `"hidden": true` rather than omitted.
@@ -485,12 +494,12 @@ const SERVE_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--project",
         takes_value: true,
-        summary: "the .fwdata project, pg-snapshot .json, or HC XML to load as primary grammar (required unless --grammar is given)",
+        summary: "the .fwdata project, pg-snapshot .json, .pgpack, or HC XML to load as primary grammar (required unless --grammar is given)",
     },
     FlagSpec {
         name: "--grammar",
         takes_value: true,
-        summary: "[<language>=]<path>: load a grammar (.fwdata, pg-snapshot .json, or HC XML); repeatable. An explicit <language>= overrides the grammar's bound vernacular tags and is required for HC XML when more than one grammar is loaded",
+        summary: "[<language>=]<path>: load a grammar (.fwdata, pg-snapshot .json, .pgpack, or HC XML); repeatable. An explicit <language>= overrides the grammar's bound vernacular tags and is required for HC XML when more than one grammar is loaded",
     },
     FlagSpec {
         name: "--work-cap",
@@ -1042,6 +1051,14 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         positionals: &["project.fwdata"],
         flags: IMPORT_FLAGS,
         handler: dispatch_import,
+    },
+    CommandSpec {
+        name: "pack",
+        summary: "Build a .pgpack container v2 language pack from a grammar or FieldWorks project.",
+        hidden: false,
+        positionals: &["grammar"],
+        flags: pack_cmd::PACK_FLAGS,
+        handler: dispatch_pack,
     },
     CommandSpec {
         name: "export-hc-xml",

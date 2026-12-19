@@ -40,26 +40,36 @@ use crate::featsys::{FlatIndex, PhonFeatureSystem};
 pub struct StratumId(pub u8);
 
 /// Index into `Grammar::mrules` (all morphological rules, grammar-wide).
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[derive(
+    Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct MRuleId(pub u32);
 
 /// Index into `Grammar::prules` (all phonological rule definitions, grammar-wide).
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[derive(
+    Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct PRuleId(pub u32);
 
 /// Index into `Grammar::templates` (all affix templates, grammar-wide).
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[derive(
+    Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct TemplateId(pub u32);
 
 /// Index into `Grammar::entries` (all lexical entries, grammar-wide).
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[derive(
+    Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct LexEntryId(pub u32);
 
 /// Index into `Grammar::morphemes` — the unified morpheme registry. Both lexical entries
 /// and morphemic morphological rules (affix process rules) are morphemes in C#; analysis
 /// results are sequences of these ids, and the batch signature is
 /// `join("+", morpheme.Id)` over them (M0-verified protocol).
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[derive(
+    Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct MorphemeId(pub u32);
 
 impl MorphemeId {
@@ -72,7 +82,9 @@ impl MorphemeId {
 
 /// Index into `Grammar::allomorph_owners` — the unified allomorph registry (root allomorphs and
 /// affix-process allomorphs), mirroring C#'s `_allomorphs` dictionary keyed by XML id.
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[derive(
+    Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct AllomorphId(pub u32);
 
 impl AllomorphId {
@@ -86,30 +98,40 @@ impl AllomorphId {
 }
 
 /// Index into `Grammar::natural_classes`.
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[derive(
+    Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct NatClassId(pub u32);
 
 /// Index into `Grammar::stem_names` (`<StemNames><StemName>`, C# `StemName`).
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[derive(
+    Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct StemNameId(pub u32);
 
 /// Index into `Grammar::families` (`<Families><Family>`, C# `LexFamily`).
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[derive(
+    Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct FamilyId(pub u32);
 
 /// Index into `Grammar::char_tables`.
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[derive(
+    Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct TableId(pub u16);
 
 /// A rule-scoped alpha variable (index into the owning rule's `VarTable`).
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[derive(
+    Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct VarId(pub u16);
 
 pub use crate::mpr::{MprId, MprIds, MprSet};
 
 /// Stable authored identity and current display label for one MPR feature. Indexed in the same
 /// order as `Grammar::mpr_names`, so `MprId` remains the compact hot-path representation.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MprFeatureDef {
     pub xml_id: String,
     pub name: String,
@@ -142,14 +164,14 @@ pub use skipped::{
 
 pub use crate::syn_pos::{PosDisplayInfo, PosInfo, SynFeatureSystem};
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct SynFeature {
     pub xml_id: String,
     pub name: String,
     pub kind: SynFeatureKind,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum SynFeatureKind {
     /// Symbols as `(xml_id, name)` in declaration order; `default_symbol` is the index of the `defaultSymbol` attribute's symbol, if declared.
     Symbolic {
@@ -201,7 +223,7 @@ impl SynFeatureSystem {
 /// A rule-scoped variable table (`<VariableFeatures>`): `VarId` → (name, phonological
 /// feature). Alpha variables always range over *phonological* symbolic features
 /// (`XmlLanguageLoader.LoadVariables` resolves against `PhonologicalFeatureSystem`).
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct VarTable {
     /// Indexed by `VarId.0`: `(xml_id, name, feature)`.
     pub vars: Vec<(String, String, FlatIndex)>,
@@ -218,7 +240,7 @@ impl VarTable {
 
 /// An `<AlphaVariable>` occurrence inside a `SimpleContext`: agree (+) or disagree (−) with
 /// the binding of `var` for symbolic feature `feature`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AlphaVar {
     pub feature: FlatIndex,
     pub var: VarId,
@@ -227,7 +249,7 @@ pub struct AlphaVar {
 }
 
 /// A `<SimpleContext>`: a natural-class constraint plus alpha-variable agreements.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SimpleContext {
     pub nat_class: NatClassId,
     pub vars: Vec<AlphaVar>,
@@ -235,7 +257,7 @@ pub struct SimpleContext {
 
 /// One node of an authored phonetic pattern (C# `PatternNode<Word, ShapeNode>` tree as built
 /// by `LoadPatternNodes`/`LoadPhoneticTemplate`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PatternNode {
     /// `<SimpleContext>` → constraint on a shape node's phonological features.
     Context(SimpleContext),
@@ -256,7 +278,7 @@ pub enum PatternNode {
     Anchor(AnchorSide),
 }
 
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum AnchorSide {
     Left,
     Right,
@@ -265,7 +287,7 @@ pub enum AnchorSide {
 /// A pre-segmented phonetic shape string (C# `Segments`): the original text plus the shape
 /// produced by segmenting it against a char-def table at load time (so segmentation errors
 /// surface at load, exactly like the C# `Segments` ctor).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SegmentedText {
     pub text: String,
     pub shape: Shape,
@@ -274,14 +296,14 @@ pub struct SegmentedText {
 /// An authored pattern: an ordered node sequence, optionally named (LHS parts of
 /// morphological rules are named "1", "2", … / "head_1", … in C#; here the name is the
 /// `PartRef` the RHS uses to reference the captured span).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Pattern {
     pub nodes: Vec<PatternNode>,
 }
 
 /// Reference to a captured LHS part from a morphological RHS action. C# names parts
 /// `"{prefix}{i}"` with 1-based `i`; here 0-based indices into the respective LHS lists.
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum PartRef {
     /// Affix-process LHS part (`MorphologicalInput` sequence `index`).
     Input(u16),
@@ -293,7 +315,7 @@ pub enum PartRef {
 
 // --- Natural classes ---------------------------------------------------------------------------
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct NaturalClass {
     pub xml_id: String,
     pub name: Option<String>,
@@ -302,7 +324,7 @@ pub struct NaturalClass {
     pub kind: NaturalClassKind,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum NaturalClassKind {
     /// `<FeatureNaturalClass>`: a phonological feature struct as sparse `(lane, symbols)` constraints, sorted by lane.
     Feature(Vec<(FlatIndex, SymbolBits)>),
@@ -315,7 +337,7 @@ pub enum NaturalClassKind {
 /// An allomorph environment (`RequiredEnvironments`/`ExcludedEnvironments` → C#
 /// `AllomorphEnvironment`). `left`/`right` are phonetic templates (anchors encoded as
 /// pattern nodes); `None` = no template on that side.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct EnvironmentDef {
     /// true = required (`ConstraintType.Require`), false = excluded.
     pub require: bool,
@@ -337,7 +359,7 @@ impl std::fmt::Debug for EnvironmentDef {
 }
 
 /// Optional authored representation retained for trace explanations.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct EnvironmentSource {
     pub id: Option<String>,
     /// The FieldWorks `PhEnvironment` guid; set only by the snapshot compiler, never from HC XML, whose `id` is not a FieldWorks identity.
@@ -366,13 +388,13 @@ impl EnvironmentDef {
 
 // --- Phonological rules --------------------------------------------------------------------------
 
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum RewriteMode {
     Iterative,
     Simultaneous,
 }
 
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Dir {
     LeftToRight,
     RightToLeft,
@@ -384,14 +406,30 @@ pub enum Dir {
 /// `IPhonologicalRule` list — the two kinds can be freely interleaved via a stratum's
 /// `phonologicalRules` id-list, and that document/id-list order is what the synthesis/analysis
 /// cascades apply in.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum PhonRuleDef {
     Rewrite(RewriteRuleDef),
     Metathesis(MetathesisRuleDef),
 }
 
+fn parse_skipped_rule_kind(s: &str) -> Result<&'static str, String> {
+    match s {
+        "rewrite" => Ok("rewrite"),
+        "metathesis" => Ok("metathesis"),
+        other => Err(format!("unknown skipped rule kind {other:?}")),
+    }
+}
+
+fn parse_skipped_rule_status(s: &str) -> Result<&'static str, String> {
+    match s {
+        "not_compiled" => Ok("not_compiled"),
+        "disabled" => Ok("disabled"),
+        other => Err(format!("unknown skipped rule status {other:?}")),
+    }
+}
+
 /// A source phonological rule that is not in `Grammar::prules`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SkippedPhonRule {
     pub guid: String,
     pub name: Option<String>,
@@ -402,8 +440,29 @@ pub struct SkippedPhonRule {
     pub reason: String,
 }
 
+impl<'de> serde::Deserialize<'de> for SkippedPhonRule {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        struct Wire {
+            guid: String,
+            name: Option<String>,
+            kind: String,
+            status: String,
+            reason: String,
+        }
+        let wire = Wire::deserialize(d)?;
+        Ok(SkippedPhonRule {
+            guid: wire.guid,
+            name: wire.name,
+            kind: parse_skipped_rule_kind(&wire.kind).map_err(serde::de::Error::custom)?,
+            status: parse_skipped_rule_status(&wire.status).map_err(serde::de::Error::custom)?,
+            reason: wire.reason,
+        })
+    }
+}
+
 /// `<PhonologicalRule>` → C# `RewriteRule`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RewriteRuleDef {
     pub xml_id: String,
     pub name: Option<String>,
@@ -415,7 +474,7 @@ pub struct RewriteRuleDef {
     pub subrules: Vec<RewriteSubruleDef>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RewriteSubruleDef {
     /// `requiredPartsOfSpeech` as a POS symbol set (C# builds `FS{POS: set}`; empty = no
     /// constraint — attribute absent).
@@ -459,7 +518,7 @@ pub struct RewriteSubruleDef {
 /// `return true` — the DTD's `<MetathesisRule>` element offers no `requiredMPRFeatures`/
 /// `excludedMPRFeatures`/`requiredPartsOfSpeech` attribute at all, so this is not just an unimplemented
 /// gate but a construct with no XML surface to author it.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct MetathesisRuleDef {
     pub xml_id: String,
     pub name: Option<String>,
@@ -496,7 +555,7 @@ pub struct MetathesisRuleDef {
 /// Morpheme identity + display data shared by lexical entries and morphemic rules (C#
 /// `Morpheme` base). `morph_id` is the `<MorphemeId>` element — the string the batch
 /// signature prints; `xml_key` is the `id=` attribute — what other XML constructs reference.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct MorphemeInfo {
     pub xml_key: String,
     /// Authored MSA identity, when this morpheme came from a source model with one.
@@ -521,7 +580,7 @@ pub struct MorphemeInfo {
 }
 
 /// The owning lexical entry of a [`MorphemeInfo`], as the compiler keys its published outputs.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MorphemeOwner {
     pub entry_guid: String,
     /// True for a variant stem, whose entry output key also carries its inflection type.
@@ -529,7 +588,7 @@ pub struct MorphemeOwner {
 }
 
 /// Where FieldWorks places a source morph while walking parser annotations.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SourceMorphPlacement {
     Append,
     InsertBeforeLast,
@@ -541,7 +600,7 @@ pub enum SourceMorphPlacement {
 /// surface order. An empty vector or a `None` slot means that the source did not provide an
 /// authoritative identity and cannot support the portable parse projection, unless `omitted` is
 /// set for the intentional null-affix case.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AllomorphSource {
     /// Authoritative FieldWorks `MoForm.Guid` values; other XML identities are not substitutes.
     pub form_guids: Vec<Option<String>>,
@@ -553,7 +612,7 @@ pub struct AllomorphSource {
 }
 
 /// C# `MorphCoOccurrenceAdjacency` (`MorphCoOccurrenceRule.cs`).
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum CoOccurrenceAdjacency {
     Anywhere,
     SomewhereToLeft,
@@ -566,7 +625,7 @@ pub enum CoOccurrenceAdjacency {
 /// Attached to the primary morpheme's `MorphemeInfo::co_occurrence` — C#'s `Morpheme.
 /// MorphemeCoOccurrenceRules` is itself a per-morpheme collection (`XmlLanguageLoader.
 /// LoadMorphemeCoOccurrenceRule`: `primaryMorpheme.MorphemeCoOccurrenceRules.Add(rule)`).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct MorphemeCoOccurrenceRuleDef {
     /// `type="require"` → `true`; `type="exclude"` (DTD default) → `false`.
     pub require: bool,
@@ -582,7 +641,7 @@ pub struct MorphemeCoOccurrenceRuleDef {
 /// collection, distinct from the per-*morpheme* `MorphemeCoOccurrenceRuleDef` above (pinned by
 /// `rust/conformance/cooccurrence/allomorph-basic`: two allomorphs of the same morpheme, only one
 /// carrying the rule).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AllomorphCoOccurrenceRuleDef {
     pub require: bool,
     pub others: Vec<AllomorphId>,
@@ -591,7 +650,7 @@ pub struct AllomorphCoOccurrenceRuleDef {
     pub source_guid: Option<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum MorphRuleDef {
     AffixProcess(AffixProcessRuleDef),
     Compounding(CompoundingRuleDef),
@@ -669,7 +728,7 @@ impl MorphRuleDef {
 /// one application per word; there is no `IsPartial`/`IsLastAppliedRuleFinal` interaction, no `ObligatorySyntacticFeatures`, no
 /// `OutMprFeatures` application on synthesis either — see `pg_rules::morph`'s realizational doc for
 /// the citation-by-citation diff against the regular affix path).
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct RealizationalRuleDef {
     pub morpheme: MorphemeId,
     pub name: Option<String>,
@@ -686,7 +745,7 @@ pub struct RealizationalRuleDef {
     pub allomorphs: Vec<AffixAllomorphDef>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct AffixProcessRuleDef {
     pub morpheme: MorphemeId,
     pub name: Option<String>,
@@ -732,7 +791,7 @@ impl AffixProcessRuleDef {
 }
 
 /// `<MorphologicalSubrule>` → C# `AffixProcessAllomorph`.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct AffixAllomorphDef {
     /// Registry id (co-occurrence rules and morph records reference allomorphs).
     pub id: AllomorphId,
@@ -758,14 +817,14 @@ pub struct AffixAllomorphDef {
     pub properties: Vec<(String, String)>,
 }
 
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum ReduplicationHint {
     Prefix,
     Suffix,
     Implicit,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum OutputAction {
     /// `<CopyFromInput index="..">`.
     Copy(PartRef),
@@ -781,7 +840,7 @@ pub enum OutputAction {
 }
 
 /// `<CompoundingRule>` → C# `CompoundingRule`. Not a morpheme (no `MorphemeId`).
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct CompoundingRuleDef {
     pub xml_id: String,
     /// ← the `MoCompoundRule` it was compiled from; `None` for a synthesized or HC-XML rule.
@@ -803,7 +862,7 @@ pub struct CompoundingRuleDef {
     pub subrules: Vec<CompoundingSubruleDef>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct CompoundingSubruleDef {
     pub vars: VarTable,
     pub required_mpr: MprSet,
@@ -817,7 +876,7 @@ pub struct CompoundingSubruleDef {
 // --- Affix templates --------------------------------------------------------------------------
 
 /// `<AffixTemplate>` → C# `AffixTemplate`.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct AffixTemplateDef {
     /// Original FieldWorks `MoInflAffixTemplate.Guid` for snapshot compilation.
     pub source_guid: Option<String>,
@@ -828,14 +887,14 @@ pub struct AffixTemplateDef {
     pub slots: Vec<SlotDef>,
 }
 
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum TemplateSlotZone {
     Prefix,
     Suffix,
     LegacyUnspecified,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct SlotDef {
     /// Original FieldWorks `MoInflAffixSlot.Guid` for snapshot compilation; `None` for HC XML, whose slots have no id.
     pub source_guid: Option<String>,
@@ -853,7 +912,7 @@ pub struct SlotDef {
 
 /// `<LexicalEntry>` → C# `LexEntry`. Entries with zero loadable allomorphs are dropped
 /// (C# `TryLoadLexEntry` returns false).
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct LexEntryDef {
     /// Stable identity of the authored lexical entry. For HC XML this is `LexicalEntry@id`; for
     /// snapshot compilation it is the source `LexEntry.Guid`, not the MSA guid used by the
@@ -912,7 +971,7 @@ impl LexEntryDef {
 }
 
 /// `<Allomorph>` → C# `RootAllomorph`.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct RootAllomorphDef {
     pub id: AllomorphId,
     /// The `<Allomorph id="...">` attribute; empty when the XML carries none. From an XML grammar this is the grammar.xml id. A grammar compiled from a snapshot has no XML, so its keys are opaque (form guid plus an occurrence count) and valid only within that one compiled grammar; never store them. Read it through `Grammar::allomorph_xml_key`.
@@ -945,7 +1004,7 @@ pub struct RootAllomorphDef {
 /// attribute, plus each `<Region>`'s optional `AssignedHeadFeatures`; `AssignedFootFeatures` is
 /// dead here for the same reason `FootFeatures` is unsupported grammar-wide — see this module's
 /// top doc).
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct StemNameDef {
     pub xml_id: String,
     pub name: Option<String>,
@@ -959,7 +1018,7 @@ pub struct StemNameDef {
 /// `XmlLanguageLoader.cs:463-465`) — **only** for entries that go on to load at least one
 /// allomorph; an entry dropped for having zero loadable allomorphs is a documented, deliberately
 /// unmatched C# edge case (see `try_load_lex_entry`'s doc) that this port does not reproduce.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct FamilyDef {
     pub name: Option<String>,
     pub entries: Vec<LexEntryId>,
@@ -967,19 +1026,19 @@ pub struct FamilyDef {
 
 // --- MPR feature groups --------------------------------------------------------------------------
 
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum MprGroupMatchType {
     All,
     Any,
 }
 
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum MprGroupOutput {
     Overwrite,
     Append,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct MprGroup {
     pub name: Option<String>,
     pub match_type: MprGroupMatchType,
@@ -989,14 +1048,14 @@ pub struct MprGroup {
 
 // --- Strata + the whole grammar -------------------------------------------------------------------
 
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum MorphRuleOrder {
     Linear,
     Unordered,
 }
 
 /// `<Stratum>` → C# `Stratum`.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct StratumDef {
     pub name: Option<String>,
     pub table: TableId,
@@ -1010,7 +1069,7 @@ pub struct StratumDef {
 }
 
 /// One allomorph registry record: who owns an `AllomorphId`.
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum AllomorphOwner {
     /// `entries[e].allomorphs[i]`.
     Root(LexEntryId, u16),
@@ -1020,7 +1079,7 @@ pub enum AllomorphOwner {
 
 /// The complete immutable grammar (plan §6.1 grammar tier): built once by the loader,
 /// wrapped in `Arc` behind the FFI, `Send + Sync`.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct Grammar {
     pub name: Option<String>,
     /// The phonological (segment-domain) symbolic feature system. Resolves every
@@ -1193,7 +1252,7 @@ impl Grammar {
 }
 
 /// Why FieldWorks marked a source analysis partial.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PartialMorphemeReason {
     StemWithoutCategory,
     InflectionalAffixWithoutTemplateSlot,

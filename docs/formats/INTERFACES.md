@@ -22,6 +22,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | `parse` | one word: trace, gloss, realize | 0.3.x | `pangloss.trace-details` 7, `pangloss.trace` 1 (`--json`) | M | stable |
 | `serve` | resident parser, JSONL on stdin and stdout; `ready` and every `result` carry `grammarId` and `configHash` (#910) | 0.3.1 | `pangloss.serve` 4, JSONL ([serve-protocol.md](serve-protocol.md)) | M | stable |
 | `import` | fwdata or fwbackup to snapshot | 0.3.0 | `pangloss.snapshot` 4; output `--out <path>` | M | stable |
+| `pack` | build a `.pgpack` container v2 language pack from a grammar or FieldWorks project (#138) | unreleased | `pangloss.pack` 1 (`--json`); output `--out <path>` | V (planned) | experimental |
 | `export-spelling-marks` | FieldWorks project to a `pangloss-spelling-marks/v1` document of its correct and incorrect wordforms | next release | `pangloss-spelling-marks` 1 ([spelling-marks.md](spelling-marks.md)) | V (via serve) | experimental |
 | `import-fieldworks-words` | FieldWorks added-word `.dic` to the accepted words of a `pangloss-word-lists/v2` document | next release | `pangloss-word-lists` 2 ([word-lists.md](word-lists.md)) | V (planned) | experimental |
 | `export-hc-xml` | snapshot to the HC XML the C# loader reads; refuses what XML cannot say | 0.35.7 | `pangloss.export-hc-xml` 1 ([export-hc-xml.md](export-hc-xml.md)) | D, L | experimental |
@@ -60,6 +61,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | generate | `--request`, `--requests`, `--attested`, `--out`, `--append`, `--max-rows`, `--start-line`, `--trace-all` | 0.29.0 to 0.35.3 | M | stable; `--out`, `--append`, `--max-rows`, `--start-line`, `--trace-all` experimental |
 | analyze-text | `--profile`, `--pack`, `--dictionary`, `--max-suggestion-chars`, `--max-checked-occurrences`, `--max-alternatives`, `--all-readings` | 0.17.0 | none | experimental |
 | screen (foma-tools builds) | `--summary-out`, `--morphemes`, `--query`, `--deadline-ms`, `--template-stage` (unreleased, #1170), `--cache-dir` (unreleased, #664) | 0.37.0 | M | experimental |
+| pack | `--out`, `--text-policy`, `--tier0`, `--no-screen`, `--template-stage`, `--compress`, `--license-class`, `--license-spdx`, `--sign-key`, `--key-id`, `--json`, `--diagnostics-out` | unreleased | V (planned) | experimental |
 | why-not | `--expect`, `--expect-guid`, `--expect-json`, `--allomorphs`, `--json` | 0.28.0 | M | stable |
 | stats | `--group`, `--kind`, `--object`, `--stratum`, `--direction`, `--word`, `--top`, `--sort`, `--exclude-censored`, `--wide`, `--by-kind`, `--json`, `--cache`, `--out` | 0.14.0 | M (`--group`, `--json`, `--cache`, `--out`) | stable |
 | morpheme-stats | `--out`, `--threads`, `--work-cap`, `--word-mem-cap-mib`, `--word-timeout-ms` | unreleased | none yet (#1337) | experimental |
@@ -140,6 +142,7 @@ Every JSON document carries `schema` (`pangloss.<name>`) and an integer `schemaV
 | error document | `pangloss.error` | 1 | json | [error.md](error.md) |
 | describe | `pangloss.describe` | 2 | json | this file |
 | screen | `pangloss.screen`, rows `pangloss.screen-row` | 2, 2 | json, jsonl | [screen.md](screen.md) |
+| pack | `pangloss.pack` | 1 | json | this file |
 
 ## Exit codes and error codes
 
@@ -159,6 +162,7 @@ Every command exits by the table in [error.md](error.md): 0 ran (honest non-answ
 | `morpheme-stats` | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `output_unwritable`, `internal` |
 | `readings-histogram` | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `internal` |
 | `screen` (foma-tools builds) | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `not_implemented`, `output_unwritable`, `internal`; the document is also written to `--summary-out` |
+| `pack` | 0, 1, 2 | `usage`, `grammar_load_failed`, `bad_request`, `output_unwritable`, `internal` |
 
 A `parse` stopped at a work cap, timeout or invalid word shape exits 0; its verdict is in the data (`--trace --json` document, serve response, batch status column) or, in plain text, the `parse incomplete` note on stderr.
 

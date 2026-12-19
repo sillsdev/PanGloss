@@ -250,6 +250,7 @@ function Get-TestSourceCrateSpecs {
             'keyboard_cost_table_cli.rs'
             'morpheme_stats_cli.rs'
             'motif_contract.rs'
+            'pack_roundtrip.rs'
             'reserved_word_boundary.rs'
             'result_cache_cli.rs'
             'rule_costs_cli.rs'

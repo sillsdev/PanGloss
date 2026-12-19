@@ -622,6 +622,63 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--text-policy",
+                  "takes_value": true
+                },
+                {
+                  "name": "--tier0",
+                  "takes_value": true
+                },
+                {
+                  "name": "--no-screen",
+                  "takes_value": false
+                },
+                {
+                  "name": "--template-stage",
+                  "takes_value": true
+                },
+                {
+                  "name": "--compress",
+                  "takes_value": false
+                },
+                {
+                  "name": "--license-class",
+                  "takes_value": true
+                },
+                {
+                  "name": "--license-spdx",
+                  "takes_value": true
+                },
+                {
+                  "name": "--sign-key",
+                  "takes_value": true
+                },
+                {
+                  "name": "--key-id",
+                  "takes_value": true
+                },
+                {
+                  "name": "--json",
+                  "takes_value": false
+                },
+                {
+                  "name": "--diagnostics-out",
+                  "takes_value": true
+                }
+              ],
+              "hidden": false,
+              "name": "pack",
+              "positionals": [
+                "grammar"
+              ]
+            },
+            {
+              "flags": [
+                {
+                  "name": "--out",
+                  "takes_value": true
+                },
+                {
                   "name": "--json",
                   "takes_value": false
                 }

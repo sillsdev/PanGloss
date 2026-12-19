@@ -5,7 +5,7 @@ use pg_featstruct::FeatId;
 use crate::model::SynFeature;
 
 /// Authored metadata for one part of speech, parallel to the POS feature's symbols (`bit` index).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PosInfo {
     /// Symbol bit index in `SynFeatureSystem::pos`.
     pub bit: u32,
@@ -24,7 +24,7 @@ pub struct PosInfo {
 }
 
 /// Display metadata for a compiled part of speech (`xml_id` matches the POS symbol id).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PosDisplayInfo {
     pub xml_id: String,
     pub abbreviation: Option<String>,
@@ -32,7 +32,7 @@ pub struct PosDisplayInfo {
 }
 
 /// The syntactic feature system: POS plus the head and foot complex features.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct SynFeatureSystem {
     /// Feature defs indexed by `FeatId.0`.
     pub features: Vec<SynFeature>,

@@ -20,7 +20,9 @@ use pg_featstruct::full_mask;
 use crate::ModelError;
 
 /// Dense per-grammar index of a symbolic feature, assigned in XML document order (plan §5.3).
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[derive(
+    Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct FlatIndex(pub u32);
 
 /// One `<SymbolicFeature>` as read off the XML, before dense-indexing (loader-internal).
@@ -49,6 +51,69 @@ struct FeatureDef {
     mask: u64,
     /// A single-bit mask (the default symbol's dense index), or `None` if the feature declared no default; consumed by `pg_rules::rewrite`'s `UseDefaults` confirm step.
     default_bits: Option<u64>,
+}
+
+impl serde::Serialize for FeatureDef {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(serde::Serialize)]
+        struct Wire<'a> {
+            xml_id: &'a str,
+            name: &'a str,
+            symbol_entries: Vec<(&'a str, u32)>,
+            symbol_names: &'a [String],
+            mask: u64,
+            default_bits: Option<u64>,
+        }
+        let mut symbol_entries: Vec<(&str, u32)> = self
+            .symbol_index
+            .iter()
+            .map(|(k, &v)| (k.as_str(), v))
+            .collect();
+        symbol_entries.sort_by_key(|(k, v)| (*v, *k));
+        Wire {
+            xml_id: &self.xml_id,
+            name: &self.name,
+            symbol_entries,
+            symbol_names: &self.symbol_names,
+            mask: self.mask,
+            default_bits: self.default_bits,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for FeatureDef {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        struct Wire {
+            xml_id: String,
+            name: String,
+            symbol_entries: Vec<(String, u32)>,
+            symbol_names: Vec<String>,
+            mask: u64,
+            default_bits: Option<u64>,
+        }
+        let wire = Wire::deserialize(deserializer)?;
+        let mut symbol_index = HashMap::with_capacity(wire.symbol_entries.len());
+        for (id, idx) in wire.symbol_entries {
+            if idx as usize >= wire.symbol_names.len() {
+                return Err(serde::de::Error::custom(format!(
+                    "feature '{}' symbol '{id}' index {idx} out of bounds for {} symbols",
+                    wire.xml_id,
+                    wire.symbol_names.len()
+                )));
+            }
+            symbol_index.insert(id, idx);
+        }
+        Ok(FeatureDef {
+            xml_id: wire.xml_id,
+            name: wire.name,
+            symbol_index,
+            symbol_names: wire.symbol_names,
+            mask: wire.mask,
+            default_bits: wire.default_bits,
+        })
+    }
 }
 
 /// The internal XML-id the synthetic `Type` feature is registered under; chosen so no authored `<SymbolicFeature id="...">` can collide with it.
@@ -86,6 +151,46 @@ pub struct PhonFeatureSystem {
     id_to_flat: HashMap<String, u32>,
     /// `FlatIndex` of the synthetic `Type` feature — always `features.len() - 1`.
     type_flat: FlatIndex,
+}
+
+impl serde::Serialize for PhonFeatureSystem {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(serde::Serialize)]
+        struct Wire<'a> {
+            features: &'a [FeatureDef],
+            type_flat: FlatIndex,
+        }
+        Wire {
+            features: &self.features,
+            type_flat: self.type_flat,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PhonFeatureSystem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        struct Wire {
+            features: Vec<FeatureDef>,
+            type_flat: FlatIndex,
+        }
+        let wire = Wire::deserialize(deserializer)?;
+        if wire.features.is_empty() || wire.type_flat.0 as usize >= wire.features.len() {
+            return Err(serde::de::Error::custom(
+                "invalid PhonFeatureSystem type_flat index",
+            ));
+        }
+        let mut id_to_flat = HashMap::with_capacity(wire.features.len());
+        for (i, feat) in wire.features.iter().enumerate() {
+            id_to_flat.insert(feat.xml_id.clone(), i as u32);
+        }
+        Ok(PhonFeatureSystem {
+            features: wire.features,
+            id_to_flat,
+            type_flat: wire.type_flat,
+        })
+    }
 }
 
 impl Default for PhonFeatureSystem {

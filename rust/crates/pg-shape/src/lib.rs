@@ -57,6 +57,19 @@ pub const NO_CHAR_DEF: u32 = u32::MAX;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct CdBits(SmallVec<[u64; 1]>);
 
+impl serde::Serialize for CdBits {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.as_slice().serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for CdBits {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let words = Vec::<u64>::deserialize(deserializer)?;
+        Ok(CdBits(SmallVec::from_vec(words)))
+    }
+}
+
 impl CdBits {
     pub fn empty() -> Self {
         CdBits(SmallVec::new())
@@ -125,7 +138,7 @@ impl CdBits {
 /// (see `Shape::node_cd_set`), matching the convention `root_trie.rs` already documents for
 /// lexical lookup. This type stores the explicit set only for nodes born from a natural-class
 /// insertion (`InsertSimpleContext`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum CdSet {
     /// No membership restriction beyond phonological-lane unifiability — matches any table entry whose lanes unify; the safe default, and a fast path avoiding a full-table bitset when a class truly means any segment.
     #[default]
@@ -160,7 +173,9 @@ impl EffectiveCdSet<'_> {
 ///
 /// Mirrors the C# node "type" symbols (`HCFeatureSystem.LeftSideAnchor/RightSideAnchor`,
 /// `Segment`, `Boundary`). Anchors bracket every shape; the interior is segments and boundaries.
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[derive(
+    Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 #[repr(u8)]
 pub enum NodeKind {
     LeftAnchor = 0,
@@ -169,9 +184,20 @@ pub enum NodeKind {
     Boundary = 3,
 }
 
-/// Per-node flag bits (C# `Annotation.Optional` and the Kleene-star `Iterative` marker). Boundary
-/// nodes are `OPTIONAL` after word segmentation; `ITERATIVE` is set only by pattern parsing.
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, Default, PartialOrd, Ord)]
+/// Per-node flag bits: `OPTIONAL` on segmented boundaries and `ITERATIVE` on Kleene-star patterns.
+#[derive(
+    Copy,
+    Clone,
+    PartialEq,
+    Eq,
+    Hash,
+    Debug,
+    Default,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub struct NodeFlags(pub u8);
 
 impl NodeFlags {
@@ -930,6 +956,117 @@ impl ShapeInterner {
 const _: () = assert!(std::mem::size_of::<ShapeId>() == 4);
 const _: () = assert!(std::mem::size_of::<NodeKind>() == 1);
 const _: () = assert!(std::mem::size_of::<NodeFlags>() == 1);
+
+impl serde::Serialize for Shape {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(serde::Serialize)]
+        struct ShapeWire<'a> {
+            kinds: &'a [NodeKind],
+            char_defs: &'a [u32],
+            flags: &'a [NodeFlags],
+            feat_width: u32,
+            feat_lanes: &'a [u64],
+            cd_sets: &'a [(u32, CdSet)],
+            generated_full: &'a [(u32, u32)],
+            unresolved_variables: &'a [(u32, u32)],
+        }
+        ShapeWire {
+            kinds: &self.data.kinds,
+            char_defs: &self.data.char_defs,
+            flags: &self.data.flags,
+            feat_width: self.data.feat_width,
+            feat_lanes: &self.data.feat_lanes,
+            cd_sets: &self.data.cd_sets,
+            generated_full: &self.data.generated_full,
+            unresolved_variables: &self.data.unresolved_variables,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Shape {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct ShapeWire {
+            kinds: Box<[NodeKind]>,
+            char_defs: Box<[u32]>,
+            flags: Box<[NodeFlags]>,
+            feat_width: u32,
+            feat_lanes: Box<[u64]>,
+            cd_sets: Box<[(u32, CdSet)]>,
+            generated_full: Box<[(u32, u32)]>,
+            unresolved_variables: Box<[(u32, u32)]>,
+        }
+        let wire = ShapeWire::deserialize(deserializer)?;
+        let len = wire.kinds.len();
+        if wire.char_defs.len() != len || wire.flags.len() != len {
+            return Err(serde::de::Error::custom(
+                "shape column lengths do not match kinds",
+            ));
+        }
+        let expected_lanes = (wire.feat_width as usize)
+            .checked_mul(len)
+            .ok_or_else(|| serde::de::Error::custom("shape feat_lanes length overflow"))?;
+        if wire.feat_lanes.len() != expected_lanes {
+            return Err(serde::de::Error::custom(
+                "shape feat_lanes length does not match feat_width * len",
+            ));
+        }
+        let mut prev_node: Option<u32> = None;
+        for (node, _) in &wire.cd_sets {
+            if *node as usize >= len {
+                return Err(serde::de::Error::custom(
+                    "shape cd_sets node index out of bounds",
+                ));
+            }
+            if prev_node.is_some_and(|prev| *node <= prev) {
+                return Err(serde::de::Error::custom(
+                    "shape cd_sets must be strictly sorted by node index",
+                ));
+            }
+            prev_node = Some(*node);
+        }
+        for (label, pairs) in [
+            ("generated_full", &wire.generated_full),
+            ("unresolved_variables", &wire.unresolved_variables),
+        ] {
+            let mut prev: Option<(u32, u32)> = None;
+            for &(node, feat) in pairs {
+                if node as usize >= len {
+                    return Err(serde::de::Error::custom(format!(
+                        "shape {label} node index {node} out of bounds for len {len}"
+                    )));
+                }
+                if feat >= wire.feat_width {
+                    return Err(serde::de::Error::custom(format!(
+                        "shape {label} feature index {feat} out of bounds for feat_width {}",
+                        wire.feat_width
+                    )));
+                }
+                if prev.is_some_and(|p| (node, feat) <= p) {
+                    return Err(serde::de::Error::custom(format!(
+                        "shape {label} must be strictly sorted and unique"
+                    )));
+                }
+                prev = Some((node, feat));
+            }
+        }
+        Ok(Shape {
+            data: Arc::new(ShapeData {
+                content_hash: AtomicU64::new(0),
+                kinds: wire.kinds,
+                char_defs: wire.char_defs,
+                flags: wire.flags,
+                feat_width: wire.feat_width,
+                feat_lanes: wire.feat_lanes,
+                cd_sets: wire.cd_sets,
+                generated_full: wire.generated_full,
+                unresolved_variables: wire.unresolved_variables,
+            }),
+        })
+    }
+}
 
 #[cfg(test)]
 mod tests;
