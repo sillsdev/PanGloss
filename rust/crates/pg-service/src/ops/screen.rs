@@ -11,7 +11,7 @@ use crate::session::Session;
 use crate::StopReason;
 
 const VERSION: u32 = 2;
-const REQUEST_FIELDS: [&str; 2] = ["words", "queries"];
+const REQUEST_FIELDS: [&str; 4] = ["words", "queries", "language", "grammarId"];
 const ERROR_CODES: [&str; 3] = ["bad_request", "too_many_words", "internal"];
 /// Wordforms one request may carry; a longer list is several requests, which cost nothing extra on a resident session.
 pub const MAX_WORDS: usize = 100_000;
@@ -51,6 +51,12 @@ pub struct ScreenRequest {
     /// Named queries, at most one answer cell per word each; absent means the plain screen.
     #[serde(default)]
     pub queries: Option<Vec<ScreenQuery>>,
+    /// Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+    #[serde(default)]
+    pub grammar_id: Option<String>,
 }
 
 impl ScreenRequest {
@@ -205,8 +211,9 @@ pub fn describe() -> Value {
 }
 
 /// Answers one `screen` request.
-pub(crate) fn run(
+pub(crate) fn run_slot(
     session: &Session,
+    slot_idx: usize,
     request: &ScreenRequest,
     bounds: &Bounds,
 ) -> Result<ScreenAnswer, ErrorBody> {
@@ -234,7 +241,7 @@ pub(crate) fn run(
             count: 1,
         })
         .collect();
-    let screen = match session.screen(&bounds.interrupt()) {
+    let screen = match session.screen_of(slot_idx, &bounds.interrupt()) {
         Ok(screen) => screen,
         Err(crate::screen::ScreenWaitError::Interrupted(reason)) => {
             return Ok(ScreenAnswer::stopped(StopReason::from(reason)))

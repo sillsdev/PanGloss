@@ -27,7 +27,7 @@ pub const MAX_LIMIT: usize = 500;
 /// Longest `query`, in UTF-8 bytes.
 pub const MAX_QUERY_BYTES: usize = 4096;
 
-const REQUEST_FIELDS: [&str; 8] = [
+const REQUEST_FIELDS: [&str; 10] = [
     "query",
     "kind",
     "category",
@@ -36,6 +36,8 @@ const REQUEST_FIELDS: [&str; 8] = [
     "wholeWord",
     "limit",
     "costTable",
+    "language",
+    "grammarId",
 ];
 const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
 const KINDS: [&str; 7] = [
@@ -116,6 +118,12 @@ pub struct LexiconSearchRequest {
     /// Optional `pangloss.costTable/1` weighting fuzzy edits; absent prices every edit at 1.0.
     #[serde(default)]
     pub cost_table: Option<Box<CostTableWire>>,
+    /// Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+    #[serde(default)]
+    pub grammar_id: Option<String>,
 }
 
 impl OpRequest for LexiconSearchRequest {
@@ -286,8 +294,9 @@ fn to_output_row(
 }
 
 /// Answers one `lexiconSearch` request.
-pub(crate) fn run(
+pub(crate) fn run_slot(
     session: &Session,
+    slot_idx: usize,
     request: &LexiconSearchRequest,
     bounds: &Bounds,
 ) -> Result<LexiconSearchAnswer, ErrorBody> {
@@ -315,8 +324,8 @@ pub(crate) fn run(
         tokenize_units(&q_nfd, match_case)
     };
 
-    let grammar_rows = session.lexicon_search_rows();
-    let supplied_rows = build_supplied_rows(session);
+    let grammar_rows = session.lexicon_search_rows_of(slot_idx);
+    let supplied_rows = build_supplied_rows(session, slot_idx);
 
     let mut counts = FacetCounts::default();
     let mut matched: Vec<MatchedCandidate> = Vec::new();

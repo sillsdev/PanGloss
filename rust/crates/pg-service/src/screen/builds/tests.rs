@@ -349,3 +349,52 @@ fn closing_the_session_during_a_prebuild_stops_it() {
     assert!(closed_at.elapsed() < Duration::from_secs(30));
     assert!(screens.screen.cell.get().is_none());
 }
+
+#[test]
+fn prebuild_sequential_marks_queued_slots_building_before_spawn() {
+    let s0 = session(false, EngineConfig::cli());
+    let s1 = session(false, EngineConfig::cli());
+    let b0 = Arc::clone(s0.screen_builds());
+    let b1 = Arc::clone(s1.screen_builds());
+    b0.probe.hold_build(true);
+    super::ScreenBuilds::prebuild_sequential(vec![Arc::clone(&b0), Arc::clone(&b1)]);
+    wait_for("slot 0 to start", || {
+        b0.probe.started.load(Ordering::SeqCst) == 1
+    });
+
+    // Slot 1 is queued: peek() must return Ok(None) immediately without spawning a concurrent thread.
+    assert!(b1.peek().unwrap().is_none());
+    assert_eq!(b1.probe.started.load(Ordering::SeqCst), 0);
+
+    // Release slot 0; the single worker thread advances to slot 1 and finishes both.
+    b0.probe.hold_build(false);
+    wait_for("slot 1 to finish", || {
+        b1.probe.finished.load(Ordering::SeqCst) == 1
+    });
+    assert_eq!(b0.probe.started.load(Ordering::SeqCst), 1);
+    assert_eq!(b1.probe.started.load(Ordering::SeqCst), 1);
+    assert!(b0.peek().unwrap().is_some());
+    assert!(b1.peek().unwrap().is_some());
+}
+
+#[test]
+fn prebuild_sequential_spawn_failure_records_error_on_all_queued_slots() {
+    let s0 = session(false, EngineConfig::cli());
+    let s1 = session(false, EngineConfig::cli());
+    let b0 = Arc::clone(s0.screen_builds());
+    let b1 = Arc::clone(s1.screen_builds());
+    b0.probe.refuse_spawn.store(true, Ordering::SeqCst);
+    super::ScreenBuilds::prebuild_sequential(vec![Arc::clone(&b0), Arc::clone(&b1)]);
+
+    assert!(matches!(
+        b0.get(&Interrupt::never()),
+        Err(ScreenWaitError::BuildFailed(_))
+    ));
+    assert!(matches!(
+        b1.get(&Interrupt::never()),
+        Err(ScreenWaitError::BuildFailed(_))
+    ));
+    // Both reset to Idle, so a subsequent request retries cleanly.
+    assert!(b0.get(&Interrupt::never()).is_ok());
+    assert!(b1.get(&Interrupt::never()).is_ok());
+}

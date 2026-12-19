@@ -15,7 +15,13 @@ use crate::session::Session;
 use crate::stop::StopReason;
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 3] = ["maxWork", "wordTimeoutMs", "maxMemMib"];
+const REQUEST_FIELDS: [&str; 5] = [
+    "language",
+    "grammarId",
+    "maxWork",
+    "wordTimeoutMs",
+    "maxMemMib",
+];
 const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
 const STOP_REASONS: [StopReason; 3] = [
     StopReason::WorkLimit,
@@ -24,11 +30,18 @@ const STOP_REASONS: [StopReason; 3] = [
 ];
 const CLASS_KINDS: [&str; 2] = ["segment", "feature"];
 
-/// An `inventory` request: it takes no fields of its own; the envelope's `limits` bound it.
+/// An `inventory` request: optionally targets a grammar in a multi-grammar session; the envelope's `limits` bound it.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct InventoryRequest {}
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct InventoryRequest {
+    /// Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+    #[serde(default)]
+    pub grammar_id: Option<String>,
+}
 
 impl OpRequest for InventoryRequest {
     fn validate(&self) -> Result<(), String> {
@@ -135,12 +148,13 @@ impl Meter<'_> {
 }
 
 /// Answers one `inventory` request.
-pub(crate) fn run(
+pub(crate) fn run_slot(
     session: &Session,
+    slot_idx: usize,
     _request: &InventoryRequest,
     bounds: &Bounds,
 ) -> Result<InventoryAnswer, ErrorBody> {
-    let g = session.grammar();
+    let g = session.grammar_of(slot_idx);
     let mut meter = Meter {
         left: bounds.work_or(DEFAULT_MAX_WORK),
         deadline: Instant::now() + bounds.time_or(DEFAULT_WORD_TIMEOUT_MS),
@@ -185,7 +199,7 @@ pub(crate) fn run(
     }
 
     // The same catalog `stems` reads, so a choice's class id is always listed here.
-    let stem_classes = session.lexicon().ok().map(|lexicon| {
+    let stem_classes = session.lexicon_of(slot_idx).ok().map(|lexicon| {
         let infos = lexicon.class_infos();
         let mut listed = Vec::new();
         for signature in lexicon.catalog().signatures() {
@@ -208,7 +222,7 @@ pub(crate) fn run(
         classes,
         features,
         stem_classes,
-        feature_abbreviations: session.feature_abbreviations().clone(),
+        feature_abbreviations: session.feature_abbreviations_of(slot_idx).clone(),
     })
 }
 

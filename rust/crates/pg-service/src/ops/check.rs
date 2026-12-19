@@ -245,28 +245,44 @@ fn outcome_of(verdict: &WordVerdict) -> Outcome {
     }
 }
 
-/// The verdicts of one request, one per distinct wordform, computed against one snapshot of the lexicon and word lists.
+/// The verdicts of one request, keyed by `(grammar_slot, nfd_word)`, computed against lazily snapshotted per-slot lexicon views and one word-list snapshot.
 pub(crate) struct Verdicts<'a> {
     pub(crate) session: &'a Session,
     pub(crate) bounds: &'a Bounds,
-    /// The lexicon snapshot as it was when the request began.
-    pub(crate) view: crate::session::ParseView,
+    /// Per-slot lexicon snapshot, populated lazily on first query against that slot.
+    pub(crate) views: Vec<Option<crate::session::ParseView>>,
     /// The word lists as they were when the request began.
     pub(crate) lists: crate::HeldWordLists,
-    pub(crate) seen: HashMap<String, Arc<WordVerdict>>,
+    pub(crate) seen: HashMap<usize, HashMap<String, Arc<WordVerdict>>>,
     pub(crate) cancelled: bool,
 }
 
 impl Verdicts<'_> {
-    fn of(&mut self, form: &str) -> Arc<WordVerdict> {
-        if let Some(seen) = self.seen.get(form) {
+    pub(crate) fn new<'a>(session: &'a Session, bounds: &'a Bounds) -> Verdicts<'a> {
+        let count = session.grammar_count();
+        Verdicts {
+            session,
+            bounds,
+            views: (0..count).map(|_| None).collect(),
+            lists: bounds.lists().clone(),
+            seen: HashMap::new(),
+            cancelled: false,
+        }
+    }
+
+    fn of(&mut self, slot_idx: usize, form: &str) -> Arc<WordVerdict> {
+        if let Some(seen) = self.seen.get(&slot_idx).and_then(|m| m.get(form)) {
             return Arc::clone(seen);
         }
+        let view = self.views[slot_idx].get_or_insert_with(|| self.session.parse_view_of(slot_idx));
         let verdict = self
             .session
-            .check_word_in_view(form, self.bounds, &self.view);
+            .check_word_in_view_of(slot_idx, form, self.bounds, view);
         self.cancelled |= verdict.cancelled;
-        self.seen.insert(form.to_string(), Arc::clone(&verdict));
+        self.seen
+            .entry(slot_idx)
+            .or_default()
+            .insert(form.to_string(), Arc::clone(&verdict));
         verdict
     }
 }
@@ -280,8 +296,13 @@ pub(crate) struct Judged {
     pub(crate) by: Option<Source>,
 }
 
-pub(crate) fn judge(verdicts: &mut Verdicts<'_>, word: &str, policy: CasePolicy) -> Judged {
-    let written = verdicts.of(word);
+pub(crate) fn judge(
+    verdicts: &mut Verdicts<'_>,
+    slot_idx: usize,
+    word: &str,
+    policy: CasePolicy,
+) -> Judged {
+    let written = verdicts.of(slot_idx, word);
     let mut outcomes = vec![(CaseForm::Written, outcome_of(&written), written)];
     let lower = word.to_lowercase();
     if policy == CasePolicy::WrittenThenLower
@@ -289,7 +310,7 @@ pub(crate) fn judge(verdicts: &mut Verdicts<'_>, word: &str, policy: CasePolicy)
         && outcomes[0].1 != Outcome::Accepted
         && !verdicts.cancelled
     {
-        let verdict = verdicts.of(&lower);
+        let verdict = verdicts.of(slot_idx, &lower);
         outcomes.push((CaseForm::Lowercase, outcome_of(&verdict), verdict));
     }
     if let Some((form, ..)) = outcomes.iter().find(|(_, o, _)| *o == Outcome::Accepted) {
@@ -427,20 +448,27 @@ pub(crate) fn judge_marked(
 /// The grammar's verdict on a word with a person's mark over it; the verdict cache holds no mark, so changed marks are read on the next request.
 fn judge_with_marks(
     verdicts: &mut Verdicts<'_>,
+    slot_idx: usize,
     language: Option<&str>,
-    marked: &mut HashSet<String>,
+    marked: &mut HashSet<(Option<usize>, String)>,
     word: &str,
     policy: CasePolicy,
 ) -> Judged {
-    judge_marked(
+    let mut hit = HashSet::new();
+    let judged = judge_marked(
         verdicts.bounds.marks(),
         &verdicts.lists,
         language,
-        marked,
+        &mut hit,
         word,
         policy,
-    )
-    .unwrap_or_else(|| judge(verdicts, word, policy))
+    );
+    if !hit.is_empty() {
+        for w in hit {
+            marked.insert((Some(slot_idx), w));
+        }
+    }
+    judged.unwrap_or_else(|| judge(verdicts, slot_idx, word, policy))
 }
 
 /// One dictionary's verdict on a word under the case policy; a dictionary never stops short.
@@ -484,8 +512,8 @@ fn check_one(
     request: &CheckRequest,
     check: &CheckItem,
     verdicts: &mut Verdicts<'_>,
-    marked: &mut HashSet<String>,
-) -> CheckResult {
+    marked: &mut HashSet<(Option<usize>, String)>,
+) -> Result<CheckResult, ErrorBody> {
     let mut run_language: Option<&str> = None;
     let joined;
     let word: &str = match (&check.word, &check.runs) {
@@ -493,7 +521,7 @@ fn check_one(
         (None, Some(runs)) => {
             let first = runs[0].language.as_str();
             if runs.iter().any(|r| !r.language.eq_ignore_ascii_case(first)) {
-                return result(Status::Mixed);
+                return Ok(result(Status::Mixed));
             }
             run_language = Some(first);
             joined = runs.iter().map(|r| r.text.as_str()).collect::<String>();
@@ -513,10 +541,19 @@ fn check_one(
     let mut held: Vec<(Option<String>, SpellingSource<'_>)> = Vec::new();
     for tag in order {
         match tag {
-            None => held.push((
-                session.check_language().map(str::to_string),
-                SpellingSource::Grammar,
-            )),
+            None => {
+                if session.is_multi_grammar() {
+                    return Err(ErrorBody::new(
+                        crate::envelope::ErrorCode::BadRequest,
+                        "this session holds multiple grammars; \"languages\" is required",
+                    )
+                    .with_field("reason", "languages_required"));
+                }
+                held.push((
+                    session.check_language().map(str::to_string),
+                    SpellingSource::Grammar(0),
+                ));
+            }
             Some(tag) => {
                 if let Some((own, source)) = session.spelling_source(tag) {
                     held.push((Some(own.to_string()), source));
@@ -525,25 +562,29 @@ fn check_one(
         }
     }
     if held.is_empty() {
-        return result(Status::UnknownLanguage);
+        return Ok(result(Status::UnknownLanguage));
     }
     let mut undecided: Option<(Option<String>, Source, Judged)> = None;
-    // The grammar's language, when its own source rejected the word: the only language whose inventory is known.
-    let mut grammar_rejected: Option<Option<String>> = None;
+    // The first grammar slot that rejected the word, and its language.
+    let mut grammar_rejected: Option<(usize, Option<String>)> = None;
     let mut saw_grammar = false;
     let mut dict_scripts: Option<HashSet<unicode_script::Script>> = Some(HashSet::new());
     for (language, spelling_source) in held {
         let (source, judged) = match spelling_source {
-            SpellingSource::Grammar => {
+            SpellingSource::Grammar(slot_idx) => {
                 saw_grammar = true;
                 let judged = judge_with_marks(
                     verdicts,
+                    slot_idx,
                     language.as_deref(),
                     marked,
                     word,
                     request.case_policy,
                 );
                 let source = judged.by.unwrap_or(Source::Grammar);
+                if source == Source::Grammar && rejected(judged.status, &judged.limits) {
+                    grammar_rejected.get_or_insert_with(|| (slot_idx, language.clone()));
+                }
                 (source, judged)
             }
             SpellingSource::Dictionary(pack) => {
@@ -555,14 +596,19 @@ fn check_one(
                         scripts.extend(pack_scripts);
                     }
                 }
-                match judge_marked(
+                let mut hit = HashSet::new();
+                let decided = judge_marked(
                     verdicts.bounds.marks(),
                     &verdicts.lists,
                     language.as_deref(),
-                    marked,
+                    &mut hit,
                     word,
                     request.case_policy,
-                ) {
+                );
+                for w in hit {
+                    marked.insert((None, w));
+                }
+                match decided {
                     Some(judged) => (judged.by.unwrap_or(Source::Fieldworks), judged),
                     None => (
                         Source::Dictionary,
@@ -573,7 +619,7 @@ fn check_one(
         };
         // An ignored word is a person's decision to stay silent; no later language reopens it.
         if matches!(judged.status, Status::Accepted | Status::Ignored) {
-            return CheckResult {
+            return Ok(CheckResult {
                 status: judged.status,
                 language,
                 source: Some(source),
@@ -583,10 +629,7 @@ fn check_one(
                 foreign_letters: Vec::new(),
                 out_of_inventory_letters: Vec::new(),
                 encoding_defects: Vec::new(),
-            };
-        }
-        if source == Source::Grammar && rejected(judged.status, &judged.limits) {
-            grammar_rejected.get_or_insert_with(|| language.clone());
+            });
         }
         // An incomplete language outranks a misspelling: the next one may have been the one that accepts.
         let better = match &undecided {
@@ -611,9 +654,12 @@ fn check_one(
         out_of_inventory_letters: Vec::new(),
         encoding_defects: Vec::new(),
     };
-    if let (true, Some(language)) = (rejected(answer.status, &answer.limits), grammar_rejected) {
+    if let (true, Some((slot_idx, language))) =
+        (rejected(answer.status, &answer.limits), grammar_rejected)
+    {
         flag_script(
             session,
+            slot_idx,
             request.case_policy,
             verdicts,
             marked,
@@ -634,7 +680,7 @@ fn check_one(
             }
         }
     }
-    answer
+    Ok(answer)
 }
 
 /// The limit a rejected word carries when its swapped form could not be decided.
@@ -646,19 +692,28 @@ fn rejected(status: Status, limits: &[String]) -> bool {
 }
 
 /// Flags a rejected word's wrong-script letters: `wrong-script` with a fix when the grammar accepts the swapped word.
+#[allow(clippy::too_many_arguments)]
 fn flag_script(
     session: &Session,
+    slot_idx: usize,
     policy: CasePolicy,
     verdicts: &mut Verdicts<'_>,
-    marked: &mut HashSet<String>,
+    marked: &mut HashSet<(Option<usize>, String)>,
     sent: &str,
     language: Option<String>,
     answer: &mut CheckResult,
 ) {
-    let analysis = session.script_inventory().analyse(sent);
+    let analysis = session.script_inventory_of(slot_idx).analyse(sent);
     if analysis.has_candidate_fix() {
         let mapped: String = analysis.mapped.nfd().collect();
-        let judged = judge_with_marks(verdicts, language.as_deref(), marked, &mapped, policy);
+        let judged = judge_with_marks(
+            verdicts,
+            slot_idx,
+            language.as_deref(),
+            marked,
+            &mapped,
+            policy,
+        );
         if judged.status == Status::Accepted {
             *answer = CheckResult {
                 status: Status::WrongScript,
@@ -699,15 +754,21 @@ pub(crate) fn run(
     request: &CheckRequest,
     bounds: &Bounds,
 ) -> Result<CheckAnswer, ErrorBody> {
-    let mut verdicts = Verdicts {
-        session,
-        bounds,
-        view: session.parse_view(),
-        lists: bounds.lists().clone(),
-        seen: HashMap::new(),
-        cancelled: false,
-    };
-    let mut marked: HashSet<String> = HashSet::new();
+    if session.is_multi_grammar()
+        && ((request.checks.is_empty() && request.languages.is_none())
+            || request
+                .checks
+                .iter()
+                .any(|c| c.runs.is_none() && c.languages.is_none() && request.languages.is_none()))
+    {
+        return Err(ErrorBody::new(
+            crate::envelope::ErrorCode::BadRequest,
+            "this session holds multiple grammars; \"languages\" is required",
+        )
+        .with_field("reason", "languages_required"));
+    }
+    let mut verdicts = Verdicts::new(session, bounds);
+    let mut marked: HashSet<(Option<usize>, String)> = HashSet::new();
     let mut results = Vec::with_capacity(request.checks.len());
     let mut stop_reason = None;
     for check in &request.checks {
@@ -716,7 +777,7 @@ pub(crate) fn run(
             results.push(result(Status::Skipped));
             continue;
         }
-        let one = check_one(session, request, check, &mut verdicts, &mut marked);
+        let one = check_one(session, request, check, &mut verdicts, &mut marked)?;
         // A cancel that cut this word short makes its answer undecided, which `incomplete` already says.
         results.push(one);
     }
@@ -726,16 +787,33 @@ pub(crate) fn run(
     if request.checks.is_empty() && bounds.is_cancelled() {
         stop_reason = Some(StopReason::Cancelled);
     }
+    let lexicon_hashes: Vec<String> = (0..session.grammar_count())
+        .map(|i| match &verdicts.views[i] {
+            Some(view) => view.lexicon_hash.clone(),
+            None => session.lexicon_content_hash_of(i),
+        })
+        .collect();
+    let hash_refs: Vec<&str> = lexicon_hashes.iter().map(String::as_str).collect();
     let inputs_stamp =
-        session.inputs_stamp(bounds.marks(), &verdicts.lists, &verdicts.view.lexicon_hash);
+        session.inputs_stamp_with_hashes(bounds.marks(), &verdicts.lists, &hash_refs);
+    let seen_count: usize = verdicts.seen.values().map(HashMap::len).sum();
+    let extra_marked = marked
+        .iter()
+        .filter(|(slot, word)| match slot {
+            Some(s) => !verdicts
+                .seen
+                .get(s)
+                .is_some_and(|m| m.contains_key(word.as_str())),
+            None => !verdicts
+                .seen
+                .values()
+                .any(|m| m.contains_key(word.as_str())),
+        })
+        .count();
     Ok(CheckAnswer {
         inputs_stamp,
         results,
-        wordforms: verdicts.seen.len()
-            + marked
-                .iter()
-                .filter(|word| !verdicts.seen.contains_key(*word))
-                .count(),
+        wordforms: seen_count + extra_marked,
         stop_reason,
     })
 }

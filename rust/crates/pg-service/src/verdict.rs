@@ -119,22 +119,31 @@ impl Session {
         self.check_word_bounded(word, &Bounds::unbounded(ctx.cancel))
     }
 
-    /// [`check_word`](Self::check_word) under a request's own per-word bounds and cancel. A verdict computed under a
-    /// bound the request named is kept only when no limit stopped it, since a larger bound could have finished it.
+    /// [`check_word`](Self::check_word) under a request's own per-word bounds and cancel.
     pub fn check_word_bounded(&self, word: &str, bounds: &Bounds) -> Arc<WordVerdict> {
-        let view = self.parse_view();
-        self.check_word_in_view(word, bounds, &view)
+        self.check_word_bounded_of(0, word, bounds)
     }
 
-    /// [`check_word_bounded`](Self::check_word_bounded) against one snapshotted lexicon view, so a batch request answers every word from one snapshot and pairs its answer with that snapshot's `inputsStamp`.
-    pub(crate) fn check_word_in_view(
+    pub(crate) fn check_word_bounded_of(
         &self,
+        slot_idx: usize,
+        word: &str,
+        bounds: &Bounds,
+    ) -> Arc<WordVerdict> {
+        let view = self.parse_view_of(slot_idx);
+        self.check_word_in_view_of(slot_idx, word, bounds, &view)
+    }
+
+    /// [`check_word_bounded_of`](Self::check_word_bounded_of) against one snapshotted lexicon view.
+    pub(crate) fn check_word_in_view_of(
+        &self,
+        slot_idx: usize,
         word: &str,
         bounds: &Bounds,
         view: &crate::session::ParseView,
     ) -> Arc<WordVerdict> {
         let revision = &view.revision;
-        // The cache holds one verdict per NFD wordform; the engine matches in NFD, so the form asked changes nothing.
+        // The cache holds one verdict per `(slot_idx, NFD wordform)`; the engine matches in NFD, so the form asked changes nothing.
         let word: std::borrow::Cow<'_, str> = if unicode_normalization::is_nfd(word) {
             word.into()
         } else {
@@ -145,7 +154,7 @@ impl Session {
             .verdicts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(revision, word);
+            .get_for(slot_idx, revision, word);
         if let Some(hit) = hit {
             return hit;
         }
@@ -154,7 +163,7 @@ impl Session {
         let (normal, _) = view
             .morpher
             .parse_word_run(word, &ParseOptions::default(), &run);
-        let mut verdict = self.union(normal, None, &view.overridden, revision.clone());
+        let mut verdict = self.union_of(slot_idx, normal, None, &view.overridden, revision.clone());
         if budget.cancelled() {
             verdict.cancelled = true;
             verdict.status = Status::Incomplete;
@@ -165,7 +174,7 @@ impl Session {
             self.verdicts
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(word, Arc::clone(&verdict));
+                .insert_for(slot_idx, word, Arc::clone(&verdict));
         }
         verdict
     }
@@ -175,11 +184,12 @@ impl Session {
     pub fn check_word_proposed(&self, word: &str, official: OfficialOutcome) -> WordVerdict {
         let view = self.parse_view();
         let normal = view.morpher.parse_word_opts(word, &ParseOptions::default());
-        self.union(normal, Some(official), &view.overridden, view.revision)
+        self.union_of(0, normal, Some(official), &view.overridden, view.revision)
     }
 
-    fn union(
+    fn union_of(
         &self,
+        slot_idx: usize,
         normal: pg_parse::ParseOutcome,
         official: Option<OfficialOutcome>,
         overridden: &[String],
@@ -195,7 +205,7 @@ impl Session {
         if let Some(official) = official {
             candidates_generated += official.candidates_generated;
             for (pair, analysis) in official.analyses.into_iter().zip(official.structured) {
-                if !self.is_overridden(&analysis, &overridden) {
+                if !self.is_overridden_of(slot_idx, &analysis, &overridden) {
                     push_unique(&mut analyses, &mut structured, pair, analysis);
                 }
             }
@@ -238,14 +248,19 @@ impl Session {
         }
     }
 
-    fn is_overridden(&self, analysis: &WordAnalysis, overridden: &[&str]) -> bool {
+    fn is_overridden_of(
+        &self,
+        slot_idx: usize,
+        analysis: &WordAnalysis,
+        overridden: &[&str],
+    ) -> bool {
         let Ok(root_index) = usize::try_from(analysis.root_morpheme_index) else {
             return false;
         };
         let Some(&root_morpheme) = analysis.morpheme_ids.get(root_index) else {
             return false;
         };
-        self.grammar().entries.iter().any(|entry| {
+        self.grammar_of(slot_idx).entries.iter().any(|entry| {
             entry.morpheme.0 == root_morpheme && overridden.contains(&entry.authored_id.as_str())
         })
     }

@@ -565,8 +565,8 @@ pub(crate) fn extract_grammar_rows(grammar: &Grammar) -> Vec<IndexedRow> {
     acc.finish()
 }
 
-pub(super) fn build_supplied_rows(session: &Session) -> Vec<IndexedRow> {
-    let Ok(lexicon) = session.lexicon() else {
+pub(super) fn build_supplied_rows(session: &Session, slot_idx: usize) -> Vec<IndexedRow> {
+    let Ok(lexicon) = session.lexicon_of(slot_idx) else {
         return Vec::new();
     };
     let snapshot = lexicon.snapshot();

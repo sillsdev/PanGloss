@@ -485,7 +485,12 @@ const SERVE_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--project",
         takes_value: true,
-        summary: "the .fwdata project or pg-snapshot .json to load and compile once (required)",
+        summary: "the .fwdata project, pg-snapshot .json, or HC XML to load as primary grammar (required unless --grammar is given)",
+    },
+    FlagSpec {
+        name: "--grammar",
+        takes_value: true,
+        summary: "[<language>=]<path>: load a grammar (.fwdata, pg-snapshot .json, or HC XML); repeatable. An explicit <language>= overrides the grammar's bound vernacular tags and is required for HC XML when more than one grammar is loaded",
     },
     FlagSpec {
         name: "--work-cap",

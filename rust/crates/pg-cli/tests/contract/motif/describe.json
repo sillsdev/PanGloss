@@ -550,6 +550,10 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--grammar",
+                  "takes_value": true
+                },
+                {
                   "name": "--work-cap",
                   "takes_value": true
                 },
@@ -1446,6 +1450,7 @@
                   "document_drift",
                   "documents_full",
                   "document_unknown",
+                  "document_wrong_grammar",
                   "too_large",
                   "bad_combination",
                   "no_inventory",
@@ -1457,7 +1462,9 @@
                   "replace",
                   "close",
                   "include",
-                  "maxChecks"
+                  "maxChecks",
+                  "language",
+                  "grammarId"
                 ],
                 "serveOnly": true,
                 "statsSchema": "pangloss.morpheme-stats",
@@ -1556,6 +1563,8 @@
                   "morpheme",
                   "edges",
                   "rootsPerEnvironment",
+                  "language",
+                  "grammarId",
                   "maxWork",
                   "wordTimeoutMs",
                   "maxMemMib"
@@ -1690,6 +1699,8 @@
                 "requestFields": {
                   "attestedWords": "array of strings; each surface then carries attested, true when its NFD form is in the list",
                   "attestedWordsFile": "path to a word list, one word per line; as attestedWords. At most one of the two",
+                  "grammarId": "target grammar by ready.grammars[].grammarId (exact); exclusive with language; required when the session holds more than one grammar",
+                  "language": "target grammar by language tag (ASCII case-insensitive); exclusive with grammarId; required when the session holds more than one grammar",
                   "maxMemMib": "integer >= 1; most retained memory for this request, at most the server's --word-mem-cap-mib",
                   "maxSeeds": "integer >= 1",
                   "maxTraceSteps": "integer >= 1; counts retained trace nodes across every seed",
@@ -1809,6 +1820,8 @@
                 ],
                 "readOnly": true,
                 "request": [
+                  "language",
+                  "grammarId",
                   "maxWork",
                   "wordTimeoutMs",
                   "maxMemMib"
@@ -2120,7 +2133,8 @@
                   "entryCount",
                   "inactive",
                   "truncated",
-                  "inputsStamp"
+                  "inputsStamp",
+                  "grammarStamp"
                 ],
                 "documentSchemaVersion": 2,
                 "errors": [
@@ -2144,7 +2158,9 @@
                 "readOnly": false,
                 "request": [
                   "document",
-                  "path"
+                  "path",
+                  "language",
+                  "grammarId"
                 ],
                 "serveOnly": true,
                 "version": 1
@@ -2194,6 +2210,8 @@
                   "wholeWord",
                   "limit",
                   "costTable",
+                  "language",
+                  "grammarId",
                   "maxWork",
                   "wordTimeoutMs",
                   "maxMemMib"
@@ -2261,7 +2279,9 @@
                   "maxWork",
                   "wordTimeoutMs",
                   "segmentTest",
-                  "maxMemMib"
+                  "maxMemMib",
+                  "language",
+                  "grammarId"
                 ],
                 "segmentTests": [
                   "engine",
@@ -2318,7 +2338,9 @@
                 "request": [
                   "document",
                   "path",
-                  "clear"
+                  "clear",
+                  "language",
+                  "grammarId"
                 ],
                 "serveOnly": false,
                 "version": 2
@@ -2339,7 +2361,9 @@
                   "ruleTrace",
                   "ruleCosts",
                   "analyses",
-                  "morphSpans"
+                  "morphSpans",
+                  "language",
+                  "grammarId"
                 ],
                 "ruleCosts": "true or a positive integer N (true is 8): the response gains a top-level ruleCosts object listing the N objects that reserved the most work steps for this word, with the unattributed remainder; it works on a word the parser stops on. It runs the parse with a stats collector, which does not change workSteps; with traceDetails false and no ruleTrace the parse stays untraced",
                 "ruleTrace": "with traceDetails false, the JSON rule-trace tree is appended to result only when ruleTrace is true; it is neither built nor sent otherwise. traceDetails true ignores ruleTrace"
@@ -2370,7 +2394,9 @@
                 "readOnly": true,
                 "request": [
                   "words",
-                  "queries"
+                  "queries",
+                  "language",
+                  "grammarId"
                 ],
                 "rowFields": [
                   "type",
@@ -2515,7 +2541,8 @@
                 "readOnly": true,
                 "reasons": [
                   "already_parses",
-                  "document_unknown"
+                  "document_unknown",
+                  "document_wrong_grammar"
                 ],
                 "request": [
                   "words",
@@ -2527,7 +2554,9 @@
                   "documentId",
                   "detail",
                   "detailStems",
-                  "detailLimit"
+                  "detailLimit",
+                  "language",
+                  "grammarId"
                 ],
                 "serveOnly": true,
                 "statuses": [
@@ -2670,6 +2699,8 @@
                 ],
                 "request": [
                   "pos",
+                  "language",
+                  "grammarId",
                   "maxWork",
                   "wordTimeoutMs",
                   "maxMemMib"
@@ -2702,7 +2733,8 @@
                   "accepted",
                   "ignored",
                   "changed",
-                  "inputsStamp"
+                  "inputsStamp",
+                  "grammarStamp"
                 ],
                 "documentFormat": "pangloss-word-lists/v2",
                 "errors": [

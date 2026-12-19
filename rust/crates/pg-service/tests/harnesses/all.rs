@@ -19,6 +19,8 @@ mod keyboard_table;
 mod lexicon;
 #[path = "../lexicon_search.rs"]
 mod lexicon_search;
+#[path = "../multi_grammar.rs"]
+mod multi_grammar;
 #[path = "../schema_drift.rs"]
 mod schema_drift;
 #[cfg(feature = "screen")]

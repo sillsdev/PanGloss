@@ -252,10 +252,22 @@ fn words(
         end: index.len() as u64,
         lang: None,
     }];
-    let spans = request
-        .spans
-        .as_deref()
-        .unwrap_or(if index.len() == 0 { &[] } else { &whole });
+    let spans = match &request.spans {
+        Some(s) => s.as_slice(),
+        None => {
+            if session.is_multi_grammar() {
+                return Err(bad(
+                    "this session holds multiple grammars; \"spans\" with \"lang\" is required",
+                )
+                .with_field("reason", "language_required"));
+            }
+            if index.len() == 0 {
+                &[][..]
+            } else {
+                &whole[..]
+            }
+        }
+    };
     let joining = match request.hyphens {
         Some(HyphenMode::Join) => Joining::JoinersAndHyphens,
         _ => Joining::Joiners,

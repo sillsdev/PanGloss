@@ -17,13 +17,15 @@ use crate::session::Session;
 use crate::StopReason;
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 6] = [
+const REQUEST_FIELDS: [&str; 8] = [
     "documentId",
     "edits",
     "replace",
     "close",
     "include",
     "maxChecks",
+    "language",
+    "grammarId",
 ];
 const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
 
@@ -76,6 +78,12 @@ pub struct DocumentStatsRequest {
     /// Most new or pending distinct words to check in this call, 0 to 4096 (absent is 4096). `0` records additions as pending without parsing.
     #[serde(default)]
     pub max_checks: Option<usize>,
+    /// Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when opening a document in a multi-grammar session.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when opening a document in a multi-grammar session.
+    #[serde(default)]
+    pub grammar_id: Option<String>,
 }
 
 /// Validates a `documentId` string against empty and byte-length limits.
@@ -100,6 +108,12 @@ pub(crate) fn rank_document_error(op: &str, error: LiveError) -> ErrorBody {
             format!("{op}: unknown document {doc_id:?}; open it with \"documentStats\" first"),
         )
         .with_field("reason", "document_unknown")
+        .with_field("documentId", doc_id),
+        LiveError::WrongGrammar { doc_id, owner_slot } => ErrorBody::new(
+            ErrorCode::BadRequest,
+            format!("{op}: document {doc_id:?} belongs to grammar slot {owner_slot}"),
+        )
+        .with_field("reason", "document_wrong_grammar")
         .with_field("documentId", doc_id),
         other => ErrorBody::new(ErrorCode::BadRequest, format!("{op}: {other}")),
     }
@@ -163,7 +177,7 @@ pub fn describe() -> Value {
         "statsSchemaVersion": SCHEMA_VERSION,
         "answer": ["documentId", "open", "coverage", "totals", "stats", "stopReason", "limits", "openDocs", "usedBytes"],
         "errors": ERROR_CODES,
-        "reasons": ["document_drift", "documents_full", "document_unknown", "too_large", "bad_combination", "no_inventory", "overflow"],
+        "reasons": ["document_drift", "documents_full", "document_unknown", "document_wrong_grammar", "too_large", "bad_combination", "no_inventory", "overflow"],
         "stopReasons": StopReason::codes(&[StopReason::Cancelled, StopReason::Deadline, StopReason::WorkLimit, StopReason::MemoryLimit]),
         "limits": {
             "documentIdBytes": MAX_DOCUMENT_ID_BYTES,
@@ -222,6 +236,12 @@ fn live_error(error: LiveError) -> ErrorBody {
         )
         .with_field("reason", "document_unknown")
         .with_field("documentId", doc_id),
+        LiveError::WrongGrammar { doc_id, owner_slot } => ErrorBody::new(
+            ErrorCode::BadRequest,
+            format!("documentStats: document {doc_id:?} is already open in grammar slot {owner_slot}"),
+        )
+        .with_field("reason", "document_wrong_grammar")
+        .with_field("documentId", doc_id),
         LiveError::Inventory(msg) => {
             ErrorBody::new(ErrorCode::BadRequest, format!("documentStats: {msg}"))
                 .with_field("reason", "no_inventory")
@@ -237,8 +257,9 @@ fn live_error(error: LiveError) -> ErrorBody {
 }
 
 /// Answers one `documentStats` request.
-pub(crate) fn run(
+pub(crate) fn run_slot(
     session: &Session,
+    slot_idx: usize,
     request: &DocumentStatsRequest,
     bounds: &Bounds,
 ) -> Result<DocumentStatsAnswer, ErrorBody> {
@@ -256,6 +277,15 @@ pub(crate) fn run(
             .documents()
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        if let Some(owner) = docs.owner_of(&request.document_id) {
+            if owner != slot_idx {
+                return Err(live_error(LiveError::WrongGrammar {
+                    doc_id: request.document_id.clone(),
+                    owner_slot: owner,
+                })
+                .with_field("grammarId", session.grammar_id_of(owner)));
+            }
+        }
         docs.close(&request.document_id);
         return Ok(DocumentStatsAnswer {
             document_id: request.document_id.clone(),
@@ -296,14 +326,28 @@ pub(crate) fn run(
         .documents()
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
+    let map_err = |e: LiveError| match &e {
+        LiveError::WrongGrammar { owner_slot, .. } => {
+            let gid = session.grammar_id_of(*owner_slot).to_string();
+            live_error(e).with_field("grammarId", gid)
+        }
+        _ => live_error(e),
+    };
 
     let (coverage, stop_reason) = if let Some(text) = &request.replace {
-        docs.replace_text_bounded_with_stop(&request.document_id, session, text, max_checks, bounds)
-            .map_err(live_error)?
+        docs.replace_text_bounded_with_stop_for(
+            &request.document_id,
+            session,
+            slot_idx,
+            text,
+            max_checks,
+            bounds,
+        )
+        .map_err(map_err)?
     } else if let Some(edits) = &request.edits {
         if edits.is_empty() && docs.get(&request.document_id).is_some() {
-            docs.step_with_stop(&request.document_id, session, max_checks, bounds)
-                .map_err(live_error)?
+            docs.step_with_stop_for(&request.document_id, session, slot_idx, max_checks, bounds)
+                .map_err(map_err)?
         } else {
             let text_edits: Vec<TextEdit<'_>> = edits
                 .iter()
@@ -312,25 +356,26 @@ pub(crate) fn run(
                     added: &e.added,
                 })
                 .collect();
-            docs.apply_text_edits_bounded_with_stop(
+            docs.apply_text_edits_bounded_with_stop_for(
                 &request.document_id,
                 session,
+                slot_idx,
                 &text_edits,
                 max_checks,
                 bounds,
             )
-            .map_err(live_error)?
+            .map_err(map_err)?
         }
     } else {
-        docs.step_with_stop(&request.document_id, session, max_checks, bounds)
-            .map_err(live_error)?
+        docs.step_with_stop_for(&request.document_id, session, slot_idx, max_checks, bounds)
+            .map_err(map_err)?
     };
 
     let totals = docs.get(&request.document_id).map(DocumentCounts::totals);
     let stats = match request.include {
         Some(DocumentStatsInclude::Stats) => Some(
-            docs.snapshot(&request.document_id, session)
-                .map_err(live_error)?,
+            docs.snapshot_for(&request.document_id, session, slot_idx)
+                .map_err(map_err)?,
         ),
         None => None,
     };

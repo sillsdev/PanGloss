@@ -77,9 +77,14 @@ impl ShapeMapper {
         self.class_ids.get(key).copied()
     }
 
-    /// Active added stems per class in `session`'s supplied lexicon; empty when no stems are added.
+    /// Active added stems per class in `session`'s supplied lexicon for slot `0`; empty when no stems are added.
     pub fn added_roots(&self, session: &Session) -> Vec<u32> {
-        let Some(snapshot) = session.lexicon_snapshot() else {
+        self.added_roots_of(session, 0)
+    }
+
+    /// Active added stems per class in `session`'s supplied lexicon for `slot_idx`; empty when no stems are added.
+    pub(crate) fn added_roots_of(&self, session: &Session, slot_idx: usize) -> Vec<u32> {
+        let Some(snapshot) = session.lexicon_snapshot_of(slot_idx) else {
             return Vec::new();
         };
         let mut counts = vec![0u32; self.classes];
@@ -220,14 +225,33 @@ impl PartialEq for Training {
 static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl Training {
-    /// Reads `stats` against `session`'s grammar.
+    /// Reads `stats` against `session`'s primary grammar.
     pub fn load(session: &Session, stats: &MorphemeStats) -> Result<Self, LoadError> {
-        Self::load_within(session, stats, MAX_INVENTORY)
+        Self::load_for_within(session, 0, stats, MAX_INVENTORY)
+    }
+
+    /// Reads `stats` against `session`'s grammar slot `slot_idx`.
+    pub(crate) fn load_for(
+        session: &Session,
+        slot_idx: usize,
+        stats: &MorphemeStats,
+    ) -> Result<Self, LoadError> {
+        Self::load_for_within(session, slot_idx, stats, MAX_INVENTORY)
     }
 
     /// [`Self::load`] for a grammar of at most `limit` morphemes.
+    #[cfg(test)]
     pub(crate) fn load_within(
         session: &Session,
+        stats: &MorphemeStats,
+        limit: usize,
+    ) -> Result<Self, LoadError> {
+        Self::load_for_within(session, 0, stats, limit)
+    }
+
+    pub(crate) fn load_for_within(
+        session: &Session,
+        slot_idx: usize,
         stats: &MorphemeStats,
         limit: usize,
     ) -> Result<Self, LoadError> {
@@ -242,7 +266,7 @@ impl Training {
                 stats.split_scale
             )));
         }
-        let inventory = Inventory::of(session.grammar()).map_err(LoadError::Format)?;
+        let inventory = Inventory::of(session.grammar_of(slot_idx)).map_err(LoadError::Format)?;
         let size = inventory.morphemes.len() + inventory.groups.len();
         if size > limit {
             return Err(LoadError::TooLarge { size });

@@ -106,7 +106,7 @@ pub const TARGET_ERROR_CODES: [&str; 2] = ["unknown_sense", "sense_not_owned_by_
 
 /// The request fields the op takes.
 #[cfg(test)]
-const REQUEST_FIELDS: [&str; 9] = [
+const REQUEST_FIELDS: [&str; 11] = [
     "request",
     "trace",
     "maxSeeds",
@@ -116,6 +116,8 @@ const REQUEST_FIELDS: [&str; 9] = [
     "attestedWords",
     "attestedWordsFile",
     "maxMemMib",
+    "language",
+    "grammarId",
 ];
 
 /// The `interfaces.serveOps.generate` capability document.
@@ -134,6 +136,8 @@ pub fn describe() -> Value {
             "maxWork": "integer >= 1; lowers the generation cap for this request",
             "wordTimeoutMs": "integer >= 0; wall-clock deadline for this request",
             "maxMemMib": "integer >= 1; most retained memory for this request, at most the server's --word-mem-cap-mib",
+            "language": "target grammar by language tag (ASCII case-insensitive); exclusive with grammarId; required when the session holds more than one grammar",
+            "grammarId": "target grammar by ready.grammars[].grammarId (exact); exclusive with language; required when the session holds more than one grammar",
         },
         "limits": {
             "generationCap": DEFAULT_GENERATION_WORK_CAP,
@@ -192,6 +196,12 @@ pub struct GenerateRequest {
     /// A word list file, one word per line; as `attestedWords`.
     #[serde(default)]
     pub attested_words_file: Option<String>,
+    /// Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+    #[serde(default)]
+    pub grammar_id: Option<String>,
 }
 
 fn bad(message: impl Into<String>) -> ErrorBody {
@@ -435,14 +445,15 @@ pub struct Step {
 }
 
 /// Runs one `generate` op. `Err` means the request never ran; a cap or deadline is an `Ok` answer with `complete: false`.
-pub(crate) fn run(
+pub(crate) fn run_slot(
     session: &Session,
+    slot_idx: usize,
     request: &GenerateRequest,
     bounds: &Bounds,
 ) -> Result<GenerateAnswer, ErrorBody> {
     answer(
-        session.grammar(),
-        session.grammar_morpher(),
+        session.grammar_of(slot_idx),
+        session.grammar_morpher_of(slot_idx),
         request,
         None,
         bounds,

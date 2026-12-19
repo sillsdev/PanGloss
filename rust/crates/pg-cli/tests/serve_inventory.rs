@@ -321,6 +321,8 @@ fn describe_declares_exactly_what_is_emitted() {
     assert_eq!(
         strings(&decl["request"]),
         BTreeSet::from([
+            "language".to_string(),
+            "grammarId".to_string(),
             "maxWork".to_string(),
             "wordTimeoutMs".to_string(),
             "maxMemMib".to_string()

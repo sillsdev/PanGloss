@@ -174,3 +174,20 @@ fn under_the_byte_cap_a_word_that_was_hit_outlives_unhit_ones() {
     assert!(cache.get(&revision, "hit").is_some());
     assert!(cache.get(&revision, "w0").is_none());
 }
+
+#[test]
+fn revision_change_on_one_slot_keeps_other_slot_entries() {
+    let r0 = Revision::initial();
+    let r1: Revision = serde_json::from_str("\"rev_1\"").expect("a revision");
+    let mut cache = VerdictCache::default();
+    cache.insert_for(0, "shared", verdict(Status::Accepted, 1, &r0));
+    cache.insert_for(1, "shared", verdict(Status::Accepted, 1, &r0));
+    assert_eq!(cache.len(), 2);
+
+    // Updating slot 0's revision clears slot 0 only.
+    cache.insert_for(0, "shared", verdict(Status::Accepted, 1, &r1));
+    assert!(cache.get_for(0, &r0, "shared").is_none());
+    assert!(cache.get_for(0, &r1, "shared").is_some());
+    assert!(cache.get_for(1, &r0, "shared").is_some());
+    assert_eq!(cache.len(), 2);
+}

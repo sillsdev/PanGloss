@@ -1,7 +1,7 @@
 //! Live per-document word-shape counters (#1339), updated incrementally from word verdicts.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use pg_analyzer::{segment_words, Joining};
 use pg_lexicon::Revision;
@@ -145,6 +145,8 @@ pub enum LiveError {
     },
     /// Operation named a document id that is not open.
     UnknownDocument { doc_id: String },
+    /// Document id is already open under a different grammar slot in this session.
+    WrongGrammar { doc_id: String, owner_slot: usize },
     /// The grammar could not build its inventory or segmentation profile.
     Inventory(String),
     /// A counter overflowed its integer bound.
@@ -170,6 +172,10 @@ impl std::fmt::Display for LiveError {
                 "cannot open document: {open_docs}/{max_docs} documents open, {used_bytes}/{max_bytes} bytes used"
             ),
             Self::UnknownDocument { doc_id } => write!(f, "unknown document {doc_id:?}"),
+            Self::WrongGrammar { doc_id, owner_slot } => write!(
+                f,
+                "document {doc_id:?} is already open in grammar slot {owner_slot}"
+            ),
             Self::Inventory(msg) | Self::Overflow(msg) | Self::Underflow(msg) => {
                 f.write_str(msg)
             }
@@ -301,6 +307,7 @@ fn doc_base_bytes(doc_id: &str) -> usize {
 /// Live word-shape counts for one open document.
 #[derive(Debug, Clone)]
 pub struct DocumentCounts {
+    slot_idx: usize,
     id_len: usize,
     words: HashMap<Box<str>, Entry>,
     words_bytes: usize,
@@ -314,8 +321,9 @@ pub struct DocumentCounts {
 }
 
 impl DocumentCounts {
-    fn new(doc_id: &str, revision: Revision) -> Self {
+    fn new(doc_id: &str, slot_idx: usize, revision: Revision) -> Self {
         Self {
+            slot_idx,
             id_len: doc_id.len(),
             words: HashMap::new(),
             words_bytes: 0,
@@ -600,7 +608,7 @@ pub struct Documents {
     limits: DocumentStatsLimits,
     docs: BTreeMap<String, DocumentCounts>,
     bytes: usize,
-    inventory: OnceLock<Result<Arc<Inventory>, String>>,
+    inventories: HashMap<usize, Result<Arc<Inventory>, String>>,
 }
 
 impl std::fmt::Debug for Documents {
@@ -626,7 +634,7 @@ impl Documents {
             limits,
             docs: BTreeMap::new(),
             bytes: 0,
-            inventory: OnceLock::new(),
+            inventories: HashMap::new(),
         }
     }
 
@@ -648,17 +656,40 @@ impl Documents {
         self.docs.get(doc_id)
     }
 
-    fn inventory(&self, session: &Session) -> Result<Arc<Inventory>, LiveError> {
+    /// Grammar slot owning an open `doc_id`, if any.
+    pub(crate) fn owner_of(&self, doc_id: &str) -> Option<usize> {
+        self.docs.get(doc_id).map(|d| d.slot_idx)
+    }
+
+    fn check_owner(&self, doc_id: &str, slot_idx: usize) -> Result<(), LiveError> {
+        if let Some(doc) = self.docs.get(doc_id) {
+            if doc.slot_idx != slot_idx {
+                return Err(LiveError::WrongGrammar {
+                    doc_id: doc_id.to_string(),
+                    owner_slot: doc.slot_idx,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn inventory(
+        &mut self,
+        session: &Session,
+        slot_idx: usize,
+    ) -> Result<Arc<Inventory>, LiveError> {
         let res = self
-            .inventory
-            .get_or_init(|| Inventory::of(session.grammar()).map(Arc::new));
+            .inventories
+            .entry(slot_idx)
+            .or_insert_with(|| Inventory::of(session.grammar_of(slot_idx)).map(Arc::new));
         match res {
             Ok(inv) => Ok(Arc::clone(inv)),
             Err(msg) => Err(LiveError::Inventory(msg.clone())),
         }
     }
 
-    fn ensure_can_open(&self, doc_id: &str) -> Result<(), LiveError> {
+    fn ensure_can_open(&self, doc_id: &str, slot_idx: usize) -> Result<(), LiveError> {
+        self.check_owner(doc_id, slot_idx)?;
         if self.docs.contains_key(doc_id) {
             return Ok(());
         }
@@ -678,10 +709,10 @@ impl Documents {
 
     /// Opens `doc_id` if not already open, returning its counts.
     pub fn open(&mut self, doc_id: &str, session: &Session) -> Result<&DocumentCounts, LiveError> {
-        let _ = self.inventory(session)?;
+        let _ = self.inventory(session, 0)?;
         if !self.docs.contains_key(doc_id) {
-            self.ensure_can_open(doc_id)?;
-            let doc = DocumentCounts::new(doc_id, session.lexicon_revision());
+            self.ensure_can_open(doc_id, 0)?;
+            let doc = DocumentCounts::new(doc_id, 0, session.lexicon_revision_of(0));
             self.bytes += doc.bytes();
             self.docs.insert(doc_id.to_string(), doc);
         }
@@ -708,31 +739,45 @@ impl Documents {
     }
 
     /// Produces a v2 `MorphemeStats` document matching [`super::count_texts`] for `doc_id`'s counted words.
-    pub fn snapshot(&self, doc_id: &str, session: &Session) -> Result<MorphemeStats, LiveError> {
-        let doc = self
-            .docs
-            .get(doc_id)
-            .ok_or_else(|| LiveError::UnknownDocument {
+    pub fn snapshot(
+        &mut self,
+        doc_id: &str,
+        session: &Session,
+    ) -> Result<MorphemeStats, LiveError> {
+        self.snapshot_for(doc_id, session, 0)
+    }
+
+    pub(crate) fn snapshot_for(
+        &mut self,
+        doc_id: &str,
+        session: &Session,
+        slot_idx: usize,
+    ) -> Result<MorphemeStats, LiveError> {
+        self.check_owner(doc_id, slot_idx)?;
+        if !self.docs.contains_key(doc_id) {
+            return Err(LiveError::UnknownDocument {
                 doc_id: doc_id.to_string(),
-            })?;
-        let inventory = self.inventory(session)?;
+            });
+        }
+        let inventory = self.inventory(session, slot_idx)?;
+        let doc = self.docs.get(doc_id).expect("doc existed");
         Ok(doc.to_morpheme_stats(&inventory))
     }
 
     /// Reads an open document's coverage state (`Partial` if its revision lags behind the session) and optionally builds a compiled v2 `LiveShape` when it has parsed tokens.
     pub(crate) fn rank_snapshot(
-        &self,
+        &mut self,
         doc_id: &str,
         session: &Session,
         build_shape: bool,
-    ) -> Result<(CoverageState, Option<LiveShape>), LiveError> {
-        let doc = self
-            .docs
-            .get(doc_id)
-            .ok_or_else(|| LiveError::UnknownDocument {
+    ) -> Result<(usize, CoverageState, Option<LiveShape>), LiveError> {
+        let Some(doc) = self.docs.get(doc_id) else {
+            return Err(LiveError::UnknownDocument {
                 doc_id: doc_id.to_string(),
-            })?;
-        let coverage = if doc.revision() != &session.lexicon_revision()
+            });
+        };
+        let slot_idx = doc.slot_idx;
+        let coverage = if doc.revision() != &session.lexicon_revision_of(slot_idx)
             || doc.coverage().state == CoverageState::Partial
         {
             CoverageState::Partial
@@ -741,21 +786,28 @@ impl Documents {
         };
         let has_parsed = doc.shape.single_readings() > 0 || doc.shape.compound_readings() > 0;
         if !build_shape || !has_parsed {
-            return Ok((coverage, None));
+            return Ok((slot_idx, coverage, None));
         }
-        let inventory = self.inventory(session)?;
+        let inventory = self.inventory(session, slot_idx)?;
+        let doc = self.docs.get(doc_id).expect("doc existed");
         let shape = Shape::new(&doc.shape, inventory.shape.lexicon.clone())
             .map_err(|e| LiveError::Inventory(e.to_string()))?;
-        Ok((coverage, Some(LiveShape::new(&inventory.shape, shape))))
+        Ok((
+            slot_idx,
+            coverage,
+            Some(LiveShape::new(&inventory.shape, shape)),
+        ))
     }
 
     /// Validates `doc_id` and optionally returns per-class probabilities `P_doc(class)` when the document has parsed tokens.
     pub(crate) fn class_probabilities(
-        &self,
+        &mut self,
         doc_id: &str,
         session: &Session,
+        slot_idx: usize,
         build_probs: bool,
     ) -> Result<Option<HashMap<String, f64>>, LiveError> {
+        self.check_owner(doc_id, slot_idx)?;
         let doc = self
             .docs
             .get(doc_id)
@@ -766,7 +818,8 @@ impl Documents {
         if !build_probs || !has_parsed {
             return Ok(None);
         }
-        let inventory = self.inventory(session)?;
+        let inventory = self.inventory(session, slot_idx)?;
+        let doc = self.docs.get(doc_id).expect("doc existed");
         let shape = Shape::new(&doc.shape, inventory.shape.lexicon.clone())
             .map_err(|e| LiveError::Inventory(e.to_string()))?;
         let probs = inventory
@@ -803,7 +856,7 @@ impl Documents {
     ) -> Result<Coverage, LiveError> {
         let rem: Vec<String> = removed.iter().map(|w| to_nfc(w).into_owned()).collect();
         let add: Vec<String> = added.iter().map(|w| to_nfc(w).into_owned()).collect();
-        self.apply_word_edit_batches(doc_id, session, [(rem, add)], max_checks, bounds)
+        self.apply_word_edit_batches(doc_id, session, 0, [(rem, add)], max_checks, bounds)
             .map(|(coverage, _)| coverage)
     }
 
@@ -828,20 +881,22 @@ impl Documents {
         max_checks: usize,
         bounds: &Bounds,
     ) -> Result<Coverage, LiveError> {
-        self.apply_text_edits_bounded_with_stop(doc_id, session, edits, max_checks, bounds)
+        self.apply_text_edits_bounded_with_stop_for(doc_id, session, 0, edits, max_checks, bounds)
             .map(|(coverage, _)| coverage)
     }
 
-    pub(crate) fn apply_text_edits_bounded_with_stop(
+    pub(crate) fn apply_text_edits_bounded_with_stop_for(
         &mut self,
         doc_id: &str,
         session: &Session,
+        slot_idx: usize,
         edits: &[TextEdit<'_>],
         max_checks: usize,
         bounds: &Bounds,
     ) -> Result<(Coverage, Option<StopReason>), LiveError> {
+        self.check_owner(doc_id, slot_idx)?;
         let (_, profile) = session
-            .segmentation_profile(None)
+            .segmentation_profile_of(slot_idx, None)
             .map_err(|e| LiveError::Inventory(e.message))?;
         let batches: Vec<(Vec<String>, Vec<String>)> = edits
             .iter()
@@ -851,7 +906,7 @@ impl Documents {
                 (rem, add)
             })
             .collect();
-        self.apply_word_edit_batches(doc_id, session, batches, max_checks, bounds)
+        self.apply_word_edit_batches(doc_id, session, slot_idx, batches, max_checks, bounds)
     }
 
     /// Replaces `doc_id`'s entire contents with `text`, checking all words synchronously.
@@ -875,23 +930,24 @@ impl Documents {
         max_checks: usize,
         bounds: &Bounds,
     ) -> Result<Coverage, LiveError> {
-        self.replace_text_bounded_with_stop(doc_id, session, text, max_checks, bounds)
+        self.replace_text_bounded_with_stop_for(doc_id, session, 0, text, max_checks, bounds)
             .map(|(coverage, _)| coverage)
     }
 
-    pub(crate) fn replace_text_bounded_with_stop(
+    pub(crate) fn replace_text_bounded_with_stop_for(
         &mut self,
         doc_id: &str,
         session: &Session,
+        slot_idx: usize,
         text: &str,
         max_checks: usize,
         bounds: &Bounds,
     ) -> Result<(Coverage, Option<StopReason>), LiveError> {
-        let inventory = self.inventory(session)?;
+        self.ensure_can_open(doc_id, slot_idx)?;
+        let inventory = self.inventory(session, slot_idx)?;
         let (_, profile) = session
-            .segmentation_profile(None)
+            .segmentation_profile_of(slot_idx, None)
             .map_err(|e| LiveError::Inventory(e.message))?;
-        self.ensure_can_open(doc_id)?;
         let words = segment_nfc(text, profile);
         let mut added: BTreeMap<String, u32> = BTreeMap::new();
         for w in words {
@@ -900,19 +956,20 @@ impl Documents {
                 .checked_add(1)
                 .ok_or_else(|| LiveError::Overflow("word occurrences overflowed".into()))?;
         }
-        let rev = session.lexicon_revision();
+        let rev = session.lexicon_revision_of(slot_idx);
         let mut doc = match self.docs.remove(doc_id) {
             Some(mut existing) => {
                 self.bytes -= existing.bytes();
                 existing.reset_to_revision(rev);
                 existing
             }
-            None => DocumentCounts::new(doc_id, rev),
+            None => DocumentCounts::new(doc_id, slot_idx, rev),
         };
         let other_docs_bytes = self.bytes;
         let stop_reason = self.apply_additions(
             &mut doc,
             session,
+            slot_idx,
             &inventory,
             added,
             other_docs_bytes,
@@ -933,24 +990,26 @@ impl Documents {
         max_checks: usize,
         bounds: &Bounds,
     ) -> Result<Coverage, LiveError> {
-        self.step_with_stop(doc_id, session, max_checks, bounds)
+        self.step_with_stop_for(doc_id, session, 0, max_checks, bounds)
             .map(|(coverage, _)| coverage)
     }
 
-    pub(crate) fn step_with_stop(
+    pub(crate) fn step_with_stop_for(
         &mut self,
         doc_id: &str,
         session: &Session,
+        slot_idx: usize,
         max_checks: usize,
         bounds: &Bounds,
     ) -> Result<(Coverage, Option<StopReason>), LiveError> {
+        self.check_owner(doc_id, slot_idx)?;
         if !self.docs.contains_key(doc_id) {
             return Err(LiveError::UnknownDocument {
                 doc_id: doc_id.to_string(),
             });
         }
-        let inventory = self.inventory(session)?;
-        let current_rev = session.lexicon_revision();
+        let inventory = self.inventory(session, slot_idx)?;
+        let current_rev = session.lexicon_revision_of(slot_idx);
         let mut doc = self.docs.remove(doc_id).expect("doc existed");
         self.bytes -= doc.bytes();
         let other_docs_bytes = self.bytes;
@@ -976,7 +1035,8 @@ impl Documents {
                     stop_reason = Some(reason);
                     break;
                 }
-                match check_word_record(session, &inventory, &word, &doc.revision, bounds) {
+                match check_word_record(session, slot_idx, &inventory, &word, &doc.revision, bounds)
+                {
                     CheckOutcome::RevisionChanged(new_rev) => {
                         doc.invalidate_for_revision(new_rev);
                         break;
@@ -1008,19 +1068,20 @@ impl Documents {
         &mut self,
         doc_id: &str,
         session: &Session,
+        slot_idx: usize,
         batches: impl IntoIterator<Item = (Vec<String>, Vec<String>)>,
         max_checks: usize,
         bounds: &Bounds,
     ) -> Result<(Coverage, Option<StopReason>), LiveError> {
-        let inventory = self.inventory(session)?;
-        self.ensure_can_open(doc_id)?;
+        self.ensure_can_open(doc_id, slot_idx)?;
+        let inventory = self.inventory(session, slot_idx)?;
 
         let net = {
             let existing = self.docs.get(doc_id);
             validate_and_merge_batches(doc_id, existing, batches)?
         };
 
-        let current_rev = session.lexicon_revision();
+        let current_rev = session.lexicon_revision_of(slot_idx);
         let (existed, mut doc) = match self.docs.remove(doc_id) {
             Some(mut existing) => {
                 self.bytes -= existing.bytes();
@@ -1029,7 +1090,7 @@ impl Documents {
                 }
                 (true, existing)
             }
-            None => (false, DocumentCounts::new(doc_id, current_rev)),
+            None => (false, DocumentCounts::new(doc_id, slot_idx, current_rev)),
         };
         let other_docs_bytes = self.bytes;
 
@@ -1058,6 +1119,7 @@ impl Documents {
         let stop_reason = self.apply_additions(
             &mut doc,
             session,
+            slot_idx,
             &inventory,
             added,
             other_docs_bytes,
@@ -1076,6 +1138,7 @@ impl Documents {
         &self,
         doc: &mut DocumentCounts,
         session: &Session,
+        slot_idx: usize,
         inventory: &Inventory,
         added: BTreeMap<String, u32>,
         other_docs_bytes: usize,
@@ -1106,12 +1169,20 @@ impl Documents {
                     stop_reason = Some(reason);
                     Record::Pending
                 } else {
-                    match check_word_record(session, inventory, &word, &doc.revision, bounds) {
+                    match check_word_record(
+                        session,
+                        slot_idx,
+                        inventory,
+                        &word,
+                        &doc.revision,
+                        bounds,
+                    ) {
                         CheckOutcome::RevisionChanged(new_rev) => {
                             doc.invalidate_for_revision(new_rev);
                             checks_done += 1;
                             match check_word_record(
                                 session,
+                                slot_idx,
                                 inventory,
                                 &word,
                                 &doc.revision,
@@ -1198,12 +1269,13 @@ fn interrupt_reason(verdict: &crate::WordVerdict) -> StopReason {
 
 fn check_word_record(
     session: &Session,
+    slot_idx: usize,
     inventory: &Inventory,
     word: &str,
     expected_rev: &Revision,
     bounds: &Bounds,
 ) -> CheckOutcome {
-    let written = session.check_word_bounded(word, bounds);
+    let written = session.check_word_bounded_of(slot_idx, word, bounds);
     if &written.revision != expected_rev {
         return CheckOutcome::RevisionChanged(written.revision.clone());
     }
@@ -1214,7 +1286,7 @@ fn check_word_record(
     let mut readings = extract_readings(inventory, &written.structured);
     let lower = word.to_lowercase();
     if readings.is_empty() && lower != word {
-        let lower_verdict = session.check_word_bounded(&lower, bounds);
+        let lower_verdict = session.check_word_bounded_of(slot_idx, &lower, bounds);
         if &lower_verdict.revision != expected_rev {
             return CheckOutcome::RevisionChanged(lower_verdict.revision.clone());
         }

@@ -174,7 +174,7 @@ mod tests {
 
     #[test]
     fn marks_the_project_derived_for_a_language_no_source_holds_are_dropped_and_serve_starts() {
-        let marks = hold_spelling_marks(&session("xx"), Some(document("yy")), &[])
+        let marks = hold_spelling_marks(&session("xx"), vec![document("yy")], &[])
             .expect("derived marks that bind to nothing do not refuse");
         assert!(marks.is_empty());
     }
@@ -182,7 +182,7 @@ mod tests {
     #[test]
     fn marks_the_project_derived_for_the_session_language_are_held() {
         let marks =
-            hold_spelling_marks(&session("xx"), Some(document("XX")), &[]).expect("they bind");
+            hold_spelling_marks(&session("xx"), vec![document("XX")], &[]).expect("they bind");
         assert_eq!(marks.entries().len(), 1);
     }
 
@@ -194,7 +194,7 @@ mod tests {
         std::fs::write(&path, document("yy").to_file_text()).unwrap();
         let refused = hold_spelling_marks(
             &session("xx"),
-            None,
+            Vec::new(),
             &[("yy".to_string(), path.display().to_string())],
         )
         .expect_err("an explicit document must bind");
@@ -230,7 +230,7 @@ mod tests {
         std::fs::write(&path, explicit.to_file_text()).unwrap();
         let marks = hold_spelling_marks(
             &session("xx"),
-            Some(derived),
+            vec![derived],
             &[("xx".to_string(), path.display().to_string())],
         )
         .expect("the explicit document replaces the derived one");

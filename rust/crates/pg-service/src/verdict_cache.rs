@@ -33,19 +33,22 @@ struct Entry {
     referenced: bool,
 }
 
-/// Verdicts for one lexicon revision keyed by NFD wordform; a new revision drops them all.
+type CacheKey = (usize, Arc<str>);
+
+/// Verdicts keyed by `(grammar_slot, nfd_word)` under one session-wide budget; a new revision drops only that slot.
 #[derive(Default)]
 pub struct VerdictCache {
-    revision: Option<Revision>,
-    entries: HashMap<Arc<str>, Entry>,
-    order: VecDeque<Arc<str>>,
+    revisions: HashMap<usize, Revision>,
+    entries: HashMap<usize, HashMap<Arc<str>, Entry>>,
+    order: VecDeque<CacheKey>,
+    count: usize,
     bytes: usize,
 }
 
 impl VerdictCache {
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.entries.len()
+        self.count
     }
 
     #[cfg(test)]
@@ -53,11 +56,26 @@ impl VerdictCache {
         self.bytes
     }
 
+    #[cfg(test)]
     pub(crate) fn get(&mut self, revision: &Revision, word: &str) -> Option<Arc<WordVerdict>> {
-        if self.revision.as_ref() != Some(revision) {
+        self.get_for(0, revision, word)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert(&mut self, word: &str, verdict: Arc<WordVerdict>) {
+        self.insert_for(0, word, verdict);
+    }
+
+    pub(crate) fn get_for(
+        &mut self,
+        grammar_slot: usize,
+        revision: &Revision,
+        word: &str,
+    ) -> Option<Arc<WordVerdict>> {
+        if self.revisions.get(&grammar_slot) != Some(revision) {
             return None;
         }
-        let entry = self.entries.get_mut(word)?;
+        let entry = self.entries.get_mut(&grammar_slot)?.get_mut(word)?;
         entry.referenced = true;
         Some(match &entry.slot {
             Slot::Full(verdict) => Arc::clone(verdict),
@@ -67,14 +85,22 @@ impl VerdictCache {
         })
     }
 
-    pub(crate) fn insert(&mut self, word: &str, verdict: Arc<WordVerdict>) {
-        if self.revision.as_ref() != Some(&verdict.revision) {
-            self.entries.clear();
-            self.order.clear();
-            self.bytes = 0;
-            self.revision = Some(verdict.revision.clone());
+    pub(crate) fn insert_for(
+        &mut self,
+        grammar_slot: usize,
+        word: &str,
+        verdict: Arc<WordVerdict>,
+    ) {
+        if self.revisions.get(&grammar_slot) != Some(&verdict.revision) {
+            self.clear_slot(grammar_slot);
+            self.revisions
+                .insert(grammar_slot, verdict.revision.clone());
         }
-        if self.entries.contains_key(word) {
+        if self
+            .entries
+            .get(&grammar_slot)
+            .is_some_and(|map| map.contains_key(word))
+        {
             return;
         }
         let (slot, payload) = if is_plain_not_word(&verdict) {
@@ -93,16 +119,17 @@ impl VerdictCache {
         if bytes > MAX_BYTES {
             return;
         }
-        while self.entries.len() >= MAX_ENTRIES || self.bytes + bytes > MAX_BYTES {
+        while self.count >= MAX_ENTRIES || self.bytes + bytes > MAX_BYTES {
             if !self.evict_one() {
                 break;
             }
         }
-        let key: Arc<str> = Arc::from(word);
+        let word_key: Arc<str> = Arc::from(word);
+        self.count += 1;
         self.bytes += bytes;
-        self.order.push_back(Arc::clone(&key));
-        self.entries.insert(
-            key,
+        self.order.push_back((grammar_slot, Arc::clone(&word_key)));
+        self.entries.entry(grammar_slot).or_default().insert(
+            word_key,
             Entry {
                 slot,
                 bytes,
@@ -111,23 +138,41 @@ impl VerdictCache {
         );
     }
 
+    fn clear_slot(&mut self, grammar_slot: usize) {
+        if let Some(removed) = self.entries.remove(&grammar_slot) {
+            let freed: usize = removed.values().map(|e| e.bytes).sum();
+            self.count = self.count.saturating_sub(removed.len());
+            self.bytes = self.bytes.saturating_sub(freed);
+            if self.entries.is_empty() {
+                self.order.clear();
+            } else {
+                self.order.retain(|k| k.0 != grammar_slot);
+            }
+        }
+    }
+
     /// Second chance: a word hit since it was last passed over goes to the back once, an unhit one goes.
     fn evict_one(&mut self) -> bool {
         // Every entry gets at most one reprieve per pass, so this ends within twice the queue length.
         for _ in 0..=self.order.len() * 2 {
-            let Some(key) = self.order.pop_front() else {
+            let Some((slot_idx, word_key)) = self.order.pop_front() else {
                 return false;
             };
-            let Some(entry) = self.entries.get_mut(&key) else {
+            let Some(slot_map) = self.entries.get_mut(&slot_idx) else {
+                continue;
+            };
+            let Some(entry) = slot_map.get_mut(&word_key) else {
                 continue;
             };
             if entry.referenced {
                 entry.referenced = false;
-                self.order.push_back(key);
+                self.order.push_back((slot_idx, word_key));
                 continue;
             }
-            self.bytes -= entry.bytes;
-            self.entries.remove(&key);
+            let gone_bytes = entry.bytes;
+            slot_map.remove(&word_key);
+            self.count = self.count.saturating_sub(1);
+            self.bytes = self.bytes.saturating_sub(gone_bytes);
             return true;
         }
         false

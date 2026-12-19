@@ -138,6 +138,7 @@ fn a_deadline_that_cuts_the_pool_loses_only_the_costliest() {
     let bounds = Bounds::unbounded(&token);
     let mut search = Search {
         session: &session,
+        slot_idx: 0,
         bounds: &bounds,
         language: None,
         screen: ScreenState::Building,
@@ -249,6 +250,7 @@ fn a_cut_pool_names_why_it_is_incomplete() {
 fn search<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search<'a> {
     Search {
         session,
+        slot_idx: 0,
         bounds,
         language: None,
         screen: ScreenState::Building,

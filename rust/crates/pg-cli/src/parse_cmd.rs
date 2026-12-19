@@ -197,6 +197,8 @@ fn run_parse_impl(
             rule_costs: rule_costs.map_or(RuleCosts::Off, RuleCosts::Top),
             analyses: false,
             morph_spans: false,
+            language: None,
+            grammar_id: None,
         },
     )?;
     if let Document::Details(text) = parts.document {
@@ -362,6 +364,8 @@ mod tests {
             },
             analyses: matches!(mode, RequestMode::Readings),
             morph_spans: false,
+            language: None,
+            grammar_id: None,
         }
     }
 
