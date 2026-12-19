@@ -5,7 +5,6 @@ use serde_json::Value;
 
 use crate::bounds::{Bounds, CancelState};
 use crate::ops::ServiceOp;
-use crate::session::Session;
 
 pub use crate::ops::registry::{AnswerBody, Op};
 
@@ -76,7 +75,7 @@ impl ServiceOp for CancelRequest {
 
     fn dispatch(
         self,
-        _session: &Session,
+        _session: &crate::session::Session,
         _bounds: &Bounds,
     ) -> Result<(usize, AnswerBody), ErrorBody> {
         unreachable!("cancel is answered before bounded dispatch")
@@ -391,7 +390,7 @@ pub enum ErrorCode {
     Internal,
 }
 
-/// Per-word bounds. On a [`Session`] they are the ceilings the adapter's flags set; on a request they
+/// Per-word bounds. On a [`Session`](crate::Session) they are the ceilings the adapter's flags set; on a request they
 /// narrow those ceilings for that request. Every field is optional; absent means that bound is off (a session) or
 /// unchanged (a request).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
