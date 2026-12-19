@@ -8,7 +8,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::script::EncodingDefect;
 
-/// Unicode normalization applied to tokens before equivalence rewriting (never NFKC or NFKD).
+/// Unicode normalization applied to tokens before equivalence rewriting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
