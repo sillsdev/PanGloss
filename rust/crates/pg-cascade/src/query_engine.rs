@@ -1,0 +1,874 @@
+//! Scheduled execution of marked cascade queries over tokenized words.
+//!
+//! Coordinates `QueryBase` reuse, Phase 1 `M_agg` pre-filtering, `SET_TABLE_BYTES`-bounded
+//! `QuerySet` batching, and parallel wave building / block answering while keeping `wasm32`
+//! execution serial and unsafe-free.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use web_time::Instant;
+
+use super::budget::{Interrupt, InterruptReason};
+use super::layer::{NfaLayer, Token};
+use super::query::{
+    MarkSpec, MarkedQuery, QueryAnswer, QueryBase, QueryCaps, QueryReason, QuerySet,
+};
+
+/// Accounted table bytes a set of queries may hold before words run over it and the next set is built.
+pub const SET_TABLE_BYTES: u64 = 1 << 30;
+
+/// Minimum eligible non-skip passes before Phase 1 `M_agg` pre-filtering runs.
+pub const MAGG_MIN_QUERIES: usize = 4;
+
+/// Words a worker takes in one block between interrupt checks.
+pub const WORDS_PER_POLL: usize = 256;
+
+/// Configuration for `QueryEngine`.
+#[derive(Clone, Copy, Debug)]
+pub struct QueryEngineConfig {
+    pub caps: QueryCaps,
+    /// Worker threads for wave building and word answering; wasm32 always runs serial.
+    pub threads: usize,
+    /// Disables Phase 1 `M_agg` pre-filtering when true; intended for differential tests.
+    pub skip_magg: bool,
+}
+
+impl Default for QueryEngineConfig {
+    fn default() -> Self {
+        Self {
+            caps: QueryCaps::default(),
+            threads: 1,
+            skip_magg: false,
+        }
+    }
+}
+
+impl QueryEngineConfig {
+    /// Returns a config with `threads` clamped to at least `1`.
+    pub fn with_threads(mut self, threads: usize) -> Self {
+        self.threads = threads.max(1);
+        self
+    }
+
+    /// Overrides the query caps.
+    pub fn with_caps(mut self, caps: QueryCaps) -> Self {
+        self.caps = caps;
+        self
+    }
+
+    /// Enables or disables Phase 1 `M_agg` pre-filtering.
+    pub fn with_skip_magg(mut self, skip_magg: bool) -> Self {
+        self.skip_magg = skip_magg;
+        self
+    }
+}
+
+/// One pass of a query: a mark specification and a per-word mask of tokenized words that need it.
+#[derive(Clone, Debug)]
+pub struct QueryPass {
+    pub mark: MarkSpec,
+    /// Length must match the word slice; `true` selects a word for this pass.
+    pub needs: Vec<bool>,
+}
+
+/// A query's passes to execute on the main cascade layer stack.
+#[derive(Clone, Debug)]
+pub struct QueryTask {
+    pub passes: Vec<QueryPass>,
+}
+
+/// Borrowed descriptor of one pass targeting a `QueryState` slot.
+#[derive(Clone, Copy, Debug)]
+pub struct FullPassJob<'a> {
+    pub query_index: usize,
+    pub pass_index: usize,
+    pub mark: &'a MarkSpec,
+    pub needs: &'a [bool],
+}
+
+/// Accumulated results and counters for one query across its passes.
+#[derive(Clone, Debug)]
+pub struct QueryState {
+    pub answers: Vec<Option<QueryAnswer>>,
+    pub pass_counts: Vec<[u64; 3]>,
+    pub pass_refusals: Vec<Option<QueryReason>>,
+    pub finished_passes: usize,
+    pub build_seconds: f64,
+    pub run_seconds: f64,
+    pub carriers: usize,
+    pub preimages: u64,
+    pub cycle_skips: u64,
+    pub table_bytes: u64,
+}
+
+impl QueryState {
+    /// Initializes an empty result state for `word_count` words and `pass_count` passes.
+    pub fn new(word_count: usize, pass_count: usize) -> Self {
+        Self {
+            answers: vec![None; word_count],
+            pass_counts: vec![[0; 3]; pass_count],
+            pass_refusals: vec![None; pass_count],
+            finished_passes: 0,
+            build_seconds: 0.0,
+            run_seconds: 0.0,
+            carriers: 0,
+            preimages: 0,
+            cycle_skips: 0,
+            table_bytes: 0,
+        }
+    }
+
+    /// The first pass-level refusal code, if any pass could not be built or read.
+    pub fn first_refusal(&self) -> Option<QueryReason> {
+        self.pass_refusals.iter().flatten().copied().next()
+    }
+}
+
+/// Result of running a batch of `QueryTask`s via `QueryEngine::run`.
+#[derive(Clone, Debug)]
+pub struct QueryOutcome {
+    pub queries: Vec<QueryState>,
+    pub stopped: Option<InterruptReason>,
+}
+
+/// Pure-cascade query execution engine.
+pub struct QueryEngine;
+
+impl QueryEngine {
+    /// Executes every pass of `tasks` over `layers` and tokenized `words`.
+    pub fn run(
+        layers: &[NfaLayer],
+        words: &[Option<&[Token]>],
+        tasks: &[QueryTask],
+        plain_no: &[bool],
+        config: QueryEngineConfig,
+        interrupt: &Interrupt,
+    ) -> QueryOutcome {
+        let mut states: Vec<QueryState> = tasks
+            .iter()
+            .map(|task| QueryState::new(words.len(), task.passes.len()))
+            .collect();
+        let jobs: Vec<FullPassJob<'_>> = tasks
+            .iter()
+            .enumerate()
+            .flat_map(|(query_index, task)| {
+                task.passes
+                    .iter()
+                    .enumerate()
+                    .map(move |(pass_index, pass)| FullPassJob {
+                        query_index,
+                        pass_index,
+                        mark: &pass.mark,
+                        needs: &pass.needs,
+                    })
+            })
+            .collect();
+        let stopped = Self::run_full_passes(
+            layers,
+            &jobs,
+            &mut states,
+            words,
+            plain_no,
+            config,
+            interrupt,
+        )
+        .err();
+        QueryOutcome {
+            queries: states,
+            stopped,
+        }
+    }
+
+    /// Executes one pass over a dedicated `layers` stack (for example a restricted-lexicon stack)
+    /// and merges its answers and counters into `states[job.query_index]` at `job.pass_index`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_pass_on_stack(
+        layers: &[NfaLayer],
+        caps: QueryCaps,
+        job: FullPassJob<'_>,
+        states: &mut [QueryState],
+        words: &[Option<&[Token]>],
+        plain_no: &[bool],
+        threads: usize,
+        interrupt: &Interrupt,
+    ) -> Result<(), InterruptReason> {
+        let started = Instant::now();
+        let base = QueryBase::new(layers, caps, interrupt)?;
+        let member = base.build_query(job.mark, interrupt)?;
+        let set = base.build_set(vec![member]);
+        let build = started.elapsed().as_secs_f64();
+        let p2 = Phase2Job {
+            job,
+            needs_override: None,
+        };
+        run_members(
+            set,
+            &[p2],
+            build,
+            states,
+            words,
+            plain_no,
+            threads,
+            interrupt,
+        )
+    }
+
+    /// Executes `jobs` over one shared `layers` stack using `M_agg` pre-filtering and
+    /// `SET_TABLE_BYTES` batching, writing results into `states`.
+    pub fn run_full_passes(
+        layers: &[NfaLayer],
+        jobs: &[FullPassJob<'_>],
+        states: &mut [QueryState],
+        words: &[Option<&[Token]>],
+        plain_no: &[bool],
+        config: QueryEngineConfig,
+        interrupt: &Interrupt,
+    ) -> Result<(), InterruptReason> {
+        if jobs.is_empty() {
+            return Ok(());
+        }
+        let base_started = Instant::now();
+        let base = QueryBase::new(layers, config.caps, interrupt)?;
+        let mut build = base_started.elapsed().as_secs_f64();
+        let agg_eligible: Vec<bool> = jobs.iter().map(|j| is_agg_eligible(j.mark)).collect();
+        let agg_count = agg_eligible.iter().filter(|&&e| e).count();
+        let agg_outcome = if !config.skip_magg && agg_count >= MAGG_MIN_QUERIES {
+            run_magg_phase(
+                &base,
+                jobs,
+                &agg_eligible,
+                words,
+                plain_no,
+                config.threads,
+                interrupt,
+            )?
+        } else {
+            AggOutcome::Fallback
+        };
+        let mut phase2_jobs = prepare_phase2_jobs(jobs, &agg_eligible, agg_outcome, states, words);
+        if phase2_jobs.is_empty() {
+            return Ok(());
+        }
+        let mut members = Vec::new();
+        let mut batch_jobs: Vec<Phase2Job<'_>> = Vec::new();
+        let mut bytes = 0u64;
+        if cfg!(target_arch = "wasm32") || config.threads <= 1 || phase2_jobs.len() <= 1 {
+            for p2job in phase2_jobs {
+                let started = Instant::now();
+                let member = base.build_query(p2job.job.mark, interrupt)?;
+                build += started.elapsed().as_secs_f64();
+                bytes += member.table_bytes();
+                members.push(member);
+                batch_jobs.push(p2job);
+                if bytes >= SET_TABLE_BYTES {
+                    let started = Instant::now();
+                    let set = base.build_set(std::mem::take(&mut members));
+                    build += started.elapsed().as_secs_f64();
+                    run_members(
+                        set,
+                        &std::mem::take(&mut batch_jobs),
+                        build,
+                        states,
+                        words,
+                        plain_no,
+                        config.threads,
+                        interrupt,
+                    )?;
+                    (bytes, build) = (0, 0.0);
+                }
+            }
+        } else {
+            let mut pos = 0usize;
+            while pos < phase2_jobs.len() {
+                let started = Instant::now();
+                let wave = build_wave(&base, &phase2_jobs, pos, bytes, config.threads, interrupt)?;
+                build += started.elapsed().as_secs_f64();
+                let wave_len = wave.len();
+                for (offset, member) in wave.into_iter().enumerate() {
+                    let idx = pos + offset;
+                    bytes += member.table_bytes();
+                    members.push(member);
+                    batch_jobs.push(Phase2Job {
+                        job: phase2_jobs[idx].job,
+                        needs_override: std::mem::take(&mut phase2_jobs[idx].needs_override),
+                    });
+                    if bytes >= SET_TABLE_BYTES {
+                        let started = Instant::now();
+                        let set = base.build_set(std::mem::take(&mut members));
+                        build += started.elapsed().as_secs_f64();
+                        run_members(
+                            set,
+                            &std::mem::take(&mut batch_jobs),
+                            build,
+                            states,
+                            words,
+                            plain_no,
+                            config.threads,
+                            interrupt,
+                        )?;
+                        (bytes, build) = (0, 0.0);
+                    }
+                }
+                pos += wave_len;
+            }
+        }
+        if !batch_jobs.is_empty() {
+            let started = Instant::now();
+            let set = base.build_set(members);
+            build += started.elapsed().as_secs_f64();
+            run_members(
+                set,
+                &batch_jobs,
+                build,
+                states,
+                words,
+                plain_no,
+                config.threads,
+                interrupt,
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// A Phase 2 job with an optional `M_agg`-filtered per-word mask.
+struct Phase2Job<'a> {
+    job: FullPassJob<'a>,
+    needs_override: Option<Vec<bool>>,
+}
+
+/// Result of Phase 1 (`M_agg`) over the union of eligible non-skip marks.
+enum AggOutcome {
+    Fallback,
+    Screened {
+        survived: Vec<bool>,
+        agg_seconds: f64,
+    },
+}
+
+fn is_agg_eligible(mark: &MarkSpec) -> bool {
+    mark.changed_layers.is_empty() && (!mark.tags.is_empty() || mark.any_nonhead)
+}
+
+/// Phase 1: runs one unioned `MarkSpec` (`M_agg`) over non-skip queries so `No` words skip Phase 2.
+fn run_magg_phase(
+    base: &QueryBase<'_>,
+    jobs: &[FullPassJob<'_>],
+    agg_eligible: &[bool],
+    words: &[Option<&[Token]>],
+    plain_no: &[bool],
+    threads: usize,
+    interrupt: &Interrupt,
+) -> Result<AggOutcome, InterruptReason> {
+    let mut agg_needs = vec![false; words.len()];
+    for (job, &eligible) in jobs.iter().zip(agg_eligible) {
+        if !eligible {
+            continue;
+        }
+        for (i, &need) in job.needs.iter().enumerate() {
+            if need && words[i].is_some() && !plain_no.get(i).copied().unwrap_or(false) {
+                agg_needs[i] = true;
+            }
+        }
+    }
+    if !agg_needs.iter().any(|&n| n) {
+        if let Some(reason) = interrupt.why() {
+            return Err(reason);
+        }
+        return Ok(AggOutcome::Screened {
+            survived: vec![false; words.len()],
+            agg_seconds: 0.0,
+        });
+    }
+    let mut agg_spec = MarkSpec::default();
+    for (job, &eligible) in jobs.iter().zip(agg_eligible) {
+        if !eligible {
+            continue;
+        }
+        agg_spec.tags.extend(job.mark.tags.iter().copied());
+        agg_spec.any_nonhead |= job.mark.any_nonhead;
+    }
+    let started = Instant::now();
+    let m_agg = base.build_query(&agg_spec, interrupt)?;
+    if m_agg.is_refused() {
+        return Ok(AggOutcome::Fallback);
+    }
+    if m_agg.carriers() == 0 {
+        return Ok(AggOutcome::Screened {
+            survived: vec![false; words.len()],
+            agg_seconds: started.elapsed().as_secs_f64(),
+        });
+    }
+    let mut agg_set = base.build_set(vec![m_agg]);
+    let mut survived = vec![false; words.len()];
+    answer_blocks(
+        &mut agg_set,
+        &[&agg_needs],
+        words,
+        plain_no,
+        threads,
+        interrupt,
+        |start, block| {
+            for (offset, answers) in block.into_iter().enumerate() {
+                let Some(answers) = answers else { continue };
+                if let Some(a) = answers[0] {
+                    survived[start + offset] = !matches!(a, QueryAnswer::No);
+                }
+            }
+        },
+    )?;
+    Ok(AggOutcome::Screened {
+        survived,
+        agg_seconds: started.elapsed().as_secs_f64(),
+    })
+}
+
+/// Filters Phase 2 jobs by Phase 1 survivors, recording `No` for eliminated words.
+fn prepare_phase2_jobs<'a>(
+    jobs: &[FullPassJob<'a>],
+    agg_eligible: &[bool],
+    outcome: AggOutcome,
+    states: &mut [QueryState],
+    words: &[Option<&[Token]>],
+) -> Vec<Phase2Job<'a>> {
+    let AggOutcome::Screened {
+        survived,
+        agg_seconds,
+    } = outcome
+    else {
+        return jobs
+            .iter()
+            .copied()
+            .map(|job| Phase2Job {
+                job,
+                needs_override: None,
+            })
+            .collect();
+    };
+    let agg_count = agg_eligible.iter().filter(|&&e| e).count().max(1);
+    let agg_share = agg_seconds / agg_count as f64;
+    let mut phase2 = Vec::with_capacity(jobs.len());
+    for (&job, &eligible) in jobs.iter().zip(agg_eligible) {
+        if !eligible {
+            phase2.push(Phase2Job {
+                job,
+                needs_override: None,
+            });
+            continue;
+        }
+        let state = &mut states[job.query_index];
+        state.run_seconds += agg_share;
+        let mut any_survived = false;
+        let mut filtered = vec![false; words.len()];
+        for (i, word) in words.iter().enumerate() {
+            if word.is_some() && job.needs[i] {
+                if survived[i] {
+                    filtered[i] = true;
+                    any_survived = true;
+                } else {
+                    state.pass_counts[job.pass_index][1] += 1;
+                    state.answers[i] = Some(match state.answers[i] {
+                        Some(prev) => prev.or(QueryAnswer::No),
+                        None => QueryAnswer::No,
+                    });
+                }
+            }
+        }
+        if any_survived {
+            phase2.push(Phase2Job {
+                job,
+                needs_override: Some(filtered),
+            });
+        } else {
+            state.finished_passes += 1;
+        }
+    }
+    phase2
+}
+
+/// Builds a bounded-byte wave of marked queries from `jobs[pos..]` across `threads` workers.
+#[cfg(not(target_arch = "wasm32"))]
+fn build_wave(
+    base: &QueryBase<'_>,
+    jobs: &[Phase2Job<'_>],
+    pos: usize,
+    initial_bytes: u64,
+    threads: usize,
+    interrupt: &Interrupt,
+) -> Result<Vec<MarkedQuery>, InterruptReason> {
+    use std::sync::atomic::AtomicU64;
+    let workers = threads.min(jobs.len() - pos);
+    let next = AtomicUsize::new(pos);
+    let claimed_bytes = AtomicU64::new(initial_bytes);
+    let results: Vec<Result<Vec<(usize, MarkedQuery)>, InterruptReason>> =
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    let (next, claimed_bytes) = (&next, &claimed_bytes);
+                    scope.spawn(move || {
+                        let mut mine = Vec::new();
+                        loop {
+                            if let Some(reason) = interrupt.why() {
+                                return Err(reason);
+                            }
+                            if claimed_bytes.load(Ordering::Relaxed) >= SET_TABLE_BYTES {
+                                break;
+                            }
+                            let idx = next.fetch_add(1, Ordering::Relaxed);
+                            if idx >= jobs.len() {
+                                break;
+                            }
+                            let member = base.build_query(jobs[idx].job.mark, interrupt)?;
+                            claimed_bytes.fetch_add(member.table_bytes(), Ordering::Relaxed);
+                            mine.push((idx, member));
+                        }
+                        Ok(mine)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                })
+                .collect()
+        });
+    let mut wave = Vec::new();
+    for res in results {
+        wave.extend(res?);
+    }
+    wave.sort_by_key(|(idx, _)| *idx);
+    Ok(wave.into_iter().map(|(_, m)| m).collect())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn build_wave(
+    _base: &QueryBase<'_>,
+    _jobs: &[Phase2Job<'_>],
+    _pos: usize,
+    _initial_bytes: u64,
+    _threads: usize,
+    _interrupt: &Interrupt,
+) -> Result<Vec<MarkedQuery>, InterruptReason> {
+    unreachable!("wasm32 takes the serial build loop")
+}
+
+/// One word's answers, per job of the set; `None` when no job needs the word.
+type WordAnswers = Option<Vec<Option<QueryAnswer>>>;
+
+/// Answers `words[range]` on `set`, stopping with the reason when `interrupt` fires.
+fn answer_words(
+    set: &mut QuerySet,
+    needs: &[&[bool]],
+    words: &[Option<&[Token]>],
+    plain_no: &[bool],
+    range: std::ops::Range<usize>,
+    interrupt: &Interrupt,
+) -> Result<Vec<WordAnswers>, InterruptReason> {
+    if let Some(reason) = interrupt.why() {
+        return Err(reason);
+    }
+    let mut wanted = vec![false; needs.len()];
+    Ok(range
+        .map(|i| {
+            let tokens = words[i]?;
+            let mut any = false;
+            for (w, n) in wanted.iter_mut().zip(needs) {
+                *w = n[i];
+                any |= *w;
+            }
+            let skip_no = plain_no.get(i).copied().unwrap_or(false);
+            any.then(|| set.answer_masked(tokens, |m| wanted[m], skip_no))
+        })
+        .collect())
+}
+
+/// Records one block of answers from `start` into `states`.
+fn record(
+    states: &mut [QueryState],
+    jobs: &[FullPassJob<'_>],
+    start: usize,
+    block: Vec<WordAnswers>,
+) {
+    for (offset, answers) in block.into_iter().enumerate() {
+        let Some(answers) = answers else { continue };
+        let i = start + offset;
+        for (job, answer) in jobs.iter().zip(answers) {
+            let Some(a) = answer else { continue };
+            let state = &mut states[job.query_index];
+            state.pass_counts[job.pass_index][match a {
+                QueryAnswer::Maybe => 0,
+                QueryAnswer::No => 1,
+                QueryAnswer::Undecided(_) => 2,
+            }] += 1;
+            state.answers[i] = Some(match state.answers[i] {
+                Some(prev) => prev.or(a),
+                None => a,
+            });
+        }
+    }
+}
+
+/// Answers every word on up to `threads` workers, handing each block to `on_block` as it arrives.
+fn answer_blocks(
+    set: &mut QuerySet,
+    needs: &[&[bool]],
+    words: &[Option<&[Token]>],
+    plain_no: &[bool],
+    threads: usize,
+    interrupt: &Interrupt,
+    mut on_block: impl FnMut(usize, Vec<WordAnswers>),
+) -> Result<(), InterruptReason> {
+    let len = words.len();
+    let blocks = len.div_ceil(WORDS_PER_POLL);
+    let range = |block: usize| block * WORDS_PER_POLL..((block + 1) * WORDS_PER_POLL).min(len);
+    let workers = if cfg!(target_arch = "wasm32") {
+        1
+    } else {
+        threads.min(blocks)
+    };
+    if workers <= 1 {
+        for block in 0..blocks {
+            let range = range(block);
+            let start = range.start;
+            let answers = answer_words(set, needs, words, plain_no, range, interrupt)?;
+            on_block(start, answers);
+        }
+        return Ok(());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let next = AtomicUsize::new(0);
+        let (sender, receiver) = std::sync::mpsc::channel::<(usize, Vec<WordAnswers>)>();
+        let done: Vec<(QuerySet, Option<InterruptReason>)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    let mut fork = set.fork();
+                    let (next, sender) = (&next, sender.clone());
+                    scope.spawn(move || {
+                        let mut stopped = None;
+                        loop {
+                            let block = next.fetch_add(1, Ordering::Relaxed);
+                            if block >= blocks {
+                                break;
+                            }
+                            let range = range(block);
+                            let start = range.start;
+                            match answer_words(&mut fork, needs, words, plain_no, range, interrupt)
+                            {
+                                Ok(answers) => {
+                                    if sender.send((start, answers)).is_err() {
+                                        break;
+                                    }
+                                }
+                                Err(reason) => {
+                                    stopped = Some(reason);
+                                    break;
+                                }
+                            }
+                        }
+                        (fork, stopped)
+                    })
+                })
+                .collect();
+            drop(sender);
+            for (start, answers) in receiver {
+                on_block(start, answers);
+            }
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                })
+                .collect()
+        });
+        let mut stopped = None;
+        for (fork, why) in done {
+            set.absorb(&fork);
+            stopped = stopped.or(why);
+        }
+        stopped.map_or(Ok(()), Err)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (AtomicUsize::new(0), Ordering::Relaxed);
+        unreachable!("wasm32 always runs serial above")
+    }
+}
+
+/// Runs words over `set` for `jobs`, recording each member's answers and counters into `states`.
+#[allow(clippy::too_many_arguments)]
+fn run_members(
+    mut set: QuerySet,
+    jobs: &[Phase2Job<'_>],
+    build: f64,
+    states: &mut [QueryState],
+    words: &[Option<&[Token]>],
+    plain_no: &[bool],
+    threads: usize,
+    interrupt: &Interrupt,
+) -> Result<(), InterruptReason> {
+    let started = Instant::now();
+    let needs_refs: Vec<&[bool]> = jobs
+        .iter()
+        .map(|p2| p2.needs_override.as_deref().unwrap_or(p2.job.needs))
+        .collect();
+    let plain_jobs: Vec<FullPassJob<'_>> = jobs.iter().map(|p2| p2.job).collect();
+    answer_blocks(
+        &mut set,
+        &needs_refs,
+        words,
+        plain_no,
+        threads,
+        interrupt,
+        |start, answers| record(states, &plain_jobs, start, answers),
+    )?;
+    let run_seconds = started.elapsed().as_secs_f64();
+    let share = 1.0 / jobs.len().max(1) as f64;
+    for (m, p2) in jobs.iter().enumerate() {
+        let state = &mut states[p2.job.query_index];
+        let member = set.member(m);
+        let stats = member.stats();
+        state.pass_refusals[p2.job.pass_index] = member.refusal();
+        state.carriers += member.carriers();
+        state.preimages += stats.preimages;
+        state.cycle_skips += stats.cycle_skips;
+        state.table_bytes += stats.table_bytes;
+        state.run_seconds += run_seconds * share;
+        state.build_seconds += build * share;
+        state.finished_passes += 1;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use rustc_hash::FxHashSet;
+
+    use super::*;
+    use crate::budget::BuildMeter;
+    use crate::layer::{Input, NfaBuilder, Output, Tag};
+
+    fn test_layers() -> Vec<NfaLayer> {
+        let mut meter = BuildMeter::default_limits();
+        let mut b = NfaBuilder::new("lex", 4, &mut meter);
+        let s0 = b.add_state(false).unwrap();
+        let s1 = b.add_state(false).unwrap();
+        let s2 = b.add_state(true).unwrap();
+        let s3 = b.add_state(true).unwrap();
+        b.set_start(s0);
+        // Path 1: token 0 tagged root(10) then token 1 -> accepts "0,1"
+        b.add_arc(
+            s0,
+            Input::Tok(0),
+            Output::Tok(0),
+            s1,
+            &[Tag::root(10)],
+            0,
+            0,
+        )
+        .unwrap();
+        b.add_arc(s1, Input::Tok(1), Output::Tok(1), s2, &[], 0, 0)
+            .unwrap();
+        // Path 2: token 2 tagged root(20) -> accepts "2"
+        b.add_arc(
+            s0,
+            Input::Tok(2),
+            Output::Tok(2),
+            s3,
+            &[Tag::root(20)],
+            0,
+            0,
+        )
+        .unwrap();
+        vec![b.finish()]
+    }
+
+    fn tag_mark(tag: u32) -> MarkSpec {
+        let mut tags = FxHashSet::default();
+        tags.insert(Tag::root(tag));
+        MarkSpec {
+            tags,
+            any_nonhead: false,
+            changed_layers: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn magg_pre_filter_matches_direct_execution_across_threads() {
+        let layers = test_layers();
+        let w0 = [0u32, 1];
+        let w1 = [2u32];
+        let w2 = [3u32];
+        let words = [Some(&w0[..]), Some(&w1[..]), None, Some(&w2[..])];
+        let plain_no = [false, false, false, true];
+        let needs = vec![true; words.len()];
+        // Five eligible passes triggers Phase 1 M_agg (>= MAGG_MIN_QUERIES).
+        let tasks: Vec<QueryTask> = [10, 20, 30, 10, 20]
+            .into_iter()
+            .map(|t| QueryTask {
+                passes: vec![QueryPass {
+                    mark: tag_mark(t),
+                    needs: needs.clone(),
+                }],
+            })
+            .collect();
+
+        let direct = QueryEngine::run(
+            &layers,
+            &words,
+            &tasks,
+            &plain_no,
+            QueryEngineConfig::default().with_skip_magg(true),
+            &Interrupt::never(),
+        );
+        assert!(direct.stopped.is_none());
+
+        for threads in [1, 2] {
+            let magg = QueryEngine::run(
+                &layers,
+                &words,
+                &tasks,
+                &plain_no,
+                QueryEngineConfig::default().with_threads(threads),
+                &Interrupt::never(),
+            );
+            assert!(magg.stopped.is_none());
+            for (got, want) in magg.queries.iter().zip(&direct.queries) {
+                assert_eq!(got.answers, want.answers, "threads={threads}");
+                assert_eq!(got.pass_counts, want.pass_counts, "threads={threads}");
+                assert_eq!(got.finished_passes, 1);
+            }
+        }
+        assert_eq!(direct.queries[0].answers[0], Some(QueryAnswer::Maybe));
+        assert_eq!(direct.queries[0].answers[1], Some(QueryAnswer::No));
+        assert_eq!(direct.queries[0].answers[2], None);
+        assert_eq!(direct.queries[0].answers[3], Some(QueryAnswer::No));
+    }
+
+    #[test]
+    fn interrupted_run_reports_stop_reason() {
+        let layers = test_layers();
+        let w0 = [0u32, 1];
+        let words = [Some(&w0[..])];
+        let tasks = vec![QueryTask {
+            passes: vec![QueryPass {
+                mark: tag_mark(10),
+                needs: vec![true],
+            }],
+        }];
+        let stop = Interrupt::from_poll(|| Some(InterruptReason::Cancelled));
+        let outcome = QueryEngine::run(
+            &layers,
+            &words,
+            &tasks,
+            &[false],
+            QueryEngineConfig::default(),
+            &stop,
+        );
+        assert_eq!(outcome.stopped, Some(InterruptReason::Cancelled));
+        assert_eq!(outcome.queries[0].finished_passes, 0);
+    }
+}
