@@ -5,6 +5,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 description = "Owned process-tree containment for PanGloss compile workers"
+autotests = false
+
+[[test]]
+name = "all"
+path = "tests/harnesses/all.rs"
 
 [dependencies]
 

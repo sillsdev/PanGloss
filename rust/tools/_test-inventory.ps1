@@ -202,6 +202,18 @@ function Get-TestSourceCrateSpecs {
         )
     }
     @{
+        Name = 'pg-analyzer'
+        PackageRoot = Join-Path $repoRoot 'rust\crates\pg-analyzer'
+        MinTargets = 1
+        MaxTargets = 1
+        ExpectedSourceNames = @(
+            'analyze_text.rs'
+            'dictionary_packs.rs'
+            'language_detection.rs'
+            'wordmaker_parity.rs'
+        )
+    }
+    @{
         Name = 'pg-assess'
         PackageRoot = Join-Path $repoRoot 'rust\crates\pg-assess'
         MinTargets = 1
@@ -297,6 +309,32 @@ function Get-TestSourceCrateSpecs {
         )
     }
     @{
+        Name = 'pg-facts'
+        PackageRoot = Join-Path $repoRoot 'rust\crates\pg-facts'
+        MinTargets = 1
+        MaxTargets = 1
+        ExpectedSourceNames = @(
+            'adhoc_facts.rs'
+            'authored_facts.rs'
+            'complex_form_facts.rs'
+            'compound_facts.rs'
+            'environment_facts.rs'
+            'environment_side_facts.rs'
+            'format_doc_parity.rs'
+            'gate_facts.rs'
+            'object_state_facts.rs'
+            'process_allomorph_facts.rs'
+            'publication_facts.rs'
+            'rule_facts.rs'
+            'schema_facts.rs'
+            'statement_reference_facts.rs'
+            'stats_facts.rs'
+            'stem_name_facts.rs'
+            'template_facts.rs'
+            'uppercase_guid_facts.rs'
+        )
+    }
+    @{
         Name = 'pg-ffi'
         PackageRoot = Join-Path $repoRoot 'rust\crates\pg-ffi'
         MinTargets = 1
@@ -343,6 +381,16 @@ function Get-TestSourceCrateSpecs {
             'named_strata_move_rule.rs'
             'p5_closure_property.rs'
             'process_allomorph_inflection_classes.rs'
+        )
+    }
+    @{
+        Name = 'pg-keyboard'
+        PackageRoot = Join-Path $repoRoot 'rust\crates\pg-keyboard'
+        MinTargets = 1
+        MaxTargets = 1
+        ExpectedSourceNames = @(
+            'kmx.rs'
+            'tables.rs'
         )
     }
     @{
@@ -400,6 +448,27 @@ function Get-TestSourceCrateSpecs {
             'transcripts.rs'
             'verdict.rs'
             'word_lists.rs'
+        )
+    }
+    @{
+        Name = 'pg-wasm'
+        PackageRoot = Join-Path $repoRoot 'rust\crates\pg-wasm'
+        MinTargets = 1
+        MaxTargets = 1
+        ExpectedSourceNames = @(
+            'mpr_allocation.rs'
+            'service_transcripts.rs'
+            'wasm_excludes_compiler.rs'
+        )
+    }
+    @{
+        Name = 'pg-worker-containment'
+        PackageRoot = Join-Path $repoRoot 'rust\crates\pg-worker-containment'
+        MinTargets = 1
+        MaxTargets = 1
+        ExpectedSourceNames = @(
+            'linux_containment.rs'
+            'windows_containment.rs'
         )
     }
 )
