@@ -276,12 +276,13 @@ impl SpellingMarks {
         language: Option<&str>,
         word: &str,
         lower_too: bool,
+        case_locale: Option<&str>,
     ) -> Option<(SpellingMark, bool)> {
         let overlay = self.overlay_of(language)?;
         if let Some(mark) = overlay.mark_of(word) {
             return Some((mark, false));
         }
-        let lower = word.to_lowercase();
+        let lower = crate::text_policy::rewrite::lowercase_for_locale(word, case_locale);
         if lower_too && lower != word {
             return overlay.mark_of(&lower).map(|mark| (mark, true));
         }

@@ -27,6 +27,7 @@ fn synthetic_manifest(
         license: None::<LicenseDeclaration>,
         created_by: "synthetic-test-builder".to_string(),
         created_at: "2026-07-25T00:00:00Z".to_string(),
+        text_policy: None,
         signature: None,
     }
 }

@@ -43,6 +43,7 @@ mod spelling_overlay;
 pub mod stop;
 mod suggest_cache;
 pub mod suggest_weights;
+pub mod text_policy;
 mod toml_doc;
 pub mod trace_render;
 pub mod verdict;
@@ -76,6 +77,13 @@ pub use spelling_marks::{
 };
 pub use spelling_overlay::SpellingMark;
 pub use stop::StopReason;
+pub use text_policy::{
+    ContactLanguagesPolicy, ContactLanguagesProvenance, EffectiveTextPolicy, EquivalenceRule,
+    NormalizationPolicy, NormalizationProvenance, PackPolicyInfo, PackPolicyProvenance,
+    PolicyCasePolicy, PolicyOrigin, SegmentationPolicy, SegmentationProvenance, TextPolicyDelta,
+    TextPolicyProvenance, TextPolicySnapshot, UnicodeNormalizationPolicy, MAX_EQUIVALENCES,
+    MAX_LIST_ENTRIES, MAX_TEXT_POLICY_BYTES, TEXT_POLICY_FORMAT,
+};
 pub use verdict::{OfficialOutcome, Status, WordVerdict};
 pub use word_lists::{WordListsDocument, WORD_LISTS_FORMAT};
 
@@ -192,6 +200,8 @@ pub fn handle_framed(
             Op::Check(check) => {
                 ops::check::run(session, &check, bounds).map(|body| (0, AnswerBody::Check(body)))
             }
+            Op::Classify(classify) => ops::classify::run(session, &classify, bounds)
+                .map(|body| (0, AnswerBody::Classify(body))),
             Op::Suggest(suggest) => ops::suggest::run(session, &suggest, bounds)
                 .map(|body| (0, AnswerBody::Suggest(body))),
             Op::Templates(templates) => {
@@ -222,6 +232,8 @@ pub fn handle_framed(
             }
             Op::WordLists(lists) => ops::word_lists::run(session, &lists, bounds)
                 .map(|body| (0, AnswerBody::WordLists(body))),
+            Op::TextPolicy(tp) => ops::text_policy::run(session, &tp, bounds)
+                .map(|answer| (0, AnswerBody::TextPolicy(Box::new(answer)))),
             Op::MorphemeStats(stats) => {
                 let slot = session
                     .resolve_grammar(stats.language.as_deref(), stats.grammar_id.as_deref())?;
@@ -296,6 +308,7 @@ fn bounded<T>(
     let bounds = Bounds::of_session(session, limits, work_ceiling, ctx.cancel)?
         .with_marks(ctx.marks)
         .with_lists(session.word_lists())
+        .with_text_policy(session.text_policy())
         .with_partial(sink);
     match catch_unwind(AssertUnwindSafe(|| op(&bounds))) {
         Ok(result) => result,

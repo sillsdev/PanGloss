@@ -15,7 +15,7 @@ const MAX_EVIDENCE_BYTES: usize = 64;
 /// [`NonWordRules::built_in_defaults`] provides the starter non-word preset.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(default, deny_unknown_fields)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct NonWordRules {
     /// Matches tokens with zero Unicode letters (`is_alphabetic() && !is_combining_mark() && !is_numeric()`).
     ///
@@ -167,9 +167,6 @@ pub fn match_non_word(token: &str, rules: &NonWordRules) -> Option<NonWordMatch>
     if token.is_empty() || !rules.any_enabled() {
         return None;
     }
-    if rules.no_letter && !token.chars().any(is_unicode_letter) {
-        return Some(whole_token_match(NonWordRuleId::NoLetter, token));
-    }
     if rules.urls && matches_url(token) {
         return Some(whole_token_match(NonWordRuleId::Urls, token));
     }
@@ -184,6 +181,9 @@ pub fn match_non_word(token: &str, rules: &NonWordRules) -> Option<NonWordMatch>
     }
     if rules.paths_and_dates && matches_path_or_date(token) {
         return Some(whole_token_match(NonWordRuleId::PathsAndDates, token));
+    }
+    if rules.no_letter && !token.chars().any(is_unicode_letter) {
+        return Some(whole_token_match(NonWordRuleId::NoLetter, token));
     }
     if rules.emoji_mixed {
         if let Some((char_index, offset, ch)) = find_emoji_mixed(token) {
@@ -239,6 +239,7 @@ pub fn match_non_word(token: &str, rules: &NonWordRules) -> Option<NonWordMatch>
     None
 }
 
+#[inline(never)]
 fn whole_token_match(rule_id: NonWordRuleId, token: &str) -> NonWordMatch {
     NonWordMatch {
         rule_id,
@@ -329,7 +330,12 @@ fn matches_email(token: &str) -> bool {
         label_count += 1;
         last_label = label;
     }
-    label_count >= 2 && last_label.len() >= 2 && last_label.bytes().all(|b| b.is_ascii_alphabetic())
+    let valid_tld = (last_label.len() >= 2 && last_label.bytes().all(|b| b.is_ascii_alphabetic()))
+        || (starts_with_ascii_ci(last_label, "xn--")
+            && last_label.len() > 4
+            && !last_label.ends_with('-')
+            && last_label[4..].bytes().any(|b| b.is_ascii_alphanumeric()));
+    label_count >= 2 && valid_tld
 }
 
 fn matches_mention(token: &str) -> bool {
@@ -367,17 +373,38 @@ fn matches_path_or_date(token: &str) -> bool {
         }
     }
     let bytes = token.as_bytes();
-    if bytes.len() >= 4 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\' {
+    if bytes.len() >= 4
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+    {
         return token[3..].chars().any(|c| c != '/' && c != '\\');
     }
-    token.matches('/').count() >= 2 && token.split('/').filter(|s| !s.is_empty()).count() >= 2
+    let mut slashes = 0usize;
+    let mut parts = 0usize;
+    let mut in_part = false;
+    for &b in bytes {
+        if b == b'/' {
+            slashes += 1;
+            in_part = false;
+        } else if !in_part {
+            in_part = true;
+            parts += 1;
+        }
+    }
+    slashes >= 2 && parts >= 2
 }
 
 fn parse_ascii_digits(bytes: &[u8]) -> Option<u32> {
-    if !bytes.iter().all(u8::is_ascii_digit) {
+    if bytes.is_empty() {
         return None;
     }
-    std::str::from_utf8(bytes).ok()?.parse::<u32>().ok()
+    bytes.iter().try_fold(0u32, |acc, &b| {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        acc.checked_mul(10)?.checked_add(u32::from(b - b'0'))
+    })
 }
 
 fn days_in_month(year: u32, month: u32) -> u32 {
@@ -435,17 +462,17 @@ fn is_valid_date_or_time(token: &str) -> bool {
     false
 }
 
-fn find_emoji_mixed(token: &str) -> Option<(usize, usize, char)> {
+fn find_letter_plus(token: &str, pred: fn(char) -> bool) -> Option<(usize, usize, char)> {
     let mut has_letter = false;
-    let mut first_emoji: Option<(usize, usize, char)> = None;
+    let mut first_hit: Option<(usize, usize, char)> = None;
     for (char_index, (offset, ch)) in token.char_indices().enumerate() {
         if is_unicode_letter(ch) {
             has_letter = true;
-        } else if first_emoji.is_none() && is_emoji_symbol(ch) {
-            first_emoji = Some((char_index, offset, ch));
+        } else if first_hit.is_none() && pred(ch) {
+            first_hit = Some((char_index, offset, ch));
         }
         if has_letter {
-            if let Some(hit) = first_emoji {
+            if let Some(hit) = first_hit {
                 return Some(hit);
             }
         }
@@ -453,22 +480,12 @@ fn find_emoji_mixed(token: &str) -> Option<(usize, usize, char)> {
     None
 }
 
+fn find_emoji_mixed(token: &str) -> Option<(usize, usize, char)> {
+    find_letter_plus(token, is_emoji_symbol)
+}
+
 fn find_digit_mixed(token: &str) -> Option<(usize, usize, char)> {
-    let mut has_letter = false;
-    let mut first_digit: Option<(usize, usize, char)> = None;
-    for (char_index, (offset, ch)) in token.char_indices().enumerate() {
-        if is_unicode_letter(ch) {
-            has_letter = true;
-        } else if first_digit.is_none() && ch.is_numeric() {
-            first_digit = Some((char_index, offset, ch));
-        }
-        if has_letter {
-            if let Some(hit) = first_digit {
-                return Some(hit);
-            }
-        }
-    }
-    None
+    find_letter_plus(token, char::is_numeric)
 }
 
 fn find_snake_case(token: &str) -> Option<(usize, usize)> {

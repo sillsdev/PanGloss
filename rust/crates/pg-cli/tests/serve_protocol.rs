@@ -791,3 +791,85 @@ fn analyses_requests_that_cannot_be_answered_are_refused() {
     }
     assert!(server.finish().success());
 }
+
+#[test]
+fn serve_text_policy_flag_loads_workspace_policy_and_refuses_bad_files() {
+    let project = circumfix_project();
+    let dir = tempfile::tempdir().unwrap();
+    let policy_path = dir.path().join("policy.toml");
+    std::fs::write(
+        &policy_path,
+        "format = \"pangloss-text-policy/v1\"\n[non_word_rules]\nurls = true\n",
+    )
+    .unwrap();
+    let (mut server, ready) =
+        Server::start(&project, &["--text-policy", policy_path.to_str().unwrap()]);
+    assert!(ready["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c == "textPolicy"));
+    let got = server.ask(json!({"id": "tp", "op": "textPolicy"}));
+    assert_eq!(got["type"], "result", "{got}");
+    assert_eq!(got["hasWorkspaceOverride"], true);
+    assert_eq!(got["policy"]["nonWordRules"]["urls"], true);
+    assert_eq!(got["provenance"]["nonWordRules"]["urls"], "workspace");
+    assert_eq!(got["inputsStamp"], ready["inputsStamp"]);
+    assert!(server.finish().success());
+
+    let missing = dir.path().join("missing.toml");
+    let out = Command::new(BIN)
+        .args([
+            "serve",
+            "--project",
+            &project,
+            "--text-policy",
+            missing.to_str().unwrap(),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let fatal: Value = serde_json::from_str(
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(fatal["type"], "fatal");
+    assert_eq!(fatal["code"], "bad_request");
+}
+
+#[test]
+fn serve_classify_op_and_describe_capability() {
+    let project = circumfix_project();
+    let (mut server, ready) = Server::start(&project, &[]);
+    assert!(ready["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c == "classify"));
+    let got = server.ask(json!({
+        "id": "cl1",
+        "op": "classify",
+        "words": ["kati", "kati", "123"],
+        "includeSummary": true
+    }));
+    assert_eq!(got["type"], "result", "{got}");
+    assert_eq!(got["op"], "classify");
+    assert_eq!(got["complete"], true);
+    assert_eq!(got["inputsStamp"], ready["inputsStamp"]);
+    assert_eq!(got["results"].as_array().unwrap().len(), 3);
+    assert_eq!(got["summary"]["totalTokens"], 3);
+    assert_eq!(got["summary"]["totalTypes"], 2);
+    assert!(server.finish().success());
+
+    let out = Command::new(BIN).arg("--describe").output().unwrap();
+    assert!(out.status.success());
+    let desc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(desc["interfaces"]["serveOps"]["classify"].is_object());
+}

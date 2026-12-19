@@ -155,6 +155,9 @@ pub struct PackManifest {
     /// Free-form creation timestamp; this avoids a timestamp type dependency in the manifest
     /// schema.
     pub created_at: String,
+    /// Optional embedded `pangloss-text-policy/v1` TOML document (Layer 2 baseline for sessions).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_policy: Option<String>,
     /// Optional publisher signature. `None` means this pack is unsigned
     /// (`crate::signature::SignatureState::Unsigned`). Always the **last** field serialized so
     /// the "manifest excluding its signature value" bytes `crate::signature::sign`/

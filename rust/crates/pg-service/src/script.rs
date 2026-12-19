@@ -103,6 +103,11 @@ impl Analysis {
         self.foreign_letters > 0 && self.own_letters == 0 && !self.unmapped.is_empty()
     }
 
+    /// Whether the word mixes at least one inventory-script letter with at least one unswappable foreign letter.
+    pub(crate) fn is_mixed_script(&self) -> bool {
+        self.own_letters > 0 && !self.unmapped.is_empty()
+    }
+
     /// The repair, once the grammar has accepted the mapped word.
     pub(crate) fn into_fix(self) -> ScriptFix {
         ScriptFix {
@@ -135,6 +140,13 @@ fn is_real(script: Script) -> bool {
 
 fn scripts_of(c: char) -> impl Iterator<Item = Script> {
     c.script_extension().iter().filter(|s| is_real(*s))
+}
+
+pub(crate) fn scan_encoding_defects(text: &str) -> Vec<EncodingDefect> {
+    text.chars()
+        .enumerate()
+        .filter_map(|(at, c)| encoding_defect_at(at, c))
+        .collect()
 }
 
 fn encoding_defect_at(at: usize, c: char) -> Option<EncodingDefect> {
@@ -357,11 +369,7 @@ impl Inventory {
     pub(crate) fn analyse(&self, sent: &str) -> Analysis {
         let mut analysis = Analysis::default();
         if self.is_empty() {
-            analysis.encoding_defects = sent
-                .chars()
-                .enumerate()
-                .filter_map(|(at, c)| encoding_defect_at(at, c))
-                .collect();
+            analysis.encoding_defects = scan_encoding_defects(sent);
             analysis.mapped = sent.to_string();
             return analysis;
         }

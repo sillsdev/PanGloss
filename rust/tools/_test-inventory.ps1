@@ -374,6 +374,7 @@ function Get-TestSourceCrateSpecs {
         ExpectedSourceNames = @(
             'build_script_worktree.rs'
             'check.rs'
+            'classify.rs'
             'dependency_graph.rs'
             'dictionaries.rs'
             'document_stats.rs'
@@ -393,6 +394,7 @@ function Get-TestSourceCrateSpecs {
             'suggest_order_golden.rs'
             'suggest_weights.rs'
             'templates.rs'
+            'text_policy.rs'
             'transcripts.rs'
             'verdict.rs'
             'word_lists.rs'

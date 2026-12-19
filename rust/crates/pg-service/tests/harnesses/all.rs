@@ -3,6 +3,8 @@
 mod build_script_worktree;
 #[path = "../check.rs"]
 mod check;
+#[path = "../classify.rs"]
+mod classify;
 #[path = "../dependency_graph.rs"]
 mod dependency_graph;
 #[path = "../dictionaries.rs"]
@@ -42,6 +44,8 @@ mod suggest_order_golden;
 mod suggest_weights;
 #[path = "../templates.rs"]
 mod templates;
+#[path = "../text_policy.rs"]
+mod text_policy;
 #[path = "../transcripts.rs"]
 mod transcripts;
 #[path = "../verdict.rs"]

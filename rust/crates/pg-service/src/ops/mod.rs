@@ -1,6 +1,7 @@
 //! One module per op: its request struct, its answer struct and the function that runs it.
 
 pub mod check;
+pub mod classify;
 pub mod document_stats;
 pub mod effects;
 pub mod generate;
@@ -23,6 +24,7 @@ mod suggest_dictionary;
 mod suggest_screen;
 mod suggest_words;
 pub mod templates;
+pub mod text_policy;
 pub mod word_lists;
 
 #[cfg(test)]

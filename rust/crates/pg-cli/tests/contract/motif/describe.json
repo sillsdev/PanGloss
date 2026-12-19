@@ -584,6 +584,10 @@
                 {
                   "name": "--resource-profile",
                   "takes_value": true
+                },
+                {
+                  "name": "--text-policy",
+                  "takes_value": true
                 }
               ],
               "hidden": false,
@@ -1404,7 +1408,8 @@
                   "grammar",
                   "dictionary",
                   "fieldworks",
-                  "wordlist"
+                  "wordlist",
+                  "policy"
                 ],
                 "statuses": [
                   "accepted",
@@ -1421,6 +1426,71 @@
                   "cancelled"
                 ],
                 "suggestions": "none; a check never asks the parser to guess and carries no suggestions",
+                "version": 1
+              },
+              "classify": {
+                "buckets": [
+                  "accepted",
+                  "ignored",
+                  "non-word",
+                  "encoding-defect",
+                  "other-script",
+                  "wrong-script",
+                  "mixed-script",
+                  "out-of-inventory",
+                  "other-language",
+                  "likely-typo",
+                  "incomplete",
+                  "unknown"
+                ],
+                "casePolicies": [
+                  "written-then-lower",
+                  "exact"
+                ],
+                "defaults": {
+                  "includeSummary": false,
+                  "maxCandidates": 64,
+                  "maxResults": 5,
+                  "maxSimilarityWords": 500
+                },
+                "errors": [
+                  "bad_request",
+                  "internal"
+                ],
+                "limits": {
+                  "maxCandidates": 256,
+                  "maxResults": 20,
+                  "maxSimilarityWords": 2000,
+                  "words": 65536
+                },
+                "readOnly": true,
+                "request": [
+                  "words",
+                  "languages",
+                  "casePolicy",
+                  "includeSummary",
+                  "similarity",
+                  "timeoutMs"
+                ],
+                "serveOnly": true,
+                "similarityOptions": [
+                  "enabled",
+                  "maxSimilarityWords",
+                  "maxCandidates",
+                  "maxResults"
+                ],
+                "sources": [
+                  "wordlist",
+                  "fieldworks",
+                  "policy",
+                  "grammar",
+                  "dictionary",
+                  "similarity"
+                ],
+                "stopReasons": [
+                  "timed_out",
+                  "cancelled"
+                ],
                 "version": 1
               },
               "documentStats": {
@@ -2729,6 +2799,38 @@
                   "final",
                   "slots"
                 ],
+                "version": 1
+              },
+              "textPolicy": {
+                "answer": [
+                  "policy",
+                  "provenance",
+                  "sourceSha256",
+                  "hasPgpackBaseline",
+                  "hasWorkspaceOverride",
+                  "changed",
+                  "inputsStamp"
+                ],
+                "documentFormat": "pangloss-text-policy/v1",
+                "errors": [
+                  "bad_request",
+                  "internal"
+                ],
+                "limits": {
+                  "documentBytes": 262144
+                },
+                "modes": [
+                  "get",
+                  "set",
+                  "clear"
+                ],
+                "readOnly": false,
+                "request": [
+                  "mode",
+                  "document",
+                  "path"
+                ],
+                "serveOnly": false,
                 "version": 1
               },
               "wordLists": {

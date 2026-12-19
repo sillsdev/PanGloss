@@ -252,6 +252,8 @@ pub enum PgPackError {
     FomaGzipCorrupt(String),
     #[error("gzip decompression check was requested, but pg-pack was built without the `foma-gzip-check` feature")]
     GzipCheckUnavailable,
+    #[error("embedded text policy length {declared} exceeds limit of {limit} byte(s)")]
+    TextPolicyExceedsLimit { declared: usize, limit: usize },
 }
 
 fn validate_manifest_schema(manifest: &PackManifest) -> Result<(), PgPackError> {
@@ -561,6 +563,14 @@ pub fn read_pack_with_limits(bytes: &[u8], limits: PackLimits) -> Result<ReadPac
         .map_err(|e| PgPackError::ManifestJson(e.to_string()))?;
     validate_manifest_schema(&manifest)?;
     validate_health_schema(&manifest)?;
+    if let Some(text_policy) = &manifest.text_policy {
+        if text_policy.len() > limits.max_text_policy_bytes {
+            return Err(PgPackError::TextPolicyExceedsLimit {
+                declared: text_policy.len(),
+                limit: limits.max_text_policy_bytes,
+            });
+        }
+    }
 
     // Anti-mix-across-grammars check before copying payloads or decompressing foma bytes.
     if manifest.package_fingerprint != fingerprint_hex(runtime_bytes, foma_bytes) {

@@ -76,10 +76,37 @@ fn serde_defaults_unknown_fields_and_wire_ids() {
     assert_eq!(empty, NonWordRules::default());
 
     let partial: NonWordRules =
-        serde_json::from_str(r#"{"urls":true,"all_caps_min_len":3}"#).expect("partial");
+        serde_json::from_str(r#"{"urls":true,"allCapsMinLen":3}"#).expect("partial");
     assert!(partial.urls);
     assert!(!partial.emails);
     assert_eq!(partial.all_caps_min_len, 3);
+
+    let serialized = serde_json::to_value(NonWordRules::default()).expect("serialize rules");
+    let obj = serialized.as_object().expect("rules object");
+    for expected in [
+        "noLetter",
+        "urls",
+        "emails",
+        "mentions",
+        "hashtags",
+        "pathsAndDates",
+        "allCaps",
+        "camelCase",
+        "snakeCase",
+        "digitMixed",
+        "emojiMixed",
+        "allCapsMinLen",
+    ] {
+        assert!(
+            obj.contains_key(expected),
+            "missing camelCase key {expected}"
+        );
+    }
+    assert!(
+        obj.keys().all(|k| !k.contains('_')),
+        "camelCase only: {:?}",
+        obj.keys().collect::<Vec<_>>()
+    );
 
     let unknown = serde_json::from_str::<NonWordRules>(r#"{"bogus":true}"#);
     assert!(unknown.is_err());
@@ -180,7 +207,11 @@ fn urls_matches_schemes_and_www_and_guards_missing_space_after_period() {
 #[test]
 fn emails_positive_and_negative_cases() {
     let rules = only(|r| r.emails = true);
-    for email in ["ana@example.com", "a.b+1_c%d-e@sub.example.org"] {
+    for email in [
+        "ana@example.com",
+        "a.b+1_c%d-e@sub.example.org",
+        "ana@example.xn--p1ai",
+    ] {
         assert_eq!(
             match_non_word(email, &rules).map(|m| m.rule_id),
             Some(NonWordRuleId::Emails),
@@ -195,6 +226,8 @@ fn emails_positive_and_negative_cases() {
         "a@b@c.com",
         "ana@.com",
         "mailto:ana@example.com",
+        "ana@xn--",
+        "ana@example.xn---",
     ] {
         assert_eq!(match_non_word(bad, &rules), None, "bad={bad:?}");
     }
@@ -235,6 +268,7 @@ fn paths_and_dates_positive_and_guards_slash_alternatives() {
         "../lib",
         "~/docs",
         "C:\\Users\\ana",
+        "C:/Users/ana",
         "a/b/c",
         "2026-12-18",
         "2024/02/29",
@@ -257,6 +291,8 @@ fn paths_and_dates_positive_and_guards_slash_alternatives() {
         "~/",
         "C:\\",
         "C:\\\\",
+        "C:/",
+        "C://",
         "//",
         "///",
         "2026-13-01",
@@ -409,6 +445,22 @@ fn evaluation_priority_order_is_deterministic() {
     assert_eq!(
         match_non_word("FOO_BAR", &rules).map(|m| m.rule_id),
         Some(NonWordRuleId::SnakeCase)
+    );
+    assert_eq!(
+        match_non_word("2026-12-18", &rules).map(|m| m.rule_id),
+        Some(NonWordRuleId::PathsAndDates)
+    );
+    assert_eq!(
+        match_non_word("23:59:59", &rules).map(|m| m.rule_id),
+        Some(NonWordRuleId::PathsAndDates)
+    );
+    assert_eq!(
+        match_non_word("http://127.0.0.1", &rules).map(|m| m.rule_id),
+        Some(NonWordRuleId::Urls)
+    );
+    assert_eq!(
+        match_non_word("12345", &rules).map(|m| m.rule_id),
+        Some(NonWordRuleId::NoLetter)
     );
 }
 

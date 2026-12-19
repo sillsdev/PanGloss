@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use crate::bounds::CancelState;
 use crate::ops::check::{CheckAnswer, CheckRequest};
+use crate::ops::classify::{ClassifyAnswer, ClassifyRequest};
 use crate::ops::document_stats::{DocumentStatsAnswer, DocumentStatsRequest};
 use crate::ops::effects::{EffectsAnswer, EffectsRequest};
 use crate::ops::generate::{GenerateAnswer, GenerateRequest};
@@ -22,6 +23,7 @@ use crate::ops::segment::{SegmentAnswer, SegmentRequest};
 use crate::ops::stems::{StemsBody, StemsRequest};
 use crate::ops::suggest::{SuggestAnswer, SuggestRequest};
 use crate::ops::templates::{TemplatesAnswer, TemplatesRequest};
+use crate::ops::text_policy::{TextPolicyAnswer, TextPolicyRequest};
 use crate::ops::word_lists::{WordListsAnswer, WordListsRequest};
 
 /// The contract's `schema` id.
@@ -62,12 +64,14 @@ pub enum Op {
     Effects(EffectsRequest),
     Segment(SegmentRequest),
     Check(CheckRequest),
+    Classify(ClassifyRequest),
     Suggest(SuggestRequest),
     Templates(TemplatesRequest),
     Stems(StemsRequest),
     Lexicon(LexiconRequest),
     LexiconSearch(LexiconSearchRequest),
     WordLists(WordListsRequest),
+    TextPolicy(TextPolicyRequest),
     MorphemeStats(MorphemeStatsRequest),
     DocumentStats(DocumentStatsRequest),
     Cancel(CancelRequest),
@@ -126,12 +130,14 @@ impl Op {
         "effects",
         "segment",
         "check",
+        "classify",
         "suggest",
         "templates",
         "stems",
         "lexicon",
         "lexiconSearch",
         "wordLists",
+        "textPolicy",
         "morphemeStats",
         "documentStats",
         "cancel",
@@ -151,12 +157,14 @@ impl Op {
             Self::Effects(_) => "effects scan panicked; see stderr",
             Self::Segment(_) => "segmenter panicked; see stderr",
             Self::Check(_) => "checker panicked; see stderr",
+            Self::Classify(_) => "classifier panicked; see stderr",
             Self::Suggest(_) => "suggester panicked; see stderr",
             Self::Templates(_) => "templates panicked; see stderr",
             Self::Stems(_) => "stem proposer panicked; see stderr",
             Self::Lexicon(_) => "lexicon replacement panicked; see stderr",
             Self::LexiconSearch(_) => "lexicon search panicked; see stderr",
             Self::WordLists(_) => "word lists replacement panicked; see stderr",
+            Self::TextPolicy(_) => "text policy evaluation panicked; see stderr",
             Self::MorphemeStats(_) => "morpheme stats loading panicked; see stderr",
             Self::DocumentStats(_) => "document stats update panicked; see stderr",
             Self::Cancel(_) => "cancel panicked; see stderr",
@@ -185,12 +193,14 @@ impl Op {
             "effects" => Self::Effects(read(fields)?),
             "segment" => Self::Segment(read(fields)?),
             "check" => Self::Check(read(fields)?),
+            "classify" => Self::Classify(read(fields)?),
             "suggest" => Self::Suggest(read(fields)?),
             "templates" => Self::Templates(read(fields)?),
             "stems" => Self::Stems(read(fields)?),
             "lexicon" => Self::Lexicon(read(fields)?),
             "lexiconSearch" => Self::LexiconSearch(read(fields)?),
             "wordLists" => Self::WordLists(read(fields)?),
+            "textPolicy" => Self::TextPolicy(read(fields)?),
             "morphemeStats" => Self::MorphemeStats(read(fields)?),
             "documentStats" => Self::DocumentStats(read(fields)?),
             "cancel" => Self::Cancel(read(fields)?),
@@ -392,12 +402,14 @@ pub enum AnswerBody {
     Effects(EffectsAnswer),
     Segment(SegmentAnswer),
     Check(CheckAnswer),
+    Classify(ClassifyAnswer),
     Suggest(SuggestAnswer),
     Templates(TemplatesAnswer),
     Stems(StemsBody),
     Lexicon(LexiconAnswer),
     LexiconSearch(Box<LexiconSearchAnswer>),
     WordLists(WordListsAnswer),
+    TextPolicy(Box<TextPolicyAnswer>),
     MorphemeStats(MorphemeStatsAnswer),
     DocumentStats(Box<DocumentStatsAnswer>),
     Cancel(CancelAnswer),

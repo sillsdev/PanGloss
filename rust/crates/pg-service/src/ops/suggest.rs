@@ -595,15 +595,19 @@ impl<'a> Search<'a> {
         if !self.use_ball || self.screen != ScreenState::Used || self.stop_now() {
             return;
         }
-        // `screen_state` built it, so this only reads the kept one.
-        let Ok(screen) = self
-            .session
-            .screen_of(self.slot_idx, &pg_cascade::Interrupt::never())
-        else {
+        let budget = limit.min(self.remaining());
+        let Some(outcome) = super::suggest_screen::ball_filter_for_words(
+            self.session,
+            self.slot_idx,
+            word,
+            edits,
+            alphabet,
+            self.bounds,
+            budget,
+        ) else {
             return;
         };
-        let budget = limit.min(self.remaining());
-        match screen.ball_filter(word, edits, alphabet, self.bounds, budget) {
+        match outcome {
             Ball::Filter(filter) => self.ball = Some(filter),
             Ball::Undecided(why) => self.note(why.limit_code().to_string()),
             Ball::Stopped => {
@@ -625,17 +629,11 @@ impl<'a> Search<'a> {
     #[cfg(feature = "screen")]
     fn ball_rejects(&self, chunk: &[Candidate]) -> Option<Vec<bool>> {
         let ball = self.ball.as_ref()?;
-        let Ok(screen) = self
-            .session
-            .screen_of(self.slot_idx, &pg_cascade::Interrupt::never())
-        else {
-            return None;
-        };
-        Some(
-            chunk
-                .iter()
-                .map(|c| screen.ball_excludes(ball, &c.word))
-                .collect(),
+        super::suggest_screen::ball_excludes_words(
+            self.session,
+            self.slot_idx,
+            ball,
+            chunk.iter().map(|c| c.word.as_str()),
         )
     }
 
@@ -645,47 +643,15 @@ impl<'a> Search<'a> {
     }
 
     /// The candidates the screen proves unparsable, by position. Anything it cannot say, or does not reach, stays in.
-    #[cfg(feature = "screen")]
     fn screen_rejects(&self, chunk: &[Candidate]) -> Vec<bool> {
-        use crate::screen::{Verdict, Word};
-        let words: Vec<Word> = chunk
-            .iter()
-            .enumerate()
-            .map(|(index, c)| Word {
-                index,
-                wordform: c.word.clone(),
-                count: 1,
-            })
-            .collect();
-        let mut rejected = vec![false; chunk.len()];
-        // `screen_state` built it, so this only reads the kept one.
-        let Ok(screen) = self
-            .session
-            .screen_of(self.slot_idx, &pg_cascade::Interrupt::never())
-        else {
-            return rejected;
-        };
-        let ran = screen.run(
-            &words,
-            &[],
-            1,
-            self.bounds.mem_bytes().map(|b| b as u64),
-            |_| self.bounds.is_cancelled() || self.remaining().is_zero(),
-            |row| {
-                if row.outcome == Verdict::No {
-                    rejected[row.index] = true;
-                }
-                Ok(())
-            },
-        );
-        // A screen that fails leaves every candidate to the parser; the parser's answer is the truth.
-        drop(ran);
-        rejected
-    }
-
-    #[cfg(not(feature = "screen"))]
-    fn screen_rejects(&self, chunk: &[Candidate]) -> Vec<bool> {
-        vec![false; chunk.len()]
+        super::suggest_screen::screen_rejects_words(
+            self.session,
+            self.slot_idx,
+            self.bounds,
+            chunk.iter().map(|c| c.word.as_str()),
+            chunk.len(),
+            || self.bounds.is_cancelled() || self.remaining().is_zero(),
+        )
     }
 
     /// Verifies one candidate: `Some(true)` accepted, `Some(false)` not, `None` the search must stop.
