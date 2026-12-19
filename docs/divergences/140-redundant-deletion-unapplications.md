@@ -1,7 +1,7 @@
 # 140: PanGloss drops the readings that need an accidental second deletion unapplication; Machine has not merged the same pruning yet
 
-Kind: behavioural (a speedup that removes quirk readings; the C# change is sillsdev/machine#655, a draft).
-Status: superseded in effect by [141](141-deletion-star.md): with the star the pruning is exact and drops no reading (the readings listed below are found again). Kept because the pruning stays and its Machine PR is still open. Original status: temporary: remove when sillsdev/machine#655 merges and the oracle pin moves past it. Then delete this entry; the flag stays. Upstream: sillsdev/machine#655 (head a7ee83fd, draft), PanGloss #874. Owner decision 2026-12-04: on by default, with a setting to turn it off.
+Kind: behavioural (a speedup that removes quirk readings; the C# change is `sillsdev/machine#655`, merged on `sillsdev/machine` `master`).
+Status: superseded in effect by [141](141-deletion-star.md): with the star the pruning is exact and drops no reading (the readings listed below are found again). Kept because the pruning stays and `fpc` `reference.commit` / the PanGloss oracle pin have not moved past `sillsdev/machine#655` yet (`sillsdev/fieldworks-parser-conformance#224`). Original status: temporary: remove when `sillsdev/machine#655` reaches the oracle pin. Then delete this entry; the flag stays. Upstream: `sillsdev/machine#655` (merged on `sillsdev/machine` `master`), PanGloss #874. Owner decision 2026-12-04: on by default, with a setting to turn it off.
 
 ## Decision
 
@@ -24,7 +24,7 @@ The readings lost are the quirk's: root `taai` for `ti`, `kaniia` for `kana` (R6
 
 ## C# site
 
-`RewriteRuleSpec.MatchSubrule` and `RedundantMatch` (`RewriteRuleSpec.cs`), `NarrowAnalysisRewriteRuleSpec` constructor, `AnalysisRewriteRule` constructor (`removeRedundantDeletionUnapplications && Subrules.Count == 1`), all at machine#655 head a7ee83fd; the option is `Morpher.RemoveRedundantDeletionUnapplications` (3- and 4-argument constructors pass `true`).
+`RewriteRuleSpec.MatchSubrule` and `RedundantMatch` (`RewriteRuleSpec.cs`), `NarrowAnalysisRewriteRuleSpec` constructor, `AnalysisRewriteRule` constructor (`removeRedundantDeletionUnapplications && Subrules.Count == 1`), merged in `sillsdev/machine#655`; the option is `Morpher.RemoveRedundantDeletionUnapplications` (3- and 4-argument constructors pass `true`).
 
 ## Rust site
 

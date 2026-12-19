@@ -11,7 +11,7 @@ See `README.md` for the full status table and the kind definitions.
 | FieldWorks `HCParser.cs` / `HCLoader.cs` / XAmple (never read `DoNotUseForParsing`) | 121 |
 | `AnalysisMorphologicalTransform.cs` (`HasDisagreeingCopies`, `TryGetSegmentCopies`, `CanAlign`) | 049 |
 | `AnalysisRewriteRule.cs`, `RewriteRuleSpec.cs` (`MatchSubrule`, `RedundantMatch`) | 140 |
-| `NarrowAnalysisRewriteRuleSpec.cs` (`Unapply`), `TraversalMethodBase.cs` (`Advance`) | 141 |
+| `NarrowAnalysisRewriteRuleSpec.cs` (`Unapply`), `AnalysisRewriteRule.cs` (`44-118`, `machine#701`), `TraversalMethodBase.cs` (`Advance`) | 141 |
 | `RootAllomorph.cs` (`CheckAllomorphConstraints`) | 142 |
 | `FeatureSynthesisRewriteSubruleSpec.cs`, `HCLoader.cs` (featureless letters), `RootAllomorph.cs` (`:58`) | 144 |
 | `AnalysisScope.cs` | 024, 045 |
@@ -36,6 +36,7 @@ See `README.md` for the full status table and the kind definitions.
 | `HCLoader.cs` (no read of `HC/AffixRules`); `AffixProcessRule.cs` (`MaxApplicationCount`); `XmlLanguageLoader.cs` (`multipleApplication`) | 135 |
 | `CharacterDefinitionTable.cs` (`Add`) | 136 |
 | `AnalysisCompoundingRule.cs` (`Apply`, lines 61-66); `SynthesisCompoundingRule.cs` (`Apply`) | 143 |
+| `Morpher.cs` (`GenerateWords`); `Word.cs` (`MorphologicalRuleApplied`, `ValueEquals`) | 145 |
 
 ## By Rust module
 
@@ -56,7 +57,7 @@ See `README.md` for the full status table and the kind definitions.
 | `pg-rules/src/rewrite.rs` (`bind_or_check`, `resolve_bindings`) | 026 |
 | `pg-rules/src/rewrite.rs` (`width_matches`) | 020 |
 | `pg-rules/src/rewrite.rs` (`redundant_deletion_gap`, `ana_narrow_deletion`) | 140 |
-| `pg-rules/src/rewrite.rs` (`star_deletion`, `del_reapps`, `same_star`), `pg-fst/src/traverse.rs`, `pg-parse/src/root_trie.rs`, `overlay.rs` | 141 |
+| `pg-rules/src/rewrite.rs` (`star_deletion`, `del_reapps`, `same_star`), `pg-rules/src/rewrite/joint_deletion.rs` (`joint_pairs`, `ana_joint_deletion`, `joint_uncached`, `joint_cached`), `pg-fst/src/traverse.rs`, `pg-parse/src/root_trie.rs`, `overlay.rs` | 141 |
 | `pg-rules/src/validity.rs` (`stem_name_scope`) | 142 |
 | `pg-rules/src/rewrite.rs` (`pattern_defaults_ok`, synthesis target and environment matching) | 129 |
 | `pg-rules/src/morph.rs` (`generate_shape`, `ModifyFromInput` undo) | 128 |
@@ -65,8 +66,10 @@ See `README.md` for the full status table and the kind definitions.
 | `pg-rules/src/metathesis.rs` (`analyze_with_pattern`) | 132 |
 | `pg-rules/src/metathesis.rs` (`synthesize_with_permutation`); `pg-rules/src/word.rs` (`reorder_morphs`) | 133 |
 | `pg-rules/src/word.rs` (`WordKey`); `pg-parse/src/morpher.rs` (`dedup_key`) | 134 |
+| `pg-rules/src/stratum/synthesis_slots.rs` (`guided_synth`); `pg-rules/src/word.rs` (`WordKey`, `non_heads_mut`) | 145 |
 | `pg-fwdata/src/parser_params.rs` (`HC/AffixRules`); `pg-grammar/src/compile/affixes.rs` (`max_apps` lookup) | 135 |
 | `pg-grammar/src/compile/chardef.rs` (`build_raw`) | 136 |
+| `pg-grammar/src/compile/strata.rs` (`create`) | 120 |
 | `pg-rules/src/stratum.rs` (`state_key`) | 024, 045 |
 | `pg_foma::recipe_accuracy`, `pg_foma::parity::IdentityDivergence` | 028 |
 
@@ -76,7 +79,7 @@ See `README.md` for the full status table and the kind definitions.
 |---|---|
 | `pg-conformance-fixtures/src/tests.rs` (`a_morpher_block_the_harness_cannot_apply_is_refused`, `incomplete_replay_cannot_pass_as_an_expected_zero_analysis`) | 097 |
 | `parity_divergence_census.rs` | 028 |
-| `pg-parse/tests/deletion_unapplication_pruning.rs`; `pg-conformance-fixtures` `deletion-prune-optional-sites`, `deletion-later-insert-between` | 140, 141 |
+| `pg-parse/tests/deletion_unapplication_pruning.rs`; `pg-conformance-fixtures` `deletion-prune-optional-sites`, `deletion-later-insert-between`; suite `edge-cases/convergent-deletion-optional-reduplication` (`xsub`) | 140, 141 |
 | `pg-parse/tests/compound_nonhead_stem_name.rs`, `compound_member_features.rs`; suite `edge-cases/compound-nonhead-stem-name` | 142 |
 | `pg-cli/src/grammar_health/tests.rs` (`grammar_health_reports_a_capped_wordform_and_compares_the_rest`, `stored_analysis_comparison_stops_at_its_work_budget_identically_at_every_thread_count`, `stored_analysis_comparison_reports_every_capped_wordform_at_every_thread_count`, `grammar_health_stored_analyses_flag_selects_the_comparison`) | 089 |
 | `pg-fst/tests/fst.rs`, `pg-fst/src/work/tests.rs`, `pg-rules/tests/stratum_gate.rs`, `pg-rules/src/word/tests.rs`, `pg-parse/src/root_trie/tests.rs`, `pg-parse/tests/work_cap_gate.rs` | 052 |
@@ -86,10 +89,11 @@ See `README.md` for the full status table and the kind definitions.
 | `pg-rules/tests/unapplied_rule_counts_reader_gate.rs` | 024 |
 | `pg-parse/tests/featureless_modify_from_input.rs`; staged `featureless-modify-from-input` | 128 |
 | `pg-parse/tests/csharp_port_rewrite.rs` (`unspecified_feature_satisfies_a_minus_*`); `pg-rules/tests/rewrite_gate.rs`; staged `unspecified-feature-minus-environment`, `unspecified-feature-minus-target` | 129 |
-| `pg-parse/tests/metathesis_match_order.rs`; suite `metathesis-deletion-restores-segment-between-switches`, `pos-scoped-deletion-blocks-metathesis`; suite `edge-cases/metathesis-skipped-optional-both-pairings`, `edge-cases/metathesis-swap-then-gap` | 132 |
+| `pg-parse/tests/metathesis_match_order.rs`; suite `edge-cases/metathesis-deletion-restores-segment-between-switches`, `edge-cases/metathesis-skipped-optional-both-pairings`, `edge-cases/metathesis-swap-then-gap` (including cell `pos`, folded from retired `pos-scoped-deletion-blocks-metathesis` in `fpc` PR `#186`) | 132 |
 | `pg-parse/tests/optional_run_tilings.rs`; `pg-fst/tests/canonical_tilings.rs`; `pg-fst/tests/feasibility_prune.rs`; `pg-rules/src/morph/optional_runs.rs` (unit tests) | 130 |
 | `pg-grammar/tests/affix_max_applications.rs`; suite `affix-multiple-application` | 135 |
 | `pg-grammar/src/compile/tests.rs` (`duplicate_phoneme_and_boundary_representations_*`) | 136 |
+| `pg-parse/tests/compound_member_features.rs` (`generation_keeps_rules_that_differ_only_in_output`, `generation_keeps_nested_rules_that_differ_only_in_output`); suite `edge-cases/fieldworks-compound-rules` (`ParseWord` guard only) | 145 |
 
 ## Provisional-definition seams
 
@@ -114,5 +118,4 @@ XAMPLE/C# measurements and staged fixtures for these entries come from a separat
 | `FxtM3ParserToXAmpleADCtl.xsl`, `NatClassStringToHvo` (feature class exported as `[]`) | `pg-grammar/src/compile/environment.rs::load_environment_pattern` | [070](070-xample-feature-class-environment.md) |
 | XAMPLE ignores authored phonology; FieldWorks/HC discard unreadable literal environments | authored rewrite rules and provisional literal environment; `pg-cli/tests/underdefined_stored_keys_gate.rs` | [078](078-xample-minimum-authored-phonology.md) |
 | XAMPLE ignores authored phonology; FieldWorks stores analyses under `WfiWordform` | `pg-fwdata` stored-analysis extraction; `pg-parse` traced synthesis; `pg-cli` grammar health | [086](086-stored-analyses-lost-to-authored-phonology.md) |
-| `pg-grammar/src/compile/strata.rs` (`create`) | 120 |
 | `HCLoader.cs` `LoadReduplicationPatterns`, `LoadReduplicationOutputActions` | `pg-grammar/src/compile/reduplication.rs`; `pg-grammar/src/compile/tests.rs` | [124](124-reduplication-form-token-without-index.md) |
