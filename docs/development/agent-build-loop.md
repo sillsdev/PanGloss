@@ -187,7 +187,7 @@ Each run also appends one JSON line (mode, worktree, HEAD, build-seed result, ad
 
 ## Fast paths, profiles, and escape hatches
 
-- **Local inner loop (Linux, not CI):** `check`/`quick`/`test`/`corpus-test`/`conformance-test` build with `pg-test-local` (incremental, `opt-level = 1`, deps at `3`); `build`/`release`/`doc`/`run` keep their profiles. CI and Windows keep `pg-test-opt`.
+- **Local inner loop (Linux, not CI):** `check`/`quick`/`test`/`corpus-test`/`conformance-test` build with `pg-test-local` (non-incremental, `opt-level = 1`, deps at `3`); `build`/`release`/`doc`/`run` keep their profiles. CI and Windows keep `pg-test-opt`.
 - **Fresh fast path:** before admit, `pg.ps1` probes clippy and the compile-only step with a refusing rustc wrapper; if nothing would compile it skips admit and the build slot (`[pg] fresh: ...`).
 - **Stable path:** with `bwrap`, those modes run cargo with the worktree mounted at `~/.cache/pangloss/stable-worktree`, so sccache hits across worktrees. A path under it in build output means the same path under your worktree.
 - **Warm no-op path (Linux, not CI; `check`/`quick`/`test`):** a stamp in `~/.cache/pangloss/warm` records that this exact tree (git tree plus content hash of dirty and untracked files, toolchain, flags, profile, package) passed rustfmt, comment hygiene, and clippy and had nothing to compile. A repeat run skips those, the probe, and the verbose preflight and goes straight to the test runner, which always runs; cargo still decides freshness, and a changed `deps`/`.fingerprint` write time is a miss. The doctest step is skipped only when the filter is an identifier found in no library path and in no library file with a code fence. An uncontended run/build slot is taken without the holder listing.

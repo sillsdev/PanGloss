@@ -113,7 +113,254 @@ function Test-SeedInUse {
 
 function Remove-SeedDirectory {
     param([string]$Path)
-    if (Test-Path -LiteralPath $Path) { & rm -rf -- $Path }
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    if ($IsWindows) { Remove-Item -LiteralPath $Path -Recurse -Force }
+    else { & rm -rf -- $Path }
+}
+
+function Test-SeedProfileDir {
+    param([string]$Path)
+    foreach ($sub in 'incremental', '.fingerprint', 'deps') {
+        if (Test-Path -LiteralPath (Join-Path $Path $sub) -PathType Container) { return $true }
+    }
+    return $false
+}
+
+function Get-SeedProfileDirs {
+    <# Finds Cargo profile directories at target/<profile> or target/<triple>/<profile>. #>
+    param([Parameter(Mandatory)][string]$TargetPath)
+    if (-not (Test-Path -LiteralPath $TargetPath -PathType Container)) { return @() }
+    $skip = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($s in 'tmp', 'nextest', '.fingerprint', 'deps', 'build', 'examples', 'incremental') { $null = $skip.Add($s) }
+    $profiles = [System.Collections.Generic.List[string]]::new()
+    foreach ($dir in [IO.Directory]::EnumerateDirectories($TargetPath)) {
+        $name = [IO.Path]::GetFileName($dir)
+        if ($name.StartsWith('.') -or $skip.Contains($name)) { continue }
+        if (Test-SeedProfileDir -Path $dir) {
+            $profiles.Add($dir)
+            continue
+        }
+        foreach ($sub in [IO.Directory]::EnumerateDirectories($dir)) {
+            $subName = [IO.Path]::GetFileName($sub)
+            if ($subName.StartsWith('.') -or $skip.Contains($subName)) { continue }
+            if (Test-SeedProfileDir -Path $sub) { $profiles.Add($sub) }
+        }
+    }
+    return @($profiles)
+}
+
+function Get-JsonRawPropertyText {
+    <# Reads an optional JSON property as its raw JSON text, returning '' if absent (safe under Set-StrictMode -Version Latest). #>
+    param([System.Text.Json.JsonElement]$Element, [string]$Name)
+    $prop = [System.Text.Json.JsonElement]::new()
+    if ($Element.ValueKind -eq [System.Text.Json.JsonValueKind]::Object -and $Element.TryGetProperty($Name, [ref]$prop)) {
+        return $prop.GetRawText()
+    }
+    return ''
+}
+
+function Convert-UInt64ToLeHex {
+    param([uint64]$Value)
+    $bytes = [byte[]]::new(8)
+    [System.Buffers.Binary.BinaryPrimitives]::WriteUInt64LittleEndian($bytes, $Value)
+    return [Convert]::ToHexString($bytes).ToLowerInvariant()
+}
+
+# Prunes dead incremental/ dirs and superseded hashed deps/+.fingerprint/ entries in a seed snapshot while keeping newest-per-unit transitive deps and build/ closures.
+function Prune-SeedTarget {
+    param([Parameter(Mandatory)][string]$TargetPath, [switch]$DryRun)
+    $incrRemoved = 0
+    $depsRemoved = 0
+    $fpRemoved = 0
+    $fpDirRegex = [regex]'^(?<pkg>.+)-(?<hash>[0-9a-f]{16})$'
+    $depsFileRegex = [regex]'^.+-(?<hash>[0-9a-f]{16})(?:\.(?:d|rmeta|rlib|so|dylib|dll|a|pdb|exp|ilk|lib|exe))?$'
+    $markerHexRegex = [regex]'^[0-9a-f]{16}$'
+    $buildRefRegex = [regex]'build[\\/](?<pkg>[^\\/]+)-(?<hash>[0-9a-f]{16})[\\/]'
+
+    foreach ($profileDir in (Get-SeedProfileDirs -TargetPath $TargetPath)) {
+        $incrDir = Join-Path $profileDir 'incremental'
+        if (Test-Path -LiteralPath $incrDir -PathType Container) {
+            if (-not $DryRun) { Remove-SeedDirectory -Path $incrDir }
+            $incrRemoved++
+        }
+
+        $fpDir = Join-Path $profileDir '.fingerprint'
+        $depsDir = Join-Path $profileDir 'deps'
+        if (-not (Test-Path -LiteralPath $fpDir -PathType Container) -or -not (Test-Path -LiteralPath $depsDir -PathType Container)) {
+            continue
+        }
+
+        $allFpHashes = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $unclassified = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $fpPathsByHash = @{}
+        $fpHashesByMarker = @{}
+        $depMarkersByHash = @{}
+        $groups = @{}
+
+        foreach ($entry in [IO.Directory]::EnumerateDirectories($fpDir)) {
+            $name = [IO.Path]::GetFileName($entry)
+            $m = $fpDirRegex.Match($name)
+            if (-not $m.Success) { continue }
+            $pkg = $m.Groups['pkg'].Value
+            $hash = $m.Groups['hash'].Value
+            $null = $allFpHashes.Add($hash)
+            if (-not $fpPathsByHash.ContainsKey($hash)) {
+                $fpPathsByHash[$hash] = [System.Collections.Generic.List[string]]::new()
+            }
+            $fpPathsByHash[$hash].Add($entry)
+
+            $jsonFiles = @([IO.Directory]::EnumerateFiles($entry, '*.json'))
+            if ($jsonFiles.Count -eq 0) {
+                $null = $unclassified.Add($hash)
+                continue
+            }
+
+            $invPath = Join-Path $entry 'invoked.timestamp'
+            $invTicks = if ([IO.File]::Exists($invPath)) { [IO.FileInfo]::new($invPath).LastWriteTimeUtc.Ticks } else { $null }
+            $dirCandidates = [System.Collections.Generic.List[object]]::new()
+            $dirCorrupt = $false
+
+            foreach ($jsonPath in $jsonFiles) {
+                $doc = $null
+                try {
+                    $doc = [System.Text.Json.JsonDocument]::Parse([IO.File]::ReadAllText($jsonPath))
+                    $root = $doc.RootElement
+                    if ($root.ValueKind -ne [System.Text.Json.JsonValueKind]::Object) {
+                        $dirCorrupt = $true
+                        continue
+                    }
+                    $unit = [IO.Path]::GetFileNameWithoutExtension($jsonPath)
+                    $markerPath = Join-Path $entry $unit
+                    if ([IO.File]::Exists($markerPath)) {
+                        $markerText = [IO.File]::ReadAllText($markerPath).Trim()
+                        if ($markerHexRegex.IsMatch($markerText)) {
+                            if (-not $fpHashesByMarker.ContainsKey($markerText)) {
+                                $fpHashesByMarker[$markerText] = [System.Collections.Generic.List[string]]::new()
+                            }
+                            $fpHashesByMarker[$markerText].Add($hash)
+                        }
+                    }
+
+                    $depsElem = [System.Text.Json.JsonElement]::new()
+                    if ($root.TryGetProperty('deps', [ref]$depsElem) -and $depsElem.ValueKind -eq [System.Text.Json.JsonValueKind]::Array) {
+                        foreach ($depItem in $depsElem.EnumerateArray()) {
+                            if ($depItem.ValueKind -eq [System.Text.Json.JsonValueKind]::Array -and $depItem.GetArrayLength() -ge 4) {
+                                $u64Elem = $depItem[3]
+                                [uint64]$depVal = 0
+                                if ($u64Elem.ValueKind -eq [System.Text.Json.JsonValueKind]::Number -and $u64Elem.TryGetUInt64([ref]$depVal)) {
+                                    $leHex = Convert-UInt64ToLeHex -Value $depVal
+                                    if (-not $depMarkersByHash.ContainsKey($hash)) {
+                                        $depMarkersByHash[$hash] = [System.Collections.Generic.List[string]]::new()
+                                    }
+                                    $depMarkersByHash[$hash].Add($leHex)
+                                }
+                            }
+                        }
+                    }
+
+                    $ticks = if ($null -ne $invTicks) { $invTicks } else { [IO.FileInfo]::new($jsonPath).LastWriteTimeUtc.Ticks }
+                    $key = "{0}`0{1}`0{2}`0{3}`0{4}`0{5}`0{6}`0{7}`0{8}`0{9}`0{10}" -f `
+                        $pkg, $unit, `
+                        (Get-JsonRawPropertyText -Element $root -Name 'rustc'), `
+                        (Get-JsonRawPropertyText -Element $root -Name 'features'), `
+                        (Get-JsonRawPropertyText -Element $root -Name 'declared_features'), `
+                        (Get-JsonRawPropertyText -Element $root -Name 'target'), `
+                        (Get-JsonRawPropertyText -Element $root -Name 'profile'), `
+                        (Get-JsonRawPropertyText -Element $root -Name 'path'), `
+                        (Get-JsonRawPropertyText -Element $root -Name 'rustflags'), `
+                        (Get-JsonRawPropertyText -Element $root -Name 'config'), `
+                        (Get-JsonRawPropertyText -Element $root -Name 'compile_kind')
+                    $dirCandidates.Add([PSCustomObject]@{ Key = $key; Ticks = $ticks; Hash = $hash })
+                } catch {
+                    $dirCorrupt = $true
+                } finally {
+                    if ($null -ne $doc) { $doc.Dispose() }
+                }
+            }
+
+            if ($dirCorrupt -or $dirCandidates.Count -eq 0) {
+                $null = $unclassified.Add($hash)
+                continue
+            }
+            foreach ($cand in $dirCandidates) {
+                if (-not $groups.ContainsKey($cand.Key)) {
+                    $groups[$cand.Key] = [System.Collections.Generic.List[object]]::new()
+                }
+                $groups[$cand.Key].Add([PSCustomObject]@{ Ticks = $cand.Ticks; Hash = $cand.Hash })
+            }
+        }
+
+        $keepHashes = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $worklist = [System.Collections.Generic.Queue[string]]::new()
+        foreach ($h in $unclassified) {
+            if ($keepHashes.Add($h)) { $worklist.Enqueue($h) }
+        }
+        foreach ($items in $groups.Values) {
+            $best = $items[0]
+            for ($i = 1; $i -lt $items.Count; $i++) {
+                $cur = $items[$i]
+                if ($cur.Ticks -gt $best.Ticks -or ($cur.Ticks -eq $best.Ticks -and [string]::CompareOrdinal($cur.Hash, $best.Hash) -gt 0)) {
+                    $best = $cur
+                }
+            }
+            if ($keepHashes.Add($best.Hash)) { $worklist.Enqueue($best.Hash) }
+        }
+
+        # Expand kept hashes to their transitive closure across meta.deps and dep-* build/<pkg>-<hash>/ references.
+        while ($worklist.Count -gt 0) {
+            $curHash = $worklist.Dequeue()
+            if ($depMarkersByHash.ContainsKey($curHash)) {
+                foreach ($marker in $depMarkersByHash[$curHash]) {
+                    if ($fpHashesByMarker.ContainsKey($marker)) {
+                        foreach ($targetHash in $fpHashesByMarker[$marker]) {
+                            if ($keepHashes.Add($targetHash)) { $worklist.Enqueue($targetHash) }
+                        }
+                    }
+                }
+            }
+            if ($fpPathsByHash.ContainsKey($curHash)) {
+                foreach ($fpPath in $fpPathsByHash[$curHash]) {
+                    foreach ($depInfoPath in [IO.Directory]::EnumerateFiles($fpPath, 'dep-*')) {
+                        $raw = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($depInfoPath))
+                        foreach ($bm in $buildRefRegex.Matches($raw)) {
+                            $buildHash = $bm.Groups['hash'].Value
+                            if ($fpPathsByHash.ContainsKey($buildHash) -and $keepHashes.Add($buildHash)) {
+                                $worklist.Enqueue($buildHash)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        $staleHashes = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($h in $allFpHashes) {
+            if (-not $keepHashes.Contains($h)) { $null = $staleHashes.Add($h) }
+        }
+        if ($staleHashes.Count -eq 0) { continue }
+
+        foreach ($filePath in [IO.Directory]::EnumerateFiles($depsDir)) {
+            $fname = [IO.Path]::GetFileName($filePath)
+            $dm = $depsFileRegex.Match($fname)
+            if (-not $dm.Success) { continue }
+            if ($staleHashes.Contains($dm.Groups['hash'].Value)) {
+                if (-not $DryRun) { [IO.File]::Delete($filePath) }
+                $depsRemoved++
+            }
+        }
+        foreach ($h in $staleHashes) {
+            foreach ($fpPath in $fpPathsByHash[$h]) {
+                if (-not $DryRun) { Remove-SeedDirectory -Path $fpPath }
+                $fpRemoved++
+            }
+        }
+    }
+
+    return [PSCustomObject]@{
+        IncrementalDirsRemoved = $incrRemoved
+        DepsFilesRemoved       = $depsRemoved
+        FingerprintDirsRemoved = $fpRemoved
+    }
 }
 
 function Save-BuildSeed {
@@ -136,9 +383,11 @@ function Save-BuildSeed {
     $toolchain = Get-SeedToolchain -Root $Root
     New-Item -ItemType Directory -Force -Path $store | Out-Null
     $tmp = Join-Path $store ".tmp-$sha-$PID"
+    $pruned = $null
     try {
         New-Item -ItemType Directory -Force -Path $tmp | Out-Null
         Copy-SeedTree -From (Join-Path $Root 'rust/target') -To (Join-Path $tmp 'target')
+        $pruned = Prune-SeedTarget -TargetPath (Join-Path $tmp 'target')
         $lines = [System.Collections.Generic.List[string]]::new()
         foreach ($f in (Get-TrackedFiles -Root $Root)) {
             $p = Join-Path $Root $f
@@ -177,7 +426,10 @@ function Save-BuildSeed {
         $evicted++
         $kept--
     }
-    return "build seed: saved $($sha.Substring(0, 12)) ($($variants -join ', '); $($lines.Count) tracked files; evicted $evicted)"
+    $pruneNote = if ($pruned -and ($pruned.IncrementalDirsRemoved -gt 0 -or $pruned.DepsFilesRemoved -gt 0 -or $pruned.FingerprintDirsRemoved -gt 0)) {
+        "; pruned $($pruned.IncrementalDirsRemoved) incremental, $($pruned.DepsFilesRemoved) dep, $($pruned.FingerprintDirsRemoved) fp"
+    } else { '' }
+    return "build seed: saved $($sha.Substring(0, 12)) ($($variants -join ', '); $($lines.Count) tracked files; evicted $evicted$pruneNote)"
 }
 
 function Write-SeedLog {
