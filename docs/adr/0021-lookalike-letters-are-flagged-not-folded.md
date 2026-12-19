@@ -47,4 +47,5 @@ different matter and is always done (it changes no letters).
 - Detection depends on a language inventory; a language with none flags nothing as wrong-script.
 - An invalid-character verdict and a project-wide replace are later work.
 
-Related: [text intake, normalization, and prefiltering](0024-text-intake-normalization-and-prefiltering.md).
+Related: [text intake, normalization, and prefiltering](0024-text-intake-normalization-and-prefiltering.md) and
+[modular warm runtime and pluggable ranking](0025-modular-warm-runtime-and-pluggable-ranking.md).

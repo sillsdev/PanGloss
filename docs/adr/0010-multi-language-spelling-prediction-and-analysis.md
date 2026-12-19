@@ -52,5 +52,6 @@ distinction remains applicable.
 
 Related: [runtime feature compatibility](0004-runtime-feature-compatibility.md),
 [FieldWorks-compatible segmentation](0011-fieldworks-compatible-segmentation.md),
-[multi-language word evidence](0012-multi-language-word-evidence.md), and
-[text intake, normalization, and prefiltering](0024-text-intake-normalization-and-prefiltering.md). Terms: [CONTEXT.md](../../CONTEXT.md).
+[multi-language word evidence](0012-multi-language-word-evidence.md),
+[text intake, normalization, and prefiltering](0024-text-intake-normalization-and-prefiltering.md), and
+[modular warm runtime and pluggable ranking](0025-modular-warm-runtime-and-pluggable-ranking.md). Terms: [CONTEXT.md](../../CONTEXT.md).
