@@ -12,13 +12,13 @@ use cascade_fuzz::gen::Generated;
 use cascade_fuzz::hc::{self, Outcome, ReadoutMode, Status};
 use cascade_fuzz::parts::{self, Floors};
 use pg_cascade::BuildMeter;
+use pg_foma::cascade_analyzer::{CascadeAnalyzer, CascadeStatus};
 use pg_foma::cascade_intersect::{
     build_cascade, build_cascade_capped, build_cascade_within, check_all, Accounting, BuildError,
     OpCaps, FOMA_BUILD_UNITS,
 };
 use pg_foma::differential::multiset;
-use pg_foma_runtime::cascade_analyzer::{CascadeAnalyzer, CascadeStatus};
-use pg_foma_runtime::pin_confirm::{confirm_pin_groups, PinGroup};
+use pg_foma::pin_confirm::{confirm_pin_groups, PinGroup};
 use pg_grammar::model::{Grammar, LexEntryId, MRuleId, PhonRuleDef};
 use pg_parse::Morpher;
 

@@ -9,18 +9,16 @@ autoexamples = false
 
 [features]
 examples = []
-test-concurrency-hook = ["pg-foma-runtime/test-concurrency-hook"]
 # `candidate_filter::test_support` hands a caller the authority to construct a filter, and a filter
 # deletes candidates: a caller who can build one can pair a pass that rejects every witness with a
 # proof it authored itself and lose arbitrary analyses. The seam therefore must not exist in a
 # normal build of this crate; the self dev-dependency below enables it for this crate's own test
 # targets only.
-test-support = ["pg-foma-runtime/test-support"]
+test-support = []
 
 [dependencies]
 pg-snapshot.workspace = true
 pg-cascade.workspace = true
-pg-foma-runtime.workspace = true
 # Pinned exact so a version bump is always deliberate and re-gated, not a silent float.
 # Originally validated at 0.1.1 by gate F0 (docs/fst-plan/foma-fst-plan.md); re-validated at
 # 0.4.0 (upstream's own wasm32 fix landed, retiring this repo's vendored patch — see the
@@ -35,7 +33,7 @@ pg-foma-runtime.workspace = true
 # Bumped to 0.5.2 (2026-12-01, "use the most modern foma-rs"): the public API only gained items
 # (interrupt::scope/interrupted, ComposeResourceConfig and flag-overlay compose/intersect,
 # fsm_substitute_pair, VERSION_LINE); nothing was removed or re-typed, so no code here changed.
-# Transitively nfst-lexc/xre/syntax move to 0.4.1/0.4.1/0.3.0. Re-gated: pg-foma, pg-foma-runtime,
+# Transitively nfst-lexc/xre/syntax move to 0.4.1/0.4.1/0.3.0. Re-gated: pg-foma,
 # pg-pack and pg-cli tests, conformance (-Scope all), the wasm32 check, and a
 # 0.4.2-vs-0.5.2 behaviour comparison on Sena and Swahili (tests/f5_diacritics_gate.rs no longer
 # exists). The `%0`-escape multichar-symbol sigma artifact (foma-rs #2, see runtime `tags.rs`) is FIXED

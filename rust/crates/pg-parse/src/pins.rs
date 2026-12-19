@@ -1,5 +1,5 @@
 //! Pinning a morpheme sequence for a restricted reparse: which entries and rules a candidate
-//! names, and the parse that admits only those. Confirmation (`pg-foma-runtime`) and why-not both
+//! names, and the parse that admits only those. Confirmation (`pg-foma`) and why-not both
 //! read this one resolution, so they cannot disagree about what a pin means.
 
 use pg_grammar_model::model::{Grammar, LexEntryId, MRuleId, MorphRuleDef, MorphemeId};

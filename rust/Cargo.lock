@@ -817,7 +817,6 @@ dependencies = [
  "pg-conformance-fixtures",
  "pg-featstruct",
  "pg-foma",
- "pg-foma-runtime",
  "pg-grammar",
  "pg-grammar-gen",
  "pg-parse",
@@ -949,7 +948,6 @@ dependencies = [
  "pg-conformance-fixtures",
  "pg-featstruct",
  "pg-foma",
- "pg-foma-runtime",
  "pg-fwdata",
  "pg-grammar",
  "pg-health",
@@ -960,20 +958,6 @@ dependencies = [
  "rustc-hash",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "pg-foma-runtime"
-version = "0.47.0"
-dependencies = [
- "pg-cascade",
- "pg-foma-runtime",
- "pg-grammar",
- "pg-health",
- "pg-parse",
- "pg-rules",
- "rustc-hash",
- "serde",
 ]
 
 [[package]]

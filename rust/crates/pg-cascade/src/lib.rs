@@ -1,7 +1,7 @@
 //! The live cascade runtime: layers, the lazy product, the screen and the query screen (ADR 0017).
 //!
 //! This crate is the half of the cascade that runs. It must not depend on the build half
-//! (`pg-foma`, `pg-foma-runtime`) or on the quarantined proposer; `tests/dependency_graph.rs`
+//! (`pg-foma`) or on the quarantined proposer; `tests/dependency_graph.rs`
 //! enforces that, and that the crate builds for wasm32. The read-out ([`readout`]) consumes the
 //! product's [`TrimmedGraph`] directly.
 
