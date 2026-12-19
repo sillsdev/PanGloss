@@ -25,10 +25,10 @@ use crate::verdict::Status;
 
 const CHUNK: usize = 64;
 /// Default wall-clock cap for each ball-filter build when `timeoutMs` is omitted.
-#[cfg(feature = "screen")]
+#[cfg(feature = "screen-runtime")]
 const DEFAULT_BALL_BUDGET: Duration = Duration::from_millis(500);
 /// Hard cap on unique edit-2 candidates inspected per rejected type (prevents spinning when the screen rejects everything).
-#[cfg(feature = "screen")]
+#[cfg(feature = "screen-runtime")]
 const MAX_TIER2_CANDIDATES: usize = 65_536;
 
 /// Per-request budget tracking unique eligible rejected types evaluated via similarity.
@@ -144,7 +144,7 @@ impl<'a, 'v> SearchCtx<'a, 'v> {
     fn run_chunks(
         &mut self,
         iter: impl Iterator<Item = Candidate>,
-        #[cfg(feature = "screen")] ball: Option<&crate::screen::BallFilter>,
+        #[cfg(feature = "screen-runtime")] ball: Option<&crate::screen::BallFilter>,
     ) -> Result<(), ClassifyStopReason> {
         let mut iter = iter.peekable();
         while !self.done() && iter.peek().is_some() {
@@ -152,7 +152,7 @@ impl<'a, 'v> SearchCtx<'a, 'v> {
             let chunk: Vec<Candidate> = iter.by_ref().take(CHUNK).collect();
             let rejected = self.screen_chunk(
                 &chunk,
-                #[cfg(feature = "screen")]
+                #[cfg(feature = "screen-runtime")]
                 ball,
             );
             for (idx, candidate) in chunk.iter().enumerate() {
@@ -171,12 +171,12 @@ impl<'a, 'v> SearchCtx<'a, 'v> {
     fn screen_chunk(
         &self,
         chunk: &[Candidate],
-        #[cfg(feature = "screen")] ball: Option<&crate::screen::BallFilter>,
+        #[cfg(feature = "screen-runtime")] ball: Option<&crate::screen::BallFilter>,
     ) -> Vec<bool> {
         if self.screen_state != ScreenState::Used {
             return vec![false; chunk.len()];
         }
-        #[cfg(feature = "screen")]
+        #[cfg(feature = "screen-runtime")]
         if let Some(filter) = ball {
             if let Some(rejected) = super::super::suggest_screen::ball_excludes_words(
                 self.session,
@@ -200,7 +200,7 @@ impl<'a, 'v> SearchCtx<'a, 'v> {
         )
     }
 
-    #[cfg(feature = "screen")]
+    #[cfg(feature = "screen-runtime")]
     fn ball_filter(
         &self,
         word: &str,
@@ -287,7 +287,7 @@ pub(super) fn find_near_misses(
     // Tier 0: case and diacritic variants (distance 0).
     ctx.run_chunks(
         tier0.into_iter(),
-        #[cfg(feature = "screen")]
+        #[cfg(feature = "screen-runtime")]
         None,
     )?;
 
@@ -295,7 +295,7 @@ pub(super) fn find_near_misses(
     let mut seen_tier1 = seen;
     let edit1_words = candidates::tier1(search_word_nfd, &alphabet, &mut seen_tier1);
     if !ctx.done() && !edit1_words.is_empty() {
-        #[cfg(feature = "screen")]
+        #[cfg(feature = "screen-runtime")]
         let ball1 = ctx.ball_filter(search_word_nfd, &alphabet, 1, DEFAULT_BALL_BUDGET)?;
         let tier1_candidates = edit1_words.iter().cloned().map(|word| Candidate {
             word,
@@ -305,7 +305,7 @@ pub(super) fn find_near_misses(
         });
         ctx.run_chunks(
             tier1_candidates,
-            #[cfg(feature = "screen")]
+            #[cfg(feature = "screen-runtime")]
             ball1.as_ref(),
         )?;
     }
@@ -360,7 +360,7 @@ pub(super) fn find_near_misses(
     Ok(out)
 }
 
-#[cfg(feature = "screen")]
+#[cfg(feature = "screen-runtime")]
 fn run_tier2(
     ctx: &mut SearchCtx<'_, '_>,
     search_word_nfd: &str,
@@ -380,7 +380,7 @@ fn run_tier2(
     )
 }
 
-#[cfg(feature = "screen")]
+#[cfg(feature = "screen-runtime")]
 fn run_lazy_tier2(
     ctx: &mut SearchCtx<'_, '_>,
     tier2: &mut candidates::Tier2<'_>,
@@ -420,7 +420,7 @@ fn run_lazy_tier2(
     Ok(())
 }
 
-#[cfg(not(feature = "screen"))]
+#[cfg(not(feature = "screen-runtime"))]
 fn run_tier2(
     _ctx: &mut SearchCtx<'_, '_>,
     _search_word_nfd: &str,
@@ -431,7 +431,7 @@ fn run_tier2(
     Ok(())
 }
 
-#[cfg(all(test, feature = "screen"))]
+#[cfg(all(test, feature = "screen-runtime"))]
 mod tests {
     use super::*;
     use crate::bounds::CancelToken;

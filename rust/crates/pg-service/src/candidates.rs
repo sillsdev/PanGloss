@@ -832,7 +832,7 @@ impl<'a> Tier2<'a> {
         }
     }
 
-    #[cfg(all(test, feature = "screen"))]
+    #[cfg(all(test, feature = "screen-runtime"))]
     pub(crate) fn parents_expanded(&self) -> usize {
         self.next
     }

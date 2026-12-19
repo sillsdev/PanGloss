@@ -1,12 +1,12 @@
 //! Whether the candidate screen backs a `suggest` or `classify` similarity search, answered at once.
 
 use serde::Serialize;
-#[cfg(feature = "screen")]
+#[cfg(feature = "screen-runtime")]
 use web_time::Duration;
 
-#[cfg(feature = "screen")]
+#[cfg(feature = "screen-runtime")]
 use crate::bounds::Bounds;
-#[cfg(feature = "screen")]
+#[cfg(feature = "screen-runtime")]
 use crate::candidates::Alphabet;
 use crate::session::Session;
 
@@ -55,7 +55,7 @@ pub(super) fn screen_state_of(session: &Session, slot_idx: usize) -> ScreenState
 }
 
 /// Runs the ball filter for `edits` around `word` against a ready screen; `None` if the screen cannot be read.
-#[cfg(feature = "screen")]
+#[cfg(feature = "screen-runtime")]
 pub(super) fn ball_filter_for_words(
     session: &Session,
     slot_idx: usize,
@@ -72,7 +72,7 @@ pub(super) fn ball_filter_for_words(
 }
 
 /// Marks each NFD word in `words` that the ball filter proves unparsable; `None` if the screen cannot be read.
-#[cfg(feature = "screen")]
+#[cfg(feature = "screen-runtime")]
 pub(super) fn ball_excludes_words<'a>(
     session: &Session,
     slot_idx: usize,
@@ -86,7 +86,7 @@ pub(super) fn ball_excludes_words<'a>(
 }
 
 /// Screens a slice of NFD candidate strings; `true` means proven unparsable (`Verdict::No`).
-#[cfg(feature = "screen")]
+#[cfg(feature = "screen-runtime")]
 pub(super) fn screen_rejects_words<'a>(
     session: &Session,
     slot_idx: usize,
@@ -108,9 +108,8 @@ pub(super) fn screen_rejects_words<'a>(
     let Ok(screen) = session.screen_of(slot_idx, &pg_cascade::Interrupt::never()) else {
         return rejected;
     };
-    let ran = screen.run(
+    let ran = screen.run_plain(
         &entries,
-        &[],
         1,
         bounds.mem_bytes().map(|b| b as u64),
         |_| interrupted(),
@@ -125,7 +124,7 @@ pub(super) fn screen_rejects_words<'a>(
     rejected
 }
 
-#[cfg(not(feature = "screen"))]
+#[cfg(not(feature = "screen-runtime"))]
 pub(super) fn screen_rejects_words<'a>(
     _session: &Session,
     _slot_idx: usize,
