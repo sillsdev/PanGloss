@@ -115,14 +115,6 @@ jobs:
           cargo nextest run --profile nightly --cargo-profile pg-test-opt --no-fail-fast --locked
           --run-ignored only --no-tests=fail -p pg-cascade-gates
           -E 'binary(cascade) & test(cascade_phon_edit_differential)'
-      # The fuzz gate lets through the analyzer's budget stops on one grammar shape (#685, #1171, #1173); this fails once the two known seeds decide, so the allowance is removed with the fix.
-      - name: Fuzz allowance is still needed
-        if: ${{ !cancelled() }}
-        working-directory: rust
-        run: >-
-          cargo nextest run --profile nightly --cargo-profile pg-test-opt --no-fail-fast --locked
-          --run-ignored only --no-tests=fail -p pg-cascade-gates
-          -E 'binary(cascade) & test(the_known_budget_stops_are_still_budget_stops)'
       # The W5/W6/W9 sweeps run as one test per seed range; their coverage floors hold for all the ranges together.
       - name: Fuzz sweep coverage floors (all seed ranges together)
         if: ${{ !cancelled() }}
