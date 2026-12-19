@@ -3,7 +3,13 @@
 use std::fmt;
 
 use pg_grammar::GrammarError;
-use pg_snapshot::{Snapshot, SnapshotError};
+use pg_snapshot::{ConversionProvenance, Snapshot, SnapshotError, SourceInventoryStatus};
+
+/// Whether a FieldWorks import's provenance carries a fatal source issue (corrupt input, outside ADR 0018's degrade-and-warn rule).
+pub fn import_has_fatal_issues(provenance: &ConversionProvenance) -> bool {
+    provenance.source_inventory_status == SourceInventoryStatus::ImportedWithFatalIssues
+        || provenance.import_issues.iter().any(|issue| issue.fatal)
+}
 
 /// A load that produced no grammar. A load never fails on bad grammar data (ADR 0018): this is an unreadable or malformed input, or the compile's own refusal of a lossy conversion.
 #[derive(Debug)]

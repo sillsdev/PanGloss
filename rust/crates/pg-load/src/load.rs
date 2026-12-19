@@ -34,6 +34,20 @@ pub struct Loaded {
     /// How long the read-and-import and the compile took. A host that reports timings does so from these.
     pub import_elapsed: Duration,
     pub compile_elapsed: Duration,
+    /// Raw file bytes read for a [`Source::Path`] load when [`LoadOptions::capture_source_bytes`] is set; `None` otherwise.
+    pub source_bytes: Option<Vec<u8>>,
+}
+
+/// An unvalidated snapshot read from a FieldWorks project or snapshot `.json`, with its importer warnings and FieldWorks extras.
+pub struct ReadSnapshot {
+    pub snapshot: Snapshot,
+    pub warnings: Vec<Warning>,
+    /// Analyses retained in a FieldWorks project; empty for any other source.
+    #[cfg(feature = "fieldworks")]
+    pub stored_analyses: Vec<pg_fwdata::StoredAnalysis>,
+    /// The wordforms a person marked correct or incorrect in a FieldWorks project; empty for any other source.
+    #[cfg(feature = "fieldworks")]
+    pub wordform_spellings: pg_fwdata::WordformSpellings,
 }
 
 /// The compile's results apart from the grammar, warnings and substrate report; what the facts export reads.
@@ -122,6 +136,7 @@ fn load_hc_xml(xml: &str, started: web_time::Instant) -> Result<Loaded, LoadRefu
         compile: None,
         import_elapsed: started.elapsed(),
         compile_elapsed: Duration::ZERO,
+        source_bytes: None,
     })
 }
 
@@ -130,8 +145,26 @@ pub fn read_snapshot(
     path: &Path,
     import: ImportDetail,
 ) -> Result<(Snapshot, Vec<Warning>), LoadRefusal> {
-    let (snapshot, warnings, _) = read_path(path, import)?;
-    Ok((snapshot, warnings))
+    let read = read_snapshot_with_extras(path, import)?;
+    Ok((read.snapshot, read.warnings))
+}
+
+/// As [`read_snapshot`], also returning FieldWorks extras (`stored_analyses`, `wordform_spellings`).
+pub fn read_snapshot_with_extras(
+    path: &Path,
+    import: ImportDetail,
+) -> Result<ReadSnapshot, LoadRefusal> {
+    let (snapshot, warnings, extras) = read_path(path, import)?;
+    #[cfg(not(feature = "fieldworks"))]
+    let _ = extras;
+    Ok(ReadSnapshot {
+        snapshot,
+        warnings,
+        #[cfg(feature = "fieldworks")]
+        stored_analyses: extras.stored_analyses,
+        #[cfg(feature = "fieldworks")]
+        wordform_spellings: extras.wordform_spellings,
+    })
 }
 
 fn load_path(
@@ -139,13 +172,55 @@ fn load_path(
     options: &LoadOptions,
     started: web_time::Instant,
 ) -> Result<Loaded, LoadRefusal> {
-    if SourceKind::sniff(path) == SourceKind::HcXml {
-        let xml = fs::read_to_string(path)
-            .map_err(|error| LoadRefusal::Input(format!("read {}: {error}", path.display())))?;
-        return load_hc_xml(&xml, started);
+    let shown = path.display();
+    let kind = SourceKind::sniff(path);
+    if !options.capture_source_bytes {
+        if kind == SourceKind::HcXml {
+            let xml = fs::read_to_string(path)
+                .map_err(|error| LoadRefusal::Input(format!("read {shown}: {error}")))?;
+            return load_hc_xml(&xml, started);
+        }
+        let (snapshot, import_warnings, extras) = read_path(path, options.import)?;
+        return compile_owned(snapshot, import_warnings, extras, options, started);
     }
-    let (snapshot, import_warnings, extras) = read_path(path, options.import)?;
-    compile_owned(snapshot, import_warnings, extras, options, started)
+    if !cfg!(feature = "fieldworks") && kind.is_fieldworks() {
+        read_fieldworks(path, options.import)?;
+    }
+    let bytes =
+        fs::read(path).map_err(|error| LoadRefusal::Input(format!("read {shown}: {error}")))?;
+    let mut loaded = match kind {
+        SourceKind::HcXml => {
+            let xml = std::str::from_utf8(&bytes)
+                .map_err(|error| LoadRefusal::Input(format!("read {shown}: {error}")))?;
+            load_hc_xml(xml, started)?
+        }
+        SourceKind::SnapshotJson => {
+            let json = std::str::from_utf8(&bytes)
+                .map_err(|error| LoadRefusal::Input(format!("read {shown}: {error}")))?;
+            let snapshot = Snapshot::from_json(json)
+                .map_err(|error| LoadRefusal::Input(format!("parse snapshot {shown}: {error}")))?;
+            compile_owned(snapshot, Vec::new(), Extras::default(), options, started)?
+        }
+        SourceKind::FwData | SourceKind::FwBackup => {
+            let (snapshot, import_warnings, extras) = read_fieldworks(path, options.import)?;
+            verify_source_unchanged(path, &bytes)?;
+            compile_owned(snapshot, import_warnings, extras, options, started)?
+        }
+    };
+    loaded.source_bytes = Some(bytes);
+    Ok(loaded)
+}
+
+fn verify_source_unchanged(path: &Path, before: &[u8]) -> Result<(), LoadRefusal> {
+    let shown = path.display();
+    let after = fs::read(path)
+        .map_err(|error| LoadRefusal::Input(format!("read {shown} after import: {error}")))?;
+    if after != before {
+        return Err(LoadRefusal::Input(format!(
+            "source changed while importing {shown}; refusing to identify a different input"
+        )));
+    }
+    Ok(())
 }
 
 fn read_path(
@@ -270,6 +345,7 @@ fn compile(
         }),
         import_elapsed,
         compile_elapsed: started.elapsed(),
+        source_bytes: None,
     })
 }
 
@@ -409,5 +485,150 @@ mod tests {
             panic!("expected an input refusal");
         };
         assert!(message.contains("no snapshot"), "{message}");
+    }
+
+    #[test]
+    fn capture_source_bytes_returns_exact_bytes_only_when_requested() {
+        let dir = std::env::temp_dir().join(format!("pg-load-bytes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sample.json");
+        std::fs::write(&path, SAMPLE_SNAPSHOT).unwrap();
+
+        let without = load(Source::Path(&path), &LoadOptions::default()).expect("loads");
+        assert!(without.source_bytes.is_none());
+
+        let with = load(
+            Source::Path(&path),
+            &LoadOptions {
+                capture_source_bytes: true,
+                ..Default::default()
+            },
+        )
+        .expect("loads");
+        assert_eq!(
+            with.source_bytes.as_deref(),
+            Some(SAMPLE_SNAPSHOT.as_bytes())
+        );
+        assert_eq!(with.diagnostics, without.diagnostics);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn import_has_fatal_issues_matches_status_and_fatal_flag() {
+        use pg_snapshot::{ConversionProvenance, IssueClass, SourceInventoryStatus};
+
+        let mut provenance = ConversionProvenance::default();
+        assert!(!crate::import_has_fatal_issues(&provenance));
+
+        provenance.import_issues.push(ConversionIssue {
+            code: ImportWarningCode::CompileFailed,
+            class: IssueClass::AmbiguousSource,
+            source: None,
+            fatal: false,
+            message: "warning".into(),
+        });
+        assert!(!crate::import_has_fatal_issues(&provenance));
+
+        provenance.import_issues.push(ConversionIssue {
+            code: ImportWarningCode::CompileFailed,
+            class: IssueClass::AmbiguousSource,
+            source: None,
+            fatal: true,
+            message: "fatal".into(),
+        });
+        assert!(crate::import_has_fatal_issues(&provenance));
+
+        let status_only = ConversionProvenance {
+            source_inventory_status: SourceInventoryStatus::ImportedWithFatalIssues,
+            ..Default::default()
+        };
+        assert!(crate::import_has_fatal_issues(&status_only));
+    }
+
+    #[test]
+    fn read_snapshot_with_extras_returns_unvalidated_snapshot_and_warnings() {
+        let dir = std::env::temp_dir().join(format!("pg-load-extras-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("dangling.JSON");
+        std::fs::write(&path, with_dangling_class().to_json()).unwrap();
+        let read = read_snapshot_with_extras(&path, ImportDetail::Lean).expect("reads");
+        assert!(read.warnings.is_empty());
+        assert!(!read.snapshot.validate().is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn capture_source_bytes_returns_exact_bytes_for_hc_xml() {
+        const SAMPLE_HC_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>sample</Name>
+    <PartsOfSpeech>
+      <PartOfSpeech id="pos1"><Name>n</Name></PartOfSpeech>
+    </PartsOfSpeech>
+    <PhonologicalFeatureSystem />
+    <CharacterDefinitionTable id="tbl1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="seg1">
+          <Representations><Representation>a</Representation></Representations>
+        </SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <MorphologicalData>
+      <Strata>
+        <Stratum id="str1" characterDefinitionTable="tbl1">
+          <Name>Surface</Name>
+          <MorphologicalRules />
+          <AffixTemplates />
+          <LexicalEntries />
+        </Stratum>
+      </Strata>
+    </MorphologicalData>
+  </Language>
+</HermitCrabInput>
+"#;
+        let dir = std::env::temp_dir().join(format!("pg-load-xml-bytes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sample.xml");
+        std::fs::write(&path, SAMPLE_HC_XML).unwrap();
+
+        let without = load(Source::Path(&path), &LoadOptions::default()).expect("loads");
+        assert!(without.source_bytes.is_none());
+
+        let with = load(
+            Source::Path(&path),
+            &LoadOptions {
+                capture_source_bytes: true,
+                ..Default::default()
+            },
+        )
+        .expect("loads");
+        assert_eq!(with.source_bytes.as_deref(), Some(SAMPLE_HC_XML.as_bytes()));
+        assert_eq!(with.diagnostics, without.diagnostics);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn verify_source_unchanged_accepts_same_bytes_and_refuses_mismatch() {
+        let dir = std::env::temp_dir().join(format!("pg-load-toctou-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("project.fwdata");
+        std::fs::write(&path, b"before").unwrap();
+
+        assert!(verify_source_unchanged(&path, b"before").is_ok());
+
+        std::fs::write(&path, b"after").unwrap();
+        let Err(LoadRefusal::Input(message)) = verify_source_unchanged(&path, b"before") else {
+            panic!("expected an input refusal on changed source bytes");
+        };
+        assert!(
+            message.starts_with("source changed while importing "),
+            "{message}"
+        );
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

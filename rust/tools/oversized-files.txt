@@ -6,4 +6,3 @@ rust/crates/pg-facts/src/stats.rs	2267
 rust/crates/pg-grammar/src/compile/affixes.rs	1764
 rust/crates/pg-grammar/src/compile/tests.rs	8532
 rust/crates/pg-grammar/src/load.rs	2380
-rust/crates/pg-service/src/ops/effects.rs	1796
