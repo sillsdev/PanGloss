@@ -37,6 +37,54 @@ pub struct Transduce<'f> {
     interchange: Option<Interchange>,
     group_mask: Option<GroupEndMask<'f>>,
     tail_cutoff: bool,
+    /// Segments (physical index) whose star the caller cleared, read as `iterative = false` without a copy.
+    cleared: Option<&'f StarMask>,
+}
+
+/// A set of segment indices, inline for up to 256 segments, so clearing stars on a borrowed word allocates nothing.
+#[derive(Clone, Debug)]
+pub struct StarMask {
+    len: usize,
+    inline: [u64; 4],
+    spill: Vec<u64>,
+}
+
+impl StarMask {
+    /// An empty set over `n` segments.
+    pub fn new(n: usize) -> Self {
+        StarMask {
+            len: n,
+            inline: [0; 4],
+            spill: if n > 256 {
+                vec![0; n.div_ceil(64)]
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
+    pub fn insert(&mut self, i: usize) {
+        debug_assert!(
+            i < self.len,
+            "star mask index {i} past its {} segments",
+            self.len
+        );
+        let words = if self.spill.is_empty() {
+            &mut self.inline[..]
+        } else {
+            &mut self.spill[..]
+        };
+        words[i / 64] |= 1 << (i % 64);
+    }
+
+    pub fn contains(&self, i: usize) -> bool {
+        let words = if self.spill.is_empty() {
+            &self.inline[..]
+        } else {
+            &self.spill[..]
+        };
+        words[i / 64] >> (i % 64) & 1 == 1
+    }
 }
 
 /// What `advance` needs to know about the arc beyond the arc itself.
@@ -66,7 +114,38 @@ impl<'f> Transduce<'f> {
             interchange: None,
             group_mask: None,
             tail_cutoff: true,
+            cleared: None,
         }
+    }
+
+    /// Read the stars at `cleared` (indices into the segments as given) as plain optional segments, as if `iterative` were false there; the same matches as on a copy with those flags cleared, without the copy.
+    pub fn clearing_stars(mut self, cleared: &'f StarMask) -> Self {
+        assert_eq!(
+            cleared.len,
+            self.segs.len(),
+            "star mask built for another word"
+        );
+        self.cleared = Some(cleared);
+        self
+    }
+
+    /// Whether the segment at physical index `p` is an optional star that has not been cleared; the common segment has no star, so that flag is read first.
+    #[inline(always)]
+    fn is_star_at(&self, p: usize) -> bool {
+        let s = &self.segs[p];
+        s.iterative && s.optional && !self.cleared.is_some_and(|c| c.contains(p))
+    }
+
+    /// `is_star_at` for the segment at traversal index `j`, whose segment the caller already holds.
+    #[inline(always)]
+    fn is_star_seg(&self, j: usize, seg: &Segment) -> bool {
+        seg.iterative && seg.optional && !self.cleared.is_some_and(|c| c.contains(self.phys(j)))
+    }
+
+    /// `is_star_at` for the segment at traversal index `j`.
+    #[inline(always)]
+    fn is_star(&self, j: usize) -> bool {
+        self.is_star_at(self.phys(j))
     }
 
     /// Convenience constructor from raw lane vectors (no optional segments).
@@ -81,10 +160,11 @@ impl<'f> Transduce<'f> {
     }
 
     /// Enumerate only canonical tilings of runs of interchangeable optional segments; the proof and the `run_end`/`arc_ok` contract are in `docs/divergences/130-optional-run-canonical-tilings.md`.
+    /// Call after `clearing_stars`: the gate reads the stars as cleared at the time of the call.
     pub fn interchangeable_runs(mut self, run_end: Vec<u32>, arc_ok: Vec<bool>) -> Self {
         if self.dir == Direction::LeftToRight
             && run_end.len() == self.segs.len()
-            && !self.segs.iter().any(|s| s.iterative)
+            && !(0..self.segs.len()).any(|p| self.is_star_at(p))
         {
             self.interchange = Some(Interchange { run_end, arc_ok });
         }
@@ -396,14 +476,14 @@ impl<'f> Transduce<'f> {
             }
             // An optional iterative annotation stays available after an arc to another state (C# `Advance`, `startAnn`).
             let again = {
-                let seg = self.seg(start_ann);
-                (!optional && seg.optional && seg.iterative && arc.target as usize != inst.state)
-                    .then(|| {
+                (!optional && self.is_star(start_ann) && arc.target as usize != inst.state).then(
+                    || {
                         let mut again = inst.clone();
                         again.state = arc.target as usize;
                         again.ann_index = start_ann;
                         again
-                    })
+                    },
+                )
             };
             inst.state = arc.target as usize;
             inst.ann_index = next_index;
@@ -429,14 +509,14 @@ impl<'f> Transduce<'f> {
             self.check_accepting(self.n(), &inst.registers, arc.target as usize, cur_results);
             // The last annotation may be a star too, so a word-final restored deletion repeats (C# has no such branch).
             let again = {
-                let seg = self.seg(start_ann);
-                (!optional && seg.optional && seg.iterative && arc.target as usize != inst.state)
-                    .then(|| {
+                (!optional && self.is_star(start_ann) && arc.target as usize != inst.state).then(
+                    || {
                         let mut again = inst.clone();
                         again.state = arc.target as usize;
                         again.ann_index = start_ann;
                         again
-                    })
+                    },
+                )
             };
             inst.state = arc.target as usize;
             inst.ann_index = self.n();
@@ -569,10 +649,7 @@ impl<'f> Transduce<'f> {
             let traversed = &mut *seen;
             let min_hops = self.fst.min_hops_to_accept();
             // A star can be read again, so from the last one back the arcs still takeable have no bound.
-            let last_star = (0..n).rev().find(|&j| {
-                let seg = self.seg(j);
-                seg.optional && seg.iterative
-            });
+            let last_star = (0..n).rev().find(|&j| self.is_star(j));
             // Under an end anchor every required segment still ahead costs one more arc.
             let max_hops = self.fst.max_hops_to_accept();
             let required_after = (self.end_anchor
@@ -757,11 +834,6 @@ impl<'f> Transduce<'f> {
 
     /// A register-free superset acceptance test over the same arcs and shapes: `false` proves `all_matches` is empty, `true` proves nothing. Returns `(accepts, work)`. It ignores registers, commands, the tiling guard, hop pruning and work budgets, so it can only accept more than `all_matches` finds; it never consumes work itself, and the caller charges `work`. The live states at a position are one `u64`, so the pass allocates nothing; an automaton of more than 64 states or constraints is not tested and always answers `true` at no charge. Work is one per constraint evaluated against a segment, each at most once per position however many arcs share it.
     pub fn may_accept(&self) -> (bool, u64) {
-        self.may_accept_keeping(|_| true)
-    }
-
-    /// `may_accept` as if every optional iterative segment for which `keep` is false had its star cleared; `keep` is asked at most once per optional iterative segment, so the caller need not copy the segments first.
-    pub fn may_accept_keeping(&self, keep: impl Fn(&Segment) -> bool) -> (bool, u64) {
         let n = self.n();
         if n == 0 {
             return (false, 0);
@@ -805,7 +877,7 @@ impl<'f> Transduce<'f> {
                 break;
             }
             let seg = self.seg(i);
-            let star = seg.optional && seg.iterative && keep(seg);
+            let star = self.is_star_seg(i, seg);
             let mut evaluated = 0u64;
             let mut matched = 0u64;
             let mut next = 0u64;
