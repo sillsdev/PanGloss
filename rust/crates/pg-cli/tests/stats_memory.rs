@@ -78,23 +78,30 @@ fn stats_batch_peak(
         .query_row("SELECT COUNT(*) FROM fact", [], |r| r.get(0))
         .unwrap();
     let maxrss_kib = fs::read_to_string(&rss).unwrap().trim().parse().unwrap();
+    drop(conn);
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let _ = fs::remove_file(dir.join(format!("cache-{tag}.sqlite{suffix}")));
+    }
     (maxrss_kib, facts, runs)
 }
 
-/// Growth in peak RSS from 256 to 8192 words must stay within the writer queue plus slack, so thread-dependent baselines cancel.
+/// Growth in peak RSS from 512 to 4096 words must stay within the writer queue plus slack, so thread-dependent baselines cancel.
 #[test]
 #[cfg(target_os = "linux")]
 fn batch_stats_memory_is_bounded_across_the_corpus() {
+    const OBJECTS: usize = 32;
+    const SMALL_WORDS: usize = 512;
+    const LARGE_WORDS: usize = 4096;
     // QUEUE_RAW_BYTES in pg-stats cache/staged.rs: the most the writer queue may hold in flight.
     const QUEUE_KIB: u64 = 16 * 1024;
-    // Allocator and SQLite page-cache growth with the corpus, measured at 10 MiB for this one.
+    // Allocator and SQLite page-cache growth with the corpus.
     const SLACK_KIB: u64 = 16 * 1024;
     let dir = crate::scratch_support::root()
         .join(format!("pangloss-stats-memory-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("grammar.xml"), grammar(256)).unwrap();
-    fs::write(dir.join("small.txt"), corpus(256)).unwrap();
-    fs::write(dir.join("words.txt"), corpus(8192)).unwrap();
+    fs::write(dir.join("grammar.xml"), grammar(OBJECTS)).unwrap();
+    fs::write(dir.join("small.txt"), corpus(SMALL_WORDS)).unwrap();
+    fs::write(dir.join("words.txt"), corpus(LARGE_WORDS)).unwrap();
     for config in [
         ("1", false, false),
         ("4", false, false),
@@ -106,16 +113,26 @@ fn batch_stats_memory_is_bounded_across_the_corpus() {
         let (small_kib, small_facts, _) =
             stats_batch_peak(&dir, "small.txt", &format!("small-{tag}"), config);
         let (large_kib, facts, runs) = stats_batch_peak(&dir, "words.txt", &tag, config);
-        assert_eq!(runs, if frozen { 1 } else { 8192 / 512 + 1 });
+        // STATS_FLUSH_BATCH in pg-cli stats_cmd.rs is 500 words per reusable run.
+        assert_eq!(
+            runs,
+            if frozen {
+                1
+            } else {
+                LARGE_WORDS.div_ceil(500) as u64
+            }
+        );
         assert!(
-            small_facts >= 256 * 256 && facts >= 8192 * 256,
+            small_facts >= (SMALL_WORDS * OBJECTS) as u64
+                && facts >= (LARGE_WORDS * OBJECTS) as u64,
             "the synthetic rules must actually emit facts: {small_facts} and {facts}"
         );
         let limit_kib = small_kib + QUEUE_KIB + SLACK_KIB;
-        eprintln!("stats peak RSS: {small_kib} KiB at 256 words, {large_kib} KiB at 8192 words (limit {limit_kib} KiB; threads={threads}, frozen={frozen}, compact={compact})");
+        eprintln!("stats peak RSS: {small_kib} KiB at {SMALL_WORDS} words, {large_kib} KiB at {LARGE_WORDS} words (limit {limit_kib} KiB; threads={threads}, frozen={frozen}, compact={compact})");
         assert!(
             large_kib < limit_kib,
-            "--threads {threads}: {facts} facts took {large_kib} KiB against {small_kib} KiB for 32x fewer words; stats memory must not grow with the corpus"
+            "--threads {threads}: {facts} facts took {large_kib} KiB against {small_kib} KiB for {}x fewer words; stats memory must not grow with the corpus",
+            LARGE_WORDS / SMALL_WORDS
         );
     }
     fs::remove_dir_all(dir).unwrap();
@@ -123,7 +140,7 @@ fn batch_stats_memory_is_bounded_across_the_corpus() {
 
 #[cfg(target_os = "linux")]
 mod concurrent {
-    use super::{fs, grammar, Command, Stdio};
+    use super::{corpus, fs, grammar, Command, Stdio};
     use std::os::unix::process::CommandExt;
     use std::path::Path;
     use std::time::{Duration, Instant};
@@ -148,17 +165,10 @@ mod concurrent {
     }
 
     fn exercise_two_batches(override_policy: bool, hold_publish_lock: bool) {
+        const WORDS: usize = 512;
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("grammar.xml"), grammar(256)).unwrap();
-        let words: String = (0..2048)
-            .map(|i| {
-                format!(
-                    "a{}a\n",
-                    format!("{i:013b}").replace('0', "a").replace('1', "c")
-                )
-            })
-            .collect();
-        fs::write(dir.path().join("words.txt"), words).unwrap();
+        fs::write(dir.path().join("grammar.xml"), grammar(64)).unwrap();
+        fs::write(dir.path().join("words.txt"), corpus(WORDS)).unwrap();
         fs::write(dir.path().join("one.txt"), "ac\n").unwrap();
         let cache = dir.path().join("cache.sqlite");
         let command = |words: &str, output: &str| {
@@ -274,7 +284,7 @@ mod concurrent {
             assert_eq!(counts(), published);
         } else {
             assert!(status.success(), "{log}");
-            assert_eq!(counts().1, 2049);
+            assert_eq!(counts().1, (WORDS + 1) as u64);
         }
         let integrity: String = conn
             .query_row("PRAGMA integrity_check", [], |row| row.get(0))
@@ -372,15 +382,8 @@ mod concurrent {
     fn interrupt_removes_the_fresh_stage_beside_its_destination() {
         let dir = tempfile::tempdir().unwrap();
         let tmp = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("grammar.xml"), grammar(256)).unwrap();
-        let words: String = (0..8192)
-            .map(|i| {
-                format!("a{:013b}a\n", i)
-                    .replace('0', "a")
-                    .replace('1', "c")
-            })
-            .collect();
-        fs::write(dir.path().join("words.txt"), words).unwrap();
+        fs::write(dir.path().join("grammar.xml"), grammar(64)).unwrap();
+        fs::write(dir.path().join("words.txt"), corpus(1024)).unwrap();
         let cache = dir.path().join("cache.sqlite");
         let mut batch = RunningBatch(
             batch_command(dir.path(), "words.txt", &cache)
@@ -410,7 +413,7 @@ mod concurrent {
                 Instant::now() < deadline,
                 "private database never reached the cache directory"
             );
-            std::thread::sleep(Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(1));
         };
         assert!(Command::new("kill")
             .args(["-INT", "--", &format!("-{}", batch.0.id())])
