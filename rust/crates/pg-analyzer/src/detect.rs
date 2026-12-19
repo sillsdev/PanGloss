@@ -49,7 +49,7 @@ pub struct Detection {
 
 /// Character trigrams of a pack's words, padded at both edges; memory is the set of distinct trigrams.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct NgramProfile(BTreeSet<[char; 3]>);
+pub struct NgramProfile(BTreeSet<[char; 3]>);
 
 fn trigrams(word: &str) -> Vec<[char; 3]> {
     let chars: Vec<char> = std::iter::once('^')
@@ -60,17 +60,43 @@ fn trigrams(word: &str) -> Vec<[char; 3]> {
 }
 
 impl NgramProfile {
-    pub(crate) fn add(&mut self, word: &str) {
+    /// Build a profile from an iterator of words.
+    pub fn from_words<I, S>(words: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let mut profile = Self::default();
+        for word in words {
+            profile.add(word.as_ref());
+        }
+        profile
+    }
+
+    pub fn add(&mut self, word: &str) {
         self.0.extend(trigrams(word));
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// Whole percent of the form's trigrams this profile holds; 0 for forms too short to judge.
-    fn coverage_percent(&self, word: &str) -> usize {
+    pub fn coverage_percent(&self, word: &str) -> usize {
+        self.coverage_percent_with(word, None)
+    }
+
+    /// Whole percent of the form's trigrams held by `self` or `extra` without mutating `self` (0 when too short).
+    pub fn coverage_percent_with(&self, word: &str, extra: Option<&NgramProfile>) -> usize {
         if word.chars().count() < MIN_NGRAM_CHARS {
             return 0;
         }
         let grams = trigrams(word);
-        grams.iter().filter(|g| self.0.contains(*g)).count() * 100 / grams.len()
+        let hits = grams
+            .iter()
+            .filter(|g| self.0.contains(*g) || extra.is_some_and(|e| e.0.contains(*g)))
+            .count();
+        hits * 100 / grams.len()
     }
 }
 

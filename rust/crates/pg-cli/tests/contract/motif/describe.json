@@ -1385,7 +1385,9 @@
                   "word",
                   "runs",
                   "languages",
-                  "detectedLanguage"
+                  "detectedLanguage",
+                  "sentence",
+                  "explicit"
                 ],
                 "errors": [
                   "bad_request",
@@ -1396,13 +1398,19 @@
                   "lowercase"
                 ],
                 "limits": {
-                  "checks": 65536
+                  "checks": 65536,
+                  "spans": 65536,
+                  "textBytes": 1048576
                 },
                 "readOnly": true,
                 "request": [
                   "checks",
+                  "text",
+                  "spans",
+                  "hyphens",
                   "languages",
-                  "casePolicy"
+                  "casePolicy",
+                  "detectLanguages"
                 ],
                 "sources": [
                   "grammar",
@@ -1426,6 +1434,11 @@
                   "cancelled"
                 ],
                 "suggestions": "none; a check never asks the parser to guess and carries no suggestions",
+                "tieBreakers": [
+                  "accepted-words",
+                  "trigram",
+                  "declared-order"
+                ],
                 "version": 1
               },
               "documentStats": {

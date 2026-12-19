@@ -149,6 +149,8 @@ pub(crate) struct GrammarSlot {
     pub(crate) opts: ParseOptions,
     pub(crate) report: LoadReport,
     pub(crate) script_inventory: OnceLock<crate::script::Inventory>,
+    /// Static grammar lexicon trigrams (root allomorphs + affix shapes, never SuppliedRoots).
+    pub(crate) static_ngrams: OnceLock<pg_analyzer::NgramProfile>,
     #[cfg(not(test))]
     pub(crate) alphabet: OnceLock<crate::candidates::Alphabet>,
     pub(crate) identities: OnceLock<StatsIdentityCatalog>,
@@ -210,6 +212,7 @@ impl GrammarSlot {
             config,
             report,
             script_inventory: OnceLock::new(),
+            static_ngrams: OnceLock::new(),
             #[cfg(not(test))]
             alphabet: OnceLock::new(),
             identities: OnceLock::new(),

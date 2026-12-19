@@ -1,0 +1,3 @@
+- Add opt-in sentence-level language detection (`detectLanguages: true`), `text`/`spans`/`hyphens` UAX #29 splitting, optional `CheckRun.language` (refusing partial runs with `reason: "partial_run_language"`), `sentences[]`, and `documentLanguage` summary to serve op `check` (#916)
+  - Additive in `pangloss.serve` `schemaVersion: 4`; `detectLanguages: false` (the default) leaves `checks`-mode wire output byte-identical
+  - Adds read-only `NgramProfile` / `DictionaryPack::ngram_coverage_percent` in `pg-analyzer` for trigram tie-breaking without blocking on `#223`
