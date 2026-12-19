@@ -362,6 +362,13 @@ fn unsegmentable_at_of(
         .and_then(|pos| UnsegmentableAt::from_sent_and_nfd_char_index(word, pos))
 }
 
+/// Which rule-trace renderer `run_slot_with_trace` uses when `rule_trace` is true.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TraceFormat {
+    Json,
+    Text,
+}
+
 /// Runs one parse under `bounds`: the request's work, time and memory limits replace the session's, and a cancel,
 /// asked for before the word starts or while it runs, stops it with `CANCELLED`.
 pub(crate) fn run(
@@ -369,7 +376,16 @@ pub(crate) fn run(
     request: ParseRequest,
     bounds: &Bounds,
 ) -> Result<ParseParts, ErrorBody> {
-    run_slot(session, 0, request, bounds)
+    run_slot_with_trace(session, 0, request, bounds, TraceFormat::Json)
+}
+
+/// Runs one parse under `bounds`, rendering the rule-trace tree as text instead of JSON.
+pub(crate) fn run_text_trace(
+    session: &Session,
+    request: ParseRequest,
+    bounds: &Bounds,
+) -> Result<ParseParts, ErrorBody> {
+    run_slot_with_trace(session, 0, request, bounds, TraceFormat::Text)
 }
 
 pub(crate) fn run_slot(
@@ -377,6 +393,16 @@ pub(crate) fn run_slot(
     slot_idx: usize,
     request: ParseRequest,
     bounds: &Bounds,
+) -> Result<ParseParts, ErrorBody> {
+    run_slot_with_trace(session, slot_idx, request, bounds, TraceFormat::Json)
+}
+
+fn run_slot_with_trace(
+    session: &Session,
+    slot_idx: usize,
+    request: ParseRequest,
+    bounds: &Bounds,
+    trace_format: TraceFormat,
 ) -> Result<ParseParts, ErrorBody> {
     if bounds.is_cancelled() {
         return Ok(ParseParts::cancelled());
@@ -477,7 +503,10 @@ pub(crate) fn run_slot(
     let parse_ms = started.elapsed().as_millis() as u64;
     let render_started = Instant::now();
     let document = match sink.root().filter(|_| request.rule_trace) {
-        Some(root) => Document::Tree(crate::trace_render::render_json(grammar, &sink, root)),
+        Some(root) => Document::Tree(match trace_format {
+            TraceFormat::Json => crate::trace_render::render_json(grammar, &sink, root),
+            TraceFormat::Text => crate::trace_render::render_text(grammar, &sink, root),
+        }),
         None => Document::None,
     };
     Ok(ParseParts {

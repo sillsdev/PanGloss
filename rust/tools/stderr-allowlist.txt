@@ -11,7 +11,7 @@ crates/pg-cli/src/diagnostic.rs	1	pangloss CLI: output a caller could not otherw
 crates/pg-cli/src/export_hc_xml_cmd.rs	1	pangloss CLI: output a caller could not otherwise see; to move onto the diagnostics channel or the single echo module
 crates/pg-cli/src/facts_cmd.rs	1	pangloss CLI: output a caller could not otherwise see; to move onto the diagnostics channel or the single echo module
 crates/pg-cli/src/grammar_health.rs	1	pangloss CLI: output a caller could not otherwise see; to move onto the diagnostics channel or the single echo module
-crates/pg-cli/src/main.rs	4	pangloss CLI: grammar warnings, batch status lines, measurement output; to move onto the diagnostics channel or the single echo module
+crates/pg-cli/src/main.rs	3	pangloss CLI: grammar warnings, batch status lines, measurement output; to move onto the diagnostics channel or the single echo module
 crates/pg-cli/src/serve.rs	1	pangloss CLI: output a caller could not otherwise see; to move onto the diagnostics channel or the single echo module
 crates/pg-cli/src/stats_cmd.rs	1	pangloss CLI: output a caller could not otherwise see; to move onto the diagnostics channel or the single echo module
 crates/pg-cli/src/surface.rs	1	pangloss CLI: output a caller could not otherwise see; to move onto the diagnostics channel or the single echo module

@@ -1,4 +1,4 @@
-//! `parse <grammar> <word>`: one word, answered by the service `parse` op over a session the command opens. The text `--trace` and the rejection trace are the two paths that still read the morpher directly (#1018).
+//! `parse <grammar> <word>`: one word, answered by the service `parse` op over a session the command opens. Only the rejection trace still reads the morpher directly (#1018).
 
 use std::fs;
 use std::sync::Arc;
@@ -8,7 +8,7 @@ use pg_grammar::model::Grammar;
 use pg_parse::WordAnalysis;
 use pg_service::ops::parse::{Document, ParseParts, ParseRequest, RuleCosts};
 use pg_service::session::{GrammarSource, LoadReport, Session};
-use pg_service::{rich_trace, trace_render, CallCtx, CancelToken};
+use pg_service::{rich_trace, CallCtx, CancelToken};
 use pg_stats::WorkCap;
 
 use crate::{
@@ -131,26 +131,7 @@ fn run_parse_impl(
     let session = open_session(Arc::clone(&grammar), trace_metadata.clone(), config);
     let guess = guess_arg == Some(true);
 
-    if let (Some(dest), false, false) = (&trace_dest, json_trace, trace_details) {
-        let morpher = session.parse_morpher();
-        let opts = morpher.project_parse_options();
-        let sink = pg_rules::trace::TreeTraceSink::new();
-        let (outcome, _) =
-            morpher.parse_word_run(word, &opts, &pg_parse::ParseRun::default().trace(&sink));
-        println!("{}\t{}", word, outcome.signature());
-        print_guessed_line(guess, outcome.guessed);
-        println!("{}", work_line(outcome.work_steps, work_cap));
-        print_gloss_lines(session.grammar(), &outcome.structured, word, gloss);
-        let rendered = match sink.root() {
-            Some(root) => trace_render::render_text(session.grammar(), &sink, root),
-            None => String::new(), // no strata / invalid shape: nothing was ever traced
-        };
-        write_document(dest, rendered)?;
-        if let Some(note) = incomplete_parse_note(outcome.stop_reasons()) {
-            crate::grammar_health::echo_note(&format!("pangloss parse: {note}"));
-        }
-        return Ok(());
-    }
+    let text_trace = trace_dest.is_some() && !json_trace && !trace_details;
     if let Some(options) = diagnostic {
         let morpher = session.parse_morpher();
         let opts = morpher.project_parse_options();
@@ -188,19 +169,21 @@ fn run_parse_impl(
         return Ok(());
     }
 
-    let parts = ask(
-        &session,
-        ParseRequest {
-            word: word.clone(),
-            trace_details,
-            rule_trace: trace_dest.is_some() && !trace_details,
-            rule_costs: rule_costs.map_or(RuleCosts::Off, RuleCosts::Top),
-            analyses: false,
-            morph_spans: false,
-            language: None,
-            grammar_id: None,
-        },
-    )?;
+    let request = ParseRequest {
+        word: word.clone(),
+        trace_details,
+        rule_trace: trace_dest.is_some() && !trace_details,
+        rule_costs: rule_costs.map_or(RuleCosts::Off, RuleCosts::Top),
+        analyses: false,
+        morph_spans: false,
+        language: None,
+        grammar_id: None,
+    };
+    let parts = if text_trace {
+        ask_text_trace(&session, request)?
+    } else {
+        ask(&session, request)?
+    };
     if let Document::Details(text) = parts.document {
         let dest = trace_dest.expect("--trace-details requires --trace");
         return write_document(&dest, text);
@@ -209,12 +192,17 @@ fn run_parse_impl(
     if !guess && parts.guessed {
         crate::grammar_health::echo_note(GUESSED_NOTE);
     }
+    if text_trace {
+        println!("{}", work_line(parts.work_steps, work_cap));
+    }
     if let Some(costs) = &parts.rule_costs {
         println!("ruleCosts:\t{costs}");
     }
     print_gloss_lines(session.grammar(), &parts.structured, word, gloss);
-    if let (Some(dest), Document::Tree(tree)) = (trace_dest, parts.document) {
-        write_document(&dest, tree)?;
+    match (trace_dest, parts.document) {
+        (Some(dest), Document::Tree(tree)) => write_document(&dest, tree)?,
+        (Some(dest), Document::None) if text_trace => write_document(&dest, String::new())?,
+        _ => {}
     }
     if let Some(note) = incomplete_parse_note(parts.stops) {
         crate::grammar_health::echo_note(&format!("pangloss parse: {note}"));
@@ -247,6 +235,22 @@ fn open_session(
 fn ask(session: &Session, request: ParseRequest) -> Result<ParseParts, String> {
     let cancel = CancelToken::new();
     pg_service::handle_parse(
+        session,
+        "parse",
+        request,
+        None,
+        &CallCtx {
+            cancel: &cancel,
+            marks: None,
+        },
+    )
+    .map_err(|error| error.message)
+}
+
+/// Answers one `parse --trace` through the service with indented text trace output.
+fn ask_text_trace(session: &Session, request: ParseRequest) -> Result<ParseParts, String> {
+    let cancel = CancelToken::new();
+    pg_service::handle_parse_text_trace(
         session,
         "parse",
         request,
@@ -434,5 +438,34 @@ mod tests {
             without_timings(&mut result);
             assert_eq!(printed, result);
         }
+    }
+
+    #[test]
+    fn text_trace_through_service_matches_direct_render_text() {
+        let grammar =
+            Arc::new(pg_grammar::load(crate::tests::MINI_GRAMMAR_XML).expect("mini grammar loads"));
+        let config = crate::engine_config(WorkCap::Unbounded, None, None);
+        let session = open_session(grammar, rich_trace::TraceMetadata::default(), config);
+
+        let morpher = session.parse_morpher();
+        let opts = morpher.project_parse_options();
+        let sink = pg_rules::trace::TreeTraceSink::new();
+        let (outcome, _) =
+            morpher.parse_word_run("kat", &opts, &pg_parse::ParseRun::default().trace(&sink));
+        let expected_tree = match sink.root() {
+            Some(root) => pg_service::trace_render::render_text(session.grammar(), &sink, root),
+            None => String::new(),
+        };
+
+        let parts = ask_text_trace(&session, request("kat", RequestMode::Tree)).expect("parses");
+        let actual_tree = match parts.document {
+            Document::Tree(tree) => tree,
+            Document::None => String::new(),
+            Document::Details(_) => panic!("text trace must not return Details"),
+        };
+        assert_eq!(parts.head, format!("kat\t{}\n", outcome.signature()));
+        assert_eq!(parts.work_steps, outcome.work_steps);
+        assert_eq!(parts.stops, outcome.stop_reasons());
+        assert_eq!(actual_tree, expected_tree);
     }
 }
