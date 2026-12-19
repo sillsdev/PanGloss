@@ -910,8 +910,8 @@ pub(crate) fn run_grammar_with_scorer(
     let timeout = Duration::from_millis(request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
     let costing = match &request.cost_table {
         Some(wire) => Some(Costing {
-            table: wire
-                .compiled()
+            table: session
+                .cost_table_of(slot_idx, wire)
                 .map_err(|message| ErrorBody::new(ErrorCode::BadRequest, message))?,
             max_cost: request.max_cost.map(CostTable::units_of),
             pool_cap: candidates::MAX_COSTED_CANDIDATES,
@@ -1027,8 +1027,8 @@ fn run_pooled_with_doc(
     };
     let costing = match &request.cost_table {
         Some(wire) => {
-            let table = wire
-                .compiled()
+            let table = session
+                .cost_table_of(first_grammar_slot.unwrap_or(0), wire)
                 .map_err(|message| ErrorBody::new(ErrorCode::BadRequest, message))?;
             Some(Costing {
                 table,

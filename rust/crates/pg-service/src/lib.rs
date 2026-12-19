@@ -24,6 +24,7 @@ pub mod cost_table;
 pub mod envelope;
 pub mod feature_abbr;
 pub mod fieldworks_dic;
+mod grammar_runtime;
 mod held_word_lists;
 pub mod morpheme_stats;
 pub mod non_word_rules;
@@ -52,6 +53,7 @@ pub mod verdict;
 mod verdict_cache;
 mod wire;
 mod word_lists;
+mod workspace_overlay;
 
 pub use bounds::{Bounds, CallCtx, CancelState, CancelToken, Inflight, PartialSink};
 pub use envelope::{

@@ -1,6 +1,6 @@
 //! What the core holds between requests, and the `ready` record it announces.
 
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 
 use pg_analyzer::{DictionaryPack, SegmentationProfile};
 use pg_grammar::model::Grammar;
@@ -10,13 +10,16 @@ use pg_parse::{EngineConfig, Morpher, ParseOptions};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::cost_table::{CostTable, CostTableWire};
 use crate::envelope::{ErrorBody, ErrorCode, Limits, Op, SCHEMA, SCHEMA_VERSION};
 use crate::feature_abbr::FeatureAbbreviations;
+use crate::grammar_runtime::GrammarRuntime;
 use crate::rich_trace::TraceMetadata;
 use crate::session_slot::{
     compute_multi_inputs_stamp, compute_session_static_inputs_hash, compute_slot_inputs_stamp,
-    hash_session_config, sha256_hex, validate_grammar_bindings, GrammarSlot,
+    hash_session_config, sha256_hex, validate_grammar_bindings,
 };
+use crate::workspace_overlay::WorkspaceOverlay;
 
 pub use crate::session_slot::{GrammarEntry, GrammarInput};
 
@@ -114,18 +117,10 @@ pub struct LoadReport {
 /// One or more loaded grammars, optional Hunspell dictionaries, shared session caches, and identity.
 /// Owns everything it answers from, so it is shared as `Arc<Session>` and outlives whatever opened it.
 pub struct Session {
-    /// Immutable grammar slots in load order; index `0` is the primary grammar.
-    pub(crate) grammars: Vec<GrammarSlot>,
-    /// Session-wide word-verdict cache keyed by `(grammar_slot, nfd_word)` (single 32 MiB budget).
-    pub(crate) verdicts: Mutex<crate::verdict::VerdictCache>,
-    /// Session-wide finished `suggest` answers cache (single 16 MiB budget).
-    pub(crate) suggestions: Mutex<crate::suggest_cache::SuggestCache>,
-    /// A person's accepted and ignored words, replaced by `wordLists`. Never part of a cache key of the verdict cache: they are read after it.
-    word_lists: RwLock<crate::held_word_lists::HeldWordLists>,
-    /// Three-layer effective text policy (`default` -> `pgpack` -> `workspace`), replaced by `textPolicy`.
-    text_policy: RwLock<crate::text_policy::TextPolicyState>,
-    /// Session-wide live word-shape counts for open documents (`documentStats`), enforcing `maxDocs`/`maxBytes` across all grammars.
-    documents: Mutex<crate::morpheme_stats::Documents>,
+    /// Immutable compiled-grammar runtimes in load order; index `0` is the primary grammar.
+    pub(crate) grammars: Vec<GrammarRuntime>,
+    /// Mutable per-workspace overlay state (lexicons, training, word lists, text policy, documents, caches).
+    pub(crate) overlay: WorkspaceOverlay,
     engine: Engine,
     ceilings: Limits,
     inflight: crate::bounds::Inflight,
@@ -168,20 +163,17 @@ impl Session {
             build: crate::ENGINE_BUILD.to_string(),
         };
         let ceilings = Limits::of(&first.config);
-        let grammars: Vec<GrammarSlot> = inputs
+        let grammars: Vec<GrammarRuntime> = inputs
             .into_iter()
-            .map(|input| GrammarSlot::new(input, &engine, &ceilings))
+            .map(|input| GrammarRuntime::new(input, &engine, &ceilings))
             .collect();
         validate_grammar_bindings(&grammars)?;
         let config_hash = hash_session_config(&ceilings, &grammars, &[]);
         let static_inputs_hash = compute_session_static_inputs_hash(&config_hash, &grammars, &[]);
+        let overlay = WorkspaceOverlay::new(grammars.len());
         Ok(Self {
             grammars,
-            verdicts: Mutex::new(crate::verdict::VerdictCache::default()),
-            suggestions: Mutex::new(crate::suggest_cache::SuggestCache::default()),
-            word_lists: RwLock::default(),
-            text_policy: RwLock::default(),
-            documents: Mutex::new(crate::morpheme_stats::Documents::default()),
+            overlay,
             engine,
             ceilings,
             inflight: crate::bounds::Inflight::default(),
@@ -303,10 +295,7 @@ impl Session {
 
     /// Slot index owning an open `documentId`, if any.
     pub(crate) fn document_owner(&self, document_id: &str) -> Option<usize> {
-        self.documents
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .owner_of(document_id)
+        self.overlay.document_owner(document_id)
     }
 
     /// The writing system `lang` names (absent means the default) and its segmentation profile.
@@ -521,18 +510,12 @@ impl Session {
 
     /// The word lists held now, one snapshot: a request reads this once.
     pub fn word_lists(&self) -> crate::held_word_lists::HeldWordLists {
-        self.word_lists
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        self.overlay.word_lists()
     }
 
     /// The effective text-policy snapshot held now.
     pub fn text_policy(&self) -> Arc<crate::text_policy::TextPolicySnapshot> {
-        self.text_policy
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .snapshot()
+        self.overlay.text_policy()
     }
 
     /// Validates that a policy document's optional `language` matches the session's language when set.
@@ -567,10 +550,7 @@ impl Session {
             }
             None => None,
         };
-        self.text_policy
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .set_pgpack_baseline(baseline)?;
+        self.overlay.set_pgpack_text_policy(baseline)?;
         Ok(self)
     }
 
@@ -597,10 +577,7 @@ impl Session {
         ErrorBody,
     > {
         self.validate_text_policy_language(&delta)?;
-        self.text_policy
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .set_workspace_override(delta)
+        self.overlay.set_workspace_text_policy(delta)
     }
 
     pub(crate) fn clear_workspace_text_policy(
@@ -612,10 +589,7 @@ impl Session {
         ),
         ErrorBody,
     > {
-        self.text_policy
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear_workspace_override()
+        self.overlay.clear_workspace_text_policy()
     }
 
     /// Replaces the live document-stats caps for this session (`0` for either cap disables live counting).
@@ -624,20 +598,13 @@ impl Session {
         mut self,
         limits: crate::morpheme_stats::DocumentStatsLimits,
     ) -> Self {
-        self.documents = Mutex::new(crate::morpheme_stats::Documents::new(limits));
+        self.overlay.set_document_stats_limits(limits);
         self
     }
 
     /// Applies `profile`'s verdict and suggest cache caps to this session without changing `configHash` or `inputsStamp`.
     pub fn with_cache_profile(self, profile: crate::ResourceProfile) -> Self {
-        self.verdicts
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .set_limits(profile.verdict_cache_limits());
-        self.suggestions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .set_limits(profile.suggest_cache_limits());
+        self.overlay.set_cache_profile(profile);
         self
     }
 
@@ -683,15 +650,12 @@ impl Session {
 
     /// Configured memory and document limits for `documentStats`.
     pub fn document_stats_limits(&self) -> crate::morpheme_stats::DocumentStatsLimits {
-        self.documents
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .limits()
+        self.overlay.document_stats_limits()
     }
 
     /// Live per-document word-shape counters held by this session (session-wide limits across all grammars).
     pub fn documents(&self) -> &Mutex<crate::morpheme_stats::Documents> {
-        &self.documents
+        self.overlay.documents()
     }
 
     /// The training counts held now for slot `0`, if any.
@@ -703,7 +667,7 @@ impl Session {
         &self,
         slot_idx: usize,
     ) -> Option<Arc<crate::morpheme_stats::Training>> {
-        self.grammars[slot_idx].training()
+        self.overlay.training_of(slot_idx)
     }
 
     /// Replaces the training counts of slot `slot_idx` (`None` clears them); returns whether they changed.
@@ -712,7 +676,7 @@ impl Session {
         slot_idx: usize,
         training: Option<crate::morpheme_stats::Training>,
     ) -> bool {
-        self.grammars[slot_idx].replace_training(training)
+        self.overlay.replace_training_of(slot_idx, training)
     }
 
     /// Replaces the lists of `language` (an empty document clears them), under one write lock so two replacements never interleave.
@@ -726,14 +690,7 @@ impl Session {
         Option<String>,
         crate::held_word_lists::HeldWordLists,
     ) {
-        let mut held = self
-            .word_lists
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let before = held.sha256_of(language).map(str::to_string);
-        *held = held.with(language, grammar, document);
-        let after = held.sha256_of(language).map(str::to_string);
-        (before, after, held.clone())
+        self.overlay.replace_word_lists(language, grammar, document)
     }
 
     /// The one spelling source for `tag` (exact ASCII case-insensitive), with the language as the session writes it:
@@ -842,6 +799,14 @@ impl Session {
         self.grammars[slot_idx].grammar_morpher()
     }
 
+    pub(crate) fn cost_table_of(
+        &self,
+        slot_idx: usize,
+        wire: &CostTableWire,
+    ) -> Result<Arc<CostTable>, String> {
+        self.grammars[slot_idx].cost_table(wire)
+    }
+
     /// The supplied-lexicon overlay of the primary grammar.
     pub fn lexicon(&self) -> Result<&SuppliedLexiconRuntime, StructuredError> {
         self.lexicon_of(0)
@@ -851,11 +816,11 @@ impl Session {
         &self,
         slot_idx: usize,
     ) -> Result<&SuppliedLexiconRuntime, StructuredError> {
-        self.grammars[slot_idx].lexicon()
+        self.overlay.lexicon_of(slot_idx, &self.grammars[slot_idx])
     }
 
     pub(crate) fn lexicon_revision_of(&self, slot_idx: usize) -> Revision {
-        self.grammars[slot_idx].lexicon_revision()
+        self.overlay.lexicon_revision_of(slot_idx)
     }
 
     pub(crate) fn parse_view(&self) -> ParseView {
@@ -863,15 +828,16 @@ impl Session {
     }
 
     pub(crate) fn parse_view_of(&self, slot_idx: usize) -> ParseView {
-        self.grammars[slot_idx].parse_view()
+        self.overlay
+            .parse_view_of(slot_idx, &self.grammars[slot_idx])
     }
 
     pub(crate) fn lexicon_content_hash(&self) -> String {
-        self.grammars[0].lexicon_content_hash()
+        self.overlay.lexicon_content_hash_of(0)
     }
 
     pub(crate) fn lexicon_content_hash_of(&self, slot_idx: usize) -> String {
-        self.grammars[slot_idx].lexicon_content_hash()
+        self.overlay.lexicon_content_hash_of(slot_idx)
     }
 
     /// Session-wide opaque content stamp for every session input that a `check` answer depends on.
@@ -896,7 +862,7 @@ impl Session {
                 if i == 0 {
                     lexicon_hash.to_string()
                 } else {
-                    self.grammars[i].lexicon_content_hash()
+                    self.overlay.lexicon_content_hash_of(i)
                 }
             })
             .collect();
@@ -948,14 +914,14 @@ impl Session {
     }
 
     pub(crate) fn lexicon_has_roots_of(&self, slot_idx: usize) -> bool {
-        self.grammars[slot_idx].lexicon_snapshot().is_some()
+        self.overlay.lexicon_snapshot_of(slot_idx).is_some()
     }
 
     pub(crate) fn lexicon_snapshot_of(
         &self,
         slot_idx: usize,
     ) -> Option<Arc<pg_lexicon::LexiconSnapshot>> {
-        self.grammars[slot_idx].lexicon_snapshot()
+        self.overlay.lexicon_snapshot_of(slot_idx)
     }
 
     /// The parser a `parse` request runs on: the primary grammar's, plus every supplied root added so far.
@@ -980,10 +946,8 @@ impl Session {
     /// The `ready` record: the first line a server writes.
     pub fn ready(&self) -> Ready {
         let lists = self.word_lists();
-        let lexicon_hashes: Vec<String> = self
-            .grammars
-            .iter()
-            .map(GrammarSlot::lexicon_content_hash)
+        let lexicon_hashes: Vec<String> = (0..self.grammars.len())
+            .map(|i| self.overlay.lexicon_content_hash_of(i))
             .collect();
         let hash_refs: Vec<&str> = lexicon_hashes.iter().map(String::as_str).collect();
         let empty_marks = crate::SpellingMarks::default();
@@ -1004,6 +968,7 @@ impl Session {
                         i == 0,
                         &empty_marks,
                         &lists,
+                        &lexicon_hashes[i],
                         !self.script_inventory_of(i).is_empty(),
                         policy_sha.as_deref(),
                     )
@@ -1085,7 +1050,7 @@ impl Session {
     }
 
     pub(crate) fn trace_metadata_of(&self, slot_idx: usize) -> &TraceMetadata {
-        &self.grammars[slot_idx].report.metadata
+        self.grammars[slot_idx].trace_metadata()
     }
 
     #[cfg(feature = "screen-runtime")]

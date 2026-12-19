@@ -110,7 +110,8 @@ impl Session {
     /// How many verdicts the cache holds, for tests that prove a word was never searched.
     #[cfg(test)]
     pub(crate) fn cached_verdicts(&self) -> usize {
-        self.verdicts
+        self.overlay
+            .verdicts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .len()
@@ -154,6 +155,7 @@ impl Session {
         };
         let word: &str = &word;
         let hit = self
+            .overlay
             .verdicts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -174,7 +176,8 @@ impl Session {
         let verdict = Arc::new(verdict);
         let stopped_by_request = bounds.names_a_bound() && verdict.stopped();
         if !verdict.timed_out && !verdict.cancelled && !stopped_by_request {
-            self.verdicts
+            self.overlay
+                .verdicts
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert_for(slot_idx, word, Arc::clone(&verdict));
