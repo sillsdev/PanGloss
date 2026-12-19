@@ -231,3 +231,65 @@ pub use generate::{
 pub use generate_spans::ParseSpans;
 pub use generate_trace::*;
 pub use pg_rules::extras::FiredRule;
+
+#[cfg(test)]
+mod sharing_tests {
+    use super::*;
+    use crate::{EngineConfig, RootAuthority, SuppliedRoot};
+
+    #[test]
+    fn overlay_sharing_uses_same_rule_cache_arc_and_matches_unshared_parse() {
+        let xml = r#"<HermitCrabInput><Language><Name>T</Name><PartsOfSpeech><PartOfSpeech id="n"><Name>n</Name></PartOfSpeech></PartsOfSpeech><CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions><SegmentDefinition id="a"><Representations><Representation>a</Representation></Representations></SegmentDefinition><SegmentDefinition id="b"><Representations><Representation>b</Representation></Representations></SegmentDefinition></SegmentDefinitions></CharacterDefinitionTable><Strata><Stratum characterDefinitionTable="t"><Name>S</Name><LexicalEntries><LexicalEntry id="official-a" partOfSpeech="n"><Gloss>official</Gloss><Allomorphs><Allomorph id="ao"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs></LexicalEntry></LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#;
+        let grammar = Arc::new(pg_grammar::load(xml).unwrap());
+        let config = EngineConfig::cli();
+        let base = config.build(Arc::clone(&grammar));
+        let overlay = Arc::new(
+            SuppliedRootOverlay::build(
+                &grammar,
+                vec![SuppliedRoot {
+                    entry_id: "pgl_b".into(),
+                    realization_id: "pgl_b:sig0".into(),
+                    lexical_spelling: "b".into(),
+                    gloss: "added".into(),
+                    syn_fs: FeatureStruct::EMPTY,
+                    mpr: MprSet::EMPTY,
+                    stratum: StratumId(0),
+                    authority: RootAuthority::Supplied,
+                }],
+            )
+            .unwrap(),
+        );
+        let shared = config.build_with_overlay_sharing(&base, Arc::clone(&overlay));
+        let unshared = config.build_with_overlay(Arc::clone(&grammar), overlay);
+        assert!(Arc::ptr_eq(&shared.cache, &base.cache));
+        assert!(!Arc::ptr_eq(&unshared.cache, &base.cache));
+        for word in ["a", "b", "ab"] {
+            let a = shared.parse_word(word);
+            let b = unshared.parse_word(word);
+            assert_eq!(a.analyses, b.analyses);
+            assert_eq!(a.structured, b.structured);
+            assert_eq!(
+                (
+                    a.capped,
+                    a.capture_capped,
+                    a.word_mem_capped,
+                    a.invalid_shape,
+                    a.timed_out,
+                    a.guessed,
+                    a.candidates_generated,
+                    a.work_steps,
+                ),
+                (
+                    b.capped,
+                    b.capture_capped,
+                    b.word_mem_capped,
+                    b.invalid_shape,
+                    b.timed_out,
+                    b.guessed,
+                    b.candidates_generated,
+                    b.work_steps,
+                )
+            );
+        }
+    }
+}

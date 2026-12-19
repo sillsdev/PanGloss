@@ -1245,3 +1245,78 @@ fn settling_ignores_stems_the_caller_does_not_offer() {
         .collect();
     assert_eq!(offered, all);
 }
+
+#[test]
+fn build_with_overlay_sharing_reuses_rule_cache_with_identical_parses() {
+    let g = std::sync::Arc::new(grammar());
+    let config = pg_parse::EngineConfig::cli();
+    let base = config.build(g.clone());
+    let empty = std::sync::Arc::new(SuppliedRootOverlay::empty(&g));
+    let shared_empty = config.build_with_overlay_sharing(&base, empty.clone());
+    let unshared_empty = config.build_with_overlay(g.clone(), empty);
+    assert!(shared_empty.shares_rule_cache_with(&base));
+    let outcome_key = |o: pg_parse::ParseOutcome| {
+        (
+            o.analyses,
+            o.structured,
+            o.capped,
+            o.capture_capped,
+            o.word_mem_capped,
+            o.invalid_shape,
+            o.invalid_shape_position,
+            o.work_steps,
+            o.timed_out,
+            o.guessed,
+            o.candidates_generated,
+            o.wildcard,
+        )
+    };
+    let semantic_key = |o: pg_parse::ParseOutcome| {
+        (
+            o.analyses,
+            o.structured,
+            o.capped,
+            o.capture_capped,
+            o.word_mem_capped,
+            o.invalid_shape,
+            o.invalid_shape_position,
+            o.timed_out,
+            o.guessed,
+            o.candidates_generated,
+            o.wildcard,
+        )
+    };
+    for word in ["a", "b"] {
+        assert_eq!(
+            outcome_key(shared_empty.parse_word(word)),
+            outcome_key(unshared_empty.parse_word(word))
+        );
+        assert_eq!(
+            semantic_key(shared_empty.parse_word(word)),
+            semantic_key(base.parse_word(word))
+        );
+    }
+
+    let roots = vec![
+        supplied("pgl_b", "b", "added", RootAuthority::Supplied),
+        supplied(
+            "pgl_a_override",
+            "a",
+            "override",
+            RootAuthority::SuppliedOverride {
+                official_entry_id: "official-a".into(),
+            },
+        ),
+    ];
+    let overlay = std::sync::Arc::new(SuppliedRootOverlay::build(&g, roots).unwrap());
+    let shared = config.build_with_overlay_sharing(&base, overlay.clone());
+    let unshared = config.build_with_overlay(g.clone(), overlay);
+    assert!(shared.shares_rule_cache_with(&base));
+    assert!(!unshared.shares_rule_cache_with(&base));
+    for word in ["a", "b", "ab"] {
+        assert_eq!(
+            outcome_key(shared.parse_word(word)),
+            outcome_key(unshared.parse_word(word))
+        );
+    }
+}
