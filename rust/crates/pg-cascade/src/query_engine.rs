@@ -163,7 +163,7 @@ impl QueryEngine {
                     })
             })
             .collect();
-        let stopped = Self::run_full_passes(
+        let res = Self::run_full_passes(
             layers,
             &jobs,
             &mut states,
@@ -171,8 +171,11 @@ impl QueryEngine {
             plain_no,
             config,
             interrupt,
-        )
-        .err();
+        );
+        let stopped = res.err();
+        if stopped.is_some() {
+            clear_unfinished_states(&mut states);
+        }
         QueryOutcome {
             queries: states,
             stopped,
@@ -201,7 +204,7 @@ impl QueryEngine {
             job,
             needs_override: None,
         };
-        run_members(
+        let res = run_members(
             set,
             &[p2],
             build,
@@ -210,12 +213,33 @@ impl QueryEngine {
             plain_no,
             threads,
             interrupt,
-        )
+        );
+        if res.is_err() {
+            clear_unfinished_states(&mut states[job.query_index..=job.query_index]);
+        }
+        res
     }
 
     /// Executes `jobs` over one shared `layers` stack using `M_agg` pre-filtering and
     /// `SET_TABLE_BYTES` batching, writing results into `states`.
     pub fn run_full_passes(
+        layers: &[NfaLayer],
+        jobs: &[FullPassJob<'_>],
+        states: &mut [QueryState],
+        words: &[Option<&[Token]>],
+        plain_no: &[bool],
+        config: QueryEngineConfig,
+        interrupt: &Interrupt,
+    ) -> Result<(), InterruptReason> {
+        let res =
+            Self::run_full_passes_inner(layers, jobs, states, words, plain_no, config, interrupt);
+        if res.is_err() {
+            clear_unfinished_states(states);
+        }
+        res
+    }
+
+    fn run_full_passes_inner(
         layers: &[NfaLayer],
         jobs: &[FullPassJob<'_>],
         states: &mut [QueryState],
@@ -328,6 +352,18 @@ impl QueryEngine {
             )?;
         }
         Ok(())
+    }
+}
+
+/// Clears partial answers and counts on unfinished queries so a stopped run never leaks partial `No`s.
+fn clear_unfinished_states(states: &mut [QueryState]) {
+    for state in states {
+        if state.finished_passes < state.pass_counts.len() {
+            state.answers.fill(None);
+            state.pass_counts.fill([0; 3]);
+            state.pass_refusals.fill(None);
+            state.finished_passes = 0;
+        }
     }
 }
 
@@ -870,5 +906,48 @@ mod tests {
         );
         assert_eq!(outcome.stopped, Some(InterruptReason::Cancelled));
         assert_eq!(outcome.queries[0].finished_passes, 0);
+        assert!(outcome.queries[0].answers.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn magg_partial_stop_clears_unfinished_answers() {
+        let layers = test_layers();
+        let w0 = [0u32, 1];
+        let w_none = [3u32];
+        let words = [Some(&w0[..]), Some(&w_none[..])];
+        let needs = vec![true, true];
+        // Five tasks trigger Phase 1 M_agg; w_none is eliminated as `No` in prepare_phase2_jobs before Phase 2 stops.
+        let tasks: Vec<QueryTask> = [10, 20, 30, 10, 20]
+            .into_iter()
+            .map(|t| QueryTask {
+                passes: vec![QueryPass {
+                    mark: tag_mark(t),
+                    needs: needs.clone(),
+                }],
+            })
+            .collect();
+        // Let QueryBase::new and M_agg finish (first 5 polls), then stop during Phase 2.
+        let polls = AtomicUsize::new(0);
+        let stop = Interrupt::from_poll(move || {
+            (polls.fetch_add(1, Ordering::Relaxed) >= 5).then_some(InterruptReason::Cancelled)
+        });
+        let outcome = QueryEngine::run(
+            &layers,
+            &words,
+            &tasks,
+            &[false, false],
+            QueryEngineConfig::default(),
+            &stop,
+        );
+        assert_eq!(outcome.stopped, Some(InterruptReason::Cancelled));
+        for query in &outcome.queries {
+            assert_eq!(query.finished_passes, 0);
+            assert!(
+                query.answers.iter().all(Option::is_none),
+                "unfinished query must not retain partial M_agg `No` answers: {:?}",
+                query.answers
+            );
+            assert_eq!(query.pass_counts, vec![[0; 3]]);
+        }
     }
 }
