@@ -126,6 +126,7 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
         ("batch", "--stats-profile") => with_default(choice(&["full", "word-only"]), "full"),
         ("batch", "--capture-cap-mib") => with_default(INT_OR_UNBOUNDED, "256"),
         ("analyze-text", "--pack") => repeated(TEXT),
+        ("serve", "--grammar") => at(repeated(PATH), Level::Experimental),
         ("export-spelling-marks" | "import-fieldworks-words", "--language") => TEXT,
         ("import-fieldworks-words", "--dic" | "--dir") => TEXT,
         ("import-fieldworks-words", "--force") => NONE,

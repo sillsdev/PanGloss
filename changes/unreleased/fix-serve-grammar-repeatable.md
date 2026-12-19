@@ -1,0 +1,1 @@
+- Accept repeatable `--grammar` flags on `pangloss serve` (#914)
