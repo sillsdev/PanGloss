@@ -1,1 +1,0 @@
-- `suggest` with `costTable` now verifies edit-1 before generating edit-2 (even with `maxCost`), skips edit-2 when edit-1 is already settled, generates edit-2 lazily in best-first `(cost, word)` order, and counts `maxCandidates` over unique edit candidates (#1259)

@@ -1,1 +1,0 @@
-- Added opt-in `detail` (plus `detailStems` / `detailLimit`) on `stems` to generate bounded per-class distinguishing surface forms across candidate classes, and added optional `abbreviation` and `description` fields to `ClassInfo` on `inventory.stemClasses` and `stems.classInfo` without changing `grammarId` (#1262)

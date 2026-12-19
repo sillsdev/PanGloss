@@ -1,1 +1,0 @@
-- `serve` / C ABI / WASM `ready` now reports `hasScriptInventory` (`true` when the grammar's script inventory holds at least one letter, `false` when empty; additive, no `schemaVersion` bump) (#1441), and `import-fieldworks-words` adds `--force` to overwrite an existing `--out` file (#1328).

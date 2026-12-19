@@ -5,6 +5,23 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.46.0
+
+Released 2026-12-18.
+
+- `suggest` with `costTable` now verifies edit-1 before generating edit-2 (even with `maxCost`), skips edit-2 when edit-1 is already settled, generates edit-2 lazily in best-first `(cost, word)` order, and counts `maxCandidates` over unique edit candidates (#1259)
+- Added opt-in `detail` (plus `detailStems` / `detailLimit`) on `stems` to generate bounded per-class distinguishing surface forms across candidate classes, and added optional `abbreviation` and `description` fields to `ClassInfo` on `inventory.stemClasses` and `stems.classInfo` without changing `grammarId` (#1262)
+- `serve` `inventory` gains `featureAbbreviations` (`standard`, `grammar`, `undefined`) with standard Leipzig Glossing Rules abbreviations and full forms, the grammar's inflectional feature abbreviations mapped onto them, and an `undefined` list for non-standard grammar abbreviations (#1308)
+- Add the read-only `templates` serve op returning inflectional templates (including inherited templates), ordered slots, and affix senses for a part of speech (#1309).
+- `serve` / C ABI / WASM add read-only `lexiconSearch` op: forgiving NFD search (diacritics, case, token boundaries, Damerau-Levenshtein with optional `costTable`) across grammar senses and active supplied stems with `kind`/`category`/`slot` filters, cross-filter facet `counts`, `didYouMean`, and `matchedSpans` (#1310).
+- `lexiconSearch`: populate and match entry `citationForm` (omitted when absent) and return distinct per-sense `gloss` values from runtime-only `Grammar` metadata without changing `grammarId` (#1310).
+- `suggest` default `frequency.units_per_nat` is raised from `0.05` to `0.1` (`tier.edit2_offset` stays `101.0`): held-out report-split tuning improved `swh` top-1 accuracy by `+2.6` to `+5.5` points and kept `sme` `>= 0` with zero regressions (#1384).
+- `serve` / C ABI / WASM `ready` now reports `hasScriptInventory` (`true` when the grammar's script inventory holds at least one letter, `false` when empty; additive, no `schemaVersion` bump) (#1441), and `import-fieldworks-words` adds `--force` to overwrite an existing `--out` file (#1328).
+- `check` now reports `outOfInventoryLetters` for same-script letters outside the grammar's inventory, `encodingDefects` (compatibility ligatures, replacement characters, and control characters, without NFKC folding) on rejected grammar words, and `other-script` for dictionary-only checks whose BCP 47 script subtags (including ISO 15924 composite codes) exclude every letter of the word (#1458).
+- Support `template`, `slot`, and `category` (`part-of-speech`) queries in `pangloss screen --query` via sound syntactic reachability marks (`Direct(target) ∪ EnteringRules(target)`), covering template `Disabled`/`Final`, slot `Optional`/membership, and `PartOfSpeech` edits (#1469).
+- Extend `pangloss --describe` with per-flag `outputSchema` on `--trace-*` and format-switching flags, and `interfaces.withoutKinds` listing the object kinds accepted by `--without` (#539)
+- Add `ResourceProfile` (`low-memory`, `balanced`, `throughput`) in `pg-service` and `pangloss serve --resource-profile` to tune parser (`EngineConfig`), cascade screen (`BuildLimits`), and live document stats (`DocumentStatsLimits`) limits together while keeping `balanced` identical to prior defaults and letting explicit cap flags override (#962).
+
 ## 0.45.0
 
 Released 2026-12-18.

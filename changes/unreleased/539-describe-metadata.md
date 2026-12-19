@@ -1,1 +1,0 @@
-- Extend `pangloss --describe` with per-flag `outputSchema` on `--trace-*` and format-switching flags, and `interfaces.withoutKinds` listing the object kinds accepted by `--without` (#539)
