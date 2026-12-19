@@ -171,8 +171,10 @@ enum Pass {
     Restricted,
     /// The rest of a split query, on the full stack.
     Other,
-    /// The whole query on the full stack.
+    /// The whole query (or the non-environment part of an `EnvSplit` query) on the full stack.
     Whole,
+    /// The environment part of an `EnvSplit` query, on the full stack with `env_needs`.
+    Env,
 }
 
 /// A query that needs the screen: what to run and what came out.
@@ -181,6 +183,7 @@ struct Plan {
     query: ResolvedQuery,
     env_gate: Option<Value>,
     needs: Vec<bool>,
+    env_needs: Option<Vec<bool>>,
     was_restricted: bool,
     /// Passes whose words all ran; a stop leaves the rest unanswered.
     finished: usize,
@@ -196,10 +199,22 @@ struct Plan {
 
 impl Plan {
     fn mark(&self, pass: Pass) -> &MarkSpec {
-        match (pass, &self.query.head) {
-            (Pass::Restricted, Some(h)) => &h.compound,
-            (Pass::Other, Some(h)) => h.other.as_ref().expect("an `other` pass has a mark"),
+        match (pass, &self.query.head, &self.query.env_split) {
+            (Pass::Restricted, Some(h), _) => &h.compound,
+            (Pass::Other, Some(h), _) => h.other.as_ref().expect("an `other` pass has a mark"),
+            (Pass::Whole, _, Some(es)) => &es.other,
+            (Pass::Env, _, Some(es)) => &es.env,
             _ => &self.query.mark,
+        }
+    }
+
+    fn pass_needs(&self, pass: Pass) -> &[bool] {
+        match pass {
+            Pass::Env => self
+                .env_needs
+                .as_deref()
+                .expect("an `env` pass has env_needs"),
+            Pass::Restricted | Pass::Other | Pass::Whole => &self.needs,
         }
     }
 }
@@ -319,7 +334,7 @@ pub(super) fn run_queries(
         let grammar: &Grammar = &session.grammar;
         // #839: a word with no witness for any surface environment of an environment query is `no` without the marked screen.
         let mut env_gate = None;
-        let mut needs = vec![true; tokenized.len()];
+        let mut gate_needs = vec![true; tokenized.len()];
         if let Some(gate) = &query.env_gate {
             match witness.get_or_insert_with(|| WitnessIndex::build(grammar)) {
                 Ok(index) if index.informative() => {
@@ -334,7 +349,7 @@ pub(super) fn run_queries(
                             let word: Vec<char> =
                                 pg_grammar::nfd::nfd(&words[i].wordform).chars().collect();
                             if !compiled.iter().any(|c| index.witness(c, &word)) {
-                                needs[i] = false;
+                                gate_needs[i] = false;
                                 answered += 1;
                             }
                         }
@@ -358,7 +373,8 @@ pub(super) fn run_queries(
         } else if let Some(why) = query.env_gate_wide {
             env_gate = Some(json!({"status": "wide", "reason": why}));
         }
-        if !needs.iter().any(|n| *n) {
+        let is_env_split = query.env_split.is_some();
+        if !is_env_split && !gate_needs.iter().any(|n| *n) {
             let cells = tokenized
                 .iter()
                 .map(|t| fixed(t, reasons).unwrap_or((Cell::No, None)))
@@ -377,12 +393,17 @@ pub(super) fn run_queries(
             })));
             continue;
         }
+        let (needs, gate_env_needs) = if is_env_split {
+            (vec![true; tokenized.len()], Some(gate_needs))
+        } else {
+            (gate_needs, None)
+        };
         // A compound-rule query runs its compounding rules on a stack whose `Lex` holds only the roots that can head them (#832).
         let restricted = query
             .head
             .as_ref()
             .and_then(|h| head_class::restricted_layers(grammar, &analyzer.layers, &h.keep));
-        let passes = match (&query.head, &restricted) {
+        let mut passes = match (&query.head, &restricted) {
             (Some(h), Some(_)) => {
                 let mut v = vec![Pass::Restricted];
                 if h.other.is_some() {
@@ -392,11 +413,20 @@ pub(super) fn run_queries(
             }
             _ => vec![Pass::Whole],
         };
+        let env_needs = gate_env_needs.filter(|en| {
+            en.iter()
+                .zip(&tokenized)
+                .any(|(&n, t)| n && matches!(t, Some(Tokenized::Tokens(_))))
+        });
+        if env_needs.is_some() {
+            passes.push(Pass::Env);
+        }
         slots.push(Slot::Screen(Box::new(Plan {
             spec_index,
             query,
             env_gate,
             needs,
+            env_needs,
             was_restricted: restricted.is_some(),
             finished: 0,
             answers: vec![None; tokenized.len()],
@@ -526,14 +556,14 @@ fn run_magg_phase(
     interrupt: &Interrupt,
 ) -> Result<AggOutcome, InterruptReason> {
     let mut agg_needs = vec![false; tokenized.len()];
-    for (&(si, _), &eligible) in full_jobs.iter().zip(agg_eligible) {
+    for (&(si, pi), &eligible) in full_jobs.iter().zip(agg_eligible) {
         if !eligible {
             continue;
         }
         let Slot::Screen(plan) = &slots[si] else {
             unreachable!("a job belongs to a plan");
         };
-        for (i, &need) in plan.needs.iter().enumerate() {
+        for (i, &need) in plan.pass_needs(plan.passes[pi]).iter().enumerate() {
             if need
                 && matches!(tokenized[i], Some(Tokenized::Tokens(_)))
                 && !plain_no.get(i).copied().unwrap_or(false)
@@ -636,8 +666,9 @@ fn prepare_phase2_jobs(
         plan.run_seconds += agg_share;
         let mut any_survived = false;
         let mut filtered = vec![false; tokenized.len()];
+        let pass = plan.passes[job.1];
         for (i, t) in tokenized.iter().enumerate() {
-            if matches!(t, Some(Tokenized::Tokens(_))) && plan.needs[i] {
+            if matches!(t, Some(Tokenized::Tokens(_))) && plan.pass_needs(pass)[i] {
                 if survived[i] {
                     filtered[i] = true;
                     any_survived = true;
@@ -677,7 +708,7 @@ fn run_plans(
             for (pi, pass) in plan.passes.iter().enumerate() {
                 match pass {
                     Pass::Restricted => {}
-                    Pass::Other | Pass::Whole => full_jobs.push((si, pi)),
+                    Pass::Other | Pass::Whole | Pass::Env => full_jobs.push((si, pi)),
                 }
             }
         }
@@ -1034,6 +1065,12 @@ fn answer_blocks(
     stopped.map_or(Ok(()), Err)
 }
 
+enum LentNeeds {
+    Override,
+    Main(Vec<bool>),
+    Env(Vec<bool>),
+}
+
 /// Runs the words over `set`, whose queries are `jobs` in order, on up to `threads` workers (each on its own fork of `set`), and records each query's answers and counters. Each block is recorded as it arrives, so only the blocks in flight are held.
 #[allow(clippy::too_many_arguments)]
 fn run_members(
@@ -1048,14 +1085,21 @@ fn run_members(
 ) -> Result<(), InterruptReason> {
     let started = Instant::now();
     // the plans' `needs` are read by the workers while the plans take the answers, so they are lent out for the run
-    let lent_needs: Vec<Option<Vec<bool>>> = jobs
+    let lent_needs: Vec<LentNeeds> = jobs
         .iter()
         .map(|p2| {
             if p2.needs_override.is_some() {
-                None
+                LentNeeds::Override
             } else {
                 match &mut slots[p2.job.0] {
-                    Slot::Screen(plan) => Some(std::mem::take(&mut plan.needs)),
+                    Slot::Screen(plan) => match plan.passes[p2.job.1] {
+                        Pass::Env => LentNeeds::Env(
+                            plan.env_needs.take().expect("an `env` pass has env_needs"),
+                        ),
+                        Pass::Restricted | Pass::Other | Pass::Whole => {
+                            LentNeeds::Main(std::mem::take(&mut plan.needs))
+                        }
+                    },
                     Slot::Done(_) => unreachable!("a job belongs to a plan"),
                 }
             }
@@ -1064,11 +1108,10 @@ fn run_members(
     let needs_refs: Vec<&[bool]> = jobs
         .iter()
         .zip(&lent_needs)
-        .map(|(p2, lent)| {
-            p2.needs_override
-                .as_deref()
-                .or(lent.as_deref())
-                .expect("either override or lent needs")
+        .map(|(p2, lent)| match (p2.needs_override.as_deref(), lent) {
+            (Some(ovr), _) => ovr,
+            (None, LentNeeds::Main(n) | LentNeeds::Env(n)) => n.as_slice(),
+            (None, LentNeeds::Override) => unreachable!("override lent without override"),
         })
         .collect();
     let plain_jobs: Vec<Job> = jobs.iter().map(|p2| p2.job).collect();
@@ -1082,9 +1125,11 @@ fn run_members(
         |start, answers| record(slots, &plain_jobs, start, answers),
     );
     for (p2, lent) in jobs.iter().zip(lent_needs) {
-        if let Some(n) = lent {
-            if let Slot::Screen(plan) = &mut slots[p2.job.0] {
-                plan.needs = n;
+        if let Slot::Screen(plan) = &mut slots[p2.job.0] {
+            match lent {
+                LentNeeds::Override => {}
+                LentNeeds::Main(n) => plan.needs = n,
+                LentNeeds::Env(n) => plan.env_needs = Some(n),
             }
         }
     }
@@ -1132,13 +1177,26 @@ fn finish(
         .collect();
     let head_json = plan.query.head.as_ref().map(|h| {
         let named = |c: &[u64; 3]| json!({"maybe": c[0], "no": c[1], "undecided": c[2]});
+        let compound_idx = plan
+            .passes
+            .iter()
+            .position(|p| matches!(p, Pass::Restricted));
+        let other_idx = plan.passes.iter().position(|p| matches!(p, Pass::Other));
         json!({
             "status": if restricted { "restricted" } else { "wide" },
             "keptRoots": h.keep.len() - h.excluded,
             "excludedRoots": h.excluded,
             "closureCapFallbacks": h.cap_fallbacks,
-            "compound": plan.counts.first().map(named),
-            "other": if restricted { plan.counts.get(1).map(named) } else { None },
+            "compound": if restricted {
+                compound_idx.and_then(|i| plan.counts.get(i)).map(named)
+            } else {
+                plan.counts.first().map(named)
+            },
+            "other": if restricted {
+                other_idx.and_then(|i| plan.counts.get(i)).map(named)
+            } else {
+                None
+            },
         })
     });
     QueryRun {
@@ -1177,6 +1235,7 @@ fn unresolved() -> ResolvedQuery {
         env_gate: None,
         env_gate_wide: None,
         head: None,
+        env_split: None,
     }
 }
 
