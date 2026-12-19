@@ -60,3 +60,5 @@ reads the other.
 Issue #1270 removed the quarantined code: the `old-fst` feature, the `pg-foma-backend` crate, the proposer
 modules in `pg-foma` and `pg-foma-runtime`, and the dependent `pg-cli` commands and flags. The cascade pieces
 named above stayed. The consequences above no longer apply; this record stays for why the proposer was dropped.
+Subsequently, Epic #1485 (PR #1502) retired `pg-foma-runtime` itself and moved `cascade_analyzer` and
+`pin_confirm` into `pg-foma`; see [ADR 0026](0026-cascade-runtime-compiler-seam.md) for the current seam.
