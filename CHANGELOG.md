@@ -5,6 +5,32 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.48.0
+
+Released 2026-12-19.
+
+### Breaking and format changes
+
+- Bumped `.pgpack` container framing to version 2 (tagged section directory: `MNFT`, `RUNT`, `FOMA`, `META`, `SCRN`, `T0AC`, `TRNG`) while retaining container v1 reads, added Option C runtime payload + separated `META` display catalog, added `pangloss pack`, and added `.pgpack` loading in `pangloss serve` (#138)
+
+### Parse results may change
+
+- The six affix, realizational and compounding synthesis loops are one allomorph walk; readings are unchanged (part of #1271)
+  - The standalone uncached `synthesize` also takes the recorded-allomorph exit now; no parse reaches it, so only an API caller with a work cap could see a different stopping point
+
+### Changes
+
+- Expose `unsegmentableAt` (`{ charIndex, offset }` in the word as sent) additively when segmentation stops across `serve parse` (`SKIPPED` and `traceDetails` `search`), `batch --analyses` (`invalidShape`), `screen` (`shape.invalid`), `serve check` (`incomplete` with `invalid_shape`), and `why-not` (`word_not_segmentable`) (#1457)
+- Add `pangloss-text-policy/v1` text policy support (`textPolicy` serve op, `--text-policy` on `serve`, `PackManifest.text_policy` Layer 2 baseline, 3-layer sparse delta merge, reversible single-pass `[normalization].equivalences`, locale-aware `case_policy`, and `[non_word_rules]`/`[segmentation].joiners` wiring into `check` and `segment`; fixes non-word rule priority and camelCase JSON schema) (#1460, #1461).
+- Add the batch `classify` serve op (`words`, `languages`, `casePolicy`, `includeSummary`, `similarity`, `timeoutMs`) classifying tokens into 12 buckets with 7-stage precedence, coordinate-remapped `evidence`, per-request deduplication, bounded similarity, prefix stop on cancel/timeout, and `inputsStamp`; also remap `CheckResult.unsegmentableAt` back to caller-sent coordinates when `[normalization].equivalences` rewrites a token (#1462).
+- Add opt-in sentence-level language detection (`detectLanguages: true`), `text`/`spans`/`hyphens` UAX #29 splitting, optional `CheckRun.language` (refusing partial runs with `reason: "partial_run_language"`), `sentences[]`, and `documentLanguage` summary to serve op `check` (#916)
+  - Additive in `pangloss.serve` `schemaVersion: 4`; `detectLanguages: false` (the default) leaves `checks`-mode wire output byte-identical
+  - Adds read-only `NgramProfile` / `DictionaryPack::ngram_coverage_percent` in `pg-analyzer` for trigram tie-breaking without blocking on `#223`
+- A tam spelling check spends about 4% fewer instructions per word when many words need a deletion star, with readings and order unchanged (#1108 follow-up)
+- `pangloss screen --query` cuts peak memory and duplicate work by sharing one `Scratch` arena per worker fork in `QuerySet`, trimming `LabelTable` in `Scratch::trim_excess`, storing 1-byte query answers directly instead of `Cells::Rows`, compacting per-word `needs` masks into bitsets, dropping `WitnessIndex` before full-stack query passes, bounding `QueryEngine` batch tables to 256 MiB by default (counting distinct `Arc<Table>` allocations and guarding parallel wave overshoot with a bounded `sync_channel`), exposing `ResourceProfile::screen_query_table_bytes`, and deduplicating identical canonical `MarkSpec` passes inside `QueryEngine::run_full_passes` (sillsdev/motif#1920)
+- Accept repeatable `--grammar` flags on `pangloss serve` (#914)
+- A tam spelling check spends 5% fewer instructions in total on vern's 2,842-word replay, with readings and order unchanged; words whose analysis edge is optional spend fewer work steps, so a word near a step cap can now finish (#1305)
+
 ## 0.47.0
 
 Released 2026-12-19.

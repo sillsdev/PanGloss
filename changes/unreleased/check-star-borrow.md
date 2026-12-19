@@ -1,1 +1,0 @@
-- A tam spelling check spends about 4% fewer instructions per word when many words need a deletion star, with readings and order unchanged (#1108 follow-up)
