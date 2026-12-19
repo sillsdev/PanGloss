@@ -1,7 +1,7 @@
 # 139: hc.dll excludes from a group of inflection classes only a word carrying every excluded class; PanGloss excludes a word carrying any one
 
 Kind: behavioural (C# defect, sillsdev/machine#668, confirmed reference defect).
-Status: temporary: remove when machine#668 lands and the oracle pin moves. Then delete this entry. Upstream: sillsdev/machine#668 (open) and the suite case named below in sillsdev/fieldworks-parser-conformance (fpc#126 at 3c3f3873), whose `status.yaml` `reference-defect` rows give the intended answers. Owner decision 2026-12-02: PanGloss gives the answer a fixed Machine will give.
+Status: temporary: remove when machine#668 / PR machine#669 reaches the oracle pin. Then delete this entry. Upstream: sillsdev/machine#668 (fixed by PR `sillsdev/machine#669`, merged on `sillsdev/machine` `master`; awaits `fpc` `reference.commit` / PanGloss oracle pin refresh, `sillsdev/fieldworks-parser-conformance#224`) and the suite case named below in sillsdev/fieldworks-parser-conformance (fpc#126 at 3c3f3873), whose `status.yaml` `reference-defect` rows give the intended answers. Owner decision 2026-12-02: PanGloss gives the answer a fixed Machine will give.
 
 Reference-defect rows: `edge-cases/excluded-classes-any-of` (`bok`, `dok`, `bak`, `dak`, `myk`, `nyk`, `muk`, `nuk`) (sillsdev/machine#668).
 

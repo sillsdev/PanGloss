@@ -1,7 +1,7 @@
 # 136: A duplicate phoneme or boundary representation in a FieldWorks project is skipped with a warning; hc.dll throws
 
 Kind: behavioural (loader only).
-Status: temporary: remove when Machine `CharacterDefinitionTable.Add` skips a later duplicate (first definition wins, skipped whole, warning recorded) and the oracle build includes it. Owner decision 2026-12-01: a duplicate representation is a grammar mistake, not a reason to refuse to parse. Issue: sillsdev/PanGloss#640. The intended direction is upstream adopting warn-and-skip; the Machine change is with the conformance lead.
+Status: temporary: remove when Machine `CharacterDefinitionTable.Add` skips a later duplicate (first definition wins, skipped whole, warning recorded) and the oracle build includes it. Owner decision 2026-12-01: a duplicate representation is a grammar mistake, not a reason to refuse to parse. Issue: sillsdev/PanGloss#640. The intended direction is upstream adopting warn-and-skip; `sillsdev/machine#665` is merged on `sillsdev/machine` `master` and awaits `fpc` `reference.commit` / PanGloss oracle pin refresh (`sillsdev/fieldworks-parser-conformance#224`).
 
 ## What differs
 

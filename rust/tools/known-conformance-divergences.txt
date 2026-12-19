@@ -49,16 +49,12 @@ edge-cases/metathesis-boundary-null-prefix
 # This line is inert: the C# driver grades only the suite, so the JSON expectation is the live record.
 staging:edge-cases/family-blocked-generation
 
-# edge-cases/metathesis-swap-then-gap -- (PanGloss #411, a duplicate of #381.) `+sp +spa sp spa spaa +spaa`:
+# edge-cases/metathesis-swap-then-gap -- (PanGloss #411, a duplicate of #381; also includes cell `pos`, folded from retired `edge-cases/pos-scoped-deletion-blocks-metathesis` in fpc PR #186.) `+sp +spa sp spa spaa +spaa`:
 # hc.dll's deletion analysis restores an optional node between a metathesis rule's switches and pairs it with one,
 # so the swap is never undone and there is no parse (sillsdev/machine#649); PanGloss also keeps the clean pairing of the switches and
 # parses them. Planned difference: docs/divergences/132-metathesis-analysis-pairs-a-switch-with-a-restored-segment.md;
 # the cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
 edge-cases/metathesis-swap-then-gap
-
-# edge-cases/pos-scoped-deletion-blocks-metathesis -- the words `nui` and `mu+i` (sillsdev/machine#520, the mechanism of #649; in the suite since fieldworks-parser-conformance#120): hc.dll finds no parse for the two metathesis words while a part-of-speech-scoped deletion restores an optional node between the switches; PanGloss pairs only the nodes the switches consumed and parses them. Planned difference:
-# docs/divergences/132-metathesis-analysis-pairs-a-switch-with-a-restored-segment.md; the cargo gate grades them on the suite's `reference-defect` rows (`intended`), which the C# driver cannot, so this ID stays here.
-edge-cases/pos-scoped-deletion-blocks-metathesis
 
 # edge-cases/metathesis-swap-then-gap -- the words `asa` and `+asa` (PanGloss #763): hc.dll's analysis of `s t a -> a t s` joins the optional `p` that `pd` restores next to the right switch to that switch and pairs it with the left one, so it cannot undo the swap and has no parse
 # (sillsdev/machine#649; the suite rows are empty and status.yaml records `R0|asa`, `PRE+R0|+?asa` as the intended answers). PanGloss lets the middle node match the restored optional `t` and gives them. Planned difference:
