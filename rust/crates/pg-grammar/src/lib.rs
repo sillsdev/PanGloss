@@ -23,7 +23,7 @@ pub mod load;
 pub mod stats_identity;
 pub mod trace_identity;
 
-pub use pg_grammar_model::{chardef, featsys, model, nfd, segment};
+pub use pg_grammar_model::{catalog, chardef, featsys, model, nfd, segment};
 
 pub use compile::{
     compile_project, export_hc_xml, HcXmlExportError, HcXmlRefusal, HC_XML_REFUSAL_CODES,

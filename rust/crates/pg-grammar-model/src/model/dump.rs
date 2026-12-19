@@ -1,5 +1,7 @@
 //! The deterministic structural dump of a `Grammar` used by the loader gate.
 
+use std::fmt::Write as _;
+
 use super::*;
 
 impl Grammar {

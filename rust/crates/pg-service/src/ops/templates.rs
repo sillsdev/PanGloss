@@ -358,7 +358,7 @@ fn push_affix_senses(
                     sense_guid: Some(sense_guid.clone()),
                     msa_guid: Some(msa.clone()),
                     forms: forms.clone(),
-                    gloss: clean_text(grammar.sense_glosses.get(sense_guid).map(String::as_str)),
+                    gloss: clean_text(grammar.sense_gloss(sense_guid)),
                     features: features.clone(),
                 });
             }

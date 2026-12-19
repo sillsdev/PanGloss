@@ -476,8 +476,7 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
 
     let pg_service::EncodedRuntime {
         bytes: raw_runtime,
-        sense_glosses,
-        entry_citation_forms,
+        catalog,
     } = encode_runtime_payload(&loaded.grammar)
         .map_err(|e| cli_error::typed("internal", e.to_string()))?;
     let (runtime_payload, runtime_flags) = if parsed.compress {
@@ -486,13 +485,7 @@ pub(crate) fn run_pack(args: &[String]) -> Result<(), String> {
         (raw_runtime, 0)
     };
 
-    let pack_meta = build_pack_metadata(
-        grammar_id.clone(),
-        &source,
-        &metadata,
-        sense_glosses,
-        entry_citation_forms,
-    );
+    let pack_meta = build_pack_metadata(grammar_id.clone(), &source, &metadata, catalog);
     let meta_payload = encode_pack_metadata(&pack_meta)
         .map_err(|e| cli_error::typed("internal", e.to_string()))?;
 
