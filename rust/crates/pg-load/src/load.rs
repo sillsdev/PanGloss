@@ -560,8 +560,35 @@ mod tests {
 
     #[test]
     fn capture_source_bytes_returns_exact_bytes_for_hc_xml() {
-        const SAMPLE_HC_XML: &str =
-            include_str!("../../pg-service/tests/data/effects-feature-segment-test.xml");
+        const SAMPLE_HC_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>sample</Name>
+    <PartsOfSpeech>
+      <PartOfSpeech id="pos1"><Name>n</Name></PartOfSpeech>
+    </PartsOfSpeech>
+    <PhonologicalFeatureSystem />
+    <CharacterDefinitionTable id="tbl1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="seg1">
+          <Representations><Representation>a</Representation></Representations>
+        </SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <MorphologicalData>
+      <Strata>
+        <Stratum id="str1" characterDefinitionTable="tbl1">
+          <Name>Surface</Name>
+          <MorphologicalRules />
+          <AffixTemplates />
+          <LexicalEntries />
+        </Stratum>
+      </Strata>
+    </MorphologicalData>
+  </Language>
+</HermitCrabInput>
+"#;
         let dir = std::env::temp_dir().join(format!("pg-load-xml-bytes-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("sample.xml");
