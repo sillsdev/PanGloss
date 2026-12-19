@@ -107,8 +107,9 @@ retired) fails `build` and blocks `publish`; retry the failed job, or re-run the
 `assets_only` rehearsal on a branch before tagging a change to platform-specific code. All runners are free for this public repository; the arm64 Linux
 runner keeps the glibc 2.35 baseline of the x64 one. CI never commits to `main` or creates or moves a tag.
 
-Rust CI's shared gates include explicit FST tests and doctests for `pg-foma`, `pg-foma-runtime`,
-`pg-foma-backend` and `pg-cli` with `foma-tools`, in addition to the default-member suite.
+Rust CI's shared gates include explicit FST tests and doctests for `pg-foma`, `pg-cascade-gates`,
+and `pg-cli` with `foma-tools`, in addition to the default-member suite (`pg-foma-runtime` was
+retired; see [ADR 0026](../adr/0026-cascade-runtime-compiler-seam.md)).
 The FST job exercises the scoreboard, faithfulness, capability and seam regression gates.
 
 The GitHub release body includes the authored changelog section, the coverage that passed, and the

@@ -42,7 +42,7 @@ may start", `R` is "a pass just ended, a pool token must come first".
   arc only when the model proves every template listing it can never open (`Accounting::model_closed_rules`, derived
   from the model, not from the arcs); any other slot rule without an arc is a build error.
 
-- **Budget.** The stage's cascade builds on the same `BuildMeter` as the plain one, so the screen's byte and step limits cover both; a build that runs out on the stage is refused with its budget code and the plain screen answers alone.
+- **Budget.** The stage's cascade builds on the same `BuildMeter` (`pg-cascade`) as the plain one, so the screen's byte and step limits cover both; phonology net construction uses `pg-foma::meter::Meter`, which returns `Err(AdmissionRefusal)` immediately and drops partial `Fsm`s on budget refusal ([ADR 0026](../adr/0026-cascade-runtime-compiler-seam.md)). A build that runs out on the stage is refused with its budget code and the plain screen answers alone.
 
 ## Required slots (off)
 
