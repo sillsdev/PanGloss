@@ -13,20 +13,40 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::bounds::Bounds;
-use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
+use crate::envelope::{AnswerBody, ErrorBody, ErrorCode, OpRequest};
+use crate::ops::ServiceOp;
 use crate::session::Session;
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 4] = ["document", "path", "language", "grammarId"];
-const ERROR_CODES: [&str; 7] = [
-    "bad_request",
-    "lexicon_unavailable",
-    "lexicon_unreadable",
-    "lexicon_schema_unsupported",
-    "lexicon_invalid",
-    "lexicon_grammar_mismatch",
-    "internal",
-];
+
+impl ServiceOp for LexiconRequest {
+    const NAME: &'static str = "lexicon";
+    const PANIC_MESSAGE: &'static str = "lexicon replacement panicked; see stderr";
+    const REQUEST_FIELDS: &'static [&'static str] = &["document", "path", "language", "grammarId"];
+    const ERROR_CODES: &'static [&'static str] = &[
+        "bad_request",
+        "lexicon_unavailable",
+        "lexicon_unreadable",
+        "lexicon_schema_unsupported",
+        "lexicon_invalid",
+        "lexicon_grammar_mismatch",
+        "internal",
+    ];
+
+    fn describe() -> Option<Value> {
+        Some(describe())
+    }
+
+    fn dispatch(
+        self,
+        session: &Session,
+        bounds: &Bounds,
+    ) -> Result<(usize, AnswerBody), ErrorBody> {
+        let slot = session.resolve_grammar(self.language.as_deref(), self.grammar_id.as_deref())?;
+        run_slot(session, slot, &self, bounds).map(|body| (slot, AnswerBody::Lexicon(body)))
+    }
+}
+
 /// Largest document file read from `path`, in bytes. An inline document is bounded by the request line.
 pub const MAX_DOCUMENT_BYTES: u64 = 16 * 1024 * 1024;
 /// Most inactive entries an answer lists in detail; `inactiveEntries` always has every id.
@@ -113,11 +133,11 @@ pub fn describe() -> Value {
         "version": VERSION,
         "readOnly": false,
         "serveOnly": true,
-        "request": REQUEST_FIELDS,
+        "request": LexiconRequest::REQUEST_FIELDS,
         "documentSchemaVersion": LEXICON_SCHEMA_VERSION,
         "answer": ["revision", "changed", "exactMatch", "compatibleMigration", "inactiveEntries", "supersededEntries", "grammarFingerprint", "entryCount", "inactive", "truncated", "inputsStamp", "grammarStamp"],
         "inactive": ["id", "stem", "diagnostics"],
-        "errors": ERROR_CODES,
+        "errors": LexiconRequest::ERROR_CODES,
         "limits": {"documentBytes": MAX_DOCUMENT_BYTES, "inactiveListed": MAX_INACTIVE_LISTED},
     })
 }
@@ -288,14 +308,4 @@ pub(crate) fn run_slot(
     let lexicon = session.lexicon_of(slot_idx).map_err(unavailable)?;
     let document = parse_document(read_document(request)?)?;
     replace(session, slot_idx, lexicon, document, bounds)
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn describe_lists_the_request_fields_the_schema_has() {
-        super::super::tests_support::assert_request_fields::<super::LexiconRequest>(
-            &super::REQUEST_FIELDS,
-        );
-    }
 }

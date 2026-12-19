@@ -8,21 +8,41 @@ use serde_json::{json, Value};
 use web_time::Instant;
 
 use crate::bounds::{Bounds, DEFAULT_MAX_WORK, DEFAULT_WORD_TIMEOUT_MS};
-use crate::envelope::{ErrorBody, OpRequest};
+use crate::envelope::{AnswerBody, ErrorBody, OpRequest};
 use crate::feature_abbr::FeatureAbbreviations;
 use crate::ops::stems::{StemClass, StemClassEntry};
+use crate::ops::ServiceOp;
 use crate::session::Session;
 use crate::stop::StopReason;
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 5] = [
-    "language",
-    "grammarId",
-    "maxWork",
-    "wordTimeoutMs",
-    "maxMemMib",
-];
-const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
+
+impl ServiceOp for InventoryRequest {
+    const NAME: &'static str = "inventory";
+    const PANIC_MESSAGE: &'static str = "inventory panicked; see stderr";
+    const REQUEST_FIELDS: &'static [&'static str] = &[
+        "language",
+        "grammarId",
+        "maxWork",
+        "wordTimeoutMs",
+        "maxMemMib",
+    ];
+    const ERROR_CODES: &'static [&'static str] = &["bad_request", "internal"];
+
+    fn describe() -> Option<Value> {
+        Some(describe())
+    }
+
+    fn dispatch(
+        self,
+        session: &Session,
+        bounds: &Bounds,
+    ) -> Result<(usize, AnswerBody), ErrorBody> {
+        let slot = session.resolve_grammar(self.language.as_deref(), self.grammar_id.as_deref())?;
+        run_slot(session, slot, &self, bounds).map(|body| (slot, AnswerBody::Inventory(body)))
+    }
+}
+
 const STOP_REASONS: [StopReason; 3] = [
     StopReason::WorkLimit,
     StopReason::Deadline,
@@ -102,8 +122,8 @@ pub fn describe() -> Value {
     json!({
         "version": VERSION,
         "readOnly": true,
-        "request": REQUEST_FIELDS,
-        "errors": ERROR_CODES,
+        "request": InventoryRequest::REQUEST_FIELDS,
+        "errors": InventoryRequest::ERROR_CODES,
         "stopReasons": StopReason::codes(&STOP_REASONS),
         "classKinds": CLASS_KINDS,
         "classFields": ["token", "name", "fullName", "id", "kind"],
@@ -224,14 +244,4 @@ pub(crate) fn run_slot(
         stem_classes,
         feature_abbreviations: session.feature_abbreviations_of(slot_idx).clone(),
     })
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn describe_lists_the_request_fields_the_schema_has() {
-        super::super::tests_support::assert_request_fields::<super::InventoryRequest>(
-            &super::REQUEST_FIELDS,
-        );
-    }
 }

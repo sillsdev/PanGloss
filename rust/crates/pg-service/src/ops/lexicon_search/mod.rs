@@ -15,7 +15,8 @@ pub(crate) use self::extract::extract_grammar_rows;
 use self::matcher::{match_row, tokenize_units};
 use crate::bounds::Bounds;
 use crate::cost_table::{self, CostTable, CostTableWire};
-use crate::envelope::{ErrorBody, OpRequest};
+use crate::envelope::{AnswerBody, ErrorBody, OpRequest};
+use crate::ops::ServiceOp;
 use crate::session::Session;
 use crate::StopReason;
 
@@ -27,19 +28,38 @@ pub const MAX_LIMIT: usize = 500;
 /// Longest `query`, in UTF-8 bytes.
 pub const MAX_QUERY_BYTES: usize = 4096;
 
-const REQUEST_FIELDS: [&str; 10] = [
-    "query",
-    "kind",
-    "category",
-    "slot",
-    "matchCase",
-    "wholeWord",
-    "limit",
-    "costTable",
-    "language",
-    "grammarId",
-];
-const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
+impl ServiceOp for LexiconSearchRequest {
+    const NAME: &'static str = "lexiconSearch";
+    const PANIC_MESSAGE: &'static str = "lexicon search panicked; see stderr";
+    const REQUEST_FIELDS: &'static [&'static str] = &[
+        "query",
+        "kind",
+        "category",
+        "slot",
+        "matchCase",
+        "wholeWord",
+        "limit",
+        "costTable",
+        "language",
+        "grammarId",
+    ];
+    const ERROR_CODES: &'static [&'static str] = &["bad_request", "internal"];
+
+    fn describe() -> Option<Value> {
+        Some(describe())
+    }
+
+    fn dispatch(
+        self,
+        session: &Session,
+        bounds: &Bounds,
+    ) -> Result<(usize, AnswerBody), ErrorBody> {
+        let slot = session.resolve_grammar(self.language.as_deref(), self.grammar_id.as_deref())?;
+        run_slot(session, slot, &self, bounds)
+            .map(|answer| (slot, AnswerBody::LexiconSearch(Box::new(answer))))
+    }
+}
+
 const KINDS: [&str; 7] = [
     "root",
     "prefix",
@@ -225,12 +245,12 @@ pub fn describe() -> Value {
         "version": VERSION,
         "readOnly": true,
         "serveOnly": true,
-        "request": crate::envelope::with_bounds(&REQUEST_FIELDS),
+        "request": crate::envelope::with_bounds(LexiconSearchRequest::REQUEST_FIELDS),
         "kinds": KINDS,
         "matchedFields": ["form", "allomorph", "citationForm", "gloss", "feature"],
         "offsets": "utf8ByteOffsetsInMatchedFieldText",
         "answer": ["rows", "totalMatched", "didYouMean", "counts", "stopReason"],
-        "errors": ERROR_CODES,
+        "errors": LexiconSearchRequest::ERROR_CODES,
         "stopReasons": StopReason::codes(&[StopReason::WorkLimit, StopReason::Deadline, StopReason::Cancelled]),
         "limits": {"defaultLimit": DEFAULT_LIMIT, "maxLimit": MAX_LIMIT, "maxQueryBytes": MAX_QUERY_BYTES},
         "facets": "cross-filtered over all query-matching rows before truncation",
@@ -432,14 +452,4 @@ pub(crate) fn run_slot(
         counts,
         stop_reason,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn describe_lists_the_request_fields_the_schema_has() {
-        super::super::tests_support::assert_request_fields::<super::LexiconSearchRequest>(
-            &super::REQUEST_FIELDS,
-        );
-    }
 }

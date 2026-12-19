@@ -16,8 +16,9 @@ pub use super::check_lid::{
 };
 use super::segment::{HyphenMode, MAX_SPANS, MAX_TEXT_BYTES};
 use crate::bounds::Bounds;
-use crate::envelope::{ErrorBody, OpRequest};
+use crate::envelope::{AnswerBody, ErrorBody, OpRequest};
 use crate::non_word_rules::{match_non_word, NonWordRuleId};
+use crate::ops::ServiceOp;
 use crate::session::{Session, SpellingSource};
 pub(crate) use crate::verdict::{
     effective_case_eval, judge, judge_dictionary, judge_marked, judge_marked_with_case_eval,
@@ -29,15 +30,6 @@ use crate::UnsegmentableAt;
 use crate::{EncodingDefect, ForeignLetter, ScriptFix};
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 7] = [
-    "checks",
-    "text",
-    "spans",
-    "hyphens",
-    "languages",
-    "casePolicy",
-    "detectLanguages",
-];
 const CHECK_FIELDS: [&str; 6] = [
     "word",
     "runs",
@@ -46,7 +38,34 @@ const CHECK_FIELDS: [&str; 6] = [
     "sentence",
     "explicit",
 ];
-const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
+
+impl ServiceOp for CheckRequest {
+    const NAME: &'static str = "check";
+    const PANIC_MESSAGE: &'static str = "checker panicked; see stderr";
+    const REQUEST_FIELDS: &'static [&'static str] = &[
+        "checks",
+        "text",
+        "spans",
+        "hyphens",
+        "languages",
+        "casePolicy",
+        "detectLanguages",
+    ];
+    const ERROR_CODES: &'static [&'static str] = &["bad_request", "internal"];
+
+    fn describe() -> Option<Value> {
+        Some(describe())
+    }
+
+    fn dispatch(
+        self,
+        session: &Session,
+        bounds: &Bounds,
+    ) -> Result<(usize, AnswerBody), ErrorBody> {
+        run(session, &self, bounds).map(|body| (0, AnswerBody::Check(body)))
+    }
+}
+
 /// Checks one request may carry.
 pub const MAX_CHECKS: usize = 65_536;
 
@@ -303,14 +322,14 @@ pub fn describe() -> Value {
     json!({
         "version": VERSION,
         "readOnly": true,
-        "request": REQUEST_FIELDS,
+        "request": CheckRequest::REQUEST_FIELDS,
         "check": CHECK_FIELDS,
         "sources": ["grammar", "dictionary", "fieldworks", "wordlist", "policy"],
         "forms": ["written", "lowercase"],
         "statuses": ["accepted", "misspelled", "unknown-language", "mixed", "incomplete", "skipped", "wrong-script", "ignored", "other-script"],
         "casePolicies": ["written-then-lower", "exact"],
         "tieBreakers": ["accepted-words", "trigram", "declared-order"],
-        "errors": ERROR_CODES,
+        "errors": CheckRequest::ERROR_CODES,
         "stopReasons": StopReason::codes(&[StopReason::Cancelled]),
         "limits": {"checks": MAX_CHECKS, "textBytes": MAX_TEXT_BYTES, "spans": MAX_SPANS},
         "suggestions": "none; a check never asks the parser to guess and carries no suggestions",
@@ -592,13 +611,6 @@ pub(crate) fn run(
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn describe_lists_the_request_fields_the_schema_has() {
-        super::super::tests_support::assert_request_fields::<super::CheckRequest>(
-            &super::REQUEST_FIELDS,
-        );
-    }
-
     #[test]
     fn describe_declares_exactly_the_forms_a_result_can_carry() {
         // The match is exhaustive: a new `CaseForm` fails to compile until it is listed here and declared.

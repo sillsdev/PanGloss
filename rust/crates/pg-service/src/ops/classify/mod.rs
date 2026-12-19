@@ -10,8 +10,9 @@ use serde_json::{json, Value};
 use web_time::{Duration, Instant};
 
 use crate::bounds::Bounds;
-use crate::envelope::{ErrorBody, OpRequest};
+use crate::envelope::{AnswerBody, ErrorBody, OpRequest};
 use crate::non_word_rules::NonWordEvidence;
+use crate::ops::ServiceOp;
 use crate::session::Session;
 use crate::{EncodingDefect, ForeignLetter, ScriptFix, UnsegmentableAt};
 
@@ -19,15 +20,32 @@ pub use super::check::CasePolicy;
 use super::check::Verdicts;
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 6] = [
-    "words",
-    "languages",
-    "casePolicy",
-    "includeSummary",
-    "similarity",
-    "timeoutMs",
-];
-const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
+
+impl ServiceOp for ClassifyRequest {
+    const NAME: &'static str = "classify";
+    const PANIC_MESSAGE: &'static str = "classifier panicked; see stderr";
+    const REQUEST_FIELDS: &'static [&'static str] = &[
+        "words",
+        "languages",
+        "casePolicy",
+        "includeSummary",
+        "similarity",
+        "timeoutMs",
+    ];
+    const ERROR_CODES: &'static [&'static str] = &["bad_request", "internal"];
+
+    fn describe() -> Option<Value> {
+        Some(describe())
+    }
+
+    fn dispatch(
+        self,
+        session: &Session,
+        bounds: &Bounds,
+    ) -> Result<(usize, AnswerBody), ErrorBody> {
+        run(session, &self, bounds).map(|body| (0, AnswerBody::Classify(body)))
+    }
+}
 
 /// Most words one `classify` request may carry.
 pub const MAX_WORDS: usize = 65_536;
@@ -303,7 +321,7 @@ pub fn describe() -> Value {
         "version": VERSION,
         "readOnly": true,
         "serveOnly": true,
-        "request": REQUEST_FIELDS,
+        "request": ClassifyRequest::REQUEST_FIELDS,
         "similarityOptions": ["enabled", "maxSimilarityWords", "maxCandidates", "maxResults"],
         "buckets": [
             "accepted",
@@ -321,7 +339,7 @@ pub fn describe() -> Value {
         ],
         "sources": ["wordlist", "fieldworks", "policy", "grammar", "dictionary", "similarity"],
         "casePolicies": ["written-then-lower", "exact"],
-        "errors": ERROR_CODES,
+        "errors": ClassifyRequest::ERROR_CODES,
         "stopReasons": ["timed_out", "cancelled"],
         "limits": {
             "words": MAX_WORDS,
@@ -469,11 +487,6 @@ fn build_summary(words: &[String], results: &[ClassifyResult]) -> ClassifySummar
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn describe_lists_the_request_fields_the_schema_has() {
-        super::super::tests_support::assert_request_fields::<ClassifyRequest>(&REQUEST_FIELDS);
-    }
 
     #[test]
     fn describe_declares_every_bucket_source_and_stop_reason() {

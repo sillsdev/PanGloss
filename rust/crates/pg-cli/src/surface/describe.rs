@@ -184,34 +184,7 @@ pub(super) fn interfaces() -> InterfacesDescribe {
             kinds: pg_parse::why_not::FailureKind::answered(),
         },
         without_kinds: crate::without::supported_kinds(),
-        serve_ops: {
-            #[cfg_attr(not(feature = "foma-tools"), allow(unused_mut))]
-            let mut ops = serde_json::json!({
-                "parse": pg_service::ops::parse::describe(),
-                "generate": pg_service::ops::generate::describe(),
-                "effects": pg_service::ops::effects::describe(),
-                "inventory": pg_service::ops::inventory::describe(),
-                "match": pg_service::ops::match_::describe(),
-                "segment": pg_service::ops::segment::describe(),
-            "check": pg_service::ops::check::describe(),
-                "classify": pg_service::ops::classify::describe(),
-                "suggest": pg_service::ops::suggest::describe(),
-                "templates": pg_service::ops::templates::describe(),
-                "stems": pg_service::ops::stems::describe(),
-                "lexicon": pg_service::ops::lexicon::describe(),
-                "lexiconSearch": pg_service::ops::lexicon_search::describe(),
-                "wordLists": pg_service::ops::word_lists::describe(),
-                "textPolicy": pg_service::ops::text_policy::describe(),
-                "morphemeStats": pg_service::ops::morpheme_stats::describe(),
-                "documentStats": pg_service::ops::document_stats::describe(),
-                "keyboardCostTable": pg_service::ops::keyboard::describe(),
-            });
-            #[cfg(feature = "foma-tools")]
-            {
-                ops["screen"] = pg_service::ops::screen::describe();
-            }
-            ops
-        },
+        serve_ops: serde_json::Value::Object(pg_service::ops::describe_all()),
         error: serde_json::json!({
             "schema": "pangloss.error",
             "schemaVersion": crate::cli_error::SCHEMA_VERSION,

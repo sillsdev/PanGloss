@@ -6,13 +6,32 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::bounds::Bounds;
-use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
+use crate::envelope::{AnswerBody, ErrorBody, ErrorCode, OpRequest};
+use crate::ops::ServiceOp;
 use crate::session::{Session, SpellingSource};
 use crate::word_lists::{WordListsDocument, WORD_LISTS_FORMAT};
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 2] = ["document", "path"];
-const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
+
+impl ServiceOp for WordListsRequest {
+    const NAME: &'static str = "wordLists";
+    const PANIC_MESSAGE: &'static str = "word lists replacement panicked; see stderr";
+    const REQUEST_FIELDS: &'static [&'static str] = &["document", "path"];
+    const ERROR_CODES: &'static [&'static str] = &["bad_request", "internal"];
+
+    fn describe() -> Option<Value> {
+        Some(describe())
+    }
+
+    fn dispatch(
+        self,
+        session: &Session,
+        bounds: &Bounds,
+    ) -> Result<(usize, AnswerBody), ErrorBody> {
+        run(session, &self, bounds).map(|body| (0, AnswerBody::WordLists(body)))
+    }
+}
+
 /// Largest document file read from `path`, in bytes, as for `lexicon`.
 pub const MAX_DOCUMENT_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -69,10 +88,10 @@ pub fn describe() -> Value {
         "version": VERSION,
         "readOnly": false,
         "serveOnly": false,
-        "request": REQUEST_FIELDS,
+        "request": WordListsRequest::REQUEST_FIELDS,
         "documentFormat": WORD_LISTS_FORMAT,
         "answer": ["language", "sourceSha256", "accepted", "ignored", "changed", "inputsStamp", "grammarStamp"],
-        "errors": ERROR_CODES,
+        "errors": WordListsRequest::ERROR_CODES,
         "limits": {"documentBytes": MAX_DOCUMENT_BYTES},
     })
 }
@@ -174,14 +193,4 @@ pub(crate) fn run(
         inputs_stamp,
         grammar_stamp,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn describe_lists_the_request_fields_the_schema_has() {
-        super::super::tests_support::assert_request_fields::<super::WordListsRequest>(
-            &super::REQUEST_FIELDS,
-        );
-    }
 }

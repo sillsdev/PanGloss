@@ -25,8 +25,8 @@ use pg_snapshot::FwClass;
 use serde_json::{json, Value};
 
 use crate::bounds::{Bounds, DEFAULT_MAX_WORK, DEFAULT_WORD_TIMEOUT_MS, MAX_WORD_TIMEOUT_MS};
-use crate::envelope::{ErrorBody, ErrorCode};
-use crate::ops::generate;
+use crate::envelope::{AnswerBody, ErrorBody, ErrorCode};
+use crate::ops::{generate, ServiceOp};
 use crate::session::Session;
 use crate::stop::StopReason;
 
@@ -35,21 +35,40 @@ use request::ROOTS_PER_ENVIRONMENT_MAX;
 pub use request::{Edge, EffectsRequest, MorphemeRef};
 const VERSION: u32 = 1;
 const DEFAULT_ROOTS_PER_ENVIRONMENT: usize = 3;
-const REQUEST_FIELDS: [&str; 5] = [
-    "morpheme",
-    "edges",
-    "rootsPerEnvironment",
-    "language",
-    "grammarId",
-];
-const ERROR_CODES: [&str; 6] = [
-    "bad_request",
-    "form_not_segmentable",
-    "unknown_morpheme",
-    "ambiguous_identity",
-    "authored_identity_unavailable",
-    "internal",
-];
+
+impl ServiceOp for EffectsRequest {
+    const NAME: &'static str = "effects";
+    const PANIC_MESSAGE: &'static str = "effects scan panicked; see stderr";
+    const REQUEST_FIELDS: &'static [&'static str] = &[
+        "morpheme",
+        "edges",
+        "rootsPerEnvironment",
+        "language",
+        "grammarId",
+    ];
+    const ERROR_CODES: &'static [&'static str] = &[
+        "bad_request",
+        "form_not_segmentable",
+        "unknown_morpheme",
+        "ambiguous_identity",
+        "authored_identity_unavailable",
+        "internal",
+    ];
+
+    fn describe() -> Option<Value> {
+        Some(describe())
+    }
+
+    fn dispatch(
+        self,
+        session: &Session,
+        bounds: &Bounds,
+    ) -> Result<(usize, AnswerBody), ErrorBody> {
+        let slot = session.resolve_grammar(self.language.as_deref(), self.grammar_id.as_deref())?;
+        run_slot(session, slot, &self, bounds).map(|body| (slot, AnswerBody::Effects(body)))
+    }
+}
+
 const STOP_REASONS: [StopReason; 3] = [
     StopReason::WorkLimit,
     StopReason::Deadline,
@@ -137,9 +156,9 @@ pub fn describe() -> Value {
         "nonLocalCriteria": NON_LOCAL_CRITERIA,
         "outputAlteredReasons": OUTPUT_ALTERED_REASONS,
         "outputMatchPattern": "where the rule's output sits immediately after this rule applies: the environment with the target replaced by what the rule writes (lhs unified with rhs as the engine does), as match text; hand it to match with boundaryMarker when set. Null with an outputUnprintable entry (part outputMatchPattern, typed reason) when it cannot be exact; never approximate. Later rules can change those segments or their environment: outputMayBeAltered is true when the rule is nonLocal a later rule in the same or a later stratum could rewrite a segment the pattern covers, the rule's own output can satisfy its own environment at another site (selfInteraction), or a later stratum has a morphological rule that is not a plain prefix or suffix (laterMorphology); all conservative, with outputMayBeAlteredReasons [{reason, rule}]; null when there is no pattern",
-        "request": crate::envelope::with_bounds(&REQUEST_FIELDS),
+        "request": crate::envelope::with_bounds(EffectsRequest::REQUEST_FIELDS),
         "edges": EDGES,
-        "errors": ERROR_CODES,
+        "errors": EffectsRequest::ERROR_CODES,
         "stopReasons": StopReason::codes(&STOP_REASONS),
         "mayApply": MAY_APPLY,
         "reasons": REASONS,

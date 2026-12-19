@@ -5,15 +5,36 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::bounds::Bounds;
-use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
+use crate::envelope::{AnswerBody, ErrorBody, ErrorCode, OpRequest};
 use crate::morpheme_stats::{
     LoadError, MorphemeStats, Training, MAX_INVENTORY, SCHEMA, SCHEMA_VERSION,
 };
+use crate::ops::ServiceOp;
 use crate::session::Session;
 
 const VERSION: u32 = 2;
-const REQUEST_FIELDS: [&str; 5] = ["document", "path", "clear", "language", "grammarId"];
-const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
+
+impl ServiceOp for MorphemeStatsRequest {
+    const NAME: &'static str = "morphemeStats";
+    const PANIC_MESSAGE: &'static str = "morpheme stats loading panicked; see stderr";
+    const REQUEST_FIELDS: &'static [&'static str] =
+        &["document", "path", "clear", "language", "grammarId"];
+    const ERROR_CODES: &'static [&'static str] = &["bad_request", "internal"];
+
+    fn describe() -> Option<Value> {
+        Some(describe())
+    }
+
+    fn dispatch(
+        self,
+        session: &Session,
+        bounds: &Bounds,
+    ) -> Result<(usize, AnswerBody), ErrorBody> {
+        let slot = session.resolve_grammar(self.language.as_deref(), self.grammar_id.as_deref())?;
+        run_slot(session, slot, &self, bounds).map(|body| (slot, AnswerBody::MorphemeStats(body)))
+    }
+}
+
 /// Largest document file read from `path`, in bytes, as for `wordLists`.
 pub const MAX_DOCUMENT_BYTES: u64 = super::word_lists::MAX_DOCUMENT_BYTES;
 
@@ -84,11 +105,11 @@ pub fn describe() -> Value {
         "version": VERSION,
         "readOnly": false,
         "serveOnly": false,
-        "request": REQUEST_FIELDS,
+        "request": MorphemeStatsRequest::REQUEST_FIELDS,
         "documentSchema": SCHEMA,
         "documentSchemaVersion": SCHEMA_VERSION,
         "answer": ["loaded", "sourceSha256", "classRows", "rootRows", "parsedTypes", "changed"],
-        "errors": ERROR_CODES,
+        "errors": MorphemeStatsRequest::ERROR_CODES,
         "reasons": ["unreadable", "document", "inventory_digest", "row", "too_large"],
         "limits": {"documentBytes": MAX_DOCUMENT_BYTES, "inventory": MAX_INVENTORY},
     })
@@ -147,14 +168,4 @@ pub(crate) fn run_slot(
         parsed_types: loaded.parsed_types,
         changed,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn describe_lists_the_request_fields_the_schema_has() {
-        super::super::tests_support::assert_request_fields::<super::MorphemeStatsRequest>(
-            &super::REQUEST_FIELDS,
-        );
-    }
 }

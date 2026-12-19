@@ -6,28 +6,49 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::check::validate_languages;
 use super::suggest_screen::ScreenState;
+use crate::bounds::Bounds;
 use crate::candidates;
 use crate::cost_table::{self, CostTableWire};
-use crate::envelope::OpRequest;
+use crate::envelope::{AnswerBody, ErrorBody, OpRequest};
 use crate::morpheme_stats::CoverageState;
+use crate::ops::ServiceOp;
+use crate::session::Session;
 use crate::{ScriptChange, Source, StopReason};
 
 const VERSION: u32 = 1;
-pub(super) const REQUEST_FIELDS: [&str; 12] = [
-    "word",
-    "languages",
-    "maxSuggestions",
-    "maxEdits",
-    "timeoutMs",
-    "costTable",
-    "maxCost",
-    "firstAnswerMs",
-    "maxCandidates",
-    "suggestWeights",
-    "suggestWeightsPath",
-    "documentId",
-];
-const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
+
+impl ServiceOp for SuggestRequest {
+    const NAME: &'static str = "suggest";
+    const PANIC_MESSAGE: &'static str = "suggester panicked; see stderr";
+    const REQUEST_FIELDS: &'static [&'static str] = &[
+        "word",
+        "languages",
+        "maxSuggestions",
+        "maxEdits",
+        "timeoutMs",
+        "costTable",
+        "maxCost",
+        "firstAnswerMs",
+        "maxCandidates",
+        "suggestWeights",
+        "suggestWeightsPath",
+        "documentId",
+    ];
+    const ERROR_CODES: &'static [&'static str] = &["bad_request", "internal"];
+
+    fn describe() -> Option<Value> {
+        Some(describe())
+    }
+
+    fn dispatch(
+        self,
+        session: &Session,
+        bounds: &Bounds,
+    ) -> Result<(usize, AnswerBody), ErrorBody> {
+        super::suggest::run(session, &self, bounds).map(|body| (0, AnswerBody::Suggest(body)))
+    }
+}
+
 /// Longest word, in characters, a request may name; edit candidates grow with its length.
 pub const MAX_WORD_CHARS: usize = 64;
 /// Most suggestions a request may ask for.
@@ -305,11 +326,11 @@ pub fn describe() -> Value {
     json!({
         "version": VERSION,
         "readOnly": true,
-        "request": REQUEST_FIELDS,
+        "request": SuggestRequest::REQUEST_FIELDS,
         "sources": ["grammar", "dictionary", "fieldworks"],
         "statuses": ["suggestions", "none", "accepted", "unknown-language"],
         "kinds": ["case", "diacritic", "edit", "script"],
-        "errors": ERROR_CODES,
+        "errors": SuggestRequest::ERROR_CODES,
         "reasons": ["document_unknown"],
         "documentCoverage": ["complete", "partial"],
         "stopReasons": StopReason::codes(&[StopReason::Deadline, StopReason::Cancelled, StopReason::MaxSuggestions, StopReason::WorkLimit, StopReason::Stage]),
