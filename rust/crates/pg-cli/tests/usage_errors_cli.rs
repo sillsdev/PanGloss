@@ -117,6 +117,26 @@ fn duplicate_flags_exit_2() {
 }
 
 #[test]
+fn serve_accepts_repeatable_grammar_flag() {
+    let out = run(&[
+        "serve",
+        "--grammar",
+        "g1=missing-one.xml",
+        "--grammar",
+        "g2=missing-two.xml",
+    ]);
+    assert_ne!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert!(
+        !stderr(&out).contains("given more than once"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let fatal: Value = serde_json::from_slice(&out.stdout).expect("serve emits fatal JSON");
+    assert_eq!(fatal["code"], "grammar_load_failed", "{fatal}");
+}
+
+#[test]
 fn wrong_positional_counts_exit_2() {
     assert_usage_error(&["parse", "g.xml"], "missing argument");
     assert_usage_error(&["batch", "g.xml"], "missing argument");
