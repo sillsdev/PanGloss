@@ -17,6 +17,7 @@ use crate::verdict::{Status, WordVerdict};
 use crate::Source;
 use crate::SpellingMark;
 use crate::StopReason;
+use crate::UnsegmentableAt;
 use crate::{EncodingDefect, ForeignLetter, ScriptFix};
 
 const VERSION: u32 = 1;
@@ -173,6 +174,9 @@ pub struct CheckResult {
     /// For `incomplete`: why the search could not say (`capped`, `capture_capped`, `timed_out`, `invalid_shape`); absent when a cancel stopped it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limits: Vec<String>,
+    /// For `incomplete` with `invalid_shape`: where the word as sent stopped segmenting. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsegmentable_at: Option<UnsegmentableAt>,
     /// For `wrong-script`: the word with its look-alike letters replaced, which the language accepts. Absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fix: Option<ScriptFix>,
@@ -292,6 +296,7 @@ pub(crate) struct Judged {
     pub(crate) status: Status,
     form: Option<CaseForm>,
     pub(crate) limits: Vec<String>,
+    pub(crate) invalid_shape_position: Option<usize>,
     /// Set when a person's decision decided the word and not the source: a FieldWorks mark or a word list.
     pub(crate) by: Option<Source>,
 }
@@ -318,6 +323,7 @@ pub(crate) fn judge(
             status: Status::Accepted,
             form: Some(*form),
             limits: Vec::new(),
+            invalid_shape_position: None,
             by: None,
         };
     }
@@ -345,10 +351,19 @@ pub(crate) fn judge(
     } else {
         Vec::new()
     };
+    let invalid_shape_position = (status == Status::Incomplete)
+        .then(|| {
+            outcomes
+                .first()
+                .filter(|(_, _, v)| v.invalid_shape)
+                .and_then(|(_, _, v)| v.invalid_shape_position)
+        })
+        .flatten();
     Judged {
         status,
         form: None,
         limits,
+        invalid_shape_position,
         by: None,
     }
 }
@@ -360,6 +375,7 @@ fn result(status: Status) -> CheckResult {
         source: None,
         form: None,
         limits: Vec::new(),
+        unsegmentable_at: None,
         fix: None,
         foreign_letters: Vec::new(),
         out_of_inventory_letters: Vec::new(),
@@ -441,6 +457,7 @@ pub(crate) fn judge_marked(
         status,
         form: Some(form),
         limits: Vec::new(),
+        invalid_shape_position: None,
         by: Some(by),
     })
 }
@@ -486,6 +503,7 @@ pub(super) fn judge_dictionary(
         },
         form,
         limits: Vec::new(),
+        invalid_shape_position: None,
         by: None,
     }
 }
@@ -625,6 +643,7 @@ fn check_one(
                 source: Some(source),
                 form: judged.form,
                 limits: Vec::new(),
+                unsegmentable_at: None,
                 fix: None,
                 foreign_letters: Vec::new(),
                 out_of_inventory_letters: Vec::new(),
@@ -643,12 +662,20 @@ fn check_one(
         }
     }
     let (language, source, judged) = undecided.expect("at least one language was held");
+    let unsegmentable_at = if judged.status == Status::Incomplete {
+        judged
+            .invalid_shape_position
+            .and_then(|pos| UnsegmentableAt::from_sent_and_nfd_char_index(sent, pos))
+    } else {
+        None
+    };
     let mut answer = CheckResult {
         status: judged.status,
         language,
         source: Some(source),
         form: judged.form,
         limits: judged.limits,
+        unsegmentable_at,
         fix: None,
         foreign_letters: Vec::new(),
         out_of_inventory_letters: Vec::new(),
@@ -721,6 +748,7 @@ fn flag_script(
                 source: Some(judged.by.unwrap_or(Source::Grammar)),
                 form: judged.form,
                 limits: Vec::new(),
+                unsegmentable_at: None,
                 fix: Some(analysis.into_fix()),
                 foreign_letters: Vec::new(),
                 out_of_inventory_letters: Vec::new(),
@@ -741,6 +769,7 @@ fn flag_script(
         answer.source = Some(Source::Grammar);
         answer.form = None;
         answer.limits.clear();
+        answer.unsegmentable_at = None;
     }
     answer.foreign_letters = analysis.unmapped;
     answer.out_of_inventory_letters = analysis.out_of_inventory;

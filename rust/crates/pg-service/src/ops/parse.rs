@@ -11,6 +11,7 @@ use crate::readings;
 use crate::rich_trace;
 use crate::session::Session;
 use crate::stop::StopReason;
+use crate::UnsegmentableAt;
 
 /// A `parse` request. `traceDetails: true` is `parse <project> <word> --trace --json --trace-details`; `false` is
 /// `--trace --json`, minus the rule-trace tree unless `ruleTrace`.
@@ -202,6 +203,9 @@ pub struct ParseAnswer {
     /// other than `ok` and `SKIPPED`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<StopReason>,
+    /// Where the word stopped segmenting; present only when `status` is `SKIPPED` and the failing position is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsegmentable_at: Option<UnsegmentableAt>,
     /// Whether the guesser found the analyses, whatever the `--guess` flag.
     pub guessed: bool,
     /// The cold command's stdout: the `pangloss.trace-details` document under `traceDetails`, else the text
@@ -292,6 +296,7 @@ pub struct ParseParts {
     /// The word's readings, the input of `--gloss`.
     pub structured: Vec<pg_parse::WordAnalysis>,
     pub stops: pg_parse::StopReasons,
+    pub unsegmentable_at: Option<UnsegmentableAt>,
     pub timing: Option<ParseTiming>,
 }
 
@@ -307,6 +312,7 @@ impl ParseParts {
             readings: None,
             structured: Vec::new(),
             stops: pg_parse::StopReasons::default(),
+            unsegmentable_at: None,
             timing: None,
         }
     }
@@ -332,6 +338,7 @@ impl ParseParts {
             status: self.status,
             work_steps: self.work_steps,
             stop_reason: self.status.stop_reason(),
+            unsegmentable_at: self.unsegmentable_at,
             guessed: self.guessed,
             result,
             rule_costs: self.rule_costs,
@@ -340,6 +347,19 @@ impl ParseParts {
             timing: self.timing,
         })
     }
+}
+
+fn unsegmentable_at_of(
+    word: &str,
+    outcome: &pg_parse::ParseOutcome,
+    budget: &pg_rules::stratum::WordBudget,
+) -> Option<UnsegmentableAt> {
+    if budget.cancelled() {
+        return None;
+    }
+    outcome
+        .invalid_shape_position
+        .and_then(|pos| UnsegmentableAt::from_sent_and_nfd_char_index(word, pos))
 }
 
 /// Runs one parse under `bounds`: the request's work, time and memory limits replace the session's, and a cancel,
@@ -409,6 +429,7 @@ pub(crate) fn run_slot(
             readings: None,
             structured: std::mem::take(&mut outcome.structured),
             stops: outcome.stop_reasons(),
+            unsegmentable_at: unsegmentable_at_of(word, &outcome, &budget),
             timing: timing(parse_ms, render_ms),
         });
     }
@@ -469,6 +490,7 @@ pub(crate) fn run_slot(
         readings: None,
         structured: std::mem::take(&mut outcome.structured),
         stops: outcome.stop_reasons(),
+        unsegmentable_at: unsegmentable_at_of(word, &outcome, &budget),
         timing: timing(parse_ms, render_started.elapsed().as_millis() as u64),
     })
 }
@@ -528,6 +550,7 @@ fn parse_readings(
         )),
         structured: std::mem::take(&mut outcome.structured),
         stops: outcome.stop_reasons(),
+        unsegmentable_at: unsegmentable_at_of(word, &outcome, budget),
         timing: timing(parse_ms, render_started.elapsed().as_millis() as u64),
     })
 }

@@ -120,24 +120,28 @@ impl Morpher {
         let tree_tracing = trace_mode.is_tree();
         let recorder = trace_mode.recorder();
         // 1. Segment the surface word against the surface stratum's table (Morpher.cs:115).
-        let shape = match segment_with_features(g, surface_table, word) {
-            Ok(s) => s,
-            Err(_) => {
-                if let Some(recorder) = recorder {
-                    recorder.record(Decision::InvalidShape {
-                        table: g.strata[surface_stratum.0 as usize].table,
-                        spelling: word,
-                    });
+        let shape =
+            match segment_with_features(g, surface_table, word) {
+                Ok(s) => s,
+                Err(err) => {
+                    if let Some(recorder) = recorder {
+                        recorder.record(Decision::InvalidShape {
+                            table: g.strata[surface_stratum.0 as usize].table,
+                            spelling: word,
+                        });
+                    }
+                    let mut outcome = empty_outcome(true);
+                    outcome.invalid_shape_position = Some(
+                        pg_rules::shape_feat::nfd_error_position(surface_table, word, &err),
+                    );
+                    outcome.capped = budget.capped();
+                    outcome.capture_capped = budget.capture_capped();
+                    outcome.word_mem_capped = budget.word_capped();
+                    outcome.timed_out = budget.timed_out();
+                    outcome.work_steps = budget.work_steps();
+                    return (outcome, ReadingReports::default());
                 }
-                let mut outcome = empty_outcome(true);
-                outcome.capped = budget.capped();
-                outcome.capture_capped = budget.capture_capped();
-                outcome.word_mem_capped = budget.word_capped();
-                outcome.timed_out = budget.timed_out();
-                outcome.work_steps = budget.work_steps();
-                return (outcome, ReadingReports::default());
-            }
-        };
+            };
         let mut input = Word::new(shape, surface_stratum);
         input.set_collect_partials(opts.partials != 0);
         input.set_track_spans(opts.morph_spans);
@@ -820,6 +824,7 @@ impl Morpher {
             capture_capped: budget.capture_capped(),
             word_mem_capped: budget.word_capped(),
             invalid_shape: false,
+            invalid_shape_position: None,
             work_steps: budget.work_steps(),
             timed_out: budget.timed_out(),
             guessed,

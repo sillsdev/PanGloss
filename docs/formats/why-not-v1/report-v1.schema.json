@@ -102,6 +102,16 @@
           "stop_note": {
             "type": "string",
             "description": "One sentence saying what was reached when the answer is unknown."
+          },
+          "unsegmentableAt": {
+            "type": "object",
+            "description": "When stop is word_not_segmentable, the position in the word as sent where segmentation stopped.",
+            "additionalProperties": false,
+            "required": ["charIndex", "offset"],
+            "properties": {
+              "charIndex": { "type": "integer", "minimum": 0 },
+              "offset": { "type": "integer", "minimum": 0 }
+            }
           }
         },
         "oneOf": [

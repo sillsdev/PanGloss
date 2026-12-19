@@ -27,9 +27,10 @@ One line per non-blank input line, in input order, to `--out` (stdout when absen
 | `wordform` | the input wordform, exactly as written |
 | `outcome` | `yes` (the FST accepts), `no` (it rejects) or `undecided` |
 | `reason` | `undecided`: a stable code; `no`: `shape.invalid` when the character table cannot segment the wordform, otherwise absent |
+| `unsegmentableAt` | `{charIndex, offset}` in `wordform` as written when `reason` is `shape.invalid`, otherwise absent |
 
 A wordform whose characters the grammar's character table cannot segment is `no`, as the parser
-rejects it; the row carries `reason: "shape.invalid"` and the summary counts these in `noByReason` and `noTokensByReason`. A grammar the cascade cannot model, or cannot build within its budgets, gives one
+rejects it; the row carries `reason: "shape.invalid"` and `unsegmentableAt` (`charIndex` counts scalar values from 0, `offset` is UTF-8 bytes), and the summary counts these in `noByReason` and `noTokensByReason`. A grammar the cascade cannot model, or cannot build within its budgets, gives one
 `undecided` row per wordform and never `no`. Reason codes follow ADR 0017: `construct.<name>` for a
 construct the cascade has no layer for (for example `construct.phonology-rules`) and `budget.<name>`
 for a spent budget (for example `budget.construction`). The screen engine's own reasons pass through

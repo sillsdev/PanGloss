@@ -732,6 +732,17 @@
         },
         "status": {
           "$ref": "#/definitions/Status"
+        },
+        "unsegmentableAt": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UnsegmentableAt"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For `incomplete` with `invalid_shape`: where the word as sent stopped segmenting. Absent otherwise."
         }
       },
       "required": [
@@ -3417,6 +3428,17 @@
             "null"
           ]
         },
+        "unsegmentableAt": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UnsegmentableAt"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the word stopped segmenting; present only when `status` is `SKIPPED` and the failing position is known."
+        },
         "workSteps": {
           "description": "The word's parser work steps.",
           "format": "uint",
@@ -5967,6 +5989,17 @@
         },
         "type": {
           "type": "string"
+        },
+        "unsegmentableAt": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UnsegmentableAt"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the wordform stopped segmenting; present only when `reason` is `shape.invalid`."
         },
         "uses": {
           "description": "The queries this word may use.",

@@ -202,7 +202,7 @@ pub fn describe() -> Value {
         "errors": ERROR_CODES,
         "outcomes": ["yes", "no", "undecided"],
         "queryAnswers": ["maybe", "no", "undecided"],
-        "rowFields": ["type", "index", "wordform", "outcome", "reason", "uses", "affected", "queryReasons"],
+        "rowFields": ["type", "index", "wordform", "outcome", "reason", "uses", "affected", "queryReasons", "unsegmentableAt"],
         "queriesDocument": {"schema": QUERIES_SCHEMA, "schemaVersion": QUERIES_VERSION},
         "stopReasons": StopReason::codes(&[StopReason::WorkLimit, StopReason::Deadline, StopReason::Cancelled]),
         "limits": {"words": MAX_WORDS},

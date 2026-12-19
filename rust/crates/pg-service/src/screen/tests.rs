@@ -1371,3 +1371,80 @@ fn cascade_cache_invalidates_on_build_limits_or_grammar_digest_change() {
     .unwrap();
     assert!(!diff_grammar.plain_cache_hit);
 }
+
+#[test]
+fn shape_invalid_rows_carry_unsegmentable_at_in_sent_coordinates() {
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>Synth</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+    <PhonologicalFeatureSystem/>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="s1"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s2"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s3"><Representations><Representation>e&#x0301;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s4"><Representations><Representation>&#x03bb;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s5"><Representations><Representation>&#x0958;</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <Strata>
+      <Stratum characterDefinitionTable="t1">
+        <Name>S</Name>
+        <LexicalEntries>
+          <LexicalEntry id="le1" partOfSpeech="posN"><Allomorphs><Allomorph id="a1"><PhoneticShape>ka</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+    let session = ScreenSession::build(Arc::new(grammar(xml)));
+    let mut rows = Vec::new();
+    session
+        .run(
+            &words(&[
+                "ka",
+                "ak",
+                "xka",
+                "kax",
+                "éx",
+                "e\u{0301}x",
+                "e\u{0301}éx",
+                "\u{0958}x",
+                "λx",
+            ]),
+            &[],
+            1,
+            None,
+            |_| false,
+            |row| {
+                rows.push(serde_json::to_value(&row).unwrap());
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(rows[0]["outcome"], "yes");
+    assert!(rows[0].get("unsegmentableAt").is_none());
+    assert_eq!(rows[1]["outcome"], "no");
+    assert!(rows[1].get("reason").is_none());
+    assert!(rows[1].get("unsegmentableAt").is_none());
+    for (idx, char_index, offset) in [
+        (2, 0, 0),
+        (3, 2, 2),
+        (4, 1, 2),
+        (5, 2, 3),
+        (6, 3, 5),
+        (7, 1, 3),
+        (8, 1, 2),
+    ] {
+        assert_eq!(rows[idx]["outcome"], "no");
+        assert_eq!(rows[idx]["reason"], "shape.invalid");
+        assert_eq!(
+            rows[idx]["unsegmentableAt"],
+            serde_json::json!({"charIndex": char_index, "offset": offset}),
+            "{rows:?}"
+        );
+    }
+}

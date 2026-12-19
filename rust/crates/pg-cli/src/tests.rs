@@ -637,6 +637,7 @@ fn analyses_sidecar_preserves_cap_and_timeout_flags() {
         capture_capped: false,
         word_mem_capped: false,
         invalid_shape: false,
+        invalid_shape_position: None,
         work_steps: 0,
         timed_out: true,
         guessed: false,
@@ -2273,4 +2274,104 @@ fn engine_phase_profiler_is_absent_from_main() {
             "removed engine phase profiler symbol {symbol:?} remains in src/main.rs"
         );
     }
+}
+
+#[test]
+fn cli_json_outputs_expose_unsegmentable_at_and_keep_batch_tsv_unchanged() {
+    let nfc_grammar = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>Synth</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+    <PhonologicalFeatureSystem/>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="s1"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s2"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s3"><Representations><Representation>e&#x0301;</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <Strata>
+      <Stratum characterDefinitionTable="t1">
+        <Name>S</Name>
+        <LexicalEntries>
+          <LexicalEntry id="le1" partOfSpeech="posN"><Allomorphs><Allomorph id="a1"><PhoneticShape>ka</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+    let dir = scratch_dir("unsegmentable-at-cli");
+    let grammar_path = dir.join("grammar.xml");
+    fs::write(&grammar_path, nfc_grammar).unwrap();
+    let words_path = dir.join("words.txt");
+    fs::write(&words_path, "ka\nxka\néx\n").unwrap();
+    let tsv_path = dir.join("out.tsv");
+    let analyses_path = dir.join("analyses.jsonl");
+
+    run_batch(&[
+        grammar_path.to_string_lossy().into_owned(),
+        words_path.to_string_lossy().into_owned(),
+        "--threads".into(),
+        "1".into(),
+        "--out".into(),
+        tsv_path.to_string_lossy().into_owned(),
+        "--analyses".into(),
+        analyses_path.to_string_lossy().into_owned(),
+    ])
+    .unwrap();
+
+    // Default batch TSV keeps exact 5-column layout (plus STARTED sentinel under --threads 1).
+    let tsv = fs::read_to_string(&tsv_path).unwrap();
+    let tsv_rows: Vec<&str> = tsv.lines().filter(|l| !l.ends_with("\tSTARTED")).collect();
+    assert_eq!(tsv_rows.len(), 3, "{tsv}");
+    for (line, expected_word, expected_status, expected_sig) in [
+        (tsv_rows[0], "ka", "ok", "|ka"),
+        (tsv_rows[1], "xka", "SKIPPED", "-"),
+        (tsv_rows[2], "éx", "SKIPPED", "-"),
+    ] {
+        let cols: Vec<&str> = line.split('\t').collect();
+        assert_eq!(cols.len(), 5, "{line}");
+        assert_eq!(cols[1], expected_word);
+        assert_eq!(cols[3], expected_status);
+        assert_eq!(cols[4], expected_sig);
+    }
+
+    // `batch --analyses` includes `unsegmentableAt` only when `invalidShape` is true.
+    let analyses: Vec<serde_json::Value> = fs::read_to_string(&analyses_path)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(analyses[0]["invalidShape"], false);
+    assert!(analyses[0].get("unsegmentableAt").is_none());
+    assert_eq!(analyses[1]["invalidShape"], true);
+    assert_eq!(
+        analyses[1]["unsegmentableAt"],
+        serde_json::json!({"charIndex": 0, "offset": 0})
+    );
+    assert_eq!(analyses[2]["invalidShape"], true);
+    assert_eq!(
+        analyses[2]["unsegmentableAt"],
+        serde_json::json!({"charIndex": 1, "offset": 2})
+    );
+
+    // `parse --trace=<file> --json --trace-details` exposes `search.unsegmentableAt`.
+    let details_path = dir.join("details.json");
+    crate::parse_cmd::run_parse(&[
+        grammar_path.to_string_lossy().into_owned(),
+        "éx".into(),
+        format!("--trace={}", details_path.to_string_lossy()),
+        "--json".into(),
+        "--trace-details".into(),
+    ])
+    .unwrap();
+    let details: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&details_path).unwrap()).unwrap();
+    assert_eq!(details["search"]["invalidShape"], true);
+    assert_eq!(
+        details["search"]["unsegmentableAt"],
+        serde_json::json!({"charIndex": 1, "offset": 2})
+    );
 }

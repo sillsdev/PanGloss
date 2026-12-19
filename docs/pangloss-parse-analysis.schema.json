@@ -42,6 +42,16 @@
     "invalidShape": {
       "type": "boolean"
     },
+    "unsegmentableAt": {
+      "description": "Present only when invalidShape is true and the failing position is known.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["charIndex", "offset"],
+      "properties": {
+        "charIndex": { "type": "integer", "minimum": 0 },
+        "offset": { "type": "integer", "minimum": 0 }
+      }
+    },
     "analyses": {
       "type": "array",
       "items": {

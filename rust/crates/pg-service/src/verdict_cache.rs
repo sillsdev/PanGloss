@@ -198,6 +198,7 @@ fn not_word(candidates_generated: usize, revision: Revision) -> WordVerdict {
         capture_capped: false,
         word_mem_capped: false,
         invalid_shape: false,
+        invalid_shape_position: None,
         timed_out: false,
         cancelled: false,
         guessed: false,

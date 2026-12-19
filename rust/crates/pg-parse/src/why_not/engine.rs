@@ -18,7 +18,7 @@ use super::{
 };
 use crate::identity::AnalysisIdentity;
 use crate::pins::{build_morpheme_owners, parse_word_pinned_traced, resolve_pins, MorphemeOwner};
-use crate::Morpher;
+use crate::{Morpher, UnsegmentableAt};
 
 mod derivation;
 mod environment;
@@ -84,10 +84,15 @@ impl<'a> Searcher<'a> {
             return WhyNotOutcome::Unknown(StopReason::WorkCap.into());
         }
         if outcome.invalid_shape {
-            return stop(
-                StopReason::WordNotSegmentable,
-                "the word cannot be segmented with the grammar's character table",
-            );
+            return WhyNotOutcome::Unknown(Stop {
+                reason: StopReason::WordNotSegmentable,
+                note: Some(
+                    "the word cannot be segmented with the grammar's character table".to_string(),
+                ),
+                unsegmentable_at: outcome
+                    .invalid_shape_position
+                    .and_then(|pos| UnsegmentableAt::from_sent_and_nfd_char_index(word, pos)),
+            });
         }
 
         let mut same_morphemes_other_order = false;
@@ -499,6 +504,7 @@ fn stop(reason: StopReason, note: &str) -> WhyNotOutcome {
     WhyNotOutcome::Unknown(Stop {
         reason,
         note: Some(note.to_string()),
+        unsegmentable_at: None,
     })
 }
 

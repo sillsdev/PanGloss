@@ -16,6 +16,20 @@ pub fn segment_with_features(
     Ok(attach_lanes(grammar, table, &bare))
 }
 
+/// NFD character index where `segment_with_features` stopped on `word`.
+///
+/// Cold error path: `segment()` remaps `InvalidShape.position` through an NFC heuristic that shifts
+/// mixed NFD+NFC prefixes and misses NFC-excluded precomposed scalars, so callers mapping back to
+/// sent coordinates via NFD ask for the exact NFD position here.
+pub fn nfd_error_position(table: &CharDefTable, word: &str, err: &InvalidShape) -> usize {
+    if pg_grammar_model::nfd::is_nfd(word) {
+        return err.position;
+    }
+    let nfd = pg_grammar_model::nfd::nfd(word);
+    pg_grammar_model::segment::segment(table, &nfd)
+        .map_or_else(|nfd_err| nfd_err.position, |_| err.position)
+}
+
 fn attach_lanes(grammar: &Grammar, table: &CharDefTable, bare: &Shape) -> Shape {
     let w = pg_grammar_model::membership::width(&grammar.phon_features) as u32;
     let mut b = ShapeBuilder::with_features_capacity(w, bare.len());

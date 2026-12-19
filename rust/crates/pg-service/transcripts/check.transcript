@@ -12,7 +12,7 @@
 
 # exact checks the word as written only: the grammar cannot hold the capital, so this is the old incomplete
 > {"id":"3","op":"check","casePolicy":"exact","checks":[{"word":"Vem"}]}
-< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"3","op":"check","results":[{"status":"incomplete","source":"grammar","limits":["invalid_shape"]}],"wordforms":1}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"3","op":"check","results":[{"status":"incomplete","source":"grammar","limits":["invalid_shape"],"unsegmentableAt":{"charIndex":0,"offset":0}}],"wordforms":1}
 
 # the ordered language set: the first language the session holds decides; one it does not hold is passed over
 > {"id":"4","op":"check","languages":["xx","qaa","qab"],"checks":[{"word":"vem"}]}

@@ -573,3 +573,152 @@ fn check_reports_out_of_inventory_letters_and_encoding_defects() {
         assert!(results[2].get("encodingDefects").is_none());
     });
 }
+
+#[test]
+fn parse_and_check_report_unsegmentable_at_with_nfc_and_omit_otherwise() {
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>Synth</Name>
+    <PartsOfSpeech><PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech></PartsOfSpeech>
+    <PhonologicalFeatureSystem/>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="s1"><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s2"><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s3"><Representations><Representation>e&#x0301;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s4"><Representations><Representation>&#x03bb;</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition id="s5"><Representations><Representation>&#x0958;</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses><FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass></NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="t1">
+        <Name>S</Name>
+        <LexicalEntries>
+          <LexicalEntry id="le1" partOfSpeech="posN"><Allomorphs><Allomorph id="a1"><PhoneticShape>ka</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>
+          <LexicalEntry id="le2" partOfSpeech="posN"><Allomorphs><Allomorph id="a2"><PhoneticShape>e&#x0301;</PhoneticShape></Allomorph></Allomorphs></LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+    let grammar = std::sync::Arc::new(pg_grammar::load(xml).unwrap());
+    let session = Session::open(
+        grammar,
+        GrammarSource {
+            semantic_hash: "cd".repeat(32),
+            writing_system_digest: None,
+        },
+        EngineConfig::cli().with_work_cap(5_000_000),
+        LoadReport::default(),
+    );
+
+    // `serve parse`: SKIPPED carries `unsegmentableAt` in sent coordinates; `ok` omits it.
+    let parsed_ok = ask(&session, r#"{"id":"p0","op":"parse","word":"ka"}"#);
+    assert_eq!(parsed_ok["status"], "ok", "{parsed_ok}");
+    assert!(parsed_ok.get("unsegmentableAt").is_none(), "{parsed_ok}");
+
+    for (id, word, char_index, offset) in [
+        ("p1", "xka", 0, 0),
+        ("p2", "kax", 2, 2),
+        ("p3", "éx", 1, 2),
+        ("p4", "e\u{0301}x", 2, 3),
+        ("p5", "e\u{0301}éx", 3, 5),
+        ("p6", "\u{0958}x", 1, 3),
+        ("p7", "λx", 1, 2),
+    ] {
+        let req = serde_json::json!({"id": id, "op": "parse", "word": word}).to_string();
+        let resp = ask(&session, &req);
+        assert_eq!(resp["status"], "SKIPPED", "{word}: {resp}");
+        assert_eq!(
+            resp["unsegmentableAt"],
+            json!({"charIndex": char_index, "offset": offset}),
+            "{word}: {resp}"
+        );
+
+        let details_req = serde_json::json!({
+            "id": format!("{id}d"),
+            "op": "parse",
+            "word": word,
+            "traceDetails": true
+        })
+        .to_string();
+        let details = ask(&session, &details_req);
+        assert_eq!(details["status"], "SKIPPED", "{word}: {details}");
+        assert_eq!(
+            details["result"]["search"]["unsegmentableAt"],
+            json!({"charIndex": char_index, "offset": offset}),
+            "{word}: {details}"
+        );
+    }
+
+    // `serve match` uses the same sent-coordinate NFD mapping for unsegmentable words.
+    let matched = ask(
+        &session,
+        r#"{"id":"m1","op":"match","pattern":"[Any]","words":["xka","kax","éx","e\u0301x","e\u0301éx","\u0958x","λx"]}"#,
+    );
+    let mwords = matched["words"]
+        .as_array()
+        .unwrap_or_else(|| panic!("expected words in {matched}"));
+    for (idx, char_index, offset) in [
+        (0, 0, 0),
+        (1, 2, 2),
+        (2, 1, 2),
+        (3, 2, 3),
+        (4, 3, 5),
+        (5, 1, 3),
+        (6, 1, 2),
+    ] {
+        assert_eq!(mwords[idx]["status"], "unsegmentable", "{matched}");
+        assert_eq!(
+            mwords[idx]["at"],
+            json!({"charIndex": char_index, "offset": offset}),
+            "match idx {idx}: {matched}"
+        );
+    }
+
+    // `serve check`: NFC `éx`, NFD `e\u{0301}x`, mixed `e\u{0301}éx`, and NFC-excluded `\u{0958}x` report coordinates in the word as sent.
+    let checked = ask(
+        &session,
+        r#"{"id":"c1","op":"check","checks":[{"word":"ka"},{"word":"kak"},{"word":"xka"},{"word":"kax"},{"word":"éx"},{"word":"e\u0301x"},{"word":"e\u0301éx"},{"word":"\u0958x"},{"word":"λx"}]}"#,
+    );
+    let results = checked["results"].as_array().unwrap();
+    assert_eq!(results[0]["status"], "accepted");
+    assert!(results[0].get("unsegmentableAt").is_none());
+    assert_eq!(results[1]["status"], "misspelled");
+    assert!(results[1].get("unsegmentableAt").is_none());
+    for (idx, char_index, offset) in [
+        (2, 0, 0),
+        (3, 2, 2),
+        (4, 1, 2),
+        (5, 2, 3),
+        (6, 3, 5),
+        (7, 1, 3),
+        (8, 1, 2),
+    ] {
+        assert_eq!(results[idx]["status"], "incomplete", "{checked}");
+        assert_eq!(results[idx]["limits"], json!(["invalid_shape"]));
+        assert_eq!(
+            results[idx]["unsegmentableAt"],
+            json!({"charIndex": char_index, "offset": offset}),
+            "idx {idx}: {checked}"
+        );
+    }
+
+    // `wrong-script`, `other-script`, `ignored`, `accepted`, and `misspelled` omit `unsegmentableAt`.
+    with_session(false, |s| {
+        let _ = ask(
+            s,
+            r#"{"id":"wl","op":"wordLists","document":"format = \"pangloss-word-lists/v2\"\nlanguage = \"xx\"\naccepted = []\nignored = [\"zzz\"]\n"}"#,
+        );
+        let res = ask(
+            s,
+            r#"{"id":"c2","op":"check","checks":[{"word":"tаy"},{"word":"λογος"},{"word":"zzz"},{"word":"tay"},{"word":"fomz"}]}"#,
+        );
+        for item in res["results"].as_array().unwrap() {
+            assert!(item.get("unsegmentableAt").is_none(), "{item}");
+        }
+    });
+}

@@ -1262,6 +1262,12 @@ fn envelope_json(
         "categories": stats_json(rows, outcome.work_steps),
         "trace": trace,
     });
+    if let Some(at) = outcome
+        .invalid_shape_position
+        .and_then(|pos| crate::UnsegmentableAt::from_sent_and_nfd_char_index(word, pos))
+    {
+        document["search"]["unsegmentableAt"] = json!(at);
+    }
     if let Some(costs) = rule_costs {
         document["ruleCosts"] = costs;
     }
