@@ -2,10 +2,9 @@
 //! rules: `docs/formats/serve-protocol.md`, "Op `check`". The verdict on a word is [`Session::check_word_bounded`];
 //! this module owns the request's shape, the dedupe, the language order and the case policy.
 
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 
+use pg_analyzer::intake::{CaseEval, PreparedToken};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use unicode_normalization::UnicodeNormalization;
@@ -18,17 +17,13 @@ pub use super::check_lid::{
 use super::segment::{HyphenMode, MAX_SPANS, MAX_TEXT_BYTES};
 use crate::bounds::Bounds;
 use crate::envelope::{ErrorBody, OpRequest};
-use crate::held_word_lists::Listed;
 use crate::non_word_rules::{match_non_word, NonWordRuleId};
 use crate::session::{Session, SpellingSource};
-use crate::text_policy::rewrite::{
-    apply_equivalences, is_title_case, lowercase_for_locale, normalize_nfc_with_map,
-    EquivalenceRewrite,
+pub(crate) use crate::verdict::{
+    effective_case_eval, judge, judge_dictionary, judge_marked, judge_marked_with_case_eval,
+    judge_with_marks, never_offered, remap_script_evidence, Status, Verdicts,
 };
-use crate::text_policy::{PolicyCasePolicy, TextPolicySnapshot, UnicodeNormalizationPolicy};
-use crate::verdict::{Status, WordVerdict};
 use crate::Source;
-use crate::SpellingMark;
 use crate::StopReason;
 use crate::UnsegmentableAt;
 use crate::{EncodingDefect, ForeignLetter, ScriptFix};
@@ -322,229 +317,6 @@ pub fn describe() -> Value {
     })
 }
 
-/// What one form of a word came to.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Outcome {
-    Accepted,
-    /// The search was cut short.
-    Stopped,
-    /// The search finished and found nothing.
-    Rejected,
-    /// The orthography cannot hold the word, so it was never searched.
-    Unsearchable,
-}
-
-fn outcome_of(verdict: &WordVerdict) -> Outcome {
-    if verdict.status == Status::Accepted {
-        Outcome::Accepted
-    } else if verdict.stopped() {
-        Outcome::Stopped
-    } else if verdict.invalid_shape {
-        Outcome::Unsearchable
-    } else {
-        Outcome::Rejected
-    }
-}
-
-/// The verdicts of one request, keyed by `(grammar_slot, nfd_word)`, computed against lazily snapshotted per-slot lexicon views and one word-list snapshot.
-pub(crate) struct Verdicts<'a> {
-    pub(crate) session: &'a Session,
-    pub(crate) bounds: &'a Bounds,
-    /// Per-slot lexicon snapshot, populated lazily on first query against that slot.
-    pub(crate) views: Vec<Option<crate::session::ParseView>>,
-    /// The word lists as they were when the request began.
-    pub(crate) lists: crate::HeldWordLists,
-    pub(crate) seen: HashMap<usize, HashMap<String, Arc<WordVerdict>>>,
-    pub(crate) cancelled: bool,
-}
-
-impl Verdicts<'_> {
-    pub(crate) fn new<'a>(session: &'a Session, bounds: &'a Bounds) -> Verdicts<'a> {
-        let count = session.grammar_count();
-        Verdicts {
-            session,
-            bounds,
-            views: (0..count).map(|_| None).collect(),
-            lists: bounds.lists().clone(),
-            seen: HashMap::new(),
-            cancelled: false,
-        }
-    }
-
-    pub(super) fn of_bounded(
-        &mut self,
-        slot_idx: usize,
-        form: &str,
-        bounds: &Bounds,
-    ) -> Arc<WordVerdict> {
-        if let Some(seen) = self.seen.get(&slot_idx).and_then(|m| m.get(form)) {
-            return Arc::clone(seen);
-        }
-        let view = self.views[slot_idx].get_or_insert_with(|| self.session.parse_view_of(slot_idx));
-        let verdict = self
-            .session
-            .check_word_in_view_of(slot_idx, form, bounds, view);
-        self.cancelled |= verdict.cancelled;
-        if !verdict.cancelled && !verdict.timed_out {
-            self.seen
-                .entry(slot_idx)
-                .or_default()
-                .insert(form.to_string(), Arc::clone(&verdict));
-        }
-        verdict
-    }
-}
-
-/// One language's verdict on a word under the case policy: the combined status, the form accepted and the verdicts' limits.
-pub(crate) struct Judged {
-    pub(crate) status: Status,
-    pub(super) form: Option<CaseForm>,
-    pub(crate) limits: Vec<String>,
-    pub(crate) invalid_shape_position: Option<usize>,
-    /// Set when a person's decision decided the word and not the source: a FieldWorks mark or a word list.
-    pub(crate) by: Option<Source>,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct CaseEval<'a> {
-    pub(crate) policy: CasePolicy,
-    pub(crate) title_case_only: bool,
-    pub(crate) locale: Option<&'a str>,
-}
-
-impl<'a> CaseEval<'a> {
-    fn from_policy(
-        request_policy: Option<CasePolicy>,
-        policy_case: PolicyCasePolicy,
-        locale: Option<&'a str>,
-    ) -> Self {
-        match request_policy {
-            Some(CasePolicy::Exact) => Self {
-                policy: CasePolicy::Exact,
-                title_case_only: false,
-                locale: None,
-            },
-            Some(CasePolicy::WrittenThenLower) => Self {
-                policy: CasePolicy::WrittenThenLower,
-                title_case_only: false,
-                locale,
-            },
-            None => match policy_case {
-                PolicyCasePolicy::Preserve | PolicyCasePolicy::CaseInsensitive => Self {
-                    policy: CasePolicy::WrittenThenLower,
-                    title_case_only: false,
-                    locale,
-                },
-                PolicyCasePolicy::TitleCase => Self {
-                    policy: CasePolicy::WrittenThenLower,
-                    title_case_only: true,
-                    locale,
-                },
-            },
-        }
-    }
-
-    fn should_try_lower(self, word: &str) -> bool {
-        self.policy == CasePolicy::WrittenThenLower
-            && (!self.title_case_only || is_title_case(word))
-    }
-}
-
-pub(crate) fn judge(
-    verdicts: &mut Verdicts<'_>,
-    slot_idx: usize,
-    word: &str,
-    policy: CasePolicy,
-) -> Judged {
-    judge_with_case_eval(
-        verdicts,
-        slot_idx,
-        word,
-        CaseEval {
-            policy,
-            title_case_only: false,
-            locale: None,
-        },
-    )
-}
-
-fn judge_with_case_eval(
-    verdicts: &mut Verdicts<'_>,
-    slot_idx: usize,
-    word: &str,
-    case_eval: CaseEval<'_>,
-) -> Judged {
-    judge_with_case_eval_bounded(verdicts, slot_idx, word, case_eval, verdicts.bounds)
-}
-
-fn judge_with_case_eval_bounded(
-    verdicts: &mut Verdicts<'_>,
-    slot_idx: usize,
-    word: &str,
-    case_eval: CaseEval<'_>,
-    call_bounds: &Bounds,
-) -> Judged {
-    let written = verdicts.of_bounded(slot_idx, word, call_bounds);
-    let mut outcomes = vec![(CaseForm::Written, outcome_of(&written), written)];
-    let lower = lowercase_for_locale(word, case_eval.locale);
-    if case_eval.should_try_lower(word)
-        && lower != word
-        && outcomes[0].1 != Outcome::Accepted
-        && !verdicts.cancelled
-    {
-        let verdict = verdicts.of_bounded(slot_idx, &lower, call_bounds);
-        outcomes.push((CaseForm::Lowercase, outcome_of(&verdict), verdict));
-    }
-    if let Some((form, ..)) = outcomes.iter().find(|(_, o, _)| *o == Outcome::Accepted) {
-        return Judged {
-            status: Status::Accepted,
-            form: Some(*form),
-            limits: Vec::new(),
-            invalid_shape_position: None,
-            by: None,
-        };
-    }
-    let any = |wanted: Outcome| outcomes.iter().any(|(_, o, _)| *o == wanted);
-    // A stop on either form leaves the word undecided; a form the orthography cannot hold defers to the other.
-    let status = if any(Outcome::Stopped) || !any(Outcome::Rejected) {
-        Status::Incomplete
-    } else {
-        Status::Misspelled
-    };
-    let limits = if status == Status::Incomplete {
-        let mut reasons: Vec<String> = Vec::new();
-        for (_, _, verdict) in &outcomes {
-            for reason in verdict.limits() {
-                let code = serde_json::to_value(reason)
-                    .ok()
-                    .and_then(|v| v.as_str().map(str::to_string))
-                    .expect("a limit reason serializes to a string");
-                if !reasons.contains(&code) {
-                    reasons.push(code);
-                }
-            }
-        }
-        reasons
-    } else {
-        Vec::new()
-    };
-    let invalid_shape_position = (status == Status::Incomplete)
-        .then(|| {
-            outcomes
-                .first()
-                .filter(|(_, _, v)| v.invalid_shape)
-                .and_then(|(_, _, v)| v.invalid_shape_position)
-        })
-        .flatten();
-    Judged {
-        status,
-        form: None,
-        limits,
-        invalid_shape_position,
-        by: None,
-    }
-}
-
 pub(super) fn result(status: Status) -> CheckResult {
     CheckResult {
         status,
@@ -561,347 +333,6 @@ pub(super) fn result(status: Status) -> CheckResult {
         start: None,
         end: None,
         sentence: None,
-    }
-}
-
-/// The person's decision on the word in `language` and the form it was found on: the written form's mark first, then the lowercase form's when the policy asks it. `word` is NFD.
-pub(crate) fn spelling_mark(
-    marks: &crate::SpellingMarks,
-    language: Option<&str>,
-    word: &str,
-    policy: CasePolicy,
-) -> Option<(SpellingMark, CaseForm)> {
-    spelling_mark_with_locale(
-        marks,
-        language,
-        word,
-        policy == CasePolicy::WrittenThenLower,
-        None,
-    )
-}
-
-fn spelling_mark_with_locale(
-    marks: &crate::SpellingMarks,
-    language: Option<&str>,
-    word: &str,
-    lower_too: bool,
-    locale: Option<&str>,
-) -> Option<(SpellingMark, CaseForm)> {
-    if marks.is_empty() {
-        return None;
-    }
-    marks
-        .mark_of(language, word, lower_too, locale)
-        .map(|(mark, lower)| {
-            (
-                mark,
-                if lower {
-                    CaseForm::Lowercase
-                } else {
-                    CaseForm::Written
-                },
-            )
-        })
-}
-
-/// Whether a person's decision keeps `word` from ever being offered as a correction: a FieldWorks `incorrect` mark or an entry of the user's `ignored` list.
-pub(crate) fn never_offered(bounds: &Bounds, language: Option<&str>, word: &str) -> bool {
-    let nfd: String = word.nfd().collect();
-    let policy = CasePolicy::WrittenThenLower;
-    matches!(
-        spelling_mark(bounds.marks(), language, &nfd, policy),
-        Some((SpellingMark::Rejected, _))
-    ) || matches!(
-        bounds.lists().lookup(language, &nfd, true),
-        Some((Listed::Ignored, _))
-    )
-}
-
-/// What a person's decisions make of a word: a decided word is answered by them alone, whatever source the language has, so they are looked up first and the source is never asked. An ignored word is silenced; else a FieldWorks `incorrect` mark; else an accepted word (a `correct` mark or the user's list). `marked` collects the NFD words decided this way, which `wordforms` still counts.
-pub(crate) fn judge_marked(
-    marks: &crate::SpellingMarks,
-    lists: &crate::HeldWordLists,
-    language: Option<&str>,
-    marked: &mut HashSet<String>,
-    word: &str,
-    policy: CasePolicy,
-) -> Option<Judged> {
-    judge_marked_with_case_eval(
-        marks,
-        lists,
-        language,
-        marked,
-        word,
-        CaseEval {
-            policy,
-            title_case_only: false,
-            locale: None,
-        },
-    )
-}
-
-pub(super) fn judge_marked_with_case_eval(
-    marks: &crate::SpellingMarks,
-    lists: &crate::HeldWordLists,
-    language: Option<&str>,
-    marked: &mut HashSet<String>,
-    word: &str,
-    case_eval: CaseEval<'_>,
-) -> Option<Judged> {
-    let lower_too = case_eval.should_try_lower(word);
-    let form_of = |lower: bool| {
-        if lower {
-            CaseForm::Lowercase
-        } else {
-            CaseForm::Written
-        }
-    };
-    let listed = if lists.is_empty() {
-        None
-    } else {
-        lists.lookup_with_locale(language, word, lower_too, case_eval.locale)
-    };
-    let mark = spelling_mark_with_locale(marks, language, word, lower_too, case_eval.locale);
-    let (status, form, by) = match (listed, mark) {
-        (Some((Listed::Ignored, lower)), _) => (Status::Ignored, form_of(lower), Source::Wordlist),
-        (_, Some((SpellingMark::Rejected, form))) => (Status::Misspelled, form, Source::Fieldworks),
-        (_, Some((SpellingMark::Approved, form))) => (Status::Accepted, form, Source::Fieldworks),
-        (Some((Listed::Accepted, lower)), None) => {
-            (Status::Accepted, form_of(lower), Source::Wordlist)
-        }
-        (None, None) => return None,
-    };
-    marked.insert(word.to_string());
-    Some(Judged {
-        status,
-        form: Some(form),
-        limits: Vec::new(),
-        invalid_shape_position: None,
-        by: Some(by),
-    })
-}
-
-/// The grammar's verdict on a word with a person's mark over it; the verdict cache holds no mark, so changed marks are read on the next request.
-pub(super) fn judge_with_marks(
-    verdicts: &mut Verdicts<'_>,
-    slot_idx: usize,
-    language: Option<&str>,
-    marked: &mut HashSet<(Option<usize>, String)>,
-    word: &str,
-    case_eval: CaseEval<'_>,
-) -> Judged {
-    judge_with_marks_bounded(
-        verdicts,
-        slot_idx,
-        language,
-        Some(marked),
-        word,
-        case_eval,
-        verdicts.bounds,
-    )
-}
-
-pub(super) fn judge_with_marks_bounded(
-    verdicts: &mut Verdicts<'_>,
-    slot_idx: usize,
-    language: Option<&str>,
-    marked: Option<&mut HashSet<(Option<usize>, String)>>,
-    word: &str,
-    case_eval: CaseEval<'_>,
-    call_bounds: &Bounds,
-) -> Judged {
-    let mut hit = HashSet::new();
-    let judged = judge_marked_with_case_eval(
-        call_bounds.marks(),
-        &verdicts.lists,
-        language,
-        &mut hit,
-        word,
-        case_eval,
-    );
-    if let Some(marked) = marked {
-        for w in hit {
-            marked.insert((Some(slot_idx), w));
-        }
-    }
-    judged.unwrap_or_else(|| {
-        judge_with_case_eval_bounded(verdicts, slot_idx, word, case_eval, call_bounds)
-    })
-}
-
-/// One dictionary's verdict on a word under the case policy; a dictionary never stops short.
-pub(super) fn judge_dictionary(
-    pack: &pg_analyzer::DictionaryPack,
-    word: &str,
-    policy: CasePolicy,
-) -> Judged {
-    judge_dictionary_with_case_eval(
-        pack,
-        word,
-        CaseEval {
-            policy,
-            title_case_only: false,
-            locale: None,
-        },
-    )
-}
-
-pub(super) fn judge_dictionary_with_case_eval(
-    pack: &pg_analyzer::DictionaryPack,
-    word: &str,
-    case_eval: CaseEval<'_>,
-) -> Judged {
-    let form = if case_eval.title_case_only || case_eval.locale.is_some() {
-        pack.accepts_with_policy(word, CasePolicy::Exact)
-            .or_else(|| {
-                if case_eval.should_try_lower(word) {
-                    let lower = lowercase_for_locale(word, case_eval.locale);
-                    (lower != word)
-                        .then(|| pack.accepts_with_policy(&lower, CasePolicy::Exact))
-                        .flatten()
-                        .map(|_| CaseForm::Lowercase)
-                } else {
-                    None
-                }
-            })
-    } else {
-        pack.accepts_with_policy(word, case_eval.policy)
-    };
-    Judged {
-        status: if form.is_some() {
-            Status::Accepted
-        } else {
-            Status::Misspelled
-        },
-        form,
-        limits: Vec::new(),
-        invalid_shape_position: None,
-        by: None,
-    }
-}
-
-pub(super) fn effective_case_eval<'a>(
-    session: &'a Session,
-    policy_snap: &'a TextPolicySnapshot,
-    request_policy: Option<CasePolicy>,
-    held_language: Option<&'a str>,
-) -> CaseEval<'a> {
-    if policy_snap.is_default() {
-        return CaseEval {
-            policy: request_policy.unwrap_or(CasePolicy::WrittenThenLower),
-            title_case_only: false,
-            locale: None,
-        };
-    }
-    let eff = &policy_snap.effective;
-    let locale = eff
-        .normalization
-        .case_locale
-        .as_deref()
-        .or(eff.language.as_deref())
-        .or(held_language)
-        .or_else(|| session.check_language());
-    CaseEval::from_policy(request_policy, eff.normalization.case_policy, locale)
-}
-
-pub(super) fn effective_case_eval_for_override<'a>(
-    session: &'a Session,
-    policy_snap: &'a crate::text_policy::TextPolicySnapshot,
-    override_policy: Option<CasePolicy>,
-    held_language: Option<&'a str>,
-) -> CaseEval<'a> {
-    match override_policy {
-        Some(policy) => {
-            let locale = if policy_snap.is_default() {
-                None
-            } else {
-                let eff = &policy_snap.effective;
-                eff.normalization
-                    .case_locale
-                    .as_deref()
-                    .or(eff.language.as_deref())
-                    .or(held_language)
-                    .or_else(|| session.check_language())
-            };
-            CaseEval {
-                policy,
-                title_case_only: false,
-                locale,
-            }
-        }
-        None => effective_case_eval(session, policy_snap, None, held_language),
-    }
-}
-
-/// Active text-policy rewrite state for one word; borrows without allocating when no policy is active.
-pub(super) struct PolicyWord<'a> {
-    pub(super) nfc_rewrite: Option<EquivalenceRewrite>,
-    pub(super) eq_rewrite: Option<EquivalenceRewrite>,
-    pub(super) sent: Cow<'a, str>,
-    pub(super) nfd: Cow<'a, str>,
-}
-
-pub(super) fn prepare_policy_word<'a>(
-    policy_snap: &TextPolicySnapshot,
-    raw_word: &'a str,
-    raw_nfd: &'a str,
-) -> PolicyWord<'a> {
-    if policy_snap.is_default() {
-        return PolicyWord {
-            nfc_rewrite: None,
-            eq_rewrite: None,
-            sent: Cow::Borrowed(raw_word),
-            nfd: Cow::Borrowed(raw_nfd),
-        };
-    }
-    let nfc_rewrite = if policy_snap.effective.normalization.unicode
-        == UnicodeNormalizationPolicy::Nfc
-        && !unicode_normalization::is_nfc(raw_word)
-    {
-        Some(normalize_nfc_with_map(raw_word))
-    } else {
-        None
-    };
-    let eq_rewrite = if !policy_snap.effective.normalization.equivalences.is_empty() {
-        let normalized = nfc_rewrite
-            .as_ref()
-            .map_or(raw_word, |rw| rw.rewritten.as_str());
-        Some(apply_equivalences(
-            normalized,
-            &policy_snap.effective.normalization.equivalences,
-        ))
-    } else {
-        None
-    };
-    let changed = nfc_rewrite
-        .as_ref()
-        .is_some_and(|r| !r.replacements.is_empty())
-        || eq_rewrite
-            .as_ref()
-            .is_some_and(|r| !r.replacements.is_empty());
-    let sent = if eq_rewrite
-        .as_ref()
-        .is_some_and(|r| !r.replacements.is_empty())
-    {
-        Cow::Owned(eq_rewrite.as_ref().unwrap().rewritten.clone())
-    } else if nfc_rewrite
-        .as_ref()
-        .is_some_and(|r| !r.replacements.is_empty())
-    {
-        Cow::Owned(nfc_rewrite.as_ref().unwrap().rewritten.clone())
-    } else {
-        Cow::Borrowed(raw_word)
-    };
-    let nfd = if changed {
-        Cow::Owned(sent.nfd().collect())
-    } else {
-        Cow::Borrowed(raw_nfd)
-    };
-    PolicyWord {
-        nfc_rewrite,
-        eq_rewrite,
-        sent,
-        nfd,
     }
 }
 
@@ -959,24 +390,10 @@ pub(super) fn check_non_word_policy(
 }
 
 #[inline(never)]
-pub(super) fn map_sent_to_raw(
-    char_index: usize,
-    offset: usize,
-    nfc_rw: Option<&EquivalenceRewrite>,
-    eq_rw: Option<&EquivalenceRewrite>,
-) -> (usize, usize) {
-    let (nc, nb) = eq_rw.map_or((char_index, offset), |rw| {
-        rw.map_rewritten_to_original(char_index, offset)
-    });
-    nfc_rw.map_or((nc, nb), |rw| rw.map_rewritten_to_original(nc, nb))
-}
-
-#[inline(never)]
 pub(super) fn strip_nfc_decomposed_defects(
     answer: &mut CheckResult,
     raw_defects: &[EncodingDefect],
-    nfc_rw: Option<&EquivalenceRewrite>,
-    eq_rw: Option<&EquivalenceRewrite>,
+    pw: &PreparedToken<'_>,
     pre: (
         Status,
         Option<CaseForm>,
@@ -984,32 +401,15 @@ pub(super) fn strip_nfc_decomposed_defects(
         Option<UnsegmentableAt>,
     ),
 ) {
-    let Some(nfc) = nfc_rw else {
+    if pw.nfc_rewrite.is_none() {
         return;
-    };
-    let from_nfc_ligature = |sent_at: usize| -> bool {
-        if eq_rw.is_some_and(|rw| {
-            rw.replacements
-                .iter()
-                .any(|r| sent_at >= r.new_char_index && sent_at < r.new_char_index + r.new_char_len)
-        }) {
-            return false;
-        }
-        let norm_at = eq_rw.map_or(sent_at, |rw| rw.map_rewritten_to_original(sent_at, 0).0);
-        let in_nfc_change = nfc
-            .replacements
-            .iter()
-            .any(|r| norm_at >= r.new_char_index && norm_at < r.new_char_index + r.new_char_len);
-        if !in_nfc_change {
-            return false;
-        }
-        let orig_at = nfc.map_rewritten_to_original(norm_at, 0).0;
-        raw_defects.iter().any(|d| d.at == orig_at)
-    };
-    answer.foreign_letters.retain(|l| !from_nfc_ligature(l.at));
+    }
+    answer
+        .foreign_letters
+        .retain(|l| !pw.is_nfc_decomposed_defect(l.at, raw_defects));
     answer
         .out_of_inventory_letters
-        .retain(|l| !from_nfc_ligature(l.at));
+        .retain(|l| !pw.is_nfc_decomposed_defect(l.at, raw_defects));
     if answer.status == Status::OtherScript && answer.foreign_letters.is_empty() {
         answer.status = pre.0;
         answer.form = pre.1;
@@ -1019,34 +419,14 @@ pub(super) fn strip_nfc_decomposed_defects(
 }
 
 #[inline(never)]
-pub(super) fn remap_check_offsets(
-    answer: &mut CheckResult,
-    nfc_rw: Option<&EquivalenceRewrite>,
-    eq_rw: Option<&EquivalenceRewrite>,
-) {
-    if let Some(u) = &mut answer.unsegmentable_at {
-        let (c, b) = map_sent_to_raw(u.char_index, u.offset, nfc_rw, eq_rw);
-        u.char_index = c;
-        u.offset = b;
-    }
-    if let Some(fix) = &mut answer.fix {
-        for c in &mut fix.changes {
-            c.at = map_sent_to_raw(c.at, 0, nfc_rw, eq_rw).0;
-        }
-    }
-    for l in &mut answer.foreign_letters {
-        l.at = map_sent_to_raw(l.at, 0, nfc_rw, eq_rw).0;
-    }
-    for l in &mut answer.out_of_inventory_letters {
-        l.at = map_sent_to_raw(l.at, 0, nfc_rw, eq_rw).0;
-    }
-}
-/// The limit a rejected word carries when its swapped form could not be decided.
-pub(super) const SCRIPT_CHECK_INCOMPLETE: &str = "script_check_incomplete";
-
-/// Whether the language turned the word down: it was searched and not found, or the orthography cannot hold a letter of it.
-pub(super) fn rejected(status: Status, limits: &[String]) -> bool {
-    status == Status::Misspelled || (status == Status::Incomplete && limits == ["invalid_shape"])
+pub(super) fn remap_check_offsets(answer: &mut CheckResult, pw: &PreparedToken<'_>) {
+    remap_script_evidence(
+        pw,
+        &mut answer.unsegmentable_at,
+        &mut answer.fix,
+        &mut answer.foreign_letters,
+        &mut answer.out_of_inventory_letters,
+    );
 }
 
 /// Flags a rejected word's wrong-script letters: `wrong-script` with a fix when the grammar accepts the swapped word.
@@ -1096,7 +476,9 @@ pub(super) fn flag_script(
         // A swapped word a bound stopped may still be a repair: say so rather than keep the status alone.
         if judged.status == Status::Incomplete && judged.limits.iter().any(|l| l != "invalid_shape")
         {
-            answer.limits.push(SCRIPT_CHECK_INCOMPLETE.to_string());
+            answer
+                .limits
+                .push(crate::verdict::SCRIPT_CHECK_INCOMPLETE.to_string());
         }
     }
     if analysis.wholly_other_script() {

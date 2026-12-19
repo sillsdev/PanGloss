@@ -2,16 +2,15 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use pg_analyzer::intake::PreparedToken;
 use pg_analyzer::{segment_words, Joining, NgramProfile, SegmentationProfile, MIN_NGRAM_CHARS};
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::check::{
-    check_non_word_policy, effective_case_eval, flag_script, judge_dictionary_with_case_eval,
-    judge_marked_with_case_eval, judge_with_marks, prepare_policy_word, rejected,
-    remap_check_offsets, result, strip_nfc_decomposed_defects, CheckItem, CheckRequest,
-    CheckResult, PolicyWord, Verdicts,
+    check_non_word_policy, flag_script, remap_check_offsets, result, strip_nfc_decomposed_defects,
+    CheckItem, CheckRequest, CheckResult,
 };
 use super::segment::HyphenMode;
 use crate::bounds::Bounds;
@@ -19,7 +18,10 @@ use crate::envelope::{ErrorBody, ErrorCode};
 use crate::non_word_rules::match_non_word;
 use crate::session::{Session, SpellingSource};
 use crate::text_policy::TextPolicySnapshot;
-use crate::verdict::Status;
+use crate::verdict::{
+    effective_case_eval, judge_dictionary_with_case_eval, judge_marked_with_case_eval,
+    judge_with_marks, prepare_policy_word, rejected, Judged, Status, Verdicts,
+};
 use crate::wire::Utf16Index;
 use crate::{Source, StopReason, UnsegmentableAt};
 
@@ -154,7 +156,7 @@ pub(super) struct PreparedWord<'a> {
 struct EvalEntry {
     language: Option<String>,
     source: Source,
-    judged: super::check::Judged,
+    judged: Judged,
     grammar_slot: Option<usize>,
     dict_scripts: Option<HashSet<unicode_script::Script>>,
 }
@@ -597,12 +599,12 @@ fn finalize_evals(
     verdicts: &mut Verdicts<'_>,
     marked: &mut HashSet<(Option<usize>, String)>,
     raw_word: &str,
-    pw: &PolicyWord<'_>,
+    pw: &PreparedToken<'_>,
     ordered_evals: Vec<&EvalEntry>,
     saw_grammar: bool,
     all_dict_scripts: Option<HashSet<unicode_script::Script>>,
 ) -> CheckResult {
-    let mut undecided: Option<(Option<String>, Source, &super::check::Judged)> = None;
+    let mut undecided: Option<(Option<String>, Source, &Judged)> = None;
     let mut grammar_rejected: Option<(usize, Option<String>)> = None;
     for entry in ordered_evals {
         if entry.source == Source::Grammar
@@ -686,13 +688,7 @@ fn finalize_evals(
             let raw_defects = crate::script::scan_encoding_defects(raw_word);
             if !raw_defects.is_empty() {
                 if let Some(pre_saved) = pre {
-                    strip_nfc_decomposed_defects(
-                        &mut answer,
-                        &raw_defects,
-                        pw.nfc_rewrite.as_ref(),
-                        pw.eq_rewrite.as_ref(),
-                        pre_saved,
-                    );
+                    strip_nfc_decomposed_defects(&mut answer, &raw_defects, pw, pre_saved);
                 }
                 answer.encoding_defects = raw_defects;
             }
@@ -710,16 +706,8 @@ fn finalize_evals(
             }
         }
     }
-    if pw
-        .nfc_rewrite
-        .as_ref()
-        .is_some_and(|r| !r.replacements.is_empty())
-        || pw
-            .eq_rewrite
-            .as_ref()
-            .is_some_and(|r| !r.replacements.is_empty())
-    {
-        remap_check_offsets(&mut answer, pw.nfc_rewrite.as_ref(), pw.eq_rewrite.as_ref());
+    if pw.changed() {
+        remap_check_offsets(&mut answer, pw);
     }
     answer
 }

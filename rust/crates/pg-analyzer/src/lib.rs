@@ -3,6 +3,7 @@
 mod alternatives;
 mod detect;
 mod dictionary;
+pub mod intake;
 pub mod non_word_rules;
 mod occurrence;
 mod profile;
@@ -18,6 +19,10 @@ pub use detect::{
     MIN_NGRAM_CHARS, MIN_NGRAM_COVERAGE_PERCENT, MIN_NGRAM_MARGIN_PERCENT,
 };
 pub use dictionary::{DictionaryIdentity, DictionaryPack};
+pub use intake::{
+    judge_case_policy, prepare_token_intake, CaseEval, CaseEvaluation, FormOutcome, PreparedToken,
+    TokenIntake,
+};
 pub use non_word_rules::{
     match_non_word, NonWordEvidence, NonWordMatch, NonWordRuleId, NonWordRules,
 };

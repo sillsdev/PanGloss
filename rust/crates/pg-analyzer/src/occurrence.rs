@@ -2,13 +2,14 @@
 
 use crate::alternatives::{generate, part_span};
 use crate::dictionary::{DictionaryPack, Verdict};
+use crate::intake::{judge_case_policy, CaseEval, FormOutcome};
+use crate::rewrite::normalize_nfd as to_nfd;
 use crate::text::{
     CasePolicy, CheckStatus, EvidenceKind, LanguagePack, LimitReason, OccurrenceOutcome,
     OccurrenceResult, PackCheck, Part, Reading, ReadingKind, Span, SplitSupport, WordCheck,
 };
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use unicode_normalization::UnicodeNormalization;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_occurrence(
@@ -297,10 +298,10 @@ fn dictionary_check(
 }
 
 fn normalized_word(word: &str, normalize_nfd: bool) -> Cow<'_, str> {
-    if !normalize_nfd || unicode_normalization::is_nfd(word) {
+    if !normalize_nfd {
         Cow::Borrowed(word)
     } else {
-        Cow::Owned(word.nfd().collect())
+        to_nfd(word)
     }
 }
 
@@ -312,37 +313,47 @@ fn run_check(
     normalize_nfd: bool,
 ) -> PackCheck {
     let written_word = normalized_word(word, normalize_nfd);
-    let written = pack.checker.check(&written_word);
-    if case_policy == CasePolicy::Exact || written.status == CheckStatus::Valid {
-        return pack_check_from_word(resource, &pack.language, written);
-    }
-    let lower_raw = written_word.to_lowercase();
-    let lower_word = normalized_word(&lower_raw, normalize_nfd);
-    if lower_word.as_ref() == written_word.as_ref() {
-        return pack_check_from_word(resource, &pack.language, written);
-    }
-    let lower = pack.checker.check(&lower_word);
-    if lower.status == CheckStatus::Valid {
-        return pack_check_from_word(resource, &pack.language, lower);
-    }
-    // A stop leaves the word undecided; an unsearchable shape defers to the other form.
-    let stopped = |c: &WordCheck| {
-        c.status == CheckStatus::Incomplete
-            && (c.limits.is_empty() || c.limits.iter().any(|l| *l != LimitReason::InvalidShape))
+    let eval = CaseEval {
+        policy: case_policy,
+        title_case_only: false,
+        locale: None,
     };
-    let rejected = |c: &WordCheck| c.status == CheckStatus::NoAnalysis;
-    let (status, limits) =
-        if stopped(&written) || stopped(&lower) || (!rejected(&written) && !rejected(&lower)) {
-            let mut limits = written.limits;
-            for limit in lower.limits {
+    let result = judge_case_policy(
+        &written_word,
+        eval,
+        |form| {
+            let candidate = normalized_word(form, normalize_nfd);
+            pack.checker.check(&candidate)
+        },
+        |check| match check.status {
+            CheckStatus::Valid => FormOutcome::Accepted,
+            CheckStatus::NoAnalysis => FormOutcome::Rejected,
+            CheckStatus::Incomplete
+                if !check.limits.is_empty()
+                    && check.limits.iter().all(|l| *l == LimitReason::InvalidShape) =>
+            {
+                FormOutcome::Unsearchable
+            }
+            _ => FormOutcome::Stopped,
+        },
+        |_| false,
+    );
+    if let Some((_, accepted)) = result.accepted {
+        return pack_check_from_word(resource, &pack.language, accepted);
+    }
+    let (status, limits) = if result.incomplete {
+        let mut limits = Vec::new();
+        for (_, _, check) in result.outcomes {
+            for limit in check.limits {
                 if !limits.contains(&limit) {
                     limits.push(limit);
                 }
             }
-            (CheckStatus::Incomplete, limits)
-        } else {
-            (CheckStatus::NoAnalysis, Vec::new())
-        };
+        }
+        (CheckStatus::Incomplete, limits)
+    } else {
+        (CheckStatus::NoAnalysis, Vec::new())
+    };
     pack_check_from_word(
         resource,
         &pack.language,
