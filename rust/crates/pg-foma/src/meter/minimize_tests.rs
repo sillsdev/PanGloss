@@ -1,6 +1,6 @@
 //! TEST 18: what `Meter::minimize` stops, and where; synthetic nets only.
 
-use super::Meter;
+use super::{AdmissionRefusal, Meter};
 use foma::constructions::fsm_count;
 use foma::determinize::fsm_determinize;
 use foma::dynarray::{
@@ -137,7 +137,10 @@ fn a_large_net_over_budget_is_refused_by_the_subset_path_before_its_determinizat
     let budget = 4 * weight(&big);
     let meter = Meter::within(budget);
     let result = meter.minimize(&minimal(), big.clone());
-    assert!(is_the_empty_net(&result));
+    assert!(matches!(
+        result,
+        Err(AdmissionRefusal::ConstructionBudget { .. })
+    ));
     assert!(meter.refused());
     assert!(
         meter.units() <= budget,
@@ -148,9 +151,12 @@ fn a_large_net_over_budget_is_refused_by_the_subset_path_before_its_determinizat
         meter.check(0).is_err(),
         "the wrapper's check turns the refusal into ConstructionBudget"
     );
-    // Once refused, every later operation returns the empty net untouched.
+    // Once refused, every later operation returns Err immediately.
     let after = meter.minimize(&minimal(), big);
-    assert!(is_the_empty_net(&after));
+    assert!(matches!(
+        after,
+        Err(AdmissionRefusal::ConstructionBudget { .. })
+    ));
     assert!(meter.units() <= budget);
 }
 
@@ -162,7 +168,10 @@ fn the_same_net_without_minimal_is_determinized_whole_before_the_meter_looks() {
     assert!(determinized > budget);
     let meter = Meter::within(budget);
     let result = meter.minimize(&unminimal(), big);
-    assert!(is_the_empty_net(&result));
+    assert!(matches!(
+        result,
+        Err(AdmissionRefusal::ConstructionBudget { .. })
+    ));
     assert!(meter.refused());
     assert!(
         meter.units() >= determinized,
@@ -178,7 +187,7 @@ fn a_net_whose_reverse_is_small_is_minimized_within_a_budget_below_its_determini
     let budget = 8 * weight(&big);
     assert!(determinized > budget, "{determinized} against {budget}");
     let meter = Meter::within(budget);
-    let result = meter.minimize(&minimal(), big.clone());
+    let result = meter.minimize(&minimal(), big.clone()).expect("fits");
     assert!(!meter.refused());
     assert!(!is_the_empty_net(&result));
     assert!(meter.units() <= budget);
@@ -202,7 +211,10 @@ fn a_net_whose_reverse_is_small_is_minimized_within_a_budget_below_its_determini
     assert!(foma::constructions::fsm_equivalent(&opts, result, theirs));
     // A meter built without the minimal option refuses the same budget.
     let plain = Meter::within(budget);
-    assert!(is_the_empty_net(&plain.minimize(&unminimal(), big)));
+    assert!(matches!(
+        plain.minimize(&unminimal(), big),
+        Err(AdmissionRefusal::ConstructionBudget { .. })
+    ));
     assert!(plain.refused());
 }
 
@@ -218,7 +230,7 @@ fn the_forward_construction_is_checked_in_turns_not_per_state() {
         let meter = Meter::within(budget);
         let result = meter.minimize(&minimal(), big.clone());
         assert!(
-            is_the_empty_net(&result),
+            matches!(result, Err(AdmissionRefusal::ConstructionBudget { .. })),
             "budget {budget} of {determinized}"
         );
         assert!(meter.refused());
@@ -241,7 +253,10 @@ fn a_small_net_is_determinized_whole_and_unmetered_even_with_minimal() {
     let budget = 1_000;
     let meter = Meter::within(budget);
     let result = meter.minimize(&minimal(), small);
-    assert!(is_the_empty_net(&result));
+    assert!(matches!(
+        result,
+        Err(AdmissionRefusal::ConstructionBudget { .. })
+    ));
     assert!(meter.refused());
     assert!(
         meter.units() >= determinized,
@@ -258,7 +273,7 @@ fn a_deterministic_net_goes_straight_to_foma_and_is_charged_for_itself_only() {
     assert_eq!(dfa.is_deterministic, Tern::Yes);
     let before = weight(&dfa);
     let meter = Meter::default();
-    let result = meter.minimize(&minimal(), dfa);
+    let result = meter.minimize(&minimal(), dfa).expect("fits");
     assert!(!meter.refused());
     assert!(meter.units() >= before);
     assert!(meter.units() <= before + weight(&result) + 1);

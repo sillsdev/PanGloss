@@ -319,7 +319,7 @@ pub(crate) fn pair_filter(
         });
     }
     meter
-        .regex(opts, &format!("[{}]*", alternatives.join(" | ")))
+        .regex(opts, &format!("[{}]*", alternatives.join(" | ")))?
         .map(Some)
         .ok_or_else(|| PhonologyLoweringError::UnsupportedRewrite(rule.xml_id.clone()))
 }
@@ -493,7 +493,7 @@ pub(crate) fn compile_block(
     let mut parts = vec!["?".to_owned()];
     parts.extend(alternatives);
     let net = meter
-        .regex(opts, &format!("[{}]*", parts.join(" | ")))
+        .regex(opts, &format!("[{}]*", parts.join(" | ")))?
         .ok_or_else(unsupported)?;
     Ok((net, count))
 }
@@ -520,7 +520,7 @@ fn compile_overlapping_simultaneous(
         matches!(node, PatternNode::CharDef(id) if table.get(*id).kind() == CharDefKind::Boundary)
     };
     if rule.lhs.nodes.iter().any(is_boundary) {
-        let net = meter.regex(opts, "[?]*").ok_or_else(unsupported)?;
+        let net = meter.regex(opts, "[?]*")?.ok_or_else(unsupported)?;
         return Ok((net, 0));
     }
     let focus_sets: Vec<Vec<CharDefId>> = rule
@@ -530,7 +530,7 @@ fn compile_overlapping_simultaneous(
         .map(|node| bundles.node_members(g, node).ok_or_else(unsupported))
         .collect::<Result<_, _>>()?;
     if focus_sets.iter().any(Vec::is_empty) {
-        let net = meter.regex(opts, "[?]*").ok_or_else(unsupported)?;
+        let net = meter.regex(opts, "[?]*")?.ok_or_else(unsupported)?;
         return Ok((net, 0));
     }
 
@@ -647,7 +647,7 @@ fn compile_overlapping_simultaneous(
     }
 
     if grouped.is_empty() {
-        let net = meter.regex(opts, "[?]*").ok_or_else(unsupported)?;
+        let net = meter.regex(opts, "[?]*")?.ok_or_else(unsupported)?;
         return Ok((net, 0));
     }
     let branches: Vec<String> = grouped
@@ -664,7 +664,7 @@ fn compile_overlapping_simultaneous(
         .collect();
     let count = branches.len();
     let net = meter
-        .regex(opts, &branches.join(" ,, "))
+        .regex(opts, &branches.join(" ,, "))?
         .ok_or_else(unsupported)?;
     Ok((net, count))
 }
@@ -830,5 +830,5 @@ pub(crate) fn compile_free_insertion(
         let tokens: Vec<String> = rows.iter().map(|id| alphabet.token(*id).to_string()).collect();
         format!("[? | [0 .x. [{}]]]*", tokens.join(" | "))
     };
-    meter.regex(opts, &source).ok_or_else(unsupported)
+    meter.regex(opts, &source)?.ok_or_else(unsupported)
 }

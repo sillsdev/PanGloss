@@ -9,7 +9,7 @@ use pg_grammar::{
 };
 
 use super::{render_slots, AlphaAssignment, IntermediateBundles, Slot};
-use crate::meter::Meter;
+use crate::meter::{AdmissionRefusal, Meter};
 use crate::replace::SegAlphabet;
 
 const CLOSE: &str = "\"@PG_INSERTION_CLOSE@\"";
@@ -85,7 +85,7 @@ pub(crate) fn compile_fed_insertion(
     rows: &[CharDefId],
     branches: &[Option<FedBranch>],
     boundaries: Option<Fsm>,
-) -> Option<Fsm> {
+) -> Result<Option<Fsm>, AdmissionRefusal> {
     let live: Vec<(usize, &FedBranch)> = branches
         .iter()
         .enumerate()
@@ -107,7 +107,9 @@ pub(crate) fn compile_fed_insertion(
             format!("[0 .x. [{} {} {CLOSE}]]", open(*index), branch.insert)
         })
         .collect();
-    let expand = meter.regex(opts, &format!("[? | {}]*", blocks.join(" | ")))?;
+    let Some(expand) = meter.regex(opts, &format!("[? | {}]*", blocks.join(" | ")))? else {
+        return Ok(None);
+    };
     let mut rules: Vec<String> = live
         .iter()
         .map(|(index, branch)| {
@@ -124,13 +126,17 @@ pub(crate) fn compile_fed_insertion(
         })
         .collect();
     rules.push(format!("{CLOSE} -> 0"));
-    let gate = meter.regex(opts, &rules.join(" ,, "))?;
+    let Some(gate) = meter.regex(opts, &rules.join(" ,, "))? else {
+        return Ok(None);
+    };
     let gate = match boundaries {
-        Some(boundaries) => meter.ignore(opts, gate, boundaries),
+        Some(boundaries) => meter.ignore(opts, gate, boundaries)?,
         None => gate,
     };
     // A block whose first node found no environment keeps its mark and has no unmarked image.
-    let unmark = meter.regex(opts, &format!("[? - {marks}]*"))?;
-    let expanded = meter.compose(opts, expand, gate);
-    Some(meter.compose(opts, expanded, unmark))
+    let Some(unmark) = meter.regex(opts, &format!("[? - {marks}]*"))? else {
+        return Ok(None);
+    };
+    let expanded = meter.compose(opts, expand, gate)?;
+    meter.compose(opts, expanded, unmark).map(Some)
 }

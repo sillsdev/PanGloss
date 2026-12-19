@@ -243,24 +243,29 @@ pub fn compile_nets(
             .collect::<Vec<_>>()
             .join(", ")
     };
-    if meter.check(0).is_err() {
-        if let Some(reason) = meter.interrupted() {
-            return Err(BuildError::Budget(Interrupt::refusal(
-                reason,
-                "the foma phase of the phonology rules",
-            )));
+    let parts = match built {
+        Ok(parts) => parts,
+        Err(err) => {
+            if let Some(reason) = meter.interrupted() {
+                return Err(BuildError::Budget(Interrupt::refusal(
+                    reason,
+                    "the foma phase of the phonology rules",
+                )));
+            }
+            if matches!(err.error, PhonologyLoweringError::BudgetRefused { .. }) {
+                let why = meter.stopped_by().unwrap_or_default();
+                let detail = match err.refused_at {
+                    Some(at) => format!(
+                        "foma phase of phonology rule {}: {why}; the rule nets are laid over {} alphabet rows ({} attested)",
+                        at.rule, at.rows, at.attested
+                    ),
+                    None => format!("foma phase of phonology rule {}: {why}", names()),
+                };
+                return Err(budget_error(detail));
+            }
+            return Err(lowering_refusal(&err.error));
         }
-        let why = meter.stopped_by().unwrap_or_default();
-        let detail = match built.as_ref().ok().and_then(|p| p.refused_at.as_ref()) {
-            Some(at) => format!(
-                "foma phase of phonology rule {}: {why}; the rule nets are laid over {} alphabet rows ({} attested)",
-                at.rule, at.rows, at.attested
-            ),
-            None => format!("foma phase of phonology rule {}: {why}", names()),
-        };
-        return Err(budget_error(detail));
-    }
-    let parts = built.map_err(|e| lowering_refusal(&e))?;
+    };
     if parts.rules.len() != list.len() {
         return Err(BuildError::Accounting(format!(
             "phonology rules {}: {} of {} built",

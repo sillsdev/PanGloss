@@ -5,7 +5,7 @@ mod refine;
 #[cfg(test)]
 mod tests;
 
-use super::Meter;
+use super::{AdmissionRefusal, Meter};
 #[cfg(test)]
 use foma::constructions::{fsm_concat, fsm_count, fsm_merge_sigma};
 #[cfg(test)]
@@ -228,53 +228,40 @@ enum Ended {
     Forward(Dfa),
     /// The reversed net determinized within its bound.
     Reverse(Dfa),
-    Refused,
 }
 
-/// Charges what a construction made since `before`; false when that is past the budget.
-fn charge(meter: &Meter, subsets: &Subsets, before: u64) -> bool {
+/// Charges what a construction made since `before`; `Err` when that is past the budget.
+fn charge(meter: &Meter, subsets: &Subsets, before: u64) -> Result<(), AdmissionRefusal> {
     let made = subsets.made() - before;
-    let fits = meter.allows(made);
-    if fits {
-        meter.spend(made);
-    }
-    fits
+    meter.charge_before(made)
 }
 
-fn construct(meter: &Meter, nfa: &Nfa) -> Ended {
+fn construct(meter: &Meter, nfa: &Nfa) -> Result<Ended, AdmissionRefusal> {
     let mut forward = Subsets::new(nfa);
     let done = forward.run(nfa.size().saturating_mul(HEAD_START));
-    if !charge(meter, &forward, 0) {
-        return Ended::Refused;
-    }
+    charge(meter, &forward, 0)?;
     if !done {
         let reversed = nfa.reversed();
         let mut reverse = Subsets::new(&reversed);
         let ended = reverse.run_within(nfa.size().saturating_mul(REVERSE_TRY));
         // The try is charged whether it ends or not: the reversed net and what its construction made are work done.
         let made = nfa.size() + reverse.made();
-        if !meter.allows(made) {
-            return Ended::Refused;
-        }
-        meter.spend(made);
+        meter.charge_before(made)?;
         if ended {
-            return Ended::Reverse(reverse.finish());
+            return Ok(Ended::Reverse(reverse.finish()));
         }
     }
     while !forward.done() {
         let before = forward.made();
         forward.run(TURN);
-        if !charge(meter, &forward, before) {
-            return Ended::Refused;
-        }
+        charge(meter, &forward, before)?;
     }
-    Ended::Forward(forward.finish())
+    Ok(Ended::Forward(forward.finish()))
 }
 
 /// The minimal deterministic net of `nfa`; `None` when its language is empty, `Err` past the budget.
-fn minimal(meter: &Meter, nfa: Nfa) -> Result<Option<Dfa>, ()> {
-    match construct(meter, &nfa) {
-        Ended::Refused => Err(()),
+fn minimal(meter: &Meter, nfa: Nfa) -> Result<Option<Dfa>, AdmissionRefusal> {
+    match construct(meter, &nfa)? {
         Ended::Forward(dfa) => {
             drop(nfa);
             Ok(refine::refine(&dfa))
@@ -284,58 +271,60 @@ fn minimal(meter: &Meter, nfa: Nfa) -> Result<Option<Dfa>, ()> {
             if !dfa.accepting.iter().any(|accepts| *accepts) {
                 return Ok(None);
             }
-            if !meter.allows(dfa.size()) {
-                return Err(());
-            }
-            meter.spend(dfa.size());
+            meter.charge_before(dfa.size())?;
             let back = dfa.reversed();
             drop(dfa);
             let mut subsets = Subsets::new(&back);
             subsets.run(u64::MAX);
-            match charge(meter, &subsets, 0) {
-                true => Ok(Some(subsets.finish())),
-                false => Err(()),
-            }
+            charge(meter, &subsets, 0)?;
+            Ok(Some(subsets.finish()))
         }
     }
 }
 
-/// The minimal net of a counted non-deterministic `net`, charging what the subset constructions made, or an empty net past the budget; small nets and nets with an empty language go to `plain`, foma's own minimizing.
-pub(super) fn minimize(meter: &Meter, net: Fsm, plain: impl FnOnce(Fsm) -> Fsm) -> Fsm {
+/// The minimal net of a counted non-deterministic `net`, charging what the subset constructions made, or `Err` past the budget; small nets and nets with an empty language go to `plain`, foma's own minimizing.
+pub(super) fn minimize(
+    meter: &Meter,
+    net: Fsm,
+    plain: impl FnOnce(Fsm) -> Result<Fsm, AdmissionRefusal>,
+) -> Result<Fsm, AdmissionRefusal> {
     let small = net.statecount.max(0) as usize + net.arccount.max(0) as usize <= SMALL;
     if small || net.finalcount == 0 {
         return plain(net);
     }
     let (nfa, pairs) = Nfa::read(&net);
-    match minimal(meter, nfa) {
-        Err(()) => foma::structures::fsm_empty_set(),
+    match minimal(meter, nfa)? {
         // foma decides what the net of an empty language looks like.
-        Ok(None) => plain(net),
-        Ok(Some(dfa)) => dfa.write(net, &pairs),
+        None => plain(net),
+        Some(dfa) => Ok(dfa.write(net, &pairs)),
     }
 }
 
-/// The minimal net of `left` followed by `right`, charging what the subset constructions made, or an empty net past the budget.
+/// The minimal net of `left` followed by `right`, charging what the subset constructions made, or `Err` past the budget.
 #[cfg(test)]
-pub(super) fn concat(meter: &Meter, opts: &FomaOptions, mut left: Fsm, mut right: Fsm) -> Fsm {
+pub(super) fn concat(
+    meter: &Meter,
+    opts: &FomaOptions,
+    mut left: Fsm,
+    mut right: Fsm,
+) -> Result<Fsm, AdmissionRefusal> {
     fsm_count(&mut left);
     fsm_count(&mut right);
     let size = |net: &Fsm| net.statecount.max(0) as usize + net.arccount.max(0) as usize;
     let small = size(&left) + size(&right) <= SMALL;
     if small || !opts.minimal || left.finalcount == 0 || right.finalcount == 0 {
-        return fsm_concat(opts, left, right);
+        return Ok(fsm_concat(opts, left, right));
     }
     fsm_merge_sigma(opts, &mut left, &mut right);
     let (nfa, pairs) = Nfa::chain(&left, &right);
-    match minimal(meter, nfa) {
-        Err(()) => foma::structures::fsm_empty_set(),
-        Ok(None) => fsm_concat(opts, left, right),
-        Ok(Some(dfa)) => {
+    match minimal(meter, nfa)? {
+        None => Ok(fsm_concat(opts, left, right)),
+        Some(dfa) => {
             drop(right);
             if sigma_find_number(EPSILON, &left.sigma).is_none() {
                 sigma_add_special(EPSILON, &mut left.sigma);
             }
-            dfa.write(left, &pairs)
+            Ok(dfa.write(left, &pairs))
         }
     }
 }

@@ -10,7 +10,7 @@ use foma::types::Fsm;
 
 use std::collections::HashMap;
 
-use crate::meter::Meter;
+use crate::meter::{AdmissionRefusal, Meter};
 
 use pg_featstruct::flat_unifiable;
 use pg_grammar::chardef::{CharDefId, CharDefTable};
@@ -458,17 +458,27 @@ fn render_branch_regex(
 /// Rule text foma cannot parse yields no relation.
 fn parse_rule_regex(opts: &FomaOptions, regex: &str) -> Option<Fsm> {
     parse_rule_regex_within(&Meter::default(), opts, regex)
+        .ok()
+        .flatten()
 }
 
 /// [`parse_rule_regex`] counted in `meter`.
-fn parse_rule_regex_within(meter: &Meter, opts: &FomaOptions, regex: &str) -> Option<Fsm> {
-    let net = meter.regex(opts, regex)?;
+fn parse_rule_regex_within(
+    meter: &Meter,
+    opts: &FomaOptions,
+    regex: &str,
+) -> Result<Option<Fsm>, AdmissionRefusal> {
+    let Some(net) = meter.regex(opts, regex)? else {
+        return Ok(None);
+    };
     if foma::sigma::sigma_find(INSERTION_SKIP_SYMBOL, &net.sigma).is_none() {
-        return Some(net);
+        return Ok(Some(net));
     }
-    let cleanup = meter.regex(opts, &format!("\"{INSERTION_SKIP_SYMBOL}\" -> 0"))?;
+    let Some(cleanup) = meter.regex(opts, &format!("\"{INSERTION_SKIP_SYMBOL}\" -> 0"))? else {
+        return Ok(None);
+    };
     // Erase only output markers; erasing input symbols would change the domain.
-    Some(meter.compose(opts, net, cleanup))
+    meter.compose(opts, net, cleanup).map(Some)
 }
 
 /// Compiles one branch into a foma `Fsm`: `Dir::LeftToRight` renders the slots as given; `Dir::RightToLeft` unions that with `fsm_reverse` of the mirror rule's compile (LHS/RHS reversed, environments swapped-and-reversed).
@@ -796,13 +806,17 @@ pub(crate) fn compile_rewrite_rule_subset_inner(
     }
 
     if permissive {
-        let boundaries = table
-            .iter()
-            .filter(|(_, definition)| {
-                definition.kind() == pg_grammar::chardef::CharDefKind::Boundary
-            })
-            .map(|(id, _)| meter.symbol(&render_alphabet.token(id).to_string()))
-            .reduce(|left, right| meter.union(opts, left, right));
+        let mut boundaries: Option<Fsm> = None;
+        for (id, definition) in table.iter() {
+            if definition.kind() != pg_grammar::chardef::CharDefKind::Boundary {
+                continue;
+            }
+            let sym = meter.symbol(&render_alphabet.token(id).to_string())?;
+            boundaries = Some(match boundaries {
+                None => sym,
+                Some(left) => meter.union(opts, left, sym)?,
+            });
+        }
         if let Some(rows) = &fed_rows {
             let net = crate::lower::compile_fed_insertion(
                 meter,
@@ -811,25 +825,25 @@ pub(crate) fn compile_rewrite_rule_subset_inner(
                 rows,
                 &fed_branches,
                 boundaries,
-            )
+            )?
             .ok_or_else(unsupported)?;
-            return Ok((if mirrored { meter.reverse(net) } else { net }, reports));
+            return Ok((if mirrored { meter.reverse(net)? } else { net }, reports));
         }
         if permissive_branches.is_empty() {
             return Err(unsupported());
         }
-        let net = parse_rule_regex_within(meter, opts, &permissive_branches.join(" ,, "))
+        let net = parse_rule_regex_within(meter, opts, &permissive_branches.join(" ,, "))?
             .ok_or_else(unsupported)?;
-        let net = if mirrored { meter.reverse(net) } else { net };
+        let net = if mirrored { meter.reverse(net)? } else { net };
         // Ignore loops consume and copy boundaries; explicit boundary targets remain available.
         let net = match boundaries {
-            Some(boundaries) => meter.ignore(opts, net, boundaries),
+            Some(boundaries) => meter.ignore(opts, net, boundaries)?,
             None => net,
         };
         // Foma's class-to-class replacement relates every focus row to every output row; synthesis relates each row to its own.
         let net = match bundles {
             Some(bundles) => match crate::lower::pair_filter(meter, opts, g, bundles, rule)? {
-                Some(filter) => meter.intersect(opts, net, filter),
+                Some(filter) => meter.intersect(opts, net, filter)?,
                 None => net,
             },
             None => net,
@@ -856,6 +870,23 @@ pub enum PhonologyLoweringError {
     IterativeFedInsertionUnavailable(String),
     /// The dedicated metathesis compiler's whole-word tuple union is not a per-site proposal.
     PermissiveMetathesisUnavailable(String),
+    /// The build meter refused an operation (budget, per-op cap, net arc cap, or interrupt).
+    BudgetRefused {
+        spent: u64,
+        budget: u64,
+    },
+}
+
+impl From<AdmissionRefusal> for PhonologyLoweringError {
+    fn from(refusal: AdmissionRefusal) -> Self {
+        match refusal {
+            AdmissionRefusal::ConstructionBudget { spent, budget } => {
+                Self::BudgetRefused { spent, budget }
+            }
+            AdmissionRefusal::Cascade(err) => err,
+            other => Self::UnsupportedRewrite(other.reason()),
+        }
+    }
 }
 
 impl std::fmt::Display for PhonologyLoweringError {
@@ -873,6 +904,10 @@ impl std::fmt::Display for PhonologyLoweringError {
             Self::PermissiveMetathesisUnavailable(rule) => write!(
                 f,
                 "per-site permissive metathesis is not implemented for {rule}"
+            ),
+            Self::BudgetRefused { spent, budget } => write!(
+                f,
+                "phonology build refused at {spent} of {budget} foma construction units"
             ),
         }
     }
