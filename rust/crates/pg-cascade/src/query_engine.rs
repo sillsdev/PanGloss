@@ -63,12 +63,102 @@ impl QueryEngineConfig {
     }
 }
 
+/// Compact bit-packed per-word mask (1 bit per word, 8x smaller than `Vec<bool>`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BitSet {
+    words: Vec<u64>,
+    len: usize,
+}
+
+impl BitSet {
+    /// Creates a bitset of length `len` with every bit set to `value`.
+    pub fn filled(len: usize, value: bool) -> Self {
+        let word_count = len.div_ceil(64);
+        let fill = if value { u64::MAX } else { 0 };
+        let mut words = vec![fill; word_count];
+        let rem = len % 64;
+        if value && rem != 0 {
+            if let Some(last) = words.last_mut() {
+                *last = (1u64 << rem) - 1;
+            }
+        }
+        Self { words, len }
+    }
+
+    /// Builds a bitset from a boolean slice.
+    pub fn from_bools(bools: &[bool]) -> Self {
+        let mut bits = Self::filled(bools.len(), false);
+        for (i, &b) in bools.iter().enumerate() {
+            if b {
+                bits.set(i, true);
+            }
+        }
+        bits
+    }
+
+    /// Number of bits tracked by this set.
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Returns `true` when `self.len() == 0`.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Reads bit `index`; panics when `index >= self.len()`.
+    #[inline]
+    pub fn get(&self, index: usize) -> bool {
+        assert!(
+            index < self.len,
+            "BitSet index {index} out of bounds for len {}",
+            self.len
+        );
+        (self.words[index / 64] >> (index % 64)) & 1 != 0
+    }
+
+    /// Writes bit `index`; panics when `index >= self.len()`.
+    #[inline]
+    pub fn set(&mut self, index: usize, value: bool) {
+        assert!(
+            index < self.len,
+            "BitSet index {index} out of bounds for len {}",
+            self.len
+        );
+        let mask = 1u64 << (index % 64);
+        if value {
+            self.words[index / 64] |= mask;
+        } else {
+            self.words[index / 64] &= !mask;
+        }
+    }
+
+    /// Returns `true` if any bit is set.
+    #[inline]
+    pub fn any(&self) -> bool {
+        self.words.iter().any(|&w| w != 0)
+    }
+
+    /// Backing storage size in bytes.
+    #[inline]
+    pub fn byte_len(&self) -> usize {
+        self.words.len() * std::mem::size_of::<u64>()
+    }
+
+    /// Iterates over every bit in index order.
+    pub fn iter(&self) -> impl Iterator<Item = bool> + '_ {
+        (0..self.len).map(|i| (self.words[i / 64] >> (i % 64)) & 1 != 0)
+    }
+}
+
 /// One pass of a query: a mark specification and a per-word mask of tokenized words that need it.
 #[derive(Clone, Debug)]
 pub struct QueryPass {
     pub mark: MarkSpec,
-    /// Length must match the word slice; `true` selects a word for this pass.
-    pub needs: Vec<bool>,
+    /// Length must match the word slice; a set bit selects a word for this pass.
+    pub needs: BitSet,
 }
 
 /// A query's passes to execute on the main cascade layer stack.
@@ -83,7 +173,7 @@ pub struct FullPassJob<'a> {
     pub query_index: usize,
     pub pass_index: usize,
     pub mark: &'a MarkSpec,
-    pub needs: &'a [bool],
+    pub needs: &'a BitSet,
 }
 
 /// Accumulated results and counters for one query across its passes.
@@ -370,16 +460,13 @@ fn clear_unfinished_states(states: &mut [QueryState]) {
 /// A Phase 2 job with an optional `M_agg`-filtered per-word mask.
 struct Phase2Job<'a> {
     job: FullPassJob<'a>,
-    needs_override: Option<Vec<bool>>,
+    needs_override: Option<BitSet>,
 }
 
 /// Result of Phase 1 (`M_agg`) over the union of eligible non-skip marks.
 enum AggOutcome {
     Fallback,
-    Screened {
-        survived: Vec<bool>,
-        agg_seconds: f64,
-    },
+    Screened { survived: BitSet, agg_seconds: f64 },
 }
 
 fn is_agg_eligible(mark: &MarkSpec) -> bool {
@@ -396,23 +483,23 @@ fn run_magg_phase(
     threads: usize,
     interrupt: &Interrupt,
 ) -> Result<AggOutcome, InterruptReason> {
-    let mut agg_needs = vec![false; words.len()];
+    let mut agg_needs = BitSet::filled(words.len(), false);
     for (job, &eligible) in jobs.iter().zip(agg_eligible) {
         if !eligible {
             continue;
         }
-        for (i, &need) in job.needs.iter().enumerate() {
-            if need && words[i].is_some() && !plain_no.get(i).copied().unwrap_or(false) {
-                agg_needs[i] = true;
+        for (i, word) in words.iter().enumerate().take(job.needs.len()) {
+            if job.needs.get(i) && word.is_some() && !plain_no.get(i).copied().unwrap_or(false) {
+                agg_needs.set(i, true);
             }
         }
     }
-    if !agg_needs.iter().any(|&n| n) {
+    if !agg_needs.any() {
         if let Some(reason) = interrupt.why() {
             return Err(reason);
         }
         return Ok(AggOutcome::Screened {
-            survived: vec![false; words.len()],
+            survived: BitSet::filled(words.len(), false),
             agg_seconds: 0.0,
         });
     }
@@ -431,12 +518,12 @@ fn run_magg_phase(
     }
     if m_agg.carriers() == 0 {
         return Ok(AggOutcome::Screened {
-            survived: vec![false; words.len()],
+            survived: BitSet::filled(words.len(), false),
             agg_seconds: started.elapsed().as_secs_f64(),
         });
     }
     let mut agg_set = base.build_set(vec![m_agg]);
-    let mut survived = vec![false; words.len()];
+    let mut survived = BitSet::filled(words.len(), false);
     answer_blocks(
         &mut agg_set,
         &[&agg_needs],
@@ -448,7 +535,7 @@ fn run_magg_phase(
             for (offset, answers) in block.into_iter().enumerate() {
                 let Some(answers) = answers else { continue };
                 if let Some(a) = answers[0] {
-                    survived[start + offset] = !matches!(a, QueryAnswer::No);
+                    survived.set(start + offset, !matches!(a, QueryAnswer::No));
                 }
             }
         },
@@ -495,11 +582,11 @@ fn prepare_phase2_jobs<'a>(
         let state = &mut states[job.query_index];
         state.run_seconds += agg_share;
         let mut any_survived = false;
-        let mut filtered = vec![false; words.len()];
+        let mut filtered = BitSet::filled(words.len(), false);
         for (i, word) in words.iter().enumerate() {
-            if word.is_some() && job.needs[i] {
-                if survived[i] {
-                    filtered[i] = true;
+            if word.is_some() && job.needs.get(i) {
+                if survived.get(i) {
+                    filtered.set(i, true);
                     any_survived = true;
                 } else {
                     state.pass_counts[job.pass_index][1] += 1;
@@ -596,7 +683,7 @@ type WordAnswers = Option<Vec<Option<QueryAnswer>>>;
 /// Answers `words[range]` on `set`, stopping with the reason when `interrupt` fires.
 fn answer_words(
     set: &mut QuerySet,
-    needs: &[&[bool]],
+    needs: &[&BitSet],
     words: &[Option<&[Token]>],
     plain_no: &[bool],
     range: std::ops::Range<usize>,
@@ -611,7 +698,7 @@ fn answer_words(
             let tokens = words[i]?;
             let mut any = false;
             for (w, n) in wanted.iter_mut().zip(needs) {
-                *w = n[i];
+                *w = n.get(i);
                 any |= *w;
             }
             let skip_no = plain_no.get(i).copied().unwrap_or(false);
@@ -649,7 +736,7 @@ fn record(
 /// Answers every word on up to `threads` workers, handing each block to `on_block` as it arrives.
 fn answer_blocks(
     set: &mut QuerySet,
-    needs: &[&[bool]],
+    needs: &[&BitSet],
     words: &[Option<&[Token]>],
     plain_no: &[bool],
     threads: usize,
@@ -747,9 +834,9 @@ fn run_members(
     interrupt: &Interrupt,
 ) -> Result<(), InterruptReason> {
     let started = Instant::now();
-    let needs_refs: Vec<&[bool]> = jobs
+    let needs_refs: Vec<&BitSet> = jobs
         .iter()
-        .map(|p2| p2.needs_override.as_deref().unwrap_or(p2.job.needs))
+        .map(|p2| p2.needs_override.as_ref().unwrap_or(p2.job.needs))
         .collect();
     let plain_jobs: Vec<FullPassJob<'_>> = jobs.iter().map(|p2| p2.job).collect();
     answer_blocks(
@@ -840,7 +927,7 @@ mod tests {
         let w2 = [3u32];
         let words = [Some(&w0[..]), Some(&w1[..]), None, Some(&w2[..])];
         let plain_no = [false, false, false, true];
-        let needs = vec![true; words.len()];
+        let needs = BitSet::filled(words.len(), true);
         // Five eligible passes triggers Phase 1 M_agg (>= MAGG_MIN_QUERIES).
         let tasks: Vec<QueryTask> = [10, 20, 30, 10, 20]
             .into_iter()
@@ -892,7 +979,7 @@ mod tests {
         let tasks = vec![QueryTask {
             passes: vec![QueryPass {
                 mark: tag_mark(10),
-                needs: vec![true],
+                needs: BitSet::filled(1, true),
             }],
         }];
         let stop = Interrupt::from_poll(|| Some(InterruptReason::Cancelled));
@@ -915,7 +1002,7 @@ mod tests {
         let w0 = [0u32, 1];
         let w_none = [3u32];
         let words = [Some(&w0[..]), Some(&w_none[..])];
-        let needs = vec![true, true];
+        let needs = BitSet::filled(2, true);
         // Five tasks trigger Phase 1 M_agg; w_none is eliminated as `No` in prepare_phase2_jobs before Phase 2 stops.
         let tasks: Vec<QueryTask> = [10, 20, 30, 10, 20]
             .into_iter()
@@ -948,6 +1035,47 @@ mod tests {
                 query.answers
             );
             assert_eq!(query.pass_counts, vec![[0; 3]]);
+        }
+    }
+
+    #[test]
+    fn bitset_handles_word_boundary_lengths() {
+        for len in [0usize, 1, 63, 64, 65, 1000] {
+            let mut empty = BitSet::filled(len, false);
+            assert_eq!(empty.len(), len);
+            assert_eq!(empty.is_empty(), len == 0);
+            assert!(!empty.any());
+            assert!(empty.iter().all(|b| !b));
+
+            let full = BitSet::filled(len, true);
+            assert_eq!(full.len(), len);
+            assert_eq!(full.any(), len > 0);
+            assert!(full.iter().all(|b| b));
+            for i in 0..len {
+                assert!(full.get(i), "len={len}, i={i}");
+            }
+
+            if len > 0 {
+                let last = len - 1;
+                empty.set(0, true);
+                empty.set(last, true);
+                assert!(empty.any());
+                assert!(empty.get(0));
+                assert!(empty.get(last));
+                for i in 1..last {
+                    assert!(!empty.get(i), "len={len}, i={i}");
+                }
+                empty.set(0, false);
+                empty.set(last, false);
+                assert!(!empty.any());
+
+                let bools: Vec<bool> = (0..len).map(|i| i % 3 == 0 || i == last).collect();
+                let from_b = BitSet::from_bools(&bools);
+                assert_eq!(from_b.iter().collect::<Vec<_>>(), bools);
+            }
+            if len == 1000 {
+                assert_eq!(empty.byte_len(), 16 * 8);
+            }
         }
     }
 }

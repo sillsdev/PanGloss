@@ -22,7 +22,13 @@ fn member_json(m: &pg_foma::cascade_intersect::query::MemberReport) -> Value {
 }
 
 /// The summary's `queries` object: one object per query, keyed by query name (names are unique).
-pub(super) fn summary_json(runs: &[QueryRun], reasons: &Reasons, counts: &[u64]) -> Value {
+pub(super) fn summary_json(
+    runs: &[QueryRun],
+    reasons: &Reasons,
+    counts: &[u64],
+    plain_no: &[bool],
+    staged_no_limit: usize,
+) -> Value {
     let list: serde_json::Map<String, Value> = runs
         .iter()
         .map(|run| {
@@ -30,7 +36,8 @@ pub(super) fn summary_json(runs: &[QueryRun], reasons: &Reasons, counts: &[u64])
             let mut tokens = [0u64; 3];
             let mut by_reason: BTreeMap<&str, u64> = BTreeMap::new();
             for (i, count) in counts.iter().enumerate() {
-                let cell = run.cell(i);
+                let override_no = i < staged_no_limit && plain_no.get(i).copied().unwrap_or(false);
+                let cell = run.cell_code(i, reasons, override_no);
                 let slot = match cell.0 {
                     Cell::Maybe => 0,
                     Cell::No => 1,
@@ -39,7 +46,7 @@ pub(super) fn summary_json(runs: &[QueryRun], reasons: &Reasons, counts: &[u64])
                 rows[slot] += 1;
                 tokens[slot] = tokens[slot].saturating_add(*count);
                 if let Some(r) = cell.1 {
-                    *by_reason.entry(reasons.code(r)).or_default() += 1;
+                    *by_reason.entry(r).or_default() += 1;
                 }
             }
             let status = if run.refused() {
