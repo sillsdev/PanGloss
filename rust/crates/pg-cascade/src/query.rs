@@ -179,6 +179,11 @@ impl MarkedQuery {
         self.refused
     }
 
+    /// Whether building this query or reading its tables into a screen was refused.
+    pub fn is_refused(&self) -> bool {
+        self.refused.is_some() || self.screen.as_ref().is_some_and(|s| s.refusal().is_some())
+    }
+
     /// How many layers carry the query; zero means no derivation can use it.
     pub fn carriers(&self) -> usize {
         self.carriers
