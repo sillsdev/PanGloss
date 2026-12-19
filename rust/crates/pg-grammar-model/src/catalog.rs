@@ -1,0 +1,228 @@
+//! Display-only catalog metadata separable from pure runtime [`Grammar`] tables.
+//!
+//! `Morpher` reads only the phonological, morphological, and lexical rule tables on [`Grammar`].
+//! Sense glosses and entry citation forms serve search, template, and UI display and are carried
+//! separately in pack metadata without changing parse behavior or grammar identity hashes.
+
+use std::collections::BTreeMap;
+
+use crate::model::{AllomorphId, Grammar};
+
+/// Owned display-only metadata extracted from or applied to a [`Grammar`].
+///
+/// Keeps display maps behind one explicit seam shared by pack serialization and display surfaces
+/// without altering runtime JSON layouts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GrammarCatalog {
+    /// Non-empty authored gloss per sense GUID in the default analysis writing system.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sense_glosses: BTreeMap<String, String>,
+    /// Non-empty authored citation form per entry GUID in the default vernacular writing system.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub entry_citation_forms: BTreeMap<String, String>,
+}
+
+impl GrammarCatalog {
+    pub fn new(
+        sense_glosses: BTreeMap<String, String>,
+        entry_citation_forms: BTreeMap<String, String>,
+    ) -> Self {
+        Self {
+            sense_glosses,
+            entry_citation_forms,
+        }
+    }
+
+    /// Clones display-only catalog maps out of `grammar` without mutating it.
+    pub fn from_grammar(grammar: &Grammar) -> Self {
+        Self {
+            sense_glosses: grammar.sense_glosses.clone(),
+            entry_citation_forms: grammar.entry_citation_forms.clone(),
+        }
+    }
+
+    /// Moves display-only catalog maps out of `grammar`, leaving both maps empty on `grammar`.
+    pub fn take_from_grammar(grammar: &mut Grammar) -> Self {
+        Self {
+            sense_glosses: std::mem::take(&mut grammar.sense_glosses),
+            entry_citation_forms: std::mem::take(&mut grammar.entry_citation_forms),
+        }
+    }
+
+    /// Copies these catalog maps onto `grammar`.
+    pub fn apply_to_grammar(&self, grammar: &mut Grammar) {
+        grammar.sense_glosses.clone_from(&self.sense_glosses);
+        grammar
+            .entry_citation_forms
+            .clone_from(&self.entry_citation_forms);
+    }
+
+    /// Moves these catalog maps onto `grammar` without cloning.
+    pub fn into_grammar(self, grammar: &mut Grammar) {
+        grammar.sense_glosses = self.sense_glosses;
+        grammar.entry_citation_forms = self.entry_citation_forms;
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.sense_glosses.is_empty() && self.entry_citation_forms.is_empty()
+    }
+
+    /// Authored gloss for `sense_guid`, if present.
+    pub fn sense_gloss(&self, sense_guid: &str) -> Option<&str> {
+        self.sense_glosses.get(sense_guid).map(String::as_str)
+    }
+
+    /// Authored citation form for `entry_guid`, if present.
+    pub fn entry_citation_form(&self, entry_guid: &str) -> Option<&str> {
+        self.entry_citation_forms
+            .get(entry_guid)
+            .map(String::as_str)
+    }
+
+    /// Display-only `(abbreviation, description)` for `pos_id` stored on `grammar.syn_features`.
+    pub fn pos_display<'a>(
+        grammar: &'a Grammar,
+        pos_id: &str,
+    ) -> (Option<&'a str>, Option<&'a str>) {
+        grammar.syn_features.pos_display(pos_id)
+    }
+
+    /// Authored form text slots aligned with `allomorph_id` stored on `grammar.allomorph_sources`.
+    pub fn allomorph_form_texts(grammar: &Grammar, allomorph_id: AllomorphId) -> &[Option<String>] {
+        grammar
+            .allomorph_sources
+            .get(allomorph_id.0 as usize)
+            .map_or(&[], |source| source.form_texts.as_slice())
+    }
+}
+
+impl Grammar {
+    /// Clones this grammar's display-only catalog metadata into a standalone [`GrammarCatalog`].
+    pub fn catalog(&self) -> GrammarCatalog {
+        GrammarCatalog::from_grammar(self)
+    }
+
+    /// Authored gloss for `sense_guid`, if present.
+    pub fn sense_gloss(&self, sense_guid: &str) -> Option<&str> {
+        self.sense_glosses.get(sense_guid).map(String::as_str)
+    }
+
+    /// Authored citation form for `entry_guid`, if present.
+    pub fn entry_citation_form(&self, entry_guid: &str) -> Option<&str> {
+        self.entry_citation_forms
+            .get(entry_guid)
+            .map(String::as_str)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use super::*;
+    use crate::model::{AllomorphSource, PosDisplayInfo, SourceMorphPlacement, SynFeatureSystem};
+
+    fn empty_grammar() -> Grammar {
+        Grammar {
+            name: None,
+            phon_features: Default::default(),
+            char_tables: vec![],
+            syn_features: SynFeatureSystem::new(vec![], pg_featstruct::FeatId(0), None, None),
+            fs_interner: Default::default(),
+            mpr_names: vec![],
+            mpr_features: vec![],
+            mpr_groups: vec![],
+            stem_names: vec![],
+            families: vec![],
+            natural_classes: vec![],
+            morphemes: vec![],
+            allomorph_owners: vec![],
+            allomorph_sources: vec![],
+            prules: vec![],
+            skipped_prules: vec![],
+            skipped_class_members: vec![],
+            skipped_pattern_nodes: vec![],
+            skipped_allomorph_parts: vec![],
+            skipped_compound_options: vec![],
+            mrules: vec![],
+            templates: vec![],
+            entries: vec![],
+            strata: vec![],
+            deletion_reapplications: 0,
+            max_stem_count: 2,
+            always_enforce_final_templates: false,
+            merge_equivalent_analyses: true,
+            representative_msas: BTreeMap::new(),
+            sense_msas: BTreeMap::new(),
+            sense_glosses: BTreeMap::new(),
+            entry_citation_forms: BTreeMap::new(),
+            guess_roots: false,
+            rejected_kinds: BTreeSet::new(),
+            unplaced_environments: BTreeSet::new(),
+            class_names_collide: false,
+        }
+    }
+
+    #[test]
+    fn round_trips_catalog_without_losing_entries_or_mutating_grammar_on_extract() {
+        let mut grammar = empty_grammar();
+        grammar
+            .sense_glosses
+            .insert("sense-1".to_string(), "gloss-a".to_string());
+        grammar
+            .entry_citation_forms
+            .insert("entry-1".to_string(), "cite-a".to_string());
+
+        let snapshot = grammar.catalog();
+        assert!(!snapshot.is_empty());
+        assert_eq!(snapshot.sense_gloss("sense-1"), Some("gloss-a"));
+        assert_eq!(snapshot.entry_citation_form("entry-1"), Some("cite-a"));
+        assert_eq!(grammar.sense_gloss("sense-1"), Some("gloss-a"));
+        assert_eq!(grammar.entry_citation_form("entry-1"), Some("cite-a"));
+
+        let taken = GrammarCatalog::take_from_grammar(&mut grammar);
+        assert_eq!(taken, snapshot);
+        assert!(grammar.catalog().is_empty());
+        assert_eq!(grammar.sense_gloss("sense-1"), None);
+        assert_eq!(grammar.entry_citation_form("entry-1"), None);
+
+        taken.apply_to_grammar(&mut grammar);
+        assert_eq!(grammar.sense_gloss("sense-1"), Some("gloss-a"));
+        assert_eq!(grammar.entry_citation_form("entry-1"), Some("cite-a"));
+
+        let mut target = empty_grammar();
+        taken.into_grammar(&mut target);
+        assert_eq!(target.sense_gloss("sense-1"), Some("gloss-a"));
+        assert_eq!(target.entry_citation_form("entry-1"), Some("cite-a"));
+    }
+
+    #[test]
+    fn exposes_pos_display_and_allomorph_form_texts_through_catalog_helpers() {
+        let mut grammar = empty_grammar();
+        grammar.syn_features.set_pos_display(vec![PosDisplayInfo {
+            xml_id: "pos-1".to_string(),
+            abbreviation: Some("n.".to_string()),
+            description: Some("noun category".to_string()),
+        }]);
+        grammar.allomorph_sources.push(AllomorphSource {
+            form_guids: vec![Some("form-1".to_string())],
+            form_texts: vec![Some("-x".to_string())],
+            omitted: false,
+            placement: SourceMorphPlacement::Append,
+        });
+
+        assert_eq!(
+            GrammarCatalog::pos_display(&grammar, "pos-1"),
+            (Some("n."), Some("noun category"))
+        );
+        assert_eq!(
+            GrammarCatalog::pos_display(&grammar, "missing"),
+            (None, None)
+        );
+        assert_eq!(
+            GrammarCatalog::allomorph_form_texts(&grammar, AllomorphId(0)),
+            &[Some("-x".to_string())]
+        );
+        assert!(GrammarCatalog::allomorph_form_texts(&grammar, AllomorphId(9)).is_empty());
+    }
+}

@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use pg_grammar::catalog::GrammarCatalog;
 use pg_grammar::model::{
     AffixTemplateDef, AllomorphOwner, AllomorphSource, FamilyDef, Grammar, LexEntryDef,
     MorphRuleDef, MorphemeInfo, MprFeatureDef, MprGroup, NaturalClass, PhonRuleDef,
@@ -160,6 +161,16 @@ pub struct PackMetadata {
     pub entry_citation_forms: BTreeMap<String, String>,
 }
 
+impl PackMetadata {
+    /// Clones display-only catalog maps from this metadata section into a [`GrammarCatalog`].
+    pub fn catalog(&self) -> GrammarCatalog {
+        GrammarCatalog::new(
+            self.sense_glosses.clone(),
+            self.entry_citation_forms.clone(),
+        )
+    }
+}
+
 /// Decoded `.pgpack` v2 sections ready to instantiate a [`Session`] or grammar slot.
 pub struct LoadedPackBundle {
     pub grammar: Arc<Grammar>,
@@ -186,11 +197,10 @@ pub fn decode_limits_for_pack(limits: &PackLimits) -> pg_cascade::DecodeLimits {
     }
 }
 
-/// Encoded `RUNT` bytes plus the display-only catalog maps separated into `META`.
+/// Encoded `RUNT` bytes plus the display-only [`GrammarCatalog`] separated into `META`.
 pub struct EncodedRuntime {
     pub bytes: Vec<u8>,
-    pub sense_glosses: BTreeMap<String, String>,
-    pub entry_citation_forms: BTreeMap<String, String>,
+    pub catalog: GrammarCatalog,
 }
 
 /// Borrows `Grammar` fields directly for streaming JSON serialization without a DOM copy.
@@ -289,8 +299,7 @@ pub fn encode_runtime_payload(grammar: &Grammar) -> Result<EncodedRuntime, PackP
 
     Ok(EncodedRuntime {
         bytes,
-        sense_glosses: grammar.sense_glosses.clone(),
-        entry_citation_forms: grammar.entry_citation_forms.clone(),
+        catalog: GrammarCatalog::from_grammar(grammar),
     })
 }
 
@@ -299,13 +308,12 @@ pub fn encode_pack_metadata(meta: &PackMetadata) -> Result<Vec<u8>, PackPayloadE
     serde_json::to_vec(meta).map_err(|e| PackPayloadError::EncodeMetadata(e.to_string()))
 }
 
-/// Builds [`PackMetadata`] from `TraceMetadata`, `grammar_id`, `source`, and separated display maps.
+/// Builds [`PackMetadata`] from `TraceMetadata`, `grammar_id`, `source`, and separated [`GrammarCatalog`].
 pub fn build_pack_metadata(
     grammar_id: String,
     source: &GrammarSource,
     metadata: &TraceMetadata,
-    sense_glosses: BTreeMap<String, String>,
-    entry_citation_forms: BTreeMap<String, String>,
+    catalog: GrammarCatalog,
 ) -> PackMetadata {
     PackMetadata {
         metadata_version: PACK_METADATA_VERSION,
@@ -320,8 +328,8 @@ pub fn build_pack_metadata(
         analysis_writing_systems: metadata.analysis_writing_systems.clone(),
         writing_systems: metadata.writing_systems.clone(),
         exemplar_characters: metadata.exemplar_characters.clone(),
-        sense_glosses,
-        entry_citation_forms,
+        sense_glosses: catalog.sense_glosses,
+        entry_citation_forms: catalog.entry_citation_forms,
     }
 }
 
@@ -478,8 +486,7 @@ pub fn decode_pack_bundle(
         .map_err(|e| PackPayloadError::DecodeMetadata(e.to_string()))?;
     verify_metadata_identity(&read.manifest.grammar_id, &pack_metadata)?;
 
-    runtime.grammar.sense_glosses = pack_metadata.sense_glosses.clone();
-    runtime.grammar.entry_citation_forms = pack_metadata.entry_citation_forms.clone();
+    pack_metadata.catalog().into_grammar(&mut runtime.grammar);
 
     let source = GrammarSource {
         semantic_hash: pack_metadata.semantic_hash.clone(),
@@ -837,5 +844,133 @@ mod tests {
             "[[0,0]]",
             "[[0,0]]"
         )));
+    }
+
+    #[test]
+    fn encode_runtime_payload_separates_catalog_with_identical_runt_bytes() {
+        let mut grammar = pg_grammar::model::Grammar {
+            name: None,
+            phon_features: Default::default(),
+            char_tables: vec![],
+            syn_features: pg_grammar::model::SynFeatureSystem::new(
+                vec![],
+                pg_featstruct::FeatId(0),
+                None,
+                None,
+            ),
+            fs_interner: Default::default(),
+            mpr_names: vec![],
+            mpr_features: vec![],
+            mpr_groups: vec![],
+            stem_names: vec![],
+            families: vec![],
+            natural_classes: vec![],
+            morphemes: vec![],
+            allomorph_owners: vec![],
+            allomorph_sources: vec![],
+            prules: vec![],
+            skipped_prules: vec![],
+            skipped_class_members: vec![],
+            skipped_pattern_nodes: vec![],
+            skipped_allomorph_parts: vec![],
+            skipped_compound_options: vec![],
+            mrules: vec![],
+            templates: vec![],
+            entries: vec![],
+            strata: vec![],
+            deletion_reapplications: 0,
+            max_stem_count: 2,
+            always_enforce_final_templates: false,
+            merge_equivalent_analyses: true,
+            representative_msas: BTreeMap::new(),
+            sense_msas: BTreeMap::new(),
+            sense_glosses: BTreeMap::new(),
+            entry_citation_forms: BTreeMap::new(),
+            guess_roots: false,
+            rejected_kinds: BTreeSet::new(),
+            unplaced_environments: BTreeSet::new(),
+            class_names_collide: false,
+        };
+        let stripped_encoded = encode_runtime_payload(&grammar).unwrap();
+
+        grammar
+            .sense_glosses
+            .insert("sense-1".to_string(), "gloss-a".to_string());
+        grammar
+            .entry_citation_forms
+            .insert("entry-1".to_string(), "cite-a".to_string());
+        let with_catalog = encode_runtime_payload(&grammar).unwrap();
+
+        assert_eq!(with_catalog.bytes, stripped_encoded.bytes);
+        assert_eq!(with_catalog.catalog.sense_gloss("sense-1"), Some("gloss-a"));
+        assert_eq!(
+            with_catalog.catalog.entry_citation_form("entry-1"),
+            Some("cite-a")
+        );
+
+        let sem = "a".repeat(64);
+        let id = format!("pg1:{}:none:0.47.0+000000000000", &sem[..32]);
+        let source = GrammarSource {
+            semantic_hash: sem.clone(),
+            writing_system_digest: None,
+        };
+        let trace_meta = TraceMetadata {
+            source_kind: "snapshot".to_string(),
+            grammar_hash_semantics: Some("snapshot".to_string()),
+            ..Default::default()
+        };
+        let pack_meta = build_pack_metadata(id.clone(), &source, &trace_meta, with_catalog.catalog);
+        let meta_bytes = encode_pack_metadata(&pack_meta).unwrap();
+        let meta_json: serde_json::Value = serde_json::from_slice(&meta_bytes).unwrap();
+        assert_eq!(meta_json["senseGlosses"]["sense-1"], "gloss-a");
+        assert_eq!(meta_json["entryCitationForms"]["entry-1"], "cite-a");
+
+        let manifest = pg_pack::PackManifest {
+            manifest_schema_version: pg_pack::MANIFEST_SCHEMA_VERSION,
+            grammar_id: id,
+            package_fingerprint: pg_pack::fingerprint_v2_hex(
+                &with_catalog.bytes,
+                b"",
+                Some(&meta_bytes),
+                None,
+                None,
+            ),
+            required_runtime_features: pg_pack::RequiredRuntimeFeatures {
+                payload_format_version: RUNTIME_PAYLOAD_FORMAT_VERSION,
+                runtime_operations: vec![],
+                foma_feature_level: 1,
+                hc_port_semver: (0, 47, 0),
+                extensions: vec![],
+            },
+            fst_health: pg_health::health::HealthReport::new(vec![]),
+            backend_assessments: vec![],
+            license: None,
+            created_by: "test".to_string(),
+            created_at: String::new(),
+            text_policy: None,
+            signature: None,
+        };
+        let pack_bytes = pg_pack::write_pack_v2(
+            &manifest,
+            &pg_pack::PackV2Sections {
+                runtime_payload: &with_catalog.bytes,
+                runtime_flags: 0,
+                foma_payload: b"",
+                meta_payload: Some(&meta_bytes),
+                screen_payload: None,
+                screen_flags: 0,
+                tier0_payload: None,
+                training_payload: None,
+            },
+        )
+        .unwrap();
+        let read = pg_pack::read_pack(&pack_bytes).unwrap();
+        let bundle = decode_pack_bundle(&read, &PackLimits::untrusted_native()).unwrap();
+        assert_eq!(bundle.grammar.sense_gloss("sense-1"), Some("gloss-a"));
+        assert_eq!(
+            bundle.grammar.entry_citation_form("entry-1"),
+            Some("cite-a")
+        );
+        assert_eq!(bundle.pack_metadata.catalog(), grammar.catalog());
     }
 }

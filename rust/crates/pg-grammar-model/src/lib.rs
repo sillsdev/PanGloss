@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod catalog;
 pub mod chardef;
 pub mod featsys;
 pub mod membership;

@@ -403,8 +403,8 @@ pub(crate) fn extract_grammar_rows(grammar: &Grammar) -> Vec<IndexedRow> {
         let citation_form = entry
             .source_guid
             .as_deref()
-            .and_then(|g| grammar.entry_citation_forms.get(g))
-            .and_then(|c| trim_nfc(c));
+            .and_then(|g| grammar.entry_citation_form(g))
+            .and_then(trim_nfc);
         let base = RowDraft {
             entry_guid: entry.source_guid.clone(),
             sense_guid: None,
@@ -541,8 +541,8 @@ pub(crate) fn extract_grammar_rows(grammar: &Grammar) -> Vec<IndexedRow> {
 
         let citation_form = entry_guid
             .as_deref()
-            .and_then(|g| grammar.entry_citation_forms.get(g))
-            .and_then(|c| trim_nfc(c));
+            .and_then(|g| grammar.entry_citation_form(g))
+            .and_then(trim_nfc);
         let base = RowDraft {
             entry_guid,
             sense_guid: None,
