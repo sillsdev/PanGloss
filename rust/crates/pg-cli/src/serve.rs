@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 use pg_service::{
     Bye, CallCtx, CancelToken, DocumentStatsLimits, EngineTarget, ErrorBody, ErrorCode,
-    GrammarSource, LoadReport, LoadTiming, Request, ResourceProfile, Response, Session,
+    GrammarInput, GrammarSource, LoadReport, LoadTiming, Request, ResourceProfile, Response,
+    Session,
 };
 use pg_stats::WorkCap;
 use serde_json::{json, Value};
@@ -27,7 +28,9 @@ pub(crate) fn record_ms(slot: &AtomicU64, elapsed: Duration) {
 }
 
 pub(crate) struct ServeArgs {
-    project: String,
+    project: Option<String>,
+    /// `(optional language override, path)` of each `--grammar`, in order given.
+    grammars: Vec<(Option<String>, String)>,
     resource_profile: ResourceProfile,
     work_cap: WorkCap,
     word_mem_cap: Option<usize>,
@@ -42,9 +45,35 @@ pub(crate) struct ServeArgs {
     doc_stats_limits: DocumentStatsLimits,
 }
 
+/// Parses `--grammar [<language>=]<path>`. A path containing `=` before any separator is only treated as a language tag when the left side has no `/` or `\\`.
+pub(crate) fn parse_grammar_arg(value: &str) -> Result<(Option<String>, String), String> {
+    if let Some((lang, path)) = value.split_once('=') {
+        if !lang.contains(['/', '\\']) {
+            if lang.trim().is_empty() || lang.chars().any(char::is_whitespace) {
+                return Err(crate::cli_error::usage(
+                    "--grammar <language>=<path> needs a non-empty language tag without spaces",
+                ));
+            }
+            if path.is_empty() {
+                return Err(crate::cli_error::usage(
+                    "--grammar <language>=<path> needs a non-empty path",
+                ));
+            }
+            return Ok((Some(lang.to_string()), path.to_string()));
+        }
+    }
+    if value.is_empty() {
+        return Err(crate::cli_error::usage(
+            "--grammar <path> needs a non-empty path",
+        ));
+    }
+    Ok((None, value.to_string()))
+}
+
 pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
     let cli = crate::cli_args::parse("serve", args)?;
     let mut project = None;
+    let mut grammars = Vec::new();
     let mut resource_profile = ResourceProfile::default();
     let mut work_cap_override = None;
     let mut word_mem_cap_override = None;
@@ -60,6 +89,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
         let value = flag.value.as_deref().unwrap_or_default();
         match flag.name {
             "--project" => project = Some(value.to_string()),
+            "--grammar" => grammars.push(parse_grammar_arg(value)?),
             "--resource-profile" => {
                 resource_profile = value
                     .parse::<ResourceProfile>()
@@ -110,8 +140,14 @@ pub(crate) fn parse_args(args: &[String]) -> Result<ServeArgs, String> {
     if let Some(max_docs) = doc_stats_max_docs_override {
         doc_stats_limits.max_docs = max_docs;
     }
+    if project.is_none() && grammars.is_empty() {
+        return Err(crate::cli_args::usage(
+            "--project <path> or --grammar <path> is required",
+        ));
+    }
     Ok(ServeArgs {
-        project: project.ok_or_else(|| crate::cli_args::usage("--project <path> is required"))?,
+        project,
+        grammars,
         resource_profile,
         work_cap,
         word_mem_cap,
@@ -178,22 +214,11 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
             return fatal(&error.code, &error.message);
         }
     };
-    let load_started = Instant::now();
-    let ServeLoad {
-        grammar,
-        warnings,
-        metadata,
-        marks: project_marks,
-    } = match load_grammar_for_serve(&parsed.project) {
-        Ok(loaded) => loaded,
-        Err(e) => {
-            let error = crate::cli_error::CliError::from_text(&e);
-            eprintln!("{}", error.stderr_text("serve"));
-            return fatal(crate::cli_error::GRAMMAR_LOAD_FAILED, &error.message);
-        }
-    };
-    crate::grammar_health::echo_load_warnings(&warnings);
-    let diagnostics = crate::grammar_health::load_diagnostics(&warnings);
+    let mut specs: Vec<(Option<String>, String)> = Vec::new();
+    if let Some(project) = parsed.project {
+        specs.push((None, project));
+    }
+    specs.extend(parsed.grammars);
     let config = parsed
         .resource_profile
         .engine_config(EngineTarget::Cli)
@@ -202,28 +227,63 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
         .with_word_timeout(parsed.word_timeout)
         .with_redundant_deletions(parsed.redundant_deletions_arg)
         .with_guess(parsed.guess_arg);
-    let source = GrammarSource {
-        semantic_hash: metadata
-            .grammar_hash
-            .clone()
-            .expect("serve captures the grammar hash with the trace metadata"),
-        writing_system_digest: metadata.writing_system_digest.clone(),
-    };
-    let session = Session::open(
-        grammar,
-        source,
-        config,
-        LoadReport {
-            load_ms: load_started.elapsed().as_millis() as u64,
-            diagnostics: serde_json::to_value(&diagnostics).expect("diagnostics serialize"),
-            timing: parsed.timing.then(|| LoadTiming {
-                import_ms: IMPORT_MS.load(Ordering::Relaxed),
-                compile_ms: COMPILE_MS.load(Ordering::Relaxed),
-            }),
+    let mut inputs: Vec<GrammarInput> = Vec::with_capacity(specs.len());
+    let mut project_marks: Vec<pg_service::MarksDocument> = Vec::new();
+    for (language_override, path) in specs {
+        let load_started = Instant::now();
+        IMPORT_MS.store(0, Ordering::Relaxed);
+        COMPILE_MS.store(0, Ordering::Relaxed);
+        let ServeLoad {
+            grammar,
+            warnings,
             metadata,
-        },
-    )
-    .with_document_stats_limits(parsed.doc_stats_limits);
+            marks: derived_marks,
+        } = match load_grammar_for_serve(&path) {
+            Ok(loaded) => loaded,
+            Err(e) => {
+                let error = crate::cli_error::CliError::from_text(&e);
+                eprintln!("{}", error.stderr_text("serve"));
+                return fatal(crate::cli_error::GRAMMAR_LOAD_FAILED, &error.message);
+            }
+        };
+        crate::grammar_health::echo_load_warnings(&warnings);
+        let diagnostics = crate::grammar_health::load_diagnostics(&warnings);
+        let source = GrammarSource {
+            semantic_hash: metadata
+                .grammar_hash
+                .clone()
+                .expect("serve captures the grammar hash with the trace metadata"),
+            writing_system_digest: metadata.writing_system_digest.clone(),
+        };
+        if let Some(mut marks) = derived_marks {
+            if let Some(lang) = &language_override {
+                marks.language = lang.clone();
+            }
+            project_marks.push(marks);
+        }
+        inputs.push(GrammarInput {
+            grammar,
+            source,
+            config,
+            report: LoadReport {
+                load_ms: load_started.elapsed().as_millis() as u64,
+                diagnostics: serde_json::to_value(&diagnostics).expect("diagnostics serialize"),
+                timing: parsed.timing.then(|| LoadTiming {
+                    import_ms: IMPORT_MS.load(Ordering::Relaxed),
+                    compile_ms: COMPILE_MS.load(Ordering::Relaxed),
+                }),
+                metadata,
+            },
+            language_override,
+        });
+    }
+    let session = match Session::open_multi(inputs) {
+        Ok(session) => session.with_document_stats_limits(parsed.doc_stats_limits),
+        Err(refused) => {
+            eprintln!("pangloss serve: {}", refused.message);
+            return fatal_refusal(&refused);
+        }
+    };
     #[cfg(feature = "foma-tools")]
     let session = session.with_build_limits(parsed.resource_profile.build_limits());
     let session = match hold_dictionaries(session, &parsed.dictionaries) {
@@ -286,7 +346,7 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
 /// Binds the marks a FieldWorks project holds and each `--spelling-marks` document to the session's spelling sources. The project's marks are derived, not asked for: marks no source holds, or that a `--spelling-marks` document for the same language replaces, are dropped with a stderr warning and `serve` still starts. An explicit document for a language no source holds, or two for one language, is a refusal naming it.
 fn hold_spelling_marks(
     session: &Session,
-    project: Option<pg_service::MarksDocument>,
+    project: Vec<pg_service::MarksDocument>,
     files: &[(String, String)],
 ) -> Result<pg_service::SpellingMarks, ErrorBody> {
     let mut documents: Vec<pg_service::MarksDocument> = Vec::new();
@@ -298,7 +358,7 @@ fn hold_spelling_marks(
             })?,
         );
     }
-    if let Some(derived) = project {
+    for derived in project {
         let replaced = documents
             .iter()
             .any(|d| d.language.eq_ignore_ascii_case(&derived.language));
@@ -479,4 +539,29 @@ fn handle_line(session: &Session, marks: &pg_service::SpellingMarks, line: &str)
 
 fn to_json(response: &Response) -> Value {
     serde_json::to_value(response).expect("a response serializes")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_grammar_arg;
+
+    #[test]
+    fn parse_grammar_arg_handles_bare_tagged_and_invalid_values() {
+        assert_eq!(
+            parse_grammar_arg("path/to/proj.fwdata").unwrap(),
+            (None, "path/to/proj.fwdata".to_string())
+        );
+        assert_eq!(
+            parse_grammar_arg("swh=path/to/proj.fwdata").unwrap(),
+            (Some("swh".to_string()), "path/to/proj.fwdata".to_string())
+        );
+        assert_eq!(
+            parse_grammar_arg("/dir/a=b/proj.fwdata").unwrap(),
+            (None, "/dir/a=b/proj.fwdata".to_string())
+        );
+        assert!(parse_grammar_arg("").is_err());
+        assert!(parse_grammar_arg("=proj.fwdata").is_err());
+        assert!(parse_grammar_arg("swh=").is_err());
+        assert!(parse_grammar_arg("s wh=proj.fwdata").is_err());
+    }
 }

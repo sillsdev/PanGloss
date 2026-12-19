@@ -12,7 +12,7 @@ use crate::morpheme_stats::{
 use crate::session::Session;
 
 const VERSION: u32 = 2;
-const REQUEST_FIELDS: [&str; 3] = ["document", "path", "clear"];
+const REQUEST_FIELDS: [&str; 5] = ["document", "path", "clear", "language", "grammarId"];
 const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
 /// Largest document file read from `path`, in bytes, as for `wordLists`.
 pub const MAX_DOCUMENT_BYTES: u64 = super::word_lists::MAX_DOCUMENT_BYTES;
@@ -32,6 +32,12 @@ pub struct MorphemeStatsRequest {
     /// `true` drops the training counts, so `suggest` orders by edit cost alone again.
     #[serde(default)]
     pub clear: Option<bool>,
+    /// Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+    #[serde(default)]
+    pub grammar_id: Option<String>,
 }
 
 impl OpRequest for MorphemeStatsRequest {
@@ -108,8 +114,9 @@ fn unreadable(why: impl std::fmt::Display) -> ErrorBody {
 }
 
 /// Answers one `morphemeStats` request.
-pub(crate) fn run(
+pub(crate) fn run_slot(
     session: &Session,
+    slot_idx: usize,
     request: &MorphemeStatsRequest,
     _bounds: &Bounds,
 ) -> Result<MorphemeStatsAnswer, ErrorBody> {
@@ -117,7 +124,7 @@ pub(crate) fn run(
         (Some(value), _) => value.to_string(),
         (None, Some(path)) => super::word_lists::read_text("morpheme stats", path)?,
         (None, None) => {
-            let changed = session.replace_training(None);
+            let changed = session.replace_training_of(slot_idx, None);
             return Ok(MorphemeStatsAnswer {
                 loaded: false,
                 source_sha256: None,
@@ -129,9 +136,9 @@ pub(crate) fn run(
         }
     };
     let stats: MorphemeStats = serde_json::from_str(&text).map_err(unreadable)?;
-    let training = Training::load(session, &stats).map_err(|e| refused(&e))?;
+    let training = Training::load_for(session, slot_idx, &stats).map_err(|e| refused(&e))?;
     let loaded = training.loaded();
-    let changed = session.replace_training(Some(training));
+    let changed = session.replace_training_of(slot_idx, Some(training));
     Ok(MorphemeStatsAnswer {
         loaded: true,
         source_sha256: Some(format!("{:x}", Sha256::digest(text.as_bytes()))),

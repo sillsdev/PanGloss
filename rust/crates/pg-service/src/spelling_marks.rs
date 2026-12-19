@@ -202,9 +202,9 @@ impl SpellingMarks {
         for document in documents {
             let Some((own, source)) = session.spelling_source(&document.language) else {
                 return Err(refuse(format!(
-                    "spelling marks for {:?}: no spelling source holds that language (the grammar checks {:?}); marks bind to a language's one source",
+                    "spelling marks for {:?}: no spelling source holds that language ({}); marks bind to a language's one source",
                     document.language,
-                    session.check_language().unwrap_or("any language")
+                    session.spelling_sources_description()
                 ))
                 .with_field("language", document.language.as_str()));
             };
@@ -228,7 +228,7 @@ impl SpellingMarks {
             );
             held.push(Held {
                 language: own.to_string(),
-                grammar: matches!(source, SpellingSource::Grammar),
+                grammar: matches!(source, SpellingSource::Grammar(_)),
                 overlay,
                 entry: SpellingMarksEntry {
                     language: own.to_string(),

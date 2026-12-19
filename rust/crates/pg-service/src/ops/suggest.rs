@@ -4,7 +4,7 @@
 //! screen proves unparsable is skipped without a parse. This module owns the request, the language order, the
 //! total deadline and what the answer says about how far the search got.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::iter::Peekable;
 
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,7 @@ use unicode_normalization::UnicodeNormalization;
 use web_time::{Duration, Instant};
 
 use super::check::{judge, validate_languages, Verdicts};
-use super::suggest_screen::screen_state;
+use super::suggest_screen::screen_state_of;
 use super::{suggest_dictionary, suggest_words};
 use crate::bounds::Bounds;
 use crate::candidates::{self, Alphabet, Candidate, Kind, Tier2};
@@ -282,6 +282,9 @@ pub struct SuggestGroup {
     pub candidates_made: u64,
     /// Which `pangloss-suggest-weights/v1` file ranked this group (`language` tag and lowercase hex SHA-256 of its raw TOML bytes).
     pub weights: SuggestWeightsUsed,
+    /// Per-group screen state, emitted when the session holds multiple grammars (`N > 1`). Omitted when `N == 1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<ScreenState>,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -359,20 +362,28 @@ pub fn describe() -> Value {
     })
 }
 
-/// The letters edits draw from: the grammar's segment representations, the project's exemplar characters, and the letter-plus-mark units its own forms use.
-pub(crate) fn alphabet_of(session: &Session) -> std::borrow::Cow<'_, Alphabet> {
+/// The letters edits draw from for `slot_idx`.
+pub(crate) fn alphabet_of_slot(
+    session: &Session,
+    slot_idx: usize,
+) -> std::borrow::Cow<'_, Alphabet> {
     #[cfg(not(test))]
-    return std::borrow::Cow::Borrowed(session.alphabet());
+    return std::borrow::Cow::Borrowed(session.alphabet_of(slot_idx));
     #[cfg(test)]
     {
         let extra = tests::EXTRA_LETTERS.with(|letters| letters.borrow().clone());
-        let mut entries = crate::script::entries(session);
+        let mut entries = crate::script::entries_of(session, slot_idx);
         entries.extend(extra.iter().map(String::as_str));
         std::borrow::Cow::Owned(Alphabet::with_attested(
             entries,
-            crate::script::lexicon_forms(session),
+            crate::script::lexicon_forms_of(session, slot_idx),
         ))
     }
+}
+
+#[cfg(test)]
+pub(crate) fn alphabet_of(session: &Session) -> std::borrow::Cow<'_, Alphabet> {
+    alphabet_of_slot(session, 0)
 }
 
 pub(crate) fn limit_code(reason: pg_analyzer::LimitReason) -> String {
@@ -402,6 +413,7 @@ struct Screening<'a> {
 /// One language's search.
 struct Search<'a> {
     session: &'a Session,
+    slot_idx: usize,
     bounds: &'a Bounds,
     /// The language this group searches, whose marks a candidate is checked against.
     language: Option<String>,
@@ -450,6 +462,7 @@ struct Search<'a> {
 impl<'a> Search<'a> {
     fn new(
         session: &'a Session,
+        slot_idx: usize,
         bounds: &'a Bounds,
         screening: Screening<'a>,
         started: Instant,
@@ -460,6 +473,7 @@ impl<'a> Search<'a> {
         let _ = screening.ball;
         Self {
             session,
+            slot_idx,
             bounds,
             language: None,
             screen: screening.state,
@@ -582,7 +596,10 @@ impl<'a> Search<'a> {
             return;
         }
         // `screen_state` built it, so this only reads the kept one.
-        let Ok(screen) = self.session.screen(&pg_cascade::Interrupt::never()) else {
+        let Ok(screen) = self
+            .session
+            .screen_of(self.slot_idx, &pg_cascade::Interrupt::never())
+        else {
             return;
         };
         let budget = limit.min(self.remaining());
@@ -608,7 +625,10 @@ impl<'a> Search<'a> {
     #[cfg(feature = "screen")]
     fn ball_rejects(&self, chunk: &[Candidate]) -> Option<Vec<bool>> {
         let ball = self.ball.as_ref()?;
-        let Ok(screen) = self.session.screen(&pg_cascade::Interrupt::never()) else {
+        let Ok(screen) = self
+            .session
+            .screen_of(self.slot_idx, &pg_cascade::Interrupt::never())
+        else {
             return None;
         };
         Some(
@@ -639,7 +659,10 @@ impl<'a> Search<'a> {
             .collect();
         let mut rejected = vec![false; chunk.len()];
         // `screen_state` built it, so this only reads the kept one.
-        let Ok(screen) = self.session.screen(&pg_cascade::Interrupt::never()) else {
+        let Ok(screen) = self
+            .session
+            .screen_of(self.slot_idx, &pg_cascade::Interrupt::never())
+        else {
             return rejected;
         };
         let ran = screen.run(
@@ -675,7 +698,9 @@ impl<'a> Search<'a> {
             return Some(false);
         }
         let bounds = self.bounds.within(self.remaining());
-        let verdict = self.session.check_word_bounded(&candidate.word, &bounds);
+        let verdict = self
+            .session
+            .check_word_bounded_of(self.slot_idx, &candidate.word, &bounds);
         self.verified += 1;
         if verdict.cancelled {
             self.stop = Some(StopReason::Cancelled);
@@ -822,7 +847,7 @@ fn pool_cut_reason(capped: bool, stopped: bool, cancelled: bool) -> Option<StopR
 }
 
 fn search_language(
-    session: &Session,
+    (session, slot_idx): (&Session, usize),
     sent_request: &SuggestRequest,
     bounds: &Bounds,
     screening: Screening<'_>,
@@ -844,7 +869,7 @@ fn search_language(
         ..sent_request.clone()
     };
     let max = request.max_suggestions.unwrap_or(DEFAULT_SUGGESTIONS) as usize;
-    let mut search = Search::new(session, bounds, screening, started, timeout, max);
+    let mut search = Search::new(session, slot_idx, bounds, screening, started, timeout, max);
     search.language.clone_from(&language);
     search.max_edits = max_edits;
     search.work = request.max_candidates;
@@ -897,19 +922,13 @@ fn search_language(
             screened_out: search.screened_out,
             candidates_made: search.made,
             weights: search.weights.used(),
+            screen: session.is_multi_grammar().then_some(search.screen),
         }
     };
 
     // A word the grammar accepts, as `check` decides it, needs no suggestion.
     let first = bounds.within(search.remaining().max(Duration::from_millis(1)));
-    let mut verdicts = Verdicts {
-        session,
-        bounds: &first,
-        view: session.parse_view(),
-        lists: bounds.lists().clone(),
-        seen: HashMap::new(),
-        cancelled: false,
-    };
+    let mut verdicts = Verdicts::new(session, &first);
     // A person's FieldWorks mark decides as `check` does: approved needs no fix, rejected gets fixes even if it parses.
     let nfd_word: String = request.word.nfd().collect();
     let decided = super::check::judge_marked(
@@ -924,6 +943,7 @@ fn search_language(
         || {
             judge(
                 &mut verdicts,
+                slot_idx,
                 &request.word,
                 super::check::CasePolicy::WrittenThenLower,
             )
@@ -944,7 +964,7 @@ fn search_language(
     }
 
     // Wrong-script letters are swapped first; every later tier searches from the swapped word.
-    let analysis = session.script_inventory().analyse(sent);
+    let analysis = session.script_inventory_of(slot_idx).analyse(sent);
     let swapped = analysis.has_candidate_fix();
     let word: String = if swapped {
         analysis.mapped.nfd().collect()
@@ -958,7 +978,7 @@ fn search_language(
             return group(search, status);
         }
     }
-    let alphabet = alphabet_of(session);
+    let alphabet = alphabet_of_slot(session, slot_idx);
     let (tier0, capped) = candidates::tier0(&word, &alphabet);
     if capped {
         search.note("diacritic_variants_capped".to_string());
@@ -1034,7 +1054,7 @@ fn rerank_cached_answer(
     session: &Session,
     answer: &mut SuggestAnswer,
     bounds: &Bounds,
-    training: Option<&crate::morpheme_stats::Training>,
+    doc_owner: Option<usize>,
     doc: Option<&LiveShape>,
     weights: &Weights,
     max_cost: Option<u64>,
@@ -1045,13 +1065,24 @@ fn rerank_cached_answer(
         if group.source != Source::Grammar || group.status != SuggestStatus::Suggestions {
             continue;
         }
-        let active_doc = doc.filter(|_| own.uses_document());
+        let slot_idx = group
+            .language
+            .as_deref()
+            .and_then(|tag| match session.spelling_source(tag) {
+                Some((_, SpellingSource::Grammar(idx))) => Some(idx),
+                _ => None,
+            })
+            .unwrap_or(0);
+        let training = session.training_of(slot_idx);
+        let active_doc = doc.filter(|_| own.uses_document() && doc_owner == Some(slot_idx));
         if own.counts_weigh() {
-            if let Some(ranker) = rank::CountRanker::new(session, training, active_doc) {
+            if let Some(ranker) =
+                rank::CountRanker::new_for_slot(session, slot_idx, training.as_deref(), active_doc)
+            {
                 for suggestion in &mut group.suggestions {
                     if suggestion.from_grammar && suggestion.kind != SuggestionKind::Script {
                         let nfd: String = suggestion.word.nfd().collect();
-                        let verdict = session.check_word_bounded(&nfd, bounds);
+                        let verdict = session.check_word_bounded_of(slot_idx, &nfd, bounds);
                         let penalty = if verdict.status == Status::Accepted {
                             ranker.penalty_of(&verdict, &own.frequency)
                         } else {
@@ -1081,26 +1112,47 @@ fn run_with_training(
     bounds: &Bounds,
     training: Option<&crate::morpheme_stats::Training>,
 ) -> Result<SuggestAnswer, ErrorBody> {
+    if session.is_multi_grammar() && request.languages.is_none() {
+        return Err(ErrorBody::new(
+            ErrorCode::BadRequest,
+            "this session holds multiple grammars; \"languages\" is required",
+        )
+        .with_field("reason", "languages_required"));
+    }
     let weights = weights_of(request)?;
-    let (doc_coverage, doc_shape) = match &request.document_id {
+    let (doc_owner, doc_coverage, doc_shape) = match &request.document_id {
         Some(doc_id) => {
-            let (cov, shape) = {
-                let docs = session
+            let (owner, cov, shape) = {
+                let mut docs = session
                     .documents()
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 docs.rank_snapshot(doc_id, session, weights.any_uses_document())
                     .map_err(|e| super::document_stats::rank_document_error("suggest", e))?
             };
-            (Some(cov), shape)
+            (Some(owner), Some(cov), shape)
         }
-        None => (None, None),
+        None => (None, None, None),
+    };
+    let slot_revisions: Vec<(usize, pg_lexicon::Revision)> = (0..session.grammar_count())
+        .map(|i| (i, session.lexicon_revision_of(i)))
+        .collect();
+    let training_key = if session.is_multi_grammar() {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        for i in 0..session.grammar_count() {
+            session.training_of(i).map_or(0, |t| t.id()).hash(&mut h);
+        }
+        h.finish()
+    } else {
+        training.map_or(0, |t| t.id())
     };
     let key = stage::key_of(
         session,
         request,
         bounds,
-        training.map_or(0, |t| t.id()),
+        training_key,
+        slot_revisions,
         &weights,
     );
     // A cancelled request is answered by the search, which stops at once, never by a hit.
@@ -1114,7 +1166,7 @@ fn run_with_training(
             session,
             &mut answer,
             bounds,
-            training,
+            doc_owner,
             doc_shape.as_ref(),
             &weights,
             request.max_cost.map(CostTable::units_of),
@@ -1127,7 +1179,13 @@ fn run_with_training(
         bounds,
         true,
         candidates::MAX_COSTED_CANDIDATES,
-        (training, doc_shape.as_ref(), doc_coverage, &weights),
+        (
+            training,
+            doc_owner,
+            doc_shape.as_ref(),
+            doc_coverage,
+            &weights,
+        ),
     )?;
     if stage::cacheable(&answer) {
         stage::keep(session, key, &answer);
@@ -1171,7 +1229,7 @@ fn run_pooled(
         bounds,
         use_ball,
         pool_cap,
-        (training, None, None, weights),
+        (training, None, None, None, weights),
     )
 }
 
@@ -1181,8 +1239,9 @@ fn run_pooled_with_doc(
     bounds: &Bounds,
     use_ball: bool,
     pool_cap: usize,
-    (training, doc_shape, document_coverage, weights): (
+    (training, doc_owner, doc_shape, document_coverage, weights): (
         Option<&crate::morpheme_stats::Training>,
+        Option<usize>,
         Option<&LiveShape>,
         Option<CoverageState>,
         &Weights,
@@ -1205,7 +1264,7 @@ fn run_pooled_with_doc(
         let entry = match tag {
             None => Some((
                 session.check_language().map(str::to_string),
-                SpellingSource::Grammar,
+                SpellingSource::Grammar(0),
             )),
             Some(tag) => session
                 .spelling_source(tag)
@@ -1217,12 +1276,15 @@ fn run_pooled_with_doc(
             }
         }
     }
-    // The grammar screen is built for a grammar group only; a dictionary-only answer never touches it.
-    let screen = (held.is_empty()
-        || held
-            .iter()
-            .any(|(_, source)| matches!(source, SpellingSource::Grammar)))
-    .then(|| screen_state(session));
+    let first_grammar_slot = held.iter().find_map(|(_, source)| match source {
+        SpellingSource::Grammar(idx) => Some(*idx),
+        SpellingSource::Dictionary(_) => None,
+    });
+    let screen = if held.is_empty() {
+        Some(screen_state_of(session, 0))
+    } else {
+        first_grammar_slot.map(|idx| screen_state_of(session, idx))
+    };
     let costing = match &request.cost_table {
         Some(wire) => {
             let table = wire
@@ -1257,6 +1319,7 @@ fn run_pooled_with_doc(
             screened_out: 0,
             candidates_made: 0,
             weights: own.used(),
+            screen: None,
         });
     }
     for (language, source) in held {
@@ -1268,18 +1331,41 @@ fn run_pooled_with_doc(
             pool_cap,
         });
         let group = match source {
-            SpellingSource::Grammar => {
-                let active_doc = doc_shape.filter(|_| own.uses_document());
+            SpellingSource::Grammar(slot_idx) => {
+                let slot_screen = if Some(slot_idx) == first_grammar_slot {
+                    screen.unwrap_or(ScreenState::Absent)
+                } else {
+                    screen_state_of(session, slot_idx)
+                };
+                let held_training = if slot_idx == 0 {
+                    None
+                } else {
+                    session.training_of(slot_idx)
+                };
+                let slot_training = if slot_idx == 0 {
+                    training
+                } else {
+                    held_training.as_deref()
+                };
+                let active_doc =
+                    doc_shape.filter(|_| own.uses_document() && doc_owner == Some(slot_idx));
                 let ranker = own
                     .counts_weigh()
-                    .then(|| rank::CountRanker::new(session, training, active_doc))
+                    .then(|| {
+                        rank::CountRanker::new_for_slot(
+                            session,
+                            slot_idx,
+                            slot_training,
+                            active_doc,
+                        )
+                    })
                     .flatten();
                 search_language(
-                    session,
+                    (session, slot_idx),
                     request,
                     bounds,
                     Screening {
-                        state: screen.unwrap_or(ScreenState::Absent),
+                        state: slot_screen,
                         ball: use_ball,
                         stage: stage.as_ref(),
                         ranker: ranker.as_ref(),

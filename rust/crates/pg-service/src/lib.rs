@@ -37,6 +37,7 @@ pub mod schema;
 pub mod screen;
 mod script;
 pub mod session;
+mod session_slot;
 mod spelling_marks;
 mod spelling_overlay;
 pub mod stop;
@@ -65,8 +66,9 @@ pub use non_word_rules::{
 pub use resource_profile::{EngineTarget, ResourceProfile};
 pub use script::{EncodingDefect, EncodingDefectKind, ForeignLetter, ScriptChange, ScriptFix};
 pub use session::{
-    DictionaryEntry, Direction, Engine, GrammarIdParts, GrammarSource, LoadReport, LoadTiming,
-    Ready, Session, Source, SuggestStaging, WritingSystemEntry, WritingSystems,
+    DictionaryEntry, Direction, Engine, GrammarEntry, GrammarIdParts, GrammarInput, GrammarSource,
+    LoadReport, LoadTiming, Ready, Session, Source, SuggestStaging, WritingSystemEntry,
+    WritingSystems,
 };
 pub use spelling_marks::{
     MarksDocument, MarksProvenance, Sources, SpellingMarks, SpellingMarksEntry, MARKS_FORMAT,
@@ -147,57 +149,108 @@ pub fn handle_framed(
         panicked,
         sink,
         |bounds| match request.op {
-            Op::Parse(parse) => ops::parse::run(session, parse, bounds)
-                .and_then(ops::parse::ParseParts::into_answer)
-                .map(AnswerBody::Parse),
+            Op::Parse(parse) => {
+                let slot = session
+                    .resolve_grammar(parse.language.as_deref(), parse.grammar_id.as_deref())?;
+                ops::parse::run_slot(session, slot, parse, bounds)
+                    .and_then(ops::parse::ParseParts::into_answer)
+                    .map(|body| (slot, AnswerBody::Parse(body)))
+            }
             Op::Generate(generate) => {
-                ops::generate::run(session, &generate, bounds).map(AnswerBody::Generate)
+                let slot = session.resolve_grammar(
+                    generate.language.as_deref(),
+                    generate.grammar_id.as_deref(),
+                )?;
+                ops::generate::run_slot(session, slot, &generate, bounds)
+                    .map(|body| (slot, AnswerBody::Generate(body)))
             }
             Op::Inventory(inventory) => {
-                ops::inventory::run(session, &inventory, bounds).map(AnswerBody::Inventory)
+                let slot = session.resolve_grammar(
+                    inventory.language.as_deref(),
+                    inventory.grammar_id.as_deref(),
+                )?;
+                ops::inventory::run_slot(session, slot, &inventory, bounds)
+                    .map(|body| (slot, AnswerBody::Inventory(body)))
             }
             Op::Match(matching) => {
-                ops::match_::run(session, &matching, bounds).map(AnswerBody::Match)
+                let slot = session.resolve_grammar(
+                    matching.language.as_deref(),
+                    matching.grammar_id.as_deref(),
+                )?;
+                ops::match_::run_slot(session, slot, &matching, bounds)
+                    .map(|body| (slot, AnswerBody::Match(body)))
             }
             Op::Effects(effects) => {
-                ops::effects::run(session, &effects, bounds).map(AnswerBody::Effects)
+                let slot = session
+                    .resolve_grammar(effects.language.as_deref(), effects.grammar_id.as_deref())?;
+                ops::effects::run_slot(session, slot, &effects, bounds)
+                    .map(|body| (slot, AnswerBody::Effects(body)))
             }
-            Op::Segment(segment) => {
-                ops::segment::run(session, &segment, bounds).map(AnswerBody::Segment)
+            Op::Segment(segment) => ops::segment::run(session, &segment, bounds)
+                .map(|body| (0, AnswerBody::Segment(body))),
+            Op::Check(check) => {
+                ops::check::run(session, &check, bounds).map(|body| (0, AnswerBody::Check(body)))
             }
-            Op::Check(check) => ops::check::run(session, &check, bounds).map(AnswerBody::Check),
-            Op::Suggest(suggest) => {
-                ops::suggest::run(session, &suggest, bounds).map(AnswerBody::Suggest)
-            }
+            Op::Suggest(suggest) => ops::suggest::run(session, &suggest, bounds)
+                .map(|body| (0, AnswerBody::Suggest(body))),
             Op::Templates(templates) => {
-                ops::templates::run(session, &templates, bounds).map(AnswerBody::Templates)
+                let slot = session.resolve_grammar(
+                    templates.language.as_deref(),
+                    templates.grammar_id.as_deref(),
+                )?;
+                ops::templates::run_slot(session, slot, &templates, bounds)
+                    .map(|body| (slot, AnswerBody::Templates(body)))
             }
-            Op::Stems(stems) => ops::stems::run(session, &stems, bounds).map(AnswerBody::Stems),
+            Op::Stems(stems) => {
+                let slot = session
+                    .resolve_grammar(stems.language.as_deref(), stems.grammar_id.as_deref())?;
+                ops::stems::run_slot(session, slot, &stems, bounds)
+                    .map(|body| (slot, AnswerBody::Stems(body)))
+            }
             Op::Lexicon(lexicon) => {
-                ops::lexicon::run(session, &lexicon, bounds).map(AnswerBody::Lexicon)
+                let slot = session
+                    .resolve_grammar(lexicon.language.as_deref(), lexicon.grammar_id.as_deref())?;
+                ops::lexicon::run_slot(session, slot, &lexicon, bounds)
+                    .map(|body| (slot, AnswerBody::Lexicon(body)))
             }
-            Op::LexiconSearch(search) => ops::lexicon_search::run(session, &search, bounds)
-                .map(|answer| AnswerBody::LexiconSearch(Box::new(answer))),
-            Op::WordLists(lists) => {
-                ops::word_lists::run(session, &lists, bounds).map(AnswerBody::WordLists)
+            Op::LexiconSearch(search) => {
+                let slot = session
+                    .resolve_grammar(search.language.as_deref(), search.grammar_id.as_deref())?;
+                ops::lexicon_search::run_slot(session, slot, &search, bounds)
+                    .map(|answer| (slot, AnswerBody::LexiconSearch(Box::new(answer))))
             }
+            Op::WordLists(lists) => ops::word_lists::run(session, &lists, bounds)
+                .map(|body| (0, AnswerBody::WordLists(body))),
             Op::MorphemeStats(stats) => {
-                ops::morpheme_stats::run(session, &stats, bounds).map(AnswerBody::MorphemeStats)
+                let slot = session
+                    .resolve_grammar(stats.language.as_deref(), stats.grammar_id.as_deref())?;
+                ops::morpheme_stats::run_slot(session, slot, &stats, bounds)
+                    .map(|body| (slot, AnswerBody::MorphemeStats(body)))
             }
-            Op::DocumentStats(doc_stats) => ops::document_stats::run(session, &doc_stats, bounds)
-                .map(|answer| AnswerBody::DocumentStats(Box::new(answer))),
+            Op::DocumentStats(doc_stats) => {
+                let slot = session.resolve_document_grammar(
+                    &doc_stats.document_id,
+                    doc_stats.language.as_deref(),
+                    doc_stats.grammar_id.as_deref(),
+                )?;
+                ops::document_stats::run_slot(session, slot, &doc_stats, bounds)
+                    .map(|answer| (slot, AnswerBody::DocumentStats(Box::new(answer))))
+            }
             #[cfg(feature = "screen")]
             Op::Screen(screen) => {
-                ops::screen::run(session, &screen, bounds).map(AnswerBody::Screen)
+                let slot = session
+                    .resolve_grammar(screen.language.as_deref(), screen.grammar_id.as_deref())?;
+                ops::screen::run_slot(session, slot, &screen, bounds)
+                    .map(|body| (slot, AnswerBody::Screen(body)))
             }
             #[cfg(feature = "keyboard")]
             Op::KeyboardCostTable(keyboard) => ops::keyboard::answer(&keyboard)
-                .map(|answer| AnswerBody::KeyboardCostTable(Box::new(answer))),
+                .map(|answer| (0, AnswerBody::KeyboardCostTable(Box::new(answer)))),
             Op::Cancel(_) => unreachable!("answered above"),
         },
     );
     match outcome {
-        Ok(body) => answer(session, id, body),
+        Ok((slot, body)) => answer_for(session, slot, id, body),
         Err(error) => Response::Error(error.with_id(id)),
     }
 }
@@ -250,9 +303,13 @@ fn bounded<T>(
 }
 
 fn answer(session: &Session, id: String, body: AnswerBody) -> Response {
+    answer_for(session, 0, id, body)
+}
+
+fn answer_for(session: &Session, slot_idx: usize, id: String, body: AnswerBody) -> Response {
     Response::Result(Answer {
         id,
-        grammar_id: Some(session.grammar_id().to_string()),
+        grammar_id: Some(session.grammar_id_of(slot_idx).to_string()),
         config_hash: Some(session.config_hash().to_string()),
         body,
     })

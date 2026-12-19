@@ -39,6 +39,12 @@ pub struct ParseRequest {
     /// With `analyses`, add each reading's `morphSpans` (null where no sound span exists, with a typed reason per morph).
     #[serde(default)]
     pub morph_spans: bool,
+    /// Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+    #[serde(default)]
+    pub grammar_id: Option<String>,
 }
 
 impl OpRequest for ParseRequest {
@@ -231,7 +237,7 @@ pub struct ParseTiming {
 pub fn describe() -> Value {
     json!({
         // Hand-kept; describe_declares_the_parse_request_fields pins ruleTrace and traceDetails.
-        "request": ["id", "op", "word", "traceDetails", "ruleTrace", "ruleCosts", "analyses", "morphSpans"],
+        "request": ["id", "op", "word", "traceDetails", "ruleTrace", "ruleCosts", "analyses", "morphSpans", "language", "grammarId"],
         "defaultAnalyses": false,
         "defaultMorphSpans": false,
         "analyses": "true adds top-level analyses and unavailable members: the readings of a pangloss.parse-analysis row (docs/parse-analysis-format.md), the same values pangloss batch --analyses writes for the word, with no trace tree built. It cannot be combined with traceDetails, ruleTrace or ruleCosts",
@@ -343,17 +349,27 @@ pub(crate) fn run(
     request: ParseRequest,
     bounds: &Bounds,
 ) -> Result<ParseParts, ErrorBody> {
+    run_slot(session, 0, request, bounds)
+}
+
+pub(crate) fn run_slot(
+    session: &Session,
+    slot_idx: usize,
+    request: ParseRequest,
+    bounds: &Bounds,
+) -> Result<ParseParts, ErrorBody> {
     if bounds.is_cancelled() {
         return Ok(ParseParts::cancelled());
     }
-    let budget = session
-        .parse_morpher()
-        .bounded_word_budget(&bounds.run_bounds());
+    let morpher = session.parse_view_of(slot_idx).morpher;
+    let grammar = session.grammar_of(slot_idx);
+    let parse_opts = session.parse_options_of(slot_idx);
+    let budget = morpher.bounded_word_budget(&bounds.run_bounds());
     let render_err = |e: String| ErrorBody::new(ErrorCode::RenderFailed, e);
     let word = request.word.as_str();
     let rule_costs = request.rule_costs.top();
     let timing = |parse_ms: u64, render_ms: u64| {
-        session.timing_enabled().then_some(ParseTiming {
+        session.timing_enabled_of(slot_idx).then_some(ParseTiming {
             parse_ms,
             render_ms,
         })
@@ -361,26 +377,23 @@ pub(crate) fn run(
     if request.trace_details {
         let sink = pg_rules::trace::TreeTraceSink::with_failure_context();
         let started = Instant::now();
-        let stats = pg_rules::stats::StatsCollector::new(session.grammar());
+        let stats = pg_rules::stats::StatsCollector::new(grammar);
         let run = pg_parse::ParseRun::default()
             .trace(&sink)
             .stats(&stats)
             .budget(&budget);
-        let (mut outcome, _) =
-            session
-                .parse_morpher()
-                .parse_word_run(word, session.parse_options(), &run);
+        let (mut outcome, _) = morpher.parse_word_run(word, parse_opts, &run);
         let rows = stats.rows();
         let parse_ms = started.elapsed().as_millis() as u64;
         let rendered = rich_trace::render(
-            session.grammar(),
+            grammar,
             &sink,
             sink.root(),
             word,
             &outcome,
             &rows,
             started.elapsed(),
-            session.trace_metadata(),
+            session.trace_metadata_of(slot_idx),
             rule_costs,
         )
         .map_err(render_err)?;
@@ -400,15 +413,21 @@ pub(crate) fn run(
         });
     }
     if request.analyses {
-        return parse_readings(session, word, request.morph_spans, &budget, timing);
+        return parse_readings(
+            session,
+            slot_idx,
+            word,
+            request.morph_spans,
+            &budget,
+            timing,
+        );
     }
     let sink = pg_rules::trace::TreeTraceSink::new();
     let started = Instant::now();
     // The tree sink is the cost; without ruleTrace the parse runs on the no-op sink.
-    let opts = session.parse_options();
     let stats = rule_costs
         .is_some()
-        .then(|| pg_rules::stats::StatsCollector::new(session.grammar()));
+        .then(|| pg_rules::stats::StatsCollector::new(grammar));
     let trace = request
         .rule_trace
         .then_some(&sink as &dyn pg_rules::trace::TraceSink);
@@ -419,13 +438,13 @@ pub(crate) fn run(
     if let Some(stats) = stats.as_ref() {
         run = run.stats(stats);
     }
-    let (mut outcome, _) = session.parse_morpher().parse_word_run(word, opts, &run);
+    let (mut outcome, _) = morpher.parse_word_run(word, parse_opts, &run);
     let rows = stats.as_ref().map(|s| s.rows()).unwrap_or_default();
     let rule_costs = match rule_costs {
         Some(top_n) => Some(
             rich_trace::rule_costs_json(
-                session.grammar(),
-                session.identities(),
+                grammar,
+                session.identities_of(slot_idx),
                 &rows,
                 &outcome,
                 top_n,
@@ -437,18 +456,14 @@ pub(crate) fn run(
     let parse_ms = started.elapsed().as_millis() as u64;
     let render_started = Instant::now();
     let document = match sink.root().filter(|_| request.rule_trace) {
-        Some(root) => Document::Tree(crate::trace_render::render_json(
-            session.grammar(),
-            &sink,
-            root,
-        )),
+        Some(root) => Document::Tree(crate::trace_render::render_json(grammar, &sink, root)),
         None => Document::None,
     };
     Ok(ParseParts {
         status: status_of(&outcome, &budget),
         work_steps: outcome.work_steps,
         guessed: outcome.guessed,
-        head: signature_text(session, word, &outcome),
+        head: signature_text(session, slot_idx, word, &outcome),
         document,
         rule_costs,
         readings: None,
@@ -459,9 +474,14 @@ pub(crate) fn run(
 }
 
 /// The cold command's plain stdout for a word.
-fn signature_text(session: &Session, word: &str, outcome: &pg_parse::ParseOutcome) -> String {
+fn signature_text(
+    session: &Session,
+    slot_idx: usize,
+    word: &str,
+    outcome: &pg_parse::ParseOutcome,
+) -> String {
     let mut stdout = format!("{}\t{}\n", word, outcome.signature());
-    if session.guess() {
+    if session.guess_of(slot_idx) {
         stdout.push_str(&format!("guessed:\t{}\n", outcome.guessed));
     }
     stdout
@@ -470,25 +490,36 @@ fn signature_text(session: &Session, word: &str, outcome: &pg_parse::ParseOutcom
 /// An untraced parse with each reading projected as `batch --analyses` does; the text is the plain head.
 fn parse_readings(
     session: &Session,
+    slot_idx: usize,
     word: &str,
     morph_spans: bool,
     budget: &pg_rules::stratum::WordBudget,
     timing: impl Fn(u64, u64) -> Option<ParseTiming>,
 ) -> Result<ParseParts, ErrorBody> {
     let started = Instant::now();
-    let opts = session.parse_options().with_morph_spans(morph_spans);
+    let opts = session
+        .parse_options_of(slot_idx)
+        .with_morph_spans(morph_spans);
     let run = pg_parse::ParseRun::default().budget(budget);
-    let (mut outcome, reports) = session.parse_morpher().parse_word_run(word, &opts, &run);
+    let (mut outcome, reports) = session
+        .parse_view_of(slot_idx)
+        .morpher
+        .parse_word_run(word, &opts, &run);
     let parse_ms = started.elapsed().as_millis() as u64;
     let render_started = Instant::now();
-    let (analyses, unavailable) =
-        readings::project_readings(word, &outcome, session.grammar(), &reports, morph_spans);
+    let (analyses, unavailable) = readings::project_readings(
+        word,
+        &outcome,
+        session.grammar_of(slot_idx),
+        &reports,
+        morph_spans,
+    );
     let render_err = |e: serde_json::Error| ErrorBody::new(ErrorCode::RenderFailed, e.to_string());
     Ok(ParseParts {
         status: status_of(&outcome, budget),
         work_steps: outcome.work_steps,
         guessed: outcome.guessed,
-        head: signature_text(session, word, &outcome),
+        head: signature_text(session, slot_idx, word, &outcome),
         document: Document::None,
         rule_costs: None,
         readings: Some((

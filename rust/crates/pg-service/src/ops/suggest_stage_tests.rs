@@ -188,6 +188,7 @@ fn a_partial_shows_grammar_words_only_and_the_final_adds_the_vouched_ones() {
 fn search_of<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search<'a> {
     Search {
         session,
+        slot_idx: 0,
         bounds,
         language: None,
         screen: ScreenState::Absent,

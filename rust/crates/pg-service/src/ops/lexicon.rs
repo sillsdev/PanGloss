@@ -17,7 +17,7 @@ use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
 use crate::session::Session;
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 2] = ["document", "path"];
+const REQUEST_FIELDS: [&str; 4] = ["document", "path", "language", "grammarId"];
 const ERROR_CODES: [&str; 7] = [
     "bad_request",
     "lexicon_unavailable",
@@ -45,6 +45,12 @@ pub struct LexiconRequest {
     /// A file holding the same document as UTF-8 JSON: a regular file of at most 16 MiB, read when the request runs. A relative path resolves against the server's working directory.
     #[serde(default)]
     pub path: Option<String>,
+    /// Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+    #[serde(default)]
+    pub grammar_id: Option<String>,
 }
 
 impl OpRequest for LexiconRequest {
@@ -96,6 +102,9 @@ pub struct LexiconAnswer {
     pub truncated: bool,
     /// Content stamp of every session input (`ready.inputsStamp`) after this replacement.
     pub inputs_stamp: String,
+    /// Per-grammar `inputsStamp` when the session holds multiple grammars.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grammar_stamp: Option<String>,
 }
 
 /// The `interfaces.serveOps.lexicon` capability object.
@@ -106,7 +115,7 @@ pub fn describe() -> Value {
         "serveOnly": true,
         "request": REQUEST_FIELDS,
         "documentSchemaVersion": LEXICON_SCHEMA_VERSION,
-        "answer": ["revision", "changed", "exactMatch", "compatibleMigration", "inactiveEntries", "supersededEntries", "grammarFingerprint", "entryCount", "inactive", "truncated", "inputsStamp"],
+        "answer": ["revision", "changed", "exactMatch", "compatibleMigration", "inactiveEntries", "supersededEntries", "grammarFingerprint", "entryCount", "inactive", "truncated", "inputsStamp", "grammarStamp"],
         "inactive": ["id", "stem", "diagnostics"],
         "errors": ERROR_CODES,
         "limits": {"documentBytes": MAX_DOCUMENT_BYTES, "inactiveListed": MAX_INACTIVE_LISTED},
@@ -214,6 +223,7 @@ fn parse_document(value: Value) -> Result<LexiconDocument, ErrorBody> {
 /// Replaces the lexicon of `lexicon` with `document` through the import call every adapter shares, and so by its rules.
 fn replace(
     session: &Session,
+    slot_idx: usize,
     lexicon: &SuppliedLexiconRuntime,
     document: LexiconDocument,
     bounds: &Bounds,
@@ -235,11 +245,25 @@ fn replace(
             _ => None,
         })
         .collect();
-    let inputs_stamp = session.inputs_stamp(
-        bounds.marks(),
-        bounds.lists(),
-        snapshot.active_content_hash(),
-    );
+    let hashes: Vec<String> = (0..session.grammar_count())
+        .map(|i| {
+            if i == slot_idx {
+                snapshot.active_content_hash().to_string()
+            } else {
+                session.lexicon_content_hash_of(i)
+            }
+        })
+        .collect();
+    let hash_refs: Vec<&str> = hashes.iter().map(String::as_str).collect();
+    let inputs_stamp = session.inputs_stamp_with_hashes(bounds.marks(), bounds.lists(), &hash_refs);
+    let grammar_stamp = session.is_multi_grammar().then(|| {
+        session.grammar_stamp(
+            slot_idx,
+            bounds.marks(),
+            bounds.lists(),
+            snapshot.active_content_hash(),
+        )
+    });
     Ok(LexiconAnswer {
         report,
         grammar_fingerprint: lexicon.source_fingerprint().to_string(),
@@ -247,18 +271,20 @@ fn replace(
         truncated: inactive.len() > MAX_INACTIVE_LISTED,
         inactive: inactive.into_iter().take(MAX_INACTIVE_LISTED).collect(),
         inputs_stamp,
+        grammar_stamp,
     })
 }
 
-/// Answers one `lexicon` request.
-pub(crate) fn run(
+/// Answers one `lexicon` request for grammar slot `slot_idx`.
+pub(crate) fn run_slot(
     session: &Session,
+    slot_idx: usize,
     request: &LexiconRequest,
     bounds: &Bounds,
 ) -> Result<LexiconAnswer, ErrorBody> {
-    let lexicon = session.lexicon().map_err(unavailable)?;
+    let lexicon = session.lexicon_of(slot_idx).map_err(unavailable)?;
     let document = parse_document(read_document(request)?)?;
-    replace(session, lexicon, document, bounds)
+    replace(session, slot_idx, lexicon, document, bounds)
 }
 
 #[cfg(test)]

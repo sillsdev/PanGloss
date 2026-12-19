@@ -150,6 +150,87 @@ impl ScreenBuilds {
         }
     }
 
+    /// Warms `builds` sequentially on a single nice-10 background worker thread, avoiding concurrent N-grammar startup contention.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn prebuild_sequential(builds: Vec<Arc<Self>>) {
+        if builds.len() <= 1 {
+            if let Some(first) = builds.first() {
+                first.prebuild();
+            }
+            return;
+        }
+        let mut queued: Vec<Arc<Self>> = Vec::new();
+        for build in builds {
+            if build.closed.load(Ordering::Relaxed) {
+                continue;
+            }
+            let mut phase = lock(&build.screen.phase);
+            if !matches!(*phase, Phase::Idle) {
+                continue;
+            }
+            // Reserve every queued slot before spawning so `peek()` returns `Building` instead of spawning concurrently.
+            *phase = Phase::Building;
+            drop(phase);
+            queued.push(build);
+        }
+        if queued.is_empty() {
+            return;
+        }
+        let on_err: Vec<Arc<Self>> = queued.iter().map(Arc::clone).collect();
+        #[cfg(test)]
+        let spawned = if on_err[0].probe.refuse_spawn.swap(false, Ordering::SeqCst) {
+            Err(std::io::Error::other("test refusal"))
+        } else {
+            std::thread::Builder::new()
+                .name("pg-screen-build".into())
+                .stack_size(crate::WORKER_STACK_BYTES)
+                .spawn(move || {
+                    lower_priority();
+                    let mut iter = queued.into_iter();
+                    while let Some(build) = iter.next() {
+                        if build.closed.load(Ordering::Relaxed) {
+                            for rest in std::iter::once(build).chain(iter) {
+                                *lock(&rest.screen.phase) =
+                                    Phase::Stopped(InterruptReason::Cancelled);
+                                rest.screen.done.notify_all();
+                            }
+                            break;
+                        }
+                        build.build_slot();
+                    }
+                })
+        };
+        #[cfg(not(test))]
+        let spawned = std::thread::Builder::new()
+            .name("pg-screen-build".into())
+            .stack_size(crate::WORKER_STACK_BYTES)
+            .spawn(move || {
+                lower_priority();
+                let mut iter = queued.into_iter();
+                while let Some(build) = iter.next() {
+                    if build.closed.load(Ordering::Relaxed) {
+                        for rest in std::iter::once(build).chain(iter) {
+                            *lock(&rest.screen.phase) = Phase::Stopped(InterruptReason::Cancelled);
+                            rest.screen.done.notify_all();
+                        }
+                        break;
+                    }
+                    build.build_slot();
+                }
+            });
+        if let Err(e) = spawned {
+            let why = format!("could not start the screen build thread: {e}");
+            for build in on_err {
+                *lock(&build.prebuild_failure) = Some(why.clone());
+                *lock(&build.screen.phase) = Phase::Idle;
+                build.screen.done.notify_all();
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn prebuild_sequential(_builds: Vec<Arc<Self>>) {}
+
     /// The screen if built, `None` while a warm-up already under way builds it; never waits for that warm-up. A host that
     /// started no warm-up ([`ScreenBuilds::prebuild`]: the C ABI, a browser session, a test) builds here, as wasm always does,
     /// so the answer is `Used` or `Refused` and never `Building`: with nothing building, a later ask would find nothing new.

@@ -67,7 +67,7 @@ const STOP_REASONS: [StopReason; 6] = [
 /// What a segment is tested by: `engine` as rule application does (features), `identity` by exact segment and class membership.
 const SEGMENT_TESTS: [&str; 2] = ["engine", "identity"];
 const DEFAULT_SEGMENT_TEST: &str = "engine";
-const REQUEST_FIELDS: [&str; 11] = [
+const REQUEST_FIELDS: [&str; 13] = [
     "pattern",
     "words",
     "wordsFile",
@@ -79,6 +79,8 @@ const REQUEST_FIELDS: [&str; 11] = [
     "wordTimeoutMs",
     "segmentTest",
     "maxMemMib",
+    "language",
+    "grammarId",
 ];
 
 /// The `interfaces.serveOps.match` capability object; derived from the same constants the handler uses.
@@ -148,6 +150,12 @@ pub struct MatchRequest {
     /// `engine` (default) or `identity`.
     #[serde(default)]
     pub segment_test: Option<SegmentTest>,
+    /// Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+    #[serde(default)]
+    pub grammar_id: Option<String>,
 }
 
 /// A count request field's value: absent is `default`, else 1 to `hard`.
@@ -344,12 +352,13 @@ fn unknown_marker(marker: &str) -> ErrorBody {
 }
 
 /// Runs one `match` request; `Err` means it never ran, a limit is an `Ok` answer with `complete: false`.
-pub(crate) fn run(
+pub(crate) fn run_slot(
     session: &Session,
+    slot_idx: usize,
     request: &MatchRequest,
     bounds: &Bounds,
 ) -> Result<MatchAnswer, ErrorBody> {
-    let g = session.grammar();
+    let g = session.grammar_of(slot_idx);
     let marker = request.boundary_marker.as_deref();
     let extra_markers = &request.boundary_markers;
     let max_words = bounded(

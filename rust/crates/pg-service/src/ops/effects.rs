@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use web_time::Instant;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use pg_fst::work::WorkBudget;
 
@@ -25,15 +25,23 @@ use pg_snapshot::FwClass;
 use serde_json::{json, Value};
 
 use crate::bounds::{Bounds, DEFAULT_MAX_WORK, DEFAULT_WORD_TIMEOUT_MS, MAX_WORD_TIMEOUT_MS};
-use crate::envelope::{ErrorBody, ErrorCode, OpRequest};
+use crate::envelope::{ErrorBody, ErrorCode};
 use crate::ops::generate;
 use crate::session::Session;
 use crate::stop::StopReason;
 
+mod request;
+use request::ROOTS_PER_ENVIRONMENT_MAX;
+pub use request::{Edge, EffectsRequest, MorphemeRef};
 const VERSION: u32 = 1;
-const ROOTS_PER_ENVIRONMENT_MAX: usize = 50;
 const DEFAULT_ROOTS_PER_ENVIRONMENT: usize = 3;
-const REQUEST_FIELDS: [&str; 3] = ["morpheme", "edges", "rootsPerEnvironment"];
+const REQUEST_FIELDS: [&str; 5] = [
+    "morpheme",
+    "edges",
+    "rootsPerEnvironment",
+    "language",
+    "grammarId",
+];
 const ERROR_CODES: [&str; 6] = [
     "bad_request",
     "form_not_segmentable",
@@ -146,61 +154,7 @@ pub fn describe() -> Value {
     })
 }
 
-/// Which end of the morpheme a rule is read against.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub enum Edge {
-    Left,
-    Right,
-}
-
 const EDGE_ORDER: [Edge; 2] = [Edge::Left, Edge::Right];
-
-/// The morpheme to scan, addressed by its authored FieldWorks identity.
-#[derive(Debug, Clone, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct MorphemeRef {
-    /// The lexical entry's GUID in lowercase textual form.
-    pub entry_guid: String,
-    /// The morphosyntactic analysis's GUID in lowercase textual form.
-    pub msa_guid: String,
-    /// The compiled allomorph id `generate` reports; absent or `null` is every allomorph of the morpheme.
-    #[serde(default)]
-    pub allomorph_id: Option<u32>,
-}
-
-/// An `effects` request: which phonological rules can change one morpheme.
-#[derive(Debug, Clone, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct EffectsRequest {
-    pub morpheme: MorphemeRef,
-    /// Which edges to scan; absent is both. At least one when present.
-    #[serde(default)]
-    pub edges: Option<Vec<Edge>>,
-    /// Echoed in `limits` and used for nothing else yet; 1 to 50, default 3.
-    #[serde(default)]
-    pub roots_per_environment: Option<u64>,
-}
-
-impl OpRequest for EffectsRequest {
-    fn validate(&self) -> Result<(), String> {
-        if self.morpheme.entry_guid.is_empty() || self.morpheme.msa_guid.is_empty() {
-            return Err("\"morpheme\" needs string \"entryGuid\" and \"msaGuid\"".into());
-        }
-        if self.edges.as_ref().is_some_and(Vec::is_empty) {
-            return Err("\"edges\" must name at least one edge".into());
-        }
-        match self.roots_per_environment {
-            Some(n) if n < 1 || n as usize > ROOTS_PER_ENVIRONMENT_MAX => Err(format!(
-                "\"rootsPerEnvironment\" must be an integer from 1 to {ROOTS_PER_ENVIRONMENT_MAX}"
-            )),
-            _ => Ok(()),
-        }
-    }
-}
 
 /// Whether a rule can apply to the morpheme's form; never a claim that it cannot change it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -741,12 +695,13 @@ fn looks_like_guid(text: &str) -> bool {
 }
 
 /// Runs one `effects` request; `Err` means it never ran, a limit is an `Ok` answer with `complete: false`.
-pub(crate) fn run(
+pub(crate) fn run_slot(
     session: &Session,
+    slot_idx: usize,
     request: &EffectsRequest,
     bounds: &Bounds,
 ) -> Result<EffectsAnswer, ErrorBody> {
-    let g = session.grammar();
+    let g = session.grammar_of(slot_idx);
     let entry_guid = request.morpheme.entry_guid.as_str();
     let msa_guid = request.morpheme.msa_guid.as_str();
     let allomorph_filter = request.morpheme.allomorph_id;

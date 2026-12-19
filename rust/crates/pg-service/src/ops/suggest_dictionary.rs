@@ -154,6 +154,7 @@ pub(super) fn search_dictionary(
                 screened_out: 0,
                 candidates_made: 0,
                 weights: weights.used(),
+                screen: None,
             }
         };
     // A person's mark decides as `check` does: approved needs no fix, rejected gets fixes even if the pack accepts it.

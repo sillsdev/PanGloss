@@ -5,11 +5,11 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type ReadyType = "ready";
 /**
  * Script direction of a writing system.
  */
 export type Direction = "ltr" | "rtl";
+export type ReadyType = "ready";
 /**
  * One request: an `id` the answer echoes, then exactly one op with its own fields. An unknown field is a `bad_request`.
  */
@@ -21,9 +21,17 @@ export type Request =
        */
       analyses?: boolean;
       /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+       */
+      grammarId?: string | null;
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+       */
+      language?: string | null;
       /**
        * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
        */
@@ -75,9 +83,17 @@ export type Request =
        */
       attestedWordsFile?: string | null;
       /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+       */
+      grammarId?: string | null;
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+       */
+      language?: string | null;
       /**
        * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
        */
@@ -118,9 +134,17 @@ export type Request =
     }
   | {
       /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+       */
+      grammarId?: string | null;
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+       */
+      language?: string | null;
       /**
        * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
        */
@@ -150,9 +174,17 @@ export type Request =
        */
       boundaryMarkers?: string[];
       /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+       */
+      grammarId?: string | null;
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+       */
+      language?: string | null;
       /**
        * Most spans kept for one word, 1 to 100000; default 1000.
        */
@@ -202,9 +234,17 @@ export type Request =
        */
       edges?: Edge[] | null;
       /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+       */
+      grammarId?: string | null;
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+       */
+      language?: string | null;
       /**
        * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
        */
@@ -388,9 +428,17 @@ export type Request =
     }
   | {
       /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+       */
+      grammarId?: string | null;
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+       */
+      language?: string | null;
       /**
        * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
        */
@@ -436,9 +484,17 @@ export type Request =
        */
       documentId?: string | null;
       /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+       */
+      grammarId?: string | null;
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+       */
+      language?: string | null;
       /**
        * Proposals: most choices per word, at least 1; absent is every choice found, within the deadline.
        */
@@ -485,9 +541,17 @@ export type Request =
        */
       document?: LexiconDocument | null;
       /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+       */
+      grammarId?: string | null;
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+       */
+      language?: string | null;
       /**
        * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
        */
@@ -521,6 +585,10 @@ export type Request =
        */
       costTable?: CostTableWire | null;
       /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+       */
+      grammarId?: string | null;
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
@@ -528,6 +596,10 @@ export type Request =
        * Optional morpheme kind filter (`"root"`, `"prefix"`, `"suffix"`, `"infix"`, `"clitic"`, `"circumfix"`, `"affix"`).
        */
       kind?: MorphemeKind | null;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+       */
+      language?: string | null;
       /**
        * Maximum rows to return, 1 to 500; absent is 50.
        */
@@ -609,9 +681,17 @@ export type Request =
        */
       document?: MorphemeStats | null;
       /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+       */
+      grammarId?: string | null;
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+       */
+      language?: string | null;
       /**
        * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
        */
@@ -649,6 +729,10 @@ export type Request =
        */
       edits?: TextEditRequest[] | null;
       /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when opening a document in a multi-grammar session.
+       */
+      grammarId?: string | null;
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
@@ -656,6 +740,10 @@ export type Request =
        * Optional extra payload: `"stats"` returns the `pangloss.morpheme-stats/2` document in `stats`.
        */
       include?: DocumentStatsInclude | null;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when opening a document in a multi-grammar session.
+       */
+      language?: string | null;
       /**
        * Most new or pending distinct words to check in this call, 0 to 4096 (absent is 4096). `0` records additions as pending without parsing.
        */
@@ -713,9 +801,17 @@ export type Request =
     }
   | {
       /**
+       * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+       */
+      grammarId?: string | null;
+      /**
        * Echoed on the answer; the handle for any later cancel. Not empty.
        */
       id: string;
+      /**
+       * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+       */
+      language?: string | null;
       /**
        * Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.
        */
@@ -1001,6 +1097,10 @@ export type Status =
  */
 export type CoverageState = "complete" | "partial";
 /**
+ * Whether the candidate screen backed the search.
+ */
+export type ScreenState = "used" | "building" | "absent" | "refused" | "rootsSupplied" | "failed";
+/**
  * What one language's search came to.
  */
 export type SuggestStatus = "suggestions" | "none" | "accepted" | "ignored" | "unknown-language";
@@ -1008,10 +1108,6 @@ export type SuggestStatus = "suggestions" | "none" | "accepted" | "ignored" | "u
  * What kind of change a suggestion is.
  */
 export type SuggestionKind = "script" | "case" | "diacritic" | "edit";
-/**
- * Whether the candidate screen backed the search.
- */
-export type ScreenState = "used" | "building" | "absent" | "refused" | "rootsSupplied" | "failed";
 /**
  * Which side of the stem a template slot attaches on.
  */
@@ -1103,8 +1199,7 @@ export interface Ready {
    */
   capabilities: string[];
   /**
-   * A hash of the effective session options that change an answer: the limits, guess roots and
-   * redundant-deletion pruning. The same value is echoed on every result.
+   * A hash of the effective session options that change an answer. The same value is echoed on every result.
    */
   configHash: string;
   /**
@@ -1114,14 +1209,12 @@ export interface Ready {
     [k: string]: unknown;
   };
   /**
-   * The Hunspell packs this session holds, one per language, in load order; absent when it holds none. A language here has no grammar: each language has one spelling source.
+   * The Hunspell packs this session holds, one per language, in load order; absent when it holds none.
    */
   dictionaries?: DictionaryEntry[];
   engine: Engine;
   /**
-   * The loaded grammar's identity, `pg1:<semantic>:<writing systems>:<engine build>`: a hash of the data the
-   * parser uses (the semantic grammar and its writing-system definitions) and the engine build. A touch of the
-   * `.fwdata` file that changes no semantic field leaves it unchanged. Key caches on it, never on file bytes.
+   * The loaded primary grammar's identity, `pg1:<semantic>:<writing systems>:<engine build>`.
    */
   grammarId: string;
   /**
@@ -1129,11 +1222,15 @@ export interface Ready {
    */
   grammarIdParts: GrammarIdParts;
   /**
-   * Whether the grammar's script inventory (character-table segments and `exemplarCharacters`) holds at least one letter, so `check` can report `wrong-script` and `other-script`.
+   * All grammars held by this session in load order (`grammars[0]` is primary). Omitted when the session holds only one grammar.
+   */
+  grammars?: GrammarEntry[];
+  /**
+   * Whether the primary grammar's script inventory holds at least one letter.
    */
   hasScriptInventory: boolean;
   /**
-   * Opaque content stamp of every session input that `check` answers depend on (grammar, config, dictionaries, spelling marks, word lists and supplied lexicon).
+   * Opaque content stamp of every session input that `check` answers depend on.
    */
   inputsStamp: string;
   /**
@@ -1144,17 +1241,17 @@ export interface Ready {
   schema: string;
   schemaVersion: number;
   /**
-   * The spelling-marks documents the service holds, one per language, in the order given; absent when it holds none. They are no part of `grammarId` or `configHash`, so a host that caches final `check` answers keys on each `sourceSha256`.
+   * The spelling-marks documents the service holds, one per language, in the order given; absent when it holds none.
    */
   spellingMarks?: SpellingMarksEntry[];
   /**
-   * The `suggest` staging PanGloss recommends an app asks for, as `firstAnswerMs` and `timeoutMs`. Apps send these and hold no numbers of their own.
+   * The `suggest` staging PanGloss recommends an app asks for, as `firstAnswerMs` and `timeoutMs`.
    */
   suggestStaging: SuggestStaging;
   timing?: LoadTiming | null;
   type: ReadyType;
   /**
-   * The project's current vernacular and analysis writing systems, for display. Not part of `grammarId`.
+   * The primary project's current vernacular and analysis writing systems, for display. Not part of `grammarId`.
    */
   writingSystems?: WritingSystems | null;
 }
@@ -1208,6 +1305,62 @@ export interface GrammarIdParts {
   writingSystems: string;
 }
 /**
+ * One grammar resident in a multi-grammar session (`ready.grammars[]`).
+ */
+export interface GrammarEntry {
+  /**
+   * Per-grammar `configHash`.
+   */
+  configHash: string;
+  /**
+   * True on the primary grammar (`grammars[0]`).
+   */
+  default?: boolean | null;
+  diagnostics: unknown;
+  /**
+   * `pg1:<semantic>:<writingSystems>:<engineBuild>`.
+   */
+  grammarId: string;
+  grammarIdParts: GrammarIdParts;
+  hasScriptInventory: boolean;
+  /**
+   * Per-grammar `inputsStamp` covering this grammar, its lexicon, and its spelling marks / word lists.
+   */
+  inputsStamp: string;
+  /**
+   * Ordered language tags bound to this grammar (explicit `--grammar` tag or project vernacular writing systems).
+   */
+  languages?: string[];
+  timing?: LoadTiming | null;
+  /**
+   * This grammar's writing systems, if any.
+   */
+  writingSystems?: WritingSystems | null;
+}
+/**
+ * Wall-clock milliseconds the loader spent, shown in `ready` and per answer only under `--timing`.
+ */
+export interface LoadTiming {
+  compileMs: number;
+  importMs: number;
+}
+/**
+ * The project's writing systems in project order, the first of each list marked `default`.
+ */
+export interface WritingSystems {
+  analysis: WritingSystemEntry[];
+  vernacular: WritingSystemEntry[];
+}
+/**
+ * One writing system; `direction` and `defaultFont` are absent for a tag with no LDML.
+ */
+export interface WritingSystemEntry {
+  default?: boolean | null;
+  defaultFont?: string | null;
+  direction?: Direction | null;
+  tag: string;
+}
+/**
  * Per-word bounds. On a [`Session`](crate::Session) they are the ceilings the adapter's flags set; on a request they
  * narrow those ceilings for that request. Every field is optional; absent means that bound is off (a session) or
  * unchanged (a request).
@@ -1257,29 +1410,6 @@ export interface SpellingMarksEntry {
 export interface SuggestStaging {
   firstAnswerMs: number;
   timeoutMs: number;
-}
-/**
- * Wall-clock milliseconds the loader spent, shown in `ready` and per answer only under `--timing`.
- */
-export interface LoadTiming {
-  compileMs: number;
-  importMs: number;
-}
-/**
- * The project's writing systems in project order, the first of each list marked `default`.
- */
-export interface WritingSystems {
-  analysis: WritingSystemEntry[];
-  vernacular: WritingSystemEntry[];
-}
-/**
- * One writing system; `direction` and `defaultFont` are absent for a tag with no LDML.
- */
-export interface WritingSystemEntry {
-  default?: boolean | null;
-  defaultFont?: string | null;
-  direction?: Direction | null;
-  tag: string;
 }
 /**
  * The morpheme to scan, addressed by its authored FieldWorks identity.
@@ -2288,6 +2418,10 @@ export interface SuggestGroup {
    */
   maxEditsApplied: number;
   /**
+   * Per-group screen state, emitted when the session holds multiple grammars (`N > 1`). Omitted when `N == 1`.
+   */
+  screen?: ScreenState | null;
+  /**
    * Candidates the screen proved unparsable; 0 on a build without it.
    */
   screenedOut: number;
@@ -2635,6 +2769,10 @@ export interface LexiconAnswer {
    */
   grammarFingerprint: string;
   /**
+   * Per-grammar `inputsStamp` when the session holds multiple grammars.
+   */
+  grammarStamp?: string | null;
+  /**
    * The entries of `inactiveEntries` with their stem and why, at most 100, in entry-id order.
    */
   inactive: InactiveEntry[];
@@ -2723,6 +2861,10 @@ export interface WordListsAnswer {
    * False when the language already held exactly these lists (or none, for an empty document).
    */
   changed: boolean;
+  /**
+   * Per-grammar `inputsStamp` when the session holds multiple grammars and the lists bind to a grammar slot.
+   */
+  grammarStamp?: string | null;
   ignored: number;
   /**
    * Content stamp of every session input (`ready.inputsStamp`) after this replacement.

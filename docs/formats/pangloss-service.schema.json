@@ -2015,6 +2015,74 @@
       ],
       "type": "object"
     },
+    "GrammarEntry": {
+      "description": "One grammar resident in a multi-grammar session (`ready.grammars[]`).",
+      "properties": {
+        "configHash": {
+          "description": "Per-grammar `configHash`.",
+          "type": "string"
+        },
+        "default": {
+          "description": "True on the primary grammar (`grammars[0]`).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "diagnostics": true,
+        "grammarId": {
+          "description": "`pg1:<semantic>:<writingSystems>:<engineBuild>`.",
+          "type": "string"
+        },
+        "grammarIdParts": {
+          "$ref": "#/definitions/GrammarIdParts"
+        },
+        "hasScriptInventory": {
+          "type": "boolean"
+        },
+        "inputsStamp": {
+          "description": "Per-grammar `inputsStamp` covering this grammar, its lexicon, and its spelling marks / word lists.",
+          "type": "string"
+        },
+        "languages": {
+          "description": "Ordered language tags bound to this grammar (explicit `--grammar` tag or project vernacular writing systems).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "timing": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LoadTiming"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "writingSystems": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/WritingSystems"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "This grammar's writing systems, if any."
+        }
+      },
+      "required": [
+        "grammarId",
+        "grammarIdParts",
+        "configHash",
+        "inputsStamp",
+        "hasScriptInventory",
+        "diagnostics"
+      ],
+      "type": "object"
+    },
     "GrammarFeatureAbbreviation": {
       "description": "One inflectional feature abbreviation used by the grammar, mapped onto the standard Leipzig set.",
       "properties": {
@@ -2294,6 +2362,13 @@
         "grammarFingerprint": {
           "description": "The `sourceGrammarFingerprint` a LexiconDocument for this session's grammar carries; a document saved with it loads back with `exactMatch` true.",
           "type": "string"
+        },
+        "grammarStamp": {
+          "description": "Per-grammar `inputsStamp` when the session holds multiple grammars.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "inactive": {
           "description": "The entries of `inactiveEntries` with their stem and why, at most 100, in entry-id order.",
@@ -3460,14 +3535,14 @@
           "type": "array"
         },
         "configHash": {
-          "description": "A hash of the effective session options that change an answer: the limits, guess roots and\nredundant-deletion pruning. The same value is echoed on every result.",
+          "description": "A hash of the effective session options that change an answer. The same value is echoed on every result.",
           "type": "string"
         },
         "diagnostics": {
           "description": "The load's diagnostics, `pangloss.diagnostics`."
         },
         "dictionaries": {
-          "description": "The Hunspell packs this session holds, one per language, in load order; absent when it holds none. A language here has no grammar: each language has one spelling source.",
+          "description": "The Hunspell packs this session holds, one per language, in load order; absent when it holds none.",
           "items": {
             "$ref": "#/definitions/DictionaryEntry"
           },
@@ -3477,7 +3552,7 @@
           "$ref": "#/definitions/Engine"
         },
         "grammarId": {
-          "description": "The loaded grammar's identity, `pg1:<semantic>:<writing systems>:<engine build>`: a hash of the data the\nparser uses (the semantic grammar and its writing-system definitions) and the engine build. A touch of the\n`.fwdata` file that changes no semantic field leaves it unchanged. Key caches on it, never on file bytes.",
+          "description": "The loaded primary grammar's identity, `pg1:<semantic>:<writing systems>:<engine build>`.",
           "type": "string"
         },
         "grammarIdParts": {
@@ -3488,12 +3563,19 @@
           ],
           "description": "The three parts of `grammarId`, so a host can tell which one changed."
         },
+        "grammars": {
+          "description": "All grammars held by this session in load order (`grammars[0]` is primary). Omitted when the session holds only one grammar.",
+          "items": {
+            "$ref": "#/definitions/GrammarEntry"
+          },
+          "type": "array"
+        },
         "hasScriptInventory": {
-          "description": "Whether the grammar's script inventory (character-table segments and `exemplarCharacters`) holds at least one letter, so `check` can report `wrong-script` and `other-script`.",
+          "description": "Whether the primary grammar's script inventory holds at least one letter.",
           "type": "boolean"
         },
         "inputsStamp": {
-          "description": "Opaque content stamp of every session input that `check` answers depend on (grammar, config, dictionaries, spelling marks, word lists and supplied lexicon).",
+          "description": "Opaque content stamp of every session input that `check` answers depend on.",
           "type": "string"
         },
         "limits": {
@@ -3518,7 +3600,7 @@
           "type": "integer"
         },
         "spellingMarks": {
-          "description": "The spelling-marks documents the service holds, one per language, in the order given; absent when it holds none. They are no part of `grammarId` or `configHash`, so a host that caches final `check` answers keys on each `sourceSha256`.",
+          "description": "The spelling-marks documents the service holds, one per language, in the order given; absent when it holds none.",
           "items": {
             "$ref": "#/definitions/SpellingMarksEntry"
           },
@@ -3530,7 +3612,7 @@
               "$ref": "#/definitions/SuggestStaging"
             }
           ],
-          "description": "The `suggest` staging PanGloss recommends an app asks for, as `firstAnswerMs` and `timeoutMs`. Apps send these and hold no numbers of their own."
+          "description": "The `suggest` staging PanGloss recommends an app asks for, as `firstAnswerMs` and `timeoutMs`."
         },
         "timing": {
           "anyOf": [
@@ -3554,7 +3636,7 @@
               "type": "null"
             }
           ],
-          "description": "The project's current vernacular and analysis writing systems, for display. Not part of `grammarId`."
+          "description": "The primary project's current vernacular and analysis writing systems, for display. Not part of `grammarId`."
         }
       },
       "required": [
@@ -3593,9 +3675,25 @@
               "description": "Add `analyses` and `unavailable`: the readings of a `pangloss.parse-analysis` row, with no trace tree built.\nCannot be combined with `traceDetails`, `ruleTrace` or `ruleCosts`.",
               "type": "boolean"
             },
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "maxMemMib": {
               "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
@@ -3700,9 +3798,25 @@
                 "null"
               ]
             },
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "maxMemMib": {
               "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
@@ -3782,11 +3896,27 @@
         },
         {
           "additionalProperties": false,
-          "description": "An `inventory` request: it takes no fields of its own; the envelope's `limits` bound it.",
+          "description": "An `inventory` request: optionally targets a grammar in a multi-grammar session; the envelope's `limits` bound it.",
           "properties": {
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "maxMemMib": {
               "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
@@ -3855,9 +3985,25 @@
               },
               "type": "array"
             },
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "maxMatchesPerWord": {
               "default": null,
@@ -3976,9 +4122,25 @@
                 "null"
               ]
             },
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "maxMemMib": {
               "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
@@ -4418,9 +4580,25 @@
           "additionalProperties": false,
           "description": "A `templates` request: optionally filter inflectional templates to those applicable to `pos` (including inherited templates).",
           "properties": {
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "maxMemMib": {
               "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
@@ -4523,9 +4701,25 @@
                 "null"
               ]
             },
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "limit": {
               "default": null,
@@ -4637,9 +4831,25 @@
               "default": null,
               "description": "The whole LexiconDocument (`schemaVersion` 2), inline. Its fields are read by the op, not by the request, so a\ndocument of another schema version is `lexicon_schema_unsupported` and not a `bad_request`."
             },
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "maxMemMib": {
               "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
@@ -4720,6 +4930,14 @@
               "default": null,
               "description": "Optional `pangloss.costTable/1` weighting fuzzy edits; absent prices every edit at 1.0."
             },
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
@@ -4735,6 +4953,14 @@
               ],
               "default": null,
               "description": "Optional morpheme kind filter (`\"root\"`, `\"prefix\"`, `\"suffix\"`, `\"infix\"`, `\"clitic\"`, `\"circumfix\"`, `\"affix\"`)."
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "limit": {
               "default": null,
@@ -4917,9 +5143,25 @@
               "default": null,
               "description": "The whole `pangloss.morpheme-stats/2` document, inline (`docs/formats/morpheme-stats.md`). Its `inventoryDigest` must be this grammar's, or the request is refused with `reason` `inventory_digest` and nothing changes."
             },
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "maxMemMib": {
               "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
@@ -5002,6 +5244,14 @@
                 "null"
               ]
             },
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when opening a document in a multi-grammar session.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
@@ -5016,6 +5266,14 @@
                 }
               ],
               "description": "Optional extra payload: `\"stats\"` returns the `pangloss.morpheme-stats/2` document in `stats`."
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when opening a document in a multi-grammar session.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "maxChecks": {
               "default": null,
@@ -5147,9 +5405,25 @@
           "additionalProperties": false,
           "description": "A `screen` request: the wordforms, and queries to answer beside each one's outcome.",
           "properties": {
+            "grammarId": {
+              "default": null,
+              "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
+            },
+            "language": {
+              "default": null,
+              "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "maxMemMib": {
               "description": "Most retained memory in MiB this request may use, at most the session's `ready.limits.memMib`.",
@@ -6869,6 +7143,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "screen": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ScreenState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Per-group screen state, emitted when the session holds multiple grammars (`N > 1`). Omitted when `N == 1`."
+        },
         "screenedOut": {
           "description": "Candidates the screen proved unparsable; 0 on a build without it.",
           "format": "uint64",
@@ -7437,6 +7722,13 @@
         "changed": {
           "description": "False when the language already held exactly these lists (or none, for an empty document).",
           "type": "boolean"
+        },
+        "grammarStamp": {
+          "description": "Per-grammar `inputsStamp` when the session holds multiple grammars and the lists bind to a grammar slot.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "ignored": {
           "format": "uint",

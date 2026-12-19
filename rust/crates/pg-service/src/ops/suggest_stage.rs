@@ -242,6 +242,7 @@ impl Search<'_> {
             screened_out: self.screened_out,
             candidates_made: self.made,
             weights: self.weights.used(),
+            screen: self.session.is_multi_grammar().then_some(self.screen),
         }
     }
 
@@ -258,14 +259,23 @@ pub(super) fn key_of(
     session: &Session,
     request: &SuggestRequest,
     bounds: &Bounds,
-    training: u64,
+    training_key: u64,
+    slot_revisions: Vec<(usize, pg_lexicon::Revision)>,
     weights: &crate::suggest_weights::Weights,
 ) -> SuggestKey {
     use unicode_normalization::UnicodeNormalization;
+    let primary_revision = slot_revisions
+        .first()
+        .map_or_else(|| session.lexicon_revision_of(0), |(_, r)| r.clone());
     SuggestKey {
         grammar_id: session.grammar_id().to_string(),
         config_hash: session.config_hash().to_string(),
-        revision: session.parse_view().revision,
+        revision: primary_revision,
+        slot_revisions: if session.is_multi_grammar() {
+            slot_revisions
+        } else {
+            Vec::new()
+        },
         word: request.word.nfd().collect(),
         languages: request.languages.clone(),
         max_suggestions: request
@@ -278,7 +288,7 @@ pub(super) fn key_of(
             .map(|table| format!("{}@{}", table.id, table.version)),
         max_cost_bits: request.max_cost.map(f64::to_bits),
         max_candidates: request.max_candidates,
-        training,
+        training: training_key,
         weights: weights.identity(),
         marks: bounds
             .marks()
@@ -292,20 +302,18 @@ pub(super) fn key_of(
 
 /// Whether a fresh search would repeat `answer`: every group finished with no limit noted and no screen build is still running.
 pub(super) fn cacheable(answer: &SuggestAnswer) -> bool {
+    let screen_ok = |s: Option<ScreenState>| match s {
+        None
+        | Some(
+            ScreenState::Used | ScreenState::Refused | ScreenState::Absent | ScreenState::Failed,
+        ) => true,
+        Some(ScreenState::Building | ScreenState::RootsSupplied) => false,
+    };
     answer
         .results
         .iter()
-        .all(|group| group.complete && group.limits.is_empty())
-        && match answer.screen {
-            None
-            | Some(
-                ScreenState::Used
-                | ScreenState::Refused
-                | ScreenState::Absent
-                | ScreenState::Failed,
-            ) => true,
-            Some(ScreenState::Building | ScreenState::RootsSupplied) => false,
-        }
+        .all(|group| group.complete && group.limits.is_empty() && screen_ok(group.screen))
+        && screen_ok(answer.screen)
 }
 
 /// The cached answer for `key`, as this request's final frame.

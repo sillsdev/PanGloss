@@ -29,7 +29,7 @@ use crate::session::Session;
 use crate::StopReason;
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 10] = [
+const REQUEST_FIELDS: [&str; 12] = [
     "words",
     "limit",
     "word",
@@ -40,6 +40,8 @@ const REQUEST_FIELDS: [&str; 10] = [
     "detail",
     "detailStems",
     "detailLimit",
+    "language",
+    "grammarId",
 ];
 const ERROR_CODES: [&str; 3] = ["bad_request", "lexicon_unavailable", "internal"];
 /// Most words one proposals request carries; a server bound, not a request field.
@@ -82,6 +84,12 @@ pub struct StemsRequest {
     /// Proposals with `detail: true`: how many top choices per word receive `detail`, 1 to 50; absent is 5. Exclusive with `detailStems`.
     #[serde(default)]
     pub detail_limit: Option<usize>,
+    /// Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+    #[serde(default)]
+    pub grammar_id: Option<String>,
 }
 
 impl OpRequest for StemsRequest {
@@ -389,7 +397,7 @@ pub fn describe() -> Value {
         "request": REQUEST_FIELDS,
         "batch": "results",
         "statuses": ["choices", "none", "accepted"],
-        "reasons": ["already_parses", "document_unknown"],
+        "reasons": ["already_parses", "document_unknown", "document_wrong_grammar"],
         "choice": {
             "fields": CHOICE_FIELDS,
             "class": CLASS_FIELDS,
@@ -518,11 +526,10 @@ struct ParsedStem {
 
 /// The reading as the wire writes it: each affix by its authored morpheme key; the stem is the root. Returns an error for a morpheme with no key.
 fn stem_parse(
-    session: &Session,
+    grammar: &pg_grammar::model::Grammar,
     stem: &str,
     analysis: &WordAnalysis,
 ) -> Result<ParsedStem, ErrorBody> {
-    let grammar = session.grammar();
     let root_index = u32::try_from(analysis.root_morpheme_index).ok();
     let mut morphemes: Vec<String> = Vec::with_capacity(analysis.morpheme_ids.len());
     let mut non_root: Vec<(String, u32)> = Vec::new();
@@ -611,7 +618,7 @@ struct Ranked {
 
 /// A reading's stem and class: a wildcard root's stem and class, or an authored lexical pattern's guess in the exact class of the pattern's entry when the catalog holds that class. A guess from a pattern whose class the catalog lacks gives none: every wildcard of its part of speech covers the stem.
 fn stem_and_class<'a>(
-    session: &Session,
+    grammar: &pg_grammar::model::Grammar,
     lexicon: &'a pg_lexicon::SuppliedLexiconRuntime,
     analysis: &WordAnalysis,
 ) -> Option<(String, &'a ClassSignature)> {
@@ -623,7 +630,6 @@ fn stem_and_class<'a>(
         .guessed_string
         .as_deref()
         .filter(|t| !t.is_empty())?;
-    let grammar = session.grammar();
     let pattern = analysis.guessed_pattern?;
     let entry = grammar
         .entries
@@ -634,7 +640,7 @@ fn stem_and_class<'a>(
 }
 
 fn propose(
-    session: &Session,
+    grammar: &pg_grammar::model::Grammar,
     lexicon: &SuppliedLexiconRuntime,
     run: &mut Run<'_>,
     (word, form): (&str, CaseForm),
@@ -695,13 +701,13 @@ fn propose(
     // One choice per stem and class: the reading with the fewest morphemes.
     let mut best: HashMap<(String, SignatureId), Ranked> = HashMap::new();
     for analysis in &outcome.structured {
-        let Some((stem, class)) = stem_and_class(session, lexicon, analysis) else {
+        let Some((stem, class)) = stem_and_class(grammar, lexicon, analysis) else {
             continue;
         };
-        if !writable(session.grammar(), &stem) {
+        if !writable(grammar, &stem) {
             continue;
         }
-        let parsed = stem_parse(session, &stem, analysis)?;
+        let parsed = stem_parse(grammar, &stem, analysis)?;
         let key = (stem.clone(), class.id.clone());
         if best
             .get(&key)
@@ -713,7 +719,7 @@ fn propose(
             key,
             Ranked {
                 stem: stem.nfc().collect(),
-                class: StemClass::new(session.grammar(), class.clone()),
+                class: StemClass::new(grammar, class.clone()),
                 parse: parsed.parse,
                 non_root: parsed.non_root,
             },
@@ -799,7 +805,7 @@ fn preview_error(error: pg_lexicon::StructuredError) -> ErrorBody {
 }
 
 fn preview(
-    session: &Session,
+    grammar: &pg_grammar::model::Grammar,
     lexicon: &SuppliedLexiconRuntime,
     run: &mut Run<'_>,
     word: &str,
@@ -831,10 +837,7 @@ fn preview(
             .into_iter()
             .map(|parse| StemChoice {
                 stem: stem.nfc().collect(),
-                classes: vec![StemClass::new(
-                    session.grammar(),
-                    resolved.signature.clone(),
-                )],
+                classes: vec![StemClass::new(grammar, resolved.signature.clone())],
                 parse,
                 detail: None,
             })
@@ -844,7 +847,7 @@ fn preview(
         limits: run.limits.clone(),
         classes_not_tried: None,
     };
-    if stem.is_empty() || pg_lexicon::validate_shape(session.grammar(), &stem).is_err() {
+    if stem.is_empty() || pg_lexicon::validate_shape(grammar, &stem).is_err() {
         // A stem the orthography cannot write is a stem that does not parse the word, not a broken request.
         run.note(limit_code(pg_analyzer::LimitReason::InvalidShape));
         return Ok((answer(run, None), Vec::new()));
@@ -868,7 +871,7 @@ fn preview(
         .filter(|analysis| {
             preview_choice(analysis).is_some_and(|(s, used)| s == stem && used == id)
         })
-        .map(|analysis| stem_parse(session, &stem, analysis))
+        .map(|analysis| stem_parse(grammar, &stem, analysis))
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .min_by_key(|parsed| parsed.parse.morphemes.len());
@@ -879,17 +882,18 @@ fn preview(
     Ok((answer(run, parse), non_root))
 }
 
-/// Answers one `stems` request.
-pub(crate) fn run(
+/// Answers one `stems` request for grammar slot `slot_idx`.
+pub(crate) fn run_slot(
     session: &Session,
+    slot_idx: usize,
     request: &StemsRequest,
     bounds: &Bounds,
 ) -> Result<StemsBody, ErrorBody> {
     let doc_weight = crate::suggest_weights::Weights::Shipped
-        .for_language(session.check_language())
+        .for_language(session.check_language_of(slot_idx))
         .frequency
         .document_weight;
-    run_with_document_weight(session, request, bounds, doc_weight)
+    run_slot_with_document_weight(session, slot_idx, request, bounds, doc_weight)
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -899,14 +903,32 @@ pub(crate) fn run_with_document_weight(
     bounds: &Bounds,
     doc_weight: f64,
 ) -> Result<StemsBody, ErrorBody> {
+    run_slot_with_document_weight(session, 0, request, bounds, doc_weight)
+}
+
+fn run_slot_with_document_weight(
+    session: &Session,
+    slot_idx: usize,
+    request: &StemsRequest,
+    bounds: &Bounds,
+    doc_weight: f64,
+) -> Result<StemsBody, ErrorBody> {
+    let grammar = session.grammar_of(slot_idx);
     let doc_probs = match &request.document_id {
         Some(doc_id) => {
-            let docs = session
+            let mut docs = session
                 .documents()
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            docs.class_probabilities(doc_id, session, doc_weight > 0.0)
-                .map_err(|e| super::document_stats::rank_document_error("stems", e))?
+            docs.class_probabilities(doc_id, session, slot_idx, doc_weight > 0.0)
+                .map_err(|e| match &e {
+                    crate::morpheme_stats::LiveError::WrongGrammar { owner_slot, .. } => {
+                        let gid = session.grammar_id_of(*owner_slot).to_string();
+                        super::document_stats::rank_document_error("stems", e)
+                            .with_field("grammarId", gid)
+                    }
+                    _ => super::document_stats::rank_document_error("stems", e),
+                })?
         }
         None => None,
     };
@@ -920,17 +942,17 @@ pub(crate) fn run_with_document_weight(
         limits: Vec::new(),
     };
     // A grammar that cannot hold a lexicon is refused before any parse is spent on it.
-    let lexicon = session.lexicon().map_err(lexicon_error)?;
-    let morpher = session.parse_view().morpher;
+    let lexicon = session.lexicon_of(slot_idx).map_err(lexicon_error)?;
+    let morpher = session.parse_view_of(slot_idx).morpher;
     if let (Some(word), Some(stem), Some(class)) = (&request.word, &request.stem, &request.class) {
         let mut run = new_run();
         let nfd: String = word.nfd().collect();
         let (word, form) = searched_form(&mut run, &morpher, &nfd);
         let (mut answer, mut used_morphemes) =
-            preview(session, lexicon, &mut run, &word, form, stem, class)?;
+            preview(grammar, lexicon, &mut run, &word, form, stem, class)?;
         if request.detail && !answer.choices.is_empty() && run.request_ended().is_none() {
             stems_detail::populate_detail(
-                session.grammar(),
+                grammar,
                 lexicon,
                 &morpher,
                 &mut run,
@@ -944,7 +966,7 @@ pub(crate) fn run_with_document_weight(
             }
         }
         let class_info = class_info_of(lexicon, std::slice::from_ref(&answer));
-        let morpheme_info = morpheme_info_of(session.grammar(), used_morphemes);
+        let morpheme_info = morpheme_info_of(grammar, used_morphemes);
         return Ok(StemsBody::Preview(StemsPreview {
             answer,
             class_info,
@@ -976,7 +998,7 @@ pub(crate) fn run_with_document_weight(
         let nfd: String = text.nfd().collect();
         let (word, form) = searched_form(&mut run, &morpher, &nfd);
         let (mut answer, mut answer_morphemes) = propose(
-            session,
+            grammar,
             lexicon,
             &mut run,
             (&word, form),
@@ -989,7 +1011,7 @@ pub(crate) fn run_with_document_weight(
                 None => DetailTarget::Top(request.detail_limit.unwrap_or(DEFAULT_DETAIL_LIMIT)),
             };
             stems_detail::populate_detail(
-                session.grammar(),
+                grammar,
                 lexicon,
                 &morpher,
                 &mut run,
@@ -1018,7 +1040,7 @@ pub(crate) fn run_with_document_weight(
         used_morphemes.extend(answer_morphemes);
     }
     let class_info = class_info_of(lexicon, &results);
-    let morpheme_info = morpheme_info_of(session.grammar(), used_morphemes);
+    let morpheme_info = morpheme_info_of(grammar, used_morphemes);
     Ok(StemsBody::Proposals(StemsBatch {
         results,
         complete: stop.is_none(),
@@ -1383,7 +1405,7 @@ mod tests {
                 .collect()
         };
 
-        let base_classes = classes_of(super::run(&session, &req_plain, &bounds).unwrap());
+        let base_classes = classes_of(super::run_slot(&session, 0, &req_plain, &bounds).unwrap());
         assert_eq!(base_classes.len(), 2, "{base_classes:?}");
         let second_pos = base_classes[1].clone();
         let doc_text = if second_pos == "N" { "ga gad" } else { "gd" };
@@ -1409,7 +1431,7 @@ mod tests {
             serde_json::from_value(json!({"words": ["da"], "documentId": "doc1"})).unwrap();
         // With w=0.0 (default), class order is unchanged.
         assert_eq!(
-            classes_of(super::run(&session, &req_doc, &bounds).unwrap()),
+            classes_of(super::run_slot(&session, 0, &req_doc, &bounds).unwrap()),
             base_classes
         );
         // With w=1.0, the class observed in the open document ranks first.

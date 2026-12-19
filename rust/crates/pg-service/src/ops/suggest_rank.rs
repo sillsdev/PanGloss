@@ -14,15 +14,16 @@ pub(super) struct CountRanker<'a> {
 }
 
 impl<'a> CountRanker<'a> {
-    pub(super) fn new(
+    pub(super) fn new_for_slot(
         session: &Session,
+        slot_idx: usize,
         training: Option<&'a Training>,
         doc: Option<&'a LiveShape>,
     ) -> Option<Self> {
         let mapper = training
             .map(Training::mapper)
             .or_else(|| doc.map(LiveShape::mapper))?;
-        let added = mapper.added_roots(session);
+        let added = mapper.added_roots_of(session, slot_idx);
         Some(Self {
             training,
             doc,

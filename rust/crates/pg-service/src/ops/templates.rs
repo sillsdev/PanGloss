@@ -20,7 +20,14 @@ use crate::ops::stems::affix_allomorph_display;
 use crate::session::Session;
 
 const VERSION: u32 = 1;
-const REQUEST_FIELDS: [&str; 4] = ["pos", "maxWork", "wordTimeoutMs", "maxMemMib"];
+const REQUEST_FIELDS: [&str; 6] = [
+    "pos",
+    "language",
+    "grammarId",
+    "maxWork",
+    "wordTimeoutMs",
+    "maxMemMib",
+];
 const ERROR_CODES: [&str; 2] = ["bad_request", "internal"];
 
 /// A `templates` request: optionally filter inflectional templates to those applicable to `pos` (including inherited templates).
@@ -31,6 +38,12 @@ pub struct TemplatesRequest {
     /// Part of speech to query (FieldWorks GUID, abbreviation, or name, case-insensitively). Omit or send `null` for all inflectional templates.
     #[serde(default)]
     pub pos: Option<String>,
+    /// Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
+    #[serde(default)]
+    pub grammar_id: Option<String>,
 }
 
 impl OpRequest for TemplatesRequest {
@@ -353,12 +366,13 @@ fn slot_zone(zone: TemplateSlotZone) -> SlotZone {
 }
 
 /// Answers one `templates` request.
-pub(crate) fn run(
+pub(crate) fn run_slot(
     session: &Session,
+    slot_idx: usize,
     request: &TemplatesRequest,
     _bounds: &Bounds,
 ) -> Result<TemplatesAnswer, ErrorBody> {
-    let grammar = session.grammar();
+    let grammar = session.grammar_of(slot_idx);
     let resolved = request
         .pos
         .as_deref()

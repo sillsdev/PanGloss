@@ -17,6 +17,8 @@ pub struct SuggestKey {
     pub grammar_id: String,
     pub config_hash: String,
     pub revision: Revision,
+    /// Per-slot lexicon revisions for grammar groups queried in a multi-grammar session.
+    pub slot_revisions: Vec<(usize, Revision)>,
     pub word: String,
     pub languages: Option<Vec<String>>,
     pub max_suggestions: u64,
@@ -66,7 +68,27 @@ impl SuggestCache {
     }
 
     pub fn insert(&mut self, key: SuggestKey, answer: Arc<SuggestAnswer>) {
-        if self
+        if !key.slot_revisions.is_empty() {
+            let mut freed = 0usize;
+            self.entries.retain(|existing, entry| {
+                let stale = key.slot_revisions.iter().any(|(slot, rev)| {
+                    existing
+                        .slot_revisions
+                        .iter()
+                        .any(|(eslot, erev)| eslot == slot && erev != rev)
+                });
+                if stale {
+                    freed += entry.bytes;
+                    false
+                } else {
+                    true
+                }
+            });
+            if freed > 0 {
+                self.bytes = self.bytes.saturating_sub(freed);
+                self.order.retain(|k| self.entries.contains_key(k));
+            }
+        } else if self
             .order
             .front()
             .is_some_and(|oldest| oldest.revision != key.revision)
@@ -133,6 +155,7 @@ mod tests {
             grammar_id: "g".into(),
             config_hash: "c".into(),
             revision: Revision::initial(),
+            slot_revisions: Vec::new(),
             word: word.into(),
             languages: None,
             max_suggestions: 10,

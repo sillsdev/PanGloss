@@ -233,9 +233,9 @@ pub(crate) fn foreign_if_wholly_other_script(
 }
 
 /// The text elements the inventory and the edit alphabet share.
-pub(crate) fn entries(session: &Session) -> Vec<&str> {
+pub(crate) fn entries_of(session: &Session, slot_idx: usize) -> Vec<&str> {
     let mut entries: Vec<&str> = Vec::new();
-    for table in &session.grammar().char_tables {
+    for table in &session.grammar_of(slot_idx).char_tables {
         for (_, def) in table.iter() {
             if def.kind() == pg_grammar::chardef::CharDefKind::Segment {
                 entries.extend(def.representations_nfd().iter().map(String::as_str));
@@ -244,7 +244,7 @@ pub(crate) fn entries(session: &Session) -> Vec<&str> {
     }
     entries.extend(
         session
-            .trace_metadata()
+            .trace_metadata_of(slot_idx)
             .exemplar_characters
             .iter()
             .map(String::as_str),
@@ -253,9 +253,9 @@ pub(crate) fn entries(session: &Session) -> Vec<&str> {
 }
 
 /// The spellings the grammar itself stores: every root allomorph and every inserted affix shape, as written.
-pub(crate) fn lexicon_forms(session: &Session) -> Vec<&str> {
+pub(crate) fn lexicon_forms_of(session: &Session, slot_idx: usize) -> Vec<&str> {
     use pg_grammar::model::{MorphRuleDef, OutputAction};
-    let grammar = session.grammar();
+    let grammar = session.grammar_of(slot_idx);
     let mut forms: Vec<&str> = grammar
         .entries
         .iter()
@@ -276,8 +276,8 @@ pub(crate) fn lexicon_forms(session: &Session) -> Vec<&str> {
 }
 
 impl Inventory {
-    pub(crate) fn of(session: &Session) -> Self {
-        Self::new(entries(session))
+    pub(crate) fn of_slot(session: &Session, slot_idx: usize) -> Self {
+        Self::new(entries_of(session, slot_idx))
     }
 
     pub(crate) fn new<'a>(entries: impl IntoIterator<Item = &'a str>) -> Self {

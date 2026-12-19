@@ -58,6 +58,9 @@ pub struct WordListsAnswer {
     pub changed: bool,
     /// Content stamp of every session input (`ready.inputsStamp`) after this replacement.
     pub inputs_stamp: String,
+    /// Per-grammar `inputsStamp` when the session holds multiple grammars and the lists bind to a grammar slot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grammar_stamp: Option<String>,
 }
 
 /// The `interfaces.serveOps.wordLists` capability object.
@@ -68,7 +71,7 @@ pub fn describe() -> Value {
         "serveOnly": false,
         "request": REQUEST_FIELDS,
         "documentFormat": WORD_LISTS_FORMAT,
-        "answer": ["language", "sourceSha256", "accepted", "ignored", "changed", "inputsStamp"],
+        "answer": ["language", "sourceSha256", "accepted", "ignored", "changed", "inputsStamp", "grammarStamp"],
         "errors": ERROR_CODES,
         "limits": {"documentBytes": MAX_DOCUMENT_BYTES},
     })
@@ -122,18 +125,34 @@ pub(crate) fn run(
         return Err(ErrorBody::new(
             ErrorCode::BadRequest,
             format!(
-                "word lists for {:?}: no spelling source holds that language (the grammar checks {:?}); lists bind to a language's one source",
+                "word lists for {:?}: no spelling source holds that language ({}); lists bind to a language's one source",
                 document.language,
-                session.check_language().unwrap_or("any language")
+                session.spelling_sources_description()
             ),
         )
         .with_field("language", document.language.as_str())
         .with_field("reason", "language"));
     };
+    let grammar_slot = match source {
+        SpellingSource::Grammar(idx) => Some(idx),
+        SpellingSource::Dictionary(_) => None,
+    };
     let (before, after, held_lists) =
-        session.replace_word_lists(own, matches!(source, SpellingSource::Grammar), &document);
+        session.replace_word_lists(own, grammar_slot.is_some(), &document);
     let inputs_stamp =
         session.inputs_stamp(bounds.marks(), &held_lists, &session.lexicon_content_hash());
+    let grammar_stamp = if session.is_multi_grammar() {
+        grammar_slot.map(|slot_idx| {
+            session.grammar_stamp(
+                slot_idx,
+                bounds.marks(),
+                &held_lists,
+                &session.lexicon_content_hash_of(slot_idx),
+            )
+        })
+    } else {
+        None
+    };
     Ok(WordListsAnswer {
         language: own.to_string(),
         source_sha256: document.sha256(),
@@ -141,6 +160,7 @@ pub(crate) fn run(
         ignored: document.ignored.len(),
         changed: before != after,
         inputs_stamp,
+        grammar_stamp,
     })
 }
 

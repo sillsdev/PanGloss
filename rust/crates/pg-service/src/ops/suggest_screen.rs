@@ -23,15 +23,15 @@ pub enum ScreenState {
     Failed,
 }
 
-/// The screen's state at once: a request never waits for the build, so its whole deadline goes to the search.
-pub(super) fn screen_state(session: &Session) -> ScreenState {
+/// The screen's state for `slot_idx` at once: a request never waits for the build, so its whole deadline goes to the search.
+pub(super) fn screen_state_of(session: &Session, slot_idx: usize) -> ScreenState {
     // The screen knows the grammar's own roots only; a supplied root would be screened out of a word it makes valid.
-    if session.lexicon_has_roots() {
+    if session.lexicon_has_roots_of(slot_idx) {
         return ScreenState::RootsSupplied;
     }
     #[cfg(feature = "screen")]
     {
-        match session.screen_now() {
+        match session.screen_now_of(slot_idx) {
             Ok(Some(screen)) if screen.refusal().is_some() => ScreenState::Refused,
             Ok(Some(_)) => ScreenState::Used,
             Ok(None) | Err(crate::screen::ScreenWaitError::Interrupted(_)) => ScreenState::Building,

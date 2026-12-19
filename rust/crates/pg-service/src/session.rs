@@ -1,6 +1,6 @@
 //! What the core holds between requests, and the `ready` record it announces.
 
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use pg_analyzer::{DictionaryPack, SegmentationProfile};
 use pg_grammar::model::Grammar;
@@ -9,11 +9,16 @@ use pg_lexicon::{Revision, StructuredError, SuppliedLexiconRuntime};
 use pg_parse::{EngineConfig, Morpher, ParseOptions};
 use serde::Serialize;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 use crate::envelope::{ErrorBody, ErrorCode, Limits, Op, SCHEMA, SCHEMA_VERSION};
 use crate::feature_abbr::FeatureAbbreviations;
 use crate::rich_trace::TraceMetadata;
+use crate::session_slot::{
+    compute_multi_inputs_stamp, compute_session_static_inputs_hash, compute_slot_inputs_stamp,
+    hash_session_config, sha256_hex, validate_grammar_bindings, GrammarSlot,
+};
+
+pub use crate::session_slot::{GrammarEntry, GrammarInput};
 
 /// The engine that answers: its release and the build it came from.
 #[derive(Debug, Clone, Serialize)]
@@ -86,128 +91,7 @@ impl GrammarIdParts {
     }
 }
 
-/// The session options that change an answer, hashed into `configHash`.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ConfigIdentity<'a> {
-    limits: &'a Limits,
-    guess_roots: bool,
-    remove_redundant_deletion_unapplications: bool,
-    /// Present only when a configuration sets what no host request can: an experiment switch, a capture cap or the final-template override.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    engine_overrides: Option<String>,
-    /// The packs the session holds (language and content hash); absent with none, so a session without packs keeps its hash.
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    dictionaries: Vec<(String, &'a str)>,
-}
-
-/// The packs as (lowercased language, content hash) sorted, so the hash does not depend on `--dictionary` order.
-fn packs_by_language(packs: &[DictionaryPack]) -> Vec<(String, &str)> {
-    let mut named: Vec<(String, &str)> = packs
-        .iter()
-        .map(|p| {
-            (
-                p.identity().language.to_ascii_lowercase(),
-                p.identity().source_sha256.as_str(),
-            )
-        })
-        .collect();
-    named.sort();
-    named
-}
-
-fn hash_config(identity: &ConfigIdentity<'_>) -> String {
-    let config_bytes = serde_json::to_vec(identity).expect("config identity serializes");
-    Sha256::digest(config_bytes)
-        .iter()
-        .take(8)
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
-/// Static session inputs that affect `check` answers, hashed once per session open/dictionary attach.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct StaticCheckInputs<'a> {
-    grammar_id: &'a str,
-    config_hash: &'a str,
-    check_language: Option<&'a str>,
-    exemplar_characters: Vec<&'a str>,
-    dictionaries: Vec<(&'a str, &'a str)>,
-}
-
-fn compute_static_inputs_hash(
-    grammar_id: &str,
-    config_hash: &str,
-    segmentation: &Segmentation,
-    metadata: &TraceMetadata,
-    dictionaries: &[DictionaryPack],
-) -> String {
-    let mut exemplar_characters: Vec<&str> = metadata
-        .exemplar_characters
-        .iter()
-        .map(String::as_str)
-        .collect();
-    exemplar_characters.sort_unstable();
-    exemplar_characters.dedup();
-    let mut dicts: Vec<(&str, &str)> = dictionaries
-        .iter()
-        .map(|pack| {
-            let id = pack.identity();
-            (id.language.as_str(), id.source_sha256.as_str())
-        })
-        .collect();
-    dicts.sort_by(|a, b| {
-        a.0.to_ascii_lowercase()
-            .cmp(&b.0.to_ascii_lowercase())
-            .then_with(|| a.cmp(b))
-    });
-    let inputs = StaticCheckInputs {
-        grammar_id,
-        config_hash,
-        check_language: segmentation.vernacular.as_deref(),
-        exemplar_characters,
-        dictionaries: dicts,
-    };
-    sha256_hex(&serde_json::to_vec(&inputs).expect("static check inputs serialize"))
-}
-
-/// All session inputs that a `check` answer depends on, combined into the opaque `inputsStamp`.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct CheckInputsIdentity<'a> {
-    static_hash: &'a str,
-    spelling_marks: Vec<(String, String)>,
-    word_lists: Vec<(&'a str, &'a str)>,
-    lexicon_hash: &'a str,
-}
-
-fn compute_inputs_stamp(
-    static_hash: &str,
-    marks: &crate::SpellingMarks,
-    lists: &crate::HeldWordLists,
-    lexicon_hash: &str,
-) -> String {
-    let mut spelling_marks: Vec<(String, String)> = marks
-        .entries()
-        .into_iter()
-        .map(|entry| (entry.language, entry.source_sha256))
-        .collect();
-    spelling_marks.sort_by(|a, b| {
-        a.0.to_ascii_lowercase()
-            .cmp(&b.0.to_ascii_lowercase())
-            .then_with(|| a.cmp(b))
-    });
-    let identity = CheckInputsIdentity {
-        static_hash,
-        spelling_marks,
-        word_lists: lists.entries(),
-        lexicon_hash,
-    };
-    sha256_hex(&serde_json::to_vec(&identity).expect("check inputs identity serializes"))
-}
-
-/// Snapshot of the session's parser view at one point in time, pairing one lexicon revision/content hash with its morpher and overridden official entry ids.
+/// Snapshot of a grammar slot's parser view at one point in time, pairing one lexicon revision/content hash with its morpher and overridden official entry ids.
 pub(crate) struct ParseView {
     pub(crate) revision: Revision,
     pub(crate) morpher: Arc<Morpher>,
@@ -227,182 +111,270 @@ pub struct LoadReport {
     pub metadata: TraceMetadata,
 }
 
-/// A loaded grammar, its one parser, its engine configuration and its identity. Owns everything it answers from, so it
-/// is shared as `Arc<Session>` and outlives whatever opened it.
+/// One or more loaded grammars, optional Hunspell dictionaries, shared session caches, and identity.
+/// Owns everything it answers from, so it is shared as `Arc<Session>` and outlives whatever opened it.
 pub struct Session {
-    grammar: Arc<Grammar>,
-    /// Built on the first request that parses, so a host that only uses the session's identity never pays for it.
-    morpher: OnceLock<Arc<Morpher>>,
-    /// The supplied-lexicon overlay every adapter shares, built on first use. Its error is a grammar that cannot carry one.
-    lexicon: OnceLock<Result<SuppliedLexiconRuntime, StructuredError>>,
-    /// What the lexicon's source fingerprint is taken from: the semantic hash of the grammar.
-    lexicon_source: String,
-    /// Word verdicts for the lexicon revision they were computed at; see [`crate::verdict`].
+    /// Immutable grammar slots in load order; index `0` is the primary grammar.
+    pub(crate) grammars: Vec<GrammarSlot>,
+    /// Session-wide word-verdict cache keyed by `(grammar_slot, nfd_word)` (single 32 MiB budget).
     pub(crate) verdicts: Mutex<crate::verdict::VerdictCache>,
-    /// Finished `suggest` answers; see [`crate::suggest_cache`].
+    /// Session-wide finished `suggest` answers cache (single 16 MiB budget).
     pub(crate) suggestions: Mutex<crate::suggest_cache::SuggestCache>,
     /// A person's accepted and ignored words, replaced by `wordLists`. Never part of a cache key of the verdict cache: they are read after it.
     word_lists: RwLock<crate::held_word_lists::HeldWordLists>,
-    /// Training counts that rank `suggest`, replaced by `morphemeStats`: one cost per morpheme of the grammar, so never larger than its inventory. Read after the suggestion cache, which keeps no order they made.
-    training: RwLock<Option<Arc<crate::morpheme_stats::Training>>>,
-    /// Live word-shape counts for open documents (`documentStats`). Never part of `configHash` or `inputsStamp`.
+    /// Session-wide live word-shape counts for open documents (`documentStats`), enforcing `maxDocs`/`maxBytes` across all grammars.
     documents: Mutex<crate::morpheme_stats::Documents>,
-    config: EngineConfig,
-    opts: ParseOptions,
-    report: LoadReport,
     engine: Engine,
     ceilings: Limits,
     inflight: crate::bounds::Inflight,
-    /// The language's letters for wrong-script detection, built on the first rejected word.
-    script_inventory: OnceLock<crate::script::Inventory>,
-    /// The letters `suggest` edits draw from, derived from the grammar on the first suggest and kept: the grammar never changes inside a session, so this is grammar data, not a cache of requests.
-    #[cfg(not(test))]
-    alphabet: OnceLock<crate::candidates::Alphabet>,
-    /// Built on the first `ruleCosts` request, then kept for the life of the session.
-    identities: OnceLock<StatsIdentityCatalog>,
-    /// Grammar inflectional feature abbreviations mapped onto the standard Leipzig set, built once on open.
-    feature_abbreviations: FeatureAbbreviations,
-    /// Pre-extracted immutable grammar rows for `lexiconSearch`, built once per session.
-    lexicon_search_rows: OnceLock<Vec<crate::ops::lexicon_search::IndexedRow>>,
-    grammar_id_parts: GrammarIdParts,
-    grammar_id: String,
     config_hash: String,
     static_inputs_hash: String,
-    segmentation: Segmentation,
-    /// The Hunspell packs this session holds, one per language, none for the grammar's language. See [`Session::with_dictionaries`].
+    /// The Hunspell packs this session holds, one per language, none for any grammar's language. See [`Session::with_dictionaries`].
     dictionaries: Vec<DictionaryPack>,
-    /// The cascade the `screen` op and `suggest` read, built in the background on first use and kept.
-    #[cfg(feature = "screen")]
-    screens: Arc<crate::screen::builds::ScreenBuilds>,
-}
-
-/// The writing systems a `segment` request may name, each with the profile that decides its word-forming characters.
-struct Segmentation {
-    /// Vernacular tags then analysis tags, the default first. Empty for a grammar with no writing systems.
-    systems: Vec<(String, SegmentationProfile)>,
-    /// What a grammar with no writing systems answers with: the Unicode word categories alone.
-    baseline: SegmentationProfile,
-    /// The default vernacular writing system: the one language this session's grammar checks. `None` for a grammar with no writing systems.
-    vernacular: Option<String>,
-}
-
-impl Segmentation {
-    fn new(metadata: &TraceMetadata) -> Self {
-        let baseline = SegmentationProfile::from_word_forming("unicode-14", []);
-        let mut systems: Vec<(String, SegmentationProfile)> = Vec::new();
-        let tags = metadata
-            .vernacular_writing_systems
-            .iter()
-            .chain(&metadata.analysis_writing_systems);
-        for (i, tag) in tags.enumerate() {
-            if systems
-                .iter()
-                .any(|(known, _)| known.eq_ignore_ascii_case(tag))
-            {
-                continue;
-            }
-            // Only the default vernacular writing system's LDML exemplars are in the snapshot.
-            let profile = if i == 0
-                && !metadata.vernacular_writing_systems.is_empty()
-                && !metadata.exemplar_characters.is_empty()
-            {
-                SegmentationProfile::from_word_forming(
-                    &format!("writing-system:{tag}"),
-                    metadata.exemplar_characters.iter().flat_map(|e| e.chars()),
-                )
-            } else {
-                baseline.clone()
-            };
-            systems.push((tag.clone(), profile));
-        }
-        Self {
-            systems,
-            baseline,
-            vernacular: metadata.vernacular_writing_systems.first().cloned(),
-        }
-    }
 }
 
 impl Session {
-    /// Opens a session on a compiled grammar. The adapter supplies the grammar, what it was compiled from, the named
-    /// engine configuration (with whatever its flags override) and what it saw while loading.
+    /// Opens a session on a single compiled grammar. Backward-compatible wrapper around [`Session::open_multi`].
     pub fn open(
         grammar: Arc<Grammar>,
         source: GrammarSource,
         config: EngineConfig,
         report: LoadReport,
     ) -> Self {
+        Self::open_multi(vec![GrammarInput {
+            grammar,
+            source,
+            config,
+            report,
+            language_override: None,
+        }])
+        .expect("a single grammar always satisfies multi-grammar invariants")
+    }
+
+    /// Opens a session holding one or more grammars (index `0` is primary).
+    /// Enforces ADR 0020 uniqueness across all grammars' bound languages, and refuses an unlabelled
+    /// grammar (e.g. HC XML with no writing systems) when `inputs.len() > 1`.
+    pub fn open_multi(inputs: Vec<GrammarInput>) -> Result<Self, ErrorBody> {
+        let Some(first) = inputs.first() else {
+            return Err(ErrorBody::new(
+                ErrorCode::BadRequest,
+                "at least one grammar is required",
+            ));
+        };
         let engine = Engine {
             version: env!("CARGO_PKG_VERSION").to_string(),
             build: crate::ENGINE_BUILD.to_string(),
         };
-        let grammar_id_parts = GrammarIdParts::new(&source, &engine);
-        let ceilings = Limits::of(&config);
-        let guess_roots = config.guess.unwrap_or(grammar.guess_roots);
-        let identity = ConfigIdentity {
-            limits: &ceilings,
-            guess_roots,
-            remove_redundant_deletion_unapplications: config.redundant_deletions.unwrap_or(true),
-            engine_overrides: config.identity_overrides(),
-            dictionaries: Vec::new(),
-        };
-        let segmentation = Segmentation::new(&report.metadata);
-        let config_hash = hash_config(&identity);
-        let grammar_id = grammar_id_parts.id();
-        let feature_abbreviations = FeatureAbbreviations::for_grammar(&grammar);
-        let static_inputs_hash = compute_static_inputs_hash(
-            &grammar_id,
-            &config_hash,
-            &segmentation,
-            &report.metadata,
-            &[],
-        );
-        #[cfg(feature = "screen")]
-        let screens = crate::screen::builds::ScreenBuilds::new(
-            Arc::clone(&grammar),
-            crate::screen::BuildLimits::default().bytes,
-        );
-        Self {
-            opts: ParseOptions::default().with_guess_root(guess_roots),
-            grammar,
-            morpher: OnceLock::new(),
-            lexicon: OnceLock::new(),
-            lexicon_source: source.semantic_hash,
+        let ceilings = Limits::of(&first.config);
+        let grammars: Vec<GrammarSlot> = inputs
+            .into_iter()
+            .map(|input| GrammarSlot::new(input, &engine, &ceilings))
+            .collect();
+        validate_grammar_bindings(&grammars)?;
+        let config_hash = hash_session_config(&ceilings, &grammars, &[]);
+        let static_inputs_hash = compute_session_static_inputs_hash(&config_hash, &grammars, &[]);
+        Ok(Self {
+            grammars,
             verdicts: Mutex::new(crate::verdict::VerdictCache::default()),
             suggestions: Mutex::new(crate::suggest_cache::SuggestCache::default()),
             word_lists: RwLock::default(),
-            training: RwLock::new(None),
             documents: Mutex::new(crate::morpheme_stats::Documents::default()),
-            config,
-            report,
             engine,
             ceilings,
             inflight: crate::bounds::Inflight::default(),
-            script_inventory: OnceLock::new(),
-            #[cfg(not(test))]
-            alphabet: OnceLock::new(),
-            identities: OnceLock::new(),
-            feature_abbreviations,
-            lexicon_search_rows: OnceLock::new(),
-            grammar_id,
-            grammar_id_parts,
             config_hash,
             static_inputs_hash,
-            segmentation,
             dictionaries: Vec::new(),
-            #[cfg(feature = "screen")]
-            screens,
+        })
+    }
+
+    /// Number of resident grammars in this session.
+    pub fn grammar_count(&self) -> usize {
+        self.grammars.len()
+    }
+
+    /// Whether this session holds more than one grammar.
+    pub fn is_multi_grammar(&self) -> bool {
+        self.grammars.len() > 1
+    }
+
+    /// Resolves a grammar-scoped op's optional `(language, grammarId)` selector to a slot index.
+    ///
+    /// - Both set -> `bad_request` (`reason: "bad_combination"`).
+    /// - Empty/whitespace -> `bad_request`.
+    /// - `grammarId` set -> exact match or `bad_request` (`reason: "grammar_unknown"`).
+    /// - `language` set -> grammar slot match (ASCII case-insensitive), else `not_grammar_language` if held by a dictionary, else `language_unknown`.
+    /// - Neither set -> slot `0` when `N == 1`, else `bad_request` (`reason: "grammar_required"`).
+    pub(crate) fn resolve_grammar(
+        &self,
+        language: Option<&str>,
+        grammar_id: Option<&str>,
+    ) -> Result<usize, ErrorBody> {
+        match (language, grammar_id) {
+            (Some(_), Some(_)) => Err(ErrorBody::new(
+                ErrorCode::BadRequest,
+                "send at most one of \"language\" and \"grammarId\", not both",
+            )
+            .with_field("reason", "bad_combination")),
+            (Some(lang), None) => {
+                if lang.trim().is_empty() {
+                    return Err(ErrorBody::new(
+                        ErrorCode::BadRequest,
+                        "\"language\" must not be empty",
+                    ));
+                }
+                if let Some(idx) = self.grammars.iter().position(|g| g.matches_language(lang)) {
+                    return Ok(idx);
+                }
+                if self
+                    .dictionaries
+                    .iter()
+                    .any(|p| p.identity().language.eq_ignore_ascii_case(lang))
+                {
+                    return Err(ErrorBody::new(
+                        ErrorCode::BadRequest,
+                        format!(
+                            "language {lang:?} is a dictionary pack, not a grammar; grammar-scoped ops require a grammar language"
+                        ),
+                    )
+                    .with_field("reason", "not_grammar_language")
+                    .with_field("language", lang));
+                }
+                Err(ErrorBody::new(
+                    ErrorCode::BadRequest,
+                    format!("unknown grammar language {lang:?}"),
+                )
+                .with_field("reason", "language_unknown")
+                .with_field("language", lang))
+            }
+            (None, Some(id)) => {
+                if id.trim().is_empty() {
+                    return Err(ErrorBody::new(
+                        ErrorCode::BadRequest,
+                        "\"grammarId\" must not be empty",
+                    ));
+                }
+                self.grammars
+                    .iter()
+                    .position(|g| g.grammar_id == id)
+                    .ok_or_else(|| {
+                        ErrorBody::new(ErrorCode::BadRequest, format!("unknown grammarId {id:?}"))
+                            .with_field("reason", "grammar_unknown")
+                            .with_field("grammarId", id)
+                    })
+            }
+            (None, None) => {
+                if self.grammars.len() == 1 {
+                    Ok(0)
+                } else {
+                    Err(ErrorBody::new(
+                        ErrorCode::BadRequest,
+                        "this session holds multiple grammars; pass \"language\" or \"grammarId\"",
+                    )
+                    .with_field("reason", "grammar_required"))
+                }
+            }
         }
     }
 
-    /// The writing system `lang` names (absent means the default) and its segmentation profile. A grammar with no
-    /// writing systems takes any tag and answers with the Unicode baseline; one with writing systems refuses a tag it
-    /// does not have, naming the ones it does.
+    /// Resolves `documentStats`'s target slot: when `N > 1` and neither selector is set,
+    /// an already-open session-unique `documentId` resolves to its owning slot.
+    pub(crate) fn resolve_document_grammar(
+        &self,
+        document_id: &str,
+        language: Option<&str>,
+        grammar_id: Option<&str>,
+    ) -> Result<usize, ErrorBody> {
+        if language.is_some() || grammar_id.is_some() || self.grammars.len() == 1 {
+            return self.resolve_grammar(language, grammar_id);
+        }
+        if let Some(owner) = self.document_owner(document_id) {
+            return Ok(owner);
+        }
+        Err(ErrorBody::new(
+            ErrorCode::BadRequest,
+            "this session holds multiple grammars; pass \"language\" or \"grammarId\" when opening a document",
+        )
+        .with_field("reason", "grammar_required"))
+    }
+
+    /// Slot index owning an open `documentId`, if any.
+    pub(crate) fn document_owner(&self, document_id: &str) -> Option<usize> {
+        self.documents
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .owner_of(document_id)
+    }
+
+    /// The writing system `lang` names (absent means the default) and its segmentation profile.
+    /// Searches all grammar slots in load order (ASCII case-insensitive). When `grammars.len() > 1`,
+    /// omitting `lang` is refused with `bad_request` (`reason: "language_required"`).
     pub(crate) fn segmentation_profile(
         &self,
         lang: Option<&str>,
     ) -> Result<(Option<&str>, &SegmentationProfile), ErrorBody> {
-        let seg = &self.segmentation;
+        let Some(tag) = lang else {
+            if self.grammars.len() > 1 {
+                return Err(ErrorBody::new(
+                    ErrorCode::BadRequest,
+                    "this session holds multiple grammars; \"lang\" is required",
+                )
+                .with_field("reason", "language_required"));
+            }
+            let seg = &self.grammars[0].segmentation;
+            return Ok(match seg.systems.first() {
+                Some((tag, profile)) => (Some(tag.as_str()), profile),
+                None => (None, &seg.baseline),
+            });
+        };
+        if self.grammars.len() == 1 && self.grammars[0].segmentation.systems.is_empty() {
+            return Ok((None, &self.grammars[0].segmentation.baseline));
+        }
+        // Prefer any grammar slot's bound vernacular tag before falling back to analysis writing systems.
+        for slot in &self.grammars {
+            if slot.matches_language(tag) {
+                if let Some((known, profile)) = slot
+                    .segmentation
+                    .systems
+                    .iter()
+                    .find(|(known, _)| known.eq_ignore_ascii_case(tag))
+                {
+                    return Ok((Some(known.as_str()), profile));
+                }
+            }
+        }
+        for slot in &self.grammars {
+            if let Some((known, profile)) = slot
+                .segmentation
+                .systems
+                .iter()
+                .find(|(known, _)| known.eq_ignore_ascii_case(tag))
+            {
+                return Ok((Some(known.as_str()), profile));
+            }
+        }
+        let known: Vec<&str> = self
+            .grammars
+            .iter()
+            .flat_map(|s| s.segmentation.systems.iter().map(|(t, _)| t.as_str()))
+            .collect();
+        Err(ErrorBody::new(
+            ErrorCode::BadRequest,
+            format!(
+                "unknown writing system {tag:?}; this project has: {}",
+                known.join(", ")
+            ),
+        )
+        .with_field("writingSystems", known))
+    }
+
+    /// Segmentation profile for a specific grammar slot (used by `documentStats`).
+    pub(crate) fn segmentation_profile_of(
+        &self,
+        slot_idx: usize,
+        lang: Option<&str>,
+    ) -> Result<(Option<&str>, &SegmentationProfile), ErrorBody> {
+        let seg = &self.grammars[slot_idx].segmentation;
         let Some(tag) = lang else {
             return Ok(match seg.systems.first() {
                 Some((tag, profile)) => (Some(tag.as_str()), profile),
@@ -412,53 +384,67 @@ impl Session {
         if seg.systems.is_empty() {
             return Ok((None, &seg.baseline));
         }
-        match seg
-            .systems
+        seg.systems
             .iter()
             .find(|(known, _)| known.eq_ignore_ascii_case(tag))
-        {
-            Some((known, profile)) => Ok((Some(known.as_str()), profile)),
-            None => {
+            .map(|(known, profile)| (Some(known.as_str()), profile))
+            .ok_or_else(|| {
                 let known: Vec<&str> = seg.systems.iter().map(|(t, _)| t.as_str()).collect();
-                Err(ErrorBody::new(
+                ErrorBody::new(
                     ErrorCode::BadRequest,
                     format!(
                         "unknown writing system {tag:?}; this project has: {}",
                         known.join(", ")
                     ),
                 )
-                .with_field("writingSystems", known))
-            }
-        }
+                .with_field("writingSystems", known)
+            })
     }
 
-    /// The language `check` answers for when a check names none: the default vernacular writing system, absent for a grammar with no writing systems.
+    /// The language `check` answers for when a single-grammar session names none.
     pub(crate) fn check_language(&self) -> Option<&str> {
-        self.segmentation.vernacular.as_deref()
+        self.check_language_of(0)
     }
 
-    /// The language of this session that `tag` names, as the session writes it, if this session can check it. A session holds one grammar, so one language; a grammar with no writing systems stands for whichever tag the host gives it.
-    pub(crate) fn held_language<'a>(&'a self, tag: &'a str) -> Option<&'a str> {
-        match self.check_language() {
-            None => Some(tag),
-            Some(own) => own.eq_ignore_ascii_case(tag).then_some(own),
+    pub(crate) fn check_language_of(&self, slot_idx: usize) -> Option<&str> {
+        self.grammars[slot_idx].segmentation.vernacular.as_deref()
+    }
+
+    /// Human-readable description of the languages this session holds spelling sources for.
+    pub(crate) fn spelling_sources_description(&self) -> String {
+        if !self.is_multi_grammar() {
+            return format!(
+                "the grammar checks {:?}",
+                self.check_language().unwrap_or("any language")
+            );
         }
+        let mut langs: Vec<&str> = self
+            .grammars
+            .iter()
+            .flat_map(|g| g.bound_languages.iter().map(String::as_str))
+            .chain(
+                self.dictionaries
+                    .iter()
+                    .map(|p| p.identity().language.as_str()),
+            )
+            .collect();
+        if langs.is_empty() {
+            return "no bound languages".to_string();
+        }
+        langs.sort_by_key(|a| a.to_ascii_lowercase());
+        format!("bound languages: {}", langs.join(", "))
     }
 
     /// Gives the session its Hunspell packs. Each language has ONE spelling source (ADR 0020): a second pack for a
-    /// language, or a pack for the language the grammar checks, is refused with a `bad_request` that names the language
-    /// in its `language` member. A grammar with no writing systems stands for whichever tag the host gives it, so it
-    /// holds no language a pack could clash with; a pack's own tag wins over it.
+    /// language, or a pack for any grammar's bound language, is refused with a `bad_request` that names the language
+    /// in its `language` member.
     ///
     /// Thread safety: a pack is `Send + Sync` (asserted at compile time in `pg-analyzer`; Spellbook 0.4.2 has no
     /// interior mutability and `check`/`suggest` take `&self`), so concurrent requests read it without a lock.
     pub fn with_dictionaries(mut self, packs: Vec<DictionaryPack>) -> Result<Self, ErrorBody> {
         for pack in packs {
             let language = pack.identity().language.clone();
-            let clash = if self
-                .check_language()
-                .is_some_and(|own| own.eq_ignore_ascii_case(&language))
-            {
+            let clash = if self.grammars.iter().any(|g| g.matches_language(&language)) {
                 Some("the grammar")
             } else if self
                 .dictionaries
@@ -480,42 +466,31 @@ impl Session {
             }
             self.dictionaries.push(pack);
         }
-        let identity = ConfigIdentity {
-            limits: &self.ceilings,
-            guess_roots: self.config.guess.unwrap_or(self.grammar.guess_roots),
-            remove_redundant_deletion_unapplications: self
-                .config
-                .redundant_deletions
-                .unwrap_or(true),
-            engine_overrides: self.config.identity_overrides(),
-            dictionaries: packs_by_language(&self.dictionaries),
-        };
-        self.config_hash = hash_config(&identity);
-        self.static_inputs_hash = compute_static_inputs_hash(
-            &self.grammar_id,
+        self.config_hash = hash_session_config(&self.ceilings, &self.grammars, &self.dictionaries);
+        self.static_inputs_hash = compute_session_static_inputs_hash(
             &self.config_hash,
-            &self.segmentation,
-            &self.report.metadata,
+            &self.grammars,
             &self.dictionaries,
         );
         Ok(self)
     }
 
-    /// The language's letters, for telling a wrong-script letter from a right one.
-    /// The edit alphabet of this grammar, built once; see [`crate::candidates::Alphabet::with_attested`].
+    /// The edit alphabet of slot `slot_idx`, built once.
     #[cfg(not(test))]
-    pub(crate) fn alphabet(&self) -> &crate::candidates::Alphabet {
-        self.alphabet.get_or_init(|| {
+    pub(crate) fn alphabet_of(&self, slot_idx: usize) -> &crate::candidates::Alphabet {
+        let slot = &self.grammars[slot_idx];
+        slot.alphabet.get_or_init(|| {
             crate::candidates::Alphabet::with_attested(
-                crate::script::entries(self),
-                crate::script::lexicon_forms(self),
+                crate::script::entries_of(self, slot_idx),
+                crate::script::lexicon_forms_of(self, slot_idx),
             )
         })
     }
 
-    pub(crate) fn script_inventory(&self) -> &crate::script::Inventory {
-        self.script_inventory
-            .get_or_init(|| crate::script::Inventory::of(self))
+    pub(crate) fn script_inventory_of(&self, slot_idx: usize) -> &crate::script::Inventory {
+        self.grammars[slot_idx]
+            .script_inventory
+            .get_or_init(|| crate::script::Inventory::of_slot(self, slot_idx))
     }
 
     /// The Hunspell packs this session holds.
@@ -541,19 +516,21 @@ impl Session {
         self
     }
 
-    /// Replaces the cascade screen build byte ceiling for this session.
+    /// Replaces the cascade screen build byte ceiling for every grammar slot in this session.
     /// Call before [`Session::prebuild_screen`] or [`Session::screen`].
     #[cfg(feature = "screen")]
     pub fn with_build_limits(mut self, limits: crate::screen::BuildLimits) -> Self {
-        self.screens =
-            crate::screen::builds::ScreenBuilds::new(Arc::clone(&self.grammar), limits.bytes);
+        for slot in &mut self.grammars {
+            slot.screens =
+                crate::screen::builds::ScreenBuilds::new(Arc::clone(&slot.grammar), limits.bytes);
+        }
         self
     }
 
     /// Configured cascade screen build byte ceiling for this session.
     #[cfg(feature = "screen")]
     pub fn screen_build_bytes(&self) -> u64 {
-        self.screens.screen_bytes()
+        self.grammars[0].screens.screen_bytes()
     }
 
     /// Configured memory and document limits for `documentStats`.
@@ -564,41 +541,33 @@ impl Session {
             .limits()
     }
 
-    /// Live per-document word-shape counters held by this session.
+    /// Live per-document word-shape counters held by this session (session-wide limits across all grammars).
     pub fn documents(&self) -> &Mutex<crate::morpheme_stats::Documents> {
         &self.documents
     }
 
-    /// The training counts held now, if any: one snapshot, so a request ranks with one set.
+    /// The training counts held now for slot `0`, if any.
     pub fn training(&self) -> Option<Arc<crate::morpheme_stats::Training>> {
-        self.training
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        self.training_of(0)
     }
 
-    /// Replaces the training counts (`None` clears them); returns whether they changed.
-    pub(crate) fn replace_training(
+    pub(crate) fn training_of(
         &self,
+        slot_idx: usize,
+    ) -> Option<Arc<crate::morpheme_stats::Training>> {
+        self.grammars[slot_idx].training()
+    }
+
+    /// Replaces the training counts of slot `slot_idx` (`None` clears them); returns whether they changed.
+    pub(crate) fn replace_training_of(
+        &self,
+        slot_idx: usize,
         training: Option<crate::morpheme_stats::Training>,
     ) -> bool {
-        let mut held = self
-            .training
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let new = training.map(Arc::new);
-        let changed = match (&*held, &new) {
-            (None, None) => false,
-            (Some(a), Some(b)) => **a != **b,
-            _ => true,
-        };
-        if changed {
-            *held = new;
-        }
-        changed
+        self.grammars[slot_idx].replace_training(training)
     }
 
-    /// Replaces the lists of `language` (an empty document clears them), under one write lock so two replacements never interleave. Returns the hash held for the language before and after, plus the resulting snapshot.
+    /// Replaces the lists of `language` (an empty document clears them), under one write lock so two replacements never interleave.
     pub(crate) fn replace_word_lists(
         &self,
         language: &str,
@@ -619,7 +588,8 @@ impl Session {
         (before, after, held.clone())
     }
 
-    /// The one spelling source for `tag`, with the language as the session writes it: a held dictionary, else the grammar when it checks that language.
+    /// The one spelling source for `tag` (exact ASCII case-insensitive), with the language as the session writes it:
+    /// a held dictionary, else the grammar slot that binds that language, else (only for a single unlabelled HC XML grammar) slot `0`.
     pub(crate) fn spelling_source<'a>(
         &'a self,
         tag: &'a str,
@@ -634,13 +604,18 @@ impl Session {
                 SpellingSource::Dictionary(pack),
             ));
         }
-        self.held_language(tag)
-            .map(|own| (own, SpellingSource::Grammar))
+        for (idx, slot) in self.grammars.iter().enumerate() {
+            if let Some(own) = slot.matched_language(tag) {
+                return Some((own, SpellingSource::Grammar(idx)));
+            }
+        }
+        if self.grammars.len() == 1 && self.grammars[0].bound_languages.is_empty() {
+            return Some((tag, SpellingSource::Grammar(0)));
+        }
+        None
     }
 
-    /// Opens a session on HermitCrab XML: the loader for hosts that hand over the document's text. The load goes through
-    /// `pg_load`, so the session carries the load's diagnostics (`ready.diagnostics`) as the command line's does. A load that
-    /// fails returns the loader's refusal.
+    /// Opens a session on HermitCrab XML: the loader for hosts that hand over the document's text.
     pub fn open_hc_xml(xml: &str, config: EngineConfig) -> Result<Self, pg_load::LoadRefusal> {
         let loaded = pg_load::load(
             pg_load::Source::HcXml(xml),
@@ -678,167 +653,239 @@ impl Session {
     }
 
     pub fn config(&self) -> &EngineConfig {
-        &self.config
+        &self.grammars[0].config
     }
 
     pub fn grammar(&self) -> &Grammar {
-        &self.grammar
+        &self.grammars[0].grammar
     }
 
-    /// Pre-extracted immutable grammar sense rows for `lexiconSearch`, built once per session.
-    pub(crate) fn lexicon_search_rows(&self) -> &[crate::ops::lexicon_search::IndexedRow] {
-        self.lexicon_search_rows
-            .get_or_init(|| crate::ops::lexicon_search::extract_grammar_rows(&self.grammar))
+    pub(crate) fn grammar_of(&self, slot_idx: usize) -> &Grammar {
+        &self.grammars[slot_idx].grammar
     }
 
-    /// The shared grammar, for a host that builds a second engine over it.
+    /// Pre-extracted immutable grammar sense rows for `lexiconSearch`, built once per grammar slot.
+    pub(crate) fn lexicon_search_rows_of(
+        &self,
+        slot_idx: usize,
+    ) -> &[crate::ops::lexicon_search::IndexedRow] {
+        let slot = &self.grammars[slot_idx];
+        slot.lexicon_search_rows
+            .get_or_init(|| crate::ops::lexicon_search::extract_grammar_rows(&slot.grammar))
+    }
+
+    /// The shared primary grammar, for a host that builds a second engine over it.
     pub fn grammar_arc(&self) -> &Arc<Grammar> {
-        &self.grammar
+        &self.grammars[0].grammar
     }
 
-    /// Whether the grammar can build its parser, as an error instead of the panic the first parse would raise. Serve and the C ABI call it before they report the load as done; a host that never parses through the session need not.
+    /// Whether every grammar can build its parser, as an error instead of the panic the first parse would raise.
     pub fn check_loadable(&self) -> Result<(), String> {
-        self.grammar
-            .final_template_prune_facts()
-            .map_err(|e| format!("grammar cannot build its parser: {e}"))?;
-        self.grammar_morpher();
+        for slot in &self.grammars {
+            slot.grammar
+                .final_template_prune_facts()
+                .map_err(|e| format!("grammar {} cannot build its parser: {e}", slot.grammar_id))?;
+            slot.grammar_morpher();
+        }
         Ok(())
     }
 
-    /// The parser over the grammar alone, blind to the supplied lexicon: only inventory, match, effects and generate, which read the grammar's own roots, use it. Anything that parses a word goes through [`check_word`](Self::check_word) or `parse_morpher`.
-    pub(crate) fn grammar_morpher(&self) -> &Arc<Morpher> {
-        self.morpher
-            .get_or_init(|| Arc::new(self.config.build(Arc::clone(&self.grammar))))
+    pub(crate) fn grammar_morpher_of(&self, slot_idx: usize) -> &Arc<Morpher> {
+        self.grammars[slot_idx].grammar_morpher()
     }
 
-    /// The supplied-lexicon overlay of this session: the one place a root added through any adapter lives.
+    /// The supplied-lexicon overlay of the primary grammar.
     pub fn lexicon(&self) -> Result<&SuppliedLexiconRuntime, StructuredError> {
-        self.lexicon
-            .get_or_init(|| {
-                SuppliedLexiconRuntime::with_policy(
-                    Arc::clone(&self.grammar),
-                    &self.lexicon_source,
-                    self.config,
-                )
-            })
-            .as_ref()
-            .map_err(Clone::clone)
+        self.lexicon_of(0)
     }
 
-    /// Current supplied-lexicon revision without forcing parser or lexicon construction.
-    pub(crate) fn lexicon_revision(&self) -> Revision {
-        if let Some(Ok(lexicon)) = self.lexicon.get() {
-            return lexicon.snapshot().revision().clone();
-        }
-        Revision::initial()
+    pub(crate) fn lexicon_of(
+        &self,
+        slot_idx: usize,
+    ) -> Result<&SuppliedLexiconRuntime, StructuredError> {
+        self.grammars[slot_idx].lexicon()
     }
 
-    /// The parser for the lexicon's current revision, and that revision. With no supplied root it is the grammar's own
-    /// parser, so a session nobody added a root to parses exactly as before.
+    pub(crate) fn lexicon_revision_of(&self, slot_idx: usize) -> Revision {
+        self.grammars[slot_idx].lexicon_revision()
+    }
+
     pub(crate) fn parse_view(&self) -> ParseView {
-        if let Some(Ok(lexicon)) = self.lexicon.get() {
-            let snapshot = lexicon.snapshot();
-            let morpher = if snapshot.has_roots() {
-                lexicon.morpher(&snapshot)
-            } else {
-                Arc::clone(self.grammar_morpher())
-            };
-            let overridden = pg_lexicon::active_override_ids(snapshot.entries());
-            return ParseView {
-                revision: snapshot.revision().clone(),
-                morpher,
-                overridden,
-                lexicon_hash: snapshot.active_content_hash().to_string(),
-            };
-        }
-        ParseView {
-            revision: Revision::initial(),
-            morpher: Arc::clone(self.grammar_morpher()),
-            overridden: Vec::new(),
-            lexicon_hash: pg_lexicon::empty_active_content_hash().to_string(),
-        }
+        self.parse_view_of(0)
+    }
+
+    pub(crate) fn parse_view_of(&self, slot_idx: usize) -> ParseView {
+        self.grammars[slot_idx].parse_view()
     }
 
     pub(crate) fn lexicon_content_hash(&self) -> String {
-        match self.lexicon.get() {
-            Some(Ok(lexicon)) => lexicon.snapshot().active_content_hash().to_string(),
-            _ => pg_lexicon::empty_active_content_hash().to_string(),
-        }
+        self.grammars[0].lexicon_content_hash()
     }
 
-    /// One opaque content stamp for every session input that a `check` answer depends on.
+    pub(crate) fn lexicon_content_hash_of(&self, slot_idx: usize) -> String {
+        self.grammars[slot_idx].lexicon_content_hash()
+    }
+
+    /// Session-wide opaque content stamp for every session input that a `check` answer depends on.
     pub(crate) fn inputs_stamp(
         &self,
         marks: &crate::SpellingMarks,
         lists: &crate::HeldWordLists,
         lexicon_hash: &str,
     ) -> String {
-        compute_inputs_stamp(&self.static_inputs_hash, marks, lists, lexicon_hash)
+        if self.grammars.len() == 1 {
+            return compute_multi_inputs_stamp(
+                &self.static_inputs_hash,
+                marks,
+                lists,
+                &[lexicon_hash],
+            );
+        }
+        let hashes: Vec<String> = (0..self.grammars.len())
+            .map(|i| {
+                if i == 0 {
+                    lexicon_hash.to_string()
+                } else {
+                    self.grammars[i].lexicon_content_hash()
+                }
+            })
+            .collect();
+        let refs: Vec<&str> = hashes.iter().map(String::as_str).collect();
+        compute_multi_inputs_stamp(&self.static_inputs_hash, marks, lists, &refs)
     }
 
-    /// Whether a supplied root has been added or an official one hidden: the grammar-only screen no longer describes the parse.
-    pub(crate) fn lexicon_has_roots(&self) -> bool {
-        self.lexicon_snapshot().is_some()
+    /// Session-wide `inputsStamp` given explicit lexicon hashes for every slot.
+    pub(crate) fn inputs_stamp_with_hashes(
+        &self,
+        marks: &crate::SpellingMarks,
+        lists: &crate::HeldWordLists,
+        lexicon_hashes: &[&str],
+    ) -> String {
+        compute_multi_inputs_stamp(&self.static_inputs_hash, marks, lists, lexicon_hashes)
     }
 
-    /// The supplied-lexicon snapshot when the lexicon is initialized and holds active roots or overrides.
-    pub(crate) fn lexicon_snapshot(&self) -> Option<Arc<pg_lexicon::LexiconSnapshot>> {
-        let Some(Ok(lexicon)) = self.lexicon.get() else {
-            return None;
-        };
-        let snapshot = lexicon.snapshot();
-        snapshot.has_roots().then_some(snapshot)
+    /// Per-grammar `inputsStamp` for `slot_idx`.
+    pub(crate) fn grammar_stamp(
+        &self,
+        slot_idx: usize,
+        marks: &crate::SpellingMarks,
+        lists: &crate::HeldWordLists,
+        lexicon_hash: &str,
+    ) -> String {
+        let slot = &self.grammars[slot_idx];
+        compute_slot_inputs_stamp(
+            &slot.static_inputs_hash,
+            &slot.bound_languages,
+            marks,
+            lists,
+            lexicon_hash,
+        )
     }
 
-    /// The parser a `parse` request runs on: the grammar's, plus every supplied root added so far.
+    pub(crate) fn lexicon_has_roots_of(&self, slot_idx: usize) -> bool {
+        self.grammars[slot_idx].lexicon_snapshot().is_some()
+    }
+
+    pub(crate) fn lexicon_snapshot_of(
+        &self,
+        slot_idx: usize,
+    ) -> Option<Arc<pg_lexicon::LexiconSnapshot>> {
+        self.grammars[slot_idx].lexicon_snapshot()
+    }
+
+    /// The parser a `parse` request runs on: the primary grammar's, plus every supplied root added so far.
     pub fn parse_morpher(&self) -> Arc<Morpher> {
-        self.parse_view().morpher
+        self.parse_view_of(0).morpher
     }
 
-    /// The identity of the loaded grammar: `pg1:<semantic>:<writing systems>:<engine build>`.
+    /// The identity of the primary grammar: `pg1:<semantic>:<writing systems>:<engine build>`.
     pub fn grammar_id(&self) -> &str {
-        &self.grammar_id
+        &self.grammars[0].grammar_id
     }
 
-    /// The effective options that change an answer (limits, guess roots, redundant-deletion pruning), hashed.
+    pub(crate) fn grammar_id_of(&self, slot_idx: usize) -> &str {
+        &self.grammars[slot_idx].grammar_id
+    }
+
+    /// The effective options that change an answer (limits, guess roots, redundant-deletion pruning, grammars, dictionaries), hashed.
     pub fn config_hash(&self) -> &str {
         &self.config_hash
     }
 
     /// The `ready` record: the first line a server writes.
     pub fn ready(&self) -> Ready {
+        let lists = self.word_lists();
+        let lexicon_hashes: Vec<String> = self
+            .grammars
+            .iter()
+            .map(GrammarSlot::lexicon_content_hash)
+            .collect();
+        let hash_refs: Vec<&str> = lexicon_hashes.iter().map(String::as_str).collect();
+        let empty_marks = crate::SpellingMarks::default();
+        let inputs_stamp =
+            compute_multi_inputs_stamp(&self.static_inputs_hash, &empty_marks, &lists, &hash_refs);
+        let grammars = if self.grammars.len() > 1 {
+            self.grammars
+                .iter()
+                .enumerate()
+                .map(|(i, slot)| {
+                    slot.entry(
+                        i == 0,
+                        &empty_marks,
+                        &lists,
+                        !self.script_inventory_of(i).is_empty(),
+                    )
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let slot_stamps = if self.grammars.len() > 1 {
+            self.grammars
+                .iter()
+                .zip(&lexicon_hashes)
+                .map(|(slot, hash)| {
+                    (
+                        slot.static_inputs_hash.clone(),
+                        slot.bound_languages.clone(),
+                        hash.clone(),
+                    )
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let stamp_inputs = ReadyStampInputs {
             static_hash: self.static_inputs_hash.clone(),
-            lists: self.word_lists(),
-            lexicon_hash: self.lexicon_content_hash(),
+            lists,
+            lexicon_hashes,
+            slot_stamps,
         };
-        let inputs_stamp = compute_inputs_stamp(
-            &stamp_inputs.static_hash,
-            &crate::SpellingMarks::default(),
-            &stamp_inputs.lists,
-            &stamp_inputs.lexicon_hash,
-        );
+        let primary = &self.grammars[0];
+        let mut capabilities: Vec<String> = Op::NAMES
+            .iter()
+            .copied()
+            .chain((!self.dictionaries.is_empty()).then_some("dictionaries"))
+            .chain((self.grammars.len() > 1).then_some("multiGrammar"))
+            .map(str::to_string)
+            .collect();
+        let _ = &mut capabilities;
         Ready {
             type_: ReadyType::Ready,
             schema: SCHEMA.to_string(),
             schema_version: SCHEMA_VERSION,
-            load_ms: self.report.load_ms,
-            diagnostics: self.diagnostics(),
+            load_ms: self.grammars.iter().map(|g| g.report.load_ms).sum(),
+            diagnostics: primary.diagnostics(),
             engine: self.engine.clone(),
-            grammar_id: self.grammar_id.clone(),
-            grammar_id_parts: self.grammar_id_parts.clone(),
+            grammar_id: primary.grammar_id.clone(),
+            grammar_id_parts: primary.grammar_id_parts.clone(),
             config_hash: self.config_hash.clone(),
             inputs_stamp,
-            capabilities: Op::NAMES
-                .iter()
-                .copied()
-                .chain((!self.dictionaries.is_empty()).then_some("dictionaries"))
-                .map(str::to_string)
-                .collect(),
+            capabilities,
             limits: self.ceilings,
             suggest_staging: SuggestStaging::recommended(),
-            writing_systems: WritingSystems::from_metadata(&self.report.metadata),
-            has_script_inventory: !self.script_inventory().is_empty(),
+            writing_systems: WritingSystems::from_metadata(&primary.report.metadata),
+            has_script_inventory: !self.script_inventory_of(0).is_empty(),
             dictionaries: self
                 .dictionaries
                 .iter()
@@ -853,97 +900,96 @@ impl Session {
                     }
                 })
                 .collect(),
+            grammars,
             spelling_marks: Vec::new(),
-            timing: self.report.timing,
+            timing: primary.report.timing,
             stamp_inputs,
         }
     }
 
-    pub(crate) fn parse_options(&self) -> &ParseOptions {
-        &self.opts
+    pub(crate) fn parse_options_of(&self, slot_idx: usize) -> &ParseOptions {
+        &self.grammars[slot_idx].opts
     }
 
-    pub(crate) fn trace_metadata(&self) -> &TraceMetadata {
-        &self.report.metadata
+    pub(crate) fn trace_metadata_of(&self, slot_idx: usize) -> &TraceMetadata {
+        &self.grammars[slot_idx].report.metadata
     }
 
-    /// The load's diagnostics, an empty list when the adapter observed none.
-    fn diagnostics(&self) -> Value {
-        if self.report.diagnostics.is_null() {
-            Value::Array(Vec::new())
-        } else {
-            self.report.diagnostics.clone()
-        }
-    }
-
-    /// The cascade the `screen` op and `suggest` read, built in the background on the first call under the build's own byte
-    /// ceiling. The session's `GuessRoots` setting does not change it.
-    ///
-    /// The build runs under the session's limits, not this request's: this call waits for it until `interrupt`
-    /// fires and then returns that reason, and the build carries on for the next request. A refused build is the
-    /// returned screen's [`refusal`](crate::screen::ScreenSession::refusal), kept and never retried.
     #[cfg(feature = "screen")]
     pub fn screen(
         &self,
         interrupt: &pg_cascade::Interrupt,
     ) -> Result<&crate::screen::ScreenSession, crate::screen::ScreenWaitError> {
-        self.screens.get(interrupt)
+        self.screen_of(0, interrupt)
     }
 
-    /// The screen if it is built, without waiting for a warm-up under way: `None` while that build runs. A host that never
-    /// called [`Session::prebuild_screen`] builds here on first use (as a target without threads always does), so its answer is
-    /// the screen or its refusal, never "still building".
     #[cfg(feature = "screen")]
-    pub fn screen_now(
+    pub(crate) fn screen_of(
         &self,
-    ) -> Result<Option<&crate::screen::ScreenSession>, crate::screen::ScreenWaitError> {
-        self.screens.peek()
+        slot_idx: usize,
+        interrupt: &pg_cascade::Interrupt,
+    ) -> Result<&crate::screen::ScreenSession, crate::screen::ScreenWaitError> {
+        self.grammars[slot_idx].screens.get(interrupt)
     }
 
-    /// Makes the screen's build add the template stage (`screen --template-stage on`). Call it before the first
-    /// `screen` or `prebuild_screen`; a build already started stays plain.
+    #[cfg(feature = "screen")]
+    pub(crate) fn screen_now_of(
+        &self,
+        slot_idx: usize,
+    ) -> Result<Option<&crate::screen::ScreenSession>, crate::screen::ScreenWaitError> {
+        self.grammars[slot_idx].screens.peek()
+    }
+
+    /// Makes every grammar's screen build add the template stage (`screen --template-stage on`).
     #[cfg(feature = "screen")]
     pub fn use_template_stage(&self) {
-        self.screens.use_template_stage();
+        for slot in &self.grammars {
+            slot.screens.use_template_stage();
+        }
     }
 
-    /// Starts the screen's background build without waiting for it, so a long-lived host (`pangloss serve`) has it built
-    /// or building before the first `screen` or `suggest` request. The same build as [`Session::screen`]'s, in the
-    /// same slot; a refusal is reported by the first request that needs the screen. No-op if a build has started, and
-    /// on targets without threads.
+    /// Starts background screen warm-up sequentially across all grammars on one nice-10 worker thread.
     #[cfg(feature = "screen")]
     pub fn prebuild_screen(&self) {
-        self.screens.prebuild();
+        let builds: Vec<_> = self
+            .grammars
+            .iter()
+            .map(|slot| Arc::clone(&slot.screens))
+            .collect();
+        crate::screen::builds::ScreenBuilds::prebuild_sequential(builds);
     }
 
     #[cfg(all(feature = "screen", test))]
     pub(crate) fn screen_builds(&self) -> &Arc<crate::screen::builds::ScreenBuilds> {
-        &self.screens
+        &self.grammars[0].screens
     }
 
-    pub(crate) fn guess(&self) -> bool {
-        self.config.guess == Some(true)
+    pub(crate) fn guess_of(&self, slot_idx: usize) -> bool {
+        self.grammars[slot_idx].config.guess == Some(true)
     }
 
-    pub(crate) fn timing_enabled(&self) -> bool {
-        self.report.timing.is_some()
+    pub(crate) fn timing_enabled_of(&self, slot_idx: usize) -> bool {
+        self.grammars[slot_idx].report.timing.is_some()
     }
 
-    pub(crate) fn identities(&self) -> &StatsIdentityCatalog {
-        self.identities
-            .get_or_init(|| StatsIdentityCatalog::new(&self.grammar))
+    pub(crate) fn identities_of(&self, slot_idx: usize) -> &StatsIdentityCatalog {
+        let slot = &self.grammars[slot_idx];
+        slot.identities
+            .get_or_init(|| StatsIdentityCatalog::new(&slot.grammar))
     }
 
-    pub(crate) fn feature_abbreviations(&self) -> &FeatureAbbreviations {
-        &self.feature_abbreviations
+    pub(crate) fn feature_abbreviations_of(&self, slot_idx: usize) -> &FeatureAbbreviations {
+        &self.grammars[slot_idx].feature_abbreviations
     }
 }
 
 #[cfg(feature = "screen")]
 impl Drop for Session {
-    /// Closing the session stops a screen build still running.
+    /// Closing the session stops any screen builds still running.
     fn drop(&mut self) {
-        self.screens.close();
+        for slot in &self.grammars {
+            slot.screens.close();
+        }
     }
 }
 
@@ -967,16 +1013,13 @@ pub struct Ready {
     /// The load's diagnostics, `pangloss.diagnostics`.
     pub diagnostics: Value,
     pub engine: Engine,
-    /// The loaded grammar's identity, `pg1:<semantic>:<writing systems>:<engine build>`: a hash of the data the
-    /// parser uses (the semantic grammar and its writing-system definitions) and the engine build. A touch of the
-    /// `.fwdata` file that changes no semantic field leaves it unchanged. Key caches on it, never on file bytes.
+    /// The loaded primary grammar's identity, `pg1:<semantic>:<writing systems>:<engine build>`.
     pub grammar_id: String,
     /// The three parts of `grammarId`, so a host can tell which one changed.
     pub grammar_id_parts: GrammarIdParts,
-    /// A hash of the effective session options that change an answer: the limits, guess roots and
-    /// redundant-deletion pruning. The same value is echoed on every result.
+    /// A hash of the effective session options that change an answer. The same value is echoed on every result.
     pub config_hash: String,
-    /// Opaque content stamp of every session input that `check` answers depend on (grammar, config, dictionaries, spelling marks, word lists and supplied lexicon).
+    /// Opaque content stamp of every session input that `check` answers depend on.
     pub inputs_stamp: String,
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
@@ -985,18 +1028,21 @@ pub struct Ready {
     pub capabilities: Vec<String>,
     /// The per-word ceilings every request runs under.
     pub limits: Limits,
-    /// The `suggest` staging PanGloss recommends an app asks for, as `firstAnswerMs` and `timeoutMs`. Apps send these and hold no numbers of their own.
+    /// The `suggest` staging PanGloss recommends an app asks for, as `firstAnswerMs` and `timeoutMs`.
     pub suggest_staging: SuggestStaging,
-    /// The project's current vernacular and analysis writing systems, for display. Not part of `grammarId`.
+    /// The primary project's current vernacular and analysis writing systems, for display. Not part of `grammarId`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub writing_systems: Option<WritingSystems>,
-    /// Whether the grammar's script inventory (character-table segments and `exemplarCharacters`) holds at least one letter, so `check` can report `wrong-script` and `other-script`.
+    /// Whether the primary grammar's script inventory holds at least one letter.
     #[serde(rename = "hasScriptInventory")]
     pub has_script_inventory: bool,
-    /// The Hunspell packs this session holds, one per language, in load order; absent when it holds none. A language here has no grammar: each language has one spelling source.
+    /// The Hunspell packs this session holds, one per language, in load order; absent when it holds none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dictionaries: Vec<DictionaryEntry>,
-    /// The spelling-marks documents the service holds, one per language, in the order given; absent when it holds none. They are no part of `grammarId` or `configHash`, so a host that caches final `check` answers keys on each `sourceSha256`.
+    /// All grammars held by this session in load order (`grammars[0]` is primary). Omitted when the session holds only one grammar.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grammars: Vec<GrammarEntry>,
+    /// The spelling-marks documents the service holds, one per language, in the order given; absent when it holds none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spelling_marks: Vec<crate::SpellingMarksEntry>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1026,21 +1072,39 @@ impl SuggestStaging {
 struct ReadyStampInputs {
     static_hash: String,
     lists: crate::HeldWordLists,
-    lexicon_hash: String,
+    lexicon_hashes: Vec<String>,
+    slot_stamps: Vec<(String, Vec<String>, String)>,
 }
 
 impl Ready {
-    /// This record for a service that holds `marks`: it lists them, adds the `spellingMarks` capability and updates `inputsStamp`.
+    /// This record for a service that holds `marks`: it lists them, adds the `spellingMarks` capability and updates `inputsStamp` (and per-grammar stamps when multi-grammar).
     pub fn with_spelling_marks(mut self, marks: &crate::SpellingMarks) -> Self {
         if !marks.is_empty() {
             self.capabilities.push("spellingMarks".to_string());
             self.spelling_marks = marks.entries();
-            self.inputs_stamp = compute_inputs_stamp(
+            let refs: Vec<&str> = self
+                .stamp_inputs
+                .lexicon_hashes
+                .iter()
+                .map(String::as_str)
+                .collect();
+            self.inputs_stamp = compute_multi_inputs_stamp(
                 &self.stamp_inputs.static_hash,
                 marks,
                 &self.stamp_inputs.lists,
-                &self.stamp_inputs.lexicon_hash,
+                &refs,
             );
+            for (entry, (static_hash, bound_languages, lexicon_hash)) in
+                self.grammars.iter_mut().zip(&self.stamp_inputs.slot_stamps)
+            {
+                entry.inputs_stamp = compute_slot_inputs_stamp(
+                    static_hash,
+                    bound_languages,
+                    marks,
+                    &self.stamp_inputs.lists,
+                    lexicon_hash,
+                );
+            }
         }
         self
     }
@@ -1066,7 +1130,7 @@ pub struct DictionaryEntry {
 /// What decides whether a word is spelled correctly in one language.
 #[derive(Clone, Copy)]
 pub(crate) enum SpellingSource<'a> {
-    Grammar,
+    Grammar(usize),
     Dictionary(&'a DictionaryPack),
 }
 
@@ -1118,7 +1182,7 @@ pub struct WritingSystemEntry {
 
 impl WritingSystems {
     /// `None` when the grammar has no project writing systems (a HermitCrab XML grammar).
-    fn from_metadata(metadata: &TraceMetadata) -> Option<Self> {
+    pub(crate) fn from_metadata(metadata: &TraceMetadata) -> Option<Self> {
         if metadata.vernacular_writing_systems.is_empty()
             && metadata.analysis_writing_systems.is_empty()
         {
@@ -1146,11 +1210,4 @@ impl WritingSystems {
             analysis: list(&metadata.analysis_writing_systems),
         })
     }
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }

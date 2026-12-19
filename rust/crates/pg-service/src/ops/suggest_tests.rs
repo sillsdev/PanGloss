@@ -360,6 +360,7 @@ mod screen {
     ) -> super::super::Search<'a> {
         super::super::Search::new(
             session,
+            0,
             bounds,
             super::super::Screening {
                 state: ScreenState::Used,
