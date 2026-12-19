@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 /// The required-runtime-feature set a pack was compiled against. Carried verbatim in
 /// `crate::manifest::PackManifest::required_runtime_features`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct RequiredRuntimeFeatures {
     /// This container's own payload-format version (mirrors `crate::format::CONTAINER_VERSION`
     /// at the time the pack was written; kept as a plain field rather than re-derived so a

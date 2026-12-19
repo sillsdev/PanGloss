@@ -343,14 +343,14 @@ fn api_error(code: &str, message: &str) -> pg_lexicon::StructuredError {
 }
 
 /// The wasm-bindgen-facing handle for a validated `.pgpack` artifact.
-/// Construction runs `pack::load_pack`: the
+/// Construction runs `pack::load_pack_with_limits(..., pg_pack::PackLimits::untrusted_wasm())`: the
 /// container's own structural validation, then ADR 0004's `required ⊆ provided` runtime-feature
 /// containment check against this build's own `pack::provided_runtime_features` -- replacing
 /// what would otherwise be a monolithic engine-compatibility-identifier equality check. A pack
 /// requiring a runtime feature this build does not provide is refused here with a typed
 /// `pack_incompatible_runtime_features` diagnostic (see `pack_load_err_to_js`), never a crash.
 ///
-/// Every getter below is a read-only view over the manifest `pack::load_pack` already accepted;
+/// Every getter below is a read-only view over the manifest `pack::load_pack_with_limits` already accepted;
 /// this handle constructs no working analyzer from the packaged runtime/foma payload
 /// bytes -- see `pack`'s own module doc "Analysis-only boundary" section for that scope
 /// boundary. Loading a pack here performs zero FST/lexc compilation.
@@ -368,7 +368,8 @@ impl PgPack {
     /// closed with a typed, JS-inspectable diagnostic rather than a panic.
     #[wasm_bindgen(constructor)]
     pub fn new(bytes: &[u8]) -> Result<PgPack, JsValue> {
-        let loaded = pack::load_pack(bytes).map_err(pack_load_err_to_js)?;
+        let loaded = pack::load_pack_with_limits(bytes, pg_pack::PackLimits::untrusted_wasm())
+            .map_err(pack_load_err_to_js)?;
         Ok(PgPack { loaded })
     }
 

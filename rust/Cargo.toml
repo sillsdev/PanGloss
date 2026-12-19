@@ -143,6 +143,8 @@ web-time = "1"
 # Cargo.lock (via `foma`'s own dependency graph) at this exact version before this crate added it
 # as a direct dependency.
 sha2 = "0.10"
+# `.pgpack` `foma_bytes` streaming gzip-bomb check (`pg-pack`), already present in `Cargo.lock` via `foma`.
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 # `.pgpack` container's optional publisher signature (R2A / `make-wasm-analysis-only` spec.md
 # "Publisher signatures are optional offline provenance"). Not previously in the workspace lockfile
 # for any crate; added here, pinned once, synced to Cargo.lock by this change.
@@ -198,7 +200,7 @@ pg-xample-oracle = { path = "crates/pg-xample-oracle" }
 pg-grammar-gen = { path = "crates/pg-grammar-gen" }
 # `.pgpack` container (R2A / `make-wasm-analysis-only`): ADR 0004 required-runtime-feature
 # containment, consumed by `pg-wasm`'s load path (see that crate's `src/pack.rs`).
-pg-pack = { path = "crates/pg-pack" }
+pg-pack = { path = "crates/pg-pack", default-features = false }
 # Windows Job Object process-tree containment. The dependency is target-scoped in the crate so
 # analysis-only and Linux builds do not acquire Windows APIs.
 pg-worker-containment = { path = "crates/pg-worker-containment" }

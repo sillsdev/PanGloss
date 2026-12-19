@@ -1,0 +1,1 @@
+- Harden `.pgpack` container loading for untrusted packs with `PackLimits` (`trusted_v1`, `untrusted_native`, `untrusted_wasm`), `read_pack_with_limits`, streaming gzip-bomb size and compression-ratio bounds on `foma_bytes`, strict `#[serde(deny_unknown_fields)]` manifest parsing, `ResourceProfile::untrusted_pack_limits`, and `pg_wasm::pack::load_pack_with_limits` (#1463).
