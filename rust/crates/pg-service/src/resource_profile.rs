@@ -135,7 +135,7 @@ impl ResourceProfile {
 
     /// Verdict cache entry and byte caps for `self`.
     ///
-    /// [`ResourceProfile::Balanced`] matches [`verdict_cache`](crate::verdict_cache) defaults.
+    /// [`ResourceProfile::Balanced`] matches `verdict_cache` defaults.
     pub const fn verdict_cache_limits(&self) -> CacheLimits {
         match self {
             Self::LowMemory => CacheLimits::new(32_768, 8 * MIB),
@@ -149,7 +149,7 @@ impl ResourceProfile {
 
     /// Suggest answer cache entry and byte caps for `self`.
     ///
-    /// [`ResourceProfile::Balanced`] matches [`suggest_cache`](crate::suggest_cache) defaults.
+    /// [`ResourceProfile::Balanced`] matches `suggest_cache` defaults.
     pub const fn suggest_cache_limits(&self) -> CacheLimits {
         match self {
             Self::LowMemory => CacheLimits::new(4_096, 4 * MIB),

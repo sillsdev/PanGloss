@@ -4,7 +4,7 @@ use std::borrow::Borrow;
 use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
 
-/// Entry and byte ceilings governing a [`SecondChanceCache`].
+/// Entry and byte ceilings governing a `SecondChanceCache`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CacheLimits {
     /// Maximum number of live entries retained.
