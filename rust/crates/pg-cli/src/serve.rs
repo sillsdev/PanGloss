@@ -283,7 +283,9 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
         });
     }
     let session = match Session::open_multi(inputs) {
-        Ok(session) => session.with_document_stats_limits(parsed.doc_stats_limits),
+        Ok(session) => session
+            .with_cache_profile(parsed.resource_profile)
+            .with_document_stats_limits(parsed.doc_stats_limits),
         Err(refused) => {
             eprintln!("pangloss serve: {}", refused.message);
             return fatal_refusal(&refused);

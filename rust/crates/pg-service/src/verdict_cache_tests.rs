@@ -191,3 +191,35 @@ fn revision_change_on_one_slot_keeps_other_slot_entries() {
     assert!(cache.get_for(1, &r0, "shared").is_some());
     assert_eq!(cache.len(), 2);
 }
+
+#[test]
+fn profile_limits_and_stats_track_hits_misses_evictions_and_invalidations() {
+    let r0 = Revision::initial();
+    let r1: Revision = serde_json::from_str("\"rev_1\"").expect("a revision");
+    let low = ResourceProfile::LowMemory.verdict_cache_limits();
+    let mut cache = VerdictCache::with_limits(low);
+    assert_eq!(cache.limits(), low);
+    cache.set_limits(CacheLimits::new(2, 1024));
+    assert_eq!(cache.limits(), CacheLimits::new(2, 1024));
+
+    cache.insert_for(0, "a", not_word_verdict(&r0));
+    cache.insert_for(0, "b", not_word_verdict(&r0));
+    assert!(cache.get_for(0, &r0, "a").is_some());
+    assert!(cache.get_for(0, &r0, "missing").is_none());
+    cache.insert_for(0, "c", not_word_verdict(&r0));
+    assert_eq!(cache.len(), 2);
+    assert!(cache.get_for(0, &r0, "b").is_none());
+    assert!(cache.get_for(0, &r0, "a").is_some());
+
+    // Bumping the revision invalidates all entries in that slot.
+    cache.insert_for(0, "d", not_word_verdict(&r1));
+    assert_eq!(cache.len(), 1);
+    assert!(cache.get_for(0, &r0, "a").is_none());
+
+    let stats = cache.stats();
+    assert_eq!(stats.insertions, 4);
+    assert_eq!(stats.evictions, 1);
+    assert_eq!(stats.hits, 2);
+    assert_eq!(stats.misses, 3);
+    assert_eq!(stats.invalidations, 2);
+}

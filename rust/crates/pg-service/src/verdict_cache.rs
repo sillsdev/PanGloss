@@ -1,17 +1,23 @@
 //! The session's word-verdict cache, bounded by entries and bytes, evicting by second chance.
 
-use std::collections::{HashMap, VecDeque};
+use std::borrow::Borrow;
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use pg_featstruct::{FeatureStruct, FeatureValue};
 use pg_lexicon::Revision;
 use pg_parse::{AnalysisProvenance, MorphOccurrence, SuppliedRoot, WordAnalysis};
 
+use crate::resource_profile::ResourceProfile;
+#[cfg(test)]
+use crate::second_chance_cache::CacheStats;
+use crate::second_chance_cache::{CacheLimits, SecondChanceCache};
 use crate::verdict::{Status, WordVerdict};
 
-/// The most verdicts a session keeps.
+/// The most verdicts a session keeps under [`ResourceProfile::Balanced`].
 pub(crate) const MAX_ENTRIES: usize = 131_072;
-/// The most bytes the cached verdicts may hold, counted as an upper bound (keys, bookkeeping and everything an analysis owns).
+/// The most bytes the cached verdicts may hold under [`ResourceProfile::Balanced`], counted as an upper bound (keys, bookkeeping and everything an analysis owns).
 pub(crate) const MAX_BYTES: usize = 32 * 1024 * 1024;
 
 /// What one entry costs besides its word and verdict: a hash slot, a queue slot, the key's `Arc` header and the flag.
@@ -27,33 +33,102 @@ enum Slot {
     Full(Arc<WordVerdict>),
 }
 
-struct Entry {
-    slot: Slot,
-    bytes: usize,
-    referenced: bool,
+#[derive(Clone, PartialEq, Eq)]
+struct VerdictKey(usize, Arc<str>);
+
+impl Hash for VerdictKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+        self.1.as_ref().hash(state);
+    }
 }
 
-type CacheKey = (usize, Arc<str>);
+trait VerdictKeyRef {
+    fn slot(&self) -> usize;
+    fn word(&self) -> &str;
+}
+
+impl VerdictKeyRef for VerdictKey {
+    fn slot(&self) -> usize {
+        self.0
+    }
+    fn word(&self) -> &str {
+        &self.1
+    }
+}
+
+impl VerdictKeyRef for (usize, &str) {
+    fn slot(&self) -> usize {
+        self.0
+    }
+    fn word(&self) -> &str {
+        self.1
+    }
+}
+
+impl PartialEq for dyn VerdictKeyRef + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.slot() == other.slot() && self.word() == other.word()
+    }
+}
+
+impl Eq for dyn VerdictKeyRef + '_ {}
+
+impl Hash for dyn VerdictKeyRef + '_ {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.slot().hash(state);
+        self.word().hash(state);
+    }
+}
+
+impl<'a> Borrow<dyn VerdictKeyRef + 'a> for VerdictKey {
+    fn borrow(&self) -> &(dyn VerdictKeyRef + 'a) {
+        self
+    }
+}
 
 /// Verdicts keyed by `(grammar_slot, nfd_word)` under one session-wide budget; a new revision drops only that slot.
-#[derive(Default)]
 pub struct VerdictCache {
     revisions: HashMap<usize, Revision>,
-    entries: HashMap<usize, HashMap<Arc<str>, Entry>>,
-    order: VecDeque<CacheKey>,
-    count: usize,
-    bytes: usize,
+    cache: SecondChanceCache<VerdictKey, Slot>,
+}
+
+impl Default for VerdictCache {
+    fn default() -> Self {
+        Self::with_limits(ResourceProfile::Balanced.verdict_cache_limits())
+    }
 }
 
 impl VerdictCache {
+    pub(crate) fn with_limits(limits: CacheLimits) -> Self {
+        Self {
+            revisions: HashMap::new(),
+            cache: SecondChanceCache::new(limits),
+        }
+    }
+
+    pub(crate) fn set_limits(&mut self, limits: CacheLimits) {
+        self.cache.set_limits(limits);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn limits(&self) -> CacheLimits {
+        self.cache.limits()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn stats(&self) -> CacheStats {
+        self.cache.stats()
+    }
+
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.count
+        self.cache.len()
     }
 
     #[cfg(test)]
     pub(crate) fn bytes(&self) -> usize {
-        self.bytes
+        self.cache.bytes()
     }
 
     #[cfg(test)]
@@ -73,11 +148,12 @@ impl VerdictCache {
         word: &str,
     ) -> Option<Arc<WordVerdict>> {
         if self.revisions.get(&grammar_slot) != Some(revision) {
+            self.cache.record_miss();
             return None;
         }
-        let entry = self.entries.get_mut(&grammar_slot)?.get_mut(word)?;
-        entry.referenced = true;
-        Some(match &entry.slot {
+        let lookup = (grammar_slot, word);
+        let slot = self.cache.get(&lookup as &dyn VerdictKeyRef)?;
+        Some(match slot {
             Slot::Full(verdict) => Arc::clone(verdict),
             Slot::NotWord {
                 candidates_generated,
@@ -92,15 +168,12 @@ impl VerdictCache {
         verdict: Arc<WordVerdict>,
     ) {
         if self.revisions.get(&grammar_slot) != Some(&verdict.revision) {
-            self.clear_slot(grammar_slot);
+            self.cache.retain(|key, _| key.0 != grammar_slot);
             self.revisions
                 .insert(grammar_slot, verdict.revision.clone());
         }
-        if self
-            .entries
-            .get(&grammar_slot)
-            .is_some_and(|map| map.contains_key(word))
-        {
+        let lookup = (grammar_slot, word);
+        if self.cache.contains_key(&lookup as &dyn VerdictKeyRef) {
             return;
         }
         let (slot, payload) = if is_plain_not_word(&verdict) {
@@ -115,67 +188,8 @@ impl VerdictCache {
             (Slot::Full(verdict), payload)
         };
         let bytes = ENTRY_OVERHEAD + word.len() + payload;
-        // An entry larger than the whole bound is never kept.
-        if bytes > MAX_BYTES {
-            return;
-        }
-        while self.count >= MAX_ENTRIES || self.bytes + bytes > MAX_BYTES {
-            if !self.evict_one() {
-                break;
-            }
-        }
-        let word_key: Arc<str> = Arc::from(word);
-        self.count += 1;
-        self.bytes += bytes;
-        self.order.push_back((grammar_slot, Arc::clone(&word_key)));
-        self.entries.entry(grammar_slot).or_default().insert(
-            word_key,
-            Entry {
-                slot,
-                bytes,
-                referenced: false,
-            },
-        );
-    }
-
-    fn clear_slot(&mut self, grammar_slot: usize) {
-        if let Some(removed) = self.entries.remove(&grammar_slot) {
-            let freed: usize = removed.values().map(|e| e.bytes).sum();
-            self.count = self.count.saturating_sub(removed.len());
-            self.bytes = self.bytes.saturating_sub(freed);
-            if self.entries.is_empty() {
-                self.order.clear();
-            } else {
-                self.order.retain(|k| k.0 != grammar_slot);
-            }
-        }
-    }
-
-    /// Second chance: a word hit since it was last passed over goes to the back once, an unhit one goes.
-    fn evict_one(&mut self) -> bool {
-        // Every entry gets at most one reprieve per pass, so this ends within twice the queue length.
-        for _ in 0..=self.order.len() * 2 {
-            let Some((slot_idx, word_key)) = self.order.pop_front() else {
-                return false;
-            };
-            let Some(slot_map) = self.entries.get_mut(&slot_idx) else {
-                continue;
-            };
-            let Some(entry) = slot_map.get_mut(&word_key) else {
-                continue;
-            };
-            if entry.referenced {
-                entry.referenced = false;
-                self.order.push_back((slot_idx, word_key));
-                continue;
-            }
-            let gone_bytes = entry.bytes;
-            slot_map.remove(&word_key);
-            self.count = self.count.saturating_sub(1);
-            self.bytes = self.bytes.saturating_sub(gone_bytes);
-            return true;
-        }
-        false
+        self.cache
+            .insert_if_absent(VerdictKey(grammar_slot, Arc::from(word)), slot, bytes);
     }
 }
 

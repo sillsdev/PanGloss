@@ -7,6 +7,7 @@ use pg_parse::EngineConfig;
 use serde::{Deserialize, Serialize};
 
 use crate::morpheme_stats::DocumentStatsLimits;
+use crate::second_chance_cache::CacheLimits;
 
 const MIB: usize = 1024 * 1024;
 const CASCADE_MIB: u64 = 1 << 20;
@@ -36,11 +37,11 @@ impl EngineTarget {
 
 /// Named resource preset balancing memory footprint against CPU throughput across parser, cascade screen, and live document stats.
 ///
-/// | Profile | `word_mem_cap` | `capture_cap` | Cascade `BuildLimits::bytes` | `DocumentStatsLimits` (native / `wasm32`, `max_docs`) |
-/// |---|---|---|---|---|
-/// | `low-memory` | 32 MiB | 64 MiB | 512 MiB | 2 MiB / 1 MiB, 4 |
-/// | `balanced` (default) | 100 MiB | 256 MiB | 4096 MiB (4 GiB) | 8 MiB / 4 MiB, 8 |
-/// | `throughput` | 256 MiB | 512 MiB | 8192 MiB (8 GiB) | 32 MiB / 8 MiB, 16 |
+/// | Profile | `word_mem_cap` | `capture_cap` | Cascade `BuildLimits::bytes` | `DocumentStatsLimits` (native / `wasm32`, `max_docs`) | Verdict cache (entries / bytes) | Suggest cache (entries / bytes) |
+/// |---|---|---|---|---|---|---|
+/// | `low-memory` | 32 MiB | 64 MiB | 512 MiB | 2 MiB / 1 MiB, 4 | 32,768 / 8 MiB | 4,096 / 4 MiB |
+/// | `balanced` (default) | 100 MiB | 256 MiB | 4096 MiB (4 GiB) | 8 MiB / 4 MiB, 8 | 131,072 / 32 MiB | 16,384 / 16 MiB |
+/// | `throughput` | 256 MiB | 512 MiB | 8192 MiB (8 GiB) | 32 MiB / 8 MiB, 16 | 262,144 / 64 MiB | 65,536 / 64 MiB |
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
@@ -132,6 +133,34 @@ impl ResourceProfile {
         }
     }
 
+    /// Verdict cache entry and byte caps for `self`.
+    ///
+    /// [`ResourceProfile::Balanced`] matches [`verdict_cache`](crate::verdict_cache) defaults.
+    pub const fn verdict_cache_limits(&self) -> CacheLimits {
+        match self {
+            Self::LowMemory => CacheLimits::new(32_768, 8 * MIB),
+            Self::Balanced => CacheLimits::new(
+                crate::verdict_cache::MAX_ENTRIES,
+                crate::verdict_cache::MAX_BYTES,
+            ),
+            Self::Throughput => CacheLimits::new(262_144, 64 * MIB),
+        }
+    }
+
+    /// Suggest answer cache entry and byte caps for `self`.
+    ///
+    /// [`ResourceProfile::Balanced`] matches [`suggest_cache`](crate::suggest_cache) defaults.
+    pub const fn suggest_cache_limits(&self) -> CacheLimits {
+        match self {
+            Self::LowMemory => CacheLimits::new(4_096, 4 * MIB),
+            Self::Balanced => CacheLimits::new(
+                crate::suggest_cache::MAX_ENTRIES,
+                crate::suggest_cache::MAX_BYTES,
+            ),
+            Self::Throughput => CacheLimits::new(65_536, 64 * MIB),
+        }
+    }
+
     /// Untrusted `.pgpack` container and decompression limits for `self`.
     pub const fn untrusted_pack_limits(self) -> pg_pack::PackLimits {
         match self {
@@ -192,6 +221,20 @@ mod tests {
             profile.document_stats_limits(),
             DocumentStatsLimits::default()
         );
+        assert_eq!(
+            profile.verdict_cache_limits(),
+            CacheLimits::new(
+                crate::verdict_cache::MAX_ENTRIES,
+                crate::verdict_cache::MAX_BYTES
+            )
+        );
+        assert_eq!(
+            profile.suggest_cache_limits(),
+            CacheLimits::new(
+                crate::suggest_cache::MAX_ENTRIES,
+                crate::suggest_cache::MAX_BYTES
+            )
+        );
         assert_eq!(profile.screen_build_bytes(), 4096 * CASCADE_MIB);
         #[cfg(feature = "screen-runtime")]
         assert_eq!(
@@ -240,6 +283,18 @@ mod tests {
         assert!(docs_bal.max_bytes <= docs_hi.max_bytes);
         assert!(docs_low.max_docs <= docs_bal.max_docs);
         assert!(docs_bal.max_docs <= docs_hi.max_docs);
+
+        let v_low = low.verdict_cache_limits();
+        let v_bal = bal.verdict_cache_limits();
+        let v_hi = hi.verdict_cache_limits();
+        assert!(v_low.max_entries <= v_bal.max_entries && v_bal.max_entries <= v_hi.max_entries);
+        assert!(v_low.max_bytes <= v_bal.max_bytes && v_bal.max_bytes <= v_hi.max_bytes);
+
+        let s_low = low.suggest_cache_limits();
+        let s_bal = bal.suggest_cache_limits();
+        let s_hi = hi.suggest_cache_limits();
+        assert!(s_low.max_entries <= s_bal.max_entries && s_bal.max_entries <= s_hi.max_entries);
+        assert!(s_low.max_bytes <= s_bal.max_bytes && s_bal.max_bytes <= s_hi.max_bytes);
 
         let pack_low = low.untrusted_pack_limits();
         let pack_bal = bal.untrusted_pack_limits();

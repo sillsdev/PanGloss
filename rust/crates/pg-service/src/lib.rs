@@ -37,6 +37,7 @@ pub mod schema;
 #[cfg(feature = "screen-runtime")]
 pub mod screen;
 mod script;
+pub mod second_chance_cache;
 pub mod session;
 mod session_slot;
 mod spelling_marks;
@@ -68,6 +69,7 @@ pub use non_word_rules::{
 pub use pg_parse::UnsegmentableAt;
 pub use resource_profile::{EngineTarget, ResourceProfile};
 pub use script::{EncodingDefect, EncodingDefectKind, ForeignLetter, ScriptChange, ScriptFix};
+pub use second_chance_cache::{CacheLimits, CacheStats};
 pub use session::{
     DictionaryEntry, Direction, Engine, GrammarEntry, GrammarIdParts, GrammarInput, GrammarSource,
     LoadReport, LoadTiming, Ready, Session, Source, SuggestStaging, WritingSystemEntry,

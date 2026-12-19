@@ -628,6 +628,19 @@ impl Session {
         self
     }
 
+    /// Applies `profile`'s verdict and suggest cache caps to this session without changing `configHash` or `inputsStamp`.
+    pub fn with_cache_profile(self, profile: crate::ResourceProfile) -> Self {
+        self.verdicts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .set_limits(profile.verdict_cache_limits());
+        self.suggestions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .set_limits(profile.suggest_cache_limits());
+        self
+    }
+
     /// Replaces the cascade screen build byte ceiling for every grammar slot in this session.
     /// Call before `Session::prebuild_screen` or `Session::screen`.
     #[cfg(feature = "screen-runtime")]
