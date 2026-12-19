@@ -5,6 +5,15 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.47.0
+
+Released 2026-12-19.
+
+- Harden `.pgpack` container loading for untrusted packs with `PackLimits` (`trusted_v1`, `untrusted_native`, `untrusted_wasm`), `read_pack_with_limits`, streaming gzip-bomb size and compression-ratio bounds on `foma_bytes`, strict `#[serde(deny_unknown_fields)]` manifest parsing, `ResourceProfile::untrusted_pack_limits`, and `pg_wasm::pack::load_pack_with_limits` (#1463).
+- `pangloss screen` accepts an opt-in `--cache-dir <dir>` flag to cache compiled cascade layers across runs (#664)
+- `serve` / `pg-service` add multi-grammar resident sessions (`N grammars + M dictionaries`): repeatable `--grammar [<language>=]<path>`, `ready.grammars[]` and `"multiGrammar"` capability (omitted when `N == 1`, keeping single-grammar output and hashes byte-identical), optional `language`/`grammarId` selectors on all 12 grammar-scoped ops with fail-closed `grammar_required` / `languages_required` / `language_required` when `N > 1`, per-slot `inputsStamp` (`grammarStamp` on `lexicon` and grammar-bound `wordLists`), per-group `SuggestGroup.screen`, ADR 0020 conflict refusal across all grammars and dictionaries, session-wide `VerdictCache` / `SuggestCache` / `DocumentStatsLimits` budgets with `document_wrong_grammar`, and sequential nice-10 `prebuild_screen()` (#914).
+- Admit same-length overlapping simultaneous multi-token phonological rules in the screen cascade via context-gated optional parallel replacement, while keeping length-changing overlapping rules refused.
+
 ## 0.46.0
 
 Released 2026-12-18.
