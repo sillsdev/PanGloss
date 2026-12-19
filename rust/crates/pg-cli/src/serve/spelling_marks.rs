@@ -93,14 +93,10 @@ pub(crate) fn export(args: &[String]) -> Result<(), String> {
             ),
         ));
     }
-    let (snapshot, report) = pg_fwdata::import_file_lean(&parsed.project).map_err(|error| {
-        crate::cli_error::typed(
-            "snapshot_unreadable",
-            format!("import {}: {error}", parsed.project.display()),
-        )
-    })?;
-    crate::grammar_health::echo_load_warnings(&report.warnings);
-    let default_language = snapshot.project.vernacular_writing_systems.first();
+    let read = pg_load::read_snapshot_with_extras(&parsed.project, pg_load::ImportDetail::Lean)
+        .map_err(|error| crate::cli_error::typed("snapshot_unreadable", error.to_string()))?;
+    crate::grammar_health::echo_load_warnings(&read.warnings);
+    let default_language = read.snapshot.project.vernacular_writing_systems.first();
     let language = parsed
         .language
         .as_deref()
@@ -111,7 +107,7 @@ pub(crate) fn export(args: &[String]) -> Result<(), String> {
             "the project lists no vernacular writing system; pass --language <tag>",
         ));
     };
-    let document = document_of_project(&report.wordform_spellings, Some(language))
+    let document = document_of_project(&read.wordform_spellings, Some(language))
         .unwrap_or_else(|| MarksDocument::from_marks(language, None, []));
     write_new(&parsed.out, &document.to_file_text())?;
     eprintln!(

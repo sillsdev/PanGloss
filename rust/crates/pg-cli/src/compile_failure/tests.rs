@@ -107,7 +107,7 @@ fn limit_errors_keep_their_own_grammar_limit_code() {
 fn fatal_import_provenance_serializes_as_compile_error() {
     let provenance = pg_snapshot::ConversionProvenance {
         schema_version: pg_snapshot::CONVERSION_PROVENANCE_SCHEMA_VERSION,
-        source_inventory_status: SourceInventoryStatus::ImportedWithFatalIssues,
+        source_inventory_status: pg_snapshot::SourceInventoryStatus::ImportedWithFatalIssues,
         import_issues: vec![pg_snapshot::ConversionIssue {
             code: ImportWarningCode::InvalidSourceMissingGuid,
             class: IssueClass::InvalidSource,
@@ -120,7 +120,7 @@ fn fatal_import_provenance_serializes_as_compile_error() {
         }],
         ..Default::default()
     };
-    assert!(CompileFailure::import_has_fatal_issues(&provenance));
+    assert!(pg_load::import_has_fatal_issues(&provenance));
     let failure = CompileFailure::from_import_provenance("sample.fwdata", &provenance);
     let wire = serde_json::to_value(failure).unwrap();
     assert_eq!(wire["status"], "compile_error");

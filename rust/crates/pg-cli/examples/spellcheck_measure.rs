@@ -2,61 +2,24 @@
 //! DEV-ONLY measurement harness for `docs/research/spellcheck/13-first-measurements.md`; usage
 //! and design notes: docs/research/predict-census-design-notes.md.
 
-use pg_grammar::compile::test_support::compile_grammar;
-
 use std::collections::HashMap;
 use std::fs;
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use pg_featstruct::FeatureValue;
 use pg_grammar::model::Grammar;
 use pg_parse::{hc_parse_batch, WordAnalysis};
 
-/// Mirrors `pg-cli`'s `load_grammar` dispatch exactly (`src/main.rs`) so this harness accepts the same three grammar-path shapes.
-fn load_grammar(path: &str) -> (Grammar, Vec<pg_snapshot::Warning>) {
-    let ext = std::path::Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("");
-    match ext {
-        "json" => {
-            let json = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
-            let snapshot = pg_snapshot::Snapshot::from_json(&json)
-                .unwrap_or_else(|e| panic!("parse snapshot {path}: {e}"));
-            let (grammar, warnings) =
-                compile_grammar(&snapshot).unwrap_or_else(|e| panic!("compile {path}: {e:?}"));
-            (grammar, warnings)
-        }
-        "fwdata" => {
-            let (snapshot, report) = pg_fwdata::import_file(std::path::Path::new(path))
-                .unwrap_or_else(|e| panic!("import {path}: {e}"));
-            // Flattens coded `pg_snapshot::Warning`s to prose alongside plain-`String` compile warnings; see docs/research/predict-census-design-notes.md.
-            let mut warnings = report.warnings;
-            warnings.extend(snapshot.validate());
-            let (grammar, compile_warnings) =
-                compile_grammar(&snapshot).unwrap_or_else(|e| panic!("compile {path}: {e:?}"));
-            warnings.extend(compile_warnings);
-            (grammar, deduplicate_warnings(warnings))
-        }
-        _ => {
-            let xml = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
-            let grammar = pg_grammar::load(&xml).unwrap_or_else(|e| panic!("load {path}: {e:?}"));
-            (grammar, Vec::new())
-        }
-    }
-}
-
-fn deduplicate_warnings(warnings: Vec<pg_snapshot::Warning>) -> Vec<pg_snapshot::Warning> {
-    let mut unique = Vec::with_capacity(warnings.len());
-    for warning in warnings {
-        if !unique
-            .iter()
-            .any(|existing: &pg_snapshot::Warning| existing.same_fact_as(&warning))
-        {
-            unique.push(warning);
-        }
-    }
-    unique
+/// Loads any grammar source through the workspace's single `pg-load` entry point.
+fn load_grammar(path: &str) -> (Arc<Grammar>, Vec<pg_snapshot::Warning>) {
+    let loaded = pg_load::load(
+        pg_load::Source::Path(Path::new(path)),
+        &pg_load::LoadOptions::default(),
+    )
+    .unwrap_or_else(|e| panic!("load {path}: {e}"));
+    (loaded.grammar, loaded.diagnostics)
 }
 
 fn main() {
@@ -86,7 +49,6 @@ fn main() {
     eprintln!("loading grammar from {fwdata_path} ...");
     let t0 = std::time::Instant::now();
     let (grammar, warnings) = load_grammar(fwdata_path);
-    let grammar = std::sync::Arc::new(grammar);
     for w in &warnings {
         eprintln!("load/compile warning: {w}");
     }

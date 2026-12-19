@@ -325,12 +325,7 @@ impl ArtifactArgs<'_> {
         if !self.requested() {
             return Ok(());
         }
-        let extension = Path::new(grammar_path)
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .unwrap_or("");
-        if !(extension.eq_ignore_ascii_case("fwdata") || extension.eq_ignore_ascii_case("fwbackup"))
-        {
+        if !pg_load::SourceKind::sniff(Path::new(grammar_path)).is_fieldworks() {
             return Err(
                 "--snapshot-out and --facts-out need a .fwdata or .fwbackup project: they write what `import` and `facts` would write from one"
                     .to_string(),

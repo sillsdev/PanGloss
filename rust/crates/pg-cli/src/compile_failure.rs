@@ -5,7 +5,7 @@ use std::fmt;
 use pg_grammar::grammar_health::diagnostic::GrammarHealthDiagnostic;
 use pg_snapshot::{
     ConversionProvenance, DiagnosticLevel, FwClass, ImportWarningCode, IssueClass, Snapshot,
-    SourceInventoryStatus, Warning,
+    Warning,
 };
 use serde::Serialize;
 
@@ -221,11 +221,6 @@ impl CompileFailure {
             issues,
             diagnostics,
         }
-    }
-
-    pub(crate) fn import_has_fatal_issues(provenance: &ConversionProvenance) -> bool {
-        provenance.source_inventory_status == SourceInventoryStatus::ImportedWithFatalIssues
-            || provenance.import_issues.iter().any(|issue| issue.fatal)
     }
 }
 
