@@ -4,7 +4,7 @@ Ledger entry (format: `.claude/skills/optimization-research/references/ledger-fo
 
 Tags: VERIFIED (code read), MEASURED (real runs), PROPOSED (not built).
 
-- **Status:** measured (the ceiling is MEASURED; the test that would reach it is PROPOSED, not built).
+- **Status:** parked, measured on the uncomposed chain. 2026-12-21: with composed runs (#1047, #1134) and the last layer searched together with the top (#1184), the three lane grammars run 1 or 2 pre-images per word (`screen.preimages`, 5,000 words each), so the 47% to 74% below no longer exists there. Re-measure on Aweti or Amharic before building anything.
 - **Blowup it targets:** the backward screen runs every layer for every word, and most layers do nothing to most words. A phonology rule that rewrites or deletes one segment class leaves a word without those segments untouched, yet the screen still builds the product of the layer with the word's automaton and reduces it, only to get the same automaton back. VERIFIED: `Screen::run` has no test that skips a layer (`rust/crates/pg-cascade/src/screen.rs`); the only skip is the repeat detection inside a block of identical layers.
 - **Measured (MEASURED, throwaway counters in a measurement build of the backward screen, 2026-12-08; a pre-image is counted as unchanged when the reduced result equals its input automaton):**
 
