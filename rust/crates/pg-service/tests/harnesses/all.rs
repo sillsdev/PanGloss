@@ -44,6 +44,8 @@ mod suggest_marks;
 mod suggest_order_golden;
 #[path = "../suggest_weights.rs"]
 mod suggest_weights;
+#[path = "../supplied_roots.rs"]
+mod supplied_roots;
 #[path = "../templates.rs"]
 mod templates;
 #[path = "../text_policy.rs"]

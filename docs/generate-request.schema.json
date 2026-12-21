@@ -30,6 +30,22 @@
       "description": "Canonical lowercase hyphenated GUID text."
     },
     "root": {
+      "oneOf": [
+        { "$ref": "#/$defs/grammarRoot" },
+        { "$ref": "#/$defs/suppliedRoot" }
+      ]
+    },
+    "suppliedRoot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entryGuid"],
+      "description": "A root the user added, in a serve session whose `lexicon` op holds it. Its class is the one of its class signature, so there is no msaGuid or formGuid; msaClass is optional.",
+      "properties": {
+        "entryGuid": { "type": "string", "pattern": "^pgl_", "description": "The pgl_ id of the added entry." },
+        "msaClass": { "const": "MoStemMsa" }
+      }
+    },
+    "grammarRoot": {
       "type": "object",
       "additionalProperties": false,
       "required": ["entryGuid", "msaGuid", "msaClass"],

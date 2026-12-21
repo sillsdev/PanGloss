@@ -54,6 +54,16 @@ large or the shared work allowance stops generation, the CLI returns a typed res
 emits no surfaces. Successful output is a list of forms and does not carry an explicit completion
 witness.
 
+## A root the user added
+
+In a `serve` session whose `lexicon` op holds a root, the request's `root` may name it by its `pgl_` id:
+
+```json
+{"schemaVersion": 1, "root": {"entryGuid": "pgl_...", "msaClass": "MoStemMsa"}, "morphemes": [{"entryGuid": "...", "msaGuid": "...", "msaClass": "MoInflAffMsa"}]}
+```
+
+`msaGuid` and `formGuid` are refused on it (a supplied root has no MSA or source form) and `msaClass`, if sent, must be `MoStemMsa`: the root's class is the one of its class signature. The affixes are the grammar's own, and only the root may be a `pgl_` id. An id the session lexicon does not hold as an active root is `bad_request` naming it; there is no fallback to a grammar entry. `pangloss generate --request` has no session lexicon, so it refuses a `pgl_` root the same way. See `docs/formats/serve-protocol.md`, "The `generate` op".
+
 ## Underspecified segments
 
 A synthesized segment can be underspecified for the feature that its candidate characters differ on: a rule `d -> {r,l} / a _ a`

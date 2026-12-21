@@ -98,6 +98,14 @@ impl LexiconSnapshot {
         &self.active_content_hash
     }
 
+    /// The active roots of the entry `entry_id`, one per realization (one per class signature), in realization-id order. Empty for an unknown, inactive or superseded entry.
+    pub fn roots_of(&self, entry_id: &str) -> Vec<&SuppliedRoot> {
+        self.roots
+            .values()
+            .filter(|root| root.entry_id == entry_id)
+            .collect()
+    }
+
     pub(crate) fn canonical_root(&self, root: &SuppliedRoot) -> Option<&SuppliedRoot> {
         self.roots
             .get(&root.realization_id)

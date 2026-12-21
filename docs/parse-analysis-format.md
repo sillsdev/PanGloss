@@ -43,6 +43,8 @@ Projection follows `HCParser.GetMorphs`: omit synthetic null-affixes, retain cir
 
 Runtime fabricated roots without authored Form/MSA identities are unavailable. Guessed text cannot create or replace those identities. The wire supports conditional guessed text when authoritative source references exist; it does not promise that every parser result can currently be projected.
 
+A root the user added is not fabricated, and is projected. It has no source MoForm or MSA, so its morph is `{"form":null,"msa":null,"inflType":null,"guessedString":null,"provenance":"supplied","entry":"pgl_..."}`: `provenance` is `"supplied"` and `entry` is the added entry's `pgl_` id (the id `generate` takes as `root.entryGuid`). Both members are absent on every grammar morph, so a row of a grammar with no lexicon is byte for byte what it was. The roots come from `batch --lexicon <LexiconDocument.json>` or, in `serve`, from the session's `lexicon` op; without either, no morph carries them. With `--query-fields`, `entry` is the same `pgl_` id (the one member, not two) and the morph's `signature` is `pgl_...:-`. A reading whose supplied root cannot be told from the analysis (a compound of several supplied roots the analysis does not order) stays under `unavailable`.
+
 ## Morph spans (opt-in)
 
 `pangloss batch ... --analyses analyses.jsonl --morph-spans` adds `morphSpans` to every reading in `analyses`, beside `morphs`. Without the flag the field is absent and rows are unchanged; the flag is refused without `--analyses` and with `--stats`, `--partials`, `--engine fst`, `--prefilter` or a diagnostic run. A consumer that rejects unknown members must accept `morphSpans` before it passes the flag.

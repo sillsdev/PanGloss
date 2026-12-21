@@ -241,10 +241,18 @@
       ],
       "properties": {
         "form": {
-          "$ref": "#/$defs/guid"
+          "description": "The source MoForm guid. null only for a supplied root (provenance \"supplied\"), which has no source form.",
+          "anyOf": [
+            { "$ref": "#/$defs/guid" },
+            { "type": "null" }
+          ]
         },
         "msa": {
-          "$ref": "#/$defs/guid"
+          "description": "The source MSA guid. null only for a supplied root (provenance \"supplied\"), which has no source MSA.",
+          "anyOf": [
+            { "$ref": "#/$defs/guid" },
+            { "type": "null" }
+          ]
         },
         "inflType": {
           "anyOf": [
@@ -262,10 +270,15 @@
             "null"
           ]
         },
+        "provenance": {
+          "description": "Present only on a root the user added (batch --lexicon, or serve after the lexicon op): \"supplied\". Absent on every grammar morph.",
+          "const": "supplied"
+        },
         "entry": {
-          "description": "Present only with batch --query-fields: the source LexEntry guid, null for a morph with no lexical entry.",
+          "description": "With batch --query-fields, the source LexEntry guid (null for a morph with no lexical entry), or the pgl_ id of a supplied root. Without --query-fields, present only on a supplied root, as its pgl_ id.",
           "anyOf": [
             { "$ref": "#/$defs/guid" },
+            { "type": "string", "pattern": "^pgl_" },
             { "type": "null" }
           ]
         },

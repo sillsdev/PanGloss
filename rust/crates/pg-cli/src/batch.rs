@@ -369,6 +369,7 @@ fn run_batch_impl(
     let mut retire_out_arg: Option<String> = None;
     let mut without_arg: Option<Vec<String>> = None;
     let mut query_fields_flag = false;
+    let mut lexicon_path_arg: Option<String> = None;
     let mut cost_column = false;
     // Measurement only: skips the per-word flushes of the `--threads 1` path, whose write syscalls add kernel instructions to the run.
     let mut flush_each_word = true;
@@ -421,6 +422,7 @@ fn run_batch_impl(
                 retire::merge_ids(&mut without_arg, retire::parse_ids(value(), "--without")?);
             }
             "--query-fields" => query_fields_flag = true,
+            "--lexicon" => lexicon_path_arg = Some(value().to_string()),
             "--work-columns" => work_columns = true,
             "--cost-column" => cost_column = true,
             "--no-flush" => flush_each_word = false,
@@ -555,6 +557,18 @@ fn run_batch_impl(
     {
         return Err(crate::cli_error::usage("--retire cannot be combined with --analyses, --stats, --partials, --engine, --start, --work-columns, --cost-column, --no-flush, --phase-marks, --cache or a diagnostic run"));
     }
+    if lexicon_path_arg.is_some()
+        && (stats_requested
+            || partials != 0
+            || engine.is_some()
+            || diagnostic.is_some()
+            || retire_arg.is_some()
+            || without_arg.is_some()
+            || cache_path_arg.is_some()
+            || parsed.value("--result-cache").is_some())
+    {
+        return Err(crate::cli_error::usage("--lexicon cannot be combined with --stats, --partials, --engine, --retire, --without, --cache, --result-cache or a diagnostic run"));
+    }
     if query_fields_flag && analyses_path_arg.is_none() {
         return Err(crate::cli_error::usage(
             "--query-fields requires --analyses",
@@ -596,7 +610,7 @@ fn run_batch_impl(
         } else {
             StatsIdentityRequest::None
         };
-        let loaded = load_grammar_impl(grammar_path, false, stats_request)
+        let loaded = load_grammar_impl(grammar_path, lexicon_path_arg.is_some(), stats_request)
             .map_err(|error| error.into_command_error())?;
         grammar_health::echo_substrate_report(&loaded.substrate);
         loaded
@@ -608,6 +622,9 @@ fn run_batch_impl(
         metadata,
         ..
     } = loaded;
+    let lexicon_grammar_hash = metadata
+        .as_ref()
+        .and_then(|metadata| metadata.grammar_hash.clone());
     let diagnostic_metadata = metadata;
     let stats_collector =
         stats_requested.then(|| stats_cmd::BatchStatsCollector::new(stats_profile, &grammar));
@@ -812,7 +829,7 @@ fn run_batch_impl(
     let mut counts = batch_stream::BatchCounts::default();
 
     let t_morpher = Instant::now();
-    let morpher = engine_config(
+    let config = engine_config(
         work_cap,
         word_mem_cap,
         word_timeout_ms.map(Duration::from_millis),
@@ -820,8 +837,35 @@ fn run_batch_impl(
     .with_redundant_deletions(redundant_deletions_arg)
     .with_guess(Some(guess))
     .with_capture_cap(capture_cap)
-    .with_always_enforce_final_templates(Some(always_enforce_final_templates))
-    .build(Arc::clone(&grammar));
+    .with_always_enforce_final_templates(Some(always_enforce_final_templates));
+    let morpher = Arc::new(config.build(Arc::clone(&grammar)));
+    // `--lexicon` swaps in the parser that also sees the document's roots; absent, `morpher` is untouched.
+    let morpher = match &lexicon_path_arg {
+        Some(path) => {
+            let (supplied, report) = pg_service::ops::lexicon::supplied_morpher(
+                path,
+                Arc::clone(&grammar),
+                lexicon_grammar_hash.as_deref().unwrap_or_default(),
+                config,
+                &morpher,
+            )
+            .map_err(|error| {
+                crate::cli_error::bad_request(format!(
+                    "--lexicon {path}: {} ({})",
+                    error.message,
+                    error.code.wire()
+                ))
+            })?;
+            if !report.inactive_entries.is_empty() {
+                grammar_health::echo_note(&format!(
+                    "pangloss batch: --lexicon {path}: {} entries are inactive and add no root",
+                    report.inactive_entries.len()
+                ));
+            }
+            supplied
+        }
+        None => morpher,
+    };
     let morpher_build_ms = t_morpher.elapsed().as_secs_f64() * 1e3;
     let timing_engine = if engine.is_some() { "hc" } else { "default" };
     grammar_health::echo_note(&format!("LOADTIME\tengine={timing_engine}\tgrammar_load_ms={grammar_load_ms:.3}\tmorpher_build_ms={morpher_build_ms:.3}\ttotal_ms={:.3}",

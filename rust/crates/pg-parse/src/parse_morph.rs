@@ -31,7 +31,17 @@ pub struct ParseMorph {
     pub infl_type: Option<String>,
     /// The exact fabricated-root string for a guessed morph.
     pub guessed_string: Option<String>,
+    /// `"supplied"` for a root the user added through a lexicon; absent for every grammar morph. Such a morph has no
+    /// source MoForm or MSA, so `form` and `msa` are `null`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<String>,
+    /// The `pgl_` entry id of a supplied root; absent for every other morph.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
 }
+
+/// The `provenance` a supplied root's morph carries.
+pub const SUPPLIED_PROVENANCE: &str = "supplied";
 
 /// Why a confirmed analysis cannot be represented with authoritative source identities.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -213,6 +223,31 @@ pub fn project_parse_analysis_with_morphemes(
             continue;
         }
         let occurrence = &occurrences[i];
+        if analysis.guessed_pattern.is_none()
+            && (occurrence.morpheme_id == MorphemeId::GUESSED.0
+                || occurrence.allomorph_id == u32::MAX)
+        {
+            // A root the user supplied has no source MoForm or MSA; the morph names the supplied entry instead.
+            let root = supplied_root_at(analysis, &occurrences, i)
+                .ok_or(ParseProjectionError::UnsupportedRuntimeRoot)?;
+            used[i] = true;
+            events.push((
+                occurrence.order,
+                i,
+                SourceMorphPlacement::Append,
+                ParseMorph {
+                    form: None,
+                    msa: None,
+                    infl_type: None,
+                    guessed_string: None,
+                    provenance: Some(SUPPLIED_PROVENANCE.to_string()),
+                    entry: Some(root.entry_id.clone()),
+                },
+                occurrence.morpheme_id,
+                vec![i],
+            ));
+            continue;
+        }
         if occurrence.morpheme_id == MorphemeId::GUESSED.0 || occurrence.allomorph_id == u32::MAX {
             // FieldWorks reports a guess as its pattern's MoForm and MSA plus the matched text.
             let pattern = analysis
@@ -271,6 +306,8 @@ pub fn project_parse_analysis_with_morphemes(
                     msa: Some(msa),
                     infl_type,
                     guessed_string: Some(guessed_string),
+                    provenance: None,
+                    entry: None,
                 },
                 occurrence.morpheme_id,
                 vec![i],
@@ -368,6 +405,8 @@ pub fn project_parse_analysis_with_morphemes(
                         msa: Some(msa),
                         infl_type,
                         guessed_string: None,
+                        provenance: None,
+                        entry: None,
                     },
                     occurrence.morpheme_id,
                     own,
@@ -413,6 +452,8 @@ pub fn project_parse_analysis_with_morphemes(
                         msa: Some(msa.clone()),
                         infl_type: infl_type.clone(),
                         guessed_string: None,
+                        provenance: None,
+                        entry: None,
                     },
                     occurrence.morpheme_id,
                     vec![i],
@@ -426,6 +467,8 @@ pub fn project_parse_analysis_with_morphemes(
                         msa: Some(msa),
                         infl_type,
                         guessed_string: None,
+                        provenance: None,
+                        entry: None,
                     },
                     occurrence.morpheme_id,
                     vec![j],
@@ -460,6 +503,43 @@ pub fn project_parse_analysis_with_morphemes(
         morphemes: morpheme_ids,
         occurrences: occurrence_sets,
     })
+}
+
+/// The supplied root behind the runtime-root occurrence `occurrences[at]`: the analysis's one distinct supplied root, or, when several distinct ones occur, the one at the occurrence's rank among runtime-root occurrences. `None` when the analysis does not say which.
+fn supplied_root_at<'a>(
+    analysis: &'a WordAnalysis,
+    occurrences: &[crate::MorphOccurrence],
+    at: usize,
+) -> Option<&'a crate::SuppliedRoot> {
+    let mut distinct: Vec<&crate::SuppliedRoot> = Vec::new();
+    for root in analysis
+        .morpheme_roots
+        .iter()
+        .flatten()
+        .chain(analysis.supplied_root.iter())
+    {
+        if !distinct
+            .iter()
+            .any(|seen| seen.realization_id == root.realization_id)
+        {
+            distinct.push(root);
+        }
+    }
+    match distinct.as_slice() {
+        [] => None,
+        [only] => Some(only),
+        _ => {
+            let runtime_roots = |o: &crate::MorphOccurrence| {
+                o.morpheme_id == MorphemeId::GUESSED.0 || o.allomorph_id == u32::MAX
+            };
+            let rank = occurrences[..at]
+                .iter()
+                .filter(|o| runtime_roots(o))
+                .count();
+            let total = occurrences.iter().filter(|o| runtime_roots(o)).count();
+            (total == distinct.len()).then(|| distinct[rank])
+        }
+    }
 }
 
 /// Keeps one projection error attached to each input analysis.

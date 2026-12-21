@@ -173,6 +173,7 @@ pub fn describe() -> Value {
         "unattributedFields": ["segments", "offsets", "reason", "rule"],
         "spanReasons": SPAN_REASONS,
         "allomorphFields": ["role", "entryGuid", "msaGuid", "allomorphId", "formGuid", "shape", "ruleName"],
+        "suppliedRoot": "request.root may be {entryGuid: a pgl_ id the session's lexicon holds as an active root, msaClass?: MoStemMsa}; msaGuid and formGuid are refused (a supplied root has neither), the class comes from the entry's class signature, one seed set per class signature (seedKey s<n>/r0/p<selection> when there are several); an id the lexicon does not hold is bad_request naming it; serve only",
         "ruleFields": ["kind", "id", "name", "guid"],
         "stepFields": ["stratum", "rule", "input", "output", "subrule"],
         "batch": {
@@ -469,9 +470,14 @@ pub(crate) fn run_slot(
     request: &GenerateRequest,
     bounds: &Bounds,
 ) -> Result<GenerateAnswer, ErrorBody> {
-    answer(
+    // A supplied root generates on the session's parser, which sees the lexicon; the grammar's own parser does not. Built only when the request names a supplied root.
+    answer_with_lexicon(
         session.grammar_of(slot_idx),
         session.grammar_morpher_of(slot_idx),
+        &|| {
+            let snapshot = session.lexicon_of(slot_idx).ok()?.snapshot();
+            Some((session.parse_view_of(slot_idx).morpher, snapshot))
+        },
         request,
         None,
         bounds,
@@ -487,6 +493,31 @@ pub fn answer(
     default_attested: Option<&AttestedSet>,
     bounds: &Bounds,
 ) -> Result<GenerateAnswer, ErrorBody> {
+    answer_with_lexicon(
+        grammar,
+        morpher,
+        &|| None,
+        request,
+        default_attested,
+        bounds,
+    )
+}
+
+/// The parser that sees the session's supplied roots and the lexicon snapshot that holds them.
+type SuppliedView = Option<(
+    std::sync::Arc<Morpher>,
+    std::sync::Arc<pg_lexicon::LexiconSnapshot>,
+)>;
+
+/// [`answer`] where `supplied` gives the parser and lexicon of a session: a `root.entryGuid` that is a `pgl_` id generates from that entry's roots on that parser, and one the lexicon does not hold is a `bad_request` naming the id.
+pub(crate) fn answer_with_lexicon(
+    grammar: &Grammar,
+    morpher: &Morpher,
+    supplied: &dyn Fn() -> SuppliedView,
+    request: &GenerateRequest,
+    default_attested: Option<&AttestedSet>,
+    bounds: &Bounds,
+) -> Result<GenerateAnswer, ErrorBody> {
     let options = request.options(default_attested, bounds)?;
     let document = request
         .request
@@ -494,6 +525,17 @@ pub fn answer(
         .ok_or_else(|| bad("\"request\" is required"))?;
     let bytes = serde_json::to_vec(document).map_err(|e| bad(e.to_string()))?;
     let validated = request::parse_request_json(&bytes).map_err(request_error)?;
+    if request::is_supplied_entry_id(&validated.root.entry_guid) {
+        let supplied = supplied();
+        return answer_supplied(
+            grammar,
+            supplied
+                .as_ref()
+                .map(|(morpher, lexicon)| (&**morpher, &**lexicon)),
+            &validated,
+            &options,
+        );
+    }
     let request::ResolvedRequest {
         root,
         others,
@@ -518,6 +560,69 @@ pub fn answer(
         },
     );
     Ok(render(&options, &outcome))
+}
+
+/// The `generate` answer for a supplied root: one run per realization of the entry (one per class signature), their seeds in one answer. The limits are shared, so the answer is never larger than one run's.
+fn answer_supplied(
+    grammar: &Grammar,
+    supplied: Option<(&Morpher, &pg_lexicon::LexiconSnapshot)>,
+    validated: &request::ValidatedGenerateRequest,
+    options: &Options,
+) -> Result<GenerateAnswer, ErrorBody> {
+    let id = &validated.root.entry_guid;
+    let roots = supplied
+        .map(|(_, lexicon)| lexicon.roots_of(id))
+        .unwrap_or_default();
+    let Some((morpher, _)) = supplied.filter(|_| !roots.is_empty()) else {
+        return Err(bad(format!(
+            "root.entryGuid {id} is not a supplied root in this session's lexicon; send the `lexicon` op that adds it first (an entry that is inactive or was removed is not one)"
+        )));
+    };
+    let others = request::resolve_others(grammar, validated).map_err(request_error)?;
+    let mut merged = TracedGenerateOutcome {
+        seeds: Vec::new(),
+        stop_reason: None,
+        work_units: 0,
+        seed_choices: 0,
+        trace_nodes: 0,
+    };
+    let many = roots.len() > 1;
+    for (index, root) in roots.into_iter().enumerate() {
+        let limits = TracedGenerateLimits {
+            work_limit: options.max_work.saturating_sub(merged.work_units),
+            timeout: options.timeout.or(morpher.word_timeout()),
+            max_seeds: options.max_seeds.saturating_sub(merged.seed_choices),
+            max_trace_nodes: options
+                .trace
+                .then_some(options.max_trace_steps.saturating_sub(merged.trace_nodes)),
+        };
+        let mut outcome = morpher.generate_words_traced_supplied(
+            root,
+            &others.others,
+            pg_featstruct::FeatureStruct::EMPTY,
+            &limits,
+            &others.filter,
+            &pg_parse::bounded::RunBounds {
+                word_mem_cap: options.word_mem_cap,
+                cancel: options.cancel.clone(),
+                ..Default::default()
+            },
+        );
+        if many {
+            for seed in &mut outcome.seeds {
+                seed.seed_key = format!("s{index}/{}", seed.seed_key);
+            }
+        }
+        merged.seeds.append(&mut outcome.seeds);
+        merged.work_units = merged.work_units.saturating_add(outcome.work_units);
+        merged.seed_choices = merged.seed_choices.saturating_add(outcome.seed_choices);
+        merged.trace_nodes = merged.trace_nodes.saturating_add(outcome.trace_nodes);
+        if outcome.stop_reason.is_some() {
+            merged.stop_reason = outcome.stop_reason;
+            break;
+        }
+    }
+    Ok(render(options, &merged))
 }
 
 /// An outcome as the answer's members.

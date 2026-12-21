@@ -318,6 +318,11 @@ const BATCH_FLAGS: &[FlagSpec] = &[
         summary: "add readingCount, a typed failure, and per-morph entry and signature (plus a reading signature) to each --analyses row; requires --analyses",
     },
     FlagSpec {
+        name: "--lexicon",
+        takes_value: true,
+        summary: "a LexiconDocument JSON file (the one serve's `lexicon` op reads): parse with its added roots as well as the grammar's, so a supplied root takes affixes and its morph carries provenance \"supplied\" and its `pgl_` entry id; refused with --result-cache, --cache, --stats, --engine, --retire, --without and a diagnostic run; absent, the output is byte for byte what it was",
+    },
+    FlagSpec {
         name: "--result-cache",
         takes_value: true,
         summary: "<dir>|auto: replay rows of an unchanged grammar, options and word from a size-capped cache; requires --analyses, refuses --stats, --cache, --partials, --start, --engine, --cost-column, --phase-marks and --trace-*; refuses an <out.tsv> or --analyses path that is the grammar or word list; keyed by the grammar bytes and the running executable's bytes",

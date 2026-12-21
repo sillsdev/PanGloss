@@ -1,0 +1,4 @@
+---
+semantics: true
+---
+- A root a user added through a lexicon now parses and generates (#1545): `batch --lexicon <LexiconDocument.json>` loads the same document the serve `lexicon` op reads and parses with its roots; a `batch --analyses` row or serve `parse` `analyses` reading that uses one now lists it, with its morph marked `provenance: "supplied"` and the added entry's `pgl_` id as `entry` (`form` and `msa` null), where it used to be listed under `unavailable`; and serve `generate` takes a `pgl_` id of a root the session lexicon holds as `root.entryGuid`, with its class from the entry's class signature (an id the lexicon does not hold is `bad_request`). Serve `parse` answers differently for a session that loaded a lexicon (Vern does); without a lexicon, and without `--lexicon`, every row is byte for byte unchanged.

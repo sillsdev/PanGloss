@@ -190,6 +190,11 @@ fn read_document(request: &LexiconRequest) -> Result<Value, ErrorBody> {
         .path
         .as_deref()
         .expect("validate sent one of the two");
+    read_file(path)
+}
+
+/// Reads the LexiconDocument JSON at `path`: a regular file of at most [`MAX_DOCUMENT_BYTES`].
+fn read_file(path: &str) -> Result<Value, ErrorBody> {
     let unreadable = |why: String| {
         ErrorBody::new(
             ErrorCode::LexiconUnreadable,
@@ -308,4 +313,35 @@ pub(crate) fn run_slot(
     let lexicon = session.lexicon_of(slot_idx).map_err(unavailable)?;
     let document = parse_document(read_document(request)?)?;
     replace(session, slot_idx, lexicon, document, bounds)
+}
+
+/// The parser of a one-shot caller (`batch --lexicon`): `base` plus the roots of the LexiconDocument file at `path`.
+///
+/// The file is read, checked and imported exactly as the `lexicon` op does it (same reader, same schema checks, same
+/// [`SuppliedLexiconRuntime::import_document`]), so the roots are the ones `check` and serve `parse` would see after
+/// that op, and no second loader exists. `grammar_hash` is the grammar's semantic hash (`GrammarSource::semantic_hash`),
+/// which decides `exactMatch`. `config` must be the one `base` was built with. A document with no active root gives
+/// `base` itself.
+pub fn supplied_morpher(
+    path: &str,
+    grammar: std::sync::Arc<pg_grammar::model::Grammar>,
+    grammar_hash: &str,
+    config: pg_parse::EngineConfig,
+    base: &std::sync::Arc<pg_parse::Morpher>,
+) -> Result<(std::sync::Arc<pg_parse::Morpher>, ReconciliationReport), ErrorBody> {
+    let document = parse_document(read_file(path)?)?;
+    let name = document.grammar_name.clone();
+    let lexicon = SuppliedLexiconRuntime::with_policy(grammar, grammar_hash, config)
+        .map_err(unavailable)?
+        .sharing_rule_cache_with(std::sync::Arc::clone(base));
+    let report = lexicon
+        .import_document(document)
+        .map_err(|e| import_error(e, &name))?;
+    let snapshot = lexicon.snapshot();
+    let morpher = if snapshot.has_roots() {
+        lexicon.morpher(&snapshot)
+    } else {
+        std::sync::Arc::clone(base)
+    };
+    Ok((morpher, report))
 }

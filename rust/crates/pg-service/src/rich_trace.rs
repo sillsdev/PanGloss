@@ -839,6 +839,8 @@ fn attempted_morphs(grammar: &Grammar, ctx: &RichCtx<'_>, word: &Word) -> Vec<Va
                     msa: source_msa.clone(),
                     infl_type: source_infl_type.clone(),
                     guessed_string: guessed_string.clone(),
+                    provenance: None,
+                    entry: None,
                 });
                 ctx.memo.borrow_mut().insert(key, value.clone());
                 value

@@ -113,7 +113,7 @@ pub(crate) fn reading(
 ) -> QueryReading {
     let guessed = analysis.guessed_pattern.map(|pattern| pattern.morpheme_id);
     let mut morphs = Vec::with_capacity(projected.analysis.morphs.len());
-    for (morph, morpheme) in projected
+    for (mut morph, morpheme) in projected
         .analysis
         .morphs
         .into_iter()
@@ -124,11 +124,14 @@ pub(crate) fn reading(
         } else {
             morpheme
         };
-        let entry = grammar
-            .morphemes
-            .get(morpheme as usize)
-            .and_then(|info| info.owner.as_ref())
-            .map(|owner| owner.entry_guid.clone());
+        // A supplied root names its own `pgl_` entry; `entry` is that id, written once.
+        let entry = morph.entry.take().or_else(|| {
+            grammar
+                .morphemes
+                .get(morpheme as usize)
+                .and_then(|info| info.owner.as_ref())
+                .map(|owner| owner.entry_guid.clone())
+        });
         let signature = signature(entry.as_deref(), &morph);
         morphs.push(QueryMorph {
             morph,

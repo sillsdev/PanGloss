@@ -279,6 +279,8 @@ fn authored_morph_keeps_lexeme_headword_when_citation_is_absent() {
             msa: Some(msa_id),
             infl_type: None,
             guessed_string: None,
+            provenance: None,
+            entry: None,
         },
     );
     assert_eq!(morph["headword"]["text"], expected);

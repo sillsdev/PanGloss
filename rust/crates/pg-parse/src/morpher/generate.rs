@@ -161,7 +161,15 @@ pub(super) fn generation_seed_product(
     root: LexEntryId,
     morphemes: &[GenMorpheme],
 ) -> Option<usize> {
-    let root_choices = g.entries[root.0 as usize].allomorphs.len();
+    generation_seed_product_of(g, g.entries[root.0 as usize].allomorphs.len(), morphemes)
+}
+
+/// [`generation_seed_product`] for a root with `root_choices` allomorph choices (a supplied root has one).
+pub(super) fn generation_seed_product_of(
+    g: &Grammar,
+    root_choices: usize,
+    morphemes: &[GenMorpheme],
+) -> Option<usize> {
     if root_choices == 0
         || morphemes.iter().any(|morpheme| {
             matches!(morpheme, GenMorpheme::NonHead(entry) if g.entries[entry.0 as usize].allomorphs.is_empty())
@@ -609,7 +617,10 @@ impl Morpher {
     }
 
     /// Seeds a `Word` on a runtime-supplied root (a `GUESSED` sentinel morph); `None` if segmentation fails, which callers treat as contributing nothing.
-    fn supplied_root_seed(&self, data: pg_rules::word::SuppliedRootData) -> Option<Word> {
+    pub(super) fn supplied_root_seed(
+        &self,
+        data: pg_rules::word::SuppliedRootData,
+    ) -> Option<Word> {
         let g = self.g.as_ref();
         let table = &g.char_tables[g.strata[data.stratum.0 as usize].table.0 as usize];
         let shape = segment_with_features(g, table, &data.lexical_spelling).ok()?;
@@ -676,8 +687,13 @@ impl Morpher {
         perm: &[PermItem],
         real_fs: FeatureStruct,
     ) -> Word {
+        let seed = self.build_root_seed(root, allo_idx, real_fs);
+        self.queue_generation_items(seed, perm)
+    }
+
+    /// `seed` with each selected rule or non-head queued, in selector order.
+    pub(super) fn queue_generation_items(&self, mut seed: Word, perm: &[PermItem]) -> Word {
         let g = self.g.as_ref();
-        let mut seed = self.build_root_seed(root, allo_idx, real_fs);
         for item in perm {
             match *item {
                 PermItem::Rule(id) => {

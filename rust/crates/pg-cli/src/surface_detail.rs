@@ -226,6 +226,7 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         "--dictionary" => repeated(TEXT),
         "--spelling-marks" => at(repeated(TEXT), Experimental),
         "--text-policy" => at(PATH, Experimental),
+        "--lexicon" => at(PATH, Experimental),
         "--document-stats-max-bytes" => at(with_default(INT, "8388608"), Experimental),
         "--document-stats-max-docs" => at(with_default(INT, "8"), Experimental),
         "--resource-profile" => at(

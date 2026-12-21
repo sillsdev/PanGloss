@@ -440,6 +440,7 @@ function Get-TestSourceCrateSpecs {
             'stems.rs'
             'stems_rank.rs'
             'suggest.rs'
+            'supplied_roots.rs'
             'suggest_marks.rs'
             'suggest_order_golden.rs'
             'suggest_weights.rs'
