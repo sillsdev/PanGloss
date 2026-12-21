@@ -4,7 +4,7 @@ Ledger entry (format: `.claude/skills/optimization-research/references/ledger-fo
 
 Tags: VERIFIED (code read), MEASURED (real runs), PROPOSED (not built).
 
-- **Status:** measured (the blowup and the parallel-arc count are MEASURED; the mechanism is PROPOSED, not built).
+- **Status:** landed (#1093, per-word automaton, merged 2026-12-10; #1164, reducer, table and product, merged 2026-12-11). The numbers below were measured before both.
 - **Blowup it targets:** every arc of the pre-image automaton carries one token, and every class arc of a layer is stored once per member token. VERIFIED: `Table::read` probes each state with each token and stores one arc per hit (`rust/crates/pg-cascade/src/screen.rs`), `pair_arcs` expands class arcs per member (`layer/reduce.rs`), and in `preimage` a layer state with an epsilon-output class arc adds one automaton arc per member for every node it meets. So a layer that deletes "any segment of class C" makes the pre-image insert every member of C, as parallel arcs to one target, and the refinement then sorts and compares all of them. Work per automaton state grows with the alphabet.
 - **Measured (MEASURED, release build of the backward screen, `pangloss screen`, summary counters; steps are the screen's own work unit):**
 

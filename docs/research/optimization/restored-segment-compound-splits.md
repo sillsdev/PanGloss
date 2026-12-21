@@ -6,7 +6,7 @@ Tags: MEASURED for #673 and both forms of D1, which were run; PROPOSED for D2, w
 - All counts are work steps from `pangloss batch --threads=1 --work-columns --work-cap unbounded`, run on Linux. They are provisional.
 - The grammar is an applied copy of a six-rule variant of a North Sámi grammar. It reproduces the issue's 23.85M on the 27-letter target. The variant's own applied grammar was not yet available.
 
-- **Status:** measured.
+- **Status:** landed (#673 and #691, both merged 2026-12-02). Measurements:
   - #673 alone brings the variant far under the cap.
   - D1 was prototyped in two forms, both exact by argument, unit test and fuzz:
     - D1c, behind the per-word root cache: no word does more work; the variant's 491-word sample drops a further 13.3%. This is the form in PR #691 for #626.
@@ -156,7 +156,7 @@ Tags: MEASURED for #673 and both forms of D1, which were run; PROPOSED for D2, w
 
 ## C1 tail cut-off (compound-tail-cutoff)
 
-- **Status:** measured, in review (2026-12-03, PanGloss #789, PR #808): sme 500 -15.2% work steps and -16% CPU, sme 25 costliest -33% work, analyses identical, conformance 3551 passed. Replaces D2 for FieldWorks grammars, whose compound rule compiles to `[n0 ANY+][h0 ANY+]`; D2 stays proposed, not built, for other heads.
+- **Status:** landed (#808, merged 2026-12-03; PanGloss #789): sme 500 -15.2% work steps and -16% CPU, sme 25 costliest -33% work, analyses identical, conformance 3551 passed. Replaces D2 for FieldWorks grammars, whose compound rule compiles to `[n0 ANY+][h0 ANY+]`; D2 stays proposed, not built, for other heads.
 - **Blowup it targets:** after the first member closes, each split walks the head to the end of the shape; the results differ by split (the n0/h0 boundary differs) but the head walk after the boundary is the same redundant work (sillsdev/machine#667). Census (temporary counter, work steps, Linux, provisional): tail pops are 57.5% of compound work on the 25 costliest sme words (6.15M of 10.70M) and 43.0% on the 500-word sample (10.75M of 24.98M, 12% of its 87.4M steps). Upper bound for D2 on the same runs: 65% and 54%. swh and tam: no compound traversal.
 - **Mechanism:** a non-start accepting state whose arcs are all self-loops with the same position-copying commands is a tail loop (`Fst::tail_loop`). With an end anchor, the traversal answers an instance popped there at p < n from a lazily filled right-to-left reachability array and emits the one result the walk would, without expanding it. A constrained loop arc is handled by the same reachability array, which asks the arc's own input test for each remaining segment.
 - **Where in PanGloss:** `rust/crates/pg-fst/src/fst.rs` (`tail_loop`), `traverse.rs` (`TailReach`, the pop in `traverse_from`). In C#: `Fst.cs` Transduce traversal.
