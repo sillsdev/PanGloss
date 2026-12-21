@@ -24,7 +24,7 @@ use std::cell::Cell;
 use web_time::Duration;
 
 mod alt_index;
-mod analyzer;
+pub(crate) mod analyzer;
 pub mod frontier_profile;
 pub mod phonological_stratum;
 mod slot_trie;
@@ -343,7 +343,7 @@ impl WordBudget {
         self.analysis_capped.get()
     }
 
-    fn over_budget(&self) -> bool {
+    pub(crate) fn over_budget(&self) -> bool {
         if self.work.used() > self.work_cap {
             self.analysis_capped.set(true);
         }

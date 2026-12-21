@@ -29,6 +29,12 @@
 use std::any::Any;
 use std::hash::Hash;
 
+use crate::stratum::analyzer::twins::guard::{
+    CAPPED as GUARD_CAPPED, DEDUP as GUARD_DEDUP, FREE as GUARD_FREE,
+};
+use crate::stratum::analyzer::twins::{
+    count_guard, weakened, CascadeGroup, CascadeState, CascadeTwins,
+};
 use rustc_hash::FxHashMap as HashMap;
 
 /// Cascade configuration + the shared accumulator threaded through the recursion.
@@ -40,6 +46,7 @@ pub struct Cascade<'a> {
     /// docs). `usize::MAX` = uncapped (C# behavior).
     pub cap: usize,
     work_owner: Option<CascadeWorkOwner<'a>>,
+    twins: Option<CascadeTwins<'a>>,
 }
 
 struct CascadeWorkOwner<'a> {
@@ -57,6 +64,10 @@ struct Acc<T, K: Hash + Eq> {
     /// Set once the cap fires so the caller can report/log truncation (plan: "no silent caps").
     capped: bool,
     memory: pg_fst::work::WordMemory,
+    /// Adds attempted so far, those the accumulator kept or not.
+    attempts: usize,
+    /// Whether a first twin's recursion is running, so no group nests in it.
+    recording: bool,
 }
 
 impl<T: 'static, K: Hash + Eq> Acc<T, K> {
@@ -67,11 +78,14 @@ impl<T: 'static, K: Hash + Eq> Acc<T, K> {
             steps: 0,
             capped: false,
             memory: pg_fst::work::WordMemory::active(),
+            attempts: 0,
+            recording: false,
         }
     }
 
     /// C# `HashSet<TData>.Add` under the comparer: insert iff no equal element is present.
     fn add(&mut self, key: K, item: T) {
+        self.attempts += 1;
         if let std::collections::hash_map::Entry::Vacant(e) = self.seen.entry(key) {
             if let Some(word) = (&item as &dyn Any).downcast_ref::<crate::word::Word>() {
                 if !self
@@ -101,7 +115,14 @@ impl<'a> Cascade<'a> {
             multi_app,
             cap,
             work_owner: None,
+            twins: None,
         }
+    }
+
+    /// Replay the first twin's recursion for the other twins among one rule's results (see `CascadeTwins`).
+    pub(crate) fn with_twins(mut self, twins: CascadeTwins<'a>) -> Self {
+        self.twins = Some(twins);
+        self
     }
 
     /// Attribute each successful cascade reservation to the rule it is about to try.
@@ -119,6 +140,119 @@ impl<'a> Cascade<'a> {
             direction,
         });
         self
+    }
+
+    /// The twin classes among `results` of one rule application, unless a twin's recursion is already being logged.
+    fn twin_group<T: 'static, K: Hash + Eq>(
+        &self,
+        input: &T,
+        results: &[T],
+        acc: &Acc<T, K>,
+    ) -> Option<CascadeGroup> {
+        if acc.recording {
+            return None;
+        }
+        self.twins?.group(input, results)
+    }
+
+    /// Run `recurse` for result `result`, the `idx`th of its group: the first twin of a class searches while `acc` logs what it adds, a later one adds the logged words under its own trail, charged `1 + words` work units and never more than the first's search cost.
+    fn run_member<T, K, F, R>(
+        &self,
+        group: &mut Option<CascadeGroup>,
+        idx: usize,
+        result: &T,
+        acc: &mut Acc<T, K>,
+        key: &F,
+        recurse: R,
+    ) where
+        T: Clone + 'static,
+        K: Hash + Eq,
+        F: Fn(&T) -> K,
+        R: FnOnce(&mut Acc<T, K>),
+    {
+        let (Some(twins), Some(group)) = (self.twins, group.as_mut()) else {
+            return recurse(acc);
+        };
+        let Some(class) = group.of[idx] else {
+            return recurse(acc);
+        };
+        let Some(word) = (result as &dyn Any).downcast_ref::<crate::word::Word>() else {
+            return recurse(acc);
+        };
+        match &group.states[class] {
+            CascadeState::Dead => recurse(acc),
+            CascadeState::Fresh => {
+                let spent = twins.budget.work_steps();
+                let (steps, attempts, start) = (acc.steps, acc.attempts, acc.items.len());
+                acc.recording = true;
+                recurse(acc);
+                acc.recording = false;
+                // Every add the recursion attempted must be an item of its range: an add that a word from before it had already taken would be new under another twin's trail.
+                let deduplicated = acc.attempts - attempts != acc.items.len() - start;
+                if deduplicated {
+                    count_guard(0);
+                }
+                if acc.capped {
+                    count_guard(1);
+                }
+                let complete = (weakened(GUARD_DEDUP) || !deduplicated)
+                    && (weakened(GUARD_CAPPED) || !acc.capped)
+                    && !twins.budget.over_budget()
+                    && !twins.budget.word_capped()
+                    && !pg_fst::work::stopped();
+                group.states[class] = if complete {
+                    CascadeState::Ready {
+                        base: word.trail.clone(),
+                        items: start..acc.items.len(),
+                        charge: (1 + acc.items.len() - start)
+                            .min(twins.budget.work_steps() - spent),
+                        steps: acc.steps - steps,
+                    }
+                } else {
+                    CascadeState::Dead
+                };
+            }
+            CascadeState::Ready {
+                base,
+                items,
+                charge,
+                steps,
+            } => {
+                // A replay must not run past the invocation cap that the search would have hit mid-way.
+                if acc.steps.saturating_add(*steps) > self.cap {
+                    return recurse(acc);
+                }
+                let charge = if weakened(GUARD_FREE) { 0 } else { *charge };
+                for _ in 0..charge {
+                    if !pg_fst::work::consume() {
+                        acc.capped = true;
+                        return;
+                    }
+                }
+                if twins.observed {
+                    let _free =
+                        pg_fst::work::active_budget().map(|budget| budget.suspend_counted());
+                    recurse(acc);
+                } else {
+                    count_guard(2);
+                    acc.steps += steps;
+                    // One item at a time: nothing is copied before the accumulator has charged it.
+                    for at in items.clone() {
+                        let mut item = acc.items[at].clone();
+                        (&mut item as &mut dyn Any)
+                            .downcast_mut::<crate::word::Word>()
+                            .and_then(|w| {
+                                let added = w.trail.steps_since(base)?;
+                                w.trail = word.trail.clone();
+                                w.trail.push_steps(&added);
+                                Some(())
+                            })
+                            .expect("a recorded item extends the first twin's trail");
+                        acc.add(key(&item), item);
+                    }
+                }
+            }
+        }
     }
 
     fn consume_attempt(&self, index: usize) -> bool {
@@ -294,11 +428,17 @@ impl<'a> Cascade<'a> {
                 return;
             }
             acc.steps += 1;
-            for result in apply_rule(i, input, &prepared) {
+            let results = apply_rule(i, input, &prepared);
+            let mut group = self.twin_group(input, &results, acc);
+            for (idx, result) in results.into_iter().enumerate() {
                 // avoid infinite loop (PermutationRuleCascade.cs:39)
                 if !self.multi_app || key(input) != key(&result) {
                     let next = if self.multi_app { i } else { i + 1 };
-                    self.permutation_rec(rule_count, &result, next, prepare, apply_rule, key, acc);
+                    self.run_member(&mut group, idx, &result, acc, key, |acc| {
+                        self.permutation_rec(
+                            rule_count, &result, next, prepare, apply_rule, key, acc,
+                        )
+                    });
                 }
                 acc.add(key(&result), result);
             }
@@ -419,7 +559,9 @@ impl<'a> Cascade<'a> {
                     return;
                 }
                 acc.steps += 1;
-                for result in apply_rule(i, input, &prepared) {
+                let results = apply_rule(i, input, &prepared);
+                let mut group = self.twin_group(input, &results, acc);
+                for (idx, result) in results.into_iter().enumerate() {
                     // avoid infinite loop (CombinationRuleCascade.cs:41)
                     if key(input) != key(&result) {
                         let next = applied.as_ref().map(|a| {
@@ -427,9 +569,11 @@ impl<'a> Cascade<'a> {
                             a2[i] = true;
                             a2
                         });
-                        self.combination_rec(
-                            &result, next, positions, prepare, apply_rule, key, acc,
-                        );
+                        self.run_member(&mut group, idx, &result, acc, key, |acc| {
+                            self.combination_rec(
+                                &result, next, positions, prepare, apply_rule, key, acc,
+                            )
+                        });
                     }
                     acc.add(key(&result), result);
                 }
