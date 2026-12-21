@@ -93,7 +93,7 @@ PanGloss is one engine delivered in capability-specific forms:
   FieldWorks does not use PanGloss.
 - **Native build deployment** — AI-framework hosts use the native CLI to import grammar sources, run
   compiler-health audits, compare grammar versions, and screen words with the lazy cascade
-  (`pangloss screen`). The compiled foma proposer, its prefilter and pack building were removed (ADR 0019).
+  (`pangloss screen`). The compiled foma proposer, its prefilter and pack building were removed (ADR 0026).
 - **Native reference-validation deployment** — an explicit CLI/PowerShell utility may additionally
   run the pinned C# Machine HermitCrab oracle for HC XML. It produces comparison and trace evidence;
   it is neither linked into the runtime library nor available in WASM.

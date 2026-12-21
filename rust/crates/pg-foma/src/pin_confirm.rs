@@ -1,7 +1,7 @@
 //! Restricted HC reparses, one per pin group: the confirm step the cascade analyzer shares.
 //!
 //! Split out of `confirm` so the cascade does not depend on the quarantined propose-then-confirm
-//! machinery (ADR 0019).
+//! machinery (ADR 0026).
 
 use rustc_hash::FxHashSet as HashSet;
 

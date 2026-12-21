@@ -120,7 +120,7 @@ metathesis do not acquire blanket labels when the current backend has a proposal
 construction work, byte or depth budget is a compiler/containment finding, not a grammar-author
 finding. A finished grammar may legitimately need those constructs.
 
-The five labels are reported; `fst_checked` is always false because the FST inspection (`--fst`) was removed (ADR 0019).
+The five labels are reported; `fst_checked` is always false because the FST inspection (`--fst`) was removed (ADR 0026).
 No labelled finding is not an admission answer.
 A labelled grammar can still be measured under containment; the labels prevent publication,
 not a contained construction attempt. The compiler's PGF0018 aggregate consumes grammar-health's

@@ -11,28 +11,21 @@ canonical, ordered 7-stage pre-parser text intake pipeline whose target home is 
 
 ## Current state vs target architecture
 
-Following ADRs 0010, 0011, and 0012, naming this shared contract does not claim every piece is
-already migrated:
+Naming this shared contract does not claim every piece is migrated. Landed in `pg-analyzer`
+(Epic #1484 Slice 1): segmentation and alternatives, `CasePolicy`, corpus detection, `non_word_rules`
+(#1461), the script inventory and `EncodingDefect` scan, reversible `rewrite` (normalization,
+equivalences, offset maps) and `intake` (`prepare_token_intake`, `CaseEval`, `judge_case_policy`);
+`pangloss-text-policy/v1` (#1460), `classify` (#1462), sentence-level LID (#916) and the
+`pg-service` `verdict.rs` word-judgment seam that bridges intake to `Session`.
 
-- **Already landed:** `SegmentationProfile`, `scan_runs`, segmentation alternatives, `CasePolicy`,
-  corpus `Detection` (`NgramProfile`), `non_word_rules` (`#1461`), `script` (`EncodingDefect`,
-  `scan_encoding_defects`, `script::Inventory`, `wrong-script`, `other-script`, `foreignLetters`,
-  `outOfInventoryLetters`, `scripts_from_bcp47`, `COMPOSITE_SCRIPTS`), reversible `rewrite`
-  (`UnicodeNormalizationPolicy`, `PolicyCasePolicy`, `EquivalenceRule`, `normalize_nfc_with_map`,
-  `apply_equivalences`, `map_sent_to_raw`, `nfc_decomposed_defect_at`, `normalize_nfd`,
-  `lowercase_for_locale`, `is_title_case`), and `intake` (`CaseEval`, `FormOutcome`,
-  `judge_case_policy`, `PreparedToken`, `TokenIntake`, `prepare_token_intake`) in `pg-analyzer`
-  (Epic `#1484` Slice 1); `pangloss-text-policy/v1` (`#1460`), `classify` (`#1462`), sentence-level
-  LID (`#916`), and the deepened `verdict.rs` word-judgment seam (`Verdicts`, `Judged`, `judge*`,
-  `prepare_policy_word`, `remap_script_evidence`) bridging `pg-analyzer` intake to `Session` in
-  `pg-service` (with thin re-exports for `non_word_rules`, `script`, and `text_policy::rewrite`);
-  and `UnsegmentableAt::from_sent_and_nfd_char_index` in `pg-parse`.
-- **Target architecture (remaining / planned):** Routing `pg-wasm`, `pg-ffi`, `analyze-text`
-  policy/non-word options, and future word prediction through the same `pg-analyzer::intake`
-  entry points; routing `check_lid.rs` through raw-defect scanning before normalization/non-word
-  checks (currently `check_lid.rs` scans raw defects only on rejected grammar words after policy
-  preparation); and unifying `check_lid.rs` sentence-LID and `DictionaryPack` locale/title-case
-  handling onto `CaseEval` directly.
+Still to do: route `pg-wasm`, `pg-ffi`, `analyze-text` policy options and future word prediction
+through the same `pg-analyzer::intake` entry points; scan raw defects in `check_lid.rs` before
+normalization and non-word checks (today only on rejected grammar words after policy preparation);
+and move `check_lid.rs` sentence LID and `DictionaryPack` locale and title-case handling onto
+`CaseEval`.
+
+This pipeline is deployable technology, so by the
+[boundary rule](0027-deployable-tech-lives-in-pangloss.md) it stays in PanGloss; Motif calls it.
 
 ## Context
 
@@ -127,12 +120,7 @@ Feed the resulting normalized candidate forms and language order across the narr
 
 ## Hard invariants and boundary rules
 
-- **Single source of truth in `pg-analyzer` (Epic `#1484` Slice 1 landed):** `non_word_rules`,
-  `EncodingDefect`, `script::Inventory`, reversible `rewrite`, and `intake` (`PreparedToken`,
-  `prepare_token_intake`, `CaseEval`, `judge_case_policy`) live in `pg-analyzer` alongside
-  segmentation and detection so `analyze-text` and `pg-service` (`check`, `classify`, `suggest`)
-  consume one shared pipeline instead of duplicating intake rules; `pg-service` keeps thin
-  re-exports and the `Session` bridge in `script.rs` and `verdict.rs`.
+- **Single source of truth in `pg-analyzer`:** non-word rules, encoding defects, script inventory, reversible rewrite and intake live there, so `analyze-text` and `pg-service` consume one pipeline; `pg-service` keeps thin re-exports and the `Session` bridge.
 - **Zero `serve`-protocol dependence and `wasm32`-clean:** `pg-analyzer` has no dependency on
   `pg-service`, JSONL framing, filesystem I/O, or native compiler crates, and uses zero unapproved
   crates.
@@ -147,11 +135,7 @@ Feed the resulting normalized candidate forms and language order across the narr
 
 ## Consequences
 
-- Under Epic `#1484` Slice 1, `pg-service` delegates pre-parser intake (`non_word_rules`, raw
-  encoding-hygiene scanning, script classification, reversible normalization/equivalence rewrites,
-  coordinate mapping, and `CaseEval` / `judge_case_policy`) to `pg-analyzer`, keeping protocol
-  framing, bounds, session state, `Session` word judgment (`verdict.rs`), and verdict caching in
-  `pg-service`.
+- `pg-service` delegates pre-parser intake to `pg-analyzer` and keeps protocol framing, bounds, session state, word judgment and verdict caching.
 - Once consolidated, all callers (`analyze-text`, `serve`, `pg-wasm`, `pg-ffi`, and prediction)
   agree on token boundaries, defect reports, policy overrides, non-word classifications, and
   diagnostic offsets.
