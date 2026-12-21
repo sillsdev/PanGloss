@@ -474,8 +474,9 @@ pub(super) fn run_queries(
                 .with_caps(session.query_caps)
                 .with_threads(threads)
                 .with_set_table_bytes(
-                    crate::resource_profile::ResourceProfile::default().screen_query_table_bytes()
-                        as u64,
+                    session
+                        .query_table_bytes
+                        .load(std::sync::atomic::Ordering::Relaxed) as u64,
                 )
                 .with_skip_magg(skip_magg);
             if let Err(reason) = QueryEngine::run_full_passes(

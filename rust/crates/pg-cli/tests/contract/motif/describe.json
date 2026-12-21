@@ -821,6 +821,10 @@
                   "takes_value": true
                 },
                 {
+                  "name": "--resource-profile",
+                  "takes_value": true
+                },
+                {
                   "name": "--json",
                   "takes_value": false
                 }

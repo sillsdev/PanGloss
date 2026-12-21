@@ -55,6 +55,11 @@ pub(crate) const SCREEN_FLAGS: &[FlagSpec] = &[
         summary: "a pangloss.screen-queries JSON file: each named query of objects (kind, id, mayBeAbsent) adds maybe, no or undecided, uses and affected to every row",
     },
     FlagSpec {
+        name: "--resource-profile",
+        takes_value: true,
+        summary: "resource preset (low-memory, balanced, throughput; default balanced): sets the table byte budget of each --query batch (128, 256 or 1024 MiB); memory only, every row and the summary verdicts are the same",
+    },
+    FlagSpec {
         name: "--json",
         takes_value: false,
         summary: "on failure also print one pangloss.error document on stdout (it is always written to --summary-out once the paths are valid)",
@@ -264,6 +269,11 @@ fn screen_inner(
     // the shared parser has already refused any value but `on` or `off`
     let template_stage = cli.value("--template-stage") == Some("on");
 
+    let resource_profile = match cli.value("--resource-profile") {
+        Some(text) => text.parse::<pg_service::ResourceProfile>().map_err(usage)?,
+        None => pg_service::ResourceProfile::default(),
+    };
+
     let threads = match cli.value("--threads") {
         Some(text) => match text.parse::<usize>() {
             Ok(0) | Err(_) => return Err(usage("--threads must be a whole number >= 1")),
@@ -363,6 +373,7 @@ fn screen_inner(
     let mut build_stop = None;
     let (screen_session, run) = match built {
         Ok(screen) => {
+            screen.use_resource_profile(resource_profile);
             let run: ScreenRun = screen.run_until(
                 &input.entries,
                 &specs,

@@ -54,6 +54,10 @@ fn queries(list: Value) -> String {
 }
 
 pub(crate) fn run(dir: &Path, queries_text: Option<&str>) -> Output {
+    run_with(dir, queries_text, &[])
+}
+
+fn run_with(dir: &Path, queries_text: Option<&str>, extra: &[&str]) -> Output {
     std::fs::write(dir.join("grammar.xml"), GRAMMAR).unwrap();
     std::fs::write(dir.join("words.tsv"), WORDS).unwrap();
     let mut command = Command::new(BIN);
@@ -69,6 +73,7 @@ pub(crate) fn run(dir: &Path, queries_text: Option<&str>) -> Output {
         std::fs::write(dir.join("queries.json"), text).unwrap();
         command.arg("--query").arg(dir.join("queries.json"));
     }
+    command.args(extra);
     command.output().expect("run pangloss screen")
 }
 
@@ -516,4 +521,50 @@ fn a_fwdata_class_a_phonological_rule_also_names_marks_the_rule_layer_and_an_unk
     assert_ne!(answer(&rows[0], "class"), "undecided");
     assert_eq!(answer(&rows[0], "env"), "maybe");
     assert_eq!(query_summary(&summary, "ghost")["code"], "mark.unknown-id");
+}
+
+fn profile_queries() -> String {
+    queries(json!([
+        {"name": "r0", "objects": [obj("root", "entry0")]},
+        {"name": "affix", "objects": [obj("affix", "affix")]},
+    ]))
+}
+
+#[test]
+fn resource_profile_balanced_rows_equal_no_flag_byte_for_byte() {
+    let text = profile_queries();
+    let plain = tempfile::tempdir().unwrap();
+    let o = run(plain.path(), Some(&text));
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let want = std::fs::read(plain.path().join("rows.jsonl")).unwrap();
+    for profile in ["balanced", "low-memory", "throughput"] {
+        let dir = tempfile::tempdir().unwrap();
+        let o = run_with(dir.path(), Some(&text), &["--resource-profile", profile]);
+        assert!(
+            o.status.success(),
+            "{profile}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join("rows.jsonl")).unwrap(),
+            want,
+            "{profile}"
+        );
+    }
+}
+
+#[test]
+fn resource_profile_rejects_an_unknown_value_like_serve() {
+    let dir = tempfile::tempdir().unwrap();
+    let o = run_with(
+        dir.path(),
+        Some(&profile_queries()),
+        &["--resource-profile", "invalid"],
+    );
+    assert_eq!(o.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        stderr.contains("low-memory|balanced|throughput"),
+        "{stderr}"
+    );
 }
