@@ -271,15 +271,40 @@ fn assert_stopped_shape(dir: &Path, reason: &str, input_rows: usize) -> Value {
 }
 
 #[cfg(target_os = "linux")]
+fn proc_status_field(pid: u32, field: &str) -> Option<String> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    text.lines()
+        .find_map(|l| l.strip_prefix(field)?.strip_prefix(':'))
+        .map(|v| v.trim().to_string())
+}
+
+#[cfg(target_os = "linux")]
 fn thread_count(pid: u32) -> usize {
-    std::fs::read_to_string(format!("/proc/{pid}/status"))
-        .ok()
-        .and_then(|text| {
-            text.lines()
-                .find_map(|l| l.strip_prefix("Threads:"))
-                .and_then(|n| n.trim().parse().ok())
-        })
+    proc_status_field(pid, "Threads")
+        .and_then(|n| n.parse().ok())
         .unwrap_or(0)
+}
+
+/// True when SIGTERM is set in the signal mask `/proc/<pid>/status` reports under `field`.
+#[cfg(target_os = "linux")]
+fn has_sigterm(pid: u32, field: &str) -> bool {
+    let mask = proc_status_field(pid, field).expect("a signal mask in /proc status");
+    u64::from_str_radix(&mask, 16).unwrap() & (1 << (15 - 1)) != 0
+}
+
+/// Sends SIGTERM and waits until the process took it off its pending set, so a later one cannot coalesce with it.
+#[cfg(target_os = "linux")]
+fn send_sigterm_and_wait_until_taken(pid: u32) {
+    let sent = Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+    let started = std::time::Instant::now();
+    while has_sigterm(pid, "SigPnd") || has_sigterm(pid, "ShdPnd") {
+        assert!(started.elapsed().as_secs() < 120, "SIGTERM stayed pending");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -384,50 +409,63 @@ fn a_complete_run_has_no_stop_reason_and_done_equals_rows() {
     assert_eq!(summary["wordforms"]["done"], summary["wordforms"]["rows"]);
 }
 
+/// The never-written FIFO word list holds the child in a read, where nothing polls the stop flag.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_second_sigterm_in_a_row_ends_the_process_by_the_signal() {
     use std::os::unix::process::ExitStatusExt;
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("grammar.xml"), GRAMMAR).unwrap();
-    std::fs::write(dir.path().join("words.tsv"), long_list(6_000_000)).unwrap();
+    let words = dir.path().join("words.tsv");
+    assert!(Command::new("mkfifo")
+        .arg(&words)
+        .status()
+        .unwrap()
+        .success());
     let mut child = Command::new(BIN)
         .arg("screen")
         .arg(dir.path().join("grammar.xml"))
-        .arg(dir.path().join("words.tsv"))
+        .arg(&words)
         .arg("--out")
         .arg(dir.path().join("rows.jsonl"))
         .arg("--summary-out")
         .arg(dir.path().join("summary.json"))
-        .args(["--threads", "1"])
         .spawn()
         .expect("spawn pangloss screen");
+    // The open returns once the child opened the FIFO to read; on a thread, so an early exit cannot hang the test.
+    let (opened, writer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || opened.send(std::fs::OpenOptions::new().write(true).open(words)));
     let started = std::time::Instant::now();
-    while std::fs::metadata(dir.path().join("rows.jsonl")).map_or(0, |m| m.len()) == 0 {
-        assert!(
-            started.elapsed().as_secs() < 120,
-            "the word loop never started"
-        );
+    let _writer = loop {
+        if let Ok(file) = writer.recv_timeout(std::time::Duration::from_millis(20)) {
+            break file.expect("open the word list FIFO");
+        }
         assert!(
             child.try_wait().unwrap().is_none(),
-            "screen ended before the signal"
+            "screen ended before it opened the word list"
         );
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    // standard signals coalesce while pending, so keep sending until the handler has consumed one
-    let pid = child.id().to_string();
+        if started.elapsed().as_secs() >= 120 {
+            let _ = child.kill();
+            panic!("screen never opened the word list");
+        }
+    };
+    let pid = child.id();
+    assert!(has_sigterm(pid, "SigCgt"), "no SIGTERM handler installed");
+    send_sigterm_and_wait_until_taken(pid);
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "the first SIGTERM must only ask for a stop"
+    );
+    send_sigterm_and_wait_until_taken(pid);
     let signalled = std::time::Instant::now();
-    while child.try_wait().unwrap().is_none() && signalled.elapsed().as_millis() < 300 {
-        Command::new("kill").args(["-TERM", &pid]).status().unwrap();
-    }
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break status;
         }
-        assert!(
-            signalled.elapsed().as_secs() < 20,
-            "the process did not exit promptly"
-        );
+        if signalled.elapsed().as_secs() >= 20 {
+            let _ = child.kill();
+            panic!("the second SIGTERM did not end the process");
+        }
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
     assert_eq!(
