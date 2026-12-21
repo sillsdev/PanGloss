@@ -15,10 +15,11 @@ PanGloss needs almost nothing new to start. The prototype *encode* is a Python a
 PanGloss already has (`analyze-text`, `batch --analyses --query-fields --rules-fired`, serve
 `inventory`/`templates`). *Realize* is serve `generate`. The one idea that makes this cheap:
 
-**Rule firing order is the morpho-syntactic layering, and it is already `generate`'s input order.**
-An MSR word lists its morphemes innermost first, as Hermit Crab applies them. That order ignores
-phonology (an infix is just a layer). It needs no surface-position logic, and it feeds `generate`
-without reordering. `--rules-fired` already reports it.
+**Rule firing order is the morpho-syntactic layering.** An MSR word lists its morphemes
+innermost first, as Hermit Crab applies them (`--rules-fired`). That order ignores phonology (an
+infix is just a layer) and needs no surface-position logic. `generate` takes the **reverse**
+(outermost first): measured 500/500 round trips on tam with the reversed order and none with
+firing order. The first draft of this file said the orders were equal; that was wrong.
 
 PanGloss work then comes in two tiers: small gap fills now if the adapter hits them, and one native
 export later, once the MSR stops changing.
@@ -35,6 +36,22 @@ export later, once the MSR stops changing.
 Each follows the API-design skill: the caller is linguistic-assistant `morphlm` (one tracking issue
 for all four), additive within the version, absent flag means old bytes, docs and a
 `changes/unreleased/` fragment.
+
+## Verdicts from the encode adapter (2026-12-21)
+
+The linguistic-assistant adapter (`research/morphlm/interface/`, branch `research/morphlm-encode`,
+pangloss 0.48.0) encoded Mark and the whole NT for tam (102,739 words, 72.6% parsed, 1.04 readings
+per parsed token) and swh (142,341 words, 94.9% parsed, 1.51 readings). The encode → `generate`
+round trip came back 500/500 on tam and 499/500 on swh. Gap verdicts:
+
+| # | Gap | Verdict |
+|---|---|---|
+| G1 | Word-level POS **after derivation**, and features of derivational affixes, on analysis rows | **Real.** The root's POS can be joined, but a derived word's output POS is not on the wire |
+| G2 | Morph ↔ `rulesFired` link | **Not a gap.** The MSA GUID pairs them exactly on all runs (0 leftovers). Make it explicit only if circumfixes need it |
+| G3 | Root class id on each analysis root, or member lists on `stemClasses` | **Real.** The join works only through `lexiconSearch` feature-label matching (capped at 500 rows, fetched per form); 24 swh NT roots have no class label |
+| G4 | Derivational and compounding rules (with slot or position and `msaClass`) in an inventory op | **Real.** `templates` is inflectional only, so 839 swh Mark layers have no slot, and `generate` needs an `msaClass` the adapter has to guess |
+| G5 | Added roots | **Real, and blocks the pass/fail requirement.** A supplied root (serve `lexicon`, `pgl_` ids) passes `check` and shows in `lexiconSearch`, but `batch` and serve `parse` do not see it, the rows carry no provenance, and `generate` refuses a non-GUID entry id. Only the `stems` preview parses it, without `rulesFired`. Routed through the PanGloss lead (#1337) |
+| G6 | Variant entries | **Real, small.** `generate` refuses a variant's MSA (`msa_not_owned_by_entry`): the row gives only the variant's own entry GUID, not the owning main entry |
 
 ## Later: native encode export
 
