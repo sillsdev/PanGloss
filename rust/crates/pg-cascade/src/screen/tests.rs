@@ -944,6 +944,8 @@ mod chain {
         shared_blocks: u64,
         sites: u64,
         max_carriers: usize,
+        /// Words the plain stack already refuses.
+        plain_no: u64,
     }
 
     /// What the per-carrier screens say: `Maybe` if any carrier's stack accepts, `Undecided` if none does and one is undecided.
@@ -1041,6 +1043,148 @@ mod chain {
             t.shared_blocks > 50,
             "no block of carriers ever repeated: {t:?}"
         );
+    }
+
+    /// The first `layers` layers of random stacks with a carrier at each of `at`, against one screen per carrier.
+    fn edge(
+        layers: usize,
+        at: &[usize],
+        with_sites: bool,
+        mutation: Option<Mutation>,
+        caps: ScreenCaps,
+    ) -> Tally {
+        let mut rng = Rng(0x1547_1547_5eed_0004 ^ layers as u64);
+        let mut t = Tally::default();
+        for _ in 0..200 {
+            let (uni, ls) = instance(&mut rng);
+            let mut built: Vec<NfaLayer> = ls.iter().map(|l| l.build(uni)).collect();
+            while built.len() < layers {
+                built.push(relabel_layer(&mut rng, uni));
+            }
+            built.truncate(layers);
+            let carriers: Vec<(usize, NfaLayer, Option<NfaLayer>)> = at
+                .iter()
+                .map(|&li| {
+                    (
+                        li,
+                        relabel_layer(&mut rng, uni),
+                        with_sites.then(|| relabel_layer(&mut rng, uni)),
+                    )
+                })
+                .collect();
+            let refs: Vec<&dyn Layer> = built.iter().map(|b| b as &dyn Layer).collect();
+            let cl: Vec<CarrierLayers<'_>> = carriers
+                .iter()
+                .map(|(li, m, s)| CarrierLayers {
+                    layer: *li,
+                    marked: m,
+                    sites: s.as_ref().map(|s| s as &dyn Layer),
+                })
+                .collect();
+            let mut chain = Screen::with_carriers(&refs, &cl, caps);
+            chain.mutation = mutation;
+            let mut plain = Screen::new(&refs, caps);
+            let depth = chain.first_carrier().expect("a carrier");
+            for w in words(&mut rng, uni) {
+                t.compared += 1;
+                t.plain_no += u64::from(plain.screen(&w) == Screened::No);
+                let want = per_carrier(&built, &carriers, &w, caps);
+                let trace = plain.trace(&w, depth);
+                match (chain.query(&w, &trace), want) {
+                    (Screened::Yes, Screened::Yes) => t.maybe += 1,
+                    (Screened::No, Screened::No) => t.no += 1,
+                    (Screened::No, Screened::Undecided(_)) => t.mismatches += 1,
+                    (Screened::Undecided(_), _) | (_, Screened::Undecided(_)) => t.undecided += 1,
+                    _ => t.mismatches += 1,
+                }
+            }
+        }
+        t
+    }
+
+    #[test]
+    fn edge_stacks_answer_as_one_screen_per_carrier() {
+        use crate::screen::fused::FusedMutation;
+        // (layers, carriers): one layer; carrier at the top only (M empty at layer 1); carrier at layer 1 (built path); carrier above layer 1
+        for (layers, at) in [
+            (1, vec![0]),
+            (2, vec![0]),
+            (2, vec![1]),
+            (3, vec![0]),
+            (3, vec![1]),
+            (3, vec![2]),
+            (3, vec![0, 2]),
+            (4, vec![1, 3]),
+        ] {
+            for sites in [false, true] {
+                let t = edge(layers, &at, sites, None, ScreenCaps::default());
+                assert_eq!(t.mismatches, 0, "{layers} {at:?} {sites}: {t:?}");
+                assert_eq!(t.undecided, 0, "{layers} {at:?} {sites}: {t:?}");
+                assert!(t.maybe > 20 && t.no > 20, "{layers} {at:?}: {t:?}");
+                // a word the plain stack refuses is still compared (a mark may read it)
+                assert!(t.plain_no > 20, "{layers} {at:?}: {t:?}");
+            }
+        }
+        // the fused path is what a stack with M above layer 1 and no carrier at 1 uses, and only that one
+        let fault = Some(Mutation::Fused(FusedMutation::IgnoresWordFinal));
+        let used = edge(3, &[2], false, fault, ScreenCaps::default());
+        assert!(used.mismatches > 0, "fused path not taken: {used:?}");
+        // a layer-0 mark with sites answers Maybe where the fused search above it found nothing
+        let before = crate::screen::chain::FUSED_MARKED.with(std::cell::Cell::get);
+        let t = edge(3, &[0], true, None, ScreenCaps::default());
+        let after = crate::screen::chain::FUSED_MARKED.with(std::cell::Cell::get);
+        assert_eq!(t.mismatches, 0, "{t:?}");
+        assert!(t.maybe > 20, "{t:?}");
+        assert!(
+            after[1] > before[1],
+            "the fused search never came back empty"
+        );
+        let unused = edge(3, &[1], false, fault, ScreenCaps::default());
+        assert_eq!(
+            unused.mismatches, 0,
+            "carrier at 1 must keep the built path: {unused:?}"
+        );
+    }
+
+    #[test]
+    fn a_cap_inside_the_fused_search_is_undecided_never_no() {
+        let (mut hits, mut bad_no) = (0, 0);
+        for steps in [4, 8, 12, 20, 30, 50, 80, 150] {
+            let caps = tiny_caps(usize::MAX, u64::MAX, steps);
+            let before = crate::screen::chain::FUSED_MARKED.with(std::cell::Cell::get);
+            let t = edge(3, &[2], false, None, caps);
+            let after = crate::screen::chain::FUSED_MARKED.with(std::cell::Cell::get);
+            hits += after[2] - before[2];
+            assert_eq!(t.mismatches, 0, "{caps:?} {t:?}");
+            bad_no += edge(3, &[2], false, Some(Mutation::CapAnswersNo), caps).mismatches;
+        }
+        assert!(hits > 0, "the fused search never hit a cap");
+        assert!(bad_no > 0, "a cap answered No and nothing noticed");
+    }
+
+    #[test]
+    fn the_fused_last_layer_answers_as_the_built_one_and_a_planted_fault_in_it_goes_red() {
+        use crate::screen::fused::FusedMutation;
+        let built = run(300, Some(Mutation::Unfused), ScreenCaps::default());
+        assert_eq!(built.mismatches, 0, "{built:?}");
+        let fused = run(300, None, ScreenCaps::default());
+        assert_eq!((fused.maybe, fused.no), (built.maybe, built.no));
+        for fault in [
+            FusedMutation::DropsLastQuiet,
+            FusedMutation::IgnoresWordFinal,
+            FusedMutation::DropsTopQuiet,
+        ] {
+            let t = run(300, Some(Mutation::Fused(fault)), ScreenCaps::default());
+            assert!(t.mismatches > 0, "{fault:?} stayed green: {t:?}");
+        }
+    }
+
+    #[test]
+    fn a_cap_in_the_fused_last_layer_is_undecided_never_no() {
+        let caps = tiny_caps(usize::MAX, u64::MAX, 3);
+        let t = run(60, None, caps);
+        assert_eq!(t.mismatches, 0, "{t:?}");
+        assert!(t.undecided > 0, "{t:?}");
     }
 
     #[test]

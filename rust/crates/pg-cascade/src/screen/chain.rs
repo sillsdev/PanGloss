@@ -38,6 +38,21 @@ pub(super) struct Position {
     mark: Option<Mark>,
 }
 
+// Test-only counts of the fused last-layer search of the marked chain: searches run, found nothing, hit a cap.
+#[cfg(test)]
+thread_local! {
+    pub(super) static FUSED_MARKED: std::cell::Cell<[u64; 3]> = const { std::cell::Cell::new([0; 3]) };
+}
+
+#[cfg(test)]
+fn count_fused_marked(at: usize) {
+    FUSED_MARKED.with(|c| {
+        let mut v = c.get();
+        v[at] += 1;
+        c.set(v);
+    });
+}
+
 /// The union of two epsilon-free automata, reduced.
 fn union(
     a: &TokenNfa,
@@ -215,10 +230,16 @@ impl Screen {
         scratch.labels.clone_from(&trace.labels);
         let mut m = TokenNfa::empty();
         let mut k = self.ids.len() - 1;
+        let mut top_found = false;
         while k >= 1 {
             if top > k && m.is_empty() {
                 // no carrier is left below: only `m` can still be accepted
                 return Ok(false);
+            }
+            if k == 1 && self.fuses_marked_last() {
+                // the layer next to the top is not a carrier: its pre-image of `m` is searched with the top, never built
+                top_found = self.fused_marked_last(&m, steps, scratch)?;
+                break;
             }
             let (unit, reps) = self.pair_repeat_at(k);
             let from = k - unit * reps;
@@ -231,15 +252,20 @@ impl Screen {
             k = from;
         }
         let held = self.stats.table_bytes;
-        if top_writes_into(
-            &self.tables[self.ids[0]],
-            &m,
-            &scratch.labels,
-            self.caps,
-            held,
-            steps,
-            &mut scratch.top,
-        )? {
+        if k == 0
+            && top_writes_into(
+                &self.tables[self.ids[0]],
+                &m,
+                &scratch.labels,
+                self.caps,
+                held,
+                steps,
+                &mut scratch.top,
+            )?
+        {
+            return Ok(true);
+        }
+        if top_found {
             return Ok(true);
         }
         let Some(mark) = self.marks[0] else {
@@ -272,6 +298,56 @@ impl Screen {
                 )
             }
         }
+    }
+
+    /// Whether layer 1 carries nothing, so its pre-image of `m` can be fused with the top-layer test.
+    fn fuses_marked_last(&self) -> bool {
+        #[cfg(test)]
+        if self.mutation == Some(super::Mutation::Unfused) {
+            return false;
+        }
+        self.marks.get(1).copied().flatten().is_none()
+    }
+
+    /// Whether the top layer can write a string layer 1 reads from a string of `m`, without building `pre_1(m)`.
+    fn fused_marked_last(
+        &mut self,
+        m: &TokenNfa,
+        steps: &mut u64,
+        scratch: &mut super::Scratch,
+    ) -> Result<bool, Stop> {
+        #[cfg(test)]
+        let fault = match self.mutation {
+            Some(super::Mutation::Fused(f)) => Some(f),
+            _ => None,
+        };
+        #[cfg(not(test))]
+        let fault = None;
+        let tables = std::sync::Arc::clone(&self.tables);
+        let held = self.stats.table_bytes;
+        let found = super::fused::search::<false>(
+            &tables[self.ids[0]],
+            &tables[self.ids[1]],
+            m,
+            self.caps,
+            held,
+            steps,
+            fault,
+            scratch,
+            None,
+        );
+        #[cfg(test)]
+        match found {
+            Ok(false) => count_fused_marked(1),
+            Err(_) => count_fused_marked(2),
+            Ok(true) => {}
+        }
+        #[cfg(test)]
+        count_fused_marked(0);
+        let found = found?;
+        // like the plain screen's last layer, one search counts as one pre-image
+        self.stats.preimages += 1;
+        Ok(found)
     }
 
     /// [`Screen::repeat_at`] over positions: equal plain tables and equal carrier tables.
