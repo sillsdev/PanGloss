@@ -24,6 +24,8 @@ screen-runtime = ["dep:pg-cascade"]
 screen = ["screen-runtime", "dep:pg-foma"]
 # The `keyboardCostTable` op: the CLDR layouts (about 140 KB) embedded in the binary. Off for the wasm build, which would carry them for nothing; hosts that want it turn it on.
 keyboard = ["dep:pg-keyboard"]
+# Gunzip `--compress` `.pgpack` sections (`RUNT`, `SCRN`) on wasm32 too, with flate2's pure-Rust `miniz_oxide` backend. Native targets always carry flate2 (below); the browser opts in because it costs bytes of the wasm budget.
+pack-gzip = ["dep:flate2", "pg-pack/foma-gzip-check"]
 
 [dependencies]
 pg-analyzer.workspace = true
@@ -61,10 +63,13 @@ libc.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_System_Threading"] }
 
-# Native hosts enable `foma-gzip-check` while wasm32 keeps `flate2` out of its bundle.
+# Native hosts enable `foma-gzip-check` while wasm32 keeps `flate2` out of its bundle unless `pack-gzip` asks for it.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pg-pack = { workspace = true, features = ["foma-gzip-check"] }
 flate2.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+flate2 = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Tests compile fixtures through the shared `compile::test_support` helpers.

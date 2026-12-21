@@ -468,7 +468,7 @@ $script:FixtureReaders = [ordered]@{
     'conformance-staging/'      = @('pg-conformance-fixtures', 'pg-cli')
     'docs/divergences/'         = @('pg-cli')
     'docs/formats/'             = @('pg-cli')
-    'rust/tools/fixtures/'      = @('pg-cli', 'pg-ffi', 'pg-lexicon', 'pg-rules', 'pg-service')
+    'rust/tools/fixtures/'      = @('pg-cli', 'pg-ffi', 'pg-lexicon', 'pg-rules', 'pg-service', 'pg-wasm')
 }
 
 function Get-AffectedScope {

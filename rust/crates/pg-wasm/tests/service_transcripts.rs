@@ -7,7 +7,7 @@ use pg_service::{CallCtx, CancelToken, Session};
 use pg_wasm::PanGlossGrammar;
 
 #[path = "../../pg-service/tests/support/transcript.rs"]
-mod transcript;
+pub(crate) mod transcript;
 
 struct Wasm {
     grammar: PanGlossGrammar,

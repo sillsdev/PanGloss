@@ -38,14 +38,31 @@ impl CancelToken {
         self.0.store(true, Ordering::Relaxed);
     }
 
+    /// Whether a cancel was asked for: the shared flag, or a host's polled cancel
+    /// ([`with_external_cancel`](pg_fst::work::with_external_cancel), the browser's way to cancel mid-call).
+    /// A polled cancel is latched into the flag, so the searches that read only the flag see it too.
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
+        if self.0.load(Ordering::Relaxed) {
+            return true;
+        }
+        if pg_fst::work::external_cancel_tripped() {
+            self.0.store(true, Ordering::Relaxed);
+            return true;
+        }
+        false
     }
 
     /// The shared flag, for a search that reads it.
     pub(crate) fn flag(&self) -> pg_fst::work::CancelFlag {
         Arc::clone(&self.0)
     }
+}
+
+/// Runs `f` with a host's polled cancel installed: `probe` answers whether the work behind the call is no longer
+/// wanted, and every cancel check the call makes ([`CancelToken::is_cancelled`], the search budgets) asks it. For a
+/// single-threaded host, the browser, whose cancel lives in memory the module cannot share a flag with.
+pub fn with_external_cancel<R>(probe: impl Fn() -> bool + 'static, f: impl FnOnce() -> R) -> R {
+    pg_fst::work::with_external_cancel(probe, f)
 }
 
 /// What the caller supplies per call besides the request.
@@ -443,6 +460,33 @@ mod tests {
             !again.is_cancelled(),
             "a finished id is not cancelled again"
         );
+    }
+
+    #[test]
+    fn a_polled_external_cancel_trips_the_token_and_latches_its_flag() {
+        let token = CancelToken::new();
+        assert!(!token.is_cancelled());
+        let polls = std::rc::Rc::new(std::cell::Cell::new(0));
+        let seen = std::rc::Rc::clone(&polls);
+        with_external_cancel(
+            move || {
+                seen.set(seen.get() + 1);
+                seen.get() > 1
+            },
+            || {
+                assert!(!token.is_cancelled(), "the probe has not said yes yet");
+                assert!(token.is_cancelled());
+            },
+        );
+        assert!(
+            token.flag().load(Ordering::Relaxed),
+            "latched into the flag the searches read"
+        );
+        assert!(
+            token.is_cancelled(),
+            "and it stays cancelled outside the scope"
+        );
+        assert!(!CancelToken::new().is_cancelled());
     }
 
     #[test]

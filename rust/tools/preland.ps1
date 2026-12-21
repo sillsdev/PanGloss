@@ -196,6 +196,7 @@ function Get-PrelandWasmApiGate {
 # Crates in pg-wasm's non-optional wasm32 closure plus wasm packaging/size scripts; checked against cargo metadata in preland.tests.ps1 (#1421).
 $script:PrelandWasmSizeRoots = @(
     'rust/crates/pg-analyzer/',
+    'rust/crates/pg-cascade/',
     'rust/crates/pg-cost/',
     'rust/crates/pg-featstruct/',
     'rust/crates/pg-fst/',
@@ -217,6 +218,8 @@ $script:PrelandWasmSizeRoots = @(
     'rust/tools/wasm-size-budget.json',
     'rust/tools/f4-wasm-smoke.js',
     'rust/tools/fixtures/supplied-lexicon-binding.json',
+    'rust/tools/fixtures/wasm-session/',
+    'rust/tools/wasm-session-smoke.js',
     'rust/Cargo.toml',
     'rust/Cargo.lock',
     'rust/rust-toolchain.toml'

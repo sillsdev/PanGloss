@@ -26,6 +26,7 @@ pub mod feature_abbr;
 pub mod fieldworks_dic;
 mod grammar_runtime;
 mod held_word_lists;
+pub mod host_inputs;
 pub mod morpheme_stats;
 pub mod non_word_rules;
 pub mod ops;
@@ -56,7 +57,9 @@ mod wire;
 mod word_lists;
 mod workspace_overlay;
 
-pub use bounds::{Bounds, CallCtx, CancelState, CancelToken, Inflight, PartialSink};
+pub use bounds::{
+    with_external_cancel, Bounds, CallCtx, CancelState, CancelToken, Inflight, PartialSink,
+};
 pub use envelope::{
     Answer, AnswerBody, Bye, CancelAnswer, CancelRequest, ErrorBody, ErrorCode, Limits, Op,
     OpRequest, Request, Response, SCHEMA, SCHEMA_VERSION,
@@ -65,6 +68,7 @@ pub use feature_abbr::{
     FeatureAbbreviations, GrammarFeatureAbbreviation, StandardFeatureAbbreviation,
 };
 pub use held_word_lists::HeldWordLists;
+pub use host_inputs::{load_dictionary_pack, refuse_conflicting_text_policies};
 pub use morpheme_stats::{
     canonical_stats_sha256, decode_pack_morpheme_stats, encode_pack_morpheme_stats,
     inventory_digest_of, DocumentStatsLimits, PackMorphemeStats, PackMorphemeStatsSource,
@@ -79,6 +83,7 @@ pub use pack_payload::{
     encode_runtime_payload, EncodedRuntime, LoadedPackBundle, PackMetadata, PackPayloadError,
     RuntimePayload, PACK_METADATA_VERSION, RUNTIME_PAYLOAD_FORMAT_VERSION,
 };
+pub use pg_analyzer::DictionaryPack;
 pub use pg_parse::UnsegmentableAt;
 pub use resource_profile::{EngineTarget, ResourceProfile};
 pub use script::{EncodingDefect, EncodingDefectKind, ForeignLetter, ScriptChange, ScriptFix};

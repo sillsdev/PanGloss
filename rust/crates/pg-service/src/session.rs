@@ -17,7 +17,7 @@ use crate::grammar_runtime::GrammarRuntime;
 use crate::rich_trace::TraceMetadata;
 use crate::session_slot::{
     compute_multi_inputs_stamp, compute_session_static_inputs_hash, compute_slot_inputs_stamp,
-    hash_session_config, sha256_hex, validate_grammar_bindings,
+    hash_session_config, validate_grammar_bindings,
 };
 use crate::workspace_overlay::WorkspaceOverlay;
 
@@ -737,28 +737,12 @@ impl Session {
 
     /// Opens a session on HermitCrab XML: the loader for hosts that hand over the document's text.
     pub fn open_hc_xml(xml: &str, config: EngineConfig) -> Result<Self, pg_load::LoadRefusal> {
-        let loaded = pg_load::load(
-            pg_load::Source::HcXml(xml),
-            &pg_load::LoadOptions::default(),
-        )?;
-        let diagnostics: Vec<_> = loaded
-            .diagnostics
-            .iter()
-            .map(pg_grammar::grammar_health::diagnostic::GrammarHealthDiagnostic::from_import_warning)
-            .collect();
-        let source = GrammarSource {
-            semantic_hash: sha256_hex(xml.as_bytes()),
-            writing_system_digest: None,
-        };
+        let input = GrammarInput::from_hc_xml(xml, config, None)?;
         Ok(Self::open(
-            loaded.grammar,
-            source,
-            config,
-            LoadReport {
-                load_ms: (loaded.import_elapsed + loaded.compile_elapsed).as_millis() as u64,
-                diagnostics: serde_json::to_value(&diagnostics).expect("diagnostics serialize"),
-                ..LoadReport::default()
-            },
+            input.grammar,
+            input.source,
+            input.config,
+            input.report,
         ))
     }
 
@@ -1109,6 +1093,17 @@ impl Session {
     #[cfg(feature = "screen-runtime")]
     pub(crate) fn has_screen_source_of(&self, slot_idx: usize) -> bool {
         self.grammars[slot_idx].screens.has_source()
+    }
+
+    /// Builds every grammar's screen from its loaded layers now, waiting for it, so that no later request builds one. A
+    /// host with no threads (the browser) builds a screen inside the first `suggest` that needs it, where a cancel cannot
+    /// reach the build; calling this at load time moves that cost to where the host expects to wait. A grammar with no
+    /// screen source, or whose build is refused, is left as it is: its requests answer `Absent` or `Refused` as before.
+    #[cfg(feature = "screen-runtime")]
+    pub fn build_screens(&self) {
+        for slot in &self.grammars {
+            let _ = slot.screens.get(&pg_cascade::Interrupt::never());
+        }
     }
 
     /// Makes every grammar's screen build add the template stage (`screen --template-stage on`).

@@ -225,3 +225,45 @@ fn an_ordinary_suspension_inside_a_counted_one_is_not_counted() {
     assert!((0..5).all(|_| budget.consume()));
     assert_eq!(budget.counted_free(), 10);
 }
+
+#[test]
+fn a_polled_external_cancel_stops_a_budget_that_carries_a_flag() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let polls = Rc::new(Cell::new(0usize));
+    let seen = Rc::clone(&polls);
+    let flagged = WorkBudget::new(1_000_000).with_cancel(Some(Arc::new(AtomicBool::new(false))));
+    let unflagged = WorkBudget::new(1_000_000);
+    let granted = with_external_cancel(
+        move || {
+            seen.set(seen.get() + 1);
+            seen.get() >= 3
+        },
+        || {
+            assert!((0..1000).all(|_| unflagged.consume()), "no flag, no probe");
+            (0..100_000).take_while(|_| flagged.consume()).count()
+        },
+    );
+    assert!(flagged.cancelled() && flagged.capped());
+    assert!(!unflagged.cancelled());
+    assert_eq!(polls.get(), 3, "latched after the first yes");
+    assert!(granted <= 3 * DEADLINE_POLL_INTERVAL, "granted {granted}");
+    assert!(
+        !external_cancel_tripped(),
+        "the probe is gone with its scope"
+    );
+}
+
+#[test]
+fn external_cancel_scopes_nest_and_restore_after_a_panic() {
+    with_external_cancel(
+        || false,
+        || {
+            assert!(with_external_cancel(|| true, external_cancel_tripped));
+            assert!(!external_cancel_tripped(), "the outer probe is back");
+        },
+    );
+    let panicked = std::panic::catch_unwind(|| with_external_cancel(|| true, || panic!("boom")));
+    assert!(panicked.is_err());
+    assert!(!external_cancel_tripped(), "unwinding restored the caller");
+}

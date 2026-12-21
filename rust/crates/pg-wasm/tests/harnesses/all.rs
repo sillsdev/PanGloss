@@ -3,5 +3,13 @@
 mod mpr_allocation;
 #[path = "../service_transcripts.rs"]
 mod service_transcripts;
+#[path = "../session_cancel.rs"]
+mod session_cancel;
+#[path = "../session_limits.rs"]
+mod session_limits;
+#[path = "../session_packs.rs"]
+mod session_packs;
+#[path = "../session_transcripts.rs"]
+mod session_transcripts;
 #[path = "../wasm_excludes_compiler.rs"]
 mod wasm_excludes_compiler;

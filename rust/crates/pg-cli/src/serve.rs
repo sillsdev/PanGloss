@@ -372,22 +372,11 @@ pub(crate) fn run_serve(args: &[String]) -> ExitCode {
     }
     // Refuse conflicting embedded text policies only when no --text-policy override is passed.
     if parsed.text_policy.is_none() {
-        let mut seen_policy: Option<&str> = None;
-        for (_, bundle) in &pack_bundles {
-            if let Some(policy) = bundle.text_policy.as_deref() {
-                match seen_policy {
-                    None => seen_policy = Some(policy),
-                    Some(prev) if prev == policy => {}
-                    Some(_) => {
-                        let refused = ErrorBody::new(
-                            ErrorCode::BadRequest,
-                            "multiple .pgpack grammars carry conflicting embedded text_policy documents; pass a single --text-policy override or align the packs",
-                        );
-                        eprintln!("pangloss serve: {}", refused.message);
-                        return fatal_refusal(&refused);
-                    }
-                }
-            }
+        if let Err(refused) =
+            pg_service::refuse_conflicting_text_policies(pack_bundles.iter().map(|(_, b)| b))
+        {
+            eprintln!("pangloss serve: {}", refused.message);
+            return fatal_refusal(&refused);
         }
     }
     let session = match Session::open_multi(inputs) {

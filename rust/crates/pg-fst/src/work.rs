@@ -6,6 +6,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use web_time::{Duration, Instant};
 
+pub mod external_cancel;
+pub use external_cancel::{external_cancel_tripped, with_external_cancel};
+
 /// Shared cap state; clones spend the same allowance and observe the same stop reason.
 #[derive(Clone)]
 pub struct WorkBudget(Rc<State>);
@@ -328,12 +331,13 @@ impl WorkBudget {
             self.0.timed_out.set(true);
             return true;
         }
+        // A budget that carries a cancel flag also answers to the host's polled cancel (`with_external_cancel`).
         let tripped = self
             .0
             .cancel
             .borrow()
             .as_ref()
-            .is_some_and(|flag| flag.load(Ordering::Relaxed));
+            .is_some_and(|flag| flag.load(Ordering::Relaxed) || external_cancel_tripped());
         if tripped {
             self.0.cancelled.set(true);
             self.0.capped.set(true);

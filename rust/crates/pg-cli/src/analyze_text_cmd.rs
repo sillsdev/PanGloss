@@ -1,8 +1,7 @@
 //! `analyze-text`: prints `pg_analyzer::analyze_text` as JSON; format in `docs/text-analysis-format.md`.
 
 use pg_analyzer::{
-    AnalyzeOptions, DictionaryIdentity, DictionaryPack, LanguagePack, ProfileInput, TextInput,
-    TextRequest,
+    AnalyzeOptions, DictionaryPack, LanguagePack, ProfileInput, TextInput, TextRequest,
 };
 use pg_service::{GrammarSource, LoadReport, Session};
 use std::time::Duration;
@@ -146,56 +145,51 @@ pub(crate) fn parse_dictionary_arg(value: &str) -> Result<(String, String), Stri
     Ok((language.into(), prefix.into()))
 }
 
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DictionaryManifest {
-    version: String,
-    licence: String,
-    /// A newline-separated word list, relative to the manifest.
-    #[serde(default)]
-    word_list: Option<String>,
-    max_edit_distance: Option<usize>,
-}
-
-/// Loads `<prefix>.aff`, `.dic` and `.pgdict.json`; the identity hash covers the bytes of all of them and of a word list, since the manifest sets `maxEditDistance`.
+/// Loads `<prefix>.aff`, `.dic` and `.pgdict.json` (and the word list the manifest names, beside it); the pack is built by `pg_service::load_dictionary_pack`, the one reader of a dictionary's documents that `serve` and the browser share.
 pub(crate) fn load_dictionary(language: &str, prefix: &str) -> Result<DictionaryPack, String> {
-    let read = |path: &str| std::fs::read(path).map_err(|e| format!("read {path}: {e}"));
-    let text = |bytes: Vec<u8>, path: &str| {
-        String::from_utf8(bytes).map_err(|_| format!("{path} is not UTF-8"))
+    let read = |path: &str| {
+        std::fs::read(path)
+            .map_err(|e| format!("read {path}: {e}"))
+            .and_then(|bytes| String::from_utf8(bytes).map_err(|_| format!("{path} is not UTF-8")))
     };
     let (aff_path, dic_path) = (format!("{prefix}.aff"), format!("{prefix}.dic"));
     let manifest_path = format!("{prefix}.pgdict.json");
-    let manifest_bytes = read(&manifest_path)?;
-    let manifest: DictionaryManifest =
-        serde_json::from_slice(&manifest_bytes).map_err(|e| format!("{manifest_path}: {e}"))?;
+    let manifest = read(&manifest_path)?;
+    // A manifest that is not JSON is named by its path here, before any other file is read; its fields are checked by `load_dictionary_pack`.
+    let list_name = serde_json::from_str::<serde_json::Value>(&manifest)
+        .map_err(|e| format!("{manifest_path}: {e}"))?
+        .get("word_list")
+        .and_then(|name| name.as_str().map(str::to_owned));
     let (aff, dic) = (read(&aff_path)?, read(&dic_path)?);
-    let mut hashed = [aff.as_slice(), dic.as_slice(), manifest_bytes.as_slice()].concat();
-    let mut words = Vec::new();
-    if let Some(name) = &manifest.word_list {
-        let list_path = std::path::Path::new(&manifest_path)
-            .with_file_name(name)
-            .display()
-            .to_string();
-        let list = read(&list_path)?;
-        hashed.extend_from_slice(&list);
-        words = text(list, &list_path)?
-            .lines()
-            .map(str::trim)
-            .filter(|w| !w.is_empty())
-            .map(str::to_owned)
-            .collect();
-    }
-    let identity = DictionaryIdentity {
-        language: language.into(),
-        source_id: prefix.into(),
-        source_sha256: crate::stats_manifest::sha256_hex(&hashed),
-        version: manifest.version,
-        licence: manifest.licence,
+    let list = match list_name {
+        Some(name) => {
+            let list_path = std::path::Path::new(&manifest_path)
+                .with_file_name(name)
+                .display()
+                .to_string();
+            Some(read(&list_path)?)
+        }
+        None => None,
     };
-    let pack = DictionaryPack::new(identity, &text(aff, &aff_path)?, &text(dic, &dic_path)?)?
-        .with_word_list(words);
-    Ok(match manifest.max_edit_distance {
-        Some(bound) => pack.with_max_edit_distance(bound),
-        None => pack,
-    })
+    pg_service::load_dictionary_pack(language, prefix, &aff, &dic, &manifest, list.as_deref())
+}
+
+#[cfg(test)]
+mod dictionary_manifest_tests {
+    use super::load_dictionary;
+
+    #[test]
+    fn a_manifest_that_is_not_json_is_named_by_its_path_before_any_other_file_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let prefix = dir.path().join("xx").display().to_string();
+        std::fs::write(format!("{prefix}.pgdict.json"), "{ not json").unwrap();
+        // No `.aff` or `.dic` exists: the manifest's own syntax is what is reported.
+        let message = load_dictionary("xx", &prefix)
+            .err()
+            .expect("a bad manifest is refused");
+        assert!(
+            message.starts_with(&format!("{prefix}.pgdict.json: ")),
+            "{message}"
+        );
+    }
 }

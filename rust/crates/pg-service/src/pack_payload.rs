@@ -108,7 +108,7 @@ impl std::fmt::Display for PackPayloadError {
             Self::Screen(e) => write!(f, "failed to decode SCRN cascade payload: {e}"),
             Self::GzipUnavailable { what } => write!(
                 f,
-                "gzip decompression requested for {what}, but pg-pack lacks `foma-gzip-check`"
+                "gzip decompression requested for {what}, but this build lacks gzip support (wasm32 needs pg-service/pack-gzip)"
             ),
             Self::Decompress { what, detail } => write!(f, "failed to decompress {what}: {detail}"),
             Self::Session(e) => write!(f, "session error: {e}"),
@@ -379,7 +379,7 @@ fn maybe_gunzip<'a>(
     if flags & pg_pack::SECTION_FLAG_GZIP == 0 {
         return Ok(Cow::Borrowed(bytes));
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(not(target_arch = "wasm32"), feature = "pack-gzip"))]
     {
         use std::io::Read;
         let mut out = Vec::new();
@@ -399,7 +399,7 @@ fn maybe_gunzip<'a>(
         }
         Ok(Cow::Owned(out))
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "pack-gzip")))]
     {
         let _ = (what, max_bytes);
         Err(PackPayloadError::GzipUnavailable { what })

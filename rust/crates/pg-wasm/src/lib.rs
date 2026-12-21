@@ -6,9 +6,16 @@
 #![forbid(unsafe_code)]
 
 use pg_parse::EngineConfig;
-use pg_service::{CallCtx, CancelToken, DocumentStatsLimits, Session, Sources, SpellingMarks};
+use pg_service::{DocumentStatsLimits, Session, Sources, SpellingMarks};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
+
+/// One request through the service dispatcher, with an optional host cancel.
+pub mod call;
+/// The multi-pack, multi-dictionary session (`PanGlossSession`): the browser's `pangloss serve`.
+pub mod session;
+
+pub use call::call_with_probe;
 
 /// `.pgpack` load-time compatibility (ADR 0004 `required ⊆ provided` containment) -- see `pack`'s
 /// own module doc. `PgPack` below is this module's wasm-bindgen-facing wrapper.
@@ -28,11 +35,6 @@ pub struct PanGlossGrammar {
     session: Session,
     /// The spelling marks given by `withSources`; they ride every `call` and stay out of the session, as on the C ABI's service handle.
     marks: SpellingMarks,
-}
-
-thread_local! {
-    /// The `onPartial` function of the call now running on this thread; the sink the core is given holds no JS value, so it is `Send + Sync`.
-    static ON_PARTIAL: std::cell::RefCell<Option<js_sys::Function>> = const { std::cell::RefCell::new(None) };
 }
 
 #[wasm_bindgen]
@@ -237,32 +239,24 @@ impl PanGlossGrammar {
 
     /// Answers one request, a JSON object as `pangloss serve` reads per line, with one response JSON object: the same ops, answers and refusals as serve and `hc_service_call`, through the same dispatcher. Every refusal and failure is a response (`"type":"error"`); this never throws. A request that asks for a first answer (`suggest` with `firstAnswerMs`) calls `onPartial` with each `{"type":"partial",...}` frame as JSON, synchronously and before this returns; there is no timer thread here, so the frame is sent at the search's next poll, between two candidates (a screen build or one slow verdict can delay it). Without `onPartial` such a request gets its final frame alone. An exception in `onPartial` is dropped.
     pub fn call(&self, request_json: &str, on_partial: Option<js_sys::Function>) -> String {
-        let cancel = CancelToken::new();
-        let ctx = CallCtx {
-            cancel: &cancel,
-            marks: Some(&self.marks),
-        };
-        let response = match pg_service::Request::from_line(request_json) {
-            Ok(request) => pg_service::handle_framed(
-                &self.session,
-                request,
-                &ctx,
-                on_partial.map(|function| {
-                    ON_PARTIAL.with(|slot| *slot.borrow_mut() = Some(function));
-                    Box::new(|frame: pg_service::Response| {
-                        let text = serde_json::to_string(&frame).expect("a response serializes");
-                        ON_PARTIAL.with(|slot| {
-                            if let Some(function) = slot.borrow().as_ref() {
-                                let _ = function.call1(&JsValue::NULL, &JsValue::from_str(&text));
-                            }
-                        });
-                    }) as Box<dyn Fn(pg_service::Response) + Send + Sync>
-                }),
-            ),
-            Err(refused) => *refused,
-        };
-        ON_PARTIAL.with(|slot| *slot.borrow_mut() = None);
-        serde_json::to_string(&response).expect("a response serializes")
+        call::call(&self.session, &self.marks, request_json, None, on_partial)
+    }
+
+    /// `call` that can be cancelled while it runs. `cancelView` is an `Int32Array` (over a `SharedArrayBuffer` when another worker sets it, so the page's UI thread can cancel a call this worker is busy in); the call stops, answering `cancelled`, at the search's next poll after `cancelView[0]` is non-zero, read with `Atomics.load`. It may already be non-zero, which cancels the call before it works. With no `cancelView` this is `call`. An empty `cancelView` cannot carry a cancel and is refused with a `bad_request` response.
+    #[wasm_bindgen(js_name = callWithCancel)]
+    pub fn call_with_cancel(
+        &self,
+        request_json: &str,
+        cancel_view: Option<js_sys::Int32Array>,
+        on_partial: Option<js_sys::Function>,
+    ) -> String {
+        call::call(
+            &self.session,
+            &self.marks,
+            request_json,
+            cancel_view,
+            on_partial,
+        )
     }
 }
 
@@ -319,6 +313,11 @@ fn structured_js(error: pg_lexicon::StructuredError) -> JsValue {
 
 /// A refused `withSources` as the `{code, message, details}` error of the other methods; `details` carries the refusal's own members (`hint`, per-code fields).
 fn refusal_error(refused: pg_service::ErrorBody) -> pg_lexicon::StructuredError {
+    refusal_error_in("withSources", refused)
+}
+
+/// `refusal_error` for the refusal of `context` (a method name): the message is `<context>: <refusal>`.
+fn refusal_error_in(context: &str, refused: pg_service::ErrorBody) -> pg_lexicon::StructuredError {
     let code = match serde_json::to_value(refused.code) {
         Ok(serde_json::Value::String(code)) => code,
         _ => "invalid_sources".to_string(),
@@ -329,7 +328,7 @@ fn refusal_error(refused: pg_service::ErrorBody) -> pg_lexicon::StructuredError 
     }
     pg_lexicon::StructuredError {
         code,
-        message: format!("withSources: {}", refused.message),
+        message: format!("{context}: {}", refused.message),
         details: serde_json::Value::Object(details),
     }
 }
@@ -433,26 +432,7 @@ fn pack_load_err_to_js(err: pack::PackLoadError) -> JsValue {
             details: serde_json::Value::Null,
         },
         pack::PackLoadError::IncompatibleRuntimeFeatures { required, provided } => {
-            pg_lexicon::StructuredError {
-                code: "pack_incompatible_runtime_features".into(),
-                message: "pack requires a runtime feature this Runtime build does not provide \
-                    (ADR 0004): upgrade PanGloss to run this grammar"
-                    .into(),
-                details: serde_json::json!({
-                    "required": required,
-                    "provided": {
-                        "payloadFormatVersions": provided.payload_format_versions,
-                        "runtimeOperations": provided.runtime_operations,
-                        "fomaFeatureLevel": provided.foma_feature_level,
-                        "hcPortSemver": [
-                            provided.hc_port_semver.0,
-                            provided.hc_port_semver.1,
-                            provided.hc_port_semver.2,
-                        ],
-                        "extensions": provided.extensions,
-                    },
-                }),
-            }
+            pack::incompatible_features_error(&required, &provided)
         }
     };
     structured_js(structured)
