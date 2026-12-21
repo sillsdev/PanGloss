@@ -43,3 +43,17 @@ Worktree /home/johnm/work/PanGloss.worktrees/research-morpheme-lm (origin/main).
 6. **Baselines and metrics**: implement D4 class n-gram and a morph n-gram first (D5 bar); add per-word perplexity from morpheme log-probs.
 7. **Parallel NT/translation**: nothing in the repo for verse alignment; gloss-level alignment would need sense/gloss, which D1 excludes.
 8. **Gold**: fill-in-blank and next-morpheme need no gold, only clean parses. Gold exists only for Aweti (555 tokens).
+
+## Corrections (from the PLAN.md review, 2026-12-21)
+
+- **"Round-trip accuracy is not measured anywhere" is misleading.** The parser confirms every reading
+  by synthesis and a surface match (`rust/crates/pg-parse/src/morpher.rs:1-3`, `surface.rs:22-23`),
+  and `grammars-rig/status/tam.md` records native generation 2,178/2,178. What is unmeasured is the
+  wire-level trip (`batch --analyses` → `generate --requests`) and spellings per analysis.
+- **Verse alignment and sentence-ordered parses exist outside this repo.**
+  `grammars-rig/linguistics/parallel-bible` produces an `aligned-text/1` format with a verse-ordered
+  Tamil parse, a Stanza-tagged WEB, and an eflomal aligner via SIL.Machine (outputs under
+  `/home/johnm/work/benchmarks/parallel-bible/`, `ALIGN-REPORT.md`, `ALIGNED-TEXT-REPORT.md`).
+  `pangloss analyze-text` gives occurrences in text order, without morphs.
+- **The generate-request builder is mostly a join:** `batch --analyses --query-fields` adds entry
+  GUIDs and `--rules-fired` gives synthesis order; the MSA class still needs a lookup.

@@ -33,7 +33,7 @@ only majority-language Bible on disk, and no English or other majority-language 
 ## Notes for the low-data question
 
 - Held-out Bible split (Bible-H) is small: tam 1,184 units / 15,891 tokens; swh has its own split.
-- Tamil aligned Bible reach is 35.5% over both Bibles (`ALIGN-REPORT.md:36`): a realistic floor for a
+- Tamil aligned Bible reach is 35.5% over both Bibles (`ALIGNED-TEXT-REPORT.md:36`): a realistic floor for a
   grammar with no further building.
 - swh and sme figures come from 2026-11 status files and need a fresh coverage run.
 
@@ -48,3 +48,8 @@ whether the `parallel-bible` sme-* and tam-* folders contain usable aligned data
 - `grammars-rig/in-process-grammars/{tam/live,swh/refs/la-swh}/corpus/manifest.json`
 - `benchmarks/parallel-bible/{LICENCES.md,ALIGN-REPORT.md,ebible-format/}`
 - `PanGloss/rust/tools/{corpus-manifest.json,sweep-manifest.json}`
+
+## Corrections (from the PLAN.md review, 2026-12-21)
+
+- NT sizes are smaller than "150k-400k words": the Tamil NT is 102,742 words (tam2017) or 121,558
+  (tamtcv); the English WEB NT is 174,649.
