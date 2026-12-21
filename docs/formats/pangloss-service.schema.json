@@ -29,6 +29,13 @@
             "null"
           ]
         },
+        "msaClass": {
+          "description": "FieldWorks class of `msaGuid` (`MoInflAffMsa`, `MoDerivAffMsa`, `MoUnclassifiedAffixMsa`); only with `includeDerivation`, and omitted when the source has none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "msaGuid": {
           "type": [
             "string",
@@ -49,6 +56,78 @@
         "ruleId",
         "forms",
         "features"
+      ],
+      "type": "object"
+    },
+    "AffixRuleEntry": {
+      "description": "One affix rule that is not in an inflectional template (derivational, or unclassified), with what it requires and produces.",
+      "properties": {
+        "entryGuid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "forms": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "gloss": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "Position kind from the first allomorph that states one: `prefix`, `suffix`, `infix`, `circumfix` or `affix`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "msaClass": {
+          "description": "FieldWorks class of `msaGuid`; omitted when the source has none (HC XML grammars).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "msaGuid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "produces": {
+          "$ref": "#/definitions/ConstraintEntry"
+        },
+        "requires": {
+          "$ref": "#/definitions/ConstraintEntry"
+        },
+        "ruleId": {
+          "type": "string"
+        },
+        "senseGuid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stratum": {
+          "description": "Index into `strata` of the stratum that owns the rule.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ruleId",
+        "forms",
+        "stratum",
+        "requires",
+        "produces"
       ],
       "type": "object"
     },
@@ -1469,6 +1548,92 @@
         "processedTokens",
         "processedTypes",
         "buckets"
+      ],
+      "type": "object"
+    },
+    "CompoundRuleEntry": {
+      "description": "One compounding rule.",
+      "properties": {
+        "deriveBeforeCompounding": {
+          "type": "boolean"
+        },
+        "guid": {
+          "description": "FieldWorks `MoCompoundRule` GUID; omitted for HC XML grammars.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "head": {
+          "$ref": "#/definitions/ConstraintEntry"
+        },
+        "inflectBeforeCompounding": {
+          "type": "boolean"
+        },
+        "maxApps": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "nonHead": {
+          "$ref": "#/definitions/ConstraintEntry"
+        },
+        "output": {
+          "$ref": "#/definitions/ConstraintEntry"
+        },
+        "ruleId": {
+          "description": "The id `rulesFired` reports for the rule.",
+          "type": "string"
+        },
+        "stratum": {
+          "description": "Index into `strata`, omitted when no stratum lists the rule.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ruleId",
+        "maxApps",
+        "head",
+        "nonHead",
+        "output",
+        "inflectBeforeCompounding",
+        "deriveBeforeCompounding"
+      ],
+      "type": "object"
+    },
+    "ConstraintEntry": {
+      "description": "A part-of-speech and feature constraint, as a rule requires it or produces it.",
+      "properties": {
+        "features": {
+          "description": "Head and foot features, as in `affixes[].features`.",
+          "items": {
+            "$ref": "#/definitions/CanonicalFeature"
+          },
+          "type": "array"
+        },
+        "pos": {
+          "description": "Parts of speech the constraint names; empty when it names none.",
+          "items": {
+            "$ref": "#/definitions/PosEntry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "pos",
+        "features"
       ],
       "type": "object"
     },
@@ -5741,6 +5906,11 @@
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
             },
+            "includeDerivation": {
+              "default": false,
+              "description": "Also answer `strata`, `affixRules` and `compoundRules`, and give each template affix its `msaClass`. Absent or `false`: the answer is unchanged.",
+              "type": "boolean"
+            },
             "language": {
               "default": null,
               "description": "Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.",
@@ -6895,6 +7065,14 @@
           "type": "object"
         }
       ]
+    },
+    "RuleOrder": {
+      "description": "How a stratum orders its morphological rules.",
+      "enum": [
+        "linear",
+        "unordered"
+      ],
+      "type": "string"
     },
     "RuleRef": {
       "description": "A phonological rule as the grammar names it.",
@@ -8395,6 +8573,38 @@
         }
       ]
     },
+    "StratumEntry": {
+      "description": "One stratum, in grammar order (innermost first).",
+      "properties": {
+        "index": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ruleOrder": {
+          "$ref": "#/definitions/RuleOrder"
+        },
+        "rules": {
+          "description": "Ids of the stratum's morphological rules in their listed order (affix and compounding rules, template rules included).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "index",
+        "ruleOrder",
+        "rules"
+      ],
+      "type": "object"
+    },
     "SuggestAnswer": {
       "description": "The answer to `suggest`.",
       "properties": {
@@ -8843,6 +9053,26 @@
     "TemplatesAnswer": {
       "description": "The answer to `templates`.",
       "properties": {
+        "affixRules": {
+          "description": "With `includeDerivation`: every affix rule outside the inflectional templates.",
+          "items": {
+            "$ref": "#/definitions/AffixRuleEntry"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "compoundRules": {
+          "description": "With `includeDerivation`: every compounding rule.",
+          "items": {
+            "$ref": "#/definitions/CompoundRuleEntry"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "pos": {
           "anyOf": [
             {
@@ -8853,6 +9083,16 @@
             }
           ],
           "description": "The matched part of speech when `pos` was supplied; omitted otherwise."
+        },
+        "strata": {
+          "description": "With `includeDerivation`: the strata in grammar order.",
+          "items": {
+            "$ref": "#/definitions/StratumEntry"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "templates": {
           "items": {

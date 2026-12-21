@@ -508,6 +508,10 @@ export type Request =
        */
       id: string;
       /**
+       * Also answer `strata`, `affixRules` and `compoundRules`, and give each template affix its `msaClass`. Absent or `false`: the answer is unchanged.
+       */
+      includeDerivation?: boolean;
+      /**
        * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
        */
       language?: string | null;
@@ -1269,6 +1273,10 @@ export type SuggestStatus = "suggestions" | "none" | "accepted" | "ignored" | "u
  * What kind of change a suggestion is.
  */
 export type SuggestionKind = "script" | "case" | "diacritic" | "edit";
+/**
+ * How a stratum orders its morphological rules.
+ */
+export type RuleOrder = "linear" | "unordered";
 /**
  * Which side of the stem a template slot attaches on.
  */
@@ -2964,10 +2972,60 @@ export interface SuggestWeightsUsed {
  */
 export interface TemplatesAnswer {
   /**
+   * With `includeDerivation`: every affix rule outside the inflectional templates.
+   */
+  affixRules?: AffixRuleEntry[] | null;
+  /**
+   * With `includeDerivation`: every compounding rule.
+   */
+  compoundRules?: CompoundRuleEntry[] | null;
+  /**
    * The matched part of speech when `pos` was supplied; omitted otherwise.
    */
   pos?: PosEntry | null;
+  /**
+   * With `includeDerivation`: the strata in grammar order.
+   */
+  strata?: StratumEntry[] | null;
   templates: TemplateEntry[];
+}
+/**
+ * One affix rule that is not in an inflectional template (derivational, or unclassified), with what it requires and produces.
+ */
+export interface AffixRuleEntry {
+  entryGuid?: string | null;
+  forms: string[];
+  gloss?: string | null;
+  /**
+   * Position kind from the first allomorph that states one: `prefix`, `suffix`, `infix`, `circumfix` or `affix`.
+   */
+  kind?: string | null;
+  /**
+   * FieldWorks class of `msaGuid`; omitted when the source has none (HC XML grammars).
+   */
+  msaClass?: string | null;
+  msaGuid?: string | null;
+  produces: ConstraintEntry;
+  requires: ConstraintEntry;
+  ruleId: string;
+  senseGuid?: string | null;
+  /**
+   * Index into `strata` of the stratum that owns the rule.
+   */
+  stratum: number;
+}
+/**
+ * A part-of-speech and feature constraint, as a rule requires it or produces it.
+ */
+export interface ConstraintEntry {
+  /**
+   * Head and foot features, as in `affixes[].features`.
+   */
+  features: CanonicalFeature[];
+  /**
+   * Parts of speech the constraint names; empty when it names none.
+   */
+  pos: PosEntry[];
 }
 /**
  * Resolved part of speech for a `templates` query.
@@ -2979,6 +3037,42 @@ export interface PosEntry {
    */
   guid?: string | null;
   name?: string | null;
+}
+/**
+ * One compounding rule.
+ */
+export interface CompoundRuleEntry {
+  deriveBeforeCompounding: boolean;
+  /**
+   * FieldWorks `MoCompoundRule` GUID; omitted for HC XML grammars.
+   */
+  guid?: string | null;
+  head: ConstraintEntry;
+  inflectBeforeCompounding: boolean;
+  maxApps: number;
+  name?: string | null;
+  nonHead: ConstraintEntry;
+  output: ConstraintEntry;
+  /**
+   * The id `rulesFired` reports for the rule.
+   */
+  ruleId: string;
+  /**
+   * Index into `strata`, omitted when no stratum lists the rule.
+   */
+  stratum?: number | null;
+}
+/**
+ * One stratum, in grammar order (innermost first).
+ */
+export interface StratumEntry {
+  index: number;
+  name?: string | null;
+  ruleOrder: RuleOrder;
+  /**
+   * Ids of the stratum's morphological rules in their listed order (affix and compounding rules, template rules included).
+   */
+  rules: string[];
 }
 /**
  * One inflectional affix template.
@@ -3007,6 +3101,10 @@ export interface AffixEntry {
   features: CanonicalFeature[];
   forms: string[];
   gloss?: string | null;
+  /**
+   * FieldWorks class of `msaGuid` (`MoInflAffMsa`, `MoDerivAffMsa`, `MoUnclassifiedAffixMsa`); only with `includeDerivation`, and omitted when the source has none.
+   */
+  msaClass?: string | null;
   msaGuid?: string | null;
   ruleId: string;
   senseGuid?: string | null;

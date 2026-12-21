@@ -697,3 +697,215 @@ fn grammar_id_depends_only_on_snapshot_semantic_hash_and_ws_digest() {
     .id();
     assert_eq!(ready.grammar_id, expected);
 }
+
+/// Two strata, a derivational rule in each (the first changes N to V), a compounding rule, and one template affix.
+const DERIVATION_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language id="lang">
+    <Name>Test</Name>
+    <PartsOfSpeech>
+      <PartOfSpeech id="posN"><Name>N</Name></PartOfSpeech>
+      <PartOfSpeech id="posV"><Name>V</Name></PartOfSpeech>
+    </PartsOfSpeech>
+    <HeadFeatures>
+      <SymbolicFeature id="fNum"><Name>num</Name><Symbols><Symbol id="sPl">pl</Symbol></Symbols></SymbolicFeature>
+    </HeadFeatures>
+    <CharacterDefinitionTable id="t1">
+      <Name>Main</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition><Representations><Representation>k</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition><Representations><Representation>a</Representation></Representations></SegmentDefinition>
+        <SegmentDefinition><Representations><Representation>s</Representation></Representations></SegmentDefinition>
+      </SegmentDefinitions>
+      <BoundaryDefinitions><BoundaryDefinition id="b1"><Representations><Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses>
+      <FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass>
+    </NaturalClasses>
+    <Strata>
+      <Stratum id="s1" characterDefinitionTable="t1" morphologicalRules="mrVerbalize mrCompound">
+        <Name>Inner</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mrVerbalize" requiredPartsOfSpeech="posN" outputPartOfSpeech="posV">
+            <Name>Verbalize</Name>
+            <MorphemeId>VBZ</MorphemeId>
+            <Gloss>VBZ</Gloss>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="srVbz">
+                <MorphologicalInput>
+                  <PhoneticSequence id="seqStem">
+                    <OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="seqStem" />
+                  <InsertSegments><PhoneticShape>k</PhoneticShape></InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+          <CompoundingRule id="mrCompound" headPartsOfSpeech="posN" nonHeadPartsOfSpeech="posN" outputPartOfSpeech="posN">
+            <Name>NN</Name>
+            <CompoundingSubrules>
+              <CompoundingSubrule>
+                <HeadMorphologicalInput><PhoneticSequence id="h0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></HeadMorphologicalInput>
+                <NonHeadMorphologicalInput><PhoneticSequence id="n0"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></NonHeadMorphologicalInput>
+                <MorphologicalOutput><CopyFromInput index="h0" /><CopyFromInput index="n0" /></MorphologicalOutput>
+              </CompoundingSubrule>
+            </CompoundingSubrules>
+          </CompoundingRule>
+        </MorphologicalRuleDefinitions>
+        <LexicalEntries>
+          <LexicalEntry id="le1" partOfSpeech="posN">
+            <Allomorphs><Allomorph id="a1"><PhoneticShape>ka</PhoneticShape></Allomorph></Allomorphs>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+      <Stratum id="s2" characterDefinitionTable="t1" morphologicalRuleOrder="unordered" morphologicalRules="mrNominalize mrPl">
+        <Name>Outer</Name>
+        <MorphologicalRuleDefinitions>
+          <MorphologicalRule id="mrNominalize" requiredPartsOfSpeech="posV">
+            <Name>Nominalize</Name>
+            <MorphemeId>NMLZ</MorphemeId>
+            <Gloss>NMLZ</Gloss>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="srNmlz">
+                <MorphologicalInput>
+                  <PhoneticSequence id="seqStem2">
+                    <OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="seqStem2" />
+                  <InsertSegments><PhoneticShape>a</PhoneticShape></InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+          <MorphologicalRule id="mrPl" requiredPartsOfSpeech="posN">
+            <Name>Plural</Name>
+            <MorphemeId>PL</MorphemeId>
+            <Gloss>PL</Gloss>
+            <RequiredHeadFeatures>
+              <FeatureValue feature="fNum" symbolValues="sPl" />
+            </RequiredHeadFeatures>
+            <MorphologicalSubrules>
+              <MorphologicalSubrule id="srPl">
+                <MorphologicalInput>
+                  <PhoneticSequence id="seqStem3">
+                    <OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence>
+                  </PhoneticSequence>
+                </MorphologicalInput>
+                <MorphologicalOutput>
+                  <CopyFromInput index="seqStem3" />
+                  <InsertSegments><PhoneticShape>s</PhoneticShape></InsertSegments>
+                </MorphologicalOutput>
+              </MorphologicalSubrule>
+            </MorphologicalSubrules>
+          </MorphologicalRule>
+        </MorphologicalRuleDefinitions>
+        <AffixTemplates>
+          <AffixTemplate id="atN" requiredPartsOfSpeech="posN" final="true">
+            <Name>NounTmpl</Name>
+            <Slot optional="true" morphologicalRules="mrPl"><Name>NumSlot</Name></Slot>
+          </AffixTemplate>
+        </AffixTemplates>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>"#;
+
+#[test]
+fn include_derivation_lists_strata_derivational_affixes_and_compounding() {
+    let session = Session::open_hc_xml(DERIVATION_XML, EngineConfig::cli()).expect("xml loads");
+
+    let default = ask(&session, json!({}));
+    assert_eq!(default["type"], "result", "{default}");
+    for key in ["strata", "affixRules", "compoundRules"] {
+        assert!(default.get(key).is_none(), "default bytes carry {key}");
+    }
+    let explicit_off = ask(&session, json!({"includeDerivation": false}));
+    assert_eq!(explicit_off, default);
+
+    let ok = ask(&session, json!({"includeDerivation": true}));
+    assert_eq!(ok["type"], "result", "{ok}");
+    assert_eq!(ok["templates"], default["templates"], "templates unchanged");
+
+    let strata = ok["strata"].as_array().unwrap();
+    assert_eq!(strata.len(), 2, "{ok}");
+    assert_eq!(strata[0]["name"], "Inner");
+    assert_eq!(strata[0]["ruleOrder"], "linear");
+    assert_eq!(strata[0]["rules"], json!(["mrVerbalize", "mrCompound"]));
+    assert_eq!(strata[1]["name"], "Outer");
+    assert_eq!(strata[1]["ruleOrder"], "unordered");
+    assert_eq!(strata[1]["rules"], json!(["mrNominalize", "mrPl"]));
+
+    let affixes = ok["affixRules"].as_array().unwrap();
+    let ids: Vec<&str> = affixes
+        .iter()
+        .map(|a| a["ruleId"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        ["mrVerbalize", "mrNominalize"],
+        "template rule mrPl is excluded: {ok}"
+    );
+    let verbalize = &affixes[0];
+    assert_eq!(verbalize["stratum"], 0);
+    assert_eq!(verbalize["gloss"], "VBZ");
+    assert_eq!(verbalize["requires"]["pos"][0]["abbreviation"], "N");
+    assert_eq!(
+        verbalize["produces"]["pos"][0]["abbreviation"], "V",
+        "POS-changing"
+    );
+    assert_eq!(verbalize["forms"], json!(["-k"]));
+    assert_eq!(verbalize["kind"], "suffix");
+    assert!(
+        verbalize.get("msaClass").is_none(),
+        "HC XML has no MSA class"
+    );
+    let nominalize = &affixes[1];
+    assert_eq!(nominalize["stratum"], 1);
+    assert_eq!(nominalize["requires"]["pos"][0]["abbreviation"], "V");
+
+    let compounds = ok["compoundRules"].as_array().unwrap();
+    assert_eq!(compounds.len(), 1, "{ok}");
+    assert_eq!(compounds[0]["ruleId"], "mrCompound");
+    assert_eq!(compounds[0]["stratum"], 0);
+    assert_eq!(compounds[0]["head"]["pos"][0]["abbreviation"], "N");
+    assert_eq!(compounds[0]["nonHead"]["pos"][0]["abbreviation"], "N");
+    assert_eq!(compounds[0]["output"]["pos"][0]["abbreviation"], "N");
+}
+
+#[test]
+fn include_derivation_gives_msa_class_to_template_and_derivational_affixes() {
+    let session = session_of(&snapshot_fixture());
+    let default = ask(&session, json!({}));
+    assert!(!default.to_string().contains("msaClass"), "default bytes");
+
+    let ok = ask(&session, json!({"includeDerivation": true}));
+    assert_eq!(ok["type"], "result", "{ok}");
+    let num = ok["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|t| t["slots"].as_array().unwrap())
+        .flat_map(|s| s["affixes"].as_array().unwrap())
+        .find(|a| a["msaGuid"] == "msa-num")
+        .expect("number affix");
+    assert_eq!(num["msaClass"], "MoInflAffMsa");
+
+    let deriv = ok["affixRules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["msaGuid"] == "msa-deriv")
+        .unwrap_or_else(|| panic!("derivational affix missing: {ok}"));
+    assert_eq!(deriv["msaClass"], "MoDerivAffMsa");
+    assert_eq!(deriv["entryGuid"], "entry-deriv");
+    assert_eq!(deriv["senseGuid"], "sense-deriv");
+    assert_eq!(deriv["gloss"], "NMLZ");
+    assert_eq!(deriv["requires"]["pos"][0]["guid"], "pos-verb");
+    assert_eq!(deriv["produces"]["pos"][0]["guid"], "pos-noun");
+    assert_eq!(deriv["stratum"], 0);
+}
