@@ -83,8 +83,9 @@ function checkWasmAuthoredText() {
   const nfc = checkWord(runtime, "é");
   const nfd = checkWord(runtime, "e\u0301");
   const bang = checkWord(runtime, "!");
-  check("WASM authored NFC/NFD roots and punctuation are accepted through call",
-    nfc.status === "accepted" && nfd.status === "accepted" && bang.status === "accepted",
+  // "!" has no letter, so the default no_letter rule (#1528) ignores it before the grammar is asked.
+  check("WASM authored NFC/NFD roots are accepted and a letterless root is ignored by the default policy through call",
+    nfc.status === "accepted" && nfd.status === "accepted" && bang.status === "ignored" && bang.ruleId === "policy.no-letter",
     JSON.stringify({nfc, nfd, bang}));
   check("WASM NFC and NFD spellings get the same verdict", canonical(nfc) === canonical(nfd), JSON.stringify({nfc, nfd}));
   const unknownCombining = checkWord(runtime, "e\u0300");

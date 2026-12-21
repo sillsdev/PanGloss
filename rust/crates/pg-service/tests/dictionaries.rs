@@ -592,7 +592,7 @@ fn dictionary_only_checks_report_other_script_when_all_tags_name_scripts() {
             // Composite Jpan includes Han/Hiragana/Katakana (misspelled), excludes Hangul (other-script).
             {"word": "\u{4e02}\u{4e04}", "languages": ["ja-Jpan"]},
             {"word": "\u{ac01}\u{ac02}", "languages": ["ja-Jpan"]},
-            // Punctuation-only (no real-script letters, rejected by Hunspell) stays misspelled.
+            // Punctuation-only (no letter) is ignored by the default no_letter rule.
             {"word": "---", "languages": ["en-Latn"]},
         ]}),
     );
@@ -617,7 +617,9 @@ fn dictionary_only_checks_report_other_script_when_all_tags_name_scripts() {
     assert_eq!(results[5]["status"], "misspelled", "{answer}");
     assert_eq!(results[6]["status"], "misspelled", "{answer}");
     assert_eq!(results[7]["status"], "other-script", "{answer}");
-    assert_eq!(results[8]["status"], "misspelled", "{answer}");
+    // The default no_letter rule (#1528) ignores it before any dictionary is asked.
+    assert_eq!(results[8]["status"], "ignored", "{answer}");
+    assert_eq!(results[8]["ruleId"], "policy.no-letter", "{answer}");
 }
 
 #[test]

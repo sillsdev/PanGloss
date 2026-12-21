@@ -155,7 +155,6 @@ pub(super) fn classify_one(
     }
     let primary_lang = session.check_language_of(0);
     let policy_snap = verdicts.bounds.text_policy();
-    let policy_active = !policy_snap.is_default();
     let primary_case_eval =
         effective_case_eval_for_override(session, policy_snap, request.case_policy, primary_lang);
 
@@ -202,7 +201,7 @@ pub(super) fn classify_one(
         });
 
     // Apply [non_word_rules] on prepared token (remapped back to raw caller coordinates per ADR 0024).
-    if policy_active && policy_snap.effective.non_word_rules.any_enabled() {
+    if policy_snap.effective.non_word_rules.any_enabled() {
         if let Some(non_word) = pw.match_non_word(&policy_snap.effective.non_word_rules) {
             return Ok(build_result(
                 ClassifyBucket::NonWord,

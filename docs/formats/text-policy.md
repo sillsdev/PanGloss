@@ -6,7 +6,7 @@ The serve op that inspects, sets, or clears the workspace layer is in [serve-pro
 
 ## Three-layer merge
 
-1. **Layer 1 (`default`):** PanGloss built-in defaults (`unicode = "nfc"`, `case_policy = "preserve"`, all `non_word_rules` `false`, `all_caps_min_len = 2`, empty `equivalences`, `joiners`, `strippable_edge_chars`, and `contact_languages.ordered`). Produces zero behavioral change relative to sessions with no policy loaded.
+1. **Layer 1 (`default`):** PanGloss built-in defaults (`unicode = "nfc"`, `case_policy = "preserve"`, `non_word_rules.no_letter = true` and every other `non_word_rules` key `false`, `all_caps_min_len = 2`, empty `equivalences`, `joiners`, `strippable_edge_chars`, and `contact_languages.ordered`). Sessions with no policy loaded therefore treat tokens with no letter (`123`, `--`) as non-words (`policy.no-letter`) in `check` and `classify`; a higher layer turns that off with `no_letter = false`.
 2. **Layer 2 (`pgpack`):** optional `PackManifest.text_policy` embedded in a `.pgpack` container (capped at `256 KiB` by `PackLimits::max_text_policy_bytes`).
 3. **Layer 3 (`workspace`):** optional sparse override loaded via `pangloss serve --text-policy <path>` or the `textPolicy` serve op.
 

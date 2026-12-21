@@ -123,7 +123,7 @@ fn text_policy_op_modes_validation_and_file_path() {
     assert_eq!(get0["hasPgpackBaseline"], false);
     assert_eq!(get0["hasWorkspaceOverride"], false);
     assert_eq!(get0["policy"]["format"], "pangloss-text-policy/v1");
-    assert_eq!(get0["policy"]["nonWordRules"]["noLetter"], false);
+    assert_eq!(get0["policy"]["nonWordRules"]["noLetter"], true);
     assert_eq!(get0["provenance"]["nonWordRules"]["noLetter"], "default");
 
     // Invalid combinations fail loudly with bad_request.
@@ -291,7 +291,7 @@ joiners = ["'", "’"]
 #[test]
 fn check_applies_non_word_rules_precedence_equivalences_and_case_policy() {
     let base = kat_session();
-    // Without textPolicy, check output matches Layer-1 baseline (no ruleId, URLs/dates not ignored).
+    // Without textPolicy, check output matches Layer-1 baseline: only no_letter is on (#1528), so URLs stay checked and a date is ignored for having no letter.
     let baseline = ask(
         &base,
         "check",
@@ -299,7 +299,8 @@ fn check_applies_non_word_rules_precedence_equivalences_and_case_policy() {
     );
     assert_eq!(baseline["results"][0]["status"], "incomplete");
     assert!(baseline["results"][0].get("ruleId").is_none());
-    assert_eq!(baseline["results"][1]["status"], "incomplete");
+    assert_eq!(baseline["results"][1]["status"], "ignored");
+    assert_eq!(baseline["results"][1]["ruleId"], "policy.no-letter");
     assert_eq!(baseline["results"][2]["status"], "accepted");
 
     let policy = r#"
@@ -603,4 +604,50 @@ to = "x"
         json!({"casePolicy": "exact", "checks": [{"word": "Kad"}]}),
     );
     assert_ne!(explicit_exact["results"][0]["status"], "accepted");
+}
+
+#[test]
+fn default_policy_treats_tokens_without_a_letter_as_non_words_and_user_layer_can_undo_it() {
+    let session = kat_session();
+    // `3rd` has a letter, so the no_letter rule leaves it alone.
+    let words = ["123", "--", "3rd", "kad"];
+    let checks: Vec<Value> = words.iter().map(|w| json!({"word": w})).collect();
+    let reply = ask(&session, "check", json!({"checks": checks}));
+    let r = reply["results"].as_array().unwrap();
+    for i in [0, 1] {
+        assert_eq!(r[i]["status"], "ignored", "{}", r[i]);
+        assert_eq!(r[i]["source"], "policy", "{}", r[i]);
+        assert_eq!(r[i]["ruleId"], "policy.no-letter", "{}", r[i]);
+    }
+    assert_ne!(r[2]["status"], "ignored", "{}", r[2]);
+    assert_eq!(r[3]["status"], "accepted", "{}", r[3]);
+
+    let classified = ask(&session, "classify", json!({"words": words}));
+    let c = classified["results"].as_array().unwrap();
+    for i in [0, 1] {
+        assert_eq!(c[i]["bucket"], "non-word", "{}", c[i]);
+        assert_eq!(c[i]["ruleId"], "policy.no-letter", "{}", c[i]);
+    }
+    assert_ne!(c[2]["bucket"], "non-word", "{}", c[2]);
+
+    // A user layer with no_letter = false restores the old answer.
+    let off = "format = \"pangloss-text-policy/v1\"\n[non_word_rules]\nno_letter = false\n";
+    let set = ask(&session, "textPolicy", json!({"document": off}));
+    assert_eq!(set["policy"]["nonWordRules"]["noLetter"], false, "{set}");
+    let reply = ask(
+        &session,
+        "check",
+        json!({"checks": [{"word": "123"}, {"word": "--"}]}),
+    );
+    for i in 0..2 {
+        assert_ne!(reply["results"][i]["status"], "ignored", "{reply}");
+        assert!(reply["results"][i].get("ruleId").is_none(), "{reply}");
+    }
+    let classified = ask(&session, "classify", json!({"words": ["123", "--"]}));
+    for i in 0..2 {
+        assert_ne!(
+            classified["results"][i]["bucket"], "non-word",
+            "{classified}"
+        );
+    }
 }

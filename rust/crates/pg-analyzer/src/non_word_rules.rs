@@ -56,6 +56,14 @@ impl Default for NonWordRules {
 }
 
 impl NonWordRules {
+    /// Layer-1 text-policy base: only `no_letter` is on (#1528), so tokens such as `123` or `--` are never words.
+    pub fn text_policy_default() -> Self {
+        Self {
+            no_letter: true,
+            ..Self::default()
+        }
+    }
+
     /// Starter preset enabling `no_letter`, `urls`, `emails`, and `emoji_mixed`.
     pub fn built_in_defaults() -> Self {
         Self {
