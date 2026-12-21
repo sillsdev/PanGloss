@@ -35,6 +35,8 @@ mod tests;
 mod tests_env_split;
 #[cfg(all(test, feature = "screen"))]
 mod tests_magg;
+#[cfg(all(test, feature = "screen"))]
+mod tests_resource_profile;
 
 use std::sync::{Arc, Mutex};
 
@@ -141,6 +143,8 @@ pub struct ScreenSession {
     build_limits: (u64, u64),
     caps: ScreenCaps,
     query_caps: QueryCaps,
+    /// Distinct table byte budget per `QuerySet` batch in `screen --query`; memory only, never a verdict.
+    query_table_bytes: std::sync::atomic::AtomicUsize,
     #[cfg(all(test, feature = "screen"))]
     pub(crate) plain_cache_hit: bool,
     #[cfg(all(test, feature = "screen"))]
@@ -240,6 +244,7 @@ impl ScreenSession {
                 build_limits,
                 caps,
                 query_caps,
+                query_table_bytes: Self::default_query_table_bytes(),
                 #[cfg(all(test, feature = "screen"))]
                 plain_cache_hit: false,
                 #[cfg(all(test, feature = "screen"))]
@@ -262,6 +267,7 @@ impl ScreenSession {
             build_limits,
             caps,
             query_caps,
+            query_table_bytes: Self::default_query_table_bytes(),
             #[cfg(all(test, feature = "screen"))]
             plain_cache_hit: false,
             #[cfg(all(test, feature = "screen"))]
@@ -372,6 +378,7 @@ impl ScreenSession {
             build_limits,
             caps,
             query_caps,
+            query_table_bytes: Self::default_query_table_bytes(),
             #[cfg(all(test, feature = "screen"))]
             plain_cache_hit,
             #[cfg(all(test, feature = "screen"))]
@@ -529,5 +536,19 @@ impl ScreenSession {
     /// The per-word query caps of the screen.
     pub fn query_caps(&self) -> QueryCaps {
         self.query_caps
+    }
+
+    fn default_query_table_bytes() -> std::sync::atomic::AtomicUsize {
+        std::sync::atomic::AtomicUsize::new(
+            crate::resource_profile::ResourceProfile::default().screen_query_table_bytes(),
+        )
+    }
+
+    /// Takes the `QuerySet` batch byte budget of `profile` for later `--query` runs (`screen --resource-profile`). It changes batching and peak memory only; every answer is the same.
+    pub fn use_resource_profile(&self, profile: crate::resource_profile::ResourceProfile) {
+        self.query_table_bytes.store(
+            profile.screen_query_table_bytes(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
     }
 }

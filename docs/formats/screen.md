@@ -1,6 +1,6 @@
 # `pangloss screen`, rows version 2, summary version 2
 
-`pangloss screen <grammar> <wordforms.tsv> --summary-out <path> [--out <path>] [--morphemes none] [--deadline-ms N] [--query <queries.json>] [--template-stage on|off] [--cache-dir <dir>]`
+`pangloss screen <grammar> <wordforms.tsv> --summary-out <path> [--out <path>] [--morphemes none] [--deadline-ms N] [--query <queries.json>] [--template-stage on|off] [--cache-dir <dir>] [--resource-profile low-memory|balanced|throughput]`
 answers, for each wordform, whether the grammar's FST (the cascade, edit distance 0, no HermitCrab
 confirm) accepts it. It requires a build with `foma-tools`, which every released binary is.
 The contract is ADR 0017: a `no` is never a wordform HermitCrab parses, and anything the FST cannot
@@ -92,6 +92,8 @@ of a wordform does not depend on the words before it. Within one wordform the co
 stratum (identical adjacent layers) stop at the first automaton that repeats; what was kept is dropped
 when the wordform ends. A state, byte or step cap makes the wordform `undecided` (`budget.screen-states`,
 `budget.screen-bytes`, `budget.screen-steps`), never `no`.
+
+`--resource-profile low-memory|balanced|throughput` (default `balanced`, the same values and wording as `serve`) sets the table byte budget of each `--query` batch to 128, 256 or 1024 MiB. It changes batching and peak memory only: every row and every verdict is the same under every profile, and no flag equals `balanced`. A run under a tight memory cap picks `low-memory`. Any other value is a usage error.
 
 ## Runtime/compiler seam
 
