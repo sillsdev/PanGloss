@@ -92,11 +92,6 @@ misses of the other alternatives are ignored, not counted as failures, misspelli
 no-analysis, and not flagged. A missed primary split does not override an analysed alternative,
 and a missed alternative does not override an analysed primary split.
 
-For example, if the reading without a surrounding `’` is analysed and the reading retaining it
-misses, the occurrence is analysed without a failure or misspelling flag from the missed reading.
-The same rule applies when a joined hyphenated form is analysed but a split alternative misses,
-or vice versa when all parts of the split alternative are analysed.
-
 ## Shared analyzer API
 
 One public Analyzer API takes text, a Segmentation profile, and loaded Dictionary packs and
@@ -117,19 +112,12 @@ acceptance does not become a morphological parse. Detection predictions or sugge
 do not count as valid analyses of the original form. Count occurrences and wordforms, not the
 number of parser results or segmentation paths that support them.
 
-Apply Q6′ before aggregating occurrence and wordform statistics or deriving red flags at any
-reporting granularity. Count an occurrence as analysed if any reading is analysed, count it only
-once per language supported by its valid analyses, and aggregate wordforms from those occurrence
-outcomes. Misses from the other alternatives contribute no failures, misspelled-language counts,
-no-analysis counts, or flags. They do not manufacture language ambiguity; competing positive
-language evidence remains available.
-
-Language ambiguity retains the competing language candidates. No-analysis requires that neither
-the primary split nor any alternative is fully analysed after completed checks; a missed
-alternative alone cannot establish it. Retain misspelling evidence separately only when it is
-not a suppressed miss of another segmentation alternative after a successful reading.
-These statistics describe evidence rather than a forced exclusive language partition or a
-human spelling judgement. Incomplete and unattempted checks remain explicit.
+Apply Q6′ before aggregating or deriving red flags at any granularity: an occurrence is analysed if
+any reading is analysed, counted once per language supported by its valid analyses, and misses of
+other alternatives contribute no failures, misspelling counts, no-analysis counts, flags or
+manufactured language ambiguity. No-analysis requires that neither the primary split nor any
+alternative is fully analysed after completed checks. Incomplete and unattempted checks remain
+explicit, and these statistics describe evidence, not a forced exclusive language partition.
 
 Return statistics per text and per corpus by default, or for a caller-supplied selection. Finer
 granularity, including sentence or paragraph computations, and further statistics are available
@@ -160,31 +148,25 @@ Terms: [CONTEXT.md](../../CONTEXT.md).
 
 ## Addendum: language-detection data
 
-The language-detection proposer (issue 206) uses no detector model and ships no data of its own. Its
-evidence is valid-word evidence from the loaded Language Packs and Dictionary packs, plus a
-character-trigram profile built when a Dictionary pack loads from that pack's own `.dic` stems and
-word list. The profile is a set of trigrams and is not stored anywhere. Its size is bounded by the
-alphabet (distinct trigrams, not stems): measured on LibreOffice `en_US.dic` (49,568 stems) it holds
-8,351 trigrams, and on `ru_RU.dic` (146,269 stems, Cyrillic) 11,428. At 12 bytes per trigram plus
-tree overhead (about 16 bytes, an estimate and not a measured RSS) that is roughly 0.13 MB and 0.18 MB.
-A script with a large syllabary or CJK repertoire would have a larger set; it was not measured.
-
-Licence: because the profile is derived at load time from data the caller supplied, no new licence
-applies. The pack's own licence, already recorded in its identity, covers it, and no third-party
-detector data (fastText `lid.176`, CLD3, GlotLID, wordfreq, the Google TF-IIF lists) is bundled,
-which avoids their CC BY-SA, unlicensed or size problems.
+The language-detection proposer (issue 206) uses no detector model and ships no data of its own.
+Its evidence is valid-word evidence from the loaded Language Packs and Dictionary packs, plus a
+character-trigram profile built at Dictionary-pack load from that pack's own `.dic` stems and word
+list; it is held in memory only and bounded by the alphabet (about 8,000 to 11,000 trigrams for
+the English and Russian packs tried). Because it derives from caller-supplied data, no new licence
+applies, and no third-party detector data (fastText `lid.176`, CLD3, GlotLID, wordfreq, the Google
+TF-IIF lists) is bundled.
 
 Rejected for now: a bundled per-language n-gram or word-frequency pack. It would add a licence
-decision per language and cannot cover languages with no Dictionary pack either. Revisit if a
-language needs detection before it has a Dictionary pack.
+decision per language and cannot cover languages with no Dictionary pack. Revisit if a language
+needs detection before it has a Dictionary pack.
 
-N-gram votes come only from Occurrences whose checks finished with no valid evidence (no analysis, or misspelled, since a misspelled word is still evidence of its language); incomplete and unattempted Occurrences cast none because their verdict is not final.
+N-gram votes come only from Occurrences whose checks finished with no valid evidence (no analysis,
+or misspelled); incomplete and unattempted Occurrences cast none.
 
-Behaviour: the proposer is a proposal, never a verdict. A language is proposed only when at least
-5 Occurrences are explained by it alone; shorter input and words shared by several languages stay
-ambiguous. The thresholds (5 Occurrences, 80% trigram coverage, a 20-point lead, 4 characters) are
-untuned initial values, set against tiny fixtures and not yet checked on real text. Thresholds and the result fields are in `docs/text-analysis-format.md`.
-
+The proposer is a proposal, never a verdict. A language is proposed only when at least 5 Occurrences
+are explained by it alone; shorter input and words shared by several languages stay ambiguous. The
+thresholds (5 Occurrences, 80% trigram coverage, a 20-point lead, 4 characters) are untuned initial
+values; they and the result fields are in `docs/text-analysis-format.md`.
 
 ## Addendum: spelling evidence and joined grammar coverage
 
