@@ -46,8 +46,8 @@ Verified directly against `origin/main` at `0c6b9533b6`:
 
 ## Context
 
-After [ADR 0019](0019-quarantine-the-compiled-foma-proposer.md) quarantined and #1270 removed the old
-compiled proposer, three structural mismatches remained around the live cascade (ADR 0017):
+After the old compiled foma proposer (propose-then-confirm, `batch --engine fst`, the admission
+prefilter, pack building) was dropped (owner decision 2026-12-04; removed in #1270), three structural mismatches remained around the live cascade (ADR 0017):
 
 1. **Query orchestration lived inside `pg-service`.** `pg-service/src/screen/query_run.rs` owned
    `QueryBase` reuse, Phase 1 `M_agg` pre-filtering, and `SET_TABLE_BYTES` batching, coupling runtime
@@ -154,6 +154,16 @@ parses, never leak partial answers on early stop):
 Related: [honest capability boundary](0001-honest-capability-boundary.md),
 [runtime feature compatibility](0004-runtime-feature-compatibility.md),
 [`pangloss screen` soundness contract](0017-screen-never-loses-an-hc-reading.md),
-[quarantine the compiled foma proposer](0019-quarantine-the-compiled-foma-proposer.md),
 [`docs/formats/screen.md`](../formats/screen.md), and
 [`docs/design/screen-template-stage.md`](../design/screen-template-stage.md).
+
+## Decisions carried from the removed ADR 0019
+
+The old proposer ADR was deleted once its code was gone (#1270); git history keeps it. Still live:
+
+- The shipping cascade (layers, product, screen, query screen) lives in `pg-cascade`, which depends
+  on neither `pg-foma` nor `foma`; a graph test (`pg-cascade/tests/dependency_graph.rs`) keeps it so
+  on every platform and on wasm32. The live gate tests sit in `pg-cascade-gates`.
+- A layer-stack artifact is not a pack: packs hold grammars for loading, a layer stack holds what the
+  screen runs, and neither format reads the other.
+- Removed flags and commands leave no stubs, aliases or tombstones.

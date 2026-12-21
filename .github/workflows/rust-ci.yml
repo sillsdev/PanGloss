@@ -324,7 +324,7 @@ jobs:
       - name: Keyboard layout data reproduces from the pinned CLDR files
         working-directory: rust
         run: node tools/gen-keyboard-layouts.js --check
-      # The live cascade runtime must build for the browser without the compiler (ADR 0019).
+      # The live cascade runtime must build for the browser without the compiler (ADR 0026).
       - name: Cascade runtime builds for wasm32
         working-directory: rust
         run: cargo check -p pg-cascade --target wasm32-unknown-unknown --locked

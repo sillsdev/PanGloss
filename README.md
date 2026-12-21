@@ -46,7 +46,7 @@ HermitCrab is the default engine. It is a port of the C# parser, line for line, 
 reference the rest is checked against. `parse`, `batch`, `serve` and `generate` use it, and
 `--trace` works only here.
 
-The compiled FST path (`batch --engine=fst`) was removed (ADR 0019). The lazy cascade behind `pangloss screen` is the FST work that ships.
+The compiled FST path (`batch --engine=fst`) was removed (ADR 0026). The lazy cascade behind `pangloss screen` is the FST work that ships.
 
 ## Grammar inputs
 

@@ -52,7 +52,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | batch result cache | `--result-cache` (a folder marked `.pangloss-result-cache`; refused when not empty and unmarked, or when an `HC_*` diagnostic or `HC_RSL` is set), `--result-cache-max-mib` | 0.35.0 | none | stable |
 | batch parser setting | `--always-enforce-final-templates` | | none | stable |
 | parser setting (`batch`, `parse`, `serve`) | `--remove-redundant-deletion-unapplications[=true\|false]`, default on (Machine `RemoveRedundantDeletionUnapplications`, sillsdev/machine#655); `=false` is refused with `--stats` | next release | L (lane grammars, Mbugwe first); `=false` for exact-Machine comparison | experimental |
-| batch engine | `--engine hc` (the fst engine and the prefilter were removed, ADR 0019), `--partials`, `--start` | 0.18 to 0.24 | L, D | experimental |
+| batch engine | `--engine hc` (the fst engine and the prefilter were removed, ADR 0026), `--partials`, `--start` | 0.18 to 0.24 | L, D | experimental |
 | batch diagnostics | `--cost-column`, `--no-flush`, `--phase-marks`, `--word-phase-marks` | 0.13+ | D, L | experimental |
 | rejection trace (`parse`, `batch`) | `--trace-rejections`, `--trace-options`, `--trace-max-paths`, `--trace-max-events`, `--trace-max-bytes`, `--trace-max-depth` | 0.3.0 | M (parse) | stable |
 | parse | `--trace[=file]`, `--json`, `--trace-details`, `--rule-costs[=N]` (0.35.4), `--gloss`, `--guess`, `--without` | | M for the trace trio; `--rule-costs`: frozen; `--without`: supported; rest none | stable (`--rule-costs` frozen) |

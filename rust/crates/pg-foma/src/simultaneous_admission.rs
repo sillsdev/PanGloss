@@ -1,7 +1,7 @@
 //! The simultaneous-rule overlap proof `replace` consults when it compiles a rewrite rule.
 //!
 //! Split out of `capability` so the cascade path does not depend on the quarantined proposer's
-//! capability gate (ADR 0019); `capability` re-uses the same decision, so the gate and the compiler
+//! capability gate (ADR 0026); `capability` re-uses the same decision, so the gate and the compiler
 //! cannot disagree.
 use pg_grammar::model::{Grammar, MprSet, RewriteMode};
 

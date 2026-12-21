@@ -85,7 +85,7 @@ the same Tamil list is 32 to 58 MiB and the North Sami list 298 to 309 MiB. User
 
 The compiled proposing FST (`compile_analyzer`, `batch --engine=fst`, `batch --prefilter`,
 `fst-verify`, `fst-health`, `make-report`, `recipe-optimize`, `grammar-health --fst`) was removed
-(ADR 0019): those flags, commands, and Rust APIs do not exist, and `batch --engine` accepts only
+(ADR 0026): those flags, commands, and Rust APIs do not exist, and `batch --engine` accepts only
 `hc`. The live FST path is `pangloss screen` (and the `serve` `screen` op, built with `foma-tools`
 / `screen`), which compiles and runs the backward cascade screen in-process (see
 [screen.md](formats/screen.md)).
