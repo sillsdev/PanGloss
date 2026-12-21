@@ -1,5 +1,5 @@
 ---
-status: accepted (quarantined by ADR 0019: the compiled proposer and propose-then-confirm are no longer the deployable path)
+status: accepted (target, not implemented: the compiled proposer was removed in #1270; see [ADR 0026](0026-cascade-runtime-compiler-seam.md))
 ---
 
 # FST complexity budget
@@ -46,6 +46,17 @@ never delete an HC derivation, replace a relation by identity, skip a rule with 
 semantics, or truncate an inventory or worklist. Unsupported shapes keep their explicit
 representability outcome until separately proved.
 
+- If a concrete HC row is represented before a rewrite, its updated row is represented
+  afterward, and every compatible eventual spelling stays reachable.
+- Correlations between alpha sites may be forgotten.
+- Fresh-node, expansion, deletion, boundary, LTR/RTL and simultaneous/iterative cases remain
+  obligations of the existing supported-shape contract.
+- Slot-membership and final-spelling compatibility work, emitted pairs and construction
+  temporaries are charged to the shared construction allowance before scanning or allocating
+  (charge before allocate). Rule-regex, boundary/skip cleanup and spelling construction are
+  preflighted as well as composition.
+- Minimization is not relied on to rescue an already over-budget allocation.
+
 ### Filter shape: rule admission (amendment, 2026-11-10)
 
 The filter in front of HC is *rule admission*, not identity candidates. For a surface word it
@@ -63,6 +74,11 @@ original shape. Measurement showed it removes at most 0.2 points of work on the 
 and needs 10.9 times the structure budget on Cebuano, so it applies only if such a stage is
 added later; none is planned. If it is, a candidate dies only when every witness is proved
 impossible, unknown facts retain it, and it starts in shadow mode compared in both directions.
+It shares one per-word allowance of at most 1,023 merged identities. Proposals for the same
+ordered morpheme sequence merge once, with designated root position kept and alternative
+witnesses retained without a cross product; merely equal rule sets are not merged and
+genuine analysis multiplicity is not erased. Grouping is a temporary exact-key radix/trie,
+linear in identity/witness units, with stable output order.
 
 **Second stage, per grammar.** A *tiled acceptor* rejects a word before the restricted parse
 when no tiling of affix pieces around a lexicon root can spell it. It is valid only without root
@@ -125,7 +141,9 @@ Production runs no extra plain reference parse; it runs one restricted parse and
 on a typed refusal, which is routing to a complete parser, distinct from killing a word on low
 yield in [ADR 0003](0003-apply-time-containment.md). For a frozen corpus, "% less work" is
 `100 * (1 - sum(A_i) / sum(P_i))` over every occurrence including fallback, where `A_i = C_i + F_i`
-(confirmation plus fallback steps) and `P_i` is the plain parse. Missing, capped or errored rows
+(confirmation plus fallback steps) and `P_i` is the plain parse. Report it beside the oracle ceiling; a zero denominator is undefined. Publish
+`100 * (1 - sum(C_i) / sum(P_i))` only as a separately labelled confirmation-only figure.
+Production never fabricates an unseen word's `P_i`. Missing, capped or errored rows
 preclude a complete savings or parity claim. A grammar or stage with no positive net saving runs
 without that stage until a new configuration passes; an uneconomic but correct FST is readiness
 evidence, not `CannotRepresent`.

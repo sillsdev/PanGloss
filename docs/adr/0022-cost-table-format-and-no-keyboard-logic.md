@@ -2,7 +2,7 @@
 status: accepted (the table format stands; who builds the table is decided by ADR 0023)
 ---
 
-# The `pangloss.costTable/1` format, and PanGloss holds no keyboard logic
+# The `pangloss.costTable/1` format
 
 Owner decision, 2026-12-09 (Speller 1.0 R4 Q20 and R5 Q23, Q24). Refs #1058, #1052 and #1056. Design: `docs/design/speller-1.0.md`.
 

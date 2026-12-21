@@ -167,3 +167,5 @@ The old proposer ADR was deleted once its code was gone (#1270); git history kee
 - A layer-stack artifact is not a pack: packs hold grammars for loading, a layer stack holds what the
   screen runs, and neither format reads the other.
 - Removed flags and commands leave no stubs, aliases or tombstones.
+- Pack loading stays; it does not need the old compiler.
+- CI runs `ci-fst` only for the cascade and screen tests; the nightly cascade fuzz stays.
