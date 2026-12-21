@@ -5,6 +5,23 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.49.0
+
+Released 2026-12-21.
+
+### Parse results may change
+
+- Turn `[non_word_rules] no_letter` on in the shipped default (Layer 1) text policy, so `check` and `classify` report tokens with no letter (`123`, `--`) as non-words (`policy.no-letter`) without any policy loaded; a pgpack or workspace layer can still set `no_letter = false` (`#1528`).
+- `no_letter` runs before grammar and dictionary evaluation, so a letterless word the grammar accepts reports `ignored`; a grammar whose orthography writes whole words without any letter-category character ships `no_letter = false` in its pack text policy. Lm and Lo marks such as U+02BC (`ʼ`) and U+01C3 (`ǃ`) count as letters (`#1528`).
+
+### Changes
+
+- Carry optional corpus training-text morpheme counts (`pangloss.morpheme-stats/2`) inside `.pgpack` container v2 `TRNG` sections (`#1340`), outside `package_fingerprint` and the Ed25519 publisher signature, with `pangloss pack --training-counts` (including in-place attach/replace on signed `.pgpack` files) and additive `ready.trainingCounts` / `ready.grammars[].trainingCounts` reporting.
+- Replay the first same-form allomorph twin's work for later twins among the analysis cascade's free-rule results instead of searching them again (`#1344`); analyses, their order and dedup keys are unchanged, and the work count falls on grammars with such twins.
+- Add `PanGlossSession` and `PanGlossSessionBuilder` to the browser wasm (`pg-wasm`), `pangloss serve` in a page (`#917`): load one or more `.pgpack` files (`addPack`, with an optional language tag) or HermitCrab XML, plus Hunspell dictionary packs (`addDictionary`: `aff`, `dic`, `.pgdict.json` text, optional word list), spelling marks and a text policy, then answer every service op through `call` and read the `ready` record with `ready()`. A pack with a `SCRN` section screens `suggest` from its serialized cascade layers (`screen-runtime`, no `foma` or compiler in the wasm); a pack without one falls back to parse-and-filter. `callWithCancel(request, cancelView?, onPartial?)` stops a call mid-flight when `cancelView[0]` (an `Int32Array`, over a `SharedArrayBuffer` when another worker sets it) turns non-zero, answering `cancelled`. `PanGlossGrammar` is unchanged. The builder bounds its input (at most 8 grammars and 8 dictionaries, 32 MiB per XML grammar or dictionary, 128 MiB in all) and refuses past a limit with `session_limit_exceeded`, and `build()` builds each pack's screen up front so a cancel can reach every `suggest`. The wasm size budget moves to 1,764,889 bytes brotli for the screen runtime (about +85 KB brotli) and the pack and dictionary loaders.
+- `pangloss screen --query` marks that change a phonological rule (skip track) answer several times faster: the marked chain no longer builds and reduces the pre-image of the layer next to the top, and searches it together with the top layer, as the plain screen already does. Answers are unchanged (#1547).
+- `pangloss screen --resource-profile low-memory|balanced|throughput` sets the table byte budget of each `--query` batch (128, 256 or 1024 MiB), as `serve --resource-profile` selects it; memory only, rows and verdicts are unchanged and no flag equals `balanced`.
+
 ## 0.48.0
 
 Released 2026-12-19.
