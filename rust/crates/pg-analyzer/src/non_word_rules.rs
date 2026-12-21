@@ -11,8 +11,8 @@ const MAX_EVIDENCE_BYTES: usize = 64;
 
 /// Configuration toggles for [`match_non_word`].
 ///
-/// [`Default`] enables no rules so callers without an explicit policy see zero behavioral change;
-/// [`NonWordRules::built_in_defaults`] provides the starter non-word preset.
+/// [`Default`] enables no rules; the shipped Layer 1 text policy turns on `no_letter` (#1528), which runs before
+/// grammar and dictionary evaluation. [`NonWordRules::built_in_defaults`] provides the starter non-word preset.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]

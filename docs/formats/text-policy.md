@@ -10,6 +10,12 @@ The serve op that inspects, sets, or clears the workspace layer is in [serve-pro
 2. **Layer 2 (`pgpack`):** optional `PackManifest.text_policy` embedded in a `.pgpack` container (capped at `256 KiB` by `PackLimits::max_text_policy_bytes`).
 3. **Layer 3 (`workspace`):** optional sparse override loaded via `pangloss serve --text-policy <path>` or the `textPolicy` serve op.
 
+### The `no_letter` rule and evaluation order
+
+- `no_letter` runs before grammar and dictionary evaluation. A word with no letter that the grammar would accept (for example an authored root such as `1`) therefore reports `ignored` (`policy.no-letter`) in `check` and `non-word` in `classify`.
+- A grammar whose orthography writes whole words without any letter-category character ships `no_letter = false` in its pack text policy (Layer 2), so the grammar sees those words.
+- A letter is any Unicode letter, including modifier letters (Lm) and other letters (Lo). Marks such as U+02BC (`ʼ`, modifier apostrophe) and U+01C3 (`ǃ`, click) count as letters, so a token made of them is not a non-word.
+
 Every field tracks per-key provenance (`"default"`, `"pgpack"`, `"workspace"`, or `"request"`).
 
 ## Document shape and caps

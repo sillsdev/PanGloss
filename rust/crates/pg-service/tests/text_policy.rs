@@ -36,7 +36,28 @@ fn toy_session(vernacular: Option<&str>) -> Session {
 }
 
 fn kat_session() -> Session {
-    let snapshot = pg_snapshot::Snapshot::from_json(KAT_SNAPSHOT).expect("kat snapshot");
+    kat_session_from(KAT_SNAPSHOT)
+}
+
+/// The kat grammar with the root `kat` rewritten to the letterless root `1` (a digit phoneme is added to the inventory).
+fn kat_digit_root_session() -> Session {
+    let mut doc: Value = serde_json::from_str(KAT_SNAPSHOT).expect("kat snapshot json");
+    let mut phoneme = doc["phonology"]["phonemes"][0].clone();
+    phoneme["guid"] = json!("00000000-0000-0000-0000-0000000000f1");
+    phoneme["name"] = json!("1");
+    phoneme["representations"][0]["form"] = json!("1");
+    doc["phonology"]["phonemes"]
+        .as_array_mut()
+        .unwrap()
+        .push(phoneme);
+    let entry = &mut doc["lexicon"]["entries"][0];
+    entry["citationForm"][0]["form"] = json!("1");
+    entry["allomorphs"][0]["forms"][0]["form"] = json!("1");
+    kat_session_from(&doc.to_string())
+}
+
+fn kat_session_from(snapshot_json: &str) -> Session {
+    let snapshot = pg_snapshot::Snapshot::from_json(snapshot_json).expect("kat snapshot");
     let compiled =
         pg_grammar::compile_project(&snapshot, &pg_grammar::compile::CompileOptions::default())
             .expect("kat compiles");
@@ -650,4 +671,33 @@ fn default_policy_treats_tokens_without_a_letter_as_non_words_and_user_layer_can
             "{classified}"
         );
     }
+}
+
+#[test]
+fn authored_letterless_root_is_ignored_by_default_and_accepted_with_no_letter_off() {
+    let session = kat_digit_root_session();
+    // The default policy runs no_letter before the grammar, so the authored root `1` reports `ignored`.
+    let checked = ask(&session, "check", json!({"checks": [{"word": "1"}]}));
+    assert_eq!(checked["results"][0]["status"], "ignored", "{checked}");
+    assert_eq!(
+        checked["results"][0]["ruleId"], "policy.no-letter",
+        "{checked}"
+    );
+    let classified = ask(&session, "classify", json!({"words": ["1"]}));
+    assert_eq!(
+        classified["results"][0]["bucket"], "non-word",
+        "{classified}"
+    );
+
+    // A user or pack layer with no_letter = false lets the grammar accept it again.
+    let off = "format = \"pangloss-text-policy/v1\"\n[non_word_rules]\nno_letter = false\n";
+    let set = ask(&session, "textPolicy", json!({"document": off}));
+    assert_eq!(set["policy"]["nonWordRules"]["noLetter"], false, "{set}");
+    let checked = ask(&session, "check", json!({"checks": [{"word": "1"}]}));
+    assert_eq!(checked["results"][0]["status"], "accepted", "{checked}");
+    let classified = ask(&session, "classify", json!({"words": ["1"]}));
+    assert_eq!(
+        classified["results"][0]["bucket"], "accepted",
+        "{classified}"
+    );
 }

@@ -3385,8 +3385,8 @@ export interface ContactLanguagesPolicy {
 /**
  * Configuration toggles for [`match_non_word`].
  *
- * [`Default`] enables no rules so callers without an explicit policy see zero behavioral change;
- * [`NonWordRules::built_in_defaults`] provides the starter non-word preset.
+ * [`Default`] enables no rules; the shipped Layer 1 text policy turns on `no_letter` (#1528), which runs before
+ * grammar and dictionary evaluation. [`NonWordRules::built_in_defaults`] provides the starter non-word preset.
  */
 export interface NonWordRules {
   allCaps?: boolean;

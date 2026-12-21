@@ -3863,7 +3863,7 @@
     },
     "NonWordRules": {
       "additionalProperties": false,
-      "description": "Configuration toggles for [`match_non_word`].\n\n[`Default`] enables no rules so callers without an explicit policy see zero behavioral change;\n[`NonWordRules::built_in_defaults`] provides the starter non-word preset.",
+      "description": "Configuration toggles for [`match_non_word`].\n\n[`Default`] enables no rules; the shipped Layer 1 text policy turns on `no_letter` (#1528), which runs before\ngrammar and dictionary evaluation. [`NonWordRules::built_in_defaults`] provides the starter non-word preset.",
       "properties": {
         "allCaps": {
           "default": false,
