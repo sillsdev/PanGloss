@@ -57,10 +57,8 @@ grammar and every wordform with expected HC analyses, `screen` must return eithe
 Sets are compared as sets of #471 signatures, order-free. The gate runs with `--morphemes sets` and no
 segmentation cap, or a cap large enough that nothing truncates. A row reporting `segmentationsTruncated`
 is outside the gate: the run is invalid, not a defect. Any other result is a loss and fails the gate.
-The gate runs in CI against the pinned suite; moving the pin re-runs it. No job runs it yet. The required
-`build + test` job in `.github/workflows/rust-gates.yml` (which already fetches the suite) will carry it
-once the backend exists. A `screen` backend does not ship, and a construct does not leave `undecided`, while the
-gate fails.
+The gate runs in CI against the pinned suite; moving the pin re-runs it. A construct does not leave
+`undecided` while the gate fails.
 
 ### Accuracy is reported, not gated
 
@@ -101,24 +99,17 @@ engine is the screen over a layer copied twice, with the arcs that carry a queri
 phonological layer a non-identity pair, moving from copy 0 to copy 1 and only copy 1 final. Anything it
 cannot prove is `undecided`, and a refused grammar is `undecided` for every query.
 
-A query names objects by FieldWorks GUID and each GUID marks every object it names (a root also marks the variant
-copies built from its MSAs; an inflection-type GUID marks the null affix). A kind the engine cannot follow soundly
-is refused, never marked as an empty set: an object that changes parses without owning an arc (a constraint, an
-obligatory flag, a template's optionality) would otherwise answer `no` for words it changes. One refused object
-refuses its whole query, since a followed subset would lose derivations. An object absent from the grammar marks
-nothing only when the caller says it may be absent. A refused query is `undecided` for every word, not a failed run.
+A query names objects by FieldWorks GUID and each GUID marks every object it names. A kind the engine
+cannot follow soundly (a constraint, an obligatory flag, a template's optionality) is refused, never
+marked as an empty set, and one refused object refuses its whole query; a refused query is `undecided`
+for every word, not a failed run.
 
-A phonological query marks a word when its rule's layer could have fired on some accepting path, fired or not
-(the layer's pairs with a change, plus the identity read of every input that has one). A rule edit or deletion changes
-the derivations that fired the old rule and those the new rule fires on, so the Baseline and the after run together
-cover every changed word; marking only the derivations that fired the rule would miss a word that gains a parse when an
-obligatory rule is deleted. The premise is that each phonological layer contains HermitCrab's single-rule synthesis at
-HermitCrab's own intermediate forms (so the rest of a derivation survives when one rule is skipped or removed), that the
-joint closure only grows with the rule set, and that HermitCrab's parse set changes only through synthesis, not through the
-analysis side of a rule. The W6 whole-rule gate (`cascade_w6_fuzz.rs`, `w6_nets_contain_single_rule_synthesis_*`) carries the
-containment on closure-row strings, so a change that narrows a layer below it also breaks #728. The deletion-with-partial-rules
-guard covers the one known break outside it; the conformance and fuzz gates plus a Baseline/after mutation case carry the
-rest (#728).
+A phonological query marks a word when its rule's layer could have fired on some accepting path, fired
+or not, so that a rule edit or deletion is covered by the Baseline and after runs together. The premise
+is that each phonological layer contains HermitCrab's single-rule synthesis at HermitCrab's own
+intermediate forms, that the joint closure only grows with the rule set, and that HermitCrab's parse set
+changes only through synthesis. The W6 whole-rule gate (`cascade_w6_fuzz.rs`) carries the containment;
+the conformance and fuzz gates plus a Baseline/after mutation case carry the rest (#728).
 
 ## Considered and rejected
 
