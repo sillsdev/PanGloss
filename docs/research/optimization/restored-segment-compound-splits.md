@@ -136,7 +136,7 @@ Tags: MEASURED for #673 and both forms of D1, which were run; PROPOSED for D2, w
   1. Land the D1c PR (#691; landing record below).
   2. Before building D2, take a census of compound-traversal pops whose (state, position) another split already recorded cleanly, as a share of compound work on the variant and on a heavy compounding grammar.
 
-## Landing record (D1c, draft PR #691)
+## Landing record (D1c, #691, merged 2026-12-02)
 
 - **Exactness.** Work steps, Linux, `pangloss batch --threads=1 --work-columns`, before = #673's tip, after = D1c; compared with `parse_compare.py --multiset`. Every grammar is PARSE-EXACT and no word does more work:
   - Less work: the variant's 491-word sample -13.26% (199.28M to 172.85M; 398 words less), the same sample on the base grammar -1.55%, the variant's 12 longest words -6.37% (base -2.09%), an older 9-word long set -1.88%, the 1,953-word trial sets -1.27% and -1.29%, Sena -0.02% (171 of 6,146 words).
