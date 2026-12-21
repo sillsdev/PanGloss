@@ -38,18 +38,28 @@ fn words(answer: &Value) -> Vec<String> {
 }
 
 #[test]
-fn a_pack_with_scrn_screens_suggest_from_its_layers_and_one_without_falls_back() {
+fn a_pack_with_scrn_screens_suggest_from_its_layers_and_one_without_follows_the_build() {
     let screened = open("screen.pgpack");
     let plain = open("plain.pgpack");
     let request = json!({"id": "1", "op": "suggest", "word": "dax"});
     let (with, without) = (call(&screened, request.clone()), call(&plain, request));
     assert_eq!(with["screen"], "used", "{with}");
-    assert_ne!(without["screen"], "used", "{without}");
     assert_eq!(words(&with), ["da", "dada"], "{with}");
     assert_eq!(with["maxEditsApplied"], 2, "{with}");
-    // Without layers the search is capped at one edit, so it finds `da` and not the two-edit `dada`.
-    assert_eq!(words(&without), ["da"], "{without}");
-    assert_eq!(without["maxEditsApplied"], 1, "{without}");
+    // No `screen` (the wasm32 build): no SCRN means parse-and-filter, capped at one edit, so no `dada`.
+    #[cfg(not(feature = "screen"))]
+    {
+        assert_ne!(without["screen"], "used", "{without}");
+        assert_eq!(words(&without), ["da"], "{without}");
+        assert_eq!(without["maxEditsApplied"], 1, "{without}");
+    }
+    // With `screen` (native) a pack without SCRN builds its own screen at open.
+    #[cfg(feature = "screen")]
+    {
+        assert_eq!(without["screen"], "used", "{without}");
+        assert_eq!(words(&without), ["da", "dada"], "{without}");
+        assert_eq!(without["maxEditsApplied"], 2, "{without}");
+    }
 }
 
 #[test]
