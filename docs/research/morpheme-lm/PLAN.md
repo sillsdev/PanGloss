@@ -1,4 +1,6 @@
-# Morpheme-level language models: phased research plan
+# Morpheme-level language models: phased research plan (v1, superseded)
+
+> Superseded 2026-12-21 by v2 at linguistic-assistant `research/morphlm/survey/PLAN.md`.
 
 2026-12-21. Research only: nothing here is a decision, and no phase authorises product work.
 
