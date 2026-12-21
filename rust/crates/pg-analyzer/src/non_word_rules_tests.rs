@@ -171,6 +171,23 @@ fn no_letter_excludes_combining_marks_indic_vowel_signs_and_numerals() {
 }
 
 #[test]
+fn modifier_letters_lm_and_lo_count_as_letters_for_no_letter() {
+    let rules = only(|r| r.no_letter = true);
+    // U+02BC (Lm, modifier apostrophe) and U+01C3 (Lo, click) are letters, alone or with other letters.
+    for word in [
+        "\u{02bc}",
+        "\u{02bc}\u{02bc}",
+        "\u{02bc}kaka",
+        "ka\u{02bc}",
+        "\u{01c3}",
+        "\u{01c3}kaka",
+        "ka\u{01c3}a",
+    ] {
+        assert_eq!(match_non_word(word, &rules), None, "token={word:?}");
+    }
+}
+
+#[test]
 fn urls_matches_schemes_and_www_and_guards_missing_space_after_period() {
     let rules = only(|r| r.urls = true);
     for url in [

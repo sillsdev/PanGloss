@@ -726,7 +726,7 @@ fn eval_short_circuit_word(
     }
     let policy_snap = verdicts.bounds.text_policy();
     let pw = prepare_policy_word(policy_snap, &w.sent, &w.nfd);
-    if !policy_snap.is_default() && policy_snap.effective.non_word_rules.any_enabled() {
+    if policy_snap.effective.non_word_rules.any_enabled() {
         if let Some(early) =
             check_non_word_policy(request, verdicts, marked, &held, &pw.sent, &pw.nfd)
         {
@@ -1056,8 +1056,7 @@ pub(super) fn run_with_lid(
     let mut stop_reason = None;
 
     let policy_snap = verdicts.bounds.text_policy();
-    let policy_active = !policy_snap.is_default();
-    let non_word_active = policy_active && policy_snap.effective.non_word_rules.any_enabled();
+    let non_word_active = policy_snap.effective.non_word_rules.any_enabled();
 
     // Pass 1: evaluate all held candidate languages once through Verdicts and collect sentence votes.
     for (wi, w) in words.iter().enumerate() {

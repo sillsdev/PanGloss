@@ -112,7 +112,7 @@ impl Default for EffectiveTextPolicy {
             pack: PackPolicyInfo::default(),
             normalization: NormalizationPolicy::default(),
             segmentation: SegmentationPolicy::default(),
-            non_word_rules: NonWordRules::default(),
+            non_word_rules: NonWordRules::text_policy_default(),
             contact_languages: ContactLanguagesPolicy::default(),
         }
     }
@@ -139,7 +139,7 @@ impl EffectiveTextPolicy {
             && self.normalization.equivalences.is_empty()
             && self.segmentation.joiners.is_empty()
             && self.segmentation.strippable_edge_chars.is_empty()
-            && self.non_word_rules == NonWordRules::default()
+            && self.non_word_rules == NonWordRules::text_policy_default()
             && self.contact_languages.ordered.is_empty()
     }
 }

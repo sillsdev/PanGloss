@@ -173,7 +173,9 @@ fn classify_covers_all_12_buckets_precedence_and_omissions() {
     let policy = r#"
 format = "pangloss-text-policy/v1"
 
+# "123" must reach the grammar (bucket 10), so the default no_letter rule is off here (#1528).
 [non_word_rules]
+no_letter = false
 urls = true
 all_caps = true
 "#;
