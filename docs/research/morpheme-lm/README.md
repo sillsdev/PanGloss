@@ -7,7 +7,8 @@ almost no data: one grammar plus one New Testament, or less?
 Applications in view: spelling correction in context (fill in the blank), word prediction (next
 word), and translation from parallel Bibles.
 
-**Status:** research only. Nothing here is a decision. The spell-check area's decisions
+**Status:** research only. The prototype and experiments live in linguistic-assistant
+`research/morphlm/` (branch `research/morphlm`). Nothing here is a decision. The spell-check area's decisions
 (`../spellcheck/PLAN.md`, D1-D19) stand until this area makes the case to change one; D5 (neural is
 a bounded late ablation) and D16 (the sample grammars are not representative) apply here directly.
 
