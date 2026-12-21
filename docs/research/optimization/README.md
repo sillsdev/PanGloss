@@ -33,24 +33,25 @@ The plain screen is far past the owner's target of ten times cheaper than a pars
 | 3 | [screen-guided-parse](#screen-guided-parse): let HermitCrab try only the rules and roots the screen found possible | the main parse, sme first | measured by deleting rules: parse cost down 2.5x on sme (affixes and compounding rules), 1.5x on tam and 1.3x on swh (affixes only), before the cost of finding them | L | none yet |
 | 4 | screen precision: required slots and prefix strata in the template stage, and when to turn it on | plain screen, and row 1 on tam | measured: the stage moves 1,182 of 5,000 tam words from `yes` to `no`; no change on swh or sme | M | #1083 |
 | 5 | narrower marks for environments and compounds | what a consumer must parse again after a query | measured: 79.5% of swh words marked for one environment edit, 96% of tam words for one compound rule where 8.3% change | M | #839, #832 |
-| 6 | screen start-up on sme | short screen runs, `serve` | measured: 2.5 s of CPU to build, 1.2 s with a warm layer cache, against 0.2 s to screen 5,000 words | M | none yet |
-| 7 | [one-pass-wildcard-synthesis](#one-pass-wildcard-synthesis) | `stems` | gate: at least 25% on tam | L | #1271 |
-| 8 | repeat the synthesis census, then [recorded-allomorph-replay](#recorded-allomorph-replay) or [synthesis-template-walk-index](#synthesis-template-walk-index) | synthesis (15% of tam work steps, 34% of swh) | unknown until counted again; the old 7% to 13% is out of date | S, then M | #550, #573 |
-| 9 | screen on the grammars with large alphabets or large phonology | Amharic, Cebuano, Mbugwe | makes `screen` usable there; not a gain on the lane grammars | L | #1101, #1034, #1049 |
-| 10 | [root-answers-table](#root-answers-table): cap it at 1 MiB and list it, or delete it | main parse | none expected; a policy gap | S | #559 |
-| 11 | one HermitCrab allomorph per environment set | sme | about 0.4% of work steps left after #1541 (derived); worth doing so that the replay can go | M | #1536 |
-| 12 | a filter before the affixed non-head pass | only a grammar that flags `inflectBeforeCompounding` or `deriveBeforeCompounding` | measured cost to win back: 1.8x and 4.9x | M | #934 |
+| 6 | [required-slot-lookahead-costs](#required-slot-lookahead-costs): do not repeat the required-slot check per template on one form | main parse on grammars with many templates | measured ceiling: 17% of parse instructions on 80 random tam words | S | #66 |
+| 7 | screen start-up on sme | short screen runs, `serve` | measured: about 2.5 s of CPU to build and 1.2 s with a warm layer cache, against 0.2 s to screen 5,000 words; half of the build is composing layers, which the cache does not store | M | none yet |
+| 8 | [one-pass-wildcard-synthesis](#one-pass-wildcard-synthesis) | `stems` | gate: at least 25% on tam | L | #1271 |
+| 9 | repeat the synthesis census, then [recorded-allomorph-replay](#recorded-allomorph-replay) or [synthesis-template-walk-index](#synthesis-template-walk-index) | synthesis (15% of tam work steps, 34% of swh) | unknown until counted again; the old 7% to 13% is out of date | S, then M | #550, #573 |
+| 10 | screen on the grammars with large alphabets or large phonology | Amharic, Cebuano, Mbugwe | makes `screen` usable there; not a gain on the lane grammars | L | #1101, #1034, #1049 |
+| 11 | [root-answers-table](#root-answers-table): cap it at 1 MiB and list it, or delete it | main parse | none expected; a policy gap | S | #559 |
+| 12 | one HermitCrab allomorph per environment set | sme | about 0.4% of work steps left after #1541 (derived); worth doing so that the replay can go | M | #1536 |
 
 **What changed in the ranking, and why**
 - Rows 1 to 3 are new. No earlier pass asked what a screen verdict is worth to the parser. The 2026-11-27 list rejected a "lexicon-derived viability automaton" as an out-of-scope backend, without a measurement. That automaton now ships as the screen, so row 3 has the evidence the list asked for.
+- The affixed non-head filter (#934) is off the list until a real grammar sets one of its flags.
 - More speed in the plain screen's word loop is off the list. At 0.05 ms or less per word it is about 1% of a parse.
-- #1536 fell from the first main-parse candidate to row 11: #1541 removed 167M of the 170M steps it was filed for.
+- #1536 fell from the first main-parse candidate to row 12: #1541 removed 167M of the 170M steps it was filed for.
 - Composition, set-labelled arcs, flat scratch storage and distinct-layer builds from the 2026-12-08 list have all landed. Its item 6, skipping inert layers, is parked: 1 or 2 pre-images per word are left.
 
 **Smallest experiments that settle the open questions**
 1. Row 2: count, in a measurement build, the steps of one `PinScreen` read-out against the sum of the marked chains, on 500 words of tam and sme. Build the pass only if the read-out is under a third of the 20-query cost on tam.
 2. Row 3: in the same build, pass the read-out's roots and rules to `ParseRun::select` and compare total instructions, read-out included. Stop if sme gains less than 1.5x.
-3. Row 8: rerun the branch census on current main and count the variants that still reach pattern work.
+3. Row 9: rerun the branch census on current main and count the variants that still reach pattern work.
 
 ## Ideas
 
@@ -88,7 +89,7 @@ The plain screen is far past the owner's target of ten times cheaper than a pars
 | share-frozen-featstructs | open | deep copy of feature structures per clone | machine#595, #587, #588, #589 | [entry](#share-frozen-featstructs) |
 | stratum-streaming | open | per-word memory across strata | machine#639 | [entry](#stratum-streaming) |
 | alternatives-as-diffs | open | per-word memory of folded analyses | machine#640 | [entry](#alternatives-as-diffs) |
-| required-slot-lookahead-costs | open | repeated scans in the required-slot look-ahead | machine#598; PanGloss #66, #65 | [entry](#required-slot-lookahead-costs) |
+| required-slot-lookahead-costs | measured (ceiling: 17% of parse instructions on 80 random tam words, callgrind, provisional) | repeated scans in the required-slot look-ahead | machine#598; PanGloss #66, #65 | [entry](#required-slot-lookahead-costs) |
 | shared-template-slot-batches | open (port waits; slot walk exists, per-template look-ahead not ported) | per-template re-walk of trailing slots | machine#546, #566; PanGloss #66 | [entry](#shared-template-slot-batches) |
 | restriction-driven-pruning | parked (PanGloss #90, comment of 2026-11-03) | restricted affixes and clitics tried on every word | PanGloss #90 | [entry](#restriction-driven-pruning) |
 | ordered-matches-rescan | open | k rescans for the k-th environment match | PanGloss #15 | [entry](#ordered-matches-rescan) |
@@ -454,7 +455,7 @@ Screen changes that landed after the 2026-12-08 pass without a row of their own.
 - **Status:** open (machine#640). Folded equivalent analyses are stored as whole Words; store differences instead.
 
 ### required-slot-lookahead-costs
-- **Status:** open (machine#598). Four review points (repeated shape scans on the unordered path, narrowing, shadow diagnostics) to measure in steps. PanGloss #65 landed the port; #66 ports the next.
+- **Status:** measured (2026-12-21; ceiling only; machine#598). On 80 random tam words the look-ahead takes 17% of parse instructions with what it calls (callgrind on Linux, provisional): 1.7 million work units over 1,423 shape reads, and each live template at a trie node tests its own slots on the same shape. **Next:** count how many of those tests repeat a slot already tested at that node, then share the answer inside the node. Four earlier review points (repeated shape scans on the unordered path, narrowing, shadow diagnostics) to measure in steps. PanGloss #65 landed the port; #66 ports the next.
 
 ### shared-template-slot-batches
 - **Status:** open, port waits (machine#546 is merged; #566 and PanGloss #66 open). Share trailing analysis slot batches across templates, with per-template look-ahead. Depends on machine#575. The shared slot walk exists (`shared_slot_battery` and `walk_slot_trie` in `rust/crates/pg-rules/src/stratum.rs`); the per-template look-ahead on it is not ported, and whether the existing code is the whole port is unverified. Heavy-word evidence (2026-11-27): a family of six slot rules each with 100,266 attempts and identical counts on one heavy Bantu word; the 17th-slot case is real ambiguity (deep-template-optional-slot).
