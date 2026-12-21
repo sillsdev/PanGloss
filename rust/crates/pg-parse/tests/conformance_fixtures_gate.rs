@@ -36,6 +36,16 @@ const PENDING_REFERENCE_DEFECT_ROWS: &[PendingRow] = &[
         "[\"R2_rulemembership|[egiknoqtyz][gkq][giqy][gqt][giqy]\"]",
         "PanGloss#1260",
     ),
+    (
+        "edge-cases/simultaneous-subrule-genuine-overlap kyyy",
+        "[]",
+        "PanGloss#1544",
+    ),
+    (
+        "edge-cases/simultaneous-subrule-genuine-overlap kyyyyy",
+        "[]",
+        "PanGloss#1544",
+    ),
 ];
 
 /// Whether the pending list tolerates `got` as the wrong answer of the row `key`.

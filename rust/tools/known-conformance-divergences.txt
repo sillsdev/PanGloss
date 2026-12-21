@@ -89,12 +89,6 @@ edge-cases/infix-split-root-allomorph-environment
 # docs/divergences/138-infix-split-root-allomorph-environment-whole-root.md; the cargo gate grades them on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
 edge-cases/discontinuous-morph-environment
 
-# edge-cases/excluded-classes-any-of -- the words `bok`, `dok`, `myk`, `nyk` (no parse in PanGloss, parsed by hc.dll) and `bak`, `dak`, `muk`, `nuk` (parsed in
-# PanGloss, no parse in hc.dll): hc.dll excludes a word from an any-of inflection-class group only when it carries every excluded class, so a rule that excludes two
-# classes excludes no word (sillsdev/machine#668); PanGloss excludes when the word carries any one, as FieldWorks means "none of these". Planned difference:
-# docs/divergences/139-excluded-inflection-classes-exclude-on-any.md; the cargo gate grades these words on the suite's `reference-defect` rows (`intended`), which the C# driver cannot do, so this fixture ID stays here.
-edge-cases/excluded-classes-any-of
-
 # edge-cases/deletion-cells-affix -- the word `tuki`: the suite row records hc.dll's answer, which puts back one `i`
 # per place and pass, so it finds one, three or four of TUKI, TUIIKI, TUIIIKI and TUIIIIKI depending on DelReapps.
 # PanGloss undoes a one-segment deletion as "any number of copies" and finds all four at every DelReapps, as the
@@ -145,6 +139,3 @@ edge-cases/partial-inherited-output-target
 # sillsdev/machine#687); the cargo gate lists them in `PENDING_REFERENCE_DEFECT_ROWS`. docs/divergences/144-reference-defects-awaiting-machine-fixes.md.
 edge-cases/underspecified-phoneme-cells-featureless
 
-# languages/polysynthetic-stratal-derivation-chain -- the words `sassas`, `sussus` and `palapala`: a bound root compounded with itself through one allomorph. PanGloss answers as `intended`
-# (sillsdev/machine#694, fixed by sillsdev/machine#695); the C# driver grades words.yaml and cannot read `intended`. docs/divergences/144-reference-defects-awaiting-machine-fixes.md.
-languages/polysynthetic-stratal-derivation-chain

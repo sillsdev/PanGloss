@@ -12,8 +12,13 @@ forbids one name in both roots, which is why this copy has its own name.
 
 ## Why FieldWorks cannot produce this
 
-MorphologicalRule@isCliticRule: FieldWorks' HCLoader never sets IsCliticRule; it designates clitics
-only by placing them in a stratum named "Clitics", which this fixture's default-path rule
-(mrDefaultClitic) also covers.
+MorphologicalRule@isCliticRule: since FieldWorks 9.3.14 (LT-22872) HCLoader sets `isCliticRule=true`
+on the rule built from the stem MSA of an entry whose form is affix-typed, in any stratum. That is the
+only shape FieldWorks produces. It still designates every other clitic by a stratum named "Clitics",
+which this fixture's default-path rule (mrDefaultClitic) also covers, and it never writes
+`isCliticRule="false"` (mrNotClitic) or `isCliticRule="true"` on an arbitrary rule such as mrEnc. So the
+fixture stays staged: its grammar is not producible as written. The suite's `clitic-rule-designation`
+carries `isCliticRule="true"` on one rule only (`mrCl`, cell `isclitic`), the shape FieldWorks writes
+(see `conformance/docs/engine-only-fixture-retirement.md`).
 
 Oracle: founding-oracle machine-commit=a2f80e28debaffda8a65b3b11875c80479768bc7 verified-date=2026-10-15

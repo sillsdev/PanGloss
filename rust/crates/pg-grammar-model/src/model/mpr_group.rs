@@ -66,7 +66,7 @@ pub fn mpr_required_ok(groups: &[MprGroup], required: &MprSet, have: &MprSet) ->
 /// these". Ungrouped features and members of every group, `All` or `Any`, must ALL be absent. The
 /// reference excludes from an `Any` group only a word carrying EVERY excluded member
 /// (`group.All`, sillsdev/machine#668), which a stem with one inflection class never does;
-/// PanGloss gives the answer fixed Machine gives (`group.Any`), `docs/divergences/139-*`.
+/// PanGloss gives the answer fixed Machine gives (`group.Any`), sillsdev/machine#669.
 pub fn mpr_excluded_ok(groups: &[MprGroup], excluded: &MprSet, have: &MprSet) -> bool {
     mpr_match(
         groups,
