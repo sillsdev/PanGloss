@@ -165,5 +165,32 @@ pub fn load_pack_with_limits(
     })
 }
 
+/// The typed `pack_incompatible_runtime_features` error both the `PgPack` and the session loaders raise: what the pack requires and what this build provides.
+pub(crate) fn incompatible_features_error(
+    required: &RequiredRuntimeFeatures,
+    provided: &ProvidedRuntimeFeatures,
+) -> pg_lexicon::StructuredError {
+    pg_lexicon::StructuredError {
+        code: "pack_incompatible_runtime_features".into(),
+        message: "pack requires a runtime feature this Runtime build does not provide \
+                    (ADR 0004): upgrade PanGloss to run this grammar"
+            .into(),
+        details: serde_json::json!({
+            "required": required,
+            "provided": {
+                "payloadFormatVersions": provided.payload_format_versions,
+                "runtimeOperations": provided.runtime_operations,
+                "fomaFeatureLevel": provided.foma_feature_level,
+                "hcPortSemver": [
+                    provided.hc_port_semver.0,
+                    provided.hc_port_semver.1,
+                    provided.hc_port_semver.2,
+                ],
+                "extensions": provided.extensions,
+            },
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests;

@@ -242,8 +242,13 @@ try {
     } else console.log(`SKIP  ${file} (sample data absent)`);
   }
 
-  console.log(failures === 0 ? "\nF4 SMOKE: ALL PASS" : `\nF4 SMOKE: ${failures} FAILURE(S)`);
-  process.exit(failures === 0 ? 0 : 1);
+  require("./wasm-session-smoke.js").run(pkg, check).then(() => {
+    console.log(failures === 0 ? "\nF4 SMOKE: ALL PASS" : `\nF4 SMOKE: ${failures} FAILURE(S)`);
+    process.exit(failures === 0 ? 0 : 1);
+  }).catch((e) => {
+    console.error("F4 SMOKE CRASHED:", e && e.stack ? e.stack : e);
+    process.exit(2);
+  });
 } catch (e) {
   console.error("F4 SMOKE CRASHED:", e && e.stack ? e.stack : e);
   process.exit(2);

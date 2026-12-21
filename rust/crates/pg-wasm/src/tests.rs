@@ -1,4 +1,5 @@
 use super::*;
+use pg_service::{CallCtx, CancelToken};
 
 // A small, hand-built, original HermitCrab XML fixture, just enough to exercise the work-limit constructors; PanGlossGrammar's wasm-bindgen methods can't easily be driven from a plain cargo test, so these tests target the plain-Rust helpers directly.
 const TEST_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>

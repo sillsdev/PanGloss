@@ -14,6 +14,7 @@ const EXPECTED = {
   PanGlossGrammar: {
     addSuppliedEntry: "addSuppliedEntry\\(request: any\\): any;",
     call: "call\\(request_json: string, on_partial\\?: Function \\| null\\): string;",
+    callWithCancel: "callWithCancel\\(request_json: string, cancel_view\\?: Int32Array \\| null, on_partial\\?: Function \\| null\\): string;",
     classCatalog: "classCatalog\\(\\): any;",
     classificationMatrix: "classificationMatrix\\(request: any\\): any;",
     clearSuppliedEntries: "clearSuppliedEntries\\(request: any\\): any;",
@@ -29,6 +30,22 @@ const EXPECTED = {
     updateSuppliedEntry: "updateSuppliedEntry\\(request: any\\): any;",
     withDocumentStatsLimits: "withDocumentStatsLimits\\(max_bytes: number, max_docs: number\\): PanGlossGrammar;",
     withSources: "withSources\\(sources_json: string\\): PanGlossGrammar;",
+  },
+  PanGlossSession: {
+    call: "call\\(request_json: string, on_partial\\?: Function \\| null\\): string;",
+    callWithCancel: "callWithCancel\\(request_json: string, cancel_view\\?: Int32Array \\| null, on_partial\\?: Function \\| null\\): string;",
+    ready: "ready\\(\\): string;",
+  },
+  PanGlossSessionBuilder: {
+    addDictionary: "addDictionary\\(language: string, aff: string, dic: string, pgdict_json: string, word_list\\?: string \\| null\\): PanGlossSessionBuilder;",
+    addGrammarXml: "addGrammarXml\\(xml: string, language_override\\?: string \\| null\\): PanGlossSessionBuilder;",
+    addPack: "addPack\\(bytes: Uint8Array, language_override\\?: string \\| null\\): PanGlossSessionBuilder;",
+    build: "build\\(\\): PanGlossSession;",
+    withDocumentStatsLimits: "withDocumentStatsLimits\\(max_bytes: number, max_docs: number\\): PanGlossSessionBuilder;",
+    withSources: "withSources\\(sources_json: string\\): PanGlossSessionBuilder;",
+    withTextPolicy: "withTextPolicy\\(text_policy_toml: string\\): PanGlossSessionBuilder;",
+    withWordMemCapMib: "withWordMemCapMib\\(mib: number\\): PanGlossSessionBuilder;",
+    withoutWorkLimits: "withoutWorkLimits\\(\\): PanGlossSessionBuilder;",
   },
 };
 const LEGACY = ["candidateClasses", "disambiguatingForms", "applyUserLexicon"];
@@ -54,7 +71,7 @@ function checkGeneratedWasmApi(root, pkgDir) {
   const js = fs.readFileSync(jsPath, "utf8");
   const dts = fs.readFileSync(dtsPath, "utf8");
   function classBody(text, declaration) {
-    const start = text.indexOf(declaration);
+    const start = text.indexOf(`${declaration} `);
     if (start < 0) throw new Error(`missing generated class ${declaration}`);
     const open = text.indexOf("{", start);
     let depth = 0;

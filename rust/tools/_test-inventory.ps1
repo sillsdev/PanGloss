@@ -458,6 +458,10 @@ function Get-TestSourceCrateSpecs {
         ExpectedSourceNames = @(
             'mpr_allocation.rs'
             'service_transcripts.rs'
+            'session_cancel.rs'
+            'session_limits.rs'
+            'session_packs.rs'
+            'session_transcripts.rs'
             'wasm_excludes_compiler.rs'
         )
     }

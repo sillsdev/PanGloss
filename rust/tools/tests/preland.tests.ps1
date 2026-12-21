@@ -863,6 +863,7 @@ Test-Case 'check-wasm-api.js accepts an explicit package dir and fails on a chan
         $pgMethods = @(
             'addSuppliedEntry(request: any): any;',
             'call(request_json: string, on_partial?: Function | null): string;',
+            'callWithCancel(request_json: string, cancel_view?: Int32Array | null, on_partial?: Function | null): string;',
             'classCatalog(): any;',
             'classificationMatrix(request: any): any;',
             'clearSuppliedEntries(request: any): any;',
@@ -879,10 +880,26 @@ Test-Case 'check-wasm-api.js accepts an explicit package dir and fails on a chan
             'withDocumentStatsLimits(max_bytes: number, max_docs: number): PanGlossGrammar;',
             'withSources(sources_json: string): PanGlossGrammar;'
         )
-        $dts = "export class ClassificationGuide {`n" + ($methods -join "`n") + "`n}`nexport class PanGlossGrammar {`n" + ($pgMethods -join "`n") + "`n}`n"
+        $sessionMethods = @(
+            'call(request_json: string, on_partial?: Function | null): string;',
+            'callWithCancel(request_json: string, cancel_view?: Int32Array | null, on_partial?: Function | null): string;',
+            'ready(): string;'
+        )
+        $builderMethods = @(
+            'addDictionary(language: string, aff: string, dic: string, pgdict_json: string, word_list?: string | null): PanGlossSessionBuilder;',
+            'addGrammarXml(xml: string, language_override?: string | null): PanGlossSessionBuilder;',
+            'addPack(bytes: Uint8Array, language_override?: string | null): PanGlossSessionBuilder;',
+            'build(): PanGlossSession;',
+            'withDocumentStatsLimits(max_bytes: number, max_docs: number): PanGlossSessionBuilder;',
+            'withSources(sources_json: string): PanGlossSessionBuilder;',
+            'withTextPolicy(text_policy_toml: string): PanGlossSessionBuilder;',
+            'withWordMemCapMib(mib: number): PanGlossSessionBuilder;',
+            'withoutWorkLimits(): PanGlossSessionBuilder;'
+        )
+        $dts = "export class ClassificationGuide {`n" + ($methods -join "`n") + "`n}`nexport class PanGlossGrammar {`n" + ($pgMethods -join "`n") + "`n}`nexport class PanGlossSession {`n" + ($sessionMethods -join "`n") + "`n}`nexport class PanGlossSessionBuilder {`n" + ($builderMethods -join "`n") + "`n}`n"
         $jsNames = @('allUsefulForms', 'answer', 'finalSelection', 'matrix', 'nextForm', 'remainingSignatures', 'undo')
-        $pgJsNames = @('addSuppliedEntry', 'call', 'classCatalog', 'classificationMatrix', 'clearSuppliedEntries', 'exportSuppliedLexicon', 'getSuppliedEntry', 'importSuppliedLexicon', 'listSuppliedEntries', 'ready', 'removeSuppliedEntry', 'searchSuppliedEntries', 'setEntryAuthority', 'setGlossLanguage', 'updateSuppliedEntry', 'withDocumentStatsLimits', 'withSources')
-        $js = "class ClassificationGuide {`n" + (($jsNames | ForEach-Object { "    $_() {}" }) -join "`n") + "`n}`nclass PanGlossGrammar {`n" + (($pgJsNames | ForEach-Object { "    $_() {}" }) -join "`n") + "`n}`n"
+        $pgJsNames = @('addSuppliedEntry', 'call', 'callWithCancel', 'classCatalog', 'classificationMatrix', 'clearSuppliedEntries', 'exportSuppliedLexicon', 'getSuppliedEntry', 'importSuppliedLexicon', 'listSuppliedEntries', 'ready', 'removeSuppliedEntry', 'searchSuppliedEntries', 'setEntryAuthority', 'setGlossLanguage', 'updateSuppliedEntry', 'withDocumentStatsLimits', 'withSources')
+        $js = "class ClassificationGuide {`n" + (($jsNames | ForEach-Object { "    $_() {}" }) -join "`n") + "`n}`nclass PanGlossGrammar {`n" + (($pgJsNames | ForEach-Object { "    $_() {}" }) -join "`n") + "`n}`nclass PanGlossSession {`n" + ((@('call', 'callWithCancel', 'ready') | ForEach-Object { "    $_() {}" }) -join "`n") + "`n}`nclass PanGlossSessionBuilder {`n" + ((@('addDictionary', 'addGrammarXml', 'addPack', 'build', 'withDocumentStatsLimits', 'withSources', 'withTextPolicy', 'withWordMemCapMib', 'withoutWorkLimits') | ForEach-Object { "    $_() {}" }) -join "`n") + "`n}`n"
         $future = [DateTime]::UtcNow.AddMinutes(5)
         foreach ($pair in @(@('pg_wasm.d.ts', $dts), @('pg_wasm.js', $js), @('pg_wasm_bg.wasm', 'wasm'))) {
             $p = Join-Path $temp $pair[0]
