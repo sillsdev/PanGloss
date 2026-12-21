@@ -19,7 +19,7 @@ a bounded late ablation) and D16 (the sample grammars are not representative) ap
 | `03-lit-morpheme-lms.md` | Morpheme/feature-factored LMs; the seed's citations checked |
 | `04-lit-bible-mt.md` | Translation and transfer from parallel Bibles; majority-language side |
 | `05-lit-ultra-low-data.md` | What works for prediction and spelling with 1k-200k words |
-| `PLAN.md` | Phased research plan |
+| `PLAN.md` | Phased research plan (P0-P5), learning-curve design, majority-language and translation answers, D17-style ledger, corrections to reports 01-05 |
 
 Reports 01-05 were gathered 2026-12-21 by research agents from abstracts, search results and repo
 reads. Numbers marked unverified need a full-text read before anything depends on them.
