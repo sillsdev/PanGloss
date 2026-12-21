@@ -29,7 +29,12 @@
 use std::any::Any;
 use std::hash::Hash;
 
-use crate::stratum::analyzer::twins::{CascadeGroup, CascadeState, CascadeTwins};
+use crate::stratum::analyzer::twins::guard::{
+    CAPPED as GUARD_CAPPED, DEDUP as GUARD_DEDUP, FREE as GUARD_FREE,
+};
+use crate::stratum::analyzer::twins::{
+    count_guard, weakened, CascadeGroup, CascadeState, CascadeTwins,
+};
 use rustc_hash::FxHashMap as HashMap;
 
 /// Cascade configuration + the shared accumulator threaded through the recursion.
@@ -183,8 +188,15 @@ impl<'a> Cascade<'a> {
                 recurse(acc);
                 acc.recording = false;
                 // Every add the recursion attempted must be an item of its range: an add that a word from before it had already taken would be new under another twin's trail.
-                let complete = acc.attempts - attempts == acc.items.len() - start
-                    && !acc.capped
+                let deduplicated = acc.attempts - attempts != acc.items.len() - start;
+                if deduplicated {
+                    count_guard(0);
+                }
+                if acc.capped {
+                    count_guard(1);
+                }
+                let complete = (weakened(GUARD_DEDUP) || !deduplicated)
+                    && (weakened(GUARD_CAPPED) || !acc.capped)
                     && !twins.budget.over_budget()
                     && !twins.budget.word_capped()
                     && !pg_fst::work::stopped();
@@ -210,7 +222,8 @@ impl<'a> Cascade<'a> {
                 if acc.steps.saturating_add(*steps) > self.cap {
                     return recurse(acc);
                 }
-                for _ in 0..*charge {
+                let charge = if weakened(GUARD_FREE) { 0 } else { *charge };
+                for _ in 0..charge {
                     if !pg_fst::work::consume() {
                         acc.capped = true;
                         return;
@@ -221,24 +234,20 @@ impl<'a> Cascade<'a> {
                         pg_fst::work::active_budget().map(|budget| budget.suspend_counted());
                     recurse(acc);
                 } else {
+                    count_guard(2);
                     acc.steps += steps;
-                    let replayed: Vec<T> = acc.items[items.clone()]
-                        .iter()
-                        .map(|item| {
-                            let mut item = item.clone();
-                            let moved = (&mut item as &mut dyn Any)
-                                .downcast_mut::<crate::word::Word>()
-                                .and_then(|w| {
-                                    let added = w.trail.steps_since(base)?;
-                                    w.trail = word.trail.clone();
-                                    w.trail.push_steps(&added);
-                                    Some(())
-                                });
-                            moved.map(|()| item)
-                        })
-                        .collect::<Option<_>>()
-                        .expect("a recorded item extends the first twin's trail");
-                    for item in replayed {
+                    // One item at a time: nothing is copied before the accumulator has charged it.
+                    for at in items.clone() {
+                        let mut item = acc.items[at].clone();
+                        (&mut item as &mut dyn Any)
+                            .downcast_mut::<crate::word::Word>()
+                            .and_then(|w| {
+                                let added = w.trail.steps_since(base)?;
+                                w.trail = word.trail.clone();
+                                w.trail.push_steps(&added);
+                                Some(())
+                            })
+                            .expect("a recorded item extends the first twin's trail");
                         acc.add(key(&item), item);
                     }
                 }

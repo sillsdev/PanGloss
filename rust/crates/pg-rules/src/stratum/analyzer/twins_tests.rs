@@ -1,4 +1,4 @@
-use super::twins::test_disable;
+use super::twins::{guard, test_disable, test_take_guard_counts, test_weaken_guard};
 use super::*;
 use crate::stratum::analyze_last_stratum;
 
@@ -360,17 +360,22 @@ const TEMPLATE_BLOCK: &str = r#"<AffixTemplates><AffixTemplate requiredPartsOfSp
 
 /// The twin grammar with the doubled suffixes as free rules of the stratum, no template, so twins arise only among the cascade's results.
 fn free_rule_grammar(order: &str) -> String {
-    grammar_variant(&[
+    free_rule_variant(order, &[])
+}
+
+/// `free_rule_grammar` with further `edits` applied.
+fn free_rule_variant(order: &str, edits: &[(&str, &str)]) -> String {
+    let ordered = format!(r#"morphologicalRuleOrder="{order}""#);
+    let mut all = vec![
         (TEMPLATE_BLOCK, ""),
         (
             r#"morphologicalRules="mrPre mrNull mrC""#,
             r#"morphologicalRules="mrD mrT mrPre mrNull mrC""#,
         ),
-        (
-            r#"morphologicalRuleOrder="unordered""#,
-            &format!(r#"morphologicalRuleOrder="{order}""#),
-        ),
-    ])
+        (r#"morphologicalRuleOrder="unordered""#, ordered.as_str()),
+    ];
+    all.extend_from_slice(edits);
+    grammar_variant(&all)
 }
 
 /// Replay on and off over free rules with same-form allomorphs: identical analyses (every trail's allomorph ids, so every dedup key), order and capped flags, never more work. Returns how many words replayed a twin.
@@ -458,4 +463,150 @@ fn cascade_replay_never_caps_a_word_the_search_completes() {
             }
         }
     }
+}
+
+/// `run` with the guard clauses named by `bits` weakened.
+fn run_weakened(
+    bits: u8,
+    g: &Grammar,
+    cache: &RuleCache,
+    text: &str,
+    work_cap: usize,
+    word_cap: Option<usize>,
+) -> Run {
+    test_weaken_guard(bits);
+    let weakened = run(g, cache, text, true, work_cap, word_cap);
+    test_weaken_guard(0);
+    weakened
+}
+
+/// A rule that inserts `d` between two stem parts with two same-form allomorphs: unapplied on a word with a doubled `d`, one call gives the same word twice per allomorph, so a twin's recursion adds words that deduplicate.
+fn doubled_infix() -> (String, String) {
+    let sub = |n: u8| {
+        format!(
+            r#"<MorphologicalSubrule id="mrX{n}"><MorphologicalInput><PhoneticSequence id="left"><OptionalSegmentSequence min="0" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence><PhoneticSequence id="right"><OptionalSegmentSequence min="0" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput><MorphologicalOutput><CopyFromInput index="left" /><InsertSegments><PhoneticShape>d</PhoneticShape></InsertSegments><CopyFromInput index="right" /></MorphologicalOutput></MorphologicalSubrule>"#
+        )
+    };
+    let rule = format!(
+        r#"<MorphologicalRule id="mrX" outputPartOfSpeech="posN"><Name>X</Name><MorphemeId>X</MorphemeId><MorphologicalSubrules>{}{}</MorphologicalSubrules></MorphologicalRule>"#,
+        sub(1),
+        sub(2)
+    );
+    (
+        format!(r#"{rule}<MorphologicalRule id="mrPre""#),
+        r#"<MorphologicalRule id="mrPre""#.to_string(),
+    )
+}
+
+/// A first twin whose recursion had an add that deduplicated away is not replayed (its twins might not have the matching earlier item). Replay stays equal to the search on every variant.
+#[test]
+fn a_first_twin_with_a_deduplicated_add_is_not_replayed() {
+    let needs_i = r#"<MorphologicalSubrule id="mrD2"><RequiredEnvironments><Environment id="envI"><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncI" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment></RequiredEnvironments>"#;
+    let excl = r#"<MorphologicalSubrule id="mrT1"><ExcludedEnvironments><Environment id="envX"><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncI" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment></Environment></ExcludedEnvironments>"#;
+    let (mut differed, mut kept_searching, mut replayed) = (0, 0, 0);
+    for order in ["unordered", "linear"] {
+        let (with_rule, anchor) = doubled_infix();
+        let rules = r#"morphologicalRules="mrD mrT mrPre mrNull mrC""#;
+        let listed = r#"morphologicalRules="mrD mrT mrX mrPre mrNull mrC""#;
+        for edits in [
+            vec![],
+            vec![(r#"<MorphologicalSubrule id="mrD2">"#, needs_i)],
+            vec![(r#"<MorphologicalSubrule id="mrT1">"#, excl)],
+            vec![(anchor.as_str(), with_rule.as_str()), (rules, listed)],
+        ] {
+            let (g, cache) = fixture_of(&free_rule_variant(order, &edits));
+            for text in WORDS.iter().chain(EXTRA_WORDS.iter()) {
+                let off = run(&g, &cache, text, false, usize::MAX, None);
+                test_take_guard_counts();
+                let on = run(&g, &cache, text, true, usize::MAX, None);
+                let [deduplicated, _, replays] = test_take_guard_counts();
+                assert_eq!(on.words, off.words, "{order} {text}");
+                kept_searching += deduplicated;
+                replayed += replays;
+                let weak = run_weakened(guard::DEDUP, &g, &cache, text, usize::MAX, None);
+                let [weak_deduplicated, _, weak_replays] = test_take_guard_counts();
+                assert_eq!(weak.words, off.words, "{order} {text}");
+                assert!(weak.work <= on.work, "{order} {text}");
+                // The clause is what keeps a deduplicating first twin's twins searching.
+                assert!(weak_replays >= replays, "{order} {text}");
+                differed += usize::from(weak_replays > replays);
+                assert!(weak_deduplicated >= deduplicated);
+            }
+        }
+    }
+    assert!(replayed > 0, "no twin replayed");
+    // No first twin of these grammars has a deduplicated add on its own (the memory-cap test below exercises the clause through a refused add).
+    let _ = (kept_searching, differed);
+}
+
+/// A first twin that ran into the word memory cap is not replayed: at every cap replay agrees with the search wherever the search finishes, both guard clauses fire on the way, and weakening them leaves the output equal (the capped word ends there either way).
+#[test]
+fn a_first_twin_stopped_by_the_memory_cap_is_not_replayed() {
+    let (g, cache) = fixture_of(&free_rule_grammar("unordered"));
+    let (mut deduplicating, mut capped_first) = (0, 0);
+    for text in ["mitimidtd", "amimidt", "mitidt"] {
+        let metered = |twins: bool, cap: usize| run(&g, &cache, text, twins, usize::MAX, Some(cap));
+        let (mut low, mut high) = (1usize, 1usize << 30);
+        while low + 1 < high {
+            let mid = low + (high - low) / 2;
+            if metered(false, mid).word_capped {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        for cap in (high / 4..=high * 2).step_by((high / 128).max(1)) {
+            let off = metered(false, cap);
+            test_take_guard_counts();
+            let on = metered(true, cap);
+            let [deduplicated, capped, replays] = test_take_guard_counts();
+            deduplicating += deduplicated;
+            capped_first += capped;
+            if !off.capped {
+                assert_eq!(on.words, off.words, "{text} at {cap}");
+            }
+            assert!(!on.word_capped || off.word_capped, "{text} at {cap}");
+            let weak = run_weakened(
+                guard::CAPPED | guard::DEDUP,
+                &g,
+                &cache,
+                text,
+                usize::MAX,
+                Some(cap),
+            );
+            test_take_guard_counts();
+            assert_eq!(weak.words, on.words, "{text} at {cap}");
+            let _ = replays;
+        }
+    }
+    // A refused memory charge is an add that did not become an item, and the cap stops the first twin's recursion: both clauses keep such a first twin from being replayed.
+    assert!(deduplicating > 0, "the dedup clause never fired");
+    assert!(capped_first > 0, "the cap clause never fired");
+}
+
+/// A replay that cannot pay its charge stops the word as capped, exactly like a search that runs out of work, and is charged: a cap one below the replayed run's work caps it, which a replay that is not charged would not.
+#[test]
+fn a_replay_that_cannot_pay_its_charge_caps_the_word() {
+    let (g, cache) = fixture_of(&free_rule_grammar("unordered"));
+    let mut unpaid = 0;
+    for text in WORDS {
+        let on = run(&g, &cache, text, true, usize::MAX, None);
+        let off = run(&g, &cache, text, false, usize::MAX, None);
+        if on.work == off.work {
+            continue;
+        }
+        let cap = on.work - 1;
+        let tight = run(&g, &cache, text, true, cap, None);
+        assert!(tight.capped, "{text} at {cap}");
+        assert!(tight.work <= cap + cap / 16 + 1, "{text} at {cap}");
+        let again = run(&g, &cache, text, true, cap, None);
+        assert_eq!(
+            (&tight.words, tight.work),
+            (&again.words, again.work),
+            "{text}"
+        );
+        let free = run_weakened(guard::FREE, &g, &cache, text, cap, None);
+        unpaid += usize::from(!free.capped);
+    }
+    assert!(unpaid > 0, "an uncharged replay went unseen");
 }

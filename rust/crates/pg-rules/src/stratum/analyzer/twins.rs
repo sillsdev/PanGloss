@@ -19,9 +19,30 @@ pub(crate) fn test_disable(disabled: bool) {
     DISABLED.with(|value| value.set(disabled));
 }
 
+#[cfg(test)]
 thread_local! {
     static PLANTED: Cell<bool> = const { Cell::new(false) };
+    static WEAKENED: Cell<u8> = const { Cell::new(0) };
+    static REFUSED: Cell<[usize; 3]> = const { Cell::new([0; 3]) };
 }
+
+/// How many first twins each guard clause (`guard` bit order: dedup, capped) has kept from being replayed since the last call, and how many replays ran.
+#[cfg(test)]
+pub(crate) fn test_take_guard_counts() -> [usize; 3] {
+    REFUSED.with(|value| value.replace([0; 3]))
+}
+
+#[cfg(test)]
+pub(crate) fn count_guard(slot: usize) {
+    REFUSED.with(|value| {
+        let mut counts = value.get();
+        counts[slot] += 1;
+        value.set(counts);
+    });
+}
+
+#[cfg(not(test))]
+pub(crate) fn count_guard(_slot: usize) {}
 
 /// Plant a defect for the negative control: every cascade result then counts as a twin of every other.
 #[cfg(test)]
@@ -29,8 +50,41 @@ pub(crate) fn test_plant_twin_defect(planted: bool) {
     PLANTED.with(|value| value.set(planted));
 }
 
+#[cfg(test)]
 fn planted() -> bool {
-    cfg!(test) && PLANTED.with(Cell::get)
+    PLANTED.with(Cell::get)
+}
+
+#[cfg(not(test))]
+fn planted() -> bool {
+    false
+}
+
+/// A clause of the cascade replay's guard, for the tests that weaken one to see the replay go wrong.
+pub(crate) mod guard {
+    /// A first twin whose recursion had an add that deduplicated away is replayed.
+    pub const DEDUP: u8 = 1;
+    /// A first twin whose recursion ran into a cap or a refused memory charge is replayed.
+    pub const CAPPED: u8 = 2;
+    /// A replay is not charged its work units.
+    pub const FREE: u8 = 4;
+}
+
+/// Weaken the guard clauses named by the `guard` bits (none by default).
+#[cfg(test)]
+pub(crate) fn test_weaken_guard(bits: u8) {
+    WEAKENED.with(|value| value.set(bits));
+}
+
+/// Whether guard clause `bit` is weakened; never outside tests.
+#[cfg(test)]
+pub(crate) fn weakened(bit: u8) -> bool {
+    WEAKENED.with(|value| value.get() & bit != 0)
+}
+
+#[cfg(not(test))]
+pub(crate) fn weakened(_bit: u8) -> bool {
+    false
 }
 
 fn disabled() -> bool {
