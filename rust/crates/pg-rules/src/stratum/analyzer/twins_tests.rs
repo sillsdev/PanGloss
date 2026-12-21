@@ -352,3 +352,110 @@ fn an_observed_word_stops_at_twice_the_cap() {
         "no word was stopped by the bound on free work"
     );
 }
+
+const TEMPLATE_BLOCK: &str = r#"<AffixTemplates><AffixTemplate requiredPartsOfSpeech="posN"><Name>tpl</Name>
+<Slot optional="true" morphologicalRules="mrD"><Name>s1</Name></Slot>
+<Slot optional="true" morphologicalRules="mrT"><Name>s2</Name></Slot>
+</AffixTemplate></AffixTemplates>"#;
+
+/// The twin grammar with the doubled suffixes as free rules of the stratum, no template, so twins arise only among the cascade's results.
+fn free_rule_grammar(order: &str) -> String {
+    grammar_variant(&[
+        (TEMPLATE_BLOCK, ""),
+        (
+            r#"morphologicalRules="mrPre mrNull mrC""#,
+            r#"morphologicalRules="mrD mrT mrPre mrNull mrC""#,
+        ),
+        (
+            r#"morphologicalRuleOrder="unordered""#,
+            &format!(r#"morphologicalRuleOrder="{order}""#),
+        ),
+    ])
+}
+
+/// Replay on and off over free rules with same-form allomorphs: identical analyses (every trail's allomorph ids, so every dedup key), order and capped flags, never more work. Returns how many words replayed a twin.
+fn free_rule_differential(order: &str, observed: bool) -> usize {
+    let (g, cache) = fixture_of(&free_rule_grammar(order));
+    let mut replayed = 0;
+    for text in WORDS.iter().chain(EXTRA_WORDS.iter()) {
+        let off = run(&g, &cache, text, false, usize::MAX, None);
+        let stats = crate::stats::StatsCollector::new(&g);
+        let on = if observed {
+            run_observed(&g, &cache, text, true, usize::MAX, None, Some(&stats))
+        } else {
+            run(&g, &cache, text, true, usize::MAX, None)
+        };
+        assert_eq!(on.words, off.words, "{order} {text}");
+        assert_eq!(on.capped, off.capped, "{order} {text}");
+        assert!(
+            on.work <= off.work,
+            "{order} {text}: {} > {}",
+            on.work,
+            off.work
+        );
+        assert!(on.peak <= 1 << 18, "{order} {text}: {}", on.peak);
+        replayed += usize::from(on.work < off.work);
+    }
+    replayed
+}
+
+#[test]
+fn cascade_twins_replay_exactly_and_cost_less_work() {
+    for order in ["unordered", "linear"] {
+        assert!(
+            free_rule_differential(order, false) > 0,
+            "{order}: no cascade twin replayed; the fixture proves nothing"
+        );
+    }
+}
+
+#[test]
+fn an_observed_cascade_searches_its_twins_for_real_at_the_replay_charge() {
+    for order in ["unordered", "linear"] {
+        free_rule_differential(order, true);
+    }
+}
+
+/// Negative control: with a planted defect that treats every result as a twin of the first, the differential comparison must see a difference, so the test above can fail.
+#[test]
+fn a_planted_twin_defect_fails_the_differential_comparison() {
+    // The allomorphs of mrD insert `t` and `dt`, so one rule's results on a word ending in `dt` have different shapes and are not twins.
+    let sub = |n: u8, form: &str| {
+        format!(
+            r#"<MorphologicalSubrule id="mrD{n}"><MorphologicalInput>{ANY}</MorphologicalInput><MorphologicalOutput><CopyFromInput index="stem" /><InsertSegments><PhoneticShape>{form}</PhoneticShape>"#
+        )
+    };
+    let xml = free_rule_grammar("unordered")
+        .replacen(&sub(1, "d"), &sub(1, "t"), 1)
+        .replacen(&sub(2, "d"), &sub(2, "dt"), 1);
+    assert_ne!(xml, free_rule_grammar("unordered"));
+    let (g, cache) = fixture_of(&xml);
+    let mut differed = 0;
+    for text in WORDS.iter().chain(EXTRA_WORDS.iter()) {
+        let off = run(&g, &cache, text, false, usize::MAX, None);
+        super::twins::test_plant_twin_defect(true);
+        let planted = run(&g, &cache, text, true, usize::MAX, None);
+        super::twins::test_plant_twin_defect(false);
+        differed += usize::from(planted.words != off.words);
+    }
+    assert!(differed > 0, "a planted defect went unseen");
+}
+
+/// Capped runs at every step: a cap the search completes under is never made to cap by replay, and the same cap repeats.
+#[test]
+fn cascade_replay_never_caps_a_word_the_search_completes() {
+    let (g, cache) = fixture_of(&free_rule_grammar("unordered"));
+    for text in ["amitd", "mitimidtd"] {
+        let full = run(&g, &cache, text, false, usize::MAX, None);
+        assert!(!full.capped);
+        let step = (full.work / 80).max(1);
+        for cap in (1..=full.work + step).step_by(step) {
+            let off = run(&g, &cache, text, false, cap, None);
+            let on = run(&g, &cache, text, true, cap, None);
+            if !off.capped {
+                assert!(!on.capped, "{text} at {cap}");
+                assert_eq!(on.words, off.words, "{text} at {cap}");
+            }
+        }
+    }
+}

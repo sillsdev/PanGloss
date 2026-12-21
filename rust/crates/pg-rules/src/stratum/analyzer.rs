@@ -450,12 +450,17 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                 )
             };
         let key = |w: &Word| w.dedup_key();
-        let casc = Cascade::new(true, usize::MAX).with_rule_work_owner(
-            self.stats,
-            self.stratum_id,
-            &self.reversed_mrules,
-            crate::stats::Direction::Analysis,
-        );
+        let casc = Cascade::new(true, usize::MAX)
+            .with_rule_work_owner(
+                self.stats,
+                self.stratum_id,
+                &self.reversed_mrules,
+                crate::stats::Direction::Analysis,
+            )
+            .with_twins(twins::CascadeTwins {
+                budget: self.budget,
+                observed: self.observed(),
+            });
         let n = self.reversed_mrules.len();
         let out = match self.order {
             MorphRuleOrder::Linear => {

@@ -19,6 +19,20 @@ pub(crate) fn test_disable(disabled: bool) {
     DISABLED.with(|value| value.set(disabled));
 }
 
+thread_local! {
+    static PLANTED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Plant a defect for the negative control: every cascade result then counts as a twin of every other.
+#[cfg(test)]
+pub(crate) fn test_plant_twin_defect(planted: bool) {
+    PLANTED.with(|value| value.set(planted));
+}
+
+fn planted() -> bool {
+    cfg!(test) && PLANTED.with(Cell::get)
+}
+
 fn disabled() -> bool {
     cfg!(test) && DISABLED.with(Cell::get)
 }
@@ -203,7 +217,7 @@ impl<'b> Twins<'b> {
 /// What to do about one battery word.
 impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
     /// Whether an observer must see every event of the real search.
-    fn observed(&self) -> bool {
+    pub(in crate::stratum) fn observed(&self) -> bool {
         self.stats.is_some()
             || !matches!(self.trace_mode, crate::trace::TraceMode::Off)
             || super::frontier_profile::enabled()
@@ -284,5 +298,83 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
                 true
             }
         }
+    }
+}
+
+/// How a free-rule cascade replays twins: the budget that holds its logs and whether an observer must see every event.
+#[derive(Clone, Copy)]
+pub(crate) struct CascadeTwins<'b> {
+    pub budget: &'b WordBudget,
+    pub observed: bool,
+}
+
+/// What to do about one twin class of a cascade group.
+pub(crate) enum CascadeState {
+    Fresh,
+    Ready {
+        /// The first twin's result trail, the base of what its recursion added.
+        base: Trail,
+        /// What the first twin's recursion put in the accumulator, as a range of its items.
+        items: std::ops::Range<usize>,
+        charge: usize,
+        steps: usize,
+    },
+    Dead,
+}
+
+/// The twin classes among the results of one `apply_rule(i, input)` call.
+///
+/// Results of one call are twins when they differ only in the allomorph ids of their trails' slots (the battery's rule, `DeltaWord::is_twin_of`, taken against the shared input). What the cascade adds below a twin is what it adds below the first twin, under the twin's own trail, so later twins replay the first's items from the accumulator; see exception 5.
+pub(crate) struct CascadeGroup {
+    pub(crate) of: Vec<Option<usize>>,
+    pub(crate) states: Vec<CascadeState>,
+}
+
+impl CascadeTwins<'_> {
+    /// The twin classes of `results`; a class of one is no class, and `None` when nothing is a twin.
+    pub(crate) fn group<T: 'static>(&self, input: &T, results: &[T]) -> Option<CascadeGroup> {
+        use std::any::Any;
+        if results.len() < 2 || disabled() {
+            return None;
+        }
+        let input = (input as &dyn Any).downcast_ref::<Word>()?;
+        let deltas: Vec<Option<crate::battery::DeltaWord>> = results
+            .iter()
+            .map(|r| {
+                (r as &dyn Any)
+                    .downcast_ref::<Word>()
+                    .and_then(|w| crate::battery::DeltaWord::of(w, input))
+            })
+            .collect();
+        let mut by_hash: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
+        let mut classes: Vec<(usize, usize)> = Vec::new();
+        let mut of = vec![None; results.len()];
+        for (at, delta) in deltas.iter().enumerate() {
+            let Some(delta) = delta else { continue };
+            let hash = if planted() { 0 } else { delta.twin_hash() };
+            let candidates = by_hash.entry(hash).or_default();
+            let found = candidates.iter().copied().find(|&class| {
+                deltas[classes[class].0]
+                    .as_ref()
+                    .is_some_and(|first| planted() || delta.is_twin_of(first))
+            });
+            let class = found.unwrap_or_else(|| {
+                classes.push((at, 0));
+                candidates.push(classes.len() - 1);
+                classes.len() - 1
+            });
+            classes[class].1 += 1;
+            of[at] = Some(class);
+        }
+        if classes.iter().all(|&(_, members)| members < 2) {
+            return None;
+        }
+        for class in &mut of {
+            if class.is_some_and(|c| classes[c].1 < 2) {
+                *class = None;
+            }
+        }
+        let states = classes.iter().map(|_| CascadeState::Fresh).collect();
+        Some(CascadeGroup { of, states })
     }
 }
