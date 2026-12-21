@@ -1,6 +1,0 @@
----
-breaking: false
-semantics: false
----
-
-- Add `PanGlossSession` and `PanGlossSessionBuilder` to the browser wasm (`pg-wasm`), `pangloss serve` in a page (`#917`): load one or more `.pgpack` files (`addPack`, with an optional language tag) or HermitCrab XML, plus Hunspell dictionary packs (`addDictionary`: `aff`, `dic`, `.pgdict.json` text, optional word list), spelling marks and a text policy, then answer every service op through `call` and read the `ready` record with `ready()`. A pack with a `SCRN` section screens `suggest` from its serialized cascade layers (`screen-runtime`, no `foma` or compiler in the wasm); a pack without one falls back to parse-and-filter. `callWithCancel(request, cancelView?, onPartial?)` stops a call mid-flight when `cancelView[0]` (an `Int32Array`, over a `SharedArrayBuffer` when another worker sets it) turns non-zero, answering `cancelled`. `PanGlossGrammar` is unchanged. The builder bounds its input (at most 8 grammars and 8 dictionaries, 32 MiB per XML grammar or dictionary, 128 MiB in all) and refuses past a limit with `session_limit_exceeded`, and `build()` builds each pack's screen up front so a cancel can reach every `suggest`. The wasm size budget moves to 1,764,889 bytes brotli for the screen runtime (about +85 KB brotli) and the pack and dictionary loaders.
