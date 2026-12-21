@@ -102,6 +102,18 @@ PanGloss is a build/inference engine, not an authoring UI. FieldWorks or another
 history, baseline selection, publication policy, presentation, and interactive grammar debugging.
 PanGloss returns structured diagnostics and investigation handoffs; it never launches FieldWorks.
 
+**Deployable cache**:
+A reusable result keyed by word form and the grammar, pack or parser that produced it, with no project
+or corpus behind it, that any app (Vern, Paratext, a web app) can reuse. PanGloss owns every one
+(`docs/adr/0027-deployable-tech-lives-in-pangloss.md`); Motif may read one but never keeps its own.
+_Avoid_: corpus analysis, store
+
+**Corpus analysis**:
+What Motif keeps about a linguist's own corpus while a grammar is built: each occurrence's analysis,
+bound to its project, document and the grammar, parser and packs that produced it. It belongs to one
+project and lives in the Motif store (Motif ADR 0024 D10), never in PanGloss.
+_Avoid_: cache, parse cache
+
 ## Software lifecycle model
 
 PanGloss follows the familiar code/build/test/release/runtime model:

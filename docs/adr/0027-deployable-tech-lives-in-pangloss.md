@@ -8,8 +8,9 @@ Owner decision, 2026-12-21. This is a new ADR, not an addendum: it sets a rule a
 [ADR 0024](0024-text-intake-normalization-and-prefiltering.md),
 [ADR 0020](0020-one-spelling-source-per-language.md) and
 [ADR 0022](0022-cost-table-format-and-no-keyboard-logic.md) rather than amending one of them.
-Motif records its side as ADR 0049 in `sillsdev/motif`
-("PanGloss and Motif boundary"); the two ADRs state the same rule.
+Motif records its side as
+[Motif ADR 0049](https://github.com/sillsdev/motif/blob/main/docs/adr/0049-deployable-tech-lives-in-pangloss-and-grammar-building-lives-in-motif.md);
+the two ADRs state the same rule.
 
 ## Context
 
@@ -36,3 +37,7 @@ format live in PanGloss, and apps such as Vern are plumbing and UI only.
 - Motif code that duplicates intake, normalization, classification or spelling logic is
   removed in favour of a PanGloss call.
 - Apps stay thin: no cache, staging, warm-up or user-word format logic in them.
+- Caches split by what they are keyed on. A **deployable cache** (keyed by word form and the
+  grammar, pack or parser, with no project behind it) is always PanGloss's. **Corpus analysis**
+  (one linguist's occurrences bound to a project and document) is Motif's, kept in the Motif
+  store (Motif ADR 0024 D10). See `CONTEXT.md`.
