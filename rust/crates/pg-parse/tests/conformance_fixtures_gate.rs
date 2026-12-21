@@ -39,12 +39,12 @@ const PENDING_REFERENCE_DEFECT_ROWS: &[PendingRow] = &[
     (
         "edge-cases/simultaneous-subrule-genuine-overlap kyyy",
         "[]",
-        "PanGloss#1489",
+        "PanGloss#1544",
     ),
     (
         "edge-cases/simultaneous-subrule-genuine-overlap kyyyyy",
         "[]",
-        "PanGloss#1489",
+        "PanGloss#1544",
     ),
 ];
 
