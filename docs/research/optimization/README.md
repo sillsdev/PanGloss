@@ -29,11 +29,11 @@ The plain screen is far past the owner's target of ten times cheaper than a pars
 | # | Idea | Helps | Expected gain | Size | Issue |
 |---|---|---|---|---|---|
 | 1 | [screen-first-batch](#screen-first-batch): skip the parse of a word the screen says `no` to | corpus runs of `batch` | measured share of parse time in such words: sme 42%, tam 22% (43% with `--template-stage on`), swh 9% | S | #1553 |
-| 2 | [query-one-pass-marks](#query-one-pass-marks): answer every query of a word in one backward and one forward pass | `screen --query`, tam first | guess: 3x at 20 queries, more with more queries | L | none yet |
-| 3 | [screen-guided-parse](#screen-guided-parse): let HermitCrab try only the rules and roots the screen found possible | the main parse, sme first | measured by deleting rules, on 36 words per grammar with a third from the slowest 2%: the median word costs 1.8x less on sme (2.1x with compounding rules), 1.5x on tam and 1.4x on swh, before the cost of finding the rules | L | none yet |
+| 2 | [query-one-pass-marks](#query-one-pass-marks): answer every query of a word in one backward and one forward pass | `screen --query`, tam first | guess: 3x at 20 queries, more with more queries | L | #1555 |
+| 3 | [screen-guided-parse](#screen-guided-parse): let HermitCrab try only the rules and roots the screen found possible | the main parse, sme first | measured by deleting rules, on 36 words per grammar with a third from the slowest 2%: the median word costs 1.8x less on sme (2.1x with compounding rules), 1.5x on tam and 1.4x on swh, before the cost of finding the rules | L | #1556 |
 | 4 | screen precision: turn on required slots in the template stage (#1487 cleared them as sound, still off), add prefix strata, and decide when the stage is on | plain screen, and row 1 on tam | measured: the stage moves 1,182 of 5,000 tam words from `yes` to `no`; no change on swh or sme | M | #1083 |
 | 5 | [required-slot-lookahead-costs](#required-slot-lookahead-costs): do not repeat the required-slot check per template on one form | main parse on grammars with many templates | measured ceiling: 17% of parse instructions on 80 random tam words | S | #66 |
-| 6 | screen start-up on sme | short screen runs, `serve` | measured: about 2.5 s of CPU to build and 1.2 s with a warm layer cache, against 0.2 s to screen 5,000 words; composing layers is 34% of the run and about 40% of it once loading is left out (derived), and the cache does not store the result | M | none yet |
+| 6 | screen start-up on sme | short screen runs, `serve` | measured: about 2.5 s of CPU to build and 1.2 s with a warm layer cache, against 0.2 s to screen 5,000 words; composing layers is 34% of the run and about 40% of it once loading is left out (derived), and the cache does not store the result | M | #1557 |
 | 7 | [one-pass-wildcard-synthesis](#one-pass-wildcard-synthesis) | `stems` | gate: at least 25% on tam | L | #1271 |
 | 8 | narrower marks for environment edits | what a consumer must parse again after a query | measured: the edits that opened #839 and #832 are fixed (79.5% of swh words to 15.4%, 96.3% of tam words to 29.4%). What is left is environments the gate cannot refute from the surface form, mostly those tested on the stem side of the affix (inferred): the median environment query still marks 37% of swh words and 26% of tam words. No design has a measured gain | L | #839, #832 |
 | 9 | repeat the synthesis census, then [recorded-allomorph-replay](#recorded-allomorph-replay) or [synthesis-template-walk-index](#synthesis-template-walk-index) | synthesis (15% of tam work steps, 34% of swh) | unknown until counted again; the old 7% to 13% is out of date | S, then M | #550, #573 |
@@ -61,7 +61,7 @@ The plain screen is far past the owner's target of ten times cheaper than a pars
 |---|---|---|---|---|
 | screen-first-batch | measured (ceiling: words with a screen `no` hold 42% of parse time on sme, 22% on tam, 9% on swh; not built) | a full parse of words the grammar cannot parse | PanGloss #1553 | [entry](#screen-first-batch) |
 | query-one-pass-marks | idea (the read-out exists, #1437; its cost on real grammars is not measured) | one marked chain per query and word in `screen --query` | PanGloss #739 | [entry](#query-one-pass-marks) |
-| screen-guided-parse | measured (by deletion on 36 words per grammar, a third of them from the slowest 2%: median parse cost down 1.80x on sme, 2.10x with compounding rules, 1.54x on tam, 1.44x on swh, read-out cost not included; not built) | rules tried on every form though no reading of the word can use them | none yet (gate: PanGloss #762) | [entry](#screen-guided-parse) |
+| screen-guided-parse | measured (by deletion on 36 words per grammar, a third of them from the slowest 2%: median parse cost down 1.80x on sme, 2.10x with compounding rules, 1.54x on tam, 1.44x on swh, read-out cost not included; not built) | rules tried on every form though no reading of the word can use them | PanGloss #1556 (gate: PanGloss #762) | [entry](#screen-guided-parse) |
 | screen-fused-last-layer | landed (#1184, merged 2026-12-11) | the pre-image of the layer next to the top, built for every word | PR #1184 | [list](#landed-screen-work-2026-12) |
 | screen-identity-early-yes | landed (#1223, merged 2026-12-12) | passes run after a `yes` is already certain (Amharic) | PanGloss #1137 | [list](#landed-screen-work-2026-12) |
 | query-shared-tables | landed (#1475, merged 2026-12-18) | plain tables rebuilt for every query | PanGloss #739 | [list](#landed-screen-work-2026-12) |
@@ -344,7 +344,7 @@ Fields: Status; Blowup; Mechanism; Where; Gain; Parity; Memo/cache; Prior art; I
 - **Parity risk:** none for parses. Answers must equal the per-query chains. A cap hit in the shared passes makes every query of that word `undecided`, so fall back to the chains there. Compound-rule queries run on a different root set and stay on their own stack. Gate: equality with the chains on random stacks and on the three lane grammars, plus one planted mutation.
 - **Memo/cache?** no. Both passes belong to one word.
 - **Prior art:** forward-backward computation of arc posteriors on lattices, with "possible or not" in place of a probability. No published measurement of it on a cascade of transducers was found.
-- **Issues:** none yet. It replaces the remaining ideas of PanGloss #739 (closed).
+- **Issues:** PanGloss #1555. It replaces the remaining ideas of PanGloss #739 (closed).
 - **Next step:** experiment 1 of [Next to optimize](#next-to-optimize-2026-12-21).
 
 ### screen-guided-parse
@@ -356,7 +356,7 @@ Fields: Status; Blowup; Mechanism; Where; Gain; Parity; Memo/cache; Prior art; I
 - **Parity risk:** the readings were the same on all 108 words, and again on the 36 sme words with compounding rules removed. A rule may be dropped only if no reading can use it. ADR 0017 takes that as its premise for every root and rule, but its conformance gate compares morpheme sets, and a compounding rule is not a morpheme. #762 (open) records that the compound marks are checked together and not rule by rule, so the compounding part of the gain waits for a per-rule check against HermitCrab. Fallback: a word whose read-out is `undecided`, stopped, incomplete or holds a tag the grouping cannot resolve is parsed with no filter, and so is every word when the screen build is refused. Checks that read a rule without applying it (blocking, disjunctive allomorphs) must still see the full grammar; in a first trial, deleting every affix of a required slot added a reading for 3 words, so filter the rules and never edit the grammar.
 - **Memo/cache?** no.
 - **Prior art:** Matsuzaki, Miyao and Tsujii 2007 filter an HPSG parser with a context-free approximation and report about a six-fold gain; Kiefer, Krieger, Carroll and Malouf 1999 use exact rule filters. No published case of a finite-state approximation guiding a rule un-application search was found.
-- **Issues:** none yet.
+- **Issues:** PanGloss #1556.
 - **Next step:** experiment 2 of [Next to optimize](#next-to-optimize-2026-12-21).
 
 ### landed-screen-work-2026-12
