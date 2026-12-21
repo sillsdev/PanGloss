@@ -17,7 +17,8 @@ on the rule built from the stem MSA of an entry whose form is affix-typed, in an
 only shape FieldWorks produces. It still designates every other clitic by a stratum named "Clitics",
 which this fixture's default-path rule (mrDefaultClitic) also covers, and it never writes
 `isCliticRule="false"` (mrNotClitic) or `isCliticRule="true"` on an arbitrary rule such as mrEnc. So the
-fixture stays staged: its grammar is not producible as written, and the suite's `clitic-rule-designation`
-does not restore the attribute (see `conformance/docs/engine-only-fixture-retirement.md`).
+fixture stays staged: its grammar is not producible as written. The suite's `clitic-rule-designation`
+carries `isCliticRule="true"` on one rule only (`mrCl`, cell `isclitic`), the shape FieldWorks writes
+(see `conformance/docs/engine-only-fixture-retirement.md`).
 
 Oracle: founding-oracle machine-commit=a2f80e28debaffda8a65b3b11875c80479768bc7 verified-date=2026-10-15
