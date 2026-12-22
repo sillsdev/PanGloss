@@ -332,8 +332,7 @@ function Prune-SeedTarget {
         foreach ($h in $unclassified) {
             if ($keepHashes.Add($h)) { $worklist.Enqueue($h) }
         }
-        # Only the used list sees a unit superseded by a new profile, toolchain or dependency version: its key changed, so it stays the newest of its old one.
-        # A profile directory the list names no unit of was not listed, so it keeps the newest of each key.
+        # A new profile, toolchain or dependency version changes the key, so only the used list supersedes it.
         $byUse = $null -ne $used -and $used.Hashes.Overlaps($allFpHashes)
         foreach ($items in $groups.Values) {
             if ($byUse) {
@@ -723,8 +722,7 @@ function Write-SeedUsedUnits {
     $hashes = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     # The module is cargo::core::compiler::fingerprint before cargo 1.9x and cargo::compiler::fingerprint after.
     $env:CARGO_LOG = 'cargo::compiler::fingerprint=debug,cargo::core::compiler::fingerprint=debug'
-    # pg.ps1 skips clippy on a warm or fresh tree, and this pass's tree is always fresh: clippy's units would be missing
-    # from the list and pruned.
+    # pg.ps1 skips clippy on a warm or fresh tree, which would leave clippy's units unlisted and pruned.
     $env:PANGLOSS_WARM = 'off'
     $env:PANGLOSS_FRESH_PROBE = 'off'
     try {
