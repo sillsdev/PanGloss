@@ -1132,7 +1132,7 @@ if ($Affected) {
         if ($useNextest) {
             $ExtraArgs = @($ExtraArgs) + @('-E', (($affScope.Changed | ForEach-Object { "rdeps($_)" }) -join ' | '))
             $doctestScoped = $true
-            $doctestPackages = @($wsPackages | Where-Object { $affScope.Closure -contains $_.Name -and $_.HasLib } | ForEach-Object { $_.Name })
+            $doctestPackages = @($wsPackages | Where-Object { $affScope.Closure -contains $_.Name -and $_.HasDoctests } | ForEach-Object { $_.Name })
         } else {
             Write-Host '[pg] -Affected needs nextest; running the full suite.' -ForegroundColor Yellow
         }
@@ -1456,7 +1456,7 @@ try {
                 if ($null -eq $docArgs) {
                     $skipDoc = $true
                     $scoped = (Get-ExplicitPackageNames -Package $Package -ExtraArgs $ExtraArgs) -join ', '
-                    Write-Host "[pg] doctests skipped: $scoped has no library target, so there are no doctests to run." -ForegroundColor DarkGray
+                    Write-Host "[pg] doctests skipped: $scoped has no library with doctests, so there are none to run." -ForegroundColor DarkGray
                 }
             }
             if (-not $skipDoc) {

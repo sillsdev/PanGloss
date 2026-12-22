@@ -8,6 +8,8 @@ autotests = false
 
 [lib]
 name = "pangloss_ffi"
+# No doc examples, and building for them relinks the library under the names the test build uses.
+doctest = false
 # cdylib for P/Invoke from net48; rlib so hc integration tests can link it too.
 crate-type = ["cdylib", "rlib"]
 

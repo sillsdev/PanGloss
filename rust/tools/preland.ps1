@@ -331,6 +331,8 @@ $script:PrelandToolTestRoots = @(
     'docs/development/', 'docs/preland.md', 'docs/research/optimization/README.md',
     'rust/Cargo.toml', 'rust/Cargo.lock', 'rust/rust-toolchain.toml',
     'rust/crates/pg-analyzer/tests/wordmaker_parity.rs',
+    # doctest-off reads the sources of every library with doctest = false.
+    'rust/crates/pg-ffi/src/',
     'conformance.commit', 'conformance', 'conformance/', 'machine', 'machine/'
 )
 # test-harness-consolidation reads each crate's manifest and tests/ tree.
