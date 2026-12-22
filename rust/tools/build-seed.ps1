@@ -184,12 +184,12 @@ function Convert-UInt64ToLeHex {
 $script:SeedUsedFile = '.pg-seed-used'
 
 function Get-SeedUsedUnits {
-    <# The unit hashes the producer's last listing pass asked cargo for, and when it was written; $null without one. #>
+    <# The <profile dir>/<hash> units the producer's last listing pass asked cargo for, and when it was written; $null without one. #>
     param([Parameter(Mandatory)][string]$TargetPath)
     $path = Join-Path $TargetPath $script:SeedUsedFile
     if (-not [IO.File]::Exists($path)) { return $null }
-    $hashes = [System.Collections.Generic.HashSet[string]]::new([string[]]@([IO.File]::ReadAllLines($path)), [StringComparer]::Ordinal)
-    return [PSCustomObject]@{ Hashes = $hashes; Ticks = [IO.File]::GetLastWriteTimeUtc($path).Ticks }
+    $units = [System.Collections.Generic.HashSet[string]]::new([string[]]@([IO.File]::ReadAllLines($path)), [StringComparer]::Ordinal)
+    return [PSCustomObject]@{ Units = $units; Ticks = [IO.File]::GetLastWriteTimeUtc($path).Ticks }
 }
 
 # Prunes dead incremental/ dirs and superseded hashed deps/+.fingerprint/ entries in a seed target, keeping the transitive deps and build/ closures of the units the producer used (else of the newest per unit).
@@ -233,6 +233,7 @@ function Prune-SeedTarget {
         $fpHashesByMarker = @{}
         $depMarkersByHash = @{}
         $groups = @{}
+        $hashesByName = @{}
 
         foreach ($entry in [IO.Directory]::EnumerateDirectories($fpDir)) {
             $name = [IO.Path]::GetFileName($entry)
@@ -307,7 +308,7 @@ function Prune-SeedTarget {
                         (Get-JsonRawPropertyText -Element $root -Name 'rustflags'), `
                         (Get-JsonRawPropertyText -Element $root -Name 'config'), `
                         (Get-JsonRawPropertyText -Element $root -Name 'compile_kind')
-                    $dirCandidates.Add([PSCustomObject]@{ Key = $key; Ticks = $ticks; Hash = $hash })
+                    $dirCandidates.Add([PSCustomObject]@{ Key = $key; Name = "$pkg/$unit"; Ticks = $ticks; Hash = $hash })
                 } catch {
                     $dirCorrupt = $true
                 } finally {
@@ -324,6 +325,8 @@ function Prune-SeedTarget {
                     $groups[$cand.Key] = [System.Collections.Generic.List[object]]::new()
                 }
                 $groups[$cand.Key].Add([PSCustomObject]@{ Ticks = $cand.Ticks; Hash = $cand.Hash })
+                if (-not $hashesByName.ContainsKey($cand.Name)) { $hashesByName[$cand.Name] = [System.Collections.Generic.List[string]]::new() }
+                $hashesByName[$cand.Name].Add($cand.Hash)
             }
         }
 
@@ -333,11 +336,21 @@ function Prune-SeedTarget {
             if ($keepHashes.Add($h)) { $worklist.Enqueue($h) }
         }
         # A new profile, toolchain or dependency version changes the key, so only the used list supersedes it.
-        $byUse = $null -ne $used -and $used.Hashes.Overlaps($allFpHashes)
+        $byUse = $false
+        if ($null -ne $used) {
+            $unitDir = $label.Replace('\', '/')
+            # Counted by unit name, not key: an old generation doubles the keys but adds no name, while a partial log misses names.
+            $covered = 0
+            foreach ($hashes in $hashesByName.Values) {
+                foreach ($h in $hashes) { if ($used.Units.Contains("$unitDir/$h")) { $covered++; break } }
+            }
+            $byUse = $covered -gt 0 -and $covered * 2 -ge $hashesByName.Count
+            if (-not $byUse) { Write-Host "[build-seed] prune ${unitDir}: the used list covers $covered of $($hashesByName.Count) unit names, so the newest of each unit is kept" }
+        }
         foreach ($items in $groups.Values) {
             if ($byUse) {
                 foreach ($cand in $items) {
-                    if (($used.Hashes.Contains($cand.Hash) -or $cand.Ticks -gt $used.Ticks) -and $keepHashes.Add($cand.Hash)) { $worklist.Enqueue($cand.Hash) }
+                    if (($used.Units.Contains("$unitDir/$($cand.Hash)") -or $cand.Ticks -gt $used.Ticks) -and $keepHashes.Add($cand.Hash)) { $worklist.Enqueue($cand.Hash) }
                 }
                 continue
             }
@@ -714,12 +727,19 @@ function Write-SeedUsedUnits {
     <#
       .DESCRIPTION
       Runs the producer's modes again, now that everything is built, with cargo logging each unit it checks, and writes
-      their hashes to rust/target for the prune. A second pass because CARGO_LOG set on a compiling pass would enter
-      sccache's key. Returns a summary line; on any failure no list is left and the prune keeps the newest of each unit.
+      their <profile dir>/<hash> to rust/target for the prune. A second pass because CARGO_LOG set on a compiling pass
+      would enter sccache's key. Runs only -CompileOnly lines, so it never runs a test. Returns a summary line; on any
+      failure no list is left and the prune keeps the newest of each unit.
     #>
     param([string]$Root, [string[]]$Modes)
     $target = Join-Path $Root 'rust/target'
-    $hashes = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($m in $Modes) {
+        if (@($m -split '\s+') -notcontains '-CompileOnly') {
+            return "build seed: used-unit list NOT written (mode line '$m' has no -CompileOnly, so running it again could run tests); the prune keeps the newest of each unit"
+        }
+    }
+    $units = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $callers = @{ CARGO_LOG = $env:CARGO_LOG; PANGLOSS_WARM = $env:PANGLOSS_WARM; PANGLOSS_FRESH_PROBE = $env:PANGLOSS_FRESH_PROBE }
     # The module is cargo::core::compiler::fingerprint before cargo 1.9x and cargo::compiler::fingerprint after.
     $env:CARGO_LOG = 'cargo::compiler::fingerprint=debug,cargo::core::compiler::fingerprint=debug'
     # pg.ps1 skips clippy on a warm or fresh tree, which would leave clippy's units unlisted and pruned.
@@ -731,7 +751,7 @@ function Write-SeedUsedUnits {
             $tail = [System.Collections.Generic.Queue[string]]::new()
             & pwsh -NoProfile -File (Join-Path $Root 'rust/tools/pg.ps1') @args *>&1 | ForEach-Object {
                 $line = "$_"
-                if ($line -match 'fingerprint at: .*[\\/]\.fingerprint[\\/][^\\/]+-([0-9a-f]{16})[\\/]') { $null = $hashes.Add($Matches[1]) }
+                if ($line -match 'fingerprint at: .*?[\\/]rust[\\/]target[\\/](.+)[\\/]\.fingerprint[\\/][^\\/]+-([0-9a-f]{16})[\\/]') { $null = $units.Add("$($Matches[1].Replace('\', '/'))/$($Matches[2])") }
                 elseif ($line -notmatch 'compiler::fingerprint') { $tail.Enqueue($line); if ($tail.Count -gt 40) { $null = $tail.Dequeue() } }
             }
             if ($LASTEXITCODE -ne 0) {
@@ -740,13 +760,14 @@ function Write-SeedUsedUnits {
             }
         }
     } finally {
-        $env:CARGO_LOG = $null
-        $env:PANGLOSS_WARM = $null
-        $env:PANGLOSS_FRESH_PROBE = $null
+        foreach ($name in $callers.Keys) { [Environment]::SetEnvironmentVariable($name, $callers[$name]) }
     }
-    if ($hashes.Count -eq 0) { return 'build seed: used-unit list NOT written (cargo logged no unit); the prune keeps the newest of each unit' }
-    [IO.File]::WriteAllLines((Join-Path $target $script:SeedUsedFile), [string[]]@($hashes))
-    return "build seed: listed $($hashes.Count) units in use"
+    if ($units.Count -eq 0) { return 'build seed: used-unit list NOT written (cargo logged no unit); the prune keeps the newest of each unit' }
+    # Renamed into place, so a killed or disk-full write never leaves a partial list to prune by.
+    $list = Join-Path $target $script:SeedUsedFile
+    [IO.File]::WriteAllLines("$list.tmp", [string[]]@($units))
+    [IO.File]::Move("$list.tmp", $list, $true)
+    return "build seed: listed $($units.Count) units in use"
 }
 
 function Invoke-BuildSeedProduce {

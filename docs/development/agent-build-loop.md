@@ -172,10 +172,12 @@ nothing compiled in 18.4 s (see the PR for the end-to-end run).
   target names no worktree path; a failed mode saves nothing. `-Action save` alone snapshots an existing build.
   `pg.ps1 -Mode test -CompileOnly` builds the test binaries and runs nothing.
 - Which copies are kept: after its builds, `produce` runs each mode a second time (nothing left to compile) with cargo
-  logging every unit it checks, and writes their hashes to `rust/target/.pg-seed-used`. Both prunes then keep those
-  units, whatever they depend on, and anything built after the list, so a copy from an old profile, toolchain or
-  dependency version goes. Without a list, or in a profile directory the list names nothing of, the newest copy of each
-  unit is kept instead. A unit no line of `build-seed-modes.txt` builds is therefore not carried into the seed.
+  logging every unit it checks, and writes each one's profile directory and hash to `rust/target/.pg-seed-used`. Both
+  prunes then keep those units, whatever they depend on, and anything built after the list, so a copy from an old
+  profile, toolchain or dependency version goes. Without a list, or in a profile directory where it covers fewer than
+  half of the unit names, the newest copy of each unit is kept instead, and the prune says so. A unit no line of
+  `build-seed-modes.txt` builds is therefore not carried into the seed. The second pass runs only `-CompileOnly` lines;
+  any other line means no list is written.
 - Live prune: after a save, `produce` prunes `seed-main`'s own `rust/target` with the snapshot's rules, printing counts,
   sizes and the largest groups before it removes anything. It takes cargo's locks on each profile directory and skips
   if a build holds one. A failed prune is printed and leaves the run and the seed as they were.
