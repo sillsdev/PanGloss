@@ -163,7 +163,7 @@ pub struct ScreenCounts {
     pub no: u64,
     pub undecided: u64,
     /// Words the text policy calls non-words; only with a `casePolicy`, and absent when there are none.
-    #[serde(skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub ignored: u64,
 }
 

@@ -6652,6 +6652,18 @@
           "additionalProperties": false,
           "description": "A `screen` request: the wordforms, and queries to answer beside each one's outcome.",
           "properties": {
+            "casePolicy": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/CasePolicy"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Screen as `check` under this policy reads a word: the session's text policy (normalization, equivalences, non-word rules) and, for `written-then-lower`, the lowercase form of a word the written one does not settle. Absent: the words are screened exactly as written and no text policy applies."
+            },
             "grammarId": {
               "default": null,
               "description": "Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.",
@@ -7103,6 +7115,12 @@
     "ScreenCounts": {
       "description": "Rows per outcome.",
       "properties": {
+        "ignored": {
+          "description": "Words the text policy calls non-words; only with a `casePolicy`, and absent when there are none.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "no": {
           "format": "uint64",
           "minimum": 0,
@@ -7187,6 +7205,17 @@
             "null"
           ]
         },
+        "form": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CaseForm"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "With a request's `casePolicy`, on a row that is not ruled out: which form of the word the row's answer is from."
+        },
         "index": {
           "format": "uint",
           "minimum": 0,
@@ -7211,6 +7240,17 @@
             "string",
             "null"
           ]
+        },
+        "ruleId": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/NonWordRuleId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For `ignored`: the non-word rule id that matched."
         },
         "type": {
           "type": "string"
@@ -9264,12 +9304,21 @@
     },
     "Verdict": {
       "description": "One wordform's outcome.",
-      "enum": [
-        "yes",
-        "no",
-        "undecided"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "yes",
+            "no",
+            "undecided"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "ignored",
+          "description": "The text policy calls the wordform a non-word, so it was not screened; only a request that names a `casePolicy` gets it.",
+          "type": "string"
+        }
+      ]
     },
     "Word": {
       "description": "One word, in the coordinates the request asked for.",
