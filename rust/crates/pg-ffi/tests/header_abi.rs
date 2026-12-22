@@ -28,15 +28,18 @@ fn built_from_these_sources(library: &[u8]) -> bool {
     library.windows(stamp.len()).any(|window| window == stamp)
 }
 
-/// The directory holding the pg-ffi library Cargo built for this test run; a missing or older one fails.
-fn library_dir() -> PathBuf {
-    let profile = target_profile();
-    let file = format!(
+fn library_file_name() -> String {
+    format!(
         "{}pangloss_ffi{}",
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_SUFFIX
-    );
-    let dir = [profile.join("deps"), profile]
+    )
+}
+
+/// The directory under `profile` holding the pg-ffi library of this test run; a missing or older one fails.
+fn library_dir_under(profile: &Path) -> PathBuf {
+    let file = library_file_name();
+    let dir = [profile.join("deps"), profile.to_path_buf()]
         .into_iter()
         .find(|dir| dir.join(&file).is_file())
         .unwrap_or_else(|| panic!("the test build left no {file} next to this test executable"));
@@ -77,7 +80,7 @@ impl Drop for ScratchDir {
 
 fn compile_and_run(source: &str, cpp: bool, scratch: &Path) {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let target = library_dir();
+    let target = library_dir_under(&target_profile());
     let stem = if cpp {
         "pangloss_header_cpp"
     } else {
@@ -160,6 +163,15 @@ fn a_library_without_this_builds_stamp_is_refused() {
     ));
     let carried = [b"\0before".as_slice(), pg_service::ENGINE_BUILD.as_bytes()].concat();
     assert!(built_from_these_sources(&carried));
+}
+
+#[test]
+#[should_panic(expected = "is not from this build")]
+fn a_stale_library_in_the_target_directory_is_refused() {
+    let scratch = ScratchDir::new(&std::env::temp_dir());
+    let stale = scratch.0.join(library_file_name());
+    std::fs::write(stale, b"pangloss/0.0.0+an-earlier-build").unwrap();
+    library_dir_under(&scratch.0);
 }
 
 #[test]
