@@ -33,12 +33,13 @@ $script:HolderReadyGuardMs = 900000
 
 # A child that tries to take a slot and reports the outcome, then releases immediately.
 Set-Content -Path (Join-Path $script:ProbeDir 'probe.ps1') -Encoding UTF8 -Value @'
-param([string]$Common, [string]$Prefix, [int]$Slots, [int]$TimeoutSec, [string]$Pool = 'build')
+param([string]$Common, [string]$Prefix, [int]$Slots, [int]$TimeoutSec, [string]$Pool = 'build', [string]$Verdict)
 . $Common
 $script:BuildSlotMutexPrefix = $Prefix
 $script:RunSlotMutexPrefix = "$Prefix-run-"
 $s = Enter-ResourceSlot -Pool $Pool -MaxConcurrent $Slots -TimeoutSeconds $TimeoutSec
-if ($null -eq $s) { 'DENIED' } else { 'ACQUIRED'; Exit-ResourceSlot -Slot $s }
+if ($null -eq $s) { Set-Content -LiteralPath $Verdict -Value 'DENIED' }
+else { Set-Content -LiteralPath $Verdict -Value 'ACQUIRED'; Exit-ResourceSlot -Slot $s }
 '@
 
 # A child that takes a slot and then sits on it, so the test can kill it mid-hold.
@@ -55,16 +56,22 @@ Start-Sleep -Seconds 180
 
 function Invoke-SlotProbe {
     param([int]$Slots = 1, [int]$TimeoutSec = 2, [string]$Pool = 'build')
-    $out = Join-Path $script:ProbeDir "probe-out-$([guid]::NewGuid().ToString('N')).txt"
-    $p = Start-Process -FilePath 'pwsh' -PassThru -NoNewWindow -RedirectStandardOutput $out `
+    # The child writes its verdict itself: redirected output is copied by this process and can trail the child's exit.
+    $verdict = Join-Path $script:ProbeDir "probe-verdict-$([guid]::NewGuid().ToString('N')).txt"
+    $err = "$verdict.err"
+    $p = Start-Process -FilePath 'pwsh' -PassThru -NoNewWindow -RedirectStandardError $err `
         -ArgumentList @('-NoProfile', '-File', (Join-Path $script:ProbeDir 'probe.ps1'),
-        $script:CommonPath, $script:BuildSlotMutexPrefix, "$Slots", "$TimeoutSec", $Pool)
+        $script:CommonPath, $script:BuildSlotMutexPrefix, "$Slots", "$TimeoutSec", $Pool, $verdict)
     # Hang guard only: pwsh start-up plus dot-sourcing _common.ps1 takes minutes on a loaded machine, so this is generous and names what hung.
     if (-not $p.WaitForExit($script:ProbeHangGuardMs)) {
         Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
         throw "slot probe (pool=$Pool slots=$Slots timeout=${TimeoutSec}s pid=$($p.Id)) did not finish within $($script:ProbeHangGuardMs / 1000)s"
     }
-    return ((Get-Content $out -Raw) -split "`n" | Where-Object { $_ -match 'ACQUIRED|DENIED' } | Select-Object -First 1).Trim()
+    if (-not (Test-Path -LiteralPath $verdict)) {
+        $p.WaitForExit()
+        throw "slot probe (pool=$Pool slots=$Slots) exited $($p.ExitCode) with no verdict: $(Get-Content -LiteralPath $err -Raw -ErrorAction SilentlyContinue)"
+    }
+    return (Get-Content -LiteralPath $verdict -Raw).Trim()
 }
 
 function Start-SlotHolder {
