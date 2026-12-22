@@ -28,6 +28,7 @@ $script:PrelandKeyEnvIgnored = @(
     'CARGO_BUILD_JOBS'                                               # parallelism, chosen from the load
     'CARGO_TERM_COLOR', 'DOTNET_NOLOGO', 'DOTNET_CLI_TELEMETRY_OPTOUT', 'DOTNET_SKIP_FIRST_TIME_EXPERIENCE'    # console and telemetry
     'SCCACHE_IDLE_TIMEOUT'                                           # how long the compiler cache server lives
+    'PANGLOSS_TEST_TMP_WAIT_SECONDS'                                 # how long to wait for RAM before stopping
 )
 
 function Get-PrelandKeyEnvironment {

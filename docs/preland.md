@@ -34,7 +34,8 @@ A conformance run needs .NET for the C# driver. `DOTNET_ROOT` is used when set, 
 
 ## Killed is not failed
 
-A step whose child exits 137, or whose compiler was killed, or which was refused for low memory, shows `KILLED`.
+A step whose child exits 137, or whose compiler was killed, or which was refused for low memory or for lack of RAM
+for the test temp root, shows `KILLED`. Passing the temp root's cap is a `FAIL`.
 The run exits 137 (when nothing failed or timed out) and is not a pass.
 
 ## Retries reuse passed steps
