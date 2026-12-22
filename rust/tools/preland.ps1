@@ -1038,7 +1038,7 @@ function Invoke-PrelandDocGate {
       their dependency artifacts. Restores the environment; returns the script's exit code and its output lines.
     #>
     param([string]$GateScript = (Join-Path $PSScriptRoot 'ci-doc-gate.sh'))
-    $names = 'PANGLOSS_DOC_GATE_PROFILE', 'RUSTC_WRAPPER', 'SCCACHE_DIR', 'SCCACHE_CACHE_SIZE', 'SCCACHE_SERVER_PORT', 'SCCACHE_IDLE_TIMEOUT'
+    $names = 'PANGLOSS_DOC_GATE_PROFILE', 'RUSTC_WRAPPER', 'SCCACHE_DIR', 'SCCACHE_CACHE_SIZE', 'SCCACHE_SERVER_PORT', 'SCCACHE_IDLE_TIMEOUT', 'SCCACHE_CLIENT_SIDE'
     $saved = @{}
     foreach ($name in $names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
     $lines = [System.Collections.Generic.List[string]]::new()
@@ -1047,6 +1047,8 @@ function Invoke-PrelandDocGate {
         if ($env:PANGLOSS_SCCACHE -ne 'off') {
             try { $null = Use-Sccache }
             catch { throw "doc gate: sccache setup failed: $($_.Exception.Message) Set PANGLOSS_SCCACHE=off to build uncached on purpose." }
+            # As in the other steps: rustc runs in this run's priority class, not the sccache server's.
+            $env:SCCACHE_CLIENT_SIDE = '1'
         }
         Write-Host "[preland] bash rust/tools/ci-doc-gate.sh (profile $env:PANGLOSS_DOC_GATE_PROFILE, RUSTC_WRAPPER=$env:RUSTC_WRAPPER)" -ForegroundColor Cyan
         & bash $GateScript 2>&1 | ForEach-Object { $s = "$_"; Write-Host $s; $lines.Add($s) }

@@ -42,8 +42,8 @@ Test-Case 'the profile knob adds only --profile to both cargo commands' -LinuxOn
 
 Test-Case 'preland gives the doc gate the test profile and sccache, then restores the environment' -LinuxOnly 'the local test profile and the stub are Linux' {
     $stub = Join-Path $scratch 'gate.sh'
-    Set-Content -LiteralPath $stub -Value "echo profile=`$PANGLOSS_DOC_GATE_PROFILE wrapper=`$RUSTC_WRAPPER; exit 3`n"
-    $before = "$env:PANGLOSS_DOC_GATE_PROFILE|$env:RUSTC_WRAPPER"
+    Set-Content -LiteralPath $stub -Value "echo profile=`$PANGLOSS_DOC_GATE_PROFILE wrapper=`$RUSTC_WRAPPER client=`$SCCACHE_CLIENT_SIDE; exit 3`n"
+    $before = "$env:PANGLOSS_DOC_GATE_PROFILE|$env:RUSTC_WRAPPER|$env:SCCACHE_CLIENT_SIDE"
     $savedCi = $env:GITHUB_ACTIONS
     $savedOverride = $env:PANGLOSS_TEST_PROFILE
     $savedOff = $env:PANGLOSS_SCCACHE
@@ -56,8 +56,8 @@ Test-Case 'preland gives the doc gate the test profile and sccache, then restore
         $env:PANGLOSS_SCCACHE = $savedOff
     }
     Assert-Equal 3 $run.ExitCode
-    Assert-True ($run.Lines[0] -match '^profile=pg-test-local wrapper=.*sccache$') $run.Lines[0]
-    Assert-Equal $before "$env:PANGLOSS_DOC_GATE_PROFILE|$env:RUSTC_WRAPPER"
+    Assert-True ($run.Lines[0] -match '^profile=pg-test-local wrapper=.*sccache client=1$') $run.Lines[0]
+    Assert-Equal $before "$env:PANGLOSS_DOC_GATE_PROFILE|$env:RUSTC_WRAPPER|$env:SCCACHE_CLIENT_SIDE"
 }
 
 Remove-Item -LiteralPath $scratch -Recurse -Force
