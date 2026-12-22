@@ -1,0 +1,17 @@
+# Cases for rust/crates/pg-service/engine-test-files.txt, read by the Rust and the PowerShell side of the rule.
+test rust/crates/pg-cascade/src/screen/tests.rs
+test rust/crates/pg-cascade/src/screen/tests/compose.rs
+test rust/crates/pg-service/src/ops/suggest_tests.rs
+test rust/crates/pg-rules/tests/common/mod.rs
+test rust/crates/pg-fst/benches/walk.rs
+test rust/crates/pg-cli/examples/spellcheck_measure.rs
+product rust/crates/pg-rules/src/lib.rs
+product rust/crates/pg-service/src/screen/tests_magg.rs
+product rust/crates/pg-service/src/test_support.rs
+product rust/crates/pg-service/src/contests.rs
+product rust/crates/pg-foma/src/meter/tests/grammar.xml
+product rust/crates/pg-service/build.rs
+product rust/crates/pg-service/weights/default.toml
+product rust/Cargo.lock
+product rust/tools/wasm-package.sh
+product docs/tests.rs

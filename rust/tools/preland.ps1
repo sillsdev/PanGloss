@@ -240,10 +240,34 @@ $script:PrelandWasmSizeRoots = @(
     'rust/rust-toolchain.toml'
 )
 $script:PrelandWasmSizeBuildArgs = @('-Mode', 'build', '-Package', 'pg-wasm', '--target', 'wasm32-unknown-unknown')
+function Test-EngineTestFile {
+    <# .DESCRIPTION Whether a repository path is test code by pg-service's engine-test-files.txt, the rule build.rs applies. #>
+    param([string]$Path, [string]$RulesPath = (Join-Path $PSScriptRoot '../crates/pg-service/engine-test-files.txt'))
+    if ($Path -cnotmatch '^rust/crates/[^/]+/(?<inside>.+)$') { return $false }
+    $parts = @($Matches.inside -split '/')
+    $name = $parts[-1]
+    $dirs = @($parts | Select-Object -SkipLast 1)
+    $inSrc = $dirs.Count -gt 0 -and $dirs[0] -ceq 'src' -and $name.EndsWith('.rs', [StringComparison]::Ordinal)
+    # No rule file, nothing is known to be a test file.
+    if (-not (Test-Path -LiteralPath $RulesPath -PathType Leaf)) { return $false }
+    foreach ($line in Get-Content -LiteralPath $RulesPath) {
+        $kind, $value = $line -split ' ', 2
+        $hit = switch -CaseSensitive ($kind) {
+            'crate-dir' { $dirs.Count -gt 0 -and $dirs[0] -ceq $value }
+            'src-dir' { $inSrc -and @($dirs | Select-Object -Skip 1) -ccontains $value }
+            'src-name' { $inSrc -and $name -ceq $value }
+            'src-suffix' { $inSrc -and $name.EndsWith($value, [StringComparison]::Ordinal) }
+            default { $false }
+        }
+        if ($hit) { return $true }
+    }
+    return $false
+}
 function Get-PrelandWasmSizeGate {
-    <# .DESCRIPTION Pure: whether wasm-size runs. #>
+    <# .DESCRIPTION Pure: whether wasm-size runs. A changed test file cannot reach the wasm build, so it does not count. #>
     param([string[]]$ChangedPaths, [string]$ForceReason = '')
-    return Get-PrelandGateDecision -ChangedPaths $ChangedPaths -Roots $script:PrelandWasmSizeRoots -ForceReason $ForceReason `
+    $product = @($ChangedPaths | Where-Object { -not (Test-EngineTestFile -Path $_) })
+    return Get-PrelandGateDecision -ChangedPaths $product -Roots $script:PrelandWasmSizeRoots -ForceReason $ForceReason `
         -RootsLabel 'the pg-wasm dependency closure, wasm size/package scripts, or workspace build inputs'
 }
 

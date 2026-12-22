@@ -245,6 +245,7 @@ function Get-TestSourceCrateSpecs {
             'describe_inventory_gate.rs'
             'diagnostic_trace.rs'
             'divergence_catalogue_gate.rs'
+            'engine_inputs_gate.rs'
             'error_documents_cli.rs'
             'export_hc_xml.rs'
             'facts_command.rs'
