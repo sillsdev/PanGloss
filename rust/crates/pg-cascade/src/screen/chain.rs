@@ -459,24 +459,17 @@ impl Screen {
         if len == 1 {
             return self.marked_unit(trace, unit, 0, &m, steps, scratch);
         }
-        let first = unit[0].layer;
         let unit_len = unit.len();
-        // the plain automaton matters to the repeat only where a layer of the unit reads it, and those layers are carriers
-        let reads = unit.iter().any(|p| p.mark.is_some());
+        // One carrier's plain input decides the unit's next one and every later carrier's, so it and `m` decide all that follows; only carriers are in the trace.
+        let read_at = unit.iter().find(|p| p.mark.is_some()).map(|p| p.layer);
         let source = std::sync::Arc::clone(&self.source);
         let u_at = |t: usize| -> Result<Option<&TokenNfa>, Stop> {
-            if reads {
-                trace
-                    .fed_to(
-                        source
-                            .get(first - t * unit_len)
-                            .copied()
-                            .unwrap_or(first - t * unit_len),
-                    )
-                    .map(Some)
-            } else {
-                Ok(None)
-            }
+            let Some(layer) = read_at.map(|l| l - t * unit_len) else {
+                return Ok(None);
+            };
+            trace
+                .fed_to(source.get(layer).copied().unwrap_or(layer))
+                .map(Some)
         };
         let pair_key = |t: usize, m: &TokenNfa| -> Result<u64, Stop> {
             Ok(u_at(t)?.map_or(0, key).rotate_left(1) ^ key(m))
@@ -497,6 +490,8 @@ impl Screen {
             let h = pair_key(t, &nm)?;
             let u = u_at(t)?;
             let hit = match index.get(&h) {
+                #[cfg(test)]
+                _ if self.mutation == Some(super::Mutation::NoMarkedSkip) => None,
                 Some(v) => {
                     let mut found = None;
                     for &i in v {

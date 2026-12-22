@@ -1200,6 +1200,70 @@ mod chain {
     }
 
     #[test]
+    fn a_repeated_unit_headed_by_an_unmarked_layer_skips_and_answers_exactly() {
+        let mut rng = Rng(0x1567_1567_5eed_0005);
+        let (mut maybe, mut no, mut skips) = (0, 0, 0);
+        for inst in 0..200 {
+            let (uni, ls) = instance(&mut rng);
+            let base = ls[0].build(uni);
+            // highest layer of a unit first: unmarked, then 1 to 3 more with at least one marked
+            let len = 2 + rng.below(3) as usize;
+            let unit: Vec<NfaLayer> = (0..len).map(|_| relabel_layer(&mut rng, uni)).collect();
+            let marked: Vec<Option<NfaLayer>> = (0..len)
+                .map(|j| {
+                    (j == 1 || (j > 1 && rng.chance(50))).then(|| relabel_layer(&mut rng, uni))
+                })
+                .collect();
+            let reps = 3 + rng.below(8) as usize;
+            let mut built = vec![base];
+            let mut carriers = Vec::new();
+            for _ in 0..reps {
+                for j in (0..len).rev() {
+                    if let Some(m) = &marked[j] {
+                        carriers.push((built.len(), m));
+                    }
+                    built.push(unit[j].clone());
+                }
+            }
+            let refs: Vec<&dyn Layer> = built.iter().map(|b| b as &dyn Layer).collect();
+            let cl: Vec<CarrierLayers<'_>> = carriers
+                .iter()
+                .map(|&(layer, m)| CarrierLayers {
+                    layer,
+                    marked: m,
+                    sites: None,
+                })
+                .collect();
+            let mut positions = vec![None; built.len()];
+            for &(li, _) in &carriers {
+                positions[li] = Some(li);
+            }
+            let positions: std::sync::Arc<[Option<usize>]> = positions.into();
+            let mut skipping = Screen::with_carriers(&refs, &cl, ScreenCaps::default());
+            let mut every_copy = Screen::with_carriers(&refs, &cl, ScreenCaps::default());
+            every_copy.mutation = Some(Mutation::NoMarkedSkip);
+            let mut plain = Screen::new(&refs, ScreenCaps::default());
+            let depth = skipping.first_carrier().expect("a carrier");
+            for w in words(&mut rng, uni) {
+                let mut trace = plain.trace(&w, depth);
+                trace.by_source(std::sync::Arc::clone(&positions));
+                let want = every_copy.query(&w, &trace);
+                assert_eq!(
+                    skipping.query(&w, &trace),
+                    want,
+                    "instance {inst}, word {w:?}"
+                );
+                maybe += u64::from(want == Screened::Yes);
+                no += u64::from(want == Screened::No);
+            }
+            skips += skipping.stats().cycle_skips;
+            assert_eq!(every_copy.stats().cycle_skips, 0);
+        }
+        assert!(maybe > 500 && no > 500, "{maybe} {no}");
+        assert!(skips > 500, "{skips}");
+    }
+
+    #[test]
     fn a_cap_on_either_automaton_is_undecided_never_no() {
         let t = run(
             60,
