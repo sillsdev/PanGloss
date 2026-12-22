@@ -1,7 +1,7 @@
 //! `stems` through `handle()`: proposals, the preview, and that a stem request leaves the session's answers alone.
 
 use pg_parse::EngineConfig;
-use pg_service::{CallCtx, CancelToken, GrammarSource, LoadReport, Request, Session};
+use pg_service::{CallCtx, CancelToken, GrammarSource, LoadReport, Op, Request, Session};
 use serde_json::{json, Value};
 
 pub(crate) const GUESSING: &str = include_str!("data/stems-guess.xml");
@@ -42,6 +42,23 @@ fn ask_with(session: &Session, op: &str, fields: Value, cancel: &CancelToken) ->
 
 pub(crate) fn ask(session: &Session, op: &str, fields: Value) -> Value {
     ask_with(session, op, fields, &CancelToken::new())
+}
+
+/// A stems request with no reachable deadline, so only work limits can cut it, whatever the load.
+fn ask_without_deadline(session: &Session, mut fields: Value) -> Value {
+    fields["id"] = json!("s");
+    fields["op"] = json!("stems");
+    let mut request = Request::from_value(fields).expect("a valid stems request");
+    let Op::Stems(stems) = &mut request.op else {
+        panic!("expected a stems request");
+    };
+    stems.timeout_ms = Some(365 * 24 * 60 * 60 * 1_000);
+    let cancel = CancelToken::new();
+    let ctx = CallCtx {
+        cancel: &cancel,
+        marks: None,
+    };
+    serde_json::to_value(pg_service::handle(session, request, &ctx)).unwrap()
 }
 
 /// Proposals for one word: the first result of a one-word batch.
@@ -2107,9 +2124,8 @@ fn stems_detail_runs_after_word_bound_and_enforces_server_work_cap() {
             .join(" "),
     );
     let cap_session = session(&cap_xml);
-    let capped = ask(
+    let capped = ask_without_deadline(
         &cap_session,
-        "stems",
         json!({"words": [format!("a{}", "c".repeat(18))], "detail": true, "detailLimit": 1}),
     );
     assert_eq!(
@@ -2171,9 +2187,8 @@ fn stems_detail_runs_after_word_bound_and_enforces_server_work_cap() {
         EngineConfig::cli().with_work_cap(400),
         LoadReport::default(),
     );
-    let srv_bounded = ask(
+    let srv_bounded = ask_without_deadline(
         &small_server,
-        "stems",
         json!({"words": ["dd"], "detail": true, "detailLimit": 1}),
     );
     assert_eq!(
@@ -2233,7 +2248,7 @@ fn stems_detail_runs_after_word_bound_and_enforces_server_work_cap() {
         EngineConfig::cli().with_work_cap(80),
         LoadReport::default(),
     );
-    let mid_res = ask(&tiny_two, "stems", json!({"words": ["dd"], "detail": true}));
+    let mid_res = ask_without_deadline(&tiny_two, json!({"words": ["dd"], "detail": true}));
     let mid_choice = &proposals(&mid_res["results"][0])[0];
     assert_eq!(
         mid_choice["classes"].as_array().unwrap().len(),
