@@ -1264,6 +1264,10 @@ $code = 1
 $hygienePreviousStamp = $env:PANGLOSS_HYGIENE_BUILD_FINGERPRINT
 $runTempRoot = $null
 $previousTmpDir = $null
+$capGuard = $null
+$writtenBefore = $null
+$writeLog = $null
+$oomBefore = $null
 try {
     # Only a compiling run needs it, and the slot is held so no other run of this worktree is mid-compile.
     if (-not $freshTree -and $testProfileChoice.Local -and $Mode -in $script:LocalProfileModes) {
@@ -1386,6 +1390,12 @@ try {
                     $entered = Enter-PgRunTempRoot -UseSccache:$usedSccache
                     $previousTmpDir = $entered.PreviousTmpDir
                     $runTempRoot = $entered.Root
+                    if ($entered.InRam) {
+                        $capGuard = Start-PgTmpCapGuard -Root $runTempRoot
+                        $writeLog = Start-PgTestWriteLog -Root $runTempRoot
+                        $oomBefore = Get-PgOomKills
+                    }
+                    $writtenBefore = Get-PgWriteBytes
                     if ($entered.Blocker) {
                         Write-Host "[pg] $($entered.Blocker.Message)" -ForegroundColor Red
                         $code = $entered.Blocker.Code
@@ -1401,6 +1411,12 @@ try {
                 $entered = Enter-PgRunTempRoot -UseSccache:$usedSccache
                 $previousTmpDir = $entered.PreviousTmpDir
                 $runTempRoot = $entered.Root
+                if ($entered.InRam) {
+                    $capGuard = Start-PgTmpCapGuard -Root $runTempRoot
+                    $writeLog = Start-PgTestWriteLog -Root $runTempRoot
+                    $oomBefore = Get-PgOomKills
+                }
+                $writtenBefore = Get-PgWriteBytes
                 if ($entered.Blocker) {
                     Write-Host "[pg] $($entered.Blocker.Message)" -ForegroundColor Red
                     $code = $entered.Blocker.Code
@@ -1449,6 +1465,27 @@ try {
         }
     }
 } finally {
+    $capState = Stop-PgTmpCapGuard $capGuard
+    if ($capState -and $capState.Exceeded) {
+        Write-Host "[pg] $(Get-PgCapMessage -Peak $capState.Peak -Cap $capState.Cap)" -ForegroundColor Red
+        $code = $script:ExitCodeTestTmpRam
+    }
+    if ($null -ne $oomBefore -and (Get-PgOomKills) -gt $oomBefore) {
+        Write-Host "[pg] the kernel killed $((Get-PgOomKills) - $oomBefore) process(es) of this run for memory. The test temp root is in RAM and counts against the run's memory limit (peak $(Format-PgBytes $capState.Peak)); raise stile run --memory-max or run when the pane holds less." -ForegroundColor Red
+    }
+    $writes = Stop-PgTestWriteLog $writeLog
+    if ($null -ne $writtenBefore -and -not $CompileOnly) {
+        $written = (Get-PgWriteBytes) - $writtenBefore
+        $ramNote = if ($capState) { "; temp root peak $(Format-PgBytes $capState.Peak) in RAM, cap $(Format-PgBytes $capState.Cap)" } else { '' }
+        Write-Host "[pg] test phase wrote $(Format-PgBytes $written) to disk, any compiling included$ramNote" -ForegroundColor DarkGray
+        if ($writes) {
+            Write-Host "[pg] test processes wrote $(Format-PgBytes $writes.Total) to disk" -ForegroundColor DarkGray
+            if ($writes.Total -gt $script:PgDiskWriteWarnBytes) {
+                Write-Host "[pg] WARNING: that is over $(Format-PgBytes $script:PgDiskWriteWarnBytes). Largest: $(($writes.Top | ForEach-Object { "$($_.Test) $(Format-PgBytes $_.Bytes)" }) -join '; ')" -ForegroundColor Yellow
+                if ($env:PANGLOSS_TEST_DISK_STRICT -eq '1' -and $code -eq 0) { $code = $script:ExitCodeTestDiskWrites }
+            }
+        }
+    }
     Remove-PgRunTempRoot -Root $runTempRoot -PreviousTmpDir $previousTmpDir
     if ($HygieneBootstrap) { $env:PANGLOSS_HYGIENE_BUILD_FINGERPRINT = $hygienePreviousStamp }
     Exit-ResourceSlot -Slot $sem

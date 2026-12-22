@@ -561,6 +561,29 @@ function Test-WasmSizePrereqs {
     return [PSCustomObject]@{ Ok = $true; Detail = '' }
 }
 
+function Invoke-PrelandInTestTempRoot {
+    <#
+      .DESCRIPTION
+      Runs -Action with its temp files under the per-run test temp root and prints what it wrote to disk. Returns
+      { Result; Problem }; Problem is set when there was no RAM for the root (-Action did not run) or the cap was passed.
+    #>
+    param([Parameter(Mandatory)][scriptblock]$Action)
+    $entered = Enter-PgRunTempRoot
+    if ($entered.Blocker) { return [PSCustomObject]@{ Result = $null; Problem = $entered.Blocker.Message } }
+    $guard = if ($entered.InRam) { Start-PgTmpCapGuard -Root $entered.Root }
+    $before = Get-PgWriteBytes
+    $state = $null
+    try {
+        $result = & $Action
+    } finally {
+        $state = Stop-PgTmpCapGuard $guard
+        if ($null -ne $before) { Write-Host "[preland] wrote $(Format-PgBytes ((Get-PgWriteBytes) - $before)) to disk$(if ($state) { "; temp root peak $(Format-PgBytes $state.Peak) in RAM" })" -ForegroundColor DarkGray }
+        Remove-PgRunTempRoot -Root $entered.Root -PreviousTmpDir $entered.PreviousTmpDir
+    }
+    $problem = if ($state -and $state.Exceeded) { Get-PgCapMessage -Peak $state.Peak -Cap $state.Cap }
+    return [PSCustomObject]@{ Result = $result; Problem = $problem }
+}
+
 function Get-KnownConformanceDivergences {
     param([Parameter(Mandatory)][string]$Path)
     return @(Get-Content -LiteralPath $Path | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
@@ -704,6 +727,9 @@ function Get-PrelandStopReason {
 }
 
 if ($MyInvocation.InvocationName -eq '.') { return }
+
+# A test run under preland fails, not only warns, when its test processes write too much to disk (see _test-tmp.ps1).
+$env:PANGLOSS_TEST_DISK_STRICT = '1'
 
 Assert-ScriptAndCwdAgreeOnWorktree -ScriptRoot $PSScriptRoot
 $repoRoot = Get-RepoRoot
@@ -1048,14 +1074,21 @@ if (-not $conformanceGate.Run) {
             $verdict = "built, but the build output named no pangloss that exists (resolved: '$pangloss')"
         } else {
             Write-Host "[preland] conformance: pangloss $pangloss (written $((Get-Item -LiteralPath $pangloss).LastWriteTimeUtc.ToString('u'))); driver $($driver.ExePath)" -ForegroundColor Cyan
-            $driverLines = @(& $driver.ExePath --fixtures (Join-Path $repoRoot 'conformance') `
-                    --adapter "$pangloss batch {grammar} {words} --out {output}" --capabilities phonology 2>&1 | ForEach-Object { "$_" })
-            $driverExit = $LASTEXITCODE
-            $driverLines | Where-Object { $_ -notmatch '^\[PASS\]' } | ForEach-Object { Write-Host "  $_" }
-            $known = Get-KnownConformanceDivergences -Path (Join-Path $PSScriptRoot 'known-conformance-divergences.txt')
-            $graded = Get-ConformanceDriverVerdict -Lines $driverLines -ExitCode $driverExit -Known $known
-            if ($graded.Ok) { Add-Result 'conformance' 'PASS' $sw.Elapsed.TotalSeconds "$($conformanceGate.Reason); $($graded.Detail)" (Get-SlotWaitSeconds $build.Lines) }
-            else { $verdict = $graded.Detail }
+            $driverRun = Invoke-PrelandInTestTempRoot -Action {
+                $lines = @(& $driver.ExePath --fixtures (Join-Path $repoRoot 'conformance') `
+                        --adapter "$pangloss batch {grammar} {words} --out {output}" --capabilities phonology 2>&1 | ForEach-Object { "$_" })
+                [PSCustomObject]@{ Lines = $lines; ExitCode = $LASTEXITCODE }
+            }
+            if ($driverRun.Problem) {
+                $verdict = $driverRun.Problem
+            } else {
+                $driverLines = @($driverRun.Result.Lines)
+                $driverLines | Where-Object { $_ -notmatch '^\[PASS\]' } | ForEach-Object { Write-Host "  $_" }
+                $known = Get-KnownConformanceDivergences -Path (Join-Path $PSScriptRoot 'known-conformance-divergences.txt')
+                $graded = Get-ConformanceDriverVerdict -Lines $driverLines -ExitCode $driverRun.Result.ExitCode -Known $known
+                if ($graded.Ok) { Add-Result 'conformance' 'PASS' $sw.Elapsed.TotalSeconds "$($conformanceGate.Reason); $($graded.Detail)" (Get-SlotWaitSeconds $build.Lines) }
+                else { $verdict = $graded.Detail }
+            }
         }
     }
     if ($timeoutVerdict) { Add-Result 'conformance' 'TIMEOUT' $sw.Elapsed.TotalSeconds $timeoutVerdict (Get-SlotWaitSeconds $build.Lines) }
