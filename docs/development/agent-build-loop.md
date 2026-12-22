@@ -171,6 +171,13 @@ nothing compiled in 18.4 s (see the PR for the end-to-end run).
   timestamp per step; admit and slot waits are in the `pg-runs.jsonl` receipt. A seed is saved only from a clean worktree whose HEAD is on `origin/main` and whose
   target names no worktree path; a failed mode saves nothing. `-Action save` alone snapshots an existing build.
   `pg.ps1 -Mode test -CompileOnly` builds the test binaries and runs nothing.
+- Which copies are kept: after its builds, `produce` runs each mode a second time (nothing left to compile) with cargo
+  logging every unit it checks, and writes each one's profile directory and hash to `rust/target/.pg-seed-used`. Both
+  prunes then keep those units, whatever they depend on, and anything built after the list, so a copy from an old
+  profile, toolchain or dependency version goes. Without a list, or in a profile directory where it covers fewer than
+  half of the unit names, the newest copy of each unit is kept instead, and the prune says so. A unit no line of
+  `build-seed-modes.txt` builds is therefore not carried into the seed. The second pass runs only `-CompileOnly` lines;
+  any other line means no list is written.
 - Live prune: after a save, `produce` prunes `seed-main`'s own `rust/target` with the snapshot's rules, printing counts,
   sizes and the largest groups before it removes anything. It takes cargo's locks on each profile directory and skips
   if a build holds one. A failed prune is printed and leaves the run and the seed as they were.
@@ -192,6 +199,7 @@ Each run also appends one JSON line (mode, worktree, HEAD, build-seed result, ad
 ## Fast paths, profiles, and escape hatches
 
 - **Local inner loop (Linux, not CI):** `check`/`quick`/`test`/`corpus-test`/`conformance-test` build with `pg-test-local` (non-incremental, `opt-level = 1`, deps at `3`); `build`/`release`/`doc`/`run` keep their profiles. CI and Windows keep `pg-test-opt`.
+- **No debug info in local tests (#1561):** `pg-test-local` builds with `debug = false`, which keeps relinks small. A panic still names its file and line (`panicked at crates/...:12:5`), and a backtrace still names its functions. When the backtrace frames need line numbers too, set one variable for the run: `CARGO_PROFILE_PG_TEST_LOCAL_DEBUG=line-tables-only pwsh -NoProfile -File rust/tools/pg.ps1 -Mode test -Package <package>` with `RUST_BACKTRACE=1`. It builds separate copies of the workspace crates, so the first such run compiles them again and the default build stays usable afterwards.
 - **Fresh fast path:** before admit, `pg.ps1` probes clippy and the compile-only step with a refusing rustc wrapper; if nothing would compile it skips admit and the build slot (`[pg] fresh: ...`).
 - **Stable path:** with `bwrap`, those modes run cargo with the worktree mounted at `~/.cache/pangloss/stable-worktree`, so sccache hits across worktrees. A path under it in build output means the same path under your worktree.
 - **Warm no-op path (Linux, not CI; `check`/`quick`/`test`):** a stamp in `~/.cache/pangloss/warm` records that this exact tree (git tree plus content hash of dirty and untracked files, toolchain, flags, profile, package) passed rustfmt, comment hygiene, and clippy and had nothing to compile. A repeat run skips those, the probe, and the verbose preflight and goes straight to the test runner, which always runs; cargo still decides freshness, and a changed `deps`/`.fingerprint` write time is a miss. The doctest step is skipped only when the filter is an identifier found in no library path and in no library file with a code fence. An uncontended run/build slot is taken without the holder listing.
