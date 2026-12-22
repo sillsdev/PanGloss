@@ -245,7 +245,7 @@ pub fn describe() -> Value {
         "request": ["id", "op", "word", "traceDetails", "ruleTrace", "ruleCosts", "analyses", "morphSpans", "language", "grammarId"],
         "defaultAnalyses": false,
         "defaultMorphSpans": false,
-        "analyses": "true adds top-level analyses and unavailable members: the readings of a pangloss.parse-analysis row (docs/parse-analysis-format.md), the same values pangloss batch --analyses writes for the word, with no trace tree built. It cannot be combined with traceDetails, ruleTrace or ruleCosts",
+        "analyses": "true adds top-level analyses and unavailable members: the readings of a pangloss.parse-analysis row (docs/parse-analysis-format.md), the values pangloss batch --analyses writes for the word, except that batch takes no lexicon: a root supplied by lexicon is a morph with suppliedEntry and null form and msa. No trace tree is built. It cannot be combined with traceDetails, ruleTrace or ruleCosts",
         "morphSpans": "true, only with analyses, adds each reading's morphSpans exactly as pangloss batch --analyses --morph-spans writes it (null where no sound span exists, with a typed reason per morph)",
         "defaultTraceDetails": false,
         "defaultRuleTrace": false,

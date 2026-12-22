@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::{Morpher, RootAuthority, SuppliedRoot, SuppliedRootOverlay};
+use crate::{Morpher, ParseOptions, ParseRun, RootAuthority, SuppliedRoot, SuppliedRootOverlay};
 use pg_grammar_model::model::{AllomorphOwner, MorphRuleDef, MorphemeOwner};
 
 const PREFIX: &str = "a0000000-0000-4000-8000-000000000001";
@@ -193,6 +193,26 @@ fn affixes_on_a_supplied_root_keep_their_ids_and_order() {
 }
 
 #[test]
+fn affixes_on_a_supplied_root_span_their_own_letters() {
+    let cases: [SpanCase; 6] = [
+        (&[PREFIX], "cee", &[&["c"], &["ee"]]),
+        (&[SUFFIX], "eeb", &[&["ee"], &["b"]]),
+        (&[AROUND], "deed", &[&["d"], &["ee"], &["d"]]),
+        (&[INFIX], "ebe", &[&["b"], &["e", "e"]]),
+        (&[PREFIX, INFIX], "cebe", &[&["c"], &["b"], &["e", "e"]]),
+        (&[PREFIX, SUFFIX], "ceeb", &[&["c"], &["ee"], &["b"]]),
+    ];
+    for (rules, word, expected) in cases {
+        let grammar = Arc::new(affixed(rules));
+        let readings = span_texts(&grammar, vec![supplied(&grammar, "pgl_e", "ee")], word);
+        assert!(!readings.is_empty(), "{word} parses");
+        for reading in readings {
+            assert_eq!(reading, expected, "{word}");
+        }
+    }
+}
+
+#[test]
 fn one_spelling_gives_the_grammar_reading_and_the_supplied_reading() {
     let grammar = Arc::new(affixed(&[SUFFIX]));
     let mut readings: Vec<Vec<Slot>> =
@@ -278,6 +298,8 @@ fn a_compound_names_each_root_by_its_own_identity() {
             "eecc",
             vec![root("pgl_e"), root("pgl_c")],
         ),
+        // One root used twice is one morph.
+        (vec![("pgl_e", "ee")], "eeee", vec![root("pgl_e")]),
     ] {
         let roots = roots
             .into_iter()
@@ -289,6 +311,53 @@ fn a_compound_names_each_root_by_its_own_identity() {
             assert_eq!(slots(&grammar, analysis), expected, "{word}");
         }
     }
+    // A grammar root used twice is one morph too.
+    let analyses = parse(&grammar, Vec::new(), "aaaa");
+    assert!(!analyses.is_empty(), "aaaa parses");
+    for analysis in &analyses {
+        assert_eq!(slots(&grammar, analysis), vec![official.clone()]);
+    }
+}
+
+/// One reading's span texts, one list per morph.
+type MorphTexts = Vec<Vec<String>>;
+
+/// Rules, word and each morph's span texts.
+type SpanCase = (
+    &'static [&'static str],
+    &'static str,
+    &'static [&'static [&'static str]],
+);
+
+fn span_texts(grammar: &Arc<Grammar>, roots: Vec<SuppliedRoot>, word: &str) -> Vec<MorphTexts> {
+    let overlay = SuppliedRootOverlay::build(grammar, roots).expect("supplied roots index");
+    let options = ParseOptions::default().with_morph_spans(true);
+    let (_, reports) = Morpher::new_with_overlay(grammar.clone(), usize::MAX, Arc::new(overlay))
+        .parse_word_run(word, &options, &ParseRun::default());
+    reports
+        .spans
+        .into_iter()
+        .map(|reading| {
+            let reading = reading.expect("the reading has spans");
+            reading
+                .spans
+                .morphemes
+                .iter()
+                .map(|morph| {
+                    morph
+                        .spans
+                        .as_ref()
+                        .expect("the morph has a span")
+                        .iter()
+                        .map(|run| {
+                            let (start, end) = run.offsets.expect("the run has offsets");
+                            reading.surface[start..end].to_string()
+                        })
+                        .collect()
+                })
+                .collect()
+        })
+        .collect()
 }
 
 #[test]
