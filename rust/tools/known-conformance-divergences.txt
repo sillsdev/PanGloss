@@ -139,6 +139,6 @@ edge-cases/partial-inherited-output-target
 # sillsdev/machine#687); the cargo gate lists them in `PENDING_REFERENCE_DEFECT_ROWS`. docs/divergences/144-reference-defects-awaiting-machine-fixes.md.
 edge-cases/underspecified-phoneme-cells-featureless
 
-# edge-cases/simultaneous-subrule-genuine-overlap -- the words `kyyy` and `kyyyyy`: PanGloss parses odd runs of a self-overlapping simultaneous rule as the suite's `intended` rows say (PanGloss#1544,
-# sillsdev/machine#727); hc.dll has no parse. docs/divergences/144-reference-defects-awaiting-machine-fixes.md.
+# edge-cases/simultaneous-subrule-genuine-overlap -- the words with an `intended` row, such as `kyyy`: PanGloss parses runs of a self-overlapping simultaneous rule as those rows say (PanGloss#1544,
+# sillsdev/machine#727), except three words pending on PanGloss#1566; hc.dll does not. docs/divergences/144-reference-defects-awaiting-machine-fixes.md.
 edge-cases/simultaneous-subrule-genuine-overlap

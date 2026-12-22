@@ -706,6 +706,48 @@ mod tests {
         );
     }
 
+    /// A rule writes a `+cons +voice` sound that no letter spells between `k` and `a`, and the suffix `+k` needs it before `a`, so only a closure row past the table stands for it.
+    const RULE_ONLY_SOUND: &str = r#"<HermitCrabInput><Language><Name>Probe</Name>
+<PartsOfSpeech><PartOfSpeech id="posV"><Name>v</Name></PartOfSpeech></PartsOfSpeech>
+<PhonologicalFeatureSystem>
+<SymbolicFeature id="fcons"><Name>cons</Name><Symbols><Symbol id="consP">+</Symbol><Symbol id="consM">-</Symbol></Symbols></SymbolicFeature>
+<SymbolicFeature id="fvoice"><Name>voice</Name><Symbols><Symbol id="voiceP">+</Symbol><Symbol id="voiceM">-</Symbol></Symbols></SymbolicFeature>
+</PhonologicalFeatureSystem>
+<CharacterDefinitionTable id="table1"><Name>Main</Name><SegmentDefinitions>
+<SegmentDefinition id="ck"><Representations><Representation>k</Representation></Representations><FeatureValue feature="fcons" symbolValues="consP" /><FeatureValue feature="fvoice" symbolValues="voiceM" /></SegmentDefinition>
+<SegmentDefinition id="ci"><Representations><Representation>i</Representation></Representations><FeatureValue feature="fcons" symbolValues="consM" /><FeatureValue feature="fvoice" symbolValues="voiceP" /></SegmentDefinition>
+<SegmentDefinition id="cp"><Representations><Representation>p</Representation></Representations><FeatureValue feature="fcons" symbolValues="consM" /><FeatureValue feature="fvoice" symbolValues="voiceM" /></SegmentDefinition>
+<SegmentDefinition id="ca"><Representations><Representation>a</Representation></Representations><FeatureValue feature="fcons" symbolValues="consM" /><FeatureValue feature="fvoice" symbolValues="voiceP" /></SegmentDefinition>
+</SegmentDefinitions><BoundaryDefinitions><BoundaryDefinition id="bPlus"><Representations><Representation>+</Representation></Representations></BoundaryDefinition></BoundaryDefinitions></CharacterDefinitionTable>
+<NaturalClasses>
+<FeatureNaturalClass id="ncAny"><Name>Any</Name></FeatureNaturalClass>
+<FeatureNaturalClass id="ncX"><Name>X</Name><FeatureValue feature="fcons" symbolValues="consP" /><FeatureValue feature="fvoice" symbolValues="voiceP" /></FeatureNaturalClass>
+<FeatureNaturalClass id="ncK"><Name>K</Name><FeatureValue feature="fcons" symbolValues="consP" /><FeatureValue feature="fvoice" symbolValues="voiceM" /></FeatureNaturalClass>
+<FeatureNaturalClass id="ncA"><Name>A</Name><FeatureValue feature="fcons" symbolValues="consM" /><FeatureValue feature="fvoice" symbolValues="voiceP" /></FeatureNaturalClass>
+</NaturalClasses>
+<PhonologicalRuleDefinitions><PhonologicalRule id="prE"><Name>epen</Name><PhoneticInput><PhoneticSequence /></PhoneticInput><PhonologicalSubrules><PhonologicalSubrule>
+<PhoneticOutput><PhoneticSequence><SimpleContext naturalClass="ncX" /></PhoneticSequence></PhoneticOutput>
+<Environment><LeftEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncK" /></PhoneticSequence></PhoneticTemplate></LeftEnvironment><RightEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncA" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment>
+</PhonologicalSubrule></PhonologicalSubrules></PhonologicalRule></PhonologicalRuleDefinitions>
+<Strata><Stratum characterDefinitionTable="table1" morphologicalRuleOrder="unordered" morphologicalRules="mrK" phonologicalRules="prE"><Name>Main</Name>
+<MorphologicalRuleDefinitions><MorphologicalRule id="mrK" requiredPartsOfSpeech="posV" outputPartOfSpeech="posV"><Name>K</Name><MorphologicalSubrules><MorphologicalSubrule id="subK">
+<MorphologicalInput><PhoneticSequence id="stK"><OptionalSegmentSequence min="1" max="-1"><SimpleContext naturalClass="ncAny" /></OptionalSegmentSequence></PhoneticSequence></MorphologicalInput>
+<MorphologicalOutput><CopyFromInput index="stK" /><InsertSegments><PhoneticShape>+k</PhoneticShape></InsertSegments></MorphologicalOutput>
+<RequiredEnvironments><Environment><RightEnvironment><PhoneticTemplate><PhoneticSequence><SimpleContext naturalClass="ncX" /><SimpleContext naturalClass="ncA" /></PhoneticSequence></PhoneticTemplate></RightEnvironment></Environment></RequiredEnvironments>
+</MorphologicalSubrule></MorphologicalSubrules><MorphemeId>K</MorphemeId></MorphologicalRule></MorphologicalRuleDefinitions>
+<LexicalEntries><LexicalEntry id="eR" partOfSpeech="posV"><Allomorphs><Allomorph id="aR"><PhoneticShape>pi</PhoneticShape></Allomorph></Allomorphs><MorphemeId>ROOT</MorphemeId></LexicalEntry></LexicalEntries>
+</Stratum></Strata></Language></HermitCrabInput>"#;
+
+    #[test]
+    fn a_sound_only_a_rule_makes_witnesses_the_environment_that_needs_it() {
+        let g = pg_grammar::load(RULE_ONLY_SOUND).expect("the probe grammar loads");
+        assert!(witness_of(&g, Mutation::None, "pika"));
+        assert!(
+            !witness_of(&g, Mutation::AttestedRowsOnly, "pika"),
+            "no letter's row satisfies the environment"
+        );
+    }
+
     /// The environment as authored, `[C]_s` on both sides, which a root keeps whole: what a gate reading the text instead of the compiled environment would test.
     fn authored_text_env() -> EnvironmentDef {
         let g = grammar_with("/[C]_s", |snapshot| {
