@@ -1,0 +1,2 @@
+- `check` can now answer `other-script` for a dictionary whose language tag names no script (`en`, `ru`): a dictionary's scripts come from its own words (those used by at least 1% of its entries), plus an explicit script subtag (#1527).
+  - A word wholly in another script that was `misspelled` is now `other-script`, so an app that filtered such words itself can stop.

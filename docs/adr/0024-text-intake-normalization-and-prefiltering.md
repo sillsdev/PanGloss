@@ -97,9 +97,9 @@ Per ADR 0021, only **grammars** have a script inventory (grammar character table
 `exemplarCharacters`): rejected grammar tokens are checked for `wrong-script` look-alike repairs,
 `outOfInventoryLetters` (outside-inventory letters in a script the inventory already uses),
 `other-script`, and `foreignLetters` (other-script letters without a unique UTS #39 look-alike).
-**Dictionaries** do **not** carry a script inventory and never receive `wrong-script` fixes or
-`outOfInventoryLetters`; they receive only the BCP 47 script check (`other-script` and
-`foreignLetters`).
+**Dictionaries** do **not** carry a letter inventory and never receive `wrong-script` fixes or
+`outOfInventoryLetters`; they receive only the script check (`other-script` and
+`foreignLetters`), against the scripts of their own words and of an explicit BCP 47 script subtag.
 
 Every reported `at` offset MUST map back to caller-sent coordinates via the Stage 4 offset map
 (never shifted by NFC/NFD normalization or equivalence rewrites) — the same caller-coordinate

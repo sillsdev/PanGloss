@@ -1,10 +1,12 @@
 //! Dictionary packs: Hunspell evidence behind a PanGloss interface; no Spellbook type escapes.
 
 use crate::detect::NgramProfile;
+use crate::script::{LetterScripts, ScriptTally};
 use crate::text::{CaseForm, CasePolicy, SuggestionMethod};
 use spellbook::Dictionary;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use unicode_normalization::UnicodeNormalization;
+use unicode_script::Script;
 
 /// Who a Dictionary pack is: language, source, content hash, version and licence.
 #[derive(Clone, Debug)]
@@ -22,6 +24,8 @@ pub struct DictionaryPack {
     hunspell: Dictionary,
     word_list: BTreeSet<String>,
     pub(crate) ngrams: NgramProfile,
+    script_tally: ScriptTally,
+    scripts: HashSet<Script>,
     pub(crate) max_edit_distance: usize,
 }
 
@@ -58,14 +62,19 @@ impl DictionaryPack {
         let hunspell = Dictionary::new(aff, dic)
             .map_err(|e| format!("Dictionary pack {}: {e}", identity.source_id))?;
         let mut ngrams = NgramProfile::default();
+        let mut script_tally = ScriptTally::default();
+        let mut letters = LetterScripts::new();
         for stem in dic_stems(dic) {
             ngrams.add(&stem);
+            script_tally.add(&mut letters, &stem);
         }
         Ok(Self {
             identity,
             hunspell,
             word_list: BTreeSet::new(),
             ngrams,
+            scripts: script_tally.scripts(),
+            script_tally,
             max_edit_distance: 2,
         })
     }
@@ -82,11 +91,14 @@ impl DictionaryPack {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
+        let mut letters = LetterScripts::new();
         for word in words {
             let word: String = word.into();
             self.ngrams.add(&word);
+            self.script_tally.add(&mut letters, &word);
             self.word_list.insert(word);
         }
+        self.scripts = self.script_tally.scripts();
         self
     }
 
@@ -103,6 +115,11 @@ impl DictionaryPack {
     /// Read-only character trigram profile built from `.dic` stems and word list (or a future optional `#223` profile).
     pub fn ngrams(&self) -> &NgramProfile {
         &self.ngrams
+    }
+
+    /// The scripts at least 1% of the `.dic` stems and word-list entries that have a letter use; empty when none has a letter.
+    pub fn scripts(&self) -> &HashSet<Script> {
+        &self.scripts
     }
 
     /// Whole percent of `word`'s trigrams held by this pack's profile; 0 for forms shorter than [`crate::MIN_NGRAM_CHARS`].

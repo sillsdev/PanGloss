@@ -317,3 +317,18 @@ fn dictionary_wholly_other_script_rejects_mixed_and_empty_sets() {
     assert!(foreign_if_wholly_other_script("\u{fb01}\u{3bb}", &latn).is_none());
     assert!(foreign_if_wholly_other_script("\u{3bb}", &HashSet::new()).is_none());
 }
+
+#[test]
+fn a_counted_script_is_one_the_foreign_word_check_finds_in_the_letter() {
+    // `sole_script` reads the letter and `foreign_if_wholly_other_script` its base: a counted script must never read as other.
+    for c in '\0'..=char::MAX {
+        if let Some(script) = sole_script(c) {
+            let known = HashSet::from([script]);
+            assert!(
+                foreign_if_wholly_other_script(&c.to_string(), &known).is_none(),
+                "U+{:04X}",
+                u32::from(c)
+            );
+        }
+    }
+}
