@@ -76,7 +76,7 @@ and screens the word list before the first row is written. A word is rejected on
 fails to build writes one `warning: --screen-first: ...` line on stderr and every word is parsed.
 
 - `skip`: a rejected word is not parsed. Its row has status `SCREENED`, signature `-` (the signature of
-  a word with no analysis) and `elapsed_ms` 0. `--analyses` writes the same row as a parse that found nothing, and
+  a word with no analysis) and `elapsed_ms` 0. `--analyses` writes the row of a parse that found nothing plus `"screened":true`, which no other row has, and
   `--query-fields` reports `failure` `noParse`. Every other word's row is the row a run without the flag
   writes, elapsed time aside. stderr ends with `SCREENFIRST<TAB>mode=skip<TAB>words=N<TAB>screened=S`.
 - `check`: every word is parsed and the output files are those of a run without the flag. stderr reports
@@ -85,7 +85,8 @@ fails to build writes one `warning: --screen-first: ...` line on stderr and ever
   not 0 the files are written and the run exits 1 with `internal`, naming the first such word. That is a
   screen bug.
 
-`--cache-dir <dir>` (only with `--screen-first`) is the layer cache of `screen --cache-dir`, shared with it.
+`--cache-dir <dir>` (only with `--screen-first`) is the layer cache of `screen --cache-dir`, shared with it
+([screen.md](screen.md)).
 `--threads` threads both the screen and the parse. The screen uses the same default budgets as
 `pangloss screen`.
 

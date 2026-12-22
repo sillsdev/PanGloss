@@ -1128,6 +1128,7 @@ fn run_batch_impl(
                         .as_ref(),
                     query_fields,
                     analysis_facts.as_ref(),
+                    screened,
                 )
                 .map_err(|e| e.to_string())?;
             }
@@ -1324,6 +1325,7 @@ fn run_batch_impl(
                         .as_ref(),
                     query_fields,
                     analysis_facts.as_ref(),
+                    prescreen.skips(i),
                 )
                 .map_err(|e| e.to_string())?;
             }

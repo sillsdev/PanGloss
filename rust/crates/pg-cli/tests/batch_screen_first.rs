@@ -186,7 +186,7 @@ fn a_long_list_gives_the_same_rows_on_one_and_many_threads() {
 }
 
 #[test]
-fn the_analyses_sidecar_is_the_same_with_and_without_the_flag() {
+fn the_analyses_sidecar_marks_screened_rows_and_changes_nothing_else() {
     for threads in ["1", "4"] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.jsonl");
@@ -202,10 +202,21 @@ fn the_analyses_sidecar_is_the_same_with_and_without_the_flag() {
         ok(dir.path(), GRAMMAR, WORDS, &flags);
         let plain = jsonl(&path);
         let mut with = flags.to_vec();
-        with.extend(["--screen-first", "skip"]);
+        with.extend(["--screen-first", "check"]);
         ok(dir.path(), GRAMMAR, WORDS, &with);
         assert_eq!(plain, jsonl(&path));
-        assert_eq!(plain.len(), 7);
+        let mut with = flags.to_vec();
+        with.extend(["--screen-first", "skip"]);
+        let (rows, _) = ok(dir.path(), GRAMMAR, WORDS, &with);
+        let first = jsonl(&path);
+        assert_eq!(first.len(), 7);
+        for ((plain, first), row) in plain.iter().zip(first).zip(&rows) {
+            let mut expected = plain.clone();
+            if row[3] == "SCREENED" {
+                expected["screened"] = serde_json::json!(true);
+            }
+            assert_eq!(expected, first);
+        }
     }
 }
 
