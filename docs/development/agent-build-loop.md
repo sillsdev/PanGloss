@@ -171,6 +171,10 @@ nothing compiled in 18.4 s (see the PR for the end-to-end run).
   timestamp per step; admit and slot waits are in the `pg-runs.jsonl` receipt. A seed is saved only from a clean worktree whose HEAD is on `origin/main` and whose
   target names no worktree path; a failed mode saves nothing. `-Action save` alone snapshots an existing build.
   `pg.ps1 -Mode test -CompileOnly` builds the test binaries and runs nothing.
+- Live prune: after a save, `produce` prunes `seed-main`'s own `rust/target` with the snapshot's rules, printing counts,
+  sizes and the largest groups before it removes anything. It takes cargo's locks on each profile directory and skips
+  if a build holds one. A failed prune is printed and leaves the run and the seed as they were.
+  `build-seed.ps1 -Action prune -DryRun -RepoRoot <seed-main> [-ListFile <path>]` shows the list and removes nothing.
 - Concurrency: a restore marks its seed `IN_USE.<pid>` and eviction skips a marked seed whose process is alive (the cap
   is then exceeded until the next save). The restore checks the copy has the entry count the manifest recorded and
   fails if not, so a seed removed mid-copy is never used short.
