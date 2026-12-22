@@ -561,6 +561,49 @@ function Test-WasmSizePrereqs {
     return [PSCustomObject]@{ Ok = $true; Detail = '' }
 }
 
+function Invoke-PrelandInTestTempRoot {
+    <#
+      .DESCRIPTION
+      Runs one child process with its temp files under a per-run test temp root and prints what was written to disk.
+      TMPDIR is set for that child only: the tool tests run in parallel runspaces that share this process's environment.
+      Returns { Result = { Lines; ExitCode }; Problem }; Problem is set when there was no RAM for the root (the child
+      did not run) or the cap was passed.
+    #>
+    param([Parameter(Mandatory)][string]$FilePath, [string[]]$ArgumentList = @())
+    $entered = Enter-PgRunTempRoot -LeaveProcessEnv
+    if ($entered.Blocker) { return [PSCustomObject]@{ Result = $null; Problem = $entered.Blocker.Message } }
+    $guard = if ($entered.InRam) { Start-PgTmpCapGuard -Root $entered.Root }
+    $before = Get-PgWriteBytes
+    $state = $null
+    try {
+        $exe = $FilePath
+        $argv = $ArgumentList
+        if ($entered.Root) {
+            $exe = 'env'
+            $argv = @("TMPDIR=$($entered.Root)", $FilePath) + $ArgumentList
+        }
+        $lines = @(& $exe @argv 2>&1 | ForEach-Object { "$_" })
+        $result = [PSCustomObject]@{ Lines = $lines; ExitCode = $LASTEXITCODE }
+    } finally {
+        $state = Stop-PgTmpCapGuard $guard
+        if ($null -ne $before) { Write-Host "[preland] preland and the children that ended during this step wrote $(Format-PgBytes ((Get-PgWriteBytes) - $before)) to disk, tool tests running alongside included$(if ($state) { "; temp root peak $(Format-PgBytes $state.Peak) in RAM" })" -ForegroundColor DarkGray }
+        Remove-PgRunTempRoot -Root $entered.Root -PreviousTmpDir $entered.PreviousTmpDir
+    }
+    $problem = if ($state -and $state.Exceeded) { Get-PgCapMessage -Peak $state.Peak -Cap $state.Cap }
+    return [PSCustomObject]@{ Result = $result; Problem = $problem }
+}
+
+function Get-PrelandDriverVerdict {
+    <#
+      .DESCRIPTION
+      The conformance step's verdict for one Invoke-PrelandInTestTempRoot result: a Problem (no RAM, or the temp cap
+      passed) fails whatever the driver printed; otherwise the driver's own lines are graded. Returns { Ok; Detail }.
+    #>
+    param([Parameter(Mandatory)]$DriverRun, [string[]]$Known = @())
+    if ($DriverRun.Problem) { return [PSCustomObject]@{ Ok = $false; Detail = $DriverRun.Problem } }
+    return Get-ConformanceDriverVerdict -Lines @($DriverRun.Result.Lines) -ExitCode $DriverRun.Result.ExitCode -Known $Known
+}
+
 function Get-KnownConformanceDivergences {
     param([Parameter(Mandatory)][string]$Path)
     return @(Get-Content -LiteralPath $Path | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
@@ -704,6 +747,9 @@ function Get-PrelandStopReason {
 }
 
 if ($MyInvocation.InvocationName -eq '.') { return }
+
+# A test run under preland fails, not only warns, when its test processes write too much to disk (see _test-tmp.ps1).
+$env:PANGLOSS_TEST_DISK_STRICT = '1'
 
 Assert-ScriptAndCwdAgreeOnWorktree -ScriptRoot $PSScriptRoot
 $repoRoot = Get-RepoRoot
@@ -1048,12 +1094,11 @@ if (-not $conformanceGate.Run) {
             $verdict = "built, but the build output named no pangloss that exists (resolved: '$pangloss')"
         } else {
             Write-Host "[preland] conformance: pangloss $pangloss (written $((Get-Item -LiteralPath $pangloss).LastWriteTimeUtc.ToString('u'))); driver $($driver.ExePath)" -ForegroundColor Cyan
-            $driverLines = @(& $driver.ExePath --fixtures (Join-Path $repoRoot 'conformance') `
-                    --adapter "$pangloss batch {grammar} {words} --out {output}" --capabilities phonology 2>&1 | ForEach-Object { "$_" })
-            $driverExit = $LASTEXITCODE
-            $driverLines | Where-Object { $_ -notmatch '^\[PASS\]' } | ForEach-Object { Write-Host "  $_" }
+            $driverRun = Invoke-PrelandInTestTempRoot -FilePath $driver.ExePath -ArgumentList @('--fixtures', (Join-Path $repoRoot 'conformance'),
+                '--adapter', "$pangloss batch {grammar} {words} --out {output}", '--capabilities', 'phonology')
+            if ($driverRun.Result) { $driverRun.Result.Lines | Where-Object { $_ -notmatch '^\[PASS\]' } | ForEach-Object { Write-Host "  $_" } }
             $known = Get-KnownConformanceDivergences -Path (Join-Path $PSScriptRoot 'known-conformance-divergences.txt')
-            $graded = Get-ConformanceDriverVerdict -Lines $driverLines -ExitCode $driverExit -Known $known
+            $graded = Get-PrelandDriverVerdict -DriverRun $driverRun -Known $known
             if ($graded.Ok) { Add-Result 'conformance' 'PASS' $sw.Elapsed.TotalSeconds "$($conformanceGate.Reason); $($graded.Detail)" (Get-SlotWaitSeconds $build.Lines) }
             else { $verdict = $graded.Detail }
         }

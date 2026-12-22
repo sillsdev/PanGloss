@@ -1629,6 +1629,8 @@ $script:ExitCodeOracleDivergence = 26
 $script:ExitCodeReleaseArtifactNotExported = 28
 # Clippy (or the type-check under it) failed before tests or a build started; CI's clippy job would fail the same tree.
 $script:ExitCodeLint = 40
+. "$PSScriptRoot\_test-tmp.ps1"
+
 function Remove-StalePgRunTempRoots {
     # Roots left by a run that was killed: the pid in the name no longer exists.
     param([Parameter(Mandatory)][string]$Parent)
@@ -1641,12 +1643,13 @@ function Remove-StalePgRunTempRoots {
 
 function New-PgRunTempRoot {
     # Linux only: tests that make scratch directories under temp_dir() land in one root that Remove-PgRunTempRoot deletes. Returns $null when off.
+    param([switch]$LeaveProcessEnv)
     if (-not $IsLinux -or $env:PANGLOSS_RUN_TMP -eq 'off' -or $env:PG_KEEP_TEST_TEMP -eq '1') { return $null }
     $parent = [System.IO.Path]::GetTempPath().TrimEnd('/')
     Remove-StalePgRunTempRoots -Parent $parent
     $root = Join-Path $parent "pg-run-$PID-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
     New-Item -ItemType Directory -Force -Path $root | Out-Null
-    $env:TMPDIR = $root
+    if (-not $LeaveProcessEnv) { $env:TMPDIR = $root }
     return $root
 }
 
@@ -1657,17 +1660,18 @@ function Resolve-SccacheServerTempDir {
       New-PgRunTempRoot points TMPDIR at `<parent>/pg-run-<pid>-<hex>` and deletes it on exit; a shared sccache
       daemon spawned under it would keep that deleted path and fail every later compile (#1390).
       A path inside any `pg-run-<pid>-<hex>` segment returns its parent outside that segment (or -Fallback when
-      that parent is empty or a filesystem root). Any other path (including empty/whitespace) is returned unchanged.
+      that parent is empty, a filesystem root or the RAM-backed -TmpfsDir). Any other path (including empty/whitespace) is returned unchanged.
     #>
     param(
         [AllowNull()][AllowEmptyString()][string]$Path,
-        [string]$Fallback = $(if ($env:OS -eq 'Windows_NT') { [IO.Path]::GetTempPath() } else { '/tmp' })
+        [string]$Fallback = $(if ($env:OS -eq 'Windows_NT') { [IO.Path]::GetTempPath() } else { '/tmp' }),
+        [string]$TmpfsDir = $(if ($env:PANGLOSS_TEST_TMPFS) { $env:PANGLOSS_TEST_TMPFS } else { '/dev/shm' })
     )
     if ([string]::IsNullOrWhiteSpace($Path)) { return $Path }
     $m = [regex]::Match($Path, '^(.*?)(?:[/\\]|^)pg-run-\d+-[0-9a-fA-F]+(?:[/\\]|$)')
     if (-not $m.Success) { return $Path }
     $parent = $m.Groups[1].Value.TrimEnd('/', '\')
-    if (-not $parent -or $parent -match '^[A-Za-z]:$') { return $Fallback }
+    if (-not $parent -or $parent -match '^[A-Za-z]:$' -or $parent -eq $TmpfsDir.TrimEnd('/', '\')) { return $Fallback }
     return $parent
 }
 
@@ -1715,6 +1719,9 @@ function Remove-PgRunTempRoot {
     $env:TMPDIR = $PreviousTmpDir
     if (-not $PreviousTmpDir) { Remove-Item Env:TMPDIR -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $Root -Recurse -Force -ErrorAction SilentlyContinue
+    # A run killed before it got here leaves its root in RAM; the next run to finish or start removes it.
+    $tmpfs = Get-PgTmpfsDir
+    if ($tmpfs) { Remove-StalePgRunTempRoots -Parent $tmpfs }
 }
 
 function Enter-PgRunTempRoot {
@@ -1723,12 +1730,17 @@ function Enter-PgRunTempRoot {
       Prepares the per-run TMPDIR for test execution on Linux. When sccache is enabled, ensures the server is already
       listening (or starts it with a persistent TMPDIR when SCCACHE_SERVER_PORT is unset) BEFORE switching TMPDIR to
       `pg-run-<pid>-<hex>`, so a child cargo cannot auto-start a shared daemon pointing at a folder that will be deleted
-      when this run exits (#1390). Returns { Root; PreviousTmpDir; Blocker }.
+      when this run exits (#1390). The root is in RAM where this host has a tmpfs (see _test-tmp.ps1), where too
+      little RAM is free it waits and then refuses instead of using disk. Returns { Root; PreviousTmpDir; Blocker; InRam }.
+      -LeaveProcessEnv makes the root without setting this process's TMPDIR, which parallel runspaces and every child
+      they start would share; the caller then gives TMPDIR to its own child only.
     #>
     param(
         [switch]$UseSccache,
+        [switch]$LeaveProcessEnv,
         [scriptblock]$Listening = { param($p) Test-SccachePortListening -Port $p },
-        [scriptblock]$Starter
+        [scriptblock]$Starter,
+        [AllowNull()][AllowEmptyString()][string]$TmpfsDir = (Get-PgTmpfsDir)
     )
     $prev = [Environment]::GetEnvironmentVariable('TMPDIR')
     if (-not $IsLinux -or $env:PANGLOSS_RUN_TMP -eq 'off' -or $env:PG_KEEP_TEST_TEMP -eq '1') {
@@ -1752,8 +1764,22 @@ function Enter-PgRunTempRoot {
             }
         }
     }
-    $root = New-PgRunTempRoot
-    return [PSCustomObject]@{ Root = $root; PreviousTmpDir = $prev; Blocker = $null }
+    if ($TmpfsDir) {
+        $made = New-PgTmpfsRoot -Parent $TmpfsDir
+        if (-not $made.Root) {
+            $blocker = [PSCustomObject]@{
+                Code    = $script:ExitCodeTestTmpRam
+                Message = "not enough RAM for the test temp root, so no test ran: $($made.Detail). Rerun when other test runs have finished; PANGLOSS_RUN_TMP=off puts temp files on disk for one run."
+            }
+            return [PSCustomObject]@{ Root = $null; PreviousTmpDir = $prev; Blocker = $blocker; InRam = $false }
+        }
+        if (-not $LeaveProcessEnv) { $env:TMPDIR = $made.Root }
+        Write-Host "[pg] test temp root in RAM: $($made.Root) (cap $(Format-PgBytes (Get-PgTmpCapBytes)); $($made.Detail))" -ForegroundColor DarkGray
+        return [PSCustomObject]@{ Root = $made.Root; PreviousTmpDir = $prev; Blocker = $null; InRam = $true }
+    }
+    $root = New-PgRunTempRoot -LeaveProcessEnv:$LeaveProcessEnv
+    Write-Host "[pg] no tmpfs for tests here (not Linux, CI, or none mounted): test temp files go to disk in $root" -ForegroundColor DarkGray
+    return [PSCustomObject]@{ Root = $root; PreviousTmpDir = $prev; Blocker = $null; InRam = $false }
 }
 
 # -Mode preland: at least one pre-land check failed or could not run.
@@ -3733,6 +3759,7 @@ function Invoke-PgUnderStileRun {
             if ($_ -is [int]) { $code = $_ } else { Write-Host "$_"; if ($null -ne $Capture) { $Capture.Add("$_") } }
         }
     } finally { $env:PANGLOSS_ADMITTED = $null }
+    if ($code -eq 137) { Write-Host "[pg] the run was killed (exit 137), most likely by a memory limit on it or on the pane it runs in; test temp files in RAM count against that limit. The next run removes any temp root it left." -ForegroundColor Red }
     return [int]$code
 }
 

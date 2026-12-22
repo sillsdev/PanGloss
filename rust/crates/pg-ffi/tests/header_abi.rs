@@ -6,10 +6,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static SCRATCH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
 /// `<target>/<profile>`: the parent of this test executable's nearest `deps` (older cargo) or `build` (cargo 1.100+) ancestor.
 fn target_profile() -> PathBuf {
     let exe = std::env::current_exe().expect("locate the running test executable");
@@ -26,18 +22,40 @@ fn target_profile() -> PathBuf {
         .to_path_buf()
 }
 
-/// The Cargo profile this test binary was built with, so the nested build reuses its artifacts.
-fn cargo_profile() -> String {
-    let dir = target_profile();
-    let name = dir
-        .file_name()
-        .and_then(|n| n.to_str())
-        .expect("profile directory name");
-    if name == "debug" {
-        "dev".to_string()
-    } else {
-        name.to_string()
-    }
+/// Whether a library's bytes carry this test build's engine stamp, which changes with any engine source.
+fn built_from_these_sources(library: &[u8]) -> bool {
+    let stamp = pg_service::ENGINE_BUILD.as_bytes();
+    library.windows(stamp.len()).any(|window| window == stamp)
+}
+
+fn library_file_name() -> String {
+    format!(
+        "{}pangloss_ffi{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    )
+}
+
+/// The directory under `profile` holding the pg-ffi library of this test run; a missing or older one fails.
+fn library_dir_under(profile: &Path) -> PathBuf {
+    let file = library_file_name();
+    let dir = [profile.join("deps"), profile.to_path_buf()]
+        .into_iter()
+        .find(|dir| dir.join(&file).is_file())
+        .unwrap_or_else(|| panic!("the test build left no {file} next to this test executable"));
+    assert_ne!(
+        pg_service::BUILD_REVISION,
+        "unknown",
+        "this build has no source digest, so an old {file} cannot be told apart"
+    );
+    let library = std::fs::read(dir.join(&file)).expect("read the pg-ffi library");
+    assert!(
+        built_from_these_sources(&library),
+        "{} is not from this build ({}); rebuild it with `pg.ps1 -Mode test -Package pg-ffi`",
+        dir.join(&file).display(),
+        pg_service::ENGINE_BUILD
+    );
+    dir
 }
 
 struct ScratchDir(PathBuf);
@@ -62,7 +80,7 @@ impl Drop for ScratchDir {
 
 fn compile_and_run(source: &str, cpp: bool, scratch: &Path) {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let target = target_profile();
+    let target = library_dir_under(&target_profile());
     let stem = if cpp {
         "pangloss_header_cpp"
     } else {
@@ -133,37 +151,34 @@ fn compile_and_run(source: &str, cpp: bool, scratch: &Path) {
 
 #[test]
 fn installed_header_compiles_links_and_runs_as_c_and_cpp() {
-    let mut build = Command::new(env!("CARGO"));
-    build.current_dir(workspace_root()).args([
-        "build",
-        "-p",
-        "pg-ffi",
-        "--lib",
-        "--profile",
-        &cargo_profile(),
-        // The test build's dev-dependency features, so the nested build reuses its artifacts.
-        "--features",
-        "pg-parse/test-panic-hook,pg-lexicon/test-hooks",
-    ]);
-    // Under cargo-llvm-cov the test binary lives in its own target dir; build next to it.
-    build.arg("--target-dir").arg(
-        target_profile()
-            .parent()
-            .expect("<target>/<profile> has a <target> parent"),
-    );
-    let status = build.status().expect("build pg-ffi cdylib");
-    assert!(status.success());
-    let scratch = ScratchDir::new(&target_profile());
+    let scratch = ScratchDir::new(&std::env::temp_dir());
     compile_and_run("header_smoke.c", false, &scratch.0);
     compile_and_run("header_smoke.cpp", true, &scratch.0);
 }
 
 #[test]
+fn a_library_without_this_builds_stamp_is_refused() {
+    assert!(!built_from_these_sources(
+        b"pangloss/0.0.0+an-earlier-build"
+    ));
+    let carried = [b"\0before".as_slice(), pg_service::ENGINE_BUILD.as_bytes()].concat();
+    assert!(built_from_these_sources(&carried));
+}
+
+#[test]
+#[should_panic(expected = "is not from this build")]
+fn a_stale_library_in_the_target_directory_is_refused() {
+    let scratch = ScratchDir::new(&std::env::temp_dir());
+    let stale = scratch.0.join(library_file_name());
+    std::fs::write(stale, b"pangloss/0.0.0+an-earlier-build").unwrap();
+    library_dir_under(&scratch.0);
+}
+
+#[test]
 fn scratch_directories_are_unique_and_removed_on_drop() {
-    let target = target_profile();
-    let first = ScratchDir::new(&target);
+    let first = ScratchDir::new(&std::env::temp_dir());
     let first_path = first.0.clone();
-    let second = ScratchDir::new(&target);
+    let second = ScratchDir::new(&std::env::temp_dir());
     let second_path = second.0.clone();
     assert_ne!(first_path, second_path);
     assert!(first_path.is_dir());
