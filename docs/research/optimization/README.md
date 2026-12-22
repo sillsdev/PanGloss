@@ -59,7 +59,7 @@ The plain screen is far past the owner's target of ten times cheaper than a pars
 
 | Idea | Status | Target blowup | Issues | Entry |
 |---|---|---|---|---|
-| screen-first-batch | measured (ceiling: words with a screen `no` hold 42% of parse time on sme, 22% on tam, 9% on swh; not built) | a full parse of words the grammar cannot parse | PanGloss #1553 | [entry](#screen-first-batch) |
+| screen-first-batch | in-progress (#1553, `batch --screen-first`, opt-in; measured: user CPU on 5,000 words down 43% on sme, 18% on tam, 8% on swh; Linux, provisional) | a full parse of words the grammar cannot parse | PanGloss #1553 | [entry](#screen-first-batch) |
 | query-one-pass-marks | idea (the read-out exists, #1437; its cost on real grammars is not measured) | one marked chain per query and word in `screen --query` | PanGloss #739 | [entry](#query-one-pass-marks) |
 | screen-guided-parse | measured (by deletion on 36 words per grammar, a third of them from the slowest 2%: median parse cost down 1.80x on sme, 2.10x with compounding rules, 1.54x on tam, 1.44x on swh, read-out cost not included; not built) | rules tried on every form though no reading of the word can use them | PanGloss #1556 (gate: PanGloss #762) | [entry](#screen-guided-parse) |
 | screen-fused-last-layer | landed (#1184, merged 2026-12-11) | the pre-image of the layer next to the top, built for every word | PR #1184 | [list](#landed-screen-work-2026-12) |
@@ -324,16 +324,17 @@ Parked, needs an owner ruling before any work: **batch-trie** (PanGloss #648), s
 Fields: Status; Blowup; Mechanism; Where; Gain; Parity; Memo/cache; Prior art; Issues; Next. Where a field is unknown it says so.
 
 ### screen-first-batch
-- **Status:** measured (2026-12-21; ceiling only, not built).
+- **Status:** in-progress (2026-12-21, #1553: `batch --screen-first skip|check`). History: 2026-12-21 measured (ceiling only).
 - **Blowup it targets:** in a corpus run HermitCrab searches in full for words the grammar cannot parse. The screen already answers `no` for many of them at 0.05 ms or less per word.
 - **Mechanism:** an opt-in `batch` flag builds the plain screen first and writes the ordinary no-parse row for a word whose verdict is `no`. A `yes`, an `undecided` or a refused screen build goes to HermitCrab as today.
 - **Where in PanGloss:** `rust/crates/pg-cli/src/batch.rs` and the screen session in `rust/crates/pg-service/src/screen/`. In C#: nothing to match.
 - **Expected gain:** measured, 5,000 random words per grammar: words with a `no` hold 42% of parse time on sme, 22% on tam (43% with `--template-stage on`) and 9% on swh. The times are wall times from a loaded box, so only the shares are usable. The screen build must be paid back: about 2.5 s of CPU on sme, under 0.5 s on tam and swh.
+- **Measured with the flag:** 5,000 words per grammar, `--threads 1`, user CPU with start-up: sme 262 s to 151 s, tam 21.6 s to 17.6 s, swh 7.6 s to 7.0 s, `pangloss batch` off against `skip`, two runs each, Linux (provisional). Break-even on sme is about 150 words with no layer cache and about 100 with a warm `--cache-dir`. Peak memory on sme rises from 160 MB to 255 MB. Analyses were identical and `check` found no wrong `no`.
 - **Parity risk:** a wrong `no` would now lose a parse, so this rests on ADR 0017. None of the 14,756 words in the sample had an analysis and a `no`. Keep it opt-in, and keep a mode that parses the `no` words anyway and fails on a disagreement, for sweeps. Refuse the flag with `--partials`, since a word the screen rejects can still have partial analyses, and with a trace, statistics, `--work-columns` or `--cost-column`, since those rows describe the search. A stopped or incomplete screen run is not a `no`.
 - **Memo/cache?** no.
 - **Prior art:** a cheap filter before an exact parser is standard in wide-coverage parsing; see screen-guided-parse.
-- **Issues:** PanGloss #1553.
-- **Next step:** build the flag with the checking mode and run it over the three lane corpora.
+- **Issues:** sillsdev/PanGloss#1553.
+- **Next step:** run `--screen-first check` in corpus sweeps, and measure on Windows.
 
 ### query-one-pass-marks
 - **Status:** idea (2026-12-21; the read-out exists and passes the conformance gate, its cost on real grammars is not measured).
