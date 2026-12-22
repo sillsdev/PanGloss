@@ -4,7 +4,14 @@ use std::collections::BTreeMap;
 use std::fs;
 
 /// The values of the status field; a tab inside a word shifts the fields and breaks this.
-const STATUSES: [&str; 5] = ["ok", "CAP", "MEMCAP", "TIMEOUT", "SKIPPED"];
+const STATUSES: [&str; 6] = [
+    "ok",
+    "CAP",
+    "MEMCAP",
+    "TIMEOUT",
+    "SKIPPED",
+    crate::batch_stream::SCREENED,
+];
 
 /// Words per Reading count among `ok` words, and the words left out because they did not finish `ok`.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -37,7 +44,8 @@ fn tally(text: &str, path: &str) -> Result<(Histogram, usize), String> {
             return Err(format!("{path}: a row has an unexpected shape"));
         }
         words += 1;
-        if fields[3] == "ok" {
+        // A screened word has no reading, which the screen proved without a parse.
+        if fields[3] == "ok" || fields[3] == crate::batch_stream::SCREENED {
             *histogram
                 .by_readings
                 .entry(reading_count(fields[4]))

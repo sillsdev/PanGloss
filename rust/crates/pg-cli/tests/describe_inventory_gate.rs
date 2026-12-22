@@ -22,6 +22,7 @@ const FEATURE_GATED_FLAGS: &[&str] = &[
     "--deadline-ms",
     "--template-stage",
     "--cache-dir",
+    "--screen-first",
 ];
 
 fn describe() -> Value {

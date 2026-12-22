@@ -123,6 +123,7 @@ fn by_command(command: &str, flag: &str) -> Option<FlagDetail> {
             with_default(INT_OR_UNBOUNDED, "5000000000")
         }
         ("batch", "--stats") => NONE,
+        ("batch", "--screen-first") => at(choice(&["skip", "check"]), Level::Experimental),
         ("batch", "--stats-profile") => with_default(choice(&["full", "word-only"]), "full"),
         ("batch", "--capture-cap-mib") => with_default(INT_OR_UNBOUNDED, "256"),
         ("analyze-text", "--pack") => repeated(TEXT),

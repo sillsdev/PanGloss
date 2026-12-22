@@ -1,0 +1,391 @@
+//! `batch --screen-first`: words the plain screen rejects are not parsed, every word keeps the analyses of a run without the flag, and the flag is refused where skipping a parse would lose output (docs/formats/batch-tsv.md).
+
+use std::path::Path;
+use std::process::{Command, Output};
+
+use serde_json::Value;
+
+const BIN: &str = env!("CARGO_BIN_EXE_pangloss");
+
+/// One root each over the letters a, t, k, K and é (written precomposed here): `kat` and `ké`.
+const GRAMMAR: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<HermitCrabInput>
+  <Language>
+    <Name>ScreenFirstTest</Name>
+    <PartsOfSpeech><PartOfSpeech id="n"><Name>Noun</Name></PartOfSpeech></PartsOfSpeech>
+    <PhonologicalFeatureSystem>
+      <SymbolicFeature id="seg6"><Name>SegId</Name>
+        <Symbols><Symbol id="idA">a</Symbol><Symbol id="idT">t</Symbol><Symbol id="idK">k</Symbol><Symbol id="idE">e</Symbol><Symbol id="idC">c</Symbol></Symbols>
+      </SymbolicFeature>
+    </PhonologicalFeatureSystem>
+    <CharacterDefinitionTable id="table1">
+      <Name>Orthography</Name>
+      <SegmentDefinitions>
+        <SegmentDefinition id="segA"><Representations><Representation>a</Representation></Representations>
+          <FeatureValue feature="seg6" symbolValues="idA" /></SegmentDefinition>
+        <SegmentDefinition id="segT"><Representations><Representation>t</Representation></Representations>
+          <FeatureValue feature="seg6" symbolValues="idT" /></SegmentDefinition>
+        <SegmentDefinition id="segK"><Representations><Representation>k</Representation></Representations>
+          <FeatureValue feature="seg6" symbolValues="idK" /></SegmentDefinition>
+        <SegmentDefinition id="segC"><Representations><Representation>K</Representation></Representations>
+          <FeatureValue feature="seg6" symbolValues="idC" /></SegmentDefinition>
+        <SegmentDefinition id="segE"><Representations><Representation>é</Representation></Representations>
+          <FeatureValue feature="seg6" symbolValues="idE" /></SegmentDefinition>
+      </SegmentDefinitions>
+      <BoundaryDefinitions>
+        <BoundaryDefinition id="bdry1"><Representations><Representation>+</Representation></Representations></BoundaryDefinition>
+      </BoundaryDefinitions>
+    </CharacterDefinitionTable>
+    <NaturalClasses></NaturalClasses>
+    <Strata>
+      <Stratum characterDefinitionTable="table1">
+        <Name>main</Name>
+        <LexicalEntries>
+          <LexicalEntry id="le1" partOfSpeech="n">
+            <Allomorphs><Allomorph id="le1-1"><PhoneticShape>kat</PhoneticShape></Allomorph></Allomorphs>
+            <Gloss>kat</Gloss>
+          </LexicalEntry>
+          <LexicalEntry id="le2" partOfSpeech="n">
+            <Allomorphs><Allomorph id="le2-1"><PhoneticShape>ké</PhoneticShape></Allomorph></Allomorphs>
+            <Gloss>ke</Gloss>
+          </LexicalEntry>
+        </LexicalEntries>
+      </Stratum>
+    </Strata>
+  </Language>
+</HermitCrabInput>
+"#;
+
+/// A second character table, which the cascade refuses by name.
+fn refused_grammar() -> String {
+    GRAMMAR.replace(
+        "<NaturalClasses>",
+        r#"<CharacterDefinitionTable id="table2"><Name>Other</Name><SegmentDefinitions></SegmentDefinitions></CharacterDefinitionTable><NaturalClasses>"#,
+    )
+}
+
+/// A lexical-pattern root, the only way HermitCrab guesses, which the cascade refuses.
+fn pattern_grammar() -> String {
+    GRAMMAR
+        .replace(
+            "<NaturalClasses></NaturalClasses>",
+            r#"<NaturalClasses><SegmentNaturalClass id="ncV"><Name>V</Name><Segment segment="segA" /></SegmentNaturalClass></NaturalClasses>"#,
+        )
+        .replace(
+            "</LexicalEntries>",
+            r#"<LexicalEntry id="le3" partOfSpeech="n"><Allomorphs><Allomorph id="le3-1"><PhoneticShape>t[V]*k</PhoneticShape></Allomorph></Allomorphs><Gloss>pattern</Gloss></LexicalEntry></LexicalEntries>"#,
+        )
+}
+
+/// `kat` parses, `tak`/`akt` are rejected, `kax` does not segment, `Kat` is a case the grammar does not spell, the two `ké` are NFC and NFD.
+const WORDS: &str = "kat\ntak\nkax\nKat\nk\u{e9}\nke\u{301}\nakt\n";
+
+fn run_in(dir: &Path, grammar: &str, words: &str, extra: &[&str]) -> Output {
+    std::fs::write(dir.join("grammar.xml"), grammar).unwrap();
+    std::fs::write(dir.join("words.txt"), words).unwrap();
+    Command::new(BIN)
+        .arg("batch")
+        .arg(dir.join("grammar.xml"))
+        .arg(dir.join("words.txt"))
+        .arg("--out")
+        .arg(dir.join("out.tsv"))
+        .args(extra)
+        .output()
+        .expect("run pangloss batch")
+}
+
+fn stderr(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+/// The result rows with the elapsed column masked; `STARTED` lines are dropped.
+fn rows(dir: &Path) -> Vec<Vec<String>> {
+    std::fs::read_to_string(dir.join("out.tsv"))
+        .unwrap()
+        .lines()
+        .filter(|l| !l.ends_with("\tSTARTED"))
+        .map(|l| {
+            let mut f: Vec<String> = l.split('\t').map(str::to_string).collect();
+            f[2] = "_".into();
+            f
+        })
+        .collect()
+}
+
+fn ok(dir: &Path, grammar: &str, words: &str, extra: &[&str]) -> (Vec<Vec<String>>, String) {
+    let o = run_in(dir, grammar, words, extra);
+    assert!(o.status.success(), "{}", stderr(&o));
+    (rows(dir), stderr(&o))
+}
+
+fn jsonl(path: &Path) -> Vec<Value> {
+    std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|l| {
+            let mut v: Value = serde_json::from_str(l).unwrap();
+            v.as_object_mut().unwrap().remove("elapsedMs");
+            v
+        })
+        .collect()
+}
+
+#[test]
+fn rejected_words_read_screened_and_every_analysis_is_unchanged() {
+    for threads in ["1", "4"] {
+        let dir = tempfile::tempdir().unwrap();
+        let (plain, _) = ok(dir.path(), GRAMMAR, WORDS, &["--threads", threads]);
+        let (first, err) = ok(
+            dir.path(),
+            GRAMMAR,
+            WORDS,
+            &["--threads", threads, "--screen-first", "skip"],
+        );
+        let statuses: Vec<&str> = first.iter().map(|r| r[3].as_str()).collect();
+        assert_eq!(
+            statuses,
+            ["ok", "SCREENED", "SKIPPED", "SCREENED", "ok", "ok", "SCREENED"],
+            "{err}"
+        );
+        for (a, b) in plain.iter().zip(&first) {
+            assert_eq!(a.len(), b.len());
+            assert_eq!(a[4], b[4], "signature of {}", a[1]);
+            if b[3] != "SCREENED" {
+                assert_eq!(a, b);
+            }
+        }
+        assert!(plain.iter().all(|r| r[3] != "SCREENED"));
+        assert!(
+            err.contains("SCREENFIRST\tmode=skip\twords=7\tscreened=3"),
+            "{err}"
+        );
+        assert!(!err.contains("warning:"), "{err}");
+    }
+}
+
+#[test]
+fn a_long_list_gives_the_same_rows_on_one_and_many_threads() {
+    let words: String = (0..6000)
+        .map(|i| ["kat\n", "tak\n", "k\u{e9}\n", "kkk\n"][i % 4])
+        .collect();
+    let dir = tempfile::tempdir().unwrap();
+    let (one, _) = ok(
+        dir.path(),
+        GRAMMAR,
+        &words,
+        &["--threads", "1", "--screen-first", "skip"],
+    );
+    let (many, _) = ok(
+        dir.path(),
+        GRAMMAR,
+        &words,
+        &["--threads", "4", "--screen-first", "skip"],
+    );
+    assert_eq!(one, many);
+    assert_eq!(one.iter().filter(|r| r[3] == "SCREENED").count(), 3000);
+}
+
+#[test]
+fn the_analyses_sidecar_is_the_same_with_and_without_the_flag() {
+    for threads in ["1", "4"] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.jsonl");
+        let analyses = path.to_str().unwrap();
+        let flags = [
+            "--threads",
+            threads,
+            "--analyses",
+            analyses,
+            "--morph-spans",
+            "--rules-fired",
+        ];
+        ok(dir.path(), GRAMMAR, WORDS, &flags);
+        let plain = jsonl(&path);
+        let mut with = flags.to_vec();
+        with.extend(["--screen-first", "skip"]);
+        ok(dir.path(), GRAMMAR, WORDS, &with);
+        assert_eq!(plain, jsonl(&path));
+        assert_eq!(plain.len(), 7);
+    }
+}
+
+#[test]
+fn a_grammar_the_screen_refuses_is_parsed_in_full_with_one_warning() {
+    for grammar in [refused_grammar(), pattern_grammar()] {
+        for threads in ["1", "4"] {
+            let dir = tempfile::tempdir().unwrap();
+            let (plain, _) = ok(dir.path(), &grammar, WORDS, &["--threads", threads]);
+            let (first, err) = ok(
+                dir.path(),
+                &grammar,
+                WORDS,
+                &["--threads", threads, "--screen-first", "skip"],
+            );
+            assert_eq!(plain, first);
+            assert_eq!(err.matches("warning: --screen-first").count(), 1, "{err}");
+            assert!(err.contains("screened=0"), "{err}");
+        }
+    }
+}
+
+#[test]
+fn check_mode_parses_everything_and_passes_when_the_screen_is_right() {
+    for threads in ["1", "4"] {
+        let dir = tempfile::tempdir().unwrap();
+        let (plain, _) = ok(dir.path(), GRAMMAR, WORDS, &["--threads", threads]);
+        let (check, err) = ok(
+            dir.path(),
+            GRAMMAR,
+            WORDS,
+            &["--threads", threads, "--screen-first", "check"],
+        );
+        assert_eq!(plain, check);
+        assert!(
+            err.contains("SCREENFIRST\tmode=check\twords=7\trejected=3\twrong=0"),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn flags_whose_output_needs_the_parse_are_refused_by_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |n: &str| dir.path().join(n).to_str().unwrap().to_string();
+    let (a, t, c, s, r) = (
+        path("a.jsonl"),
+        path("t.jsonl"),
+        path("cache"),
+        path("s.db"),
+        path("r.jsonl"),
+    );
+    let cases: Vec<(Vec<&str>, &str)> = vec![
+        (vec!["--partials", "1"], "--partials"),
+        (vec!["--guess"], "--guess"),
+        (vec!["--guess=true"], "--guess"),
+        (vec!["--trace-rejections", &t], "--trace-rejections"),
+        (vec!["--stats"], "--stats"),
+        (vec!["--cache", &s], "--cache"),
+        (vec!["--stats-manifest", &s], "--stats-manifest"),
+        (vec!["--retire", "x", "--retire-out", &r], "--retire"),
+        (
+            vec!["--analyses", &a, "--result-cache", &c],
+            "--result-cache",
+        ),
+        (vec!["--cost-column"], "--cost-column"),
+        (vec!["--threads", "1", "--phase-marks"], "--phase-marks"),
+        (vec!["--work-columns"], "--work-columns"),
+        (
+            vec!["--remove-redundant-deletion-unapplications=false"],
+            "--remove-redundant-deletion-unapplications=false",
+        ),
+        (vec!["--without", "x", "--cache-dir", &c], "--cache-dir"),
+    ];
+    for mode in ["skip", "check"] {
+        for (extra, named) in &cases {
+            let mut args = vec!["--screen-first", mode];
+            args.extend(extra);
+            let o = run_in(dir.path(), GRAMMAR, "kat\n", &args);
+            let err = stderr(&o);
+            assert_eq!(o.status.code(), Some(2), "{args:?}: {err}");
+            assert!(
+                err.contains("--screen-first") && err.contains(named),
+                "{args:?}: {err}"
+            );
+        }
+    }
+    let o = run_in(dir.path(), GRAMMAR, "kat\n", &["--cache-dir", &c]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(stderr(&o).contains("--cache-dir requires --screen-first"));
+    let o = run_in(dir.path(), GRAMMAR, "kat\n", &["--screen-first", "yes"]);
+    assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
+}
+
+#[test]
+fn guessing_turned_off_and_template_enforcement_are_allowed_and_agree() {
+    let dir = tempfile::tempdir().unwrap();
+    for extra in [
+        vec!["--guess=false"],
+        vec!["--always-enforce-final-templates=true"],
+        vec!["--always-enforce-final-templates=false"],
+        vec!["--engine", "hc"],
+    ] {
+        let mut check = vec!["--screen-first", "check"];
+        check.extend(&extra);
+        let (checked, _) = ok(dir.path(), GRAMMAR, WORDS, &check);
+        let (plain, _) = ok(dir.path(), GRAMMAR, WORDS, &extra);
+        assert_eq!(plain, checked, "{extra:?}");
+    }
+}
+
+#[test]
+fn a_diagnostic_environment_variable_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("grammar.xml"), GRAMMAR).unwrap();
+    std::fs::write(dir.path().join("words.txt"), "kat\n").unwrap();
+    for name in ["HC_RSL", "HC_STEP_STATS"] {
+        let o = Command::new(BIN)
+            .arg("batch")
+            .arg(dir.path().join("grammar.xml"))
+            .arg(dir.path().join("words.txt"))
+            .args(["--threads", "1", "--screen-first", "skip"])
+            .env(name, "off")
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
+        assert!(stderr(&o).contains(name), "{}", stderr(&o));
+    }
+}
+
+#[test]
+fn a_resumed_run_appends_the_same_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let flags = ["--threads", "1", "--screen-first", "skip"];
+    let (whole, _) = ok(dir.path(), GRAMMAR, WORDS, &flags);
+    let text = std::fs::read_to_string(dir.path().join("out.tsv")).unwrap();
+    let head: String = text.lines().take(6).map(|l| format!("{l}\n")).collect();
+    std::fs::write(dir.path().join("out.tsv"), head).unwrap();
+    let mut resume = flags.to_vec();
+    resume.extend(["--start", "3"]);
+    let (resumed, _) = ok(dir.path(), GRAMMAR, WORDS, &resume);
+    assert_eq!(whole, resumed);
+}
+
+#[test]
+fn a_cache_dir_is_written_and_read_back_with_the_same_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let flags = [
+        "--screen-first",
+        "skip",
+        "--cache-dir",
+        cache.to_str().unwrap(),
+    ];
+    let (cold, _) = ok(dir.path(), GRAMMAR, WORDS, &flags);
+    assert!(std::fs::read_dir(&cache).unwrap().next().is_some());
+    let (warm, _) = ok(dir.path(), GRAMMAR, WORDS, &flags);
+    assert_eq!(cold, warm);
+}
+
+#[test]
+fn readings_histogram_counts_a_screened_word_as_no_reading() {
+    let dir = tempfile::tempdir().unwrap();
+    ok(
+        dir.path(),
+        GRAMMAR,
+        "kat\ntak\n",
+        &["--screen-first", "skip"],
+    );
+    let o = Command::new(BIN)
+        .arg("readings-histogram")
+        .arg(dir.path().join("out.tsv"))
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", stderr(&o));
+    let doc: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(doc["words"], 2, "{doc}");
+    assert_eq!(
+        doc["readings"],
+        serde_json::json!([{"readings": 0, "words": 1}, {"readings": 1, "words": 1}])
+    );
+}

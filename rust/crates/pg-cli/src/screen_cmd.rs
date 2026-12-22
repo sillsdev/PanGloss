@@ -218,6 +218,11 @@ fn cache_grammar_digest(grammar_path: &str, grammar_bytes: &[u8]) -> Option<Stri
     Some(hex)
 }
 
+/// [`cache_grammar_digest`] of the grammar file as it is now; `None` when it cannot be read.
+pub(crate) fn grammar_file_digest(grammar_path: &str) -> Option<String> {
+    cache_grammar_digest(grammar_path, &fs::read(grammar_path).ok()?)
+}
+
 pub(crate) fn run_screen(args: &[String]) -> Result<(), String> {
     pg_worker_containment::stop_signal::install();
     let mut error_path = None;

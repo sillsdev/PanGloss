@@ -9,6 +9,9 @@ mod analyze_text_cli;
 mod authored_generate_request;
 #[path = "../batch_engine.rs"]
 mod batch_engine;
+#[cfg(feature = "foma-tools")]
+#[path = "../batch_screen_first.rs"]
+mod batch_screen_first;
 #[cfg(unix)]
 #[path = "../broken_pipe.rs"]
 mod broken_pipe;
