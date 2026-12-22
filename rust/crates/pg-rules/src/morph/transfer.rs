@@ -792,7 +792,7 @@ pub(super) fn generate_shape<'a, N: AsRef<str>>(
             continue; // emitted with the first part of its run
         }
         if let Some(run) = lhs.merged.get(name) {
-            if let Some((s, e)) = fst.get_offsets(&run.group, &result.registers) {
+            if let Some((s, e)) = lhs.read_span(fst, &run.group, result) {
                 let (s, e) = absorb_stars(shape, node_of, &claimed, s, e);
                 for &p in &node_of[s as usize..e as usize] {
                     if star_already_out(&out, shape, p) {
@@ -836,9 +836,8 @@ pub(super) fn generate_shape<'a, N: AsRef<str>>(
         });
         let mut emitted = false;
         for idx in 0..count {
-            if let Some((s, e)) =
-                fst.get_offsets(group_name_into(&mut group, name, idx), &result.registers)
-            {
+            let span = lhs.read_span(fst, group_name_into(&mut group, name, idx), result);
+            if let Some((s, e)) = span {
                 let (s, e) = absorb_stars(shape, node_of, &claimed, s, e);
                 for &p in &node_of[s as usize..e as usize] {
                     // A modified part emits its own copy of a star a copied part kept, since the underlying copies there may be either.

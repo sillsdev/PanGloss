@@ -486,8 +486,8 @@ fn ana_compound_subrule_pass(
         // Acceptable only if at least one head part was captured.
         let head_captured = head_parts.iter().any(|(name, _)| {
             (0..*lhs.captured.get(name).unwrap_or(&0)).any(|idx| {
-                fst.get_offsets(group_name_into(&mut group, name, idx), &result.registers)
-                    .is_some()
+                let group = group_name_into(&mut group, name, idx);
+                lhs.read_span(fst, group, &result).is_some()
             })
         });
         if !head_captured {
@@ -608,8 +608,8 @@ fn record_masked_splits(
             .filter(|(name, _)| name.starts_with('h'))
             .any(|(name, count)| {
                 (0..*count).any(|idx| {
-                    fst.get_offsets(group_name_into(&mut group, name, idx), &result.registers)
-                        .is_some()
+                    let group = group_name_into(&mut group, name, idx);
+                    lhs.read_span(fst, group, &result).is_some()
                 })
             });
         if !head_captured {
