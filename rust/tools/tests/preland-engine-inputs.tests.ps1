@@ -27,6 +27,11 @@ Test-Case 'wasm-size runs when any changed file in its closure is not a test fil
     Assert-True (Get-PrelandWasmSizeGate -ChangedPaths @('rust/crates/pg-rules/src/tests.rs') -ForceReason 'forced by -All').Run
 }
 
+Test-Case 'wasm-size skips a .rs file under tests/ and runs on a data file there, which its smoke scripts read' {
+    Assert-False (Get-PrelandWasmSizeGate -ChangedPaths @('rust/crates/pg-parse/tests/a.rs')).Run
+    Assert-True (Get-PrelandWasmSizeGate -ChangedPaths @('rust/crates/pg-parse/tests/data/trace-family.xml')).Run
+}
+
 Test-Case 'without the rule file nothing counts as a test file' {
     Assert-False (Test-EngineTestFile -Path 'rust/crates/pg-rules/src/tests.rs' -RulesPath (Join-Path $PSScriptRoot 'no-such-rules.txt'))
 }

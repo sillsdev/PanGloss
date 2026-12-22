@@ -1,4 +1,4 @@
-//! A file the engine id ignores must not be built without `cfg(test)`, or its edits would serve stale results.
+//! A file the engine id ignores must be `cfg(test)` only; not seen: a macro-made `mod`, file reads in a build script or proc macro, a path dependency under `tests/`.
 
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
@@ -264,7 +264,7 @@ fn reach(file: &Path, mod_rs: bool, reached: &mut BTreeSet<PathBuf>) -> Result<(
             Token::Word(word)
                 if matches!(word.as_str(), "include" | "include_str" | "include_bytes")
                     && punct(i + 1, '!')
-                    && punct(i + 2, '(') =>
+                    && (punct(i + 2, '(') || punct(i + 2, '[') || punct(i + 2, '{')) =>
             {
                 let end = after_matching(&tokens, i + 2);
                 match tokens.get(i + 3) {
@@ -401,6 +401,8 @@ fn a_product_file_named_like_a_test_file_fails_the_guard() {
         "mod holder { include!(\"foo_tests.rs\"); }",
         "#[path = \".\"]\nmod holder { #[path = \"foo_tests.rs\"] mod inner; }",
         "const A: &str = include_str!(\"foo_tests.rs\");",
+        "const A: &str = include_str![\"foo_tests.rs\"];",
+        "include! { \"foo_tests.rs\" }",
     ] {
         write(repo, &format!("{src}/lib.rs"), leak);
         write(repo, &format!("{src}/foo_tests.rs"), "");

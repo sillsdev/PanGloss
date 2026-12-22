@@ -24,7 +24,9 @@
   Checks, each named in the summary with its duration, or SKIPPED with the reason:
     clippy        `pg.ps1 -Mode check` (rustfmt, comment hygiene, both of CI's clippy runs). Always.
     ci-doc-gate   rust/tools/ci-doc-gate.sh, the script CI's lint job runs (comment hygiene, rustdoc, stderr ratchet,
-                  oversized files, service types). Always.
+                  oversized files, service types). Always. Here it builds in the local test profile through sccache; that
+                  profile has debug_assertions off where CI's dev build has them on, so an item under
+                  cfg(debug_assertions) is documented in CI only.
     source-guards the complete pg-cli source_guards Cargo target, also discovered by CI. Always.
     focused-tests `pg.ps1 -Mode test --package=<crate>...` for each workspace crate the diff touches, except
                   the FST crates (pg-foma*, queue-owned: their cascade fuzz tests are the CI critical path).
@@ -52,7 +54,8 @@
     wasm-size     builds pg-wasm for wasm32-unknown-unknown (--release) and runs rust/tools/wasm-size-budget.sh
                   check (wasm-bindgen, wasm-opt -O1, f4-wasm-smoke.js, brotli size budget) when any crate in
                   pg-wasm's non-optional wasm32 dependency closure or the wasm packaging/size-budget scripts change
-                  (or a forced run). Fails loudly with an install hint when any tool is missing (#1421).
+                  (or a forced run). A changed .rs test file (pg-service's engine-test-files.txt) does not count. Fails loudly with
+                  an install hint when any tool is missing (#1421).
     pg-cli-gates  the package set of CI's `FST nextest (ci profile)` and its doctests: pg-foma,
                   pg-cascade-gates, pg-cli, pg-service, pg-ffi and pg-wasm with `--features pg-cli/foma-tools,pg-ffi/screen,pg-wasm/screen`, nextest
                   `ci` profile, pg-test-opt, --locked, conformance scope all (#351). Path-gated on the
@@ -264,9 +267,9 @@ function Test-EngineTestFile {
     return $false
 }
 function Get-PrelandWasmSizeGate {
-    <# .DESCRIPTION Pure: whether wasm-size runs. A changed test file cannot reach the wasm build, so it does not count. #>
+    <# .DESCRIPTION Pure: whether wasm-size runs. A changed .rs test file does not count; data under tests/ does, since the smoke scripts read it. #>
     param([string[]]$ChangedPaths, [string]$ForceReason = '')
-    $product = @($ChangedPaths | Where-Object { -not (Test-EngineTestFile -Path $_) })
+    $product = @($ChangedPaths | Where-Object { -not ($_.EndsWith('.rs', [StringComparison]::Ordinal) -and (Test-EngineTestFile -Path $_)) })
     return Get-PrelandGateDecision -ChangedPaths $product -Roots $script:PrelandWasmSizeRoots -ForceReason $ForceReason `
         -RootsLabel 'the pg-wasm dependency closure, wasm size/package scripts, or workspace build inputs'
 }

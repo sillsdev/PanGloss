@@ -7,6 +7,8 @@ use std::process::{Command, Output};
 use std::time::{Duration, SystemTime};
 
 const BUILD_SCRIPT: &str = include_str!("../build.rs");
+const ENGINE_INPUTS: &str = include_str!("../engine_inputs.rs");
+const TEST_FILE_RULES: &str = include_str!("../engine-test-files.txt");
 const TOOLCHAIN: &str = include_str!("../../../rust-toolchain.toml");
 const MANIFEST: &str =
     "[package]\nname = \"fake\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n";
@@ -103,6 +105,8 @@ fn the_build_id_follows_sources_not_commits_after_a_seeded_target_moves_into_a_n
     std::fs::write(repo.join(".gitignore"), "target/\n").unwrap();
     std::fs::write(crate_in_repo.join("Cargo.toml"), MANIFEST).unwrap();
     std::fs::write(crate_in_repo.join("build.rs"), BUILD_SCRIPT).unwrap();
+    std::fs::write(crate_in_repo.join("engine_inputs.rs"), ENGINE_INPUTS).unwrap();
+    std::fs::write(crate_in_repo.join("engine-test-files.txt"), TEST_FILE_RULES).unwrap();
     std::fs::write(crate_in_repo.join("src/main.rs"), MAIN).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
     git(&repo, &["add", "-A"]);
