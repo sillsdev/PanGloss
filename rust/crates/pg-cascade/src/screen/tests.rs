@@ -7,6 +7,11 @@ use crate::product::{Outcome, Product, ProductScratch, Request};
 use crate::tests::{gen_instance, Lazy, RLayer, Rng};
 use crate::{LayerScratch, NfaLayer};
 
+/// What a planted-fault test asserts on a tally. A tally loop with a fault planted stops once this holds; with none planted it runs every case.
+pub(super) trait Detects {
+    fn detected(&self) -> bool;
+}
+
 /// The product's verdict, or `None` when the product itself hit a cap.
 pub(super) fn try_probe(refs: &[&dyn Layer], word: &[Token]) -> Option<bool> {
     let product = Product::new(refs).unwrap();
@@ -420,10 +425,19 @@ struct ReducedTally {
     states_saved: u64,
 }
 
+impl Detects for ReducedTally {
+    fn detected(&self) -> bool {
+        self.mismatches > 0 && self.layer_mismatches > 0
+    }
+}
+
 fn reduced_run(instances: u32, mutation: Option<ReduceMutation>, caps: ReduceCaps) -> ReducedTally {
     let mut rng = Rng(0x7ed0_c3d1_55a9_0b13);
     let mut t = ReducedTally::default();
     for _ in 0..instances {
+        if mutation.is_some() && t.detected() {
+            break;
+        }
         let (uni, layers) = instance(&mut rng);
         let built: Vec<NfaLayer> = layers.iter().map(|l| l.build(uni)).collect();
         let refs: Vec<&dyn Layer> = built.iter().map(|b| b as &dyn Layer).collect();
@@ -554,10 +568,7 @@ fn mutation_final_from_first_member_goes_red() {
         Some(ReduceMutation::FinalFromFirstMember),
         ReduceCaps::default(),
     );
-    assert!(
-        t.mismatches > 0 && t.layer_mismatches > 0,
-        "not seen: {t:?}"
-    );
+    assert!(t.detected(), "not seen: {t:?}");
 }
 
 #[test]
@@ -567,10 +578,7 @@ fn mutation_stopping_refinement_early_goes_red() {
         Some(ReduceMutation::StopRefinementEarly),
         ReduceCaps::default(),
     );
-    assert!(
-        t.mismatches > 0 && t.layer_mismatches > 0,
-        "not seen: {t:?}"
-    );
+    assert!(t.detected(), "not seen: {t:?}");
 }
 
 #[test]
@@ -580,10 +588,7 @@ fn mutation_dropping_epsilon_input_pairs_goes_red() {
         Some(ReduceMutation::DropEpsilonInput),
         ReduceCaps::default(),
     );
-    assert!(
-        t.mismatches > 0 && t.layer_mismatches > 0,
-        "not seen: {t:?}"
-    );
+    assert!(t.detected(), "not seen: {t:?}");
 }
 
 #[test]
@@ -593,10 +598,7 @@ fn mutation_quotient_ignoring_outputs_goes_red() {
         Some(ReduceMutation::QuotientIgnoresOutput),
         quotient_caps(),
     );
-    assert!(
-        t.mismatches > 0 && t.layer_mismatches > 0,
-        "not seen: {t:?}"
-    );
+    assert!(t.detected(), "not seen: {t:?}");
 }
 
 #[test]

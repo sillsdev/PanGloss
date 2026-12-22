@@ -71,6 +71,12 @@ struct ComposeTally {
     first_mismatch: Option<String>,
 }
 
+impl Detects for ComposeTally {
+    fn detected(&self) -> bool {
+        self.screen_mismatches + self.relation_mismatches > 0
+    }
+}
+
 const STACKS: u32 = 60;
 
 fn compose_run_tally(
@@ -81,6 +87,9 @@ fn compose_run_tally(
     let mut rng = Rng(0x6c0d_a5e1_93bb_4417);
     let mut t = ComposeTally::default();
     for _ in 0..stacks {
+        if mutation.is_some() && t.detected() {
+            break;
+        }
         let uni = 2 + rng.below(2) as u32;
         let nl = 2 + rng.below(5) as usize;
         let rest: Vec<NfaLayer> = (0..nl)
@@ -104,6 +113,9 @@ fn tagged_repeat_tally(
     let mut rng = Rng(0x7a99_ed05_11c3_8e21);
     let mut t = ComposeTally::default();
     for _ in 0..stacks {
+        if mutation.is_some() && t.detected() {
+            break;
+        }
         let uni = 2 + rng.below(2) as u32;
         let layer = |rng: &mut Rng| {
             let n = 2 + rng.below(4) as u32;
@@ -210,10 +222,7 @@ fn mutation_composed_finals_on_tagged_repeated_stacks_go_red() {
         30,
         2..=3,
     );
-    assert!(
-        t.screen_mismatches + t.relation_mismatches > 0,
-        "not seen: {t:?}"
-    );
+    assert!(t.detected(), "not seen: {t:?}");
 }
 
 #[test]
@@ -224,10 +233,7 @@ fn mutation_epsilon_output_on_tagged_repeated_stacks_goes_red() {
         30,
         2..=3,
     );
-    assert!(
-        t.screen_mismatches + t.relation_mismatches > 0,
-        "not seen: {t:?}"
-    );
+    assert!(t.detected(), "not seen: {t:?}");
 }
 
 #[test]
@@ -308,10 +314,7 @@ fn mutation_composed_finals_from_the_first_layer_go_red() {
         ReduceCaps::default(),
         30,
     );
-    assert!(
-        t.screen_mismatches + t.relation_mismatches > 0,
-        "not seen: {t:?}"
-    );
+    assert!(t.detected(), "not seen: {t:?}");
 }
 
 #[test]
@@ -321,10 +324,7 @@ fn mutation_composition_skipping_epsilon_output_moves_goes_red() {
         ReduceCaps::default(),
         30,
     );
-    assert!(
-        t.screen_mismatches + t.relation_mismatches > 0,
-        "not seen: {t:?}"
-    );
+    assert!(t.detected(), "not seen: {t:?}");
 }
 
 /// Deletion of `a` (0) before `c` (1), then insertion of `b` (2) before `c`: `ac -> bc`.

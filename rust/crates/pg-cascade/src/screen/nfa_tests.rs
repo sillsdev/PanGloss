@@ -251,7 +251,7 @@ fn a_tiny_cap_stops_inside_epsilon_removal() {
 
 // ---------------------------------------------------------------- set arcs equal their expansion
 
-use super::tests::{all_words, big_layer};
+use super::tests::{all_words, big_layer, Detects};
 
 /// `{ x : (x, y) in t, y in a }` with one explicit arc per token and no reduction: the reference for a set-labelled pre-image.
 fn explicit_preimage(t: &Table, a: &RawNfa) -> RawNfa {
@@ -307,6 +307,12 @@ struct PreimageTally {
     same_set: u64,
 }
 
+impl Detects for PreimageTally {
+    fn detected(&self) -> bool {
+        self.bad > 0
+    }
+}
+
 /// Two-layer stacks over `uni` tokens on which the set-labelled pre-image, expanded, differs from the explicit one, and the set arcs seen (130 tokens span three bitset words).
 fn preimage_mismatches_over(uni: u32, mutation: Option<ReduceMutation>) -> (u64, u64) {
     let t = preimage_run(uni, mutation, false);
@@ -325,6 +331,9 @@ fn preimage_run(uni: u32, mutation: Option<ReduceMutation>, shaped: bool) -> Pre
     let mut tally = PreimageTally::default();
     let mut scratch = Scratch::default();
     for inst in 0..instances {
+        if mutation.is_some() && tally.detected() {
+            break;
+        }
         let tables: Vec<Table> = (0..2)
             .map(|_| {
                 let n = 3 + rng.below(5) as u32;
