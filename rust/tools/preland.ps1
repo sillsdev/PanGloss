@@ -246,7 +246,7 @@ $script:PrelandQueueOwnedCrates = @('pg-foma', 'pg-cascade-gates')
 # Crates whose change moves analyses or work counters, which only the conformance gate grades.
 $script:PrelandAnalysisCrates = @('pg-parse', 'pg-rules', 'pg-grammar', 'pg-grammar-model', 'pg-featstruct', 'pg-shape', 'pg-fst', 'pg-analyzer', 'pg-cost')
 # Non-crate inputs of the conformance gate that are cheap to trigger on in the default run.
-$script:PrelandConformanceInputs = @('machine', 'conformance', 'rust/tools/run-conformance.sh', 'rust/tools/known-conformance-divergences.txt')
+$script:PrelandConformanceInputs = @('machine', 'conformance', 'rust/tools/run-conformance.sh', 'rust/tools/conformance-driver-overrides.targets', 'rust/tools/known-conformance-divergences.txt')
 # Inputs of the cargo-side conformance checks (graduation duplicates, reference-defect rows, the known-divergence list). A pin bump can fail these while the C# driver passes (#796), so a diff touching one runs pg-parse's conformance_fixtures_gate.
 $script:PrelandConformanceCargoGateInputs = @('conformance.commit', 'conformance-staging/', 'docs/divergences/', 'rust/tools/known-conformance-divergences.txt', 'rust/tools/oracle-conformance-known-divergences.json')
 
@@ -739,7 +739,7 @@ try {
     $pgCliRoots = @()
     if (-not $pgCliForce) { $pgCliForce = "forced: pg-cli crate closure unavailable ($($_.Exception.Message))" }
 }
-$conformanceFullRoots = @('rust/crates/pg-cli/', 'docs/formats/', 'rust/tools/run-conformance.sh',
+$conformanceFullRoots = @('rust/crates/pg-cli/', 'docs/formats/', 'rust/tools/run-conformance.sh', 'rust/tools/conformance-driver-overrides.targets',
     'rust/tools/known-conformance-divergences.txt', '.github/workflows/rust-gates.yml') + $shared
 $fullRun = [bool]($Full -or $All)
 $wsPackages = @(Get-WorkspacePackages -RustRoot $rustRoot -RepoRoot $repoRoot)

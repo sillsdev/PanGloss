@@ -1,0 +1,11 @@
+<Project>
+  <!-- Remove this file and its users when the machine submodule reaches a commit with YamlDotNet 18.1.2 or later (GHSA-r5w3-c3gf-w53h); the build fails then. -->
+  <ItemGroup>
+    <_PinnedYamlDotNet Include="@(PackageReference->WithMetadataValue('Identity', 'YamlDotNet')->Metadata('Version'))" />
+    <PackageReference Update="YamlDotNet" Version="18.1.2" />
+  </ItemGroup>
+  <Target Name="_RejectObsoleteYamlDotNetOverride" BeforeTargets="CoreCompile" Condition="'@(_PinnedYamlDotNet)' != ''">
+    <Error Condition="$([MSBuild]::VersionGreaterThanOrEquals('%(_PinnedYamlDotNet.Identity)', '18.1.2'))"
+           Text="$(MSBuildProjectName) already references YamlDotNet %(_PinnedYamlDotNet.Identity): delete rust/tools/conformance-driver-overrides.targets and its users." />
+  </Target>
+</Project>

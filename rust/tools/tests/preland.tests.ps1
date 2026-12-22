@@ -683,7 +683,7 @@ Test-Case 'driver cache builds from a submodule export, survives bin cleanup, an
         $second = Find-PinMatchedConformanceDriver -PinCommit $pin -RepoRoot $repo
         Assert-True $second.Ok $second.Detail
         Assert-Equal 1 $script:publishCount 'cache hit does not publish'
-        foreach ($field in 'Pin', 'SourceTree', 'Platform') {
+        foreach ($field in 'Pin', 'SourceTree', 'Platform', 'Overrides') {
             $manifestPath = Join-Path (Split-Path $first.ExePath) 'source.json'
             $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
             $manifest.$field = 'stale'
@@ -691,15 +691,15 @@ Test-Case 'driver cache builds from a submodule export, survives bin cleanup, an
             $rebuilt = Find-PinMatchedConformanceDriver -PinCommit $pin -RepoRoot $repo
             Assert-True $rebuilt.Ok $rebuilt.Detail
         }
-        Assert-Equal 4 $script:publishCount 'wrong pin, source hash and platform each rebuild'
+        Assert-Equal 5 $script:publishCount 'wrong pin, source hash, platform and overrides each rebuild'
         Remove-Item $first.ExePath
         Assert-True (Find-PinMatchedConformanceDriver -PinCommit $pin -RepoRoot $repo).Ok 'missing apphost rebuilds'
-        Assert-Equal 5 $script:publishCount
+        Assert-Equal 6 $script:publishCount
         Remove-Item $env:PANGLOSS_CONFORMANCE_DRIVER_CACHE -Recurse -Force
         Set-Content (Join-Path $repo "machine/$project") 'dirty'
         $dirty = Find-PinMatchedConformanceDriver -PinCommit $pin -RepoRoot $repo
         Assert-False $dirty.Ok 'dirty submodule cannot supply a build'
-        Assert-Equal 5 $script:publishCount 'dirty source never invokes publisher'
+        Assert-Equal 6 $script:publishCount 'dirty source never invokes publisher'
         & git -C (Join-Path $repo 'machine') checkout -- $project
         function Invoke-ConformanceDriverPublish { param($Project, $Output, $Jobs) throw 'synthetic build error' }
         $failed = Find-PinMatchedConformanceDriver -PinCommit $pin -RepoRoot $repo
@@ -745,6 +745,7 @@ Test-Case 'driver publish limits jobs, suppresses build-time suite fetch, and re
         function Test-MemoryReserve { param($AvailableGB) return @{ Ok = $true } }
         function dotnet {
             Assert-Contains $args '-maxcpucount:4' 'dotnet receives the job limit'
+            Assert-True ([bool]($args -match '^-p:CustomAfterMicrosoftCommonTargets=.+conformance-driver-overrides\.targets$')) 'dotnet receives the package override'
             Assert-True ([bool]$env:HC_CONFORMANCE_SUITE) 'build never tries to clone the fixture suite'
             $global:LASTEXITCODE = 1
             'synthetic publish failure'

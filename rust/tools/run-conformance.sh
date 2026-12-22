@@ -77,7 +77,8 @@ if [ "$skip_build" != "1" ]; then
     (cd "$repo_root/rust" && cargo build --release -p pg-cli)
   fi
   echo "[run-conformance] building the conformance driver..." >&2
-  dotnet build "$conformance_project" -v quiet
+  dotnet build "$conformance_project" -v quiet \
+    "-p:CustomAfterMicrosoftCommonTargets=$repo_root/rust/tools/conformance-driver-overrides.targets"
 fi
 
 pangloss_bin="${PANGLOSS_BIN:-$repo_root/rust/target/release/pangloss}"
