@@ -1011,4 +1011,29 @@ Test-Case 'preland.ps1 wires wasm-size with wasm-size-budget.sh and isolated tem
     Assert-True ($preland -match "Add-Result 'wasm-size'") 'preland records wasm-size result'
 }
 
+Test-Case 'no RAM for the test temp root is an environment stop, in a child build and in the driver run' -LinuxOnly 'the temp root is Linux only' {
+    $old = $env:PANGLOSS_TEST_TMP_WAIT_SECONDS
+    try {
+        $env:PANGLOSS_TEST_TMP_WAIT_SECONDS = '0'
+        $blocker = (Enter-PgRunTempRoot -LeaveProcessEnv -TmpfsDir '/no/such/dir').Blocker
+    } finally { $env:PANGLOSS_TEST_TMP_WAIT_SECONDS = $old }
+    Assert-Equal $script:ExitCodeTestTmpRam $blocker.Code $blocker.Message
+    $child = Get-PrelandBuildOutcome -ExitCode $blocker.Code -Lines @("[pg] $($blocker.Message)")
+    Assert-Equal 'KILLED' $child.Status $child.Detail
+    Assert-True ($child.Detail -match 'not enough RAM') $child.Detail
+    $driver = Get-PrelandDriverFault -DriverRun ([PSCustomObject]@{ Problem = $blocker.Message; Result = $null })
+    Assert-True ($driver -match 'not enough RAM') "driver: $driver"
+}
+
+Test-Case 'passing the temp root cap is a failure, though it shares exit 46 and kills the processes' {
+    $cap = Get-PgCapMessage -Peak 200MB -Cap 96MB
+    foreach ($code in $script:ExitCodeTestTmpRam, 137) {
+        $child = Get-PrelandBuildOutcome -ExitCode $code -Lines @("[pg] $cap")
+        Assert-Equal 'FAIL' $child.Status "exit $code`: $($child.Detail)"
+        $run = [PSCustomObject]@{ Problem = $cap; Result = [PSCustomObject]@{ Lines = @(); ExitCode = $code } }
+        Assert-True ($null -eq (Get-PrelandDriverFault -DriverRun $run)) "driver exit $code"
+        Assert-False (Get-PrelandDriverVerdict -DriverRun $run).Ok "driver exit $code"
+    }
+}
+
 Write-TestSummary

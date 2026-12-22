@@ -204,19 +204,19 @@ mod tests {
     /// With words started one ticket at a time the reorder buffer stays near the thread count; a split index range left about half the rows waiting.
     #[test]
     fn the_reorder_buffer_stays_near_the_thread_count() {
-        let total = 4_000;
+        const THREADS: usize = 4;
+        let total = 1_000 * THREADS;
         let mut sink: BufWriter<Box<dyn Write + Send>> = BufWriter::new(Box::new(std::io::sink()));
         let rows = OrderedRows::new(&mut sink, 0, true);
         let order: Vec<usize> = (0..total).collect();
-        pg_parse::run_in_ticket_order(&order, 4, |index| {
-            // Uneven word times, so completion order differs from start order.
-            std::thread::sleep(std::time::Duration::from_micros(
-                50 + (index as u64 * 37) % 200,
-            ));
+        // Lockstep rounds: the peak follows the order words start in, never how fast the machine runs one.
+        let round = std::sync::Barrier::new(THREADS);
+        pg_parse::run_in_ticket_order(&order, THREADS, |index| {
+            round.wait();
             rows.insert(index, format!("{index}\n").into_bytes());
         });
         let peak = rows.peak_pending();
         OrderedRows::finish(rows).unwrap();
-        assert!(peak < total / 4, "peak {peak} of {total}");
+        assert!(peak <= THREADS, "peak {peak} of {total}");
     }
 }

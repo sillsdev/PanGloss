@@ -344,8 +344,10 @@ if ($Mode -eq 'preland') {
         Write-Host "[pg] -Mode preland takes only -Base, -Full, -All, -Force, -KeepGoing and -Jobs; it would ignore: $($ExtraArgs -join ' ')" -ForegroundColor Red
         exit 2
     }
+    # Taken once: this script sets build variables before the run ends.
+    $prelandEnvironment = Get-PrelandKeyEnvironment
     # Before admission: a repeat of a passed preland costs nothing. The re-run under stile skips this check.
-    $prelandKey = Get-PrelandReceiptKey -RepoRoot (Get-RepoRoot) -Base $Base -Full:$Full -All:$All
+    $prelandKey = Get-PrelandReceiptKey -RepoRoot (Get-RepoRoot) -Base $Base -Full:$Full -All:$All -Environment $prelandEnvironment
     if (-not $Force -and $env:PANGLOSS_ADMITTED -ne '1') {
         $passed = Find-PrelandReceipt -Key $prelandKey
         if ($passed) { Write-Host "preland already passed for $($passed.head) at $($passed.ts) (-Force reruns)"; exit 0 }
@@ -367,6 +369,7 @@ if ($Mode -eq 'preland') {
     if ($Full) { $prelandArgs += '-Full' }
     if ($All) { $prelandArgs += '-All' }
     if ($KeepGoing) { $prelandArgs += '-KeepGoing' }
+    if ($Force) { $prelandArgs += '-Force' }
     # Under the wrapper (PANGLOSS_ADMITTED) the outer process saves the report; here, with no outer, this process does.
     $keepReport = $env:PANGLOSS_ADMITTED -ne '1'
     # Gate builds never use incremental state.
@@ -374,7 +377,7 @@ if ($Mode -eq 'preland') {
     & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'preland.ps1') @prelandArgs 2>&1 | ForEach-Object { Write-Host "$_"; if ($keepReport) { $prelandLines.Add("$_") } }
     $prelandCode = $LASTEXITCODE
     Save-PgRunReceipt -ExitCode $prelandCode
-    $prelandEndKey = Get-PrelandReceiptKey -RepoRoot (Get-RepoRoot) -Base $Base -Full:$Full -All:$All
+    $prelandEndKey = Get-PrelandReceiptKey -RepoRoot (Get-RepoRoot) -Base $Base -Full:$Full -All:$All -Environment $prelandEnvironment
     $prelandWhy = Complete-PrelandReceipt -StartKey $prelandKey -EndKey $prelandEndKey -ExitCode $prelandCode
     if ($prelandWhy) { Write-Host "[pg] $prelandWhy" -ForegroundColor Yellow }
     if ($keepReport) {

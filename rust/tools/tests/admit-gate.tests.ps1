@@ -62,4 +62,14 @@ Test-Case 'pg.ps1 wraps heavy modes and preland, and no admit, lease or job-coun
     }
 }
 
+Test-Case 'a run wrapped by hand is told the unwrapped call; a pg- named run is not' {
+    $scope = '0::/user.slice/stile.slice/stile-background.slice/stile-background-PanGloss-my-branch-w3_p81-pwsh-948008.scope'
+    $hint = Get-PgHandWrapHint -RunScope 'background:948008:0' -Cgroup $scope -Mode preland
+    Assert-True ($hint.Contains('records this run as `pwsh`, not pg-preland')) $hint
+    Assert-True ($hint.Contains('pg.ps1 -Mode preland -Class background')) $hint
+    Assert-True ($null -eq (Get-PgHandWrapHint -RunScope 'background:948008:0' -Cgroup ($scope -replace '-pwsh-', '-pg_preland-') -Mode preland)) 'named by pg.ps1'
+    Assert-True ($null -eq (Get-PgHandWrapHint -RunScope 'background:111111:0' -Cgroup $scope -Mode preland)) 'not the scope of the run'
+    Assert-True ($null -eq (Get-PgHandWrapHint -RunScope '' -Cgroup $scope -Mode preland)) 'no run'
+}
+
 Write-TestSummary

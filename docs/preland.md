@@ -26,6 +26,29 @@ Tool tests start first and run beside the other steps. Then, in order: `fmt`, `c
 43 for a timeout alone) and no pass receipt is written. Tool tests still running at that point are not waited
 for, so their verdict does not stop `focused-tests`. `pg-cli-gates` (`-Full`) still runs after a failure.
 
+A `fmt` failure also stops every step that compiles: they show `NOT RUN: fmt failed`, and only the tool tests
+still report.
+
+A conformance run needs .NET for the C# driver. `DOTNET_ROOT` is used when set, else the folder of the `dotnet` on
+`PATH`, else `~/.dotnet`; when none holds a runtime, preland exits 42 before any step (#1570).
+
+## Killed is not failed
+
+A step whose child exits 137, or whose compiler was killed, or which was refused for low memory or for lack of RAM
+for the test temp root, shows `KILLED`. Passing the temp root's cap is a `FAIL`.
+The run exits 137 (when nothing failed or timed out) and is not a pass.
+
+## Retries reuse passed steps
+
+A step that passed is not run again for 24 hours while all of these are unchanged: a clean tree at the same
+`HEAD`, the base ref and its commit, `preland.ps1` and `pg.ps1`, `-Full`, `-All` and the build environment: every
+set variable named `PANGLOSS_*`, `PG_*`, `HC_*`, `CARGO_*`, `RUST*`, `DOTNET_*`, `NEXTEST_*` or `SCCACHE_*`, except
+the few listed with their reasons in `_preland-receipt.ps1`; only a hash of the values is stored. The other tool
+scripts are part of the tree. A step that ends in anything but a pass loses its saved pass, and a failed run also
+loses the receipt an earlier pass left. Failed, killed, timed-out and skipped steps always run again, as does
+`fmt`. Its row reads `reused: passed <time> on this tree`, and the last line names every reused step. `-Force`
+reruns everything; `PANGLOSS_PRELAND_RECEIPTS=off` disables reuse.
+
 `-KeepGoing` runs every step whatever failed before it, including the builds after a failed `clippy`, for one
 run that reports every failure. A clean run takes the same steps with or without it.
 
@@ -69,5 +92,5 @@ parallel); `-Full` 2585 s (FST gates 1388 s). Observations, not a bound.
 `pg.ps1 -Mode preland` passes the inner `stile run` output through to its own output, so a redirected run holds the
 failed check's `FAIL` row. The full report is also saved to `~/.cache/pangloss/preland-reports/preland-<head8>-<time>.log`
 (newest 20 kept, `latest.log` the newest; `PANGLOSS_PRELAND_REPORTS=<dir>` moves it; no environment, secrets masked).
-The last line of the outer process names the exit code (42 a check failed, 43 a wait timed out), the failed or
-timed-out checks and that path.
+The last line of the outer process names the exit code (42 a check failed, 43 a wait timed out, 137 a step was
+killed), the failed, timed-out or killed checks and that path.

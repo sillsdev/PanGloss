@@ -355,31 +355,53 @@ fn unattributed(records: &[Value]) -> usize {
         .count()
 }
 
-/// Every work cap from one step upward stops the search at some site; each site must say which path it cut.
-#[test]
-fn no_work_cap_leaves_a_cut_unattributed() {
-    let template = template_grammar();
-    let rewrite = rewrite_grammar();
-    let clash = lexical_pos_clash_grammar();
-    let early = early_root_grammar();
-    let cases: [(&str, &str); 7] = [
-        (GRAMMAR, "kibes"),
-        (GRAMMAR, "kibuton"),
-        (&template, "kibes"),
-        (&template, "kibeson"),
-        (&rewrite, "kib"),
-        (&clash, "kibes"),
-        (&early, AMBIGUOUS_ROOTLESS_WORD),
-    ];
+/// Every work cap must name the path it cut; one test per word keeps each under the 600 s kill.
+fn every_cap_is_attributed(xml: &str, word: &str) {
     let mut cut = 0;
-    for (xml, word) in cases {
-        for cap in 1..=120 {
-            let records = parse_with_search(xml, word, &["--work-cap", &cap.to_string()], FULL);
-            assert_eq!(unattributed(&records), 0, "{word} at work cap {cap}");
-            cut += records.iter().filter(|r| r["reason"] == "budget").count();
-        }
+    for cap in 1..=120 {
+        let records = parse_with_search(xml, word, &["--work-cap", &cap.to_string()], FULL);
+        assert_eq!(unattributed(&records), 0, "{word} at work cap {cap}");
+        cut += records.iter().filter(|r| r["reason"] == "budget").count();
     }
-    assert!(cut > 50, "the sweep recorded only {cut} budget cuts");
+    assert!(
+        cut > 150,
+        "the sweep of {word} recorded only {cut} budget cuts"
+    );
+}
+
+#[test]
+fn no_work_cap_leaves_a_cut_unattributed_plain_word() {
+    every_cap_is_attributed(GRAMMAR, "kibes");
+}
+
+#[test]
+fn no_work_cap_leaves_a_cut_unattributed_second_word() {
+    every_cap_is_attributed(GRAMMAR, "kibuton");
+}
+
+#[test]
+fn no_work_cap_leaves_a_cut_unattributed_template_word() {
+    every_cap_is_attributed(&template_grammar(), "kibes");
+}
+
+#[test]
+fn no_work_cap_leaves_a_cut_unattributed_template_longer_word() {
+    every_cap_is_attributed(&template_grammar(), "kibeson");
+}
+
+#[test]
+fn no_work_cap_leaves_a_cut_unattributed_rewrite_word() {
+    every_cap_is_attributed(&rewrite_grammar(), "kib");
+}
+
+#[test]
+fn no_work_cap_leaves_a_cut_unattributed_lexical_pos_clash() {
+    every_cap_is_attributed(&lexical_pos_clash_grammar(), "kibes");
+}
+
+#[test]
+fn no_work_cap_leaves_a_cut_unattributed_early_root() {
+    every_cap_is_attributed(&early_root_grammar(), AMBIGUOUS_ROOTLESS_WORD);
 }
 
 /// A word-memory ceiling is a retention cut and is named as one.

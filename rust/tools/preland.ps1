@@ -13,6 +13,9 @@
   Queue-owned and so skipped by default, run by -Full: pg-cli-gates, stats-manifest, and conformance for any
   trigger but an analysis crate. The step-to-CI map is in docs/preland.md.
 
+  A fmt failure stops every step that compiles. A step that passed on the same clean HEAD, base commit, scripts and
+  options within 24 h is reused, not rerun (-Force reruns; killed, timed-out and skipped steps never are). A killed or
+  memory-refused step is KILLED, not FAIL, and the run exits 137 (#1570 for the .NET check made before any step).
   focused-tests, the longest default step, does not start once a step has failed or timed out: its row reads
   `NOT RUN  focused-tests  NOT RUN: <step> failed` and the run exits non-zero. Tool tests still running at that
   point are not waited for. -KeepGoing runs everything anyway (a failed clippy then no longer stops the builds),
@@ -86,11 +89,14 @@ param(
     [switch]$All,
     [switch]$Plan,
     [switch]$KeepGoing,
+    # Rerun every step: reuse nothing that passed earlier on this tree.
+    [switch]$Force,
     [ValidateRange(0, 12)][int]$Jobs = 0,
     [ValidateRange(1, 32)][int]$ToolTestThrottle = 8
 )
 
 . "$PSScriptRoot\_common.ps1"
+. "$PSScriptRoot\_preland-receipt.ps1"
 
 function Test-PrelandPathTrigger {
     <#
@@ -604,6 +610,19 @@ function Get-PrelandDriverVerdict {
     return Get-ConformanceDriverVerdict -Lines @($DriverRun.Result.Lines) -ExitCode $DriverRun.Result.ExitCode -Known $Known
 }
 
+function Get-PrelandDriverFault {
+    <#
+      .DESCRIPTION
+      Pure: why the driver run says nothing about the tree (no RAM for its temp root, or killed), or $null. A passed
+      temp cap is a failure even though the guard stopped the driver by killing it.
+    #>
+    param([Parameter(Mandatory)]$DriverRun)
+    $lines = @(if ($DriverRun.Problem) { $DriverRun.Problem }; if ($DriverRun.Result) { $DriverRun.Result.Lines })
+    # A Problem with no Result means the driver never started.
+    $code = if ($DriverRun.Result) { $DriverRun.Result.ExitCode } else { $script:ExitCodeTestTmpRam }
+    return Get-PrelandChildFault -ExitCode $code -Lines $lines
+}
+
 function Get-KnownConformanceDivergences {
     param([Parameter(Mandatory)][string]$Path)
     return @(Get-Content -LiteralPath $Path | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
@@ -706,6 +725,43 @@ function Get-PrelandFmtVerdict {
     return [PSCustomObject]@{ Ok = $false; Detail = "cargo fmt --all -- --check would change files; run cargo fmt --all and commit ($named)" }
 }
 
+function Get-PrelandChildFault {
+    <#
+      .DESCRIPTION
+      Pure: why a failed child says nothing about the tree (killed, or refused for memory), or $null.
+    #>
+    param([int]$ExitCode, [string[]]$Lines)
+    if ($ExitCode -eq 0) { return $null }
+    # Passing the temp cap is the tree's failure, whatever was killed to stop it; it shares exit 46 with the RAM stop.
+    if (@($Lines) -match 'the test temp root reached .+ over the .+ cap') { return $null }
+    if (@($Lines) -match 'not enough RAM for the test temp root, so no test ran') { return 'not started: not enough RAM for the test temp root' }
+    if ($ExitCode -eq 137) { return 'killed by the memory limit (exit 137)' }
+    if ($ExitCode -eq $script:ExitCodeLowMemory) { return "not started: too little free memory (pg.ps1 exit $ExitCode)" }
+    foreach ($line in $Lines) {
+        if ($line -match '^sccache: Compiler killed by signal (\d+)') { return "the compiler was killed by signal $($Matches[1]) (out of memory, or stopped)" }
+        if ($line -match "process didn't exit successfully: .*rustc.*\(signal: 9, SIGKILL") { return 'the compiler was killed by signal 9 (out of memory, or stopped)' }
+        if ($line -match 'refusing to start a build that could take the machine to zero memory') { return 'not started: too little free memory' }
+    }
+    return $null
+}
+
+function Resolve-PrelandDotnetRoot {
+    <#
+      .DESCRIPTION
+      Pure given the file system: where the conformance driver's .NET runtime is. DOTNET_ROOT when set, else the folder of
+      the `dotnet` on PATH (the one that publishes the driver), else ~/.dotnet. Returns Ok, Root and Detail.
+    #>
+    param([string]$EnvRoot, [string]$DotnetPath, [string]$HomeDir)
+    $candidates = if ($EnvRoot) { @($EnvRoot) } else {
+        @($(if ($DotnetPath) { Split-Path -Parent $DotnetPath }), $(if ($HomeDir) { Join-Path $HomeDir '.dotnet' })) | Where-Object { $_ }
+    }
+    foreach ($c in $candidates) {
+        if (Test-Path -LiteralPath (Join-Path $c 'shared/Microsoft.NETCore.App')) { return [PSCustomObject]@{ Ok = $true; Root = $c; Detail = '' } }
+    }
+    $where = if ($EnvRoot) { "DOTNET_ROOT=$EnvRoot holds no .NET runtime" } else { 'DOTNET_ROOT is unset, and neither the `dotnet` on PATH nor ~/.dotnet holds a .NET runtime' }
+    return [PSCustomObject]@{ Ok = $false; Root = $null; Detail = "$where; set DOTNET_ROOT to the .NET folder" }
+}
+
 function Get-PrelandBuildOutcome {
     <#
       .DESCRIPTION
@@ -714,18 +770,21 @@ function Get-PrelandBuildOutcome {
     param([int]$ExitCode, [string[]]$Lines)
     if ($ExitCode -eq 0) { return [PSCustomObject]@{ Status = 'PASS'; Detail = '' } }
     if (Test-PrelandTimeoutExit $ExitCode) { return [PSCustomObject]@{ Status = 'TIMEOUT'; Detail = Get-PrelandTimeoutDetail $Lines $ExitCode } }
+    $fault = Get-PrelandChildFault -ExitCode $ExitCode -Lines $Lines
+    if ($fault) { return [PSCustomObject]@{ Status = 'KILLED'; Detail = $fault } }
     return [PSCustomObject]@{ Status = 'FAIL'; Detail = "pangloss build failed (pg.ps1 exit $ExitCode)" }
 }
 
 function Get-PrelandExitCode {
     <#
       .DESCRIPTION
-      Pure: the preland exit code. Any FAIL is 42; otherwise a TIMEOUT is 43; otherwise 0. A NOT RUN row
-      with neither is 42, so an incomplete run never passes.
+      Pure: the preland exit code. Any FAIL is 42; otherwise a TIMEOUT is 43; otherwise a KILLED is 137; otherwise 0.
+      A NOT RUN row with none of them is 42, so an incomplete run never passes.
     #>
     param([object[]]$Results)
     if (@($Results | Where-Object { $_.Status -eq 'FAIL' }).Count -gt 0) { return $script:ExitCodePrelandFailed }
     if (@($Results | Where-Object { $_.Status -eq 'TIMEOUT' }).Count -gt 0) { return $script:ExitCodePrelandTimeout }
+    if (@($Results | Where-Object { $_.Status -eq 'KILLED' }).Count -gt 0) { return 137 }
     if (@($Results | Where-Object { $_.Status -eq 'NOT RUN' }).Count -gt 0) { return $script:ExitCodePrelandFailed }
     return 0
 }
@@ -739,7 +798,7 @@ function Get-PrelandStopReason {
     #>
     param([object[]]$Results)
     $Results = @($Results | Where-Object { $_.Detail -notlike 'not attempted:*' })
-    foreach ($kind in @(@('FAIL', 'failed'), @('TIMEOUT', 'timed out'))) {
+    foreach ($kind in @(@('FAIL', 'failed'), @('TIMEOUT', 'timed out'), @('KILLED', 'was killed'))) {
         $names = @($Results | Where-Object { $_.Status -eq $kind[0] } | ForEach-Object Check)
         if ($names.Count -gt 0) { return "$($names -join ', ') $($kind[1])" }
     }
@@ -759,6 +818,26 @@ $results = [System.Collections.Generic.List[object]]::new()
 function Add-Result {
     param([string]$Check, [string]$Status, [double]$Seconds, [string]$Detail, [double]$Queued = 0)
     $results.Add([PSCustomObject]@{ Check = $Check; Status = $Status; Seconds = [math]::Round($Seconds, 1); Queued = [math]::Round($Queued, 1); Detail = $Detail })
+    if ($Status -ne 'PASS') {
+        Remove-PrelandStepPass -TreeKey $treeKey -Check $Check
+    } elseif ($Check -ne 'fmt' -and $Detail -notlike 'reused:*' -and $treeKey -and (Get-TreeKey) -eq $treeKey) {
+        # A pass counts for this tree only while the tree, HEAD and base are still the ones the run started on.
+        Save-PrelandStepPass -TreeKey $treeKey -Check $Check
+    }
+}
+
+$keyEnvironment = Get-PrelandKeyEnvironment
+function Get-TreeKey { Get-PrelandReceiptKey -RepoRoot $repoRoot -Base $Base -Full:$Full -All:$All -Environment $keyEnvironment }
+$treeKey = Get-TreeKey
+
+function Add-ReusedPass {
+    <# .DESCRIPTION Adds the PASS row of a step that already passed on this tree and returns $true. #>
+    param([string]$Check)
+    if ($Force) { return $false }
+    $ts = Find-PrelandStepPass -TreeKey $treeKey -Check $Check
+    if (-not $ts) { return $false }
+    Add-Result $Check 'PASS' 0 "reused: passed $ts on this tree"
+    return $true
 }
 
 function Add-PgResult {
@@ -766,17 +845,18 @@ function Add-PgResult {
     $queued = Get-SlotWaitSeconds $Run.Lines
     if ($Run.ExitCode -eq 0) { Add-Result $Check 'PASS' $Seconds $Detail $queued }
     elseif (Test-PrelandTimeoutExit $Run.ExitCode) { Add-Result $Check 'TIMEOUT' $Seconds (Get-PrelandTimeoutDetail $Run.Lines $Run.ExitCode) $queued }
+    elseif ($fault = Get-PrelandChildFault -ExitCode $Run.ExitCode -Lines $Run.Lines) { Add-Result $Check 'KILLED' $Seconds $fault $queued }
     else { Add-Result $Check 'FAIL' $Seconds $Detail $queued }
 }
 
 $changes = Get-PrelandChangedPaths -RepoRoot $repoRoot -Base $Base
-$force = if ($All) { 'forced by -All' } elseif (-not $changes.Ok) { "forced: $($changes.Detail)" } else { '' }
+$forceAll = if ($All) { 'forced by -All' } elseif (-not $changes.Ok) { "forced: $($changes.Detail)" } else { '' }
 Write-Host "[preland] $(if ($changes.Ok) { $changes.Detail } else { $changes.Detail + ' -- running every check' })" -ForegroundColor Cyan
 
 $shared = @('machine', 'conformance', 'rust/Cargo.toml', 'rust/Cargo.lock', 'rust/rust-toolchain.toml', 'rust/tools/preland.ps1')
 $pgCliRoots = $null
 $pgCliLabel = ''
-$pgCliForce = $force
+$pgCliForce = $forceAll
 try {
     $pgCliClosure = @($script:PgCliGatePackages | ForEach-Object { Get-WorkspaceCrateClosure -RustRoot $rustRoot -RepoRoot $repoRoot -Package $_ } | Sort-Object -Unique)
     $pgCliRoots = $pgCliClosure + $script:PgCliGateInputs + $shared
@@ -789,9 +869,9 @@ $conformanceFullRoots = @('rust/crates/pg-cli/', 'docs/formats/', 'rust/tools/ru
     'rust/tools/known-conformance-divergences.txt', '.github/workflows/rust-gates.yml') + $shared
 $fullRun = [bool]($Full -or $All)
 $wsPackages = @(Get-WorkspacePackages -RustRoot $rustRoot -RepoRoot $repoRoot)
-$selection = Get-PrelandSelection -ChangedPaths $changes.Paths -Packages $wsPackages -Full:$fullRun -ForceReason $force -PgCliRoots $pgCliRoots `
+$selection = Get-PrelandSelection -ChangedPaths $changes.Paths -Packages $wsPackages -Full:$fullRun -ForceReason $forceAll -PgCliRoots $pgCliRoots `
     -ConformanceFullRoots $conformanceFullRoots -PgCliLabel $pgCliLabel
-if ($fullRun -and $pgCliForce -and -not $force) { $selection.PgCli = Get-PrelandGateDecision -ChangedPaths $changes.Paths -Roots $pgCliRoots -ForceReason $pgCliForce }
+if ($fullRun -and $pgCliForce -and -not $forceAll) { $selection.PgCli = Get-PrelandGateDecision -ChangedPaths $changes.Paths -Roots $pgCliRoots -ForceReason $pgCliForce }
 $cascadeGate = [PSCustomObject]@{ Run = $true; Reason = 'pg-cli-gates not selected' }
 $pgCliGateArgs = $script:PgCliGateArgs
 if ($selection.PgCli.Run) {
@@ -807,14 +887,14 @@ if ($selection.PgCli.Run) {
 $conformanceGate = $selection.Conformance
 $conformanceFixturesGate = $selection.ConformanceFixtures
 $pgCliGate = $selection.PgCli
-$motifContractGate = Get-PrelandMotifContractGate -ChangedPaths $changes.Paths -ForceReason $force -PgCliGatesRun $pgCliGate.Run
-$wasmApiGate = Get-PrelandWasmApiGate -ChangedPaths $changes.Paths -ForceReason $force
-$wasmSizeGate = Get-PrelandWasmSizeGate -ChangedPaths $changes.Paths -ForceReason $force
+$motifContractGate = Get-PrelandMotifContractGate -ChangedPaths $changes.Paths -ForceReason $forceAll -PgCliGatesRun $pgCliGate.Run
+$wasmApiGate = Get-PrelandWasmApiGate -ChangedPaths $changes.Paths -ForceReason $forceAll
+$wasmSizeGate = Get-PrelandWasmSizeGate -ChangedPaths $changes.Paths -ForceReason $forceAll
 $focusedArgs = Get-PrelandFocusedArgs -Packages $selection.Focused -All:$selection.FocusedAll
 Write-Host "[preland] $(if ($fullRun) { 'full' } else { 'light default (-Full adds the heavy gates the merge queue reruns)' })" -ForegroundColor Cyan
 
 $toolTestAll = @(Get-ChildItem -Path (Join-Path $PSScriptRoot 'tests') -Filter '*.tests.ps1' | Sort-Object Name)
-$toolGate = Get-PrelandToolTestSelection -ChangedPaths $changes.Paths -ForceReason $force -ToolTestFiles $toolTestAll
+$toolGate = Get-PrelandToolTestSelection -ChangedPaths $changes.Paths -ForceReason $forceAll -ToolTestFiles $toolTestAll
 
 if ($Plan) {
     Write-Host '[preland] plan (nothing is run):' -ForegroundColor Cyan
@@ -832,11 +912,28 @@ if ($Plan) {
     exit 0
 }
 
+# The conformance driver is a .NET program that a background unit cannot find on its own; refuse before any long step (#1570).
+if ($conformanceGate.Run -and -not $IsWindows) {
+    $dotnetOnPath = Get-Command dotnet -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $dotnetPath = if ($dotnetOnPath) { $item = Get-Item -LiteralPath $dotnetOnPath.Source; if ($item.LinkTarget) { $item.ResolveLinkTarget($true).FullName } else { $item.FullName } }
+    $dotnet = Resolve-PrelandDotnetRoot -EnvRoot $env:DOTNET_ROOT -DotnetPath $dotnetPath -HomeDir $HOME
+    if (-not $dotnet.Ok) {
+        Write-Host '===== preland summary =====' -ForegroundColor Cyan
+        Write-Host ("  {0,-8} {1,-12} {2,7}s  {3}" -f 'FAIL', 'conformance', 0, "$($dotnet.Detail) (nothing was run)") -ForegroundColor Red
+        exit $script:ExitCodePrelandFailed
+    }
+    $env:DOTNET_ROOT = $dotnet.Root
+    if (-not $dotnetOnPath) { $env:PATH = "$($dotnet.Root)$([IO.Path]::PathSeparator)$env:PATH" }
+}
+
 # Tool tests take no build slot and touch no cargo state, so they overlap the cargo checks.
 $toolTestFiles = @($toolGate.Files)
 $toolSw = [Diagnostics.Stopwatch]::StartNew()
 $toolJob = $null
-if ($toolGate.Run) {
+$toolPassedAt = if ($toolGate.Run -and -not $Force) { Find-PrelandStepPass -TreeKey $treeKey -Check 'tool-tests' }
+if ($toolPassedAt) {
+    Write-Host "[preland] tool-tests: reused, passed $toolPassedAt on this tree" -ForegroundColor Cyan
+} elseif ($toolGate.Run) {
     $toolJob = $toolTestFiles | ForEach-Object -ThrottleLimit $ToolTestThrottle -AsJob -Parallel {
         $sw = [Diagnostics.Stopwatch]::StartNew()
         $out = & pwsh -NoProfile -File $_.FullName 2>&1 | Out-String
@@ -870,28 +967,44 @@ if (-not $fmt.Ok) { $fmtLines | Select-Object -First 40 | ForEach-Object { Write
 Add-Result 'fmt' $(if ($fmt.Ok) { 'PASS' } else { 'FAIL' }) $sw.Elapsed.TotalSeconds $fmt.Detail
 
 $sw = [Diagnostics.Stopwatch]::StartNew()
-$check = Invoke-PrelandPg -PgArgs @('-Mode', 'check')
-Add-PgResult 'clippy' $check $sw.Elapsed.TotalSeconds "pg.ps1 -Mode check exit $($check.ExitCode)"
-# A slot timeout stops preland like a failure but is reported as its own cause, so the rest are not blamed on clippy.
-$checkTimedOut = Test-PrelandTimeoutExit $check.ExitCode
-$compiles = ($check.ExitCode -eq 0) -or ($KeepGoing -and -not $checkTimedOut)
-$notRunStatus = if ($checkTimedOut) { 'SKIPPED' } else { 'FAIL' }
-$notRunCause = if ($checkTimedOut) { 'clippy timed out waiting for a build slot (a TIMEOUT, not a check failure)' } else { 'clippy failed' }
+$fmtStops = -not $fmt.Ok -and -not $KeepGoing
+if ($fmtStops) {
+    # Nothing that compiles starts on a tree CI's fmt job already refuses.
+    Add-Result 'clippy' 'NOT RUN' 0 'NOT RUN: fmt failed'
+    $compiles = $false
+    $notRunStatus = 'NOT RUN'
+    $notRunCause = 'fmt failed'
+} elseif (Add-ReusedPass 'clippy') {
+    $compiles = $true
+} else {
+    $check = Invoke-PrelandPg -PgArgs @('-Mode', 'check')
+    Add-PgResult 'clippy' $check $sw.Elapsed.TotalSeconds "pg.ps1 -Mode check exit $($check.ExitCode)"
+    # A slot timeout or a kill stops preland like a failure but is reported as its own cause, so the rest are not blamed on clippy.
+    $checkTimedOut = Test-PrelandTimeoutExit $check.ExitCode
+    $checkKilled = [bool](Get-PrelandChildFault -ExitCode $check.ExitCode -Lines $check.Lines)
+    $compiles = ($check.ExitCode -eq 0) -or ($KeepGoing -and -not $checkTimedOut)
+    $notRunStatus = if ($checkTimedOut) { 'SKIPPED' } elseif ($checkKilled) { 'NOT RUN' } else { 'FAIL' }
+    $notRunCause = if ($checkTimedOut) { 'clippy timed out waiting for a build slot (a TIMEOUT, not a check failure)' } elseif ($checkKilled) { 'clippy was killed' } else { 'clippy failed' }
+}
 
 # CI's lint job also runs rust/tools/ci-doc-gate.sh (comment hygiene, rustdoc, stderr ratchet, oversized files, service types); one script, run here as CI runs it.
 $sw = [Diagnostics.Stopwatch]::StartNew()
-if ($compiles) {
+if (Add-ReusedPass 'ci-doc-gate') {
+} elseif ($compiles) {
     $docGateLines = [System.Collections.Generic.List[string]]::new()
     Write-Host '[preland] bash rust/tools/ci-doc-gate.sh' -ForegroundColor Cyan
     & bash (Join-Path $PSScriptRoot 'ci-doc-gate.sh') 2>&1 | ForEach-Object { $s = "$_"; Write-Host $s; $docGateLines.Add($s) }
     $docGateExit = $LASTEXITCODE
-    Add-Result 'ci-doc-gate' $(if ($docGateExit -eq 0) { 'PASS' } else { 'FAIL' }) $sw.Elapsed.TotalSeconds "rust/tools/ci-doc-gate.sh, the script CI's lint job runs, exit $docGateExit"
+    $docFault = Get-PrelandChildFault -ExitCode $docGateExit -Lines $docGateLines
+    if ($docFault) { Add-Result 'ci-doc-gate' 'KILLED' $sw.Elapsed.TotalSeconds $docFault }
+    else { Add-Result 'ci-doc-gate' $(if ($docGateExit -eq 0) { 'PASS' } else { 'FAIL' }) $sw.Elapsed.TotalSeconds "rust/tools/ci-doc-gate.sh, the script CI's lint job runs, exit $docGateExit" }
 } else {
     Add-Result 'ci-doc-gate' $notRunStatus 0 "not attempted: $notRunCause"
 }
 
 $sw = [Diagnostics.Stopwatch]::StartNew()
-if ($compiles) {
+if (Add-ReusedPass 'source-guards') {
+} elseif ($compiles) {
     $guards = Invoke-PrelandPg -PgArgs @('-Mode', 'test', '-Package', 'pg-cli', '-TestTarget', 'source_guards')
     Add-PgResult 'source-guards' $guards $sw.Elapsed.TotalSeconds "CI source and dependency guards exit $($guards.ExitCode)"
 } else {
@@ -901,6 +1014,7 @@ if ($compiles) {
 $sw = [Diagnostics.Stopwatch]::StartNew()
 if (-not $selection.StatsManifest) {
     Add-Result 'stats-manifest' 'SKIPPED' 0 'left to the merge queue (nextest reruns it); -Full runs it locally'
+} elseif (Add-ReusedPass 'stats-manifest') {
 } elseif ($compiles) {
     $manifest = Invoke-PrelandPg -PgArgs @('-Mode', 'test', '-Package', 'pg-cli', '-TestTarget', 'stats_manifest_roundtrip')
     Add-PgResult 'stats-manifest' $manifest $sw.Elapsed.TotalSeconds "writer/reader compatibility and identity controls exit $($manifest.ExitCode)"
@@ -911,6 +1025,7 @@ if (-not $selection.StatsManifest) {
 $sw = [Diagnostics.Stopwatch]::StartNew()
 if (-not $motifContractGate.Run) {
     Add-Result 'motif-contract' 'SKIPPED' 0 $motifContractGate.Reason
+} elseif (Add-ReusedPass 'motif-contract') {
 } elseif ($compiles) {
     $motif = Invoke-PrelandPg -PgArgs $script:PrelandMotifContractArgs
     Add-PgResult 'motif-contract' $motif $sw.Elapsed.TotalSeconds "$($motifContractGate.Reason); pg-cli motif_contract with foma-tools, as CI's FST job runs it; exit $($motif.ExitCode)"
@@ -930,6 +1045,10 @@ function Invoke-PrelandWasmBuild {
     $wasmBuild = Invoke-PrelandPg -PgArgs $PgArgs
     $queued = Get-SlotWaitSeconds $wasmBuild.Lines
     $buildOutcome = Get-PrelandBuildOutcome -ExitCode $wasmBuild.ExitCode -Lines $wasmBuild.Lines
+    if ($buildOutcome.Status -eq 'KILLED') {
+        Add-Result $Check 'KILLED' $Stopwatch.Elapsed.TotalSeconds $buildOutcome.Detail $queued
+        return $null
+    }
     if ($buildOutcome.Status -eq 'TIMEOUT') {
         Add-Result $Check 'TIMEOUT' $Stopwatch.Elapsed.TotalSeconds $buildOutcome.Detail $queued
         return $null
@@ -949,6 +1068,7 @@ function Invoke-PrelandWasmBuild {
 $sw = [Diagnostics.Stopwatch]::StartNew()
 if (-not $wasmApiGate.Run) {
     Add-Result 'wasm-api' 'SKIPPED' 0 $wasmApiGate.Reason
+} elseif (Add-ReusedPass 'wasm-api') {
 } elseif (-not $compiles) {
     Add-Result 'wasm-api' $notRunStatus 0 "not attempted: $notRunCause"
 } else {
@@ -991,6 +1111,7 @@ if (-not $wasmApiGate.Run) {
 $sw = [Diagnostics.Stopwatch]::StartNew()
 if (-not $wasmSizeGate.Run) {
     Add-Result 'wasm-size' 'SKIPPED' 0 $wasmSizeGate.Reason
+} elseif (Add-ReusedPass 'wasm-size') {
 } elseif (-not $compiles) {
     Add-Result 'wasm-size' $notRunStatus 0 "not attempted: $notRunCause"
 } else {
@@ -1032,6 +1153,7 @@ if (-not $wasmSizeGate.Run) {
 $sw = [Diagnostics.Stopwatch]::StartNew()
 if (-not $pgCliGate.Run) {
     Add-Result 'pg-cli-gates' 'SKIPPED' 0 $pgCliGate.Reason
+} elseif (Add-ReusedPass 'pg-cli-gates') {
 } elseif ($compiles) {
     $cliGates = Invoke-PrelandPg -PgArgs $pgCliGateArgs
     Add-PgResult 'pg-cli-gates' $cliGates $sw.Elapsed.TotalSeconds "$($pgCliGate.Reason); CI FST features, ci profile exit $($cliGates.ExitCode)"
@@ -1044,6 +1166,7 @@ if (-not $conformanceFixturesGate.Run) {
     Add-Result 'conformance-fixtures-gate' 'SKIPPED' 0 $conformanceFixturesGate.Reason
 } elseif ($fixtureProblem) {
     Add-Result 'conformance-fixtures-gate' 'FAIL' 0 $fixtureProblem
+} elseif (Add-ReusedPass 'conformance-fixtures-gate') {
 } elseif ($compiles) {
     $fixturesRun = Invoke-PrelandPg -PgArgs @('-Mode', 'test', '-Package', 'pg-parse', '-TestTarget', 'conformance_fixtures_gate')
     Add-PgResult 'conformance-fixtures-gate' $fixturesRun $sw.Elapsed.TotalSeconds "$($conformanceFixturesGate.Reason); exit $($fixturesRun.ExitCode)"
@@ -1054,6 +1177,7 @@ if (-not $conformanceFixturesGate.Run) {
 $sw = [Diagnostics.Stopwatch]::StartNew()
 if (-not $selection.WordmakerParity) {
     Add-Result 'wordmaker-parity' 'SKIPPED' 0 'no analysis crate changed; the merge queue nextest runs it (pg-analyzer changes run it here via focused-tests)'
+} elseif (Add-ReusedPass 'wordmaker-parity') {
 } elseif ($compiles) {
     $parity = Invoke-PrelandPg -PgArgs @('-Mode', 'test', '-Package', 'pg-analyzer', '-TestTarget', 'wordmaker_parity')
     Add-PgResult 'wordmaker-parity' $parity $sw.Elapsed.TotalSeconds "pinned reference and negative controls exit $($parity.ExitCode)"
@@ -1065,12 +1189,14 @@ if (-not $conformanceGate.Run) {
     Add-Result 'conformance' 'SKIPPED' 0 $conformanceGate.Reason
 } elseif ($fixtureProblem) {
     Add-Result 'conformance' 'FAIL' 0 $fixtureProblem
+} elseif (Add-ReusedPass 'conformance') {
 } elseif (-not $compiles) {
     Add-Result 'conformance' $notRunStatus 0 "not attempted: $notRunCause, so pangloss cannot be built"
 } else {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $verdict = $null
     $timeoutVerdict = $null
+    $killedVerdict = $null
     $build = $null
     $driverJobs = if ($Jobs -gt 0) { $Jobs } else { 4 }
     $driver = Find-PinMatchedConformanceDriver -PinCommit $pinCommit -Jobs $driverJobs
@@ -1086,7 +1212,9 @@ if (-not $conformanceGate.Run) {
         }
         $pangloss = Get-PanglossFromBuildOutput -Lines $build.Lines -RustRoot $rustRoot
         $buildOutcome = Get-PrelandBuildOutcome -ExitCode $build.ExitCode -Lines $build.Lines
-        if ($buildOutcome.Status -eq 'TIMEOUT') {
+        if ($buildOutcome.Status -eq 'KILLED') {
+            $killedVerdict = $buildOutcome.Detail
+        } elseif ($buildOutcome.Status -eq 'TIMEOUT') {
             $timeoutVerdict = $buildOutcome.Detail
         } elseif ($buildOutcome.Status -eq 'FAIL') {
             $verdict = $buildOutcome.Detail
@@ -1097,19 +1225,24 @@ if (-not $conformanceGate.Run) {
             $driverRun = Invoke-PrelandInTestTempRoot -FilePath $driver.ExePath -ArgumentList @('--fixtures', (Join-Path $repoRoot 'conformance'),
                 '--adapter', "$pangloss batch {grammar} {words} --out {output}", '--capabilities', 'phonology')
             if ($driverRun.Result) { $driverRun.Result.Lines | Where-Object { $_ -notmatch '^\[PASS\]' } | ForEach-Object { Write-Host "  $_" } }
+            $killedVerdict = Get-PrelandDriverFault -DriverRun $driverRun
             $known = Get-KnownConformanceDivergences -Path (Join-Path $PSScriptRoot 'known-conformance-divergences.txt')
             $graded = Get-PrelandDriverVerdict -DriverRun $driverRun -Known $known
-            if ($graded.Ok) { Add-Result 'conformance' 'PASS' $sw.Elapsed.TotalSeconds "$($conformanceGate.Reason); $($graded.Detail)" (Get-SlotWaitSeconds $build.Lines) }
+            if ($killedVerdict) { }
+            elseif ($graded.Ok) { Add-Result 'conformance' 'PASS' $sw.Elapsed.TotalSeconds "$($conformanceGate.Reason); $($graded.Detail)" (Get-SlotWaitSeconds $build.Lines) }
             else { $verdict = $graded.Detail }
         }
     }
-    if ($timeoutVerdict) { Add-Result 'conformance' 'TIMEOUT' $sw.Elapsed.TotalSeconds $timeoutVerdict (Get-SlotWaitSeconds $build.Lines) }
+    if ($killedVerdict) { Add-Result 'conformance' 'KILLED' $sw.Elapsed.TotalSeconds $killedVerdict }
+    elseif ($timeoutVerdict) { Add-Result 'conformance' 'TIMEOUT' $sw.Elapsed.TotalSeconds $timeoutVerdict (Get-SlotWaitSeconds $build.Lines) }
     elseif ($verdict) { Add-Result 'conformance' 'FAIL' $sw.Elapsed.TotalSeconds "$($conformanceGate.Reason); $verdict" $(if ($build) { Get-SlotWaitSeconds $build.Lines } else { 0 }) }
 }
 
 function Add-ToolTestResult {
     if (-not $toolGate.Run) {
         Add-Result 'tool-tests' 'SKIPPED' 0 $toolGate.Reason
+    } elseif ($toolPassedAt) {
+        Add-Result 'tool-tests' 'PASS' 0 "reused: passed $toolPassedAt on this tree"
     } else {
         $null = Wait-Job -Job $toolJob
         $toolSeconds = if ($toolJob.PSEndTime) { ($toolJob.PSEndTime - $toolJob.PSBeginTime).TotalSeconds } else { $toolSw.Elapsed.TotalSeconds }
@@ -1121,6 +1254,8 @@ function Add-ToolTestResult {
         }
         if ($toolResults.Count -ne $toolTestFiles.Count) {
             Add-Result 'tool-tests' 'FAIL' $toolSeconds "only $($toolResults.Count) of $($toolTestFiles.Count) script(s) reported"
+        } elseif ($toolFailed.Count -gt 0 -and @($toolFailed | Where-Object { $_.ExitCode -ne 137 }).Count -eq 0) {
+            Add-Result 'tool-tests' 'KILLED' $toolSeconds "killed by the memory limit (exit 137): $(($toolFailed | ForEach-Object File) -join ', ')"
         } elseif ($toolFailed.Count -gt 0) {
             Add-Result 'tool-tests' 'FAIL' $toolSeconds "$($toolFailed.Count) of $($toolResults.Count) failed: $(($toolFailed | ForEach-Object File) -join ', ')"
         } else {
@@ -1136,9 +1271,10 @@ if ($toolsReported) { Add-ToolTestResult }
 
 # Last, because it is the longest default step and a run that has already failed must be rerun anyway.
 $sw = [Diagnostics.Stopwatch]::StartNew()
-$stopReason = if ($KeepGoing) { $null } else { Get-PrelandStopReason -Results $results }
+$stopReason = if ($KeepGoing) { $null } elseif ($fmtStops) { 'fmt failed' } else { Get-PrelandStopReason -Results $results }
 if (-not ($selection.Focused.Count -gt 0 -or $selection.FocusedAll)) {
     Add-Result 'focused-tests' 'SKIPPED' 0 $(if ($selection.QueueOwned.Count -gt 0) { "only queue-owned FST crates changed ($($selection.QueueOwned -join ', ')); the merge queue's FST job tests them, -Full runs them here" } else { 'no workspace crate changed' })
+} elseif (Add-ReusedPass 'focused-tests') {
 } elseif ($stopReason) {
     Add-Result 'focused-tests' 'NOT RUN' 0 "NOT RUN: $stopReason"
 } elseif ($compiles) {
@@ -1161,7 +1297,9 @@ foreach ($r in $results) {
 $failures = @($results | Where-Object { $_.Status -eq 'FAIL' })
 $timeouts = @($results | Where-Object { $_.Status -eq 'TIMEOUT' })
 $notRun = @($results | Where-Object { $_.Status -eq 'NOT RUN' })
+$killed = @($results | Where-Object { $_.Status -eq 'KILLED' })
 Write-Host ("preland: {0} check(s), {1} failed, {2} timed out, {3} skipped, {4} not run, {5}s wall" -f $results.Count, $failures.Count, $timeouts.Count, @($results | Where-Object { $_.Status -eq 'SKIPPED' }).Count, $notRun.Count, [math]::Round($overall.Elapsed.TotalSeconds, 1)) -ForegroundColor $(if ($failures.Count) { 'Red' } elseif ($timeouts.Count) { 'Magenta' } else { 'Green' })
 if ($notRun.Count -gt 0) { Write-Host "preland: INCOMPLETE, not run: $(($notRun | ForEach-Object Check) -join ', '). Fix the failure and rerun, or use -KeepGoing to run everything." -ForegroundColor Red }
+if ($killed.Count -gt 0) { Write-Host "preland: killed, not failed: $(($killed | ForEach-Object Check) -join ', '). Free memory, or run it under stile run or in its own unit, and rerun." -ForegroundColor Magenta }
 if ($timeouts.Count -gt 0) { Write-Host 'preland: stopped by a wait timeout, not a check failure; rerun when build slots free up.' -ForegroundColor Magenta }
 exit (Get-PrelandExitCode -Results $results)

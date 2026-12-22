@@ -432,13 +432,27 @@ impl Detects for ReducedTally {
 }
 
 fn reduced_run(instances: u32, mutation: Option<ReduceMutation>, caps: ReduceCaps) -> ReducedTally {
+    reduced_run_over(0..instances, mutation, caps)
+}
+
+/// The instances of `part` out of the one seeded stream, so a sweep split into parts screens the same instances as one run.
+fn reduced_run_over(
+    part: std::ops::Range<u32>,
+    mutation: Option<ReduceMutation>,
+    caps: ReduceCaps,
+) -> ReducedTally {
     let mut rng = Rng(0x7ed0_c3d1_55a9_0b13);
     let mut t = ReducedTally::default();
-    for _ in 0..instances {
+    for i in 0..part.end {
         if mutation.is_some() && t.detected() {
             break;
         }
         let (uni, layers) = instance(&mut rng);
+        if i < part.start {
+            // Draw what the instance would have drawn, without screening it.
+            let _ = words(&mut rng, uni);
+            continue;
+        }
         let built: Vec<NfaLayer> = layers.iter().map(|l| l.build(uni)).collect();
         let refs: Vec<&dyn Layer> = built.iter().map(|b| b as &dyn Layer).collect();
         let reduced = ScreenLayers::build_mutated(&built, caps, mutation);
@@ -491,32 +505,84 @@ fn raw_caps() -> ReduceCaps {
     }
 }
 
-#[test]
-fn screen_over_minimal_layers_equals_screen_over_raw_layers() {
-    let t = reduced_run(500, None, ReduceCaps::default());
+// Each sweep runs as parts of 100 instances: one test of the whole sweep passed nextest's 600 s kill on a loaded machine.
+
+fn minimal_part(part: std::ops::Range<u32>, yes: u64) {
+    let t = reduced_run_over(part, None, ReduceCaps::default());
     assert_eq!(t.mismatches, 0, "{t:?}");
     assert_eq!(t.layer_mismatches, 0, "{t:?}");
     assert_eq!(t.undecided, 0, "{t:?}");
-    assert!(t.yes > 2000, "too few accepted words: {t:?}");
+    assert!(t.yes > yes, "too few accepted words: {t:?}");
     assert!(
-        t.minimal > 1000 && t.states_saved > 100,
+        t.minimal > 300 && t.states_saved > 60,
         "the reduction never fired: {t:?}"
     );
 }
 
 #[test]
-fn fallback_to_the_quotient_past_the_subset_cap_keeps_the_answers() {
-    let t = reduced_run(500, None, quotient_caps());
-    assert_eq!(t.mismatches, 0, "{t:?}");
-    assert_eq!(t.layer_mismatches, 0, "{t:?}");
-    assert_eq!(t.undecided, 0, "{t:?}");
-    assert!(t.quotient > 5, "the quotient fallback never ran: {t:?}");
-    assert!(t.yes > 2000, "{t:?}");
+fn screen_over_minimal_layers_equals_screen_over_raw_layers_000_099() {
+    minimal_part(0..100, 800);
 }
 
 #[test]
-fn fallback_to_the_raw_layer_past_every_cap_keeps_the_answers() {
-    let t = reduced_run(300, None, raw_caps());
+fn screen_over_minimal_layers_equals_screen_over_raw_layers_100_199() {
+    minimal_part(100..200, 800);
+}
+
+#[test]
+fn screen_over_minimal_layers_equals_screen_over_raw_layers_200_299() {
+    minimal_part(200..300, 150);
+}
+
+#[test]
+fn screen_over_minimal_layers_equals_screen_over_raw_layers_300_399() {
+    minimal_part(300..400, 300);
+}
+
+#[test]
+fn screen_over_minimal_layers_equals_screen_over_raw_layers_400_499() {
+    minimal_part(400..500, 500);
+}
+
+fn quotient_part(part: std::ops::Range<u32>, yes: u64, quotient: u64) {
+    let t = reduced_run_over(part, None, quotient_caps());
+    assert_eq!(t.mismatches, 0, "{t:?}");
+    assert_eq!(t.layer_mismatches, 0, "{t:?}");
+    assert_eq!(t.undecided, 0, "{t:?}");
+    assert!(
+        t.quotient >= quotient,
+        "the quotient fallback never ran: {t:?}"
+    );
+    assert!(t.yes > yes, "{t:?}");
+}
+
+#[test]
+fn fallback_to_the_quotient_past_the_subset_cap_keeps_the_answers_000_099() {
+    quotient_part(0..100, 800, 2);
+}
+
+#[test]
+fn fallback_to_the_quotient_past_the_subset_cap_keeps_the_answers_100_199() {
+    quotient_part(100..200, 800, 2);
+}
+
+#[test]
+fn fallback_to_the_quotient_past_the_subset_cap_keeps_the_answers_200_299() {
+    quotient_part(200..300, 150, 1);
+}
+
+#[test]
+fn fallback_to_the_quotient_past_the_subset_cap_keeps_the_answers_300_399() {
+    quotient_part(300..400, 300, 2);
+}
+
+#[test]
+fn fallback_to_the_quotient_past_the_subset_cap_keeps_the_answers_400_499() {
+    quotient_part(400..500, 500, 1);
+}
+
+fn raw_part(part: std::ops::Range<u32>, yes: u64) {
+    let t = reduced_run_over(part, None, raw_caps());
     assert_eq!(t.mismatches, 0, "{t:?}");
     assert_eq!(t.layer_mismatches, 0, "{t:?}");
     assert_eq!(
@@ -524,7 +590,22 @@ fn fallback_to_the_raw_layer_past_every_cap_keeps_the_answers() {
         0,
         "a reduction slipped past a zero cap: {t:?}"
     );
-    assert!(t.raw > 500 && t.yes > 1000, "{t:?}");
+    assert!(t.raw > 300 && t.yes > yes, "{t:?}");
+}
+
+#[test]
+fn fallback_to_the_raw_layer_past_every_cap_keeps_the_answers_000_099() {
+    raw_part(0..100, 800);
+}
+
+#[test]
+fn fallback_to_the_raw_layer_past_every_cap_keeps_the_answers_100_199() {
+    raw_part(100..200, 800);
+}
+
+#[test]
+fn fallback_to_the_raw_layer_past_every_cap_keeps_the_answers_200_299() {
+    raw_part(200..300, 150);
 }
 
 #[test]

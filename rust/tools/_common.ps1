@@ -3724,6 +3724,22 @@ function ConvertTo-PgArgumentList {
     return @($list)
 }
 
+function Get-PgHandWrapHint {
+    <#
+      .DESCRIPTION
+      Pure: the line to print when pg.ps1 was started inside a `stile run` that did not name it pg-<Mode>, else $null.
+      stile records that run under the wrapper's own name, and a nested `stile run` cannot rename it. -RunScope is
+      STILE_RUN_SCOPE (<class>:<run id>:...); -Cgroup is /proc/self/cgroup, whose scope name carries the run's name.
+    #>
+    param([string]$RunScope, [string]$Cgroup, [string]$Mode)
+    if ($RunScope -notmatch '^([a-z]+):([0-9a-f]+):') { return $null }
+    $class = $Matches[1]
+    if ($Cgroup -notmatch "-([^-/\s]+)-$($Matches[2])\.scope") { return $null }
+    $name = $Matches[1]
+    if ($name -like 'pg_*') { return $null }
+    return "[pg] stile records this run as ``$name``, not pg-$Mode. Do not wrap pg.ps1 in stile run; call it directly: pg.ps1 -Mode $Mode -Class $class"
+}
+
 function Invoke-PgUnderStileRun {
     <#
       .DESCRIPTION
@@ -3744,6 +3760,10 @@ function Invoke-PgUnderStileRun {
     )
     if ($env:PANGLOSS_SKIP_ADMIT -eq '1') { Write-Host '[pg] stile run: skipped (PANGLOSS_SKIP_ADMIT=1)'; return $null }
     if ($env:PANGLOSS_ADMITTED -eq '1') { Write-Host '[pg] stile run: skipped (already running under stile run)'; return $null }
+    if (-not $Runner -and $env:STILE_RUN_SCOPE -and (Test-Path -LiteralPath '/proc/self/cgroup')) {
+        $hint = Get-PgHandWrapHint -RunScope $env:STILE_RUN_SCOPE -Cgroup (Get-Content -Raw -LiteralPath '/proc/self/cgroup') -Mode $Mode
+        if ($hint) { Write-Host $hint -ForegroundColor Yellow }
+    }
     if (-not $Runner) {
         if (-not (Get-Command stile -ErrorAction SilentlyContinue)) { Write-Host '[pg] stile run: skipped (stile not on PATH)'; return $null }
         # Lines stream out as strings and the exit code is the one [int] at the end; see the pass-through below.

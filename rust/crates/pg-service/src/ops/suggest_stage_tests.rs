@@ -24,7 +24,7 @@ impl Due {
 
     /// Due only once the search has published `found` suggestions, so the partial carries them.
     fn after_suggestions(found: usize) -> Self {
-        SKEW.with(|skew| skew.set((100_000, found)));
+        SKEW.with(|skew| skew.set((2 * NEVER.as_millis() as u64, found)));
         Self
     }
 }
@@ -37,6 +37,9 @@ impl Drop for Due {
 
 /// A `firstAnswerMs` the real clock does not reach inside a test, under the skew `after_suggestions` adds.
 const FIRST_LATE: u64 = 5_000;
+
+/// Longer than any run: as a deadline it cannot pass, and as `firstAnswerMs` only the test skew reaches it.
+const NEVER: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 
 type OnFrame = Box<dyn Fn(Response) + Send + Sync>;
 
@@ -195,7 +198,8 @@ fn search_of<'a>(session: &'a Session, bounds: &'a Bounds, max: usize) -> Search
         language: None,
         screen: ScreenState::Absent,
         started: Instant::now(),
-        timeout: Duration::from_secs(5),
+        // No reachable deadline: the searches compared here must end by their own limits, whatever the load.
+        timeout: NEVER,
         max,
         found: Vec::new(),
         limits: Vec::new(),
@@ -268,7 +272,7 @@ fn with_a_cost_table_the_final_may_reorder_what_the_partial_showed_and_is_the_un
             .push(serde_json::to_value(body).unwrap());
     })));
     let request: SuggestRequest = serde_json::from_value(
-        json!({"word": "vom", "firstAnswerMs": FIRST_LATE, "timeoutMs": 10_000}),
+        json!({"word": "vom", "firstAnswerMs": NEVER.as_millis() as u64, "timeoutMs": 10_000}),
     )
     .unwrap();
     let _due = Due::after_suggestions(2);

@@ -28,7 +28,7 @@ Test-Case 'preland runs the complete CI source-guard target without a filter' {
         }
         $parent = $parent.Parent
     }
-    Assert-Equal '$compiles' ($conditions -join ',') 'only compilation success may gate the source guards'
+    Assert-Equal "Add-ReusedPass 'source-guards',`$compiles" ($conditions -join ',') 'only a pass on this same tree, or a failed compile, may stop the source guards running'
 }
 
 Test-Case 'CI and preland share every registered source-guard module' {

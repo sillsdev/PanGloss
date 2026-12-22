@@ -1071,7 +1071,7 @@ fn describe_advertises_exactly_the_tuples_emitted_by_the_cli() {
             .map(|value| value.as_str().unwrap().to_owned())
         })
         .collect();
-    // `cut_unattributed` marks a missing recording site and no fixture may reach it; `no_work_cap_leaves_a_cut_unattributed` proves that by sweeping the work cap.
+    // `cut_unattributed` marks a missing recording site and no fixture may reach it; the `no_work_cap_leaves_a_cut_unattributed_*` tests prove that by sweeping the work cap.
     let guard: BTreeSet<[String; 5]> = BTreeSet::from([[
         "none".into(),
         "cut".into(),

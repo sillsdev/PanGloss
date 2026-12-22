@@ -90,7 +90,7 @@ $process = Start-Process -FilePath '/bin/bash' -ArgumentList $argumentList -Pass
             $env:PANGLOSS_STATE_ROOT = Join-Path $root 'state'
             $env:PANGLOSS_TARGET_ROOT = Join-Path $root 'targets'
             New-Item -ItemType Directory -Force -Path $env:PANGLOSS_TARGET_ROOT | Out-Null
-            $output = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot '..\pg.ps1') -Mode gc -WhatIf 2>&1 | Out-String)
+            $output = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot '..\pg.ps1') -Mode gc -WhatIf -NoSccache 2>&1 | Out-String)
             $code = $LASTEXITCODE
         } finally {
             $env:PANGLOSS_STATE_ROOT = $oldStateRoot
@@ -100,7 +100,7 @@ $process = Start-Process -FilePath '/bin/bash' -ArgumentList $argumentList -Pass
         Assert-True (Test-Path -LiteralPath $procPath) 'gc -WhatIf must leave the spawned orphan alive'
         Assert-True ($output -match 'process sweep: killed 0; would reap \d+') 'the report must count zero process exits in WhatIf mode'
 
-        $combined = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot '..\pg.ps1') -Mode gc -Apply -WhatIf 2>&1 | Out-String)
+        $combined = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot '..\pg.ps1') -Mode gc -Apply -WhatIf -NoSccache 2>&1 | Out-String)
         $combinedCode = $LASTEXITCODE
         Assert-Equal 0 $combinedCode 'WhatIf must take precedence when Apply is also supplied'
         Assert-True (Test-Path -LiteralPath $procPath) 'gc -Apply -WhatIf must leave the spawned orphan alive'
