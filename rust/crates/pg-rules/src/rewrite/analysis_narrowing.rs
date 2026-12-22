@@ -151,6 +151,29 @@ pub(super) fn ana_feature(
     let mut applied = false;
     // A site rejected once stays rejected: one directional scan decides each site exactly once.
     let mut rejected: HashSet<usize> = HashSet::default();
+    // Sites that overlap through a shared node all hold in the surface shape this call started from, so a Simultaneous rule's earlier unapplication must not hide them.
+    let surface_sites: HashSet<Vec<usize>> =
+        if rule.mode == RewriteMode::Simultaneous && rule.lhs.nodes.len() > 1 {
+            let (segs, node_of) = ms.segs(false);
+            Transduce::new(target, &segs)
+                .all_matches()
+                .iter()
+                .filter_map(|r| {
+                    names
+                        .iter()
+                        .map(|name| recover_pos(name, &r.registers))
+                        .collect::<Option<Vec<usize>>>()
+                })
+                .map(|starts| starts.iter().map(|&pos| node_of[pos]).collect::<Vec<_>>())
+                .filter(|nodes| {
+                    nodes
+                        .iter()
+                        .all(|&n| ms.nodes[n].from_input || !ms.nodes[n].dirty)
+                })
+                .collect()
+        } else {
+            HashSet::default()
+        };
     loop {
         if !pg_fst::work::consume() {
             return false;
@@ -182,7 +205,9 @@ pub(super) fn ana_feature(
             }
             let target_nodes: Vec<usize> = row_starts.iter().map(|&pos| node_of[pos]).collect();
             let e = row_starts[row_starts.len() - 1] + 1;
-            if target_nodes.iter().any(|&n| ms.nodes[n].dirty) {
+            if target_nodes.iter().any(|&n| ms.nodes[n].dirty)
+                && !surface_sites.contains(&target_nodes)
+            {
                 continue;
             }
             let Some(left_match) = left_env_match_for_binding(left, &segs, s) else {
@@ -226,15 +251,18 @@ pub(super) fn ana_feature(
                 rejected.insert(s);
                 continue;
             }
+            // A site sharing an unapplied node is re-taken only when it adds a lane bit or spelling; both only grow, so the scan ends.
+            let reuse = target_nodes.iter().any(|&n| ms.nodes[n].dirty);
             // IsUnapplicationNonvacuous (C# `FeatureAnalysisRewriteRuleSpec.cs`): nonvacuous iff some changed feature's current value does not already superset the bits being OR'd in — i.e. the OR would actually add bits, not merely "isn't already fully unconstrained".
             let nonvacuous = target_nodes.iter().enumerate().any(|(k, &node)| {
                 changed[k]
                     .iter()
                     .any(|&(f, neg)| ms.nodes[node].lanes[f] & neg != neg)
-                    || rhs_vars[k].iter().any(|occ| {
-                        let mask = full_mask(g, occ.feature);
-                        ms.nodes[node].lanes[occ.feature] & mask != mask
-                    })
+                    || (!reuse
+                        && rhs_vars[k].iter().any(|occ| {
+                            let mask = full_mask(g, occ.feature);
+                            ms.nodes[node].lanes[occ.feature] & mask != mask
+                        }))
                     || input_spellings[k].is_some_and(|spellings| {
                         spellings
                             .iter()
