@@ -198,6 +198,7 @@ fn the_analyses_sidecar_marks_screened_rows_and_changes_nothing_else() {
             analyses,
             "--morph-spans",
             "--rules-fired",
+            "--analysis-facts",
         ];
         ok(dir.path(), GRAMMAR, WORDS, &flags);
         let plain = jsonl(&path);
