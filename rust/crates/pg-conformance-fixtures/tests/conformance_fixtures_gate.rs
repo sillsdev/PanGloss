@@ -51,11 +51,6 @@ const PENDING_REFERENCE_DEFECT_ROWS: &[PendingRow] = &[
         "[]",
         "PanGloss#1566",
     ),
-    (
-        "edge-cases/convergent-deletion-optional-reduplication պա",
-        "[\"PAT_cmp+T_cmp|պա+?\", \"PAT_cmp|պա\", \"PA_cmp+T_cmp|պա+?\", \"PA_cmp+T_cmp|պա+?\", \"PA_cmp|պա\"]",
-        "PanGloss#1247",
-    ),
 ];
 
 /// Whether the pending list tolerates `got` as the wrong answer of the row `key`.

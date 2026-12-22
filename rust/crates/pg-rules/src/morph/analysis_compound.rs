@@ -493,8 +493,9 @@ fn ana_compound_subrule_pass(
         if !head_captured {
             continue;
         }
-        let first_member =
-            prefix_ends.and_then(|ends| first_member_span(fst, &result, segs, ends.len()));
+        let first_member = prefix_ends.and_then(|ends| {
+            first_member_span(lhs, fst, &result, segs, &word.shape, node_of, ends.len())
+        });
         if prefix_ends
             .zip(first_member)
             .is_some_and(|(ends, (_, end))| !ends[end])
@@ -593,7 +594,9 @@ fn record_masked_splits(
     let _free = pg_fst::work::active_budget().map(|budget| budget.suspend());
     let mut group = String::new();
     for result in Transduce::new(fst, segs).anchored(true, true).all_matches() {
-        let Some((_, end)) = first_member_span(fst, &result, segs, ends.len()) else {
+        let Some((_, end)) =
+            first_member_span(lhs, fst, &result, segs, &word.shape, node_of, ends.len())
+        else {
             continue;
         };
         if ends[end] {

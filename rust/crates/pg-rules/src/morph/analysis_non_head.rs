@@ -2,7 +2,7 @@ use super::analysis_affix::AnalysisLhs;
 use super::analysis_compound::pattern_min_segments;
 use super::analysis_syntactic::{compound_gate, observed_syn_unifiable};
 use super::lanes::{cd_set_of, fit_cow, group_name};
-use super::transfer::{freeze_out, Origin, OutNode};
+use super::transfer::{absorb_stars, claimed_nodes, freeze_out, is_star, Origin, OutNode};
 use crate::stats::{MRuleStatsCtx, ObjectKind, OverlayPhase};
 use crate::stratum::NonHeadRootFilter;
 use crate::word::{MorphRecord, Word};
@@ -38,14 +38,19 @@ pub(super) fn non_head_is_left_edge_copy(
         && pattern_min_segments(g, table, &sr.non_head_lhs[0].nodes) >= 1
 }
 
-/// The input span `[start, end)` of this split's first member when it is a verbatim copy of input segments after only optional ones, within `len` prefix ends; computed once per split for the skip check and the walk.
+/// The input span `[start, end)` of this split's first member when it is a verbatim copy of input segments after only optional ones, within `len` prefix ends; computed once per split for the skip check and the walk. It is the span `generate_shape` copies, deletion stars beside the capture included.
 pub(super) fn first_member_span(
+    lhs: &AnalysisLhs,
     fst: &Fst,
     result: &FstResult,
     segs: &[Segment],
+    shape: &Shape,
+    node_of: &[usize],
     len: usize,
 ) -> Option<(usize, usize)> {
     let (start, end) = fst.get_offsets(&group_name("n0", 0), &result.registers)?;
+    let claimed = claimed_nodes(lhs, fst, result, node_of.len());
+    let (start, end) = absorb_stars(shape, node_of, &claimed, start, end);
     let (start, end) = (start as usize, end as usize);
     (start <= end && end < len && segs.get(..start)?.iter().all(|s| s.optional))
         .then_some((start, end))
@@ -144,12 +149,13 @@ pub(super) fn non_head_prefix_walk<'f>(
         .collect();
     let probe = freeze_out(g, &nodes);
     // A first member whose root fails the rule's productivity restriction is dropped after the search, so the walk drops it too.
-    let ends = filter.eligible_prefix_ends(
+    let mut ends = filter.eligible_prefix_ends(
         word.stratum,
         rule.non_head_required_syn_fs,
         &rule.non_head_prod_restrictions_mpr,
         &probe,
     )?;
+    reach_over_stars(&mut ends, &word.shape, node_of);
     // A recorded parse names those drops, with its work suspended so it spends what an unrecorded one does.
     let report_ends = if recorded && !rule.non_head_prod_restrictions_mpr.is_empty() {
         let _free = pg_fst::work::active_budget().map(|budget| budget.suspend());
@@ -161,7 +167,11 @@ pub(super) fn non_head_prefix_walk<'f>(
         )
     } else {
         None
-    };
+    }
+    .map(|mut ends| {
+        reach_over_stars(&mut ends, &word.shape, node_of);
+        ends
+    });
     Some(NonHeadPrefix {
         ends,
         report_ends,
@@ -169,6 +179,15 @@ pub(super) fn non_head_prefix_walk<'f>(
         first_members: std::cell::RefCell::new(FirstMembers::Probe(probe.clone())),
         probe,
     })
+}
+
+/// A capture ending before a deletion star yields a first member that may reach to any end inside that run (`absorb_stars`), so it may end a member wherever one of those ends can.
+fn reach_over_stars(ends: &mut [bool], shape: &Shape, node_of: &[usize]) {
+    for k in (0..node_of.len()).rev() {
+        if is_star(shape, node_of[k]) && ends.get(k + 1) == Some(&true) {
+            ends[k] = true;
+        }
+    }
 }
 
 /// C#'s root-allomorph gates and pin, past the search: builds a resolved non-head `Word` per surviving root allomorph so `attribute_morphs` and `synth_compound`'s non-head gate see real data; an empty result meaningfully discards the whole split. The gates, pin and resolved `Word` for each root found, in order.

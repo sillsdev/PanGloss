@@ -894,19 +894,20 @@ pub(super) fn generate_shape<'a, N: AsRef<str>>(
     out
 }
 
+/// A restored deletion that any number of copies may stand for.
+pub(super) fn is_star(shape: &Shape, node: usize) -> bool {
+    shape.flags(node).is_iterative() && shape.flags(node).is_optional()
+}
+
 /// A copied part keeps every deletion star next to its span: a star minus the copies an affix or a neighbouring part took is still a star, so the stem may hold copies too (generation truth: any split of the copies between the morphemes that meet there). A star a reduplicant's second copy read (`claimed_nodes`) is that copy's, and taking it too would give back the input shape.
-fn absorb_stars(
+pub(super) fn absorb_stars(
     shape: &Shape,
     node_of: &[usize],
     claimed: &[bool],
     mut s: i32,
     mut e: i32,
 ) -> (i32, i32) {
-    let star = |i: usize| {
-        !claimed.get(i).copied().unwrap_or(false)
-            && shape.flags(node_of[i]).is_iterative()
-            && shape.flags(node_of[i]).is_optional()
-    };
+    let star = |i: usize| !claimed.get(i).copied().unwrap_or(false) && is_star(shape, node_of[i]);
     while s > 0 && star(s as usize - 1) {
         s -= 1;
     }
@@ -917,7 +918,12 @@ fn absorb_stars(
 }
 
 /// The segment positions a copy part's later occurrence (a reduplicant's second copy) matched: `generate_shape` emits only the first, so a star such an occurrence read is accounted for and no other part may take it too.
-fn claimed_nodes(lhs: &AnalysisLhs, fst: &Fst, result: &FstResult, len: usize) -> Vec<bool> {
+pub(super) fn claimed_nodes(
+    lhs: &AnalysisLhs,
+    fst: &Fst,
+    result: &FstResult,
+    len: usize,
+) -> Vec<bool> {
     if lhs.captured.values().all(|&count| count < 2) {
         return Vec::new();
     }
