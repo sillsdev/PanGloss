@@ -17,11 +17,15 @@
   Actions (-Action):
     save     snapshot rust/target of a clean HEAD that is on origin/main. A failure leaves no seed and exits 1. Eviction
              to the cap (PANGLOSS_BUILD_SEED_CAP, default 3, least recently used first) runs only after a successful save.
+    prune    prune the live rust/target of the seed producer's tree with the snapshot's rules, holding cargo's own target
+             locks; -DryRun removes and creates nothing. -ListFile writes every path it removes. Refused for any other tree
+             or a symlinked target; skipped with one line when a build holds a lock.
     restore  `.stile/on-worktree-new` runs this. Uses the seed for HEAD, else the nearest ancestor's within 50 commits
              with the same toolchain. No usable seed is a miss: one line, exit 0, cold worktree. A restore that was
              attempted and failed (no reflinks, corrupt manifest, git or copy error) removes what it copied, prints the
              cause and a fix hint, and exits 1.
-    produce  the producer (stile follow-main): run each line of rust/tools/build-seed-modes.txt through pg.ps1, then save.
+    produce  the producer (stile follow-main): run each line of rust/tools/build-seed-modes.txt through pg.ps1, save, then
+             prune the live target. A failed prune is printed and does not fail the run; the seed is already saved.
     list     print the seeds and the restore log.
   PANGLOSS_BUILD_SEED=0 opts out of save and restore (exit 0). Every restore appends a line to <store>/restore.log
   (time, result, seed sha, commits back, seconds, worktree) so the hit rate can be measured.
@@ -31,7 +35,10 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('save', 'restore', 'produce', 'list')][string]$Action = 'list',
+    [ValidateSet('save', 'restore', 'produce', 'prune', 'list')][string]$Action = 'list',
+    # prune only.
+    [switch]$DryRun,
+    [string]$ListFile = '',
     [string]$RepoRoot = '',
     # produce only: a modes file other than rust/tools/build-seed-modes.txt.
     [string]$ModesFile = ''
@@ -118,6 +125,13 @@ function Remove-SeedDirectory {
     else { & rm -rf -- $Path }
 }
 
+function Remove-SeedPruneItem {
+    <# Removes one planned file or directory and fails if it is still there: rm's failure is otherwise silent. #>
+    param([Parameter(Mandatory)]$Item)
+    if ($Item.IsDirectory) { Remove-SeedDirectory -Path $Item.Path } else { [IO.File]::Delete($Item.Path) }
+    if (Test-Path -LiteralPath $Item.Path) { throw "could not remove $($Item.Path)" }
+}
+
 function Test-SeedProfileDir {
     param([string]$Path)
     foreach ($sub in 'incremental', '.fingerprint', 'deps') {
@@ -168,20 +182,30 @@ function Convert-UInt64ToLeHex {
 
 # Prunes dead incremental/ dirs and superseded hashed deps/+.fingerprint/ entries in a seed snapshot while keeping newest-per-unit transitive deps and build/ closures.
 function Prune-SeedTarget {
-    param([Parameter(Mandatory)][string]$TargetPath, [switch]$DryRun)
-    $incrRemoved = 0
-    $depsRemoved = 0
-    $fpRemoved = 0
+    param(
+        [Parameter(Mandatory)][string]$TargetPath,
+        [switch]$DryRun,
+        # The caller's locked profile directories; default: every profile under TargetPath.
+        [string[]]$ProfileDirs,
+        # Receives every planned item (removed and kept) before the first removal.
+        [scriptblock]$BeforeRemove
+    )
+    $plan = [System.Collections.Generic.List[object]]::new()
+    $addItem = {
+        param([string]$Category, [string]$Path, [string]$Group, [bool]$Remove, [bool]$IsDirectory)
+        $plan.Add([PSCustomObject]@{ Category = $Category; Path = $Path; Group = $Group; Remove = $Remove; IsDirectory = $IsDirectory })
+    }
     $fpDirRegex = [regex]'^(?<pkg>.+)-(?<hash>[0-9a-f]{16})$'
     $depsFileRegex = [regex]'^.+-(?<hash>[0-9a-f]{16})(?:\.(?:d|rmeta|rlib|so|dylib|dll|a|pdb|exp|ilk|lib|exe))?$'
     $markerHexRegex = [regex]'^[0-9a-f]{16}$'
     $buildRefRegex = [regex]'build[\\/](?<pkg>[^\\/]+)-(?<hash>[0-9a-f]{16})[\\/]'
 
-    foreach ($profileDir in (Get-SeedProfileDirs -TargetPath $TargetPath)) {
+    if (-not $PSBoundParameters.ContainsKey('ProfileDirs')) { $ProfileDirs = @(Get-SeedProfileDirs -TargetPath $TargetPath) }
+    foreach ($profileDir in $ProfileDirs) {
+        $label = [IO.Path]::GetRelativePath($TargetPath, $profileDir)
         $incrDir = Join-Path $profileDir 'incremental'
         if (Test-Path -LiteralPath $incrDir -PathType Container) {
-            if (-not $DryRun) { Remove-SeedDirectory -Path $incrDir }
-            $incrRemoved++
+            & $addItem 'incremental' $incrDir "$label/incremental" $true $true
         }
 
         $fpDir = Join-Path $profileDir '.fingerprint'
@@ -337,30 +361,173 @@ function Prune-SeedTarget {
         foreach ($h in $allFpHashes) {
             if (-not $keepHashes.Contains($h)) { $null = $staleHashes.Add($h) }
         }
-        if ($staleHashes.Count -eq 0) { continue }
-
         foreach ($filePath in [IO.Directory]::EnumerateFiles($depsDir)) {
             $fname = [IO.Path]::GetFileName($filePath)
             $dm = $depsFileRegex.Match($fname)
-            if (-not $dm.Success) { continue }
-            if ($staleHashes.Contains($dm.Groups['hash'].Value)) {
-                if (-not $DryRun) { [IO.File]::Delete($filePath) }
-                $depsRemoved++
-            }
+            $stale = $dm.Success -and $staleHashes.Contains($dm.Groups['hash'].Value)
+            & $addItem 'deps' $filePath "$label/deps/$($fname -replace '-[0-9a-f]{16}(?=\.|$)', '')" $stale $false
         }
-        foreach ($h in $staleHashes) {
+        foreach ($h in $allFpHashes) {
             foreach ($fpPath in $fpPathsByHash[$h]) {
-                if (-not $DryRun) { Remove-SeedDirectory -Path $fpPath }
-                $fpRemoved++
+                $pkgName = $fpDirRegex.Match([IO.Path]::GetFileName($fpPath)).Groups['pkg'].Value
+                & $addItem 'fingerprint' $fpPath "$label/.fingerprint/$pkgName" $staleHashes.Contains($h) $true
             }
         }
     }
 
-    return [PSCustomObject]@{
-        IncrementalDirsRemoved = $incrRemoved
-        DepsFilesRemoved       = $depsRemoved
-        FingerprintDirsRemoved = $fpRemoved
+    if ($BeforeRemove) { & $BeforeRemove $plan }
+    $removals = @($plan | Where-Object Remove)
+    if (-not $DryRun) {
+        foreach ($item in $removals) { Remove-SeedPruneItem -Item $item }
     }
+
+    return [PSCustomObject]@{
+        IncrementalDirsRemoved = @($removals | Where-Object Category -EQ 'incremental').Count
+        DepsFilesRemoved       = @($removals | Where-Object Category -EQ 'deps').Count
+        FingerprintDirsRemoved = @($removals | Where-Object Category -EQ 'fingerprint').Count
+    }
+}
+
+function Get-SeedPlanSizes {
+    <# Disk bytes per path from one du run, so a hard link shared by two items counts once, for the item listed first. #>
+    param([string[]]$Paths)
+    $sizes = [System.Collections.Generic.Dictionary[string, long]]::new([StringComparer]::Ordinal)
+    if (-not $Paths) { return $sizes }
+    $list = New-TemporaryFile
+    try {
+        [IO.File]::WriteAllText($list.FullName, (($Paths -join "`0") + "`0"))
+        $out = & du -s -0 -B1 "--files0-from=$($list.FullName)"
+        if ($LASTEXITCODE -ne 0) { throw 'du failed while sizing the prune plan' }
+        foreach ($rec in (($out -join "`n").Split([char]0, [StringSplitOptions]::RemoveEmptyEntries))) {
+            $tab = $rec.IndexOf("`t")
+            $sizes[$rec.Substring($tab + 1)] = [long]$rec.Substring(0, $tab)
+        }
+    } finally { Remove-Item -LiteralPath $list.FullName -Force }
+    return $sizes
+}
+
+function Format-SeedPrunePlan {
+    <# The counts and disk sizes per category, what is kept, and the largest groups to be removed. #>
+    param($Plan, [int]$Top = 25)
+    # Kept items are sized first, so a hard link shared with one is never reported as freed.
+    $sizes = Get-SeedPlanSizes -Paths @(@($Plan | Where-Object { -not $_.Remove }) + @($Plan | Where-Object Remove) | ForEach-Object Path)
+    $bytes = {
+        param($Items)
+        $sum = [long]0
+        foreach ($i in $Items) { if ($sizes.ContainsKey($i.Path)) { $sum += $sizes[$i.Path] } }
+        return $sum
+    }
+    $gib = { param([long]$n) '{0:N2} GiB' -f ($n / 1GB) }
+    $lines = [System.Collections.Generic.List[string]]::new()
+    foreach ($category in 'incremental', 'deps', 'fingerprint') {
+        $of = @($Plan | Where-Object Category -EQ $category)
+        $rm = @($of | Where-Object Remove)
+        $keep = @($of | Where-Object { -not $_.Remove })
+        $lines.Add(('{0}: remove {1} ({2}), keep {3} ({4})' -f $category, $rm.Count, (& $gib (& $bytes $rm)), $keep.Count, (& $gib (& $bytes $keep))))
+    }
+    $all = @($Plan | Where-Object Remove)
+    $lines.Add(('total: remove {0} items ({1}); build/, examples/ and uplifted binaries are not touched' -f $all.Count, (& $gib (& $bytes $all))))
+    if ($all.Count) {
+        $lines.Add("largest groups to remove:")
+        $all | Group-Object Group |
+            ForEach-Object { [PSCustomObject]@{ Name = $_.Name; Count = $_.Count; Bytes = (& $bytes $_.Group) } } |
+            Sort-Object Bytes -Descending | Select-Object -First $Top |
+            ForEach-Object { $lines.Add(('  {0}  {1} x {2}' -f (& $gib $_.Bytes), $_.Count, $_.Name)) }
+    }
+    return @($lines)
+}
+
+function Assert-SeedProducerTree {
+    <# The producer's tree is the linked, detached worktree named by [seed] worktree in its own .stile/manifest.toml. #>
+    param([string]$Root)
+    $manifest = Join-Path $Root '.stile/manifest.toml'
+    $name = 'seed-main'
+    if (-not (Test-Path -LiteralPath $manifest)) { throw "live prune REFUSED ($manifest is missing)" }
+    $section = [regex]::Match((Get-Content -Raw $manifest), '(?ms)^\[seed\]\s*$(.*?)(?=^\[|\z)')
+    if (-not $section.Success) { throw "live prune REFUSED ($manifest has no [seed] table)" }
+    $named = [regex]::Match($section.Groups[1].Value, '(?m)^\s*worktree\s*=\s*"([^"]+)"')
+    if ($named.Success) { $name = $named.Groups[1].Value }
+    $dirs = (Get-SeedGit -Root $Root -GitArgs @('rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir', '--show-toplevel')) -split "`n"
+    $why = if ([IO.Path]::GetFileName($dirs[2]) -cne $name) { "its folder is not named $name" }
+    elseif ($dirs[2] -cne [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Root))) { 'it is not the top of a worktree' }
+    elseif ($dirs[0] -ceq $dirs[1]) { 'it is the main checkout, not a linked worktree' }
+    elseif ($null -ne (Get-SeedGit -Root $Root -GitArgs @('symbolic-ref', '-q', 'HEAD') -AllowFail)) { 'it is on a branch' }
+    if ($why) { throw "live prune REFUSED ($Root is not the seed producer's tree: $why)" }
+}
+
+function Assert-SeedTargetUnlinked {
+    <# Refuses a target reached or laid out through a symbolic link, so the prune cannot act outside the tree. #>
+    param([string]$Root, [string]$TargetPath)
+    foreach ($p in (Join-Path $Root 'rust'), $TargetPath) {
+        if ([IO.DirectoryInfo]::new($p).LinkTarget) { throw "live prune REFUSED ($p is a symbolic link)" }
+    }
+    # Depth 3 covers target/<triple>/<profile>/{incremental,deps,.fingerprint} and the lock files.
+    $link = & find -P $TargetPath -maxdepth 3 -type l -print -quit
+    if ($LASTEXITCODE -ne 0) { throw "live prune REFUSED (cannot walk $TargetPath)" }
+    if (-not $link) {
+        foreach ($profileDir in (Get-SeedProfileDirs -TargetPath $TargetPath)) {
+            $sub = @('.fingerprint', 'deps' | ForEach-Object { Join-Path $profileDir $_ } | Where-Object { Test-Path -LiteralPath $_ })
+            if ($sub) { $link = & find -P @sub -type l -print -quit }
+            if ($link) { break }
+        }
+    }
+    if ($link) { throw "live prune REFUSED ($link is a symbolic link)" }
+}
+
+function Lock-SeedTarget {
+    <# Takes cargo's own flocks (.NET's FileShare.None is flock) without waiting: $null if any is held. #>
+    param([string[]]$ProfileDirs)
+    $held = [System.Collections.Generic.List[IDisposable]]::new()
+    foreach ($dir in $ProfileDirs) {
+        foreach ($name in '.cargo-lock', '.cargo-build-lock', '.cargo-artifact-lock') {
+            $path = Join-Path $dir $name
+            try { $held.Add([IO.File]::Open($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)) }
+            catch [IO.IOException] {
+                foreach ($h in $held) { $h.Dispose() }
+                return $null
+            }
+            # Verified by effect: .NET takes no flock under DOTNET_SYSTEM_IO_DISABLEFILELOCKING or on some file systems.
+            & flock -n $path true
+            if ($LASTEXITCODE -eq 0) {
+                foreach ($h in $held) { $h.Dispose() }
+                throw "live prune REFUSED (the lock on $path does not exclude other processes)"
+            }
+        }
+    }
+    return , $held
+}
+
+function Invoke-LiveSeedPrune {
+    <# Prunes the producer tree's own rust/target with Prune-SeedTarget, printing the plan first. Returns one summary line. #>
+    param([Parameter(Mandatory)][string]$Root, [string]$TargetPath = '', [switch]$DryRun, [string]$ListFile = '')
+    if (Test-BuildSeedDisabled) { return 'build seed: live prune skipped (disabled here)' }
+    $Root = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Root))
+    $own = Join-Path $Root 'rust/target'
+    if (-not $TargetPath) { $TargetPath = $own }
+    if ([IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($TargetPath)) -cne $own) {
+        throw "live prune REFUSED ($TargetPath is not $own)"
+    }
+    Assert-SeedProducerTree -Root $Root
+    if (-not (Test-Path -LiteralPath $own -PathType Container)) { return 'build seed: live prune skipped (no rust/target)' }
+    Assert-SeedTargetUnlinked -Root $Root -TargetPath $own
+    $profiles = @(Get-SeedProfileDirs -TargetPath $own)
+    $locks = $null
+    if (-not $DryRun) {
+        $locks = Lock-SeedTarget -ProfileDirs $profiles
+        if ($null -eq $locks) { return 'build seed: live prune skipped (another build holds a cargo lock on rust/target)' }
+    }
+    try {
+        $report = {
+            param($Plan)
+            Format-SeedPrunePlan -Plan $Plan | ForEach-Object { Write-Host "[build-seed] prune $_" }
+            if ($ListFile) { [IO.File]::WriteAllLines($ListFile, [string[]]@($Plan | Where-Object Remove | ForEach-Object Path)) }
+        }
+        $r = Prune-SeedTarget -TargetPath $own -ProfileDirs $profiles -BeforeRemove $report -DryRun:$DryRun
+    } finally {
+        foreach ($h in $locks) { $h.Dispose() }
+    }
+    $verb = if ($DryRun) { 'would remove' } else { 'removed' }
+    return "build seed: live prune $verb $($r.IncrementalDirsRemoved) incremental, $($r.DepsFilesRemoved) dep, $($r.FingerprintDirsRemoved) fp"
 }
 
 function Save-BuildSeed {
@@ -545,6 +712,11 @@ function Invoke-BuildSeedProduce {
     $saveClock = [Diagnostics.Stopwatch]::StartNew()
     $saved = Save-BuildSeed -Root $Root
     Write-Host ("[build-seed] {0:HH:mm:ss}Z +{1:N0}s save took {2:N0} s" -f [DateTime]::UtcNow, $produceClock.Elapsed.TotalSeconds, $saveClock.Elapsed.TotalSeconds)
+    # Only once a seed for this commit exists. The seed is a separate copy, so no prune failure may fail the run.
+    if ($saved -match '^build seed: (already )?saved') {
+        try { Write-Host (Invoke-LiveSeedPrune -Root $Root) }
+        catch { Write-Host "build seed: live prune FAILED ($($_.Exception.Message)); the saved seed is unaffected" }
+    }
     return $saved
 }
 
@@ -555,6 +727,7 @@ try {
         'save' { Write-Host (Save-BuildSeed -Root $RepoRoot) }
         'restore' { Write-Host (Restore-BuildSeed -Root $RepoRoot) }
         'produce' { Write-Host (Invoke-BuildSeedProduce -Root $RepoRoot -File $ModesFile) }
+        'prune' { Write-Host (Invoke-LiveSeedPrune -Root $RepoRoot -DryRun:$DryRun -ListFile $ListFile) }
         'list' {
             $store = Get-BuildSeedStore -Root $RepoRoot
             if (Test-Path $store) {

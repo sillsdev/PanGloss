@@ -1,6 +1,6 @@
 <#
   .DESCRIPTION
-  Covers: rust/tools/build-seed.ps1 restore, with throwaway git repos and a hand-made seed store. A miss exits quietly, an attempted
+  Covers: rust/tools/build-seed.ps1 save, restore and the live-target prune, with throwaway git repos and a hand-made seed store. A miss exits quietly, an attempted
   restore that fails (corrupt manifest, no reflinks) throws with the fix hint and leaves no rust/target, and an exact or ancestor
   restore stamps only the files the seed's commit shares with HEAD. The copy cases need a reflink filesystem: set
   PANGLOSS_BUILD_SEED_TEST_DIR to a btrfs or XFS folder, otherwise they are skipped with a notice.
@@ -472,6 +472,171 @@ if ($reflinks) {
     }
 } else {
     Write-Warning "build-seed tests INCOMPLETE: $base has no reflinks, so the copy and mtime cases were skipped. Set PANGLOSS_BUILD_SEED_TEST_DIR to a btrfs or XFS folder."
+}
+
+# ---- live prune of the producer's own target ----
+
+function New-ProducerTree {
+    <# A detached linked seed-main with an old and a new pangloss unit, a build output and an incremental dir. #>
+    $repo = New-SeedRepo
+    New-Item -ItemType Directory -Force -Path (Join-Path $repo '.stile') | Out-Null
+    Set-Content -Path (Join-Path $repo '.stile/manifest.toml') -Value @('schema = 1', '[seed]', 'producer = "p"', 'worktree = "seed-main"', '[worktree]')
+    & git -C $repo -c user.name=t -c user.email=t@t add -A
+    & git -C $repo -c user.name=t -c user.email=t@t commit -q -m manifest
+    & git -C $repo update-ref refs/remotes/origin/main HEAD
+    $tree = Join-Path (Join-Path $scratch ('wt-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))) 'seed-main'
+    & git -C $repo worktree add -q --detach $tree
+    $local = Join-Path $tree 'rust/target/pg-test-local'
+    New-Item -ItemType Directory -Force -Path (Join-Path $local 'incremental/pg_cli-x'), (Join-Path $local 'build/pg-cli-3333333333333333/out') | Out-Null
+    Set-Content -Path (Join-Path $local 'incremental/pg_cli-x/obj') -Value 'dead'
+    Set-Content -Path (Join-Path $local 'build/pg-cli-3333333333333333/out/gen.rs') -Value 'generated'
+    $old = [DateTime]::new(2026, 12, 1, 0, 0, 0, [DateTimeKind]::Utc)
+    $new = [DateTime]::new(2026, 12, 19, 0, 0, 0, [DateTimeKind]::Utc)
+    Add-FakeUnit -ProfileDir $local -Pkg 'pg-cli' -Hash '1111111111111111' -Unit 'bin-pangloss' -WhenUtc $old -DepFiles @('pangloss-1111111111111111')
+    Add-FakeUnit -ProfileDir $local -Pkg 'pg-cli' -Hash '2222222222222222' -Unit 'bin-pangloss' -WhenUtc $new -DepFiles @('pangloss-2222222222222222')
+    Add-FakeUnit -ProfileDir $local -Pkg 'pg-cli' -Hash '3333333333333333' -Unit 'run-build-script-build-script-build' -WhenUtc $old -ProfileId 300 -DepFiles @('bs-3333333333333333.d')
+    $tree
+}
+
+function Get-TreeListing {
+    param([string]$Path)
+    (& find -P $Path -printf '%P %s %T@\n' | Sort-Object) -join "`n"
+}
+
+Test-Case 'live prune removes superseded copies, keeps the newest and its build outputs, and lists them first' -LinuxOnly 'seeds are Linux-only' {
+    $tree = New-ProducerTree
+    $local = Join-Path $tree 'rust/target/pg-test-local'
+    $list = Join-Path $scratch 'removed.txt'
+    $plan = [System.Collections.Generic.List[string]]::new()
+    $seen = $null
+    $null = Prune-SeedTarget -TargetPath (Join-Path $tree 'rust/target') -DryRun -BeforeRemove { param($p) $script:planSeen = @($p | Where-Object Remove).Count }
+    Assert-Equal 3 $script:planSeen 'the plan names incremental, one dep and one fingerprint'
+    $out = & pwsh -NoProfile -File (Join-Path $PSScriptRoot '../build-seed.ps1') -Action prune -RepoRoot $tree -ListFile $list 2>&1 | Out-String
+    Assert-Equal 0 $LASTEXITCODE "exit: $out"
+    Assert-True ($out -match 'prune deps: remove 1 \([\d.]+ GiB\), keep 2') "deps line: $out"
+    Assert-True ($out -match 'prune incremental: remove 1 ') "incremental line: $out"
+    Assert-True ($out -match 'prune fingerprint: remove 1 .*keep 2') "fingerprint line: $out"
+    Assert-True ($out -match 'largest groups(.|\n)*pg-test-local/deps/pangloss') "groups: $out"
+    Assert-True ($out -match 'live prune removed 1 incremental, 1 dep, 1 fp') "summary: $out"
+    Assert-Equal 3 @(Get-Content $list).Count 'the list names every removed path'
+    foreach ($gone in 'deps/pangloss-1111111111111111', '.fingerprint/pg-cli-1111111111111111', 'incremental') {
+        Assert-False (Test-Path (Join-Path $local $gone)) "$gone removed"
+    }
+    foreach ($kept in 'deps/pangloss-2222222222222222', 'deps/bs-3333333333333333.d', '.fingerprint/pg-cli-2222222222222222',
+        '.fingerprint/pg-cli-3333333333333333', 'build/pg-cli-3333333333333333/out/gen.rs') {
+        Assert-True (Test-Path (Join-Path $local $kept)) "$kept kept"
+    }
+}
+
+Test-Case 'live prune -DryRun changes nothing, not even by creating a lock file' -LinuxOnly 'seeds are Linux-only' {
+    $tree = New-ProducerTree
+    $before = Get-TreeListing (Join-Path $tree 'rust/target')
+    $out = Invoke-LiveSeedPrune -Root $tree -DryRun
+    Assert-True ($out -match 'would remove 1 incremental, 1 dep, 1 fp') "message: $out"
+    Assert-Equal $before (Get-TreeListing (Join-Path $tree 'rust/target')) 'no file added, removed or touched'
+}
+
+Test-Case 'live prune skips while another process holds a cargo lock, and holds the locks itself' -LinuxOnly 'seeds are Linux-only' {
+    $tree = New-ProducerTree
+    $local = Join-Path $tree 'rust/target/pg-test-local'
+    foreach ($name in '.cargo-lock', '.cargo-build-lock', '.cargo-artifact-lock') {
+        $lockFile = Join-Path $local $name
+        $start = [Diagnostics.ProcessStartInfo]::new('flock')
+        foreach ($a in $lockFile, 'sh', '-c', 'echo held; read x') { $start.ArgumentList.Add($a) }
+        $start.RedirectStandardInput = $true; $start.RedirectStandardOutput = $true
+        $holder = [Diagnostics.Process]::Start($start)
+        try {
+            Assert-Equal 'held' $holder.StandardOutput.ReadLine() 'the other process holds the lock'
+            $out = Invoke-LiveSeedPrune -Root $tree
+            Assert-True ($out -match 'live prune skipped \(another build holds a cargo lock') "$name message: $out"
+            Assert-True (Test-Path (Join-Path $local 'deps/pangloss-1111111111111111')) 'nothing removed'
+        } finally { $holder.StandardInput.Close(); $holder.WaitForExit() }
+    }
+    $held = Lock-SeedTarget -ProfileDirs @($local)
+    try {
+        & flock -n (Join-Path $local '.cargo-lock') true
+        Assert-True ($LASTEXITCODE -ne 0) 'a second process cannot take the lock while the prune holds it'
+    } finally { foreach ($h in $held) { $h.Dispose() } }
+    & flock -n (Join-Path $local '.cargo-lock') true
+    Assert-Equal 0 $LASTEXITCODE 'released afterwards'
+}
+
+Test-Case 'live prune refuses a foreign path, a tree that is not the producer, and symbolic links' -LinuxOnly 'seeds are Linux-only' {
+    $tree = New-ProducerTree
+    $other = New-ProducerTree
+    $target = Join-Path $tree 'rust/target'
+    $before = Get-TreeListing $target
+    $msg = Get-Failure { Invoke-LiveSeedPrune -Root $tree -TargetPath (Join-Path $other 'rust/target') }
+    Assert-True ($msg -match 'REFUSED .* is not ') "outside the tree: $msg"
+
+    & git -C $tree checkout -q -b topic
+    $msg = Get-Failure { Invoke-LiveSeedPrune -Root $tree }
+    Assert-True ($msg -match 'REFUSED.*on a branch') "branch: $msg"
+    & git -C $tree checkout -q --detach
+
+    $renamed = Join-Path (Split-Path $other) 'agent-tree'
+    & git -C $other worktree move $other $renamed
+    $msg = Get-Failure { Invoke-LiveSeedPrune -Root $renamed }
+    Assert-True ($msg -match 'REFUSED.*folder is not named seed-main') "another worktree: $msg"
+
+    $main = Join-Path $scratch 'main-checkout/seed-main'
+    New-Item -ItemType Directory -Force -Path (Join-Path $main '.stile') | Out-Null
+    & git -C $main init -q
+    Copy-Item (Join-Path $tree '.stile/manifest.toml') (Join-Path $main '.stile/manifest.toml')
+    $msg = Get-Failure { Invoke-LiveSeedPrune -Root $main }
+    Assert-True ($msg -match 'REFUSED.*main checkout') "main checkout: $msg"
+
+    $outside = Join-Path $scratch ('outside-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+    New-Item -ItemType Directory -Force -Path $outside | Out-Null
+    Set-Content -Path (Join-Path $outside 'precious') -Value 'x'
+    foreach ($at in 'pg-test-local/deps/link', 'pg-test-local/.fingerprint/pg-cli-1111111111111111/link', 'debug') {
+        $link = Join-Path $target $at
+        New-Item -ItemType SymbolicLink -Path $link -Target $outside | Out-Null
+        $msg = Get-Failure { Invoke-LiveSeedPrune -Root $tree }
+        Assert-True ($msg -match 'REFUSED.*symbolic link') "$at : $msg"
+        Remove-Item -LiteralPath $link -Force
+    }
+    $real = "$target.real"
+    Move-Item -LiteralPath $target -Destination $real
+    New-Item -ItemType SymbolicLink -Path $target -Target $real | Out-Null
+    $msg = Get-Failure { Invoke-LiveSeedPrune -Root $tree }
+    Assert-True ($msg -match 'REFUSED.*rust/target is a symbolic link') "linked target: $msg"
+    Remove-Item -LiteralPath $target -Force
+    Move-Item -LiteralPath $real -Destination $target
+    Assert-True (Test-Path (Join-Path $outside 'precious')) 'nothing outside was touched'
+    Assert-Equal @($before -split "`n" | ForEach-Object { ($_ -split ' ')[0] }).Count @((Get-TreeListing $target) -split "`n").Count 'nothing was removed'
+}
+
+if ($reflinks) {
+    Test-Case 'produce prunes the live target after saving, and a failed prune leaves the seed usable' -LinuxOnly 'seeds are Linux-only' {
+        $tree = New-ProducerTree
+        New-Item -ItemType Directory -Force -Path (Join-Path $tree 'rust/tools') | Out-Null
+        Set-Content -Path (Join-Path $tree 'rust/tools/pg.ps1') -Value 'exit 0'
+        & git -C $tree -c user.name=t -c user.email=t@t add -A -- rust/tools
+        & git -C $tree -c user.name=t -c user.email=t@t commit -q -m producer
+        & git -C $tree update-ref refs/remotes/origin/main HEAD
+        $modes = Join-Path $scratch 'modes-prune.txt'
+        Set-Content -Path $modes -Value '-Mode test -CompileOnly'
+        $sha = (& git -C $tree rev-parse HEAD)
+        $local = Join-Path $tree 'rust/target/pg-test-local'
+        # The first removal in the live target goes through, the next one fails: the worst case is a half-pruned live target.
+        $script = (Join-Path $PSScriptRoot '../build-seed.ps1')
+        $fault = ". '$script'; `$real = `${function:Remove-SeedPruneItem}; `$script:n = 0; " +
+            "function Remove-SeedPruneItem { param(`$Item) if (`$Item.Path.StartsWith('$tree/rust/') -and ++`$script:n -gt 1) { throw 'injected removal failure' }; & `$real -Item `$Item }; " +
+            "Write-Host (Invoke-BuildSeedProduce -Root '$tree' -File '$modes')"
+        $out = & pwsh -NoProfile -Command $fault 2>&1 | Out-String
+        Assert-Equal 0 $LASTEXITCODE "a failed prune does not fail produce: $out"
+        Assert-True ($out -match 'live prune FAILED \(injected removal failure\); the saved seed is unaffected') "message: $out"
+        Assert-True ($out -match 'build seed: saved') "saved: $out"
+        $stuck = Join-Path $local '.fingerprint/pg-cli-1111111111111111'
+        Assert-True (Test-Path $stuck) 'the prune stopped part way'
+        $seed = Join-Path (Get-BuildSeedStore -Root $tree) $sha
+        Assert-True (Test-Path (Join-Path $seed 'target/pg-test-local/deps/pangloss-2222222222222222')) 'the seed holds the current unit'
+        Assert-True (Test-Path (Join-Path $seed 'MANIFEST.json')) 'the seed is complete'
+        $out = & pwsh -NoProfile -File $script -Action produce -RepoRoot $tree -ModesFile $modes 2>&1 | Out-String
+        Assert-True ($out -match 'live prune removed') "the next run prunes what is left: $out"
+        Assert-False (Test-Path $stuck) 'the stale fingerprint is gone'
+    }
 }
 
 Remove-Item -Recurse -Force $scratch -ErrorAction SilentlyContinue
