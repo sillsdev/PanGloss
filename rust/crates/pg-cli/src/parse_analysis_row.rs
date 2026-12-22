@@ -7,7 +7,7 @@ use pg_parse::{
     project_parse_analysis, UnsegmentableAt, PARSE_ANALYSIS_PROFILE, PARSE_ANALYSIS_SCHEMA_VERSION,
 };
 
-use crate::{batch_query, batch_rules, engine};
+use crate::{batch_facts, batch_query, batch_rules, engine};
 
 #[derive(serde::Serialize)]
 struct ParseAnalysisBatchRow {
@@ -39,6 +39,18 @@ struct ParseAnalysisBatchRow {
 pub(crate) enum ReadingOut {
     Plain(pg_service::readings::ReadingRow),
     Query(batch_query::QueryReading),
+    /// The plain shape, then `facts`, as `--analysis-facts` asks.
+    PlainFacts(Box<WithFacts<pg_service::readings::ReadingRow>>),
+    /// The `--query-fields` shape, then `facts`.
+    QueryFacts(Box<WithFacts<batch_query::QueryReading>>),
+}
+
+/// A reading's own members in their own order, then `facts`.
+#[derive(serde::Serialize)]
+pub(crate) struct WithFacts<R> {
+    #[serde(flatten)]
+    reading: R,
+    facts: batch_facts::Facts,
 }
 
 /// What a row writer needs of the per-reading reports a batch run asked for: which of them to write, and the rule identities `--rules-fired` names rules by.
@@ -55,6 +67,7 @@ fn projected_analyses(
     grammar: &Grammar,
     reports: Option<&RowReports<'_>>,
     query: bool,
+    facts: Option<&batch_facts::AnalysisFacts<'_>>,
 ) -> (Vec<ReadingOut>, Vec<String>) {
     if outcome.invalid_shape {
         return (Vec::new(), Vec::new());
@@ -78,6 +91,32 @@ fn projected_analyses(
                 )
             })
         });
+        if let Some(facts) = facts {
+            match pg_parse::parse_morph::project_parse_analysis_with_morphemes(analysis, grammar) {
+                Ok(projected) => {
+                    let facts = facts.render(analysis, &projected);
+                    analyses.push(if query {
+                        ReadingOut::QueryFacts(Box::new(WithFacts {
+                            reading: batch_query::reading(
+                                analysis, projected, grammar, spans, rules,
+                            ),
+                            facts,
+                        }))
+                    } else {
+                        ReadingOut::PlainFacts(Box::new(WithFacts {
+                            reading: pg_service::readings::reading(
+                                projected.analysis,
+                                spans,
+                                rules,
+                            ),
+                            facts,
+                        }))
+                    });
+                }
+                Err(error) => unavailable.push(error.to_string()),
+            }
+            continue;
+        }
         if query {
             match pg_parse::parse_morph::project_parse_analysis_with_morphemes(analysis, grammar) {
                 Ok(projected) => analyses.push(ReadingOut::Query(batch_query::reading(
@@ -108,7 +147,7 @@ pub(crate) fn write_parse_analysis_row<W: Write>(
     engine: Option<engine::Engine>,
 ) -> std::io::Result<()> {
     write_parse_analysis_row_spans(
-        w, index, word, elapsed_ms, outcome, grammar, engine, None, None,
+        w, index, word, elapsed_ms, outcome, grammar, engine, None, None, None,
     )
 }
 
@@ -123,9 +162,10 @@ pub(crate) fn write_parse_analysis_row_spans<W: Write>(
     engine: Option<engine::Engine>,
     reports: Option<&RowReports<'_>>,
     query: Option<batch_query::QueryFields>,
+    facts: Option<&batch_facts::AnalysisFacts<'_>>,
 ) -> std::io::Result<()> {
     let (analyses, unavailable) =
-        projected_analyses(word, outcome, grammar, reports, query.is_some());
+        projected_analyses(word, outcome, grammar, reports, query.is_some(), facts);
     let query =
         query.map(|fields| batch_query::row_fields(fields, outcome, &analyses, &unavailable));
     let row = ParseAnalysisBatchRow {

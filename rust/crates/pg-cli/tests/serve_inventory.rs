@@ -325,7 +325,8 @@ fn describe_declares_exactly_what_is_emitted() {
             "grammarId".to_string(),
             "maxWork".to_string(),
             "wordTimeoutMs".to_string(),
-            "maxMemMib".to_string()
+            "maxMemMib".to_string(),
+            "includeRootClasses".to_string()
         ])
     );
 }

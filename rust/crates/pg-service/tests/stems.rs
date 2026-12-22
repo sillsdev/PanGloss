@@ -1051,7 +1051,11 @@ fn inventory_describe_lists_the_answer_and_stem_class_keys() {
         list.sort();
         list
     };
-    let inventory = ask(&flagged_session(&["posN"]), "inventory", json!({}));
+    let inventory = ask(
+        &flagged_session(&["posN"]),
+        "inventory",
+        json!({"includeRootClasses": true}),
+    );
     let mut answer_keys = keys(&inventory);
     answer_keys.retain(|k| !["id", "op", "type", "configHash", "grammarId"].contains(&k.as_str()));
     assert_eq!(answer_keys, sorted("answer"), "{inventory}");

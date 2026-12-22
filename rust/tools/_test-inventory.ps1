@@ -251,6 +251,7 @@ function Get-TestSourceCrateSpecs {
             'frozen_batch_hard_links.rs'
             'fwdata_conformance_gate.rs'
             'fwdata_grammar_equivalence_gate.rs'
+            'analysis_facts.rs'
             'generate_batch_target.rs'
             'generate_underspecified_member.rs'
             'grammar_health_artifacts.rs'

@@ -848,6 +848,7 @@ dependencies = [
  "pg-grammar",
  "pg-health",
  "pg-keyboard",
+ "pg-lexicon",
  "pg-load",
  "pg-pack",
  "pg-parse",

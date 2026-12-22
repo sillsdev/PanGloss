@@ -173,26 +173,37 @@ impl ClassCatalog {
         Self::build_with_digest(grammar, signature_id)
     }
 
+    /// Every identity class a parsed root can have ([`identity_class_id`]), whether or not an added stem can be stored in it: the classes of all entries with a form to parse, counting every such entry.
+    pub fn of_parsable_roots(grammar: &Grammar) -> Result<Self, String> {
+        Self::build(grammar, signature_id, |entry| {
+            entry.allomorphs.iter().any(|a| !a.is_pattern)
+                && identity_class_id(grammar, entry).is_some()
+        })
+    }
+
     fn build_with_digest(
         grammar: &Grammar,
         digest: impl Fn(&str) -> SignatureId,
     ) -> Result<Self, String> {
-        let mut resolved: Vec<ResolvedSignature> = Vec::new();
-        let mut roots: Vec<Vec<String>> = Vec::new();
-        for entry in &grammar.entries {
-            if entry.is_partial()
+        Self::build(grammar, digest, |entry| {
+            !(entry.is_partial()
                 || entry.family.is_some()
                 || !grammar.morphemes[entry.morpheme.0 as usize]
                     .co_occurrence
                     .is_empty()
-                || !entry.allomorphs.iter().any(|a| {
-                    !a.is_bound
-                        && !a.is_pattern
-                        && a.environments.is_empty()
-                        && a.stem_name.is_none()
-                        && a.co_occurrence.is_empty()
-                })
-            {
+                || !entry.allomorphs.iter().any(is_free_plain))
+        })
+    }
+
+    fn build(
+        grammar: &Grammar,
+        digest: impl Fn(&str) -> SignatureId,
+        counts: impl Fn(&pg_grammar::model::LexEntryDef) -> bool,
+    ) -> Result<Self, String> {
+        let mut resolved: Vec<ResolvedSignature> = Vec::new();
+        let mut roots: Vec<Vec<String>> = Vec::new();
+        for entry in &grammar.entries {
+            if !counts(entry) {
                 continue;
             }
             let (pos, features, mpr, canonical_encoding) = entry_identity(grammar, entry)?;
@@ -336,18 +347,22 @@ fn nfc(text: &str) -> String {
     text.nfc().collect()
 }
 
-/// The text of the entry's first plain root allomorph, the form a user would look it up by; the catalog only keeps entries that have one.
+/// A root allomorph a user can type as a word of its own, with no condition on where it appears.
+fn is_free_plain(a: &pg_grammar::model::RootAllomorphDef) -> bool {
+    !a.is_bound
+        && !a.is_pattern
+        && a.environments.is_empty()
+        && a.stem_name.is_none()
+        && a.co_occurrence.is_empty()
+}
+
+/// The text of the entry's first plain root allomorph, the form a user would look it up by; an entry with none (a root [`ClassCatalog::of_parsable_roots`] alone counts) gives its first literal allomorph.
 fn citation_form(entry: &pg_grammar::model::LexEntryDef) -> String {
     entry
         .allomorphs
         .iter()
-        .find(|a| {
-            !a.is_bound
-                && !a.is_pattern
-                && a.environments.is_empty()
-                && a.stem_name.is_none()
-                && a.co_occurrence.is_empty()
-        })
+        .find(|a| is_free_plain(a))
+        .or_else(|| entry.allomorphs.iter().find(|a| !a.is_pattern))
         .map(|a| nfc(&a.shape.text))
         .unwrap_or_default()
 }
@@ -471,6 +486,15 @@ type EntryIdentity = (
     Vec<AuthoredRef>,
     String,
 );
+
+/// The id of `entry`'s identity class, the class a root of it has whatever the catalog counts; `None` unless the entry names exactly one part of speech.
+pub fn identity_class_id(
+    grammar: &Grammar,
+    entry: &pg_grammar::model::LexEntryDef,
+) -> Option<SignatureId> {
+    let (pos, _, _, encoding) = entry_identity(grammar, entry).ok()?;
+    pos.map(|_| signature_id(&encoding))
+}
 
 /// The one place an entry's class identity is computed, for the catalog and for a lexical-pattern entry alike.
 fn entry_identity(
@@ -602,5 +626,43 @@ mod tests {
         let forced = SignatureId::parse(&format!("sig_{}", "0".repeat(64))).unwrap();
         let err = ClassCatalog::build_with_digest(&grammar, |_| forced.clone()).unwrap_err();
         assert!(err.contains("digest collision"), "{err}");
+    }
+
+    #[test]
+    fn family_and_partial_roots_have_a_class_only_the_parsable_catalog_counts() {
+        let entry = |id: &str, extra: &str, head: &str| {
+            format!(
+                r#"<LexicalEntry id="{id}" partOfSpeech="p"{extra}><Allomorphs><Allomorph id="a{id}"><PhoneticShape>a</PhoneticShape></Allomorph></Allomorphs>{head}</LexicalEntry>"#
+            )
+        };
+        let entries = [
+            entry("free", "", ""),
+            entry("kin", r#" family="f""#, ""),
+            entry(
+                "part",
+                r#" partial="true""#,
+                r#"<AssignedHeadFeatures><FeatureValue feature="num" symbolValues="pl" /></AssignedHeadFeatures>"#,
+            ),
+        ]
+        .concat();
+        let xml = format!(
+            r#"<HermitCrabInput><Language><Name>T</Name><PartsOfSpeech><PartOfSpeech id="p"><Name>p</Name></PartOfSpeech></PartsOfSpeech><CharacterDefinitionTable id="t"><Name>T</Name><SegmentDefinitions><SegmentDefinition id="s"><Representations><Representation>a</Representation></Representations></SegmentDefinition></SegmentDefinitions></CharacterDefinitionTable><HeadFeatures><SymbolicFeature id="num"><Name>num</Name><Symbols><Symbol id="pl">pl</Symbol></Symbols></SymbolicFeature></HeadFeatures><Families><Family id="f">f</Family></Families><Strata><Stratum characterDefinitionTable="t"><Name>S</Name><LexicalEntries>{entries}</LexicalEntries></Stratum></Strata></Language></HermitCrabInput>"#
+        );
+        let grammar = pg_grammar::load(&xml).unwrap();
+        let stored = ClassCatalog::from_grammar(&grammar).unwrap();
+        let parsable = ClassCatalog::of_parsable_roots(&grammar).unwrap();
+        let ids: Vec<_> = grammar
+            .entries
+            .iter()
+            .map(|e| identity_class_id(&grammar, e).expect("has a part of speech"))
+            .collect();
+        assert_eq!(ids[0], ids[1], "a family member is in the plain class");
+        assert_ne!(ids[0], ids[2]);
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored.signatures()[0].entry_count, 1);
+        assert_eq!(parsable.len(), 2);
+        for id in &ids {
+            assert!(parsable.resolved(id).is_some());
+        }
     }
 }

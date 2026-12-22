@@ -1,6 +1,8 @@
 // Included test files share support modules (`mod common;`), so each is loaded once per includer.
 #![allow(clippy::duplicate_mod)]
 
+#[path = "../analysis_facts.rs"]
+mod analysis_facts;
 #[path = "../analyze_text_cli.rs"]
 mod analyze_text_cli;
 #[path = "../authored_generate_request.rs"]

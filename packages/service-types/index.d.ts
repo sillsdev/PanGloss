@@ -150,6 +150,10 @@ export type Request =
        */
       id: string;
       /**
+       * Also answer `rootClasses`.
+       */
+      includeRootClasses?: boolean;
+      /**
        * Target grammar by language tag (ASCII case-insensitive). Exclusive with `grammarId`. Required when the session holds more than one grammar.
        */
       language?: string | null;
@@ -2193,6 +2197,10 @@ export interface InventoryAnswer {
    */
   featureAbbreviations: FeatureAbbreviations;
   features: FeatureEntry[];
+  /**
+   * Only with `includeRootClasses`: the classes a parsed root can have that `stemClasses` does not list, because no added stem can be stored in them (every class of a bound root, a partial entry and the like). Same rows; `entryCount` counts the grammar's entries in the class.
+   */
+  rootClasses?: StemClassEntry[] | null;
   /**
    * The classes an added stem can be stored in, the `class` of a `stems` choice, by the same ids. Absent when the grammar cannot hold added stems (`stems` answers `lexicon_unavailable` for it).
    */

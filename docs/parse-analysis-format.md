@@ -109,6 +109,34 @@ Order is firing order, not morph order: within a stratum the morphological rules
 
 **Stable.** A signature is built only from source guids, never from compiler ordinals, spelling, `form` or search order. It is therefore identical across re-runs, thread counts, work caps and any grammar edit that does not delete or re-create that entry or MSA object. The `form` guid is deliberately left out, so two allomorphs of one entry give one signature, and an entry whose form is edited keeps its signature. A reading's signature depends on morph order, which is significant. Two readings with the same signature are duplicates for counting. A guessed morph carries the entry and MSA of the lexical pattern that guessed it.
 
+## Analysis facts (opt-in, experimental)
+
+**Experimental.** `--analysis-facts`, the `facts` member, and `inventory`'s `includeRootClasses` and `rootClasses` may change until the schema for the morpheme-syntax model is locked (#1545). The rest of this document keeps its status.
+
+`pangloss batch ... --analyses analyses.jsonl --analysis-facts` adds a `facts` member to every reading in `analyses`, beside `morphs`. Without the flag the member is absent and rows keep their exact bytes; the flag is refused without `--analyses` and with `--partials` or a diagnostic run. `schemaVersion` stays 1 (the member is additive and opt-in); a consumer that rejects unknown members must accept `facts` before it passes the flag. It combines with `--query-fields`, `--morph-spans` and `--rules-fired`, and changes no reading, no reading order and no other member. It is separate from `--query-fields`, which is frozen.
+
+```json
+{"morphs":[...],"facts":{"pos":{"id":"<pos id>","label":"Noun"},"features":[{"feature":"<feature id>","featureLabel":"Number","value":"<value id>","valueLabel":"plural"}],"morphs":[{"role":"root","class":"sig_<64 hex>"},{"role":"affix"}]}}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `pos` | The word's part of speech after every derivation, as `{id, label}` with the authored ids; it differs from the root's when a derivational affix changed it. `null` when the analysis names none. |
+| `features` | The word's morphosyntactic features (the analysis's `syn_fs`) as flat pairs `{feature, featureLabel, value, valueLabel}`, the part of speech left out, sorted by feature id then value id. A multi-valued feature gives one pair per value. The grammar's head container is not part of a path (a foot feature keeps `__foot__/`). A nested (complex) feature's `feature` and `featureLabel` are the path of ids and of labels joined by `/`. |
+| `morphs` | One entry per element of the reading's `morphs`, in order. |
+| `morphs[].role` | `root` for a morph taken from the stem lexicon (including a clitic or particle loaded as a stem), `affix` for a morph a rule applied. An affix has a FieldWorks lexical entry too (`--query-fields` reports it as `morphs[].entry`), so `role` does not say whether a morph has an `entry`. |
+| `morphs[].class` | A root only. The `sig_...` id of the root's identity class: its entry's part of speech, syntactic features and MPR features, computed as `inventory` computes a class. Every id is listed by serve op `inventory` in `stemClasses` (a class an added stem can be stored in) or, when no added stem can use it (the classes of bound roots, partial entries and the like), in `rootClasses`, which the request opts into with `includeRootClasses`. `null` when the root has no class; `classAbsent` then says why. |
+| `morphs[].classAbsent` | `guessed` (a root fabricated from a lexical pattern) or `noPartOfSpeech` (the entry names no single part of speech). |
+
+### Class ids
+
+- **What goes in.** `sig_` plus the SHA-256 of the root entry's part-of-speech id, its syntactic features (feature and value ids, nesting kept) and its MPR feature ids (inflection class, exception features, inflection type), each list sorted by id. No label, spelling, gloss or compiler ordinal goes in, and the encoding carries no version number.
+- **What changes it.** Changing the entry's part of speech, the features or exception features of its MSA, or its inflection class; when the MSA names no inflection class, changing the default class its part of speech (or an ancestor of it) gives; and, for a variant, changing its inflection types or their inflection features. Renaming any of these, or editing spellings, glosses or allomorphs, does not.
+- **Variants.** A variant of an entry with an inflection type has its own class: the main entry's MSA plus the type's features and the type itself. A variant with no inflection type has the main entry's class. `facts` does not say that a root is a variant.
+- **Comparing.** Compare ids only within one grammar. A sidecar row carries nothing that identifies its grammar (`serve` answers carry `grammarId`; batch rows do not), so record which grammar file a sidecar was parsed from and ask `inventory` of a session on that same file.
+- **Unknown id.** An id that `inventory` (with `includeRootClasses`) does not list means the sidecar and the inventory come from different grammar revisions or PanGloss releases: reload the inventory, or parse again. It never means the root has no class; that is `class: null`.
+- **Open for the schema lock.** A guessed root has `class: null` even when its lexical pattern names a part of speech.
+
 ## Result cache (opt-in)
 
 `--result-cache <dir|auto>` replays rows instead of parsing a word again. It needs `--analyses`; `auto` is `$XDG_CACHE_HOME`, else `~/.cache`, else `%LOCALAPPDATA%`, then `pangloss/batch-results`. The whole cache directory is bounded by `--result-cache-max-mib N` (default 256 MiB): after each run the least recently used grammar directories are removed until it fits, and a run whose new rows would push its own grammar past the bound stores nothing. The key is the grammar's bytes, the crate version, the SHA-256 of the running executable and every option token except the three paths, `--threads`, `--no-flush` and the cache flags, so a rebuilt or locally modified binary starts a new key. A grammar that changes while a run is in flight stores nothing. A failed cache write warns and the outputs are still written. `.tmp` segments left by a killed run are removed after an hour.

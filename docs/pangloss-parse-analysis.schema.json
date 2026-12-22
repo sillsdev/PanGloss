@@ -80,6 +80,10 @@
             "type": "array",
             "items": { "$ref": "#/$defs/ruleFired" }
           },
+          "facts": {
+            "description": "Present only with batch --analysis-facts: the word's part of speech and features after derivation, and each root's class; see docs/parse-analysis-format.md.",
+            "$ref": "#/$defs/facts"
+          },
           "signature": {
             "description": "Present only with batch --query-fields: the morph signatures joined by +.",
             "type": "string",
@@ -183,6 +187,53 @@
         "template": { "type": ["string", "null"] },
         "slot": { "type": ["string", "null"] },
         "slotIndex": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "authoredRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "label": { "type": "string" }
+      }
+    },
+    "featurePair": {
+      "description": "One feature=value pair; a nested feature's ids and labels are its path joined by /, without the head container.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["feature", "featureLabel", "value", "valueLabel"],
+      "properties": {
+        "feature": { "type": "string", "minLength": 1 },
+        "featureLabel": { "type": "string" },
+        "value": { "type": "string", "minLength": 1 },
+        "valueLabel": { "type": "string" }
+      }
+    },
+    "facts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pos", "features", "morphs"],
+      "properties": {
+        "pos": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/authoredRef" }] },
+        "features": { "type": "array", "items": { "$ref": "#/$defs/featurePair" } },
+        "morphs": {
+          "description": "One per element of the reading's morphs, in order.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["role"],
+            "properties": {
+              "role": { "enum": ["root", "affix"] },
+              "class": {
+                "description": "A root only: a class id of the inventory stemClasses or rootClasses, null with classAbsent when it has none.",
+                "oneOf": [{ "type": "null" }, { "type": "string", "pattern": "^sig_[0-9a-f]{64}$" }]
+              },
+              "classAbsent": { "enum": ["guessed", "noPartOfSpeech"] }
+            }
+          }
+        }
       }
     },
     "morphSpans": {

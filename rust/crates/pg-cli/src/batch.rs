@@ -17,10 +17,10 @@ use crate::output_paths::{
 };
 use crate::parse_analysis_row::{write_parse_analysis_row_spans, RowReports};
 use crate::{
-    batch_query, batch_result_cache, batch_rules, batch_stream, cli_args, diagnostic, engine,
-    engine_config, grammar_health, load_diagnostic_grammar, load_grammar_impl, parse_capture_cap,
-    parse_word_mem_cap, parse_work_cap, retire, stats_cmd, stats_manifest, LoadedGrammar,
-    LoadedStatsIdentity, StatsIdentityRequest, DEFAULT_WORK_CAP,
+    batch_facts, batch_query, batch_result_cache, batch_rules, batch_stream, cli_args, diagnostic,
+    engine, engine_config, grammar_health, load_diagnostic_grammar, load_grammar_impl,
+    parse_capture_cap, parse_word_mem_cap, parse_work_cap, retire, stats_cmd, stats_manifest,
+    LoadedGrammar, LoadedStatsIdentity, StatsIdentityRequest, DEFAULT_WORK_CAP,
 };
 
 #[derive(Clone, Default)]
@@ -369,6 +369,7 @@ fn run_batch_impl(
     let mut retire_out_arg: Option<String> = None;
     let mut without_arg: Option<Vec<String>> = None;
     let mut query_fields_flag = false;
+    let mut analysis_facts_flag = false;
     let mut cost_column = false;
     // Measurement only: skips the per-word flushes of the `--threads 1` path, whose write syscalls add kernel instructions to the run.
     let mut flush_each_word = true;
@@ -421,6 +422,7 @@ fn run_batch_impl(
                 retire::merge_ids(&mut without_arg, retire::parse_ids(value(), "--without")?);
             }
             "--query-fields" => query_fields_flag = true,
+            "--analysis-facts" => analysis_facts_flag = true,
             "--work-columns" => work_columns = true,
             "--cost-column" => cost_column = true,
             "--no-flush" => flush_each_word = false,
@@ -559,6 +561,10 @@ fn run_batch_impl(
         return Err(crate::cli_error::usage(
             "--query-fields requires --analyses",
         ));
+    }
+    if analysis_facts_flag && (analyses_path_arg.is_none() || partials != 0 || diagnostic.is_some())
+    {
+        return Err(crate::cli_error::usage("--analysis-facts requires --analyses and cannot be combined with --partials or a diagnostic run"));
     }
     let query_fields = query_fields_flag.then(|| batch_query::QueryFields::new(&work_cap));
     if cost_column && stats_requested {
@@ -832,6 +838,7 @@ fn run_batch_impl(
         .with_morph_spans(morph_spans)
         .with_rules_fired(rules_fired);
     let reports_requested = morph_spans || rules_fired;
+    let analysis_facts = analysis_facts_flag.then(|| batch_facts::AnalysisFacts::new(&grammar));
     let rule_report = rules_fired.then(|| batch_rules::RuleReport::new(&grammar));
     let row_flags = BatchRowFlags {
         engine,
@@ -1091,6 +1098,7 @@ fn run_batch_impl(
                         })
                         .as_ref(),
                     query_fields,
+                    analysis_facts.as_ref(),
                 )
                 .map_err(|e| e.to_string())?;
             }
@@ -1261,6 +1269,7 @@ fn run_batch_impl(
                         })
                         .as_ref(),
                     query_fields,
+                    analysis_facts.as_ref(),
                 )
                 .map_err(|e| e.to_string())?;
             }
