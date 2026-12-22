@@ -723,8 +723,10 @@ function Write-SeedUsedUnits {
     $hashes = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     # The module is cargo::core::compiler::fingerprint before cargo 1.9x and cargo::compiler::fingerprint after.
     $env:CARGO_LOG = 'cargo::compiler::fingerprint=debug,cargo::core::compiler::fingerprint=debug'
-    # A warm tree skips clippy, whose units would then be missing from the list.
+    # pg.ps1 skips clippy on a warm or fresh tree, and this pass's tree is always fresh: clippy's units would be missing
+    # from the list and pruned.
     $env:PANGLOSS_WARM = 'off'
+    $env:PANGLOSS_FRESH_PROBE = 'off'
     try {
         foreach ($m in $Modes) {
             $args = @($m -split '\s+')
@@ -742,6 +744,7 @@ function Write-SeedUsedUnits {
     } finally {
         $env:CARGO_LOG = $null
         $env:PANGLOSS_WARM = $null
+        $env:PANGLOSS_FRESH_PROBE = $null
     }
     if ($hashes.Count -eq 0) { return 'build seed: used-unit list NOT written (cargo logged no unit); the prune keeps the newest of each unit' }
     [IO.File]::WriteAllLines((Join-Path $target $script:SeedUsedFile), [string[]]@($hashes))

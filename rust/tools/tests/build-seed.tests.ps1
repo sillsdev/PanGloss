@@ -667,7 +667,7 @@ Test-Case 'the listing pass reads cargo''s unit log, and a failed pass leaves no
     New-Item -ItemType Directory -Force -Path (Join-Path $repo 'rust/tools') | Out-Null
     $pg = Join-Path $repo 'rust/tools/pg.ps1'
     Set-Content -Path $pg -Value @(
-        'if ($env:CARGO_LOG -notmatch ''compiler::fingerprint=debug'' -or $env:PANGLOSS_WARM -ne ''off'') { exit 9 }'
+        'if ($env:CARGO_LOG -notmatch ''compiler::fingerprint=debug'' -or $env:PANGLOSS_WARM -ne ''off'' -or $env:PANGLOSS_FRESH_PROBE -ne ''off'') { exit 9 }'
         '[Console]::Error.WriteLine(''  1.5s DEBUG prepare_target: cargo::compiler::fingerprint: fingerprint at: /s/rust/target/pg-test-local/.fingerprint/serde-derive-0123456789abcdef/lib-serde_derive'')'
         'Write-Output ''0.1s DEBUG cargo::core::compiler::fingerprint: fingerprint at: /s/rust/target/wasm32-unknown-unknown/release/.fingerprint/pg-wasm-fedcba9876543210/lib-pg_wasm'''
         'exit 0')
