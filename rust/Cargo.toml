@@ -241,6 +241,39 @@ lto = "fat"
 codegen-units = 1
 panic = "unwind"
 
+# The browser wasm (tools/wasm-package.sh): every byte is downloaded, so crates build for size. The ones a word passes through while it is parsed,
+# checked or classified stay at speed; docs/development/wasm-size-budget.md says how that list is measured.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "s"
+
+[profile.wasm-release.package.pg-service]
+opt-level = 3
+
+[profile.wasm-release.package.pg-rules]
+opt-level = 3
+
+[profile.wasm-release.package.pg-parse]
+opt-level = 3
+
+[profile.wasm-release.package.pg-cascade]
+opt-level = 3
+
+[profile.wasm-release.package.pg-fst]
+opt-level = 3
+
+[profile.wasm-release.package.pg-shape]
+opt-level = 3
+
+[profile.wasm-release.package.pg-featstruct]
+opt-level = 3
+
+[profile.wasm-release.package.pg-grammar-model]
+opt-level = 3
+
+[profile.wasm-release.package.hashbrown]
+opt-level = 3
+
 # A faster-to-build optimized profile for iterating on benchmarks during development.
 [profile.bench]
 opt-level = 3

@@ -38,7 +38,7 @@
                   default exactly -- this mode exists for backward compatibility with that
                   script's long-standing behavior, not because "build" is meant to imply a dev
                   profile). -TestOptBuild builds with pg-test-opt instead, sharing check/test's
-                  artifacts.
+                  artifacts. -WasmRelease builds with wasm-release, the browser package's profile.
                   -ReleaseFeatures (with -Package pg-cli) adds --features foma-tools, as release.yml builds; the exe then lists `screen` in `--describe`.
     test          the fast suite, built with the pg-test-opt profile (release-derived, thin/no
                   LTO -- see rust/Cargo.toml's comment) instead of full release, unless
@@ -208,6 +208,8 @@ param(
     [switch]$DebugProfile,
     # build only: the pg-test-opt profile that check and test use, instead of fat-LTO --release.
     [switch]$TestOptBuild,
+    # build only: the wasm-release profile, the one tools/wasm-package.sh ships.
+    [switch]$WasmRelease,
     # build only, with -Package pg-cli: add `--features foma-tools`, the feature set release.yml builds pangloss with; without it the exe has no `screen` command.
     [switch]$ReleaseFeatures,
     [switch]$HygieneBootstrap,
@@ -289,6 +291,10 @@ if ($ReleaseFeatures -and ($Mode -ne 'build' -or $Package -ne 'pg-cli')) {
 }
 if ($TestOptBuild -and ($Mode -ne 'build' -or $DebugProfile)) {
     Write-Host '[pg] -TestOptBuild applies to -Mode build only, and not with -DebugProfile.' -ForegroundColor Red
+    exit 2
+}
+if ($WasmRelease -and ($Mode -ne 'build' -or $DebugProfile -or $TestOptBuild)) {
+    Write-Host '[pg] -WasmRelease applies to -Mode build only, and not with -DebugProfile or -TestOptBuild.' -ForegroundColor Red
     exit 2
 }
 if ($Affected -and ($Mode -ne 'test' -or $Package -or $TestTarget -or $Filter)) {
@@ -794,7 +800,7 @@ $profileLabel = switch ($Mode) {
         elseif ($DebugProfile) { 'dev' }
         else { 'release (fat LTO)' }
     }
-    'build' { if ($DebugProfile) { 'dev' } elseif ($TestOptBuild) { $script:TestOptProfile } else { 'release (fat LTO)' } }
+    'build' { if ($DebugProfile) { 'dev' } elseif ($TestOptBuild) { $script:TestOptProfile } elseif ($WasmRelease) { 'wasm-release (fat LTO)' } else { 'release (fat LTO)' } }
     default { if ($DebugProfile) { 'dev' } else { 'release (fat LTO)' } }
 }
 
@@ -1151,7 +1157,9 @@ if ($Mode -in @('quick', 'test', 'corpus-test', 'conformance-test')) {
         }
         'build' {
             $cargoArgs += 'build'
-            if ($TestOptBuild) { $cargoArgs += @('--profile', $script:TestOptProfile) } elseif (-not $DebugProfile) { $cargoArgs += '--release' }
+            if ($TestOptBuild) { $cargoArgs += @('--profile', $script:TestOptProfile) }
+            elseif ($WasmRelease) { $cargoArgs += @('--profile', 'wasm-release') }
+            elseif (-not $DebugProfile) { $cargoArgs += '--release' }
             if ($ReleaseFeatures) { $cargoArgs += @('--features', 'foma-tools') }
         }
         'release' {

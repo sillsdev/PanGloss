@@ -1,0 +1,1 @@
+- The browser package is about 80 KB smaller after brotli: crates that do not run per word are now built for size (#1548).

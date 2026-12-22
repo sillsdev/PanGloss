@@ -948,7 +948,7 @@ Test-Case 'wasm-size runs on pg-wasm dependency closure or wasm size/package scr
         Assert-False (Get-PrelandWasmSizeGate -ChangedPaths @($p)).Run "$p must not trigger wasm-size"
     }
     Assert-True (Get-PrelandWasmSizeGate -ChangedPaths @() -ForceReason 'forced by -All').Run 'forced'
-    Assert-Equal '-Mode build -Package pg-wasm --target wasm32-unknown-unknown' ($script:PrelandWasmSizeBuildArgs -join ' ')
+    Assert-Equal '-Mode build -Package pg-wasm -WasmRelease --target wasm32-unknown-unknown' ($script:PrelandWasmSizeBuildArgs -join ' ')
 }
 
 Test-Case 'PrelandWasmSizeRoots covers every non-optional normal workspace dependency of pg-wasm (#1421)' {
@@ -975,11 +975,11 @@ Test-Case 'PrelandWasmSizeRoots covers every non-optional normal workspace depen
     }
 }
 
-Test-Case 'wasm-size locates release pg_wasm.wasm, resolves ~/.local/binaryen wasm-opt, and gives install hints (#1421)' {
-    $lines = @('[pg] cargo build --release -p pg-wasm --target wasm32-unknown-unknown  (target-dir: D:\t\wt, runner: cargo build)')
-    Assert-Equal ([IO.Path]::Combine('D:\t\wt', 'wasm32-unknown-unknown', 'release', 'pg_wasm.wasm')) (Get-PgWasmFromBuildOutput -Lines $lines -RustRoot 'R:\rust' -Release)
-    $default = @('[pg] cargo build --release -p pg-wasm --target wasm32-unknown-unknown  (target-dir: <default>, runner: cargo build)')
-    Assert-Equal ([IO.Path]::Combine('R:\rust', 'target', 'wasm32-unknown-unknown', 'release', 'pg_wasm.wasm')) (Get-PgWasmFromBuildOutput -Lines $default -RustRoot 'R:\rust' -Release)
+Test-Case 'wasm-size locates the wasm-release pg_wasm.wasm, resolves ~/.local/binaryen wasm-opt, and gives install hints (#1421)' {
+    $lines = @('[pg] cargo build --profile wasm-release -p pg-wasm --target wasm32-unknown-unknown  (target-dir: D:\t\wt, runner: cargo build)')
+    Assert-Equal ([IO.Path]::Combine('D:\t\wt', 'wasm32-unknown-unknown', 'wasm-release', 'pg_wasm.wasm')) (Get-PgWasmFromBuildOutput -Lines $lines -RustRoot 'R:\rust' -WasmRelease)
+    $default = @('[pg] cargo build --profile wasm-release -p pg-wasm --target wasm32-unknown-unknown  (target-dir: <default>, runner: cargo build)')
+    Assert-Equal ([IO.Path]::Combine('R:\rust', 'target', 'wasm32-unknown-unknown', 'wasm-release', 'pg_wasm.wasm')) (Get-PgWasmFromBuildOutput -Lines $default -RustRoot 'R:\rust' -WasmRelease)
 
     $temp = New-TestTempDir -Prefix 'pg-wasm-opt-resolve'
     try {

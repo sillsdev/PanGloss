@@ -40,7 +40,7 @@
                   the generated JS/.d.ts signatures with rust/tools/check-wasm-api.js when rust/crates/pg-wasm/
                   or rust/tools/check-wasm-api.js changed (or a forced run). Fails loudly with an install hint
                   when wasm32-unknown-unknown, wasm-bindgen or node is missing (#1353).
-    wasm-size     builds pg-wasm for wasm32-unknown-unknown (--release) and runs rust/tools/wasm-size-budget.sh
+    wasm-size     builds pg-wasm for wasm32-unknown-unknown (-WasmRelease) and runs rust/tools/wasm-size-budget.sh
                   check (wasm-bindgen, wasm-opt -O1, f4-wasm-smoke.js, brotli size budget) when any crate in
                   pg-wasm's non-optional wasm32 dependency closure or the wasm packaging/size-budget scripts change
                   (or a forced run). Fails loudly with an install hint when any tool is missing (#1421).
@@ -224,7 +224,7 @@ $script:PrelandWasmSizeRoots = @(
     'rust/Cargo.lock',
     'rust/rust-toolchain.toml'
 )
-$script:PrelandWasmSizeBuildArgs = @('-Mode', 'build', '-Package', 'pg-wasm', '--target', 'wasm32-unknown-unknown')
+$script:PrelandWasmSizeBuildArgs = @('-Mode', 'build', '-Package', 'pg-wasm', '-WasmRelease', '--target', 'wasm32-unknown-unknown')
 function Get-PrelandWasmSizeGate {
     <# .DESCRIPTION Pure: whether wasm-size runs. #>
     param([string[]]$ChangedPaths, [string]$ForceReason = '')
@@ -427,10 +427,10 @@ function Get-PgWasmFromBuildOutput {
       .DESCRIPTION
       Pure: the wasm32 cdylib `pg-wasm` build output from the target dir the build child named, or $null.
     #>
-    param([string[]]$Lines, [Parameter(Mandatory)][string]$RustRoot, [switch]$Release)
+    param([string[]]$Lines, [Parameter(Mandatory)][string]$RustRoot, [switch]$WasmRelease)
     $dir = Get-TargetDirFromBuildOutput -Lines $Lines -RustRoot $RustRoot
     if (-not $dir) { return $null }
-    $profileDir = if ($Release) { 'release' } else { 'debug' }
+    $profileDir = if ($WasmRelease) { 'wasm-release' } else { 'debug' }
     return [IO.Path]::Combine($dir, 'wasm32-unknown-unknown', $profileDir, 'pg_wasm.wasm')
 }
 
@@ -863,7 +863,7 @@ function Invoke-PrelandWasmBuild {
         [Parameter(Mandatory)][string[]]$PgArgs,
         [Parameter(Mandatory)][string]$RustRoot,
         [Parameter(Mandatory)][Diagnostics.Stopwatch]$Stopwatch,
-        [switch]$Release
+        [switch]$WasmRelease
     )
     $wasmBuild = Invoke-PrelandPg -PgArgs $PgArgs
     $queued = Get-SlotWaitSeconds $wasmBuild.Lines
@@ -876,7 +876,7 @@ function Invoke-PrelandWasmBuild {
         Add-Result $Check 'FAIL' $Stopwatch.Elapsed.TotalSeconds "$GateReason; pg-wasm wasm32 build failed (pg.ps1 exit $($wasmBuild.ExitCode))" $queued
         return $null
     }
-    $wasmPath = Get-PgWasmFromBuildOutput -Lines $wasmBuild.Lines -RustRoot $RustRoot -Release:$Release
+    $wasmPath = Get-PgWasmFromBuildOutput -Lines $wasmBuild.Lines -RustRoot $RustRoot -WasmRelease:$WasmRelease
     if (-not $wasmPath -or -not (Test-Path -LiteralPath $wasmPath)) {
         Add-Result $Check 'FAIL' $Stopwatch.Elapsed.TotalSeconds "$GateReason; built, but pg_wasm.wasm not found (resolved: '$wasmPath')" $queued
         return $null
@@ -937,7 +937,7 @@ if (-not $wasmSizeGate.Run) {
         Write-Host "[preland] wasm-size prerequisites missing: $($prereq.Detail)" -ForegroundColor Red
         Add-Result 'wasm-size' 'FAIL' $sw.Elapsed.TotalSeconds "$($wasmSizeGate.Reason); $($prereq.Detail)"
     } else {
-        $built = Invoke-PrelandWasmBuild -Check 'wasm-size' -GateReason $wasmSizeGate.Reason -PgArgs $script:PrelandWasmSizeBuildArgs -RustRoot $rustRoot -Stopwatch $sw -Release
+        $built = Invoke-PrelandWasmBuild -Check 'wasm-size' -GateReason $wasmSizeGate.Reason -PgArgs $script:PrelandWasmSizeBuildArgs -RustRoot $rustRoot -Stopwatch $sw -WasmRelease
         if ($built) {
             $tmpSize = Join-Path ([IO.Path]::GetTempPath()) "pg-wasm-size-$PID-$([guid]::NewGuid().ToString('N'))"
             $savedSizeDir = $env:PANGLOSS_WASM_SIZE_DIR
