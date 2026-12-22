@@ -38,7 +38,11 @@ elseif ($line -match 'wordmaker_parity') { 'wordmaker-parity' }
 elseif ($line -match '-TestOptBuild') { 'conformance' }
 else { 'focused-tests' }
 # This stub runs inside preland's process, so the step before focused-tests can wait for preland's own tool-test job.
-if ($name -eq 'conformance' -and $env:STUB_AWAIT_TOOLS) { $null = Get-Job | Wait-Job -Timeout 900 }
+if ($name -eq 'conformance' -and $env:STUB_AWAIT_TOOLS) {
+    # Only the tool-test job: preland's temp cap guard is a job too and ends with the run. None means already reported.
+    $tools = Get-Job -Name 'preland-tool-tests' -ErrorAction SilentlyContinue
+    if ($tools -and -not ($tools | Wait-Job -Timeout 300)) { 'stub: the tool-test job was still running after 300 s'; exit 97 }
+}
 Step $name
 if ($name -eq 'focused-tests' -and $env:STUB_FOCUSED_MARK) { Set-Content -LiteralPath $env:STUB_FOCUSED_MARK -Value x }
 if ($line -match '-Mode build') {

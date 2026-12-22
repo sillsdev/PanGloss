@@ -623,6 +623,105 @@ function Get-PrelandDriverFault {
     return Get-PrelandChildFault -ExitCode $code -Lines $lines
 }
 
+# Room over the real peak of the 8-way tool pass (see the report of the change that set it).
+$script:PrelandToolTmpCapBytes = 96MB
+
+function Get-PrelandToolTestEnvironment {
+    <#
+      .DESCRIPTION
+      Pure: the NAME=value entries each tool test child gets through env. With the root in RAM the cache home moves
+      there too, because every pwsh start rewrites its startup profile under it; the checker store and sccache's
+      cache stay the real ones, so no test builds them again in RAM.
+    #>
+    param(
+        [AllowNull()][string]$Root, [bool]$InRam,
+        [string]$CacheHome = $(if ($env:XDG_CACHE_HOME) { $env:XDG_CACHE_HOME } else { Join-Path $HOME '.cache' }),
+        [string]$HygieneStore = $env:PANGLOSS_HYGIENE_STORE,
+        [string]$SccacheDir = $env:SCCACHE_DIR
+    )
+    if (-not $Root) { return }
+    "TMPDIR=$Root"
+    if (-not $InRam) { return }
+    "XDG_CACHE_HOME=$Root/cache"
+    "PANGLOSS_HYGIENE_STORE=$(if ($HygieneStore) { $HygieneStore } else { "$CacheHome/pangloss/comment-hygiene" })"
+    "SCCACHE_DIR=$(if ($SccacheDir) { $SccacheDir } else { "$CacheHome/sccache" })"
+}
+
+function Start-PrelandToolTests {
+    <#
+      .DESCRIPTION
+      Starts the tool tests in parallel under one capped test temp root, giving each child process its environment:
+      preland's cargo steps run at the same time and keep theirs. Returns the state Complete-PrelandToolTests takes;
+      Problem is set, and nothing runs, when there is no RAM for the root.
+    #>
+    param(
+        [Parameter(Mandatory)][IO.FileInfo[]]$Files,
+        [int]$Throttle = 8,
+        [string]$RustRoot = '',
+        [long]$Cap = $(if ($env:PANGLOSS_TEST_TMP_CAP_MB) { Get-PgTmpCapBytes } else { $script:PrelandToolTmpCapBytes }),
+        [scriptblock]$ResolveChecker = { . (Join-Path $PSScriptRoot '_comment-hygiene-tool.ps1'); $null = Resolve-HygieneTool }
+    )
+    # Built here if it is missing: a tool test would otherwise build it with its temp files and stable path in RAM.
+    if (-not $IsWindows -and $RustRoot -and (Test-Path -LiteralPath (Join-Path $RustRoot 'crates/pg-comment-hygiene'))) {
+        try { & $ResolveChecker } catch { Write-Host "[preland] tool-tests: the comment checker could not be prepared: $_" -ForegroundColor Yellow }
+    }
+    $entered = Enter-PgRunTempRoot -LeaveProcessEnv -Cap $Cap
+    if ($entered.Blocker) { return [PSCustomObject]@{ Job = $null; Entered = $entered; Guard = $null; Problem = $entered.Blocker.Message } }
+    $guard = if ($entered.InRam) { Start-PgTmpCapGuard -Root $entered.Root -Cap $Cap }
+    $childEnvironment = @(Get-PrelandToolTestEnvironment -Root $entered.Root -InRam $entered.InRam)
+    $job = $Files | ForEach-Object -ThrottleLimit $Throttle -AsJob -Parallel {
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        $childEnvironment = $using:childEnvironment
+        $out = if ($childEnvironment) { & env @childEnvironment pwsh -NoProfile -File $_.FullName 2>&1 | Out-String }
+        else { & pwsh -NoProfile -File $_.FullName 2>&1 | Out-String }
+        $code = $LASTEXITCODE
+        # Exit 0 with no summary line means the script stopped early.
+        if ($code -eq 0 -and $out -notmatch '(?m)^\d+ test\(s\), \d+ failed') { $out += "`n$($_.Name) exited 0 without its test summary line: it stopped early."; $code = 1 }
+        [PSCustomObject]@{ File = $_.Name; ExitCode = $code; Seconds = $sw.Elapsed.TotalSeconds; Output = $out }
+    }
+    # Named so that whoever waits for the scripts can tell this job from the cap guard's, which lives as long as they do.
+    $job.Name = 'preland-tool-tests'
+    return [PSCustomObject]@{ Job = $job; Entered = $entered; Guard = $guard; Problem = $null }
+}
+
+function Complete-PrelandToolTests {
+    <# .DESCRIPTION Waits for the scripts, removes the root, and returns { Results; CapProblem; RamProblem; Seconds }. #>
+    param([Parameter(Mandatory)]$Started)
+    if ($Started.Problem) { return [PSCustomObject]@{ Results = @(); CapProblem = $null; RamProblem = $Started.Problem; Seconds = 0 } }
+    $state = $null
+    try {
+        $null = Wait-Job -Job $Started.Job
+        $seconds = ($Started.Job.PSEndTime - $Started.Job.PSBeginTime).TotalSeconds
+        $results = @(Receive-Job -Job $Started.Job -Wait -AutoRemoveJob)
+    } finally {
+        $state = Stop-PgTmpCapGuard $Started.Guard
+        if ($state) { Write-Host "[preland] tool-tests: temp root peak $(Format-PgBytes $state.Peak) in RAM, cap $(Format-PgBytes $state.Cap)" -ForegroundColor DarkGray }
+        Remove-PgRunTempRoot -Root $Started.Entered.Root -PreviousTmpDir $Started.Entered.PreviousTmpDir
+    }
+    $cap = if ($state -and $state.Exceeded) { Get-PgCapMessage -Peak $state.Peak -Cap $state.Cap }
+    return [PSCustomObject]@{ Results = $results; CapProblem = $cap; RamProblem = $null; Seconds = $seconds }
+}
+
+function Get-PrelandToolVerdict {
+    <#
+      .DESCRIPTION
+      Pure: the tool-tests row. No RAM for the temp root is KILLED; a passed cap is FAIL although the guard stopped
+      the scripts by killing them. Returns { Status; Detail }.
+    #>
+    param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)][int]$Expected, [string]$PassDetail = '')
+    $row = { param($status, $detail) [PSCustomObject]@{ Status = $status; Detail = $detail } }
+    if ($Run.RamProblem) { return & $row 'KILLED' $Run.RamProblem }
+    $results = @($Run.Results)
+    $failed = @($results | Where-Object { $_.ExitCode -ne 0 })
+    $names = ($failed | ForEach-Object File) -join ', '
+    if ($Run.CapProblem) { return & $row 'FAIL' "$($Run.CapProblem)$(if ($names) { " Stopped or failed: $names" })" }
+    if ($results.Count -ne $Expected) { return & $row 'FAIL' "only $($results.Count) of $Expected script(s) reported" }
+    if ($failed.Count -gt 0 -and @($failed | Where-Object { $_.ExitCode -ne 137 }).Count -eq 0) { return & $row 'KILLED' "killed by the memory limit (exit 137): $names" }
+    if ($failed.Count -gt 0) { return & $row 'FAIL' "$($failed.Count) of $($results.Count) failed: $names" }
+    $slowest = $results | Sort-Object Seconds -Descending | Select-Object -First 1
+    return & $row 'PASS' "$($results.Count) $PassDetail; slowest $($slowest.File) $([math]::Round($slowest.Seconds, 1))s"
+}
+
 function Get-KnownConformanceDivergences {
     param([Parameter(Mandatory)][string]$Path)
     return @(Get-Content -LiteralPath $Path | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
@@ -928,24 +1027,18 @@ if ($conformanceGate.Run -and -not $IsWindows) {
 
 # Tool tests take no build slot and touch no cargo state, so they overlap the cargo checks.
 $toolTestFiles = @($toolGate.Files)
-$toolSw = [Diagnostics.Stopwatch]::StartNew()
-$toolJob = $null
+$toolRun = $null
 $toolPassedAt = if ($toolGate.Run -and -not $Force) { Find-PrelandStepPass -TreeKey $treeKey -Check 'tool-tests' }
 if ($toolPassedAt) {
     Write-Host "[preland] tool-tests: reused, passed $toolPassedAt on this tree" -ForegroundColor Cyan
 } elseif ($toolGate.Run) {
-    $toolJob = $toolTestFiles | ForEach-Object -ThrottleLimit $ToolTestThrottle -AsJob -Parallel {
-        $sw = [Diagnostics.Stopwatch]::StartNew()
-        $out = & pwsh -NoProfile -File $_.FullName 2>&1 | Out-String
-        $code = $LASTEXITCODE
-        # Exit 0 with no summary line means the script stopped early.
-        if ($code -eq 0 -and $out -notmatch '(?m)^\d+ test\(s\), \d+ failed') { $out += "`n$($_.Name) exited 0 without its test summary line: it stopped early."; $code = 1 }
-        [PSCustomObject]@{ File = $_.Name; ExitCode = $code; Seconds = $sw.Elapsed.TotalSeconds; Output = $out }
-    }
-    Write-Host "[preland] tool-tests: $($toolTestFiles.Count) of $($toolTestAll.Count) script(s) started in parallel (throttle $ToolTestThrottle); $($toolGate.Reason)" -ForegroundColor Cyan
+    $toolRun = Start-PrelandToolTests -Files $toolTestFiles -Throttle $ToolTestThrottle -RustRoot $rustRoot
+    if ($toolRun.Problem) { Write-Host "[preland] tool-tests: not started: $($toolRun.Problem)" -ForegroundColor Red }
+    else { Write-Host "[preland] tool-tests: $($toolTestFiles.Count) of $($toolTestAll.Count) script(s) started in parallel (throttle $ToolTestThrottle); $($toolGate.Reason)" -ForegroundColor Cyan }
 } else {
     Write-Host "[preland] tool-tests: skipped; $($toolGate.Reason)" -ForegroundColor Cyan
 }
+$toolJob = if ($toolRun) { $toolRun.Job }
 
 # Both gated checks read conformance/; $pinCommit is the oracle build (the `machine` gitlink), matched to a prebuilt driver.
 $fixtureProblem = $null
@@ -1244,24 +1337,13 @@ function Add-ToolTestResult {
     } elseif ($toolPassedAt) {
         Add-Result 'tool-tests' 'PASS' 0 "reused: passed $toolPassedAt on this tree"
     } else {
-        $null = Wait-Job -Job $toolJob
-        $toolSeconds = if ($toolJob.PSEndTime) { ($toolJob.PSEndTime - $toolJob.PSBeginTime).TotalSeconds } else { $toolSw.Elapsed.TotalSeconds }
-        $toolResults = @(Receive-Job -Job $toolJob -Wait -AutoRemoveJob)
-        $toolFailed = @($toolResults | Where-Object { $_.ExitCode -ne 0 })
-        foreach ($f in $toolFailed) {
+        $run = Complete-PrelandToolTests -Started $toolRun
+        foreach ($f in @($run.Results | Where-Object { $_.ExitCode -ne 0 })) {
             Write-Host "=== FAILED tool test: $($f.File) (exit $($f.ExitCode)) ===" -ForegroundColor Red
             Write-Host $f.Output
         }
-        if ($toolResults.Count -ne $toolTestFiles.Count) {
-            Add-Result 'tool-tests' 'FAIL' $toolSeconds "only $($toolResults.Count) of $($toolTestFiles.Count) script(s) reported"
-        } elseif ($toolFailed.Count -gt 0 -and @($toolFailed | Where-Object { $_.ExitCode -ne 137 }).Count -eq 0) {
-            Add-Result 'tool-tests' 'KILLED' $toolSeconds "killed by the memory limit (exit 137): $(($toolFailed | ForEach-Object File) -join ', ')"
-        } elseif ($toolFailed.Count -gt 0) {
-            Add-Result 'tool-tests' 'FAIL' $toolSeconds "$($toolFailed.Count) of $($toolResults.Count) failed: $(($toolFailed | ForEach-Object File) -join ', ')"
-        } else {
-            $slowest = $toolResults | Sort-Object Seconds -Descending | Select-Object -First 1
-            Add-Result 'tool-tests' 'PASS' $toolSeconds "$($toolResults.Count) of $($toolTestAll.Count) script(s); $($toolGate.Reason); slowest $($slowest.File) $([math]::Round($slowest.Seconds, 1))s"
-        }
+        $verdict = Get-PrelandToolVerdict -Run $run -Expected $toolTestFiles.Count -PassDetail "of $($toolTestAll.Count) script(s); $($toolGate.Reason)"
+        Add-Result 'tool-tests' $verdict.Status $run.Seconds $verdict.Detail
     }
 }
 

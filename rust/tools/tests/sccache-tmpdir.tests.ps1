@@ -17,6 +17,17 @@ function Get-FreeLoopbackPort {
     try { return $listener.LocalEndpoint.Port } finally { $listener.Stop() }
 }
 
+# These cases need a folder that is in no pg.ps1 run root, and short enough for sccache's socket path; preland runs the
+# tool tests inside such a root, so there they use their own folder in RAM.
+$script:OutsideRunRoot = [Collections.Generic.List[string]]::new()
+function New-SccacheTestDir([string]$Prefix) {
+    if (-not $IsLinux -or [IO.Path]::GetTempPath() -notmatch 'pg-run-\d+-') { return New-TestTempDir -Prefix $Prefix }
+    $dir = "/dev/shm/pg-scc-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    $script:OutsideRunRoot.Add($dir)
+    return $dir
+}
+
 function Save-SccacheTestEnv {
     $names = @('TMPDIR', 'TEMP', 'TMP', 'SCCACHE_DIR', 'SCCACHE_SERVER_PORT', 'SCCACHE_IDLE_TIMEOUT', 'SCCACHE_CLIENT_SIDE', 'SCCACHE_RECACHE', 'RUSTC_WRAPPER', 'CARGO_INCREMENTAL', 'PANGLOSS_RUN_TMP', 'PG_KEEP_TEST_TEMP')
     $saved = [ordered]@{}
@@ -116,7 +127,7 @@ Test-Case 'Test-SccacheCompileRoundTrip failure message names sccache --stop-ser
 
 Test-Case 'Enter-PgRunTempRoot guards sccache before switching TMPDIR to pg-run' -LinuxOnly 'New-PgRunTempRoot is Linux-only' {
     $saved = Save-SccacheTestEnv
-    $parentTmp = New-TestTempDir -Prefix 'pg-enter-parent'
+    $parentTmp = New-SccacheTestDir 'pg-enter-parent'
     $entered = $null
     try {
         Remove-Item -LiteralPath Env:PANGLOSS_RUN_TMP -ErrorAction SilentlyContinue
@@ -170,7 +181,7 @@ Test-Case 'real sccache: a server started during a pg run survives after the run
     if (-not $sccacheCmd -or -not $cargoCmd) { Write-Host '        (skipped: sccache or cargo not on PATH)'; return }
 
     $saved = Save-SccacheTestEnv
-    $base = New-TestTempDir -Prefix 'pg-scc-survive'
+    $base = New-SccacheTestDir 'pg-scc-survive'
     $parentTmp = Join-Path $base 'parent-tmp'
     $cacheDir = Join-Path $base 'cache'
     New-Item -ItemType Directory -Force -Path $parentTmp, $cacheDir | Out-Null
@@ -222,7 +233,7 @@ Test-Case 'real sccache: the preflight probe fails with a fix hint when the serv
     if (-not $sccacheCmd -or -not $cargoCmd) { Write-Host '        (skipped: sccache or cargo not on PATH)'; return }
 
     $saved = Save-SccacheTestEnv
-    $base = New-TestTempDir -Prefix 'pg-scc-doomed'
+    $base = New-SccacheTestDir 'pg-scc-doomed'
     $doomedTmp = Join-Path $base 'pg-run-99999-deadbeef'
     $healthyTmp = Join-Path $base 'healthy-tmp'
     $cacheDir = Join-Path $base 'cache'
@@ -260,4 +271,5 @@ Test-Case 'real sccache: the preflight probe fails with a fix hint when the serv
     }
 }
 
+foreach ($dir in $script:OutsideRunRoot) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
 Write-TestSummary

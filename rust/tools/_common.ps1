@@ -1738,6 +1738,7 @@ function Enter-PgRunTempRoot {
     param(
         [switch]$UseSccache,
         [switch]$LeaveProcessEnv,
+        [long]$Cap = (Get-PgTmpCapBytes),
         [scriptblock]$Listening = { param($p) Test-SccachePortListening -Port $p },
         [scriptblock]$Starter,
         [AllowNull()][AllowEmptyString()][string]$TmpfsDir = (Get-PgTmpfsDir)
@@ -1765,7 +1766,7 @@ function Enter-PgRunTempRoot {
         }
     }
     if ($TmpfsDir) {
-        $made = New-PgTmpfsRoot -Parent $TmpfsDir
+        $made = New-PgTmpfsRoot -Parent $TmpfsDir -Cap $Cap
         if (-not $made.Root) {
             $blocker = [PSCustomObject]@{
                 Code    = $script:ExitCodeTestTmpRam
@@ -1774,7 +1775,7 @@ function Enter-PgRunTempRoot {
             return [PSCustomObject]@{ Root = $null; PreviousTmpDir = $prev; Blocker = $blocker; InRam = $false }
         }
         if (-not $LeaveProcessEnv) { $env:TMPDIR = $made.Root }
-        Write-Host "[pg] test temp root in RAM: $($made.Root) (cap $(Format-PgBytes (Get-PgTmpCapBytes)); $($made.Detail))" -ForegroundColor DarkGray
+        Write-Host "[pg] test temp root in RAM: $($made.Root) (cap $(Format-PgBytes $Cap); $($made.Detail))" -ForegroundColor DarkGray
         return [PSCustomObject]@{ Root = $made.Root; PreviousTmpDir = $prev; Blocker = $null; InRam = $true }
     }
     $root = New-PgRunTempRoot -LeaveProcessEnv:$LeaveProcessEnv
