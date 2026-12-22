@@ -346,7 +346,7 @@ Test-Case 'a timed-out step is never reused' {
     Assert-True ($again.Steps -contains 'source-guards') $again.Output
 }
 
-Test-Case 'a missing .NET stops the run before any step and names DOTNET_ROOT' {
+Test-Case 'a missing .NET stops the run before any step and names DOTNET_ROOT' -LinuxOnly 'preland makes this check only off Windows' {
     $run = Invoke-StubPreland -ThroughPg -Stub @{ DOTNET_ROOT = (Join-Path $work 'no-dotnet') }
     Assert-Equal 42 $run.Code $run.Output
     Assert-Equal 0 $run.Steps.Count ($run.Steps -join ' ')
