@@ -1972,3 +1972,498 @@ fn a_deletion_that_cannot_delete_a_run_restores_a_plain_optional_copy() {
         "{before_ti:?}"
     );
 }
+
+// A same-length focus that overlaps itself (machine#727, PanGloss#1544): analysis unapplies every site of a Simultaneous rule from the surface shape, so an odd run is recovered whole.
+
+/// `tt -> dd` (both nodes voiced), no environment, in `mode`.
+fn self_overlapping_voicing_rule(
+    g: &pg_grammar_model::model::Grammar,
+    mode: RewriteMode,
+) -> RewriteRuleDef {
+    let t = || PatternNode::CharDef(char_def(g, "char_t"));
+    let voiced = || PatternNode::Context(ctx(nat_class(g, "nc_voi")));
+    rule_multi(
+        Pattern {
+            nodes: vec![t(), t()],
+        },
+        vec![subrule(
+            Pattern {
+                nodes: vec![voiced(), voiced()],
+            },
+            None,
+            None,
+        )],
+        mode,
+    )
+}
+
+fn unapplied_phonology(g: &Grammar, rule: &RewriteRuleDef, word: &str) -> Option<Vec<Vec<u64>>> {
+    let out = pg_rules::rewrite::analysis::analyze(g, rule, &seg(g, word), None);
+    let shape = out.first()?;
+    Some(
+        interior(shape)
+            .iter()
+            .map(|n| phonological_lanes(g, &n.2).to_vec())
+            .collect(),
+    )
+}
+
+#[test]
+fn simultaneous_self_overlapping_focus_unapplies_odd_and_even_runs_whole() {
+    let g = load_probe_grammar();
+    let r = self_overlapping_voicing_rule(&g, RewriteMode::Simultaneous);
+    let even = unapplied_phonology(&g, &r, "dd").expect("an even run unapplies");
+    let unapplied = even[0].clone();
+    assert_eq!(even, vec![unapplied.clone(); 2]);
+    assert_ne!(
+        unapplied,
+        char_feature_lanes(&g, "char_d"),
+        "t's bits were added back"
+    );
+    for run in ["ddd", "dddd", "ddddd"] {
+        let got =
+            unapplied_phonology(&g, &r, run).unwrap_or_else(|| panic!("{run}: no unapplication"));
+        assert_eq!(
+            got,
+            vec![unapplied.clone(); run.len()],
+            "{run}: every node unapplied"
+        );
+    }
+}
+
+#[test]
+fn simultaneous_non_overlapping_sites_are_unapplied_and_the_rest_left_alone() {
+    let g = load_probe_grammar();
+    let r = self_overlapping_voicing_rule(&g, RewriteMode::Simultaneous);
+    let got = unapplied_phonology(&g, &r, "ddadd").expect("two sites unapply");
+    assert_eq!(
+        got[2],
+        char_feature_lanes(&g, "char_a"),
+        "the vowel is untouched"
+    );
+    assert_eq!(got[0], got[1]);
+    assert_eq!(got[3], got[4]);
+    assert_eq!(got[0], got[3]);
+    assert_ne!(got[0], char_feature_lanes(&g, "char_d"));
+    assert!(unapplied_phonology(&g, &r, "dad").is_none());
+}
+
+#[test]
+fn iterative_self_overlapping_focus_still_consumes_each_site_once() {
+    let g = load_probe_grammar();
+    let r = self_overlapping_voicing_rule(&g, RewriteMode::Iterative);
+    let got = unapplied_phonology(&g, &r, "ddd").expect("the first site unapplies");
+    // An iterative rule scans right to left and consumes the nodes of the site it takes.
+    assert_eq!(
+        got[0],
+        char_feature_lanes(&g, "char_d"),
+        "an iterative rule does not reuse a node"
+    );
+    assert_ne!(got[2], char_feature_lanes(&g, "char_d"));
+}
+
+// Analysis accepts what synthesis generates (machine#727 owner ruling): every underlying word the rule rewrites, unapplied from its own surface form, gives back a shape that admits the underlying word.
+
+/// `t^width -> d^width` (every node voiced), Simultaneous, no environment.
+fn voicing_run_rule(g: &Grammar, width: usize) -> RewriteRuleDef {
+    let t = || PatternNode::CharDef(char_def(g, "char_t"));
+    let voiced = || PatternNode::Context(ctx(nat_class(g, "nc_voi")));
+    rule_multi(
+        Pattern {
+            nodes: (0..width).map(|_| t()).collect(),
+        },
+        vec![subrule(
+            Pattern {
+                nodes: (0..width).map(|_| voiced()).collect(),
+            },
+            None,
+            None,
+        )],
+        RewriteMode::Simultaneous,
+    )
+}
+
+fn char_name(c: char) -> &'static str {
+    match c {
+        't' => "char_t",
+        'd' => "char_d",
+        'a' => "char_a",
+        _ => panic!("no probe char {c}"),
+    }
+}
+
+/// Synthesis rewrites `underlying`; analysis of the result must admit `underlying` node by node. Returns whether synthesis changed the word.
+fn assert_analysis_admits_synthesis(g: &Grammar, r: &RewriteRuleDef, underlying: &str) -> bool {
+    let synthesized = pg_rules::rewrite::synthesis::synthesize(g, r, &seg(g, underlying));
+    let Some(surface) = synthesized.first() else {
+        // Synthesis left the word alone: analysis of the word itself must not invent a site.
+        assert!(
+            pg_rules::rewrite::analysis::analyze(g, r, &seg(g, underlying), None).is_empty(),
+            "{underlying}: synthesis does not rewrite it, analysis must not either"
+        );
+        return false;
+    };
+    let unapplied = pg_rules::rewrite::analysis::analyze(g, r, surface, None);
+    let unapplied = unapplied.first().unwrap_or_else(|| {
+        panic!("{underlying}: synthesis generated a form analysis cannot unapply")
+    });
+    let got = interior(unapplied);
+    assert_eq!(got.len(), underlying.len());
+    for (node, c) in got.iter().zip(underlying.chars()) {
+        let want = char_feature_lanes(g, char_name(c));
+        let have = phonological_lanes(g, &node.2);
+        assert!(
+            have.iter().zip(&want).all(|(h, w)| h & w == *w),
+            "{underlying}: unapplied node does not admit {c}"
+        );
+    }
+    true
+}
+
+#[test]
+fn analysis_admits_every_run_length_up_to_eight_for_a_two_token_focus() {
+    let g = load_probe_grammar();
+    let r = voicing_run_rule(&g, 2);
+    for n in 1..=8 {
+        let word = "t".repeat(n);
+        assert_eq!(
+            assert_analysis_admits_synthesis(&g, &r, &word),
+            n >= 2,
+            "run of {n}"
+        );
+    }
+}
+
+#[test]
+fn analysis_admits_runs_at_the_word_edges_and_two_runs_in_one_word() {
+    let g = load_probe_grammar();
+    let r = voicing_run_rule(&g, 2);
+    for word in [
+        "ttta",
+        "atttt",
+        "tttat",
+        "ttatttt",
+        "tttatttta",
+        "tatt",
+        "ttat",
+        "ataatt",
+        "tttattt",
+        "ttttatt",
+        "tatat",
+    ] {
+        assert_analysis_admits_synthesis(&g, &r, word);
+    }
+}
+
+#[test]
+fn analysis_admits_every_run_length_for_a_three_token_focus() {
+    let g = load_probe_grammar();
+    let r = voicing_run_rule(&g, 3);
+    for n in 1..=8 {
+        let word = "t".repeat(n);
+        assert_eq!(
+            assert_analysis_admits_synthesis(&g, &r, &word),
+            n >= 3,
+            "run of {n}"
+        );
+    }
+    for word in ["ttttatttt", "atttta", "tttat"] {
+        assert_analysis_admits_synthesis(&g, &r, word);
+    }
+}
+
+#[test]
+fn a_non_overlapping_focus_gives_the_same_round_trip_as_before() {
+    // One token never overlaps itself: each site unapplies on its own, runs of any length.
+    let g = load_probe_grammar();
+    let r = voicing_run_rule(&g, 1);
+    for word in ["t", "tt", "ttt", "tat", "atta"] {
+        assert_analysis_admits_synthesis(&g, &r, word);
+    }
+}
+
+// Both directions over every word of the probe alphabet (machine#727): analysis finds each underlying word synthesis maps to a surface form, and its unapplied shape reaches no further than the rule can: a node widens only where the surface has the rule's output.
+
+/// Underlying words over `t`, `d` and `a`, lengths 1 to `max_len`.
+fn probe_words(max_len: usize) -> Vec<String> {
+    let mut all = Vec::new();
+    let mut level = vec![String::new()];
+    for _ in 0..max_len {
+        level = level
+            .iter()
+            .flat_map(|w| ['t', 'd', 'a'].map(|c| format!("{w}{c}")))
+            .collect();
+        all.extend(level.iter().cloned());
+    }
+    all
+}
+
+fn surface_key(g: &Grammar, shape: &Shape) -> Vec<Vec<u64>> {
+    interior(shape)
+        .iter()
+        .map(|n| phonological_lanes(g, &n.2).to_vec())
+        .collect()
+}
+
+/// Whether the rule could have produced the surface letter at `at`: some window of `width` surface letters around it is all the rule's output `d`, and `site_ok` holds for the letters beside the window (`None` at a word edge).
+fn site_covers(
+    surface: &[char],
+    at: usize,
+    width: usize,
+    site_ok: &dyn Fn(Option<char>, Option<char>) -> bool,
+) -> bool {
+    (at.saturating_sub(width - 1)..=at).any(|start| {
+        let end = start + width;
+        end <= surface.len()
+            && surface[start..end].iter().all(|&c| c == 'd')
+            && site_ok(
+                start.checked_sub(1).map(|i| surface[i]),
+                surface.get(end).copied(),
+            )
+    })
+}
+
+/// For every word up to `max_len`: the underlying words synthesis maps onto it (itself included when no site matches) are all admitted by analysis, and a node widens to admit `t` only where a site of the rule could have produced that surface `d` (`site_ok` is the environment on the letters beside the focus). Returns how many words analysis unapplied.
+fn assert_analysis_equals_synthesis(
+    g: &Grammar,
+    r: &RewriteRuleDef,
+    max_len: usize,
+    site_ok: &dyn Fn(Option<char>, Option<char>) -> bool,
+) -> usize {
+    let width = r.lhs.nodes.len();
+    let words = probe_words(max_len);
+    let mut produced: std::collections::BTreeMap<Vec<Vec<u64>>, Vec<&str>> = Default::default();
+    for u in &words {
+        let surface = pg_rules::rewrite::synthesis::synthesize(g, r, &seg(g, u));
+        let key = match surface.first() {
+            Some(s) => surface_key(g, s),
+            None => surface_key(g, &seg(g, u)),
+        };
+        produced.entry(key).or_default().push(u);
+    }
+    let t_lanes = char_feature_lanes(g, "char_t");
+    let mut unapplied = 0;
+    for s in &words {
+        let shape = seg(g, s);
+        let analysed = pg_rules::rewrite::analysis::analyze(g, r, &shape, None);
+        let admits = |u: &str| match analysed.first() {
+            Some(a) => {
+                u.len() == s.len()
+                    && interior(a).iter().zip(u.chars()).all(|(node, c)| {
+                        let want = char_feature_lanes(g, char_name(c));
+                        let have = phonological_lanes(g, &node.2);
+                        have.iter().zip(&want).all(|(h, w)| h & w == *w)
+                    })
+            }
+            None => u == s,
+        };
+        unapplied += usize::from(!analysed.is_empty());
+        for u in produced.get(&surface_key(g, &shape)).into_iter().flatten() {
+            assert!(
+                admits(u),
+                "{s}: synthesis maps {u} onto it but analysis does not admit it"
+            );
+        }
+        if let Some(a) = analysed.first() {
+            let letters: Vec<char> = s.chars().collect();
+            for (at, node) in interior(a).iter().enumerate() {
+                let have = phonological_lanes(g, &node.2);
+                let widened =
+                    letters[at] != 't' && have.iter().zip(&t_lanes).all(|(h, w)| h & w == *w);
+                assert!(
+                    !widened || (letters[at] == 'd' && site_covers(&letters, at, width, site_ok)),
+                    "{s}: position {at} admits t but no site of the rule could have produced it"
+                );
+            }
+        }
+    }
+    unapplied
+}
+
+fn env_voicing_rule(
+    g: &Grammar,
+    left: Option<Pattern>,
+    right: Option<Pattern>,
+    width: usize,
+) -> RewriteRuleDef {
+    let mut r = voicing_run_rule(g, width);
+    r.subrules[0].left_env = left;
+    r.subrules[0].right_env = right;
+    r
+}
+
+/// A left environment, a right environment, and what the surface letters beside a focus must satisfy.
+type EnvCase = (
+    Option<Pattern>,
+    Option<Pattern>,
+    fn(Option<char>, Option<char>) -> bool,
+);
+
+fn is_vowel(c: Option<char>) -> bool {
+    c == Some('a')
+}
+
+fn is_consonant(c: Option<char>) -> bool {
+    c.is_some_and(|c| c != 'a')
+}
+
+#[test]
+fn analysis_equals_synthesis_for_overlapping_foci_without_an_environment() {
+    let g = load_probe_grammar();
+    for width in [2, 3] {
+        let r = voicing_run_rule(&g, width);
+        assert!(assert_analysis_equals_synthesis(&g, &r, 6, &|_, _| true) > 0);
+    }
+}
+
+#[test]
+fn analysis_equals_synthesis_for_overlapping_foci_with_a_vowel_environment() {
+    let g = load_probe_grammar();
+    let vowel = || Some(pat_ctx(nat_class(&g, "nc_vowel")));
+    let cases: [EnvCase; 3] = [
+        (vowel(), None, |l, _| is_vowel(l)),
+        (None, vowel(), |_, r| is_vowel(r)),
+        (vowel(), vowel(), |l, r| is_vowel(l) && is_vowel(r)),
+    ];
+    for (left, right, site_ok) in cases {
+        let r = env_voicing_rule(&g, left, right, 2);
+        assert!(assert_analysis_equals_synthesis(&g, &r, 6, &site_ok) > 0);
+    }
+}
+
+#[test]
+fn analysis_equals_synthesis_for_overlapping_sites_that_share_a_consonant_environment() {
+    // A consonant beside the focus can be a letter of the run itself, so neighbouring sites satisfy each other's environment: `tt -> dd / C _`, `/ _ C` and `/ C _ C`.
+    let g = load_probe_grammar();
+    let cons = || Some(pat_ctx(nat_class(&g, "nc_cons")));
+    let cases: [EnvCase; 3] = [
+        (cons(), None, |l, _| is_consonant(l)),
+        (None, cons(), |_, r| is_consonant(r)),
+        (cons(), cons(), |l, r| is_consonant(l) && is_consonant(r)),
+    ];
+    for (left, right, site_ok) in cases {
+        let r = env_voicing_rule(&g, left, right, 2);
+        assert!(assert_analysis_equals_synthesis(&g, &r, 6, &site_ok) > 0);
+    }
+}
+
+#[test]
+fn analysis_equals_synthesis_when_several_subrules_share_an_overlapping_focus() {
+    let g = load_probe_grammar();
+    let voiced = || PatternNode::Context(ctx(nat_class(&g, "nc_voi")));
+    let out = || Pattern {
+        nodes: vec![voiced(), voiced()],
+    };
+    let cons = || Some(pat_ctx(nat_class(&g, "nc_cons")));
+    let vowel = || Some(pat_ctx(nat_class(&g, "nc_vowel")));
+    let t = || PatternNode::CharDef(char_def(&g, "char_t"));
+    let r = rule_multi(
+        Pattern {
+            nodes: vec![t(), t()],
+        },
+        vec![subrule(out(), cons(), None), subrule(out(), None, vowel())],
+        RewriteMode::Simultaneous,
+    );
+    assert!(
+        assert_analysis_equals_synthesis(&g, &r, 6, &|l, r| is_consonant(l) || is_vowel(r)) > 0
+    );
+}
+
+#[test]
+fn analysis_equals_synthesis_with_an_optional_node_in_the_environment() {
+    let g = load_probe_grammar();
+    let optional_vowel = Some(Pattern {
+        nodes: vec![PatternNode::Quantifier {
+            min: 0,
+            max: Some(1),
+            children: vec![PatternNode::Context(ctx(nat_class(&g, "nc_vowel")))],
+        }],
+    });
+    let r = env_voicing_rule(&g, None, optional_vowel, 2);
+    assert_analysis_equals_synthesis(&g, &r, 5, &|_, _| true);
+}
+
+// Termination: a site that shares an unapplied node is re-taken only when it adds a bit, so a shared alpha variable on both sides ends (review of #1549).
+
+/// `[C avoi][C avoi] -> [C avoi][C avoi]` over the voice feature, Simultaneous.
+fn shared_variable_rule(g: &Grammar, self_opaquing: bool) -> RewriteRuleDef {
+    let voi = feat(g, "feat_voi");
+    let node = || PatternNode::Context(ctx_var(nat_class(g, "nc_cons"), voi, 0, true));
+    let mut r = rule_multi(
+        Pattern {
+            nodes: vec![node(), node()],
+        },
+        vec![subrule(
+            Pattern {
+                nodes: vec![node(), node()],
+            },
+            None,
+            None,
+        )],
+        RewriteMode::Simultaneous,
+    );
+    r.subrules[0].self_opaquing = self_opaquing;
+    r
+}
+
+/// Analyze `word` under a small work cap and say whether the cap was hit (a regression ends capped instead of hanging).
+fn analyze_capped(g: &Grammar, r: &RewriteRuleDef, word: &str) -> (usize, bool) {
+    let budget = pg_fst::work::WorkBudget::new(20_000);
+    let _scope = budget.enter();
+    let out = pg_rules::rewrite::analysis::analyze(g, r, &seg(g, word), None);
+    (out.len(), budget.capped())
+}
+
+#[test]
+fn a_shared_alpha_variable_on_both_sides_ends_analysis() {
+    let g = load_probe_grammar();
+    for self_opaquing in [false, true] {
+        let r = shared_variable_rule(&g, self_opaquing);
+        for word in ["tt", "dd", "ttt", "ttttt"] {
+            let (n, capped) = analyze_capped(&g, &r, word);
+            assert!(
+                !capped,
+                "{word} (self_opaquing {self_opaquing}) hit the work cap"
+            );
+            assert_eq!(n, 1, "{word}: one unapplied shape, as on main");
+        }
+    }
+}
+
+#[test]
+fn an_assimilation_that_keeps_the_shared_variable_ends_analysis_and_unapplies_odd_runs() {
+    // [C acons][C acons] -> [Voiced acons][Voiced acons]: the rule changes voicing and keeps the variable on `cons`.
+    let g = load_probe_grammar();
+    let cons = feat(&g, "feat_cons");
+    let input = || PatternNode::Context(ctx_var(nat_class(&g, "nc_cons"), cons, 0, true));
+    let output = || PatternNode::Context(ctx_var(nat_class(&g, "nc_voi"), cons, 0, true));
+    for self_opaquing in [false, true] {
+        let mut r = rule_multi(
+            Pattern {
+                nodes: vec![input(), input()],
+            },
+            vec![subrule(
+                Pattern {
+                    nodes: vec![output(), output()],
+                },
+                None,
+                None,
+            )],
+            RewriteMode::Simultaneous,
+        );
+        r.subrules[0].self_opaquing = self_opaquing;
+        for run in ["dd", "ddd", "dddd", "ddddd"] {
+            let (n, capped) = analyze_capped(&g, &r, run);
+            assert!(
+                !capped,
+                "{run} (self_opaquing {self_opaquing}) hit the work cap"
+            );
+            assert_eq!(n, 1);
+            let got = unapplied_phonology(&g, &r, run).expect("unapplies");
+            assert!(
+                got.iter().all(|node| *node == got[0]),
+                "{run}: every node of the run is unapplied alike"
+            );
+        }
+    }
+}

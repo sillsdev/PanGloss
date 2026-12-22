@@ -88,6 +88,22 @@
     },
     {
       "fixture": "edge-cases/simultaneous-partial-segment-focus",
+      "word": "kknkk",
+      "upstream": "[]",
+      "pangloss": "[\"KANTK|[kn][kn][kn][kn][kn]\"]",
+      "divergence": "129",
+      "note": "Permanent divergence 129 (owner ruling 2026-11-05, ADR 0009): a feature the phoneme leaves unset matches a rule's class in PanGloss, where hc.dll uses subsumption; the fixture's README names this (fpc ca09a12). The two-token focus overlaps itself at the unset phoneme, so synthesis generates this odd run and analysis accepts it (PanGloss#1544, sillsdev/machine#727)."
+    },
+    {
+      "fixture": "edge-cases/simultaneous-partial-segment-focus",
+      "word": "kkkkk",
+      "upstream": "[]",
+      "pangloss": "[\"KANTK|[kn][kn][kn][kn][kn]\"]",
+      "divergence": "129",
+      "note": "Permanent divergence 129 (owner ruling 2026-11-05, ADR 0009): a feature the phoneme leaves unset matches a rule's class in PanGloss, where hc.dll uses subsumption; the fixture's README names this (fpc ca09a12). The two-token focus overlaps itself at the unset phoneme, so synthesis generates this odd run and analysis accepts it (PanGloss#1544, sillsdev/machine#727)."
+    },
+    {
+      "fixture": "edge-cases/simultaneous-partial-segment-focus",
       "word": "kaktk",
       "upstream": "[\"KANTK|[kn]a[kn]t[kn]\"]",
       "pangloss": "[]",
