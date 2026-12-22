@@ -114,17 +114,14 @@ fn every_environment_an_analysis_passes_has_a_witness() {
 }
 
 #[test]
-fn every_planted_unsoundness_in_the_witness_is_caught() {
+fn every_planted_unsoundness_the_corpus_reaches_is_caught() {
+    // Unlisted faults give the suite no violation: anchor drops only loosen the witness, the unspelled-row two have pg-foma unit tests.
     let mut missed = Vec::new();
     for m in [
         Mutation::Adjacent,
         Mutation::NoBoundarySkip,
-        Mutation::NoEmptySpelling,
-        Mutation::AttestedRowsOnly,
         Mutation::MemberListOnly,
         Mutation::LongestFormOnly,
-        Mutation::DropLeftAnchor,
-        Mutation::DropRightAnchor,
     ] {
         let t = sweep(m);
         eprintln!("mutation {m:?}: {} violations", t.violations.len());
@@ -132,11 +129,8 @@ fn every_planted_unsoundness_in_the_witness_is_caught() {
             missed.push(m);
         }
     }
-    // Anchor drops only loosen the witness, and the corpus lacks boundary, empty-spelling, closure-row and multigraph cases (S0b), so only Adjacent is required.
-    missed.retain(|m| !matches!(m, Mutation::DropLeftAnchor | Mutation::DropRightAnchor));
-    eprintln!("mutations the corpus does not yet exercise: {missed:?}");
     assert!(
-        !missed.contains(&Mutation::Adjacent),
-        "the planted span restriction (Adjacent) was not caught"
+        missed.is_empty(),
+        "planted faults the sweep did not catch: {missed:?}"
     );
 }
