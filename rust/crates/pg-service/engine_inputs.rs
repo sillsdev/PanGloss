@@ -84,6 +84,14 @@ pub fn builds_the_engine(path: &str) -> bool {
     }
 }
 
+/// A file's `rerun-if-changed` path, relative to `pg-service` so two paths to one checkout print the same lines.
+pub fn watch_path(path: &str) -> String {
+    match path.strip_prefix("rust/crates/") {
+        Some(inside) => format!("../{inside}"),
+        None => format!("../../{}", path.trim_start_matches("rust/")),
+    }
+}
+
 /// The tracked or new files that build the engine, sorted.
 pub fn engine_files(root: &Path) -> Option<Vec<String>> {
     let listing = git(

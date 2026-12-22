@@ -454,3 +454,18 @@ fn a_product_edit_changes_the_engine_id_and_a_test_edit_does_not() {
     write(repo, product, "two");
     assert_ne!(id(), first);
 }
+
+#[test]
+fn a_watched_path_is_relative_and_names_the_same_file() {
+    let repo = repo_root();
+    let manifest = repo.join("rust/crates/pg-service");
+    let files = engine_inputs::engine_files(&repo).expect("list engine files");
+    for file in &files {
+        let watch = engine_inputs::watch_path(file);
+        assert!(Path::new(&watch).is_relative(), "{watch}");
+        assert_eq!(
+            normalize(&manifest.join(&watch)),
+            normalize(&repo.join(file))
+        );
+    }
+}

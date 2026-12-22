@@ -25,7 +25,10 @@ fn source_digest(root: &Path) -> Option<String> {
     let files = engine_inputs::engine_files(root)?;
     // A new source is reached only through an edit to a watched file (a `mod` line, a manifest), so no directory watch is needed; one would also see build output written beside the sources.
     for relative in &files {
-        println!("cargo:rerun-if-changed={}", root.join(relative).display());
+        println!(
+            "cargo:rerun-if-changed={}",
+            engine_inputs::watch_path(relative)
+        );
     }
     engine_inputs::digest(root, &files)
 }
