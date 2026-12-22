@@ -24,8 +24,9 @@
              with the same toolchain. No usable seed is a miss: one line, exit 0, cold worktree. A restore that was
              attempted and failed (no reflinks, corrupt manifest, git or copy error) removes what it copied, prints the
              cause and a fix hint, and exits 1.
-    produce  the producer (stile follow-main): run each line of rust/tools/build-seed-modes.txt through pg.ps1, save, then
-             prune the live target. A failed prune is printed and does not fail the run; the seed is already saved.
+    produce  the producer (stile follow-main): run each line of rust/tools/build-seed-modes.txt through pg.ps1, run them
+             again to list the units cargo uses (rust/target/.pg-seed-used), save, then prune the live target. A failed
+             prune is printed and does not fail the run; the seed is already saved.
     list     print the seeds and the restore log.
   PANGLOSS_BUILD_SEED=0 opts out of save and restore (exit 0). Every restore appends a line to <store>/restore.log
   (time, result, seed sha, commits back, seconds, worktree) so the hit rate can be measured.
@@ -180,7 +181,18 @@ function Convert-UInt64ToLeHex {
     return [Convert]::ToHexString($bytes).ToLowerInvariant()
 }
 
-# Prunes dead incremental/ dirs and superseded hashed deps/+.fingerprint/ entries in a seed snapshot while keeping newest-per-unit transitive deps and build/ closures.
+$script:SeedUsedFile = '.pg-seed-used'
+
+function Get-SeedUsedUnits {
+    <# The unit hashes the producer's last listing pass asked cargo for, and when it was written; $null without one. #>
+    param([Parameter(Mandatory)][string]$TargetPath)
+    $path = Join-Path $TargetPath $script:SeedUsedFile
+    if (-not [IO.File]::Exists($path)) { return $null }
+    $hashes = [System.Collections.Generic.HashSet[string]]::new([string[]]@([IO.File]::ReadAllLines($path)), [StringComparer]::Ordinal)
+    return [PSCustomObject]@{ Hashes = $hashes; Ticks = [IO.File]::GetLastWriteTimeUtc($path).Ticks }
+}
+
+# Prunes dead incremental/ dirs and superseded hashed deps/+.fingerprint/ entries in a seed target, keeping the transitive deps and build/ closures of the units the producer used (else of the newest per unit).
 function Prune-SeedTarget {
     param(
         [Parameter(Mandatory)][string]$TargetPath,
@@ -200,6 +212,7 @@ function Prune-SeedTarget {
     $markerHexRegex = [regex]'^[0-9a-f]{16}$'
     $buildRefRegex = [regex]'build[\\/](?<pkg>[^\\/]+)-(?<hash>[0-9a-f]{16})[\\/]'
 
+    $used = Get-SeedUsedUnits -TargetPath $TargetPath
     if (-not $PSBoundParameters.ContainsKey('ProfileDirs')) { $ProfileDirs = @(Get-SeedProfileDirs -TargetPath $TargetPath) }
     foreach ($profileDir in $ProfileDirs) {
         $label = [IO.Path]::GetRelativePath($TargetPath, $profileDir)
@@ -319,7 +332,16 @@ function Prune-SeedTarget {
         foreach ($h in $unclassified) {
             if ($keepHashes.Add($h)) { $worklist.Enqueue($h) }
         }
+        # Only the used list sees a unit superseded by a new profile, toolchain or dependency version: its key changed, so it stays the newest of its old one.
+        # A profile directory the list names no unit of was not listed, so it keeps the newest of each key.
+        $byUse = $null -ne $used -and $used.Hashes.Overlaps($allFpHashes)
         foreach ($items in $groups.Values) {
+            if ($byUse) {
+                foreach ($cand in $items) {
+                    if (($used.Hashes.Contains($cand.Hash) -or $cand.Ticks -gt $used.Ticks) -and $keepHashes.Add($cand.Hash)) { $worklist.Enqueue($cand.Hash) }
+                }
+                continue
+            }
             $best = $items[0]
             for ($i = 1; $i -lt $items.Count; $i++) {
                 $cur = $items[$i]
@@ -689,6 +711,43 @@ function Get-ProducerModes {
     return $modes
 }
 
+function Write-SeedUsedUnits {
+    <#
+      .DESCRIPTION
+      Runs the producer's modes again, now that everything is built, with cargo logging each unit it checks, and writes
+      their hashes to rust/target for the prune. A second pass because CARGO_LOG set on a compiling pass would enter
+      sccache's key. Returns a summary line; on any failure no list is left and the prune keeps the newest of each unit.
+    #>
+    param([string]$Root, [string[]]$Modes)
+    $target = Join-Path $Root 'rust/target'
+    $hashes = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    # The module is cargo::core::compiler::fingerprint before cargo 1.9x and cargo::compiler::fingerprint after.
+    $env:CARGO_LOG = 'cargo::compiler::fingerprint=debug,cargo::core::compiler::fingerprint=debug'
+    # A warm tree skips clippy, whose units would then be missing from the list.
+    $env:PANGLOSS_WARM = 'off'
+    try {
+        foreach ($m in $Modes) {
+            $args = @($m -split '\s+')
+            $tail = [System.Collections.Generic.Queue[string]]::new()
+            & pwsh -NoProfile -File (Join-Path $Root 'rust/tools/pg.ps1') @args *>&1 | ForEach-Object {
+                $line = "$_"
+                if ($line -match 'fingerprint at: .*[\\/]\.fingerprint[\\/][^\\/]+-([0-9a-f]{16})[\\/]') { $null = $hashes.Add($Matches[1]) }
+                elseif ($line -notmatch 'compiler::fingerprint') { $tail.Enqueue($line); if ($tail.Count -gt 40) { $null = $tail.Dequeue() } }
+            }
+            if ($LASTEXITCODE -ne 0) {
+                $tail | ForEach-Object { Write-Host $_ }
+                return "build seed: used-unit list NOT written (pg.ps1 $m exited $LASTEXITCODE on the listing pass); the prune keeps the newest of each unit"
+            }
+        }
+    } finally {
+        $env:CARGO_LOG = $null
+        $env:PANGLOSS_WARM = $null
+    }
+    if ($hashes.Count -eq 0) { return 'build seed: used-unit list NOT written (cargo logged no unit); the prune keeps the newest of each unit' }
+    [IO.File]::WriteAllLines((Join-Path $target $script:SeedUsedFile), [string[]]@($hashes))
+    return "build seed: listed $($hashes.Count) units in use"
+}
+
 function Invoke-BuildSeedProduce {
     param([string]$Root, [string]$File = '')
     $modes = Get-ProducerModes -Root $Root -File $File
@@ -698,6 +757,8 @@ function Invoke-BuildSeedProduce {
     # A cached clippy verdict would skip clippy in test mode and leave its artifacts out of the seed.
     $env:PANGLOSS_LINT_CACHE = 'off'
     $produceClock = [Diagnostics.Stopwatch]::StartNew()
+    # A list from an earlier run must not outlive a failed listing pass.
+    Remove-Item -LiteralPath (Join-Path $Root "rust/target/$script:SeedUsedFile") -Force -ErrorAction SilentlyContinue
     Push-Location $Root
     try {
         foreach ($m in $modes) {
@@ -708,6 +769,7 @@ function Invoke-BuildSeedProduce {
             Write-Host ("[build-seed] {0:HH:mm:ss}Z +{1:N0}s end pg.ps1 {2} ({3:N0} s, exit {4}; slot waits are in the pg-runs.jsonl receipt)" -f [DateTime]::UtcNow, $produceClock.Elapsed.TotalSeconds, $m, $stepClock.Elapsed.TotalSeconds, $LASTEXITCODE)
             if ($LASTEXITCODE -ne 0) { throw "produce FAILED: pg.ps1 $m exited $LASTEXITCODE; no seed was saved (the list is rust/tools/build-seed-modes.txt)" }
         }
+        Write-Host (Write-SeedUsedUnits -Root $Root -Modes $modes)
     } finally { Pop-Location }
     $saveClock = [Diagnostics.Stopwatch]::StartNew()
     $saved = Save-BuildSeed -Root $Root

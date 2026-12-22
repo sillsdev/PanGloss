@@ -603,15 +603,93 @@ Test-Case 'live prune refuses a foreign path, a tree that is not the producer, a
     Assert-True ($msg -match 'REFUSED.*rust/target is a symbolic link') "linked target: $msg"
     Remove-Item -LiteralPath $target -Force
     Move-Item -LiteralPath $real -Destination $target
+    # find -P does not notice a link above its starting point, so rust/ needs its own check.
+    $rust = Join-Path $tree 'rust'
+    Move-Item -LiteralPath $rust -Destination "$rust.real"
+    New-Item -ItemType SymbolicLink -Path $rust -Target "$rust.real" | Out-Null
+    $msg = Get-Failure { Invoke-LiveSeedPrune -Root $tree }
+    Assert-True ($msg -match 'REFUSED.*/rust is a symbolic link') "linked rust: $msg"
+    Remove-Item -LiteralPath $rust -Force
+    Move-Item -LiteralPath "$rust.real" -Destination $rust
     Assert-True (Test-Path (Join-Path $outside 'precious')) 'nothing outside was touched'
     Assert-Equal @($before -split "`n" | ForEach-Object { ($_ -split ' ')[0] }).Count @((Get-TreeListing $target) -split "`n").Count 'nothing was removed'
+}
+
+Test-Case 'live prune holds the cargo locks until the last removal is done' -LinuxOnly 'seeds are Linux-only' {
+    $tree = New-ProducerTree
+    $local = Join-Path $tree 'rust/target/pg-test-local'
+    $script:probes = [System.Collections.Generic.List[int]]::new()
+    $real = ${function:Remove-SeedPruneItem}
+    function Remove-SeedPruneItem {
+        param($Item)
+        foreach ($name in '.cargo-lock', '.cargo-build-lock', '.cargo-artifact-lock') {
+            & flock -n (Join-Path $local $name) true
+            $script:probes.Add($LASTEXITCODE)
+        }
+        & $real -Item $Item
+    }
+    $null = Invoke-LiveSeedPrune -Root $tree
+    Assert-Equal 9 $script:probes.Count 'three locks probed at each of the three removals'
+    Assert-Equal 0 @($script:probes | Where-Object { $_ -eq 0 }).Count 'no other process could take a lock during a removal'
+}
+
+Test-Case 'a used list supersedes units of an old profile, toolchain or dependency version, which newest-per-unit keeps' {
+    $target = Join-Path $scratch ('used-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+    $local = Join-Path $target 'pg-test-local'
+    $unlisted = Join-Path $target 'debug'
+    $old = [DateTime]::new(2026, 12, 1, 0, 0, 0, [DateTimeKind]::Utc)
+    $listed = [DateTime]::new(2026, 12, 10, 0, 0, 0, [DateTimeKind]::Utc)
+    $later = [DateTime]::new(2026, 12, 19, 0, 0, 0, [DateTimeKind]::Utc)
+    # Another profile value makes another key, so this old unit is the newest of its own.
+    Add-FakeUnit -ProfileDir $local -Pkg 'pg-cli' -Hash '1111111111111111' -Unit 'bin-pangloss' -WhenUtc $old -ProfileId 100 -DepFiles @('pangloss-1111111111111111')
+    Add-FakeUnit -ProfileDir $local -Pkg 'pg-cli' -Hash '2222222222222222' -Unit 'bin-pangloss' -WhenUtc $old -ProfileId 200 -DepFiles @('pangloss-2222222222222222')
+    # A listed unit keeps what it depends on, and a unit built after the list is kept unlisted.
+    Add-FakeUnit -ProfileDir $local -Pkg 'serde' -Hash '3333333333333333' -Unit 'lib-serde' -WhenUtc $old -MarkerHex '0102030405060708' -DepFiles @('libserde-3333333333333333.rlib')
+    Add-FakeUnit -ProfileDir $local -Pkg 'pg-service' -Hash '4444444444444444' -Unit 'lib-pg_service' -WhenUtc $old -Deps @((Convert-MarkerHexToUInt64 -MarkerHex '0102030405060708')) -DepFiles @('libpg_service-4444444444444444.rlib')
+    Add-FakeUnit -ProfileDir $local -Pkg 'pg-rules' -Hash '5555555555555555' -Unit 'lib-pg_rules' -WhenUtc $later -DepFiles @('libpg_rules-5555555555555555.rlib')
+    Add-FakeUnit -ProfileDir $unlisted -Pkg 'pg-comment-hygiene' -Hash '6666666666666666' -Unit 'bin-hygiene' -WhenUtc $old -DepFiles @('hygiene-6666666666666666')
+    $list = Join-Path $target '.pg-seed-used'
+    Set-Content -Path $list -Value @('2222222222222222', '4444444444444444')
+    [IO.File]::SetLastWriteTimeUtc($list, $listed)
+
+    $summary = Prune-SeedTarget -TargetPath $target
+    Assert-Equal 1 $summary.DepsFilesRemoved 'only the unit of the old profile goes'
+    Assert-False (Test-Path (Join-Path $local 'deps/pangloss-1111111111111111')) 'superseded profile removed'
+    foreach ($kept in 'pangloss-2222222222222222', 'libserde-3333333333333333.rlib', 'libpg_service-4444444444444444.rlib', 'libpg_rules-5555555555555555.rlib') {
+        Assert-True (Test-Path (Join-Path $local "deps/$kept")) "$kept kept"
+    }
+    Assert-True (Test-Path (Join-Path $unlisted 'deps/hygiene-6666666666666666')) 'a directory the list names nothing of keeps its newest'
+}
+
+Test-Case 'the listing pass reads cargo''s unit log, and a failed pass leaves no list' -LinuxOnly 'seeds are Linux-only' {
+    $repo = New-BuiltRepo
+    New-Item -ItemType Directory -Force -Path (Join-Path $repo 'rust/tools') | Out-Null
+    $pg = Join-Path $repo 'rust/tools/pg.ps1'
+    Set-Content -Path $pg -Value @(
+        'if ($env:CARGO_LOG -notmatch ''compiler::fingerprint=debug'' -or $env:PANGLOSS_WARM -ne ''off'') { exit 9 }'
+        '[Console]::Error.WriteLine(''  1.5s DEBUG prepare_target: cargo::compiler::fingerprint: fingerprint at: /s/rust/target/pg-test-local/.fingerprint/serde-derive-0123456789abcdef/lib-serde_derive'')'
+        'Write-Output ''0.1s DEBUG cargo::core::compiler::fingerprint: fingerprint at: /s/rust/target/wasm32-unknown-unknown/release/.fingerprint/pg-wasm-fedcba9876543210/lib-pg_wasm'''
+        'exit 0')
+    $list = Join-Path $repo 'rust/target/.pg-seed-used'
+    $out = Write-SeedUsedUnits -Root $repo -Modes @('-Mode test -CompileOnly')
+    Assert-True ($out -match 'listed 2 units') "message: $out"
+    Assert-Equal '0123456789abcdef fedcba9876543210' ((@(Get-Content $list) | Sort-Object) -join ' ') 'hashes'
+    Assert-True ([string]::IsNullOrEmpty($env:CARGO_LOG) -and [string]::IsNullOrEmpty($env:PANGLOSS_WARM)) 'the environment is restored'
+    Remove-Item -LiteralPath $list -Force
+    Set-Content -Path $pg -Value 'exit 3'
+    $out = Write-SeedUsedUnits -Root $repo -Modes @('-Mode test -CompileOnly')
+    Assert-True ($out -match 'NOT written \(pg.ps1 -Mode test -CompileOnly exited 3') "message: $out"
+    Assert-False (Test-Path $list) 'no list'
 }
 
 if ($reflinks) {
     Test-Case 'produce prunes the live target after saving, and a failed prune leaves the seed usable' -LinuxOnly 'seeds are Linux-only' {
         $tree = New-ProducerTree
         New-Item -ItemType Directory -Force -Path (Join-Path $tree 'rust/tools') | Out-Null
-        Set-Content -Path (Join-Path $tree 'rust/tools/pg.ps1') -Value 'exit 0'
+        # The listing pass reports the current pangloss and its build script, so the old-profile copy added here is unused.
+        $unit = 'fingerprint at: /s/rust/target/pg-test-local/.fingerprint/pg-cli-'
+        Set-Content -Path (Join-Path $tree 'rust/tools/pg.ps1') -Value "if (`$env:CARGO_LOG) { '$($unit)2222222222222222/x'; '$($unit)3333333333333333/x' }; exit 0"
+        Add-FakeUnit -ProfileDir (Join-Path $tree 'rust/target/pg-test-local') -Pkg 'pg-cli' -Hash '4444444444444444' -Unit 'bin-pangloss' -ProfileId 999 -WhenUtc ([DateTime]::new(2026, 12, 2, 0, 0, 0, [DateTimeKind]::Utc)) -DepFiles @('pangloss-4444444444444444')
         & git -C $tree -c user.name=t -c user.email=t@t add -A -- rust/tools
         & git -C $tree -c user.name=t -c user.email=t@t commit -q -m producer
         & git -C $tree update-ref refs/remotes/origin/main HEAD
@@ -633,6 +711,7 @@ if ($reflinks) {
         $seed = Join-Path (Get-BuildSeedStore -Root $tree) $sha
         Assert-True (Test-Path (Join-Path $seed 'target/pg-test-local/deps/pangloss-2222222222222222')) 'the seed holds the current unit'
         Assert-True (Test-Path (Join-Path $seed 'MANIFEST.json')) 'the seed is complete'
+        Assert-False (Test-Path (Join-Path $seed 'target/pg-test-local/deps/pangloss-4444444444444444')) 'the seed holds one generation'
         $out = & pwsh -NoProfile -File $script -Action produce -RepoRoot $tree -ModesFile $modes 2>&1 | Out-String
         Assert-True ($out -match 'live prune removed') "the next run prunes what is left: $out"
         Assert-False (Test-Path $stuck) 'the stale fingerprint is gone'
