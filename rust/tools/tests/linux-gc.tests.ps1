@@ -58,7 +58,7 @@ Test-Case 'gc -WhatIf and the default process sweep leave a real orphan alive' {
     $launcher = Join-Path $root 'launch-orphan.ps1'
     Set-Content -LiteralPath $launcher -Value @'
 param([string]$FifoPath, [string]$OutputRoot)
-$command = "exec -a rustc /bin/bash -c 'read -t 300 <> $FifoPath'"
+$command = "exec -a rustc /bin/bash -c 'read -t 3600 <> $FifoPath'"
 $argumentList = '-c "' + $command.Replace('"', '\"') + '"'
 $process = Start-Process -FilePath '/bin/bash' -ArgumentList $argumentList -PassThru -WorkingDirectory $OutputRoot `
     -RedirectStandardOutput (Join-Path $OutputRoot 'orphan.out') `
