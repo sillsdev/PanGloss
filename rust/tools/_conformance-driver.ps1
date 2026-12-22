@@ -1,3 +1,9 @@
+$script:ConformanceDriverOverrides = Join-Path $PSScriptRoot 'conformance-driver-overrides.targets'
+
+function Get-ConformanceDriverOverridesHash {
+    return (Get-FileHash -LiteralPath $script:ConformanceDriverOverrides -Algorithm SHA256).Hash
+}
+
 # Durable driver artifacts live outside worktree bin/obj cleanup; source exports are disposable.
 function Get-ConformanceDriverCacheRoot {
     if ($env:PANGLOSS_CONFORMANCE_DRIVER_CACHE) { return $env:PANGLOSS_CONFORMANCE_DRIVER_CACHE }
@@ -20,6 +26,7 @@ function Get-CachedConformanceDriver {
     try {
         $manifest = Get-Content -LiteralPath (Join-Path $cache 'source.json') -Raw -ErrorAction Stop | ConvertFrom-Json
         if ($manifest.Pin -ne $PinCommit -or $manifest.Platform -ne [Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier) { return $null }
+        if ($manifest.Overrides -ne (Get-ConformanceDriverOverridesHash)) { return $null }
         $tree = $null
         foreach ($source in $Sources) {
             $tree = Get-MachineSourceTree -Source $source -PinCommit $PinCommit
@@ -46,7 +53,7 @@ function Invoke-ConformanceDriverPublish {
         if (-not $memory.Ok) { throw "cannot build C# driver: $($memory.Detail)" }
         # Fixtures are runtime input; suppress the build-time clone (pinned by the driver publish tool test).
         if (-not $env:HC_CONFORMANCE_SUITE) { $env:HC_CONFORMANCE_SUITE = Get-ConformanceSuiteDir }
-        $lines = @(& dotnet publish $Project -c Release -o $Output "-maxcpucount:$Jobs" --nologo 2>&1)
+        $lines = @(& dotnet publish $Project -c Release -o $Output "-maxcpucount:$Jobs" --nologo "-p:CustomAfterMicrosoftCommonTargets=$script:ConformanceDriverOverrides" 2>&1)
         if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed: $($lines -join [Environment]::NewLine)" }
     } finally {
         $env:HC_CONFORMANCE_SUITE = $previousSuite
@@ -96,7 +103,7 @@ function New-CachedConformanceDriver {
         Invoke-ConformanceDriverPublish -Project (Join-Path $temp $project) -Output $stage -Jobs $Jobs
         $driver = @(Get-ConformanceDriverFileNames | Where-Object { Test-Path -LiteralPath (Join-Path $stage $_) -PathType Leaf })
         if ($driver.Count -eq 0) { throw "dotnet publish produced no conformance apphost in $stage" }
-        @{ Pin = $PinCommit; SourceTree = $tree; Platform = [Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier } |
+        @{ Pin = $PinCommit; SourceTree = $tree; Overrides = Get-ConformanceDriverOverridesHash; Platform = [Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier } |
             ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'source.json')
         if (Test-Path -LiteralPath $cache) { Remove-Item -LiteralPath $cache -Recurse -Force }
         Move-Item -LiteralPath $stage -Destination $cache

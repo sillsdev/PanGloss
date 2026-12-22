@@ -32,6 +32,7 @@ CONFORMANCE_INPUTS = (
     "conformance.commit",
     "conformance-staging/",
     "rust/tools/run-conformance.sh",
+    "rust/tools/conformance-driver-overrides.targets",
     "rust/tools/known-conformance-divergences.txt",
     "rust/tools/ci-conformance-needed.py",
     ".github/",
