@@ -2,7 +2,7 @@
 
 use super::fused::FusedMutation;
 use super::set_arc_tests::shape_layer;
-use super::tests::{all_words, random_word, try_probe};
+use super::tests::{all_words, random_word, try_probe, Detects};
 use super::*;
 use crate::tests::Rng;
 use crate::NfaLayer;
@@ -18,6 +18,12 @@ struct Tally {
     undecided: u64,
     /// Instances where the two pipelines counted different steps, so the fused search ran.
     paths_differ: u64,
+}
+
+impl Detects for Tally {
+    fn detected(&self) -> bool {
+        self.vs_unfused > 0 && self.vs_probe > 0
+    }
 }
 
 fn refs(layers: &[NfaLayer]) -> Vec<&dyn Layer> {
@@ -46,6 +52,9 @@ fn tally(instances: u32, fault: Option<FusedMutation>, caps: ScreenCaps) -> Tall
     let mut rng = Rng(0x1025_f05e_0001);
     let mut t = Tally::default();
     for inst in 0..instances {
+        if fault.is_some() && t.detected() {
+            break;
+        }
         let uni = 2 + inst % 3;
         let layers = stack(&mut rng, inst, uni);
         let refs = refs(&layers);
@@ -92,10 +101,7 @@ fn the_fused_search_equals_the_unfused_pipeline_and_the_probe_on_random_stacks()
 
 fn red(m: FusedMutation) {
     let t = tally(400, Some(m), ScreenCaps::default());
-    assert!(
-        t.vs_unfused > 0 && t.vs_probe > 0,
-        "{m:?} stayed green: {t:?}"
-    );
+    assert!(t.detected(), "{m:?} stayed green: {t:?}");
 }
 
 #[test]
