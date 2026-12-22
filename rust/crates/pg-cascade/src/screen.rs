@@ -242,6 +242,8 @@ pub(crate) enum Mutation {
     Reduce(ReduceMutation),
     /// A query chain forgets the marked term at each carrier.
     ChainDropsMarked,
+    /// Not a fault: the marked chain runs every copy of a block, the pipeline its cycle skip is compared with.
+    NoMarkedSkip,
     /// A ball block's cycle skip lands one copy early.
     BallWrongPhase,
     /// The ball answers with its own language, skipping the forward pass.

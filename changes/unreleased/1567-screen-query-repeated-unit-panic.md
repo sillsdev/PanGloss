@@ -1,0 +1,1 @@
+- `screen --query` no longer panics, writing no rows, when an affix or class query meets a repeated run of rules whose first rule it does not mark (#1567).

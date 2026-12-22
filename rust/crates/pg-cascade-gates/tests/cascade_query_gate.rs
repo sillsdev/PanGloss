@@ -52,6 +52,18 @@ fn resolve_gate(
     phonology: &[pg_cascade::PhonologyLayer],
     spec: &GateSpec,
 ) -> ResolvedQuery {
+    let resolved = resolve(g, phonology, &query_of(g, spec));
+    assert!(
+        resolved.code.is_none(),
+        "{}: refused {:?}: {:?}",
+        spec.name,
+        resolved.code,
+        resolved.members
+    );
+    resolved
+}
+
+fn query_of(g: &Grammar, spec: &GateSpec) -> QuerySpec {
     let mut objects: Vec<QueryObject> = Vec::new();
     objects.extend(spec.roots.iter().map(|id| object("root", id)));
     for id in &spec.rules {
@@ -77,19 +89,10 @@ fn resolve_gate(
             }
         }
     }
-    let query = QuerySpec {
+    QuerySpec {
         name: spec.name.clone(),
         objects,
-    };
-    let resolved = resolve(g, phonology, &query);
-    assert!(
-        resolved.code.is_none(),
-        "{}: refused {:?}: {:?}",
-        spec.name,
-        resolved.code,
-        resolved.members
-    );
-    resolved
+    }
 }
 
 /// A tag nothing builds: the reference marks a changed pair with it.
@@ -1421,6 +1424,9 @@ fn lane_measurement() {
     println!("queries {total_queries} hc-positive words {total_checks} misses {total_misses}");
     assert_eq!(total_misses, 0);
 }
+
+#[path = "cascade_query_gate/every_object.rs"]
+mod every_object;
 
 #[path = "cascade_query_gate/iterative_pair.rs"]
 mod iterative_pair;
