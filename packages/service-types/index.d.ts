@@ -913,6 +913,10 @@ export type Request =
     }
   | {
       /**
+       * Screen as `check` under this policy reads a word: the session's text policy (normalization, equivalences, non-word rules) and, for `written-then-lower`, the lowercase form too when it differs, keeping the word if either form is kept; without queries the lowercase form is skipped when the written one is already `yes`. Absent: the words are screened exactly as written and no text policy applies.
+       */
+      casePolicy?: CasePolicy | null;
+      /**
        * Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
        */
       grammarId?: string | null;
@@ -1316,7 +1320,7 @@ export type CancelState = "running" | "pending" | "finished";
 /**
  * One wordform's outcome.
  */
-export type Verdict = "yes" | "no" | "undecided";
+export type Verdict = ("yes" | "no" | "undecided") | "ignored";
 /**
  * What picked the layout.
  */
@@ -3660,6 +3664,10 @@ export interface ScreenBuild {
  * Rows per outcome.
  */
 export interface ScreenCounts {
+  /**
+   * Words the text policy calls non-words; only with a `casePolicy`, and absent when there are none.
+   */
+  ignored?: number;
   no: number;
   undecided: number;
   yes: number;
@@ -3672,6 +3680,10 @@ export interface ScreenRow {
    * `maybe` if any query is, else `undecided` if any is, else `no`.
    */
   affected?: string | null;
+  /**
+   * With a request's `casePolicy`, on a row that is not ruled out: which form of the word the row's answer is from.
+   */
+  form?: CaseForm | null;
   index: number;
   outcome: Verdict;
   /**
@@ -3684,6 +3696,10 @@ export interface ScreenRow {
    * Why the outcome is not `yes`: a stable code (`docs/formats/screen.md`).
    */
   reason?: string | null;
+  /**
+   * For `ignored`: the non-word rule id that matched.
+   */
+  ruleId?: NonWordRuleId | null;
   type: string;
   /**
    * Where the wordform stopped segmenting; present only when `reason` is `shape.invalid`.

@@ -9,6 +9,9 @@ use crate::UnsegmentableAt;
 /// The `reason` of a `no` for a wordform the grammar's character table cannot segment, the parser's invalid shape.
 const SHAPE_INVALID: &str = "shape.invalid";
 
+/// Why a word or a query is not `no`: the lexicon adds stems, which the grammar-only screen does not read (ADR 0017).
+pub(super) const SUPPLIED_ROOTS: &str = "lexicon.supplied-roots";
+
 /// One wordform's outcome.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -17,6 +20,8 @@ pub enum Verdict {
     Yes,
     No,
     Undecided,
+    /// The text policy calls the wordform a non-word, so it was not screened; only a request that names a `casePolicy` gets it.
+    Ignored,
 }
 
 impl Verdict {
@@ -25,8 +30,15 @@ impl Verdict {
             Verdict::Yes => "yes",
             Verdict::No => "no",
             Verdict::Undecided => "undecided",
+            Verdict::Ignored => "ignored",
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Wordforms this thread has asked the screen about.
+    pub(crate) static ANSWERED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A wordform on the cascade's character tape, or the answer it gets without a screen.
@@ -69,12 +81,28 @@ impl ScreenSession {
         Some(tokens.map_or(Tokenized::UnknownCharacter, Tokenized::Tokens))
     }
 
-    /// The outcome of one wordform and the code that says why, for a wordform that is not `yes`.
+    /// The outcome of one wordform and the code that says why, for a wordform that is not `yes`; with `added_stems` it is never `no`.
     pub(super) fn answer(
         &self,
         screen: Option<&mut Screen>,
         wordform: &str,
+        added_stems: bool,
     ) -> (Verdict, Option<String>, Option<UnsegmentableAt>) {
+        let answer = self.grammar_answer(screen, wordform);
+        if added_stems && answer.0 == Verdict::No {
+            return (Verdict::Undecided, Some(SUPPLIED_ROOTS.to_string()), None);
+        }
+        answer
+    }
+
+    /// [`Self::answer`] by the grammar's own roots.
+    fn grammar_answer(
+        &self,
+        screen: Option<&mut Screen>,
+        wordform: &str,
+    ) -> (Verdict, Option<String>, Option<UnsegmentableAt>) {
+        #[cfg(test)]
+        ANSWERED.with(|count| count.set(count.get() + 1));
         let tokenized = self.tokenize(wordform);
         match (&self.answerer, tokenized) {
             (Answerer::Refused(code), _) => (Verdict::Undecided, Some(code.clone()), None),

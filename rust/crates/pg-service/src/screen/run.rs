@@ -24,7 +24,9 @@ use super::query_summary::summary_json;
 #[cfg(feature = "screen")]
 use super::StageStatus;
 use super::{Answerer, ScreenSession};
+use crate::non_word_rules::NonWordRuleId;
 use crate::UnsegmentableAt;
+use pg_analyzer::CaseForm;
 
 /// One wordform to answer.
 #[derive(Debug, Clone)]
@@ -79,6 +81,12 @@ pub struct ScreenRow {
         schemars(with = "Option<BTreeMap<String, String>>")
     )]
     pub query_reasons: Option<RowReasons>,
+    /// With a request's `casePolicy`, on a row that is not ruled out: which form of the word the row's answer is from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub form: Option<CaseForm>,
+    /// For `ignored`: the non-word rule id that matched.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule_id: Option<NonWordRuleId>,
 }
 
 /// Rows and tokens per outcome, and how often each reason code was given.
@@ -94,7 +102,7 @@ pub struct Tally {
 }
 
 impl Tally {
-    fn add(&mut self, verdict: Verdict, reason: Option<&str>, count: u64) {
+    pub(super) fn add(&mut self, verdict: Verdict, reason: Option<&str>, count: u64) {
         let slot = verdict as usize;
         self.rows[slot] += 1;
         self.tokens[slot] = self.tokens[slot].saturating_add(count);
@@ -168,6 +176,20 @@ impl ScreenSession {
         threads: usize,
         mem_bytes: Option<u64>,
         interrupt: &Interrupt,
+        stop: impl FnMut(u64) -> bool,
+        emit: impl FnMut(ScreenRow) -> Result<(), String>,
+    ) -> Result<ScreenRun, String> {
+        self.plain_over(words, false, threads, mem_bytes, interrupt, stop, emit)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn plain_over(
+        &self,
+        words: &[Word],
+        added_stems: bool,
+        threads: usize,
+        mem_bytes: Option<u64>,
+        interrupt: &Interrupt,
         mut stop: impl FnMut(u64) -> bool,
         mut emit: impl FnMut(ScreenRow) -> Result<(), String>,
     ) -> Result<ScreenRun, String> {
@@ -184,9 +206,9 @@ impl ScreenSession {
             Some(primary)
                 if !cfg!(target_arch = "wasm32") && threads > 1 && words.len() > BLOCK =>
             {
-                self.answer_in_parallel(primary, words, threads, interrupt)
+                self.answer_in_parallel(primary, words, added_stems, threads, interrupt)
             }
-            primary => Answers::Serial(primary),
+            primary => Answers::Serial(primary, added_stems),
         };
         let mut stopped = false;
         for word in words {
@@ -250,11 +272,38 @@ impl ScreenSession {
         threads: usize,
         mem_bytes: Option<u64>,
         interrupt: &Interrupt,
+        stop: impl FnMut(u64) -> bool,
+        emit: impl FnMut(ScreenRow) -> Result<(), String>,
+    ) -> Result<ScreenRun, String> {
+        self.run_over(
+            words, specs, false, threads, mem_bytes, interrupt, stop, emit,
+        )
+    }
+
+    /// [`Self::run_until`] for a session whose lexicon may add stems to the grammar.
+    #[cfg(feature = "screen")]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn run_over(
+        &self,
+        words: &[Word],
+        specs: &[QuerySpec],
+        added_stems: bool,
+        threads: usize,
+        mem_bytes: Option<u64>,
+        interrupt: &Interrupt,
         mut stop: impl FnMut(u64) -> bool,
         mut emit: impl FnMut(ScreenRow) -> Result<(), String>,
     ) -> Result<ScreenRun, String> {
         if specs.is_empty() {
-            return self.run_plain_until(words, threads, mem_bytes, interrupt, stop, emit);
+            return self.plain_over(
+                words,
+                added_stems,
+                threads,
+                mem_bytes,
+                interrupt,
+                stop,
+                emit,
+            );
         }
         let phonology = self
             .analyzer
@@ -269,13 +318,16 @@ impl ScreenSession {
         }
         let mut tally = Tally::default();
         let mut distinct = HashSet::new();
-        let mut interned = Reasons::default();
+        let mut interned = Reasons {
+            added_stems,
+            ..Reasons::default()
+        };
         let parallel_plain =
             screen.is_some() && !cfg!(target_arch = "wasm32") && threads > 1 && words.len() > BLOCK;
         let (plain_answers, plain_stopped) = if parallel_plain {
             let primary = screen.as_deref_mut().expect("checked is_some");
             let Answers::Ready(iter, _) =
-                self.answer_in_parallel(primary, words, threads, interrupt)
+                self.answer_in_parallel(primary, words, added_stems, threads, interrupt)
             else {
                 unreachable!("parallel answerer returns Ready");
             };
@@ -291,7 +343,7 @@ impl ScreenSession {
                     short = true;
                     break;
                 }
-                let answer = self.answer(screen.as_deref_mut(), &word.wordform);
+                let answer = self.answer(screen.as_deref_mut(), &word.wordform, added_stems);
                 let after = screen.as_deref().map_or(0, |s| s.stats().steps);
                 collected.push((answer, after.saturating_sub(steps)));
                 steps = after;
@@ -369,7 +421,7 @@ impl ScreenSession {
 /// Words a worker takes at a time: small enough to balance a skewed list, large enough that the counter is not contended.
 const BLOCK: usize = 32;
 
-type Answer = (Verdict, Option<String>, Option<UnsegmentableAt>);
+pub(super) type Answer = (Verdict, Option<String>, Option<UnsegmentableAt>);
 
 /// An answer and the screen steps its word used.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -381,7 +433,7 @@ type WorkerDone = (Vec<(usize, Vec<Timed>)>, ScreenStats);
 
 /// The answers to a word list, in input order: made one by one on the caller's screen, or all ready from the workers.
 enum Answers<'a> {
-    Serial(Option<&'a mut Screen>),
+    Serial(Option<&'a mut Screen>, bool),
     /// The answers in order, and the steps the words handed out so far used.
     #[cfg(not(target_arch = "wasm32"))]
     Ready(std::vec::IntoIter<Timed>, u64),
@@ -391,7 +443,7 @@ impl Answers<'_> {
     /// Steps the words handed out so far used.
     fn steps(&self) -> u64 {
         match self {
-            Answers::Serial(screen) => screen.as_ref().map_or(0, |screen| screen.stats().steps),
+            Answers::Serial(screen, _) => screen.as_ref().map_or(0, |screen| screen.stats().steps),
             #[cfg(not(target_arch = "wasm32"))]
             Answers::Ready(_, steps) => *steps,
         }
@@ -405,11 +457,11 @@ impl Answers<'_> {
         interrupt: &Interrupt,
     ) -> Option<Answer> {
         match self {
-            Answers::Serial(screen) => {
+            Answers::Serial(screen, added_stems) => {
                 if interrupt.why().is_some() {
                     return None;
                 }
-                Some(session.answer(screen.as_deref_mut(), &word.wordform))
+                Some(session.answer(screen.as_deref_mut(), &word.wordform, *added_stems))
             }
             #[cfg(not(target_arch = "wasm32"))]
             Answers::Ready(answers, steps) => {
@@ -428,6 +480,7 @@ impl ScreenSession {
         &self,
         primary: &mut Screen,
         words: &[Word],
+        added_stems: bool,
         threads: usize,
         interrupt: &Interrupt,
     ) -> Answers<'a> {
@@ -454,7 +507,8 @@ impl ScreenSession {
                                     break;
                                 }
                                 let before = screen.stats().steps;
-                                let answer = self.answer(Some(&mut screen), &w.wordform);
+                                let answer =
+                                    self.answer(Some(&mut screen), &w.wordform, added_stems);
                                 answers.push((answer, screen.stats().steps.saturating_sub(before)));
                             }
                             let cut_short = answers.len() < end - start;
@@ -501,6 +555,7 @@ impl ScreenSession {
         &self,
         _primary: &mut Screen,
         _words: &[Word],
+        _added_stems: bool,
         _threads: usize,
         _interrupt: &Interrupt,
     ) -> Answers<'a> {
@@ -508,7 +563,7 @@ impl ScreenSession {
     }
 }
 
-fn plain_row_of(
+pub(super) fn plain_row_of(
     word: &Word,
     verdict: Verdict,
     reason: Option<String>,
@@ -524,12 +579,14 @@ fn plain_row_of(
         uses: Vec::new(),
         affected: None,
         query_reasons: None,
+        form: None,
+        rule_id: None,
     }
 }
 
 #[cfg(feature = "screen")]
 #[allow(clippy::too_many_arguments)]
-fn row_of(
+pub(super) fn row_of(
     word: &Word,
     verdict: Verdict,
     reason: Option<String>,

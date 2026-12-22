@@ -2536,10 +2536,18 @@
                 "ruleTrace": "with traceDetails false, the JSON rule-trace tree is appended to result only when ruleTrace is true; it is neither built nor sent otherwise. traceDetails true ignores ruleTrace"
               },
               "screen": {
+                "casePolicies": [
+                  "written-then-lower",
+                  "exact"
+                ],
                 "errors": [
                   "bad_request",
                   "too_many_words",
                   "internal"
+                ],
+                "forms": [
+                  "written",
+                  "lowercase"
                 ],
                 "limits": {
                   "words": 100000
@@ -2547,7 +2555,8 @@
                 "outcomes": [
                   "yes",
                   "no",
-                  "undecided"
+                  "undecided",
+                  "ignored"
                 ],
                 "queriesDocument": {
                   "schema": "pangloss.screen-queries",
@@ -2556,14 +2565,16 @@
                 "queryAnswers": [
                   "maybe",
                   "no",
-                  "undecided"
+                  "undecided",
+                  "ignored"
                 ],
                 "readOnly": true,
                 "request": [
                   "words",
                   "queries",
                   "language",
-                  "grammarId"
+                  "grammarId",
+                  "casePolicy"
                 ],
                 "rowFields": [
                   "type",
@@ -2574,7 +2585,9 @@
                   "uses",
                   "affected",
                   "queryReasons",
-                  "unsegmentableAt"
+                  "unsegmentableAt",
+                  "form",
+                  "ruleId"
                 ],
                 "session": "the cascade is built once per session, in the background, from the first screen request; a request cancelled or out of time while it builds answers build.status stopped and the build goes on for the next request",
                 "stopReasons": [

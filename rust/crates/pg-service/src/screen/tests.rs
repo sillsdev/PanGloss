@@ -1596,3 +1596,67 @@ fn compact_cells_stream_identical_rows_and_summaries_for_normal_refused_stopped_
         (Cell::Undecided, Some("mark.unknown-id"))
     );
 }
+
+/// A query refused, or screened under tight caps, covers the whole list of forms, so every row still has its cell.
+#[test]
+fn a_cased_run_with_tight_query_caps_answers_every_row() {
+    let eval = pg_analyzer::intake::CaseEval {
+        policy: pg_analyzer::CasePolicy::WrittenThenLower,
+        title_case_only: false,
+        locale: None,
+    };
+    let specs: Vec<QuerySpec> = ["a", "b", "c", "d"]
+        .into_iter()
+        .map(|name| QuerySpec {
+            name: name.to_string(),
+            objects: vec![QueryObject {
+                kind: "root".to_string(),
+                id: Some(if name == "d" { "unknown" } else { "le1" }.to_string()),
+                may_be_absent: false,
+            }],
+        })
+        .collect();
+    let cased: Vec<super::CasedWord> = words(&["Kat", "Tak", "kat"])
+        .into_iter()
+        .map(|word| super::CasedWord {
+            nfd: word.wordform.clone(),
+            word,
+        })
+        .collect();
+    let caps = QueryCaps {
+        total_table_bytes: 1,
+        ..QueryCaps::default()
+    };
+    let session = ScreenSession::build_capped(
+        Arc::new(grammar(ROOTS_GRAMMAR)),
+        ScreenCaps::default(),
+        caps,
+    );
+    let mut rows = Vec::new();
+    let run = session
+        .run_cased(
+            &cased,
+            eval,
+            &specs,
+            false,
+            None,
+            |_| false,
+            |row| {
+                rows.push(serde_json::to_value(row).unwrap());
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(run.queries_refused, 1);
+    assert_eq!(rows.len(), 3);
+    let over_budget = serde_json::json!({
+        "a": "budget.screen-bytes",
+        "b": "budget.screen-bytes",
+        "c": "budget.screen-bytes",
+    });
+    for row in &rows {
+        assert_eq!(row["queryReasons"], over_budget, "{row}");
+    }
+    assert_eq!(rows[0]["affected"], "undecided");
+    assert_eq!(rows[2]["affected"], "undecided");
+}

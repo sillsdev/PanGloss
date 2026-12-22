@@ -11,7 +11,7 @@ use pg_foma::env_witness::WitnessIndex;
 use pg_grammar::model::Grammar;
 use serde_json::{json, Value};
 
-use super::outcome::Tokenized;
+use super::outcome::{Tokenized, SUPPLIED_ROOTS};
 use super::{Answerer, ScreenSession, Word};
 
 /// Accounted bytes per per-row answer slot (`Option<QueryAnswer>` is niche-packed into 1 byte).
@@ -36,6 +36,8 @@ pub(super) enum Cell {
 pub(super) enum Cells {
     Answers(Vec<Option<QueryAnswer>>),
     All(Cell, Option<u32>),
+    /// Each row's answer after its case variants were put together.
+    Merged(Vec<(Cell, Option<u32>)>),
 }
 
 /// The answers of one query over every input row, in input order.
@@ -56,8 +58,21 @@ pub(super) struct QueryRun {
 }
 
 impl QueryRun {
-    /// Converts `row` into `(Cell, Option<&str>)`, returning `No` when `override_no` applies to an unrefused query.
+    /// Converts `row` into `(Cell, Option<&str>)`, returning `No` when `override_no` applies to an unrefused query; with added stems a `No` is `Undecided`.
     pub(super) fn cell_code<'a>(
+        &self,
+        row: usize,
+        reasons: &'a Reasons,
+        override_no: bool,
+    ) -> (Cell, Option<&'a str>) {
+        match self.grammar_cell_code(row, reasons, override_no) {
+            (Cell::No, _) if reasons.added_stems => (Cell::Undecided, Some(SUPPLIED_ROOTS)),
+            cell => cell,
+        }
+    }
+
+    /// [`Self::cell_code`] by the grammar's own roots.
+    fn grammar_cell_code<'a>(
         &self,
         row: usize,
         reasons: &'a Reasons,
@@ -73,6 +88,7 @@ impl QueryRun {
                 QueryAnswer::Undecided(reason) => (Cell::Undecided, Some(reason.code())),
             },
             Cells::All(cell, reason) => (*cell, reason.map(|id| reasons.code(id))),
+            Cells::Merged(rows) => (rows[row].0, rows[row].1.map(|id| reasons.code(id))),
         }
     }
 
@@ -84,7 +100,9 @@ impl QueryRun {
 /// Reasons interned across the queries of one run for uniform (`Cells::All`) answers.
 #[derive(Default)]
 pub(super) struct Reasons {
-    list: Vec<String>,
+    pub(super) list: Vec<String>,
+    /// The session's lexicon adds stems to the grammar.
+    pub(super) added_stems: bool,
 }
 
 impl Reasons {
@@ -162,6 +180,12 @@ enum Slot {
 
 #[cfg(test)]
 thread_local! {
+    /// Times this thread has built and run a set of queries.
+    pub(crate) static QUERY_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+thread_local! {
     static FORCE_SKIP_MAGG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -196,6 +220,8 @@ pub(super) fn run_queries(
     if specs.is_empty() {
         return (Vec::new(), None);
     }
+    #[cfg(test)]
+    QUERY_RUNS.with(|count| count.set(count.get() + 1));
     let tokenized: Vec<Option<Tokenized>> = words
         .iter()
         .map(|w| session.tokenize(&w.wordform))

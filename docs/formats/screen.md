@@ -25,9 +25,10 @@ One line per non-blank input line, in input order, to `--out` (stdout when absen
 | `type` | `screen-row` |
 | `index` | 0-based input line, blank lines counted |
 | `wordform` | the input wordform, exactly as written |
-| `outcome` | `yes` (the FST accepts), `no` (it rejects) or `undecided` |
-| `reason` | `undecided`: a stable code; `no`: `shape.invalid` when the character table cannot segment the wordform, otherwise absent |
+| `outcome` | `yes` (the FST accepts), `no` (it rejects) or `undecided`; the serve op with a `casePolicy` also answers `ignored` for a non-word |
+| `reason` | `undecided`: a stable code (`lexicon.supplied-roots` when the serve op's lexicon adds stems, so nothing is `no`); `no`: `shape.invalid` when the character table cannot segment the wordform, otherwise absent |
 | `unsegmentableAt` | `{charIndex, offset}` in `wordform` as written when `reason` is `shape.invalid`, otherwise absent |
+| `form`, `ruleId` | serve op with a `casePolicy` only: see [serve-protocol.md](serve-protocol.md), "Op `screen`" |
 
 A wordform whose characters the grammar's character table cannot segment is `no`, as the parser
 rejects it; the row carries `reason: "shape.invalid"` and `unsegmentableAt` (`charIndex` counts scalar values from 0, `offset` is UTF-8 bytes), and the summary counts these in `noByReason` and `noTokensByReason`. A grammar the cascade cannot model, or cannot build within its budgets, gives one
@@ -242,6 +243,8 @@ Per query the summary gives `status`:
   and, when the query's marked layers could not be built, `budget.query-build`
   (a word a built part of the query answers `maybe` stays `maybe`; no row is `no`).
 
+When the serve op's lexicon adds stems, the query summary's `counts` follow the cells, but `status` and the narrower figures (`envGate.answeredNo`, `headRoots`, `absent`) describe the grammar without the added stems, so a host must read the rows and cells for the answer.
+
 A refused build or screen (`build.status` `refused`) makes every query `refused` with the build's `reason` as its `code`, whatever the query names. Rows stay one per input line (`outcome` `undecided`, `reason` the build's) and carry no `queryReasons`: the summary's `build.status` and `queriesRefused` say it once.
 
 ### Rows and summary
@@ -250,7 +253,7 @@ Rows gain, when `--query` is given:
 
 - `uses`: the names that are `maybe`, in file order; absent when none. A followed query in neither `uses` nor `queryReasons` answered `no`.
 - `affected`: `maybe` if any query is `maybe`, else `undecided` if any is, else `no`; a row the screen answers `no` is `no`.
-- `queryReasons`: for each `undecided` query that was not refused, in a run whose build was not refused, its reason code (the screen's own codes, `budget.query-build`, `construct.phonology-rule-not-modelled`, `construct.phonology-deletion-with-partial-rules`).
+- `queryReasons`: for each `undecided` query that was not refused, in a run whose build was not refused, its reason code (the screen's own codes, `budget.query-build`, `construct.phonology-rule-not-modelled`, `construct.phonology-deletion-with-partial-rules`, and, on the serve op `screen` when the lexicon adds stems, `lexicon.supplied-roots`, see [#1582](https://github.com/sillsdev/PanGloss/issues/1582)).
 
 Rows version 2 (#1035) drops the `queries` map (query name to `maybe`, `no` or `undecided` for every query, on every row) of version 1: `uses` lists the `maybe` names and `queryReasons` the `undecided` ones, so the map repeated what they say and cost one entry per query per word.
 

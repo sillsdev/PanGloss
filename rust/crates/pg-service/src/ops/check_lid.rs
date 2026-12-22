@@ -727,9 +727,14 @@ fn eval_short_circuit_word(
     let policy_snap = verdicts.bounds.text_policy();
     let pw = prepare_policy_word(policy_snap, &w.sent, &w.nfd);
     if policy_snap.effective.non_word_rules.any_enabled() {
-        if let Some(early) =
-            check_non_word_policy(request, verdicts, marked, &held, &pw.sent, &pw.nfd)
-        {
+        if let Some(early) = check_non_word_policy(
+            request.case_policy,
+            verdicts,
+            marked,
+            &held,
+            &pw.sent,
+            &pw.nfd,
+        ) {
             return Ok(early);
         }
     }
@@ -1138,9 +1143,14 @@ pub(super) fn run_with_lid(
                 if non_word_active
                     && match_non_word(&pw.sent, &policy_snap.effective.non_word_rules).is_some()
                 {
-                    if let Some(early) =
-                        check_non_word_policy(request, verdicts, marked, &held, &pw.sent, &pw.nfd)
-                    {
+                    if let Some(early) = check_non_word_policy(
+                        request.case_policy,
+                        verdicts,
+                        marked,
+                        &held,
+                        &pw.sent,
+                        &pw.nfd,
+                    ) {
                         if early.status == Status::Accepted {
                             if let Some(lang) = &early.language {
                                 *g.votes.entry(lang.clone()).or_default() += 1;

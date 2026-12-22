@@ -357,7 +357,7 @@ pub(super) fn result(status: Status) -> CheckResult {
 
 #[inline(never)]
 pub(super) fn check_non_word_policy(
-    request: &CheckRequest,
+    case_policy: Option<CasePolicy>,
     verdicts: &Verdicts<'_>,
     marked: &mut HashSet<(Option<usize>, String)>,
     held: &[(Option<String>, SpellingSource<'_>)],
@@ -369,7 +369,7 @@ pub(super) fn check_non_word_policy(
         let case_eval = effective_case_eval(
             verdicts.session,
             policy_snap,
-            request.case_policy,
+            case_policy,
             language.as_deref(),
         );
         let mut hit = HashSet::new();
