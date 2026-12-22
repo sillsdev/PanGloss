@@ -34,13 +34,13 @@ function Get-PrelandExitMeaning {
 }
 
 function Get-PrelandFailedChecks {
-    <# .DESCRIPTION Pure: `name` of each FAIL and `name (timed out)` of each TIMEOUT row of the summary block only (tool tests print FAIL lines of their own). #>
+    <# .DESCRIPTION Pure: `name` of each FAIL, `name (timed out)` of each TIMEOUT and `name (not run)` of each NOT RUN row of the summary block only (tool tests print FAIL lines of their own). #>
     param([string[]]$Lines)
     $names = [System.Collections.Generic.List[string]]::new()
     $inSummary = $false
     foreach ($l in $Lines) {
         if ("$l" -match '^===== preland summary =====') { $inSummary = $true; continue }
-        if ($inSummary -and "$l" -match '^\s+(FAIL|TIMEOUT)\s+(\S+)') { $names.Add($(if ($Matches[1] -eq 'TIMEOUT') { "$($Matches[2]) (timed out)" } else { $Matches[2] })) }
+        if ($inSummary -and "$l" -match '^\s+(FAIL|TIMEOUT|NOT RUN)\s+(\S+)') { $names.Add($Matches[2] + @{ FAIL = ''; TIMEOUT = ' (timed out)'; 'NOT RUN' = ' (not run)' }[$Matches[1]]) }
     }
     return @($names)
 }

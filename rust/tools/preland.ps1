@@ -7,10 +7,16 @@
   (`merge_group` Rust CI) reruns on every PR to CI. Six prelands at once once took 30-80 minutes mostly
   waiting for build slots (#715). `-Full` adds those heavy gates back, path-gated as before.
 
-  Default, in order: fmt, clippy, source-guards, focused-tests (the crates the diff touches), wordmaker-parity
-  (CI runs it only at release), tool-tests, and conformance only when the diff touches the analysis crates
-  (below). Queue-owned and so skipped by default, run by -Full: pg-cli-gates, stats-manifest, and
-  conformance for any other trigger. The step-to-CI map is in CLAUDE.md under `-Mode preland`.
+  Order: tool-tests start first and run beside the rest; then fmt, clippy, ci-doc-gate, source-guards,
+  stats-manifest, motif-contract, wasm-api, wasm-size, pg-cli-gates, conformance-fixtures-gate, wordmaker-parity
+  (CI runs it only at release), conformance, and last focused-tests (the crates the diff touches).
+  Queue-owned and so skipped by default, run by -Full: pg-cli-gates, stats-manifest, and conformance for any
+  trigger but an analysis crate. The step-to-CI map is in docs/preland.md.
+
+  focused-tests, the longest default step, does not start once a step has failed or timed out: its row reads
+  `NOT RUN  focused-tests  NOT RUN: <step> failed` and the run exits non-zero. Tool tests still running at that
+  point are not waited for. -KeepGoing runs everything anyway (a failed clippy then no longer stops the builds),
+  for one run that reports every failure.
 
   Checks, each named in the summary with its duration, or SKIPPED with the reason:
     clippy        `pg.ps1 -Mode check` (rustfmt, comment hygiene, both of CI's clippy runs). Always.
@@ -63,12 +69,14 @@
   Usage:
     rust\tools\pg.ps1 -Mode preland
     rust\tools\pg.ps1 -Mode preland -Full
+    rust\tools\pg.ps1 -Mode preland -KeepGoing
     rust\tools\pg.ps1 -Mode preland -Base origin/main -All
     pwsh rust/tools/preland.ps1 -Plan    # print each check's gate decision and the pg.ps1 args, run nothing
 
   Exit codes: 0 every check that ran passed; $script:ExitCodePrelandFailed (42) otherwise,
   including a check that could not run (missing driver, unmatched pin, unresolvable binary);
   $script:ExitCodePrelandTimeout (43) when a build-slot or admission wait timed out and nothing failed.
+  A NOT RUN step never changes which of the two applies.
   The first step is `cargo fmt --all -- --check`, the CI command (pg.ps1 -Mode check applies rustfmt instead).
 #>
 [CmdletBinding()]
@@ -77,6 +85,7 @@ param(
     [switch]$Full,
     [switch]$All,
     [switch]$Plan,
+    [switch]$KeepGoing,
     [ValidateRange(0, 12)][int]$Jobs = 0,
     [ValidateRange(1, 32)][int]$ToolTestThrottle = 8
 )
@@ -668,12 +677,30 @@ function Get-PrelandBuildOutcome {
 function Get-PrelandExitCode {
     <#
       .DESCRIPTION
-      Pure: the preland exit code. Any FAIL is 42; otherwise a TIMEOUT is 43; otherwise 0.
+      Pure: the preland exit code. Any FAIL is 42; otherwise a TIMEOUT is 43; otherwise 0. A NOT RUN row
+      with neither is 42, so an incomplete run never passes.
     #>
     param([object[]]$Results)
     if (@($Results | Where-Object { $_.Status -eq 'FAIL' }).Count -gt 0) { return $script:ExitCodePrelandFailed }
     if (@($Results | Where-Object { $_.Status -eq 'TIMEOUT' }).Count -gt 0) { return $script:ExitCodePrelandTimeout }
+    if (@($Results | Where-Object { $_.Status -eq 'NOT RUN' }).Count -gt 0) { return $script:ExitCodePrelandFailed }
     return 0
+}
+
+function Get-PrelandStopReason {
+    <#
+      .DESCRIPTION
+      Pure: why focused-tests must not start ("fmt, wasm-size failed", "source-guards timed out"), or $null when
+      no finished step has failed or timed out. A failure is named ahead of a timeout. A step left `not attempted`
+      because clippy stopped the builds is not named: clippy is the cause.
+    #>
+    param([object[]]$Results)
+    $Results = @($Results | Where-Object { $_.Detail -notlike 'not attempted:*' })
+    foreach ($kind in @(@('FAIL', 'failed'), @('TIMEOUT', 'timed out'))) {
+        $names = @($Results | Where-Object { $_.Status -eq $kind[0] } | ForEach-Object Check)
+        if ($names.Count -gt 0) { return "$($names -join ', ') $($kind[1])" }
+    }
+    return $null
 }
 
 if ($MyInvocation.InvocationName -eq '.') { return }
@@ -746,7 +773,6 @@ $toolGate = Get-PrelandToolTestSelection -ChangedPaths $changes.Paths -ForceReas
 if ($Plan) {
     Write-Host '[preland] plan (nothing is run):' -ForegroundColor Cyan
     Get-PrelandPlan -Gates @(
-        [PSCustomObject]@{ Check = 'focused-tests'; Run = (($selection.Focused.Count -gt 0 -or $selection.FocusedAll)); Reason = $(if (($selection.Focused.Count -gt 0 -or $selection.FocusedAll)) { "$(if ($selection.FocusedAll) { 'a global input changed: all default members' } else { 'changed crates and reverse dependencies: ' + ($selection.Focused -join ', ') })" } else { 'no non-FST crate changed' }) + $(if ($selection.QueueOwned.Count -gt 0) { "; queue-owned, not run: $($selection.QueueOwned -join ', ')" } else { '' }); PgArgs = $focusedArgs },
         [PSCustomObject]@{ Check = 'stats-manifest'; Run = $selection.StatsManifest; Reason = $(if ($selection.StatsManifest) { 'full run' } else { 'left to the merge queue (nextest reruns it); -Full runs it locally' }); PgArgs = @('-Mode', 'test', '-Package', 'pg-cli', '-TestTarget', 'stats_manifest_roundtrip') },
         [PSCustomObject]@{ Check = 'motif-contract'; Run = $motifContractGate.Run; Reason = $motifContractGate.Reason; PgArgs = $script:PrelandMotifContractArgs },
         [PSCustomObject]@{ Check = 'wasm-api'; Run = $wasmApiGate.Run; Reason = $wasmApiGate.Reason; PgArgs = $script:PrelandWasmApiBuildArgs },
@@ -754,7 +780,8 @@ if ($Plan) {
         [PSCustomObject]@{ Check = 'pg-cli-gates'; Run = $pgCliGate.Run; Reason = $pgCliGate.Reason; PgArgs = $pgCliGateArgs },
         [PSCustomObject]@{ Check = 'conformance-fixtures-gate'; Run = $conformanceFixturesGate.Run; Reason = $conformanceFixturesGate.Reason; PgArgs = @('-Mode', 'test', '-Package', 'pg-parse', '-TestTarget', 'conformance_fixtures_gate') },
         [PSCustomObject]@{ Check = 'tool-tests'; Run = $toolGate.Run; Reason = "$($toolGate.Reason) ($($toolGate.Files.Count) of $($toolTestAll.Count) scripts)"; PgArgs = @() },
-        [PSCustomObject]@{ Check = 'conformance'; Run = $conformanceGate.Run; Reason = $conformanceGate.Reason; PgArgs = @('-Mode', 'build', '-Package', 'pg-cli', '-TestOptBuild') }
+        [PSCustomObject]@{ Check = 'conformance'; Run = $conformanceGate.Run; Reason = $conformanceGate.Reason; PgArgs = @('-Mode', 'build', '-Package', 'pg-cli', '-TestOptBuild') },
+        [PSCustomObject]@{ Check = 'focused-tests'; Run = (($selection.Focused.Count -gt 0 -or $selection.FocusedAll)); Reason = $(if (($selection.Focused.Count -gt 0 -or $selection.FocusedAll)) { "$(if ($selection.FocusedAll) { 'a global input changed: all default members' } else { 'changed crates and reverse dependencies: ' + ($selection.Focused -join ', ') })" } else { 'no non-FST crate changed' }) + $(if ($selection.QueueOwned.Count -gt 0) { "; queue-owned, not run: $($selection.QueueOwned -join ', ')" } else { '' }); PgArgs = $focusedArgs }
     ) | ForEach-Object { Write-Host "  $_" }
     exit 0
 }
@@ -799,9 +826,9 @@ Add-Result 'fmt' $(if ($fmt.Ok) { 'PASS' } else { 'FAIL' }) $sw.Elapsed.TotalSec
 $sw = [Diagnostics.Stopwatch]::StartNew()
 $check = Invoke-PrelandPg -PgArgs @('-Mode', 'check')
 Add-PgResult 'clippy' $check $sw.Elapsed.TotalSeconds "pg.ps1 -Mode check exit $($check.ExitCode)"
-$compiles = ($check.ExitCode -eq 0)
 # A slot timeout stops preland like a failure but is reported as its own cause, so the rest are not blamed on clippy.
 $checkTimedOut = Test-PrelandTimeoutExit $check.ExitCode
+$compiles = ($check.ExitCode -eq 0) -or ($KeepGoing -and -not $checkTimedOut)
 $notRunStatus = if ($checkTimedOut) { 'SKIPPED' } else { 'FAIL' }
 $notRunCause = if ($checkTimedOut) { 'clippy timed out waiting for a build slot (a TIMEOUT, not a check failure)' } else { 'clippy failed' }
 
@@ -823,17 +850,6 @@ if ($compiles) {
     Add-PgResult 'source-guards' $guards $sw.Elapsed.TotalSeconds "CI source and dependency guards exit $($guards.ExitCode)"
 } else {
     Add-Result 'source-guards' $notRunStatus 0 "not attempted: $notRunCause"
-}
-
-$sw = [Diagnostics.Stopwatch]::StartNew()
-if (-not ($selection.Focused.Count -gt 0 -or $selection.FocusedAll)) {
-    Add-Result 'focused-tests' 'SKIPPED' 0 $(if ($selection.QueueOwned.Count -gt 0) { "only queue-owned FST crates changed ($($selection.QueueOwned -join ', ')); the merge queue's FST job tests them, -Full runs them here" } else { 'no workspace crate changed' })
-} elseif ($compiles) {
-    $focused = Invoke-PrelandPg -PgArgs $focusedArgs
-    $queueNote = if ($selection.QueueOwned.Count -gt 0) { "; queue-owned, not run: $($selection.QueueOwned -join ', ')" } else { '' }
-    Add-PgResult 'focused-tests' $focused $sw.Elapsed.TotalSeconds "$(if ($selection.FocusedAll) { 'a global input changed: all default members' } else { 'changed crates and reverse dependencies: ' + ($selection.Focused -join ', ') })$queueNote; exit $($focused.ExitCode)"
-} else {
-    Add-Result 'focused-tests' $notRunStatus 0 "not attempted: $notRunCause"
 }
 
 $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -1046,26 +1062,49 @@ if (-not $conformanceGate.Run) {
     elseif ($verdict) { Add-Result 'conformance' 'FAIL' $sw.Elapsed.TotalSeconds "$($conformanceGate.Reason); $verdict" $(if ($build) { Get-SlotWaitSeconds $build.Lines } else { 0 }) }
 }
 
-if (-not $toolGate.Run) {
-    Add-Result 'tool-tests' 'SKIPPED' 0 $toolGate.Reason
-} else {
-    $null = Wait-Job -Job $toolJob
-    $toolSeconds = if ($toolJob.PSEndTime) { ($toolJob.PSEndTime - $toolJob.PSBeginTime).TotalSeconds } else { $toolSw.Elapsed.TotalSeconds }
-    $toolResults = @(Receive-Job -Job $toolJob -Wait -AutoRemoveJob)
-    $toolFailed = @($toolResults | Where-Object { $_.ExitCode -ne 0 })
-    foreach ($f in $toolFailed) {
-        Write-Host "=== FAILED tool test: $($f.File) (exit $($f.ExitCode)) ===" -ForegroundColor Red
-        Write-Host $f.Output
-    }
-    if ($toolResults.Count -ne $toolTestFiles.Count) {
-        Add-Result 'tool-tests' 'FAIL' $toolSeconds "only $($toolResults.Count) of $($toolTestFiles.Count) script(s) reported"
-    } elseif ($toolFailed.Count -gt 0) {
-        Add-Result 'tool-tests' 'FAIL' $toolSeconds "$($toolFailed.Count) of $($toolResults.Count) failed: $(($toolFailed | ForEach-Object File) -join ', ')"
+function Add-ToolTestResult {
+    if (-not $toolGate.Run) {
+        Add-Result 'tool-tests' 'SKIPPED' 0 $toolGate.Reason
     } else {
-        $slowest = $toolResults | Sort-Object Seconds -Descending | Select-Object -First 1
-        Add-Result 'tool-tests' 'PASS' $toolSeconds "$($toolResults.Count) of $($toolTestAll.Count) script(s); $($toolGate.Reason); slowest $($slowest.File) $([math]::Round($slowest.Seconds, 1))s"
+        $null = Wait-Job -Job $toolJob
+        $toolSeconds = if ($toolJob.PSEndTime) { ($toolJob.PSEndTime - $toolJob.PSBeginTime).TotalSeconds } else { $toolSw.Elapsed.TotalSeconds }
+        $toolResults = @(Receive-Job -Job $toolJob -Wait -AutoRemoveJob)
+        $toolFailed = @($toolResults | Where-Object { $_.ExitCode -ne 0 })
+        foreach ($f in $toolFailed) {
+            Write-Host "=== FAILED tool test: $($f.File) (exit $($f.ExitCode)) ===" -ForegroundColor Red
+            Write-Host $f.Output
+        }
+        if ($toolResults.Count -ne $toolTestFiles.Count) {
+            Add-Result 'tool-tests' 'FAIL' $toolSeconds "only $($toolResults.Count) of $($toolTestFiles.Count) script(s) reported"
+        } elseif ($toolFailed.Count -gt 0) {
+            Add-Result 'tool-tests' 'FAIL' $toolSeconds "$($toolFailed.Count) of $($toolResults.Count) failed: $(($toolFailed | ForEach-Object File) -join ', ')"
+        } else {
+            $slowest = $toolResults | Sort-Object Seconds -Descending | Select-Object -First 1
+            Add-Result 'tool-tests' 'PASS' $toolSeconds "$($toolResults.Count) of $($toolTestAll.Count) script(s); $($toolGate.Reason); slowest $($slowest.File) $([math]::Round($slowest.Seconds, 1))s"
+        }
     }
 }
+
+# A verdict already in counts against focused-tests; tool tests still running are not waited for here.
+$toolsReported = -not $toolJob -or $toolJob.State -notin 'NotStarted', 'Running'
+if ($toolsReported) { Add-ToolTestResult }
+
+# Last, because it is the longest default step and a run that has already failed must be rerun anyway.
+$sw = [Diagnostics.Stopwatch]::StartNew()
+$stopReason = if ($KeepGoing) { $null } else { Get-PrelandStopReason -Results $results }
+if (-not ($selection.Focused.Count -gt 0 -or $selection.FocusedAll)) {
+    Add-Result 'focused-tests' 'SKIPPED' 0 $(if ($selection.QueueOwned.Count -gt 0) { "only queue-owned FST crates changed ($($selection.QueueOwned -join ', ')); the merge queue's FST job tests them, -Full runs them here" } else { 'no workspace crate changed' })
+} elseif ($stopReason) {
+    Add-Result 'focused-tests' 'NOT RUN' 0 "NOT RUN: $stopReason"
+} elseif ($compiles) {
+    $focused = Invoke-PrelandPg -PgArgs $focusedArgs
+    $queueNote = if ($selection.QueueOwned.Count -gt 0) { "; queue-owned, not run: $($selection.QueueOwned -join ', ')" } else { '' }
+    Add-PgResult 'focused-tests' $focused $sw.Elapsed.TotalSeconds "$(if ($selection.FocusedAll) { 'a global input changed: all default members' } else { 'changed crates and reverse dependencies: ' + ($selection.Focused -join ', ') })$queueNote; exit $($focused.ExitCode)"
+} else {
+    Add-Result 'focused-tests' $notRunStatus 0 "not attempted: $notRunCause"
+}
+
+if (-not $toolsReported) { Add-ToolTestResult }
 
 Write-Host ''
 Write-Host '===== preland summary =====' -ForegroundColor Cyan
@@ -1076,6 +1115,8 @@ foreach ($r in $results) {
 }
 $failures = @($results | Where-Object { $_.Status -eq 'FAIL' })
 $timeouts = @($results | Where-Object { $_.Status -eq 'TIMEOUT' })
-Write-Host ("preland: {0} check(s), {1} failed, {2} timed out, {3} skipped, {4}s wall" -f $results.Count, $failures.Count, $timeouts.Count, @($results | Where-Object { $_.Status -eq 'SKIPPED' }).Count, [math]::Round($overall.Elapsed.TotalSeconds, 1)) -ForegroundColor $(if ($failures.Count) { 'Red' } elseif ($timeouts.Count) { 'Magenta' } else { 'Green' })
+$notRun = @($results | Where-Object { $_.Status -eq 'NOT RUN' })
+Write-Host ("preland: {0} check(s), {1} failed, {2} timed out, {3} skipped, {4} not run, {5}s wall" -f $results.Count, $failures.Count, $timeouts.Count, @($results | Where-Object { $_.Status -eq 'SKIPPED' }).Count, $notRun.Count, [math]::Round($overall.Elapsed.TotalSeconds, 1)) -ForegroundColor $(if ($failures.Count) { 'Red' } elseif ($timeouts.Count) { 'Magenta' } else { 'Green' })
+if ($notRun.Count -gt 0) { Write-Host "preland: INCOMPLETE, not run: $(($notRun | ForEach-Object Check) -join ', '). Fix the failure and rerun, or use -KeepGoing to run everything." -ForegroundColor Red }
 if ($timeouts.Count -gt 0) { Write-Host 'preland: stopped by a wait timeout, not a check failure; rerun when build slots free up.' -ForegroundColor Magenta }
 exit (Get-PrelandExitCode -Results $results)
