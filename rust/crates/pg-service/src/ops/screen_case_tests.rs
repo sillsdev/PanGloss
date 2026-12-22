@@ -3,10 +3,12 @@
 use std::sync::Arc;
 
 use pg_conformance_fixtures::{discover_scoped, ConformanceScope};
+use pg_lexicon::AddRequest;
 use pg_parse::EngineConfig;
 use serde_json::{json, Value};
+use unicode_normalization::UnicodeNormalization;
 
-use crate::screen::ANSWERED;
+use crate::screen::{ANSWERED, QUERY_RUNS};
 use crate::{CallCtx, CancelToken, GrammarSource, LoadReport, Session};
 
 /// Roots `kat` over the letters `a`, `t`, `k`: a capital does not segment, so only the lowercase form can answer it.
@@ -130,11 +132,11 @@ fn a_query_match_on_the_lowercase_form_counts_and_says_so() {
 }
 
 #[test]
-fn the_screen_is_asked_again_only_for_a_word_the_written_form_does_not_settle() {
+fn each_form_is_screened_once_and_a_lowercase_word_has_one_form() {
     let session = roots();
     let words = ["kat", "Kat", "tak", "123"];
     assert_eq!(screened(&session, screen(&words)), 4);
-    // `Kat` is asked twice; `tak` has no other form; the non-word is not asked.
+    // `Kat` has two forms; `kat` and `tak` one; the non-word is not asked.
     assert_eq!(
         screened(&session, screen_as(&words, "written-then-lower")),
         4
@@ -147,23 +149,93 @@ fn the_screen_is_asked_again_only_for_a_word_the_written_form_does_not_settle() 
 }
 
 #[test]
-fn a_stopped_run_never_answers_no_for_a_word_whose_lowercase_form_was_not_asked() {
+fn the_query_layers_are_built_once_for_both_forms() {
+    let session = roots();
+    let mut request = screen_as(&["Kat", "kat", "Tak"], "written-then-lower");
+    request["queries"] = json!([{"name": "q", "objects": [{"kind": "root", "id": "le1"}]}]);
+    QUERY_RUNS.with(|count| count.set(0));
+    ask(&session, request);
+    assert_eq!(QUERY_RUNS.with(std::cell::Cell::get), 1);
+}
+
+fn indexes(answer: &Value) -> Vec<u64> {
+    let rows = answer["rows"].as_array().unwrap();
+    rows.iter()
+        .map(|row| row["index"].as_u64().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_bounded_run_finishes_the_first_word_and_never_half_answers_a_later_one() {
     let session = roots();
     let mut request = screen_as(&["Kat", "kat"], "written-then-lower");
     request["maxWork"] = json!(1);
+    request["queries"] = json!([{"name": "q", "objects": [{"kind": "root", "id": "le1"}]}]);
     let answer = ask(&session, request);
     assert_eq!(answer["stopReason"], "work_limit", "{answer}");
-    assert_eq!(answer["rows"], json!([]), "{answer}");
+    assert_eq!(indexes(&answer), [0], "{answer}");
+    assert_eq!(answer["rows"][0]["outcome"], "yes", "{answer}");
+    assert_eq!(
+        answer["queries"]["q"]["counts"],
+        json!({"maybe": 1, "no": 0, "undecided": 0}),
+        "{answer}"
+    );
     let mut request = screen_as(&["kat", "123", "Kat", "123"], "written-then-lower");
     request["maxWork"] = json!(1);
     let answer = ask(&session, request);
-    let indexes: Vec<u64> = answer["rows"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|row| row["index"].as_u64().unwrap())
-        .collect();
-    assert_eq!(indexes, [0, 1], "{answer}");
+    assert_eq!(indexes(&answer), [0, 1], "{answer}");
+}
+
+fn add_stem(session: &Session, stem: &str) -> bool {
+    let Ok(lexicon) = session.lexicon() else {
+        return false;
+    };
+    let catalog = lexicon.catalog();
+    catalog.signatures().iter().any(|signature| {
+        lexicon
+            .add(AddRequest {
+                stem: stem.into(),
+                gloss: String::new(),
+                signatures: vec![signature.id.clone()],
+                expected_revision: None,
+            })
+            .is_ok()
+    })
+}
+
+#[test]
+fn with_added_stems_a_case_policy_answers_undecided_instead_of_no() {
+    let session = roots();
+    assert!(add_stem(&session, "tak"));
+    let checked = ask(
+        &session,
+        json!({"op": "check", "id": "k", "checks": [{"word": "Tak"}]}),
+    );
+    assert_eq!(checked["results"][0]["status"], "accepted", "{checked}");
+    let mut request = screen_as(&["Tak", "Kat", "kkk"], "written-then-lower");
+    request["queries"] = json!([{"name": "q", "objects": [{"kind": "root", "id": "le1"}]}]);
+    let answer = ask(&session, request);
+    assert_eq!(
+        answer["counts"],
+        json!({"yes": 1, "no": 0, "undecided": 2}),
+        "{answer}"
+    );
+    for row in [0, 2] {
+        let row = &answer["rows"][row];
+        assert_eq!(row["outcome"], "undecided", "{answer}");
+        assert_eq!(row["reason"], "lexicon.supplied-roots");
+        assert_eq!(row["affected"], "undecided");
+        assert_eq!(row["queryReasons"]["q"], "lexicon.supplied-roots");
+        assert!(row.get("unsegmentableAt").is_none(), "{answer}");
+    }
+    assert_eq!(answer["rows"][1]["affected"], "maybe", "{answer}");
+    assert_eq!(
+        answer["queries"]["q"]["counts"],
+        json!({"maybe": 1, "no": 0, "undecided": 2})
+    );
+    // Without a case policy the added stem changes nothing.
+    let plain = ask(&session, screen(&["tak"]));
+    assert_eq!(plain["rows"][0]["outcome"], "no", "{plain}");
 }
 
 fn capitalised(word: &str) -> String {
@@ -171,6 +243,10 @@ fn capitalised(word: &str) -> String {
     chars.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(chars).collect()
     })
+}
+
+fn screen_as_all(words: &[String]) -> Value {
+    json!({"op": "screen", "id": "s", "words": words, "casePolicy": "written-then-lower"})
 }
 
 /// No public conformance grammar has a word `check` accepts and `screen` rules out under the same policy.
@@ -191,6 +267,7 @@ fn sweep(part: usize) {
     let mut accepted = 0;
     let mut rescued = 0;
     let mut plain_no = 0;
+    let (mut stemmed, mut by_stem) = (0, 0);
     let fixtures = discover_scoped(ConformanceScope::All);
     for fixture in fixtures.into_iter().skip(part).step_by(PARTS) {
         let yaml = fixture.load_words_yaml();
@@ -204,7 +281,8 @@ fn sweep(part: usize) {
             if word.trim().is_empty() {
                 continue;
             }
-            for form in [capitalised(&word), word.to_uppercase(), word] {
+            let decomposed: String = capitalised(&word).nfd().collect();
+            for form in [capitalised(&word), word.to_uppercase(), decomposed, word] {
                 if !words.contains(&form) {
                     words.push(form);
                 }
@@ -259,10 +337,45 @@ fn sweep(part: usize) {
                 }
             }
         }
+        // Once more with a word the grammar rejects added as a stem.
+        ask(
+            &session,
+            json!({"op": "textPolicy", "id": "c", "mode": "clear"}),
+        );
+        let checks: Vec<Value> = words.iter().map(|w| json!({"word": w})).collect();
+        let check = json!({"op": "check", "id": "k", "checks": checks});
+        let before = ask(&session, check.clone());
+        let rejected = words
+            .iter()
+            .zip(before["results"].as_array().unwrap())
+            .filter(|(_, result)| result["status"] == "misspelled");
+        if !rejected
+            .map(|(word, _)| word)
+            .any(|w| add_stem(&session, w))
+        {
+            continue;
+        }
+        stemmed += 1;
+        let checked = ask(&session, check);
+        let screened = ask(&session, screen_as_all(&words));
+        assert_eq!(
+            screened["counts"]["no"],
+            0,
+            "{}: {screened}",
+            fixture.label()
+        );
+        for (check, was) in checked["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(before["results"].as_array().unwrap())
+        {
+            by_stem += usize::from(check["status"] == "accepted" && was["status"] != "accepted");
+        }
     }
     // `plain_no` is what the screen without a policy would have ruled out although `check` accepts it.
-    println!("part {part}: {grammars} grammars, {accepted} accepted checks, {rescued} on the lowercase form, {plain_no} ruled out without a policy");
-    assert!(grammars > 0 && accepted > 0 && rescued > 0 && plain_no > 0);
+    println!("part {part}: {grammars} grammars, {accepted} accepted checks, {rescued} on the lowercase form, {plain_no} ruled out without a policy, {stemmed} grammars given a stem, {by_stem} checks accepted through it");
+    assert!(grammars > 0 && accepted > 0 && rescued > 0 && plain_no > 0 && by_stem > 0);
 }
 
 /// The fixtures are dealt round into this many tests, so no one of them nears nextest's kill.

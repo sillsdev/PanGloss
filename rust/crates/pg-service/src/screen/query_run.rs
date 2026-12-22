@@ -165,6 +165,12 @@ enum Slot {
 
 #[cfg(test)]
 thread_local! {
+    /// Times this thread has built and run a set of queries.
+    pub(crate) static QUERY_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+thread_local! {
     static FORCE_SKIP_MAGG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -199,6 +205,8 @@ pub(super) fn run_queries(
     if specs.is_empty() {
         return (Vec::new(), None);
     }
+    #[cfg(test)]
+    QUERY_RUNS.with(|count| count.set(count.get() + 1));
     let tokenized: Vec<Option<Tokenized>> = words
         .iter()
         .map(|w| session.tokenize(&w.wordform))

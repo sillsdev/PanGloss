@@ -446,6 +446,7 @@ fn run_as_check(
         &words,
         eval,
         specs,
+        session.lexicon_has_roots_of(slot_idx),
         bounds.mem_bytes().map(|bytes| bytes as u64),
         stop,
         |mut row| {

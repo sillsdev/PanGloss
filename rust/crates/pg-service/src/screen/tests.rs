@@ -1596,3 +1596,74 @@ fn compact_cells_stream_identical_rows_and_summaries_for_normal_refused_stopped_
         (Cell::Undecided, Some("mark.unknown-id"))
     );
 }
+
+/// A refused query build covers the whole list of forms, so every row still has its cell.
+#[test]
+fn a_cased_run_with_tight_query_caps_answers_every_row() {
+    let eval = pg_analyzer::intake::CaseEval {
+        policy: pg_analyzer::CasePolicy::WrittenThenLower,
+        title_case_only: false,
+        locale: None,
+    };
+    let specs: Vec<QuerySpec> = ["a", "b", "c", "d"]
+        .into_iter()
+        .map(|name| QuerySpec {
+            name: name.to_string(),
+            objects: vec![QueryObject {
+                kind: "root".to_string(),
+                id: Some("le1".to_string()),
+                may_be_absent: false,
+            }],
+        })
+        .collect();
+    let cased: Vec<super::CasedWord> = words(&["Kat", "Tak", "kat"])
+        .into_iter()
+        .map(|word| super::CasedWord {
+            nfd: word.wordform.clone(),
+            word,
+        })
+        .collect();
+    let tight = [
+        QueryCaps {
+            total_table_bytes: 1,
+            ..QueryCaps::default()
+        },
+        QueryCaps {
+            reduce: pg_cascade::layer::ReduceCaps {
+                max_states: 0,
+                max_arcs: 0,
+                max_work: 0,
+                max_subset_work: 0,
+                max_compose_states: 0,
+                max_pair_expansion: 0,
+                ..pg_cascade::layer::ReduceCaps::default()
+            },
+            ..QueryCaps::default()
+        },
+    ];
+    for caps in tight {
+        let session = ScreenSession::build_capped(
+            Arc::new(grammar(ROOTS_GRAMMAR)),
+            ScreenCaps::default(),
+            caps,
+        );
+        let mut rows = Vec::new();
+        let run = session
+            .run_cased(
+                &cased,
+                eval,
+                &specs,
+                false,
+                None,
+                |_| false,
+                |row| {
+                    rows.push(row);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        println!("{:?} {:?}", run.queries_refused, run.queries);
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().all(|row| row.affected.is_some()));
+    }
+}

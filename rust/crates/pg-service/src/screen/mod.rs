@@ -64,6 +64,8 @@ pub use outcome::Verdict;
 pub(crate) use outcome::ANSWERED;
 #[cfg(feature = "screen")]
 pub use query_file::{parse_queries_text, parse_queries_value, QUERIES_SCHEMA, QUERIES_VERSION};
+#[cfg(all(test, feature = "screen"))]
+pub(crate) use query_run::QUERY_RUNS;
 pub use run::{ScreenRow, ScreenRun, Tally, Word};
 #[cfg(feature = "screen")]
 pub(crate) use run_cased::CasedWord;
