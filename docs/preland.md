@@ -15,6 +15,20 @@ Fixture and data paths (`samples/data/`, `conformance-staging/`, `docs/divergenc
 `conformance` and `wordmaker-parity` also run when the diff touches an analysis crate (`pg-parse`, `pg-rules`,
 `pg-grammar`, `pg-grammar-model`, `pg-featstruct`, `pg-shape`, `pg-fst`, `pg-analyzer`, `pg-cost`) or the `machine` pin.
 
+## Order, and stopping early
+
+Tool tests start first and run beside the other steps. Then, in order: `fmt`, `clippy`, `ci-doc-gate`,
+`source-guards`, `stats-manifest`, `motif-contract`, `wasm-api`, `wasm-size`, `pg-cli-gates`,
+`conformance-fixtures-gate`, `wordmaker-parity`, `conformance`, and last `focused-tests`.
+
+`focused-tests` does not start once a step has failed or timed out. The summary then has the row
+`NOT RUN  focused-tests  NOT RUN: <step> failed` and an `INCOMPLETE` line, the exit code is the failure's (42, or
+43 for a timeout alone) and no pass receipt is written. Tool tests still running at that point are not waited
+for, so their verdict does not stop `focused-tests`. `pg-cli-gates` (`-Full`) still runs after a failure.
+
+`-KeepGoing` runs every step whatever failed before it, including the builds after a failed `clippy`, for one
+run that reports every failure. A clean run takes the same steps with or without it.
+
 ## `-Full` and `-All`
 
 `-Full` adds the queue-owned gates, path-gated on the diff from `origin/main`: `pg-cli-gates` (the FST test

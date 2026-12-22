@@ -103,7 +103,8 @@
     preland       required before landing on main. Light by default: fmt, clippy, source guards, the
                   changed crates' tests, the rust/tools tool tests, and conformance when an analysis
                   crate changed. `-Full` adds the heavy gates the merge queue reruns (FST test set,
-                  stats manifest, wider conformance triggers). See preland.ps1.
+                  stats manifest, wider conformance triggers). The changed crates' tests run last and do
+                  not start once a step has failed; `-KeepGoing` runs every step anyway. See preland.ps1.
                   `-Base <rev>` sets the diff base (default origin/main); `-All` runs every check.
 
   Examples:
@@ -242,6 +243,8 @@ param(
     [switch]$All,
     # preland only: rerun even when a pass receipt for this head and tool version exists.
     [switch]$Force,
+    # preland only: run every step even after one has failed (see preland.ps1).
+    [switch]$KeepGoing,
     # gc only: also reclaim fully-committed worktrees idle this many days; 0 (default) leaves them alone.
     [int]$StaleWorktreeDays = 0,
     # gc only: disk only. Deletes build output, never a worktree; lists stale worktrees with their `stile worktree remove` command; reaps no process or build-slot holder.
@@ -299,8 +302,8 @@ if ($CompileOnly -and $Mode -notin @('quick', 'test')) {
     Write-Host '[pg] -CompileOnly applies to -Mode quick and -Mode test only.' -ForegroundColor Red
     exit 2
 }
-if (($All -or $Full -or $Force) -and $Mode -ne 'preland') {
-    Write-Host '[pg] -Full, -All and -Force apply to -Mode preland only.' -ForegroundColor Red
+if (($All -or $Full -or $Force -or $KeepGoing) -and $Mode -ne 'preland') {
+    Write-Host '[pg] -Full, -All, -Force and -KeepGoing apply to -Mode preland only.' -ForegroundColor Red
     exit 2
 }
 
@@ -338,7 +341,7 @@ if ($Scope -and $Mode -ne 'conformance-test') {
 # Dispatched before any slot is taken: preland runs child pg.ps1 calls that each take their own.
 if ($Mode -eq 'preland') {
     if ($ExtraArgs.Count -gt 0) {
-        Write-Host "[pg] -Mode preland takes only -Base, -Full, -All, -Force and -Jobs; it would ignore: $($ExtraArgs -join ' ')" -ForegroundColor Red
+        Write-Host "[pg] -Mode preland takes only -Base, -Full, -All, -Force, -KeepGoing and -Jobs; it would ignore: $($ExtraArgs -join ' ')" -ForegroundColor Red
         exit 2
     }
     # Before admission: a repeat of a passed preland costs nothing. The re-run under stile skips this check.
@@ -363,6 +366,7 @@ if ($Mode -eq 'preland') {
     if ($Base) { $prelandArgs += @('-Base', $Base) }
     if ($Full) { $prelandArgs += '-Full' }
     if ($All) { $prelandArgs += '-All' }
+    if ($KeepGoing) { $prelandArgs += '-KeepGoing' }
     # Under the wrapper (PANGLOSS_ADMITTED) the outer process saves the report; here, with no outer, this process does.
     $keepReport = $env:PANGLOSS_ADMITTED -ne '1'
     # Gate builds never use incremental state.
