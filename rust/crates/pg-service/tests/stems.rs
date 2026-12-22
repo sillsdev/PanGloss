@@ -44,21 +44,28 @@ pub(crate) fn ask(session: &Session, op: &str, fields: Value) -> Value {
     ask_with(session, op, fields, &CancelToken::new())
 }
 
-/// A stems request with no reachable deadline, so only work limits can cut it, whatever the load.
-fn ask_without_deadline(session: &Session, mut fields: Value) -> Value {
-    fields["id"] = json!("s");
-    fields["op"] = json!("stems");
-    let mut request = Request::from_value(fields).expect("a valid stems request");
-    let Op::Stems(stems) = &mut request.op else {
-        panic!("expected a stems request");
-    };
-    stems.timeout_ms = Some(365 * 24 * 60 * 60 * 1_000);
+/// A request with no reachable deadline, so only work limits can cut it, whatever the load.
+pub(crate) fn run_without_deadline(session: &Session, line: Value) -> Value {
+    let mut request = Request::from_value(line).expect("a valid request");
+    // Set after parsing, which holds callers to 10 s.
+    let never = Some(365 * 24 * 60 * 60 * 1_000);
+    match &mut request.op {
+        Op::Stems(stems) => stems.timeout_ms = never,
+        Op::Suggest(suggest) => suggest.timeout_ms = never,
+        _ => {}
+    }
     let cancel = CancelToken::new();
     let ctx = CallCtx {
         cancel: &cancel,
         marks: None,
     };
     serde_json::to_value(pg_service::handle(session, request, &ctx)).unwrap()
+}
+
+fn ask_without_deadline(session: &Session, mut fields: Value) -> Value {
+    fields["id"] = json!("s");
+    fields["op"] = json!("stems");
+    run_without_deadline(session, fields)
 }
 
 /// Proposals for one word: the first result of a one-word batch.
