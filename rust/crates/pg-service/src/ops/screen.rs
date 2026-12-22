@@ -88,7 +88,7 @@ pub struct ScreenRequest {
     /// Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
     #[serde(default)]
     pub grammar_id: Option<String>,
-    /// Screen as `check` under this policy reads a word: the session's text policy (normalization, equivalences, non-word rules) and, for `written-then-lower`, the lowercase form of a word the written one does not settle. Absent: the words are screened exactly as written and no text policy applies.
+    /// Screen as `check` under this policy reads a word: the session's text policy (normalization, equivalences, non-word rules) and, for `written-then-lower`, the lowercase form too when it differs, keeping the word if either form is kept; without queries the lowercase form is skipped when the written one is already `yes`. Absent: the words are screened exactly as written and no text policy applies.
     #[serde(default)]
     pub case_policy: Option<CasePolicy>,
 }

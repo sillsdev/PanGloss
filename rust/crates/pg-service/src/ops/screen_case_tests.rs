@@ -149,6 +149,28 @@ fn each_form_is_screened_once_and_a_lowercase_word_has_one_form() {
 }
 
 #[test]
+fn a_word_that_passes_as_written_is_screened_once_without_queries() {
+    let xml = ROOTS.replace(
+        "<Representation>k</Representation>",
+        "<Representation>k</Representation><Representation>K</Representation>",
+    );
+    let session = session_of(pg_grammar::load(&xml).expect("fixture grammar loads"));
+    let as_cased = |word| screen_as(&[word], "written-then-lower");
+    assert_eq!(screened(&session, as_cased("Kat")), 1);
+    assert_eq!(screened(&session, as_cased("Tak")), 2);
+    assert_eq!(
+        ask(&session, screen_as(&["Kat", "Tak"], "written-then-lower"))["rows"],
+        json!([
+            {"type": "screen-row", "index": 0, "wordform": "Kat", "outcome": "yes", "form": "written"},
+            {"type": "screen-row", "index": 1, "wordform": "Tak", "outcome": "no"},
+        ])
+    );
+    let mut request = as_cased("Kat");
+    request["queries"] = json!([{"name": "q", "objects": [{"kind": "root", "id": "le1"}]}]);
+    assert_eq!(screened(&session, request), 2);
+}
+
+#[test]
 fn the_query_layers_are_built_once_for_both_forms() {
     let session = roots();
     let mut request = screen_as(&["Kat", "kat", "Tak"], "written-then-lower");

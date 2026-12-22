@@ -243,6 +243,8 @@ Per query the summary gives `status`:
   and, when the query's marked layers could not be built, `budget.query-build`
   (a word a built part of the query answers `maybe` stays `maybe`; no row is `no`).
 
+When the serve op's lexicon adds stems, the query summary's `counts` follow the cells, but `status` and the narrower figures (`envGate.answeredNo`, `headRoots`, `absent`) describe the grammar without the added stems, so a host must read the rows and cells for the answer.
+
 A refused build or screen (`build.status` `refused`) makes every query `refused` with the build's `reason` as its `code`, whatever the query names. Rows stay one per input line (`outcome` `undecided`, `reason` the build's) and carry no `queryReasons`: the summary's `build.status` and `queriesRefused` say it once.
 
 ### Rows and summary

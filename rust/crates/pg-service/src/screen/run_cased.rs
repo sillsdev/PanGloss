@@ -112,8 +112,14 @@ impl ScreenSession {
                     answers.truncate(start);
                     break 'words;
                 }
-                answers.push(self.answer(screen.as_deref_mut(), &form.wordform, added_stems));
+                let answer = self.answer(screen.as_deref_mut(), &form.wordform, added_stems);
+                // Without queries a written `yes` settles the word, so its lowercase form is not screened.
+                let settled = specs.is_empty() && answer.0 == Verdict::Yes;
+                answers.push(answer);
                 forms.push(form);
+                if settled {
+                    break;
+                }
             }
             spans.push(start..forms.len());
         }
