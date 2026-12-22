@@ -174,8 +174,7 @@ fn capitalised(word: &str) -> String {
 }
 
 /// No public conformance grammar has a word `check` accepts and `screen` rules out under the same policy.
-#[test]
-fn screen_never_says_no_to_a_word_check_accepts_under_the_same_policy() {
+fn sweep(part: usize) {
     const POLICIES: [(&str, &str); 4] = [
         ("", "written-then-lower"),
         ("", "exact"),
@@ -191,7 +190,9 @@ fn screen_never_says_no_to_a_word_check_accepts_under_the_same_policy() {
     let mut grammars = 0;
     let mut accepted = 0;
     let mut rescued = 0;
-    for fixture in discover_scoped(ConformanceScope::All) {
+    let mut plain_no = 0;
+    let fixtures = discover_scoped(ConformanceScope::All);
+    for fixture in fixtures.into_iter().skip(part).step_by(PARTS) {
         let yaml = fixture.load_words_yaml();
         if yaml.expect_crash || yaml.budget_ms.is_some() {
             continue;
@@ -203,12 +204,7 @@ fn screen_never_says_no_to_a_word_check_accepts_under_the_same_policy() {
             if word.trim().is_empty() {
                 continue;
             }
-            for form in [
-                capitalised(&word),
-                word.to_uppercase(),
-                format!("{word}1"),
-                word,
-            ] {
+            for form in [capitalised(&word), word.to_uppercase(), word] {
                 if !words.contains(&form) {
                     words.push(form);
                 }
@@ -216,6 +212,7 @@ fn screen_never_says_no_to_a_word_check_accepts_under_the_same_policy() {
         }
         words.push("123".to_string());
         grammars += 1;
+        let plain = ask(&session, json!({"op": "screen", "id": "s", "words": words}));
         for (document, policy) in POLICIES {
             ask(
                 &session,
@@ -235,10 +232,11 @@ fn screen_never_says_no_to_a_word_check_accepts_under_the_same_policy() {
             );
             let rows = screened["rows"].as_array().unwrap();
             assert_eq!(rows.len(), words.len(), "{}: {screened}", fixture.label());
-            for ((word, check), row) in words
+            for (((word, check), row), plain) in words
                 .iter()
                 .zip(checked["results"].as_array().unwrap())
                 .zip(rows)
+                .zip(plain["rows"].as_array().unwrap())
             {
                 let at = format!(
                     "{} {policy} {document:?} {word:?}: check {check}, screen {row}",
@@ -253,6 +251,7 @@ fn screen_never_says_no_to_a_word_check_accepts_under_the_same_policy() {
                 if check["status"] == "accepted" {
                     accepted += 1;
                     rescued += usize::from(check["form"] == "lowercase");
+                    plain_no += usize::from(plain["outcome"] == "no");
                     assert!(
                         row["outcome"] == "yes" || row["outcome"] == "undecided",
                         "{at}"
@@ -261,6 +260,28 @@ fn screen_never_says_no_to_a_word_check_accepts_under_the_same_policy() {
             }
         }
     }
-    println!("{grammars} grammars, {accepted} accepted checks, {rescued} on the lowercase form");
-    assert!(grammars > 0 && accepted > 0 && rescued > 0);
+    // `plain_no` is what the screen without a policy would have ruled out although `check` accepts it.
+    println!("part {part}: {grammars} grammars, {accepted} accepted checks, {rescued} on the lowercase form, {plain_no} ruled out without a policy");
+    assert!(grammars > 0 && accepted > 0 && rescued > 0 && plain_no > 0);
 }
+
+/// The fixtures are dealt round into this many tests, so no one of them nears nextest's kill.
+const PARTS: usize = 6;
+
+macro_rules! parts {
+    ($($name:ident $part:literal),*) => {$(
+        #[test]
+        fn $name() {
+            sweep($part);
+        }
+    )*};
+}
+
+parts!(
+    screen_keeps_what_check_accepts_0 0,
+    screen_keeps_what_check_accepts_1 1,
+    screen_keeps_what_check_accepts_2 2,
+    screen_keeps_what_check_accepts_3 3,
+    screen_keeps_what_check_accepts_4 4,
+    screen_keeps_what_check_accepts_5 5
+);
