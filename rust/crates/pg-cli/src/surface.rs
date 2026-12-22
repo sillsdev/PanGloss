@@ -318,6 +318,11 @@ const BATCH_FLAGS: &[FlagSpec] = &[
         summary: "add readingCount, a typed failure, and per-morph entry and signature (plus a reading signature) to each --analyses row; requires --analyses",
     },
     FlagSpec {
+        name: "--analysis-facts",
+        takes_value: false,
+        summary: "add a facts member to each --analyses reading: the word's part of speech and features after derivation, each root's class id, listed by inventory stemClasses or rootClasses (null with a reason when it has none); combines with --query-fields; requires --analyses, refuses --partials and a diagnostic run",
+    },
+    FlagSpec {
         name: "--result-cache",
         takes_value: true,
         summary: "<dir>|auto: replay rows of an unchanged grammar, options and word from a size-capped cache; requires --analyses, refuses --stats, --cache, --partials, --start, --engine, --cost-column, --phase-marks and --trace-*; refuses an <out.tsv> or --analyses path that is the grammar or word list; keyed by the grammar bytes and the running executable's bytes",

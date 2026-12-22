@@ -2858,6 +2858,16 @@
           },
           "type": "array"
         },
+        "rootClasses": {
+          "description": "Only with `includeRootClasses`: the classes a parsed root can have that `stemClasses` does not list, because no added stem can be stored in them (every class of a bound root, a partial entry and the like). Same rows; `entryCount` counts the grammar's entries in the class.",
+          "items": {
+            "$ref": "#/definitions/StemClassEntry"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "stemClasses": {
           "description": "The classes an added stem can be stored in, the `class` of a `stems` choice, by the same ids. Absent when the grammar cannot hold added stems (`stems` answers `lexicon_unavailable` for it).",
           "items": {
@@ -4909,6 +4919,11 @@
             "id": {
               "description": "Echoed on the answer; the handle for any later cancel. Not empty.",
               "type": "string"
+            },
+            "includeRootClasses": {
+              "default": false,
+              "description": "Also answer `rootClasses`.",
+              "type": "boolean"
             },
             "language": {
               "default": null,

@@ -161,6 +161,10 @@
                   "takes_value": false
                 },
                 {
+                  "name": "--analysis-facts",
+                  "takes_value": false
+                },
+                {
                   "name": "--result-cache",
                   "takes_value": true
                 },
@@ -1951,6 +1955,7 @@
                   "classes",
                   "features",
                   "stemClasses",
+                  "rootClasses",
                   "featureAbbreviations"
                 ],
                 "classFields": [
@@ -1985,7 +1990,8 @@
                   "grammarId",
                   "maxWork",
                   "wordTimeoutMs",
-                  "maxMemMib"
+                  "maxMemMib",
+                  "includeRootClasses"
                 ],
                 "stemClassFields": [
                   "id",
@@ -2003,7 +2009,7 @@
                   "cancelled"
                 ],
                 "version": 1,
-                "work": "one unit per class, per feature value and per stem class listed"
+                "work": "one unit per class, per feature value, per stem class and per root class listed"
               },
               "keyboardCostTable": {
                 "answer": [

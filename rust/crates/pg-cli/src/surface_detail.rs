@@ -260,6 +260,7 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         | "--morph-spans"
         | "--rules-fired"
         | "--query-fields"
+        | "--analysis-facts"
         | "--work-columns"
         | "--cost-column"
         | "--no-flush"
@@ -294,9 +295,11 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
     // Levels as recorded in docs/formats/INTERFACES.md.
     Some(match flag {
         "--query-fields" | "--include-selectable" => at(d, Frozen),
-        "--engine" | "--partials" | "--start" | "--remove-redundant-deletion-unapplications" => {
-            at(d, Experimental)
-        }
+        "--analysis-facts"
+        | "--engine"
+        | "--partials"
+        | "--start"
+        | "--remove-redundant-deletion-unapplications" => at(d, Experimental),
         "--no-flush" | "--phase-marks" | "--word-phase-marks" | "--cost-column" => {
             at(d, Experimental)
         }

@@ -46,7 +46,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 | Group | Flags | Added | Callers | Level |
 |---|---|---|---|---|
 | batch caps | `--work-cap`, `--word-timeout-ms`, `--threads`, `--work-columns`, `--word-mem-cap-mib`, `--capture-cap-mib` | 0.9.0 to 0.2x | M | stable |
-| batch analyses | `--analyses`, `--morph-spans` (0.34.0), `--query-fields` (0.35.0), `--rules-fired` (0.38.0) | 0.10.0 | M for `--analyses` and `--rules-fired` (motif#830); `--query-fields`: frozen | stable (`--query-fields` frozen) |
+| batch analyses | `--analyses`, `--morph-spans` (0.34.0), `--query-fields` (0.35.0), `--rules-fired` (0.38.0), `--analysis-facts` (next release) | 0.10.0 | M for `--analyses` and `--rules-fired` (motif#830); `--analysis-facts`: linguistic-assistant morph LM (#1545); `--query-fields`: frozen | stable (`--query-fields` frozen); `--analysis-facts` experimental until the morph-LM schema is locked (#1545) |
 | batch stats | `--stats`, `--cache`, `--stats-manifest`, `--stats-profile`, `--stats-compact`, `--cache-pack` | 0.14.0+ | M (first three) | stable |
 | batch retire | `--retire`, `--retire-out` (`pangloss.retire` 2), `--without` | 0.35.0, 0.35.3 | none; supported (stable, future capability) | stable |
 | batch result cache | `--result-cache` (a folder marked `.pangloss-result-cache`; refused when not empty and unmarked, or when an `HC_*` diagnostic or `HC_RSL` is set), `--result-cache-max-mib` | 0.35.0 | none | stable |
@@ -79,7 +79,7 @@ V = Vern (the VS Code spell checker; sillsdev/PanGloss#908), none = no caller an
 |---|---|---|---|---|
 | `parse` (`traceDetails`, `ruleTrace`, `ruleCosts`, `analyses`, `morphSpans` unreleased, optional `unsegmentableAt` when `SKIPPED`; answered by `pg-service`) | 0.3.1 | `parse` | M | stable |
 | `generate` (answered by `pg-service`) | 0.29.0 | `generate --request(s)` | M | stable; `--out`, `target`/`cell`, `--trace-all` experimental |
-| `inventory` (answered by `pg-service`; `stemClasses` unreleased, #1080; `featureAbbreviations` unreleased, #1308) | 0.3.0 | none | M | stable |
+| `inventory` (answered by `pg-service`; `stemClasses` unreleased, #1080; `featureAbbreviations` unreleased, #1308; `includeRootClasses` / `rootClasses` unreleased, #1545, caller linguistic-assistant morph LM) | 0.3.0 | none | M | stable; `includeRootClasses` / `rootClasses` experimental until the morph-LM schema is locked (#1545) |
 | `match` (`boundaryMarkers` 0.35.3; answered by `pg-service`) | 0.29.0 | none | M | stable |
 | `effects` (`outputMatchPattern` 0.35.0; answered by `pg-service`) | 0.29.0 | none | M | stable |
 | `segment` (`isWordForming`, `joinsWords`, `words`; unreleased; answered by `pg-service`) | unreleased | none | V | experimental |

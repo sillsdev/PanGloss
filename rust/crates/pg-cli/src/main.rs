@@ -78,6 +78,7 @@
 mod alloc_trace;
 mod analyze_text_cmd;
 mod batch;
+mod batch_facts;
 mod batch_query;
 pub(crate) use batch::{
     parse_affecting_env_set_for_cache, parse_batch_in_order, parse_stats_profile, run_batch,

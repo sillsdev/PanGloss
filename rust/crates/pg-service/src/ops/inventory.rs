@@ -1,14 +1,17 @@
 //! `inventory`: lists the loaded grammar's natural classes and phonological features, so a host can offer the names `match` accepts. Wire shape: `docs/formats/serve-protocol.md`.
 
+use std::collections::HashSet;
+
 use pg_grammar::featsys::FlatIndex;
-use pg_grammar::model::{NatClassId, NaturalClassKind};
+use pg_grammar::model::{Grammar, NatClassId, NaturalClassKind};
+use pg_lexicon::{ClassCatalog, SignatureId};
 use pg_rules::pattern_text::class_token;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use web_time::Instant;
 
 use crate::bounds::{Bounds, DEFAULT_MAX_WORK, DEFAULT_WORD_TIMEOUT_MS};
-use crate::envelope::{AnswerBody, ErrorBody, OpRequest};
+use crate::envelope::{AnswerBody, ErrorBody, ErrorCode, OpRequest};
 use crate::feature_abbr::FeatureAbbreviations;
 use crate::ops::stems::{StemClass, StemClassEntry};
 use crate::ops::ServiceOp;
@@ -26,6 +29,7 @@ impl ServiceOp for InventoryRequest {
         "maxWork",
         "wordTimeoutMs",
         "maxMemMib",
+        "includeRootClasses",
     ];
     const ERROR_CODES: &'static [&'static str] = &["bad_request", "internal"];
 
@@ -61,6 +65,9 @@ pub struct InventoryRequest {
     /// Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
     #[serde(default)]
     pub grammar_id: Option<String>,
+    /// Also answer `rootClasses`.
+    #[serde(default)]
+    pub include_root_classes: bool,
 }
 
 impl OpRequest for InventoryRequest {
@@ -113,6 +120,9 @@ pub struct InventoryAnswer {
     /// The classes an added stem can be stored in, the `class` of a `stems` choice, by the same ids. Absent when the grammar cannot hold added stems (`stems` answers `lexicon_unavailable` for it).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stem_classes: Option<Vec<StemClassEntry>>,
+    /// Only with `includeRootClasses`: the classes a parsed root can have that `stemClasses` does not list, because no added stem can be stored in them (every class of a bound root, a partial entry and the like). Same rows; `entryCount` counts the grammar's entries in the class.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root_classes: Option<Vec<StemClassEntry>>,
     /// Standard Leipzig feature abbreviations, the grammar's inflectional feature abbreviations mapped onto them, and undefined grammar abbreviations.
     pub feature_abbreviations: FeatureAbbreviations,
 }
@@ -128,11 +138,11 @@ pub fn describe() -> Value {
         "classKinds": CLASS_KINDS,
         "classFields": ["token", "name", "fullName", "id", "kind"],
         "featureFields": ["name", "id", "values"],
-        "answer": ["complete", "stopReason", "classes", "features", "stemClasses", "featureAbbreviations"],
+        "answer": ["complete", "stopReason", "classes", "features", "stemClasses", "rootClasses", "featureAbbreviations"],
         "stemClassFields": ["id", "pos", "features", "mpr", "canonicalEncoding", "entryCount", "properNoun", "info"],
         "featureAbbreviationFields": ["standard", "grammar", "undefined"],
         "classToken": "the text between the brackets of [token] in a match pattern: the class name, else its XML id when the name is empty, repeated by an earlier class, or not writable in brackets; null when neither spelling reaches the class",
-        "work": "one unit per class, per feature value and per stem class listed",
+        "work": "one unit per class, per feature value, per stem class and per root class listed",
     })
 }
 
@@ -167,11 +177,38 @@ impl Meter<'_> {
     }
 }
 
+/// The classes of parsable roots that `stored` (the `stemClasses` rows) does not list.
+fn root_only_classes(
+    g: &Grammar,
+    stored: Option<&[StemClassEntry]>,
+    meter: &mut Meter<'_>,
+) -> Result<Vec<StemClassEntry>, ErrorBody> {
+    let catalog = ClassCatalog::of_parsable_roots(g)
+        .map_err(|message| ErrorBody::new(ErrorCode::Internal, message))?;
+    let stored: HashSet<&SignatureId> = stored
+        .unwrap_or_default()
+        .iter()
+        .map(|entry| &entry.class.signature.id)
+        .collect();
+    let mut listed = Vec::new();
+    for (signature, (_, info)) in catalog.signatures().iter().zip(catalog.infos_with([])) {
+        if stored.contains(&signature.id) {
+            continue;
+        }
+        if !meter.spend(1) {
+            break;
+        }
+        let class = StemClass::new(g, signature.clone());
+        listed.push(StemClassEntry { class, info });
+    }
+    Ok(listed)
+}
+
 /// Answers one `inventory` request.
 pub(crate) fn run_slot(
     session: &Session,
     slot_idx: usize,
-    _request: &InventoryRequest,
+    request: &InventoryRequest,
     bounds: &Bounds,
 ) -> Result<InventoryAnswer, ErrorBody> {
     let g = session.grammar_of(slot_idx);
@@ -236,12 +273,19 @@ pub(crate) fn run_slot(
         listed
     });
 
+    let root_classes = if request.include_root_classes {
+        Some(root_only_classes(g, stem_classes.as_deref(), &mut meter)?)
+    } else {
+        None
+    };
+
     Ok(InventoryAnswer {
         complete: meter.stop.is_none(),
         stop_reason: meter.stop,
         classes,
         features,
         stem_classes,
+        root_classes,
         feature_abbreviations: session.feature_abbreviations_of(slot_idx).clone(),
     })
 }
