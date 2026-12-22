@@ -2,7 +2,7 @@
 . "$PSScriptRoot\..\_common.ps1"
 
 function New-Pkg([string]$Name, [string[]]$Deps = @(), [bool]$Lib = $true) {
-    [PSCustomObject]@{ Name = $Name; Dir = "rust/crates/$Name"; HasLib = $Lib; Deps = $Deps }
+    [PSCustomObject]@{ Name = $Name; Dir = "rust/crates/$Name"; HasDoctests = $Lib; Deps = $Deps }
 }
 $pkgs = @(
     (New-Pkg 'leaf'),
@@ -19,7 +19,7 @@ Test-Case 'a source change maps to its crate and the crates depending on it' {
 }
 
 Test-Case 'a longer crate directory wins over a shorter prefix' {
-    $nested = @($pkgs) + @([PSCustomObject]@{ Name = 'leaf-sub'; Dir = 'rust/crates/leaf/sub'; HasLib = $true; Deps = @('leaf') })
+    $nested = @($pkgs) + @([PSCustomObject]@{ Name = 'leaf-sub'; Dir = 'rust/crates/leaf/sub'; HasDoctests = $true; Deps = @('leaf') })
     $s = Get-AffectedScope -ChangedPaths @('rust/crates/leaf/sub/src/x.rs') -Packages $nested
     Assert-Equal 'leaf-sub' ($s.Changed -join ',') 'nested owner'
 }

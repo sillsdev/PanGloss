@@ -443,7 +443,7 @@ function ConvertTo-NextestRunnerArgs {
 }
 
 function Get-WorkspacePackages {
-    <# .DESCRIPTION Workspace members from `cargo metadata`: name, repo-relative dir, whether a library target (doctests) exists, and workspace dependency names. #>
+    <# .DESCRIPTION Workspace members from `cargo metadata`: name, repo-relative dir, whether a library target with doctests exists, and workspace dependency names. #>
     param([Parameter(Mandatory)][string]$RustRoot, [Parameter(Mandatory)][string]$RepoRoot)
     $json = & cargo metadata --format-version 1 --no-deps --locked --manifest-path (Join-Path $RustRoot 'Cargo.toml') 2>$null
     if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed' }
@@ -456,7 +456,7 @@ function Get-WorkspacePackages {
         [PSCustomObject]@{
             Name   = $pkg.name
             Dir    = $rel
-            HasLib = [bool]($pkg.targets | Where-Object { $_.kind -contains 'lib' -or $_.kind -contains 'rlib' -or $_.kind -contains 'proc-macro' })
+            HasDoctests = [bool]($pkg.targets | Where-Object { ($_.kind -contains 'lib' -or $_.kind -contains 'rlib' -or $_.kind -contains 'proc-macro') -and $_.doctest })
             Deps   = @($pkg.dependencies | ForEach-Object { $_.name } | Where-Object { $names -contains $_ } | Sort-Object -Unique)
         }
     }
@@ -549,8 +549,8 @@ function Get-DoctestInvocation {
     <#
       .DESCRIPTION
       The `cargo test --doc` run that accompanies a nextest run, scoped like it. With -WorkspacePackages,
-      explicitly scoped packages without a library target (bin-only; `cargo test --doc` errors on them) are
-      dropped, and $null is returned when the run was scoped to packages and none has a library.
+      explicitly scoped packages without doctests (no library target, or `doctest = false`; `cargo test --doc`
+      errors on a bin-only one) are dropped, and $null is returned when the run was scoped to packages and none has any.
     #>
     param(
         [Parameter(Mandatory)][bool]$DebugProfile,
@@ -567,12 +567,12 @@ function Get-DoctestInvocation {
     if (-not $DebugProfile) { $cargoArgs += @('--profile', $testProfile) }
     $named = @(Get-ExplicitPackageNames -Package $Package -ExtraArgs $ExtraArgs) + @($Packages)
     $named = @($named | Select-Object -Unique)
-    $droppedBinOnly = @()
+    $droppedNoDocs = @()
     if ($null -ne $WorkspacePackages) {
-        # Only a name known to be a bin-only workspace package is dropped; globs and name@version specs pass through.
-        $binOnly = @($WorkspacePackages | Where-Object { -not $_.HasLib } | ForEach-Object { $_.Name })
-        $kept = @($named | Where-Object { $binOnly -notcontains $_ })
-        $droppedBinOnly = @($named | Where-Object { $binOnly -contains $_ })
+        # Only a name known to be a workspace package without doctests is dropped; globs and name@version specs pass through.
+        $noDocs = @($WorkspacePackages | Where-Object { -not $_.HasDoctests } | ForEach-Object { $_.Name })
+        $kept = @($named | Where-Object { $noDocs -notcontains $_ })
+        $droppedNoDocs = @($named | Where-Object { $noDocs -contains $_ })
         $wholeWorkspace = @($ExtraArgs | Where-Object { $_ -in @('--workspace', '--all') }).Count -gt 0
         if ($named.Count -gt 0 -and $kept.Count -eq 0 -and -not $wholeWorkspace) { return $null }
         $named = $kept
@@ -586,11 +586,11 @@ function Get-DoctestInvocation {
         elseif ($arg -in @('-p', '--package') -and $i + 1 -lt $ExtraArgs.Count) { $i++ }
         elseif ($arg -match '^--package=') { }
         elseif ($arg -in @('--features', '-F') -and $i + 1 -lt $ExtraArgs.Count) {
-            $list = Remove-DroppedPackageFeatures -Features $ExtraArgs[++$i] -Dropped $droppedBinOnly
+            $list = Remove-DroppedPackageFeatures -Features $ExtraArgs[++$i] -Dropped $droppedNoDocs
             if ($list) { $cargoArgs += @($arg, $list) }
         }
         elseif ($arg -match '^(--features|-F)=(.*)$') {
-            $list = Remove-DroppedPackageFeatures -Features $Matches[2] -Dropped $droppedBinOnly
+            $list = Remove-DroppedPackageFeatures -Features $Matches[2] -Dropped $droppedNoDocs
             if ($list) { $cargoArgs += "$($Matches[1])=$list" }
         }
         elseif ($arg -eq '--exclude' -and $i + 1 -lt $ExtraArgs.Count) { $cargoArgs += @($arg, $ExtraArgs[++$i]) }
@@ -1634,8 +1634,9 @@ $script:ExitCodeLint = 40
 function Remove-StalePgRunTempRoots {
     # Roots left by a run that was killed: the pid in the name no longer exists.
     param([Parameter(Mandatory)][string]$Parent)
-    foreach ($dir in @(Get-ChildItem -LiteralPath $Parent -Directory -Filter 'pg-run-*' -ErrorAction SilentlyContinue)) {
-        if ($dir.Name -notmatch '^pg-run-(\d+)-') { continue }
+    # pg-scc-* are sccache-tmpdir.tests' folders, which must not look like run roots.
+    foreach ($dir in @(Get-ChildItem -LiteralPath $Parent -Directory -Filter 'pg-*' -ErrorAction SilentlyContinue)) {
+        if ($dir.Name -notmatch '^pg-(?:run|scc)-(\d+)-') { continue }
         if (Test-Path -LiteralPath "/proc/$($Matches[1])") { continue }
         Remove-Item -LiteralPath $dir.FullName -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -1738,20 +1739,21 @@ function Enter-PgRunTempRoot {
     param(
         [switch]$UseSccache,
         [switch]$LeaveProcessEnv,
+        [long]$Cap = (Get-PgTmpCapBytes),
         [scriptblock]$Listening = { param($p) Test-SccachePortListening -Port $p },
         [scriptblock]$Starter,
         [AllowNull()][AllowEmptyString()][string]$TmpfsDir = (Get-PgTmpfsDir)
     )
     $prev = [Environment]::GetEnvironmentVariable('TMPDIR')
     if (-not $IsLinux -or $env:PANGLOSS_RUN_TMP -eq 'off' -or $env:PG_KEEP_TEST_TEMP -eq '1') {
-        return [PSCustomObject]@{ Root = $null; PreviousTmpDir = $prev; Blocker = $null }
+        return [PSCustomObject]@{ Root = $null; PreviousTmpDir = $prev; Blocker = $null; InRam = $false }
     }
     if ($UseSccache) {
         $port = Get-SccacheServerPort
         if (-not (& $Listening $port)) {
             $portBlocker = Get-SccachePortBlocker -Listening { param($p) $false }
             if ($portBlocker) {
-                return [PSCustomObject]@{ Root = $null; PreviousTmpDir = $prev; Blocker = $portBlocker }
+                return [PSCustomObject]@{ Root = $null; PreviousTmpDir = $prev; Blocker = $portBlocker; InRam = $false }
             }
             $started = if ($PSBoundParameters.ContainsKey('Starter')) { Start-SccacheServer -Starter $Starter } else { Start-SccacheServer }
             if ($started.Exit -ne 0) {
@@ -1760,12 +1762,12 @@ function Enter-PgRunTempRoot {
                     Code    = $script:ExitCodeCacheUnavailable
                     Message = "failed to start sccache server with a persistent temp folder before running tests (exit $($started.Exit)): $detail. Fix: start sccache when no build runs, or pass -NoSccache or set PANGLOSS_SCCACHE=off to build uncached on purpose."
                 }
-                return [PSCustomObject]@{ Root = $null; PreviousTmpDir = $prev; Blocker = $blocker }
+                return [PSCustomObject]@{ Root = $null; PreviousTmpDir = $prev; Blocker = $blocker; InRam = $false }
             }
         }
     }
     if ($TmpfsDir) {
-        $made = New-PgTmpfsRoot -Parent $TmpfsDir
+        $made = New-PgTmpfsRoot -Parent $TmpfsDir -Cap $Cap
         if (-not $made.Root) {
             $blocker = [PSCustomObject]@{
                 Code    = $script:ExitCodeTestTmpRam
@@ -1774,7 +1776,7 @@ function Enter-PgRunTempRoot {
             return [PSCustomObject]@{ Root = $null; PreviousTmpDir = $prev; Blocker = $blocker; InRam = $false }
         }
         if (-not $LeaveProcessEnv) { $env:TMPDIR = $made.Root }
-        Write-Host "[pg] test temp root in RAM: $($made.Root) (cap $(Format-PgBytes (Get-PgTmpCapBytes)); $($made.Detail))" -ForegroundColor DarkGray
+        Write-Host "[pg] test temp root in RAM: $($made.Root) (cap $(Format-PgBytes $Cap); $($made.Detail))" -ForegroundColor DarkGray
         return [PSCustomObject]@{ Root = $made.Root; PreviousTmpDir = $prev; Blocker = $null; InRam = $true }
     }
     $root = New-PgRunTempRoot -LeaveProcessEnv:$LeaveProcessEnv

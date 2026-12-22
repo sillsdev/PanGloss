@@ -24,8 +24,15 @@ function Test-Case {
         # Why the case only means something on Windows; elsewhere it is reported as skipped, never passed.
         [string]$WindowsOnly = '',
         # Why the case needs Linux (bwrap, /bin/sh, procfs); elsewhere it is reported as skipped, never passed.
-        [string]$LinuxOnly = ''
+        [string]$LinuxOnly = '',
+        # Why this host cannot show what the case is about, when that depends on more than the OS; reported as skipped.
+        [string]$Skip = ''
     )
+    if ($Skip) {
+        $script:TestResults += [PSCustomObject]@{ Name = $Name; Pass = $true; Skipped = $true; Error = $Skip }
+        Write-Host "  SKIP  $Name ($Skip)" -ForegroundColor Yellow
+        return
+    }
     if ($LinuxOnly -and -not $IsLinux) {
         $script:TestResults += [PSCustomObject]@{ Name = $Name; Pass = $true; Skipped = $true; Error = $LinuxOnly }
         Write-Host "  SKIP  $Name (Linux-only: $LinuxOnly)" -ForegroundColor Yellow

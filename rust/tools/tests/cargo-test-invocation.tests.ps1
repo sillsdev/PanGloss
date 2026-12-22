@@ -213,9 +213,9 @@ Test-Case 'pg.ps1 releases the build slot between compiling and running tests' {
 }
 
 $docWs = @(
-    [PSCustomObject]@{ Name = 'pg-cli'; HasLib = $false },
-    [PSCustomObject]@{ Name = 'pg-core'; HasLib = $true },
-    [PSCustomObject]@{ Name = 'pg-ffi'; HasLib = $true }
+    [PSCustomObject]@{ Name = 'pg-cli'; HasDoctests = $false },
+    [PSCustomObject]@{ Name = 'pg-core'; HasDoctests = $true },
+    [PSCustomObject]@{ Name = 'pg-ffi'; HasDoctests = $true }
 )
 
 Test-Case 'doctests are skipped when --package=<bin-only> is in ExtraArgs' {
@@ -261,8 +261,8 @@ Test-Case '--workspace with a bin-only -p still runs the library doctests' {
 
 Test-Case 'doctests drop pkg/feature entries of a bin-only package they no longer select (preland pg-cli-gates)' {
     $ws = @(
-        [PSCustomObject]@{ Name = 'pg-cli'; HasLib = $false },
-        [PSCustomObject]@{ Name = 'pg-foma'; HasLib = $true }
+        [PSCustomObject]@{ Name = 'pg-cli'; HasDoctests = $false },
+        [PSCustomObject]@{ Name = 'pg-foma'; HasDoctests = $true }
     )
     $doc = Get-DoctestInvocation -DebugProfile:$false -TestThreads 2 -WorkspacePackages $ws `
         -ExtraArgs @('--package=pg-foma', '--package=pg-cli', '--features', 'pg-cli/foma-tools', '--profile', 'ci')
@@ -271,6 +271,13 @@ Test-Case 'doctests drop pkg/feature entries of a bin-only package they no longe
         -ExtraArgs @('--package=pg-foma', '--package=pg-cli', '--features', 'pg-cli/foma-tools,pg-foma/examples')
     Assert-Contains $mixed 'pg-foma/examples' 'features of selected packages stay'
     Assert-False (($mixed -join ' ') -match 'pg-cli/') 'dropped package features are removed'
+}
+
+Test-Case 'a package whose library turns doctests off is left out of the doctest run, by its manifest setting' {
+    $rust = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+    $packages = @(Get-WorkspacePackages -RustRoot $rust -RepoRoot (Split-Path -Parent $rust))
+    Assert-False ($packages | Where-Object Name -eq 'pg-ffi').HasDoctests 'pg-ffi sets doctest = false'
+    Assert-True ($packages | Where-Object Name -eq 'pg-service').HasDoctests 'a library with the default keeps them'
 }
 
 Write-TestSummary

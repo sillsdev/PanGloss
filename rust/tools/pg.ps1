@@ -1132,7 +1132,7 @@ if ($Affected) {
         if ($useNextest) {
             $ExtraArgs = @($ExtraArgs) + @('-E', (($affScope.Changed | ForEach-Object { "rdeps($_)" }) -join ' | '))
             $doctestScoped = $true
-            $doctestPackages = @($wsPackages | Where-Object { $affScope.Closure -contains $_.Name -and $_.HasLib } | ForEach-Object { $_.Name })
+            $doctestPackages = @($wsPackages | Where-Object { $affScope.Closure -contains $_.Name -and $_.HasDoctests } | ForEach-Object { $_.Name })
         } else {
             Write-Host '[pg] -Affected needs nextest; running the full suite.' -ForegroundColor Yellow
         }
@@ -1456,14 +1456,16 @@ try {
                 if ($null -eq $docArgs) {
                     $skipDoc = $true
                     $scoped = (Get-ExplicitPackageNames -Package $Package -ExtraArgs $ExtraArgs) -join ', '
-                    Write-Host "[pg] doctests skipped: $scoped has no library target, so there are no doctests to run." -ForegroundColor DarkGray
+                    Write-Host "[pg] doctests skipped: $scoped has no library with doctests, so there are none to run." -ForegroundColor DarkGray
                 }
             }
             if (-not $skipDoc) {
                 Write-Host "[pg] cargo $($docArgs -join ' ')  (doctests; nextest does not run them)" -ForegroundColor Cyan
                 $docInvoke = $invokeArgs.Clone()
                 $docInvoke['CmdArgs'] = $docArgs
+                $docBefore = Get-PgWriteBytes
                 $code = Invoke-ManagedProcess @docInvoke
+                if ($null -ne $docBefore) { Write-Host "[pg] doctest step wrote $(Format-PgBytes ((Get-PgWriteBytes) - $docBefore)) to disk, compiler output included; the doctest programs' own writes are in the test-process total" -ForegroundColor DarkGray }
             }
         }
     }

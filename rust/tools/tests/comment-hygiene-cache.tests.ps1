@@ -67,7 +67,18 @@ Test-CaseIsolated 'bootstrap refuses test selectors before compiling' {
 }
 
 # Resolved in the real store first, so the isolated case does not bootstrap a build into its temp store.
-$script:StampTestBinary = Resolve-HygieneTool
+$script:RealChecker = Resolve-HygieneTool
+$script:RepoKey = Get-HygieneInputFingerprint -RepoRoot (Resolve-Path "$PSScriptRoot/../../..").Path
+Test-Case 'the built checker answers with the stamp of the sources it was built from' {
+    Assert-True (Test-HygieneCurrent -Path $script:RealChecker -Fingerprint $script:RepoKey) $script:RealChecker
+}
+# Publishing only copies the file and asks it for its stamp, so on Linux a script stands in for the 14 MB program.
+$script:StampTestBinary = $script:RealChecker
+if ($IsLinux) {
+    $script:StampTestBinary = Join-Path (New-TestTempDir) 'pg-comment-hygiene'
+    [IO.File]::WriteAllText($script:StampTestBinary, "#!/bin/sh`necho $script:RepoKey`n")
+    & chmod +x $script:StampTestBinary
+}
 Test-CaseIsolated 'an executable with another source stamp is never published' {
     $binary = $script:StampTestBinary
     $root = New-TestTempDir -Prefix 'pg-hygiene-wrong-stamp'

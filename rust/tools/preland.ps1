@@ -337,6 +337,9 @@ $script:PrelandToolTestRoots = @(
 $script:PrelandToolTestCratePattern = '^rust/crates/[^/]+/(Cargo\.toml$|tests/)'
 # The slow release-*.tests.ps1 scripts test the standalone release.ps1, so only these paths need them.
 $script:PrelandReleaseToolTestPattern = '^rust/tools/(release\.ps1$|tests/(release-[^/]*|_release-fixture\.ps1|_test-harness\.ps1)$)'
+$script:PrelandReleaseToolTests = @('release-corpus-check.tests.ps1', 'release-lock-check.tests.ps1', 'release-prepare.tests.ps1', 'release-tag.tests.ps1')
+# The sources doctest-off reads: a change only there runs that script alone.
+$script:PrelandDoctestOffRoots = @('rust/crates/pg-ffi/src/')
 
 function Get-PrelandToolTestSelection {
     <#
@@ -354,11 +357,14 @@ function Get-PrelandToolTestSelection {
     $hit = Test-PrelandPathTrigger -ChangedPaths $ChangedPaths -Roots $script:PrelandToolTestRoots
     if (-not $hit) { $hit = @($ChangedPaths | Where-Object { $_ -match $script:PrelandToolTestCratePattern }) | Select-Object -First 1 }
     if (-not $hit) {
+        $source = Test-PrelandPathTrigger -ChangedPaths $ChangedPaths -Roots $script:PrelandDoctestOffRoots
+        $only = @($all | Where-Object { $_.Name -eq 'doctest-off.tests.ps1' })
+        if ($source -and $only.Count -gt 0) { return [PSCustomObject]@{ Run = $true; Files = $only; Reason = "changed: $source; only doctest-off reads it" } }
         return [PSCustomObject]@{ Run = $false; Files = @(); Reason = "no changed path a tool test reads (rust/tools/, .github/, root docs the scripts check, crate manifests and tests/); CI's Windows job runs them all" }
     }
     $releaseHit = @($ChangedPaths | Where-Object { $_ -match $script:PrelandReleaseToolTestPattern }) | Select-Object -First 1
     if ($releaseHit) { return [PSCustomObject]@{ Run = $true; Files = $all; Reason = "changed: $hit; release scripts included (changed: $releaseHit)" } }
-    $fast = @($all | Where-Object { $_.Name -notlike 'release-*' })
+    $fast = @($all | Where-Object { $_.Name -notin $script:PrelandReleaseToolTests })
     [PSCustomObject]@{ Run = $true; Files = $fast; Reason = "changed: $hit; $($all.Count - $fast.Count) slow release script(s) skipped (no release tooling changed)" }
 }
 
@@ -567,36 +573,50 @@ function Test-WasmSizePrereqs {
     return [PSCustomObject]@{ Ok = $true; Detail = '' }
 }
 
+function Get-PrelandDriverWriteProblem {
+    <# .DESCRIPTION Pure: why the writes of a measured child fail its step, or $null. -Expected is whether they should have been measured. #>
+    param([Parameter(Mandatory)][string]$Name, [bool]$Expected, [AllowNull()]$Written, [long]$Limit = $script:PrelandTestWriteLimitBytes)
+    if (-not $Expected) { return }
+    if ($null -eq $Written) { return "disk writes were not measured for $Name, which ran through the write runner." }
+    if ($Written -gt $Limit) { return "$Name and its children sent $(Format-PgBytes $Written) to disk, over the $(Format-PgBytes $Limit) limit for a test run." }
+}
+
 function Invoke-PrelandInTestTempRoot {
     <#
       .DESCRIPTION
       Runs one child process with its temp files under a per-run test temp root and prints what was written to disk.
       TMPDIR is set for that child only: the tool tests run in parallel runspaces that share this process's environment.
-      Returns { Result = { Lines; ExitCode }; Problem }; Problem is set when there was no RAM for the root (the child
-      did not run) or the cap was passed.
+      Returns { Result = { Lines; ExitCode }; Problem; Written }; Written is $null where writes are not measured. Problem is set when there was no RAM for the root (the child
+      did not run), the cap was passed, the child and its children sent more than -WriteLimit to disk, or their
+      writes should have been measured and were not.
     #>
-    param([Parameter(Mandatory)][string]$FilePath, [string[]]$ArgumentList = @())
+    param([Parameter(Mandatory)][string]$FilePath, [string[]]$ArgumentList = @(), [long]$WriteLimit = $script:PrelandTestWriteLimitBytes)
     $entered = Enter-PgRunTempRoot -LeaveProcessEnv
-    if ($entered.Blocker) { return [PSCustomObject]@{ Result = $null; Problem = $entered.Blocker.Message } }
+    if ($entered.Blocker) { return [PSCustomObject]@{ Result = $null; Problem = $entered.Blocker.Message; Written = $null } }
     $guard = if ($entered.InRam) { Start-PgTmpCapGuard -Root $entered.Root }
-    $before = Get-PgWriteBytes
+    $log = if ($entered.InRam -and (Test-Path -LiteralPath '/proc/self/io')) { Join-Path $entered.Root 'child-writes.tsv' }
+    $written = $null
     $state = $null
     try {
         $exe = $FilePath
         $argv = $ArgumentList
         if ($entered.Root) {
             $exe = 'env'
-            $argv = @("TMPDIR=$($entered.Root)", $FilePath) + $ArgumentList
+            $command = @($FilePath) + $ArgumentList
+            if ($log) { $command = Get-PrelandMeasuredCommand -Log $log -Command $command }
+            $argv = @("TMPDIR=$($entered.Root)") + $command
         }
         $lines = @(& $exe @argv 2>&1 | ForEach-Object { "$_" })
         $result = [PSCustomObject]@{ Lines = $lines; ExitCode = $LASTEXITCODE }
     } finally {
         $state = Stop-PgTmpCapGuard $guard
-        if ($null -ne $before) { Write-Host "[preland] preland and the children that ended during this step wrote $(Format-PgBytes ((Get-PgWriteBytes) - $before)) to disk, tool tests running alongside included$(if ($state) { "; temp root peak $(Format-PgBytes $state.Peak) in RAM" })" -ForegroundColor DarkGray }
+        if ($log) { $written = Read-PrelandMeasuredBytes -Log $log }
+        if ($null -ne $written) { Write-Host "[preland] the child and its children wrote $(Format-PgBytes $written) to disk$(if ($state) { "; temp root peak $(Format-PgBytes $state.Peak) in RAM" })" -ForegroundColor DarkGray }
         Remove-PgRunTempRoot -Root $entered.Root -PreviousTmpDir $entered.PreviousTmpDir
     }
     $problem = if ($state -and $state.Exceeded) { Get-PgCapMessage -Peak $state.Peak -Cap $state.Cap }
-    return [PSCustomObject]@{ Result = $result; Problem = $problem }
+    else { Get-PrelandDriverWriteProblem -Name (Split-Path -Leaf $FilePath) -Expected ([bool]$log) -Written $written -Limit $WriteLimit }
+    return [PSCustomObject]@{ Result = $result; Problem = $problem; Written = $written }
 }
 
 function Get-PrelandDriverVerdict {
@@ -607,7 +627,9 @@ function Get-PrelandDriverVerdict {
     #>
     param([Parameter(Mandatory)]$DriverRun, [string[]]$Known = @())
     if ($DriverRun.Problem) { return [PSCustomObject]@{ Ok = $false; Detail = $DriverRun.Problem } }
-    return Get-ConformanceDriverVerdict -Lines @($DriverRun.Result.Lines) -ExitCode $DriverRun.Result.ExitCode -Known $Known
+    $graded = Get-ConformanceDriverVerdict -Lines @($DriverRun.Result.Lines) -ExitCode $DriverRun.Result.ExitCode -Known $Known
+    $wrote = if ($null -ne $DriverRun.Written) { "wrote $(Format-PgBytes $DriverRun.Written) to disk" } else { 'disk writes not measured here' }
+    return [PSCustomObject]@{ Ok = $graded.Ok; Detail = "$($graded.Detail); $wrote" }
 }
 
 function Get-PrelandDriverFault {
@@ -621,6 +643,183 @@ function Get-PrelandDriverFault {
     # A Problem with no Result means the driver never started.
     $code = if ($DriverRun.Result) { $DriverRun.Result.ExitCode } else { $script:ExitCodeTestTmpRam }
     return Get-PrelandChildFault -ExitCode $code -Lines $lines
+}
+
+# What a whole tool-test pass, or the conformance driver, may send to disk before its step fails.
+$script:PrelandTestWriteLimitBytes = 2MB
+# Higher for the release scripts: they push in fixture repositories, and a git guard may write state to disk on each push.
+$script:PrelandReleaseTestWriteLimitBytes = 10MB
+
+function Get-PrelandMeasuredCommand {
+    <#
+      .DESCRIPTION
+      Pure: the bash arguments that run a command through test-write-runner.sh, which appends what it and its reaped
+      children sent to disk to -Log. The log variable is taken away from the command itself.
+    #>
+    param([Parameter(Mandatory)][string]$Log, [Parameter(Mandatory)][string[]]$Command)
+    return @("PANGLOSS_TEST_WRITE_LOG=$Log", 'bash', (Join-Path $PSScriptRoot 'test-write-runner.sh'), 'env', '-u', 'PANGLOSS_TEST_WRITE_LOG') + $Command
+}
+
+function Read-PrelandMeasuredBytes {
+    <# .DESCRIPTION The bytes in one Get-PrelandMeasuredCommand log, or $null when the runner logged nothing. #>
+    param([Parameter(Mandatory)][string]$Log)
+    if (-not (Test-Path -LiteralPath $Log)) { return $null }
+    $lines = [IO.File]::ReadAllLines($Log)
+    if ($lines.Count -eq 0) { return $null }
+    return (Get-PgTestWriteSummary -Lines $lines).Total
+}
+
+# The 8-way tool pass peaked at 17.5 MB of this.
+$script:PrelandToolTmpCapBytes = 96MB
+
+function Get-PrelandToolTestEnvironment {
+    <#
+      .DESCRIPTION
+      Pure: the NAME=value entries each tool test child gets through env. With the root in RAM the cache home moves
+      there too, because every pwsh start rewrites its startup profile under it; the checker store stays the real one,
+      so no test builds it again in RAM. -SccacheDir is passed on only when the machine sets one.
+    #>
+    param(
+        [AllowNull()][string]$Root, [bool]$InRam,
+        [string]$CacheHome = $(if ($env:XDG_CACHE_HOME) { $env:XDG_CACHE_HOME } else { Join-Path $HOME '.cache' }),
+        [string]$HygieneStore = $env:PANGLOSS_HYGIENE_STORE,
+        [string]$SccacheDir = $env:SCCACHE_DIR
+    )
+    if (-not $Root) { return }
+    "TMPDIR=$Root"
+    if (-not $InRam) { return }
+    "XDG_CACHE_HOME=$Root/cache"
+    "PANGLOSS_HYGIENE_STORE=$(if ($HygieneStore) { $HygieneStore } else { "$CacheHome/pangloss/comment-hygiene" })"
+    if ($SccacheDir) { "SCCACHE_DIR=$SccacheDir" }
+}
+
+function Get-PrelandSccacheDir {
+    <# .DESCRIPTION SCCACHE_DIR as a pg.ps1 run would see it: the caller's, else stile's build env, else $null. This process's environment is left as it was. #>
+    param([scriptblock]$StileRunner)
+    $names = 'SCCACHE_DIR', 'SCCACHE_CACHE_SIZE', 'SCCACHE_SERVER_PORT'
+    $saved = @{}
+    foreach ($name in $names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
+    try {
+        if ($StileRunner) { Import-StileSccacheEnv -StileRunner $StileRunner } else { Import-StileSccacheEnv }
+        return $env:SCCACHE_DIR
+    } catch {
+        Write-Host "[preland] tool-tests: stile gave no sccache folder: $_" -ForegroundColor Yellow
+    } finally {
+        foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+    }
+}
+
+function Start-PrelandToolTests {
+    <#
+      .DESCRIPTION
+      Starts the tool tests in parallel under one capped test temp root, giving each child process its environment:
+      preland's cargo steps run at the same time and keep theirs. Returns the state Complete-PrelandToolTests takes;
+      Problem is set, and nothing runs, when there is no RAM for the root.
+    #>
+    param(
+        [Parameter(Mandatory)][IO.FileInfo[]]$Files,
+        [int]$Throttle = 8,
+        [string]$RustRoot = '',
+        [long]$Cap = $(if ($env:PANGLOSS_TEST_TMP_CAP_MB) { Get-PgTmpCapBytes } else { $script:PrelandToolTmpCapBytes }),
+        [scriptblock]$ResolveChecker = { . (Join-Path $PSScriptRoot '_comment-hygiene-tool.ps1'); $null = Resolve-HygieneTool },
+        [string]$CacheHome = $(if ($env:XDG_CACHE_HOME) { $env:XDG_CACHE_HOME } else { Join-Path $HOME '.cache' }),
+        [scriptblock]$StileRunner
+    )
+    # Built here if it is missing: a tool test would otherwise build it with its temp files and stable path in RAM.
+    if (-not $IsWindows -and $RustRoot -and (Test-Path -LiteralPath (Join-Path $RustRoot 'crates/pg-comment-hygiene'))) {
+        try { & $ResolveChecker } catch { Write-Host "[preland] tool-tests: the comment checker could not be prepared: $_" -ForegroundColor Yellow }
+    }
+    $entered = Enter-PgRunTempRoot -LeaveProcessEnv -Cap $Cap
+    if ($entered.Blocker) { return [PSCustomObject]@{ Job = $null; Entered = $entered; Guard = $null; Problem = $entered.Blocker.Message } }
+    $guard = if ($entered.InRam) { Start-PgTmpCapGuard -Root $entered.Root -Cap $Cap }
+    $sccacheDir = if ($entered.InRam) { Get-PrelandSccacheDir -StileRunner $StileRunner }
+    if ($entered.InRam -and -not $sccacheDir) {
+        # sccache's default folder is under the cache home: a link keeps it on the real one without setting SCCACHE_DIR, which would override its config file.
+        New-Item -ItemType Directory -Force -Path (Join-Path $entered.Root 'cache'), (Join-Path $CacheHome 'sccache') | Out-Null
+        New-Item -ItemType SymbolicLink -Path (Join-Path $entered.Root 'cache/sccache') -Target (Join-Path $CacheHome 'sccache') | Out-Null
+    }
+    $childEnvironment = @(Get-PrelandToolTestEnvironment -Root $entered.Root -InRam $entered.InRam -CacheHome $CacheHome -SccacheDir $sccacheDir)
+    $measured = $entered.InRam -and (Test-Path -LiteralPath '/proc/self/io')
+    $logRoot = if ($measured) { $entered.Root }
+    $runner = Join-Path $PSScriptRoot 'test-write-runner.sh'
+    $job = $Files | ForEach-Object -ThrottleLimit $Throttle -AsJob -Parallel {
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        $childEnvironment = @($using:childEnvironment)
+        $command = @('pwsh', '-NoProfile', '-File', $_.FullName)
+        $log = $null
+        if ($using:logRoot) {
+            $log = Join-Path $using:logRoot "writes-$($_.Name).tsv"
+            $command = @("PANGLOSS_TEST_WRITE_LOG=$log", 'bash', $using:runner, 'env', '-u', 'PANGLOSS_TEST_WRITE_LOG') + $command
+        }
+        $out = if ($childEnvironment) { & env @childEnvironment @command 2>&1 | Out-String }
+        else { & pwsh -NoProfile -File $_.FullName 2>&1 | Out-String }
+        $code = $LASTEXITCODE
+        $written = $null
+        if ($log -and (Test-Path -LiteralPath $log)) {
+            foreach ($line in [IO.File]::ReadAllLines($log)) { if ($line -match '^(\d+)\t') { $written = [long]$Matches[1] } }
+        }
+        # Exit 0 with no summary line means the script stopped early.
+        if ($code -eq 0 -and $out -notmatch '(?m)^\d+ test\(s\), \d+ failed') { $out += "`n$($_.Name) exited 0 without its test summary line: it stopped early."; $code = 1 }
+        [PSCustomObject]@{ File = $_.Name; ExitCode = $code; Seconds = $sw.Elapsed.TotalSeconds; Written = $written; Output = $out }
+    }
+    # Named so that whoever waits for the scripts can tell this job from the cap guard's, which lives as long as they do.
+    $job.Name = 'preland-tool-tests'
+    return [PSCustomObject]@{ Job = $job; Entered = $entered; Guard = $guard; Measured = $measured; Problem = $null }
+}
+
+function Complete-PrelandToolTests {
+    <# .DESCRIPTION Waits for the scripts, removes the root, and returns { Results; CapProblem; RamProblem; Measured; Seconds }. #>
+    param([Parameter(Mandatory)]$Started)
+    if ($Started.Problem) { return [PSCustomObject]@{ Results = @(); CapProblem = $null; RamProblem = $Started.Problem; Measured = $false; Seconds = 0 } }
+    $state = $null
+    try {
+        $null = Wait-Job -Job $Started.Job
+        $seconds = ($Started.Job.PSEndTime - $Started.Job.PSBeginTime).TotalSeconds
+        $results = @(Receive-Job -Job $Started.Job -Wait -AutoRemoveJob)
+    } finally {
+        $state = Stop-PgTmpCapGuard $Started.Guard
+        if ($state) { Write-Host "[preland] tool-tests: temp root peak $(Format-PgBytes $state.Peak) in RAM, cap $(Format-PgBytes $state.Cap)" -ForegroundColor DarkGray }
+        Remove-PgRunTempRoot -Root $Started.Entered.Root -PreviousTmpDir $Started.Entered.PreviousTmpDir
+    }
+    $cap = if ($state -and $state.Exceeded) { Get-PgCapMessage -Peak $state.Peak -Cap $state.Cap }
+    return [PSCustomObject]@{ Results = $results; CapProblem = $cap; RamProblem = $null; Measured = $Started.Measured; Seconds = $seconds }
+}
+
+function Get-PrelandToolVerdict {
+    <#
+      .DESCRIPTION
+      Pure: the tool-tests row. No RAM for the temp root is KILLED; a passed cap is FAIL although the guard stopped
+      the scripts by killing them; so is a pass whose scripts together sent more than -WriteLimit to disk, or whose
+      writes could not be measured where they should have been. Returns { Status; Detail }.
+    #>
+    param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)][int]$Expected, [string]$PassDetail = '', [long]$WriteLimit = $script:PrelandTestWriteLimitBytes, [long]$ReleaseWriteLimit = $script:PrelandReleaseTestWriteLimitBytes)
+    $row = { param($status, $detail) [PSCustomObject]@{ Status = $status; Detail = $detail } }
+    if ($Run.RamProblem) { return & $row 'KILLED' $Run.RamProblem }
+    $results = @($Run.Results)
+    $failed = @($results | Where-Object { $_.ExitCode -ne 0 })
+    $names = ($failed | ForEach-Object File) -join ', '
+    if ($Run.CapProblem) { return & $row 'FAIL' "$($Run.CapProblem)$(if ($names) { " Stopped or failed: $names" })" }
+    if ($results.Count -ne $Expected) { return & $row 'FAIL' "only $($results.Count) of $Expected script(s) reported" }
+    if ($failed.Count -gt 0 -and @($failed | Where-Object { $_.ExitCode -ne 137 }).Count -eq 0) { return & $row 'KILLED' "killed by the memory limit (exit 137): $names" }
+    $total = [long]($results | Measure-Object Written -Sum).Sum
+    $over = @(if ($Run.Measured) {
+            $release = @($results | Where-Object { $_.File -in $script:PrelandReleaseToolTests })
+            $others = @($results | Where-Object { $_.File -notin $script:PrelandReleaseToolTests })
+            foreach ($group in @(@{ Name = 'tool tests'; Rows = $others; Limit = $WriteLimit }, @{ Name = 'release tool tests'; Rows = $release; Limit = $ReleaseWriteLimit })) {
+                $sum = [long]($group.Rows | Measure-Object Written -Sum).Sum
+                if ($sum -le $group.Limit) { continue }
+                $top = @($group.Rows | Sort-Object Written -Descending | Select-Object -First 3 | ForEach-Object { "$($_.File) $(Format-PgBytes $_.Written)" })
+                "$($group.Name) sent $(Format-PgBytes $sum) to disk, over the $(Format-PgBytes $group.Limit) limit; largest: $($top -join ', ')"
+            }
+        })
+    $writes = $over -join '; '
+    if ($failed.Count -gt 0) { return & $row 'FAIL' "$($failed.Count) of $($results.Count) failed: $names$(if ($writes) { "; also $writes" })" }
+    if ($writes) { return & $row 'FAIL' $writes }
+    $unmeasured = @($results | Where-Object { $Run.Measured -and $null -eq $_.Written } | ForEach-Object File)
+    if ($unmeasured.Count -gt 0) { return & $row 'FAIL' "disk writes were not measured for: $($unmeasured -join ', ')" }
+    $slowest = $results | Sort-Object Seconds -Descending | Select-Object -First 1
+    $wrote = if ($Run.Measured) { "; wrote $(Format-PgBytes $total) to disk" } else { '; disk writes not measured here' }
+    return & $row 'PASS' "$($results.Count) $PassDetail$wrote; slowest $($slowest.File) $([math]::Round($slowest.Seconds, 1))s"
 }
 
 function Get-KnownConformanceDivergences {
@@ -928,24 +1127,18 @@ if ($conformanceGate.Run -and -not $IsWindows) {
 
 # Tool tests take no build slot and touch no cargo state, so they overlap the cargo checks.
 $toolTestFiles = @($toolGate.Files)
-$toolSw = [Diagnostics.Stopwatch]::StartNew()
-$toolJob = $null
+$toolRun = $null
 $toolPassedAt = if ($toolGate.Run -and -not $Force) { Find-PrelandStepPass -TreeKey $treeKey -Check 'tool-tests' }
 if ($toolPassedAt) {
     Write-Host "[preland] tool-tests: reused, passed $toolPassedAt on this tree" -ForegroundColor Cyan
 } elseif ($toolGate.Run) {
-    $toolJob = $toolTestFiles | ForEach-Object -ThrottleLimit $ToolTestThrottle -AsJob -Parallel {
-        $sw = [Diagnostics.Stopwatch]::StartNew()
-        $out = & pwsh -NoProfile -File $_.FullName 2>&1 | Out-String
-        $code = $LASTEXITCODE
-        # Exit 0 with no summary line means the script stopped early.
-        if ($code -eq 0 -and $out -notmatch '(?m)^\d+ test\(s\), \d+ failed') { $out += "`n$($_.Name) exited 0 without its test summary line: it stopped early."; $code = 1 }
-        [PSCustomObject]@{ File = $_.Name; ExitCode = $code; Seconds = $sw.Elapsed.TotalSeconds; Output = $out }
-    }
-    Write-Host "[preland] tool-tests: $($toolTestFiles.Count) of $($toolTestAll.Count) script(s) started in parallel (throttle $ToolTestThrottle); $($toolGate.Reason)" -ForegroundColor Cyan
+    $toolRun = Start-PrelandToolTests -Files $toolTestFiles -Throttle $ToolTestThrottle -RustRoot $rustRoot
+    if ($toolRun.Problem) { Write-Host "[preland] tool-tests: not started: $($toolRun.Problem)" -ForegroundColor Red }
+    else { Write-Host "[preland] tool-tests: $($toolTestFiles.Count) of $($toolTestAll.Count) script(s) started in parallel (throttle $ToolTestThrottle); $($toolGate.Reason)" -ForegroundColor Cyan }
 } else {
     Write-Host "[preland] tool-tests: skipped; $($toolGate.Reason)" -ForegroundColor Cyan
 }
+$toolJob = if ($toolRun) { $toolRun.Job }
 
 # Both gated checks read conformance/; $pinCommit is the oracle build (the `machine` gitlink), matched to a prebuilt driver.
 $fixtureProblem = $null
@@ -1244,24 +1437,13 @@ function Add-ToolTestResult {
     } elseif ($toolPassedAt) {
         Add-Result 'tool-tests' 'PASS' 0 "reused: passed $toolPassedAt on this tree"
     } else {
-        $null = Wait-Job -Job $toolJob
-        $toolSeconds = if ($toolJob.PSEndTime) { ($toolJob.PSEndTime - $toolJob.PSBeginTime).TotalSeconds } else { $toolSw.Elapsed.TotalSeconds }
-        $toolResults = @(Receive-Job -Job $toolJob -Wait -AutoRemoveJob)
-        $toolFailed = @($toolResults | Where-Object { $_.ExitCode -ne 0 })
-        foreach ($f in $toolFailed) {
+        $run = Complete-PrelandToolTests -Started $toolRun
+        foreach ($f in @($run.Results | Where-Object { $_.ExitCode -ne 0 })) {
             Write-Host "=== FAILED tool test: $($f.File) (exit $($f.ExitCode)) ===" -ForegroundColor Red
             Write-Host $f.Output
         }
-        if ($toolResults.Count -ne $toolTestFiles.Count) {
-            Add-Result 'tool-tests' 'FAIL' $toolSeconds "only $($toolResults.Count) of $($toolTestFiles.Count) script(s) reported"
-        } elseif ($toolFailed.Count -gt 0 -and @($toolFailed | Where-Object { $_.ExitCode -ne 137 }).Count -eq 0) {
-            Add-Result 'tool-tests' 'KILLED' $toolSeconds "killed by the memory limit (exit 137): $(($toolFailed | ForEach-Object File) -join ', ')"
-        } elseif ($toolFailed.Count -gt 0) {
-            Add-Result 'tool-tests' 'FAIL' $toolSeconds "$($toolFailed.Count) of $($toolResults.Count) failed: $(($toolFailed | ForEach-Object File) -join ', ')"
-        } else {
-            $slowest = $toolResults | Sort-Object Seconds -Descending | Select-Object -First 1
-            Add-Result 'tool-tests' 'PASS' $toolSeconds "$($toolResults.Count) of $($toolTestAll.Count) script(s); $($toolGate.Reason); slowest $($slowest.File) $([math]::Round($slowest.Seconds, 1))s"
-        }
+        $verdict = Get-PrelandToolVerdict -Run $run -Expected $toolTestFiles.Count -PassDetail "of $($toolTestAll.Count) script(s); $($toolGate.Reason)"
+        Add-Result 'tool-tests' $verdict.Status $run.Seconds $verdict.Detail
     }
 }
 

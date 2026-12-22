@@ -220,4 +220,12 @@ Test-Case 'a conformance driver that passes the temp cap fails the step whatever
     } finally { $env:PANGLOSS_TEST_TMP_CAP_MB = $old; $env:PANGLOSS_RUN_TMP = $oldOff; $env:PG_KEEP_TEST_TEMP = $oldKeep; $env:CI = $oldCi }
 }
 
+Test-Case 'the stale sweep removes a dead process''s run and sccache-test folders and keeps a live one''s' -LinuxOnly 'reads /proc' {
+    $parent = New-TestTempDir
+    $dead = 999999999
+    foreach ($name in "pg-run-$dead-aaaaaaaa", "pg-scc-$dead-bbbbbbbb", "pg-run-$PID-cccccccc", 'pg-other') { New-Item -ItemType Directory -Path (Join-Path $parent $name) | Out-Null }
+    Remove-StalePgRunTempRoots -Parent $parent
+    Assert-Equal "pg-other pg-run-$PID-cccccccc" ((Get-ChildItem -LiteralPath $parent -Directory | Sort-Object Name).Name -join ' ')
+}
+
 Write-TestSummary
