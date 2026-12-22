@@ -2020,7 +2020,14 @@ export interface ParseAnswer {
         wordRange: [number, number] | null;
       }[];
     };
-    morphs: {}[];
+    morphs: {
+      form: string | null;
+      guessedString: string | null;
+      inflType: string | null;
+      msa: string | null;
+      overridesEntry?: string;
+      suppliedEntry?: string;
+    }[];
   }[];
   /**
    * The cold command's exit code; always 0, a stopped word is a result.

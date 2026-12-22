@@ -777,12 +777,12 @@ fn rich_morph(ctx: &RichCtx<'_>, morph: &pg_parse::ParseMorph) -> Value {
         } else {
             "grammar-local"
         }
-    } else if morph.guessed_string.is_some() {
+    } else if morph.guessed_string.is_some() || morph.supplied_entry.is_some() {
         "synthetic"
     } else {
         "unknown"
     };
-    json!({
+    let mut value = json!({
         "identity": {
             "formId": morph.form,
             "entryId": entry_id,
@@ -798,7 +798,16 @@ fn rich_morph(ctx: &RichCtx<'_>, morph: &pg_parse::ParseMorph) -> Value {
         "features": features_value,
         "inflectionClass": infl_value,
         "guessedString": morph.guessed_string,
-    })
+    });
+    for (key, id) in [
+        ("suppliedEntry", &morph.supplied_entry),
+        ("overridesEntry", &morph.overrides_entry),
+    ] {
+        if let Some(id) = id {
+            value["identity"][key] = json!(id);
+        }
+    }
+    value
 }
 
 fn attempted_morphs(grammar: &Grammar, ctx: &RichCtx<'_>, word: &Word) -> Vec<Value> {
@@ -839,6 +848,8 @@ fn attempted_morphs(grammar: &Grammar, ctx: &RichCtx<'_>, word: &Word) -> Vec<Va
                     msa: source_msa.clone(),
                     infl_type: source_infl_type.clone(),
                     guessed_string: guessed_string.clone(),
+                    supplied_entry: None,
+                    overrides_entry: None,
                 });
                 ctx.memo.borrow_mut().insert(key, value.clone());
                 value

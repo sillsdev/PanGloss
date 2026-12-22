@@ -16,9 +16,9 @@ Every nonblank input case receives one row, in input order, including repeated s
 {"schema":"pangloss.parse-analysis","schemaVersion":1,"index":0,"word":"example","elapsedMs":12,"capped":false,"timedOut":false,"invalidShape":false,"analyses":[{"morphs":[{"form":"11111111-1111-1111-1111-111111111111","msa":"22222222-2222-2222-2222-222222222222","inflType":null,"guessedString":null}]}],"unavailable":[]}
 ```
 
-All fields are required. Consumers reject unknown members, duplicate JSON properties, unknown schemas, invalid GUIDs, missing cases, and mismatched indices or words.
+All fields are required (serve `parse` adds two optional morph members, described under "Supplied roots"; a batch row never has them). Consumers reject unknown members, duplicate JSON properties, unknown schemas, invalid GUIDs, missing cases, and mismatched indices or words.
 
-The row schema is [pangloss-parse-analysis.schema.json](pangloss-parse-analysis.schema.json). Duplicate properties and cross-row case alignment require validation beyond JSON Schema.
+The row schema is [pangloss-parse-analysis.schema.json](pangloss-parse-analysis.schema.json). It describes batch rows only, which never hold a supplied root, so it keeps `form` and `msa` required GUIDs; serve answers are described by [pangloss-service.schema.json](formats/pangloss-service.schema.json). Duplicate properties and cross-row case alignment require validation beyond JSON Schema.
 
 | Field | Meaning |
 | --- | --- |
@@ -42,7 +42,24 @@ This shape follows FieldWorks `ParseAnalysis` / `ParseMorph` and the morphology 
 
 Projection follows `HCParser.GetMorphs`: omit synthetic null-affixes, retain circumfix halves, suppress repeated ordinary annotations for one morpheme, and place infixes before the preceding output morph. Source metadata is preserved during `.fwdata` compilation. XML-authored IDs do not establish FieldWorks provenance, even when GUID-shaped, so direct XML inputs remain explicitly unavailable in this profile.
 
-Runtime fabricated roots without authored Form/MSA identities are unavailable. Guessed text cannot create or replace those identities. The wire supports conditional guessed text when authoritative source references exist; it does not promise that every parser result can currently be projected.
+A runtime root with no authored Form/MSA identity and no supplied entry (a guessed root whose pattern has none) is unavailable. Guessed text cannot create or replace those identities. The wire supports conditional guessed text when authoritative source references exist; it does not promise that every parser result can currently be projected.
+
+## Supplied roots
+
+After the serve op `lexicon`, `parse` with `analyses: true` projects a word built on a supplied stem. The root is one morph with no authored identity:
+
+```json
+{"form":null,"msa":null,"inflType":null,"guessedString":null,"suppliedEntry":"pgl_..."}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `suppliedEntry` | The entry's id, the one `lexiconSearch` returns. Present only on a supplied root; `form` and `msa` are then `null`, and only then. |
+| `overridesEntry` | The source LexEntry guid of the official entry a supplied override replaces. Present only on an override, and only when the grammar was compiled from a FieldWorks project; an XML id is not a source identity and is left out. |
+
+Affixes keep their own `form` and `msa`, and morph order, circumfix halves, infix placement and repeats follow the rules above. A compound gives each supplied root its own morph. When a reading holds several supplied roots whose records cannot be paired one to one, it is listed under `unavailable` with `analysis does not say which morph is which supplied root`. `batch` takes no lexicon, so its rows never hold these members.
+
+**Older strict clients.** A reader that rejects unknown members, or requires GUID `form` and `msa`, rejects a reading of a supplied root. It meets one only if it sends `lexicon` and asks for `analyses`; before, that word answered an empty `analyses` with a diagnostic under `unavailable`.
 
 ## Morph spans (opt-in)
 

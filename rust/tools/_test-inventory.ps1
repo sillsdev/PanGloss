@@ -441,6 +441,7 @@ function Get-TestSourceCrateSpecs {
             'segment.rs'
             'stems.rs'
             'stems_rank.rs'
+            'supplied_readings.rs'
             'suggest.rs'
             'suggest_marks.rs'
             'suggest_order_golden.rs'

@@ -654,12 +654,25 @@ fn analyses_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     });
     let spans = json!({"type": "array", "items": span});
     let rule = json!({"anyOf": [{"type": "object"}, {"type": "null"}]});
+    let id = json!({"type": ["string", "null"]});
+    let morph = json!({
+        "type": "object",
+        "properties": {
+            "form": id,
+            "msa": id,
+            "inflType": id,
+            "guessedString": id,
+            "suppliedEntry": {"type": "string"},
+            "overridesEntry": {"type": "string"}
+        },
+        "required": ["form", "msa", "inflType", "guessedString"]
+    });
     schemars::json_schema!({
         "type": "array",
         "items": {
             "type": "object",
             "properties": {
-                "morphs": {"type": "array", "items": {"type": "object"}},
+                "morphs": {"type": "array", "items": morph},
                 "morphSpans": {"anyOf": [{"type": "null"}, {
                     "type": "object",
                     "properties": {

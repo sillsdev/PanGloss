@@ -3,6 +3,8 @@ use crate::{AnalysisProvenance, MorphOccurrence};
 use pg_featstruct::FeatureStruct;
 use pg_grammar_model::model::{MorphemeInfo, MprSet, SourceMorphPlacement, StratumId};
 
+mod supplied;
+
 fn grammar(msa: Option<&str>, infl_type: Option<&str>, forms: Vec<Vec<Option<&str>>>) -> Grammar {
     const XML: &str = r#"<HermitCrabInput><Language>
           <Name>ParseMorphProjection</Name>

@@ -25,7 +25,10 @@ to inspect one parse offline without reopening the project:
   `msa`, `slot`, `features`, `inflectionClass`, and `guessedString`. Snapshot-backed display
   values carry their writing system and source ID. MSA data retains derivational from/to
   categories, features, classes, all slots, and clitic attachment data. XML and incomplete source
-  metadata leave unavailable fields null or marked `source-id-only`.
+  metadata leave unavailable fields null or marked `source-id-only`. A root supplied by `lexicon`
+  has null source ids, `quality: "synthetic"` and, in `identity` only, `suppliedEntry` (and
+  `overridesEntry` for an override of a FieldWorks entry), as in "Supplied roots" of
+  `parse-analysis-format.md`.
 - Each trace node retains the v1 `type`, `source`, `subrule`, shape, failure reason, and children,
   then adds `sourceIdentity`, `outcome`, `attemptedMorphs`, and `failureContext`. `attemptedMorphs`
   are snapshots of that node's own input/output `Word.morphs`; they are not joined to a result
