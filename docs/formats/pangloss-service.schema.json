@@ -4276,6 +4276,44 @@
               },
               "morphs": {
                 "items": {
+                  "properties": {
+                    "form": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "guessedString": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "inflType": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "msa": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "overridesEntry": {
+                      "type": "string"
+                    },
+                    "suppliedEntry": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "form",
+                    "msa",
+                    "inflType",
+                    "guessedString"
+                  ],
                   "type": "object"
                 },
                 "type": "array"

@@ -3,7 +3,7 @@
 //! Dense compiler ids are accepted only as lookup handles. Every emitted source identity must come
 //! from grammar metadata, and circumfix halves must have two independently ordered occurrences.
 
-use crate::WordAnalysis;
+use crate::{MorphOccurrence, RootAuthority, SuppliedRoot, WordAnalysis};
 use pg_grammar_model::model::{Grammar, MorphemeId, SourceMorphPlacement};
 use serde::{Deserialize, Serialize};
 
@@ -23,14 +23,20 @@ pub struct ParseAnalysis {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ParseMorph {
-    /// The source MoForm GUID, not a rendered surface string.
+    /// The source MoForm GUID, not a rendered surface string; `None` for a supplied root.
     pub form: Option<String>,
-    /// The source MSA GUID. A projected morph always has an authored identity.
+    /// The source MSA GUID; `None` only for a supplied root.
     pub msa: Option<String>,
     /// The source LexEntryInflType GUID when this morph is variant-specific.
     pub infl_type: Option<String>,
     /// The exact fabricated-root string for a guessed morph.
     pub guessed_string: Option<String>,
+    /// The `pgl_...` entry id of a supplied root, as `lexiconSearch` returns it; absent on every other morph.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supplied_entry: Option<String>,
+    /// The source LexEntry GUID of the official entry a supplied override replaces, when the grammar carries one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overrides_entry: Option<String>,
 }
 
 /// Why a confirmed analysis cannot be represented with authoritative source identities.
@@ -62,6 +68,7 @@ pub enum ParseProjectionError {
     },
     GuessedStringUnavailable,
     UnsupportedRuntimeRoot,
+    AmbiguousSuppliedRoot,
     NonCanonicalSourceGuid {
         kind: &'static str,
         ordinal: u32,
@@ -107,6 +114,10 @@ impl std::fmt::Display for ParseProjectionError {
             Self::UnsupportedRuntimeRoot => write!(
                 f,
                 "runtime root has no authored MoForm or MSA identity"
+            ),
+            Self::AmbiguousSuppliedRoot => write!(
+                f,
+                "analysis does not say which morph is which supplied root"
             ),
             Self::NonCanonicalSourceGuid {
                 kind,
@@ -163,6 +174,69 @@ fn require_guid(
     }
 }
 
+fn is_runtime(occurrence: &MorphOccurrence) -> bool {
+    occurrence.morpheme_id == MorphemeId::GUESSED.0 || occurrence.allomorph_id == u32::MAX
+}
+
+/// The official entry an override replaces, only when the grammar's compiler gave it a FieldWorks identity.
+fn overridden_entry(grammar: &Grammar, root: &SuppliedRoot) -> Option<String> {
+    let RootAuthority::SuppliedOverride { official_entry_id } = &root.authority else {
+        return None;
+    };
+    grammar
+        .entries
+        .iter()
+        .filter(|entry| entry.authored_id.eq_ignore_ascii_case(official_entry_id))
+        .filter_map(|entry| grammar.morphemes.get(entry.morpheme.0 as usize))
+        .find_map(|info| info.owner.as_ref())
+        .map(|owner| owner.entry_guid.clone())
+        .filter(|guid| is_canonical_guid(guid))
+}
+
+/// The morphs of the supplied roots behind the runtime records from `first` on; `roots` has one item per runtime morpheme, in morph order.
+fn supplied_events(
+    grammar: &Grammar,
+    occurrences: &[MorphOccurrence],
+    first: usize,
+    roots: &[Option<&SuppliedRoot>],
+) -> Result<Vec<Event>, ParseProjectionError> {
+    let runtime: Vec<usize> = (first..occurrences.len())
+        .filter(|&i| is_runtime(&occurrences[i]))
+        .collect();
+    let supplied: Vec<&SuppliedRoot> = roots.iter().flatten().copied().collect();
+    // One root owns every runtime record; several can be told apart only when each has exactly one.
+    if supplied.len() != roots.len() || (supplied.len() > 1 && supplied.len() != runtime.len()) {
+        return Err(ParseProjectionError::AmbiguousSuppliedRoot);
+    }
+    let own_sets: Vec<Vec<usize>> = if supplied.len() == 1 {
+        vec![runtime]
+    } else {
+        runtime.into_iter().map(|i| vec![i]).collect()
+    };
+    Ok(supplied
+        .into_iter()
+        .zip(own_sets)
+        .map(|(root, own)| {
+            let morph = ParseMorph {
+                form: None,
+                msa: None,
+                infl_type: None,
+                guessed_string: None,
+                supplied_entry: Some(root.entry_id.clone()),
+                overrides_entry: overridden_entry(grammar, root),
+            };
+            (
+                occurrences[own[0]].order,
+                own[0],
+                SourceMorphPlacement::Append,
+                morph,
+                MorphemeId::GUESSED.0,
+                own,
+            )
+        })
+        .collect())
+}
+
 /// Projects one parser result into source GUIDs while preserving annotation order.
 pub fn project_parse_analysis(
     analysis: &WordAnalysis,
@@ -207,13 +281,30 @@ pub fn project_parse_analysis_with_morphemes(
     let mut used = vec![false; occurrences.len()];
     let mut events: Vec<Event> = Vec::new();
     let mut ordinary_morphemes = Vec::new();
+    // The supplied payload of each runtime morpheme, in morph order; `None` for a guessed one.
+    let runtime_roots: Vec<Option<&SuppliedRoot>> = analysis
+        .morpheme_ids
+        .iter()
+        .enumerate()
+        .filter(|(_, id)| **id == MorphemeId::GUESSED.0)
+        .map(|(i, _)| analysis.morpheme_roots.get(i).and_then(Option::as_ref))
+        .collect();
 
     for i in 0..occurrences.len() {
         if used[i] {
             continue;
         }
         let occurrence = &occurrences[i];
-        if occurrence.morpheme_id == MorphemeId::GUESSED.0 || occurrence.allomorph_id == u32::MAX {
+        if is_runtime(occurrence) && runtime_roots.iter().any(Option::is_some) {
+            for event in supplied_events(grammar, &occurrences, i, &runtime_roots)? {
+                for &j in &event.5 {
+                    used[j] = true;
+                }
+                events.push(event);
+            }
+            continue;
+        }
+        if is_runtime(occurrence) {
             // FieldWorks reports a guess as its pattern's MoForm and MSA plus the matched text.
             let pattern = analysis
                 .guessed_pattern
@@ -271,6 +362,8 @@ pub fn project_parse_analysis_with_morphemes(
                     msa: Some(msa),
                     infl_type,
                     guessed_string: Some(guessed_string),
+                    supplied_entry: None,
+                    overrides_entry: None,
                 },
                 occurrence.morpheme_id,
                 vec![i],
@@ -368,6 +461,8 @@ pub fn project_parse_analysis_with_morphemes(
                         msa: Some(msa),
                         infl_type,
                         guessed_string: None,
+                        supplied_entry: None,
+                        overrides_entry: None,
                     },
                     occurrence.morpheme_id,
                     own,
@@ -413,6 +508,8 @@ pub fn project_parse_analysis_with_morphemes(
                         msa: Some(msa.clone()),
                         infl_type: infl_type.clone(),
                         guessed_string: None,
+                        supplied_entry: None,
+                        overrides_entry: None,
                     },
                     occurrence.morpheme_id,
                     vec![i],
@@ -426,6 +523,8 @@ pub fn project_parse_analysis_with_morphemes(
                         msa: Some(msa),
                         infl_type,
                         guessed_string: None,
+                        supplied_entry: None,
+                        overrides_entry: None,
                     },
                     occurrence.morpheme_id,
                     vec![j],
