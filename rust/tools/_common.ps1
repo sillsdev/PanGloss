@@ -912,11 +912,13 @@ function Get-ClippyInvocation {
         [bool]$DebugProfile = $false,
         [string]$TestTarget = '',
         [string[]]$ExtraArgs = @(),
-        [string[]]$ExamplePackages = @()
+        [string[]]$ExamplePackages = @(),
+        [string]$ProfileName = ''
     )
     $cargoArgs = @('clippy', '--all-targets')
     if (-not $DebugProfile) {
-        $cargoArgs += @('--profile', $(if ($script:TestOptProfile) { $script:TestOptProfile } else { 'pg-test-opt' }))
+        if (-not $ProfileName) { $ProfileName = if ($script:TestOptProfile) { $script:TestOptProfile } else { 'pg-test-opt' } }
+        $cargoArgs += @('--profile', $ProfileName)
     }
     if (-not $PSBoundParameters.ContainsKey('ExamplePackages')) { $ExamplePackages = @(Get-ExampleFeaturePackages -DefaultOnly:(-not $Package -and $ExtraArgs -notcontains '--workspace')) }
     $features = @($ExamplePackages | Where-Object { -not $Package -or $_ -eq $Package } | ForEach-Object { "$_/examples" })

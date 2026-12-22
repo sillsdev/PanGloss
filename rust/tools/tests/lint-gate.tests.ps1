@@ -105,4 +105,11 @@ Test-Case 'an un-narrowed check runs the CI feature-set clippy and preland runs 
     Assert-True ($preland -match 'ci-doc-gate\.sh') 'preland must run the script CI runs'
 }
 
+Test-Case 'a named profile wins over the mode''s profile, and -Mode build lints in the test profile' {
+    $lint = @(Get-ClippyInvocation -ProfileName 'pg-test-local' -ExamplePackages @())
+    Assert-Equal 'pg-test-local' $lint[([array]::IndexOf($lint, '--profile') + 1)]
+    Assert-True ($pgScript -match "\`$lintProfile = if \(\`$Mode -eq 'build'\) \{ \(Get-PgTestProfile -Mode 'check'") 'build mode must lint in the profile check uses'
+    Assert-True ($pgScript -match '-ProfileName \$lintProfile ') 'the lint gate must be given that profile'
+}
+
 Write-TestSummary
