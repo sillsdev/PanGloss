@@ -24,7 +24,9 @@ use super::query_summary::summary_json;
 #[cfg(feature = "screen")]
 use super::StageStatus;
 use super::{Answerer, ScreenSession};
+use crate::non_word_rules::NonWordRuleId;
 use crate::UnsegmentableAt;
+use pg_analyzer::CaseForm;
 
 /// One wordform to answer.
 #[derive(Debug, Clone)]
@@ -79,6 +81,12 @@ pub struct ScreenRow {
         schemars(with = "Option<BTreeMap<String, String>>")
     )]
     pub query_reasons: Option<RowReasons>,
+    /// With a request's `casePolicy`, on a row that is not ruled out: which form of the word the row's answer is from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub form: Option<CaseForm>,
+    /// For `ignored`: the non-word rule id that matched.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule_id: Option<NonWordRuleId>,
 }
 
 /// Rows and tokens per outcome, and how often each reason code was given.
@@ -94,7 +102,7 @@ pub struct Tally {
 }
 
 impl Tally {
-    fn add(&mut self, verdict: Verdict, reason: Option<&str>, count: u64) {
+    pub(super) fn add(&mut self, verdict: Verdict, reason: Option<&str>, count: u64) {
         let slot = verdict as usize;
         self.rows[slot] += 1;
         self.tokens[slot] = self.tokens[slot].saturating_add(count);
@@ -369,7 +377,7 @@ impl ScreenSession {
 /// Words a worker takes at a time: small enough to balance a skewed list, large enough that the counter is not contended.
 const BLOCK: usize = 32;
 
-type Answer = (Verdict, Option<String>, Option<UnsegmentableAt>);
+pub(super) type Answer = (Verdict, Option<String>, Option<UnsegmentableAt>);
 
 /// An answer and the screen steps its word used.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -508,7 +516,7 @@ impl ScreenSession {
     }
 }
 
-fn plain_row_of(
+pub(super) fn plain_row_of(
     word: &Word,
     verdict: Verdict,
     reason: Option<String>,
@@ -524,12 +532,14 @@ fn plain_row_of(
         uses: Vec::new(),
         affected: None,
         query_reasons: None,
+        form: None,
+        rule_id: None,
     }
 }
 
 #[cfg(feature = "screen")]
 #[allow(clippy::too_many_arguments)]
-fn row_of(
+pub(super) fn row_of(
     word: &Word,
     verdict: Verdict,
     reason: Option<String>,

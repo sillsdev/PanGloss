@@ -25,9 +25,10 @@ One line per non-blank input line, in input order, to `--out` (stdout when absen
 | `type` | `screen-row` |
 | `index` | 0-based input line, blank lines counted |
 | `wordform` | the input wordform, exactly as written |
-| `outcome` | `yes` (the FST accepts), `no` (it rejects) or `undecided` |
+| `outcome` | `yes` (the FST accepts), `no` (it rejects) or `undecided`; the serve op with a `casePolicy` also answers `ignored` for a non-word |
 | `reason` | `undecided`: a stable code; `no`: `shape.invalid` when the character table cannot segment the wordform, otherwise absent |
 | `unsegmentableAt` | `{charIndex, offset}` in `wordform` as written when `reason` is `shape.invalid`, otherwise absent |
+| `form`, `ruleId` | serve op with a `casePolicy` only: see [serve-protocol.md](serve-protocol.md), "Op `screen`" |
 
 A wordform whose characters the grammar's character table cannot segment is `no`, as the parser
 rejects it; the row carries `reason: "shape.invalid"` and `unsegmentableAt` (`charIndex` counts scalar values from 0, `offset` is UTF-8 bytes), and the summary counts these in `noByReason` and `noTokensByReason`. A grammar the cascade cannot model, or cannot build within its budgets, gives one

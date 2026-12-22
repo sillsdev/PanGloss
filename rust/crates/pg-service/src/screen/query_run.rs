@@ -36,6 +36,8 @@ pub(super) enum Cell {
 pub(super) enum Cells {
     Answers(Vec<Option<QueryAnswer>>),
     All(Cell, Option<u32>),
+    /// Each row's answer after its case variants were put together.
+    Merged(Vec<(Cell, Option<u32>)>),
 }
 
 /// The answers of one query over every input row, in input order.
@@ -73,6 +75,7 @@ impl QueryRun {
                 QueryAnswer::Undecided(reason) => (Cell::Undecided, Some(reason.code())),
             },
             Cells::All(cell, reason) => (*cell, reason.map(|id| reasons.code(id))),
+            Cells::Merged(rows) => (rows[row].0, rows[row].1.map(|id| reasons.code(id))),
         }
     }
 

@@ -1,0 +1,266 @@
+//! `screen` with a `casePolicy` against `check` under the same policy (#1526).
+
+use std::sync::Arc;
+
+use pg_conformance_fixtures::{discover_scoped, ConformanceScope};
+use pg_parse::EngineConfig;
+use serde_json::{json, Value};
+
+use crate::screen::ANSWERED;
+use crate::{CallCtx, CancelToken, GrammarSource, LoadReport, Session};
+
+/// Roots `kat` over the letters `a`, `t`, `k`: a capital does not segment, so only the lowercase form can answer it.
+const ROOTS: &str = include_str!("../../tests/data/screen-guess-roots-grammar.xml");
+
+fn session_of(grammar: pg_grammar::model::Grammar) -> Session {
+    Session::open(
+        Arc::new(grammar),
+        GrammarSource {
+            semantic_hash: "ab".repeat(32),
+            writing_system_digest: None,
+        },
+        EngineConfig::cli().with_guess(Some(false)),
+        LoadReport::default(),
+    )
+}
+
+fn roots() -> Session {
+    session_of(pg_grammar::load(ROOTS).expect("fixture grammar loads"))
+}
+
+fn line(session: &Session, request: &Value) -> String {
+    let cancel = CancelToken::new();
+    let response = crate::handle_line(
+        session,
+        &request.to_string(),
+        &CallCtx {
+            cancel: &cancel,
+            marks: None,
+        },
+    );
+    serde_json::to_string(&response).expect("a response serializes")
+}
+
+fn ask(session: &Session, request: Value) -> Value {
+    let answer: Value = serde_json::from_str(&line(session, &request)).unwrap();
+    assert_eq!(answer["type"], "result", "{request}: {answer}");
+    answer
+}
+
+fn set_policy(session: &Session, body: &str) {
+    ask(
+        session,
+        json!({"op": "textPolicy", "id": "p", "document": format!("format = \"pangloss-text-policy/v1\"\n{body}")}),
+    );
+}
+
+/// How many wordforms the screen was asked about while answering `request`.
+fn screened(session: &Session, request: Value) -> usize {
+    ANSWERED.with(|count| count.set(0));
+    ask(session, request);
+    ANSWERED.with(std::cell::Cell::get)
+}
+
+fn screen(words: &[&str]) -> Value {
+    json!({"op": "screen", "id": "s", "words": words})
+}
+
+fn screen_as(words: &[&str], policy: &str) -> Value {
+    json!({"op": "screen", "id": "s", "words": words, "casePolicy": policy})
+}
+
+#[test]
+fn without_a_case_policy_the_answer_is_what_it_was() {
+    let session = roots();
+    set_policy(&session, "[non_word_rules]\ndigit_mixed = true\n");
+    let answer = ask(&session, screen(&["kat", "Kat", "123"]));
+    assert_eq!(answer["counts"], json!({"yes": 1, "no": 2, "undecided": 0}));
+    assert_eq!(
+        answer["rows"],
+        json!([
+            {"type": "screen-row", "index": 0, "wordform": "kat", "outcome": "yes"},
+            {"type": "screen-row", "index": 1, "wordform": "Kat", "outcome": "no", "reason": "shape.invalid", "unsegmentableAt": {"charIndex": 0, "offset": 0}},
+            {"type": "screen-row", "index": 2, "wordform": "123", "outcome": "no", "reason": "shape.invalid", "unsegmentableAt": {"charIndex": 0, "offset": 0}},
+        ])
+    );
+}
+
+#[test]
+fn a_case_policy_answers_a_capitalised_word_and_a_non_word_as_check_does() {
+    let session = roots();
+    let answer = ask(
+        &session,
+        screen_as(&["Kat", "123", "kat", "Tak"], "written-then-lower"),
+    );
+    assert_eq!(
+        answer["counts"],
+        json!({"yes": 2, "no": 1, "undecided": 0, "ignored": 1})
+    );
+    assert_eq!(
+        answer["rows"],
+        json!([
+            {"type": "screen-row", "index": 0, "wordform": "Kat", "outcome": "yes", "form": "lowercase"},
+            {"type": "screen-row", "index": 1, "wordform": "123", "outcome": "ignored", "ruleId": "policy.no-letter"},
+            {"type": "screen-row", "index": 2, "wordform": "kat", "outcome": "yes", "form": "written"},
+            {"type": "screen-row", "index": 3, "wordform": "Tak", "outcome": "no"},
+        ])
+    );
+    let exact = ask(&session, screen_as(&["Kat"], "exact"));
+    assert_eq!(exact["rows"][0]["outcome"], "no", "{exact}");
+}
+
+#[test]
+fn a_query_match_on_the_lowercase_form_counts_and_says_so() {
+    let session = roots();
+    let mut request = screen_as(&["Kat", "kat", "Tak", "123"], "written-then-lower");
+    request["queries"] = json!([{"name": "q", "objects": [{"kind": "root", "id": "le1"}]}]);
+    let answer = ask(&session, request);
+    let rows = answer["rows"].as_array().unwrap();
+    assert_eq!(rows[0]["affected"], "maybe", "{answer}");
+    assert_eq!(rows[0]["uses"], json!(["q"]));
+    assert_eq!(rows[0]["form"], "lowercase");
+    assert_eq!(rows[1]["form"], "written");
+    assert_eq!(rows[2]["affected"], "no");
+    assert!(rows[2].get("form").is_none(), "{answer}");
+    assert_eq!(rows[3]["affected"], "ignored");
+    assert_eq!(
+        answer["queries"]["q"]["counts"],
+        json!({"maybe": 2, "no": 1, "undecided": 0})
+    );
+}
+
+#[test]
+fn the_screen_is_asked_again_only_for_a_word_the_written_form_does_not_settle() {
+    let session = roots();
+    let words = ["kat", "Kat", "tak", "123"];
+    assert_eq!(screened(&session, screen(&words)), 4);
+    // `Kat` is asked twice; `tak` has no other form; the non-word is not asked.
+    assert_eq!(
+        screened(&session, screen_as(&words, "written-then-lower")),
+        4
+    );
+    assert_eq!(screened(&session, screen_as(&words, "exact")), 3);
+    assert_eq!(
+        screened(&session, screen_as(&["kat"], "written-then-lower")),
+        1
+    );
+}
+
+#[test]
+fn a_stopped_run_never_answers_no_for_a_word_whose_lowercase_form_was_not_asked() {
+    let session = roots();
+    let mut request = screen_as(&["Kat", "kat"], "written-then-lower");
+    request["maxWork"] = json!(1);
+    let answer = ask(&session, request);
+    assert_eq!(answer["stopReason"], "work_limit", "{answer}");
+    assert_eq!(answer["rows"], json!([]), "{answer}");
+    let mut request = screen_as(&["kat", "123", "Kat", "123"], "written-then-lower");
+    request["maxWork"] = json!(1);
+    let answer = ask(&session, request);
+    let indexes: Vec<u64> = answer["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["index"].as_u64().unwrap())
+        .collect();
+    assert_eq!(indexes, [0, 1], "{answer}");
+}
+
+fn capitalised(word: &str) -> String {
+    let mut chars = word.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
+/// No public conformance grammar has a word `check` accepts and `screen` rules out under the same policy.
+#[test]
+fn screen_never_says_no_to_a_word_check_accepts_under_the_same_policy() {
+    const POLICIES: [(&str, &str); 4] = [
+        ("", "written-then-lower"),
+        ("", "exact"),
+        (
+            "[normalization]\ncase_policy = \"title-case\"\ncase_locale = \"tr\"\n",
+            "written-then-lower",
+        ),
+        (
+            "[non_word_rules]\nall_caps = true\ndigit_mixed = true\n",
+            "written-then-lower",
+        ),
+    ];
+    let mut grammars = 0;
+    let mut accepted = 0;
+    let mut rescued = 0;
+    for fixture in discover_scoped(ConformanceScope::All) {
+        let yaml = fixture.load_words_yaml();
+        if yaml.expect_crash || yaml.budget_ms.is_some() {
+            continue;
+        }
+        let session = session_of(fixture.load_grammar_with_settings(&yaml.morpher));
+        let mut words: Vec<String> = Vec::new();
+        for entry in &yaml.words {
+            let word = entry.word.clone();
+            if word.trim().is_empty() {
+                continue;
+            }
+            for form in [
+                capitalised(&word),
+                word.to_uppercase(),
+                format!("{word}1"),
+                word,
+            ] {
+                if !words.contains(&form) {
+                    words.push(form);
+                }
+            }
+        }
+        words.push("123".to_string());
+        grammars += 1;
+        for (document, policy) in POLICIES {
+            ask(
+                &session,
+                json!({"op": "textPolicy", "id": "c", "mode": "clear"}),
+            );
+            if !document.is_empty() {
+                set_policy(&session, document);
+            }
+            let checks: Vec<Value> = words.iter().map(|w| json!({"word": w})).collect();
+            let checked = ask(
+                &session,
+                json!({"op": "check", "id": "k", "checks": checks, "casePolicy": policy}),
+            );
+            let screened = ask(
+                &session,
+                json!({"op": "screen", "id": "s", "words": words, "casePolicy": policy}),
+            );
+            let rows = screened["rows"].as_array().unwrap();
+            assert_eq!(rows.len(), words.len(), "{}: {screened}", fixture.label());
+            for ((word, check), row) in words
+                .iter()
+                .zip(checked["results"].as_array().unwrap())
+                .zip(rows)
+            {
+                let at = format!(
+                    "{} {policy} {document:?} {word:?}: check {check}, screen {row}",
+                    fixture.label()
+                );
+                assert_eq!(row["wordform"], **word, "{at}");
+                assert_eq!(
+                    row["outcome"] == "ignored",
+                    check["status"] == "ignored" && check["source"] == "policy",
+                    "{at}"
+                );
+                if check["status"] == "accepted" {
+                    accepted += 1;
+                    rescued += usize::from(check["form"] == "lowercase");
+                    assert!(
+                        row["outcome"] == "yes" || row["outcome"] == "undecided",
+                        "{at}"
+                    );
+                }
+            }
+        }
+    }
+    println!("{grammars} grammars, {accepted} accepted checks, {rescued} on the lowercase form");
+    assert!(grammars > 0 && accepted > 0 && rescued > 0);
+}

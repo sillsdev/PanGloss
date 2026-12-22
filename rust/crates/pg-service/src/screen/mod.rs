@@ -27,6 +27,8 @@ mod query_run;
 #[cfg(feature = "screen")]
 mod query_summary;
 mod run;
+#[cfg(feature = "screen")]
+mod run_cased;
 #[cfg(test)]
 mod runtime_tests;
 #[cfg(all(test, feature = "screen"))]
@@ -58,9 +60,13 @@ pub use builds::ScreenWaitError;
 #[cfg(all(feature = "screen", not(target_arch = "wasm32")))]
 pub use cache::{CascadeCacheConfig, DEFAULT_CACHE_MAX_BYTES};
 pub use outcome::Verdict;
+#[cfg(all(test, feature = "screen"))]
+pub(crate) use outcome::ANSWERED;
 #[cfg(feature = "screen")]
 pub use query_file::{parse_queries_text, parse_queries_value, QUERIES_SCHEMA, QUERIES_VERSION};
 pub use run::{ScreenRow, ScreenRun, Tally, Word};
+#[cfg(feature = "screen")]
+pub(crate) use run_cased::CasedWord;
 
 /// Why the cascade could not be built: the code every wordform then carries and the text the summary keeps.
 #[derive(Debug, Clone, PartialEq, Eq)]

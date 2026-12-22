@@ -86,6 +86,14 @@ impl<'a> CaseEval<'a> {
         self.policy == CasePolicy::WrittenThenLower
             && (!self.title_case_only || is_title_case(word))
     }
+
+    /// The lowercase form to ask when `word` as written is not accepted, or `None` when the policy asks no other form.
+    pub fn lower_fallback(self, word: &str) -> Option<String> {
+        if !self.should_try_lower(word) {
+            return None;
+        }
+        Some(lowercase_for_locale(word, self.locale)).filter(|lower| lower != word)
+    }
 }
 
 /// Outcome classification of a single checked form used by [`judge_case_policy`].
@@ -129,9 +137,8 @@ pub fn judge_case_policy<T>(
             outcomes,
         };
     }
-    if !stop_after_written && case_eval.should_try_lower(word) {
-        let lower = lowercase_for_locale(word, case_eval.locale);
-        if lower != word {
+    if !stop_after_written {
+        if let Some(lower) = case_eval.lower_fallback(word) {
             let lower_val = check_form(&lower);
             let lower_outcome = classify(&lower_val);
             outcomes.push((CaseForm::Lowercase, lower_outcome, lower_val));

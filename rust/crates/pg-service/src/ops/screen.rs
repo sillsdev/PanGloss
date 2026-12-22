@@ -1,22 +1,33 @@
 //! `screen`: the FST-only yes/no/undecided answer for a list of wordforms, with optional named queries. The outcome
-//! rules live in [`crate::screen`]; this file holds the wire shape. Wire shape: `docs/formats/serve-protocol.md`, "Op `screen`".
+//! rules live in [`crate::screen`]; this file holds the wire shape and, for a request with a `casePolicy`, prepares each
+//! word as `check` does. Wire shape: `docs/formats/serve-protocol.md`, "Op `screen`".
 
+use std::collections::HashSet;
+
+use pg_analyzer::CasePolicy;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use unicode_normalization::UnicodeNormalization;
 
+use super::check::check_non_word_policy;
 use crate::bounds::Bounds;
 use crate::envelope::{AnswerBody, ErrorBody, ErrorCode, OpRequest};
 use crate::ops::ServiceOp;
-use crate::screen::{ScreenRow, StageStatus, Verdict, Word, QUERIES_SCHEMA, QUERIES_VERSION};
-use crate::session::Session;
-use crate::StopReason;
+use crate::screen::{
+    CasedWord, ScreenRow, ScreenRun, ScreenSession, StageStatus, Verdict, Word, QUERIES_SCHEMA,
+    QUERIES_VERSION,
+};
+use crate::session::{Session, SpellingSource};
+use crate::verdict::{effective_case_eval, prepare_policy_word, remap_script_evidence, Verdicts};
+use crate::{Source, StopReason};
 
 const VERSION: u32 = 2;
 
 impl ServiceOp for ScreenRequest {
     const NAME: &'static str = "screen";
     const PANIC_MESSAGE: &'static str = "screen panicked; see stderr";
-    const REQUEST_FIELDS: &'static [&'static str] = &["words", "queries", "language", "grammarId"];
+    const REQUEST_FIELDS: &'static [&'static str] =
+        &["words", "queries", "language", "grammarId", "casePolicy"];
     const ERROR_CODES: &'static [&'static str] = &["bad_request", "too_many_words", "internal"];
 
     fn describe() -> Option<Value> {
@@ -77,6 +88,9 @@ pub struct ScreenRequest {
     /// Target grammar by `ready.grammars[].grammarId` (exact). Exclusive with `language`. Required when the session holds more than one grammar.
     #[serde(default)]
     pub grammar_id: Option<String>,
+    /// Screen as `check` under this policy reads a word: the session's text policy (normalization, equivalences, non-word rules) and, for `written-then-lower`, the lowercase form of a word the written one does not settle. Absent: the words are screened exactly as written and no text policy applies.
+    #[serde(default)]
+    pub case_policy: Option<CasePolicy>,
 }
 
 impl ScreenRequest {
@@ -148,6 +162,13 @@ pub struct ScreenCounts {
     pub yes: u64,
     pub no: u64,
     pub undecided: u64,
+    /// Words the text policy calls non-words; only with a `casePolicy`, and absent when there are none.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub ignored: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// What the screen did for this request.
@@ -202,6 +223,7 @@ impl ScreenAnswer {
                 yes: 0,
                 no: 0,
                 undecided: 0,
+                ignored: 0,
             },
             rows: Vec::new(),
             screen: None,
@@ -220,9 +242,11 @@ pub fn describe() -> Value {
         "readOnly": true,
         "request": ScreenRequest::REQUEST_FIELDS,
         "errors": ScreenRequest::ERROR_CODES,
-        "outcomes": ["yes", "no", "undecided"],
-        "queryAnswers": ["maybe", "no", "undecided"],
-        "rowFields": ["type", "index", "wordform", "outcome", "reason", "uses", "affected", "queryReasons", "unsegmentableAt"],
+        "outcomes": ["yes", "no", "undecided", "ignored"],
+        "queryAnswers": ["maybe", "no", "undecided", "ignored"],
+        "rowFields": ["type", "index", "wordform", "outcome", "reason", "uses", "affected", "queryReasons", "unsegmentableAt", "form", "ruleId"],
+        "casePolicies": ["written-then-lower", "exact"],
+        "forms": ["written", "lowercase"],
         "queriesDocument": {"schema": QUERIES_SCHEMA, "schemaVersion": QUERIES_VERSION},
         "stopReasons": StopReason::codes(&[StopReason::WorkLimit, StopReason::Deadline, StopReason::Cancelled]),
         "limits": {"words": MAX_WORDS},
@@ -251,16 +275,6 @@ pub(crate) fn run_slot(
     let specs = request
         .specs()
         .map_err(|message| ErrorBody::new(ErrorCode::BadRequest, message))?;
-    let words: Vec<Word> = request
-        .words
-        .iter()
-        .enumerate()
-        .map(|(index, wordform)| Word {
-            index,
-            wordform: wordform.clone(),
-            count: 1,
-        })
-        .collect();
     let screen = match session.screen_of(slot_idx, &bounds.interrupt()) {
         Ok(screen) => screen,
         Err(crate::screen::ScreenWaitError::Interrupted(reason)) => {
@@ -270,24 +284,45 @@ pub(crate) fn run_slot(
             return Err(ErrorBody::new(ErrorCode::Internal, why))
         }
     };
-    let mut rows = Vec::with_capacity(words.len());
+    let mut rows = Vec::with_capacity(request.words.len());
     let mut stop_reason = None;
-    let run = screen
-        .run(
-            &words,
-            &specs,
-            1,
-            bounds.mem_bytes().map(|bytes| bytes as u64),
-            |steps| {
-                stop_reason = bounds.stop_now(usize::try_from(steps).unwrap_or(usize::MAX));
-                stop_reason.is_some()
-            },
-            |row| {
-                rows.push(row);
-                Ok(())
-            },
-        )
-        .map_err(|message| ErrorBody::new(ErrorCode::Internal, message))?;
+    let stop = |steps: u64| {
+        stop_reason = bounds.stop_now(usize::try_from(steps).unwrap_or(usize::MAX));
+        stop_reason.is_some()
+    };
+    let run = match request.case_policy {
+        None => {
+            let words: Vec<Word> = request
+                .words
+                .iter()
+                .enumerate()
+                .map(|(index, wordform)| Word {
+                    index,
+                    wordform: wordform.clone(),
+                    count: 1,
+                })
+                .collect();
+            screen.run(
+                &words,
+                &specs,
+                1,
+                bounds.mem_bytes().map(|bytes| bytes as u64),
+                stop,
+                |row| {
+                    rows.push(row);
+                    Ok(())
+                },
+            )
+        }
+        Some(policy) => run_as_check(
+            session, slot_idx, request, policy, bounds, screen, &specs, stop, &mut rows,
+        ),
+    }
+    .map_err(|message| ErrorBody::new(ErrorCode::Internal, message))?;
+    let ignored = rows
+        .iter()
+        .filter(|r| r.outcome == Verdict::Ignored)
+        .count() as u64;
     let build = match screen.refusal() {
         None => ScreenBuild {
             status: "built",
@@ -310,6 +345,7 @@ pub(crate) fn run_slot(
             yes: run.tally.rows[Verdict::Yes as usize],
             no: run.tally.rows[Verdict::No as usize],
             undecided: run.tally.rows[Verdict::Undecided as usize],
+            ignored,
         },
         rows,
         screen: run.stats.map(|s| ScreenCounters {
@@ -325,3 +361,121 @@ pub(crate) fn run_slot(
         stop_reason,
     })
 }
+
+/// The tag whose casing rules apply: the one a `check` of this grammar's words would name.
+fn held_language(session: &Session, slot_idx: usize, request: &ScreenRequest) -> Option<String> {
+    if let Some(tag) = &request.language {
+        return session.spelling_source(tag).map(|(own, _)| own.to_string());
+    }
+    if session.is_multi_grammar() {
+        return session.grammars[slot_idx].bound_languages.first().cloned();
+    }
+    session.check_language().map(str::to_string)
+}
+
+/// Screens each word as `check` would read it under `policy`: the text policy's preparation and non-word rules, then the case variants.
+#[allow(clippy::too_many_arguments)]
+fn run_as_check(
+    session: &Session,
+    slot_idx: usize,
+    request: &ScreenRequest,
+    policy: CasePolicy,
+    bounds: &Bounds,
+    screen: &ScreenSession,
+    specs: &[pg_foma::cascade_intersect::query::QuerySpec],
+    stop: impl FnMut(u64) -> bool,
+    rows: &mut Vec<ScreenRow>,
+) -> Result<ScreenRun, String> {
+    let policy_snap = bounds.text_policy();
+    let language = held_language(session, slot_idx, request);
+    let eval = effective_case_eval(session, policy_snap, Some(policy), language.as_deref());
+    let held = [(language.clone(), SpellingSource::Grammar(slot_idx))];
+    let verdicts = Verdicts::new(session, bounds);
+    let nfds: Vec<String> = request.words.iter().map(|w| w.nfd().collect()).collect();
+    let prepared: Vec<_> = request
+        .words
+        .iter()
+        .zip(&nfds)
+        .map(|(sent, nfd)| prepare_policy_word(policy_snap, sent, nfd))
+        .collect();
+    let mut ignored = Vec::new();
+    let mut words = Vec::with_capacity(prepared.len());
+    for (index, pw) in prepared.iter().enumerate() {
+        let non_word = policy_snap
+            .effective
+            .non_word_rules
+            .any_enabled()
+            .then(|| {
+                check_non_word_policy(
+                    Some(policy),
+                    &verdicts,
+                    &mut HashSet::new(),
+                    &held,
+                    &pw.sent,
+                    &pw.nfd,
+                )
+            })
+            .flatten()
+            .filter(|answer| answer.source == Some(Source::Policy));
+        match non_word {
+            Some(answer) => ignored.push(ScreenRow {
+                kind: "screen-row",
+                index,
+                wordform: request.words[index].clone(),
+                outcome: Verdict::Ignored,
+                reason: None,
+                unsegmentable_at: None,
+                uses: Vec::new(),
+                affected: (!specs.is_empty()).then_some("ignored"),
+                query_reasons: None,
+                form: None,
+                rule_id: answer.rule_id,
+            }),
+            None => words.push(CasedWord {
+                word: Word {
+                    index,
+                    wordform: pw.sent.to_string(),
+                    count: 1,
+                },
+                nfd: pw.nfd.to_string(),
+            }),
+        }
+    }
+    let mut ignored = ignored.into_iter().peekable();
+    let run = screen.run_cased(
+        &words,
+        eval,
+        specs,
+        bounds.mem_bytes().map(|bytes| bytes as u64),
+        stop,
+        |mut row| {
+            while let Some(skipped) = ignored.next_if(|skipped| skipped.index < row.index) {
+                rows.push(skipped);
+            }
+            let pw = &prepared[row.index];
+            row.wordform.clone_from(&request.words[row.index]);
+            remap_script_evidence(pw, &mut row.unsegmentable_at, &mut None, &mut [], &mut []);
+            rows.push(row);
+            Ok(())
+        },
+    )?;
+    // A stopped run keeps a prefix: a non-word after the first word not screened is left out with it.
+    let end = match run.stopped {
+        true => words
+            .get(
+                rows.iter()
+                    .filter(|r| r.outcome != Verdict::Ignored)
+                    .count(),
+            )
+            .map_or(request.words.len(), |unanswered| unanswered.word.index),
+        false => request.words.len(),
+    };
+    rows.extend(std::iter::from_fn(|| {
+        ignored.next_if(|skipped| skipped.index < end)
+    }));
+    Ok(run)
+}
+
+#[cfg(test)]
+#[path = "screen_case_tests.rs"]
+mod case_tests;

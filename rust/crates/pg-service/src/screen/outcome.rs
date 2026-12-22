@@ -17,6 +17,8 @@ pub enum Verdict {
     Yes,
     No,
     Undecided,
+    /// The text policy calls the wordform a non-word, so it was not screened; only a request that names a `casePolicy` gets it.
+    Ignored,
 }
 
 impl Verdict {
@@ -25,8 +27,15 @@ impl Verdict {
             Verdict::Yes => "yes",
             Verdict::No => "no",
             Verdict::Undecided => "undecided",
+            Verdict::Ignored => "ignored",
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Wordforms this thread has asked the screen about.
+    pub(crate) static ANSWERED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A wordform on the cascade's character tape, or the answer it gets without a screen.
@@ -75,6 +84,8 @@ impl ScreenSession {
         screen: Option<&mut Screen>,
         wordform: &str,
     ) -> (Verdict, Option<String>, Option<UnsegmentableAt>) {
+        #[cfg(test)]
+        ANSWERED.with(|count| count.set(count.get() + 1));
         let tokenized = self.tokenize(wordform);
         match (&self.answerer, tokenized) {
             (Answerer::Refused(code), _) => (Verdict::Undecided, Some(code.clone()), None),
