@@ -89,6 +89,7 @@ pub(crate) use batch::{
 pub(crate) use batch::{run_batch_counted, SERIAL_PARSE_ALT_YIELD};
 mod batch_result_cache;
 mod batch_rules;
+mod batch_screen;
 mod batch_stream;
 mod diagnostics_out;
 mod formats;

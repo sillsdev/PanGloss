@@ -234,6 +234,7 @@ function Get-TestSourceCrateSpecs {
             'analyze_text_cli.rs'
             'authored_generate_request.rs'
             'batch_engine.rs'
+            'batch_screen_first.rs'
             'broken_pipe.rs'
             'build_context_provenance.rs'
             'compile_errors_contract.rs'

@@ -31,6 +31,9 @@ struct ParseAnalysisBatchRow {
     completion: Option<engine::Completion>,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     query: Option<batch_query::RowFields>,
+    /// True on a word `batch --screen-first skip` did not parse; absent from every other row.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    screened: bool,
 }
 
 /// A reading as written: the plain v1 shape, or the `--query-fields` shape with entry and signature members.
@@ -147,7 +150,7 @@ pub(crate) fn write_parse_analysis_row<W: Write>(
     engine: Option<engine::Engine>,
 ) -> std::io::Result<()> {
     write_parse_analysis_row_spans(
-        w, index, word, elapsed_ms, outcome, grammar, engine, None, None, None,
+        w, index, word, elapsed_ms, outcome, grammar, engine, None, None, None, false,
     )
 }
 
@@ -163,6 +166,7 @@ pub(crate) fn write_parse_analysis_row_spans<W: Write>(
     reports: Option<&RowReports<'_>>,
     query: Option<batch_query::QueryFields>,
     facts: Option<&batch_facts::AnalysisFacts<'_>>,
+    screened: bool,
 ) -> std::io::Result<()> {
     let (analyses, unavailable) =
         projected_analyses(word, outcome, grammar, reports, query.is_some(), facts);
@@ -184,6 +188,7 @@ pub(crate) fn write_parse_analysis_row_spans<W: Write>(
         unavailable,
         completion: engine.map(|engine| engine::Completion::new(engine, outcome)),
         query,
+        screened,
     };
     serde_json::to_writer(&mut *w, &row)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;

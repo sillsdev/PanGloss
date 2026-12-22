@@ -30,6 +30,7 @@ The row schema is [pangloss-parse-analysis.schema.json](pangloss-parse-analysis.
 | `unsegmentableAt` | Optional `{charIndex, offset}` in `word` as sent, present only when `invalidShape` is `true` and the failing position is known; absent otherwise. |
 | `analyses` | Successfully projected readings, retaining multiplicity. Morph order is significant. |
 | `unavailable` | One diagnostic string per reading that could not be projected authoritatively. Such a reading is not silently counted as no analysis. |
+| `screened` | Optional, only ever `true`: `batch --screen-first skip` did not parse this word, because the plain screen rejected it. Its `analyses` and `unavailable` are empty, its flags false and `elapsedMs` 0. Absent from every parsed row and from every run without that flag ([batch-tsv.md](formats/batch-tsv.md#screen-first)). |
 
 Both limit flags may be true. Findings already obtained remain in the arrays, and later cases continue independently. A consumer must display **INCOMPLETE — parsing did not finish** for each interrupted case, even if every approved expectation is already matched.
 

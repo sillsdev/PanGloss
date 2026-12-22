@@ -145,9 +145,10 @@ pub(super) fn record(
     word: &str,
     r: &BatchWordOutcome,
     flags: BatchRowFlags,
+    screened: bool,
 ) -> Option<String> {
     let mut tally = BatchCounts::default();
-    let (status, signature, note) = classify(&r.outcome, index, word, &mut tally);
+    let (status, signature, note) = classify(&r.outcome, screened, index, word, &mut tally);
     let mut row = Vec::new();
     write_batch_row(
         &mut row,
@@ -164,13 +165,20 @@ pub(super) fn record(
     note
 }
 
-/// The row's status and signature columns, and the stderr line a timeout or cap earns; counts the word in `tally`.
+/// The status of a word `--screen-first skip` did not parse.
+pub(crate) const SCREENED: &str = "SCREENED";
+
+/// The row's status and signature columns, and the stderr line a timeout or cap earns; counts the word in `tally`, except a screened word, which was not parsed.
 pub(super) fn classify(
     outcome: &pg_parse::ParseOutcome,
+    screened: bool,
     index: usize,
     word: &str,
     tally: &mut BatchCounts,
 ) -> (&'static str, String, Option<String>) {
+    if screened {
+        return (SCREENED, "-".to_string(), None);
+    }
     let status = ParseStatus::of(outcome).as_str();
     let mut note = None;
     let signature = match status {

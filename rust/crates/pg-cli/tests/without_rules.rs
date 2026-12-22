@@ -468,3 +468,56 @@ fn describe_without_kinds_matches_every_accepted_object_kind() {
         );
     }
 }
+
+/// The screen of `batch --screen-first` is built from the grammar `--without` leaves, so a word that loses its parse is rejected and a word that gains one is not.
+#[cfg(feature = "foma-tools")]
+#[test]
+fn screen_first_screens_the_grammar_that_without_leaves() {
+    let dir = tempfile::tempdir().unwrap();
+    let grammar = dir.path().join("grammar.json");
+    std::fs::write(&grammar, snapshot().to_json()).unwrap();
+    let words = dir.path().join("words.txt");
+    std::fs::write(&words, "kat\nma\nkasi\nkati\nkoma\nmau\nkou\n").unwrap();
+    let run = |extra: &[&str]| {
+        let out = dir.path().join("out.tsv");
+        let o = Command::new(BIN)
+            .arg("batch")
+            .arg(&grammar)
+            .arg(&words)
+            .arg("--out")
+            .arg(&out)
+            .args(["--threads", "2"])
+            .args(extra)
+            .output()
+            .unwrap();
+        stdout(&o);
+        std::fs::read_to_string(&out)
+            .unwrap()
+            .lines()
+            .map(|l| {
+                let f: Vec<&str> = l.split('\t').collect();
+                (f[1].to_string(), f[3].to_string(), f[4].to_string())
+            })
+            .collect::<Vec<_>>()
+    };
+    for without in [
+        "entry-ma",
+        "prule-t-s",
+        "crule-vv",
+        "tmpl-verb",
+        "coocc-ma-u",
+    ] {
+        let plain = run(&["--without", without]);
+        let checked = run(&["--without", without, "--screen-first", "check"]);
+        assert_eq!(plain, checked, "{without}");
+        let first = run(&["--without", without, "--screen-first", "skip"]);
+        for (a, b) in plain.iter().zip(&first) {
+            assert_eq!(a.2, b.2, "{without}: {}", a.0);
+        }
+        if without == "entry-ma" {
+            let ma = |rows: &[(String, String, String)]| rows[1].clone();
+            assert_eq!(ma(&first).1, "SCREENED");
+            assert_eq!(ma(&run(&["--screen-first", "skip"])).1, "ok");
+        }
+    }
+}

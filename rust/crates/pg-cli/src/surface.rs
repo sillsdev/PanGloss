@@ -327,6 +327,18 @@ const BATCH_FLAGS: &[FlagSpec] = &[
         takes_value: true,
         summary: "<dir>|auto: replay rows of an unchanged grammar, options and word from a size-capped cache; requires --analyses, refuses --stats, --cache, --partials, --start, --engine, --cost-column, --phase-marks and --trace-*; refuses an <out.tsv> or --analyses path that is the grammar or word list; keyed by the grammar bytes and the running executable's bytes",
     },
+    #[cfg(feature = "foma-tools")]
+    FlagSpec {
+        name: "--screen-first",
+        takes_value: true,
+        summary: "skip|check: screen each word with the plain screen first. skip parses only words the screen does not reject and writes status SCREENED for the others; check parses every word and fails when a rejected word has an analysis. Refused with --partials, --guess, --trace-*, --stats, --cache, --stats-manifest, --retire, --result-cache, --cost-column, --work-columns, --phase-marks and --remove-redundant-deletion-unapplications=false",
+    },
+    #[cfg(feature = "foma-tools")]
+    FlagSpec {
+        name: "--cache-dir",
+        takes_value: true,
+        summary: "with --screen-first, cache compiled cascade layers in this directory across runs (default: none); refused with --without",
+    },
     FlagSpec {
         name: "--result-cache-max-mib",
         takes_value: true,

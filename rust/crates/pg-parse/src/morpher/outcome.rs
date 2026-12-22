@@ -110,6 +110,11 @@ pub struct TracedSynthesisOutcome {
 }
 
 impl ParseOutcome {
+    /// The outcome of a word the host answered without searching it: no analyses and no work.
+    pub fn not_searched() -> Self {
+        empty_outcome(false)
+    }
+
     /// The batch signature (`BatchCommand.BuildSignature`): sorted, `;`-joined, `-` when empty.
     pub fn signature(&self) -> String {
         result_signature(&self.analyses)

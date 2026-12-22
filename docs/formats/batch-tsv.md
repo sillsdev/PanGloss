@@ -30,7 +30,7 @@ idx  word  elapsed_ms  status  signature  [guessed]  [partials]  [completion]  [
 | `idx` | 0-based position of the word in `words.txt` (blank lines are skipped and not counted) |
 | `word` | the word, trimmed |
 | `elapsed_ms` | wall-clock milliseconds for this word: time on this computer, which varies with load and thread count |
-| `status` | `ok`, `CAP` (stopped at the work cap `--work-cap`), `MEMCAP` (stopped at a memory ceiling; the signature is partial, like `CAP`), `TIMEOUT` (stopped by `--word-timeout-ms`), or `SKIPPED` (the word did not segment) |
+| `status` | `ok`, `CAP` (stopped at the work cap `--work-cap`), `MEMCAP` (stopped at a memory ceiling; the signature is partial, like `CAP`), `TIMEOUT` (stopped by `--word-timeout-ms`), `SKIPPED` (the word did not segment), or `SCREENED` (only with `--screen-first skip`: not parsed, because the screen rejected it) |
 | `signature` | the sorted, `;`-joined analyses, or `-` when there are none |
 | `guessed` | `true` when the analyses were guessed from a lexical pattern, else `false`; present **only** when `--guess` or `--guess=true` was passed |
 | `partials` | JSON array of up to K rejection summaries; present only with `--partials=K` (1..3). See below |
@@ -66,6 +66,39 @@ version. It does not depend on thread count, machine or load. `cost` repeats exa
 - A `TIMEOUT` row is **not** deterministic: the deadline is wall-clock time, so its
   `work_steps` and partial result depend on how fast this computer ran. Never compare a TIMEOUT
   row's count across runs.
+
+## Screen first
+
+`--screen-first skip|check` (builds with foma-tools; a host checks `--describe` for the flag under `batch`)
+builds the plain screen ([screen.md](screen.md)) from the grammar the parser uses, `--without` applied,
+and screens the word list before the first row is written. A word is rejected only on a definite `no`.
+`undecided`, a step cap, and an unsegmentable word are parsed as usual. A screen that is refused or
+fails to build writes one `warning: --screen-first: ...` line on stderr and every word is parsed.
+
+- `skip`: a rejected word is not parsed. Its row has status `SCREENED`, signature `-` (the signature of
+  a word with no analysis) and `elapsed_ms` 0. `--analyses` writes the row of a parse that found nothing plus `"screened":true`, which no other row has, and
+  `--query-fields` reports `failure` `noParse`. Every other word's row is the row a run without the flag
+  writes, elapsed time aside. stderr ends with `SCREENFIRST<TAB>mode=skip<TAB>words=N<TAB>screened=S`.
+- `check`: every word is parsed and the output files are those of a run without the flag. stderr reports
+  `SCREENFIRST<TAB>mode=check<TAB>words=N<TAB>rejected=R<TAB>wrong=W`, then one
+  `SCREENFIRST_WRONG_NO<TAB>idx<TAB>word` line for each rejected word that has an analysis. When `W` is
+  not 0 the files are written and the run exits 1 with `internal`, naming the first such word. That is a
+  screen bug.
+
+`--cache-dir <dir>` (only with `--screen-first`) is the layer cache of `screen --cache-dir`, shared with it
+([screen.md](screen.md)).
+`--threads` threads both the screen and the parse. The screen uses the same default budgets as
+`pangloss screen`.
+
+The flag is refused (`usage`, exit 2, nothing written) with: `--partials`, `--guess` or `--guess=true`,
+`--trace-rejections`, `--stats`, `--stats-profile`, `--stats-compact`, `--stats-manifest`, `--cache`,
+`--cache-pack`, `--retire`, `--retire-out`, `--result-cache`, `--cost-column`, `--work-columns`,
+`--phase-marks`, `--word-phase-marks`, `--remove-redundant-deletion-unapplications=false`, `--without` together with
+`--cache-dir`, and when an `HC_RSL` or `HC_*` diagnostic variable is set. A project's default
+`GuessRoots` stays allowed: the screen refuses a grammar with a lexical pattern, so every word is then
+parsed, and without one guessing changes no row. A `--start` run screens from that word on.
+
+The screen build costs CPU once per run, so a short list is faster without the flag.
 
 ## Engine selection
 

@@ -86,7 +86,7 @@ fail-fast = false
 failure-output = "immediate-final"
 final-status-level = "skip"
 default-filter = """
-not package(pg-cli) | (package(pg-cli) & (test(/^(screen_affected_mutation|screen_cli|screen_query_cli|screen_queries_schema|screen_cmd|screen_query|speller_measure)::|^serve_transcripts::|^motif_contract::motif_contract_fixtures_match_the_shipped_binary$/)))
+not package(pg-cli) | (package(pg-cli) & (test(/^(screen_affected_mutation|screen_cli|screen_query_cli|screen_queries_schema|screen_cmd|screen_query|speller_measure|batch_screen|batch_screen_first)::|^without_rules::screen_first_|^serve_transcripts::|^motif_contract::motif_contract_fixtures_match_the_shipped_binary$/)))
 """
 
 [profile.ci-fst.junit]

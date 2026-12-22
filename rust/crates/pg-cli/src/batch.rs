@@ -17,10 +17,10 @@ use crate::output_paths::{
 };
 use crate::parse_analysis_row::{write_parse_analysis_row_spans, RowReports};
 use crate::{
-    batch_facts, batch_query, batch_result_cache, batch_rules, batch_stream, cli_args, diagnostic,
-    engine, engine_config, grammar_health, load_diagnostic_grammar, load_grammar_impl,
-    parse_capture_cap, parse_word_mem_cap, parse_work_cap, retire, stats_cmd, stats_manifest,
-    LoadedGrammar, LoadedStatsIdentity, StatsIdentityRequest, DEFAULT_WORK_CAP,
+    batch_facts, batch_query, batch_result_cache, batch_rules, batch_screen, batch_stream,
+    cli_args, diagnostic, engine, engine_config, grammar_health, load_diagnostic_grammar,
+    load_grammar_impl, parse_capture_cap, parse_word_mem_cap, parse_work_cap, retire, stats_cmd,
+    stats_manifest, LoadedGrammar, LoadedStatsIdentity, StatsIdentityRequest, DEFAULT_WORK_CAP,
 };
 
 #[derive(Clone, Default)]
@@ -329,11 +329,13 @@ pub(crate) fn run_batch_with_counter(
     parse_counter: &BatchParseCounter,
 ) -> Result<(), String> {
     let parsed = cli_args::parse("batch", args)?;
+    // Before any side effect: a refused combination writes nothing.
+    let screen_first = batch_screen::mode(&parsed)?;
     if parsed.has("--result-cache") {
         return batch_result_cache::run(&parsed, parse_counter);
     }
     diagnostic::with_options(&parsed, |parsed, diagnostic| {
-        run_batch_impl(parsed, parse_counter, diagnostic)
+        run_batch_impl(parsed, parse_counter, diagnostic, screen_first)
     })
 }
 
@@ -341,6 +343,7 @@ fn run_batch_impl(
     parsed: &cli_args::Parsed,
     parse_counter: &BatchParseCounter,
     diagnostic: Option<diagnostic::Options<'_>>,
+    screen_first: Option<batch_screen::Mode>,
 ) -> Result<(), String> {
     let mut engine = None;
     let mut work_cap: WorkCap = DEFAULT_WORK_CAP;
@@ -576,6 +579,13 @@ fn run_batch_impl(
         pg_cost::enable().map_err(|e| e.to_string())?;
     }
 
+    let cache_dir = parsed.value("--cache-dir").map(std::path::PathBuf::from);
+    #[cfg(feature = "foma-tools")]
+    let cache_digest = cache_dir
+        .as_ref()
+        .and_then(|_| crate::screen_cmd::grammar_file_digest(grammar_path));
+    #[cfg(not(feature = "foma-tools"))]
+    let cache_digest: Option<String> = None;
     // LOADTIME always prints unconditionally, since one line per invocation costs nothing.
     let t_load = Instant::now();
     let mut diagnostic_slots = None;
@@ -832,6 +842,20 @@ fn run_batch_impl(
     let timing_engine = if engine.is_some() { "hc" } else { "default" };
     grammar_health::echo_note(&format!("LOADTIME\tengine={timing_engine}\tgrammar_load_ms={grammar_load_ms:.3}\tmorpher_build_ms={morpher_build_ms:.3}\ttotal_ms={:.3}",
         grammar_load_ms + morpher_build_ms));
+    // After the grammar edits of `--without`, so the screen and the parser read one grammar; the screen is dropped before the parse.
+    let prescreen = screen_first.map_or_else(Default::default, |mode| {
+        batch_screen::prescreen(
+            mode,
+            batch_screen::Build {
+                grammar: &grammar,
+                grammar_path,
+                cache: cache_dir.as_deref().map(|dir| (dir, cache_digest)),
+                threads,
+            },
+            &words,
+            start_idx,
+        )
+    });
     let opts = morpher
         .project_parse_options()
         .with_partials(partials)
@@ -897,7 +921,10 @@ fn run_batch_impl(
                 reset_per_word_diagnostics();
             }
             let mut row_reports = pg_parse::morpher::options::ReadingReports::default();
-            let (result, stats) = if let Some(collector) = &stats_collector {
+            let screened = prescreen.skips(i);
+            let (result, stats) = if screened {
+                (not_searched(), None)
+            } else if let Some(collector) = &stats_collector {
                 let (result, stats, reports) =
                     collector.parse_reports(&morpher, word, &opts, parse_counter)?;
                 row_reports = reports;
@@ -934,8 +961,10 @@ fn run_batch_impl(
                 stats_cache.as_mut().expect("stats cache").0.record(stats)?;
             }
             let outcome = result.outcome;
+            prescreen.observe(i, word, &outcome);
             let elapsed_ms = result.elapsed.as_millis();
-            let (status, signature, note) = batch_stream::classify(&outcome, i, word, &mut counts);
+            let (status, signature, note) =
+                batch_stream::classify(&outcome, screened, i, word, &mut counts);
             if let Some(note) = note {
                 grammar_health::echo_note(&note);
             }
@@ -1099,6 +1128,7 @@ fn run_batch_impl(
                         .as_ref(),
                     query_fields,
                     analysis_facts.as_ref(),
+                    screened,
                 )
                 .map_err(|e| e.to_string())?;
             }
@@ -1136,8 +1166,10 @@ fn run_batch_impl(
         let ordered = batch_stream::OrderedRows::new(&mut w, start, flush_each_word);
         // The parse paths below that take this hook write each row as its word finishes; `--stats` finish all words first and write in the loop after.
         let stream = |index: usize, r: &pg_parse::BatchWordOutcome| {
+            let at = start + index;
+            prescreen.observe(at, &words[at], &r.outcome);
             if let Some(note) =
-                batch_stream::record(&ordered, start + index, &words[start + index], r, row_flags)
+                batch_stream::record(&ordered, at, &words[at], r, row_flags, prescreen.skips(at))
             {
                 grammar_health::echo_note(&note);
             }
@@ -1203,7 +1235,10 @@ fn run_batch_impl(
                 let (results, spans): (Vec<_>, Vec<_>) = parse_batch_in_order(
                     remaining,
                     threads,
-                    |_, word| {
+                    |index, word| {
+                        if prescreen.skips(start + index) {
+                            return (not_searched(), Default::default());
+                        }
                         let started = Instant::now();
                         parse_counter.record();
                         let (outcome, spans) =
@@ -1223,6 +1258,26 @@ fn run_batch_impl(
                 streamed = true;
                 batch_reports_rows = Some(spans.into_iter());
                 results
+            } else if prescreen.skips_any() {
+                // A built screen means the grammar has no lexical pattern, so a plain parse is the whole parse.
+                streamed = true;
+                parse_batch_in_order(
+                    remaining,
+                    threads,
+                    |index, word| {
+                        if prescreen.skips(start + index) {
+                            return not_searched();
+                        }
+                        let started = Instant::now();
+                        parse_counter.record();
+                        let outcome = morpher.parse_word(word);
+                        pg_parse::BatchWordOutcome {
+                            outcome,
+                            elapsed: started.elapsed(),
+                        }
+                    },
+                    &stream,
+                )
             } else if opts.partials != 0
                 || (opts.guess_root && !morpher.lexical_patterns().is_empty())
             {
@@ -1270,6 +1325,7 @@ fn run_batch_impl(
                         .as_ref(),
                     query_fields,
                     analysis_facts.as_ref(),
+                    prescreen.skips(i),
                 )
                 .map_err(|e| e.to_string())?;
             }
@@ -1294,6 +1350,7 @@ fn run_batch_impl(
         counts.capped,
         counts.timed_out,
         threads,));
+    let screen_result = prescreen.finish();
     if let Some((stats_cache, manifest_path)) = stats_cache {
         if let Some(manifest_path) = manifest_path {
             let LoadedStatsIdentity::Frozen(source) = stats_identity else {
@@ -1321,7 +1378,15 @@ fn run_batch_impl(
             let _ = stats_cmd::finish_batch_stats_hc(stats_cache)?;
         }
     }
-    Ok(())
+    screen_result
+}
+
+/// The row of a word the screen answered: no analyses, no work and no time.
+fn not_searched() -> pg_parse::BatchWordOutcome {
+    pg_parse::BatchWordOutcome {
+        outcome: pg_parse::ParseOutcome::not_searched(),
+        elapsed: Duration::ZERO,
+    }
 }
 
 /// The serial parse thread's alt-yield snapshot, handed back because its thread-local counters die with it.
