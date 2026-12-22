@@ -113,6 +113,7 @@ function New-StubRepo([string]$Name, [string]$Crate) {
     $null = New-Item -ItemType Directory -Force -Path (Join-Path $tools 'tests'), (Join-Path $repo "rust/crates/$Crate/src")
     Copy-Item -Path (Join-Path $real '_*.ps1') -Destination $tools
     Copy-Item -LiteralPath (Join-Path $real 'preland.ps1') -Destination $tools
+    Copy-Item -LiteralPath (Join-Path $real 'test-write-runner.sh') -Destination $tools
     # The real pg.ps1 wraps preland.ps1 (receipts, exit code); preland.ps1's child pg.ps1 is the stub.
     Copy-Item -LiteralPath (Join-Path $real 'pg.ps1') -Destination (Join-Path $tools 'outer-pg.ps1')
     Set-Content -LiteralPath (Join-Path $tools 'pg.ps1') -Value $stubPg

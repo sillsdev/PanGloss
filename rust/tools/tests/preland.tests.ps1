@@ -132,6 +132,7 @@ $script:ToolTestUnresolvedReads = @{
     'calibration-set.tests.ps1'              = 'names files inside its own temp directory'
     'doctest-off.tests.ps1'                  = 'reads crates/*/Cargo.toml (crate pattern) and the src of doctest = false libraries, which it asserts are in PrelandToolTestRoots'
     'preland-guards.tests.ps1'               = 'reads rust/crates/pg-cli/tests/*, covered by the crate tests/ pattern'
+    'preland-tool-temp.tests.ps1'            = 'makes and removes its own scratch folder under rust/target'
     'preland.tests.ps1'                      = 'machine/<project> and conformance driver paths: machine is a conformance input, not a tool-test input'
     'test-harness-consolidation.tests.ps1'   = 'reads rust/crates/<crate>/tests/harnesses/*, covered by the crate tests/ pattern'
 }

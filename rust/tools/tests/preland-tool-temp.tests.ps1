@@ -82,14 +82,55 @@ Test-Case 'with no RAM for the root nothing runs and the row is KILLED' -LinuxOn
 }
 
 Test-Case 'the row follows the scripts when the temp root had room' {
-    $ok = [PSCustomObject]@{ File = 'a'; ExitCode = 0; Seconds = 1 }
-    $bad = [PSCustomObject]@{ File = 'b'; ExitCode = 1; Seconds = 1 }
-    $killed = [PSCustomObject]@{ File = 'c'; ExitCode = 137; Seconds = 1 }
-    function Run($results) { [PSCustomObject]@{ Results = $results; CapProblem = $null; RamProblem = $null } }
+    $ok = [PSCustomObject]@{ File = 'a'; ExitCode = 0; Seconds = 1; Written = 0 }
+    $bad = [PSCustomObject]@{ File = 'b'; ExitCode = 1; Seconds = 1; Written = 0 }
+    $killed = [PSCustomObject]@{ File = 'c'; ExitCode = 137; Seconds = 1; Written = 0 }
+    function Run($results) { [PSCustomObject]@{ Results = $results; CapProblem = $null; RamProblem = $null; Measured = $true } }
     Assert-Equal 'FAIL' (Get-PrelandToolVerdict -Run (Run @($ok, $bad)) -Expected 2).Status
     Assert-Equal 'KILLED' (Get-PrelandToolVerdict -Run (Run @($ok, $killed)) -Expected 2).Status
     Assert-Equal 'FAIL' (Get-PrelandToolVerdict -Run (Run @($ok)) -Expected 2).Status 'one did not report'
+    $heavy = [PSCustomObject]@{ File = 'release-x.tests.ps1'; ExitCode = 0; Seconds = 1; Written = 6MB }
+    Assert-Equal 'PASS' (Get-PrelandToolVerdict -Run (Run @($ok, $heavy)) -Expected 2).Status 'release scripts have their own limit'
+    Assert-Equal 'FAIL' (Get-PrelandToolVerdict -Run (Run @($ok, $heavy)) -Expected 2 -ReleaseWriteLimit 5MB).Status
+    $silent = [PSCustomObject]@{ File = 'd'; ExitCode = 0; Seconds = 1; Written = $null }
+    Assert-Equal 'FAIL' (Get-PrelandToolVerdict -Run (Run @($silent)) -Expected 1).Status 'not measured'
 }
 
+# End to end: real scripts, real runner, real disk. 128 KiB against a 64 KiB limit is all it takes.
+$diskDir = Join-Path $PSScriptRoot "../../target/write-limit-$PID"
+$noDisk = if (-not $IsLinux) { 'Linux-only: needs /proc io' }
+elseif (-not (Test-Path -LiteralPath '/proc/self/io')) { 'this kernel has no /proc/<pid>/io' }
+else {
+    New-Item -ItemType Directory -Force -Path $diskDir | Out-Null
+    $type = "$(& stat -f -c %T $diskDir)"
+    if ($type -in @('tmpfs', 'ramfs')) { "the folder meant to be on disk is $type" }
+}
+$plant = '$s = [IO.File]::Create((Join-Path {0} "planted")); $s.Write([byte[]]::new(128KB)); $s.Flush($true); $s.Dispose()'
+
+Test-Case 'a script that writes to a real disk folder fails the tool step and is named' -Skip $noDisk {
+    $dir = New-TestTempDir
+    $files = @((New-ToolScript $dir 'quiet' ''), (New-ToolScript $dir 'disk-writer' ($plant -f "'$diskDir'")))
+    $run = Complete-PrelandToolTests (Start-PrelandToolTests -Files $files)
+    $verdict = Get-PrelandToolVerdict -Run $run -Expected 2 -WriteLimit 64KB
+    Assert-Equal 'FAIL' $verdict.Status "$($run.Results.Output)"
+    Assert-True ($verdict.Detail -match 'over the .* limit; largest: disk-writer\.tests\.ps1 ') $verdict.Detail
+}
+
+Test-Case 'the same bytes written under TMPDIR pass' -Skip $noDisk {
+    $dir = New-TestTempDir
+    $run = Complete-PrelandToolTests (Start-PrelandToolTests -Files (New-ToolScript $dir 'temp-writer' ($plant -f '$env:TMPDIR')))
+    $verdict = Get-PrelandToolVerdict -Run $run -Expected 1 -WriteLimit 64KB
+    Assert-True $run.Measured 'measured'
+    Assert-Equal 'PASS' $verdict.Status "$($verdict.Detail) $($run.Results.Output)"
+}
+
+Test-Case 'a driver-like child that writes to disk is a problem, and one that writes to its temp folder is not' -Skip $noDisk {
+    $disk = Invoke-PrelandInTestTempRoot -FilePath 'sh' -ArgumentList @('-c', "head -c 131072 /dev/zero > '$diskDir/child'") -WriteLimit 64KB
+    Assert-True ($disk.Problem -like 'sh and its children sent *over the * limit*') "problem: $($disk.Problem)"
+    $temp = Invoke-PrelandInTestTempRoot -FilePath 'sh' -ArgumentList @('-c', 'head -c 131072 /dev/zero > "$TMPDIR/child"') -WriteLimit 64KB
+    Assert-Equal '' "$($temp.Problem)"
+}
+
+if (Test-Path -LiteralPath $diskDir) { Remove-Item -LiteralPath $diskDir -Recurse -Force }
 foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
 Write-TestSummary

@@ -575,29 +575,34 @@ function Invoke-PrelandInTestTempRoot {
       Runs one child process with its temp files under a per-run test temp root and prints what was written to disk.
       TMPDIR is set for that child only: the tool tests run in parallel runspaces that share this process's environment.
       Returns { Result = { Lines; ExitCode }; Problem }; Problem is set when there was no RAM for the root (the child
-      did not run) or the cap was passed.
+      did not run), the cap was passed, or the child and its children sent more than -WriteLimit to disk.
     #>
-    param([Parameter(Mandatory)][string]$FilePath, [string[]]$ArgumentList = @())
+    param([Parameter(Mandatory)][string]$FilePath, [string[]]$ArgumentList = @(), [long]$WriteLimit = $script:PrelandTestWriteLimitBytes)
     $entered = Enter-PgRunTempRoot -LeaveProcessEnv
     if ($entered.Blocker) { return [PSCustomObject]@{ Result = $null; Problem = $entered.Blocker.Message } }
     $guard = if ($entered.InRam) { Start-PgTmpCapGuard -Root $entered.Root }
-    $before = Get-PgWriteBytes
+    $log = if ($entered.InRam -and (Test-Path -LiteralPath '/proc/self/io')) { Join-Path $entered.Root 'child-writes.tsv' }
+    $written = $null
     $state = $null
     try {
         $exe = $FilePath
         $argv = $ArgumentList
         if ($entered.Root) {
             $exe = 'env'
-            $argv = @("TMPDIR=$($entered.Root)", $FilePath) + $ArgumentList
+            $command = @($FilePath) + $ArgumentList
+            if ($log) { $command = Get-PrelandMeasuredCommand -Log $log -Command $command }
+            $argv = @("TMPDIR=$($entered.Root)") + $command
         }
         $lines = @(& $exe @argv 2>&1 | ForEach-Object { "$_" })
         $result = [PSCustomObject]@{ Lines = $lines; ExitCode = $LASTEXITCODE }
     } finally {
         $state = Stop-PgTmpCapGuard $guard
-        if ($null -ne $before) { Write-Host "[preland] preland and the children that ended during this step wrote $(Format-PgBytes ((Get-PgWriteBytes) - $before)) to disk, tool tests running alongside included$(if ($state) { "; temp root peak $(Format-PgBytes $state.Peak) in RAM" })" -ForegroundColor DarkGray }
+        if ($log) { $written = Read-PrelandMeasuredBytes -Log $log }
+        if ($null -ne $written) { Write-Host "[preland] the child and its children wrote $(Format-PgBytes $written) to disk$(if ($state) { "; temp root peak $(Format-PgBytes $state.Peak) in RAM" })" -ForegroundColor DarkGray }
         Remove-PgRunTempRoot -Root $entered.Root -PreviousTmpDir $entered.PreviousTmpDir
     }
     $problem = if ($state -and $state.Exceeded) { Get-PgCapMessage -Peak $state.Peak -Cap $state.Cap }
+    elseif ($null -ne $written -and $written -gt $WriteLimit) { "$(Split-Path -Leaf $FilePath) and its children sent $(Format-PgBytes $written) to disk, over the $(Format-PgBytes $WriteLimit) limit for a test run." }
     return [PSCustomObject]@{ Result = $result; Problem = $problem }
 }
 
@@ -623,6 +628,31 @@ function Get-PrelandDriverFault {
     # A Problem with no Result means the driver never started.
     $code = if ($DriverRun.Result) { $DriverRun.Result.ExitCode } else { $script:ExitCodeTestTmpRam }
     return Get-PrelandChildFault -ExitCode $code -Lines $lines
+}
+
+# What a whole tool-test pass, or the conformance driver, may send to disk before its step fails.
+$script:PrelandTestWriteLimitBytes = 2MB
+# The release-*.tests.ps1 scripts have their own: they push in fixture repositories, and a machine's git guard may keep
+# state on disk for each push. They run only when release.ps1, a release test or the harness changes.
+$script:PrelandReleaseTestWriteLimitBytes = 10MB
+
+function Get-PrelandMeasuredCommand {
+    <#
+      .DESCRIPTION
+      Pure: the bash arguments that run a command through test-write-runner.sh, which appends what it and its reaped
+      children sent to disk to -Log. The log variable is taken away from the command itself.
+    #>
+    param([Parameter(Mandatory)][string]$Log, [Parameter(Mandatory)][string[]]$Command)
+    return @("PANGLOSS_TEST_WRITE_LOG=$Log", 'bash', (Join-Path $PSScriptRoot 'test-write-runner.sh'), 'env', '-u', 'PANGLOSS_TEST_WRITE_LOG') + $Command
+}
+
+function Read-PrelandMeasuredBytes {
+    <# .DESCRIPTION The bytes in one Get-PrelandMeasuredCommand log, or $null when the runner logged nothing. #>
+    param([Parameter(Mandatory)][string]$Log)
+    if (-not (Test-Path -LiteralPath $Log)) { return $null }
+    $lines = [IO.File]::ReadAllLines($Log)
+    if ($lines.Count -eq 0) { return $null }
+    return (Get-PgTestWriteSummary -Lines $lines).Total
 }
 
 # Room over the real peak of the 8-way tool pass (see the report of the change that set it).
@@ -671,25 +701,38 @@ function Start-PrelandToolTests {
     if ($entered.Blocker) { return [PSCustomObject]@{ Job = $null; Entered = $entered; Guard = $null; Problem = $entered.Blocker.Message } }
     $guard = if ($entered.InRam) { Start-PgTmpCapGuard -Root $entered.Root -Cap $Cap }
     $childEnvironment = @(Get-PrelandToolTestEnvironment -Root $entered.Root -InRam $entered.InRam)
+    $measured = $entered.InRam -and (Test-Path -LiteralPath '/proc/self/io')
+    $logRoot = if ($measured) { $entered.Root }
+    $runner = Join-Path $PSScriptRoot 'test-write-runner.sh'
     $job = $Files | ForEach-Object -ThrottleLimit $Throttle -AsJob -Parallel {
         $sw = [Diagnostics.Stopwatch]::StartNew()
-        $childEnvironment = $using:childEnvironment
-        $out = if ($childEnvironment) { & env @childEnvironment pwsh -NoProfile -File $_.FullName 2>&1 | Out-String }
+        $childEnvironment = @($using:childEnvironment)
+        $command = @('pwsh', '-NoProfile', '-File', $_.FullName)
+        $log = $null
+        if ($using:logRoot) {
+            $log = Join-Path $using:logRoot "writes-$($_.Name).tsv"
+            $command = @("PANGLOSS_TEST_WRITE_LOG=$log", 'bash', $using:runner, 'env', '-u', 'PANGLOSS_TEST_WRITE_LOG') + $command
+        }
+        $out = if ($childEnvironment) { & env @childEnvironment @command 2>&1 | Out-String }
         else { & pwsh -NoProfile -File $_.FullName 2>&1 | Out-String }
         $code = $LASTEXITCODE
+        $written = $null
+        if ($log -and (Test-Path -LiteralPath $log)) {
+            foreach ($line in [IO.File]::ReadAllLines($log)) { if ($line -match '^(\d+)\t') { $written = [long]$Matches[1] } }
+        }
         # Exit 0 with no summary line means the script stopped early.
         if ($code -eq 0 -and $out -notmatch '(?m)^\d+ test\(s\), \d+ failed') { $out += "`n$($_.Name) exited 0 without its test summary line: it stopped early."; $code = 1 }
-        [PSCustomObject]@{ File = $_.Name; ExitCode = $code; Seconds = $sw.Elapsed.TotalSeconds; Output = $out }
+        [PSCustomObject]@{ File = $_.Name; ExitCode = $code; Seconds = $sw.Elapsed.TotalSeconds; Written = $written; Output = $out }
     }
     # Named so that whoever waits for the scripts can tell this job from the cap guard's, which lives as long as they do.
     $job.Name = 'preland-tool-tests'
-    return [PSCustomObject]@{ Job = $job; Entered = $entered; Guard = $guard; Problem = $null }
+    return [PSCustomObject]@{ Job = $job; Entered = $entered; Guard = $guard; Measured = $measured; Problem = $null }
 }
 
 function Complete-PrelandToolTests {
-    <# .DESCRIPTION Waits for the scripts, removes the root, and returns { Results; CapProblem; RamProblem; Seconds }. #>
+    <# .DESCRIPTION Waits for the scripts, removes the root, and returns { Results; CapProblem; RamProblem; Measured; Seconds }. #>
     param([Parameter(Mandatory)]$Started)
-    if ($Started.Problem) { return [PSCustomObject]@{ Results = @(); CapProblem = $null; RamProblem = $Started.Problem; Seconds = 0 } }
+    if ($Started.Problem) { return [PSCustomObject]@{ Results = @(); CapProblem = $null; RamProblem = $Started.Problem; Measured = $false; Seconds = 0 } }
     $state = $null
     try {
         $null = Wait-Job -Job $Started.Job
@@ -701,16 +744,17 @@ function Complete-PrelandToolTests {
         Remove-PgRunTempRoot -Root $Started.Entered.Root -PreviousTmpDir $Started.Entered.PreviousTmpDir
     }
     $cap = if ($state -and $state.Exceeded) { Get-PgCapMessage -Peak $state.Peak -Cap $state.Cap }
-    return [PSCustomObject]@{ Results = $results; CapProblem = $cap; RamProblem = $null; Seconds = $seconds }
+    return [PSCustomObject]@{ Results = $results; CapProblem = $cap; RamProblem = $null; Measured = $Started.Measured; Seconds = $seconds }
 }
 
 function Get-PrelandToolVerdict {
     <#
       .DESCRIPTION
       Pure: the tool-tests row. No RAM for the temp root is KILLED; a passed cap is FAIL although the guard stopped
-      the scripts by killing them. Returns { Status; Detail }.
+      the scripts by killing them; so is a pass whose scripts together sent more than -WriteLimit to disk, or whose
+      writes could not be measured where they should have been. Returns { Status; Detail }.
     #>
-    param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)][int]$Expected, [string]$PassDetail = '')
+    param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)][int]$Expected, [string]$PassDetail = '', [long]$WriteLimit = $script:PrelandTestWriteLimitBytes, [long]$ReleaseWriteLimit = $script:PrelandReleaseTestWriteLimitBytes)
     $row = { param($status, $detail) [PSCustomObject]@{ Status = $status; Detail = $detail } }
     if ($Run.RamProblem) { return & $row 'KILLED' $Run.RamProblem }
     $results = @($Run.Results)
@@ -719,9 +763,25 @@ function Get-PrelandToolVerdict {
     if ($Run.CapProblem) { return & $row 'FAIL' "$($Run.CapProblem)$(if ($names) { " Stopped or failed: $names" })" }
     if ($results.Count -ne $Expected) { return & $row 'FAIL' "only $($results.Count) of $Expected script(s) reported" }
     if ($failed.Count -gt 0 -and @($failed | Where-Object { $_.ExitCode -ne 137 }).Count -eq 0) { return & $row 'KILLED' "killed by the memory limit (exit 137): $names" }
-    if ($failed.Count -gt 0) { return & $row 'FAIL' "$($failed.Count) of $($results.Count) failed: $names" }
+    $total = [long]($results | Measure-Object Written -Sum).Sum
+    $over = @(if ($Run.Measured) {
+            $release = @($results | Where-Object { $_.File -like 'release-*' })
+            $others = @($results | Where-Object { $_.File -notlike 'release-*' })
+            foreach ($group in @(@{ Name = 'tool tests'; Rows = $others; Limit = $WriteLimit }, @{ Name = 'release tool tests'; Rows = $release; Limit = $ReleaseWriteLimit })) {
+                $sum = [long]($group.Rows | Measure-Object Written -Sum).Sum
+                if ($sum -le $group.Limit) { continue }
+                $top = @($group.Rows | Sort-Object Written -Descending | Select-Object -First 3 | ForEach-Object { "$($_.File) $(Format-PgBytes $_.Written)" })
+                "$($group.Name) sent $(Format-PgBytes $sum) to disk, over the $(Format-PgBytes $group.Limit) limit; largest: $($top -join ', ')"
+            }
+        })
+    $writes = $over -join '; '
+    if ($failed.Count -gt 0) { return & $row 'FAIL' "$($failed.Count) of $($results.Count) failed: $names$(if ($writes) { "; also $writes" })" }
+    if ($writes) { return & $row 'FAIL' $writes }
+    $unmeasured = @($results | Where-Object { $Run.Measured -and $null -eq $_.Written } | ForEach-Object File)
+    if ($unmeasured.Count -gt 0) { return & $row 'FAIL' "disk writes were not measured for: $($unmeasured -join ', ')" }
     $slowest = $results | Sort-Object Seconds -Descending | Select-Object -First 1
-    return & $row 'PASS' "$($results.Count) $PassDetail; slowest $($slowest.File) $([math]::Round($slowest.Seconds, 1))s"
+    $wrote = if ($Run.Measured) { "; wrote $(Format-PgBytes $total) to disk" } else { '; disk writes not measured here' }
+    return & $row 'PASS' "$($results.Count) $PassDetail$wrote; slowest $($slowest.File) $([math]::Round($slowest.Seconds, 1))s"
 }
 
 function Get-KnownConformanceDivergences {

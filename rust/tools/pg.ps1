@@ -1463,7 +1463,9 @@ try {
                 Write-Host "[pg] cargo $($docArgs -join ' ')  (doctests; nextest does not run them)" -ForegroundColor Cyan
                 $docInvoke = $invokeArgs.Clone()
                 $docInvoke['CmdArgs'] = $docArgs
+                $docBefore = Get-PgWriteBytes
                 $code = Invoke-ManagedProcess @docInvoke
+                if ($null -ne $docBefore) { Write-Host "[pg] doctest step wrote $(Format-PgBytes ((Get-PgWriteBytes) - $docBefore)) to disk, compiler output included; the doctest programs' own writes are in the test-process total" -ForegroundColor DarkGray }
             }
         }
     }
