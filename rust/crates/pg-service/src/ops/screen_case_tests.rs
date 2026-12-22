@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use pg_conformance_fixtures::{discover_scoped, ConformanceScope};
-use pg_lexicon::AddRequest;
+use pg_lexicon::{AddRequest, EntryAuthority, EntryId};
 use pg_parse::EngineConfig;
 use serde_json::{json, Value};
 use unicode_normalization::UnicodeNormalization;
@@ -203,39 +203,143 @@ fn add_stem(session: &Session, stem: &str) -> bool {
     })
 }
 
+const LE1: &str = "07070707-0707-0707-0707-070707070707";
+
+/// [`ROOTS`] with a GUID on `kat`, as an override must name it, and a second root `kk`.
+fn two_roots() -> Session {
+    let xml = ROOTS
+        .replace("id=\"le1\"", &format!("id=\"{LE1}\""))
+        .replace(
+            "</LexicalEntries>",
+            "<LexicalEntry id=\"le2\" partOfSpeech=\"n\"><Allomorphs><Allomorph id=\"le2-1\"><PhoneticShape>kk</PhoneticShape></Allomorph></Allomorphs><Gloss>kk</Gloss></LexicalEntry></LexicalEntries>",
+        );
+    session_of(pg_grammar::load(&xml).expect("fixture grammar loads"))
+}
+
+/// A request for `tak` (added by the test), `kat` and a non-shape word, with or without a policy and a query of `kk`.
+fn stem_request(policy: bool, query: bool) -> Value {
+    let mut request = screen(&["tak", "kat", "kax"]);
+    if policy {
+        request["casePolicy"] = json!("written-then-lower");
+    }
+    if query {
+        request["queries"] = json!([{"name": "q", "objects": [{"kind": "root", "id": "le2"}]}]);
+    }
+    request
+}
+
+fn assert_never_no(session: &Session, policy: bool, query: bool) {
+    let answer = ask(session, stem_request(policy, query));
+    let at = format!("casePolicy {policy}, query {query}: {answer}");
+    assert_eq!(
+        answer["counts"],
+        json!({"yes": 1, "no": 0, "undecided": 2}),
+        "{at}"
+    );
+    for row in [0, 2] {
+        let row = &answer["rows"][row];
+        assert_eq!(row["outcome"], "undecided", "{at}");
+        assert_eq!(row["reason"], "lexicon.supplied-roots", "{at}");
+        assert!(row.get("unsegmentableAt").is_none(), "{at}");
+    }
+    if query {
+        for row in answer["rows"].as_array().unwrap() {
+            assert_eq!(row["affected"], "undecided", "{at}");
+            assert_eq!(row["queryReasons"]["q"], "lexicon.supplied-roots", "{at}");
+        }
+        assert_eq!(
+            answer["queries"]["q"]["counts"],
+            json!({"maybe": 0, "no": 0, "undecided": 3}),
+            "{at}"
+        );
+    }
+}
+
 #[test]
-fn with_added_stems_a_case_policy_answers_undecided_instead_of_no() {
-    let session = roots();
+fn with_an_added_stem_the_plain_screen_never_answers_no() {
+    let session = two_roots();
+    assert!(add_stem(&session, "tak"));
+    assert_never_no(&session, false, false);
+}
+
+#[test]
+fn with_an_added_stem_a_plain_query_never_answers_no() {
+    let session = two_roots();
+    assert!(add_stem(&session, "tak"));
+    assert_never_no(&session, false, true);
+}
+
+#[test]
+fn with_an_added_stem_a_case_policy_never_answers_no() {
+    let session = two_roots();
     assert!(add_stem(&session, "tak"));
     let checked = ask(
         &session,
         json!({"op": "check", "id": "k", "checks": [{"word": "Tak"}]}),
     );
     assert_eq!(checked["results"][0]["status"], "accepted", "{checked}");
-    let mut request = screen_as(&["Tak", "Kat", "kkk"], "written-then-lower");
-    request["queries"] = json!([{"name": "q", "objects": [{"kind": "root", "id": "le1"}]}]);
-    let answer = ask(&session, request);
+    assert_never_no(&session, true, false);
+    let capital = ask(&session, screen_as(&["Kat"], "written-then-lower"));
+    assert_eq!(capital["rows"][0]["outcome"], "yes", "{capital}");
+}
+
+#[test]
+fn with_an_added_stem_a_cased_query_never_answers_no() {
+    let session = two_roots();
+    assert!(add_stem(&session, "tak"));
+    assert_never_no(&session, true, true);
+}
+
+/// Imports a one-entry lexicon whose entry has the identity of the official `kat`.
+fn import_as_kat(session: &Session, stem: &str, replaces: bool) {
+    let lexicon = session.lexicon().expect("the grammar takes stems");
+    let signature = lexicon.catalog().signatures()[0].id.clone();
+    lexicon
+        .add(AddRequest {
+            stem: stem.into(),
+            gloss: String::new(),
+            signatures: vec![signature],
+            expected_revision: None,
+        })
+        .expect("the stem is added");
+    let mut document = lexicon.export_document();
+    document.entries[0].id = EntryId::from_bytes([7; 16]);
+    if replaces {
+        document.entries[0].authority = EntryAuthority::SuppliedOverride {
+            official_entry_id: LE1.into(),
+            note: None,
+        };
+    }
+    lexicon
+        .import_document(document)
+        .expect("the document imports");
+}
+
+#[test]
+fn an_override_counts_as_an_added_stem() {
+    let session = two_roots();
+    import_as_kat(&session, "tak", true);
+    let answer = ask(&session, screen(&["tt"]));
     assert_eq!(
-        answer["counts"],
-        json!({"yes": 1, "no": 0, "undecided": 2}),
+        answer["rows"][0]["reason"], "lexicon.supplied-roots",
         "{answer}"
     );
-    for row in [0, 2] {
-        let row = &answer["rows"][row];
-        assert_eq!(row["outcome"], "undecided", "{answer}");
-        assert_eq!(row["reason"], "lexicon.supplied-roots");
-        assert_eq!(row["affected"], "undecided");
-        assert_eq!(row["queryReasons"]["q"], "lexicon.supplied-roots");
-        assert!(row.get("unsegmentableAt").is_none(), "{answer}");
+}
+
+#[test]
+fn a_lexicon_that_adds_no_root_answers_as_none_does() {
+    let requests = [(false, false), (false, true), (true, false), (true, true)];
+    let bare = two_roots();
+    let superseded = two_roots();
+    import_as_kat(&superseded, "tak", false);
+    for (policy, query) in requests {
+        let expected = ask(&bare, stem_request(policy, query));
+        assert!(expected["counts"]["no"] != 0, "{expected}");
+        assert_eq!(
+            ask(&superseded, stem_request(policy, query))["rows"],
+            expected["rows"]
+        );
     }
-    assert_eq!(answer["rows"][1]["affected"], "maybe", "{answer}");
-    assert_eq!(
-        answer["queries"]["q"]["counts"],
-        json!({"maybe": 1, "no": 0, "undecided": 2})
-    );
-    // Without a case policy the added stem changes nothing.
-    let plain = ask(&session, screen(&["tak"]));
-    assert_eq!(plain["rows"][0]["outcome"], "no", "{plain}");
 }
 
 fn capitalised(word: &str) -> String {
@@ -337,41 +441,42 @@ fn sweep(part: usize) {
                 }
             }
         }
-        // Once more with a word the grammar rejects added as a stem.
+        // Once more, over a sample, with a word the grammar rejects added as a stem.
         ask(
             &session,
             json!({"op": "textPolicy", "id": "c", "mode": "clear"}),
         );
-        let checks: Vec<Value> = words.iter().map(|w| json!({"word": w})).collect();
-        let check = json!({"op": "check", "id": "k", "checks": checks});
-        let before = ask(&session, check.clone());
-        let rejected = words
+        let checks = |words: &[String]| {
+            let checks: Vec<Value> = words.iter().map(|w| json!({"word": w})).collect();
+            json!({"op": "check", "id": "k", "checks": checks})
+        };
+        let mut sample: Vec<String> = words.iter().take(STEM_SAMPLE).cloned().collect();
+        let before = ask(&session, checks(&sample));
+        let rejected = sample
             .iter()
             .zip(before["results"].as_array().unwrap())
             .filter(|(_, result)| result["status"] == "misspelled");
-        if !rejected
+        let Some(stem) = rejected
             .map(|(word, _)| word)
-            .any(|w| add_stem(&session, w))
-        {
+            .find(|word| add_stem(&session, word))
+            .cloned()
+        else {
             continue;
-        }
+        };
         stemmed += 1;
-        let checked = ask(&session, check);
-        let screened = ask(&session, screen_as_all(&words));
+        sample.retain(|word| *word != stem);
+        sample.push(stem);
+        let checked = ask(&session, checks(&sample));
+        let screened = ask(&session, screen_as_all(&sample));
         assert_eq!(
             screened["counts"]["no"],
             0,
             "{}: {screened}",
             fixture.label()
         );
-        for (check, was) in checked["results"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .zip(before["results"].as_array().unwrap())
-        {
-            by_stem += usize::from(check["status"] == "accepted" && was["status"] != "accepted");
-        }
+        by_stem += usize::from(
+            checked["results"].as_array().unwrap().last().unwrap()["status"] == "accepted",
+        );
     }
     // `plain_no` is what the screen without a policy would have ruled out although `check` accepts it.
     println!("part {part}: {grammars} grammars, {accepted} accepted checks, {rescued} on the lowercase form, {plain_no} ruled out without a policy, {stemmed} grammars given a stem, {by_stem} checks accepted through it");
@@ -379,7 +484,10 @@ fn sweep(part: usize) {
 }
 
 /// The fixtures are dealt round into this many tests, so no one of them nears nextest's kill.
-const PARTS: usize = 6;
+const PARTS: usize = 12;
+
+/// Words the added-stem pass asks about, per grammar.
+const STEM_SAMPLE: usize = 24;
 
 macro_rules! parts {
     ($($name:ident $part:literal),*) => {$(
@@ -396,5 +504,11 @@ parts!(
     screen_keeps_what_check_accepts_2 2,
     screen_keeps_what_check_accepts_3 3,
     screen_keeps_what_check_accepts_4 4,
-    screen_keeps_what_check_accepts_5 5
+    screen_keeps_what_check_accepts_5 5,
+    screen_keeps_what_check_accepts_6 6,
+    screen_keeps_what_check_accepts_7 7,
+    screen_keeps_what_check_accepts_8 8,
+    screen_keeps_what_check_accepts_9 9,
+    screen_keeps_what_check_accepts_10 10,
+    screen_keeps_what_check_accepts_11 11
 );

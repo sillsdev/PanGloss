@@ -11,7 +11,7 @@ use pg_foma::env_witness::WitnessIndex;
 use pg_grammar::model::Grammar;
 use serde_json::{json, Value};
 
-use super::outcome::Tokenized;
+use super::outcome::{Tokenized, SUPPLIED_ROOTS};
 use super::{Answerer, ScreenSession, Word};
 
 /// Accounted bytes per per-row answer slot (`Option<QueryAnswer>` is niche-packed into 1 byte).
@@ -58,8 +58,21 @@ pub(super) struct QueryRun {
 }
 
 impl QueryRun {
-    /// Converts `row` into `(Cell, Option<&str>)`, returning `No` when `override_no` applies to an unrefused query.
+    /// Converts `row` into `(Cell, Option<&str>)`, returning `No` when `override_no` applies to an unrefused query; with added stems a `No` is `Undecided`.
     pub(super) fn cell_code<'a>(
+        &self,
+        row: usize,
+        reasons: &'a Reasons,
+        override_no: bool,
+    ) -> (Cell, Option<&'a str>) {
+        match self.grammar_cell_code(row, reasons, override_no) {
+            (Cell::No, _) if reasons.added_stems => (Cell::Undecided, Some(SUPPLIED_ROOTS)),
+            cell => cell,
+        }
+    }
+
+    /// [`Self::cell_code`] by the grammar's own roots.
+    fn grammar_cell_code<'a>(
         &self,
         row: usize,
         reasons: &'a Reasons,
@@ -87,7 +100,9 @@ impl QueryRun {
 /// Reasons interned across the queries of one run for uniform (`Cells::All`) answers.
 #[derive(Default)]
 pub(super) struct Reasons {
-    list: Vec<String>,
+    pub(super) list: Vec<String>,
+    /// The session's lexicon adds stems to the grammar.
+    pub(super) added_stems: bool,
 }
 
 impl Reasons {

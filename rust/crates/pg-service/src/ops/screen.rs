@@ -290,6 +290,7 @@ pub(crate) fn run_slot(
         stop_reason = bounds.stop_now(usize::try_from(steps).unwrap_or(usize::MAX));
         stop_reason.is_some()
     };
+    let added_stems = session.lexicon_has_roots_of(slot_idx);
     let run = match request.case_policy {
         None => {
             let words: Vec<Word> = request
@@ -302,11 +303,13 @@ pub(crate) fn run_slot(
                     count: 1,
                 })
                 .collect();
-            screen.run(
+            screen.run_over(
                 &words,
                 &specs,
+                added_stems,
                 1,
                 bounds.mem_bytes().map(|bytes| bytes as u64),
+                &pg_cascade::Interrupt::never(),
                 stop,
                 |row| {
                     rows.push(row);
@@ -315,7 +318,16 @@ pub(crate) fn run_slot(
             )
         }
         Some(policy) => run_as_check(
-            session, slot_idx, request, policy, bounds, screen, &specs, stop, &mut rows,
+            session,
+            slot_idx,
+            request,
+            policy,
+            added_stems,
+            bounds,
+            screen,
+            &specs,
+            stop,
+            &mut rows,
         ),
     }
     .map_err(|message| ErrorBody::new(ErrorCode::Internal, message))?;
@@ -380,6 +392,7 @@ fn run_as_check(
     slot_idx: usize,
     request: &ScreenRequest,
     policy: CasePolicy,
+    added_stems: bool,
     bounds: &Bounds,
     screen: &ScreenSession,
     specs: &[pg_foma::cascade_intersect::query::QuerySpec],
@@ -446,7 +459,7 @@ fn run_as_check(
         &words,
         eval,
         specs,
-        session.lexicon_has_roots_of(slot_idx),
+        added_stems,
         bounds.mem_bytes().map(|bytes| bytes as u64),
         stop,
         |mut row| {

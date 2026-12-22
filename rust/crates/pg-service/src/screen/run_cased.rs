@@ -14,9 +14,6 @@ use super::query_summary::summary_json;
 use super::run::{row_of, Answer};
 use super::{Answerer, ScreenRow, ScreenRun, ScreenSession, StageStatus, Tally, Word};
 
-/// Why a word or a query cell is not `no`: the lexicon holds added stems, which the grammar-only screen does not read.
-const SUPPLIED_ROOTS: &str = "lexicon.supplied-roots";
-
 /// A word of a cased run: `word.wordform` is screened as written, and the case policy reads `nfd`.
 pub(crate) struct CasedWord {
     pub(crate) word: Word,
@@ -77,14 +74,14 @@ fn combine(
 }
 
 impl ScreenSession {
-    /// [`ScreenSession::run`] on one thread over each word's written form and the lowercase form `eval` allows; with `supplied_roots` nothing is answered `no`.
+    /// [`ScreenSession::run`] on one thread over each word's written form and the lowercase form `eval` allows.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn run_cased(
         &self,
         words: &[CasedWord],
         eval: CaseEval<'_>,
         specs: &[QuerySpec],
-        supplied_roots: bool,
+        added_stems: bool,
         mem_bytes: Option<u64>,
         mut stop: impl FnMut(u64) -> bool,
         mut emit: impl FnMut(ScreenRow) -> Result<(), String>,
@@ -115,7 +112,7 @@ impl ScreenSession {
                     answers.truncate(start);
                     break 'words;
                 }
-                answers.push(self.answer(screen.as_deref_mut(), &form.wordform));
+                answers.push(self.answer(screen.as_deref_mut(), &form.wordform, added_stems));
                 forms.push(form);
             }
             spans.push(start..forms.len());
@@ -128,7 +125,10 @@ impl ScreenSession {
             .as_ref()
             .map_or(&[][..], |a| a.phonology.as_slice());
         let staged = *self.template_stage() == StageStatus::Built;
-        let mut interned = Reasons::default();
+        let mut interned = Reasons {
+            added_stems,
+            ..Reasons::default()
+        };
         let plain_no: Vec<bool> = answers.iter().map(|a| a.0 == Verdict::No).collect();
         let (mut query_runs, _) = run_queries(
             self,
@@ -156,9 +156,6 @@ impl ScreenSession {
                         from_lower[row] = true;
                     }
                 }
-                if supplied_roots && best.0 == Cell::No {
-                    best = (Cell::Undecided, Some(SUPPLIED_ROOTS));
-                }
                 let (cell, code) = (best.0, best.1.map(str::to_string));
                 cells.push((cell, code.map(|code| interned.id(&code))));
             }
@@ -172,12 +169,7 @@ impl ScreenSession {
             let word = &forms[span.start];
             let written = answers.next().expect("each form has an answer");
             let lower = (span.len() > 1).then(|| answers.next().expect("each form has an answer"));
-            let (form, (mut verdict, mut reason, mut at)) =
-                combine(&words[row].nfd, eval, written, lower);
-            if supplied_roots && verdict == Verdict::No {
-                (verdict, reason, at) =
-                    (Verdict::Undecided, Some(SUPPLIED_ROOTS.to_string()), None);
-            }
+            let (form, (verdict, reason, at)) = combine(&words[row].nfd, eval, written, lower);
             tally.add(verdict, reason.as_deref(), word.count);
             distinct.insert(pg_grammar::nfd::nfd(&word.wordform));
             let mut out = row_of(

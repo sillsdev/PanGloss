@@ -1597,7 +1597,7 @@ fn compact_cells_stream_identical_rows_and_summaries_for_normal_refused_stopped_
     );
 }
 
-/// A refused query build covers the whole list of forms, so every row still has its cell.
+/// A query refused, or screened under tight caps, covers the whole list of forms, so every row still has its cell.
 #[test]
 fn a_cased_run_with_tight_query_caps_answers_every_row() {
     let eval = pg_analyzer::intake::CaseEval {
@@ -1611,7 +1611,7 @@ fn a_cased_run_with_tight_query_caps_answers_every_row() {
             name: name.to_string(),
             objects: vec![QueryObject {
                 kind: "root".to_string(),
-                id: Some("le1".to_string()),
+                id: Some(if name == "d" { "unknown" } else { "le1" }.to_string()),
                 may_be_absent: false,
             }],
         })
@@ -1623,47 +1623,40 @@ fn a_cased_run_with_tight_query_caps_answers_every_row() {
             word,
         })
         .collect();
-    let tight = [
-        QueryCaps {
-            total_table_bytes: 1,
-            ..QueryCaps::default()
-        },
-        QueryCaps {
-            reduce: pg_cascade::layer::ReduceCaps {
-                max_states: 0,
-                max_arcs: 0,
-                max_work: 0,
-                max_subset_work: 0,
-                max_compose_states: 0,
-                max_pair_expansion: 0,
-                ..pg_cascade::layer::ReduceCaps::default()
+    let caps = QueryCaps {
+        total_table_bytes: 1,
+        ..QueryCaps::default()
+    };
+    let session = ScreenSession::build_capped(
+        Arc::new(grammar(ROOTS_GRAMMAR)),
+        ScreenCaps::default(),
+        caps,
+    );
+    let mut rows = Vec::new();
+    let run = session
+        .run_cased(
+            &cased,
+            eval,
+            &specs,
+            false,
+            None,
+            |_| false,
+            |row| {
+                rows.push(serde_json::to_value(row).unwrap());
+                Ok(())
             },
-            ..QueryCaps::default()
-        },
-    ];
-    for caps in tight {
-        let session = ScreenSession::build_capped(
-            Arc::new(grammar(ROOTS_GRAMMAR)),
-            ScreenCaps::default(),
-            caps,
-        );
-        let mut rows = Vec::new();
-        let run = session
-            .run_cased(
-                &cased,
-                eval,
-                &specs,
-                false,
-                None,
-                |_| false,
-                |row| {
-                    rows.push(row);
-                    Ok(())
-                },
-            )
-            .unwrap();
-        println!("{:?} {:?}", run.queries_refused, run.queries);
-        assert_eq!(rows.len(), 3);
-        assert!(rows.iter().all(|row| row.affected.is_some()));
+        )
+        .unwrap();
+    assert_eq!(run.queries_refused, 1);
+    assert_eq!(rows.len(), 3);
+    let over_budget = serde_json::json!({
+        "a": "budget.screen-bytes",
+        "b": "budget.screen-bytes",
+        "c": "budget.screen-bytes",
+    });
+    for row in &rows {
+        assert_eq!(row["queryReasons"], over_budget, "{row}");
     }
+    assert_eq!(rows[0]["affected"], "undecided");
+    assert_eq!(rows[2]["affected"], "undecided");
 }

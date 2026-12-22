@@ -26,7 +26,7 @@ One line per non-blank input line, in input order, to `--out` (stdout when absen
 | `index` | 0-based input line, blank lines counted |
 | `wordform` | the input wordform, exactly as written |
 | `outcome` | `yes` (the FST accepts), `no` (it rejects) or `undecided`; the serve op with a `casePolicy` also answers `ignored` for a non-word |
-| `reason` | `undecided`: a stable code; `no`: `shape.invalid` when the character table cannot segment the wordform, otherwise absent |
+| `reason` | `undecided`: a stable code (`lexicon.supplied-roots` when the serve op's lexicon adds stems, so nothing is `no`); `no`: `shape.invalid` when the character table cannot segment the wordform, otherwise absent |
 | `unsegmentableAt` | `{charIndex, offset}` in `wordform` as written when `reason` is `shape.invalid`, otherwise absent |
 | `form`, `ruleId` | serve op with a `casePolicy` only: see [serve-protocol.md](serve-protocol.md), "Op `screen`" |
 
@@ -251,7 +251,7 @@ Rows gain, when `--query` is given:
 
 - `uses`: the names that are `maybe`, in file order; absent when none. A followed query in neither `uses` nor `queryReasons` answered `no`.
 - `affected`: `maybe` if any query is `maybe`, else `undecided` if any is, else `no`; a row the screen answers `no` is `no`.
-- `queryReasons`: for each `undecided` query that was not refused, in a run whose build was not refused, its reason code (the screen's own codes, `budget.query-build`, `construct.phonology-rule-not-modelled`, `construct.phonology-deletion-with-partial-rules`, and, on a `screen` request with a `casePolicy`, `lexicon.supplied-roots`, see [#1582](https://github.com/sillsdev/PanGloss/issues/1582)).
+- `queryReasons`: for each `undecided` query that was not refused, in a run whose build was not refused, its reason code (the screen's own codes, `budget.query-build`, `construct.phonology-rule-not-modelled`, `construct.phonology-deletion-with-partial-rules`, and, on the serve op `screen` when the lexicon adds stems, `lexicon.supplied-roots`, see [#1582](https://github.com/sillsdev/PanGloss/issues/1582)).
 
 Rows version 2 (#1035) drops the `queries` map (query name to `maybe`, `no` or `undecided` for every query, on every row) of version 1: `uses` lists the `maybe` names and `queryReasons` the `undecided` ones, so the map repeated what they say and cost one entry per query per word.
 
