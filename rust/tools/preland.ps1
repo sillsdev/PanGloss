@@ -647,8 +647,7 @@ function Get-PrelandDriverFault {
 
 # What a whole tool-test pass, or the conformance driver, may send to disk before its step fails.
 $script:PrelandTestWriteLimitBytes = 2MB
-# The release scripts (PrelandReleaseToolTests) have their own: they push in fixture repositories, and a machine's git guard may keep
-# state on disk for each push. They run only when release.ps1, a release test or the harness changes.
+# Higher for the release scripts: they push in fixture repositories, and a git guard may write state to disk on each push.
 $script:PrelandReleaseTestWriteLimitBytes = 10MB
 
 function Get-PrelandMeasuredCommand {

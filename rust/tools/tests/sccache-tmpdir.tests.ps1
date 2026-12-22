@@ -17,8 +17,7 @@ function Get-FreeLoopbackPort {
     try { return $listener.LocalEndpoint.Port } finally { $listener.Stop() }
 }
 
-# These cases need a folder that is in no pg.ps1 run root, and short enough for sccache's socket path; preland runs the
-# tool tests inside such a root, so there they use their own folder in RAM, and are skipped on a host with none.
+# Outside any pg.ps1 run root, and short enough for sccache's socket path; inside a run root the folder is made in RAM, or the case is skipped.
 $script:OutsideRunRoot = [Collections.Generic.List[string]]::new()
 . "$PSScriptRoot/../_common.ps1"
 $script:InRunRoot = $IsLinux -and [IO.Path]::GetTempPath() -match 'pg-run-\d+-'
