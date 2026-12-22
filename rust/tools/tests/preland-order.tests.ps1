@@ -18,10 +18,6 @@ function Step([string]$name) {
     if ($env:STUB_TIMEOUT -eq $name) { '[pg] timed out after 5s waiting for a build slot'; exit 15 }
     if (($env:STUB_FAIL -split ',') -contains $name) { "stub failure: $name"; exit 1 }
 }
-function Wait-Marker([string]$path) {
-    foreach ($i in 1..600) { if (Test-Path -LiteralPath $path) { return $true }; Start-Sleep -Milliseconds 100 }
-    return $false
-}
 '@
 
 $stubPg = $stubCommon + @'
@@ -38,8 +34,8 @@ elseif ($line -match 'conformance_fixtures_gate') { 'conformance-fixtures-gate' 
 elseif ($line -match 'wordmaker_parity') { 'wordmaker-parity' }
 elseif ($line -match '-TestOptBuild') { 'conformance' }
 else { 'focused-tests' }
-# The last step before focused-tests: hold it until the tool tests have finished, so their verdict is in.
-if ($name -eq 'conformance' -and $env:STUB_TOOL_DONE) { $null = Wait-Marker $env:STUB_TOOL_DONE; Start-Sleep -Seconds 4 }
+# This stub runs inside preland's process, so the step before focused-tests can wait for preland's own tool-test job.
+if ($name -eq 'conformance' -and $env:STUB_AWAIT_TOOLS) { $null = Get-Job | Wait-Job -Timeout 900 }
 Step $name
 if ($name -eq 'focused-tests' -and $env:STUB_FOCUSED_MARK) { Set-Content -LiteralPath $env:STUB_FOCUSED_MARK -Value x }
 if ($line -match '-Mode build') {
@@ -85,10 +81,11 @@ foreach ($k in $stubs.Keys) { Set-Content -LiteralPath (Join-Path $stubDir $k) -
 
 $toolStub = @'
 if ($env:STUB_TOOL_WAIT) {
-    foreach ($i in 1..600) { if (Test-Path -LiteralPath $env:STUB_TOOL_WAIT) { break }; Start-Sleep -Milliseconds 100 }
+    # Released by focused-tests starting. The bound only ends a broken run, so it is far past any load.
+    $waited = [Diagnostics.Stopwatch]::StartNew()
+    while (-not (Test-Path -LiteralPath $env:STUB_TOOL_WAIT) -and $waited.Elapsed.TotalMinutes -lt 15) { Start-Sleep -Milliseconds 100 }
 }
 Add-Content -LiteralPath $env:STUB_LOG -Value 'tool-tests'
-if ($env:STUB_TOOL_DONE) { Set-Content -LiteralPath $env:STUB_TOOL_DONE -Value x }
 $failed = [int](($env:STUB_FAIL -split ',') -contains 'tool-tests')
 "1 test(s), $failed failed, 0 skipped"
 exit $failed
@@ -142,7 +139,7 @@ function Invoke-StubPreland {
     Set-Content -LiteralPath $log -Value $null
     $set = @{
         PATH = "$stubDir$sep$env:PATH"; STUB_LOG = $log; STUB_TARGET = (Join-Path $run 'target'); STUB_DRIVER = (Join-Path $stubDir 'driver.ps1')
-        STUB_METADATA = "$Repo.metadata.json"; STUB_FAIL = ''; STUB_TIMEOUT = ''; STUB_TOOL_WAIT = ''; STUB_TOOL_DONE = ''; STUB_FOCUSED_MARK = ''
+        STUB_METADATA = "$Repo.metadata.json"; STUB_FAIL = ''; STUB_TIMEOUT = ''; STUB_TOOL_WAIT = ''; STUB_AWAIT_TOOLS = ''; STUB_FOCUSED_MARK = ''
         STUB_PWSH = $pwshExe; PANGLOSS_ADMITTED = ''; PANGLOSS_SKIP_ADMIT = '1'; PANGLOSS_EXTRA_ARGS = ''; PANGLOSS_TIMINGS_LOG = 'off'
         PANGLOSS_PRELAND_RECEIPTS = (Join-Path $run 'receipts'); PANGLOSS_PRELAND_REPORTS = (Join-Path $run 'reports')
     }
@@ -161,13 +158,24 @@ function Invoke-StubPreland {
     [PSCustomObject]@{ Code = $code; Output = $out; Steps = @(Get-Content -LiteralPath $log | Where-Object { $_ }); Receipts = (Join-Path $run 'receipts/receipts.json') }
 }
 
-function Assert-FocusedNotRun($Run, [string]$Cause, [string]$Label) {
-    Assert-False ($Run.Steps -contains 'focused-tests') "$Label`: focused-tests must not start; steps: $($Run.Steps -join ' ')`n$($Run.Output)"
-    Assert-True ($Run.Output -match "(?m)^\s+NOT RUN\s+focused-tests\s.*NOT RUN: $([regex]::Escape($Cause))") "$Label`: the summary must say NOT RUN: $Cause`n$($Run.Output)"
+function Assert-FocusedNotRun($Run, [string]$Cause) {
+    Assert-False ($Run.Steps -contains 'focused-tests') "focused-tests must not start; steps: $($Run.Steps -join ' ')`n$($Run.Output)"
+    Assert-True ($Run.Output -match "(?m)^\s+NOT RUN\s+focused-tests\s.*NOT RUN: $([regex]::Escape($Cause))\r?$") "the summary must say NOT RUN: $Cause`n$($Run.Output)"
 }
 
 $everyStep = @('fmt', 'clippy', 'ci-doc-gate', 'source-guards', 'stats-manifest', 'wasm-api', 'wasm-api-check', 'wasm-size',
     'wasm-size-check', 'pg-cli-gates', 'conformance-fixtures-gate', 'wordmaker-parity', 'conformance', 'tool-tests', 'focused-tests')
+
+Test-Case 'the stop reason names every finished failure, then timeouts, and a NOT RUN row never passes' {
+    . (Join-Path $real 'preland.ps1')
+    function Row($Check, $Status, $Detail = '') { [PSCustomObject]@{ Check = $Check; Status = $Status; Detail = $Detail } }
+    Assert-True ($null -eq (Get-PrelandStopReason -Results @((Row 'fmt' 'PASS'), (Row 'conformance' 'SKIPPED')))) 'nothing failed'
+    Assert-Equal 'fmt, wasm-size failed' (Get-PrelandStopReason -Results @((Row 'fmt' 'FAIL'), (Row 'clippy' 'PASS'), (Row 'source-guards' 'TIMEOUT'), (Row 'wasm-size' 'FAIL')))
+    Assert-Equal 'source-guards timed out' (Get-PrelandStopReason -Results @((Row 'fmt' 'PASS'), (Row 'source-guards' 'TIMEOUT')))
+    Assert-Equal 'clippy failed' (Get-PrelandStopReason -Results @((Row 'clippy' 'FAIL'), (Row 'ci-doc-gate' 'FAIL' 'not attempted: clippy failed')))
+    Assert-Equal 42 (Get-PrelandExitCode -Results @((Row 'focused-tests' 'NOT RUN')))
+    Assert-Equal 43 (Get-PrelandExitCode -Results @((Row 'source-guards' 'TIMEOUT'), (Row 'focused-tests' 'NOT RUN')))
+}
 
 Test-Case 'a clean run executes every step, focused-tests after the other steps, and records a receipt' {
     $run = Invoke-StubPreland -ThroughPg
@@ -177,36 +185,37 @@ Test-Case 'a clean run executes every step, focused-tests after the other steps,
     Assert-True (Test-Path -LiteralPath $run.Receipts) 'a pass is recorded'
 }
 
-# STUB_FAIL name, the step the summary must blame.
-foreach ($case in @(
-        @('fmt', 'fmt'), @('ci-doc-gate', 'ci-doc-gate'), @('source-guards', 'source-guards'), @('stats-manifest', 'stats-manifest'),
-        @('wasm-api', 'wasm-api'), @('wasm-api-check', 'wasm-api'), @('wasm-size', 'wasm-size'), @('wasm-size-check', 'wasm-size'),
-        @('pg-cli-gates', 'pg-cli-gates'), @('conformance-fixtures-gate', 'conformance-fixtures-gate'), @('wordmaker-parity', 'wordmaker-parity'),
-        @('conformance', 'conformance'), @('conformance-driver', 'conformance'))) {
-    $script:case = $case
-    Test-Case "a failure in $($case[0]) skips focused-tests and exits 42" {
-        $run = Invoke-StubPreland -Stub @{ STUB_FAIL = $script:case[0] }
-        Assert-Equal 42 $run.Code $run.Output
-        Assert-FocusedNotRun $run "$($script:case[1]) failed" $script:case[0]
-    }
+Test-Case 'every failing step is named, focused-tests does not start, and pg.ps1 exits 42 with no receipt' {
+    $run = Invoke-StubPreland -ThroughPg -Stub @{ STUB_FAIL = 'fmt,ci-doc-gate,source-guards,stats-manifest,wasm-api,wasm-size,pg-cli-gates,conformance-fixtures-gate,wordmaker-parity,conformance-driver' }
+    Assert-Equal 42 $run.Code $run.Output
+    Assert-FocusedNotRun $run 'fmt, ci-doc-gate, source-guards, stats-manifest, wasm-api, wasm-size, pg-cli-gates, conformance-fixtures-gate, wordmaker-parity, conformance failed'
+    Assert-False (Test-Path -LiteralPath $run.Receipts) 'no receipt for a stopped run'
+    Assert-True ($run.Output -match 'preland: INCOMPLETE, not run: focused-tests') $run.Output
+    Assert-True ($run.Output -match '\[pg\] preland exit 42: .*focused-tests \(not run\)') $run.Output
+}
+
+Test-Case 'failures of the wasm checks and the conformance build also stop focused-tests' {
+    $run = Invoke-StubPreland -Stub @{ STUB_FAIL = 'wasm-api-check,wasm-size-check,conformance' }
+    Assert-Equal 42 $run.Code $run.Output
+    Assert-FocusedNotRun $run 'wasm-api, wasm-size, conformance failed'
 }
 
 Test-Case 'a clippy failure skips focused-tests and exits 42' {
     $run = Invoke-StubPreland -Stub @{ STUB_FAIL = 'clippy' }
     Assert-Equal 42 $run.Code $run.Output
-    Assert-FocusedNotRun $run 'clippy failed' 'clippy'
+    Assert-FocusedNotRun $run 'clippy failed'
 }
 
 Test-Case 'a motif-contract failure skips focused-tests' {
     $run = Invoke-StubPreland -Repo $cliRepo -Switches @() -Stub @{ STUB_FAIL = 'motif-contract' }
     Assert-Equal 42 $run.Code $run.Output
-    Assert-FocusedNotRun $run 'motif-contract failed' 'motif-contract'
+    Assert-FocusedNotRun $run 'motif-contract failed'
 }
 
 Test-Case 'a finished tool-test failure skips focused-tests' {
-    $run = Invoke-StubPreland -Stub @{ STUB_FAIL = 'tool-tests'; STUB_TOOL_DONE = 'run:tool.done' }
+    $run = Invoke-StubPreland -Stub @{ STUB_FAIL = 'tool-tests'; STUB_AWAIT_TOOLS = '1' }
     Assert-Equal 42 $run.Code $run.Output
-    Assert-FocusedNotRun $run 'tool-tests failed' 'tool-tests'
+    Assert-FocusedNotRun $run 'tool-tests failed'
 }
 
 Test-Case 'tool tests still running are not waited for, and their failure still fails the run' {
@@ -219,28 +228,14 @@ Test-Case 'tool tests still running are not waited for, and their failure still 
 Test-Case 'a timed-out step skips focused-tests and the run exits 43' {
     $run = Invoke-StubPreland -Stub @{ STUB_TIMEOUT = 'source-guards' }
     Assert-Equal 43 $run.Code $run.Output
-    Assert-FocusedNotRun $run 'source-guards timed out' 'timeout'
+    Assert-FocusedNotRun $run 'source-guards timed out'
 }
 
-Test-Case '-KeepGoing runs every step after failures and still exits 42' {
-    $run = Invoke-StubPreland -Switches @('-All', '-KeepGoing') -Stub @{ STUB_FAIL = 'fmt,clippy,tool-tests' }
+Test-Case 'pg.ps1 passes -KeepGoing on: every step runs after failures, exit 42, no receipt' {
+    $run = Invoke-StubPreland -ThroughPg -Switches @('-All', '-KeepGoing') -Stub @{ STUB_FAIL = 'fmt,clippy,tool-tests' }
     Assert-Equal 42 $run.Code $run.Output
     Assert-Equal (($everyStep | Sort-Object) -join ' ') (($run.Steps | Sort-Object) -join ' ') $run.Output
     Assert-False ($run.Output -cmatch 'NOT RUN') $run.Output
-}
-
-Test-Case 'a stopped run through pg.ps1 exits 42, names what did not run and writes no receipt' {
-    $run = Invoke-StubPreland -ThroughPg -Stub @{ STUB_FAIL = 'fmt' }
-    Assert-Equal 42 $run.Code $run.Output
-    Assert-False (Test-Path -LiteralPath $run.Receipts) 'no receipt for a stopped run'
-    Assert-True ($run.Output -match 'preland: INCOMPLETE, not run: focused-tests') $run.Output
-    Assert-True ($run.Output -match '\[pg\] preland exit 42: .*focused-tests \(not run\)') $run.Output
-}
-
-Test-Case 'pg.ps1 passes -KeepGoing to preland' {
-    $run = Invoke-StubPreland -ThroughPg -Switches @('-All', '-KeepGoing') -Stub @{ STUB_FAIL = 'fmt' }
-    Assert-Equal 42 $run.Code $run.Output
-    Assert-True ($run.Steps -contains 'focused-tests') $run.Output
     Assert-False (Test-Path -LiteralPath $run.Receipts) 'no receipt for a failed run'
 }
 
