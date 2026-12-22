@@ -4,10 +4,32 @@ use pg_conformance_fixtures::discover;
 use pg_parse::{Morpher, ParseOptions};
 use pg_rules::trace::TreeTraceSink;
 
+/// The sweep runs as this many tests, every `PARTS`th fixture each: as one test it passed nextest's 600 s kill on a loaded machine.
+const PARTS: usize = 4;
+
 #[test]
-fn every_conformance_word_parses_the_same_with_and_without_the_early_lookup() {
+fn every_conformance_word_parses_the_same_with_and_without_the_early_lookup_part_0() {
+    sweep_part(0);
+}
+
+#[test]
+fn every_conformance_word_parses_the_same_with_and_without_the_early_lookup_part_1() {
+    sweep_part(1);
+}
+
+#[test]
+fn every_conformance_word_parses_the_same_with_and_without_the_early_lookup_part_2() {
+    sweep_part(2);
+}
+
+#[test]
+fn every_conformance_word_parses_the_same_with_and_without_the_early_lookup_part_3() {
+    sweep_part(3);
+}
+
+fn sweep_part(part: usize) {
     let (mut words, mut with_analyses, mut fixtures) = (0, 0, 0);
-    for fixture in discover() {
+    for fixture in discover().into_iter().skip(part).step_by(PARTS) {
         let yaml = fixture.load_words_yaml();
         if yaml.skip_in_generic_replay().is_some() {
             continue;
@@ -77,8 +99,8 @@ fn every_conformance_word_parses_the_same_with_and_without_the_early_lookup() {
         }
     }
     assert!(
-        fixtures > 100 && words > 1000 && with_analyses > 500,
-        "the sweep covered {fixtures} fixtures, {words} parses, {with_analyses} with analyses"
+        fixtures > 45 && words > 1000 && with_analyses > 800,
+        "part {part} covered {fixtures} fixtures, {words} parses, {with_analyses} with analyses"
     );
 }
 
