@@ -247,6 +247,7 @@ fn screen_words(build: Build<'_>, words: &[String], start: usize) -> Result<Vec<
     let screen = session
         .screen(&pg_cascade::Interrupt::never())
         .map_err(|e| format!("{e:?}"))?;
+    crate::screen_cmd::warn_damaged_cache(screen);
     if let Some(refusal) = screen.refusal() {
         return Err(format!("{}: {}", refusal.code, refusal.detail));
     }

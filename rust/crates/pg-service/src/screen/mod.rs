@@ -153,6 +153,8 @@ pub struct ScreenSession {
     query_caps: QueryCaps,
     /// Distinct table byte budget per `QuerySet` batch in `screen --query`; memory only, never a verdict.
     query_table_bytes: std::sync::atomic::AtomicUsize,
+    /// A `--cache-dir` entry failed verification during the build and was rebuilt.
+    rebuilt_damaged_cache: bool,
     #[cfg(all(test, feature = "screen"))]
     pub(crate) plain_cache_hit: bool,
     #[cfg(all(test, feature = "screen"))]
@@ -253,6 +255,7 @@ impl ScreenSession {
                 caps,
                 query_caps,
                 query_table_bytes: Self::default_query_table_bytes(),
+                rebuilt_damaged_cache: false,
                 #[cfg(all(test, feature = "screen"))]
                 plain_cache_hit: false,
                 #[cfg(all(test, feature = "screen"))]
@@ -276,6 +279,7 @@ impl ScreenSession {
             caps,
             query_caps,
             query_table_bytes: Self::default_query_table_bytes(),
+            rebuilt_damaged_cache: false,
             #[cfg(all(test, feature = "screen"))]
             plain_cache_hit: false,
             #[cfg(all(test, feature = "screen"))]
@@ -321,8 +325,9 @@ impl ScreenSession {
         let build_limits = meter.limits();
         // a grammar with a lexical pattern is refused here, so guessing roots adds no reading: see `construct::PATTERN_ROOT`
         let mut shared_nets: Option<PhonNets> = None;
+        let mut damaged = false;
         let (plain_result, plain_cache_hit) =
-            match Self::cached_or_build(&limits, build_limits, None, || {
+            match Self::cached_or_build(&limits, build_limits, None, &mut damaged, || {
                 if limits.template_stage.is_some() {
                     let nets = compile_phon_nets(
                         &grammar,
@@ -365,6 +370,7 @@ impl ScreenSession {
                     caps,
                     &limits,
                     &mut meter,
+                    &mut damaged,
                 )?;
                 stage = status;
                 staged_cache_hit = staged_hit;
@@ -387,6 +393,7 @@ impl ScreenSession {
             caps,
             query_caps,
             query_table_bytes: Self::default_query_table_bytes(),
+            rebuilt_damaged_cache: damaged,
             #[cfg(all(test, feature = "screen"))]
             plain_cache_hit,
             #[cfg(all(test, feature = "screen"))]
@@ -399,6 +406,7 @@ impl ScreenSession {
         limits: &BuildLimits,
         build_limits: (u64, u64),
         stage: Option<TemplateStage>,
+        damaged: &mut bool,
         build: impl FnOnce() -> Result<CascadeLayers, BuildError>,
     ) -> Result<(CascadeLayers, bool), BuildError> {
         if let Some(reason) = limits.interrupt.why() {
@@ -408,15 +416,17 @@ impl ScreenSession {
         if let Some(cache) = &limits.cache {
             let key = cache::cache_key(&cache.grammar_sha256, build_limits, stage);
             let decode_limits = cache::decode_limits_for(limits.bytes);
-            if let Some(layers) = cache::load_entry(cache, &key, decode_limits) {
-                return Ok((layers, true));
+            match cache::load_entry(cache, &key, decode_limits) {
+                cache::Entry::Hit(layers) => return Ok((layers, true)),
+                cache::Entry::Damaged => *damaged = true,
+                cache::Entry::Missing => {}
             }
             let layers = build()?;
             cache::store_entry(cache, &key, &layers);
             return Ok((layers, false));
         }
         #[cfg(target_arch = "wasm32")]
-        let _ = (build_limits, stage);
+        let _ = (build_limits, stage, damaged);
         Ok((build()?, false))
     }
 
@@ -429,6 +439,7 @@ impl ScreenSession {
         caps: ScreenCaps,
         limits: &BuildLimits,
         meter: &mut BuildMeter,
+        damaged: &mut bool,
     ) -> Result<(Result<Screen, ScreenReason>, StageStatus, bool), InterruptReason> {
         // the need is decided only when the stage is asked for, charged to the build's meter
         let need = limits
@@ -447,7 +458,7 @@ impl ScreenSession {
         };
         let mut staged_hit = false;
         if let (StageStatus::Built, Some(stage)) = (&status, limits.template_stage) {
-            let built = Self::cached_or_build(limits, meter.limits(), Some(stage), || {
+            let built = Self::cached_or_build(limits, meter.limits(), Some(stage), damaged, || {
                 if let Some(nets) = shared_nets {
                     build_cascade_with_nets(
                         grammar,
@@ -529,6 +540,11 @@ impl ScreenSession {
     /// Why every word is undecided before it is read: the cascade was not built, or the screen refused its layers.
     pub fn refusal(&self) -> Option<&BuildRefusal> {
         self.refusal.as_ref()
+    }
+
+    /// Did the build find a damaged or outdated `--cache-dir` entry and replace it? A host says so once.
+    pub fn rebuilt_damaged_cache(&self) -> bool {
+        self.rebuilt_damaged_cache
     }
 
     /// The build meter's byte and step ceilings.

@@ -136,21 +136,45 @@ fn touch_mtime(path: &Path) {
     }
 }
 
-/// Loads and validates a cached `CascadeLayers` entry; returns `None` on any error or mismatch.
+/// Bytes of the SHA-256 over the encoded layers that ends every entry.
+const CHECKSUM_LEN: usize = 32;
+
+/// What a lookup found: no readable entry, or one that fails its checksum or does not decode.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Entry {
+    Hit(CascadeLayers),
+    Missing,
+    Damaged,
+}
+
+fn verified_layers(bytes: &[u8], decode_limits: DecodeLimits) -> Option<CascadeLayers> {
+    let (payload, checksum) = bytes.split_at_checked(bytes.len().checked_sub(CHECKSUM_LEN)?)?;
+    if Sha256::digest(payload).as_slice() != checksum {
+        return None;
+    }
+    CascadeLayers::decode_bytes(payload, decode_limits).ok()
+}
+
+/// Loads a cached entry, using it only when its checksum holds: a changed bit would otherwise change verdicts.
 pub(crate) fn load_entry(
     config: &CascadeCacheConfig,
     key: &str,
     decode_limits: DecodeLimits,
-) -> Option<CascadeLayers> {
+) -> Entry {
     let path = entry_path(&config.dir, key);
-    let meta = fs::metadata(&path).ok()?;
-    if !meta.is_file() || meta.len() > decode_limits.max_bytes as u64 {
-        return None;
+    let limit = decode_limits.max_bytes as u64 + CHECKSUM_LEN as u64;
+    match fs::metadata(&path) {
+        Ok(meta) if meta.is_file() && meta.len() <= limit => {}
+        _ => return Entry::Missing,
     }
-    let bytes = fs::read(&path).ok()?;
-    let layers = CascadeLayers::decode_bytes(&bytes, decode_limits).ok()?;
+    let Ok(bytes) = fs::read(&path) else {
+        return Entry::Missing;
+    };
+    let Some(layers) = verified_layers(&bytes, decode_limits) else {
+        return Entry::Damaged;
+    };
     touch_mtime(&path);
-    Some(layers)
+    Entry::Hit(layers)
 }
 
 /// Atomically writes `layers` to `<dir>/<key>.pgcl` and runs bounded LRU eviction.
@@ -163,7 +187,9 @@ pub(crate) fn store_entry(config: &CascadeCacheConfig, key: &str, layers: &Casca
         let _ = fs::write(&marker, b"");
     }
     sweep_stale_tmp(&config.dir);
-    let bytes = layers.encode_bytes();
+    let mut bytes = layers.encode_bytes();
+    let checksum = Sha256::digest(&bytes);
+    bytes.extend_from_slice(&checksum);
     if bytes.len() as u64 > config.max_bytes {
         return;
     }
@@ -431,12 +457,17 @@ mod tests {
         let key = cache_key(&config.grammar_sha256, (1 << 30, 1_000_000), None);
         let layers = sample_layers();
 
-        assert!(load_entry(&config, &key, DecodeLimits::default()).is_none());
+        assert_eq!(
+            load_entry(&config, &key, DecodeLimits::default()),
+            Entry::Missing
+        );
         store_entry(&config, &key, &layers);
         assert!(dir.path().join(ROOT_MARKER).is_file());
 
-        let loaded = load_entry(&config, &key, DecodeLimits::default()).expect("cache hit");
-        assert_eq!(loaded, layers);
+        assert_eq!(
+            load_entry(&config, &key, DecodeLimits::default()),
+            Entry::Hit(layers.clone())
+        );
 
         let path = entry_path(dir.path(), &key);
         let valid = fs::read(&path).unwrap();
@@ -445,31 +476,85 @@ mod tests {
         let mut bad_magic = valid.clone();
         bad_magic[0] = b'X';
         fs::write(&path, &bad_magic).unwrap();
-        assert!(load_entry(&config, &key, DecodeLimits::default()).is_none());
+        assert_eq!(
+            load_entry(&config, &key, DecodeLimits::default()),
+            Entry::Damaged
+        );
 
         let mut bad_version = valid.clone();
         bad_version[4..8].copy_from_slice(&(CASCADE_CODEC_VERSION + 99).to_le_bytes());
         fs::write(&path, &bad_version).unwrap();
-        assert!(load_entry(&config, &key, DecodeLimits::default()).is_none());
+        assert_eq!(
+            load_entry(&config, &key, DecodeLimits::default()),
+            Entry::Damaged
+        );
 
         fs::write(&path, &valid[..valid.len() / 2]).unwrap();
-        assert!(load_entry(&config, &key, DecodeLimits::default()).is_none());
+        assert_eq!(
+            load_entry(&config, &key, DecodeLimits::default()),
+            Entry::Damaged
+        );
 
         let mut trailing = valid.clone();
         trailing.push(0);
         fs::write(&path, &trailing).unwrap();
-        assert!(load_entry(&config, &key, DecodeLimits::default()).is_none());
+        assert_eq!(
+            load_entry(&config, &key, DecodeLimits::default()),
+            Entry::Damaged
+        );
 
         fs::write(&path, &valid).unwrap();
-        assert!(load_entry(&config, &key, DecodeLimits::bounded(valid.len() - 1)).is_none());
+        assert_eq!(
+            load_entry(
+                &config,
+                &key,
+                DecodeLimits::bounded(valid.len() - CHECKSUM_LEN - 1)
+            ),
+            Entry::Missing
+        );
 
         // Rebuild atomically overwrites the corrupt entry and restores cache hits.
         fs::write(&path, b"corrupt").unwrap();
-        assert!(load_entry(&config, &key, DecodeLimits::default()).is_none());
+        assert_eq!(
+            load_entry(&config, &key, DecodeLimits::default()),
+            Entry::Damaged
+        );
         store_entry(&config, &key, &layers);
         assert_eq!(
             load_entry(&config, &key, DecodeLimits::default()),
-            Some(layers)
+            Entry::Hit(layers)
+        );
+    }
+
+    #[test]
+    fn no_single_bit_flip_of_an_entry_is_ever_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = CascadeCacheConfig::new(dir.path().to_path_buf(), "a".repeat(64));
+        let key = cache_key(&config.grammar_sha256, (1 << 30, 1_000_000), None);
+        store_entry(&config, &key, &sample_layers());
+        let path = entry_path(dir.path(), &key);
+        let valid = fs::read(&path).unwrap();
+        let mut used = Vec::new();
+        for bit in 0..valid.len() * 8 {
+            let mut flipped = valid.clone();
+            flipped[bit / 8] ^= 1 << (bit % 8);
+            fs::write(&path, &flipped).unwrap();
+            if load_entry(&config, &key, DecodeLimits::default()) != Entry::Damaged {
+                used.push((bit / 8, bit % 8));
+            }
+        }
+        assert!(
+            used.is_empty(),
+            "{} of {} flips used: {used:?}",
+            used.len(),
+            valid.len() * 8
+        );
+
+        // An entry written before the checksum is the payload alone.
+        fs::write(&path, &valid[..valid.len() - CHECKSUM_LEN]).unwrap();
+        assert_eq!(
+            load_entry(&config, &key, DecodeLimits::default()),
+            Entry::Damaged
         );
     }
 
@@ -479,9 +564,9 @@ mod tests {
         let a = minimal_layers('a');
         let b = minimal_layers('b');
         let c = minimal_layers('c');
-        let one_size = a.encode_bytes().len() as u64;
-        assert_eq!(one_size, b.encode_bytes().len() as u64);
-        assert_eq!(one_size, c.encode_bytes().len() as u64);
+        let one_size = (a.encode_bytes().len() + CHECKSUM_LEN) as u64;
+        assert_eq!(a.encode_bytes().len(), b.encode_bytes().len());
+        assert_eq!(a.encode_bytes().len(), c.encode_bytes().len());
 
         let ka = "a".repeat(64);
         let kb = "b".repeat(64);
@@ -502,7 +587,10 @@ mod tests {
         std::thread::sleep(Duration::from_millis(20));
 
         // Hit `ka` so `kb` becomes the least recently used entry.
-        assert_eq!(load_entry(&config, &ka, DecodeLimits::default()), Some(a));
+        assert_eq!(
+            load_entry(&config, &ka, DecodeLimits::default()),
+            Entry::Hit(a)
+        );
         std::thread::sleep(Duration::from_millis(20));
 
         store_entry(&config, &kc, &c);

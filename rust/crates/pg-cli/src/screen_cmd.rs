@@ -223,6 +223,15 @@ pub(crate) fn grammar_file_digest(grammar_path: &str) -> Option<String> {
     cache_grammar_digest(grammar_path, &fs::read(grammar_path).ok()?)
 }
 
+/// The one line a damaged `--cache-dir` entry earns, for every command that reads the cache.
+pub(crate) fn warn_damaged_cache(screen: &pg_service::screen::ScreenSession) {
+    if screen.rebuilt_damaged_cache() {
+        crate::grammar_health::echo_note(
+            "warning: --cache-dir: a damaged or outdated cache entry was rebuilt",
+        );
+    }
+}
+
 pub(crate) fn run_screen(args: &[String]) -> Result<(), String> {
     pg_worker_containment::stop_signal::install();
     let mut error_path = None;
@@ -369,6 +378,9 @@ fn screen_inner(
         None => session.screen(&interrupt),
     };
     let build_seconds = build_started.elapsed().as_secs_f64();
+    if let Ok(screen) = &built {
+        warn_damaged_cache(screen);
+    }
     let sink: Box<dyn Write> = match out_path {
         Some(path) => Box::new(create(path, "write")?),
         None => Box::new(io::stdout().lock()),

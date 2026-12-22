@@ -777,7 +777,17 @@ fn corrupt_truncated_bad_magic_and_bad_version_cache_files_fall_back_and_overwri
     bad_version[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
     let truncated = valid_bytes[..valid_bytes.len() / 2].to_vec();
 
-    for corrupt in [bad_magic, bad_version, truncated, b"garbage".to_vec()] {
+    // One flipped bit that still decodes: it changed verdicts before entries carried a checksum.
+    let mut flipped = valid_bytes.clone();
+    flipped[17] ^= 1;
+
+    for corrupt in [
+        bad_magic,
+        bad_version,
+        truncated,
+        b"garbage".to_vec(),
+        flipped,
+    ] {
         std::fs::write(&entry, &corrupt).unwrap();
         let o = run(
             dir.path(),
@@ -786,7 +796,10 @@ fn corrupt_truncated_bad_magic_and_bad_version_cache_files_fall_back_and_overwri
             &["--cache-dir", &cache_arg],
         );
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-        assert!(o.stderr.is_empty(), "silent cache fallback on stderr");
+        assert_eq!(
+            String::from_utf8_lossy(&o.stderr),
+            "warning: --cache-dir: a damaged or outdated cache entry was rebuilt\n"
+        );
         assert_eq!(
             std::fs::read(dir.path().join("rows.jsonl")).unwrap(),
             expected_rows
