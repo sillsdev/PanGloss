@@ -330,6 +330,7 @@ Test-Case 'pg-test-local disables incremental compilation and pg.ps1 sets CARGO_
     $cargoToml = Get-Content -Raw (Join-Path $PSScriptRoot '..\..\Cargo.toml')
     $block = [regex]::Match($cargoToml, '(?ms)^\[profile\.pg-test-local\]\s*(?<body>.*?)(?=^\[|\z)').Groups['body'].Value
     Assert-True ($block -match '(?m)^\s*incremental\s*=\s*false\s*$') 'pg-test-local sets incremental = false'
+    Assert-True ($block -match '(?m)^\s*debug\s*=\s*false\s*$') 'pg-test-local sets debug = false (#1561)'
     $pg = Get-Content -Raw (Join-Path $PSScriptRoot '..\pg.ps1')
     Assert-False $pg.Contains('SCCACHE_ALLOW_INCREMENTAL') 'SCCACHE_ALLOW_INCREMENTAL removed'
     Assert-True $pg.Contains('if ($usedSccache) { $env:CARGO_INCREMENTAL = ''0'' }') 'CARGO_INCREMENTAL=0 set when sccache is active'

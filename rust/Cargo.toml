@@ -282,11 +282,14 @@ debug = false
 # Local Linux inner loop for check/test (pg.ps1 selects it; CI and Windows keep pg-test-opt). Workspace crates build at opt-level 1
 # with incremental disabled so sccache caches every crate cleanly without accumulating stale session dirs in build seeds;
 # dependencies stay at opt-level 3. lto = "off" keeps local relinks fast without thin-local LTO overhead.
+# No debug info (#1561): it was most of every relinked test binary. Panics still name file and line. For line numbers in
+# backtrace frames, set CARGO_PROFILE_PG_TEST_LOCAL_DEBUG=line-tables-only for that run.
 [profile.pg-test-local]
 inherits = "pg-test-opt"
 opt-level = 1
 incremental = false
 lto = "off"
+debug = false
 
 [profile.pg-test-local.package."*"]
 opt-level = 3
