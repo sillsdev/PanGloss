@@ -40,8 +40,11 @@ The run exits 137 (when nothing failed or timed out) and is not a pass.
 ## Retries reuse passed steps
 
 A step that passed is not run again for 24 hours while all of these are unchanged: a clean tree at the same
-`HEAD`, the base ref and its commit, `preland.ps1` and `pg.ps1`, `-Full`, `-All` and the build environment. The
-other tool scripts are part of the tree. Failed, killed, timed-out and skipped steps always run again, as does
+`HEAD`, the base ref and its commit, `preland.ps1` and `pg.ps1`, `-Full`, `-All` and the build environment: every
+set variable named `PANGLOSS_*`, `PG_*`, `HC_*`, `CARGO_*`, `RUST*`, `DOTNET_*`, `NEXTEST_*` or `SCCACHE_*`, except
+the few listed with their reasons in `_preland-receipt.ps1`; only a hash of the values is stored. The other tool
+scripts are part of the tree. A step that ends in anything but a pass loses its saved pass, and a failed run also
+loses the receipt an earlier pass left. Failed, killed, timed-out and skipped steps always run again, as does
 `fmt`. Its row reads `reused: passed <time> on this tree`, and the last line names every reused step. `-Force`
 reruns everything; `PANGLOSS_PRELAND_RECEIPTS=off` disables reuse.
 

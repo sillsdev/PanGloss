@@ -818,13 +818,16 @@ $results = [System.Collections.Generic.List[object]]::new()
 function Add-Result {
     param([string]$Check, [string]$Status, [double]$Seconds, [string]$Detail, [double]$Queued = 0)
     $results.Add([PSCustomObject]@{ Check = $Check; Status = $Status; Seconds = [math]::Round($Seconds, 1); Queued = [math]::Round($Queued, 1); Detail = $Detail })
-    # A pass counts for this tree only while the tree, HEAD, base and environment are still the ones the run started on.
-    if ($Status -eq 'PASS' -and $Check -ne 'fmt' -and $Detail -notlike 'reused:*' -and $treeKey -and (Get-TreeKey) -eq $treeKey) {
+    if ($Status -ne 'PASS') {
+        Remove-PrelandStepPass -TreeKey $treeKey -Check $Check
+    } elseif ($Check -ne 'fmt' -and $Detail -notlike 'reused:*' -and $treeKey -and (Get-TreeKey) -eq $treeKey) {
+        # A pass counts for this tree only while the tree, HEAD and base are still the ones the run started on.
         Save-PrelandStepPass -TreeKey $treeKey -Check $Check
     }
 }
 
-function Get-TreeKey { Get-PrelandReceiptKey -RepoRoot $repoRoot -Base $Base -Full:$Full -All:$All }
+$keyEnvironment = Get-PrelandKeyEnvironment
+function Get-TreeKey { Get-PrelandReceiptKey -RepoRoot $repoRoot -Base $Base -Full:$Full -All:$All -Environment $keyEnvironment }
 $treeKey = Get-TreeKey
 
 function Add-ReusedPass {

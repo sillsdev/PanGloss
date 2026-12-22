@@ -90,6 +90,41 @@ Test-Case 'a changed scope environment is a different key and does not skip' {
     } finally { $env:PANGLOSS_CONFORMANCE_SCOPE = $old }
 }
 
+function Use-Variable([string]$Name, [string]$Value, [scriptblock]$Body) {
+    $old = [Environment]::GetEnvironmentVariable($Name)
+    try { [Environment]::SetEnvironmentVariable($Name, $Value); & $Body } finally { [Environment]::SetEnvironmentVariable($Name, $old) }
+}
+
+Test-Case 'any variable of a keyed family changes the key, and its value is not stored' {
+    $plain = Get-PrelandReceiptKey -RepoRoot $repo
+    foreach ($name in 'PANGLOSS_RUN_TMP', 'PG_KEEP_TEST_TEMP', 'HC_CONFORMANCE_SUITE', 'CARGO_PROFILE_TEST_OPT_LEVEL', 'RUSTFLAGS', 'DOTNET_ROOT', 'NEXTEST_RETRIES', 'SCCACHE_RECACHE', 'PANGLOSS_NOT_YET_INVENTED') {
+        Use-Variable $name 'secret-value' {
+            $key = Get-PrelandReceiptKey -RepoRoot $repo
+            Assert-True ($key -ne $plain) "$name must count"
+            $s = Join-Path $work "hidden-$name/receipts.json"
+            $null = Save-PrelandReceipt -Key $key -ExitCode 0 -Store $s
+            Assert-False ((Get-Content -Raw $s) -match 'secret-value') "$name is readable in the store"
+        }
+    }
+}
+
+Test-Case 'the listed and unrelated variables leave the key alone' {
+    $plain = Get-PrelandReceiptKey -RepoRoot $repo
+    foreach ($name in @($script:PrelandKeyEnvIgnored) + 'TERM', 'SHLVL', 'STILE_RUN_SCOPE') {
+        Use-Variable $name 'other' { Assert-Equal $plain (Get-PrelandReceiptKey -RepoRoot $repo) $name }
+    }
+}
+
+Test-Case 'a step pass is found until it is 24 hours old' {
+    $s = Join-Path $work 'age/receipts.json'
+    Save-PrelandStepPass -TreeKey 'k' -Check 'clippy' -Store $s
+    $file = Get-PrelandStepPath -TreeKey 'k' -Check 'clippy' -Store $s
+    (Get-Item -LiteralPath $file).LastWriteTimeUtc = [DateTime]::UtcNow.AddHours(-23)
+    Assert-True ($null -ne (Find-PrelandStepPass -TreeKey 'k' -Check 'clippy' -Store $s)) 'within a day'
+    (Get-Item -LiteralPath $file).LastWriteTimeUtc = [DateTime]::UtcNow.AddHours(-25)
+    Assert-True ($null -eq (Find-PrelandStepPass -TreeKey 'k' -Check 'clippy' -Store $s)) 'past a day'
+}
+
 Test-Case 'a moved base sha is a different key' {
     $k1 = Get-PrelandReceiptKey -RepoRoot $repo -Base HEAD
     Set-Content (Join-Path $repo 'a.txt') 'four'

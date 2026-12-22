@@ -17,6 +17,7 @@ function Step([string]$name) {
     Add-Content -LiteralPath $env:STUB_LOG -Value $name
     if ($env:STUB_TIMEOUT -eq $name) { '[pg] timed out after 5s waiting for a build slot'; exit 15 }
     if (($env:STUB_FAIL -split ',') -contains $name) { "stub failure: $name"; exit 1 }
+    if ($env:STUB_EDIT_AT -eq $name) { Set-Content -LiteralPath $env:STUB_EDIT_FILE -Value x }
     if ($env:STUB_KILL -eq $name) { exit 137 }
     if ($env:STUB_OOM -eq $name) { 'sccache: Compiler killed by signal 15'; exit 101 }
 }
@@ -151,7 +152,7 @@ function Invoke-StubPreland {
     $set = @{
         PATH = "$stubDir$sep$env:PATH"; STUB_LOG = $log; STUB_TARGET = (Join-Path $run 'target'); STUB_DRIVER = $stubDriver
         STUB_METADATA = "$Repo.metadata.json"; STUB_FAIL = ''; STUB_TIMEOUT = ''; STUB_TOOL_WAIT = ''; STUB_AWAIT_TOOLS = ''; STUB_FOCUSED_MARK = ''
-        STUB_PWSH = $pwshExe; STUB_KILL = ''; STUB_OOM = ''; DOTNET_ROOT = $dotnetRoot; PANGLOSS_ADMITTED = ''; PANGLOSS_SKIP_ADMIT = '1'; PANGLOSS_EXTRA_ARGS = ''; PANGLOSS_TIMINGS_LOG = 'off'
+        STUB_PWSH = $pwshExe; STUB_KILL = ''; STUB_OOM = ''; STUB_EDIT_AT = ''; STUB_EDIT_FILE = ''; DOTNET_ROOT = $dotnetRoot; PANGLOSS_ADMITTED = ''; PANGLOSS_SKIP_ADMIT = '1'; PANGLOSS_EXTRA_ARGS = ''; PANGLOSS_TIMINGS_LOG = 'off'
         PANGLOSS_PRELAND_RECEIPTS = (Join-Path $run 'receipts'); PANGLOSS_PRELAND_REPORTS = (Join-Path $run 'reports')
     }
     foreach ($k in $Stub.Keys) { $set[$k] = if ($Stub[$k] -like 'run:*') { Join-Path $run $Stub[$k].Substring(4) } else { $Stub[$k] } }
@@ -297,6 +298,31 @@ Test-Case 'nothing is reused after -Force, on a different option, a new head or 
     & git -C $r commit -q -m next 2>&1 | Out-Null
     $moved = Invoke-StubPreland -Repo $r -ThroughPg -Stub $keep
     Assert-True ($moved.Steps -contains 'clippy') "a new head reuses nothing`n$($moved.Output)"
+}
+
+Test-Case 'a step that fails a -Force rerun loses its pass, and the run loses its receipt' {
+    $store = New-TestTempDir 'store'
+    $pass = @{ PANGLOSS_PRELAND_RECEIPTS = $store; STUB_AWAIT_TOOLS = '1' }
+    $fail = $pass + @{ STUB_FAIL = 'source-guards,tool-tests' }
+    $first = Invoke-StubPreland -ThroughPg -Stub $pass
+    Assert-Equal 0 $first.Code $first.Output
+    $forced = Invoke-StubPreland -ThroughPg -Switches @('-All', '-Force') -Stub $fail
+    Assert-Equal 42 $forced.Code $forced.Output
+    $plain = Invoke-StubPreland -ThroughPg -Stub $fail
+    Assert-Equal 42 $plain.Code "the earlier pass must not answer for the failed rerun`n$($plain.Output)"
+    foreach ($step in 'source-guards', 'tool-tests') { Assert-True ($plain.Steps -contains $step) "$step must run again`n$($plain.Output)" }
+    Assert-False ($plain.Steps -contains 'clippy') "a step that passed both times is still reused`n$($plain.Output)"
+}
+
+Test-Case 'a step that ends after the tree changed mid-run saves no pass' {
+    $store = New-TestTempDir 'store'
+    $r = New-StubRepo 'mid-run-repo' 'pg-x'
+    $edit = Join-Path $r 'mid-run.txt'
+    $first = Invoke-StubPreland -Repo $r -ThroughPg -Stub @{ PANGLOSS_PRELAND_RECEIPTS = $store; STUB_EDIT_AT = 'clippy'; STUB_EDIT_FILE = $edit; STUB_AWAIT_TOOLS = '1' }
+    Assert-Equal 0 $first.Code $first.Output
+    Remove-Item -LiteralPath $edit
+    $second = Invoke-StubPreland -Repo $r -ThroughPg -Stub @{ PANGLOSS_PRELAND_RECEIPTS = $store }
+    foreach ($step in 'clippy', 'ci-doc-gate', 'source-guards') { Assert-True ($second.Steps -contains $step) "$step ran on an edited tree`n$($second.Output)" }
 }
 
 Test-Case 'a killed step is reported as killed, exits 137 and is never reused' {
