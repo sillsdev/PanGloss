@@ -1643,12 +1643,13 @@ function Remove-StalePgRunTempRoots {
 
 function New-PgRunTempRoot {
     # Linux only: tests that make scratch directories under temp_dir() land in one root that Remove-PgRunTempRoot deletes. Returns $null when off.
+    param([switch]$LeaveProcessEnv)
     if (-not $IsLinux -or $env:PANGLOSS_RUN_TMP -eq 'off' -or $env:PG_KEEP_TEST_TEMP -eq '1') { return $null }
     $parent = [System.IO.Path]::GetTempPath().TrimEnd('/')
     Remove-StalePgRunTempRoots -Parent $parent
     $root = Join-Path $parent "pg-run-$PID-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
     New-Item -ItemType Directory -Force -Path $root | Out-Null
-    $env:TMPDIR = $root
+    if (-not $LeaveProcessEnv) { $env:TMPDIR = $root }
     return $root
 }
 
@@ -1731,9 +1732,12 @@ function Enter-PgRunTempRoot {
       `pg-run-<pid>-<hex>`, so a child cargo cannot auto-start a shared daemon pointing at a folder that will be deleted
       when this run exits (#1390). The root is in RAM where this host has a tmpfs (see _test-tmp.ps1), where too
       little RAM is free it waits and then refuses instead of using disk. Returns { Root; PreviousTmpDir; Blocker; InRam }.
+      -LeaveProcessEnv makes the root without setting this process's TMPDIR, which parallel runspaces and every child
+      they start would share; the caller then gives TMPDIR to its own child only.
     #>
     param(
         [switch]$UseSccache,
+        [switch]$LeaveProcessEnv,
         [scriptblock]$Listening = { param($p) Test-SccachePortListening -Port $p },
         [scriptblock]$Starter,
         [AllowNull()][AllowEmptyString()][string]$TmpfsDir = (Get-PgTmpfsDir)
@@ -1769,11 +1773,11 @@ function Enter-PgRunTempRoot {
             }
             return [PSCustomObject]@{ Root = $null; PreviousTmpDir = $prev; Blocker = $blocker; InRam = $false }
         }
-        $env:TMPDIR = $made.Root
+        if (-not $LeaveProcessEnv) { $env:TMPDIR = $made.Root }
         Write-Host "[pg] test temp root in RAM: $($made.Root) (cap $(Format-PgBytes (Get-PgTmpCapBytes)); $($made.Detail))" -ForegroundColor DarkGray
         return [PSCustomObject]@{ Root = $made.Root; PreviousTmpDir = $prev; Blocker = $null; InRam = $true }
     }
-    $root = New-PgRunTempRoot
+    $root = New-PgRunTempRoot -LeaveProcessEnv:$LeaveProcessEnv
     Write-Host "[pg] no tmpfs for tests here (not Linux, CI, or none mounted): test temp files go to disk in $root" -ForegroundColor DarkGray
     return [PSCustomObject]@{ Root = $root; PreviousTmpDir = $prev; Blocker = $null; InRam = $false }
 }

@@ -140,14 +140,84 @@ Test-Case 'the runner logs what a test process wrote and keeps its exit code' -L
     } finally { Remove-Item Env:PANGLOSS_TEST_WRITE_LOG }
 }
 
-Test-Case 'preland runs an action under the test temp root and removes the root afterwards' -LinuxOnly 'New-PgRunTempRoot is Linux-only' {
-    . "$PSScriptRoot\..\preland.ps1"
-    $before = $env:TMPDIR
-    $run = Invoke-PrelandInTestTempRoot -Action { $env:TMPDIR }
+Test-Case 'a passed cap exits 46 over any code, and strict disk writes exit 47 only for a run that passed' {
+    $over = [PSCustomObject]@{ Exceeded = $true }
+    $under = [PSCustomObject]@{ Exceeded = $false }
+    $big = [PSCustomObject]@{ Total = 3MB }
+    Assert-Equal 46 (Resolve-PgTestExitCode -Code 0 -CapState $over) 'a passing run over the cap'
+    Assert-Equal 46 (Resolve-PgTestExitCode -Code 101 -CapState $over) 'a failing run over the cap'
+    Assert-Equal 47 (Resolve-PgTestExitCode -Code 0 -CapState $under -Writes $big -Strict $true) 'strict'
+    Assert-Equal 0 (Resolve-PgTestExitCode -Code 0 -CapState $under -Writes $big -Strict $false) 'not strict'
+    Assert-Equal 101 (Resolve-PgTestExitCode -Code 101 -CapState $under -Writes $big -Strict $true) 'a test failure keeps its code'
+    Assert-Equal 0 (Resolve-PgTestExitCode -Code 0 -Writes ([PSCustomObject]@{ Total = 1MB }) -Strict $true) 'under the limit'
+    Assert-True ([IO.File]::ReadAllText("$PSScriptRoot/../pg.ps1") -match '(?m)^\s*\$code = Resolve-PgTestExitCode -Code \$code -CapState \$capState -Writes \$writes ') 'pg.ps1 takes its exit code from it'
+}
+
+Test-Case 'the test-run switches are not part of the warm and gate-store keys' {
+    . "$PSScriptRoot\..\_warm.ps1"
+    $old = $env:PANGLOSS_TEST_DISK_STRICT; $oldLog = $env:PANGLOSS_TEST_WRITE_LOG
+    try {
+        $env:PANGLOSS_TEST_DISK_STRICT = '1'; $env:PANGLOSS_TEST_WRITE_LOG = '/x/log'
+        Assert-Equal 0 @(Get-WarmEnvDigest | Where-Object { $_ -match 'PANGLOSS_TEST_(DISK_STRICT|WRITE_LOG)' }).Count 'neither is keyed'
+    } finally { $env:PANGLOSS_TEST_DISK_STRICT = $old; $env:PANGLOSS_TEST_WRITE_LOG = $oldLog }
+}
+
+Test-Case 'a cap guard that died is reported in the output' -LinuxOnly 'the guard runs du' {
+    $guard = Start-PgTmpCapGuard -Root (New-TestTempDir -Prefix 'pg-cap') -IntervalMs 100
+    $guard.Job | Stop-Job
+    $said = @(Stop-PgTmpCapGuard $guard 6>&1 | ForEach-Object { "$_" }) -join "`n"
+    Assert-True ($said -like '*cap guard failed*') "the warning is printed: $said"
+}
+
+Test-Case 'the runner dies by the same signal as its test process, after logging' -LinuxOnly 'bash runner reads /proc' {
+    $log = Join-Path (New-TestTempDir) 'writes.tsv'
+    $env:PANGLOSS_TEST_WRITE_LOG = $log
+    try {
+        $runner = Join-Path $PSScriptRoot '../test-write-runner.sh'
+        foreach ($signal in 'SEGV', 'ABRT', 'TERM') {
+            $number = @{ SEGV = 11; ABRT = 6; TERM = 15 }[$signal]
+            $seen = & perl -e 'system(@ARGV); print $? & 127' bash $runner /bin/sh -c "ulimit -c 0; kill -$signal `$`$" 2>$null
+            Assert-Equal "$number" "$seen" "killed by SIG$signal"
+        }
+        Assert-Equal 3 @([IO.File]::ReadAllLines($log)).Count 'each was logged first'
+    } finally { Remove-Item Env:PANGLOSS_TEST_WRITE_LOG }
+}
+
+. "$PSScriptRoot\..\preland.ps1"
+
+Test-Case 'preland gives the test temp root to its child only, and removes it afterwards' -LinuxOnly 'New-PgRunTempRoot is Linux-only' {
+    $dir = New-TestTempDir
+    $before = [Environment]::GetEnvironmentVariable('TMPDIR')
+    # A runspace that shares this process's environment, as the tool tests do, starts a child while the step runs.
+    $parallel = Start-ThreadJob -ArgumentList $dir -ScriptBlock {
+        param($dir)
+        foreach ($i in 1..600) { if (Test-Path -LiteralPath "$dir/started") { break }; Start-Sleep -Milliseconds 50 }
+        & sh -c 'printf %s "$TMPDIR"'
+        [IO.File]::WriteAllText("$dir/seen", '')
+    }
+    $script = 'printf %s "$TMPDIR"; : > "$1/started"; i=0; while [ ! -e "$1/seen" ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done'
+    $run = Invoke-PrelandInTestTempRoot -FilePath 'sh' -ArgumentList @('-c', $script, 'sh', $dir)
+    $sibling = "$($parallel | Receive-Job -Wait -AutoRemoveJob)"
     Assert-True ($null -eq $run.Problem) "no problem: $($run.Problem)"
-    Assert-True ($run.Result -like '*pg-run-*') 'the action ran with TMPDIR in the run root'
-    Assert-False (Test-Path -LiteralPath $run.Result) 'the root is gone'
-    Assert-Equal $before $env:TMPDIR 'TMPDIR is restored'
+    $root = "$($run.Result.Lines)"
+    Assert-True ($root -like '*pg-run-*') "the child ran with TMPDIR in the run root: $root"
+    Assert-Equal "$before" $sibling 'a child started in parallel keeps the original TMPDIR'
+    Assert-False (Test-Path -LiteralPath $root) 'the root is gone'
+    Assert-Equal $before ([Environment]::GetEnvironmentVariable('TMPDIR')) 'TMPDIR is unchanged'
+}
+
+Test-Case 'a conformance driver that passes the temp cap fails the step whatever it printed' -LinuxOnly 'needs a tmpfs' {
+    $old = $env:PANGLOSS_TEST_TMP_CAP_MB; $oldOff = $env:PANGLOSS_RUN_TMP; $oldKeep = $env:PG_KEEP_TEST_TEMP; $oldCi = $env:CI
+    try {
+        $env:PANGLOSS_TEST_TMP_CAP_MB = '1'; $env:PANGLOSS_RUN_TMP = $null; $env:PG_KEEP_TEST_TEMP = $null; $env:CI = $null
+        $run = Invoke-PrelandInTestTempRoot -FilePath 'sh' -ArgumentList @('-c', 'head -c 3000000 /dev/zero > "$TMPDIR/big"; sleep 60')
+        Assert-True ($run.Problem -like '*over the 1.0 MB cap*') "the cap is the problem: $($run.Problem)"
+        $verdict = Get-PrelandDriverVerdict -DriverRun ([PSCustomObject]@{ Problem = $run.Problem; Result = [PSCustomObject]@{ Lines = @('[PASS] a'); ExitCode = 0 } })
+        Assert-False $verdict.Ok 'failed'
+        Assert-Equal $run.Problem $verdict.Detail 'the cap message is the verdict'
+        $graded = Get-PrelandDriverVerdict -DriverRun ([PSCustomObject]@{ Problem = $null; Result = [PSCustomObject]@{ Lines = @('[FAIL] a'); ExitCode = 1 } })
+        Assert-False $graded.Ok 'without a problem the driver lines are graded'
+    } finally { $env:PANGLOSS_TEST_TMP_CAP_MB = $old; $env:PANGLOSS_RUN_TMP = $oldOff; $env:PG_KEEP_TEST_TEMP = $oldKeep; $env:CI = $oldCi }
 }
 
 Write-TestSummary

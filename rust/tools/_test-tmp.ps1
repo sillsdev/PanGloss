@@ -189,44 +189,58 @@ function Start-PgTmpCapGuard {
       run fails instead of eating RAM. Returns the thread job and the shared state Stop-PgTmpCapGuard reads.
     #>
     param([Parameter(Mandatory)][string]$Root, [long]$Cap = (Get-PgTmpCapBytes), [int]$IntervalMs = 500)
-    $state = [hashtable]::Synchronized(@{ Stop = $false; Exceeded = $false; Peak = [long]0; Cap = $Cap })
+    $state = [hashtable]::Synchronized(@{ Stop = $false; Exceeded = $false; Peak = [long]0; Cap = $Cap; Error = $null; Died = $null })
     $job = Start-ThreadJob -ArgumentList $Root, $state, $IntervalMs, $PID -ScriptBlock {
         param($root, $state, $interval, $owner)
-        while ($true) {
-            $line = & du -s --block-size=1 -- $root 2>$null | Select-Object -Last 1
-            if ($line -match '^(\d+)') {
-                $bytes = [long]$Matches[1]
-                if ($bytes -gt $state.Peak) { $state.Peak = $bytes }
-                if ($bytes -gt $state.Cap) { $state.Exceeded = $true }
-            }
-            if ($state.Exceeded) {
-                foreach ($proc in [IO.Directory]::GetDirectories('/proc')) {
-                    $id = 0
-                    if (-not [int]::TryParse([IO.Path]::GetFileName($proc), [ref]$id) -or $id -eq $owner) { continue }
-                    try { $environ = [IO.File]::ReadAllText("$proc/environ") } catch { continue }
-                    if ("`0$environ".Contains("`0TMPDIR=$root")) { try { [Diagnostics.Process]::GetProcessById($id).Kill() } catch { } }
+        try {
+            while ($true) {
+                $line = & du -s --block-size=1 -- $root 2>$null | Select-Object -Last 1
+                if ($line -match '^(\d+)') {
+                    $bytes = [long]$Matches[1]
+                    if ($bytes -gt $state.Peak) { $state.Peak = $bytes }
+                    if ($bytes -gt $state.Cap) { $state.Exceeded = $true }
                 }
+                if ($state.Exceeded) {
+                    foreach ($proc in [IO.Directory]::GetDirectories('/proc')) {
+                        $id = 0
+                        if (-not [int]::TryParse([IO.Path]::GetFileName($proc), [ref]$id) -or $id -eq $owner) { continue }
+                        try { $environ = [IO.File]::ReadAllText("$proc/environ") } catch { continue }
+                        if ("`0$environ".Contains("`0TMPDIR=$root")) { try { [Diagnostics.Process]::GetProcessById($id).Kill() } catch { } }
+                    }
+                }
+                if ($state.Stop) { return }
+                Start-Sleep -Milliseconds $interval
             }
-            if ($state.Stop) { return }
-            Start-Sleep -Milliseconds $interval
-        }
+        } catch { $state.Error = "$_" }
     }
     return [PSCustomObject]@{ Job = $job; State = $state }
 }
 
 function Stop-PgTmpCapGuard {
-    <# .DESCRIPTION Takes a last reading and returns the shared state (Peak, Exceeded, Cap). #>
+    <# .DESCRIPTION Takes a last reading and returns the shared state (Peak, Exceeded, Cap, Died); says so when the guard had failed. #>
     param($Guard)
     if (-not $Guard) { return $null }
+    # The loop returns only once told to stop, so a job that is already over has failed.
+    $early = $Guard.Job.State -notin 'NotStarted', 'Running'
     $Guard.State.Stop = $true
-    $null = $Guard.Job | Wait-Job -Timeout 30
+    $done = $Guard.Job | Wait-Job -Timeout 30
+    $Guard.State.Died = if ($Guard.State.Error) { $Guard.State.Error } elseif ($early) { "it ended early: $($Guard.Job.State)" } elseif (-not $done) { 'it did not stop' }
     $Guard.Job | Remove-Job -Force
+    if ($Guard.State.Died) { Write-Host "[pg] WARNING: the temp-root cap guard failed ($($Guard.State.Died)), so the cap may not have been enforced and the peak may be low." -ForegroundColor Red }
     return $Guard.State
 }
 
 function Get-PgCapMessage {
     param([Parameter(Mandatory)][long]$Peak, [Parameter(Mandatory)][long]$Cap)
     return "the test temp root reached $(Format-PgBytes $Peak), over the $(Format-PgBytes $Cap) cap, so the run was stopped. Find the test that writes this much and make it smaller; PANGLOSS_TEST_TMP_CAP_MB raises the cap for one run."
+}
+
+function Resolve-PgTestExitCode {
+    <# .DESCRIPTION Pure: a passed cap overrides any exit code; under -Strict, test processes over the disk limit fail a run that passed. #>
+    param([int]$Code, $CapState, $Writes, [bool]$Strict)
+    if ($CapState -and $CapState.Exceeded) { return $script:ExitCodeTestTmpRam }
+    if ($Strict -and $Code -eq 0 -and $Writes -and $Writes.Total -gt $script:PgDiskWriteWarnBytes) { return $script:ExitCodeTestDiskWrites }
+    return $Code
 }
 
 function Get-PgWriteBytes {

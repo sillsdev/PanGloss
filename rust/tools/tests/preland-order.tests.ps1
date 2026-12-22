@@ -78,6 +78,13 @@ exit $f
 $stubDir = Join-Path $work 'stubs'
 $null = New-Item -ItemType Directory -Force -Path $stubDir
 foreach ($k in $stubs.Keys) { Set-Content -LiteralPath (Join-Path $stubDir $k) -Value $stubs[$k] }
+$stubDriver = Join-Path $stubDir 'driver.ps1'
+if ($IsLinux) {
+    # The real driver is an executable, which preland starts through env; a .ps1 cannot be started that way.
+    $stubDriver = Join-Path $stubDir 'driver'
+    [IO.File]::WriteAllText($stubDriver, "#!/bin/sh`nexec `"`$STUB_PWSH`" -NoProfile -File `"`$0.ps1`" `"`$@`"`n")
+    & chmod +x $stubDriver
+}
 
 $toolStub = @'
 if ($env:STUB_TOOL_WAIT) {
@@ -138,7 +145,7 @@ function Invoke-StubPreland {
     $log = Join-Path $run 'steps.log'
     Set-Content -LiteralPath $log -Value $null
     $set = @{
-        PATH = "$stubDir$sep$env:PATH"; STUB_LOG = $log; STUB_TARGET = (Join-Path $run 'target'); STUB_DRIVER = (Join-Path $stubDir 'driver.ps1')
+        PATH = "$stubDir$sep$env:PATH"; STUB_LOG = $log; STUB_TARGET = (Join-Path $run 'target'); STUB_DRIVER = $stubDriver
         STUB_METADATA = "$Repo.metadata.json"; STUB_FAIL = ''; STUB_TIMEOUT = ''; STUB_TOOL_WAIT = ''; STUB_AWAIT_TOOLS = ''; STUB_FOCUSED_MARK = ''
         STUB_PWSH = $pwshExe; PANGLOSS_ADMITTED = ''; PANGLOSS_SKIP_ADMIT = '1'; PANGLOSS_EXTRA_ARGS = ''; PANGLOSS_TIMINGS_LOG = 'off'
         PANGLOSS_PRELAND_RECEIPTS = (Join-Path $run 'receipts'); PANGLOSS_PRELAND_REPORTS = (Join-Path $run 'reports')
