@@ -975,6 +975,19 @@ Test-Case 'PrelandWasmSizeRoots covers every non-optional normal workspace depen
     }
 }
 
+# Cargo only warns about a package override that matches nothing, so a renamed crate would silently build for size.
+Test-Case 'every crate the wasm-release profile names is in the workspace lock file' {
+    $rust = Join-Path $PSScriptRoot '..\..'
+    $toml = Get-Content -LiteralPath (Join-Path $rust 'Cargo.toml') -Raw
+    $named = @([regex]::Matches($toml, '(?m)^\[profile\.wasm-release\.package\.([A-Za-z0-9_-]+)\]') | ForEach-Object { $_.Groups[1].Value })
+    Assert-True ($named.Count -gt 0) 'the wasm-release profile names no crate'
+    $lock = Get-Content -LiteralPath (Join-Path $rust 'Cargo.lock') -Raw
+    $known = @([regex]::Matches($lock, '(?m)^name = "([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
+    foreach ($crate in $named) {
+        Assert-True ($known -ccontains $crate) "profile.wasm-release names a crate that does not exist: $crate"
+    }
+}
+
 Test-Case 'wasm-size locates the wasm-release pg_wasm.wasm, resolves ~/.local/binaryen wasm-opt, and gives install hints (#1421)' {
     $lines = @('[pg] cargo build --profile wasm-release -p pg-wasm --target wasm32-unknown-unknown  (target-dir: D:\t\wt, runner: cargo build)')
     Assert-Equal ([IO.Path]::Combine('D:\t\wt', 'wasm32-unknown-unknown', 'wasm-release', 'pg_wasm.wasm')) (Get-PgWasmFromBuildOutput -Lines $lines -RustRoot 'R:\rust' -WasmRelease)
