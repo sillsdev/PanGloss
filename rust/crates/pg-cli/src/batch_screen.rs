@@ -304,6 +304,15 @@ mod tests {
 
     /// Runs `batch` in process with `plant` in the screen; returns the result, the TSV and the parse count.
     fn run(plant: &[(&'static str, Verdict)], mode: &str) -> (Result<usize, String>, String) {
+        // The parse counter is fed by the one-thread path.
+        run_on("1", plant, mode)
+    }
+
+    fn run_on(
+        threads: &str,
+        plant: &[(&'static str, Verdict)],
+        mode: &str,
+    ) -> (Result<usize, String>, String) {
         PLANTED.with(|p| *p.borrow_mut() = plant.to_vec());
         let dir = tempfile::tempdir().unwrap();
         let path = |name: &str| dir.path().join(name).to_str().unwrap().to_string();
@@ -316,9 +325,8 @@ mod tests {
             path("o.tsv"),
             "--screen-first".into(),
             mode.into(),
-            // The parse counter is fed by the one-thread path.
             "--threads".into(),
-            "1".into(),
+            threads.into(),
         ]
         .into();
         let result = crate::run_batch_counted(&args);
@@ -332,6 +340,16 @@ mod tests {
         let error = result.unwrap_err();
         assert!(error.contains("`kat` (row 0)"), "{error}");
         assert!(tsv.contains("\tok\t"), "the rows are still written: {tsv}");
+    }
+
+    #[test]
+    fn check_mode_on_several_threads_counts_a_planted_wrong_no() {
+        let (result, tsv) = run_on("4", &[("kat", Verdict::No)], "check");
+        let error = result.unwrap_err();
+        assert!(
+            error.contains("rejected 1 word(s) the parser analyses, first `kat` (row 0)"),
+            "{error}: {tsv}"
+        );
     }
 
     #[test]
