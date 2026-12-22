@@ -17,6 +17,8 @@ function Step([string]$name) {
     Add-Content -LiteralPath $env:STUB_LOG -Value $name
     if ($env:STUB_TIMEOUT -eq $name) { '[pg] timed out after 5s waiting for a build slot'; exit 15 }
     if (($env:STUB_FAIL -split ',') -contains $name) { "stub failure: $name"; exit 1 }
+    if ($env:STUB_KILL -eq $name) { exit 137 }
+    if ($env:STUB_OOM -eq $name) { 'sccache: Compiler killed by signal 15'; exit 101 }
 }
 '@
 
@@ -75,6 +77,8 @@ exit $f
     'wasm-bindgen.ps1' = "exit 0`n"
     'wasm-opt.ps1'     = "exit 0`n"
 }
+$dotnetRoot = Join-Path $work 'dotnet'
+$null = New-Item -ItemType Directory -Force -Path (Join-Path $dotnetRoot 'shared/Microsoft.NETCore.App')
 $stubDir = Join-Path $work 'stubs'
 $null = New-Item -ItemType Directory -Force -Path $stubDir
 foreach ($k in $stubs.Keys) { Set-Content -LiteralPath (Join-Path $stubDir $k) -Value $stubs[$k] }
@@ -147,7 +151,7 @@ function Invoke-StubPreland {
     $set = @{
         PATH = "$stubDir$sep$env:PATH"; STUB_LOG = $log; STUB_TARGET = (Join-Path $run 'target'); STUB_DRIVER = $stubDriver
         STUB_METADATA = "$Repo.metadata.json"; STUB_FAIL = ''; STUB_TIMEOUT = ''; STUB_TOOL_WAIT = ''; STUB_AWAIT_TOOLS = ''; STUB_FOCUSED_MARK = ''
-        STUB_PWSH = $pwshExe; PANGLOSS_ADMITTED = ''; PANGLOSS_SKIP_ADMIT = '1'; PANGLOSS_EXTRA_ARGS = ''; PANGLOSS_TIMINGS_LOG = 'off'
+        STUB_PWSH = $pwshExe; STUB_KILL = ''; STUB_OOM = ''; DOTNET_ROOT = $dotnetRoot; PANGLOSS_ADMITTED = ''; PANGLOSS_SKIP_ADMIT = '1'; PANGLOSS_EXTRA_ARGS = ''; PANGLOSS_TIMINGS_LOG = 'off'
         PANGLOSS_PRELAND_RECEIPTS = (Join-Path $run 'receipts'); PANGLOSS_PRELAND_REPORTS = (Join-Path $run 'reports')
     }
     foreach ($k in $Stub.Keys) { $set[$k] = if ($Stub[$k] -like 'run:*') { Join-Path $run $Stub[$k].Substring(4) } else { $Stub[$k] } }
@@ -162,7 +166,7 @@ function Invoke-StubPreland {
         Pop-Location
         foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
     }
-    [PSCustomObject]@{ Code = $code; Output = $out; Steps = @(Get-Content -LiteralPath $log | Where-Object { $_ }); Receipts = (Join-Path $run 'receipts/receipts.json') }
+    [PSCustomObject]@{ Code = $code; Output = $out; Steps = @(Get-Content -LiteralPath $log | Where-Object { $_ }); Receipts = (Join-Path $set.PANGLOSS_PRELAND_RECEIPTS 'receipts.json') }
 }
 
 function Assert-FocusedNotRun($Run, [string]$Cause) {
@@ -193,9 +197,9 @@ Test-Case 'a clean run executes every step, focused-tests after the other steps,
 }
 
 Test-Case 'every failing step is named, focused-tests does not start, and pg.ps1 exits 42 with no receipt' {
-    $run = Invoke-StubPreland -ThroughPg -Stub @{ STUB_FAIL = 'fmt,ci-doc-gate,source-guards,stats-manifest,wasm-api,wasm-size,pg-cli-gates,conformance-fixtures-gate,wordmaker-parity,conformance-driver' }
+    $run = Invoke-StubPreland -ThroughPg -Stub @{ STUB_FAIL = 'ci-doc-gate,source-guards,stats-manifest,wasm-api,wasm-size,pg-cli-gates,conformance-fixtures-gate,wordmaker-parity,conformance-driver' }
     Assert-Equal 42 $run.Code $run.Output
-    Assert-FocusedNotRun $run 'fmt, ci-doc-gate, source-guards, stats-manifest, wasm-api, wasm-size, pg-cli-gates, conformance-fixtures-gate, wordmaker-parity, conformance failed'
+    Assert-FocusedNotRun $run 'ci-doc-gate, source-guards, stats-manifest, wasm-api, wasm-size, pg-cli-gates, conformance-fixtures-gate, wordmaker-parity, conformance failed'
     Assert-False (Test-Path -LiteralPath $run.Receipts) 'no receipt for a stopped run'
     Assert-True ($run.Output -match 'preland: INCOMPLETE, not run: focused-tests') $run.Output
     Assert-True ($run.Output -match '\[pg\] preland exit 42: .*focused-tests \(not run\)') $run.Output
@@ -244,6 +248,94 @@ Test-Case 'pg.ps1 passes -KeepGoing on: every step runs after failures, exit 42,
     Assert-Equal (($everyStep | Sort-Object) -join ' ') (($run.Steps | Sort-Object) -join ' ') $run.Output
     Assert-False ($run.Output -cmatch 'NOT RUN') $run.Output
     Assert-False (Test-Path -LiteralPath $run.Receipts) 'no receipt for a failed run'
+}
+
+Test-Case 'a fmt failure starts nothing that compiles; tool tests still report' {
+    $run = Invoke-StubPreland -ThroughPg -Stub @{ STUB_FAIL = 'fmt,tool-tests' }
+    Assert-Equal 42 $run.Code $run.Output
+    Assert-Equal 'fmt tool-tests' (($run.Steps | Sort-Object) -join ' ') $run.Output
+    Assert-True ($run.Output -match '(?m)^\s+NOT RUN\s+clippy\s.*fmt failed') $run.Output
+    Assert-True ($run.Output -match '(?m)^\s+FAIL\s+tool-tests') $run.Output
+}
+
+Test-Case 'a rerun on the same clean head reuses the passed steps, says which, and runs the rest' {
+    $store = New-TestTempDir 'store'
+    $first = Invoke-StubPreland -ThroughPg -Stub @{ PANGLOSS_PRELAND_RECEIPTS = $store; STUB_FAIL = 'wasm-size-check'; STUB_AWAIT_TOOLS = '1' }
+    Assert-Equal 42 $first.Code $first.Output
+    $second = Invoke-StubPreland -ThroughPg -Stub @{ PANGLOSS_PRELAND_RECEIPTS = $store }
+    Assert-Equal 0 $second.Code $second.Output
+    Assert-Equal 'fmt focused-tests wasm-size wasm-size-check' (($second.Steps | Sort-Object) -join ' ') $second.Output
+    Assert-True ($second.Output -match '(?m)^\s+PASS\s+clippy\s.*reused: passed \d{4}-\d\d-\d\dT[\d:]+Z') $second.Output
+    Assert-True ($second.Output -match '(?m)^\[pg\] preland exit 0: .*reused .*clippy \(\d{4}-.*tool-tests \(') $second.Output
+}
+
+Test-Case 'after a run where only tool-tests failed, the next run on the same tree repeats no build step' {
+    $store = New-TestTempDir 'store'
+    $first = Invoke-StubPreland -ThroughPg -Stub @{ PANGLOSS_PRELAND_RECEIPTS = $store; STUB_FAIL = 'tool-tests'; STUB_AWAIT_TOOLS = '1' }
+    Assert-Equal 42 $first.Code $first.Output
+    $second = Invoke-StubPreland -ThroughPg -Stub @{ PANGLOSS_PRELAND_RECEIPTS = $store }
+    Assert-Equal 0 $second.Code $second.Output
+    foreach ($step in 'clippy', 'source-guards', 'ci-doc-gate', 'wasm-size') {
+        Assert-True ($second.Output -match "(?m)^\s+PASS\s+$step\s.*reused: passed") "$step must be reused`n$($second.Output)"
+    }
+    Assert-Equal 'fmt focused-tests tool-tests' (($second.Steps | Sort-Object) -join ' ') $second.Output
+}
+
+Test-Case 'nothing is reused after -Force, on a different option, a new head or a dirty tree' {
+    $store = New-TestTempDir 'store'
+    $keep = @{ PANGLOSS_PRELAND_RECEIPTS = $store; STUB_FAIL = 'wasm-size-check'; STUB_AWAIT_TOOLS = '1' }
+    $r = New-StubRepo 'reuse-repo' 'pg-x'
+    $null = Invoke-StubPreland -Repo $r -ThroughPg -Stub $keep
+    foreach ($case in @(@('-All', '-Force'), @('-All', '-Full'))) {
+        $run = Invoke-StubPreland -Repo $r -ThroughPg -Switches $case -Stub $keep
+        Assert-True ($run.Steps -contains 'clippy') "$case must rerun clippy`n$($run.Output)"
+    }
+    Set-Content -LiteralPath (Join-Path $r 'untracked.txt') -Value x
+    $dirty = Invoke-StubPreland -Repo $r -ThroughPg -Stub $keep
+    Assert-True ($dirty.Steps -contains 'clippy') "a dirty tree reuses nothing`n$($dirty.Output)"
+    & git -C $r add -A 2>&1 | Out-Null
+    & git -C $r commit -q -m next 2>&1 | Out-Null
+    $moved = Invoke-StubPreland -Repo $r -ThroughPg -Stub $keep
+    Assert-True ($moved.Steps -contains 'clippy') "a new head reuses nothing`n$($moved.Output)"
+}
+
+Test-Case 'a killed step is reported as killed, exits 137 and is never reused' {
+    foreach ($kind in 'STUB_KILL', 'STUB_OOM') {
+        $store = New-TestTempDir 'store'
+        $run = Invoke-StubPreland -ThroughPg -Stub @{ PANGLOSS_PRELAND_RECEIPTS = $store; $kind = 'source-guards' }
+        Assert-Equal 137 $run.Code $run.Output
+        Assert-True ($run.Output -match '(?m)^\s+KILLED\s+source-guards\s') $run.Output
+        Assert-False ($run.Output -match '(?m)^\s+FAIL\s+source-guards') $run.Output
+        Assert-FocusedNotRun $run 'source-guards was killed'
+        Assert-True ($run.Output -match '\[pg\] preland exit 137: .*source-guards \(killed\)') $run.Output
+        $again = Invoke-StubPreland -ThroughPg -Stub @{ PANGLOSS_PRELAND_RECEIPTS = $store }
+        Assert-True ($again.Steps -contains 'source-guards') $again.Output
+    }
+}
+
+Test-Case 'a timed-out step is never reused' {
+    $store = New-TestTempDir 'store'
+    $null = Invoke-StubPreland -Stub @{ PANGLOSS_PRELAND_RECEIPTS = $store; STUB_TIMEOUT = 'source-guards' }
+    $again = Invoke-StubPreland -Stub @{ PANGLOSS_PRELAND_RECEIPTS = $store }
+    Assert-True ($again.Steps -contains 'source-guards') $again.Output
+}
+
+Test-Case 'a missing .NET stops the run before any step and names DOTNET_ROOT' {
+    $run = Invoke-StubPreland -ThroughPg -Stub @{ DOTNET_ROOT = (Join-Path $work 'no-dotnet') }
+    Assert-Equal 42 $run.Code $run.Output
+    Assert-Equal 0 $run.Steps.Count ($run.Steps -join ' ')
+    Assert-True ($run.Output -match 'DOTNET_ROOT') $run.Output
+}
+
+Test-Case '.NET is DOTNET_ROOT, else the folder of the dotnet on PATH, else ~/.dotnet' {
+    . (Join-Path $real 'preland.ps1')
+    $none = Join-Path $work 'empty-home'
+    $homeDir = Join-Path $work 'home'
+    $null = New-Item -ItemType Directory -Force -Path (Join-Path $homeDir '.dotnet/shared/Microsoft.NETCore.App')
+    Assert-Equal $dotnetRoot (Resolve-PrelandDotnetRoot -EnvRoot $dotnetRoot -DotnetPath $null -HomeDir $homeDir).Root
+    Assert-Equal $dotnetRoot (Resolve-PrelandDotnetRoot -EnvRoot '' -DotnetPath (Join-Path $dotnetRoot 'dotnet') -HomeDir $homeDir).Root
+    Assert-Equal (Join-Path $homeDir '.dotnet') (Resolve-PrelandDotnetRoot -EnvRoot '' -DotnetPath $null -HomeDir $homeDir).Root
+    Assert-False (Resolve-PrelandDotnetRoot -EnvRoot '' -DotnetPath $null -HomeDir $none).Ok
 }
 
 Write-TestSummary

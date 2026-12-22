@@ -28,6 +28,7 @@ function Get-PrelandExitMeaning {
         0 { 'passed' }
         42 { 'a check FAILED' }
         43 { 'a build-slot or admission wait TIMED OUT and no check failed; rerun when slots free up' }
+        137 { 'KILLED by the memory limit, not a failed check; free memory and rerun' }
         124 { 'stile killed the run at its timeout' }
         default { "exited $ExitCode before preland reported a verdict (admission refused, a crash or a stile error; see the report)" }
     }
@@ -40,7 +41,7 @@ function Get-PrelandFailedChecks {
     $inSummary = $false
     foreach ($l in $Lines) {
         if ("$l" -match '^===== preland summary =====') { $inSummary = $true; continue }
-        if ($inSummary -and "$l" -match '^\s+(FAIL|TIMEOUT|NOT RUN)\s+(\S+)') { $names.Add($Matches[2] + @{ FAIL = ''; TIMEOUT = ' (timed out)'; 'NOT RUN' = ' (not run)' }[$Matches[1]]) }
+        if ($inSummary -and "$l" -match '^\s+(FAIL|TIMEOUT|NOT RUN|KILLED)\s+(\S+)') { $names.Add($Matches[2] + @{ FAIL = ''; TIMEOUT = ' (timed out)'; 'NOT RUN' = ' (not run)'; KILLED = ' (killed)' }[$Matches[1]]) }
     }
     return @($names)
 }
@@ -58,6 +59,8 @@ function Get-PrelandFinalLine {
     param([int]$ExitCode, [string[]]$Lines, [string]$ReportPath)
     $checks = @(Get-PrelandFailedChecks -Lines $Lines)
     $what = if ($checks.Count -gt 0) { "; failed/timed out: $($checks -join ', ')" } elseif ($ExitCode -in 42, 43) { '; no check row found in the output' } else { '' }
+    $reused = @($Lines | ForEach-Object { if ("$_" -match '^\s+PASS\s+(\S+)\s.*\sreused: passed (\S+) on this tree') { "$($Matches[1]) ($($Matches[2]))" } })
+    if ($reused.Count -gt 0) { $what += "; reused from an earlier run on this tree: $($reused -join ', ')" }
     $where = if ($ReportPath) { "; full report: $ReportPath" } else { '; the report could not be saved' }
     return "[pg] preland exit ${ExitCode}: $(Get-PrelandExitMeaning -ExitCode $ExitCode)$what$where"
 }

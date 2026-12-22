@@ -367,6 +367,7 @@ if ($Mode -eq 'preland') {
     if ($Full) { $prelandArgs += '-Full' }
     if ($All) { $prelandArgs += '-All' }
     if ($KeepGoing) { $prelandArgs += '-KeepGoing' }
+    if ($Force) { $prelandArgs += '-Force' }
     # Under the wrapper (PANGLOSS_ADMITTED) the outer process saves the report; here, with no outer, this process does.
     $keepReport = $env:PANGLOSS_ADMITTED -ne '1'
     # Gate builds never use incremental state.

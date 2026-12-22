@@ -15,6 +15,8 @@
 #>
 
 $script:PrelandReceiptMax = 200
+# A step pass is reusable this long: long enough for a retry, short enough that what the key cannot see does not drift far.
+$script:PrelandStepMaxAgeHours = 24
 
 function Get-PrelandReceiptStore {
     param([string]$Override = "$env:PANGLOSS_PRELAND_RECEIPTS")
@@ -61,6 +63,39 @@ function Complete-PrelandReceipt {
     if ($EndKey -ne $StartKey) { return 'preland passed but no receipt was written: the tree, HEAD, base or environment changed during the run.' }
     if (-not (Save-PrelandReceipt -Key $StartKey -ExitCode $ExitCode -Store $Store)) { return 'preland passed but the receipt could not be written.' }
     return $null
+}
+
+function Get-PrelandStepPath {
+    <# .DESCRIPTION The file of one step's pass, or $null when there is no key or no store. One small file per step, so a pass rewrites nothing else. #>
+    param([string]$TreeKey, [string]$Check, [string]$Store = (Get-PrelandReceiptStore))
+    if (-not $TreeKey -or -not $Store) { return $null }
+    $hash = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes("$TreeKey|step=$Check"))
+    return (Join-Path (Join-Path (Split-Path -Parent $Store) 'steps') ([Convert]::ToHexString($hash).ToLowerInvariant()))
+}
+
+function Find-PrelandStepPass {
+    <# .DESCRIPTION When this step passed on this tree (UTC, as written), or $null. #>
+    param([string]$TreeKey, [string]$Check, [string]$Store = (Get-PrelandReceiptStore))
+    try {
+        $path = Get-PrelandStepPath -TreeKey $TreeKey -Check $Check -Store $Store
+        if (-not $path -or -not (Test-Path -LiteralPath $path)) { return $null }
+        if (([DateTime]::UtcNow - (Get-Item -LiteralPath $path).LastWriteTimeUtc).TotalHours -gt $script:PrelandStepMaxAgeHours) { return $null }
+        return (Get-Content -Raw -LiteralPath $path).Trim()
+    } catch { return $null }
+}
+
+function Save-PrelandStepPass {
+    <# .DESCRIPTION Records that this step passed on this tree and drops records past their age. #>
+    param([string]$TreeKey, [string]$Check, [string]$Store = (Get-PrelandReceiptStore))
+    try {
+        $path = Get-PrelandStepPath -TreeKey $TreeKey -Check $Check -Store $Store
+        if (-not $path) { return }
+        $dir = Split-Path -Parent $path
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        Set-Content -LiteralPath $path -Value ([DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))
+        $cutoff = [DateTime]::UtcNow.AddHours(-$script:PrelandStepMaxAgeHours)
+        Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.LastWriteTimeUtc -lt $cutoff } | Remove-Item -Force -ErrorAction SilentlyContinue
+    } catch { }
 }
 
 function Read-PrelandReceipts {
