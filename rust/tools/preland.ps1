@@ -1004,6 +1004,32 @@ function Get-PrelandStopReason {
     return $null
 }
 
+function Invoke-PrelandDocGate {
+    <#
+      .DESCRIPTION
+      Runs ci-doc-gate.sh as CI does, but in the profile the other steps build in and through sccache, so it reuses
+      their dependency artifacts. Restores the environment; returns the script's exit code and its output lines.
+    #>
+    param([string]$GateScript = (Join-Path $PSScriptRoot 'ci-doc-gate.sh'))
+    $names = 'PANGLOSS_DOC_GATE_PROFILE', 'RUSTC_WRAPPER', 'SCCACHE_DIR', 'SCCACHE_CACHE_SIZE', 'SCCACHE_SERVER_PORT', 'SCCACHE_IDLE_TIMEOUT'
+    $saved = @{}
+    foreach ($name in $names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
+    $lines = [System.Collections.Generic.List[string]]::new()
+    try {
+        $env:PANGLOSS_DOC_GATE_PROFILE = (Get-PgTestProfile -Mode 'check' -IsLinuxHost ([bool]$IsLinux) -InCi ([bool]$env:GITHUB_ACTIONS) -DebugProfile $false -Override "$env:PANGLOSS_TEST_PROFILE").Profile
+        if ($env:PANGLOSS_SCCACHE -ne 'off') {
+            try { $null = Use-Sccache }
+            catch { throw "doc gate: sccache setup failed: $($_.Exception.Message) Set PANGLOSS_SCCACHE=off to build uncached on purpose." }
+        }
+        Write-Host "[preland] bash rust/tools/ci-doc-gate.sh (profile $env:PANGLOSS_DOC_GATE_PROFILE, RUSTC_WRAPPER=$env:RUSTC_WRAPPER)" -ForegroundColor Cyan
+        & bash $GateScript 2>&1 | ForEach-Object { $s = "$_"; Write-Host $s; $lines.Add($s) }
+        $code = $LASTEXITCODE
+    } finally {
+        foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+    }
+    [PSCustomObject]@{ ExitCode = $code; Lines = $lines }
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 # A test run under preland fails, not only warns, when its test processes write too much to disk (see _test-tmp.ps1).
@@ -1184,11 +1210,9 @@ if ($fmtStops) {
 $sw = [Diagnostics.Stopwatch]::StartNew()
 if (Add-ReusedPass 'ci-doc-gate') {
 } elseif ($compiles) {
-    $docGateLines = [System.Collections.Generic.List[string]]::new()
-    Write-Host '[preland] bash rust/tools/ci-doc-gate.sh' -ForegroundColor Cyan
-    & bash (Join-Path $PSScriptRoot 'ci-doc-gate.sh') 2>&1 | ForEach-Object { $s = "$_"; Write-Host $s; $docGateLines.Add($s) }
-    $docGateExit = $LASTEXITCODE
-    $docFault = Get-PrelandChildFault -ExitCode $docGateExit -Lines $docGateLines
+    $docGate = Invoke-PrelandDocGate
+    $docGateExit = $docGate.ExitCode
+    $docFault = Get-PrelandChildFault -ExitCode $docGateExit -Lines $docGate.Lines
     if ($docFault) { Add-Result 'ci-doc-gate' 'KILLED' $sw.Elapsed.TotalSeconds $docFault }
     else { Add-Result 'ci-doc-gate' $(if ($docGateExit -eq 0) { 'PASS' } else { 'FAIL' }) $sw.Elapsed.TotalSeconds "rust/tools/ci-doc-gate.sh, the script CI's lint job runs, exit $docGateExit" }
 } else {
