@@ -18,11 +18,14 @@ function Get-FreeLoopbackPort {
 }
 
 # These cases need a folder that is in no pg.ps1 run root, and short enough for sccache's socket path; preland runs the
-# tool tests inside such a root, so there they use their own folder in RAM.
+# tool tests inside such a root, so there they use their own folder in RAM, and are skipped on a host with none.
 $script:OutsideRunRoot = [Collections.Generic.List[string]]::new()
+. "$PSScriptRoot/../_common.ps1"
+$script:InRunRoot = $IsLinux -and [IO.Path]::GetTempPath() -match 'pg-run-\d+-'
+$script:NoFolder = if ($script:InRunRoot -and -not (Get-PgTmpfsDir)) { 'the temp folder is a run root and there is no RAM folder outside it' }
 function New-SccacheTestDir([string]$Prefix) {
-    if (-not $IsLinux -or [IO.Path]::GetTempPath() -notmatch 'pg-run-\d+-') { return New-TestTempDir -Prefix $Prefix }
-    $dir = "/dev/shm/pg-scc-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+    if (-not $script:InRunRoot) { return New-TestTempDir -Prefix $Prefix }
+    $dir = "$(Get-PgTmpfsDir)/pg-scc-$PID-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
     New-Item -ItemType Directory -Path $dir | Out-Null
     $script:OutsideRunRoot.Add($dir)
     return $dir
@@ -125,7 +128,7 @@ Test-Case 'Test-SccacheCompileRoundTrip failure message names sccache --stop-ser
     }
 }
 
-Test-Case 'Enter-PgRunTempRoot guards sccache before switching TMPDIR to pg-run' -LinuxOnly 'New-PgRunTempRoot is Linux-only' {
+Test-Case 'Enter-PgRunTempRoot guards sccache before switching TMPDIR to pg-run' -LinuxOnly 'New-PgRunTempRoot is Linux-only' -Skip $script:NoFolder {
     $saved = Save-SccacheTestEnv
     $parentTmp = New-SccacheTestDir 'pg-enter-parent'
     $entered = $null
@@ -175,7 +178,7 @@ Test-Case 'pg.ps1 enters the run temp root only after compile-only and guards sc
     Assert-True ($common -match 'SCCACHE_RECACHE') 'Invoke-SccacheCargoProbe forces a cache miss'
 }
 
-Test-Case 'real sccache: a server started during a pg run survives after the run temp root is removed and serves a cache miss' -LinuxOnly 'New-PgRunTempRoot is Linux-only' {
+Test-Case 'real sccache: a server started during a pg run survives after the run temp root is removed and serves a cache miss' -LinuxOnly 'New-PgRunTempRoot is Linux-only' -Skip $script:NoFolder {
     $sccacheCmd = Get-Command sccache -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     $cargoCmd = Get-Command cargo -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $sccacheCmd -or -not $cargoCmd) { Write-Host '        (skipped: sccache or cargo not on PATH)'; return }
@@ -227,7 +230,7 @@ Test-Case 'real sccache: a server started during a pg run survives after the run
     }
 }
 
-Test-Case 'real sccache: the preflight probe fails with a fix hint when the server temp folder is gone' -LinuxOnly 'tests deleted server TMPDIR' {
+Test-Case 'real sccache: the preflight probe fails with a fix hint when the server temp folder is gone' -LinuxOnly 'tests deleted server TMPDIR' -Skip $script:NoFolder {
     $sccacheCmd = Get-Command sccache -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     $cargoCmd = Get-Command cargo -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $sccacheCmd -or -not $cargoCmd) { Write-Host '        (skipped: sccache or cargo not on PATH)'; return }

@@ -1634,8 +1634,9 @@ $script:ExitCodeLint = 40
 function Remove-StalePgRunTempRoots {
     # Roots left by a run that was killed: the pid in the name no longer exists.
     param([Parameter(Mandatory)][string]$Parent)
-    foreach ($dir in @(Get-ChildItem -LiteralPath $Parent -Directory -Filter 'pg-run-*' -ErrorAction SilentlyContinue)) {
-        if ($dir.Name -notmatch '^pg-run-(\d+)-') { continue }
+    # pg-scc-* are sccache-tmpdir.tests' folders, which must not look like run roots.
+    foreach ($dir in @(Get-ChildItem -LiteralPath $Parent -Directory -Filter 'pg-*' -ErrorAction SilentlyContinue)) {
+        if ($dir.Name -notmatch '^pg-(?:run|scc)-(\d+)-') { continue }
         if (Test-Path -LiteralPath "/proc/$($Matches[1])") { continue }
         Remove-Item -LiteralPath $dir.FullName -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -1745,14 +1746,14 @@ function Enter-PgRunTempRoot {
     )
     $prev = [Environment]::GetEnvironmentVariable('TMPDIR')
     if (-not $IsLinux -or $env:PANGLOSS_RUN_TMP -eq 'off' -or $env:PG_KEEP_TEST_TEMP -eq '1') {
-        return [PSCustomObject]@{ Root = $null; PreviousTmpDir = $prev; Blocker = $null }
+        return [PSCustomObject]@{ Root = $null; PreviousTmpDir = $prev; Blocker = $null; InRam = $false }
     }
     if ($UseSccache) {
         $port = Get-SccacheServerPort
         if (-not (& $Listening $port)) {
             $portBlocker = Get-SccachePortBlocker -Listening { param($p) $false }
             if ($portBlocker) {
-                return [PSCustomObject]@{ Root = $null; PreviousTmpDir = $prev; Blocker = $portBlocker }
+                return [PSCustomObject]@{ Root = $null; PreviousTmpDir = $prev; Blocker = $portBlocker; InRam = $false }
             }
             $started = if ($PSBoundParameters.ContainsKey('Starter')) { Start-SccacheServer -Starter $Starter } else { Start-SccacheServer }
             if ($started.Exit -ne 0) {
@@ -1761,7 +1762,7 @@ function Enter-PgRunTempRoot {
                     Code    = $script:ExitCodeCacheUnavailable
                     Message = "failed to start sccache server with a persistent temp folder before running tests (exit $($started.Exit)): $detail. Fix: start sccache when no build runs, or pass -NoSccache or set PANGLOSS_SCCACHE=off to build uncached on purpose."
                 }
-                return [PSCustomObject]@{ Root = $null; PreviousTmpDir = $prev; Blocker = $blocker }
+                return [PSCustomObject]@{ Root = $null; PreviousTmpDir = $prev; Blocker = $blocker; InRam = $false }
             }
         }
     }

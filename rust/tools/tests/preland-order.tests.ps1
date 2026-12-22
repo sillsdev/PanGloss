@@ -39,8 +39,9 @@ elseif ($line -match '-TestOptBuild') { 'conformance' }
 else { 'focused-tests' }
 # This stub runs inside preland's process, so the step before focused-tests can wait for preland's own tool-test job.
 if ($name -eq 'conformance' -and $env:STUB_AWAIT_TOOLS) {
-    # Only the tool-test job: preland's temp cap guard is a job too and ends with the run. None means already reported.
+    # Only the tool-test job: preland's temp cap guard is a job too and ends with the run. A reused pass starts none.
     $tools = Get-Job -Name 'preland-tool-tests' -ErrorAction SilentlyContinue
+    if (-not $tools -and $toolGate.Run -and -not $toolPassedAt) { 'stub: there is no tool-test job named preland-tool-tests'; exit 98 }
     if ($tools -and -not ($tools | Wait-Job -Timeout 300)) { 'stub: the tool-test job was still running after 300 s'; exit 97 }
 }
 Step $name

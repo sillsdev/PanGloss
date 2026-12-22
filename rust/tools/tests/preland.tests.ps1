@@ -26,6 +26,14 @@ Test-Case 'a gated check skips with the roots it watched, runs naming its trigge
 
 function Get-FakeToolTests { param([string[]]$Names = @('pg-a.tests.ps1', 'release-prepare.tests.ps1', 'release-tag.tests.ps1')) @($Names | ForEach-Object { [PSCustomObject]@{ Name = $_ } }) }
 
+Test-Case 'a source change doctest-off reads selects that script alone; with another hit the whole pass runs' {
+    $files = Get-FakeToolTests -Names 'pg-a.tests.ps1', 'doctest-off.tests.ps1'
+    $alone = Get-PrelandToolTestSelection -ChangedPaths @('rust/crates/pg-ffi/src/lib.rs') -ToolTestFiles $files
+    Assert-Equal 'doctest-off.tests.ps1' (@($alone.Files).Name -join ',')
+    $both = Get-PrelandToolTestSelection -ChangedPaths @('rust/crates/pg-ffi/src/lib.rs', 'rust/tools/pg.ps1') -ToolTestFiles $files
+    Assert-Equal 2 @($both.Files).Count
+}
+
 Test-Case 'a Rust-only diff skips tool-tests; CI still runs them all' {
     $d = Get-PrelandToolTestSelection -ChangedPaths @('rust/crates/pg-parse/src/lib.rs', 'docs/notes.md', 'CHANGELOG.md') -ToolTestFiles (Get-FakeToolTests)
     Assert-False $d.Run 'a crate source change cannot break a tool script'
@@ -130,7 +138,7 @@ function Get-ToolTestRepoReads {
 $script:ToolTestUnresolvedReads = @{
     'calibration-pmc.tests.ps1'              = 'names files inside its own temp directory'
     'calibration-set.tests.ps1'              = 'names files inside its own temp directory'
-    'doctest-off.tests.ps1'                  = 'reads crates/*/Cargo.toml (crate pattern) and the src of doctest = false libraries, which it asserts are in PrelandToolTestRoots'
+    'doctest-off.tests.ps1'                  = 'reads crates/*/Cargo.toml (crate pattern) and the src of doctest = false libraries, which it asserts are in PrelandDoctestOffRoots'
     'preland-guards.tests.ps1'               = 'reads rust/crates/pg-cli/tests/*, covered by the crate tests/ pattern'
     'preland-tool-temp.tests.ps1'            = 'makes and removes its own scratch folder under rust/target'
     'preland.tests.ps1'                      = 'machine/<project> and conformance driver paths: machine is a conformance input, not a tool-test input'
