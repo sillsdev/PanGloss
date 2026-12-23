@@ -1,0 +1,2 @@
+- `check` can now answer `other-script` for a dictionary whose language tag names no script (`en`, `ru`): a dictionary's scripts come from its own words (those used by at least 1% of its entries). A tag with a script subtag still decides by the subtag alone; a subtag PanGloss does not know (`sr-Cyrs`) counts as none (#1527).
+  - A word wholly in another script that was `misspelled` is now `other-script`, so an app that filtered such words itself can stop.

@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
+use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 use unicode_script::{Script, UnicodeScript};
 use unicode_security::confusable_detection::skeleton;
@@ -138,6 +139,75 @@ fn is_real(script: Script) -> bool {
 
 fn scripts_of(c: char) -> impl Iterator<Item = Script> {
     c.script_extension().iter().filter(|s| is_real(*s))
+}
+
+/// The script `c` is a letter of; `None` for a non-letter, a combining mark, or a letter several scripts share.
+fn sole_script(c: char) -> Option<Script> {
+    if !c.is_alphabetic() || is_combining_mark(c) {
+        return None;
+    }
+    let script = c.script();
+    (is_real(script) && c.script_extension() == script.into()).then_some(script)
+}
+
+const LETTER_SLOTS: usize = 512;
+
+/// [`sole_script`] of the letters met in one pass over a word source, so its Unicode table searches run once per letter; at most 4 KiB, dropped with the pass.
+pub(crate) struct LetterScripts([(char, Option<Script>); LETTER_SLOTS]);
+
+impl LetterScripts {
+    pub(crate) fn new() -> Self {
+        // NUL is no letter, so an untouched slot already answers for it.
+        Self([('\0', None); LETTER_SLOTS])
+    }
+
+    fn of(&mut self, c: char) -> Option<Script> {
+        let slot = &mut self.0[c as usize % LETTER_SLOTS];
+        if slot.0 != c {
+            *slot = (c, sole_script(c));
+        }
+        slot.1
+    }
+}
+
+/// How many of a word source's entries are written in each script.
+#[derive(Debug, Default)]
+pub(crate) struct ScriptTally {
+    lettered: usize,
+    /// `(script, entries that use it, the last such entry's number)`.
+    counts: Vec<(Script, usize, usize)>,
+}
+
+impl ScriptTally {
+    pub(crate) fn add(&mut self, letters: &mut LetterScripts, entry: &str) {
+        let number = self.lettered + 1;
+        let mut previous = None;
+        for script in entry.chars().filter_map(|c| letters.of(c)) {
+            // A run of one script is one lookup: most entries are a single run.
+            if previous == Some(script) {
+                continue;
+            }
+            previous = Some(script);
+            self.lettered = number;
+            match self.counts.iter_mut().find(|(s, _, _)| *s == script) {
+                Some((_, entries, last)) if *last != number => {
+                    *entries += 1;
+                    *last = number;
+                }
+                Some(_) => {}
+                None => self.counts.push((script, 1, number)),
+            }
+        }
+    }
+
+    /// The scripts at least 1% of the entries that have a letter use.
+    pub(crate) fn scripts(&self) -> HashSet<Script> {
+        self.counts
+            .iter()
+            .filter(|(_, entries, _)| entries * 100 >= self.lettered)
+            .map(|(script, _, _)| *script)
+            .collect()
+    }
 }
 
 /// Scans `text` (caller-sent, before NFC/NFD or equivalence rewrites) for encoding defects.

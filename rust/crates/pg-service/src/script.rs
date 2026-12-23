@@ -3,8 +3,8 @@
 use std::ops::Deref;
 
 pub use pg_analyzer::script::{
-    foreign_if_wholly_other_script, scan_encoding_defects, scripts_from_bcp47, Analysis,
-    EncodingDefect, EncodingDefectKind, ForeignLetter, ScriptChange, ScriptFix,
+    foreign_if_wholly_other_script, scan_encoding_defects, Analysis, EncodingDefect,
+    EncodingDefectKind, ForeignLetter, ScriptChange, ScriptFix,
 };
 
 use crate::Session;

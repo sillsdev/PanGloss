@@ -581,13 +581,13 @@ fn dictionary_only_checks_report_other_script_when_all_tags_name_scripts() {
             {"word": "\u{3b1}\u{3b2}\u{3b3}\u{3b4}\u{3b5}", "languages": ["en-Latn"]},
             // Mixed Latin+Greek stays misspelled.
             {"word": "a\u{3bb}", "languages": ["en-Latn"]},
-            // Bare tag without script subtag never drops to other-script.
+            // A bare tag takes its scripts from the pack's own words, which are Latin here.
             {"word": "\u{3b1}\u{3b2}\u{3b3}\u{3b4}\u{3b5}", "languages": ["xx"]},
             // Multi-dict check where all dicts have known scripts: Greek is outside {Latn, Cyrl}.
             {"word": "\u{3b1}\u{3b2}\u{3b3}", "languages": ["en-Latn", "ru-Cyrl"]},
             // Multi-dict check where Cyrillic matches one dict's script stays misspelled.
             {"word": "\u{431}\u{433}\u{434}", "languages": ["en-Latn", "ru-Cyrl"]},
-            // Multi-dict check where one dict has no known script stays misspelled.
+            // A bare-tag Latin pack adds Latin, so Greek is outside both.
             {"word": "\u{3b1}\u{3b2}\u{3b3}", "languages": ["en-Latn", "xx"]},
             // Composite Jpan includes Han/Hiragana/Katakana (misspelled), excludes Hangul (other-script).
             {"word": "\u{4e02}\u{4e04}", "languages": ["ja-Jpan"]},
@@ -611,10 +611,10 @@ fn dictionary_only_checks_report_other_script_when_all_tags_name_scripts() {
     assert_eq!(results[1]["status"], "misspelled", "{answer}");
     assert!(results[1].get("foreignLetters").is_none());
 
-    assert_eq!(results[2]["status"], "misspelled", "{answer}");
+    assert_eq!(results[2]["status"], "other-script", "{answer}");
     assert_eq!(results[3]["status"], "other-script", "{answer}");
     assert_eq!(results[4]["status"], "misspelled", "{answer}");
-    assert_eq!(results[5]["status"], "misspelled", "{answer}");
+    assert_eq!(results[5]["status"], "other-script", "{answer}");
     assert_eq!(results[6]["status"], "misspelled", "{answer}");
     assert_eq!(results[7]["status"], "other-script", "{answer}");
     // The default no_letter rule (#1528) ignores it before any dictionary is asked.
@@ -745,4 +745,223 @@ fn analyze_text_with_joiners_case_policy_and_nfd_agrees_with_serve_segment_and_c
             );
         }
     }
+}
+
+/// The statuses `check` gives `words` against `packs`; `text` mode runs sentence language detection.
+fn statuses_in(packs: Vec<DictionaryPack>, words: &[&str], text: bool) -> Vec<String> {
+    let languages: Vec<String> = packs
+        .iter()
+        .map(|p| p.identity().language.clone())
+        .collect();
+    let session = open(&["zz"]).with_dictionaries(packs).unwrap();
+    let mut request = json!({"languages": languages});
+    if text {
+        request["text"] = json!(words.join(" "));
+        request["detectLanguages"] = json!(true);
+    } else {
+        request["checks"] = words.iter().map(|w| json!({"word": w})).collect();
+    }
+    let answer = ask(&session, request);
+    let results = answer["results"].as_array().expect("results");
+    assert_eq!(results.len(), words.len(), "{answer}");
+    results
+        .iter()
+        .map(|r| r["status"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Both accumulation paths, which must agree.
+fn statuses(packs: impl Fn() -> Vec<DictionaryPack>, words: &[&str]) -> Vec<String> {
+    let listed = statuses_in(packs(), words, false);
+    assert_eq!(listed, statuses_in(packs(), words, true), "{words:?}");
+    listed
+}
+
+/// `count` distinct made-up Greek words as `.dic` lines.
+fn greek_lines(count: usize) -> String {
+    let letters: Vec<char> = ('\u{3b1}'..='\u{3c1}').collect();
+    (0..count)
+        .map(|i| {
+            let (a, b) = (letters[i / letters.len()], letters[i % letters.len()]);
+            format!("{a}{b}\u{3b2}\n")
+        })
+        .collect()
+}
+
+/// `.dic` entry lines under the count line Hunspell data starts with.
+fn counted(lines: &str) -> String {
+    format!("{}\n{lines}", lines.lines().count())
+}
+
+const LATIN_DIC: &str = "2\nword\nlist\n";
+const CYRILLIC_DIC: &str = "2\n\u{431}\u{433}\u{434}\n\u{432}\u{433}\u{434}\u{435}\n";
+const DEVANAGARI_DIC: &str = "2\n\u{915}\u{924}\u{92a}\n\u{92e}\u{928}\u{932}\n";
+const ARABIC_DIC: &str = "2\n\u{628}\u{64e}\u{62a}\u{646}\n\u{643}\u{64f}\u{644}\u{645}\n";
+const LATIN_TYPO: &str = "wrod";
+const CYRILLIC_TYPO: &str = "\u{434}\u{433}\u{431}";
+const DEVANAGARI_TYPO: &str = "\u{92a}\u{924}\u{915}";
+const ARABIC_TYPO: &str = "\u{646}\u{62a}\u{628}";
+const GREEK_WORD: &str = "\u{3bb}\u{3bf}\u{3b3}";
+
+#[test]
+fn bare_tag_dictionary_never_calls_its_own_script_other() {
+    for tag in ["xx", "qaa", "x-abc", "pa"] {
+        for (dic, typo) in [
+            (LATIN_DIC, LATIN_TYPO),
+            (CYRILLIC_DIC, CYRILLIC_TYPO),
+            (DEVANAGARI_DIC, DEVANAGARI_TYPO),
+        ] {
+            assert_eq!(
+                statuses(|| vec![pack(tag, dic)], &[typo, GREEK_WORD]),
+                ["misspelled", "other-script"],
+                "{tag} {typo}"
+            );
+        }
+    }
+}
+
+#[test]
+fn dictionary_written_in_an_unlikely_script_keeps_it() {
+    assert_eq!(
+        statuses(
+            || vec![pack("pa", ARABIC_DIC)],
+            &[ARABIC_TYPO, "\u{a15}\u{a24}"]
+        ),
+        ["misspelled", "other-script"]
+    );
+}
+
+#[test]
+fn two_script_dictionary_keeps_both_scripts() {
+    let words = [LATIN_TYPO, CYRILLIC_TYPO, GREEK_WORD];
+    let want = ["misspelled", "misspelled", "other-script"];
+    let both = "2\nword\n\u{431}\u{433}\u{434}\n";
+    assert_eq!(statuses(|| vec![pack("xx", both)], &words), want);
+    // The second script comes only from the word list.
+    let listed = || vec![pack("xx", LATIN_DIC).with_word_list(["\u{432}\u{433}\u{434}"])];
+    assert_eq!(statuses(listed, &words), want);
+}
+
+#[test]
+fn homoglyph_typo_below_one_percent_does_not_add_a_script() {
+    let words = ["qrs"];
+    let rare = counted(&format!("{}vvv\n", greek_lines(100)));
+    assert_eq!(
+        statuses(|| vec![pack("xx", &rare)], &words),
+        ["other-script"]
+    );
+    // One entry in a hundred is enough, and entries with no letter are not counted.
+    let digits: String = (0..500).map(|i| format!("{i}\n")).collect();
+    let enough = counted(&format!("{}vvv\n{digits}", greek_lines(99)));
+    assert_eq!(
+        statuses(|| vec![pack("xx", &enough)], &words),
+        ["misspelled"]
+    );
+}
+
+#[test]
+fn small_dictionary_with_one_foreign_entry_keeps_it() {
+    let dic = counted(&format!("{}vvv\n", greek_lines(3)));
+    assert_eq!(
+        statuses(|| vec![pack("xx", &dic)], &["qrs"]),
+        ["misspelled"]
+    );
+}
+
+#[test]
+fn shared_letters_and_marks_add_no_script() {
+    // U+02BC is a letter of several scripts, Cyrillic among them; Arabic vowel marks are shared with Syriac.
+    let apostrophe = "2\nwo\u{2bc}rd\nlist\n";
+    assert_eq!(
+        statuses(|| vec![pack("xx", apostrophe)], &[CYRILLIC_TYPO]),
+        ["other-script"]
+    );
+    assert_eq!(
+        statuses(|| vec![pack("xx", ARABIC_DIC)], &["\u{710}\u{712}"]),
+        ["other-script"]
+    );
+}
+
+#[test]
+fn explicit_subtag_decides_without_the_words() {
+    assert_eq!(
+        statuses(
+            || vec![pack("ru-Latn", CYRILLIC_DIC).with_word_list(["\u{3b1}\u{3b2}"])],
+            &[LATIN_TYPO, CYRILLIC_TYPO, GREEK_WORD]
+        ),
+        ["misspelled", "other-script", "other-script"]
+    );
+}
+
+#[test]
+fn unknown_script_subtag_leaves_the_words_to_decide() {
+    for tag in ["sr-Cyrs", "ur-Aran", "de-Latf"] {
+        assert_eq!(
+            statuses(
+                || vec![pack(tag, CYRILLIC_DIC)],
+                &[CYRILLIC_TYPO, GREEK_WORD]
+            ),
+            ["misspelled", "other-script"],
+            "{tag}"
+        );
+    }
+}
+
+#[test]
+fn dictionary_without_letters_says_misspelled() {
+    let empty = "1\n123\n";
+    assert_eq!(
+        statuses(|| vec![pack("xx", empty)], &[GREEK_WORD]),
+        ["misspelled"]
+    );
+    assert_eq!(
+        statuses(
+            || vec![pack("yy", CYRILLIC_DIC), pack("xx", empty)],
+            &[GREEK_WORD]
+        ),
+        ["misspelled"]
+    );
+}
+
+#[test]
+fn mixed_script_and_letterless_words_are_not_other_script() {
+    assert_eq!(
+        statuses(
+            || vec![pack("xx", CYRILLIC_DIC)],
+            &["\u{431}\u{3bb}", "123"]
+        ),
+        ["misspelled", "ignored"]
+    );
+}
+
+#[test]
+fn listed_or_fieldworks_word_in_another_script_keeps_its_decision() {
+    let session = open(&["zz"])
+        .with_dictionaries(vec![pack("xx", LATIN_DIC)])
+        .unwrap();
+    let (listed, approved, rejected) = ("\u{3b1}\u{3b2}", "\u{3b3}\u{3b4}", "\u{3b5}\u{3b6}");
+    lists_for(&session, &[listed]);
+    let marks = marks_for(&session, "xx", &[approved], &[rejected]);
+    let answer = ask_op(
+        &session,
+        &marks,
+        json!({"id": "c", "op": "check", "languages": ["xx"], "checks": [
+            {"word": listed}, {"word": approved}, {"word": rejected},
+        ]}),
+    );
+    let rows: Vec<(&str, &str)> = answer["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["status"].as_str().unwrap(), r["source"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("accepted", "wordlist"),
+            ("accepted", "fieldworks"),
+            ("misspelled", "fieldworks"),
+        ],
+        "{answer}"
+    );
 }
