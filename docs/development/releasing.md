@@ -90,7 +90,7 @@ locked metadata validation, and the changelog has the version section. The workf
 | `pangloss-osx-x64` | `x86_64-apple-darwin` | `macos-15-intel` |
 | `pangloss-win-arm64.exe` | `aarch64-pc-windows-msvc` | `windows-11-arm` (native) |
 
-These are binaries for the platforms VS Code ships for on 64-bit hardware. No `.sha256` files are published: GitHub shows a SHA-256
+These are the 64-bit Windows, Linux (glibc) and macOS platforms; Alpine and 32-bit Arm are not published. No `.sha256` files are published: GitHub shows a SHA-256
 digest for every release asset (`gh release view <tag> --json assets`). Inside the run, each build job sends a `.sha256` beside its
 binary and `publish` checks it, then drops it. The browser package (`pg-wasm`) is not published; Rust CI builds, smoke-tests and
 size-budgets it, see [wasm size budget](wasm-size-budget.md).
