@@ -1,5 +1,6 @@
 //! The shape graph's and the twin replay log's real heap bytes and peak, read from the allocator, stay inside their own accounting.
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
+#![allow(unsafe_code)]
 
 use pg_fst::work::WorkBudget;
 use pg_grammar_model::model::StratumId;
@@ -24,7 +25,7 @@ thread_local! {
 }
 
 /// Counts the allocator's real chunk sizes (usable bytes plus the 8-byte header) on this thread, with the peak.
-struct Real;
+pub(crate) struct Real;
 
 fn chunk(ptr: *mut u8) -> isize {
     if ptr.is_null() {
@@ -58,9 +59,6 @@ unsafe impl GlobalAlloc for Real {
         new
     }
 }
-
-#[global_allocator]
-static ALLOCATOR: Real = Real;
 
 fn live() -> isize {
     LIVE.with(Cell::get)

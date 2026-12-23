@@ -27,26 +27,6 @@ pg-test-features.workspace = true
 # Features the full test build turns on, so a `-p` build matches it (tools/tests/test-features.tests.ps1).
 pg-parse = { workspace = true, features = ["schema"] }
 
-[[test]]
-name = "stratum_gate"
-path = "tests/stratum_gate.rs"
-
-[[test]]
-name = "mpr_allocation"
-path = "tests/mpr_allocation.rs"
-
-[[test]]
-name = "shape_graph_heap"
-path = "tests/shape_graph_heap.rs"
-
-[[test]]
-name = "trail_cost"
-path = "tests/trail_cost.rs"
-
-[[test]]
-name = "rules"
-path = "tests/harnesses/rules.rs"
-
 # Opt in to [workspace.lints] (rustdoc::broken_intra_doc_links = deny).
 [lints]
 workspace = true

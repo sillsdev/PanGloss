@@ -21,6 +21,13 @@
 //!   handles the right-to-left sign (Fst.cs:423).
 #![forbid(unsafe_code)]
 
+// The tests under tests/ compile into this library's own test program, so testing the crate links one program.
+#[cfg(test)]
+extern crate self as pg_fst;
+#[cfg(test)]
+#[path = "../tests/harnesses/all.rs"]
+mod integration;
+
 pub mod compile;
 mod fst;
 pub mod lanes;

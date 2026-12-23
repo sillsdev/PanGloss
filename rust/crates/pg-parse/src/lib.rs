@@ -7,6 +7,13 @@
 //! blowup (plan §6).
 #![forbid(unsafe_code)]
 
+// The tests under tests/ compile into this library's own test program, so testing the crate links one program.
+#[cfg(test)]
+extern crate self as pg_parse;
+#[cfg(test)]
+#[path = "../tests/harnesses/all.rs"]
+mod integration;
+
 pub mod alt_yield;
 pub mod batch;
 pub mod bounded;

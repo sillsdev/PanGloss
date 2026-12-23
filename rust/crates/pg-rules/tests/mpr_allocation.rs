@@ -3,9 +3,6 @@
 use pg_grammar_model::model::mpr_group::{mpr_excluded_ok, mpr_required_ok};
 use pg_grammar_model::model::{MprGroup, MprGroupMatchType, MprGroupOutput, MprId, MprSet};
 
-#[global_allocator]
-static ALLOCATOR: pg_cost::CountingAllocator = pg_cost::CountingAllocator::SYSTEM;
-
 fn set(ids: &[u32]) -> MprSet {
     let mut value = MprSet::EMPTY;
     for &id in ids {
@@ -31,6 +28,7 @@ fn stats_off_mpr_allocation_regression() {
     let low = set(&[1]);
     let wide = set(&[64, 255, 256, 299]);
     let mixed = low.union(&wide);
+    crate::integration::require_one_process_per_test();
     pg_cost::enable().unwrap();
     let mut failures = Vec::new();
     let mut check = |name: &str, expected: bool, action: &mut dyn FnMut() -> bool| {

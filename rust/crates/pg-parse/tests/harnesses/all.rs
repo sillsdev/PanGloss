@@ -1,23 +1,6 @@
 // Included test files share support modules (`mod common;`), so each is loaded once per includer.
 #![allow(clippy::duplicate_mod)]
 
-#[path = "../mpr_pair_gate.rs"]
-mod mpr_pair_gate;
-#[path = "../partials_preservation.rs"]
-mod partials_preservation;
-
-#[path = "../metathesis_after_deletion.rs"]
-mod metathesis_after_deletion;
-
-#[path = "../metathesis_allomorph_env_extent.rs"]
-mod metathesis_allomorph_env_extent;
-
-#[path = "../metathesis_prefix_right_env.rs"]
-mod metathesis_prefix_right_env;
-
-#[path = "../metathesis_match_order.rs"]
-mod metathesis_match_order;
-
 #[path = "../adhoc_affix_copies.rs"]
 mod adhoc_affix_copies;
 #[path = "../adhoc_allomorph_copies.rs"]
@@ -26,6 +9,8 @@ mod adhoc_allomorph_copies;
 mod adhoc_fieldworks_witnesses;
 #[path = "../adhoc_morpheme_variant_copies.rs"]
 mod adhoc_morpheme_variant_copies;
+#[path = "../adjacent_copy_captures.rs"]
+mod adjacent_copy_captures;
 #[path = "../analysis_order_gate.rs"]
 mod analysis_order_gate;
 #[path = "../batch_determinism.rs"]
@@ -34,6 +19,8 @@ mod batch_determinism;
 mod batch_morph_spans;
 #[path = "../bracket_pattern_affix_form.rs"]
 mod bracket_pattern_affix_form;
+#[path = "../cascade_hc_characterisation.rs"]
+mod cascade_hc_characterisation;
 #[path = "../cd_set_gate.rs"]
 mod cd_set_gate;
 #[path = "../clitic_template_state_gate.rs"]
@@ -54,6 +41,22 @@ mod copy_agreement_featureless;
 mod copy_alignment_optional;
 #[path = "../cross_table_metathesis_surface_match_gate.rs"]
 mod cross_table_metathesis_surface_match_gate;
+#[path = "../csharp_port_affix_process.rs"]
+mod csharp_port_affix_process;
+#[path = "../csharp_port_affix_template.rs"]
+mod csharp_port_affix_template;
+#[path = "../csharp_port_compounding.rs"]
+mod csharp_port_compounding;
+#[path = "../csharp_port_generation.rs"]
+mod csharp_port_generation;
+#[path = "../csharp_port_lex_entry.rs"]
+mod csharp_port_lex_entry;
+#[path = "../csharp_port_metathesis.rs"]
+mod csharp_port_metathesis;
+#[path = "../csharp_port_morpher.rs"]
+mod csharp_port_morpher;
+#[path = "../csharp_port_rewrite.rs"]
+mod csharp_port_rewrite;
 #[path = "../deletion_unapplication_pruning.rs"]
 mod deletion_unapplication_pruning;
 #[path = "../disjunctive_recheck_gate.rs"]
@@ -64,8 +67,6 @@ mod do_not_parse;
 mod early_root_lookup_gate;
 #[path = "../edge_prefilter_gate.rs"]
 mod edge_prefilter_gate;
-#[path = "../effective_analysis_target.rs"]
-mod effective_analysis_target;
 #[path = "../exact_analysis_fs_recall.rs"]
 mod exact_analysis_fs_recall;
 #[path = "../featureless_modify_from_input.rs"]
@@ -100,12 +101,26 @@ mod lookup_replay_gate;
 mod merge_msas_conformance;
 #[path = "../merged_analyses_fs_generalization.rs"]
 mod merged_analyses_fs_generalization;
+#[path = "../metathesis_after_deletion.rs"]
+mod metathesis_after_deletion;
+#[path = "../metathesis_allomorph_env_extent.rs"]
+mod metathesis_allomorph_env_extent;
+#[path = "../metathesis_match_order.rs"]
+mod metathesis_match_order;
+#[path = "../metathesis_prefix_right_env.rs"]
+mod metathesis_prefix_right_env;
+#[path = "../mpr_pair_gate.rs"]
+mod mpr_pair_gate;
+#[path = "../optional_run_tilings.rs"]
+mod optional_run_tilings;
+#[path = "../partials_preservation.rs"]
+mod partials_preservation;
+#[path = "../perf_cold_warm_probe.rs"]
+mod perf_cold_warm_probe;
 #[path = "../phonology_gate.rs"]
 mod phonology_gate;
 #[path = "../reduplication_gate.rs"]
 mod reduplication_gate;
-#[path = "../required_slot_shadow_gate.rs"]
-mod required_slot_shadow_gate;
 #[path = "../restricted_parse_gate.rs"]
 mod restricted_parse_gate;
 #[path = "../root_trie_gate.rs"]
@@ -120,8 +135,6 @@ mod slot_clitic_multiple_application;
 mod stats_collector_gate;
 #[path = "../supplied_overlay.rs"]
 mod supplied_overlay;
-#[path = "../template_analysis_conformance.rs"]
-mod template_analysis_conformance;
 #[path = "../trace_gate.rs"]
 mod trace_gate;
 #[path = "../trace_phon_gate.rs"]
@@ -136,10 +149,14 @@ mod trace_template_outcomes;
 mod truncate_morphotactic_identity;
 #[path = "../why_not_fieldworks_guids.rs"]
 mod why_not_fieldworks_guids;
+#[path = "../word_timeout_gate.rs"]
+mod word_timeout_gate;
+#[path = "../word_timeout_pathological_gate.rs"]
+mod word_timeout_pathological_gate;
+#[path = "../work_cap_gate.rs"]
+mod work_cap_gate;
 #[path = "../work_cap_getter.rs"]
 mod work_cap_getter;
-#[path = "../xample_migration_differential_gate.rs"]
-mod xample_migration_differential_gate;
 #[path = "../zero_width_morph_identity.rs"]
 mod zero_width_morph_identity;
 #[path = "../zero_width_root_morph.rs"]
