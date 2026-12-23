@@ -105,14 +105,26 @@ Test-Case 'an un-narrowed check runs the CI feature-set clippy and the CI lint j
     Assert-True ($workflow -match '(?m)^\s*run: bash rust/tools/ci-doc-gate\.sh') 'the lint job must run the doc gate'
 }
 
-Test-Case 'PR CI defers test, FST, and conformance unless opted in with [full-ci] or full-ci label, without labeled trigger' {
+Test-Case '[full-ci] in the title or the full-ci label opts a pull request in, without a labeled trigger' {
     $ci = Get-Content -Raw (Join-Path $PSScriptRoot '..\..\..\.github\workflows\rust-ci.yml')
     Assert-False ($ci -match '(?ms)on:\s*\r?\n\s*pull_request:.*?types:\s*\[[^\]]*\blabeled\b') 'pull_request.types must not include labeled so triage labels never cancel in-flight runs'
     Assert-True ($ci -match "contains\(github\.event\.pull_request\.title,\s*'\[full-ci\]'\)") 'rust-ci.yml must support [full-ci] in PR title'
     Assert-True ($ci -match "contains\(github\.event\.pull_request\.labels\.\*\.name,\s*'full-ci'\)") 'rust-ci.yml must support full-ci PR label'
-    Assert-True ($ci -match '(?ms)if \[\[ "\$EVENT" == pull_request && "\$code" == true && "\$full_ci" != true \]\]; then.*?test=false\s+fst=false\s+conformance=false') 'default pull_request runs must defer test, fst, and conformance when full_ci != true'
     Assert-True ($ci -match 'full_ci: \$\{\{ steps\.filter\.outputs\.full_ci \}\}') 'changes job must expose full_ci output'
     Assert-True ($ci -match 'defer_reason: \$\{\{ steps\.filter\.outputs\.defer_reason \}\}') 'changes job must expose defer_reason output'
+}
+
+Test-Case 'a default pull request runs lint only; full-ci and the merge queue keep every job' -LinuxOnly 'runs the workflow shell' {
+    $ci = Get-Content -Raw (Join-Path $PSScriptRoot '../../../.github/workflows/rust-ci.yml')
+    Assert-True ($ci -match '(?ms)^( +defer_reason=""\r?\n.*?)^ +\{\r?\n +echo "code=') 'the deferral step'
+    $step = $Matches[1]
+    $jobs = 'lint', 'test', 'fst', 'conformance', 'containment', 'wasm', 'windows', 'scripts'
+    $script = "set -euo pipefail`nGITHUB_STEP_SUMMARY=/dev/null`n$(($jobs | ForEach-Object { "$_=true" }) -join "`n")`n$step`necho $(($jobs | ForEach-Object { "`$$_" }) -join ' ')"
+    foreach ($case in @('pull_request false true false false false false false false false', 'pull_request true true true true true true true true true', 'merge_group true true true true true true true true true')) {
+        $event, $fullCi, $expected = $case -split ' ', 3
+        $got = "EVENT=$event`nfull_ci=$fullCi`n$script" | bash
+        Assert-Equal $expected "$got" "$event with full_ci=$fullCi"
+    }
 }
 
 Test-Case 'the merge queue runs the FST tests and the C# suite that no local step runs' {
