@@ -7,7 +7,7 @@ const XML: &str =
 
 #[test]
 fn line_endings_move_the_source_hash_but_not_the_fingerprint() {
-    // The exact case D3a exists for: one committed grammar, two checkouts.
+    // The exact case the two hashes exist for: one committed grammar, two checkouts.
     let lf = XML.to_string();
     let crlf = XML.replace('\n', "\r\n");
 
@@ -75,7 +75,7 @@ fn the_two_source_kinds_do_not_collide() {
 
 #[test]
 fn unparsable_snapshot_still_yields_a_fingerprint() {
-    // A failed assessment artifact still records what it tried to compile.
+    // A failed compile still records what it tried to compile.
     let broken = "{ not json";
     assert!(model_fingerprint(SourceKind::Snapshot, broken, VERSION).is_ok());
 }
@@ -164,4 +164,25 @@ fn streamed_model_fingerprints_match_the_materialized_preimage() {
             sha256_bytes(preimage.as_bytes())
         );
     }
+}
+
+#[test]
+fn source_hash_and_model_fingerprints_are_pinned_to_their_published_values() {
+    // Callers store these values, so a change to any of them invalidates what they stored.
+    let xml = "<Invented>\r\n</Invented>\n";
+    let snapshot = "{ \"b\": 2, \"a\": \"zu\\nk\" }";
+    let compiler = "test-compiler 1.0";
+
+    assert_eq!(
+        source_sha256(xml.as_bytes()),
+        "sha256:29a486c17636c339c5d34844add00794b5d03f0dced0a9a91026b0e25efedb56"
+    );
+    assert_eq!(
+        model_fingerprint(SourceKind::HcXml, xml, compiler).unwrap(),
+        "sha256:3db4f8528b8586a4404d4230423fda2797882fe488d1e3adfed53ae55907abe9"
+    );
+    assert_eq!(
+        model_fingerprint(SourceKind::Snapshot, snapshot, compiler).unwrap(),
+        "sha256:f3ffd1faa36396969cb5e861a55bed4ff46a93425bc43efe174cd1e3768ead63"
+    );
 }

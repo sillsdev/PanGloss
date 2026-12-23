@@ -5,24 +5,14 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-autotests = false
-
-[[test]]
-name = "all"
-path = "tests/harnesses/all.rs"
 
 [dependencies]
-pg-grammar-model.workspace = true
-pg-parse.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
-pg-grammar = { workspace = true, features = ["test-support"] }
 pg-test-features.workspace = true
-# Features the full test build turns on, so a `-p` build matches it (tools/tests/test-features.tests.ps1).
-pg-parse = { workspace = true, features = ["schema"] }
 
 # Opt in to [workspace.lints] (rustdoc::broken_intra_doc_links = deny).
 [lints]

@@ -5,8 +5,7 @@ PanGloss is delivered in several capability profiles.
 - **Inference.** Browser/WASM, word processors and native C hosts load a precompiled one-file
   analysis package for bounded analysis, spell checking and glossing.
 - **Native build and diagnostics.** FieldWorks and AI frameworks use the C ABI or the CLI to import
-  grammars, compile FST packages, audit compiler health, and read existing assessment artifacts
-  with the `pg-assess` library.
+  grammars, compile FST packages and audit compiler health.
 - **Reference development tooling.** Source in this repository can compare selected words with the
   pinned C# Machine HermitCrab oracle for HC XML. It supports conformance investigation and is not
   distributed in the Runtime or SDK.
@@ -44,14 +43,14 @@ PanGloss treats a linguistic grammar like source code.
 | Build | Compile an FST and bind matching Rust-HermitCrab data |
 | Compiler output | A build report with FST warnings, errors, thresholds, and resource evidence |
 | Test | Run a caller-supplied word set against that compiled model |
-| Test output | An immutable assessment report; the `pg-assess` library and schemas process existing artifacts (the `compare`, `golden-diff` and `investigate` commands were removed) |
+| Test output | Per-word analyses and outcomes |
 | Release | Optionally write one `.pgpack` PanGloss Language Pack |
 | Deploy | Load the Language Pack into PanGloss Runtime |
 
 A Language Pack is a data-only plugin and has no executable extension code. It contains the
 precompiled FST and matching runtime grammar data; the fixed Runtime supplies all behavior.
 Compilation can stay in memory for iterative assessment, and writing a release artifact is
-optional. Build and assessment reports are separate. Applications own baselines, test policy,
+optional. Build reports and test output are separate. Applications own baselines, test policy,
 history, installers and UI.
 
 How PanGloss itself is released (version tags, release files) is in

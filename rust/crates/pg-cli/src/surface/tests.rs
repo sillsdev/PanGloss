@@ -4,16 +4,6 @@ use super::*;
 const HISTORICAL_DISPATCH_LITERALS: &[&str] = &["batch", "generate", "parse", "import", "stats"];
 
 #[test]
-fn assessment_library_operations_are_not_cli_commands() {
-    for name in ["compare", "golden-diff", "investigate"] {
-        assert!(
-            find_command(name).is_none(),
-            "{name} remains available through pg-assess, not pangloss"
-        );
-    }
-}
-
-#[test]
 fn table_covers_every_historical_dispatch_literal() {
     for name in HISTORICAL_DISPATCH_LITERALS {
         assert!(

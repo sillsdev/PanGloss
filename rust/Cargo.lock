@@ -795,9 +795,6 @@ dependencies = [
 name = "pg-assess"
 version = "0.49.0"
 dependencies = [
- "pg-grammar",
- "pg-grammar-model",
- "pg-parse",
  "pg-test-features",
  "serde",
  "serde_json",

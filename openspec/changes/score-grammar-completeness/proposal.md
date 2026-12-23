@@ -85,5 +85,7 @@ worth more than one that hides the same claim inside a number.
 
 ## Non-goals
 
-Certifying anything for a device. Measuring morphological or phonological completeness. Re-deriving
-what `pg-assess` already computes.
+Certifying anything for a device. Measuring morphological or phonological completeness.
+
+`pg-assess` once compared observed analyses with a caller's expected ones (`golden.rs`, `suite.rs`).
+Nothing called it, so it was removed; it can be read at commit 90f236338 if the accuracy column needs it.

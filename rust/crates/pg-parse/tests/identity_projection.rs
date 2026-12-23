@@ -1,9 +1,9 @@
 //! Projects `pg_parse::WordAnalysis` to a stable-key identity that survives a dense-ordinal reshuffle from an unrelated grammar edit (ADR 0006).
 
-use pg_assess::{AnalysisIdentity, AnalysisSet};
 use pg_grammar_model::model::Grammar;
 use pg_parse::morpher::Morpher;
-use pg_parse::ParseOptions;
+use pg_parse::{AnalysisIdentity, ParseOptions};
+use std::collections::BTreeSet;
 
 /// Two entries sharing the surface form `ab`, differing only in part of speech.
 const BASELINE_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
@@ -87,15 +87,14 @@ fn load(xml: &str) -> Grammar {
 }
 
 /// Parse `word` and project every analysis to a stable-key identity.
-fn identities(grammar: &std::sync::Arc<Grammar>, word: &str) -> AnalysisSet {
+fn identities(grammar: &std::sync::Arc<Grammar>, word: &str) -> BTreeSet<AnalysisIdentity> {
     let morpher = Morpher::new(std::sync::Arc::clone(grammar), usize::MAX);
     let outcome = morpher.parse_word_opts(word, &ParseOptions::default());
-    AnalysisSet::from_observed(
-        outcome
-            .structured
-            .iter()
-            .map(|a| AnalysisIdentity::project(a, grammar).expect("analysis projects")),
-    )
+    outcome
+        .structured
+        .iter()
+        .map(|a| AnalysisIdentity::project(a, grammar).expect("analysis projects"))
+        .collect()
 }
 
 /// The raw dense ordinals the projection exists to replace.
@@ -119,9 +118,8 @@ fn identities_carry_authored_keys_not_ordinals() {
     assert_eq!(set.len(), 2, "both entries should analyze `ab`");
 
     let mut seen: Vec<(Vec<Option<String>>, Option<String>)> = set
-        .entries()
         .iter()
-        .map(|e| (e.identity.morphemes.clone(), e.identity.category.clone()))
+        .map(|i| (i.morphemes.clone(), i.category.clone()))
         .collect();
     seen.sort();
 
@@ -152,50 +150,4 @@ fn dense_ordinals_shift_but_identities_do_not() {
         identities(&candidate, "ab"),
         "an unrelated insertion must not change the identity of an untouched analysis"
     );
-}
-
-#[test]
-fn a_deleted_entry_is_ordinary_removed_evidence() {
-    // The candidate no longer defines `entryB`, so its analysis is simply absent; a baseline identity holds its own keys and never consults the candidate model.
-    let baseline = std::sync::Arc::new(load(BASELINE_XML));
-    let candidate = std::sync::Arc::new(load(&BASELINE_XML.replace(
-        r#"          <LexicalEntry id="entryB" partOfSpeech="posV">
-            <Allomorphs><Allomorph id="alloB"><PhoneticShape>ab</PhoneticShape></Allomorph></Allomorphs>
-            <Gloss>verb-root</Gloss>
-          </LexicalEntry>
-"#,
-        "",
-    )));
-
-    let before = identities(&baseline, "ab");
-    let after = identities(&candidate, "ab");
-    assert_eq!(before.len(), 2);
-    assert_eq!(after.len(), 1);
-
-    let removed: Vec<_> = before
-        .entries()
-        .iter()
-        .filter(|e| !after.contains(&e.identity))
-        .collect();
-    assert_eq!(removed.len(), 1);
-    assert_eq!(
-        removed[0].identity.morphemes,
-        vec![Some("entryB".to_string())],
-        "the deleted entry's analysis is `removed`, not a comparison failure"
-    );
-}
-
-#[test]
-fn identities_survive_the_model_that_produced_them() {
-    // A report outlives its grammar: once projected, an identity is a plain value comparable long after the `Grammar` is dropped.
-    let retained = {
-        let grammar = std::sync::Arc::new(load(BASELINE_XML));
-        identities(&grammar, "ab")
-    };
-    assert_eq!(retained.len(), 2);
-    assert!(retained.contains(&AnalysisIdentity {
-        morphemes: vec![Some("entryA".to_string())],
-        root_index: 0,
-        category: Some("posN".to_string()),
-    }));
 }

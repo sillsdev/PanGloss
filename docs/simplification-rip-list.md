@@ -6,7 +6,8 @@ it. Update or delete that test first when it pins a contract explicitly rejected
 
 Status update (2026-10-08): this plan's 2026-08-27 inventory said `compare`, `golden-diff`, and
 report-only `investigate` remained. Their CLI commands were removed in the health-inputs change;
-the `pg-assess` library remains.
+the `pg-assess` library remained until its report, comparison and handoff code was deleted on
+2026-12-23.
 
 ## Rip-first execution order (2026-08-27)
 
@@ -494,7 +495,8 @@ Commits `f6852b18` and `84c3267d` completed the deletion-first tranche: **1,672 
 additions** across the tests and CLI producer surface. At that point the grammar/corpus `assess`
 producer and `investigate --grammar` rerun attribution were removed, while `compare`,
 `golden-diff`, and report-only `investigate` CLI consumers remained. The health-inputs change later
-removed those consumer commands; the `pg-assess` library remains. Old producer-coupled tests must
+removed those consumer commands, and the `pg-assess` library code behind them was deleted on
+2026-12-23. Old producer-coupled tests must
 not be restored.
 
 ### 2026-08-27 direct make-report compile route deletion

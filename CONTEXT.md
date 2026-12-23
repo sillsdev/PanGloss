@@ -100,7 +100,7 @@ PanGloss is one engine delivered in capability-specific forms:
 
 PanGloss is a build/inference engine, not an authoring UI. FieldWorks or another caller owns project
 history, baseline selection, publication policy, presentation, and interactive grammar debugging.
-PanGloss returns structured diagnostics and investigation handoffs; it never launches FieldWorks.
+PanGloss returns structured diagnostics; it never launches FieldWorks.
 
 **Deployable cache**:
 A reusable result keyed by word form and the grammar, pack or parser that produced it, with no project
@@ -124,14 +124,13 @@ PanGloss follows the familiar code/build/test/release/runtime model:
 | Build | Import the grammar, compile the proposer FST, and bind matching Rust-HermitCrab runtime data |
 | Compiler diagnostics | FST-health warnings/errors, thresholds, resource outcomes, and remedies |
 | Test execution | Run caller-supplied words against one explicitly selected compiled model and pipeline |
-| Test artifact | An immutable assessment report with exact per-word outcomes |
-| Test diff | Compare two assessment reports; never compare hidden live engine state |
+| Test artifact | Exact per-word analyses and outcomes |
 | Release artifact | One validated `.pgpack` PanGloss Language Pack |
 | Runtime | PanGloss Runtime in WASM, a word processor, or a native host |
 | Plugin installation | Load a data-only Language Pack into PanGloss Runtime |
 
-Build reports and assessment reports are logically separate artifacts with separate comparison
-operations. A convenience command may compile and then assess words, but it emits both artifacts.
+Build reports and word results are logically separate. A convenience command may compile and then
+assess words, but it emits both.
 Compilation may remain in memory for iterative testing; writing a Language Pack is optional. There
 is no initial evidence-bundle manifest. Callers own tests, baselines, history, release policy,
 installers, and deployment UI.
@@ -433,24 +432,6 @@ Language Pack. The package carries its own identity; a same-invocation write res
 path/hash separately.
 _Avoid_: Test report, evidence bundle
 
-**Assessment report**:
-An immutable artifact describing one caller-supplied word-set run against one compiled model and
-named pipeline: context, effective apply budgets, atomic word outcomes, canonical analysis sets,
-and runtime evidence. Semantic deltas compare assessment reports only.
-_Avoid_: Build report, mutable retry log
-
-**Assessment suite**:
-A caller-owned, versioned collection of cases with authoritative order and an optional executable
-expectation per case. PanGloss validates and executes a suite and never authors, amends, or
-re-adjudicates one.
-_Avoid_: Test corpus, word list
-
-**Assessment case**:
-One entry in a suite, identified by an opaque caller-issued case ID that is the only join key
-between two runs. Two cases may share a surface form and remain distinct, because a case is a
-question the caller is asking, not a word.
-_Avoid_: Test word, corpus entry
-
 **Analysis failure narrative**:
 A pruned prose rendering of why particular analyses were not produced for one word: which candidate
 parses were attempted, where each was rejected, and under which typed failure reason. It states
@@ -588,18 +569,6 @@ _Avoid_: Certified, certification
 What FieldWorks records for a stored analysis of a wordform: for each morph in order, its allomorph, MSA and inflection type. It omits root position and category, so analyses that differ only in those are one stored analysis. Comparing PanGloss's analyses with a project's stored analyses uses this key; comparing PanGloss with C# HermitCrab uses the full structured analysis identity.
 _Avoid_: Analysis identity (for stored analyses), WfiAnalysis match
 
-**Reproducible assessment**:
-An assessment whose case outcomes were decided only by deterministic logical budgets, so re-running it anywhere yields the same outcome digest. A wall-clock word timeout or compile execution limit firing makes the assessment unreproducible, which is recorded on the report rather than hidden, since the same run on another machine could have completed.
-_Avoid_: Stable report, deterministic run
-
-**Outcome digest**:
-The digest answering whether a grammar behaved differently: case outcomes and deduplicated structured analysis sets, deliberately blind to engine version, budgets, pipeline, and duplicate counts. It survives a PanGloss upgrade that changes no analysis.
-_Avoid_: Result hash, quality digest
-
-**Semantic digest**:
-The digest answering whether two runs were the same run: everything the outcome digest covers plus the run's own evidence — duplicate counts, effective budgets, pipeline, importer and compiler versions, model fingerprint, and source hash. It changes whenever the engine did different work, even when every analysis is identical.
-_Avoid_: Content hash, run id
-
 **Upstream semantic precedent**:
 The relevant behavior and public contract already established in Machine and, where applicable, LibLCM. PanGloss adopts that linguistically designed, production-tested behavior by default. A deliberate divergence requires cited source evidence, a reason the precedent is unsuitable, compatibility consequences, and focused parity/regression tests.
 _Avoid_: Clean-slate redesign, assumed equivalence
@@ -615,25 +584,6 @@ _Avoid_: Registered copy, duplicate, instance
 **Cross-engine validation batch**:
 A native CLI/PowerShell validation run over a caller-supplied word set. It compares the combined pipeline with Rust HermitCrab-only and can additionally invoke C# HermitCrab for HC-XML source grammars. It reports authoritative comparison evidence and availability, never a publish/deny decision; C# execution is never included in WASM.
 _Avoid_: Runtime oracle, publication gate
-
-**FieldWorks investigation handoff**:
-A machine-readable assessment-delta or trace-diagnostic record for a changed word containing grammar fingerprints, semantic
-deltas, associated stable source IDs, suggested trace filters, trace references, and evidence
-completeness. It supports a caller-owned FieldWorks or AI diagnostic UI but neither asserts a root
-cause nor instructs, launches, or controls FieldWorks.
-_Avoid_: FieldWorks automation, automatic grammar repair
-
-**Grammar delta comparison**:
-A before/after run over a caller-supplied word set used to show how an intentional grammar, stem-data, option, engine, or policy change affects semantic analyses, duplicates, diagnostics, and health. Each side records its context, but differing context does not prevent execution or suppress the delta.
-_Avoid_: Strict parity gate, automatic improvement verdict
-
-**Golden-set diff**:
-An exact comparison between observed semantic analysis sets and caller-supplied expected sets, reporting missing, unexpected, and matching identities plus incomplete/unattempted outcomes. It is evidence about agreement, not a PanGloss judgment of linguistic quality or a single closeness score.
-_Avoid_: Grammar score, automatic quality verdict
-
-**Golden proposal**:
-A separately written candidate golden artifact generated from completed observed results, carrying its source context and a diff from the current golden. Validation never overwrites or mutates an input golden; adoption is an explicit caller-owned review action.
-_Avoid_: Bless current output, automatic baseline update
 
 **Analysis breadcrumb**:
 Compiler/runtime-owned factual provenance for an observed proposal, confirmation, result, duplicate, or delta: stable rule/construct IDs, named stages, path relationships, outcomes, and completeness/truncation. Breadcrumbs show participation and association; they do not claim that one grammar edit caused a semantic change.

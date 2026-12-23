@@ -7,7 +7,7 @@
 //!
 //! RFC 8785 §3.2.2.3 defines number serialization by ECMAScript `Number::toString`, whose exponent
 //! and rounding rules are genuinely fiddly to reproduce. Rather than ship a subtly wrong
-//! implementation under a digest that is supposed to be authoritative, canonical assessment
+//! implementation under a digest that is supposed to be authoritative, canonical
 //! artifacts contain **no floating-point values at all** — durations are integer microseconds, and
 //! every other quantity is a count. `canonicalize` returns `JcsError::FloatNotPermitted` rather
 //! than guessing. If a future artifact genuinely needs a real number, that decision comes with the
