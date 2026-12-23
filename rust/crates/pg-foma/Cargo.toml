@@ -88,6 +88,9 @@ pg-foma = { path = ".", features = ["test-support"] }
 # only: `src/scoreboard.rs` measures an already-loaded `(grammar, words)` pair and names no
 # fixture-loading type, so the Compiler itself never depends on how a caller finds grammars.
 pg-conformance-fixtures.workspace = true
+pg-test-features.workspace = true
+# Features the full test build turns on, so a `-p` build matches it (tools/tests/test-features.tests.ps1).
+pg-parse = { workspace = true, features = ["schema"] }
 
 # Opt in to [workspace.lints] (rustdoc::broken_intra_doc_links = deny).
 [lints]
@@ -104,4 +107,3 @@ required-features = ["examples"]
 name = "phonology_probe"
 path = "examples/phonology_probe.rs"
 required-features = ["examples"]
-

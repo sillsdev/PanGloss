@@ -16,8 +16,7 @@
 //! - `ids`: deterministic per-prefix XML id minting, shared across every builder so two
 //!   builders never collide on an id within one render.
 //! - `mod@render`: assembles the full `<HermitCrabInput>` document from a `recipe::Recipe`.
-//! - `oracle` (feature `oracle`, needs the optional `pg-parse` dependency): bounded
-//!   Morpher-as-generator sweep -- ground truth for the recall-parity gates (GATE 2).
+//! - `oracle`: bounded Morpher-as-generator sweep -- ground truth for the recall-parity gates (GATE 2).
 //! - `build`: one submodule per construct row this crate synthesizes a stress grammar for --
 //!   see `build`'s own doc for what each implements.
 
@@ -27,7 +26,6 @@ pub mod recipe;
 pub mod render;
 pub mod rng;
 
-#[cfg(feature = "oracle")]
 pub mod oracle;
 
 pub use recipe::{ConstructKnobs, Recipe, ScaleKnobs};

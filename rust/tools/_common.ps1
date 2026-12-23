@@ -924,6 +924,8 @@ function Get-ClippyInvocation {
     $features = @($ExamplePackages | Where-Object { -not $Package -or $_ -eq $Package } | ForEach-Object { "$_/examples" })
     # Feature-gated code that no default build compiles would rot unlinted, so CI lints it too.
     $features += @($script:ClippyGatedFeatures | Where-Object { -not $Package -or $_.StartsWith("$Package/") })
+    # The full lint turns `screen` on for pg-service through pg-ffi; without it here its build script compiles again (#1594).
+    if ($Package -eq 'pg-service') { $features += 'pg-service/screen' }
     if ($features.Count -gt 0) { $cargoArgs += @('--features', ($features -join ',')) }
     if ($Package) { $cargoArgs += @('-p', $Package) }
     if ($TestTarget) { $cargoArgs += @('--test', $TestTarget) }

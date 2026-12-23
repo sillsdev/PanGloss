@@ -3,16 +3,6 @@
 //! should recall -- this module's own job is only the BULK SWEEP (root × applicable-rule-subset)
 //! around that single-call primitive, under the mandatory safety bounds below.
 //!
-//! ## Why this lives behind the `oracle` feature, not as a plain dev-dependency
-//! `pg-foma`'s own gate files (`tests/phase_c_*.rs`) need to call this module too, and those are a
-//! DIFFERENT crate (`pg-foma`) that depends on `pg-grammar-gen` as an ordinary dev-dependency --
-//! a plain `#[cfg(test)]`-only or `[dev-dependencies]`-only oracle would be invisible to them (a
-//! dev-dependency's dev-dependencies, and a crate's own `#[cfg(test)]` items, are never part of
-//! its public library surface). Gating the `pg-parse` dependency behind a Cargo feature (this
-//! crate's `Cargo.toml`, `oracle = ["dep:pg-parse"]`) keeps `pg-grammar-gen`'s DEFAULT build
-//! `pg-grammar`-only for the render/recipe surface -- `oracle` is opt-in, read by nobody unless a
-//! caller enables it.
-//!
 //! ## MANDATORY safety bounds (hangs are documented repo history, not folklore)
 //! 1. Never `Morpher::new(g, usize::MAX)` -- a bounded work cap (`OracleOpts::work_cap`,
 //!    default 2,000,000, the same default the P6/Aweti investigation settled on after `usize::MAX`

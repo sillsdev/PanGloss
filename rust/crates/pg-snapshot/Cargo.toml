@@ -14,3 +14,6 @@ sha2.workspace = true
 # Opt in to [workspace.lints] (rustdoc::broken_intra_doc_links = deny).
 [lints]
 workspace = true
+
+[dev-dependencies]
+pg-test-features.workspace = true

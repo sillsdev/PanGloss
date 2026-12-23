@@ -374,7 +374,6 @@ fn chain_recipe_loads_and_is_deterministic() {
     assert_eq!(g.templates.len(), 0);
 }
 
-#[cfg(feature = "oracle")]
 #[test]
 fn oracle_sweep_on_circumfix_recipe_is_non_vacuous() {
     let recipe = Recipe {
@@ -393,7 +392,7 @@ fn oracle_sweep_on_circumfix_recipe_is_non_vacuous() {
         },
     };
     let rendered = pg_grammar_gen::render_indexed(&recipe);
-    let g = load(&rendered.xml);
+    let g = std::sync::Arc::new(load(&rendered.xml));
     let roots: Vec<pg_grammar::model::LexEntryId> = (0..g.entries.len() as u32)
         .map(pg_grammar::model::LexEntryId)
         .collect();

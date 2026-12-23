@@ -36,6 +36,7 @@ members = [
     "crates/pg-facts",
     "crates/pg-xample-oracle",
     "crates/pg-repo-guards",
+    "crates/pg-test-features",
 ]
 # Keep the native runtime as the workspace's default build; compiler research crates remain explicit.
 default-members = [
@@ -70,6 +71,7 @@ default-members = [
     "crates/pg-facts",
     "crates/pg-xample-oracle",
     "crates/pg-repo-guards",
+    "crates/pg-test-features",
 ]
 
 # Doc-comment link integrity. `broken_intra_doc_links` only WARNS by default, and a warning nobody
@@ -169,6 +171,7 @@ regex = "1"
 # there is no system libsqlite3 to install or version-match across machines and worktrees.
 rusqlite = { version = "0.32", features = ["bundled"] }
 # internal crates
+pg-test-features = { path = "crates/pg-test-features" }
 pg-analyzer = { path = "crates/pg-analyzer" }
 pg-grammar = { path = "crates/pg-grammar" }
 pg-grammar-model = { path = "crates/pg-grammar-model" }

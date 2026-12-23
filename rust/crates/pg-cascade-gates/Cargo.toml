@@ -14,14 +14,15 @@ autotests = false
 pg-cascade.workspace = true
 pg-conformance-fixtures.workspace = true
 pg-featstruct.workspace = true
-pg-grammar-gen = { workspace = true, features = ["oracle"] }
+pg-grammar-gen.workspace = true
 foma = "=0.5.2"
 pg-foma.workspace = true
-pg-grammar.workspace = true
-pg-parse.workspace = true
+pg-grammar = { workspace = true, features = ["test-support"] }
+pg-parse = { workspace = true, features = ["schema"] }
 pg-rules.workspace = true
 pg-shape.workspace = true
 serde_json.workspace = true
+pg-test-features.workspace = true
 
 [[test]]
 name = "cascade"
