@@ -4,7 +4,7 @@ name: Nightly deep gates
 # start seed that rotates by date, conformance with --include-pathological and over the stress tree, the
 # conformance suite and WordMaker parity on a release build (rust-gates.yml `nightly`), the full Windows job (with the
 # fat-LTO release build the queue skips), and the full Rust suite: lint, the default nextest `ci` profile with
-# of every member with doctests, conformance and the FST job coverage guard (rust-gates.yml with
+# of every member with doctests, conformance and the fuzz floors (the FST job coverage guard) (rust-gates.yml with
 # run_gates true). The FST tests run the small fuzz window the scheduled gate always uses; the full-scale sweep
 # is the separate `fuzz` job below.
 # It is the net for what the cheaper PR and queue runs skip (docs-only and tools-only groups skip jobs by rule, see

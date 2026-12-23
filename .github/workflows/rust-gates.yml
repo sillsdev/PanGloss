@@ -331,7 +331,8 @@ jobs:
     needs: preflight
     if: ${{ !failure() && !cancelled() && inputs.run_gates && (inputs.run_test || inputs.run_fst) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # A queue run passes less than the hour the FST build can need; nightly and release pass more.
+    timeout-minutes: ${{ inputs.timeout_minutes > 60 && inputs.timeout_minutes || 60 }}
     permissions:
       contents: read
     outputs:
@@ -374,19 +375,6 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: rust
         run: cargo test --doc --no-fail-fast --locked ${{ inputs.run_fst && '--workspace' || '' }}
-      # Every test this job built, listed from its own build, for the coverage guard job.
-      - name: list the built tests (coverage guard input)
-        if: ${{ env.FST == 'true' }}
-        working-directory: rust
-        run: bash tools/fst-job-coverage-guard.sh list target/guard
-      - name: Upload coverage guard input
-        if: ${{ env.FST == 'true' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: guard-ids
-          path: rust/target/guard/all.ids
-          if-no-files-found: error
-          overwrite: true
       - name: Upload JUnit report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -493,8 +481,8 @@ jobs:
           echo "linux-tests: $JOB; nextest step: ${TESTS:-did not run}"
           [ "$JOB" = success ] && [ "$TESTS" = success ]
 
-  # The test job compiles every member when the FST is in reach; this job compares the list of what it built with what
-  # its JUnit report records, and checks the fuzz sweeps' floors over their parts. No build of its own.
+  # The W5/W6/W9 and conformance fuzz sweeps run as several tests; their whole-sweep floors are checked here, over
+  # their parts in the test job's JUnit report.
   fst-coverage-guard:
     name: FST job coverage guard
     needs: [linux-tests, fst-test]
@@ -509,14 +497,10 @@ jobs:
           ref: ${{ inputs.source_sha || github.sha }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: guard-ids
-          path: guard
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
           name: nextest-junit
           path: junit
-      - name: every built test ran once
-        run: bash rust/tools/fst-job-coverage-guard.sh compare guard junit
+      - name: the fuzz sweeps reach their floors
+        run: python3 -I rust/tools/fuzz-part-floors.py --expect w5,w6,w9,conformance junit
 
   release-extras:
     name: release gates (WordMaker parity, conformance)

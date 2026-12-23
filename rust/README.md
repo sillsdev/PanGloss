@@ -109,7 +109,7 @@ Profiles live in `rust/.config/nextest.toml`:
 Rust CI and Release run the Linux tests in one job of `.github/workflows/rust-gates.yml`, one build for them all.
 When the diff can reach the FST it builds every member, so `pg-foma` and `pg-cascade-gates` (outside
 `default-members`) run too, and the `FST build + test (required)` check fails unless that job passes. The
-`FST job coverage guard` check fails unless every test the job built ran once. The job uploads the
+`FST job coverage guard` check fails unless the fuzz sweeps reach their floors, read from the job's
 `nextest-junit` artifact (`target/nextest/ci/junit.xml`). The heavy cascade fuzz sweeps
 (`cascade_w5/w6/w9_fuzz` and the 16 `w6_nets_contain_single_rule_synthesis_shard*` tests) follow
 `PANGLOSS_FUZZ_SCALE`: `full` in the merge queue, otherwise every eighth seed (and two of the 16 shards), the offset set by
