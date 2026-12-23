@@ -12,7 +12,7 @@ use serde_json::Value;
 const TABLE: &str = "
     CI jobs | .github/workflows 40
     build profiles | rust/Cargo.toml 2
-    script kLOC | rust/tools 25
+    script kLOC | rust/tools 24
     tests in two places | pg-cli 1
     untested program | containment_test_child 1
     untested program | parity 1

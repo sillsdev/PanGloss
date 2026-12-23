@@ -52,9 +52,9 @@ Two roots exist, discovered identically by this repo's own tests:
   `docs/conformance-staging-plan.md` for the full design rationale.
 
 **If `conformance/` looks empty or missing, don't run a raw `git clone` or `git submodule` command.**
-`pg.ps1 -Mode test`/`-Mode corpus-test`/`-Mode new-worktree` all fetch the suite at the commit
+`pg.ps1 -Mode test`, `-Mode corpus-test` and `stile worktree new` all fetch the suite at the commit
 `conformance.commit` names (a blob-filtered clone, a few MB) before doing anything else, so a fresh
-worktree from `pg.ps1 -Mode new-worktree` is born with it. If you're outside all of those (e.g.
+worktree from `stile worktree new` is born with it. If you're outside all of those (e.g.
 probing a fixture with a standalone `cargo` invocation you're about to hand to `pg.ps1` anyway, or
 recovering after a network outage), run `rust\tools\conformance.ps1` directly — same fetch,
 standalone, no Cargo involved. A suite with local edits is never moved. `HC_CONFORMANCE_SUITE=<path>`

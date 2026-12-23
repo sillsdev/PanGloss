@@ -18,9 +18,7 @@
 /rust/examples/native-abi/csharp/bin/
 /rust/examples/native-abi/csharp/obj/
 
-# Per-worktree base/identity metadata written by `rust/tools/pg.ps1 -Mode new-worktree`. Describes
-# THIS checkout (which commit it was created from, which managed target it owns), so it must never
-# be committed or travel to another worktree -- see rust/tools/_common.ps1's Write-WorktreeMeta.
+# Left in a worktree made by the removed `pg.ps1 -Mode new-worktree`; ignored so it does not make one dirty.
 /.pangloss-worktree.json
 
 # Local PR review scratch; publish durable reasoning in the PR or repository docs first.

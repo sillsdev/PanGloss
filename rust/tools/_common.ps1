@@ -1,18 +1,14 @@
 <#
   .DESCRIPTION
   Shared helpers for pg.ps1, which dot-sources this file: worktree and path resolution, target-dir placement, sccache
-  wiring, resource admission, gc, and the preflight surface. Resource design: docs/research/build-resource-governance.md.
+  wiring, resource admission, Windows process cleanup, and the preflight surface. Worktrees and their disk are `stile worktree`'s
+  job. Resource design: docs/research/build-resource-governance.md.
 
-  Worktree base contract (-BaseMode): strict rejects any drift from the commit in `.pangloss-worktree.json`; development
-  (default) accepts new commits and rejects a base rewound out of history; off skips. Absent metadata is "unverified".
-
-  gc deletes only a target dir whose `.pangloss-owner.json` marker names this repository and a worktree that is gone.
   A release binary is copied out to dist/ because a target dir is a cache.
 
-  Exit codes: 10 wrong worktree base, 11 missing corpus file, 12 low disk, 13 sccache unavailable or misconfigured,
-  14 bad target ownership, 15 slot wait timeout, 16 zero corpus cases, 17 low memory, 18 conformance suite missing,
-  19 script and cwd are in different worktrees, 31 sccache not installed, 32 target on a 9p /mnt drive,
-  40 clippy failed, 41 comment hygiene.
+  Exit codes: 11 missing corpus file, 12 low disk, 13 sccache unavailable or misconfigured, 15 slot wait timeout,
+  16 zero corpus cases, 17 low memory, 18 conformance suite missing, 19 script and cwd are in different worktrees,
+  31 sccache not installed, 32 target on a 9p /mnt drive, 40 clippy failed, 41 comment hygiene.
 #>
 
 $ErrorActionPreference = 'Stop'
@@ -863,15 +859,6 @@ function Get-RustRoot {
     return $rustDir
 }
 
-function Get-RepoIdentity {
-    <# .DESCRIPTION The root commit: the identity every clone and worktree of one repository shares, used by target ownership. #>
-    param([string]$RepoRoot = (Get-RepoRoot))
-    $roots = git -C $RepoRoot rev-list --max-parents=0 HEAD 2>$null
-    if (-not $roots) { throw "Could not determine repository root commit (git rev-list --max-parents=0 HEAD) under $RepoRoot" }
-    # Sorted so multiple root commits (histories stitched together) still yield one deterministic identity.
-    return (($roots | Sort-Object) -join ',')
-}
-
 function Get-WorktreeSlug {
     param([string]$RustRoot)
     # Leaf directory name of the checkout root; stable, unique, matches `git worktree list`.
@@ -1081,14 +1068,6 @@ function Invoke-ManagedProcess {
     }
 }
 
-function Get-LiveWorktreeSlugs {
-    <# .DESCRIPTION Leaf names of the worktrees git lists for -RepoRoot. #>
-    param([string]$RepoRoot = (Get-RepoRoot))
-    (git -C $RepoRoot worktree list --porcelain | Select-String '^worktree (.+)$').Matches |
-        ForEach-Object { Split-Path $_.Groups[1].Value -Leaf }
-}
-
-
 function Get-ProcessSnapshot {
     <# .DESCRIPTION One CIM process query, reused so liveness decisions see one moment. #>
     Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, CommandLine, CreationDate
@@ -1174,91 +1153,13 @@ function Remove-OrphanedScanProcesses {
     }
 }
 
-function Get-LiveBuildProcesses {
-    <#
-      .DESCRIPTION
-      Compiler and linker processes gc must not delete under (tests/orphan-reaping.tests.ps1). The sccache daemon is not one:
-      it never writes a target dir.
-    #>
-    param([object[]]$Snapshot = $null)
-    if ($IsLinux) {
-        return @(Get-LinuxLiveBuildProcesses -Snapshot $Snapshot)
-    }
-    $filter = @($script:GcBusyBuildProcessNames | ForEach-Object { "Name='$_'" }) -join ' or '
-    Get-CimInstance Win32_Process -Filter $filter
-}
-
-function Get-BusyTargetPaths {
-    <# .DESCRIPTION Paths named by live build processes, so gc can skip one directory rather than the whole sweep. #>
-    param([object[]]$BusyProcesses)
-    $pathComparer = if ($IsLinux) { [StringComparer]::Ordinal } else { [StringComparer]::OrdinalIgnoreCase }
-    $out = New-Object System.Collections.Generic.HashSet[string] ($pathComparer)
-    foreach ($p in @($BusyProcesses)) {
-        if ($p.TargetDir) { [void]$out.Add(([string]$p.TargetDir).TrimEnd('\', '/')) }
-        if ($p.Cwd) { [void]$out.Add(([string]$p.Cwd).TrimEnd('\', '/')) }
-        $cl = $p.CommandLine
-        if (-not $cl) { continue }
-        foreach ($m in [regex]::Matches($cl, '[A-Za-z]:\\[^"'']+')) {
-            [void]$out.Add($m.Value.TrimEnd('\', '"', "'"))
-        }
-        if ($IsLinux) {
-            $tokens = if ($p.Arguments) { @($p.Arguments) } else { @($cl -split '\s+') }
-            foreach ($token in $tokens) {
-                $pathToken = [string]$token
-                if ($pathToken -match '^[^=]+=(/.*)$') { $pathToken = $Matches[1] }
-                if ([System.IO.Path]::IsPathRooted($pathToken)) { [void]$out.Add($pathToken.TrimEnd('/')) }
-            }
-        }
-    }
-    foreach ($pool in @('build', 'run')) {
-        foreach ($holder in @(Get-SlotHolders -Pool $pool | Where-Object { $_.Alive -and $_.TargetDir })) {
-            [void]$out.Add(([string]$holder.TargetDir).TrimEnd('\', '/'))
-        }
-    }
-    $out
-}
-
-function Test-TargetDirInUse {
-    <#
-      .DESCRIPTION
-      Why gc must not delete this target dir, or $null: a build names it, or it was written recently (CARGO_TARGET_DIR is
-      on no command line).
-    #>
-    param(
-        [Parameter(Mandatory)][string]$Path,
-        [object]$BusyPaths,
-        [int]$RecentWriteMinutes = 15
-    )
-    $separator = [System.IO.Path]::DirectorySeparatorChar
-    $pathComparison = if ($IsLinux) { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
-    $normalizedPath = $Path.TrimEnd([char[]]@([char]92, [char]47))
-    foreach ($busy in $BusyPaths) {
-        $normalizedBusy = ([string]$busy).TrimEnd([char[]]@([char]92, [char]47))
-        if ($normalizedBusy.Equals($normalizedPath, $pathComparison) -or
-            $normalizedBusy.StartsWith($normalizedPath + $separator, $pathComparison) -or
-            $normalizedPath.StartsWith($normalizedBusy + $separator, $pathComparison)) {
-            return 'a live build process uses or names this path'
-        }
-    }
-    $cutoff = (Get-Date).AddMinutes(-$RecentWriteMinutes)
-    $recent = Get-ChildItem -LiteralPath $Path -Recurse -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.LastWriteTime -gt $cutoff } |
-        Select-Object -First 1
-    if ($recent) {
-        return "written to in the last $RecentWriteMinutes minute(s) ($($recent.Name)) -- a build may hold it via CARGO_TARGET_DIR"
-    }
-    $null
-}
-
 # Preflight and build-hardening surface, consumed by pg.ps1; exit code taxonomy is in this file's own header.
-$script:ExitCodeWrongBase = 10
 $script:ExitCodeMissingCorpus = 11
 $script:ExitCodeLowDisk = 12
 $script:ExitCodeCacheUnavailable = 13
 # Linux requires sccache by default: not installed and a 9p target each get their own code, unhealthy keeps 13.
 $script:ExitCodeSccacheMissing = 31
 $script:ExitCodeSccacheNineP = 32
-$script:ExitCodeBadTargetOwnership = 14
 $script:ExitCodeBuildSlotTimeout = 15
 $script:ExitCodeZeroCorpusCases = 16
 $script:ExitCodeLowMemory = 17
@@ -1268,7 +1169,6 @@ $script:ExitCodeWorktreeMismatch = 19
 # conformance-test invoked without -Scope; recovery is a caller decision, not an environment repair.
 $script:ExitCodeConformanceScopeUnclaimed = 20
 $script:ExitCodeUnsupportedPlatform = 23
-$script:ExitCodeGcUnsafe = 24
 # oracle-conformance.ps1: dotnet or hc-conformance.exe not found -- "I could not look" must exit loud.
 $script:ExitCodeOracleUnavailable = 25
 # oracle-conformance.ps1: a signature/load-failure mismatch outside the known-divergence baseline.
@@ -1687,142 +1587,6 @@ function Assert-ScriptAndCwdAgreeOnWorktree {
     Write-Host "[pg] Fix: Set-Location '$scriptRepo' first, or invoke that worktree's own rust\tools\pg.ps1."
     Write-Host "[pg] exit $script:ExitCodeWorktreeMismatch means exactly this -- nothing is wrong with the machine or either tree."
     exit $script:ExitCodeWorktreeMismatch
-}
-
-# --- Worktree metadata: the exact-base contract. See this file's own header. ---
-
-function Get-WorktreeMetaPath {
-    # Gitignored: per-worktree, machine-local record of what commit this worktree was built from.
-    param([string]$RepoRoot = (Get-RepoRoot))
-    return Join-Path $RepoRoot '.pangloss-worktree.json'
-}
-
-function Write-WorktreeMeta {
-    <# .DESCRIPTION Records the requested and resolved base revision of a new worktree. #>
-    param(
-        [Parameter(Mandatory)][string]$RepoRoot,
-        [Parameter(Mandatory)][string]$RequestedRevision,
-        [Parameter(Mandatory)][string]$ResolvedObjectId,
-        [string]$Branch = '',
-        [string]$CorpusPolicy = 'local-samples-data',
-        [string]$ManagedTarget = ''
-    )
-    $meta = [ordered]@{
-        schema_version     = 1
-        repository_id      = Get-RepoIdentity -RepoRoot $RepoRoot
-        requested_revision = $RequestedRevision
-        resolved_object_id = $ResolvedObjectId
-        created_utc        = (Get-Date).ToUniversalTime().ToString('o')
-        worktree_path      = $RepoRoot
-        branch             = $Branch
-        corpus_policy      = $CorpusPolicy
-        managed_target     = $ManagedTarget
-    }
-    $path = Get-WorktreeMetaPath -RepoRoot $RepoRoot
-    ($meta | ConvertTo-Json -Depth 4) | Set-Content -Path $path -Encoding utf8
-    return [PSCustomObject]$meta
-}
-
-function Read-WorktreeMeta {
-    <# .DESCRIPTION $null when the file is absent or unreadable; callers treat that as "unverified". #>
-    param([string]$RepoRoot = (Get-RepoRoot))
-    $path = Get-WorktreeMetaPath -RepoRoot $RepoRoot
-    if (-not (Test-Path $path)) { return $null }
-    try {
-        return Get-Content $path -Raw | ConvertFrom-Json
-    } catch {
-        return $null
-    }
-}
-
-function Test-WorktreeBase {
-    <# .DESCRIPTION Applies -BaseMode (see this file's header); it never checks out or rebases. #>
-    param(
-        [ValidateSet('strict', 'development', 'off')][string]$Mode = 'development',
-        [string]$RepoRoot = (Get-RepoRoot)
-    )
-    $head = git -C $RepoRoot rev-parse HEAD 2>$null
-    $result = [ordered]@{
-        Checked  = $true
-        Ok       = $true
-        Detail   = ''
-        Expected = $null
-        Actual   = $head
-    }
-    if ($Mode -eq 'off') {
-        $result.Checked = $false
-        $result.Detail = 'base check disabled (-BaseMode off)'
-        return [PSCustomObject]$result
-    }
-    $meta = Read-WorktreeMeta -RepoRoot $RepoRoot
-    if (-not $meta -or -not $meta.resolved_object_id) {
-        $result.Checked = $false
-        $result.Detail = 'no recorded base (worktree predates metadata, or metadata unreadable) -- unverified'
-        return [PSCustomObject]$result
-    }
-    $result.Expected = $meta.resolved_object_id
-    if ($Mode -eq 'strict') {
-        $result.Ok = ($head -eq $meta.resolved_object_id)
-        $result.Detail = if ($result.Ok) {
-            "HEAD matches recorded base exactly ($head)"
-        } else {
-            "HEAD ($head) != recorded base ($($meta.resolved_object_id))"
-        }
-        return [PSCustomObject]$result
-    }
-    & git -C $RepoRoot merge-base --is-ancestor $meta.resolved_object_id $head 2>$null
-    $isAncestor = ($LASTEXITCODE -eq 0)
-    $result.Ok = $isAncestor
-    $result.Detail = if ($isAncestor) {
-        "recorded base ($($meta.resolved_object_id)) is an ancestor of HEAD ($head)"
-    } else {
-        "recorded base ($($meta.resolved_object_id)) is NOT an ancestor of HEAD ($head) -- history diverged from the recorded base"
-    }
-    return [PSCustomObject]$result
-}
-
-# --- Target ownership. See this file's own header for the marker schema and gc classification. ---
-
-function Get-TargetOwnershipPath {
-    param([Parameter(Mandatory)][string]$TargetDir)
-    return Join-Path $TargetDir '.pangloss-owner.json'
-}
-
-function Write-TargetOwnership {
-    # Refuses to silently adopt a target dir whose marker names a different repository_id -- see this file's own header.
-    param(
-        [Parameter(Mandatory)][string]$TargetDir,
-        [Parameter(Mandatory)][string]$RepositoryId,
-        [Parameter(Mandatory)][string]$WorktreePath
-    )
-    $path = Get-TargetOwnershipPath -TargetDir $TargetDir
-    $createdUtc = (Get-Date).ToUniversalTime().ToString('o')
-    if (Test-Path $path) {
-        try {
-            $existing = Get-Content $path -Raw | ConvertFrom-Json
-        } catch {
-            $existing = $null
-        }
-        if ($existing -and $existing.repository_id -and $existing.repository_id -ne $RepositoryId) {
-            return [PSCustomObject]@{
-                Ok     = $false
-                Detail = "target dir owner mismatch: marker names repository_id '$($existing.repository_id)', this build is repository_id '$RepositoryId' -- refusing to reuse $TargetDir"
-                Path   = $path
-            }
-        }
-        # created_utc survives every rewrite: it is the target dir's age, not this invocation's start time.
-        if ($existing -and $existing.created_utc) { $createdUtc = $existing.created_utc }
-    }
-    # schema 2 drops `preserved`; a marker written by schema 1 still classifies, its stale flag simply ignored.
-    $marker = [ordered]@{
-        schema_version = 2
-        repository_id  = $RepositoryId
-        worktree_path  = $WorktreePath
-        created_utc    = $createdUtc
-        last_used_utc  = (Get-Date).ToUniversalTime().ToString('o')
-    }
-    ($marker | ConvertTo-Json -Depth 4) | Set-Content -Path $path -Encoding utf8
-    return [PSCustomObject]@{ Ok = $true; Detail = 'ownership marker written'; Path = $path }
 }
 
 # --- sccache health ---
@@ -2420,249 +2184,6 @@ function Test-DiskReserve {
     }
 }
 
-function Get-WorktreeProcessClaims {
-    <# .DESCRIPTION PIDs with their cwd or an open file under -Path, from /proc; throws off Linux rather than answering "none". #>
-    param([Parameter(Mandatory)][string]$Path, [string]$ProcRoot = '/proc')
-    if (-not (Test-Path -LiteralPath $ProcRoot -PathType Container)) { throw "process census unavailable: $ProcRoot does not exist" }
-    $prefix = $Path.Replace('\', '/').TrimEnd('/') + '/'
-    $claims = @()
-    foreach ($dir in Get-ChildItem -LiteralPath $ProcRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^\d+$' }) {
-        $targets = @()
-        try { $targets += (Get-Item -LiteralPath (Join-Path $dir.FullName 'cwd') -Force -ErrorAction Stop).LinkTarget } catch { }
-        try { $targets += @(Get-ChildItem -LiteralPath (Join-Path $dir.FullName 'fd') -Force -ErrorAction Stop | ForEach-Object { $_.LinkTarget }) } catch { }
-        $hit = @($targets | Where-Object { $_ -and (($_.Replace('\', '/').TrimEnd('/') + '/').StartsWith($prefix, [StringComparison]::Ordinal)) }) | Select-Object -First 1
-        if ($hit) { $claims += [PSCustomObject]@{ ProcessId = [int]$dir.Name; Target = $hit } }
-    }
-    return @($claims)
-}
-
-function Get-WorktreeRemovalRefusal {
-    <# .DESCRIPTION The first reason removing this worktree could lose work or pull it from under someone, or $null. #>
-    param([Parameter(Mandatory)][string]$Path, [string]$ProcRoot = '/proc')
-    & git -C $Path symbolic-ref -q HEAD 2>$null | Out-Null
-    if ($LASTEXITCODE -ne 0) { return [PSCustomObject]@{ Refusal = 'detached-head'; Detail = "$Path has a detached HEAD; commits not on a branch would be lost" } }
-    $ahead = & git -C $Path rev-list --count '@{u}..HEAD' 2>$null
-    if ($LASTEXITCODE -ne 0) { return [PSCustomObject]@{ Refusal = 'no-upstream'; Detail = "$Path's branch has no upstream, so nothing shows its commits are pushed" } }
-    if ([int]$ahead -gt 0) { return [PSCustomObject]@{ Refusal = 'unpushed'; Detail = "$Path has $ahead commit(s) not pushed to its upstream" } }
-    $listing = @(& git -C $Path worktree list --porcelain 2>$null)
-    $block = $false
-    foreach ($line in $listing) {
-        if ($line -match '^worktree (.+)$') { $block = ((Resolve-ComparablePath -Path $Matches[1]) -eq (Resolve-ComparablePath -Path $Path)) }
-        elseif ($block -and $line -match '^locked') { return [PSCustomObject]@{ Refusal = 'locked'; Detail = "$Path is locked (git worktree lock)" } }
-    }
-    try { $claims = @(Get-WorktreeProcessClaims -Path (Resolve-ComparablePath -Path $Path) -ProcRoot $ProcRoot) }
-    catch { return [PSCustomObject]@{ Refusal = 'census-unavailable'; Detail = $_.Exception.Message } }
-    if ($claims.Count -gt 0) { return [PSCustomObject]@{ Refusal = 'in-use'; Detail = "pid $($claims[0].ProcessId) has $($claims[0].Target) open or as its cwd" } }
-    return $null
-}
-
-function Get-WorktreeLastActivity {
-    <# .DESCRIPTION The newest of the HEAD commit, the HEAD and reflog files and the root folder. #>
-    param([Parameter(Mandatory)][string]$Path)
-    $times = @()
-    $stamp = & git -C $Path log -1 --format=%cI 2>$null
-    if ($LASTEXITCODE -eq 0 -and $stamp) { try { $times += [datetime]::Parse($stamp) } catch { } }
-    $admin = & git -C $Path rev-parse --absolute-git-dir 2>$null
-    if ($LASTEXITCODE -eq 0 -and $admin) {
-        foreach ($f in 'HEAD', 'logs/HEAD') { $i = Get-Item -LiteralPath (Join-Path $admin $f) -Force -ErrorAction SilentlyContinue; if ($i) { $times += $i.LastWriteTime } }
-    }
-    $root = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
-    if ($root) { $times += $root.LastWriteTime }
-    if ($times.Count -eq 0) { return $null }
-    return ($times | Measure-Object -Maximum).Maximum
-}
-
-function Remove-WorktreeBuildOutput {
-    <# .DESCRIPTION Deletes one worktree's `rust/target` unless a process is inside; dry run unless -Apply. #>
-    param([Parameter(Mandatory)][string]$Path, [switch]$Apply, [string]$ProcRoot = '/proc')
-    $target = Join-Path (Join-Path $Path 'rust') 'target'
-    if (-not (Test-Path -LiteralPath $target -PathType Container)) { return [PSCustomObject]@{ Ok = $true; Freed = [long]0; Refusal = ''; Detail = 'no rust/target' } }
-    try { $claims = @(Get-WorktreeProcessClaims -Path (Resolve-ComparablePath -Path $Path) -ProcRoot $ProcRoot) }
-    catch { return [PSCustomObject]@{ Ok = $false; Freed = [long]0; Refusal = 'census-unavailable'; Detail = $_.Exception.Message } }
-    if ($claims.Count -gt 0) { return [PSCustomObject]@{ Ok = $false; Freed = [long]0; Refusal = 'in-use'; Detail = "pid $($claims[0].ProcessId) has $($claims[0].Target) open or as its cwd" } }
-    $size = Get-TargetFileByteCount -Path $target
-    if (-not $size.Ok) { return [PSCustomObject]@{ Ok = $false; Freed = [long]0; Refusal = 'unmeasurable'; Detail = $size.Detail } }
-    if ($Apply) {
-        try { Remove-Item -Recurse -Force -LiteralPath $target -ErrorAction Stop }
-        catch { return [PSCustomObject]@{ Ok = $false; Freed = [long]0; Refusal = 'delete-failed'; Detail = $_.Exception.Message } }
-    }
-    return [PSCustomObject]@{ Ok = $true; Freed = $size.Bytes; Refusal = ''; Detail = $(if ($Apply) { 'removed' } else { 'would remove' }) }
-}
-
-function Get-StaleWorktreeCandidates {
-    <# .DESCRIPTION Worktrees with nothing uncommitted or untracked and no activity for -IdleDays. It measures no sizes. #>
-    param(
-        [Parameter(Mandatory)][string]$RepoRoot,
-        [int]$IdleDays = 3
-    )
-    $found = @()
-    $listing = & git -C $RepoRoot worktree list --porcelain 2>$null
-    if ($LASTEXITCODE -ne 0) { return $found }
-    $cutoff = (Get-Date).AddDays(-$IdleDays)
-    foreach ($line in $listing) {
-        if ($line -notmatch '^worktree (.+)$') { continue }
-        $path = $Matches[1]
-        if ((Resolve-Path -LiteralPath $path -ErrorAction SilentlyContinue).ProviderPath -eq (Resolve-Path -LiteralPath $RepoRoot).ProviderPath) { continue }
-        $dirty = & git -C $path status --porcelain --untracked-files=all 2>$null
-        if ($LASTEXITCODE -ne 0 -or $dirty) { continue }
-        $when = Get-WorktreeLastActivity -Path $path
-        if ($null -eq $when -or $when -ge $cutoff) { continue }
-        $found += [PSCustomObject]@{
-            Path     = $path
-            Name     = Split-Path $path -Leaf
-            Branch   = (& git -C $path rev-parse --abbrev-ref HEAD 2>$null)
-            IdleDays = [int]((Get-Date) - $when).TotalDays
-        }
-    }
-    return @($found | Sort-Object IdleDays -Descending)
-}
-
-function Get-RegisteredWorktreePaths {
-    <# .DESCRIPTION Worktree paths from git, main checkout first. #>
-    param([Parameter(Mandatory)][string]$RepoRoot)
-    $paths = @()
-    $listing = & git -C $RepoRoot worktree list --porcelain 2>$null
-    if ($LASTEXITCODE -ne 0) { return $paths }
-    foreach ($line in $listing) {
-        if ($line -match '^worktree (.+)$') { $paths += $Matches[1] }
-    }
-    return $paths
-}
-
-function Resolve-ComparablePath {
-    # git prints worktree paths with forward slashes on Windows, so every path comparison here has to normalize first.
-    param([string]$Path)
-    $resolved = (Resolve-Path -LiteralPath $Path -ErrorAction SilentlyContinue)
-    if (-not $resolved) { return $null }
-    return $resolved.ProviderPath.TrimEnd([System.IO.Path]::DirectorySeparatorChar)
-}
-
-function Remove-ManagedWorktree {
-    <#
-      .DESCRIPTION
-      Removes one clean, pushed, unused worktree with `stile worktree remove` and reports the target dirs that frees.
-      Dry run unless -Apply; -Remover is for tests.
-    #>
-    param(
-        [Parameter(Mandatory)][string]$RepoRoot,
-        [Parameter(Mandatory)][string]$Path,
-        [switch]$Apply,
-        [string]$RepositoryId,
-        [string[]]$Roots = @($script:SsdCacheRoot, $script:HddCacheRoot),
-        # Bound explicitly by tests; otherwise sampled here, matching what gc passes Invoke-TargetGc.
-        [object[]]$BusyProcesses,
-        [string]$ProcRoot = '/proc',
-        [scriptblock]$Remover = {
-            param($WorktreePath)
-            if (-not (Get-Command stile -ErrorAction SilentlyContinue)) { return [PSCustomObject]@{ Code = 127; Out = 'stile is not on PATH' } }
-            $o = & stile worktree remove $WorktreePath 2>&1
-            [PSCustomObject]@{ Code = $LASTEXITCODE; Out = (($o | Out-String).Trim()) }
-        }
-    )
-    $result = [ordered]@{
-        Ok               = $false
-        Refusal          = ''
-        Detail           = ''
-        Path             = $Path
-        Slug             = ''
-        Branch           = ''
-        Applied          = [bool]$Apply
-        DirectoryRemoved = $false
-        DirtyPaths       = @()
-        Targets          = @()
-        TargetsRemoved   = @()
-        TargetsFreedGB   = 0.0
-        TargetSkipReason = ''
-    }
-
-    $full = Resolve-ComparablePath -Path $Path
-    if (-not $full) {
-        $result.Refusal = 'missing-path'
-        $result.Detail = "no such path: $Path"
-        return [PSCustomObject]$result
-    }
-    $result.Path = $full
-    $result.Slug = Split-Path $full -Leaf
-
-    $registered = @(Get-RegisteredWorktreePaths -RepoRoot $RepoRoot | ForEach-Object { Resolve-ComparablePath -Path $_ } | Where-Object { $_ })
-    if ($registered.Count -eq 0) {
-        $result.Refusal = 'unregistered'
-        $result.Detail = "could not read `git worktree list` for $RepoRoot -- refusing to delete a directory this repository cannot confirm it owns"
-        return [PSCustomObject]$result
-    }
-    if ($full -eq $registered[0]) {
-        $result.Refusal = 'main-checkout'
-        $result.Detail = "$full is this repository's main checkout, not a worktree"
-        return [PSCustomObject]$result
-    }
-    # Removing the tree the caller is standing in would delete the running script out from under itself.
-    $runningRoot = Resolve-ComparablePath -Path $RepoRoot
-    if ($runningRoot -and $full -eq $runningRoot) {
-        $result.Refusal = 'running-checkout'
-        $result.Detail = "$full is the worktree this command is running from"
-        return [PSCustomObject]$result
-    }
-    if ($registered -notcontains $full) {
-        $result.Refusal = 'unregistered'
-        $result.Detail = "$full is not registered in `git worktree list` for this repository"
-        return [PSCustomObject]$result
-    }
-
-    $dirty = @(& git -C $full status --porcelain --untracked-files=all 2>$null)
-    if ($LASTEXITCODE -ne 0) {
-        $result.Refusal = 'status-unreadable'
-        $result.Detail = "`git status` failed in $full -- 'I could not look' is not 'there is nothing to lose'"
-        return [PSCustomObject]$result
-    }
-    if ($dirty.Count -gt 0) {
-        $result.Refusal = 'dirty'
-        $result.DirtyPaths = $dirty
-        $result.Detail = "$($dirty.Count) uncommitted or untracked path(s) in $full"
-        return [PSCustomObject]$result
-    }
-    $result.Branch = (& git -C $full rev-parse --abbrev-ref HEAD 2>$null)
-    $unsafe = Get-WorktreeRemovalRefusal -Path $full -ProcRoot $ProcRoot
-    if ($unsafe) {
-        $result.Refusal = $unsafe.Refusal
-        $result.Detail = $unsafe.Detail
-        return [PSCustomObject]$result
-    }
-
-    if (-not $RepositoryId) { $RepositoryId = Get-RepoIdentity -RepoRoot $RepoRoot }
-    $liveAfter = @(Get-LiveWorktreeSlugs -RepoRoot $RepoRoot | Where-Object { $_ -ne $result.Slug })
-    # Scoped to this slug alone: a targeted removal must never become a machine-wide sweep of every disposable dir.
-    $scoped = @(Get-TargetClassification -RepositoryId $RepositoryId -Roots $Roots -LiveSlugs $liveAfter |
-        Where-Object { $_.Class -eq 'disposable' -and (Split-Path $_.Path -Leaf) -eq $result.Slug })
-    $result.Targets = $scoped
-    $sum = ($scoped | Measure-Object SizeGB -Sum).Sum
-    $result.TargetsFreedGB = if ($sum) { [math]::Round($sum, 2) } else { 0.0 }
-
-    if (-not $Apply) {
-        $result.Ok = $true
-        $result.Detail = "dry run -- would remove $full and $($scoped.Count) target dir(s) totalling $($result.TargetsFreedGB)GB"
-        return [PSCustomObject]$result
-    }
-
-    $removed = & $Remover $full
-    if ($removed.Code -ne 0) {
-        $result.Refusal = 'remove-failed'
-        $result.Detail = "stile worktree remove $full exited $($removed.Code): $($removed.Out)"
-        return [PSCustomObject]$result
-    }
-    $result.DirectoryRemoved = -not (Test-Path -LiteralPath $full)
-
-    # Invoke-TargetGc's Mandatory array param rejects an empty $scoped outright, so skip the call.
-    if ($scoped.Count -gt 0) {
-        $busy = if ($PSBoundParameters.ContainsKey('BusyProcesses')) { @($BusyProcesses) } else { @(Get-LiveBuildProcesses) }
-        $gc = Invoke-TargetGc -Classification $scoped -Apply -BusyProcesses $busy -Roots $Roots
-        $result.TargetsRemoved = @($gc.Deleted)
-        $result.TargetSkipReason = $gc.SkipReason
-    }
-    $result.Ok = $true
-    $result.Detail = "removed $full; reclaimed $($result.TargetsRemoved.Count) of $($scoped.Count) target dir(s)"
-    return [PSCustomObject]$result
-}
-
 # --- Preflight record ---
 
 function Write-Preflight {
@@ -2672,7 +2193,6 @@ function Write-Preflight {
         [string]$Profile,
         [string]$RepoRoot,
         [string]$TargetDir,
-        [Parameter(Mandatory)]$BaseCheck,
         [Parameter(Mandatory)]$SccacheHealth,
         [Nullable[double]]$FreeGB,
         $DiskCheck,
@@ -2696,12 +2216,6 @@ function Write-Preflight {
     Write-Host "mode: $Mode  profile: $Profile"
     Write-Host "worktree: $RepoRoot  (slug: $slug)"
     Write-Host "HEAD: $head  dirty files: $dirty"
-    $baseColor = if (-not $BaseCheck.Checked) { 'Yellow' } elseif ($BaseCheck.Ok) { 'Green' } else { 'Red' }
-    Write-Host "base check ($($BaseCheck.Checked ? 'checked' : 'unverified')): $($BaseCheck.Detail)" -ForegroundColor $baseColor
-    if ($BaseCheck.Checked -and -not $BaseCheck.Ok) {
-        Write-Host "  expected: $($BaseCheck.Expected)" -ForegroundColor Red
-        Write-Host "  actual:   $($BaseCheck.Actual)" -ForegroundColor Red
-    }
     Write-Host "target dir: $(if ($TargetDir) { $TargetDir } else { '<cargo default>' })"
     if ($DiskCheck) {
         Write-Host "free space: $($DiskCheck.Detail)" -ForegroundColor $(if ($DiskCheck.Ok) { 'Gray' } else { 'Red' })
@@ -2781,8 +2295,6 @@ function Write-Preflight {
     Write-Host '-------------------------' -ForegroundColor Cyan
 }
 
-# --- gc: marker-aware classification + the actual (side-effecting) deletion step, kept separate. ---
-
 function Export-ReleaseArtifact {
     <# .DESCRIPTION Copies release binaries and their .sha256 files to dist/v<version>/, and refuses when the build produced none. #>
     param(
@@ -2823,172 +2335,7 @@ function Get-WorkspaceVersion {
     return $m.Groups[1].Value
 }
 
-function Get-ManagedTargetDirs {
-    # -Roots is a parameter so tests can point this at a temp dir instead of the real cache roots.
-    param([Parameter(Mandatory)][string[]]$Roots)
-    foreach ($root in $Roots) {
-        if (-not (Test-Path $root)) { continue }
-        Get-ChildItem $root -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'sccache' }
-    }
-}
-
-function Get-TargetClassification {
-    <# .DESCRIPTION Sorts each managed target dir into unknown, other-repo, live or disposable; -LiveSlugs is for tests. #>
-    param(
-        [Parameter(Mandatory)][string]$RepositoryId,
-        [string[]]$Roots = @($script:SsdCacheRoot, $script:HddCacheRoot),
-        [string[]]$LiveSlugs
-    )
-    if ($null -eq $LiveSlugs) { $LiveSlugs = @(Get-LiveWorktreeSlugs) }
-    $out = @()
-    foreach ($d in (Get-ManagedTargetDirs -Roots $Roots)) {
-        $sizeGB = [math]::Round(((Get-ChildItem $d.FullName -Recurse -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum) / 1GB, 2)
-        $markerPath = Get-TargetOwnershipPath -TargetDir $d.FullName
-        if (-not (Test-Path $markerPath)) {
-            $out += [PSCustomObject]@{ Path = $d.FullName; Class = 'unknown'; SizeGB = $sizeGB; Detail = 'no ownership marker -- gc never touches unmarked directories' }
-            continue
-        }
-        try {
-            $marker = Get-Content $markerPath -Raw | ConvertFrom-Json
-        } catch {
-            $out += [PSCustomObject]@{ Path = $d.FullName; Class = 'unknown'; SizeGB = $sizeGB; Detail = 'unreadable ownership marker -- treated as unmarked' }
-            continue
-        }
-        if ($marker.repository_id -ne $RepositoryId) {
-            $out += [PSCustomObject]@{ Path = $d.FullName; Class = 'other-repo'; SizeGB = $sizeGB; Detail = "owned by a different repository ($($marker.repository_id))" }
-            continue
-        }
-        if ($LiveSlugs -contains $d.Name) {
-            $out += [PSCustomObject]@{ Path = $d.FullName; Class = 'live'; SizeGB = $sizeGB; Detail = 'worktree still exists in `git worktree list`' }
-            continue
-        }
-        $out += [PSCustomObject]@{ Path = $d.FullName; Class = 'disposable'; SizeGB = $sizeGB; Detail = 'owned by this repository, worktree no longer exists (a release binary from it lives in dist/, not here)' }
-    }
-    return $out
-}
-
-function Get-TargetFileByteCount {
-    param([Parameter(Mandatory)][string]$Path)
-    try {
-        $bytes = (Get-ChildItem -LiteralPath $Path -Recurse -Force -File -ErrorAction Stop |
-            Measure-Object -Property Length -Sum).Sum
-        return [PSCustomObject]@{ Ok = $true; Bytes = [long]$(if ($null -eq $bytes) { 0 } else { $bytes }); Detail = '' }
-    } catch {
-        return [PSCustomObject]@{ Ok = $false; Bytes = [long]0; Detail = $_.Exception.Message }
-    }
-}
-
-function Invoke-TargetGc {
-    <# .DESCRIPTION The only function that deletes a managed target dir; dry run unless -Apply. #>
-    param(
-        [Parameter(Mandatory)][object[]]$Classification,
-        [switch]$Apply,
-        [object[]]$BusyProcesses = @(),
-        # Defaults to the same two roots the classifier enumerates, so the containment re-check below matches.
-        [string[]]$Roots = @($script:SsdCacheRoot, $script:HddCacheRoot)
-    )
-    $disposable = @($Classification | Where-Object { $_.Class -eq 'disposable' })
-    $result = [ordered]@{
-        Disposable = $disposable
-        Deleted    = @()
-        SkippedDirs = @()
-        BytesFreed = [long]0
-        BytesWouldFree = [long]0
-        Skipped    = $false
-        SkipReason = ''
-    }
-    $busyPaths = Get-BusyTargetPaths -BusyProcesses $BusyProcesses
-    $pathComparison = if ($IsLinux) { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
-    $eligible = @()
-    foreach ($d in $disposable) {
-        if (-not (Test-Path -LiteralPath $d.Path -PathType Container)) { continue }
-        $claim = Test-TargetDirInUse -Path $d.Path -BusyPaths $busyPaths
-        if ($claim) {
-            $result.SkippedDirs += [PSCustomObject]@{ Path = $d.Path; Reason = $claim }
-            continue
-        }
-        # Re-validate containment at deletion time, guarding a future caller that hand-builds a classification list.
-        $resolved = (Resolve-Path -LiteralPath $d.Path -ErrorAction SilentlyContinue)
-        if (-not $resolved) {
-            $result.SkippedDirs += [PSCustomObject]@{ Path = $d.Path; Reason = 'no longer resolvable' }
-            continue
-        }
-        $full = $resolved.ProviderPath
-        $contained = $false
-        foreach ($root in $Roots) {
-            $rootResolved = (Resolve-Path -LiteralPath $root -ErrorAction SilentlyContinue)
-            if (-not $rootResolved) { continue }
-            $rootFull = $rootResolved.ProviderPath.TrimEnd('\')
-            # Compare against a separator suffix so a sibling root sharing a name prefix is never treated as a child.
-            if ($full.StartsWith($rootFull + [System.IO.Path]::DirectorySeparatorChar, $pathComparison)) {
-                $contained = $true
-                break
-            }
-        }
-        if (-not $contained) {
-            throw "refusing to delete '$full': not contained in any configured cache root ($($Roots -join ', ')). This guards against a caller handing Invoke-TargetGc a path it did not enumerate."
-        }
-        $measurement = Get-TargetFileByteCount -Path $full
-        if (-not $measurement.Ok) {
-            $result.SkippedDirs += [PSCustomObject]@{ Path = $d.Path; Reason = "file sizes could not be measured: $($measurement.Detail)" }
-            continue
-        }
-        $eligible += [PSCustomObject]@{ RequestedPath = $d.Path; ResolvedPath = $full; Bytes = $measurement.Bytes }
-        $result.BytesWouldFree += $measurement.Bytes
-    }
-    if (-not $Apply) {
-        $result.Skipped = $true
-        $result.SkipReason = 'dry run (-Apply not passed) -- nothing deleted'
-        return [PSCustomObject]$result
-    }
-    # Per-directory, never machine-wide: abstaining while ANY build lives reclaimed nothing here.
-    foreach ($item in $eligible) {
-        $resolved = (Resolve-Path -LiteralPath $item.RequestedPath -ErrorAction SilentlyContinue)
-        if (-not $resolved) {
-            $result.SkippedDirs += [PSCustomObject]@{ Path = $item.RequestedPath; Reason = 'no longer resolvable' }
-            continue
-        }
-        $full = $resolved.ProviderPath
-        $contained = $false
-        foreach ($root in $Roots) {
-            $rootResolved = (Resolve-Path -LiteralPath $root -ErrorAction SilentlyContinue)
-            if (-not $rootResolved) { continue }
-            $rootFull = $rootResolved.ProviderPath.TrimEnd([char[]]@([char]92, [char]47))
-            if ($full.StartsWith($rootFull + [System.IO.Path]::DirectorySeparatorChar, $pathComparison)) {
-                $contained = $true
-                break
-            }
-        }
-        if (-not $contained) {
-            $result.SkippedDirs += [PSCustomObject]@{ Path = $item.RequestedPath; Reason = 'no longer contained in a configured cache root' }
-            continue
-        }
-        $before = Get-TargetFileByteCount -Path $full
-        if (-not $before.Ok) {
-            $result.SkippedDirs += [PSCustomObject]@{ Path = $item.RequestedPath; Reason = "file sizes could not be rechecked before removal: $($before.Detail)" }
-            continue
-        }
-        $removeError = ''
-        try {
-            Remove-Item -Recurse -Force -LiteralPath $full -ErrorAction Stop
-        } catch { $removeError = $_.Exception.Message }
-        if (-not (Test-Path -LiteralPath $item.RequestedPath)) {
-            $result.Deleted += $item.RequestedPath
-            $result.BytesFreed += $before.Bytes
-            continue
-        }
-        $after = Get-TargetFileByteCount -Path $item.RequestedPath
-        if ($after.Ok -and $before.Bytes -gt $after.Bytes) {
-            $result.BytesFreed += ($before.Bytes - $after.Bytes)
-        }
-        $detail = if ($removeError) { $removeError } else { 'the directory remained after removal' }
-        if (-not $after.Ok) { $detail += "; remaining file sizes could not be measured: $($after.Detail)" }
-        $result.SkippedDirs += [PSCustomObject]@{ Path = $item.RequestedPath; Reason = "removal incomplete: $detail" }
-    }
-    return [PSCustomObject]$result
-}
-
-# Linux replaces the memory readers and the process launcher defined above, and adds its own gc.
+# Load the native implementation only on the host that executes it: Windows never loads the Linux adapter implicitly, and Linux uses the same importer fixture callers do so the production and contract seams cannot drift.
 if ($IsLinux) {
     . (Join-Path $PSScriptRoot '_platform_linux.ps1')
     . (Join-Path $PSScriptRoot '_linux_gc.ps1')

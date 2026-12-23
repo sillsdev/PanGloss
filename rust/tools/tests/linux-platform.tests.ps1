@@ -398,7 +398,6 @@ Committed_AS:   2048 kB
     }
 
     Test-Case 'The Linux preflight report shows native memory, commit charge and inherited priority' {
-        $base = [PSCustomObject]@{ Checked = $true; Ok = $true; Detail = 'fixture'; Expected = ''; Actual = '' }
         $sccache = [PSCustomObject]@{ Ok = $true; Detail = 'fixture' }
         $disk = [PSCustomObject]@{ Ok = $true; Detail = 'fixture' }
         $memory = [PSCustomObject]@{ Ok = $true; Detail = '3GB available (>= 1GB reserve)' }
@@ -420,7 +419,7 @@ Committed_AS:   2048 kB
                 }
             }.GetNewClosure()
             $text = (Write-Preflight -Mode check -Profile test -RepoRoot $repoForReport -TargetDir '/var/tmp/target' `
-                -BaseCheck $base -SccacheHealth $sccache -FreeGB 1 -DiskCheck $disk -MemoryCheck $memory `
+                -SccacheHealth $sccache -FreeGB 1 -DiskCheck $disk -MemoryCheck $memory `
                 -MaxConcurrent 2 -Jobs 2 -Priority BelowNormal *>&1 | Out-String)
         } finally {
             Set-Item Function:\script:Get-SlotHolders -Value $originalHolders
@@ -437,8 +436,7 @@ Committed_AS:   2048 kB
             'the report must state the inherited low priority'
     }
 
-    Test-Case 'Unsupported platforms refuse early and Linux gc uses its proc adapter' {
-        $common = Get-Content (Join-Path $toolRoot '_common.ps1') -Raw
+    Test-Case 'Unsupported platforms refuse before repository work' {
         $pg = Get-Content (Join-Path $toolRoot 'pg.ps1') -Raw
         $unsupportedAt = $pg.IndexOf('if (-not $IsWindows -and -not $IsLinux)', [StringComparison]::Ordinal)
         $repoAt = $pg.IndexOf('$repoRoot = Get-RepoRoot', [StringComparison]::Ordinal)
@@ -448,23 +446,13 @@ Committed_AS:   2048 kB
         Assert-True ($unsupportedAt -lt $resolveAt -and $unsupportedAt -lt $preflightAt) 'unsupported refusal must precede target resolution and preflight'
         Assert-True ($pg.IndexOf('ExitCodeUnsupportedPlatform', $unsupportedAt, [StringComparison]::Ordinal) -ge 0) 'unsupported platforms need a distinct refusal exit code'
         Assert-True ($pg.IndexOf('unsupported platform', $unsupportedAt, [StringComparison]::Ordinal) -ge 0) 'unsupported platform refusal must provide an actionable message'
-        $gcAt = $pg.LastIndexOf('if ($Mode -eq ''gc'')', [StringComparison]::Ordinal)
-        Assert-True ($pg.IndexOf('if ($IsLinux -and $Mode -eq ''gc'')', [StringComparison]::Ordinal) -lt 0) 'Linux gc must not retain an unconditional early refusal branch'
-        Assert-True ($pg.IndexOf('ExitCodeLinuxGcUnsupported', [StringComparison]::Ordinal) -lt 0) 'Linux gc must not retain its unconditional unsupported exit'
-        Assert-True ($common.IndexOf('ExitCodeGcUnsafe', [StringComparison]::Ordinal) -ge 0) 'Linux gc must retain a refusal code for incomplete ownership evidence'
-        Assert-True ($pg.IndexOf('Get-LinuxProcessSnapshot', $gcAt, [StringComparison]::Ordinal) -gt $gcAt) 'Linux gc must use the /proc process census'
     }
 
-    Test-Case 'Rust test binaries are recognized from their Cargo target path and harness arguments' {
-        foreach ($binary in @(
-            '/cache/pangloss/target/debug/deps/pg_cli-0123456789abcdef',
-            '/cache/pangloss/target/x86_64-unknown-linux-gnu/debug/deps/pg_cli-0123456789abcdef'
-        )) {
-            $process = [PSCustomObject]@{
-                Name = 'pg_cli-0123456789'; Argv0 = $binary
-                CommandLine = "$binary --test-threads 2"; Arguments = @($binary, '--test-threads', '2')
-            }
-            Assert-Equal 'rust-test-binary' (Get-LinuxGcProcessKind -Process $process)
+    Test-Case 'Linux -Mode gc exits non-zero and says what to use instead' {
+        foreach ($extra in @(@(), @('-Apply'))) {
+            $out = (& pwsh -NoProfile -File (Join-Path $toolRoot 'pg.ps1') -Mode gc @extra 2>&1) -join "`n"
+            Assert-Equal 2 $LASTEXITCODE "exit code of gc $extra"
+            Assert-True ($out -match 'stile worktree remove' -and $out -match 'stile reap') "replacement not named: $out"
         }
     }
 

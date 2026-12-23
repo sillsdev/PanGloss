@@ -1,7 +1,7 @@
 # Repo-wide Cargo policy. Tracked on purpose, and deliberately NOT at rust/.cargo/config.toml:
 # that path is gitignored for each dev's personal machine-local build-output redirect (see
-# rust/.gitignore), so policy that should follow the repo into every clone and every `pg.ps1 -Mode
-# new-worktree` checkout cannot live there -- an untracked file does not exist in a fresh worktree,
+# rust/.gitignore), so policy that should follow the repo into every clone and every new
+# worktree checkout cannot live there -- an untracked file does not exist in a fresh worktree,
 # which is exactly where an unbounded build would start again.
 #
 # Cargo merges .cargo/config.toml from the working directory upward through every ancestor, with

@@ -1,4 +1,4 @@
-# What Linux reads from /proc: a process's identity for the slot ledger and the live build processes gc must not delete under.
+# What the slot ledger reads about a Linux process from /proc.
 
 function Get-LinuxProcLinkTarget {
     param([Parameter(Mandatory)][string]$Path)
@@ -67,79 +67,4 @@ function Get-LinuxEffectiveUid {
     $match = [regex]::Match($status, '(?m)^Uid:\s+\d+\s+(\d+)')
     if (-not $match.Success) { throw "cannot read effective UID from $ProcRoot/self/status" }
     return [int]$match.Groups[1].Value
-}
-
-function Get-LinuxProcessSnapshot {
-    param([string]$ProcRoot = '/proc', [int]$EffectiveUid = -1)
-    if (-not (Test-Path -LiteralPath $ProcRoot -PathType Container)) {
-        return [PSCustomObject]@{ Processes = @(); Failures = @("cannot enumerate proc root: $ProcRoot is unavailable"); EffectiveUid = $EffectiveUid }
-    }
-    if ($EffectiveUid -lt 0) {
-        try { $EffectiveUid = Get-LinuxEffectiveUid -ProcRoot $ProcRoot } catch {
-            return [PSCustomObject]@{ Processes = @(); Failures = @($_.Exception.Message); EffectiveUid = $null }
-        }
-    }
-    $processes = @()
-    $failures = @()
-    try {
-        $entries = @(Get-ChildItem -LiteralPath $ProcRoot -Directory -ErrorAction Stop | Where-Object { $_.Name -match '^\d+$' })
-    } catch {
-        return [PSCustomObject]@{ Processes = @(); Failures = @("cannot enumerate $ProcRoot`: $($_.Exception.Message)"); EffectiveUid = $EffectiveUid }
-    }
-    foreach ($entry in $entries) {
-        $record = Get-LinuxProcessRecord -ProcessId ([int]$entry.Name) -ProcRoot $ProcRoot
-        if ($record.IdentityError -and $record.Name -eq '') {
-            if (Test-Path -LiteralPath $entry.FullName) { $failures += "PID $($entry.Name) could not be read: $($record.IdentityError)" }
-            continue
-        }
-        $processes += $record
-    }
-    return [PSCustomObject]@{ Processes = $processes; Failures = $failures; EffectiveUid = $EffectiveUid }
-}
-
-function Get-LinuxGcProcessKind {
-    param([Parameter(Mandatory)]$Process)
-    $names = @([string]$Process.Name)
-    if ($Process.Argv0) { $names += [System.IO.Path]::GetFileName([string]$Process.Argv0) }
-    foreach ($name in $names) {
-        switch -Regex ($name.ToLowerInvariant()) {
-            '^(cargo|rustc|pangloss|cc|cc1|cc1plus|ld|ld\.lld|mold|rust-lld|link|lld)(-[0-9]+)?$' { return $name }
-        }
-    }
-    $text = "$($Process.Argv0) $($Process.CommandLine)"
-    if ($text -match '(?i)(?:^|/)target/(?:[^/]+/){1,2}deps/[^\s"'']+-[0-9a-f]{8,}(?:\s|$)' -and
-        $text -match '(?i)(--test-threads|--nocapture|--ignored|--exact)') {
-        return 'rust-test-binary'
-    }
-    return $null
-}
-
-function Get-LinuxGcTargetRoots {
-    param()
-    $roots = @()
-    foreach ($candidate in @($env:PANGLOSS_SSD_CACHE_ROOT, $env:PANGLOSS_CARGO_CACHE_ROOT, $env:PANGLOSS_TARGET_ROOT)) {
-        if (-not $candidate) { continue }
-        if (-not [System.IO.Path]::IsPathRooted($candidate)) { throw "Linux managed-target root must be absolute: $candidate" }
-        $roots += $candidate
-    }
-    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-    foreach ($root in $roots) {
-        try {
-            $full = [System.IO.Path]::GetFullPath($root)
-            if ($full -eq [System.IO.Path]::GetPathRoot($full)) { continue }
-            if ($seen.Add($full)) { $full }
-        } catch {}
-    }
-}
-
-function Get-LinuxLiveBuildProcesses {
-    param([object[]]$Snapshot = $null)
-    if ($null -eq $Snapshot) {
-        $census = Get-LinuxProcessSnapshot
-        if ($census.Failures.Count -gt 0) { throw "cannot safely inspect Linux build processes: $($census.Failures -join '; ')" }
-        $Snapshot = $census.Processes
-    }
-    return @($Snapshot | Where-Object {
-        (Get-LinuxGcProcessKind -Process $_) -or $_.Name -in @('sccache', 'cargo-nextest')
-    })
 }

@@ -217,7 +217,6 @@ $script:RustBuildLinkerProcessNames = @('link.exe', 'lld-link.exe', 'rust-lld.ex
 $script:RustBuildProcessNames = @($script:RustBuildCoreProcessNames) + @($script:RustBuildLinkerProcessNames)
 $script:LiveBuildActivityNames = @($script:RustBuildProcessNames) + @('cc1.exe', 'cc1plus.exe', 'sccache.exe', 'cargo-nextest.exe', 'pangloss.exe')
 $script:OrphanedCargoProcessNames = @($script:RustBuildProcessNames) + @('cc1.exe')
-$script:GcBusyBuildProcessNames = @($script:RustBuildProcessNames)
 
 function Get-ProcessDescendants {
     param([Parameter(Mandatory)][int]$RootPid, [Parameter(Mandatory)]$Snapshot)

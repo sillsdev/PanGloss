@@ -47,19 +47,11 @@ controls that remain observable and testable.
 
 ## Garbage collection
 
-`pg.ps1 -Mode gc` uses the same ownership markers, worktree liveness, recent-write
-check, and cache-root containment on both platforms. On Linux it reaps no
-process: `stile run` ends everything in a stopped run's scope, and gc reads
-`/proc` only to refuse deleting a target directory a build is using. Stragglers
-of a run that was not stopped that way are ended with
-`systemctl --user stop <unit>`.
-Linux target roots come from `PANGLOSS_SSD_CACHE_ROOT`,
-`PANGLOSS_CARGO_CACHE_ROOT`, and `PANGLOSS_TARGET_ROOT`. An explicit
-`CARGO_TARGET_DIR` is swept only when it is a child of one of those roots; an
-out-of-root target is reported and left alone. Incomplete ownership or an
-unscoped explicit target refuses target cleanup with exit code 24. The report
-counts confirmed process exits and file bytes removed from deleted target
-directories.
+`pg.ps1 -Mode gc` is Windows only: it ends orphaned build processes and stale build-slot holders, and deletes no
+files. On Linux it exits 2 and names what to use: `stile run` ends everything in a stopped run's scope, `stile reap
+<pid>` ends a leftover process, and a run that was not stopped that way is ended with `systemctl --user stop <unit>`.
+A lane's build output goes with the lane (`stile worktree remove`), or `cargo clean` empties it. On Windows it is
+outside the lane (`C:\cargo-targets` or `G:\cargo-build-cache`) and is deleted by hand.
 
 ## Why the wrapper was removed
 
