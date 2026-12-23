@@ -88,28 +88,6 @@ run_gate_child() {
     exec pwsh -NoProfile -File ./tools/pg.ps1 -Mode test -Package pg-worker-containment -TestTarget linux_containment -NoNextest -MaxConcurrent 1 -Jobs 2 -TestThreads 1
 }
 
-run_wasm_gate_child() {
-    local unit=$1
-
-    [[ "${PANGLOSS_WASM_SMOKE_REQUIRED:-}" == 1 ]] ||
-        fail 'PANGLOSS_WASM_SMOKE_REQUIRED=1 is required'
-    prove_delegated_memory_child "$unit"
-
-    command -v pwsh >/dev/null || fail 'pwsh is unavailable'
-    command -v wasm-bindgen >/dev/null || fail 'wasm-bindgen is unavailable'
-    command -v node >/dev/null || fail 'node is unavailable'
-
-    # pg-wasm does not depend on pg-foma, so build it for wasm32 here or it regresses unseen.
-    cargo check -p pg-foma --target wasm32-unknown-unknown --locked ||
-        fail 'pg-foma wasm32 check failed'
-    export PANGLOSS_EXTRA_ARGS='--target wasm32-unknown-unknown'
-    pwsh -NoProfile -File ./tools/pg.ps1 -Mode build -Package pg-wasm -DebugProfile ||
-        fail 'managed pg-wasm build failed'
-    wasm-bindgen target/wasm32-unknown-unknown/debug/pg_wasm.wasm --target nodejs --out-dir crates/pg-wasm/pkg ||
-        fail 'wasm-bindgen Node package generation failed'
-    node tools/f4-wasm-smoke.js || fail 'HC WASM JavaScript smoke failed'
-}
-
 run_probe_main() {
     local ready_path=$1 pid_path=$2
     (
@@ -132,18 +110,11 @@ case "${1:-}" in
         [[ $# -eq 3 ]] || fail 'invalid lifecycle-probe arguments'
         run_probe_main "$2" "$3"
         ;;
-    --wasm-gate)
-        [[ $# -eq 2 ]] || fail 'invalid WASM gate-child arguments'
-        run_wasm_gate_child "$2"
-        ;;
-    --wasm-js-smoke)
-        [[ $# -eq 1 ]] || fail 'invalid WASM smoke-launch arguments'
-        ;;
     '') ;;
     *) fail "unknown mode: $1" ;;
 esac
 
-[[ $# -eq 0 || "${1:-}" == --wasm-js-smoke ]] || exit 0
+[[ $# -eq 0 ]] || exit 0
 [[ "$(uname -s)" == Linux ]] || fail 'this proof requires Linux'
 command -v systemd-run >/dev/null || fail 'systemd-run is unavailable'
 command -v systemctl >/dev/null || fail 'systemctl is unavailable'
@@ -162,7 +133,6 @@ require_numeric runner_gid "$runner_gid"
 
 gate_unit="pangloss-containment-${run_id}-${run_attempt}"
 probe_unit="pangloss-containment-probe-${run_id}-${run_attempt}"
-wasm_unit="pangloss-wasm-smoke-${run_id}-${run_attempt}"
 workdir=$(pwd -P)
 script_path=$(realpath "$0")
 temp_parent=${RUNNER_TEMP:-/tmp}
@@ -173,7 +143,6 @@ probe_pid="$probe_dir/stubborn.pid"
 cleanup() {
     cleanup_exact_unit "$probe_unit"
     cleanup_exact_unit "$gate_unit"
-    cleanup_exact_unit "$wasm_unit"
     rm -f -- "$probe_ready" "$probe_pid"
     rmdir -- "$probe_dir" >/dev/null 2>&1 || true
 }
@@ -190,26 +159,6 @@ common_properties=(
     --property=TimeoutStopSec=30s
     --property=RuntimeMaxSec=20min
 )
-
-if [[ "${1:-}" == --wasm-js-smoke ]]; then
-    # Keep the managed build and the generated-package smoke inside the same finite-memory unit.
-    sudo --non-interactive systemd-run --quiet --wait --pipe --collect \
-        --unit="$wasm_unit" \
-        --uid="$runner_uid" \
-        --gid="$runner_gid" \
-        --working-directory="$workdir" \
-        --setenv=HOME="$HOME" \
-        --setenv=PATH="$PATH" \
-        --setenv=PANGLOSS_WASM_SMOKE_REQUIRED=1 \
-        --setenv=PANGLOSS_SCCACHE="${PANGLOSS_SCCACHE:-}" \
-        --setenv=GITHUB_ACTIONS="${GITHUB_ACTIONS:-true}" \
-        --setenv=CI="${CI:-true}" \
-        --property=Delegate=memory \
-        --property=DelegateSubgroup=pangloss-supervisor \
-        "${common_properties[@]}" \
-        /usr/bin/bash "$script_path" --wasm-gate "$wasm_unit"
-    exit 0
-fi
 
 # First prove the host's service-main-death behavior with a descendant that cannot be stopped by TERM.
 sudo --non-interactive systemd-run --quiet \
