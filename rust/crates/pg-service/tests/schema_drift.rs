@@ -4,38 +4,39 @@ use pg_service::schema::service_schema;
 use pg_service::{Op, Request};
 use serde_json::Value;
 
+/// The checked-in file at `name` holds `generated`; with `PANGLOSS_WRITE_SCHEMA` set it is written instead (`gen-service-types.sh`).
+fn check_or_write(name: &str, generated: &str) {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../docs/formats")
+        .join(name);
+    if std::env::var_os("PANGLOSS_WRITE_SCHEMA").is_some() {
+        std::fs::write(&path, generated)
+            .unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
+        return;
+    }
+    let on_disk =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    assert!(
+        on_disk == generated,
+        "docs/formats/{name} is stale: run `bash rust/tools/gen-service-types.sh`, which regenerates it and the TypeScript types"
+    );
+}
+
 #[cfg(all(feature = "screen", feature = "keyboard"))]
 mod checked_in_schema {
-    use std::path::PathBuf;
-
     use pg_service::schema::service_schema_text;
-
-    fn checked_in() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../docs/formats/pangloss-service.schema.json")
-    }
 
     #[test]
     fn the_checked_in_schema_is_what_the_types_generate() {
-        let path = checked_in();
-        let on_disk = std::fs::read_to_string(&path)
-            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-        assert!(
-            on_disk == service_schema_text(),
-            "docs/formats/pangloss-service.schema.json is stale: run `bash rust/tools/gen-service-types.sh`, which regenerates it and the TypeScript types"
-        );
+        super::check_or_write("pangloss-service.schema.json", &service_schema_text());
     }
 }
 
 #[test]
 fn the_checked_in_cost_table_schema_is_what_the_types_generate() {
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../docs/formats/cost-table.schema.json");
-    let on_disk =
-        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-    assert!(
-        on_disk == pg_service::schema::cost_table_schema_text(),
-        "docs/formats/cost-table.schema.json is stale: run `bash rust/tools/gen-service-types.sh`"
+    check_or_write(
+        "cost-table.schema.json",
+        &pg_service::schema::cost_table_schema_text(),
     );
 }
 

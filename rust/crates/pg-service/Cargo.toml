@@ -10,11 +10,6 @@ autotests = false
 [lib]
 doctest = false
 
-[[example]]
-name = "gen_schema"
-path = "examples/gen_schema.rs"
-required-features = ["schema", "screen", "keyboard"]
-
 [features]
 # What a `-p pg-service` build has, so that its test run needs no `--features`: a test build cannot turn a feature of its own crate on without compiling the crate a second time. The workspace dependency sets `default-features = false`, so no other crate, and nothing shipped, gets a feature from here.
 default = ["schema", "keyboard", "screen-runtime"]

@@ -7,7 +7,7 @@
 //!
 //! Adding a capability means a new [`Op`] variant or a new field on an existing one, named for what it folds into;
 //! nothing is registered anywhere else. The JSON Schema in `docs/formats/pangloss-service.schema.json` is generated
-//! from these types (`examples/gen_schema.rs`), so schema and code cannot disagree.
+//! from these types (`tests/schema_drift.rs`), so schema and code cannot disagree.
 
 /// The stack of a thread that runs a heavy parse or a screen build: the cascade recurses to the depth of a word's unapplication chain, past the default thread stack.
 pub const WORKER_STACK_BYTES: usize = 1 << 30;
