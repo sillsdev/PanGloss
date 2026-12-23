@@ -161,10 +161,7 @@ fn the_c_abi_gives_the_marks_record_of_its_session() {
         &session_record::record_grammar(),
         &session_record::record_sources(),
     );
-    assert_eq!(
-        session_record::adapter_record(&mut ffi),
-        session_record::session_record(pg_parse::EngineConfig::native_abi())
-    );
+    session_record::assert_answers_as_serve(&mut ffi, pg_parse::EngineConfig::native_abi());
 }
 
 #[test]

@@ -137,34 +137,6 @@ fn every_service_transcript_replays_against_serve() {
 }
 
 #[test]
-fn serve_has_the_identity_parse_and_caps_the_session_gives_the_same_grammar() {
-    use pg_service::{CallCtx, CancelToken, Session};
-    use transcript::Adapter;
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-parse/tests/data/trace-family.xml");
-    let xml = std::fs::read_to_string(&path).unwrap();
-    let reference = Session::open_hc_xml(&xml, pg_parse::EngineConfig::cli()).unwrap();
-    let mut serve = Serve::start(&path.to_string_lossy());
-    let ready: serde_json::Value = serde_json::from_str(&serve.ready()).unwrap();
-    assert_eq!(ready["grammarId"], reference.grammar_id());
-    assert_eq!(ready["configHash"], reference.config_hash());
-    let line = r#"{"id":"1","op":"parse","word":"vem"}"#;
-    let cancel = CancelToken::new();
-    let expected = pg_service::handle_line(
-        &reference,
-        line,
-        &CallCtx {
-            cancel: &cancel,
-            marks: None,
-        },
-    );
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&serve.send(line)).unwrap(),
-        serde_json::to_value(&expected).unwrap()
-    );
-}
-
-#[test]
 fn serve_gives_the_marks_record_of_its_session() {
     let service = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pg-service");
     let project = service.join("../pg-parse/tests/data/trace-family.xml");
@@ -174,10 +146,7 @@ fn serve_gives_the_marks_record_of_its_session() {
         &[],
         &[("qaa".to_string(), marks.to_string_lossy().into_owned())],
     );
-    assert_eq!(
-        session_record::adapter_record(&mut serve),
-        session_record::session_record(pg_parse::EngineConfig::cli())
-    );
+    session_record::assert_answers_as_serve(&mut serve, pg_parse::EngineConfig::cli());
 }
 
 #[cfg(feature = "foma-tools")]
