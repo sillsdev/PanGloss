@@ -30,6 +30,7 @@ const TABLE: &str = "
     upward test use | pg-parse -> pg-conformance-fixtures 1
     upward test use | pg-parse -> pg-xample-oracle 1
     upward test use | pg-rules -> pg-conformance-fixtures 1
+    upward test use | pg-rules -> pg-parse 1
 ";
 
 /// The large crates that keep their tests in one place, `src` or one program: both compiles the crate twice.
