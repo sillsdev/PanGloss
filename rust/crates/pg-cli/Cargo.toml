@@ -44,7 +44,7 @@ pg-load = { workspace = true, features = ["fieldworks"] }
 pg-pack = { workspace = true, features = ["foma-gzip-check"] }
 pg-health.workspace = true
 flate2.workspace = true
-# Explicit batch FST selection; absent from the default dependency closure.
+# Explicit batch FST selection.
 pg-foma.workspace = true
 # `pangloss screen` drives the cascade screen directly.
 pg-cascade.workspace = true

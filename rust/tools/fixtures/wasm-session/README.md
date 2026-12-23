@@ -1,6 +1,6 @@
 # `.pgpack` fixtures for the browser session
 
-Packs of the synthetic test grammars under `crates/pg-service/tests/data/`, read by `crates/pg-wasm/tests/session_packs.rs` and `tools/wasm-session-smoke.js`. Regenerate them with a `pangloss` built with `foma-tools` (from `rust/`, `pangloss` the built binary):
+Packs of the synthetic test grammars under `crates/pg-service/tests/data/`, read by `crates/pg-wasm/tests/session_packs.rs` and `tools/wasm-session-smoke.js`. Regenerate them with `pangloss` (from `rust/`, `pangloss` the built binary):
 
 ```
 pangloss pack crates/pg-service/tests/data/screen-no-guess.fwdata --out tools/fixtures/wasm-session/screen.pgpack

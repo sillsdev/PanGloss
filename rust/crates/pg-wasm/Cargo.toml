@@ -14,7 +14,6 @@ path = "tests/harnesses/all.rs"
 [lib]
 crate-type = ["cdylib", "rlib"]
 
-# The `screen` service op, for native tests of the browser adapter. Off by default: the wasm build never reaches `foma` (tests/wasm_excludes_compiler.rs).
 [features]
 # Gunzip `pangloss pack --compress` sections (`RUNT`, `SCRN`) in the browser, with flate2's pure-Rust `miniz_oxide`. Measured (#917): about +27 KB brotli and +54 KB raw over the default build, which is why it is off by default.
 pack-gzip = ["pg-service/pack-gzip"]

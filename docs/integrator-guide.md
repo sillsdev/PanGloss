@@ -12,8 +12,8 @@ Before coding against a surface, inspect its live capabilities:
 | Surface | Input formats | Threading & `cancel` | `suggest` partials (`stageBound`) | `screen` / `keyboardCostTable` |
 |---|---|---|---|---|
 | **Subprocess** (`pangloss serve`) | `.fwdata`, `.json` snapshot, `.xml` | Serialized queue + concurrent stdin-thread `cancel` | Timer thread (`timer`) | Both built in (`screen` + CLDR/`kmx`) |
-| **C ABI** (`pg-ffi`) | HermitCrab `.xml` | `Send + Sync` handles; multi-thread `hc_service_call` + `cancel` | Final frame only | `screen` opt-in Cargo feature; no `keyboardCostTable` |
-| **Browser / Node** (`pg-wasm`) | HermitCrab `.xml` (`.pgpack` validation via `PgPack`) | Single-threaded (`pending` cancel before target only) | Synchronous `onPartial` callback (`poll`) | `screen` opt-in Cargo feature (sync build); no `keyboardCostTable` |
+| **C ABI** (`pg-ffi`) | HermitCrab `.xml` | `Send + Sync` handles; multi-thread `hc_service_call` + `cancel` | Final frame only | No `screen` op and no `keyboardCostTable` |
+| **Browser / Node** (`pg-wasm`) | HermitCrab `.xml` (`.pgpack` validation via `PgPack`) | Single-threaded (`pending` cancel before target only) | Synchronous `onPartial` callback (`poll`) | No `screen` op and no `keyboardCostTable`; `suggest` screens only with layers from a `.pgpack` |
 
 ---
 
@@ -97,7 +97,7 @@ void    hc_service_free(HcServiceHandle service);
 
 - **Thread safety:** `HcGrammarHandle` and `HcServiceHandle` are `Send + Sync`. Concurrent `hc_service_call` calls from multiple threads on the same `HcServiceHandle` are supported.
 - **Cancellation:** From another thread, call `hc_service_call` with `{"id":"stop","op":"cancel","target":"<in-flight id>"}`. It returns immediately, and the target call finishes with `stopReason: "cancelled"`.
-- **Feature limits:** `hc_grammar_load` accepts HermitCrab XML only (no `.fwdata` importer or Hunspell `--dictionary` packs). `screen` is in every build of `pg-ffi`; `keyboardCostTable` is not included (`unknown_op`).
+- **Feature limits:** `hc_grammar_load` accepts HermitCrab XML only (no `.fwdata` importer or Hunspell `--dictionary` packs). `screen` and `keyboardCostTable` are not offered (`unknown_op`): a screen build would run inside one call, past its `timeoutMs` and out of reach of `cancel`, so `suggest` and `classify` answer as with no screen.
 - **Deprecated legacy calls:** The older `hc_*_json` and `hc_classification_guide_*_json` functions in `pangloss.h` remain temporarily until `#915` migrates their callers; use `hc_service_call` for all new integrations.
 
 ---
@@ -152,7 +152,7 @@ const finalJson = configured.call(
 ### WASM surface boundaries
 
 - **No FieldWorks importer, FST compiler, or host filesystem:** `PanGlossGrammar` loads HermitCrab XML; ops that accept a `path` (`lexicon`, `wordLists`, `morphemeStats`) fail on WASM—pass inline `document` strings/objects instead.
-- **`screen` and `keyboardCostTable`:** `keyboardCostTable` is absent (`unknown_op`). `screen` is off by default; when built with the `screen` feature, the first request needing the screen builds it synchronously with no request deadline (`screen` is `"used"` or `"refused"`, never `"building"`).
+- **`screen` and `keyboardCostTable`:** both ops are absent (`unknown_op`). `suggest` screens only when the `.pgpack` carried screen layers.
 
 ---
 
