@@ -17,7 +17,8 @@ The C library had twelve `hc_lexicon_*_json` calls and the browser build twelve 
 - The separate C and browser calls are deleted, with no shim or deprecation period. The C ABI version is 7.
 - A browser host uses the same service.
 
-Analysis, generation from an analysis and class classification stay as separate calls while no service op answers them.
+Analysis, generation from an analysis and class classification stay, and will move into the service (owner direction,
+2026-12-23). Until then they are calls beside it.
 
 ## Rejected
 
