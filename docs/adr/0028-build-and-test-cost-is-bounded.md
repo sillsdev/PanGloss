@@ -47,7 +47,7 @@ crate with one program under `tests/` needs no line. A number over its bound pri
 bound and every bound that can now be lowered; the change that made a saving lowers its bound. Script
 lines count in whole thousands, so ordinary edits do not touch the table. One thing fails: a test file
 that no program includes, because it never runs: each file must be reached through `mod` and `#[path]`
-lines from its own crate's `src/lib.rs` or from one of its test targets.
+lines from a crate's `src/lib.rs` or from a test target, its own or another crate's.
 
 A count cannot see bytes, CPU or minutes. Those are followed in #1593.
 
