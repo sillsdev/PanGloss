@@ -13,7 +13,11 @@ for zero analyses. `status` is one of `ok`, `CAP` (the work cap fired; `signatur
 is the partial, unconfirmed result reached before it did), `TIMEOUT`, or `SKIPPED`
 (both report `signature` as '-').
 
-For every word present in both files we bucket the pair into:
+A pair where either side's status is `SCREENED` or `NOTPARSED` was not parsed on that side. It is
+counted as "not compared" and left out of every bucket and percentage. The exit code is 1 when no
+pair was compared.
+
+For every word present in both files we bucket each remaining pair into:
     IDENTICAL       signatures are byte-identical
     MULTISET_EQUAL  same analyses with same duplicate counts, only order differs
     SET_EQUAL       same *set* of analyses, but duplicate counts differ
@@ -41,6 +45,9 @@ Usage:
 """
 import sys
 from collections import Counter
+
+# A status that says nobody parsed the word, so the row holds nothing to compare.
+NOT_PARSED = {"SCREENED", "NOTPARSED"}
 
 
 def load(path):
@@ -147,17 +154,19 @@ def main():
 
     buckets = {k: [] for k in
                ("IDENTICAL", "MULTISET_EQUAL", "SET_EQUAL", "CAPPED", "STATUS_DIFF", "DIFFERENT")}
-    for w in common:
+    compared = [w for w in common if not NOT_PARSED & {rust[w][0], ref[w][0]}]
+    for w in compared:
         buckets[classify(rust[w], ref[w], strict_multiset)].append(w)
 
-    n = len(common)
+    n = len(compared)
     exact = sum(len(buckets[k]) for k in PARSE_EXACT)
     capped = len(buckets["CAPPED"])
     # CAPPED is excluded from both PARSE-EXACT and NOT-parse-exact: exact + capped + not_exact == n.
     not_exact = n - exact - capped
     print(f"rust     : {args[0]}")
     print(f"reference: {args[1]}")
-    print(f"words in both: {n}   only-in-rust: {len(only_rust)}   only-in-ref: {len(only_ref)}")
+    print(f"words in both: {len(common)}   only-in-rust: {len(only_rust)}   only-in-ref: {len(only_ref)}")
+    print(f"not compared: {len(common) - n}")
     print("-" * 60)
     for k in ("IDENTICAL", "MULTISET_EQUAL", "SET_EQUAL", "CAPPED", "STATUS_DIFF", "DIFFERENT"):
         c = len(buckets[k])
@@ -182,7 +191,7 @@ def main():
             print(f"    {w}: rust {wr[w]} > ref {wx[w]}")
 
     if diff_out:
-        write_reading_diff(diff_out, rust, ref, common)
+        write_reading_diff(diff_out, rust, ref, compared)
 
     for k in ("CAPPED", "STATUS_DIFF", "SET_EQUAL", "DIFFERENT"):
         ws = sorted(buckets[k])
@@ -197,6 +206,9 @@ def main():
             print(f"    ref [{xs}]: {xg}")
         if len(ws) > show:
             print(f"  ... and {len(ws) - show} more")
+
+    if not compared:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

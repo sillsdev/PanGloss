@@ -78,10 +78,11 @@ foreach ($e in $selected) {
         $tsv[$side[0]] = $out
     }
     $text = (& $python -I $compare $tsv.after $tsv.before --multiset --work | Out-String)
+    $compared = $LASTEXITCODE -eq 0
     Set-Content -Path (Join-Path $OutDir "$($e.name).compare.txt") -Value $text
     $c = Get-ParseCompareSummary -Text $text
     $n = $c.Words; $exact = $c.ParseExact; $capped = $c.Capped; $bad = $c.NotExact; $only = $c.OnlyOneSide; $more = $c.MoreWork
-    $pass   = ($n -gt 0 -and $bad -eq 0 -and $only -eq 0 -and $more -eq 0)
+    $pass   = ($compared -and $n -gt 0 -and $bad -eq 0 -and $only -eq 0 -and $more -eq 0)
     $rows += [PSCustomObject]@{ Entry = $e.name; Words = $n; ParseExact = $exact; Capped = $capped; NotExact = $bad; OnlyOneSide = $only; MoreWork = $more; Pass = $pass }
 }
 $rows | Format-Table -AutoSize | Out-String | Write-Host
