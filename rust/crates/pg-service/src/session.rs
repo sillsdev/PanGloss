@@ -128,6 +128,8 @@ pub struct Session {
     static_inputs_hash: String,
     /// The Hunspell packs this session holds, one per language, none for any grammar's language. See [`Session::with_dictionaries`].
     dictionaries: Vec<DictionaryPack>,
+    /// False for a host that offers no screen. See [`Session::without_screen`].
+    screen_enabled: bool,
 }
 
 impl Session {
@@ -180,6 +182,7 @@ impl Session {
             config_hash,
             static_inputs_hash,
             dictionaries: Vec::new(),
+            screen_enabled: true,
         })
     }
 
@@ -607,6 +610,17 @@ impl Session {
         self
     }
 
+    /// For a host that must never build a screen inside a call, where no request deadline or cancel reaches the build:
+    /// the `screen` op is unknown, and `suggest` and `classify` answer as with no screen.
+    pub fn without_screen(mut self) -> Self {
+        self.screen_enabled = false;
+        self
+    }
+
+    pub(crate) fn screen_enabled(&self) -> bool {
+        self.screen_enabled
+    }
+
     /// Replaces the cascade screen build byte ceiling for every grammar slot in this session.
     /// Call before `Session::prebuild_screen` or `Session::screen`.
     pub fn with_build_limits(mut self, limits: crate::screen::BuildLimits) -> Self {
@@ -999,6 +1013,7 @@ impl Session {
         let mut capabilities: Vec<String> = Op::NAMES
             .iter()
             .copied()
+            .filter(|name| self.screen_enabled || *name != "screen")
             .chain((!self.dictionaries.is_empty()).then_some("dictionaries"))
             .chain((self.grammars.len() > 1).then_some("multiGrammar"))
             .map(str::to_string)
@@ -1083,7 +1098,7 @@ impl Session {
     }
 
     pub(crate) fn has_screen_source_of(&self, slot_idx: usize) -> bool {
-        self.grammars[slot_idx].screens.has_source()
+        self.screen_enabled && self.grammars[slot_idx].screens.has_source()
     }
 
     /// Builds every grammar's screen from its loaded layers now, waiting for it, so that no later request builds one. A

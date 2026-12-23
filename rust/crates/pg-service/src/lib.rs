@@ -160,6 +160,11 @@ pub fn handle_framed(
     let limits = request.limits();
     let id = request.id;
     let panicked = request.op.panic_message();
+    #[cfg(not(target_arch = "wasm32"))]
+    if matches!(request.op, Op::Screen(_)) && !session.screen_enabled() {
+        let refusal = ErrorBody::new(ErrorCode::UnknownOp, "unknown op: screen");
+        return Response::Error(refusal.with_id(id));
+    }
     if let Op::Cancel(cancel) = request.op {
         if limits.is_some() {
             let refusal = ErrorBody::new(ErrorCode::BadRequest, "\"cancel\" takes no bounds");

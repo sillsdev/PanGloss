@@ -43,9 +43,10 @@ fn record(ready: Value, mut answer: impl FnMut(&str) -> Value) -> Vec<Value> {
     record
 }
 
-/// The record of a session under `config`.
-fn session_record(config: EngineConfig) -> Vec<Value> {
-    let session = Session::open_hc_xml(&record_grammar(), config).expect("the grammar loads");
+/// The record of a session under `config`, offering what `host` leaves of it.
+fn session_record(config: EngineConfig, host: fn(Session) -> Session) -> Vec<Value> {
+    let session =
+        host(Session::open_hc_xml(&record_grammar(), config).expect("the grammar loads"));
     let marks = Sources::from_json(&record_sources())
         .and_then(|sources| sources.bind_marks(&session))
         .expect("the marks bind");
@@ -75,7 +76,19 @@ fn without_host_caps(mut record: Vec<Value>) -> Vec<Value> {
 }
 
 /// `adapter`, opened with the record's grammar and marks, answers exactly as a session under its own `caps`, and apart from those caps as a session under serve's.
+// Each adapter crate calls one of these two; this crate has no adapter to hold to them.
+#[allow(dead_code)]
 pub fn assert_answers_as_serve(adapter: &mut dyn Adapter, caps: EngineConfig) {
+    assert_answers_as(adapter, caps, |session| session);
+}
+
+/// [`assert_answers_as_serve`] for an adapter that offers no screen ([`Session::without_screen`]).
+#[allow(dead_code)]
+pub fn assert_answers_as_serve_without_screen(adapter: &mut dyn Adapter, caps: EngineConfig) {
+    assert_answers_as(adapter, caps, Session::without_screen);
+}
+
+fn assert_answers_as(adapter: &mut dyn Adapter, caps: EngineConfig, host: fn(Session) -> Session) {
     let parse = |text: String| serde_json::from_str::<Value>(&text).expect("JSON");
     let ready = parse(adapter.ready());
     let answers = record(ready, |request| parse(adapter.send(request)));
@@ -85,10 +98,10 @@ pub fn assert_answers_as_serve(adapter: &mut dyn Adapter, caps: EngineConfig) {
         answers[1]["inputsStamp"], stamp,
         "check echoes ready's stamp"
     );
-    assert_eq!(answers, session_record(caps), "its own caps");
+    assert_eq!(answers, session_record(caps, host), "its own caps");
     assert_eq!(
         without_host_caps(answers),
-        without_host_caps(session_record(EngineConfig::cli())),
+        without_host_caps(session_record(EngineConfig::cli(), host)),
         "serve's caps"
     );
 }

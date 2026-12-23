@@ -39,8 +39,9 @@ pub(crate) struct GrammarHandle {
 
 impl GrammarHandle {
     fn new(xml: &str) -> Result<Box<GrammarHandle>, String> {
-        let session =
-            Arc::new(Session::open_hc_xml(xml, ENGINE_CONFIG).map_err(|e| e.to_string())?);
+        // A screen build inside `hc_service_call` would outlast the request's `timeoutMs` and ignore `cancel`.
+        let session = Session::open_hc_xml(xml, ENGINE_CONFIG).map_err(|e| e.to_string())?;
+        let session = Arc::new(session.without_screen());
         session.check_loadable()?;
         session
             .lexicon()
