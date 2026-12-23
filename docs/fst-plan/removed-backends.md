@@ -48,7 +48,7 @@ with unrelated warnings still get an FST.
 | The pure deletion, without this page | `e29376ddaac7114fe4c0f8a4acb77f4f534a4b5e`, reachable at `refs/pull/175/head` (`git fetch origin pull/175/head`) |
 
 - Restore everything: `git fetch origin pull/175/head && git revert e29376dd` (keeps this page), or
-  `git revert 4bbe78e4` and keep this page by hand. Then re-run `pg.ps1 -Mode preland`; the
+  `git revert 4bbe78e4` and keep this page by hand. Then re-run `pg.ps1 -Mode test`; the
   scoreboard, ledger golden and the `four_grammar_recipe_evidence` expectations change back.
 - Restore one file: `git show 4bbe78e4^:<path> > <path>`.
 - List what was deleted: `git show --stat --diff-filter=D 4bbe78e4`.

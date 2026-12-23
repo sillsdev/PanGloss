@@ -259,7 +259,7 @@ Test-Case '--workspace with a bin-only -p still runs the library doctests' {
     Assert-Equal 'test|--doc|--locked|--workspace|--no-fail-fast|--|--test-threads|2' ($doc -join '|') 'workspace kept, bin-only dropped'
 }
 
-Test-Case 'doctests drop pkg/feature entries of a bin-only package they no longer select (preland pg-cli-gates)' {
+Test-Case 'doctests drop pkg/feature entries of a bin-only package they no longer select' {
     $ws = @(
         [PSCustomObject]@{ Name = 'pg-cli'; HasDoctests = $false },
         [PSCustomObject]@{ Name = 'pg-foma'; HasDoctests = $true }

@@ -22,7 +22,7 @@
     lock-refresh cargo update --workspace --offline. The release script uses this managed mode after
                   stamping a workspace version and before its locked check; it accepts no Cargo
                   passthrough arguments, so the offline workspace update cannot be widened.
-    check         cargo clippy --all-targets -- -D warnings, then (un-narrowed only) CI's second clippy over the foma/cascade/screen crates, read from rust-gates.yml. The fast inner loop: it type-checks TEST
+    check         cargo clippy --all-targets -- -D warnings, then (un-narrowed only) CI's second clippy over the foma/cascade/screen crates, read from rust-gates.yml, then in every run the pg-repo-guards tests (docs, skills, ignored tests, dependencies). The fast inner loop: it type-checks TEST
                   and EXAMPLE code, which `build` never touches, lints it exactly as CI does, and stops
                   before codegen and linking. That matters because linking is where the time is --
                   a crate can have many integration test targets, and a green
@@ -100,12 +100,6 @@
                   light runs use the run pool. `-Heavy` takes a BUILD slot for a probe that really is
                   build-sized (a large example). A light run that keeps consuming resources
                   is telling you something about the grammar.
-    preland       required before landing on main. Light by default: fmt, clippy, source guards, the
-                  changed crates' tests, the rust/tools tool tests, and conformance when an analysis
-                  crate changed. `-Full` adds the heavy gates the merge queue reruns (FST test set,
-                  stats manifest, wider conformance triggers). The changed crates' tests run last and do
-                  not start once a step has failed; `-KeepGoing` runs every step anyway. See preland.ps1.
-                  `-Base <rev>` sets the diff base (default origin/main); `-All` runs every check.
 
   Examples:
     rust\tools\pg.ps1 -Mode check                  # does everything, including test code, compile?
@@ -118,7 +112,6 @@
     rust\tools\pg.ps1 -Mode release
     rust\tools\pg.ps1 -Mode doc            # rustdoc; the only thing that enforces the doc-link deny
     rust\tools\pg.ps1 -Mode doctor
-    rust\tools\pg.ps1 -Mode preland        # before landing on main
     rust\tools\pg.ps1 -Mode gc            # dry run, reports only
     rust\tools\pg.ps1 -Mode gc -WhatIf    # explicit dry run
     rust\tools\pg.ps1 -Mode gc -Apply     # reaps verified orphans and deletes disposable targets
@@ -152,18 +145,12 @@
   trips it, short enough that a genuinely wedged holder (crashed mid-build without releasing) is
   reported rather than blocking every other worktree's build silently forever.
 
-  Host admission: every heavy mode (check quick build test corpus-test conformance-test release doc
-  preland, and `run -Heavy`) re-runs itself as `stile run --class <class> -- pwsh -NoProfile -File pg.ps1 <same
+  Host admission: every heavy mode (check quick build test corpus-test conformance-test release doc,
+  and `run -Heavy`) re-runs itself as `stile run --class <class> -- pwsh -NoProfile -File pg.ps1 <same
   arguments>` before taking a slot, so a queued build holds nothing while the host is loaded; stile's exit code is
   this run's. -Class urgent|normal|background (default normal; urgent for work that blocks the release queue)
   picks the class. Skipped, with one visible line, when stile is not on PATH (CI) or PANGLOSS_SKIP_ADMIT=1;
-  PANGLOSS_ADMITTED=1 (set in the re-run) stops preland's child pg.ps1 runs from wrapping themselves again.
-
-  Preland pass receipt: a passing `-Mode preland` on a clean tree is remembered (HEAD, the hashes of preland.ps1
-  and pg.ps1, -Base, -Full/-All) in ~/.cache/pangloss/preland-receipts/ (newest 200). The same key later prints
-  "preland already passed for <sha> at <ts>" and exits 0 before admission. A dirty tree, another key or a failed
-  run runs normally; `-Force` reruns anyway (owner or lead asking explicitly). Run preland once at READY, not per
-  WIP commit. PANGLOSS_PRELAND_RECEIPTS=<dir|off>. See _preland-receipt.ps1.
+  PANGLOSS_ADMITTED=1 (set in the re-run) stops a child pg.ps1 run from wrapping itself again.
 
   Run receipts: one row per run, written by the process that does the work (the re-run under stile run; the outer
   process that wrapped it logs nothing). Each run that reaches admission, a slot or the end appends one JSON line (mode,
@@ -185,7 +172,7 @@
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [Parameter(Mandatory, Position = 0)]
-    [ValidateSet('lock-refresh', 'check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc', 'doctor', 'gc', 'run', 'new-worktree', 'remove-worktree', 'preland')]
+    [ValidateSet('lock-refresh', 'check', 'quick', 'build', 'test', 'corpus-test', 'conformance-test', 'release', 'doc', 'doctor', 'gc', 'run', 'new-worktree', 'remove-worktree')]
     [string]$Mode,
     # conformance-test only and MANDATORY there; no default by design (see CLAUDE.md).
     [ValidateSet('local', 'all')][string]$Scope = '',
@@ -238,14 +225,6 @@ param(
     [ValidateSet('strict', 'development', 'off')][string]$BaseMode = 'development',
     [switch]$Apply,
     [switch]$WhatIf,
-    # preland only: also run the heavy gates the merge queue reruns (path-gated, as before #715).
-    [switch]$Full,
-    # preland only: run every check regardless of path gating (implies -Full).
-    [switch]$All,
-    # preland only: rerun even when a pass receipt for this head and tool version exists.
-    [switch]$Force,
-    # preland only: run every step even after one has failed (see preland.ps1).
-    [switch]$KeepGoing,
     # gc only: also reclaim fully-committed worktrees idle this many days; 0 (default) leaves them alone.
     [int]$StaleWorktreeDays = 0,
     # gc only: disk only. Deletes build output, never a worktree; lists stale worktrees with their `stile worktree remove` command; reaps no process or build-slot holder.
@@ -256,8 +235,6 @@ param(
 . "$PSScriptRoot\_common.ps1"
 . "$PSScriptRoot\_warm.ps1"
 . "$PSScriptRoot\_timings.ps1"
-. "$PSScriptRoot\_preland-receipt.ps1"
-. "$PSScriptRoot\_preland-report.ps1"
 . "$PSScriptRoot\_late-seed.ps1"
 . "$PSScriptRoot\_test-inventory.ps1"
 
@@ -267,6 +244,7 @@ $script:PgTryClock = $null
 $script:PgBuildMark = $null
 $script:PgSlotSeconds = $null
 $script:PgBuildSince = $null
+$script:PgTestWriteBytes = $null
 function Save-PgRunReceipt {
     param([int]$ExitCode)
     try {
@@ -276,7 +254,7 @@ function Save-PgRunReceipt {
         $output = if ($script:PgBuildSince) { Get-PgBuildOutput -SinceUtc $script:PgBuildSince -TargetDir $(if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path (Get-RustRoot) 'target' }) }
         $rec = New-PgTimingRecord -Mode $Mode -RepoRoot (Get-RepoRoot) -ExitCode $ExitCode `
             -SlotSeconds $script:PgSlotSeconds -BuildSeconds $build -TestSeconds ($work - $build) -TotalSeconds $total `
-            -SeedOverride $script:PgLateSeedReceipt -Output $output `
+            -SeedOverride $script:PgLateSeedReceipt -Output $output -TestWriteBytes $script:PgTestWriteBytes `
             -Packages @(Get-ExplicitPackageNames -Package $Package -ExtraArgs $ExtraArgs)
         $null = Write-PgTimingRecord -Record $rec
     } catch { }
@@ -306,11 +284,6 @@ if ($CompileOnly -and $Mode -notin @('quick', 'test')) {
     Write-Host '[pg] -CompileOnly applies to -Mode quick and -Mode test only.' -ForegroundColor Red
     exit 2
 }
-if (($All -or $Full -or $Force -or $KeepGoing) -and $Mode -ne 'preland') {
-    Write-Host '[pg] -Full, -All, -Force and -KeepGoing apply to -Mode preland only.' -ForegroundColor Red
-    exit 2
-}
-
 # FIRST thing after loading the library: every mode below resolves paths from the CWD-derived repo root.
 Assert-ScriptAndCwdAgreeOnWorktree -ScriptRoot $PSScriptRoot
 
@@ -340,55 +313,6 @@ if ($Scope -and $Mode -ne 'conformance-test') {
     Write-Host "[pg] -Scope applies to -Mode conformance-test only; '$Mode' would ignore it." -ForegroundColor Red
     Write-Host "     -Mode test and -Mode corpus-test always cover every fixture, and say so."
     exit $script:ExitCodeConformanceScopeUnclaimed
-}
-
-# Dispatched before any slot is taken: preland runs child pg.ps1 calls that each take their own.
-if ($Mode -eq 'preland') {
-    if ($ExtraArgs.Count -gt 0) {
-        Write-Host "[pg] -Mode preland takes only -Base, -Full, -All, -Force, -KeepGoing and -Jobs; it would ignore: $($ExtraArgs -join ' ')" -ForegroundColor Red
-        exit 2
-    }
-    # Taken once: this script sets build variables before the run ends.
-    $prelandEnvironment = Get-PrelandKeyEnvironment
-    # Before admission: a repeat of a passed preland costs nothing. The re-run under stile skips this check.
-    $prelandKey = Get-PrelandReceiptKey -RepoRoot (Get-RepoRoot) -Base $Base -Full:$Full -All:$All -Environment $prelandEnvironment
-    if (-not $Force -and $env:PANGLOSS_ADMITTED -ne '1') {
-        $passed = Find-PrelandReceipt -Key $prelandKey
-        if ($passed) { Write-Host "preland already passed for $($passed.head) at $($passed.ts) (-Force reruns)"; exit 0 }
-    }
-    # The outer logs no run row (the re-run does); it saves the inner output as the report and ends with the verdict line (#1346).
-    $prelandLines = [System.Collections.Generic.List[string]]::new()
-    $prelandHead = (& git -C (Get-RepoRoot) rev-parse HEAD 2>$null | Out-String).Trim()
-    $prelandCommand = "pg.ps1 $((ConvertTo-PgArgumentList -Bound $PSBoundParameters) -join ' ')"
-    $wrapped = Invoke-PgUnderStileRun -Bound $PSBoundParameters -Mode $Mode -Class $Class -Capture $prelandLines
-    if ($null -ne $wrapped) {
-        $prelandReport = Save-PrelandReport -Lines $prelandLines -ExitCode $wrapped -Head $prelandHead -Command $prelandCommand
-        Write-Host (Get-PrelandFinalLine -ExitCode $wrapped -Lines $prelandLines -ReportPath $prelandReport) -ForegroundColor $(if ($wrapped -eq 0) { 'Green' } else { 'Red' })
-        exit $wrapped
-    }
-    $script:PgTryClock = [Diagnostics.Stopwatch]::StartNew()
-    $prelandArgs = @()
-    if ($Jobs -gt 0) { $prelandArgs += @('-Jobs', "$Jobs") }
-    if ($Base) { $prelandArgs += @('-Base', $Base) }
-    if ($Full) { $prelandArgs += '-Full' }
-    if ($All) { $prelandArgs += '-All' }
-    if ($KeepGoing) { $prelandArgs += '-KeepGoing' }
-    if ($Force) { $prelandArgs += '-Force' }
-    # Under the wrapper (PANGLOSS_ADMITTED) the outer process saves the report; here, with no outer, this process does.
-    $keepReport = $env:PANGLOSS_ADMITTED -ne '1'
-    # Gate builds never use incremental state.
-    $env:CARGO_INCREMENTAL = '0'
-    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'preland.ps1') @prelandArgs 2>&1 | ForEach-Object { Write-Host "$_"; if ($keepReport) { $prelandLines.Add("$_") } }
-    $prelandCode = $LASTEXITCODE
-    Save-PgRunReceipt -ExitCode $prelandCode
-    $prelandEndKey = Get-PrelandReceiptKey -RepoRoot (Get-RepoRoot) -Base $Base -Full:$Full -All:$All -Environment $prelandEnvironment
-    $prelandWhy = Complete-PrelandReceipt -StartKey $prelandKey -EndKey $prelandEndKey -ExitCode $prelandCode
-    if ($prelandWhy) { Write-Host "[pg] $prelandWhy" -ForegroundColor Yellow }
-    if ($keepReport) {
-        $prelandReport = Save-PrelandReport -Lines $prelandLines -ExitCode $prelandCode -Head $prelandHead -Command $prelandCommand
-        Write-Host (Get-PrelandFinalLine -ExitCode $prelandCode -Lines $prelandLines -ReportPath $prelandReport) -ForegroundColor $(if ($prelandCode -eq 0) { 'Green' } else { 'Red' })
-    }
-    exit $prelandCode
 }
 
 # The thin-LTO profile rust/Cargo.toml declares as `[profile.pg-test-opt]`; see that file's comment for why.
@@ -1159,6 +1083,7 @@ if ($Mode -in @('quick', 'test', 'corpus-test', 'conformance-test')) {
             $cargoArgs = @(Get-ClippyInvocation -Package $Package -DebugProfile:$DebugProfile -TestTarget $TestTarget -ExtraArgs $ExtraArgs)
             # CI's lint job runs a second clippy over the foma/cascade/screen crates with their features; an un-narrowed check runs it too.
             if (-not $Package -and -not $TestTarget -and -not $ExtraArgs) { $ciLintArgs = @(Get-CiFeatureClippyInvocation -DebugProfile:$DebugProfile) }
+            $guardArgs = @((Get-CargoTestInvocation -Mode test -UseNextest:([bool](Get-Command cargo-nextest -ErrorAction SilentlyContinue)) -DebugProfile:$DebugProfile -TestThreads $TestThreads -Package 'pg-repo-guards').CargoArgs)
         }
         'build' {
             $cargoArgs += 'build'
@@ -1234,7 +1159,7 @@ if ($warmHit) {
     $freshTree = $true
     $lintArgs = $null
 } elseif ($IsLinux -and -not $inCi -and $Mode -in @('check', 'quick', 'test') -and -not $HygieneBootstrap -and (Get-Command stile -ErrorAction SilentlyContinue)) {
-    $probeCommands = if ($Mode -eq 'check') { if ($ciLintArgs) { @(,$cargoArgs; ,$ciLintArgs) } else { @(,$cargoArgs) } } elseif ($lintArgs) { @(,$lintArgs; ,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) } else { @(,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) }
+    $probeCommands = if ($Mode -eq 'check') { @(,$cargoArgs; if ($ciLintArgs) { ,$ciLintArgs }; ,@(Get-CompileOnlyArgs -CargoArgs $guardArgs)) } elseif ($lintArgs) { @(,$lintArgs; ,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) } else { @(,@(Get-CompileOnlyArgs -CargoArgs $cargoArgs)) }
     $freshTree = Test-FreshBuildTree -Commands $probeCommands -WorkingDirectory $rustRoot
     if ($freshTree) { $lintArgs = $null; Save-PgWarmStamp -ExitCodes @(0) }
 }
@@ -1476,6 +1401,24 @@ try {
             }
         }
     }
+    if ($Mode -eq 'check' -and $code -eq 0) {
+        # These guards read docs and skills, which no compile step sees, so every check runs them.
+        $entered = Enter-PgRunTempRoot -UseSccache:$usedSccache
+        $previousTmpDir = $entered.PreviousTmpDir
+        $runTempRoot = $entered.Root
+        if ($entered.Blocker) {
+            Write-Host "[pg] $($entered.Blocker.Message)" -ForegroundColor Red
+            $code = $entered.Blocker.Code
+        } else {
+            if ($entered.InRam) { $capGuard = Start-PgTmpCapGuard -Root $runTempRoot }
+            Write-Host "[pg] repository guards: cargo $($guardArgs -join ' ')" -ForegroundColor Cyan
+            $guardInvoke = @{ Exe = 'cargo'; CmdArgs = $guardArgs; WorkingDirectory = $rustRoot; Priority = $Priority }
+            if ($null -ne $linuxHostProof) { $guardInvoke['HostCgroupProof'] = $linuxHostProof }
+            $guardClock = [Diagnostics.Stopwatch]::StartNew()
+            $code = Invoke-ManagedProcess @guardInvoke
+            Write-Host "[pg] repository guards: $([math]::Round($guardClock.Elapsed.TotalSeconds, 1))s, exit $code" -ForegroundColor $(if ($code -eq 0) { 'Green' } else { 'Red' })
+        }
+    }
 } finally {
     $capState = Stop-PgTmpCapGuard $capGuard
     if ($capState -and $capState.Exceeded) {
@@ -1490,13 +1433,18 @@ try {
         $ramNote = if ($capState) { "; temp root peak $(Format-PgBytes $capState.Peak) in RAM, cap $(Format-PgBytes $capState.Cap)" } else { '' }
         Write-Host "[pg] test phase wrote $(Format-PgBytes $written) to disk from pg.ps1 and its child processes; not counted: the sccache server's compiles and cache writes, filesystem metadata, writes after this line$ramNote" -ForegroundColor DarkGray
         if ($writes) {
-            Write-Host "[pg] test processes wrote $(Format-PgBytes $writes.Total) to disk" -ForegroundColor DarkGray
-            if ($writes.Total -gt $script:PgDiskWriteWarnBytes) {
-                Write-Host "[pg] WARNING: that is over $(Format-PgBytes $script:PgDiskWriteWarnBytes). Largest: $(($writes.Top | ForEach-Object { "$($_.Test) $(Format-PgBytes $_.Bytes)" }) -join '; ')" -ForegroundColor Yellow
+            $script:PgTestWriteBytes = $writes.Total
+            if ($writes.Total -gt $script:PgDiskWriteLimitBytes) {
+                Write-Host "[pg] WARNING: test processes wrote $(Format-PgBytes $writes.Total) to disk, over the $(Format-PgBytes $script:PgDiskWriteLimitBytes) limit. Largest: $(($writes.Top | ForEach-Object { "$($_.Test) $(Format-PgBytes $_.Bytes)" }) -join '; ')" -ForegroundColor Yellow
+            } else {
+                Write-Host "[pg] test processes wrote $(Format-PgBytes $writes.Total) to disk" -ForegroundColor DarkGray
             }
         }
     }
-    $code = Resolve-PgTestExitCode -Code $code -CapState $capState -Writes $writes -Strict ($env:PANGLOSS_TEST_DISK_STRICT -eq '1')
+    if ($code -eq 0 -and -not $writes -and -not $CompileOnly -and $Mode -in @('quick', 'test', 'corpus-test', 'conformance-test')) {
+        Write-Host "[pg] the tests' disk writes were not measured, so the $(Format-PgBytes $script:PgDiskWriteLimitBytes) limit was not checked (no RAM temp root here, or a cargo target runner is already set)." -ForegroundColor Yellow
+    }
+    $code = Resolve-PgTestExitCode -Code $code -CapState $capState
     Remove-PgRunTempRoot -Root $runTempRoot -PreviousTmpDir $previousTmpDir
     if ($HygieneBootstrap) { $env:PANGLOSS_HYGIENE_BUILD_FINGERPRINT = $hygienePreviousStamp }
     Exit-ResourceSlot -Slot $sem

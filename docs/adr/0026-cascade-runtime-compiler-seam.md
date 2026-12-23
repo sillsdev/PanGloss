@@ -109,8 +109,7 @@ on `wasm32-unknown-unknown` includes `pg-cascade` and never reaches `pg-foma`, `
 
 With the runtime/compiler seam enforced directly between `pg-cascade` and `pg-foma`,
 `pg-foma-runtime` served no independent layer. PR #1502 (`0c6b9533b6`) retired the crate, moved
-`cascade_analyzer` and `pin_confirm` into `pg-foma`, and removed it from the workspace, CI workflows,
-and `preland.ps1`.
+`cascade_analyzer` and `pin_confirm` into `pg-foma`, and removed it from the workspace, and CI workflows.
 
 ### 4. Soundness invariants ([ADR 0017](0017-screen-never-loses-an-hc-reading.md))
 

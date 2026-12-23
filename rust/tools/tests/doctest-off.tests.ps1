@@ -4,7 +4,6 @@
   run. This fails such a package as soon as it gains one.
 #>
 . "$PSScriptRoot\_test-harness.ps1"
-. "$PSScriptRoot\..\preland.ps1"
 
 function ConvertTo-DocLines {
     <# .DESCRIPTION Rewrites block doc comments and literal #[doc = "..."] strings as /// lines, so one reader covers all of them. #>
@@ -88,9 +87,6 @@ Test-Case 'no library with doctest = false has a runnable doc example' {
     $crates = Join-Path $PSScriptRoot "../../$folder"
     $off = @(Get-ChildItem -LiteralPath $crates -Directory | Where-Object { (Test-Path (Join-Path $_.FullName 'Cargo.toml')) -and (Test-DoctestOff (Join-Path $_.FullName 'Cargo.toml')) })
     Assert-True ($off.Name -contains 'pg-ffi') 'the manifest setting is read'
-    foreach ($crate in $off) {
-        Assert-True (Test-PrelandPathTrigger -ChangedPaths @("rust/crates/$($crate.Name)/src/lib.rs") -Roots $script:PrelandDoctestOffRoots) "add rust/crates/$($crate.Name)/src/ to PrelandDoctestOffRoots, or a change there does not run this"
-    }
     $found = foreach ($crate in $off) {
         foreach ($file in Get-ChildItem -LiteralPath (Join-Path $crate.FullName 'src') -Recurse -Filter '*.rs') {
             Get-RunnableDocExamples -Lines ([IO.File]::ReadAllLines($file.FullName)) | ForEach-Object { "$($crate.Name)/$($file.Name):$_" }

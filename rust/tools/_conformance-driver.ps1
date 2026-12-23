@@ -62,7 +62,7 @@ function Invoke-ConformanceDriverPublish {
 }
 
 function New-CachedConformanceDriver {
-    param([string]$PinCommit, [string[]]$Sources, [int]$Jobs = 4)
+    param([string]$PinCommit, [string[]]$Sources)
     $cache = Join-Path (Get-ConformanceDriverCacheRoot) $PinCommit
     $temp = $null
     $stage = $null
@@ -100,7 +100,7 @@ function New-CachedConformanceDriver {
         & git -C $source archive --format=zip "--output=$archive" $PinCommit 2>&1 | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "git archive failed for $source at $PinCommit" }
         [IO.Compression.ZipFile]::ExtractToDirectory($archive, $temp)
-        Invoke-ConformanceDriverPublish -Project (Join-Path $temp $project) -Output $stage -Jobs $Jobs
+        Invoke-ConformanceDriverPublish -Project (Join-Path $temp $project) -Output $stage -Jobs 4
         $driver = @(Get-ConformanceDriverFileNames | Where-Object { Test-Path -LiteralPath (Join-Path $stage $_) -PathType Leaf })
         if ($driver.Count -eq 0) { throw "dotnet publish produced no conformance apphost in $stage" }
         @{ Pin = $PinCommit; SourceTree = $tree; Overrides = Get-ConformanceDriverOverridesHash; Platform = [Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier } |

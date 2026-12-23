@@ -10,7 +10,7 @@ suite disagree.
 | Path | Repository | What reads it | Fetched by |
 |---|---|---|---|
 | `conformance/` | `sillsdev/fieldworks-parser-conformance`, a `git clone --filter=blob:none` at the commit `conformance.commit` names; gitignored, not a submodule | every fixture gate, `pg-conformance-fixtures`, `typology_speedup`, the xample projector, the C# driver's `--fixtures` | `pg.ps1` (before Cargo starts), `rust/tools/conformance.ps1`, the `conformance-suite` CI action |
-| `machine` | `sillsdev/machine`, a submodule pinned to `f7103601` (tag `fpc-ref-f7103601`) | `run-conformance.sh` builds the driver from its source; preland uses a validated pin cache, a clean pin-matched worktree binary, or publishes a temporary Git export (`Find-PinMatchedConformanceDriver`) | CI (`submodules: true`) or a local clone supplies source; preland never writes to registered Machine checkouts |
+| `machine` | `sillsdev/machine`, a submodule pinned to `f7103601` (tag `fpc-ref-f7103601`) | `run-conformance.sh` builds the driver from its source; `oracle-conformance.ps1` uses a validated pin cache, a clean pin-matched worktree binary, or publishes a temporary Git export (`Find-PinMatchedConformanceDriver`) | CI (`submodules: true`) or a local clone supplies source; it never writes to registered Machine checkouts |
 
 The suite used to live inside `machine` at `machine/conformance/`, which is why PanGloss's first
 submodule had to be initialized *sparsely*: a full `machine` checkout is 41MB of C# source that nothing
@@ -35,7 +35,7 @@ If the new pin has a `reference-defect` row PanGloss does not yet answer as inte
 
 ## Pin-matched C# driver discovery
 
-Preland discovers the C# driver in a pin-keyed cache outside worktree `bin/obj`:
+`oracle-conformance.ps1` discovers the C# driver in a pin-keyed cache outside worktree `bin/obj`:
 `$XDG_CACHE_HOME/pangloss/hc-conformance/<pin>` (default `~/.cache/pangloss/hc-conformance/<pin>`)
 or `%LOCALAPPDATA%/PanGloss/hc-conformance/<pin>` on Windows. Override the root with
 `PANGLOSS_CONFORMANCE_DRIVER_CACHE`. Cache metadata must match the Machine pin, Git source-tree
@@ -43,8 +43,7 @@ hash, and host runtime. Legacy clean, pin-matched worktree binaries remain accep
 the local `machine` submodule. On a miss, a clean Machine repository containing the pin supplies
 a temporary `git archive` export; `dotnet publish` builds there under a shared build slot and
 publishes the complete driver into the cache. No registered Machine checkout is written.
-The .NET SDK and restored package access are required on a cold miss. `-Jobs` flows through
-preland to its child checks and the driver publish (four jobs by default for the driver).
+The .NET SDK and restored package access are required on a cold miss.
 
 ## `Sync-ConformanceSuite`: never clone or update `conformance/` by hand
 
@@ -54,8 +53,8 @@ regression in whatever change the worktree was created for. The function returns
 
 - `override`: `HC_CONFORMANCE_SUITE=<path>` is set. That directory (it must hold `constructs.txt`) is
   used as is and the pin is not checked. Rust (`suite_root()`), `run-conformance.sh`,
-  `oracle-conformance.ps1`, the xample projector and the agent-doc gate all honour it. Preland refuses to
-  run with it set, because the fixtures are then not the ones CI tests.
+  `oracle-conformance.ps1`, the xample projector and the agent-doc gate all honour it. A run
+  with it set does not test the fixtures CI tests.
 - `already-present`: `conformance/` is a clone whose `HEAD` is the pin. One local `rev-parse`; no
   network, no git writes.
 - `cloned`: `conformance/` was absent. It ran `git clone --filter=blob:none --no-checkout` into
@@ -118,7 +117,7 @@ the `conformance/` path prefix the v1 manifest carried.
 The C# driver at the previous oracle pin (`aab4c598`) had a `WordsYamlLoader` that allowed `claimed_cells`
 and no `claims`, so every path that ran the driver over the real suite stopped on the first file. The
 current pin, descended from `4d9b454d`, accepts `claims` (and requires a `note` per word and a `rules` list per parse), so
-`run-conformance.sh`, the `build + test` job's conformance step in `rust-gates.yml`, `preland.ps1`'s conformance check and
+`run-conformance.sh`, the `build + test` job's conformance step in `rust-gates.yml` and
 `oracle-conformance.ps1 -Scope all` run over the real suite. PanGloss passes only `--fixtures` to the
 driver, never the manifest flags, so the v2 manifest is not a second break.
 PanGloss's own Rust loader (`pg-conformance-fixtures`) reads `claims`.
