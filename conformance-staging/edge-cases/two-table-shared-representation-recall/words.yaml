@@ -9,7 +9,7 @@
 # half of the signature as empty here, not "y". Per this repo's oracle hierarchy (CLAUDE.md), hc.dll
 # is ground truth: `words.yaml` now records "ROOT1|", and the Rust-side fix that produced "ROOT1|y"
 # is itself a divergence from the founding oracle -- see
-# `rust/crates/pg-parse/tests/conformance_fixtures_gate.rs` for whether HC-Rust reproduces "ROOT1|".
+# `rust/crates/pg-conformance-fixtures/tests/conformance_fixtures_gate.rs` for whether HC-Rust reproduces "ROOT1|".
 
 language: TwoTableSharedRepresentationRecall
 inspired_by: ["synthetic bistratal shared-representation recall probe (not modeling any real language)"]

@@ -12,7 +12,7 @@ Run the shared in-process replay through managed tooling:
 
 ```powershell
 pwsh -NoProfile -File rust/tools/pg.ps1 -Mode test -Package pg-conformance-fixtures
-pwsh -NoProfile -File rust/tools/pg.ps1 -Mode conformance-test -Scope all -Package pg-parse -TestTarget parse -Filter all_discovered_fixtures_match_oracle
+pwsh -NoProfile -File rust/tools/pg.ps1 -Mode conformance-test -Scope all -Filter all_discovered_fixtures_match_oracle
 ```
 
 For the Machine harness's external-adapter path, build the adapter:

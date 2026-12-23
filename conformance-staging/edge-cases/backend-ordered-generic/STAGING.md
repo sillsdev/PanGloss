@@ -35,7 +35,7 @@ assertion (ordered rules, metathesis, copying, multiple strata) and oracle parit
 Verification:
 
 - `cargo test -p pg-foma --test backend_promoted_fixtures`
-- `cargo test -p pg-parse --test conformance_fixtures_gate`
+- `cargo test -p pg-conformance-fixtures --test all`
 
 (Both must now go through the managed entry point — `rust/tools/pg.ps1 -Mode test` — per the repo's
 own `CLAUDE.md`; bare cargo is prohibited in agent workflows.)

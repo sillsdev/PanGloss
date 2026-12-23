@@ -21,7 +21,7 @@ the fixtures still lacking the line and may only shrink.
 | `filter-passes/` | **no** | One fixture per planned candidate-filter pass; see below. |
 
 `discover` walks only `edge-cases` and `languages`, so `filter-passes/**` is **not** replayed by
-`pg-parse`'s `conformance_fixtures_gate`. It is replayed instead by
+`pg-conformance-fixtures`' `conformance_fixtures_gate`. It is replayed instead by
 `rust/crates/pg-foma/tests/candidate_filter_fixture_weight.rs`, which uses the same
 `pg_conformance_fixtures` parsing and oracle-replay helpers over a `FixtureRef` it builds itself.
 

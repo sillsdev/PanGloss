@@ -1,12 +1,13 @@
 //! Replays discovered upstream and staged conformance fixtures against HC-Rust.
 
 use pg_conformance_fixtures::{
-    all_staged_fixtures, assert_matches_oracle, discover, divergence_doc_row_violations,
-    divergence_docs, graduation_guard_violations, known_divergences_path, pangloss_expectation_for,
-    pangloss_expectation_violations, parse_pangloss_expectations, parse_upstream_baseline,
-    replay_against_oracle, replay_fixture_runs, require_fixture, rows_for_case, staging_root,
-    staging_upstream_violations, suite_reference_defect_rows, ungraded_reference_defect_rows, Root,
-    WordsYaml,
+    all_staged_fixtures, assert_matches_oracle, claimed_scope, discover,
+    divergence_doc_row_violations, divergence_docs, graduation_guard_violations,
+    known_divergences_path, pangloss_expectation_for, pangloss_expectation_violations,
+    parse_pangloss_expectations, parse_upstream_baseline, replay_against_oracle,
+    replay_fixture_runs, require_fixture, rows_for_case, staging_root, staging_upstream_violations,
+    suite_reference_defect_rows, suite_root, ungraded_reference_defect_rows, ConformanceScope,
+    Root, WordsYaml,
 };
 use pg_parse::Morpher;
 
@@ -315,6 +316,30 @@ quantified_alpha_fixture!(
     "nullable-disagree-bounded-ltr-left",
     568
 );
+
+/// A grade means something only against the suite `conformance.commit` names; a stale checkout grades other fixtures. A suite given by `SUITE_ENV` is not pinned.
+#[test]
+fn the_conformance_suite_is_at_its_pinned_commit() {
+    let own_suite =
+        std::env::var_os(pg_conformance_fixtures::SUITE_ENV).is_some_and(|v| !v.is_empty());
+    if own_suite || claimed_scope() == ConformanceScope::Local {
+        return;
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let pinned =
+        std::fs::read_to_string(root.join("conformance.commit")).expect("conformance.commit");
+    let head = std::process::Command::new("git")
+        .arg("-C")
+        .arg(suite_root())
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .expect("git runs");
+    assert_eq!(
+        String::from_utf8_lossy(&head.stdout).trim(),
+        pinned.trim(),
+        "conformance/ is not at the pinned commit; run `pwsh rust/tools/conformance.ps1`"
+    );
+}
 
 /// Fails if the same `(category, name)` fixture identity exists under both roots, enforcing that a fixture accepted upstream has its staged copy deleted in the same change.
 #[test]
