@@ -23,6 +23,7 @@ pub enum GrammarHealthCode {
     StoredAnalysisExtraReading,
     ShadowedAlternate,
     LooseDeletion,
+    DeletionTailFilter,
     FstPatternRootShape,
     FstCircumfixNoRoute,
     FstReduplicationNoRoute,
@@ -47,6 +48,7 @@ impl GrammarHealthCode {
         Self::StoredAnalysisExtraReading,
         Self::ShadowedAlternate,
         Self::LooseDeletion,
+        Self::DeletionTailFilter,
         Self::FstPatternRootShape,
         Self::FstCircumfixNoRoute,
         Self::FstReduplicationNoRoute,
@@ -72,6 +74,7 @@ impl GrammarHealthCode {
             Self::StoredAnalysisExtraReading => "grammar.stored-analysis.extra-reading",
             Self::ShadowedAlternate => "grammar.allomorph.shadowed",
             Self::LooseDeletion => "grammar.rule.loose-deletion",
+            Self::DeletionTailFilter => "grammar.rule.deletion-tail-filter",
             Self::FstPatternRootShape => "fst.pattern-root-shape",
             Self::FstCircumfixNoRoute => "fst.circumfix-no-route",
             Self::FstReduplicationNoRoute => "fst.reduplication-no-route",
@@ -97,7 +100,7 @@ impl GrammarHealthCode {
             Self::DuplicateFeatureBundle | Self::ProvisionalPhonemeFeatures
             | Self::StoredAnalysisNoLongerParses | Self::StoredAnalysisIncomplete
             | Self::StoredAnalysisBudgetReached | Self::StoredAnalysisExtraReading
-            | Self::ShadowedAlternate | Self::LooseDeletion
+            | Self::ShadowedAlternate | Self::LooseDeletion | Self::DeletionTailFilter
             | Self::ImportWarning(_) => None,
         }
     }
@@ -222,6 +225,12 @@ fn check_diagnostic_metadata(code: &GrammarHealthCode) -> Option<CheckDiagnostic
             "In Grammar > Phonological Rules, open the named rule. If it should delete only the second half of a geminate, write one right-hand side per segment (for example k \u{2192} \u{2205} / k __), or give the segments phonological features and bind the input and its neighbour with the same variable. If the wide deletion is intended, narrow the input class or the environment.",
             vec![place("PhonologicalRuleEdit", "Environment")], PARSER_HELP,
         ),
+        GrammarHealthCode::DeletionTailFilter => (
+            "Deletion filter", Info,
+            "When PanGloss analyses a word it must undo every deletion rule. For a rule that deletes a segment found only in suffixes, it can restore the segment only where the rest of the word can follow it, which saves work and changes no reading. The description says which rules this applies to, or which condition stops it: an affix, root, compound or earlier rule that the test does not follow, a rule that takes several segments at once, a root or prefix that holds the segment, two deleted segments that can stand in the same place, a rule that turns another segment into a deleted one, a rule that looks across a repeated part holding segments it changes, or a test over its size limit. A supplied root holding such a segment switches the filter off for that session.",
+            "No FieldWorks correction is needed: readings are the same either way. Change the grammar only if the description of a rule or affix shows that it does not do what you meant.",
+            vec![], PARSER_HELP,
+        ),
         GrammarHealthCode::FstPatternRootShape => (
             "Pattern root has no FST route", Warning,
             "The lexical pattern root is retained in the Grammar but its complete spelling set has no supported FST route.",
@@ -327,6 +336,7 @@ impl<'de> serde::Deserialize<'de> for GrammarHealthCode {
             "grammar.stored-analysis.extra-reading" => Self::StoredAnalysisExtraReading,
             "grammar.allomorph.shadowed" => Self::ShadowedAlternate,
             "grammar.rule.loose-deletion" => Self::LooseDeletion,
+            "grammar.rule.deletion-tail-filter" => Self::DeletionTailFilter,
             "fst.pattern-root-shape" => Self::FstPatternRootShape,
             "fst.circumfix-no-route" => Self::FstCircumfixNoRoute,
             "fst.reduplication-no-route" => Self::FstReduplicationNoRoute,

@@ -62,6 +62,7 @@ The plain screen is far past the owner's target of ten times cheaper than a pars
 | screen-first-batch | in-progress (#1553, `batch --screen-first`, opt-in; measured: user CPU on 5,000 words down 43% on sme, 18% on tam, 8% on swh; Linux, provisional) | a full parse of words the grammar cannot parse | PanGloss #1553 | [entry](#screen-first-batch) |
 | query-one-pass-marks | idea (the read-out exists, #1437; its cost on real grammars is not measured) | one marked chain per query and word in `screen --query` | PanGloss #739 | [entry](#query-one-pass-marks) |
 | screen-guided-parse | measured (by deletion on 36 words per grammar, a third of them from the slowest 2%: median parse cost down 1.80x on sme, 2.10x with compounding rules, 1.54x on tam, 1.44x on swh, read-out cost not included; not built) | rules tried on every form though no reading of the word can use them | PanGloss #1556 (gate: PanGloss #762) | [entry](#screen-guided-parse) |
+| deletion-tail-filter | in-progress (PanGloss #1672: North Sámi counted steps -86.6% on 420 words, readings unchanged; off where its load-time condition fails) | a deleted segment restored in places the rest of the word can never follow | PanGloss #1556 | [entry](#deletion-tail-filter) |
 | screen-fused-last-layer | landed (#1184, merged 2026-12-11) | the pre-image of the layer next to the top, built for every word | PR #1184 | [list](#landed-screen-work-2026-12) |
 | screen-identity-early-yes | landed (#1223, merged 2026-12-12) | passes run after a `yes` is already certain (Amharic) | PanGloss #1137 | [list](#landed-screen-work-2026-12) |
 | query-shared-tables | landed (#1475, merged 2026-12-18) | plain tables rebuilt for every query | PanGloss #739 | [list](#landed-screen-work-2026-12) |
@@ -347,6 +348,18 @@ Fields: Status; Blowup; Mechanism; Where; Gain; Parity; Memo/cache; Prior art; I
 - **Prior art:** forward-backward computation of arc posteriors on lattices, with "possible or not" in place of a probability. No published measurement of it on a cascade of transducers was found.
 - **Issues:** PanGloss #1555. It replaces the remaining ideas of PanGloss #739 (closed).
 - **Next step:** experiment 1 of [Next to optimize](#next-to-optimize-2026-12-21).
+
+### deletion-tail-filter
+- **Status:** in-progress (PanGloss #1672).
+- **Blowup it targets:** undoing a deletion restores the segment as an optional node at every place its environment allows, and each one multiplies the forms the rest of the analysis works through.
+- **Mechanism:** at load, read the suffixes that may follow each gap as a right-to-left automaton, and restore the segment only where some suffix sequence can come after it. A load-time condition switches the filter off for a grammar where two filtered segments can meet in one gap, a rule makes a filtered or environment-free deleted segment, or a rule looks across a repeated part holding segments it changes; `grammar.rule.deletion-tail-filter` reports which.
+- **Where in PanGloss:** `rust/crates/pg-rules/src/rewrite/deletion_tail.rs`. In C#: nothing to match.
+- **Expected gain:** measured with `batch --work-columns`, filter on against off: North Sámi -86.6% work steps (420 words, 270 with readings), Icelandic -29.0% (1,500 words); no change on Tamil, Swahili, Cebuano and Turkish, where it does not act (100 words each); no reading changed. Two conformance fixtures cost 1.7% and 6.8% more steps.
+- **Parity risk:** it can lose readings that the search without it finds only by restoring a segment where nothing needs it; the two shapes known to do so switch it off. Gates: `rust/crates/pg-parse/tests/deletion_tails.rs` against forward generation, and the conformance fixtures on against off.
+- **Memo/cache?** no.
+- **Prior art:** none found.
+- **Issues:** PanGloss #1556.
+- **Next step:** instruction counts and the random-grammar fuzzer against generation.
 
 ### screen-guided-parse
 - **Status:** measured (2026-12-21; by deletion on existing binaries, not built).

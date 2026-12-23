@@ -194,6 +194,7 @@ fn every_catalog_kind_delivers_advice_or_has_a_documented_correction_limit() {
         ("hc-partial-reason-unspecified", "A partial morpheme without a recorded cause identifies no specific missing FieldWorks field."),
         ("grammar.stored-analysis.incomplete", "An unfinished comparison shows no source defect; the stored analyses may still parse."),
         ("grammar.stored-analysis.budget-reached", "A bounded default run shows no source defect; the remedy is a full comparison, not an edit."),
+        ("grammar.rule.deletion-tail-filter", "The finding reports an optimisation's state; readings are the same either way, so no source field is wrong."),
     ];
     let verified_menu_destinations = [
         "File > Restore a Project...",
@@ -306,7 +307,7 @@ fn group_names_describe_their_codes() {
 
 #[test]
 fn every_code_variant_occurs_once_in_all() {
-    assert_eq!(GrammarHealthCode::ALL.len(), 18);
+    assert_eq!(GrammarHealthCode::ALL.len(), 19);
     for code in [
         GrammarHealthCode::UndeclaredSegment,
         GrammarHealthCode::DuplicateFeatureBundle,
@@ -321,6 +322,7 @@ fn every_code_variant_occurs_once_in_all() {
         GrammarHealthCode::StoredAnalysisExtraReading,
         GrammarHealthCode::ShadowedAlternate,
         GrammarHealthCode::LooseDeletion,
+        GrammarHealthCode::DeletionTailFilter,
         GrammarHealthCode::FstPatternRootShape,
         GrammarHealthCode::FstCircumfixNoRoute,
         GrammarHealthCode::FstReduplicationNoRoute,

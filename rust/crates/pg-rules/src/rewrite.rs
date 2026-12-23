@@ -24,11 +24,13 @@ pub mod agreement;
 pub mod analysis;
 pub mod analysis_narrowing;
 pub mod deletion_star;
+pub mod deletion_tail;
 pub mod env;
 pub mod gating;
 pub mod joint_deletion;
 pub mod mut_shape;
 pub mod prule_cache;
+mod suffix_order;
 pub mod synthesis;
 
 // Mutable working shape — C# `Shape` plus the Optional/Deleted/Dirty flags `pg_shape` omits.

@@ -34,6 +34,7 @@ use std::fs;
 use std::path::Path;
 
 use pg_grammar::grammar_health::check_grammar_health_diagnostics;
+use pg_grammar::grammar_health::code::GrammarHealthCode;
 use pg_grammar::grammar_health::diagnostic::GrammarHealthDiagnostic;
 use pg_grammar::grammar_health::link::{FieldWorksProject, FieldWorksProjectSource};
 use pg_grammar::grammar_health::render::{render_json, render_log};
@@ -206,12 +207,26 @@ pub(crate) fn run_checks(
         checks.coverage,
     );
     diagnostics.extend(compared.diagnostics);
+    diagnostics.extend(deletion_tail_diagnostic(
+        pg_rules::cache::RuleCache::build(grammar).deletion_tail_report(),
+    ));
     diagnostics.extend(load_diagnostics(warnings));
     Ok(CheckRun {
         diagnostics,
         shadowed_report,
         stored_words: compared.words,
     })
+}
+
+/// Whether the parser's deletion filter acts on this grammar, for a grammar with a deletion rule.
+pub(crate) fn deletion_tail_diagnostic(
+    report: &pg_rules::cache::DeletionTailReport,
+) -> Option<GrammarHealthDiagnostic> {
+    Some(GrammarHealthDiagnostic::from_check(
+        GrammarHealthCode::DeletionTailFilter,
+        report.message()?,
+        Vec::new(),
+    ))
 }
 
 /// One note line on stderr, the echo of a note the command also carries in its answer.

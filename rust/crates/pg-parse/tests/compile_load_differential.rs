@@ -3,7 +3,6 @@
 
 use pg_grammar::compile::test_support::compile_grammar;
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -14,88 +13,6 @@ use pg_grammar_model::model::{
 };
 use pg_grammar_model::nfd::nfd;
 use pg_parse::{Morpher, ParseOptions, WordAnalysis};
-
-/// The hand-written grammar.xml inserts an affix without the `+` that `compile`, like `HCLoader`, puts beside it.
-const BOUNDARY: &str = "grammar.xml omits the affix boundary `+`";
-
-/// `(project, kind)` to the cause of a disagreement still open. A `boundaries` or `gloss-case` row hides no other difference: a word differing in more counts as `readings`.
-const KNOWN_DISAGREEMENTS: &[(&str, &str, &str)] = &[
-    (
-        "machine:edge-cases/adhoc-prohibition-affix-environment-copies/fieldworks",
-        "boundaries:6-words",
-        BOUNDARY,
-    ),
-    (
-        "machine:edge-cases/adhoc-prohibition-variant-enclitic-first/fieldworks",
-        "boundaries:6-words",
-        BOUNDARY,
-    ),
-    (
-        "machine:edge-cases/adhoc-prohibition-variant-msa-copies/fieldworks",
-        "boundaries:4-words",
-        BOUNDARY,
-    ),
-    (
-        "machine:edge-cases/adhoc-prohibition-whynot/fieldworks",
-        "boundaries:1-words",
-        BOUNDARY,
-    ),
-    (
-        "machine:edge-cases/allomorph-prohibition-merged-alternatives/fieldworks",
-        "boundaries:2-words",
-        BOUNDARY,
-    ),
-    (
-        "machine:edge-cases/deep-optional-affix-nesting/fieldworks",
-        "boundaries:2-words",
-        BOUNDARY,
-    ),
-    (
-        "machine:edge-cases/diacritic-segments/fieldworks",
-        "boundaries:6-words",
-        BOUNDARY,
-    ),
-    (
-        "machine:edge-cases/merge-subrules-pos-template/fieldworks",
-        "boundaries:3-words",
-        BOUNDARY,
-    ),
-    (
-        "machine:edge-cases/pattern-root-required-environment/fieldworks",
-        "boundaries:2-words",
-        BOUNDARY,
-    ),
-    (
-        "machine:edge-cases/standalone-combining-mark/fieldworks",
-        "boundaries:2-words",
-        BOUNDARY,
-    ),
-    (
-        "machine:edge-cases/template-category-sharing/fieldworks",
-        "boundaries:2-words",
-        BOUNDARY,
-    ),
-    (
-        "machine:edge-cases/underspecified-phoneme-cells-bundles/fieldworks",
-        "boundaries:1-words",
-        BOUNDARY,
-    ),
-    (
-        "machine:languages/suffixing-evidential-adjacency-chain/fieldworks",
-        "boundaries:25-words",
-        BOUNDARY,
-    ),
-    (
-        "staging:edge-cases/do-not-use-for-parsing-flag-ignored/fieldworks",
-        "boundaries:1-words",
-        BOUNDARY,
-    ),
-    (
-        "machine:edge-cases/fw-metathesis-switch-indices/fieldworks",
-        "gloss-case:6-words",
-        "the fixture's grammar.xml writes every gloss in lower case (`r0`, `r1`, `r2`, `a`), its project.fwdata in upper",
-    ),
-];
 
 /// Where the two builders are compared: an HCLoader `grammar.xml` beside the `fwdata` it came from.
 struct Pair {
@@ -267,31 +184,6 @@ fn sorted_classes(surface: &str) -> String {
     out
 }
 
-/// `parsed` without the morpheme boundary `+` in its forms and surfaces.
-fn without_boundaries(parsed: &Parsed) -> Parsed {
-    let mut out = parsed.clone();
-    for reading in &mut out.readings {
-        for (_, form) in &mut reading.morphs {
-            form.retain(|c| c != '+');
-        }
-        reading.surface = reading.surface.replace("+?", "").replace('+', "");
-    }
-    out.readings.sort();
-    out
-}
-
-/// `parsed` with every gloss in lower case.
-fn without_gloss_case(parsed: &Parsed) -> Parsed {
-    let mut out = parsed.clone();
-    for reading in &mut out.readings {
-        for (gloss, _) in &mut reading.morphs {
-            *gloss = gloss.to_lowercase();
-        }
-    }
-    out.readings.sort();
-    out
-}
-
 fn parses(grammar: &Arc<Grammar>, words: &[String]) -> Vec<Parsed> {
     let morpher = Morpher::new(Arc::clone(grammar), usize::MAX);
     words
@@ -365,7 +257,7 @@ fn disagreements(pair: &Pair) -> Vec<String> {
 
 /// The kinds in which two builders' answers for one word list differ, each with its number of words.
 fn word_disagreements(compiled: &[Parsed], loaded: &[Parsed]) -> Vec<String> {
-    let mut words = [0usize; 6];
+    let mut words = [0usize; 4];
     for (x, y) in compiled.iter().zip(loaded).filter(|(x, y)| x != y) {
         let kind = if x.invalid_shape && !y.invalid_shape {
             0
@@ -373,12 +265,8 @@ fn word_disagreements(compiled: &[Parsed], loaded: &[Parsed]) -> Vec<String> {
             1
         } else if x.capped != y.capped {
             2
-        } else if without_boundaries(x) == without_boundaries(y) {
-            3
-        } else if without_gloss_case(x) == without_gloss_case(y) {
-            4
         } else {
-            5
+            3
         };
         words[kind] += 1;
     }
@@ -386,8 +274,6 @@ fn word_disagreements(compiled: &[Parsed], loaded: &[Parsed]) -> Vec<String> {
         "compile-cannot-segment",
         "parse-count",
         "capped",
-        "boundaries",
-        "gloss-case",
         "readings",
     ]
     .iter()
@@ -428,17 +314,6 @@ fn a_changed_reading_is_reported_though_the_count_is_the_same() {
         change(&mut changed.readings[0]);
         assert_eq!(report(changed), ["readings:1-words"]);
     }
-    let mut bounded = base.clone();
-    bounded.readings[0].morphs[1].1 = "+ta".into();
-    bounded.readings[0].surface = "pa+?ta".into();
-    assert_eq!(report(bounded.clone()), ["boundaries:1-words"]);
-    bounded.readings[0].morphs[1].0 = "PST".into();
-    assert_eq!(report(bounded), ["readings:1-words"]);
-    let mut recased = base.clone();
-    recased.readings[0].morphs[0].0 = "DOG".into();
-    assert_eq!(report(recased.clone()), ["gloss-case:1-words"]);
-    recased.readings[0].morphs[1].1 = "da".into();
-    assert_eq!(report(recased), ["readings:1-words"]);
     assert_eq!(sorted_classes("a[u(ch)b]?[nk]"), "a[(ch)bu]?[kn]");
     let mut cut = base.clone();
     cut.capped[0] = true;
@@ -453,30 +328,15 @@ fn a_changed_reading_is_reported_though_the_count_is_the_same() {
 
 #[test]
 fn compile_and_load_agree_on_every_fixture_project() {
-    let mut open: BTreeMap<(String, String), String> = KNOWN_DISAGREEMENTS
-        .iter()
-        .map(|(p, k, c)| ((p.to_string(), k.to_string()), c.to_string()))
-        .collect();
     let all = pairs();
     eprintln!("{} fixture projects", all.len());
-    let mut unexpected = Vec::new();
+    let mut found = Vec::new();
     for pair in &all {
         for kind in disagreements(pair) {
-            if open.remove(&(pair.label.clone(), kind.clone())).is_none() {
-                unexpected.push(format!("{} {kind}", pair.label));
-            }
+            found.push(format!("{} {kind}", pair.label));
         }
     }
-    assert!(
-        unexpected.is_empty(),
-        "new disagreements:\n{}",
-        unexpected.join("\n")
-    );
-    assert!(
-        open.is_empty(),
-        "stale KNOWN_DISAGREEMENTS (now agree): {:?}",
-        open.keys().collect::<Vec<_>>()
-    );
+    assert!(found.is_empty(), "disagreements:\n{}", found.join("\n"));
 }
 
 /// The lane projects of `grammars-rig/tools/coverage-lanes.json`, read in place from `PANGLOSS_DIFF_LANES`.

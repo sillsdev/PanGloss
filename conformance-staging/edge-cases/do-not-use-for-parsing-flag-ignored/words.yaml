@@ -35,11 +35,11 @@ words:
     note: >-
       Control: the prohibition names the variant allomorph only, so the Verb-only prefix still attaches to the main stem la.
     parses:
-      - signature: "TA+LAV|tala"
+      - signature: "TA+LAV|ta+?la"
         rules: [mrTa]
         exercises: ["MorphemeCoOccurrenceRule/AllomorphCoOccurrenceRule"]
   - word: tali
     note: >-
-      Variant allomorph first: the variant li under its Verb copy is excluded with ta-: no analysis. A loader that dropped the prohibition would parse TA+LAV|tali; one that spread it to the main entry would also lose tala.
+      Variant allomorph first: the variant li under its Verb copy is excluded with ta-: no analysis. A loader that dropped the prohibition would parse TA+LAV|ta+?li; one that spread it to the main entry would also lose tala.
     expect_fail: true
     exercises: ["MorphemeCoOccurrenceRule/AllomorphCoOccurrenceRule"]

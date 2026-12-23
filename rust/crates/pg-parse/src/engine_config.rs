@@ -34,6 +34,8 @@ pub struct EngineSwitches {
     pub early_root_check_from: Option<usize>,
     /// C# `Morpher.PruneDisagreeingCopies` for repeated affix-process copies.
     pub prune_disagreeing_copies: bool,
+    /// Undoing a deletion puts a segment only suffixes hold back only where the rest of the word can follow it; it never changes an analysis.
+    pub deletion_tails: bool,
     /// C# `Morpher.RequiredSlotLookahead`; `None` keeps the parser's own (`On`, or what `HC_RSL=off|shadow|on` names).
     pub required_slot_lookahead: Option<RequiredSlotLookahead>,
 }
@@ -49,6 +51,7 @@ impl EngineSwitches {
             final_template_pruning: true,
             early_root_check_from: Some(EARLY_ROOT_CHECK_WORDS),
             prune_disagreeing_copies: true,
+            deletion_tails: true,
             required_slot_lookahead: None,
         }
     }

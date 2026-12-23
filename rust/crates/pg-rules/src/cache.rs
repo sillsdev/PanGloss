@@ -22,6 +22,7 @@
 //! with zero contention and no thread-count sensitivity.
 //!
 
+pub use crate::rewrite::deletion_tail::{DeletionTailReport, TailOff};
 use pg_fst::Fst;
 use pg_grammar_model::model::{
     AllomorphId, AllomorphOwner, CompoundingRuleDef, Grammar, MRuleId, MetathesisRuleDef,
@@ -180,6 +181,8 @@ pub(crate) enum PruleCacheEntry {
 pub struct RuleCache {
     /// Indexed by `PRuleId.0` (one slot per `g.prules` entry, in order).
     prules: Vec<PruleCacheEntry>,
+    /// Which deletions are undone only where the segment can have stood.
+    deletion_tails: DeletionTailReport,
     /// Indexed by `AllomorphId.0` (root and affix allomorphs share this global id space).
     allomorphs: Vec<AllomorphCache>,
     /// Indexed by `MRuleId.0`; `Some` only for a `MorphRuleDef::Compounding` entry (an `AffixProcess` entry's matchers live in `allomorphs` instead).
@@ -199,12 +202,29 @@ pub struct RuleCache {
 }
 
 impl RuleCache {
+    /// What the deletion-tail filter does for this grammar.
+    pub fn deletion_tail_report(&self) -> &DeletionTailReport {
+        &self.deletion_tails
+    }
+
+    /// Whether roots from outside the grammar, which hold the segments `held`, leave every deletion's tail test true.
+    pub fn deletion_tails_admit(&self, held: &pg_shape::CdBits) -> bool {
+        !self.prules.iter().any(|p| match p {
+            PruleCacheEntry::Rewrite(r) => r
+                .subrules
+                .iter()
+                .filter_map(|s| s.tail.as_ref())
+                .any(|t| t.limits_any(held)),
+            PruleCacheEntry::Metathesis(_) => false,
+        })
+    }
+
     /// Compile every matcher this grammar's rules/allomorphs/environments need, exactly once —
     /// the Rust analog of C#'s `Morpher`/`XmlLanguageLoader` compile pass. See the module doc for
     /// the full per-site rationale.
     pub fn build(g: &Grammar) -> RuleCache {
         let star_facts = rewrite::deletion_star::StarFacts::of(g);
-        let prules = g
+        let mut prules: Vec<PruleCacheEntry> = g
             .prules
             .iter()
             .enumerate()
@@ -222,6 +242,7 @@ impl RuleCache {
                 }
             })
             .collect();
+        let deletion_tails = rewrite::deletion_tail::install(g, &mut prules);
         let allomorphs = g
             .allomorph_owners
             .iter()
@@ -245,6 +266,7 @@ impl RuleCache {
             .collect();
         let mut cache = RuleCache {
             prules,
+            deletion_tails,
             allomorphs,
             compounds,
             templates: Vec::new(),

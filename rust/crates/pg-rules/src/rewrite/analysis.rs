@@ -85,7 +85,7 @@ pub fn analyze_with(
                             let right = compile_env_analysis(g, table_id, sr.right_env.as_ref());
                             if sr.rhs.nodes.is_empty() {
                                 ana_narrow_deletion(
-                                    g, table, rule, sr, &mut ms, &left, &right, bound,
+                                    g, table, rule, sr, &mut ms, &left, &right, bound, None,
                                 )
                             } else {
                                 let lanes = ana_epenthesis_target_lanes(g, table, sr);
@@ -168,6 +168,7 @@ pub fn analyze_with(
 
 /// The cache-aware sibling of `analyze`, used by the real pipeline. See `synthesize_with_mpr_cached`
 /// for the `pid`/`rule` correspondence contract.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn analyze_cached(
     g: &Grammar,
     pid: pg_grammar_model::model::PRuleId,
@@ -176,6 +177,7 @@ pub(crate) fn analyze_cached(
     cache: &crate::cache::RuleCache,
     stats: Option<PRuleStatsCtx>,
     prune: bool,
+    tails: bool,
 ) -> Vec<Shape> {
     if let Some(ctx) = stats {
         ctx.stats
@@ -259,6 +261,7 @@ pub(crate) fn analyze_cached(
                                     &sc.ana_left,
                                     &sc.ana_right,
                                     bound,
+                                    sc.tail.as_deref().filter(|_| tails && bound.is_some()),
                                 )
                             } else {
                                 let names = sc.ana_target_names.as_deref().expect(
@@ -408,7 +411,7 @@ pub fn analyze_traced(
                             let right = compile_env_analysis(g, table_id, sr.right_env.as_ref());
                             if sr.rhs.nodes.is_empty() {
                                 ana_narrow_deletion(
-                                    g, table, rule, sr, &mut ms, &left, &right, bound,
+                                    g, table, rule, sr, &mut ms, &left, &right, bound, None,
                                 )
                             } else {
                                 let lanes = ana_epenthesis_target_lanes(g, table, sr);
@@ -509,9 +512,10 @@ pub fn analyze_cached_traced(
     trace: &dyn TraceSink,
     parent: TraceHandle,
     prune: bool,
+    tails: bool,
 ) -> Vec<Shape> {
     if !trace.is_tracing() {
-        return analyze_cached(g, pid, rule, input, cache, stats, prune);
+        return analyze_cached(g, pid, rule, input, cache, stats, prune, tails);
     }
     if let Some(ctx) = stats {
         ctx.stats
@@ -594,6 +598,7 @@ pub fn analyze_cached_traced(
                                     &sc.ana_left,
                                     &sc.ana_right,
                                     bound,
+                                    sc.tail.as_deref().filter(|_| tails && bound.is_some()),
                                 )
                             } else {
                                 let names = sc.ana_target_names.as_deref().expect(
