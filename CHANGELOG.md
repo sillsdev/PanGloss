@@ -5,6 +5,53 @@ fragment under `changes/unreleased/` (see its README). The prepare step of `rust
 folds the fragments into the new version section, in file-name order, and deletes them. It refuses a
 version with neither fragments, a `## Unreleased` section nor a version section.
 
+## 0.50.0
+
+Released 2026-12-23.
+
+### Breaking and format changes
+
+- `batch --phase-marks` is removed, and `--describe` no longer lists it; a client that passes it must
+  drop it, since `batch` now refuses it as an unknown option (#1623)
+- Releases publish six program files (`pangloss-win-x64.exe`, `pangloss-win-arm64.exe`, `pangloss-linux-x64`, `pangloss-linux-arm64`, `pangloss-osx-x64`, `pangloss-osx-arm64`) and `THIRD_PARTY_NOTICES.md`. Gone: `pangloss-linux-armhf`, `pangloss-alpine-x64`, `pangloss-alpine-arm64`, `pangloss-wasm.tgz`, the duplicate `pangloss.exe` (download `pangloss-win-x64.exe`), and every `.sha256` file (use the asset digest GitHub shows) (#1623)
+- The compound rule options `inflectBeforeCompounding` (FieldWorks LT-22721) and `deriveBeforeCompounding` (our proposal, sillsdev/machine#676) now work (HC XML attributes; snapshot `parserParameters.compoundRuleBeforeCompounding`; both off by default). With one on, the rule's non-head may carry up to two affixes (non-final template slots, or derivational rules), confirmed by forward synthesis; hitting the two-affix bound reports the usual "search capped". The cascade backend refuses such a grammar by rule and option name, and `pangloss screen` answers `undecided` for every word of it, never `no`, so each word needs a full parse. The warning `grammar.compound-rule.before-compounding-not-honoured` is gone: a client that matches that code removes it. A grammar that sets neither option parses as before (#905, divergence 143). **Cost:** with an option on, every word of that grammar costs more work, 1.8x to 2.9x for inflect and about 5x for derive on a large grammar, and a long word can reach the per-word work cap (#934).
+- The `pg-assess` library no longer reads or writes assessment reports, suites, comparisons, golden-set diffs, investigation handoffs or certification ledgers, and their JSON Schemas are removed, as are its analysis-identity and projection digests and its re-exports of `pg_parse::identity`; a caller that uses any of these must stay on an earlier version. Its source hashes and model fingerprints are unchanged.
+- Serve `parse` with `analyses: true` now gives the reading of a word built on a root supplied by `lexicon`, where it answered `analyses: []`: affixes keep their ids, and the root has `form: null`, `msa: null` and a new member `suppliedEntry` (the `lexiconSearch` id), plus `overridesEntry` for an override of a FieldWorks entry. A client that rejects unknown members or requires GUID `form`/`msa` must accept these before it sends `lexicon`. Trace details gives the same two members on such a morph's `identity`; no version changes (#1582)
+- A host adds a user's words through the service only: the `lexicon` op (added stems) and the `wordLists` op. The C ABI
+  drops `hc_lexicon_catalog_json`, `hc_lexicon_add_json`, `hc_lexicon_get_json`, `hc_lexicon_list_json`,
+  `hc_lexicon_search_json`, `hc_lexicon_update_json`, `hc_lexicon_remove_json`, `hc_lexicon_clear_json`,
+  `hc_lexicon_set_gloss_language_json`, `hc_lexicon_set_authority_json`, `hc_lexicon_import_json` and
+  `hc_lexicon_export_json`, and `hc_abi_version()` is 7. The browser class `PanGlossGrammar` drops `classCatalog`,
+  `addSuppliedEntry`, `getSuppliedEntry`, `listSuppliedEntries`, `searchSuppliedEntries`, `updateSuppliedEntry`,
+  `removeSuppliedEntry`, `clearSuppliedEntries`, `setGlossLanguage`, `setEntryAuthority`, `exportSuppliedLexicon` and
+  `importSuppliedLexicon`. The host keeps the LexiconDocument and sends the whole of it with `lexicon`; `inventory`
+  lists the classes (`stemClasses`).
+- `lexicon` takes an optional `expectedRevision` and answers `revision_conflict` when it is stale. It refuses a stem of nothing
+  but spaces (`reason` `invalid_stem`). `inventory` answers `grammarName`, and the grammar mismatch error carries it.
+
+### Parse results may change
+
+- A compound whose first member takes a restored (deleted) segment next to the matched span no longer loses readings: the root lookup for that member now covers the restored segment, as the shape built for it does (#1247).
+- A compound member or copied part that reads a restored segment at the end of a word a second time is no longer treated as not captured, which lost compound readings (#1247).
+- Analysis now accepts odd-length runs of a simultaneous phonological rule whose same-length focus overlaps itself (for example `dd -> tt`), the surface forms synthesis already generates (#1544; sillsdev/machine#727).
+
+### Changes
+
+- The `screen` op takes an optional `casePolicy`, with `check`'s values: it then reads each word as `check` does (the text policy's normalization and non-word rules, and the lowercase form too when it differs, keeping the word if either form is kept; without queries the lowercase form is skipped when the written one is already `yes`), adds `form` to rows that are not ruled out, and answers `ignored` with `ruleId` for a non-word. Without the field, answers are unchanged except as below; an older PanGloss refuses it as an unknown field, so send it only when `interfaces.serveOps.screen.request` lists it (#1526).
+- Behaviour change for hosts that send supplied roots: when the session's lexicon adds stems, `screen` answers `undecided` with `lexicon.supplied-roots` wherever it answered `no`, for rows and queries, with or without `casePolicy`. The old `no` could rule out a word the added stem makes parse (#1582).
+- `check` can now answer `other-script` for a dictionary whose language tag names no script (`en`, `ru`): a dictionary's scripts come from its own words (those used by at least 1% of its entries). A tag with a script subtag still decides by the subtag alone; a subtag PanGloss does not know (`sr-Cyrs`) counts as none (#1527).
+  - A word wholly in another script that was `misspelled` is now `other-script`, so an app that filtered such words itself can stop.
+- `pangloss batch --screen-first skip` screens each word with the plain screen first and parses only the words it does not reject; a rejected word has TSV status `SCREENED`, no analyses, and `"screened": true` in its `--analyses` row. `--screen-first check` parses every word and fails when a rejected word has an analysis. `batch --cache-dir` reuses compiled screen layers. Without the flag nothing changes. (#1553)
+- A damaged `--cache-dir` entry could give a wrong `no`. `pangloss screen --cache-dir` and `batch --cache-dir` now end each entry in a SHA-256 and verify it: an entry that fails, including one written by an earlier build, is rebuilt and overwritten, with one warning line. (#1553)
+- `screen --query` no longer panics, writing no rows, when an affix or class query meets a repeated run of rules whose first rule it does not mark (#1567).
+- Contributors: the local full check is gone; test the changed crates and let CI decide. Its saved pass receipts and reports under `~/.cache/pangloss/` are no longer read and can be deleted (#1606).
+- `pangloss import <project|snapshot> --digest` prints `grammarDigest`, `grammarDigestSemantics` and `complete` as one JSON line without writing a snapshot, and `batch --analyses` reports the same members on a `GRAMMARDIGEST` stderr line. The digest leaves out the project name, so renamed copies share it. Snapshots now record in `conversionProvenance.writingSystemsRead` whether the writing system files were read whole, `complete` is null for a snapshot without that record, and a truncated `.ldml` now warns that writing-system data could not be read (#1617)
+- The Cargo features `foma-tools` (`pg-cli`) and `screen` and `screen-runtime` (`pg-service`, `pg-ffi`, `pg-wasm`) are gone; every native build has what they turned on, so a build command that names one must drop it. `pg-ffi` behaves as its default build did (no `screen` op, no screen in `suggest` or `classify`) and now links the FST compiler. Released `pangloss` binaries and the browser build have the same features as before (#1619)
+- Experimental: `pangloss batch --analyses --analysis-facts` adds a `facts` member to each reading: the word's part of speech and features after derivation as authored ids with labels, each root's class id (`null` with `classAbsent` for a guessed root or one with no part of speech); no flag equals the old bytes. Serve op `inventory` takes `includeRootClasses` and then also answers `rootClasses`, the classes of roots no added stem can be stored beside (#1545)
+- `pangloss batch --max-words N|all` parses at most `N` words, in file order; a word `--screen-first skip` rejects does not count, and the screen stops once `N` words wait to be parsed. Every later word has TSV status `NOTPARSED` and `"notParsed": true` in its `--analyses` row, which is neither a pass nor a failure, and stderr ends with a `MAXWORDS` line. Leaving the flag out means `all`, as before. Motif sees the new flag in `--describe`.
+- The engine build id (`BUILD_REVISION`, carried in `grammarId`) no longer covers test files under a crate's `src/`, so editing a test keeps the id. The id changes once with this release, and results cached under an older id are computed again.
+- `stems` tries each guessed stem's word classes in the order its ranking gives, the open document's class counts included. When a request reaches its limit on tries and the document's weight is above 0, it can now offer a different class (#1633).
+
 ## 0.49.0
 
 Released 2026-12-21.
