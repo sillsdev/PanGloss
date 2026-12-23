@@ -13,7 +13,7 @@ $repo = (& git -C $PSScriptRoot rev-parse --show-toplevel | Out-String).Trim()
 
 Test-Case 'a record carries mode, worktree slug, HEAD and every timing field' {
     $r = New-PgTimingRecord -Mode test -RepoRoot $repo -ExitCode 0 -SlotSeconds 1.5 -BuildSeconds 40.04 -TestSeconds 100 -TotalSeconds 160.2
-    foreach ($k in 'ts', 'mode', 'worktree', 'head', 'seed', 'slot_s', 'build_s', 'test_s', 'total_s', 'exit') { Assert-True ($r.Contains($k)) "field $k" }
+    foreach ($k in 'ts', 'mode', 'worktree', 'head', 'slot_s', 'build_s', 'test_s', 'total_s', 'exit') { Assert-True ($r.Contains($k)) "field $k" }
     Assert-Equal 'test' $r.mode
     Assert-Equal (Split-Path -Leaf $repo) $r.worktree
     Assert-True ($r.head -match '^[0-9a-f]{40}$') 'HEAD is the full sha'
@@ -70,18 +70,6 @@ Test-Case 'the reader gives count, median and p90 by mode and skips failed runs 
     $withFail = @(Get-PgTimingSummary -LogPath $log -IncludeFailed -Mode test)
     Assert-Equal 11 $withFail[0].N
     Assert-Equal 0 @(Get-PgTimingSummary -LogPath (Join-Path $tmp 'missing.jsonl')).Count
-}
-
-Test-Case 'the seed result is read from the worktree''s last restore.log line' -LinuxOnly 'git worktree layout' {
-    $r = Join-Path $tmp 'seedrepo'
-    New-Item -ItemType Directory -Force -Path $r | Out-Null
-    & git -C $r init -q 2>&1 | Out-Null
-    $store = Join-Path $r '.git/pangloss-build-seed'
-    New-Item -ItemType Directory -Force -Path $store | Out-Null
-    $root = (& git -C $r rev-parse --show-toplevel | Out-String).Trim()
-    Set-Content (Join-Path $store 'restore.log') @("2026-01-01T00:00:00`tmiss`tabc`t0`t0.4`t$root", "2026-01-01T00:01:00`texact`tabc`t0`t2.1`t$root", "2026-01-01T00:02:00`tmiss`tabc`t0`t0.4`t/other")
-    Assert-Equal 'exact' (Get-PgSeedRestoreResult -RepoRoot $root)
-    Assert-True ($null -eq (Get-PgSeedRestoreResult -RepoRoot $tmp)) 'unknown outside a repo'
 }
 
 Test-Case 'a tool test logs no run: the shared harness turns the timing log off' {

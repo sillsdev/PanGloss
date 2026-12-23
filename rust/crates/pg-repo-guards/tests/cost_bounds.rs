@@ -16,7 +16,7 @@ const TABLE: &str = "
     product feature | screen 3
     product feature | screen-runtime 1
     programs | pg-cli 2
-    script kLOC | rust/tools 33
+    script kLOC | rust/tools 31
     tests in two places | pg-cli 1
     tests in two places | pg-service 1
     untested program | containment_test_child 1
