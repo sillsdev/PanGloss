@@ -1,6 +1,6 @@
-# Linux implementation of the managed-build platform seam, loaded by Import-PanGlossPlatformAdapter; functions use global scope because a dot-source inside that importer function would discard the overrides on return.
+# The Linux memory readers, target folder, sccache setup and process launcher; _common.ps1 dot-sources this on Linux only.
 
-function global:Read-LinuxPlatformText {
+function Read-LinuxPlatformText {
     param([Parameter(Mandatory)][string]$Path)
     $text = [System.IO.File]::ReadAllText($Path)
     # An empty read is a control that cannot act: name the file here rather than let a downstream mandatory-parameter binding fail.
@@ -8,7 +8,7 @@ function global:Read-LinuxPlatformText {
     return $text
 }
 
-function global:Convert-LinuxKiBToBytes {
+function Convert-LinuxKiBToBytes {
     param([Parameter(Mandatory)][string]$Value, [Parameter(Mandatory)][string]$Field)
     if ($Value -notmatch '^[0-9]+$') { throw "$Field is not an unsigned KiB value" }
     try { $kib = [System.Numerics.BigInteger]::Parse($Value, [Globalization.CultureInfo]::InvariantCulture) } catch { throw "$Field is not numeric" }
@@ -17,7 +17,7 @@ function global:Convert-LinuxKiBToBytes {
     return [long]$bytes
 }
 
-function global:Get-LinuxMemorySnapshot {
+function Get-LinuxMemorySnapshot {
     param([string]$MeminfoPath = '/proc/meminfo')
     $text = Read-LinuxPlatformText -Path $MeminfoPath
     $values = @{}
@@ -41,17 +41,17 @@ function global:Get-LinuxMemorySnapshot {
     }
 }
 
-function global:Get-AvailableMemoryGB {
+function Get-AvailableMemoryGB {
     $snapshot = Get-LinuxMemorySnapshot
     return [math]::Round(([double]$snapshot.AvailableBytes) / 1GB, 1)
 }
 
-function global:Get-TotalMemoryGB {
+function Get-TotalMemoryGB {
     $snapshot = Get-LinuxMemorySnapshot
     return [math]::Round(([double]$snapshot.TotalBytes) / 1GB, 1)
 }
 
-function global:Get-CommitChargeGB {
+function Get-CommitChargeGB {
     $snapshot = Get-LinuxMemorySnapshot
     $limit = [math]::Round(([double]$snapshot.CommitLimitBytes) / 1GB, 1)
     $committed = [math]::Round(([double]$snapshot.CommittedBytes) / 1GB, 1)
@@ -64,7 +64,7 @@ function global:Get-CommitChargeGB {
     }
 }
 
-function global:Get-LinuxFreeSpaceGB {
+function Get-LinuxFreeSpaceGB {
     param([string]$Path)
     if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path)) { return $null }
     try {
@@ -74,7 +74,7 @@ function global:Get-LinuxFreeSpaceGB {
     } catch { return $null }
 }
 
-function global:Resolve-LinuxTargetDir {
+function Resolve-LinuxTargetDir {
     param([string]$RustRoot, [scriptblock]$DirectoryCreator = { param([string]$Path) New-Item -ItemType Directory -Force -Path $Path | Out-Null })
     $root = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } elseif ($env:PANGLOSS_SSD_CACHE_ROOT) { $env:PANGLOSS_SSD_CACHE_ROOT } elseif ($env:PANGLOSS_TARGET_ROOT) { $env:PANGLOSS_TARGET_ROOT } elseif ($env:PANGLOSS_CARGO_CACHE_ROOT) { $env:PANGLOSS_CARGO_CACHE_ROOT } else { $null }
     if (-not $root) { return $null }
@@ -86,7 +86,7 @@ function global:Resolve-LinuxTargetDir {
     return $target
 }
 
-function global:Use-LinuxSccache {
+function Use-LinuxSccache {
     param(
         [scriptblock]$CommandResolver,
         [scriptblock]$DirectoryCreator = { param([string]$Path) New-Item -ItemType Directory -Force -Path $Path | Out-Null }
@@ -119,10 +119,10 @@ function global:Use-LinuxSccache {
     }
 }
 
-function global:Invoke-LinuxDirectProcess {
+function Invoke-ManagedProcess {
     param(
-        [string]$Exe,
-        [string[]]$CmdArgs,
+        [Parameter(Mandatory)][string]$Exe,
+        [string[]]$CmdArgs = @(),
         [string]$WorkingDirectory,
         [string]$CaptureStdoutPath = '',
         [ValidateSet('Idle', 'BelowNormal', 'Normal')][string]$Priority = 'BelowNormal',
@@ -152,17 +152,4 @@ function global:Invoke-LinuxDirectProcess {
     } finally {
         Set-Location -LiteralPath $oldLocation
     }
-}
-
-function global:Invoke-ManagedProcess {
-    param(
-        [Parameter(Mandatory)][string]$Exe,
-        [string[]]$CmdArgs = @(),
-        [string]$WorkingDirectory,
-        [string]$CaptureStdoutPath = '',
-        [ValidateSet('Idle', 'BelowNormal', 'Normal')][string]$Priority = 'BelowNormal',
-        [scriptblock]$ProcessInvoker = $null
-    )
-    return Invoke-LinuxDirectProcess -Exe $Exe -CmdArgs $CmdArgs -WorkingDirectory $WorkingDirectory `
-        -CaptureStdoutPath $CaptureStdoutPath -Priority $Priority -ProcessInvoker $ProcessInvoker
 }

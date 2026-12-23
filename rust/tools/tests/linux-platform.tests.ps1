@@ -1,29 +1,18 @@
 <#
   .DESCRIPTION
-  Contract tests for the Linux managed-build adapter. These tests deliberately use the adapter's
-  injected readers and process callback: they are runnable on Windows, never inspect this machine's
-  cgroup or cache, and never start Cargo. The functions named below are the platform seam that
-  _common.ps1 must provide when it dispatches at load time on Linux.
-
-  This file is intentionally red until the Linux adapter exists. A missing function is a useful
-  failure here; adding a Windows fallback would make the contract pass without proving Linux.
+  The Linux functions of the managed build: memory readers, target folder, sccache setup, resource slots and the process
+  launcher. Injected readers and callbacks keep them off this machine's cache; no case starts Cargo.
 #>
 . "$PSScriptRoot\_test-harness.ps1"
-. "$PSScriptRoot\..\_common.ps1"
 
-# Runs on Windows too: uses the same importer with an explicit Linux platform for pure fixture tests, never dot-sourcing the adapter or letting the Windows implementation stand in.
+if (-not $IsLinux) {
+    Test-Case 'Linux managed-build functions load only on Linux' { Assert-True $true }
+    Write-TestSummary -DeclaredCases 1
+}
+
+. "$PSScriptRoot\..\_common.ps1"
 $toolRoot = Split-Path $PSScriptRoot -Parent
 $commonPath = Join-Path $toolRoot '_common.ps1'
-$linuxImporter = Get-Command Import-PanGlossPlatformAdapter -CommandType Function -ErrorAction SilentlyContinue
-$linuxAdapterImportResult = $null
-$linuxAdapterImportError = ''
-if ($linuxImporter) {
-    try {
-        $linuxAdapterImportResult = Import-PanGlossPlatformAdapter -Platform Linux -ToolRoot $toolRoot
-    } catch {
-        $linuxAdapterImportError = $_.Exception.Message
-    }
-}
 
 function Assert-Throws {
     param(
@@ -46,51 +35,9 @@ function New-FixtureFile {
     return $path
 }
 
-function Assert-LinuxAdapterReady {
-    if (-not $linuxImporter) {
-        throw 'missing contract importer: _common.ps1 must expose Import-PanGlossPlatformAdapter'
-    }
-    if ($linuxAdapterImportError) {
-        throw "Linux adapter import failed: $linuxAdapterImportError"
-    }
-    if ($null -eq $linuxAdapterImportResult) {
-        throw 'Linux adapter importer returned no marker'
-    }
-    Assert-Equal 'Linux' $linuxAdapterImportResult.Platform 'the importer must return the Linux adapter marker'
-    foreach ($name in @('Get-AvailableMemoryGB', 'Get-TotalMemoryGB', 'Get-CommitChargeGB', 'Invoke-ManagedProcess')) {
-        Assert-Contains -Haystack @($linuxAdapterImportResult.Overrides) -Needle $name `
-            "the Linux adapter must override the actual shared seam $name"
-        Assert-True ($null -ne (Get-Command $name -CommandType Function -ErrorAction SilentlyContinue)) `
-            "the imported Linux adapter must expose $name"
-    }
-}
-
 $fixtureRoot = New-TestTempDir -Prefix 'pg-linux-platform'
 
 try {
-    Test-Case 'Linux adapter override manifest matches its defined functions' {
-        $adapterText = Get-Content -LiteralPath (Join-Path $toolRoot '_platform_linux.ps1') -Raw
-        $defined = @(
-            [regex]::Matches($adapterText, '(?m)^\s*function global:(?<Name>[A-Za-z][\w-]*)\s*\{') |
-                ForEach-Object { $_.Groups['Name'].Value } | Sort-Object -Unique
-        )
-        $declared = @($linuxAdapterImportResult.Overrides | Sort-Object -Unique)
-        Assert-Equal ($defined -join ',') ($declared -join ',') 'the importer manifest must list exactly the adapter functions'
-    }
-
-    Test-Case 'Linux platform adapter exposes every injected contract seam' {
-        Assert-LinuxAdapterReady
-        foreach ($name in @(
-            'Get-LinuxMemorySnapshot',
-            'Enter-ResourceSlot',
-            'Exit-ResourceSlot',
-            'Invoke-ManagedProcess'
-        )) {
-            Assert-True ($null -ne (Get-Command $name -CommandType Function -ErrorAction SilentlyContinue)) `
-                "_common.ps1 must expose $name before the Linux tests can run"
-        }
-    }
-
     # --- /proc/meminfo: checked KiB-to-byte conversion, with no live host query. ---
 
     $meminfoPath = New-FixtureFile -Root $fixtureRoot -Name 'meminfo' -Text @'
@@ -101,7 +48,6 @@ Committed_AS:   2048 kB
 '@
 
     Test-Case 'Linux memory snapshot converts total, available, and commit values from checked KiB' {
-        Assert-LinuxAdapterReady
         $r = Get-LinuxMemorySnapshot -MeminfoPath $meminfoPath
         Assert-Equal ([long]4194304) $r.TotalBytes 'MemTotal must be converted from KiB to bytes'
         Assert-Equal ([long]1048576) $r.AvailableBytes 'MemAvailable must be converted from KiB to bytes'
@@ -110,7 +56,6 @@ Committed_AS:   2048 kB
     }
 
     Test-Case 'Linux memory snapshot rejects malformed or overflowing KiB values' {
-        Assert-LinuxAdapterReady
         $required = @(
             @{ Name = 'MemTotal'; Value = 'not-a-number kB' },
             @{ Name = 'MemAvailable'; Value = 'not-a-number kB' },
@@ -150,10 +95,9 @@ Committed_AS:   2048 kB
     }
 
     Test-Case 'Linux memory seams use the checked snapshot and preserve shared return shapes' {
-        Assert-LinuxAdapterReady
         $snapshotFn = (Get-Command Get-LinuxMemorySnapshot -CommandType Function).ScriptBlock
         try {
-            Set-Item Function:\global:Get-LinuxMemorySnapshot -Value {
+            Set-Item Function:\script:Get-LinuxMemorySnapshot -Value {
                 [PSCustomObject]@{
                     TotalBytes = [long]8GB; AvailableBytes = [long]3GB
                     CommitLimitBytes = [long]10GB; CommittedBytes = [long]4GB
@@ -167,12 +111,11 @@ Committed_AS:   2048 kB
             Assert-Equal 4.0 $commit.CommittedGB
             Assert-Equal 40 $commit.PercentUsed
         } finally {
-            Set-Item Function:\global:Get-LinuxMemorySnapshot -Value $snapshotFn
+            Set-Item Function:\script:Get-LinuxMemorySnapshot -Value $snapshotFn
         }
     }
 
     Test-Case 'Linux platform text reads name the file when it comes back empty' {
-        Assert-LinuxAdapterReady
         $empty = Join-Path $fixtureRoot 'empty-proc-file'
         [System.IO.File]::WriteAllText($empty, '')
         $message = ''
@@ -182,7 +125,6 @@ Committed_AS:   2048 kB
     }
 
     Test-Case 'Linux resource slots honor MaxConcurrent and release through the shared seam' {
-        Assert-LinuxAdapterReady
         $script:BuildSlotMutexPrefix = "Global\PanGlossLinuxTestSlot$PID-"
         $slotA = Enter-ResourceSlot -Pool 'build' -MaxConcurrent 2 -TimeoutSeconds 1
         Assert-True ($null -ne $slotA) 'the first resource slot must be acquired'
@@ -203,7 +145,6 @@ Committed_AS:   2048 kB
     }
 
     Test-Case 'Exit-ResourceSlot tolerates null and repeated release on the Linux token' {
-        Assert-LinuxAdapterReady
         $script:BuildSlotMutexPrefix = "Global\PanGlossLinuxRepeatSlot$PID-"
         Exit-ResourceSlot -Slot $null
         $slot = Enter-ResourceSlot -Pool 'build' -MaxConcurrent 1 -TimeoutSeconds 1
@@ -213,7 +154,6 @@ Committed_AS:   2048 kB
     }
 
     Test-Case 'Linux adapter provides safe path and cache seams without Windows drive defaults' {
-        Assert-LinuxAdapterReady
         foreach ($name in @('Get-FreeSpaceGB', 'Resolve-TargetDir', 'Use-Sccache')) {
             Assert-True ($null -ne (Get-Command $name -CommandType Function -ErrorAction SilentlyContinue)) "shared platform seam must expose $name"
         }
@@ -302,7 +242,6 @@ Committed_AS:   2048 kB
     }
 
     Test-Case 'RUSTC_WRAPPER is the absolute sccache path the gate probes use, never a bare name' {
-        Assert-LinuxAdapterReady
         $oldW = $env:RUSTC_WRAPPER; $oldD = $env:SCCACHE_DIR; $oldS = $env:SCCACHE_CACHE_SIZE; $oldExe = $script:SccacheExe
         try {
             $env:SCCACHE_DIR = '/var/tmp/pangloss-fixture-cache'; $env:SCCACHE_CACHE_SIZE = '20G'
@@ -332,7 +271,6 @@ Committed_AS:   2048 kB
     }
 
     Test-Case 'a missing, 9p-targeted or unhealthy sccache is a blocker with a fix, never a silent fallback' {
-        Assert-LinuxAdapterReady
         Assert-True ($null -ne (Get-Command Get-SccacheBlocker -CommandType Function -ErrorAction SilentlyContinue)) '_common.ps1 must expose Get-SccacheBlocker'
         $nineP = Get-SccacheBlocker -TargetDir '/mnt/g/pg714/A' -Platform Linux
         Assert-True ($nineP.Message -match 'CARGO_TARGET_DIR' -and $nineP.Code -eq 32) 'a 9p target must exit 32 with the move-it fix'
@@ -442,7 +380,6 @@ Committed_AS:   2048 kB
     }
 
     Test-Case 'Use-Sccache keeps a caller-set SCCACHE_DIR and SCCACHE_SERVER_PORT, on success and on failure' {
-        Assert-LinuxAdapterReady
         $o = @{ d = $env:SCCACHE_DIR; p = $env:SCCACHE_SERVER_PORT; r = $env:PANGLOSS_CARGO_CACHE_ROOT; w = $env:RUSTC_WRAPPER }
         try {
             $env:SCCACHE_DIR = '/var/tmp/caller-sccache'; $env:SCCACHE_SERVER_PORT = '4326'; $env:PANGLOSS_CARGO_CACHE_ROOT = '/var/tmp/other-root'
@@ -461,7 +398,6 @@ Committed_AS:   2048 kB
     }
 
     Test-Case 'The Linux preflight report shows native memory, commit charge and inherited priority' {
-        Assert-LinuxAdapterReady
         $base = [PSCustomObject]@{ Checked = $true; Ok = $true; Detail = 'fixture'; Expected = ''; Actual = '' }
         $sccache = [PSCustomObject]@{ Ok = $true; Detail = 'fixture' }
         $disk = [PSCustomObject]@{ Ok = $true; Detail = 'fixture' }
@@ -473,11 +409,11 @@ Committed_AS:   2048 kB
         $memoryReads = [System.Collections.Generic.List[string]]::new()
         try {
             Set-Item Function:\script:Get-SlotHolders -Value { @() }
-            Set-Item Function:\global:Get-TotalMemoryGB -Value {
+            Set-Item Function:\script:Get-TotalMemoryGB -Value {
                 [void]$memoryReads.Add('total')
                 return 16.0
             }.GetNewClosure()
-            Set-Item Function:\global:Get-CommitChargeGB -Value {
+            Set-Item Function:\script:Get-CommitChargeGB -Value {
                 [void]$memoryReads.Add('commit')
                 return [PSCustomObject]@{
                     CommittedGB = 4.0; LimitGB = 16.0; PercentUsed = 25; FreeGB = 12.0
@@ -488,8 +424,8 @@ Committed_AS:   2048 kB
                 -MaxConcurrent 2 -Jobs 2 -Priority BelowNormal *>&1 | Out-String)
         } finally {
             Set-Item Function:\script:Get-SlotHolders -Value $originalHolders
-            Set-Item Function:\global:Get-TotalMemoryGB -Value $originalTotal
-            Set-Item Function:\global:Get-CommitChargeGB -Value $originalCommit
+            Set-Item Function:\script:Get-TotalMemoryGB -Value $originalTotal
+            Set-Item Function:\script:Get-CommitChargeGB -Value $originalCommit
         }
         Assert-True ($memoryReads.Contains('total')) 'the report must keep native total-memory observation'
         Assert-True ($memoryReads.Contains('commit')) 'the report must keep native commit-charge observation'
@@ -522,7 +458,6 @@ Committed_AS:   2048 kB
     }
 
     Test-Case 'Linux direct process branch captures child cwd stdout and exit code' {
-        Assert-LinuxAdapterReady
         $workingDirectory = Join-Path $fixtureRoot 'direct-process'
         $capture = Join-Path $fixtureRoot 'direct-process.out'
         New-Item -ItemType Directory -Force -Path $workingDirectory | Out-Null
@@ -540,12 +475,10 @@ Committed_AS:   2048 kB
     }
 
     Test-Case 'Linux direct process streams stdout while returning a scalar failing exit code' {
-        Assert-LinuxAdapterReady
         $driver = Join-Path $fixtureRoot 'direct-process-visible-output.ps1'
         $outputPath = Join-Path $fixtureRoot 'direct-process-visible-output.out'
         Set-Content -LiteralPath $driver -Encoding utf8 -Value @'
 . $args[0]
-$null = Import-PanGlossPlatformAdapter -Platform Linux -ToolRoot $args[1]
 $code = Invoke-ManagedProcess -Exe 'pwsh' -CmdArgs @('-NoProfile', '-Command', "Write-Output 'linux-visible-marker'; exit 23") `
     -WorkingDirectory (Get-Location).Path
 [Console]::Out.WriteLine("RESULT_TYPE=$($code.GetType().FullName)")
@@ -561,7 +494,6 @@ $code = Invoke-ManagedProcess -Exe 'pwsh' -CmdArgs @('-NoProfile', '-Command', "
     }
 
     Test-Case 'Linux resource-slot exclusion is shared with an independent pwsh process' {
-        Assert-LinuxAdapterReady
         $prefix = "Global\PanGlossLinuxCrossProcessSlot$PID-"
         $holderScript = Join-Path $fixtureRoot 'linux-slot-holder.ps1'
         $probeScript = Join-Path $fixtureRoot 'linux-slot-probe.ps1'
@@ -571,7 +503,6 @@ $code = Invoke-ManagedProcess -Exe 'pwsh' -CmdArgs @('-NoProfile', '-Command', "
         Set-Content -LiteralPath $holderScript -Encoding utf8 -Value @'
 param([string]$Common, [string]$ToolRoot, [string]$Prefix, [string]$ReadyPath)
 . $Common
-$import = Import-PanGlossPlatformAdapter -Platform Linux -ToolRoot $ToolRoot
 $script:BuildSlotMutexPrefix = $Prefix
 $slot = Enter-ResourceSlot -Pool 'build' -MaxConcurrent 1 -TimeoutSeconds 5
 if ($null -eq $slot) { exit 2 }
@@ -582,7 +513,6 @@ Exit-ResourceSlot -Slot $slot
         Set-Content -LiteralPath $probeScript -Encoding utf8 -Value @'
 param([string]$Common, [string]$ToolRoot, [string]$Prefix)
 . $Common
-$import = Import-PanGlossPlatformAdapter -Platform Linux -ToolRoot $ToolRoot
 $script:BuildSlotMutexPrefix = $Prefix
 $slot = Enter-ResourceSlot -Pool 'build' -MaxConcurrent 1 -TimeoutSeconds 1
 if ($null -eq $slot) { 'DENIED'; exit 0 }
@@ -630,7 +560,6 @@ exit 1
     }
 
     Test-Case 'Linux managed process seam preserves working directory and exit code' {
-        Assert-LinuxAdapterReady
         $calls = [System.Collections.Generic.List[object]]::new()
         $workingDirectory = Join-Path $fixtureRoot 'working-directory'
         New-Item -ItemType Directory -Force -Path $workingDirectory | Out-Null

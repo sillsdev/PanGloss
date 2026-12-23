@@ -75,34 +75,6 @@ $script:HddCacheRoot = if ($env:PANGLOSS_CARGO_CACHE_ROOT) { $env:PANGLOSS_CARGO
 # The guard against refilling the disk-space crisis that motivated moving target-dirs off C: at all.
 $script:MinFreeGBOnSsd = if ($env:PANGLOSS_MIN_FREE_SSD_GB) { [double]$env:PANGLOSS_MIN_FREE_SSD_GB } else { 35 }
 
-function Import-PanGlossPlatformAdapter {
-    # Installs the platform-native seam functions (global scope, since a dot-source inside a function would discard them on return); -Platform exists for fixture tests, and load-time dispatch only selects Linux on a real Linux host.
-    param(
-        [ValidateSet('Windows', 'Linux')][string]$Platform = $(if ($IsLinux) { 'Linux' } else { 'Windows' }),
-        [string]$ToolRoot = $PSScriptRoot
-    )
-    if ($Platform -eq 'Windows') {
-        $global:PanGlossPlatformAdapter = [PSCustomObject]@{ Platform = 'Windows'; Overrides = @() }
-        return $global:PanGlossPlatformAdapter
-    }
-    $adapterPath = Join-Path $ToolRoot '_platform_linux.ps1'
-    if (-not (Test-Path -LiteralPath $adapterPath -PathType Leaf)) {
-        throw "Linux platform adapter not found: $adapterPath"
-    }
-    . $adapterPath
-    $global:PanGlossPlatformAdapter = [PSCustomObject]@{
-        Platform  = 'Linux'
-        Overrides = @(
-            'Read-LinuxPlatformText',
-            'Convert-LinuxKiBToBytes', 'Get-LinuxMemorySnapshot', 'Get-AvailableMemoryGB',
-            'Get-TotalMemoryGB', 'Get-CommitChargeGB', 'Get-LinuxFreeSpaceGB',
-            'Resolve-LinuxTargetDir', 'Use-LinuxSccache', 'Invoke-LinuxDirectProcess',
-            'Invoke-ManagedProcess'
-        )
-    }
-    return $global:PanGlossPlatformAdapter
-}
-
 # Logical processors left unclaimed by compiler work, machine-wide, so latency-sensitive daemons (sshd,
 # Chrome Remote Desktop) keep headroom. docs/research/build-resource-governance.md
 $script:InteractiveReserveThreads = if ($env:PANGLOSS_INTERACTIVE_RESERVE) { [int]$env:PANGLOSS_INTERACTIVE_RESERVE } else { 2 }
@@ -1075,7 +1047,7 @@ function Get-WorktreeSlug {
 
 function Get-FreeSpaceGB {
     param([string]$Path)
-    if ($global:PanGlossPlatformAdapter.Platform -eq 'Linux') { return Get-LinuxFreeSpaceGB -Path $Path }
+    if ($IsLinux) { return Get-LinuxFreeSpaceGB -Path $Path }
     $driveRoot = [System.IO.Path]::GetPathRoot($Path)
     if (-not $driveRoot) { return $null }
     $driveLetter = $driveRoot.TrimEnd('\').TrimEnd(':')
@@ -1086,7 +1058,7 @@ function Get-FreeSpaceGB {
 
 function Resolve-TargetDir {
     param([string]$RustRoot, [scriptblock]$DirectoryCreator)
-    if ($global:PanGlossPlatformAdapter.Platform -eq 'Linux') {
+    if ($IsLinux) {
         $args = @{ RustRoot = $RustRoot }
         if ($PSBoundParameters.ContainsKey('DirectoryCreator')) { $args.DirectoryCreator = $DirectoryCreator }
         return Resolve-LinuxTargetDir @args
@@ -1190,7 +1162,7 @@ function Use-Sccache {
     param([scriptblock]$CommandResolver, [scriptblock]$DirectoryCreator, [scriptblock]$StileRunner)
     if ($PSBoundParameters.ContainsKey('StileRunner')) { Import-StileSccacheEnv -StileRunner $StileRunner } else { Import-StileSccacheEnv }
     [void](Get-SccacheServerPort)  # a malformed SCCACHE_SERVER_PORT fails here, loudly, before any server is started
-    if ($global:PanGlossPlatformAdapter.Platform -eq 'Linux') {
+    if ($IsLinux) {
         $args = @{}
         if ($PSBoundParameters.ContainsKey('CommandResolver')) { $args.CommandResolver = $CommandResolver }
         if ($PSBoundParameters.ContainsKey('DirectoryCreator')) { $args.DirectoryCreator = $DirectoryCreator }
@@ -1421,7 +1393,7 @@ function Get-LiveBuildProcesses {
       writes only its own cache directory, never a managed target dir, so it cannot be raced with.
     #>
     param([object[]]$Snapshot = $null)
-    if ($global:PanGlossPlatformAdapter.Platform -eq 'Linux') {
+    if ($IsLinux) {
         return @(Get-LinuxLiveBuildProcesses -Snapshot $Snapshot)
     }
     $filter = @($script:GcBusyBuildProcessNames | ForEach-Object { "Name='$_'" }) -join ' or '
@@ -1437,7 +1409,7 @@ function Get-BusyTargetPaths {
       worktree's garbage on disk.
     #>
     param([object[]]$BusyProcesses)
-    $pathComparer = if ($global:PanGlossPlatformAdapter.Platform -eq 'Linux') { [StringComparer]::Ordinal } else { [StringComparer]::OrdinalIgnoreCase }
+    $pathComparer = if ($IsLinux) { [StringComparer]::Ordinal } else { [StringComparer]::OrdinalIgnoreCase }
     $out = New-Object System.Collections.Generic.HashSet[string] ($pathComparer)
     foreach ($p in @($BusyProcesses)) {
         if ($p.TargetDir) { [void]$out.Add(([string]$p.TargetDir).TrimEnd('\', '/')) }
@@ -1447,7 +1419,7 @@ function Get-BusyTargetPaths {
         foreach ($m in [regex]::Matches($cl, '[A-Za-z]:\\[^"'']+')) {
             [void]$out.Add($m.Value.TrimEnd('\', '"', "'"))
         }
-        if ($global:PanGlossPlatformAdapter.Platform -eq 'Linux') {
+        if ($IsLinux) {
             $tokens = if ($p.Arguments) { @($p.Arguments) } else { @($cl -split '\s+') }
             foreach ($token in $tokens) {
                 $pathToken = [string]$token
@@ -1480,7 +1452,7 @@ function Test-TargetDirInUse {
         [int]$RecentWriteMinutes = 15
     )
     $separator = [System.IO.Path]::DirectorySeparatorChar
-    $pathComparison = if ($global:PanGlossPlatformAdapter.Platform -eq 'Linux') { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
+    $pathComparison = if ($IsLinux) { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
     $normalizedPath = $Path.TrimEnd([char[]]@([char]92, [char]47))
     foreach ($busy in $BusyPaths) {
         $normalizedBusy = ([string]$busy).TrimEnd([char[]]@([char]92, [char]47))
@@ -2137,7 +2109,7 @@ function Get-SccacheBlocker {
       (32), installed but failing its health probe (13). Opt-outs are explicit and visible: -NoSccache, or
       PANGLOSS_SCCACHE=off for callers that cannot pass a switch; both are handled by the caller.
     #>
-    param([string]$TargetDir, $Health = $null, [bool]$Installed = $true, [string]$Platform = $global:PanGlossPlatformAdapter.Platform)
+    param([string]$TargetDir, $Health = $null, [bool]$Installed = $true, [string]$Platform = $(if ($IsLinux) { 'Linux' } else { 'Windows' }))
     $onLinux = $Platform -eq 'Linux'
     $optOut = "pass -NoSccache or set PANGLOSS_SCCACHE=off to build uncached on purpose"
     if ($onLinux -and -not $Installed) {
@@ -3480,7 +3452,7 @@ function Invoke-TargetGc {
         SkipReason = ''
     }
     $busyPaths = Get-BusyTargetPaths -BusyProcesses $BusyProcesses
-    $pathComparison = if ($global:PanGlossPlatformAdapter.Platform -eq 'Linux') { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
+    $pathComparison = if ($IsLinux) { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
     $eligible = @()
     foreach ($d in $disposable) {
         if (-not (Test-Path -LiteralPath $d.Path -PathType Container)) { continue }
@@ -3570,14 +3542,10 @@ function Invoke-TargetGc {
     return [PSCustomObject]$result
 }
 
-# Load the native implementation only on the host that executes it: Windows never loads the Linux adapter implicitly, and Linux uses the same importer fixture callers do so the production and contract seams cannot drift.
+# Linux replaces the memory readers and the process launcher defined above, and adds its own gc.
 if ($IsLinux) {
-    $script:PanGlossPlatformAdapter = Import-PanGlossPlatformAdapter -Platform Linux -ToolRoot $PSScriptRoot
+    . (Join-Path $PSScriptRoot '_platform_linux.ps1')
     . (Join-Path $PSScriptRoot '_linux_gc.ps1')
-} elseif ($IsWindows) {
-    $script:PanGlossPlatformAdapter = Import-PanGlossPlatformAdapter -Platform Windows -ToolRoot $PSScriptRoot
-} else {
-    $script:PanGlossPlatformAdapter = [PSCustomObject]@{ Platform = 'Unknown'; Overrides = @() }
 }
 
 function ConvertTo-PgArgumentList {
