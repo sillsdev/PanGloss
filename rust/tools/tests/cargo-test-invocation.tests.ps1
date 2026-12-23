@@ -277,7 +277,7 @@ Test-Case 'a package whose library turns doctests off is left out of the doctest
     $rust = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
     $packages = @(Get-WorkspacePackages -RustRoot $rust -RepoRoot (Split-Path -Parent $rust))
     Assert-False ($packages | Where-Object Name -eq 'pg-ffi').HasDoctests 'pg-ffi sets doctest = false'
-    Assert-True ($packages | Where-Object Name -eq 'pg-service').HasDoctests 'a library with the default keeps them'
+    Assert-True ($packages | Where-Object Name -eq 'pg-grammar').HasDoctests 'a library with the default keeps them'
 }
 
 $parseTestsRoot = Join-Path $PSScriptRoot '../../crates/pg-parse/tests'
