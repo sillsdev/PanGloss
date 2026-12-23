@@ -32,6 +32,8 @@ determinism and availability.
 
 ### D2: Instructions are the ground truth, with two tools
 
+The Windows PMC tool is dropped (ADR 0029); only Valgrind remains.
+
 - Windows: PMC on context switch through the `\PanGloss\` scheduled tasks or an elevated shell.
   Includes kernel time. Heavy on a busy host (about 20 MB/s).
 - Linux and WSL: Valgrind. User-mode only, slow, and exposes per-function attribution.

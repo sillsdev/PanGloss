@@ -30,6 +30,11 @@ Test-Case 'equal parsed readings pass; a difference, a SKIPPED word or a missing
     Assert-True ((Get-ReadingsProblem -WordCount 0) -match 'empty')
 }
 
+Test-Case 'a word list line with a TAB is refused, since batch would shift its result columns' {
+    Assert-True ((Get-WordListProblem -Lines @('a', "b`t1", '')) -match '1 line\(s\).*TAB')
+    Assert-Equal $null (Get-WordListProblem -Lines @('a', "b`t", '', "`t"))
+}
+
 Test-Case 'round spread is in percent of the smaller count' {
     Assert-Equal 1 (Get-RoundSpread -Counts 101, 100)
 }

@@ -3,12 +3,14 @@
   Retired instructions of the parse under valgrind callgrind, for two `pangloss` release binaries over one grammar and word list
   (Linux and WSL). Collects only inside `Morpher::parse_word_run`, so the grammar load is not counted. Each side runs twice at
   `--threads 1`, with std HashMap keys pinned by a preloaded shim and mimalloc's time-based purge off. Refuses (exit 2) when the
-  two binaries' readings differ, a word was SKIPPED or a run failed. No word text is printed or kept.
+  two binaries' readings differ, a word was SKIPPED, a list line holds a TAB or a run failed.
+  -WorkCap and -WordMemCapMib are passed to `batch` as --work-cap and --word-mem-cap-mib, to bound a heavy word. No word text is printed or kept.
 
   Usage: pwsh -NoProfile -File rust/tools/instruction-count.ps1 -Before <pangloss> -After <pangloss> -Grammar <grammar> -Words <words.txt>
+         [-WorkCap <n>] [-WordMemCapMib <n>]
 #>
 [CmdletBinding()]
-param([string]$Before, [string]$After, [string]$Grammar, [string]$Words)
+param([string]$Before, [string]$After, [string]$Grammar, [string]$Words, [string]$WorkCap, [string]$WordMemCapMib)
 $ErrorActionPreference = 'Stop'
 
 function Get-CallgrindTotal {
@@ -19,6 +21,14 @@ function Get-CallgrindTotal {
         }
     }
     throw 'callgrind output has neither a totals nor a summary line'
+}
+
+function Get-WordListProblem {
+    # $null when every line reaches the result rows as written: batch copies a TAB into its TSV, which shifts the columns.
+    param([Parameter(Mandatory)][AllowEmptyCollection()][AllowEmptyString()][string[]]$Lines)
+    $tabbed = @($Lines | Where-Object { $_.Trim().Contains("`t") }).Count
+    if ($tabbed -gt 0) { return "$tabbed line(s) of the word list hold a TAB" }
+    return $null
 }
 
 function Get-Readings {
@@ -60,7 +70,14 @@ try {
         Set-Variable $name (Resolve-Path -LiteralPath $path).Path
     }
     foreach ($tool in 'valgrind', 'rustc') { if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool is not on PATH" } }
-    $wordCount = @([IO.File]::ReadLines($Words)).Count
+    $lines = [IO.File]::ReadAllLines($Words)
+    $problem = Get-WordListProblem -Lines $lines
+    if ($problem) { throw $problem }
+    # batch drops blank lines.
+    $wordCount = @($lines | Where-Object { $_.Trim() }).Count
+    $caps = @()
+    if ($WorkCap) { $caps += '--work-cap', $WorkCap }
+    if ($WordMemCapMib) { $caps += '--word-mem-cap-mib', $WordMemCapMib }
     $work = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) "instruction-count-$([guid]::NewGuid().ToString('N'))")).FullName
     $shim = Join-Path $work 'libfixedrandom.so'
     & rustc -O --crate-type cdylib -C panic=abort "$PSScriptRoot/instruction-count-fixed-random.rs" -o $shim
@@ -74,7 +91,7 @@ try {
         $round, $side = $run
         $stem = Join-Path $work "r$round-$side"
         & env "LD_PRELOAD=$shim" 'MIMALLOC_PURGE_DELAY=-1' valgrind --tool=callgrind --collect-atstart=no '--toggle-collect=*parse_word_run*' `
-            "--callgrind-out-file=$stem.cg" $sides[$side] batch $Grammar $Words --out "$stem.tsv" --threads 1 > "$stem.out" 2> "$stem.err"
+            "--callgrind-out-file=$stem.cg" $sides[$side] batch $Grammar $Words --out "$stem.tsv" --threads 1 @caps > "$stem.out" 2> "$stem.err"
         if ($LASTEXITCODE -ne 0) { throw "the run of $side in round $round exited with code $LASTEXITCODE" }
         $readings = @(Get-Readings -Lines ([IO.File]::ReadAllLines("$stem.tsv")))
         if ($null -eq $first) { $first = $readings }
