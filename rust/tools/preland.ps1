@@ -366,7 +366,7 @@ $script:PrelandToolTestCratePattern = '^rust/crates/[^/]+/(Cargo\.toml$|tests/)'
 $script:PrelandReleaseToolTestPattern = '^rust/tools/(release\.ps1$|tests/(release-[^/]*|_release-fixture\.ps1|_test-harness\.ps1)$)'
 $script:PrelandReleaseToolTests = @('release-corpus-check.tests.ps1', 'release-lock-check.tests.ps1', 'release-prepare.tests.ps1', 'release-tag.tests.ps1')
 # The sources doctest-off reads: a change only there runs that script alone.
-$script:PrelandDoctestOffRoots = @('rust/crates/pg-ffi/src/')
+$script:PrelandDoctestOffRoots = @('rust/crates/pg-ffi/src/', 'rust/crates/pg-repo-guards/src/')
 
 function Get-PrelandToolTestSelection {
     <#
