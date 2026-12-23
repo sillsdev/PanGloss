@@ -14,7 +14,7 @@ PanGloss is a Rust reimplementation of HermitCrab, the morphological parser in `
 
 - **No memo, cache, or retained state** keyed by word, shape, or request without prior owner approval. Only five owner-approved exceptions exist, and the owner's standing approval (2026-12-21) covers memos capped at 1 MiB real bytes or less, each still listed in `docs/development/memoization-exceptions.md` (each bounded, scoped to one word/expansion/loop, and discarded at scope end): root-trie cache (1 MiB, immutable index results; filtering/dedup/materialization still run), analysis affix/realizational **shape graph** (`#481`; compounding excluded), cascade **ways-down table** (`#854`, `rust/crates/pg-cascade/src/product.rs`), template-battery **twin replay log** (`#890`, 256 KiB/word, `rust/crates/pg-rules/src/stratum/analyzer/twins.rs`), and free-rule **cascade twin replay** (`#1344`, replays the accumulator's own items, no log; `rust/crates/pg-rules/src/cascade.rs`).
 - **Boundary with Motif:** PanGloss owns everything a deployed app needs (text intake and normalization, tokenizing, classification, parsing, spelling and suggestions, caches, the user-word format, run-time statistical/phonetic text tools); Motif owns grammar building (Proposals, Trials, the Guide, the FieldWorks project and store, author corpus reports) and calls PanGloss rather than re-implementing it. Test: would Vern, Paratext or a web app need it? Then it belongs here (`docs/adr/0027-deployable-tech-lives-in-pangloss.md`).
-- **Landing an optimization** requires all four steps in `.claude/skills/land-an-optimization/SKILL.md`: `sillsdev/machine` issue, breakage analysis + edge-case fixtures, every grammar + conformance (`parse_compare.py --multiset`), and Windows `rust/tools/instruction-compare.ps1` (`herdr-x run win` from WSL) + `retune-parser-work`. Semantic/parity changes also report Ir before/after on tam and vern `check` replay, not steps alone (`.claude/skills/oracle-alignment/SKILL.md`).
+- **Landing an optimization** requires all four steps in `.claude/skills/land-an-optimization/SKILL.md`: `sillsdev/machine` issue, breakage analysis + edge-case fixtures, every grammar + conformance (`parse_compare.py --multiset`), and counted steps plus `rust/tools/instruction-count.ps1` (callgrind, ADR 0029). Semantic/parity changes also report Ir before/after on tam and vern `check` replay, not steps alone (`.claude/skills/oracle-alignment/SKILL.md`).
 
 ## Managed builds, tests, and gates
 
@@ -40,7 +40,7 @@ PanGloss is a Rust reimplementation of HermitCrab, the morphological parser in `
 - Modifying/proposing memos or caches -> `docs/development/memoization-exceptions.md`, `.claude/skills/optimization-research/SKILL.md`
 - Parse semantics, Machine ports, `docs/divergences/` -> `.claude/skills/oracle-alignment/SKILL.md`
 - Conformance fixtures or `conformance.commit` -> `.claude/skills/conformance-grammars/SKILL.md`, `docs/design/conformance-suite.md`
-- Speedups and cost retuning -> `.claude/skills/optimization-research/SKILL.md`, `.claude/skills/land-an-optimization/SKILL.md`, `.claude/skills/retune-parser-work/SKILL.md`
+- Speedups -> `.claude/skills/optimization-research/SKILL.md`, `.claude/skills/land-an-optimization/SKILL.md`
 - CLI/serve/schema/env/error surface changes -> `.claude/skills/pangloss-api-design/SKILL.md`
 - FST limits or diagnosing a slow/refused grammar -> `.claude/skills/fst-limits/SKILL.md`, `.claude/skills/fix-a-grammar/SKILL.md`
 - Checking/duplicating another module's condition -> `.claude/skills/module-seams/SKILL.md`

@@ -130,14 +130,14 @@ Test-Case 'ordinary test scope honors default-members and explicit workspace is 
 Test-Case 'plain cargo test sends extra Cargo flags before the runner separator' {
     $cargoFlags = Get-CargoTestInvocation -Mode test -UseNextest:$false `
         -TestThreads 2 -Package pg-cli -Filter readiness_measurement `
-        -ExtraArgs @('--features', 'pg-cli/cost-calibration')
+        -ExtraArgs @('--features', 'pg-cli/alloc-trace')
     $separator = [array]::IndexOf($cargoFlags.CargoArgs, '--')
     $feature = [array]::IndexOf($cargoFlags.CargoArgs, '--features')
     Assert-True ($feature -ge 0 -and $feature -lt $separator) 'Cargo must receive the feature before libtest args'
 
     $runnerFlags = Get-CargoTestInvocation -Mode test -UseNextest:$false `
         -TestThreads 2 -Package pg-cli -Filter readiness_measurement `
-        -ExtraArgs @('--features', 'pg-cli/cost-calibration', '--', '--nocapture')
+        -ExtraArgs @('--features', 'pg-cli/alloc-trace', '--', '--nocapture')
     $separator = [array]::IndexOf($runnerFlags.CargoArgs, '--')
     $feature = [array]::IndexOf($runnerFlags.CargoArgs, '--features')
     $nocapture = [array]::IndexOf($runnerFlags.CargoArgs, '--nocapture')
@@ -247,10 +247,10 @@ Test-Case 'doctests drop pkg/feature entries of a bin-only package they no longe
         [PSCustomObject]@{ Name = 'pg-foma'; HasDoctests = $true }
     )
     $doc = Get-DoctestInvocation -TestThreads 2 -WorkspacePackages $ws `
-        -ExtraArgs @('--package=pg-foma', '--package=pg-cli', '--features', 'pg-cli/cost-calibration', '--profile', 'ci')
+        -ExtraArgs @('--package=pg-foma', '--package=pg-cli', '--features', 'pg-cli/alloc-trace', '--profile', 'ci')
     Assert-Equal 'test|--doc|--locked|-p|pg-foma|--no-fail-fast|--|--test-threads|2' ($doc -join '|') 'qualified feature of the dropped pg-cli must not reach cargo'
     $mixed = Get-DoctestInvocation -TestThreads 2 -WorkspacePackages $ws `
-        -ExtraArgs @('--package=pg-foma', '--package=pg-cli', '--features', 'pg-cli/cost-calibration,pg-foma/examples')
+        -ExtraArgs @('--package=pg-foma', '--package=pg-cli', '--features', 'pg-cli/alloc-trace,pg-foma/examples')
     Assert-Contains $mixed 'pg-foma/examples' 'features of selected packages stay'
     Assert-False (($mixed -join ' ') -match 'pg-cli/') 'dropped package features are removed'
 }

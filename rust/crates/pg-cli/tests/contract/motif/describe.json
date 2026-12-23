@@ -209,10 +209,6 @@
                   "takes_value": false
                 },
                 {
-                  "name": "--phase-marks",
-                  "takes_value": false
-                },
-                {
                   "name": "--stats",
                   "takes_value": false
                 },

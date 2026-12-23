@@ -95,7 +95,7 @@ With `--max-words N` the screen does not cover the whole list: see [Word limit](
 The flag is refused (`usage`, exit 2, nothing written) with: `--partials`, `--guess` or `--guess=true`,
 `--trace-rejections`, `--stats`, `--stats-profile`, `--stats-compact`, `--stats-manifest`, `--cache`,
 `--cache-pack`, `--retire`, `--retire-out`, `--result-cache`, `--cost-column`, `--work-columns`,
-`--phase-marks`, `--word-phase-marks`, `--remove-redundant-deletion-unapplications=false`, `--without` together with
+`--remove-redundant-deletion-unapplications=false`, `--without` together with
 `--cache-dir`, and when an `HC_RSL` or `HC_*` diagnostic variable is set. A project's default
 `GuessRoots` stays allowed: the screen refuses a grammar with a lexical pattern, so every word is then
 parsed, and without one guessing changes no row. A `--start` run screens from that word on.

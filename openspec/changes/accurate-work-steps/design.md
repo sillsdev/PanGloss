@@ -32,6 +32,8 @@ determinism and availability.
 
 ### D2: Instructions are the ground truth, with two tools
 
+The Windows PMC tool is dropped (ADR 0029); only Valgrind remains.
+
 - Windows: PMC on context switch through the `\PanGloss\` scheduled tasks or an elevated shell.
   Includes kernel time. Heavy on a busy host (about 20 MB/s).
 - Linux and WSL: Valgrind. User-mode only, slow, and exposes per-function attribution.
@@ -169,8 +171,7 @@ held-out grammar's instruction rate, so a stored per-project weight earns nothin
 comparison use one weight set, so the verdict is deterministic and load cannot touch it. Weights
 never reach a cap, deadline or parse decision (D1).
 
-Calibration is `pangloss cost-calibrate`, behind the off-by-default `cost-calibration` feature, and
-no released build has it. It prints suggested weights; changing the constants is a code change.
+Changing the constants is a code change. The command that suggested new ones was removed (ADR 0029).
 
 Measured on the same words and build, raw wall time moved +5-10% with three copies running, +19-82%
 beside 20 spinning processes and +89-121% with 20 copies running. Counts did not move.

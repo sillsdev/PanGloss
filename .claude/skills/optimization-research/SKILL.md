@@ -22,8 +22,8 @@ This skill ends where `land-an-optimization` begins. Never skip the ledger: idea
   under a home directory. Real grammars are for local measurement; say "a heavy real grammar" and give counts.
 - A speedup is not a divergence entry; a planned speedup is a GitHub issue (`docs/divergences/README.md`).
 - Measure work steps and instructions, not wall time (`docs/design/parse-cost.md`). One core, one run, `nice -n 19` (`land-an-optimization/sweep.md`).
-- Linux and WSL numbers (wall, callgrind) screen only and are labelled provisional in every ledger row and issue; the Windows counters decide
-  (`land-an-optimization/SKILL.md`, "Timing truth"). Sample size and statistics: `references/sampling.md`.
+- Wall time on a shared machine is never a comparison. A callgrind figure for a small, surprising or filter-overhead claim also
+  needs CPU time of the release binaries (`land-an-optimization/SKILL.md`, "What judges speed"). Sample size: `references/sampling.md`.
 - Keep scripts and logs in your own scratch subdirectory, never at the root of a shared scratchpad (`land-an-optimization/sweep.md`, "Scratch hygiene").
 
 ## The loop

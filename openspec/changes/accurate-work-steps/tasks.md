@@ -10,8 +10,8 @@ Heavy measurement, policy and code are separate tasks. Real-language data is nev
 
 ## 2. Measurement tooling
 
-- [ ] 2.1 Land the Valgrind per-word instruction script under `rust/tools/`, with its validation against PMC data
-- [ ] 2.2 Land the Windows PMC trace script under `rust/tools/`, refusing a stale trace
+- 2.1 Dropped (ADR 0029): no per-word Valgrind script; `rust/tools/instruction-count.ps1` compares two builds
+- 2.2 Dropped (ADR 0029): no Windows PMC trace script
 - [ ] 2.3 Publish `docs/design/work-measurement.md`: tools, noise floors, what each misses
 - [x] 2.4 Measurement: first A/B pair set with a no-change control, recorded in D5
 - [ ] 2.5 Add the remaining hard cases to the set: other memo pairs and the `distinct` fix; root cache on/off is done
@@ -33,7 +33,7 @@ Heavy measurement, policy and code are separate tasks. Real-language data is nev
 
 - [x] 3a.1 Add a calibration command: about 40 words, one thread, instructions or wall time
 - [x] 3a.2 Refuse an update when thread CPU / wall is under 0.95, and bound weights per D10
-- [x] 3a.3 Dropped (D10): weights are code constants and calibration is the off-by-default `cost-calibration` feature
+- [x] 3a.3 Dropped (D10): weights are code constants; the calibration command was removed by ADR 0029
 
 ## 3b. Deployed bypass
 

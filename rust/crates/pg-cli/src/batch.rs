@@ -309,22 +309,6 @@ pub(crate) fn run_batch_counted(args: &[String]) -> Result<usize, String> {
     Ok(parse_counter.count())
 }
 
-/// Iterations of the marker thread's busy loop; its instruction total (about 60M) is how a PMC trace tells a marker thread from the loader and pool threads a process also starts.
-const PHASE_MARK_SPIN: u64 = 20_000_000;
-
-/// Starts and joins a thread that only spins: the thread start and the context switches around it are the edge of the parse phase in a PMC trace (rust/tools/instruction_compare_etl.py).
-#[inline(never)]
-fn phase_mark() {
-    let _ = std::thread::spawn(|| {
-        let mut x = 0u64;
-        for _ in 0..PHASE_MARK_SPIN {
-            x = std::hint::black_box(x.wrapping_add(1));
-        }
-        x
-    })
-    .join();
-}
-
 pub(crate) fn run_batch_with_counter(
     args: &[String],
     parse_counter: &BatchParseCounter,
@@ -379,10 +363,6 @@ fn run_batch_impl(
     let mut cost_column = false;
     // Measurement only: skips the per-word flushes of the `--threads 1` path, whose write syscalls add kernel instructions to the run.
     let mut flush_each_word = true;
-    // Measurement only: a thread starts and ends at each edge of the `--threads 1` parse loop, so a PMC trace can count the parse apart from the grammar load.
-    let mut phase_marks = false;
-    #[cfg(feature = "cost-calibration")]
-    let mut word_phase_marks = false;
     // --stats: additionally drives the `pg_stats` cache (`stats_cmd.rs`); never touches the TSV rows above.
     let mut stats_requested = false;
     let mut stats_profile = None;
@@ -432,9 +412,6 @@ fn run_batch_impl(
             "--work-columns" => work_columns = true,
             "--cost-column" => cost_column = true,
             "--no-flush" => flush_each_word = false,
-            "--phase-marks" => phase_marks = true,
-            #[cfg(feature = "cost-calibration")]
-            "--word-phase-marks" => word_phase_marks = true,
             "--stats" => stats_requested = true,
             "--stats-profile" => stats_profile = Some(parse_stats_profile(value())?),
             "--stats-compact" => stats_compact = true,
@@ -558,10 +535,9 @@ fn run_batch_impl(
             || work_columns
             || cost_column
             || !flush_each_word
-            || phase_marks
             || cache_path_arg.is_some())
     {
-        return Err(crate::cli_error::usage("--retire cannot be combined with --analyses, --stats, --partials, --engine, --start, --work-columns, --cost-column, --no-flush, --phase-marks, --cache or a diagnostic run"));
+        return Err(crate::cli_error::usage("--retire cannot be combined with --analyses, --stats, --partials, --engine, --start, --work-columns, --cost-column, --no-flush, --cache or a diagnostic run"));
     }
     if query_fields_flag && analyses_path_arg.is_none() {
         return Err(crate::cli_error::usage(
@@ -889,17 +865,6 @@ fn run_batch_impl(
 
     // Printed unconditionally (not just under --stats) so `--stats`'s own overhead is measurable: without this, disabling --stats leaves no elapsed figure to compare against.
     let t_parse = Instant::now();
-    if phase_marks && threads != 1 {
-        return Err(crate::cli_error::usage("--phase-marks needs --threads 1"));
-    }
-    #[cfg(feature = "cost-calibration")]
-    if word_phase_marks && (!phase_marks || stats_requested || start_idx != 0) {
-        return Err(crate::cli_error::usage(
-            "--word-phase-marks needs --phase-marks, no --stats, and --start 0",
-        ));
-    }
-    #[cfg(not(feature = "cost-calibration"))]
-    let word_phase_marks = false;
     if threads == 1 {
         // Parse on a fresh thread: the batch worker's glibc arena holds the fragmented grammar-load heap, which made `--threads 1` burn ~2x the CPU of `--threads 2` on a large grammar (#620). A new thread gets an empty arena, as rayon workers do. Same 1 GiB stack as the batch worker; a panic is re-raised below.
         let serial = std::thread::scope(|scope| -> std::thread::Result<Result<(), String>> {
@@ -907,9 +872,6 @@ fn run_batch_impl(
                 .stack_size(pg_service::WORKER_STACK_BYTES)
                 .spawn_scoped(scope, || -> Result<(), String> {
         // Legacy sequential path: STARTED sentinel + per-line flush, crash-resumable.
-        if phase_marks && !word_phase_marks {
-            phase_mark();
-        }
         for (i, word) in words.iter().enumerate() {
             if i < start_idx {
                 if let Some((cache, _)) = &mut stats_cache {
@@ -946,9 +908,6 @@ fn run_batch_impl(
             } else {
                 let start = Instant::now();
                 parse_counter.record();
-                if word_phase_marks {
-                    phase_mark();
-                }
                 let outcome = if reports_requested {
                     let (outcome, reports) = morpher.parse_word_run(word, &opts, &Default::default());
                     row_reports = reports;
@@ -960,9 +919,6 @@ fn run_batch_impl(
                 } else {
                     morpher.parse_word_opts(word, &opts)
                 };
-                if word_phase_marks {
-                    phase_mark();
-                }
                 (
                     pg_parse::BatchWordOutcome {
                         outcome,
@@ -1152,9 +1108,6 @@ fn run_batch_impl(
                     analyses_w.flush().map_err(|e| e.to_string())?;
                 }
             }
-        }
-        if phase_marks && !word_phase_marks {
-            phase_mark();
         }
         #[cfg(test)]
         {

@@ -4,7 +4,7 @@ description: >-
   Use before briefing, writing or landing any change that makes analysis or synthesis cheaper without meaning to change
   results: optimize, faster, perf, speedup, performance, hot path, memo, cache, dedupe, prefilter, pruning, short-circuit,
   early exit, search reorganisation, work reduction, allocation cut. Holds the four-step checklist (Machine issue,
-  breakage analysis, every grammar, recalibrate) that identity on a few samples does not replace.
+  breakage analysis, every grammar, measure) that identity on a few samples does not replace.
 ---
 
 # Land an optimization
@@ -21,12 +21,13 @@ whenever the PR changes parser code: `.github/workflows/ledger-line.yml`, pull r
 (`rust/tools/ledger-check.ps1`, in CI tool-tests) fails if the row you update has an unknown status, a `rejected` row without a killing
 number and source, a broken entry link or a duplicate name.
 
-## Timing truth
+## What judges speed
 
-WSL and Linux measurements of a filter's cost (wall time and callgrind instruction counts) can be off by an order of magnitude in either
-direction. Only the Windows counters decide a speed claim (`docs/design/parse-cost.md`, "Where instructions are measured").
-- Every speed claim that lands has a Windows measurement on at least a subset of words (sample size: `.claude/skills/optimization-research/references/sampling.md`).
-- Linux numbers screen ideas. Label each one provisional wherever it is written (PR, issue, ledger, Machine comment).
+Counted steps (`batch --work-columns`, then `parse_compare.py`) and the callgrind instruction count
+(`rust/tools/instruction-count.ps1`), ADR 0029. Linux instruction counts can misjudge a filter's cost by up to an order of
+magnitude in either direction. A claim that is small, surprising or about a filter's own overhead also gets CPU time of the
+release binaries on a few heavy words, and is labelled as such in every place it is written (PR, issue, ledger, Machine comment).
+Sample size: `.claude/skills/optimization-research/references/sampling.md`.
 
 ## 0. Is it allowed at all?
 
@@ -62,8 +63,8 @@ replay, as `.claude/skills/conformance-grammars/SKILL.md` says. A risk without a
 
 Run every grammar we have, not one sample, and the conformance suite (`pg.ps1 -Mode conformance-test -Scope all`).
 - Where they are, and the exact commands for sweep runs, timings and the Windows steps: `.claude/skills/land-an-optimization/sweep.md`.
-  The five corpus grammars are in `rust/tools/corpus-manifest.json`; the calibration sets come from the conformance suite; every other
-  grammar (CEB, Swahili, Tamil, lane projects) goes in a local manifest in scratch, never committed. Include the Tamil `base`, `p145` and `p147` grammars (`sweep.md`, "Calibration grammars"). The PR names any grammar not run,
+  The five corpus grammars are in `rust/tools/corpus-manifest.json`; every other
+  grammar (CEB, Swahili, Tamil, lane projects) goes in a local manifest in scratch, never committed. Include the Tamil `base`, `p145` and `p147` grammars (`sweep.md`, "Other grammars and word lists"). The PR names any grammar not run,
   with the reason. Never commit an absolute home path or real-language data.
 - One core, one run (owner rule): the sweep runs one grammar at a time, `--threads=1`, one process, under `nice -n 19 ionice -c3`,
   never beside another sweep run. Build with `pg.ps1 ... -Class background -Jobs 1` (pg.ps1 re-runs itself under `stile run`; never wrap it again). Parallel runs spoil the CPU
@@ -78,24 +79,21 @@ Run every grammar we have, not one sample, and the conformance suite (`pg.ps1 -M
   - Default caps (`--work-cap` 5,000,000,000, `--word-mem-cap-mib` 100) rarely fire on small words, so also rerun a lowered `--work-cap` pass on a grammar with heavy words and list newly finishing words.
     A cap order change (Before CAP at the work cap, After MEMCAP at the memory ceiling, fewer steps) is the expected form; say so.
   - A drop on any grammar blocks landing until explained.
-- Report the speedup per grammar, as instructions (step 4), not wall time.
+- Report the speedup per grammar, as steps and instructions (step 4), not wall time.
 - A new check or filter is also measured where it cannot help, not only where it does (step 4, "Filter cost").
 
-## 4. Recalibrate
+## 4. Measure
 
-1. Run `rust/tools/instruction-compare.ps1` on every grammar and read the verdict (GO needs the interval below zero and 0.5% or more).
-2. If it reaches the parser (the path rule in `.claude/skills/retune-parser-work/SKILL.md`), run that skill so the parser-work
-   weights still fit; recalibrate if it says so.
+Run `rust/tools/instruction-count.ps1 -Before <old> -After <new> -Grammar <g> -Words <w>` on every grammar (Linux or WSL,
+release binaries; commands: `sweep.md`, "Instruction count"). It refuses a word whose status or signature differs and a
+SKIPPED word: give it words that are ok on both sides, with the exclusion counted; that subset is acceptable only when step 3
+already explained every difference; say so in the PR. Reading the figures:
+- A grammar whose words the change never reaches reads about 0%: report it, do not retry.
+- An increase blocks the PR until the record explains its cause and size and the lead signs off.
+- A side whose two rounds differ by more than 0.5% is called out: that grammar's figure is not evidence until it repeats.
+- Run a binary against itself once per session; it reads about 0%.
 
-Constraints: instruction-compare takes `.fwdata` and XML grammars as they are, but refuses a word list with any SKIPPED row, and refuses
-a grammar where any word's status or signature differs between the binaries. Give it ok-both words (status ok on both sides, work at
-least 1000), strided to about 100M work, with the exclusion counted; that subset is acceptable only when step 3 already explained every
-difference; say so in the PR. Reading verdicts:
-- Mixed verdicts are normal: a grammar whose words the change never reaches reads NO-GO (no change); report it, do not retry.
-- NO-GO (regression) on such a grammar: a regression inside its own control's noise floor is recorded as noise; above it, the PR blocks until the sweep record explains cause and size and the lead signs off (`sweep.md`, "Verdicts").
-- INCONCLUSIVE: rerun that list with `-Repeats 15`.
-- The control (Before against Before) must not read GO or NO-GO (regression); NO-GO (no change) is expected, and INCONCLUSIVE on a tiny control is fine.
-- retune-parser-work takes over an hour and repeats its own callgrind compare; pass `-PairResult` and `-ControlResult` only from runs on retune's own manifest and samples (it binds them by grammar file name and count alone); how to make them: `sweep.md`, "Retune on Windows runs".
+The parser-work weights are fixed (ADR 0029); nothing is refitted.
 
 ### Filter cost
 
@@ -104,14 +102,6 @@ affix-acceptance prefilter, #585: Mbugwe and Swahili). Use the chosen-words samp
 corpus (`optimization-research/references/sampling.md`). A filter that adds time there needs a deterministic way to cost nothing: a static
 per-grammar or per-allomorph gate, sharing work with the full search, or a cheaper check. No adaptive per-run state (hit counters, learned
 skips) whose results depend on word order or thread count.
-
-### When instruction-compare cannot run on this machine
-
-The verdict needs the Windows counters (see "Timing truth"). Do not skip the step and do not report WSL callgrind as the verdict. From WSL, place the run on Windows with `herdr-x run win` and the steps in
-`sweep.md` ("Windows"). One Windows run at a time: the lock is machine-wide.
-- Known limit: instruction-compare's phase-mark reader refuses very small parses (indonesian, 70 words). That grammar gets a provisional WSL callgrind verdict, labelled so; details in `sweep.md`, "Windows".
-- If Windows is unreachable, say so in the PR, give the WSL callgrind result labelled provisional, and leave the PR draft.
-- `retune-parser-work` runs on Linux and WSL as is.
 
 ## Upstream and combined speedups
 
@@ -123,5 +113,5 @@ Reviewing someone else's C# change, or choosing between it and ours: `.claude/sk
 - [ ] `sillsdev/machine` issue labelled `Hermit Crab` and `performance`, linked; hand-off design file posted for the `conformance` lead.
 - [ ] Breakage list answered per item, with fixtures added or gaps named.
 - [ ] Every grammar compared: every word IDENTICAL under `--multiset`; STATUS_DIFF and CAP words rerun at raised caps; SKIPPED counted; grammars not run named with reasons; speedup per grammar.
-- [ ] instruction-compare verdict from the Windows counters on a sample sized per `sampling.md`, Linux numbers labelled provisional; a new filter also measured where it cannot help; retune-parser-work run or skipped by its path rule.
+- [ ] instruction-count figure per grammar on a sample sized per `sampling.md`; CPU time added and labelled for a small, surprising or filter-overhead claim; a new filter also measured where it cannot help.
 - [ ] The changed crates' tests pass, and the PR has the `full-ci` label, added before pushing (a label added after the last push starts no run), with its checks green (an optimization moves analyses or work counters).

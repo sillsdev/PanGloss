@@ -24,7 +24,6 @@ const REFUSED: &[&str] = &[
     "--start",
     "--engine",
     "--cost-column",
-    "--phase-marks",
     "--trace-",
 ];
 

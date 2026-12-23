@@ -87,14 +87,6 @@ fn dispatch_readings_histogram(args: &[String]) -> ExitCode {
         crate::readings_histogram::run_readings_histogram,
     )
 }
-#[cfg(feature = "cost-calibration")]
-fn dispatch_cost_calibrate(args: &[String]) -> ExitCode {
-    dispatch(
-        "cost-calibrate",
-        args,
-        crate::cost_calibrate::run_cost_calibrate,
-    )
-}
 fn dispatch_generate(args: &[String]) -> ExitCode {
     dispatch("generate", args, crate::run_generate)
 }
@@ -324,7 +316,7 @@ const BATCH_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--result-cache",
         takes_value: true,
-        summary: "<dir>|auto: replay rows of an unchanged grammar, options and word from a size-capped cache; requires --analyses, refuses --stats, --cache, --partials, --start, --engine, --cost-column, --phase-marks and --trace-*; refuses an <out.tsv> or --analyses path that is the grammar or word list; keyed by the grammar bytes and the running executable's bytes",
+        summary: "<dir>|auto: replay rows of an unchanged grammar, options and word from a size-capped cache; requires --analyses, refuses --stats, --cache, --partials, --start, --engine, --cost-column and --trace-*; refuses an <out.tsv> or --analyses path that is the grammar or word list; keyed by the grammar bytes and the running executable's bytes",
     },
     FlagSpec {
         name: "--max-words",
@@ -334,7 +326,7 @@ const BATCH_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--screen-first",
         takes_value: true,
-        summary: "skip|check: screen each word with the plain screen first. skip parses only words the screen does not reject and writes status SCREENED for the others; check parses every word and fails when a rejected word has an analysis. Refused with --partials, --guess, --trace-*, --stats, --cache, --stats-manifest, --retire, --result-cache, --cost-column, --work-columns, --phase-marks and --remove-redundant-deletion-unapplications=false",
+        summary: "skip|check: screen each word with the plain screen first. skip parses only words the screen does not reject and writes status SCREENED for the others; check parses every word and fails when a rejected word has an analysis. Refused with --partials, --guess, --trace-*, --stats, --cache, --stats-manifest, --retire, --result-cache, --cost-column, --work-columns and --remove-redundant-deletion-unapplications=false",
     },
     FlagSpec {
         name: "--cache-dir",
@@ -375,17 +367,6 @@ const BATCH_FLAGS: &[FlagSpec] = &[
         name: "--no-flush",
         takes_value: false,
         summary: "with --threads 1, keep rows buffered instead of flushing after each word; same file at exit, no crash-resume; for instruction counting",
-    },
-    FlagSpec {
-        name: "--phase-marks",
-        takes_value: false,
-        summary: "with --threads 1, start and join a spinning thread before the first word and after the last, so a PMC trace can count the parse apart from the grammar load; for instruction-compare",
-    },
-    #[cfg(feature = "cost-calibration")]
-    FlagSpec {
-        name: "--word-phase-marks",
-        takes_value: false,
-        summary: "with --phase-marks, mark each parse call instead of the whole batch; needs --threads 1, --start 0 and no --stats; report-only calibration PMC counts",
     },
     FlagSpec {
         name: "--stats",
@@ -938,46 +919,6 @@ const COST_COMPARE_FLAGS: &[FlagSpec] = &[FlagSpec {
     summary: "print the comparison as one JSON object",
 }];
 
-#[cfg(feature = "cost-calibration")]
-const COST_CALIBRATE_FLAGS: &[FlagSpec] = &[
-    crate::cli_error::FAILURE_JSON_FLAG,
-    FlagSpec {
-        name: "--words",
-        takes_value: true,
-        summary: "how many evenly spaced words to measure (default 40)",
-    },
-    FlagSpec {
-        name: "--targets",
-        takes_value: true,
-        summary: "fit idx<TAB>instructions rows instead of wall time",
-    },
-    FlagSpec {
-        name: "--counts-out",
-        takes_value: true,
-        summary: "write the counts paired with --targets instructions to this TSV",
-    },
-    FlagSpec {
-        name: "--fit-counts",
-        takes_value: false,
-        summary: "fit weights from counts TSVs given as arguments instead of measuring",
-    },
-    FlagSpec {
-        name: "--parse-only",
-        takes_value: false,
-        summary: "parse the sample without the cost meter, to time it",
-    },
-    FlagSpec {
-        name: "--keep-capped",
-        takes_value: false,
-        summary: "keep words that reached the work cap in the sample",
-    },
-    FlagSpec {
-        name: "--work-cap",
-        takes_value: true,
-        summary: "N or \"unbounded\"; the work steps one word may spend",
-    },
-];
-
 pub(crate) const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "analyze-text",
@@ -1026,15 +967,6 @@ pub(crate) const COMMANDS: &[CommandSpec] = &[
         positionals: &["batch.tsv"],
         flags: READINGS_HISTOGRAM_FLAGS,
         handler: dispatch_readings_histogram,
-    },
-    #[cfg(feature = "cost-calibration")]
-    CommandSpec {
-        name: "cost-calibrate",
-        summary: "Suggest new fixed cost weights from per-word timing or instruction counts.",
-        hidden: true,
-        positionals: &["grammar|counts.tsv", "words.txt?", "counts.tsv..."],
-        flags: COST_CALIBRATE_FLAGS,
-        handler: dispatch_cost_calibrate,
     },
     CommandSpec {
         name: "generate",

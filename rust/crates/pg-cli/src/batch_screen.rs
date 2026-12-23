@@ -61,11 +61,6 @@ const REFUSED: &[(&str, &str)] = &[
         "--work-columns",
         "a word that is not parsed has no parse work",
     ),
-    ("--phase-marks", "the marks measure the parse of every word"),
-    (
-        "--word-phase-marks",
-        "the marks measure the parse of every word",
-    ),
 ];
 
 fn refuse(flag: &str, why: &str) -> String {

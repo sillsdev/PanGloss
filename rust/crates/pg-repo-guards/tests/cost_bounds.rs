@@ -12,7 +12,7 @@ use serde_json::Value;
 const TABLE: &str = "
     CI jobs | .github/workflows 40
     build profiles | rust/Cargo.toml 2
-    script kLOC | rust/tools 24
+    script kLOC | rust/tools 18
     tests in two places | pg-cli 1
     untested program | containment_test_child 1
     untested program | parity 1
@@ -29,7 +29,7 @@ const ONE_PLACE: &[&str] = &["pg-cli", "pg-service"];
 
 /// Features that leave the released native program as it is. Any other feature name is counted, once per crate.
 const NOT_THE_PRODUCT: &str =
-    "default alloc-trace conformance-adapter cost-calibration examples fieldworks foma-gzip-check \
+    "default alloc-trace conformance-adapter examples fieldworks foma-gzip-check \
     keyboard oracle pack-gzip schema test-hooks test-panic-hook test-support";
 
 type Counts = BTreeMap<(&'static str, String), u64>;

@@ -97,7 +97,7 @@ fn evaluator_instruction_count_matches_the_trace_off_baseline() {
         "kib\nkibes\nkibut\nkibon\nzzz\nfom\ntoy\n".repeat(400),
     )
     .unwrap();
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/instruction-compare.ps1");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/instruction-count.ps1");
     let result = Command::new("pwsh")
         .args(["-NoProfile", "-File"])
         .arg(script)
@@ -105,16 +105,22 @@ fn evaluator_instruction_count_matches_the_trace_off_baseline() {
         .arg(baseline)
         .arg("-After")
         .arg(BIN)
-        .arg("-Grammars")
+        .arg("-Grammar")
         .arg(grammar)
         .arg("-Words")
         .arg(words)
-        .args(["-Backend", "callgrind", "-Repeats", "2"])
         .output()
         .unwrap();
     let output = String::from_utf8_lossy(&result.stdout);
+    let change = output.lines().find_map(|line| {
+        line.strip_prefix("change ")?
+            .split('%')
+            .next()?
+            .parse::<f64>()
+            .ok()
+    });
     assert!(
-        result.status.code() == Some(10) && output.contains("NO-GO (no change)"),
+        change.is_some_and(|percent| percent.abs() < 0.5),
         "{output}\n{}",
         String::from_utf8_lossy(&result.stderr)
     );

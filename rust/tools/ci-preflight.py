@@ -285,7 +285,7 @@ def self_test():
         raise AssertionError(f"accepted {bad!r}")
     assert any("unknown job" in e for e in validate_shape(parse_map("rules:\n  - id: a\n    why: w\n    paths:\n      - x\n    jobs: [nope]\n")))
     assert any("conformance" in e for e in validate_shape(parse_map("rules:\n  - id: a\n    why: w\n    paths:\n      - x\n    jobs: [conformance]\n")))
-    assert glob_re("rust/tools/_calibration-*.ps1").match("rust/tools/_calibration-set.ps1")
+    assert glob_re("rust/tools/_platform_*.ps1").match("rust/tools/_platform_linux.ps1")
     assert not glob_re("rust/tools/*.ps1").match("rust/tools/tests/a.ps1")
     assert glob_re("rust/tools/**").match("rust/tools/tests/a.ps1")
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../.github/ci-path-map.yml"), encoding="utf-8") as f:

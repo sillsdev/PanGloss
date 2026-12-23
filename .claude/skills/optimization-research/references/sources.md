@@ -16,8 +16,8 @@
 - `circumfix-cross-product-loading.md`: why a circumfix entry loads as a cross-product (loading cost and correctness).
 - `pg-foma-typology-speedup.md`: per-construct engine timing harness (FST engine; context only, no FST work without the owner).
 - `search-tree-failure-attribution.md`: attribution of failure to objects in a shared-prefix search tree.
-- `docs/design/parse-cost.md`: the cost formula and where instructions are measured.
-- Landing and sweeps: `.claude/skills/land-an-optimization/`; weights: `.claude/skills/retune-parser-work/`.
+- `docs/design/parse-cost.md`: the cost formula and how instructions are counted.
+- Landing and sweeps: `.claude/skills/land-an-optimization/`.
 - Earlier sweep records and the grammar inventory live in the owner's lane tree (`optimization-workflow/`), not in the repo.
 
 ## The screen (FST cascade), when the owner asks for screen research

@@ -124,8 +124,6 @@ pub(crate) mod build_info;
 mod cli_args;
 mod cli_error;
 mod compile_failure;
-#[cfg(feature = "cost-calibration")]
-mod cost_calibrate;
 mod cost_compare;
 mod diagnostic;
 mod engine;
@@ -230,7 +228,7 @@ type BaseAllocator = mimalloc::MiMalloc;
 #[cfg(all(not(feature = "alloc-trace"), target_arch = "wasm32"))]
 type BaseAllocator = std::alloc::System;
 
-/// Inert until `--cost-column` or `cost-calibrate` turns counting on.
+/// Inert until `--cost-column` turns counting on.
 #[cfg(not(feature = "alloc-trace"))]
 #[global_allocator]
 static GLOBAL_ALLOC: pg_cost::oom::OomExit<pg_cost::CountingAllocator<BaseAllocator>> =

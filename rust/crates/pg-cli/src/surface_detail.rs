@@ -186,7 +186,7 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         // Paths
         "--out" | "--summary-out" | "--cache" | "--cache-dir" | "--context" | "--stats"
         | "--facts-context" | "--profile" | "--grammar" | "--pack" | "--request" | "--attested"
-        | "--targets" | "--counts-out" | "--query" | "--project" => PATH,
+        | "--query" | "--project" => PATH,
         "--analyses" => with_schema(PATH, f::PARSE_ANALYSIS),
         "--retire-out" => with_schema(PATH, f::RETIRE),
         "--stats-manifest" => PATH,
@@ -214,7 +214,6 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         "--max-suggestion-chars" => with_default(INT, "64"),
         "--max-alternatives" => with_default(INT, "16"),
         "--result-cache-max-mib" => with_default(INT, "256"),
-        "--words" => with_default(INT, "40"),
         "--trace-max-paths" => with_schema(with_default(INT, "16"), f::DIAGNOSTIC),
         "--trace-max-depth" => with_schema(with_default(INT, "32"), f::DIAGNOSTIC),
         "--trace-max-events" => with_schema(with_default(INT, "128"), f::DIAGNOSTIC),
@@ -265,8 +264,6 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         | "--work-columns"
         | "--cost-column"
         | "--no-flush"
-        | "--phase-marks"
-        | "--word-phase-marks"
         | "--cache-pack"
         | "--stats-compact"
         | "--append"
@@ -282,10 +279,7 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         | "--wide"
         | "--exclude-censored"
         | "--by-kind"
-        | "--fit-counts"
-        | "--parse-only"
-        | "--digest"
-        | "--keep-capped" => NONE,
+        | "--digest" => NONE,
         "--trace-details" => with_schema(NONE, f::TRACE_DETAILS),
         "--guess"
         | "--always-enforce-final-templates"
@@ -302,9 +296,7 @@ fn by_name(flag: &str) -> Option<FlagDetail> {
         | "--partials"
         | "--start"
         | "--remove-redundant-deletion-unapplications" => at(d, Experimental),
-        "--no-flush" | "--phase-marks" | "--word-phase-marks" | "--cost-column" => {
-            at(d, Experimental)
-        }
+        "--no-flush" | "--cost-column" => at(d, Experimental),
         _ => d,
     })
 }
@@ -322,8 +314,7 @@ pub(crate) fn command_level(command: &str) -> Option<Level> {
         | "morpheme-stats"
         | "pack"
         | "readings-histogram"
-        | "screen"
-        | "cost-calibrate" => Experimental,
+        | "screen" => Experimental,
         _ => return None,
     })
 }
