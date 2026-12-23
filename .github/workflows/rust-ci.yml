@@ -370,7 +370,7 @@ jobs:
         run: |
           status=0
           # Two runner variables are cleared so the cases see what they see on a developer's machine: GITHUB_ACTIONS turns
-          # the conformance mirror off, and the gate-store key case unsets the CARGO_HOME the toolchain action exports.
+          # on pg.ps1's CI behaviour, and the gate-store key case unsets the CARGO_HOME the toolchain action exports.
           env -u GITHUB_ACTIONS -u CARGO_HOME pwsh -NoProfile -File tools/tests/run-all.ps1 -ThrottleLimit 4 2>&1 | tee "$RUNNER_TEMP/script-tests.log" || status=$?
           # The only cases allowed to skip or to pass without doing their work here; any other fails the job.
           sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/script-tests.log" | awk '
