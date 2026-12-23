@@ -66,8 +66,7 @@ fn undoing_deletions_in_fewer_places_keeps_every_fixture_reading() {
                 full_work += b.work_steps;
                 parsed += 1;
             }
-            // Limiting an optional node can cost steps where it changes which shapes coincide: 294 -> 314 (+6.8%)
-            // in rewrite-default-narrow and 2556 -> 2599 (+1.7%) in partial-rule-deleted-material.
+            // Limiting can cost steps: +6.8% in rewrite-default-narrow, +1.7% in partial-rule-deleted-material.
             assert!(
                 work * 10 <= full_work * 11,
                 "{}: over 10% dearer, {full_work} -> {work}",
