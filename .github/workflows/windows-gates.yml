@@ -1,7 +1,7 @@
 name: Windows gates
 
 # The Windows clippy, optimized build, PowerShell tool tests and file-semantics tests, as a reusable workflow of two parallel jobs
-# (the optimized build is the longest step and nothing else uses its binary). The build is the pg-test-opt profile
+# (the optimized build is the longest step and nothing else uses its binary). The build is the dev profile
 # (what the Linux gates test), unless the caller passes `fat_lto`: the nightly run does, so the fat-LTO release build of
 # the Windows binary still compiles and links every day, and release.yml's own build job builds the shipped one. Used by
 # rust-ci.yml (the merge queue and `full-ci` pull requests, path-filtered), nightly.yml (full run on main) and release.yml
@@ -16,7 +16,7 @@ on:
         default: ''
         type: string
       fat_lto:
-        description: Build the fat-LTO release profile instead of pg-test-opt (nightly; the merge queue and pull requests use pg-test-opt).
+        description: Build the fat-LTO release profile instead of dev (nightly; the merge queue and pull requests use dev).
         required: false
         default: false
         type: boolean
@@ -88,7 +88,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
-          shared-key: gate-windows-${{ inputs.fat_lto && 'release' || 'test-opt' }}
+          shared-key: gate-windows-${{ inputs.fat_lto && 'release' || 'dev' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: sccache (workspace crates, restored from main)
         # The nightly fat-LTO build is not cached: it is not on the queue's path.
@@ -96,9 +96,9 @@ jobs:
         uses: ./.github/actions/sccache
         with:
           key: windows
-      - name: Build the pg-test-opt binary
+      - name: Build the dev binary
         if: ${{ !inputs.fat_lto }}
-        run: cargo build --profile pg-test-opt -p pg-cli --features foma-tools --locked
+        run: cargo build -p pg-cli --features foma-tools --locked
       - name: Build the fat-LTO release binary
         if: ${{ inputs.fat_lto }}
         run: cargo build --release -p pg-cli --features foma-tools --locked

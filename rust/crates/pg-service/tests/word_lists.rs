@@ -498,7 +498,7 @@ fn thirty_thousand_fieldworks_marks_do_not_hide_an_accepted_word() {
 
 /// Measures `suggest` with a list far over the scan cap (the largest a document holds); run with `--ignored --nocapture`.
 #[test]
-#[ignore = "a timing measurement; runner: cargo nextest run -p pg-service --cargo-profile pg-test-local --run-ignored only -E 'test(suggest_with_a_2m)' --no-capture"]
+#[ignore = "a timing measurement; runner: cargo nextest run -p pg-service --run-ignored only -E 'test(suggest_with_a_2m)' --no-capture"]
 fn suggest_with_a_2m_word_list_stays_near_20_ms() {
     let session = session();
     let words: Vec<String> = (0..1_350_000).map(|i| format!("w{i:07}")).collect();
@@ -533,7 +533,7 @@ fn suggest_with_a_2m_word_list_stays_near_20_ms() {
 
 /// Measures the cost of a 10,000-word list on `suggest`; run with `--ignored --nocapture`.
 #[test]
-#[ignore = "a timing measurement; runner: cargo nextest run -p pg-service --cargo-profile pg-test-local --run-ignored only -E 'test(suggest_with_a_10k)' --no-capture"]
+#[ignore = "a timing measurement; runner: cargo nextest run -p pg-service --run-ignored only -E 'test(suggest_with_a_10k)' --no-capture"]
 fn suggest_with_a_10k_word_list_stays_inside_the_budget() {
     let session = session();
     let words: Vec<String> = (0..10_000)

@@ -18,7 +18,7 @@ pwsh -NoProfile -File rust/tools/pg.ps1 -Mode conformance-test -Scope all -Filte
 For the Machine harness's external-adapter path, build the adapter:
 
 ```powershell
-pwsh -NoProfile -File rust/tools/pg.ps1 -Mode build -Package pg-conformance-fixtures -TestOptBuild
+pwsh -NoProfile -File rust/tools/pg.ps1 -Mode build -Package pg-conformance-fixtures -DebugProfile
 ```
 
 Run the Machine CLI from the PanGloss worktree so managed tooling resolves the correct tree. Use a PowerShell `-Command` adapter template that invokes `pg.ps1 -Mode run -Exe <adapter-exe> -ExtraArgs @('--grammar','{grammar}','--words','{words}','--output','{output}','--morpher','{morpher}')`. This preserves the argument array across the native process boundary. Declare `--capabilities phonology,morpher-settings`. The materialized `morpher.json` is a direct mapping of setting names to values; `{}` means defaults. Unknown keys, duplicate JSON keys, invalid values, and unavailable settings are errors.

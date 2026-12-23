@@ -71,11 +71,11 @@ Test-Case 'shared paths fall back to the full suite' {
 
 Test-Case 'the selected packages reach both runners as -p arguments' {
     foreach ($useNextest in @($true, $false)) {
-        $run = Get-CargoTestInvocation -Mode test -UseNextest $useNextest -DebugProfile $false -TestThreads 2 -ExtraArgs @('-p', 'a', '-p', 'b')
+        $run = Get-CargoTestInvocation -Mode test -UseNextest $useNextest -TestThreads 2 -ExtraArgs @('-p', 'a', '-p', 'b')
         Assert-True (($run.CargoArgs -join '|') -match '\|-p\|a\|-p\|b') ($run.CargoArgs -join ' ')
     }
-    $doc = Get-DoctestInvocation -DebugProfile:$false -TestThreads 2 -ExtraArgs @('-p', 'a', '-p', 'b', '--no-tests=warn')
-    Assert-Equal 'test|--doc|--locked|--profile|pg-test-opt|-p|a|-p|b|--no-fail-fast|--|--test-threads|2' ($doc -join '|') 'doctests take the same packages'
+    $doc = Get-DoctestInvocation -TestThreads 2 -ExtraArgs @('-p', 'a', '-p', 'b', '--no-tests=warn')
+    Assert-Equal 'test|--doc|--locked|-p|a|-p|b|--no-fail-fast|--|--test-threads|2' ($doc -join '|') 'doctests take the same packages'
 }
 
 Test-Case 'a moved file counts where it left as well as where it arrived' {
