@@ -30,14 +30,14 @@
 < {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"9","op":"lexicon","revision":"rev_0","changed":false,"exactMatch":false,"compatibleMigration":true,"inactiveEntries":[],"supersededEntries":[],"grammarFingerprint":"$str","entryCount":0,"inactive":[]}
 # end
 
-# requires: lexicon-calls
-# a stem added through the adapter is seen by parse, and replacing the lexicon with an empty document takes it away again
-@lexicon.add {"stem":"pani","gloss":"","signatures":["$signature"],"expectedRevision":null}
-< "$any"
-> {"id":"10","op":"parse","word":"pani"}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"10","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"pani\tpani|pani\n"}
-> {"id":"11","op":"lexicon","document":{"schemaVersion":2,"grammarName":"LexiconToy","sourceGrammarFingerprint":"sha256_any","glossLanguage":null,"signatures":[],"entries":[]}}
-< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"11","op":"lexicon","revision":"rev_2","changed":true,"exactMatch":false,"compatibleMigration":true,"inactiveEntries":[],"supersededEntries":[],"grammarFingerprint":"$str","entryCount":0,"inactive":[]}
-> {"id":"12","op":"parse","word":"pani"}
-< {"type":"result","grammarId":"$str","configHash":"$str","id":"12","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"pani\t-\n"}
+# requires: lexicon
+# a stem added through the op is seen by parse, and replacing the lexicon with an empty document takes it away again
+> {"id":"10","op":"lexicon","document":{"schemaVersion":2,"grammarName":"LexiconToy","sourceGrammarFingerprint":"sha256_any","glossLanguage":null,"signatures":["$signatureClass"],"entries":[{"id":"pgl_BwcHBwcHBwcHBwcHBwcHBw","stem":"pani","gloss":"","signatures":["$signature"],"dateCreated":"2026-01-01 00:00:00.000","dateModified":"2026-01-01 00:00:00.000","authority":"supplied","state":"active"}]}}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"10","op":"lexicon","revision":"rev_1","changed":true,"exactMatch":false,"compatibleMigration":true,"inactiveEntries":[],"supersededEntries":[],"grammarFingerprint":"$str","entryCount":1,"inactive":[]}
+> {"id":"11","op":"parse","word":"pani"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"11","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"pani\tpani|pani\n"}
+> {"id":"12","op":"lexicon","document":{"schemaVersion":2,"grammarName":"LexiconToy","sourceGrammarFingerprint":"sha256_any","glossLanguage":null,"signatures":[],"entries":[]}}
+< {"type":"result","grammarId":"$str","configHash":"$str","inputsStamp":"$str","id":"12","op":"lexicon","revision":"rev_2","changed":true,"exactMatch":false,"compatibleMigration":true,"inactiveEntries":[],"supersededEntries":[],"grammarFingerprint":"$str","entryCount":0,"inactive":[]}
+> {"id":"13","op":"parse","word":"pani"}
+< {"type":"result","grammarId":"$str","configHash":"$str","id":"13","op":"parse","exitCode":0,"status":"ok","guessed":false,"workSteps":"$any","result":"pani\t-\n"}
 # end

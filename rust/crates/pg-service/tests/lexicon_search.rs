@@ -459,12 +459,9 @@ fn supplied_lexicon_entries_become_immediately_searchable_after_lexicon_op() {
         .unwrap()
         .id
         .clone();
-    lexicon
-        .set_gloss_language(pg_lexicon::SetGlossLanguageRequest {
-            gloss_language: Some("en".into()),
-            expected_revision: None,
-        })
-        .unwrap();
+    let mut document = lexicon.export_document();
+    document.gloss_language = Some("en".into());
+    lexicon.import_document(document).unwrap();
     lexicon
         .add(AddRequest {
             stem: "mwalimu".into(),

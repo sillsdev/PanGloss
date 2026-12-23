@@ -323,14 +323,9 @@ fn ordinary_mutations_validate_before_atomic_snapshot_publication() {
         .unwrap();
     assert!(added.changed);
     assert!(!rt.parse_word("b").structured.is_empty());
-    assert!(
-        rt.remove(RemoveRequest {
-            id: added.value.id,
-            expected_revision: Some(added.revision),
-        })
-        .unwrap()
-        .changed
-    );
+    let mut without = rt.export_document();
+    without.entries.retain(|entry| entry.id != added.value.id);
+    assert!(rt.import_document(without).unwrap().changed);
     assert!(rt.parse_word("b").structured.is_empty());
 }
 
@@ -387,28 +382,6 @@ fn poisoned_clock_and_mutation_locks_recover_without_publishing_partial_state() 
 }
 
 #[test]
-fn stale_replace_after_newer_mutation_preserves_snapshot_and_revision() {
-    let rt = runtime(XML);
-    let stale_revision = rt.snapshot().revision().clone();
-    let replacement = document(&rt, "b");
-    rt.set_gloss_language(SetGlossLanguageRequest {
-        gloss_language: Some("en".into()),
-        expected_revision: None,
-    })
-    .unwrap();
-    let before = rt.snapshot();
-    let error = rt
-        .import(ImportRequest {
-            document: replacement,
-            expected_revision: Some(stale_revision),
-        })
-        .unwrap_err();
-    assert_eq!(error.code, "revision_conflict");
-    assert!(Arc::ptr_eq(&before, &rt.snapshot()));
-    assert_eq!(before.revision(), rt.snapshot().revision());
-}
-
-#[test]
 fn exact_export_reimport_and_canonical_reordering_are_semantic_noops() {
     let rt = runtime(XML);
     let mut initial = document(&rt, "b");
@@ -432,10 +405,7 @@ fn exact_export_reimport_and_canonical_reordering_are_semantic_noops() {
     for entry in &mut reordered.entries {
         entry.signatures.reverse();
     }
-    let json = serde_json::to_string(&reordered).unwrap();
-    let report = rt
-        .import_json(&json, Some(before.revision().clone()))
-        .unwrap();
+    let report = rt.import_document(reordered).unwrap();
     assert!(!report.changed);
     assert!(report.compatible_migration);
     assert!(Arc::ptr_eq(&before, &rt.snapshot()));
@@ -448,12 +418,7 @@ fn changed_import_publishes_exactly_one_new_revision() {
     let before = rt.snapshot();
     let mut changed = rt.export_document();
     changed.entries[0].stem = "a".into();
-    let report = rt
-        .import(ImportRequest {
-            document: changed,
-            expected_revision: Some(before.revision().clone()),
-        })
-        .unwrap();
+    let report = rt.import_document(changed).unwrap();
     assert!(report.changed);
     let after = rt.snapshot();
     assert!(!Arc::ptr_eq(&before, &after));
@@ -462,7 +427,7 @@ fn changed_import_publishes_exactly_one_new_revision() {
 }
 
 #[test]
-fn import_json_refuses_an_unknown_key_at_any_depth_and_leaves_the_lexicon_alone() {
+fn a_document_with_an_unknown_key_at_any_depth_does_not_read() {
     let rt = runtime(XML);
     let good = serde_json::to_value(document(&rt, "b")).unwrap();
     let mut top = good.clone();
@@ -471,15 +436,15 @@ fn import_json_refuses_an_unknown_key_at_any_depth_and_leaves_the_lexicon_alone(
     entry["entries"][0]["extra"] = serde_json::json!(1);
     let mut class = good.clone();
     class["signatures"][0]["extra"] = serde_json::json!(1);
-    let mut authority = good.clone();
-    authority["entries"][0]["state"] =
-        serde_json::json!({"inactive": {"diagnostics": [], "extra": 1}});
-    for bad in [top, entry, class, authority] {
-        let error = rt.import_json(&bad.to_string(), None).unwrap_err();
-        assert_eq!(error.code, "invalid_import_json", "{bad}");
+    let mut state = good.clone();
+    state["entries"][0]["state"] = serde_json::json!({"inactive": {"diagnostics": [], "extra": 1}});
+    for bad in [top, entry, class, state] {
+        assert!(
+            serde_json::from_value::<LexiconDocument>(bad.clone()).is_err(),
+            "{bad}"
+        );
     }
-    assert!(rt.snapshot().entries().is_empty());
-    assert!(rt.import_json(&good.to_string(), None).is_ok());
+    assert!(serde_json::from_value::<LexiconDocument>(good).is_ok());
 }
 
 #[test]

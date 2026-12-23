@@ -468,11 +468,9 @@ mod tests {
             .unwrap();
         let r_lex = session.overlay.revision();
         assert!(r_lex > r_policy_clear);
-        lex.remove(pg_lexicon::RemoveRequest {
-            id: added.value.id,
-            expected_revision: None,
-        })
-        .unwrap();
+        let mut without = lex.export_document();
+        without.entries.retain(|entry| entry.id != added.value.id);
+        lex.import_document(without).unwrap();
         let r_lex_rm = session.overlay.revision();
         assert!(r_lex_rm > r_lex);
 

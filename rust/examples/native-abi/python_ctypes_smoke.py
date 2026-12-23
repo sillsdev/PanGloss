@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minimal ctypes smoke for PanGloss's length-delimited JSON ABI."""
+"""Minimal ctypes smoke: a host adds a stem and an accepted word through PanGloss's service calls."""
 
 import ctypes
 import json
@@ -42,46 +42,54 @@ def main() -> None:
     if error.message.data:
         lib.hc_buf_free(ctypes.byref(error.message))
 
-    def call(name: str, request: object) -> object:
-        fn = getattr(lib, name)
-        fn.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.POINTER(Buffer)]
-        fn.restype = ctypes.c_int32
-        encoded = json.dumps(request, separators=(",", ":")).encode()
+    lib.hc_service_open.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p, ctypes.POINTER(Error)]
+    lib.hc_service_open.restype = ctypes.c_int32
+    lib.hc_service_call.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.POINTER(Buffer)]
+    lib.hc_service_call.restype = ctypes.c_int32
+    lib.hc_service_free.argtypes = [ctypes.c_void_p]
+
+    service = ctypes.c_void_p()
+
+    def call(op: str, **members: object) -> dict:
+        encoded = json.dumps({"id": op, "op": op, **members}).encode()
         data = (ctypes.c_uint8 * len(encoded)).from_buffer_copy(encoded)
         out = Buffer()
-        status = fn(handle, data, len(encoded), ctypes.byref(out))
+        status = lib.hc_service_call(service, data, len(encoded), ctypes.byref(out))
         if status != 0 or not out.data:
-            raise RuntimeError(f"{name} transport failure: {status}")
+            raise RuntimeError(f"{op} transport failure: {status}")
         try:
-            envelope = json.loads(ctypes.string_at(out.data, out.len))
+            response = json.loads(ctypes.string_at(out.data, out.len))
         finally:
             lib.hc_buf_free(ctypes.byref(out))
-        return envelope
+        require(response["type"] == "result", f"{op} refused: {response}")
+        return response
+
+    def status_of(word: str) -> str:
+        return call("check", checks=[{"word": word}])["results"][0]["status"]
+
+    def document(signatures: list, entries: list) -> dict:
+        return {"schemaVersion": 2, "grammarName": "LexiconToy", "sourceGrammarFingerprint": "sha256_any",
+                "glossLanguage": "en", "signatures": signatures, "entries": entries}
 
     try:
-        catalog = call("hc_lexicon_catalog_json", {})
-        signature = catalog["value"]["signatures"][0]["id"]
-        gloss = call("hc_lexicon_set_gloss_language_json", {"glossLanguage": "en"})
-        added = call("hc_lexicon_add_json", {
-            "stem": "nupa", "gloss": "host smoke", "signatures": [signature],
-            "expectedRevision": gloss["value"]["revision"],
-        })
-        entry_id = added["value"]["value"]["id"]
-        analysis = call("hc_analyze_word_json", {"word": "nupasi"})
-        require(any(item["provenance"].get("entryId") == entry_id for item in analysis["value"]["structured"]), "inflected supplied analysis missing")
-        exported = call("hc_lexicon_export_json", {})["value"]
-        removed = call("hc_lexicon_remove_json", {"id": entry_id, "expectedRevision": added["value"]["revision"]})
-        require(removed["value"]["value"] is True, "hard remove did not report a removed entry")
-        require(not any(item["provenance"].get("entryId") == entry_id for item in call("hc_analyze_word_json", {"word": "nupasi"})["value"]["structured"]), "hard-removed entry still parses")
-        restored = call("hc_lexicon_import_json", {"document": exported})
-        require(restored["value"]["changed"] is True, "replace import did not publish a change")
-        require(any(item["provenance"].get("entryId") == entry_id for item in call("hc_analyze_word_json", {"word": "nupasi"})["value"]["structured"]), "replace import did not restore supplied analysis")
-        conflict = call("hc_lexicon_update_json", {
-            "id": entry_id, "stem": "nupa", "gloss": "changed", "signatures": [signature],
-            "expectedRevision": "rev_0",
-        })
-        require(conflict["ok"] is False and conflict["error"]["code"] == "revision_conflict", "stale update did not return revision_conflict")
+        require(lib.hc_service_open(handle, None, 0, ctypes.byref(service), None, ctypes.byref(error)) == 0, "service open failed")
+        stem_class = call("inventory")["stemClasses"][0]
+        stem_class.pop("info")
+        stem_class.pop("properNoun", None)
+        entry = {"id": "pgl_BwcHBwcHBwcHBwcHBwcHBw", "stem": "nupa", "gloss": "host smoke", "signatures": [stem_class["id"]],
+                 "dateCreated": "2026-01-01 00:00:00.000", "dateModified": "2026-01-01 00:00:00.000",
+                 "authority": "supplied", "state": "active"}
+        require(status_of("nupasi") != "accepted", "the stem is accepted before it is added")
+        added = call("lexicon", document=document([stem_class], [entry]))
+        require(added["changed"] is True and added["inactive"] == [], f"the stem was not added: {added}")
+        require(status_of("nupasi") == "accepted", "inflected added stem not found")
+        require(status_of("kitabu") != "accepted", "the word is accepted before it is listed")
+        call("wordLists", document='format = "pangloss-word-lists/v2"\nlanguage = "en"\naccepted = ["kitabu"]\nignored = []\n')
+        require(status_of("kitabu") == "accepted", "accepted word not honoured")
+        call("lexicon", document=document([], []))
+        require(status_of("nupasi") != "accepted", "removed stem is still accepted")
     finally:
+        lib.hc_service_free(service)
         lib.hc_grammar_free(handle)
 
 

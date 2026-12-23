@@ -637,21 +637,16 @@ fn lexicon_add_remove_clear_and_added_stem_edits_recount_accurately() {
         &session,
         json!({"documentId": "d1", "edits": [{"removed": "", "added": "kalusi"}]}),
     );
-    session
-        .lexicon()
-        .unwrap()
-        .remove(pg_lexicon::RemoveRequest {
-            id: added.value.id,
-            expected_revision: None,
-        })
-        .unwrap();
+    let mut without = session.lexicon().unwrap().export_document();
+    without.entries.retain(|entry| entry.id != added.value.id);
+    session.lexicon().unwrap().import_document(without).unwrap();
     let after_remove = ask(&session, json!({"documentId": "d1", "include": "stats"}));
     assert_eq!(
         serde_json::to_vec(&after_remove["stats"]).unwrap(),
         stats_before_bytes
     );
 
-    // Adding again then calling clear() also triggers recount and restores exact initial stats.
+    // Adding again then replacing with no entries also triggers recount and restores exact initial stats.
     session
         .lexicon()
         .unwrap()
@@ -663,13 +658,10 @@ fn lexicon_add_remove_clear_and_added_stem_edits_recount_accurately() {
         })
         .unwrap();
     ask(&session, json!({"documentId": "d1"}));
-    session
-        .lexicon()
-        .unwrap()
-        .clear(pg_lexicon::ExpectedRevision {
-            expected_revision: None,
-        })
-        .unwrap();
+    let mut empty = session.lexicon().unwrap().export_document();
+    empty.entries.clear();
+    empty.signatures.clear();
+    session.lexicon().unwrap().import_document(empty).unwrap();
     let after_clear = ask(&session, json!({"documentId": "d1", "include": "stats"}));
     assert_eq!(
         serde_json::to_vec(&after_clear["stats"]).unwrap(),

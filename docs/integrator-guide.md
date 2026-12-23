@@ -98,7 +98,8 @@ void    hc_service_free(HcServiceHandle service);
 - **Thread safety:** `HcGrammarHandle` and `HcServiceHandle` are `Send + Sync`. Concurrent `hc_service_call` calls from multiple threads on the same `HcServiceHandle` are supported.
 - **Cancellation:** From another thread, call `hc_service_call` with `{"id":"stop","op":"cancel","target":"<in-flight id>"}`. It returns immediately, and the target call finishes with `stopReason: "cancelled"`.
 - **Feature limits:** `hc_grammar_load` accepts HermitCrab XML only (no `.fwdata` importer or Hunspell `--dictionary` packs). `screen` and `keyboardCostTable` are not offered (`unknown_op`): a screen build would run inside one call, past its `timeoutMs` and out of reach of `cancel`, so `suggest` and `classify` answer as with no screen.
-- **Deprecated legacy calls:** The older `hc_*_json` and `hc_classification_guide_*_json` functions in `pangloss.h` remain temporarily until `#915` migrates their callers; use `hc_service_call` for all new integrations.
+- **User words:** a host adds a user's words through `hc_service_call` only: the `lexicon` op (added stems; the host keeps the LexiconDocument and sends the whole of it) and the `wordLists` op (accepted and ignored words). See [ADR 0030](adr/0030-user-words-enter-through-the-service-only.md).
+- **Calls beside the service:** `hc_analyze_word_json`, `hc_generate_words_json`, `hc_classification_matrix_json` and the `hc_classification_guide_*_json` functions in `pangloss.h` answer what no service op does yet.
 
 ---
 
@@ -141,7 +142,7 @@ const finalJson = configured.call(
 - **Poll-bound partials (`stageBound: "poll"`):** Because WebAssembly has no timer thread, `onPartial` runs synchronously before `call` returns when the search polls between two candidates. A synchronous `screen` build or one slow word verdict can delay `onPartial`. Without `onPartial`, only the final frame is returned. Exceptions thrown by `onPartial` are caught and ignored.
 - **No mid-flight `cancel` in one thread:** Calling `cancel` while `call` blocks the thread is not possible without a worker host; only a `cancel` sent *before* its target (`pending`) takes effect on a single thread.
 - **No throws from `call`:** Request refusals return a `"type":"error"` JSON string. (`withSources` throws a structured `{code, message, details}` JS error if sources are invalid or bind to an unheld language.)
-- **Supplied lexicon and classification methods:** `PanGlossGrammar` also exposes `classCatalog()`, `addSuppliedEntry(req)`, `getSuppliedEntry(id)`, `listSuppliedEntries()`, `searchSuppliedEntries(req)`, `updateSuppliedEntry(req)`, `removeSuppliedEntry(req)`, `clearSuppliedEntries(req)`, `setGlossLanguage(req)`, `setEntryAuthority(req)`, `exportSuppliedLexicon()`, `importSuppliedLexicon(req)`, and `classificationMatrix(req)`.
+- **User words:** send the `lexicon` and `wordLists` ops through `call`, with an inline `document`. `inventory` lists the classes a stem can be stored in (`stemClasses`). `classificationMatrix(req)` is the one method beside `call`.
 - **Cleanup:** Call `configured.free()` when done to release WASM linear memory.
 
 ### `PgPack` and `ClassificationGuide`

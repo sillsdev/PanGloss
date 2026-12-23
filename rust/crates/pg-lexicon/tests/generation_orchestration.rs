@@ -1,7 +1,7 @@
 #[path = "support/toy_fixture.rs"]
 mod fixture;
 
-use pg_lexicon::{AddRequest, EntryAuthority, SetAuthorityRequest, SuppliedLexiconRuntime};
+use pg_lexicon::{AddRequest, EntryAuthority, SuppliedLexiconRuntime};
 use pg_parse::AnalysisProvenance;
 use std::sync::Arc;
 
@@ -202,12 +202,9 @@ fn rich_generation_rejects_stale_and_removed_roots() {
     let entry_id =
         pg_lexicon::EntryId::parse(&request.analysis.supplied_root.as_ref().unwrap().entry_id)
             .unwrap();
-    let removed = runtime
-        .remove(pg_lexicon::RemoveRequest {
-            id: entry_id,
-            expected_revision: Some(request.revision.clone()),
-        })
-        .unwrap();
+    let mut without = runtime.export_document();
+    without.entries.retain(|entry| entry.id != entry_id);
+    let removed = runtime.import_document(without).unwrap();
     assert_eq!(
         runtime.generate_analysis(request.clone()).unwrap_err().code,
         "revision_conflict"
@@ -321,16 +318,16 @@ fn rich_generation_rejects_inactive_and_superseded_roots_and_accepts_override() 
             .code,
         "invalid_supplied_root"
     );
-    let changed = promoted
-        .set_authority(SetAuthorityRequest {
-            id: added.value.id,
-            authority: EntryAuthority::SuppliedOverride {
+    let mut overridden = promoted.export_document();
+    for entry in &mut overridden.entries {
+        if entry.id == added.value.id {
+            entry.authority = EntryAuthority::SuppliedOverride {
                 official_entry_id: official_id.into(),
                 note: None,
-            },
-            expected_revision: None,
-        })
-        .unwrap();
+            };
+        }
+    }
+    let changed = promoted.import_document(overridden).unwrap();
     before_promotion.revision = changed.revision;
     assert_eq!(
         promoted

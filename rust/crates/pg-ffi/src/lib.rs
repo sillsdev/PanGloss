@@ -9,9 +9,9 @@
 //!   open a service on a grammar, send it JSON requests, read JSON responses. Every request goes through
 //!   `pg_service::handle`, so it is the same contract `pangloss serve` speaks (`docs/formats/serve-protocol.md`).
 //! - `error::hc_buf_free` — free a result/error-message buffer.
-//! - `json::hc_*_json` — the supplied-lexicon, classification and `hc_generate_words_json` calls. They are the
-//!   remaining non-dispatcher surface: they answer through the supplied-lexicon runtime, which the service does not
-//!   see yet, so they become lexicon-aware `parse` and `generate` (#915) and are then deleted.
+//! - `json::hc_analyze_word_json`, `json::hc_generate_words_json` and the `json::hc_classification_*` calls — what no
+//!   service op answers yet: a word's structured analyses, generation from one of them, and class classification.
+//!   A host adds a user's words through the service only (`lexicon` and `wordLists`).
 //!
 //! ## No panic crosses the boundary (plan §8 layer 7)
 //! **Every** entry point's entire body is wrapped in `std::panic::catch_unwind`, converting any
@@ -72,7 +72,9 @@ static BUILT_BESIDE_HEADER: [u8; include_bytes!("../include/pangloss.h").len()] 
 ///   them, speaking the `pangloss.service` JSON contract.
 /// - `6`: `hc_service_open` takes `sources_json` and `sources_len` after the grammar handle: one JSON object of sources,
 ///   `{"spellingMarks":[...]}`, held by the service. There is no other open call.
-pub const HC_ABI_VERSION: i32 = 6;
+/// - `7`: the `hc_lexicon_*_json` calls are removed. A host adds a user's words through `hc_service_call`
+///   (`lexicon` and `wordLists`) and lists classes with `inventory`.
+pub const HC_ABI_VERSION: i32 = 7;
 
 /// `hc_abi_version()` — the managed loader checks this before trusting the DLL.
 #[no_mangle]

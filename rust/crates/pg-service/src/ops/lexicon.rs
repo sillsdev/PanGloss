@@ -108,7 +108,7 @@ pub struct InactiveEntry {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LexiconAnswer {
-    /// `revision`, `changed`, `exactMatch`, `compatibleMigration`, `inactiveEntries` and `supersededEntries`, exactly as `hc_lexicon_import_json` reports them.
+    /// `revision`, `changed`, `exactMatch`, `compatibleMigration`, `inactiveEntries` and `supersededEntries`, exactly as `import_document` reports them.
     #[serde(flatten)]
     pub report: ReconciliationReport,
     /// The `sourceGrammarFingerprint` a LexiconDocument for this session's grammar carries; a document saved with it loads back with `exactMatch` true.

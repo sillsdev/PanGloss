@@ -22,7 +22,8 @@ enum {
     HC_ERR_INVALID_ARG = 5
 };
 
-int32_t hc_abi_version(void); /* 6: hc_service_open takes a sources JSON object (spelling marks).
+int32_t hc_abi_version(void); /* 7: the hc_lexicon_*_json calls are gone; send lexicon and wordLists through hc_service_call.
+                                  6: hc_service_open takes a sources JSON object (spelling marks).
                                   5: the binary parse ABI is gone; hc_service_* replaces it.
                                   4: per-word cap is a work cap. 3: guesser opt-in pair (removed in 5). */
 int32_t hc_grammar_load(const uint8_t *xml_utf8, size_t len, HcGrammarHandle *out, HcError *error);
@@ -45,24 +46,14 @@ int32_t hc_service_open(HcGrammarHandle grammar, const uint8_t *sources_json, si
 int32_t hc_service_call(HcServiceHandle service, const uint8_t *request_json, size_t len, HcResultBuf *out);
 void hc_service_free(HcServiceHandle service);
 
-/* All request strings are length-delimited UTF-8 and need not be NUL-terminated. JSON calls
+/* A user's words are added through hc_service_call alone: the lexicon op (added stems) and the wordLists op
+ * (accepted and ignored words). The calls below answer what no service op does yet.
+ *
+ * All request strings are length-delimited UTF-8 and need not be NUL-terminated. JSON calls
  * return a PanGloss-owned UTF-8 envelope: {"ok":true,"value":...} or
  * {"ok":false,"error":{"code":...,"message":...,"details":...}}. Free every nonempty
  * output with hc_buf_free. Empty output is reserved for a transport error. */
 #define HC_GRAMMAR_JSON_FN(name) int32_t name(HcGrammarHandle, const uint8_t *, size_t, HcResultBuf *)
-HC_GRAMMAR_JSON_FN(hc_lexicon_catalog_json);
-HC_GRAMMAR_JSON_FN(hc_lexicon_add_json);
-HC_GRAMMAR_JSON_FN(hc_lexicon_get_json);
-HC_GRAMMAR_JSON_FN(hc_lexicon_list_json);
-HC_GRAMMAR_JSON_FN(hc_lexicon_search_json);
-HC_GRAMMAR_JSON_FN(hc_lexicon_update_json);
-HC_GRAMMAR_JSON_FN(hc_lexicon_remove_json);
-HC_GRAMMAR_JSON_FN(hc_lexicon_clear_json);
-HC_GRAMMAR_JSON_FN(hc_lexicon_set_gloss_language_json);
-HC_GRAMMAR_JSON_FN(hc_lexicon_set_authority_json);
-/* import_json refuses a document with an unknown key at any depth and leaves the lexicon unchanged. */
-HC_GRAMMAR_JSON_FN(hc_lexicon_import_json);
-HC_GRAMMAR_JSON_FN(hc_lexicon_export_json);
 HC_GRAMMAR_JSON_FN(hc_classification_matrix_json);
 HC_GRAMMAR_JSON_FN(hc_analyze_word_json);
 /* Request: {"revision": <analyze revision>, "analysis": <complete structured analysis>}.

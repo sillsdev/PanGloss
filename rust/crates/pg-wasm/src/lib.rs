@@ -1,7 +1,7 @@
 //! Browser entry point for the PanGloss demo (`PanGloss-demo`, a sibling repo): a thin
 //! `wasm-bindgen` wrapper over the shared service session. `call` answers every service request through
-//! the same dispatcher as `pangloss serve` and the C ABI; the other methods are the supplied-lexicon and
-//! class-catalog surface.
+//! the same dispatcher as `pangloss serve` and the C ABI, and is the one way to add a user's words (`lexicon` and
+//! `wordLists`). Class classification is the one surface beside it.
 //!
 #![forbid(unsafe_code)]
 
@@ -94,112 +94,6 @@ impl PanGlossGrammar {
         })
     }
 
-    #[wasm_bindgen(js_name = classCatalog)]
-    pub fn class_catalog(&self) -> Result<JsValue, JsValue> {
-        let lexicon = self.lexicon()?;
-        let snapshot = lexicon.snapshot();
-        to_js(&CatalogOut {
-            signatures: lexicon.catalog().signatures(),
-            revision: snapshot.revision(),
-        })
-    }
-
-    #[wasm_bindgen(js_name = addSuppliedEntry)]
-    pub fn add_supplied_entry(&self, request: JsValue) -> Result<JsValue, JsValue> {
-        to_js(
-            &self
-                .lexicon()?
-                .add(from_js(request)?)
-                .map_err(structured_js)?,
-        )
-    }
-
-    #[wasm_bindgen(js_name = getSuppliedEntry)]
-    pub fn get_supplied_entry(&self, id: &str) -> Result<JsValue, JsValue> {
-        let id = pg_lexicon::EntryId::parse(id).map_err(structured_js)?;
-        let entry = self
-            .lexicon()?
-            .get(&id)
-            .ok_or_else(|| structured_js(api_error("entry_not_found", "entry not found")))?;
-        to_js(&entry)
-    }
-
-    #[wasm_bindgen(js_name = listSuppliedEntries)]
-    pub fn list_supplied_entries(&self) -> Result<JsValue, JsValue> {
-        to_js(&self.lexicon()?.list())
-    }
-
-    #[wasm_bindgen(js_name = searchSuppliedEntries)]
-    pub fn search_supplied_entries(&self, request: JsValue) -> Result<JsValue, JsValue> {
-        let request: pg_lexicon::SearchRequest = from_js(request)?;
-        to_js(&self.lexicon()?.search(&request))
-    }
-
-    #[wasm_bindgen(js_name = updateSuppliedEntry)]
-    pub fn update_supplied_entry(&self, request: JsValue) -> Result<JsValue, JsValue> {
-        to_js(
-            &self
-                .lexicon()?
-                .update(from_js(request)?)
-                .map_err(structured_js)?,
-        )
-    }
-
-    #[wasm_bindgen(js_name = removeSuppliedEntry)]
-    pub fn remove_supplied_entry(&self, request: JsValue) -> Result<JsValue, JsValue> {
-        to_js(
-            &self
-                .lexicon()?
-                .remove(from_js(request)?)
-                .map_err(structured_js)?,
-        )
-    }
-
-    #[wasm_bindgen(js_name = clearSuppliedEntries)]
-    pub fn clear_supplied_entries(&self, request: JsValue) -> Result<JsValue, JsValue> {
-        to_js(
-            &self
-                .lexicon()?
-                .clear(from_js(request)?)
-                .map_err(structured_js)?,
-        )
-    }
-
-    #[wasm_bindgen(js_name = setGlossLanguage)]
-    pub fn set_gloss_language(&self, request: JsValue) -> Result<JsValue, JsValue> {
-        to_js(
-            &self
-                .lexicon()?
-                .set_gloss_language(from_js(request)?)
-                .map_err(structured_js)?,
-        )
-    }
-
-    #[wasm_bindgen(js_name = setEntryAuthority)]
-    pub fn set_entry_authority(&self, request: JsValue) -> Result<JsValue, JsValue> {
-        to_js(
-            &self
-                .lexicon()?
-                .set_authority(from_js(request)?)
-                .map_err(structured_js)?,
-        )
-    }
-
-    #[wasm_bindgen(js_name = exportSuppliedLexicon)]
-    pub fn export_supplied_lexicon(&self) -> Result<JsValue, JsValue> {
-        to_js(&self.lexicon()?.export_document())
-    }
-
-    #[wasm_bindgen(js_name = importSuppliedLexicon)]
-    pub fn import_supplied_lexicon(&self, request: JsValue) -> Result<JsValue, JsValue> {
-        to_js(
-            &self
-                .lexicon()?
-                .import(from_js(request)?)
-                .map_err(structured_js)?,
-        )
-    }
-
     /// The loaded grammar's identity, `pg1:<semantic>:<writing systems>:<engine build>`: the same text `ready.grammarId` carries on `pangloss serve` and the C ABI. Key caches on it.
     #[wasm_bindgen(getter, js_name = grammarId)]
     pub fn grammar_id(&self) -> String {
@@ -284,13 +178,6 @@ impl PanGlossGrammar {
     }
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct CatalogOut<'a> {
-    signatures: &'a [pg_lexicon::ClassSignature],
-    revision: &'a pg_lexicon::Revision,
-}
-
 fn from_js<T: serde::de::DeserializeOwned>(value: JsValue) -> Result<T, JsValue> {
     serde_wasm_bindgen::from_value(value).map_err(|error| {
         structured_js(pg_lexicon::StructuredError {
@@ -330,14 +217,6 @@ fn refusal_error_in(context: &str, refused: pg_service::ErrorBody) -> pg_lexicon
         code,
         message: format!("{context}: {}", refused.message),
         details: serde_json::Value::Object(details),
-    }
-}
-
-fn api_error(code: &str, message: &str) -> pg_lexicon::StructuredError {
-    pg_lexicon::StructuredError {
-        code: code.into(),
-        message: message.into(),
-        details: serde_json::Value::Null,
     }
 }
 

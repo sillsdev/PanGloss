@@ -324,7 +324,7 @@ fn a_path_that_is_not_a_regular_file_is_refused_before_it_is_read() {
 }
 
 #[test]
-fn a_changed_fingerprint_is_reconciled_by_the_op_exactly_as_by_import_json() {
+fn a_changed_fingerprint_is_reconciled_by_the_op_exactly_as_by_import_document() {
     // An entry the older grammar held that the current one cannot use, in a document written for another version.
     let mut document = document_with(&["lumi", "pani"]);
     document.source_grammar_fingerprint = "sha256_previous_build".into();
@@ -346,7 +346,7 @@ fn a_changed_fingerprint_is_reconciled_by_the_op_exactly_as_by_import_json() {
     let report = by_import
         .lexicon()
         .unwrap()
-        .import_json(&json, None)
+        .import_document(serde_json::from_str(&json).unwrap())
         .unwrap();
     let mut expected = serde_json::to_value(&report).unwrap();
     expected["entryCount"] = answer["entryCount"].clone();

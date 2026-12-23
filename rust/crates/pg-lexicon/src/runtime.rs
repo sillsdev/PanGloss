@@ -1,8 +1,7 @@
 use crate::{
-    AddRequest, ClassCatalog, ClassInfo, ClassSignature, Clock, EntryAuthority, EntryId,
-    ExpectedRevision, IdSource, MutationResult, OsIdSource, RemoveRequest, Revision,
-    SetAuthorityRequest, SetGlossLanguageRequest, SignatureId, StemShape, StructuredError,
-    SuppliedEntry, UpdateRequest, UtcClock, ValidationState,
+    AddRequest, ClassCatalog, ClassInfo, ClassSignature, Clock, EntryAuthority, EntryId, IdSource,
+    MutationResult, OsIdSource, Revision, SignatureId, StemShape, StructuredError, SuppliedEntry,
+    UtcClock, ValidationState,
 };
 use pg_grammar::model::Grammar;
 use pg_parse::{Morpher, ParseOutcome, RootAuthority, SuppliedRoot, SuppliedRootOverlay};
@@ -59,13 +58,6 @@ pub struct ReconciliationReport {
     pub superseded_entries: Vec<EntryId>,
     pub revision: Revision,
     pub changed: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ImportRequest {
-    pub document: LexiconDocument,
-    pub expected_revision: Option<Revision>,
 }
 
 #[derive(Debug)]
@@ -533,57 +525,6 @@ impl SuppliedLexiconRuntime {
         panic!("forced supplied lexicon state-lock panic");
     }
 
-    pub fn get(&self, id: &EntryId) -> Option<SuppliedEntry> {
-        self.snapshot()
-            .entries()
-            .iter()
-            .find(|entry| &entry.id == id)
-            .cloned()
-    }
-
-    pub fn list(&self) -> Vec<SuppliedEntry> {
-        self.snapshot().entries().to_vec()
-    }
-
-    pub fn search(&self, request: &crate::SearchRequest) -> Vec<SuppliedEntry> {
-        self.snapshot()
-            .entries()
-            .iter()
-            .filter(|entry| {
-                (request.query.is_empty()
-                    || entry.stem.contains(&request.query)
-                    || entry.gloss.contains(&request.query))
-                    && request
-                        .signature
-                        .as_ref()
-                        .is_none_or(|signature| entry.signatures.contains(signature))
-                    && request.state.as_ref().is_none_or(|state| {
-                        matches!(
-                            (&entry.state, state),
-                            (ValidationState::Active, crate::ValidationStateKind::Active)
-                                | (
-                                    ValidationState::Inactive { .. },
-                                    crate::ValidationStateKind::Inactive
-                                )
-                                | (
-                                    ValidationState::Superseded { .. },
-                                    crate::ValidationStateKind::Superseded
-                                )
-                        )
-                    })
-                    && request.pos.as_ref().is_none_or(|pos| {
-                        entry.signatures.iter().any(|id| {
-                            self.catalog
-                                .resolved(id)
-                                .and_then(|resolved| resolved.signature.pos.as_ref())
-                                .is_some_and(|authored| &authored.id == pos)
-                        })
-                    })
-            })
-            .cloned()
-            .collect()
-    }
-
     pub fn parse_word(&self, word: &str) -> ParseOutcome {
         let snapshot = self.snapshot();
         self.morpher(&snapshot).parse_word(word)
@@ -650,168 +591,6 @@ impl SuppliedLexiconRuntime {
             .entries()
             .iter()
             .find(|candidate| candidate.id == entry.id)
-            .expect("published entry is present")
-            .clone();
-        Ok(MutationResult {
-            value,
-            revision: snapshot.revision().clone(),
-            changed: true,
-        })
-    }
-
-    pub fn update(
-        &self,
-        request: UpdateRequest,
-    ) -> Result<MutationResult<SuppliedEntry>, StructuredError> {
-        let _mutation = self.begin_mutation();
-        self.check_revision(&request.expected_revision)?;
-        let mut signatures = request.signatures;
-        self.validate_active_entry(&request.stem, &request.gloss, &mut signatures)?;
-        let mut document = self.export_document();
-        let entry = document
-            .entries
-            .iter_mut()
-            .find(|entry| entry.id == request.id)
-            .ok_or_else(|| error("entry_not_found", "entry not found"))?;
-        if entry.stem == request.stem
-            && entry.gloss == request.gloss
-            && entry.signatures == signatures
-        {
-            return Ok(MutationResult {
-                value: entry.clone(),
-                revision: self.snapshot().revision().clone(),
-                changed: false,
-            });
-        }
-        entry.stem = request.stem;
-        entry.gloss = request.gloss;
-        entry.signatures = signatures;
-        entry.date_modified = self
-            .clock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .now();
-        let id = entry.id.clone();
-        self.ensure_current_mappings(&mut document);
-        self.import_document_locked(document)?;
-        let snapshot = self.snapshot();
-        let value = snapshot
-            .entries()
-            .iter()
-            .find(|entry| entry.id == id)
-            .expect("published entry is present")
-            .clone();
-        Ok(MutationResult {
-            value,
-            revision: snapshot.revision().clone(),
-            changed: true,
-        })
-    }
-
-    pub fn remove(&self, request: RemoveRequest) -> Result<MutationResult<bool>, StructuredError> {
-        let _mutation = self.begin_mutation();
-        self.check_revision(&request.expected_revision)?;
-        let mut document = self.export_document();
-        let before = document.entries.len();
-        document.entries.retain(|entry| entry.id != request.id);
-        let changed = before != document.entries.len();
-        if changed {
-            self.ensure_current_mappings(&mut document);
-            self.import_document_locked(document)?;
-        }
-        Ok(MutationResult {
-            value: changed,
-            revision: self.snapshot().revision().clone(),
-            changed,
-        })
-    }
-
-    pub fn clear(
-        &self,
-        request: ExpectedRevision,
-    ) -> Result<MutationResult<usize>, StructuredError> {
-        let _mutation = self.begin_mutation();
-        self.check_revision(&request.expected_revision)?;
-        let mut document = self.export_document();
-        let count = document.entries.len();
-        if count > 0 {
-            document.entries.clear();
-            document.signatures.clear();
-            self.import_document_locked(document)?;
-        }
-        Ok(MutationResult {
-            value: count,
-            revision: self.snapshot().revision().clone(),
-            changed: count > 0,
-        })
-    }
-
-    pub fn set_gloss_language(
-        &self,
-        request: SetGlossLanguageRequest,
-    ) -> Result<MutationResult<Option<String>>, StructuredError> {
-        let _mutation = self.begin_mutation();
-        self.check_revision(&request.expected_revision)?;
-        if request
-            .gloss_language
-            .as_ref()
-            .is_some_and(|language| language.trim().is_empty())
-        {
-            return Err(error("invalid_gloss_language", "language cannot be blank"));
-        }
-        let mut document = self.export_document();
-        if request.gloss_language.is_none()
-            && document.entries.iter().any(|entry| !entry.gloss.is_empty())
-        {
-            return Err(error(
-                "gloss_language_required",
-                "cannot clear language while glosses exist",
-            ));
-        }
-        let changed = document.gloss_language != request.gloss_language;
-        if changed {
-            document.gloss_language = request.gloss_language.clone();
-            self.import_document_locked(document)?;
-        }
-        Ok(MutationResult {
-            value: request.gloss_language,
-            revision: self.snapshot().revision().clone(),
-            changed,
-        })
-    }
-
-    pub fn set_authority(
-        &self,
-        request: SetAuthorityRequest,
-    ) -> Result<MutationResult<SuppliedEntry>, StructuredError> {
-        let _mutation = self.begin_mutation();
-        self.check_revision(&request.expected_revision)?;
-        let mut document = self.export_document();
-        let entry = document
-            .entries
-            .iter_mut()
-            .find(|entry| entry.id == request.id)
-            .ok_or_else(|| error("entry_not_found", "entry not found"))?;
-        if entry.authority == request.authority {
-            return Ok(MutationResult {
-                value: entry.clone(),
-                revision: self.snapshot().revision().clone(),
-                changed: false,
-            });
-        }
-        entry.authority = request.authority;
-        entry.date_modified = self
-            .clock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .now();
-        let id = entry.id.clone();
-        self.import_document_locked(document)?;
-        let snapshot = self.snapshot();
-        let value = snapshot
-            .entries()
-            .iter()
-            .find(|entry| entry.id == id)
             .expect("published entry is present")
             .clone();
         Ok(MutationResult {
@@ -892,36 +671,13 @@ impl SuppliedLexiconRuntime {
             .collect();
     }
 
+    /// Replaces the whole lexicon with `document`.
     pub fn import_document(
         &self,
         document: LexiconDocument,
     ) -> Result<ReconciliationReport, StructuredError> {
-        self.import(ImportRequest {
-            document,
-            expected_revision: None,
-        })
-    }
-
-    pub fn import(&self, request: ImportRequest) -> Result<ReconciliationReport, StructuredError> {
         let _mutation = self.begin_mutation();
-        self.check_revision(&request.expected_revision)?;
-        self.import_document_locked(request.document)
-    }
-
-    pub fn import_json(
-        &self,
-        json: &str,
-        expected_revision: Option<Revision>,
-    ) -> Result<ReconciliationReport, StructuredError> {
-        let document = serde_json::from_str(json).map_err(|json_error| StructuredError {
-            code: "invalid_import_json".into(),
-            message: "invalid lexicon JSON".into(),
-            details: serde_json::json!({"error": json_error.to_string()}),
-        })?;
-        self.import(ImportRequest {
-            document,
-            expected_revision,
-        })
+        self.import_document_locked(document)
     }
 
     fn import_document_locked(
