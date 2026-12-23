@@ -31,11 +31,8 @@ cargo clippy --workspace --all-targets
 
 On Windows the MSVC toolchain (`x86_64-pc-windows-msvc`) is required.
 
-On a machine running many parallel worktrees (for example `.claude/worktrees/*`), use
-`rust/tools/build.ps1` and `rust/tools/test.ps1` (PowerShell) instead of calling `cargo` directly.
-They redirect `CARGO_TARGET_DIR` off the system drive, wire in `sccache` and `cargo-nextest` when
-installed, and gate concurrent builds across worktrees so many agents building at once do not
-thrash the machine. See the doc comment at the top of each script.
+Do not call `cargo` directly in an agent workflow: use `pwsh -NoProfile -File rust/tools/pg.ps1 -Mode build` or
+`-Mode test`. See the doc comment at the top of the script.
 
 ## Other guides
 

@@ -10,7 +10,7 @@
   exactly, because the signature comparison covers the complete analysis set (PROTOCOL.md section 3),
   catching both over- and under-generation.
 
-  This is a THIN FRONT END in the same family as build.ps1/test.ps1/conformance.ps1: it takes no
+  This is a THIN FRONT END in the same family as conformance.ps1: it takes no
   build slot and starts no Cargo, because it never touches the Rust workspace -- it only shells out to
   an already-built .NET executable.
 

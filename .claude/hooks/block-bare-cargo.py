@@ -26,7 +26,7 @@ with other features, or without `-D warnings`, can pass a tree CI then refuses.
 `cargo fmt`, `cargo clean`, `cargo metadata`, `cargo --version` and friends are untouched: they are
 cheap, do not schedule a compile, and do not write a target directory worth redirecting.
 
-A command that mentions pg.ps1/build.ps1/test.ps1 is allowed through, because those scripts invoke
+A command that mentions pg.ps1 is allowed through, because that script invokes
 Cargo themselves — that is the whole point. (Their own child process never reaches this hook, which
 only sees tool calls, but a caller may legitimately name them on the same command line.)
 
@@ -47,7 +47,7 @@ BARE_CARGO = re.compile(
     r"(?:^|[;&|(]|\s)cargo\s+(?:\+[\w.-]+\s+)?(build|test|check|clippy|run|nextest\s+run)\b"
 )
 
-MANAGED = ("pg.ps1", "build.ps1", "test.ps1")
+MANAGED = ("pg.ps1",)
 
 
 def main() -> int:
@@ -76,7 +76,7 @@ def main() -> int:
         "clippy": "check",
         "test": "test",
         "nextest run": "test",
-        "run": "release",
+        "run": "run",
     }.get(verb, "build")
 
     reason = (

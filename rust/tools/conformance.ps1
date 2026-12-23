@@ -1,7 +1,6 @@
 <#
   .DESCRIPTION
-  Standalone front end onto Sync-ConformanceSuite (rust/tools/_common.ps1) -- matches how
-  build.ps1/test.ps1 front-end pg.ps1: this script exists so the same logic pg.ps1 wires into its
+  Standalone front end onto Sync-ConformanceSuite (rust/tools/_common.ps1) -- this script exists so the same logic pg.ps1 wires into its
   own `test`/`corpus-test`/`new-worktree` preflight can also be run directly, on demand, without
   invoking any Cargo mode at all.
 

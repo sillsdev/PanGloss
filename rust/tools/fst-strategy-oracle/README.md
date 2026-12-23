@@ -21,8 +21,5 @@ and `timeout 3600`. On Linux set `DOTNET_GCHeapHardLimit=0x40000000` so CoreCLR 
 start under the virtual-address limit. This is an operational envelope, not a
 linguistic bound.
 
-Compare using `python3 rust/tools/fst_differential.py <grammar-pass.jsonl>
---csharp <out.jsonl> --out <comparison.json>`. The comparison rejects mismatched
-pins, hashes, occurrences and duplicate IDs, and reports missing/incomplete rows.
 FWData input has no XML export in this runner; its differential names HC-Rust as
 the reference and never claims a C# replay.

@@ -379,7 +379,7 @@ jobs:
           env -u GITHUB_ACTIONS -u CARGO_HOME pwsh -NoProfile -File tools/tests/run-all.ps1 -ThrottleLimit 4 2>&1 | tee "$RUNNER_TEMP/script-tests.log" || status=$?
           # The only cases allowed to skip or to pass without doing their work here; any other fails the job.
           sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/script-tests.log" | awk '
-            BEGIN { split("fresh-probe.tests.ps1: on Windows the probe reports stale;managed-cargo-launch.tests.ps1: managed Cargo launches the payload directly;sandbox-refresh-diagnostic.tests.ps1: source and destination reparse chains;filter-vs-testtarget.tests.ps1: a foreign cwd resolves to a DIFFERENT repo root", allowed, ";") }
+            BEGIN { split("fresh-probe.tests.ps1: on Windows the probe reports stale;managed-cargo-launch.tests.ps1: managed Cargo launches the payload directly;filter-vs-testtarget.tests.ps1: a foreign cwd resolves to a DIFFERENT repo root", allowed, ";") }
             function check(s,   k) { for (k in allowed) if (index(s, allowed[k]) == 1) return; print "  unexpected: " s; bad = 1 }
             /^=== .*\.tests\.ps1/ { file = $2; pending = "" }
             /^[0-9]+ test\(s\), [0-9]+ failed, [0-9]+ skipped/ { total += $1; failed += $3; skipped += $5 }
