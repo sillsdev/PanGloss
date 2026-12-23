@@ -23,6 +23,9 @@ unicode-segmentation.workspace = true
 pg-conformance-fixtures.workspace = true
 pg-grammar = { workspace = true, features = ["test-support"] }
 pg-fwdata.workspace = true
+pg-test-features.workspace = true
+# Features the full test build turns on, so a `-p` build matches it (tools/tests/test-features.tests.ps1).
+pg-parse = { workspace = true, features = ["schema"] }
 
 [[test]]
 name = "stratum_gate"

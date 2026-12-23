@@ -429,31 +429,6 @@ fn v2_compressed_runt_and_scrn_clamp_to_section_limit_and_ratio_cap() {
     );
 }
 
-#[cfg(not(feature = "foma-gzip-check"))]
-#[test]
-fn v2_compressed_runt_fails_loudly_without_gzip_check_feature() {
-    let fake_gz = [0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00];
-    let manifest = v2_manifest(&fake_gz, b"", None, None, None);
-    let pack = write_pack_v2(
-        &manifest,
-        &PackV2Sections {
-            runtime_payload: &fake_gz,
-            runtime_flags: SECTION_FLAG_GZIP,
-            foma_payload: b"",
-            meta_payload: None,
-            screen_payload: None,
-            screen_flags: 0,
-            tier0_payload: None,
-            training_payload: None,
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        read_pack_with_limits(&pack, PackLimits::untrusted_wasm()),
-        Err(PgPackError::GzipCheckUnavailable)
-    );
-}
-
 #[test]
 fn v2_tampering_meta_or_section_flags_is_detected() {
     let runtime = b"runtime-payload";

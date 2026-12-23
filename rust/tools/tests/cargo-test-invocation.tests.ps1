@@ -280,4 +280,16 @@ Test-Case 'a package whose library turns doctests off is left out of the doctest
     Assert-True ($packages | Where-Object Name -eq 'pg-service').HasDoctests 'a library with the default keeps them'
 }
 
+$parseTestsRoot = Join-Path $PSScriptRoot '../../crates/pg-parse/tests'
+Test-Case 'an absorbed test-file stem resolves to its harness and module' {
+    $r = Resolve-HarnessTestTarget -TestsDir $parseTestsRoot -TestTarget 'csharp_port_affix_process'
+    Assert-True ($null -ne $r) 'an absorbed stem must resolve'
+    Assert-Equal 'csharp_port_affix_process' $r.Module
+    Assert-True (Test-Path (Join-Path $parseTestsRoot "harnesses/$($r.Target).rs")) 'the resolved target must be a harness'
+}
+
+Test-Case 'a standalone target still resolves to itself' {
+    Assert-Equal $null (Resolve-HarnessTestTarget -TestsDir $parseTestsRoot -TestTarget 'cascade_hc_characterisation') 'a standalone target stays itself'
+}
+
 Write-TestSummary

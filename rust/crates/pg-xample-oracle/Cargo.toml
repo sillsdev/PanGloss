@@ -23,6 +23,10 @@ regex.workspace = true
 [dev-dependencies]
 # The comparison tests build throwaway project trees that must not outlive a pass or a failure.
 tempfile.workspace = true
+pg-test-features.workspace = true
+# Features the full test build turns on, so a `-p` build matches it (tools/tests/test-features.tests.ps1).
+pg-parse = { workspace = true, features = ["schema"] }
+pg-grammar = { workspace = true, features = ["test-support"] }
 
 # Opt in to [workspace.lints] (rustdoc::broken_intra_doc_links = deny).
 [lints]

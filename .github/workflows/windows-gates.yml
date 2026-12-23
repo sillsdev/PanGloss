@@ -4,7 +4,7 @@ name: Windows gates
 # (the optimized build is the longest step and nothing else uses its binary). The build is the pg-test-opt profile
 # (what the Linux gates test), unless the caller passes `fat_lto`: the nightly run does, so the fat-LTO release build of
 # the Windows binary still compiles and links every day, and release.yml's own build job builds the shipped one. Used by
-# rust-ci.yml (pull requests and the merge queue, path-filtered), nightly.yml (full run on main) and release.yml
+# rust-ci.yml (the merge queue and `full-ci` pull requests, path-filtered), nightly.yml (full run on main) and release.yml
 # (when the merge queue skipped Windows for the release commit).
 
 on:

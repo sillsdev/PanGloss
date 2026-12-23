@@ -1,0 +1,49 @@
+[package]
+name = "pg-test-features"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# No code. Every workspace crate takes this under [dev-dependencies] so that a `-p` test selection resolves the same
+# third-party features as the full test build, and Cargo reuses that build instead of compiling the crate a second time.
+# `rust/tools/tests/test-features.tests.ps1` names the crate and feature when the two differ.
+[dependencies]
+serde = { workspace = true, features = ["alloc"] }
+serde_json = { workspace = true, features = ["alloc"] }
+memchr = "2"
+flate2 = { workspace = true, features = ["default"] }
+log = { version = "0.4", features = ["std"] }
+once_cell = "1"
+bitflags = { version = "2", features = ["std"] }
+simd-adler32 = { version = "0.3", default-features = false, features = ["std"] }
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_IO",
+    "Win32_System_JobObjects",
+    "Win32_System_Memory",
+    "Win32_System_Pipes",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
+
+# Derive macros resolve their crates for the host, apart from the normal dependencies, so they are listed as build ones.
+[build-dependencies]
+syn = { version = "2", features = ["default", "extra-traits", "full", "visit", "visit-mut"] }
+proc-macro2 = "1"
+quote = "1"
+# `zstd-sys` turns this on in the full build; a selection without it would build `cc` and its users again.
+cc = { version = "1", features = ["parallel"] }
+memchr = "2"
+bitflags = { version = "2", features = ["std"] }
+
+[lints]
+workspace = true

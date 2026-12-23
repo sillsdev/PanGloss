@@ -25,8 +25,11 @@ unicode-security.workspace = true
 schemars = { workspace = true, optional = true }
 
 [dev-dependencies]
-pg-grammar.workspace = true
-pg-parse.workspace = true
+pg-grammar = { workspace = true, features = ["test-support"] }
+pg-parse = { workspace = true, features = ["schema"] }
+pg-test-features.workspace = true
+# Features the full test build turns on, so a `-p` build matches it (tools/tests/test-features.tests.ps1).
+pg-analyzer = { path = ".", features = ["schema"] }
 
 [lints]
 workspace = true

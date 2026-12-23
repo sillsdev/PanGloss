@@ -48,3 +48,9 @@ workspace = true
 
 [dev-dependencies]
 pg-conformance-fixtures.workspace = true
+pg-test-features.workspace = true
+# Features the full test build turns on, so a `-p` build matches it (tools/tests/test-features.tests.ps1).
+pg-load = { workspace = true, features = ["fieldworks"] }
+pg-service = { workspace = true, features = ["keyboard", "schema"] }
+pg-lexicon = { workspace = true, features = ["schema", "test-hooks"] }
+pg-grammar = { workspace = true, features = ["test-support"] }

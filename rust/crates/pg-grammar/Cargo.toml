@@ -42,7 +42,8 @@ pg-fwdata.workspace = true
 # compile/tests.rs's circumfix-conditioning tests parse a compiled Grammar end to end; a
 # dev-dependency cycle (pg-parse depends on pg-grammar normally) is fine since dev-deps are never
 # built for pg-parse's own compile.
-pg-parse.workspace = true
+pg-parse = { workspace = true, features = ["schema"] }
+pg-test-features.workspace = true
 
 # Opt in to [workspace.lints] (rustdoc::broken_intra_doc_links = deny).
 [lints]

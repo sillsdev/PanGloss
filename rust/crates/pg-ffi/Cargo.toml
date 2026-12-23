@@ -31,8 +31,13 @@ serde_json.workspace = true
 
 [dev-dependencies]
 pg-conformance-fixtures.workspace = true
-pg-lexicon = { workspace = true, features = ["test-hooks"] }
+pg-lexicon = { workspace = true, features = ["test-hooks", "schema"] }
 cc = "1"
+pg-test-features.workspace = true
+# Features the full test build turns on, so a `-p` build matches it (tools/tests/test-features.tests.ps1).
+pg-load = { workspace = true, features = ["fieldworks"] }
+pg-service = { workspace = true, features = ["keyboard", "schema", "screen-runtime"] }
+pg-grammar = { workspace = true, features = ["test-support"] }
 
 # Opt in to [workspace.lints] (rustdoc::broken_intra_doc_links = deny).
 [lints]

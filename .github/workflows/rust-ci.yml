@@ -30,16 +30,16 @@ concurrency:
 
 jobs:
   # Decides whether the diff holds anything beyond docs, and whether a pull request opted into full CI.
-  # A skipped job reports success to branch protection, so the jobs below skip on `code != true` (or on a default
-  # pull request, `test`/`fst`/`conformance` defer to `merge_group`) instead of the workflow using `paths-ignore`
+  # A skipped job reports success to branch protection, so the jobs below skip on their `changes` output (on a default
+  # pull request everything but lint and the script tests defers to `merge_group`) instead of the workflow using `paths-ignore`
   # (a workflow that never starts leaves its required checks pending forever).
   # Fail closed: a skipped job counts as passing, so every required job below runs in full when this job
   # fails or is cancelled (its result is not `success` and not the draft `skipped`). Only a draft pull request
   # (changes skipped) skips everything. A docs-only diff skips the Rust jobs in a pull request AND in the merge
   # queue (rule `docs-only` in rust/tools/ci-preflight.py, which logs the rule and matched paths behind each skip;
-  # nightly.yml runs the full suite on main as the net). Default non-draft pull requests run lint, containment,
-  # WASM, and path-filtered Windows, deferring test/FST/conformance to `merge_group` unless `[full-ci]` is in the
-  # PR title or the `full-ci` label is set. If the file list is unavailable the queue runs everything.
+  # nightly.yml runs the full suite on main as the net). A default non-draft pull request runs lint, and the Linux script tests when `scripts` selects them; every
+  # other job runs in the merge queue, or on the pull request when `[full-ci]` is in its title or it has the
+  # `full-ci` label. If the file list is unavailable the queue runs everything.
   changes:
     name: changes
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true }}
@@ -138,13 +138,9 @@ jobs:
               echo "scope: \`$scope\`${skip_reason:+, skipped: $skip_reason}"
             } >> "$GITHUB_STEP_SUMMARY"
           fi
-          # Windows, FST and the conformance step are the slow or separable gates. Default pull requests run
-          # lint, containment, WASM, and path-filtered Windows while deferring test, FST, and conformance to
-          # `merge_group` (opt in via `[full-ci]` in the PR title or the `full-ci` label). The merge queue
-          # (and any run whose file list is unavailable) runs test, FST and conformance whenever there is code,
-          # so a break they would have caught still stops at the queue; Windows in the queue follows the same
-          # path filter on the group diff, with the nightly full Windows run (nightly.yml) as the net for a
-          # path the list misses.
+          # The merge queue (and any run whose file list is unavailable) runs test, FST and conformance whenever there
+          # is code, so a break they would have caught stops at the queue; Windows in the queue follows a path filter
+          # on the group diff, with the nightly full Windows run (nightly.yml) as the net for a path the list misses.
           windows=$code
           fst=$code
           conformance=$code
@@ -227,16 +223,19 @@ jobs:
             full_ci=true
           fi
           defer_reason=""
-          if [[ "$EVENT" == pull_request && "$code" == true && "$full_ci" != true ]]; then
-            if [[ "$test" == true || "$fst" == true || "$conformance" == true ]]; then
-              test=false
-              fst=false
-              conformance=false
+          if [[ "$EVENT" == pull_request && "$full_ci" != true ]]; then
+            if [[ "$test $fst $conformance $containment $wasm $windows" == *true* ]]; then
               defer_reason="deferred to merge_group; add [full-ci] in title or full-ci label before pushing to run on PR"
               {
-                echo "PR fast gate (\`full_ci=false\`): \`test=false\`, \`fst=false\`, \`conformance=false\` ($defer_reason)"
+                echo "PR fast gate (\`full_ci=false\`): lint and script tests only ($defer_reason)"
               } >> "$GITHUB_STEP_SUMMARY"
             fi
+            test=false
+            fst=false
+            conformance=false
+            containment=false
+            wasm=false
+            windows=false
           fi
           {
             echo "code=$code"
@@ -318,12 +317,11 @@ jobs:
         with:
           tool: wasm-bindgen-cli@0.2.126
           fallback: none
-      - name: Build and run required HC smoke in a bounded managed service
-        run: bash tools/linux-containment-ci.sh --wasm-js-smoke
-        env:
-          # pg.ps1 requires sccache on Linux; these jobs do not install it, so they opt out in plain sight (pg.ps1 prints a warning line).
-          PANGLOSS_SCCACHE: 'off'
-      # The release wasm a host ships, after wasm-bindgen and wasm-opt, must stay within rust/tools/wasm-size-budget.json (#1267). To raise it on purpose, see rust/tools/wasm-size-budget.js.
+      # pg-wasm does not depend on pg-foma, so check it for wasm32 here or it regresses unseen.
+      - name: pg-foma builds for wasm32
+        working-directory: rust
+        run: cargo check -p pg-foma --target wasm32-unknown-unknown --locked
+      # The one browser build: the release wasm a host ships, after wasm-bindgen and wasm-opt, must pass the smoke and stay within rust/tools/wasm-size-budget.json (#1267). To raise it on purpose, see rust/tools/wasm-size-budget.js.
       - name: Install wasm-opt
         run: npm install --prefix "$RUNNER_TEMP/binaryen" binaryen@132.0.0 && echo "$RUNNER_TEMP/binaryen/node_modules/binaryen/bin" >> "$GITHUB_PATH"
       - name: Shipped wasm passes the smoke and stays within its brotli size budget
@@ -340,7 +338,7 @@ jobs:
 
   windows-gates:
     needs: changes
-    # A pull request and a merge group run it only when the diff can reach cfg(windows) code (see `changes`); the
+    # A merge group (and a `full-ci` pull request) runs it only when the diff can reach cfg(windows) code (see `changes`); the
     # nightly workflow runs it in full on main. A failed changes job, or a group diff the compare API could not
     # list in full, runs it. The steps live in windows-gates.yml, shared with nightly.yml and release.yml.
     if: ${{ !cancelled() && (needs.changes.result == 'failure' || needs.changes.result == 'cancelled' || needs.changes.outputs.windows == 'true') }}
@@ -426,7 +424,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           CHANGES: ${{ needs.changes.result }}
           SCOPE: ${{ needs.changes.outputs.scope }}
-          REASON: ${{ needs.changes.outputs.skip_reason }}
+          REASON: ${{ needs.changes.outputs.skip_reason || needs.changes.outputs.defer_reason }}
           FULL_CI: ${{ needs.changes.outputs.full_ci }}
           DEFER_REASON: ${{ needs.changes.outputs.defer_reason }}
           CODE: ${{ needs.changes.outputs.code }}
@@ -498,7 +496,7 @@ jobs:
           RESULT: ${{ needs.windows-gates.result }}
           SCRIPTS_RESULT: ${{ needs.linux-script-tests.result }}
           SCOPE: ${{ needs.changes.outputs.scope }}
-          REASON: ${{ needs.changes.outputs.skip_reason }}
+          REASON: ${{ needs.changes.outputs.skip_reason || needs.changes.outputs.defer_reason }}
         run: |
           echo "windows-gates: $RESULT"
           if [[ "$RESULT" == skipped ]]; then

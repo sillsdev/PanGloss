@@ -7,7 +7,7 @@ pwsh -NoProfile -File rust/tools/pg.ps1 -Mode check -Package <package>
 ```
 
 Every compile mode fails up front on anything CI would refuse, before tests or a build start:
-rustfmt is applied to the tree, a comment-hygiene violation exits 41, a root-level `tests/*.rs` missing from `rust/tools/_test-inventory.ps1` exits 44 (the message names the entry to edit), and clippy with `-D warnings`
+rustfmt is applied to the tree, a comment-hygiene violation exits 41, clippy with `-D warnings`
 (the same command CI runs; `-Mode check` is that command followed by the `pg-repo-guards` tests) exits 40. Fix what they report and rerun;
 do not switch to bare cargo to get past them. Run `-Mode check` before every commit.
 
@@ -30,6 +30,15 @@ CI runs the aggregator twice in `rust-ci.yml`: in the Windows gates, and in `lin
 only on Linux. The Linux job runs when `rust/tools/`, `rust-ci.yml` or a composite action changes. It prints how many
 cases ran and names each one that skipped. It fails on a skip its list does not expect, and the required Windows check
 fails when it fails.
+
+## Cost bounds
+
+`pg-repo-guards` counts test programs, feature switches, profiles, CI jobs, script lines and a few more, and compares
+them with the table in `rust/crates/pg-repo-guards/tests/cost_bounds.rs`
+([ADR 0028](../adr/0028-build-and-test-cost-is-bounded.md)). Run it with
+`pwsh -NoProfile -File rust/tools/pg.ps1 -Mode test -Package pg-repo-guards`. A count over its bound prints a warning
+and passes; lower a bound when you make a saving. A `.rs` file under a crate's `tests/` that no program includes fails:
+add a `#[path = "../name.rs"] mod name;` to a file in `tests/harnesses/`.
 
 ## Classify before retrying
 

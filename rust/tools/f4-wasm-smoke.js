@@ -156,10 +156,8 @@ function checkWasmDocumentStats() {
 }
 
 try {
-  if (!process.env.PANGLOSS_WASM_PACKAGE_DIR) {
-    checkGeneratedWasmApi(ROOT);
-    console.log("generated JS/.d.ts API surface ok");
-  }
+  checkGeneratedWasmApi(ROOT, PKG_DIR);
+  console.log("generated JS/.d.ts API surface ok");
   pkg.start();
   console.log("start() ok (module loaded, panic hook installed)");
   checkWasmAuthoredText();

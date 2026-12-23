@@ -6,7 +6,6 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
-default = ["fieldworks"]
 # FieldWorks `.fwdata`/`.fwbackup` import. Off for builds that only ever load HC XML (wasm, ffi), which then do not link the importer or `zip`.
 fieldworks = ["dep:pg-fwdata"]
 
@@ -19,6 +18,9 @@ pg-fwdata = { workspace = true, optional = true }
 
 [dev-dependencies]
 pg-grammar = { workspace = true, features = ["test-support"] }
+pg-test-features.workspace = true
+# Features the full test build turns on, so a `-p` build matches it (tools/tests/test-features.tests.ps1).
+pg-load = { path = ".", features = ["fieldworks"] }
 
 # Opt in to [workspace.lints] (rustdoc::broken_intra_doc_links = deny).
 [lints]

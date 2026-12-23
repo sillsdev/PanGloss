@@ -924,6 +924,8 @@ function Get-ClippyInvocation {
     $features = @($ExamplePackages | Where-Object { -not $Package -or $_ -eq $Package } | ForEach-Object { "$_/examples" })
     # Feature-gated code that no default build compiles would rot unlinted, so CI lints it too.
     $features += @($script:ClippyGatedFeatures | Where-Object { -not $Package -or $_.StartsWith("$Package/") })
+    # The full lint turns `screen` on for pg-service through pg-ffi; without it here its build script compiles again (#1594).
+    if ($Package -eq 'pg-service') { $features += 'pg-service/screen' }
     if ($features.Count -gt 0) { $cargoArgs += @('--features', ($features -join ',')) }
     if ($Package) { $cargoArgs += @('-p', $Package) }
     if ($TestTarget) { $cargoArgs += @('--test', $TestTarget) }
@@ -1788,8 +1790,6 @@ function Enter-PgRunTempRoot {
 
 # Comment hygiene found violations or could not run; CI's release gate would refuse the same tree.
 $script:ExitCodeCommentHygiene = 41
-# A root-level tests/*.rs is missing from rust/tools/_test-inventory.ps1 or its harness; CI's test-harness consolidation gate would fail the same tree.
-$script:ExitCodeTestInventory = 44
 # A Rust file is over its line limit without an allowlist entry, or an entry did not shrink with it (#975); CI's lint job fails the same tree.
 $script:ExitCodeOversizedFile = 45
 

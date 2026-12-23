@@ -10,6 +10,7 @@ name: Nightly deep gates
 # It is the net for what the cheaper PR and queue runs skip (docs-only and tools-only groups skip jobs by rule, see
 # rust-ci.yml `changes`; the queue runs Windows only when the group diff reaches the `windows` path filter).
 # Not a required check. A failure opens or updates one issue labelled `nightly-failure`, so a red night is never silent.
+# Cost bounds that are off (ADR 0028) keep a second issue, labelled `cost-bound`; they never fail the run.
 #
 # The fpc calibration/ tree is not run: the suite's rule is that no test, adapter or CI job enumerates it.
 
@@ -167,8 +168,22 @@ jobs:
       contents: read
       issues: write
     steps:
-      - name: Open, update or close the issue
+      # ADR 0028. These three may fail: the failure issue below must still open, and the cost issue is then left as it is.
+      - uses: actions/checkout@v4
+        continue-on-error: true
+      - uses: ./.github/actions/rust-toolchain
+        continue-on-error: true
+      - name: Count the cost bounds
+        id: bounds
+        continue-on-error: true
+        timeout-minutes: 5
+        working-directory: rust
+        run: |
+          set -o pipefail
+          cargo test --locked -p pg-repo-guards --test source_guards cost_bounds -- --nocapture | tee ../bounds.txt
+      - name: Open, update or close the issues
         env:
+          BOUNDS: ${{ steps.bounds.outcome }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -194,17 +209,39 @@ jobs:
               gh issue comment "$open" --repo "$REPO" --body "Nightly green again on \`$SHA\`: $RUN_URL. Closing."
               gh issue close "$open" --repo "$REPO"
             fi
-            exit 0
-          fi
-          body=$(printf 'Nightly run %s on `%s` (%s) failed.\n\n%s\n\nFuzz window: `CASCADE_FUZZ_START=%s CASCADE_FUZZ_SEEDS=%s PANGLOSS_FUZZ_SCALE=full` (a failing seed prints its own replay line).\n' "$RUN_URL" "$SHA" "$EVENT" "$failed" "$start" "$seeds")
-          if [[ -n "$replays" ]]; then
-            body+=$(printf '\nReplay lines from the fuzz job log:\n\n```\n%s\n```\n' "$replays")
-          fi
-          if [[ -n "$open" ]]; then
-            gh issue comment "$open" --repo "$REPO" --body "$body"
-            echo "updated #$open"
           else
-            gh issue create --repo "$REPO" --label nightly-failure --title "Nightly deep gates failed on main" --body "$body"
+            body=$(printf 'Nightly run %s on `%s` (%s) failed.\n\n%s\n\nFuzz window: `CASCADE_FUZZ_START=%s CASCADE_FUZZ_SEEDS=%s PANGLOSS_FUZZ_SCALE=full` (a failing seed prints its own replay line).\n' "$RUN_URL" "$SHA" "$EVENT" "$failed" "$start" "$seeds")
+            if [[ -n "$replays" ]]; then
+              body+=$(printf '\nReplay lines from the fuzz job log:\n\n```\n%s\n```\n' "$replays")
+            fi
+            if [[ -n "$open" ]]; then
+              gh issue comment "$open" --repo "$REPO" --body "$body"
+              echo "updated #$open"
+            else
+              gh issue create --repo "$REPO" --label nightly-failure --title "Nightly deep gates failed on main" --body "$body"
+            fi
+          fi
+          # The cost issue's body is rewritten, so an unchanged night notifies nobody.
+          cost_issue() {
+            [[ "$BOUNDS" == success ]] && ! grep -q 'cost bounds not counted' bounds.txt || return 0
+            local lines open body title="Build and test cost is off its bounds"
+            lines=$(sed -n 's/^.*\(cost bound .*\)$/- \1/p' bounds.txt) || return
+            gh label create cost-bound --repo "$REPO" --color FBCA04 --description "A build or test cost is off its bound" 2>/dev/null || true
+            open=$(gh issue list --repo "$REPO" --label cost-bound --state open --json number --jq '.[0].number // empty') || return
+            if [[ -z "$lines" ]]; then
+              [[ -z "$open" ]] || gh issue close "$open" --repo "$REPO" --comment "Every cost is on its bound at \`$SHA\`: $RUN_URL."
+              return
+            fi
+            body=$(printf 'ADR 0028, as of `%s`: %s\n\n%s\n' "$SHA" "$RUN_URL" "$lines")
+            if [[ -n "$open" ]]; then
+              gh issue edit "$open" --repo "$REPO" --body "$body"
+            else
+              gh issue create --repo "$REPO" --label cost-bound --title "$title" --body "$body"
+            fi
+          }
+          cost_issue || echo "::warning::could not update the cost-bound issue"
+          if [[ -z "$failed" ]]; then
+            exit 0
           fi
           echo "::error::nightly failed; see the nightly-failure issue"
           exit 1
