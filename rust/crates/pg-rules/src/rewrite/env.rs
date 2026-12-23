@@ -507,7 +507,12 @@ pub(crate) fn left_env_match(
     }
     let slice = env_input(env, &segs[..left_end]);
     let traversal = Transduce::new(&env.fst, slice).anchored(env.anchor_start, true);
-    env_matches(env, traversal)
+    env_matches(env, traversal).or_else(|| {
+        // The traversal seeds no position beside the target, so an all-optional pattern matching nothing there is tested here.
+        (!env.anchor_start || segs[..left_end].iter().all(|s| s.optional))
+            .then(|| empty_env_match(env))
+            .flatten()
+    })
 }
 
 /// Bool projection of `left_env_match` for callers that don't need alpha-variable bindings

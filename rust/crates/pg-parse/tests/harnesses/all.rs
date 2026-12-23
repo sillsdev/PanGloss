@@ -73,6 +73,8 @@ mod do_not_parse;
 mod early_root_lookup_gate;
 #[path = "../edge_prefilter_gate.rs"]
 mod edge_prefilter_gate;
+#[path = "../environment_empty_match.rs"]
+mod environment_empty_match;
 #[path = "../exact_analysis_fs_recall.rs"]
 mod exact_analysis_fs_recall;
 #[path = "../featureless_modify_from_input.rs"]
