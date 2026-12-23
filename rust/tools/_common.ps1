@@ -93,11 +93,9 @@ function Import-PanGlossPlatformAdapter {
     $global:PanGlossPlatformAdapter = [PSCustomObject]@{
         Platform  = 'Linux'
         Overrides = @(
-            'ConvertFrom-LinuxMountField', 'ConvertTo-LinuxCanonicalPath', 'Read-LinuxPlatformText',
+            'Read-LinuxPlatformText',
             'Convert-LinuxKiBToBytes', 'Get-LinuxMemorySnapshot', 'Get-AvailableMemoryGB',
-            'Get-TotalMemoryGB', 'Get-CommitChargeGB', 'Read-LinuxUnifiedMembership',
-            'Get-LinuxCgroupMounts', 'Test-LinuxPathContains', 'Join-LinuxMappedCgroupPath',
-            'Read-LinuxCgroupMemoryCap', 'Get-LinuxHostCgroupPreflight', 'Get-LinuxFreeSpaceGB',
+            'Get-TotalMemoryGB', 'Get-CommitChargeGB', 'Get-LinuxFreeSpaceGB',
             'Resolve-LinuxTargetDir', 'Use-LinuxSccache', 'Invoke-LinuxDirectProcess',
             'Invoke-ManagedProcess'
         )
@@ -1519,8 +1517,6 @@ $script:ExitCodeConformanceSuiteMissing = 18
 $script:ExitCodeWorktreeMismatch = 19
 # conformance-test invoked without -Scope; recovery is a caller decision, not an environment repair.
 $script:ExitCodeConformanceScopeUnclaimed = 20
-# Exit 21: invalid cgroup evidence; ordinary managed builds do not require a finite host cap.
-$script:ExitCodeLinuxHostContainment = 21
 $script:ExitCodeUnsupportedPlatform = 23
 $script:ExitCodeGcUnsafe = 24
 # oracle-conformance.ps1: dotnet or hc-conformance.exe not found -- "I could not look" must exit loud.
@@ -2235,7 +2231,7 @@ function Invoke-SccacheCargoProbe {
       inside the first build step (#1390).
       Returns {Exit; Text} like the direct probe. cargo's own stderr goes to the console, not into Text.
     #>
-    param([Parameter(Mandatory)][string]$RustRoot, [string]$Priority = 'BelowNormal', $HostCgroupProof = $null)
+    param([Parameter(Mandatory)][string]$RustRoot, [string]$Priority = 'BelowNormal')
     $dir = Join-Path ([IO.Path]::GetTempPath()) "pg-sccache-probe-$([guid]::NewGuid().ToString('N'))"
     $saved = @{
         T = [Environment]::GetEnvironmentVariable('CARGO_TARGET_DIR')
@@ -2257,7 +2253,6 @@ function Invoke-SccacheCargoProbe {
             Exe = 'cargo'; CmdArgs = @('check', '--manifest-path', (Join-Path $dir 'Cargo.toml'), '--offline', '--quiet')
             WorkingDirectory = $RustRoot; CaptureStdoutPath = (Join-Path $dir 'check.out'); Priority = $Priority
         }
-        if ($null -ne $HostCgroupProof) { $invoke['HostCgroupProof'] = $HostCgroupProof }
         $code = Invoke-WithPersistentSccacheTemp { Invoke-ManagedProcess @invoke }
         return [PSCustomObject]@{ Exit = $code; Text = "cargo check (its stderr is above) exited $code" }
     } finally {
@@ -3250,13 +3245,8 @@ function Write-Preflight {
         [double]$MemoryPerJobGB = 0,
         [int]$TestThreads = 0,
         $TestThreadsBudget = $null,
-        [string]$Priority = '',
-        $HostCgroupProof = $null
+        [string]$Priority = ''
     )
-    $hostMemoryBounded = $false
-    if ($HostCgroupProof -and $HostCgroupProof.PSObject.Properties['MemoryBounded']) {
-        $hostMemoryBounded = [bool]$HostCgroupProof.MemoryBounded
-    }
     $slug = Get-WorktreeSlug -RustRoot (Join-Path $RepoRoot 'rust')
     $head = git -C $RepoRoot rev-parse HEAD 2>$null
     $dirty = @(git -C $RepoRoot status --porcelain 2>$null).Count
@@ -3275,30 +3265,14 @@ function Write-Preflight {
         Write-Host "free space: $($DiskCheck.Detail)" -ForegroundColor $(if ($DiskCheck.Ok) { 'Gray' } else { 'Red' })
     }
     if ($MemoryCheck) {
-        $total = if ($hostMemoryBounded) { $null } else { Get-TotalMemoryGB }
+        $total = Get-TotalMemoryGB
         $ofTotal = if ($null -ne $total) { " of ${total}GB total" } else { '' }
         Write-Host "free memory: $($MemoryCheck.Detail)$ofTotal" -ForegroundColor $(if ($MemoryCheck.Ok) { 'Gray' } else { 'Red' })
         # Commit charge alongside it, never instead of it -- see Get-CommitChargeGB for why the two diverge.
-        $commit = if ($hostMemoryBounded) { $null } else { Get-CommitChargeGB }
+        $commit = Get-CommitChargeGB
         if ($commit) {
             $commitColor = if ($commit.PercentUsed -ge 90) { 'Red' } elseif ($commit.PercentUsed -ge 75) { 'Yellow' } else { 'Gray' }
-            $commitDetail = if ($hostMemoryBounded) {
-                'host service owns the cgroup cap; pg does not apply per-process enforcement'
-            } else {
-                'informational only; Rust build admission uses available physical memory'
-            }
-            Write-Host "commit charge: $($commit.CommittedGB)GB of $($commit.LimitGB)GB limit ($($commit.PercentUsed)% used, $($commit.FreeGB)GB uncommitted) -- $commitDetail" -ForegroundColor $commitColor
-        }
-    }
-    if ($HostCgroupProof) {
-        if ($HostCgroupProof.Ok) {
-            if ($hostMemoryBounded) {
-                Write-Host "host cgroup: bounded ($($HostCgroupProof.EffectiveMemoryCapBytes) bytes effective cap) -- $($HostCgroupProof.Detail)" -ForegroundColor Gray
-            } else {
-                Write-Host "host cgroup: unbounded -- $($HostCgroupProof.Detail)" -ForegroundColor Gray
-            }
-        } else {
-            Write-Host "host cgroup: UNAVAILABLE -- $($HostCgroupProof.Detail)" -ForegroundColor Red
+            Write-Host "commit charge: $($commit.CommittedGB)GB of $($commit.LimitGB)GB limit ($($commit.PercentUsed)% used, $($commit.FreeGB)GB uncommitted) -- informational only; Rust build admission uses available physical memory" -ForegroundColor $commitColor
         }
     }
     # Diagnostic only (the mutexes are the real exclusion); printed because an anonymous wait looks like a deadlock.
@@ -3360,11 +3334,7 @@ function Write-Preflight {
         Write-Host "test threads: $TestThreads concurrent test processes (default would be $([Environment]::ProcessorCount))$testWhy"
     }
     if ($Priority) {
-        if ($hostMemoryBounded) {
-            Write-Host "build priority: $Priority (host-service-owned; unapplied by pg)"
-        } else {
-            Write-Host "build priority: $Priority (inherited by rustc/link.exe -- keeps interactive daemons ahead of compiler work)"
-        }
+        Write-Host "build priority: $Priority (inherited by rustc/link.exe -- keeps interactive daemons ahead of compiler work)"
     }
     Write-Host '-------------------------' -ForegroundColor Cyan
 }

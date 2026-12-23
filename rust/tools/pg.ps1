@@ -306,17 +306,6 @@ $inCi = [bool]$env:GITHUB_ACTIONS
 $repoRoot = Get-RepoRoot
 $rustRoot = Get-RustRoot
 
-# Validates cgroup evidence; ordinary builds use native memory admission rather than a host cap.
-$linuxHostProof = $null
-if ($IsLinux -and $Mode -notin @('gc', 'new-worktree', 'remove-worktree')) {
-    $linuxHostProof = Get-LinuxHostCgroupPreflight
-    if (-not $linuxHostProof.Ok -and $Mode -ne 'doctor') {
-        Write-Host "[pg] Linux host cgroup preflight failed BEFORE Cargo: $($linuxHostProof.Detail)" -ForegroundColor Red
-        Write-Host '[pg] recovery: use a valid cgroup-v2 hierarchy with readable memory.max evidence; ordinary managed builds do not require a finite cap.' -ForegroundColor Yellow
-        exit $script:ExitCodeLinuxHostContainment
-    }
-}
-
 if ($Mode -eq 'new-worktree') {
     # The bootstrap half of the exact-base contract: without it, no worktree has metadata and Test-WorktreeBase can only report "unverified".
     if (-not $Path) { Write-Host '[pg] new-worktree requires -Path' -ForegroundColor Red; exit 2 }
@@ -539,7 +528,7 @@ if (-not $sccacheBlocker) {
     # By effect, not message: the compile client cargo spawns must move the counter of the server on SCCACHE_SERVER_PORT.
     if ($usedSccache -and -not $sccacheBlocker -and -not $warmHit) {
         Push-Location $rustRoot
-        try { $sccacheRoundTrip = Test-SccacheCompileRoundTrip -Probe { Invoke-SccacheCargoProbe -RustRoot $rustRoot -Priority $Priority -HostCgroupProof $linuxHostProof } } finally { Pop-Location }
+        try { $sccacheRoundTrip = Test-SccacheCompileRoundTrip -Probe { Invoke-SccacheCargoProbe -RustRoot $rustRoot -Priority $Priority } } finally { Pop-Location }
         if (-not $sccacheRoundTrip.Ok) { $sccacheBlocker = [PSCustomObject]@{ Code = $script:ExitCodeCacheUnavailable; Message = "sccache cannot serve compiles: $($sccacheRoundTrip.Detail)" } }
         else { Write-Host "[pg] sccache: $(Get-SccacheExe): $($sccacheRoundTrip.Detail)" -ForegroundColor DarkGray }
     }
@@ -715,7 +704,7 @@ else { Write-Preflight -Mode $Mode -Profile $profileLabel -RepoRoot $repoRoot -T
     -MaxConcurrent $MaxConcurrent -Jobs $Jobs -JobsExplicit:$jobsExplicit `
     -JobsBudget $jobsBudget -MemoryPerJobGB $perJobMemGB `
     -TestThreads $(if ($Mode -in @('test', 'corpus-test', 'conformance-test')) { $TestThreads } else { 0 }) `
-    -TestThreadsBudget $testThreadsBudget -Priority $Priority -HostCgroupProof $linuxHostProof }
+    -TestThreadsBudget $testThreadsBudget -Priority $Priority }
 
 if ($Mode -in $script:LocalModes) {
     Write-Host "stable-path namespace: $stableNsNote"
@@ -810,8 +799,7 @@ if (($Mode -in @('test', 'corpus-test', 'conformance-test')) -and $conformanceCh
 if ($Mode -eq 'doctor') {
     # Conformance IS folded into $unsafe: it describes the environment RIGHT NOW, same as disk/memory/base/sccache.
     # docs/research/build-resource-governance.md
-    $linuxContainmentUnsafe = $IsLinux -and ($null -eq $linuxHostProof -or -not $linuxHostProof.Ok)
-    $unsafe = ($baseCheck.Checked -and -not $baseCheck.Ok) -or (-not $diskCheck.Ok) -or (-not $memCheck.Ok) -or ($usedSccache -and -not $sccacheHealth.Ok) -or ($conformanceCheck -and -not $conformanceCheck.Ok) -or $linuxContainmentUnsafe
+    $unsafe = ($baseCheck.Checked -and -not $baseCheck.Ok) -or (-not $diskCheck.Ok) -or (-not $memCheck.Ok) -or ($usedSccache -and -not $sccacheHealth.Ok) -or ($conformanceCheck -and -not $conformanceCheck.Ok)
 
     # Exhaustion HISTORY is deliberately NOT folded into $unsafe: it describes something already recovered from.
     # docs/research/build-resource-governance.md
@@ -1154,7 +1142,6 @@ try {
     if ($lintArgs) {
         Write-Host "[pg] lint gate: cargo $($lintArgs -join ' ')" -ForegroundColor Cyan
         $lintInvoke = @{ Exe = 'cargo'; CmdArgs = $lintArgs; WorkingDirectory = $rustRoot; Priority = $Priority }
-        if ($null -ne $linuxHostProof) { $lintInvoke['HostCgroupProof'] = $linuxHostProof }
         $lintCode = Invoke-ManagedProcess @lintInvoke
         if ($lintCode -eq 0 -and $lintGate) { Save-GateVerdict -GateId $lintGate }
     }
@@ -1175,7 +1162,6 @@ try {
             $invokeArgs['CaptureStdoutPath'] = $RunCaptureStdout
             Write-Host "[pg] run: stdout -> $RunCaptureStdout (console stays quiet until it exits; tail the file to watch it)" -ForegroundColor Cyan
         }
-        if ($null -ne $linuxHostProof) { $invokeArgs['HostCgroupProof'] = $linuxHostProof }
         $code = Invoke-ManagedProcess @invokeArgs
         if ($RunCaptureStdout -and (Test-Path $RunCaptureStdout)) {
             Write-Host "[pg] run: captured $((Get-Item $RunCaptureStdout).Length) byte(s) to $RunCaptureStdout" -ForegroundColor Cyan
@@ -1190,7 +1176,6 @@ try {
                 WorkingDirectory = $rustRoot; CaptureStdoutPath = $capturePath
                 Priority = $Priority
             }
-            if ($null -ne $linuxHostProof) { $invokeArgs['HostCgroupProof'] = $linuxHostProof }
             $code = Invoke-ManagedProcess @invokeArgs
             $artifactLines = @(Get-Content -LiteralPath $capturePath)
             foreach ($line in $artifactLines) {
@@ -1215,7 +1200,6 @@ try {
             Exe = 'cargo'; CmdArgs = $cargoArgs; WorkingDirectory = $rustRoot; CaptureStdoutPath = $capturePath
             Priority = $Priority
         }
-        if ($null -ne $linuxHostProof) { $invokeArgs['HostCgroupProof'] = $linuxHostProof }
         $code = Invoke-ManagedProcess @invokeArgs
         $lines = if (Test-Path $capturePath) { Get-Content $capturePath } else { @() }
         $lines | ForEach-Object { Write-Host $(if ($global:PgStableNs) { Convert-FromStablePath -Text $_ -RepoRoot $global:PgStableNs.RepoRoot -StableRoot $global:PgStableNs.StableRoot } else { $_ }) }
@@ -1238,7 +1222,6 @@ try {
             Exe = 'cargo'; CmdArgs = $cargoArgs; WorkingDirectory = $rustRoot
             Priority = $Priority
         }
-        if ($null -ne $linuxHostProof) { $invokeArgs['HostCgroupProof'] = $linuxHostProof }
         if ($Mode -in @('test', 'conformance-test') -and (-not $freshTree -or $CompileOnly)) {
             # Tests run in the run pool: a long test run is test-thread CPU and must not pin a build slot.
             $compileInvoke = $invokeArgs.Clone()
@@ -1338,7 +1321,6 @@ try {
             if ($entered.InRam) { $capGuard = Start-PgTmpCapGuard -Root $runTempRoot }
             Write-Host "[pg] repository guards: cargo $($guardArgs -join ' ')" -ForegroundColor Cyan
             $guardInvoke = @{ Exe = 'cargo'; CmdArgs = $guardArgs; WorkingDirectory = $rustRoot; Priority = $Priority }
-            if ($null -ne $linuxHostProof) { $guardInvoke['HostCgroupProof'] = $linuxHostProof }
             $guardClock = [Diagnostics.Stopwatch]::StartNew()
             $code = Invoke-ManagedProcess @guardInvoke
             Write-Host "[pg] repository guards: $([math]::Round($guardClock.Elapsed.TotalSeconds, 1))s, exit $code" -ForegroundColor $(if ($code -eq 0) { 'Green' } else { 'Red' })

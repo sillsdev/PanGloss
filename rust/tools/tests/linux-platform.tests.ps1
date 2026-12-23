@@ -82,7 +82,6 @@ try {
         Assert-LinuxAdapterReady
         foreach ($name in @(
             'Get-LinuxMemorySnapshot',
-            'Get-LinuxHostCgroupPreflight',
             'Enter-ResourceSlot',
             'Exit-ResourceSlot',
             'Invoke-ManagedProcess'
@@ -150,57 +149,6 @@ Committed_AS:   2048 kB
             -Message 'duplicate required meminfo fields must fail closed'
     }
 
-    # --- Host cgroup proof: all input comes through an injected file reader. ---
-
-    $selfCgroup = "0::/delegated/supervisor`n"
-    # The second record is the most-specific visible mount: a correct mapper uses its mountpoint plus the suffix below /delegated, never the raw hierarchy path.
-    $mountInfo = @'
-36 29 0:32 / /a/very/long/cgroup/mountpoint rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup rw
-37 29 0:33 /delegated /cg\040d rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup rw
-'@
-
-    function New-Reader {
-        param([hashtable]$Files)
-        return {
-            param([string]$Path)
-            if (-not $Files.ContainsKey($Path)) { throw "fixture has no file: $Path" }
-            if ($Files[$Path] -is [System.Exception]) { throw $Files[$Path] }
-            return [string]$Files[$Path]
-        }.GetNewClosure()
-    }
-
-    $validCgroupFiles = @{
-        '/cg d/memory.max' = "8388608`n"
-        '/cg d/supervisor/memory.max' = "4194304`n"
-        '/cg d/supervisor/worker/memory.max' = "max`n"
-    }
-
-    Test-Case 'Linux cgroup preflight maps the most-specific mount and reports the finite ancestor cap' {
-        Assert-LinuxAdapterReady
-        $r = Get-LinuxHostCgroupPreflight -SelfCgroupText "0::/delegated/supervisor/worker`n" -MountInfoText $mountInfo `
-            -ReadFile (New-Reader -Files $validCgroupFiles)
-        Assert-True $r.Ok $r.Detail
-        Assert-Equal ([long]4194304) $r.EffectiveMemoryCapBytes `
-            'the wrapper must report the minimum finite cap from mapped visible ancestors'
-    }
-
-    Test-Case 'Linux unified cgroup parsing preserves colons in membership paths' {
-        Assert-LinuxAdapterReady
-        $membership = Read-LinuxUnifiedMembership -Text "0::/svc/tenant:blue/leaf`n"
-        Assert-Equal '/svc/tenant:blue/leaf' $membership 'only the first two cgroup delimiters may be structural'
-    }
-
-    Test-Case 'Linux cgroup preflight accepts an unbounded leaf when an ancestor is finite' {
-        Assert-LinuxAdapterReady
-        $files = @{} + $validCgroupFiles
-        $files['/cg d/supervisor/memory.max'] = "max`n"
-        $r = Get-LinuxHostCgroupPreflight -SelfCgroupText "0::/delegated/supervisor/worker`n" -MountInfoText $mountInfo `
-            -ReadFile (New-Reader -Files $files)
-        Assert-True $r.Ok $r.Detail
-        Assert-Equal ([long]8388608) $r.EffectiveMemoryCapBytes `
-            'a finite parent cap bounds a leaf whose memory.max is max'
-    }
-
     Test-Case 'Linux memory seams use the checked snapshot and preserve shared return shapes' {
         Assert-LinuxAdapterReady
         $snapshotFn = (Get-Command Get-LinuxMemorySnapshot -CommandType Function).ScriptBlock
@@ -223,145 +171,6 @@ Committed_AS:   2048 kB
         }
     }
 
-    Test-Case 'Linux pg preflight is ordered before rustfmt and has a distinct refusal code' {
-        $pgText = Get-Content -LiteralPath (Join-Path $toolRoot 'pg.ps1') -Raw
-        $commonText = Get-Content -LiteralPath $commonPath -Raw
-        $proofAt = $pgText.IndexOf('$linuxHostProof = Get-LinuxHostCgroupPreflight', [StringComparison]::Ordinal)
-        $fmtAt = $pgText.IndexOf('Invoke-RustFmt -RustRoot $rustRoot', [StringComparison]::Ordinal)
-        Assert-True ($proofAt -ge 0 -and $fmtAt -gt $proofAt) 'Linux host proof must be established before any rustfmt invocation'
-        Assert-True $commonText.Contains('ExitCodeLinuxHostContainment') 'Linux host containment must have its own exit code'
-        Assert-True $pgText.Contains('-HostCgroupProof $linuxHostProof') `
-            'the validated proof must be passed through the preflight/report seam'
-    }
-
-    Test-Case 'Linux process seam is the actual Invoke-ManagedProcess path and preflights before launch' {
-        Assert-LinuxAdapterReady
-        $calls = [System.Collections.Generic.List[object]]::new()
-        $runner = {
-            param([string]$Executable, [string[]]$Arguments, [string]$WorkingDirectory)
-            [void]$calls.Add([PSCustomObject]@{ Executable = $Executable; Arguments = @($Arguments); WorkingDirectory = $WorkingDirectory })
-            return 23
-        }.GetNewClosure()
-        $code = Invoke-ManagedProcess -Exe 'cargo' -CmdArgs @('build') -WorkingDirectory $fixtureRoot `
-            -SelfCgroupText "0::/delegated/supervisor/worker`n" -MountInfoText $mountInfo `
-            -ReadFile (New-Reader -Files $validCgroupFiles) -ProcessInvoker $runner
-        Assert-Equal 23 $code 'Linux direct process invocation must preserve the injected exit code'
-        Assert-Equal 1 $calls.Count 'Linux direct process invocation must launch exactly once'
-        Assert-Equal 'cargo' $calls[0].Executable
-        Assert-Equal $fixtureRoot $calls[0].WorkingDirectory
-    }
-
-    Test-Case 'Linux process seam accepts the direct launch contract' {
-        Assert-LinuxAdapterReady
-        $calls = [System.Collections.Generic.List[object]]::new()
-        $runner = {
-            param([string]$Executable, [string[]]$Arguments, [string]$WorkingDirectory)
-            [void]$calls.Add($Executable)
-            return 29
-        }.GetNewClosure()
-        $code = Invoke-ManagedProcess -Exe 'cargo' -CmdArgs @('run') -WorkingDirectory $fixtureRoot `
-            -SelfCgroupText "0::/delegated/supervisor/worker`n" `
-            -MountInfoText $mountInfo -ReadFile (New-Reader -Files $validCgroupFiles) -ProcessInvoker $runner
-        Assert-Equal 29 $code 'the direct process seam must preserve the injected exit code'
-        Assert-Equal 1 $calls.Count
-    }
-
-    Test-Case 'Linux cgroup preflight chooses a finite leaf cap below its ancestors' {
-        Assert-LinuxAdapterReady
-        $files = @{} + $validCgroupFiles
-        $files['/cg d/supervisor/worker/memory.max'] = "2097152`n"
-        $r = Get-LinuxHostCgroupPreflight -SelfCgroupText "0::/delegated/supervisor/worker`n" -MountInfoText $mountInfo `
-            -ReadFile (New-Reader -Files $files)
-        Assert-True $r.Ok $r.Detail
-        Assert-Equal ([long]2097152) $r.EffectiveMemoryCapBytes `
-            'the lowest finite cap must win even when the leaf is lower than its ancestors'
-    }
-
-    Test-Case 'Linux cgroup preflight rejects a missing leaf memory.max' {
-        Assert-LinuxAdapterReady
-        $files = @{} + $validCgroupFiles
-        $files.Remove('/cg d/supervisor/worker/memory.max')
-        $r = Get-LinuxHostCgroupPreflight -SelfCgroupText "0::/delegated/supervisor/worker`n" -MountInfoText $mountInfo `
-            -ReadFile (New-Reader -Files $files)
-        Assert-False $r.Ok 'a missing current cgroup memory.max must fail closed'
-    }
-
-    Test-Case 'Linux cgroup preflight accepts a valid completely unbounded visible ancestor chain' {
-        Assert-LinuxAdapterReady
-        $files = @{} + $validCgroupFiles
-        $files['/cg d/memory.max'] = "max`n"
-        $files['/cg d/supervisor/memory.max'] = "max`n"
-        $r = Get-LinuxHostCgroupPreflight -SelfCgroupText "0::/delegated/supervisor/worker`n" -MountInfoText $mountInfo `
-            -ReadFile (New-Reader -Files $files)
-        Assert-True $r.Ok $r.Detail
-        Assert-False $r.MemoryBounded 'a valid unbounded hierarchy must not claim a memory cap'
-        Assert-Equal $null $r.EffectiveMemoryCapBytes 'an unbounded hierarchy must expose no effective cap'
-        Assert-True ($r.Detail -match 'unbounded') "the preflight must report the unbounded state: $($r.Detail)"
-    }
-
-    Test-Case 'Linux cgroup preflight rejects malformed or unreadable cgroup data' {
-        Assert-LinuxAdapterReady
-        $malformed = Get-LinuxHostCgroupPreflight -SelfCgroupText 'not a cgroup record' `
-            -MountInfoText $mountInfo -ReadFile (New-Reader -Files $validCgroupFiles)
-        Assert-False $malformed.Ok 'malformed /proc/self/cgroup must fail closed'
-        Assert-True ($malformed.Detail -match 'malformed /proc/self/cgroup record') `
-            "malformed membership must retain its diagnostic: $($malformed.Detail)"
-
-        $unreadable = @{} + $validCgroupFiles
-        $unreadable['/cg d/supervisor/memory.max'] = [System.IO.IOException]::new('permission denied')
-        $r = Get-LinuxHostCgroupPreflight -SelfCgroupText "0::/delegated/supervisor/worker`n" -MountInfoText $mountInfo `
-            -ReadFile (New-Reader -Files $unreadable)
-        Assert-False $r.Ok 'an unreadable ancestor memory.max must fail closed'
-        Assert-True ($r.Detail -match 'could not read .*/memory\.max.*permission denied') `
-            "an unreadable memory.max must retain its path and cause: $($r.Detail)"
-
-        $malformedCap = @{} + $validCgroupFiles
-        $malformedCap['/cg d/supervisor/memory.max'] = "not-a-number`n"
-        $r = Get-LinuxHostCgroupPreflight -SelfCgroupText "0::/delegated/supervisor/worker`n" -MountInfoText $mountInfo `
-            -ReadFile (New-Reader -Files $malformedCap)
-        Assert-False $r.Ok 'a malformed ancestor memory.max must fail closed'
-        Assert-True ($r.Detail -match 'malformed memory\.max at .*/memory\.max') `
-            "a malformed memory.max must retain its path and cause: $($r.Detail)"
-    }
-
-    Test-Case 'Linux cgroup preflight rejects ambiguous or absent cgroup2 mount mapping' {
-        Assert-LinuxAdapterReady
-        $ambiguous = @'
-36 29 0:32 / /sys/fs/cgroup rw - cgroup2 cgroup rw
-37 29 0:33 / /sys/fs/cgroup2 rw - cgroup2 cgroup rw
-'@
-        $r = Get-LinuxHostCgroupPreflight -SelfCgroupText $selfCgroup -MountInfoText $ambiguous `
-            -ReadFile (New-Reader -Files $validCgroupFiles)
-        Assert-False $r.Ok 'tied cgroup2 mount mappings must fail closed'
-
-        $absent = Get-LinuxHostCgroupPreflight -SelfCgroupText $selfCgroup `
-            -MountInfoText '35 29 0:31 / /sys/fs/cgroup rw - tmpfs tmpfs rw' `
-            -ReadFile (New-Reader -Files $validCgroupFiles)
-        Assert-False $absent.Ok 'without a cgroup2 mount the host is not proven bounded'
-    }
-
-    # The production call site passes no text at all, so every test above it exercises a path pg.ps1 never takes.
-    Test-Case 'Linux cgroup preflight reads /proc itself when no membership text is injected' {
-        Assert-LinuxAdapterReady
-        $readerFn = (Get-Command Read-LinuxPlatformText -CommandType Function).ScriptBlock
-        try {
-            Set-Item Function:\global:Read-LinuxPlatformText -Value {
-                param([Parameter(Mandatory)][string]$Path)
-                switch ($Path) {
-                    '/proc/self/cgroup' { return "0::/delegated/supervisor/worker`n" }
-                    '/proc/self/mountinfo' { return $mountInfo }
-                    default { throw "unexpected platform read: $Path" }
-                }
-            }.GetNewClosure()
-            $r = Get-LinuxHostCgroupPreflight -ReadFile (New-Reader -Files $validCgroupFiles)
-            Assert-True $r.Ok $r.Detail
-            Assert-Equal ([long]4194304) $r.EffectiveMemoryCapBytes `
-                'the uninjected production path must reach the same cap as the injected one'
-        } finally {
-            Set-Item Function:\global:Read-LinuxPlatformText -Value $readerFn
-        }
-    }
-
     Test-Case 'Linux platform text reads name the file when it comes back empty' {
         Assert-LinuxAdapterReady
         $empty = Join-Path $fixtureRoot 'empty-proc-file'
@@ -370,22 +179,6 @@ Committed_AS:   2048 kB
         try { Read-LinuxPlatformText -Path $empty } catch { $message = $_.Exception.Message }
         Assert-True ($message -like "*$empty*" -and $message -like '*empty*') `
             "an empty read must name the file and the condition, not fail downstream parameter binding: $message"
-    }
-
-    Test-Case 'Linux cgroup preflight accepts a root-mounted hierarchy whose root cgroup has no memory.max' {
-        Assert-LinuxAdapterReady
-        # What an Actions runner actually presents: one cgroup2 mount rooted at '/', and a finite cap on the service unit.
-        $rootMount = '36 29 0:32 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup rw'
-        $files = @{
-            '/sys/fs/cgroup/system.slice/memory.max' = "max`n"
-            '/sys/fs/cgroup/system.slice/unit.service/memory.max' = "6442450944`n"
-            '/sys/fs/cgroup/system.slice/unit.service/supervisor/memory.max' = "max`n"
-        }
-        $r = Get-LinuxHostCgroupPreflight -SelfCgroupText "0::/system.slice/unit.service/supervisor`n" `
-            -MountInfoText $rootMount -ReadFile (New-Reader -Files $files)
-        Assert-True $r.Ok $r.Detail
-        Assert-Equal ([long]6442450944) $r.EffectiveMemoryCapBytes `
-            'the finite unit cap must bound the run even though the root cgroup exposes no memory.max'
     }
 
     Test-Case 'Linux resource slots honor MaxConcurrent and release through the shared seam' {
@@ -667,31 +460,8 @@ Committed_AS:   2048 kB
         } finally { $env:SCCACHE_DIR = $o.d; $env:SCCACHE_SERVER_PORT = $o.p; $env:PANGLOSS_CARGO_CACHE_ROOT = $o.r; $env:RUSTC_WRAPPER = $o.w }
     }
 
-    Test-Case 'Finite host cgroup proof report names host-owned scheduling without Windows priority claims' {
+    Test-Case 'The Linux preflight report shows native memory, commit charge and inherited priority' {
         Assert-LinuxAdapterReady
-        $proof = [PSCustomObject]@{ Ok = $true; MemoryBounded = $true; EffectiveMemoryCapBytes = 4194304; Detail = 'fixture host cgroup' }
-        $base = [PSCustomObject]@{ Checked = $true; Ok = $true; Detail = 'fixture'; Expected = ''; Actual = '' }
-        $sccache = [PSCustomObject]@{ Ok = $true; Detail = 'fixture' }
-        $disk = [PSCustomObject]@{ Ok = $true; Detail = 'fixture' }
-        $memory = [PSCustomObject]@{ Ok = $true; Detail = 'fixture memory' }
-        $repoForReport = Split-Path (Split-Path $toolRoot -Parent) -Parent
-        $originalHolders = (Get-Command Get-SlotHolders -CommandType Function).ScriptBlock
-        try {
-            Set-Item Function:\script:Get-SlotHolders -Value { @() }
-            $text = (Write-Preflight -Mode build -Profile debug -RepoRoot $repoForReport -TargetDir '/var/tmp/target' -BaseCheck $base -SccacheHealth $sccache -FreeGB 1 -DiskCheck $disk -MemoryCheck $memory -MaxConcurrent 2 -Priority BelowNormal -HostCgroupProof $proof *>&1 | Out-String)
-        } finally {
-            Set-Item Function:\script:Get-SlotHolders -Value $originalHolders
-        }
-        Assert-True ($text -match 'host-service-owned|unapplied') 'Linux host proof report must say scheduling priority is host-service-owned/unapplied'
-        Assert-False ($text -match 'event-2004') 'Linux host proof report must not claim Windows event enforcement anywhere'
-    }
-
-    Test-Case 'Unbounded host cgroup proof retains native memory reports and inherited priority' {
-        Assert-LinuxAdapterReady
-        $proof = [PSCustomObject]@{
-            Ok = $true; MemoryBounded = $false; EffectiveMemoryCapBytes = $null
-            Detail = 'valid cgroup ancestry is unbounded'
-        }
         $base = [PSCustomObject]@{ Checked = $true; Ok = $true; Detail = 'fixture'; Expected = ''; Actual = '' }
         $sccache = [PSCustomObject]@{ Ok = $true; Detail = 'fixture' }
         $disk = [PSCustomObject]@{ Ok = $true; Detail = 'fixture' }
@@ -715,23 +485,20 @@ Committed_AS:   2048 kB
             }.GetNewClosure()
             $text = (Write-Preflight -Mode check -Profile test -RepoRoot $repoForReport -TargetDir '/var/tmp/target' `
                 -BaseCheck $base -SccacheHealth $sccache -FreeGB 1 -DiskCheck $disk -MemoryCheck $memory `
-                -MaxConcurrent 2 -Jobs 2 -Priority BelowNormal -HostCgroupProof $proof *>&1 | Out-String)
+                -MaxConcurrent 2 -Jobs 2 -Priority BelowNormal *>&1 | Out-String)
         } finally {
             Set-Item Function:\script:Get-SlotHolders -Value $originalHolders
             Set-Item Function:\global:Get-TotalMemoryGB -Value $originalTotal
             Set-Item Function:\global:Get-CommitChargeGB -Value $originalCommit
         }
-        Assert-True ($memoryReads.Contains('total')) 'unbounded proof must preserve native total-memory observation'
-        Assert-True ($memoryReads.Contains('commit')) 'unbounded proof must preserve native commit-charge observation'
+        Assert-True ($memoryReads.Contains('total')) 'the report must keep native total-memory observation'
+        Assert-True ($memoryReads.Contains('commit')) 'the report must keep native commit-charge observation'
         Assert-True ($text -match '3GB available \(>= 1GB reserve\) of 16GB total') `
-            'preflight must show available and total native memory for an unbounded scope'
+            'preflight must show available and total native memory '
         Assert-True ($text -match 'commit charge: 4GB of 16GB limit \(25% used, 12GB uncommitted\)') `
-            'preflight must show native commit charge for an unbounded scope'
-        Assert-True ($text -match 'host cgroup: unbounded .*valid cgroup ancestry is unbounded') `
-            'preflight must report the validated but unbounded cgroup state'
+            'preflight must show native commit charge '
         Assert-True ($text -match 'build priority: BelowNormal \(inherited by rustc/link\.exe') `
-            'an unbounded scope must retain inherited low-priority reporting'
-        Assert-False ($text -match 'host-service-owned') 'an unbounded scope must not claim the host owns a cap'
+            'the report must state the inherited low priority'
     }
 
     Test-Case 'Unsupported platforms refuse early and Linux gc uses its proc adapter' {
@@ -746,8 +513,6 @@ Committed_AS:   2048 kB
         Assert-True ($pg.IndexOf('ExitCodeUnsupportedPlatform', $unsupportedAt, [StringComparison]::Ordinal) -ge 0) 'unsupported platforms need a distinct refusal exit code'
         Assert-True ($pg.IndexOf('unsupported platform', $unsupportedAt, [StringComparison]::Ordinal) -ge 0) 'unsupported platform refusal must provide an actionable message'
         $gcAt = $pg.LastIndexOf('if ($Mode -eq ''gc'')', [StringComparison]::Ordinal)
-        $linuxProofAt = $pg.LastIndexOf('if ($IsLinux -and $Mode -notin @(''gc'', ''new-worktree'', ''remove-worktree''))', [StringComparison]::Ordinal)
-        Assert-True ($gcAt -ge 0 -and $linuxProofAt -ge 0 -and $gcAt -gt $linuxProofAt) 'gc must remain after the explicit Linux containment-preflight exclusion'
         Assert-True ($pg.IndexOf('if ($IsLinux -and $Mode -eq ''gc'')', [StringComparison]::Ordinal) -lt 0) 'Linux gc must not retain an unconditional early refusal branch'
         Assert-True ($pg.IndexOf('ExitCodeLinuxGcUnsupported', [StringComparison]::Ordinal) -lt 0) 'Linux gc must not retain its unconditional unsupported exit'
         Assert-True ($common.IndexOf('ExitCodeGcUnsafe', [StringComparison]::Ordinal) -ge 0) 'Linux gc must retain a refusal code for incomplete ownership evidence'
@@ -761,7 +526,7 @@ Committed_AS:   2048 kB
         $workingDirectory = Join-Path $fixtureRoot 'direct-process'
         $capture = Join-Path $fixtureRoot 'direct-process.out'
         New-Item -ItemType Directory -Force -Path $workingDirectory | Out-Null
-        $code = Invoke-ManagedProcess -Exe 'pwsh' -CmdArgs @('-NoProfile', '-Command', "Write-Output (Get-Location).Path; Write-Output 'linux-fixture'; exit 23") -WorkingDirectory $workingDirectory -CaptureStdoutPath $capture -SelfCgroupText "0::/delegated/supervisor/worker`n" -MountInfoText $mountInfo -ReadFile (New-Reader -Files $validCgroupFiles)
+        $code = Invoke-ManagedProcess -Exe 'pwsh' -CmdArgs @('-NoProfile', '-Command', "Write-Output (Get-Location).Path; Write-Output 'linux-fixture'; exit 23") -WorkingDirectory $workingDirectory -CaptureStdoutPath $capture
         Assert-Equal 23 $code 'direct Linux process must preserve child exit code'
         $output = Get-Content -LiteralPath $capture -Raw
         Assert-True ($output -match [regex]::Escape($workingDirectory)) 'direct process must run in the requested cwd'
@@ -769,7 +534,7 @@ Committed_AS:   2048 kB
     }
 
     Test-Case 'Linux direct process streams stdout without corrupting its returned exit code' {
-        $code = Invoke-ManagedProcess -Exe 'pwsh' -CmdArgs @('-NoProfile', '-Command', "Write-Output 'linux-uncaptured-fixture'; exit 23") -WorkingDirectory $fixtureRoot -SelfCgroupText "0::/delegated/supervisor/worker`n" -MountInfoText $mountInfo -ReadFile (New-Reader -Files $validCgroupFiles)
+        $code = Invoke-ManagedProcess -Exe 'pwsh' -CmdArgs @('-NoProfile', '-Command', "Write-Output 'linux-uncaptured-fixture'; exit 23") -WorkingDirectory $fixtureRoot
         Assert-Equal 1 @($code).Count 'child stdout must not be returned as exit-code data'
         Assert-Equal 23 $code 'an uncaptured child failure must remain a numeric failure'
     }
@@ -781,9 +546,8 @@ Committed_AS:   2048 kB
         Set-Content -LiteralPath $driver -Encoding utf8 -Value @'
 . $args[0]
 $null = Import-PanGlossPlatformAdapter -Platform Linux -ToolRoot $args[1]
-$proof = [PSCustomObject]@{ Ok = $true; Detail = 'fixture proof' }
 $code = Invoke-ManagedProcess -Exe 'pwsh' -CmdArgs @('-NoProfile', '-Command', "Write-Output 'linux-visible-marker'; exit 23") `
-    -WorkingDirectory (Get-Location).Path -HostCgroupProof $proof
+    -WorkingDirectory (Get-Location).Path
 [Console]::Out.WriteLine("RESULT_TYPE=$($code.GetType().FullName)")
 [Console]::Out.WriteLine("RESULT=$code")
 '@
@@ -794,22 +558,6 @@ $code = Invoke-ManagedProcess -Exe 'pwsh' -CmdArgs @('-NoProfile', '-Command', "
         Assert-True ($output -match '(?m)^linux-visible-marker\s*$') 'child stdout must remain visible to the host'
         Assert-True ($output -match '(?m)^RESULT_TYPE=System\.Int32\s*$') 'the wrapper result must be a scalar integer'
         Assert-True ($output -match '(?m)^RESULT=23\s*$') 'the scalar result must preserve the child failure exit code'
-    }
-
-    Test-Case 'pg.ps1 -Mode run binds and forwards its live HostCgroupProof to the Linux process seam' {
-        if (-not $IsLinux) { return }
-        $pgPath = Join-Path $toolRoot 'pg.ps1'
-        $capture = Join-Path $fixtureRoot 'pg-run-proof-child.out'
-        $wrapperOutput = Join-Path $fixtureRoot 'pg-run-proof-wrapper.out'
-        $wrapperError = Join-Path $fixtureRoot 'pg-run-proof-wrapper.err'
-        $process = Start-Process -FilePath 'pwsh' -PassThru -NoNewWindow -Wait `
-            -RedirectStandardOutput $wrapperOutput -RedirectStandardError $wrapperError `
-            -ArgumentList @('-NoProfile', '-File', $pgPath, '-Mode', 'run', '-NoSccache', '-Exe', '/bin/echo',
-                '-RunCaptureStdout', $capture, 'linux-wrapper-proof-marker')
-        $output = (Get-Content -LiteralPath $wrapperOutput -Raw) + (Get-Content -LiteralPath $wrapperError -Raw)
-        Assert-Equal 0 $process.ExitCode "the actual pg.ps1 run wrapper must complete without a parameter-binding failure: $output"
-        Assert-True ($output -match 'host cgroup preflight:') 'the wrapper must pass its validated HostCgroupProof into the Linux managed-process seam'
-        Assert-Equal "linux-wrapper-proof-marker`n" (Get-Content -LiteralPath $capture -Raw) 'the child must receive the positional argument and run'
     }
 
     Test-Case 'Linux resource-slot exclusion is shared with an independent pwsh process' {
@@ -896,8 +644,8 @@ exit 1
             return 37
         }.GetNewClosure()
         $code = Invoke-ManagedProcess -Exe 'cargo' -CmdArgs @('test', '--package', 'fixture') `
-            -WorkingDirectory $workingDirectory -SelfCgroupText "0::/delegated/supervisor/worker`n" `
-            -MountInfoText $mountInfo -ReadFile (New-Reader -Files $validCgroupFiles) -ProcessInvoker $runner
+            -WorkingDirectory $workingDirectory `
+            -ProcessInvoker $runner
         Assert-Equal 37 $code 'the adapter must return the injected process exit code unchanged'
         Assert-Equal 1 $calls.Count 'exactly one process must be launched'
         Assert-Equal 'cargo' $calls[0].Executable
@@ -905,31 +653,6 @@ exit 1
         Assert-Equal 'test' $calls[0].Arguments[0]
     }
 
-    Test-Case 'Linux managed process refuses before the process seam when cgroup evidence is malformed' {
-        Assert-LinuxAdapterReady
-        $called = @{ Value = $false }
-        $runner = {
-            param([string]$Executable, [string[]]$Arguments, [string]$WorkingDirectory)
-            $called.Value = $true
-            return 0
-        }.GetNewClosure()
-        $invalidFiles = @{} + $validCgroupFiles
-        $invalidFiles['/cg d/supervisor/worker/memory.max'] = "not-a-number`n"
-        $threw = $false
-        $detail = ''
-        try {
-            Invoke-ManagedProcess -Exe 'cargo' -CmdArgs @('build') -WorkingDirectory $fixtureRoot `
-                -SelfCgroupText "0::/delegated/supervisor/worker`n" -MountInfoText $mountInfo `
-                -ReadFile (New-Reader -Files $invalidFiles) -ProcessInvoker $runner
-        } catch {
-            $threw = $true
-            $detail = $_.Exception.Message
-        }
-        Assert-True $threw 'malformed cgroup evidence must refuse before process launch'
-        Assert-True ($detail -match 'malformed memory\.max at .*/memory\.max') `
-            "the refusal must preserve the malformed memory.max diagnostic: $detail"
-        Assert-False $called.Value 'the process must never be called after a failed host proof'
-    }
 } finally {
     Remove-Item -LiteralPath $fixtureRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
