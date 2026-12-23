@@ -1034,9 +1034,10 @@ if ($Affected) {
         exit 0
     } elseif ($affScope) {
         Write-Host "[pg] -Affected: changed $($affScope.Changed -join ', '); testing $($affScope.Test -join ', ')." -ForegroundColor Cyan
+        $callerArgs = @($ExtraArgs).Count
         $ExtraArgs = @($ExtraArgs) + @($affScope.Test | ForEach-Object { '-p'; $_ })
-        # A changed crate may have no tests of its own, which nextest otherwise reports as a failure.
-        if ($useNextest) { $ExtraArgs += '--no-tests=warn' }
+        # A changed crate may have no tests of its own, which nextest otherwise reports as a failure; a caller's own filter matching nothing must still fail.
+        if ($useNextest -and $callerArgs -eq 0) { $ExtraArgs += '--no-tests=warn' }
     }
 }
 if ($Mode -in @('test', 'corpus-test', 'conformance-test')) {

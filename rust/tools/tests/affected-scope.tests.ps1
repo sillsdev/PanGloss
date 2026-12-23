@@ -62,6 +62,7 @@ Test-Case 'a fixture input maps to the crates that read it, from the one map' {
 
 Test-Case 'shared paths fall back to the full suite' {
     foreach ($path in @('rust/Cargo.toml', 'rust/Cargo.lock', 'rust/.config/nextest.toml', 'rust/rust-toolchain.toml',
+            '.cargo/config.toml', './.cargo/config.toml',
             'conformance-staging/a/words.yaml', 'conformance.commit', 'rust/stray.rs')) {
         $s = Get-AffectedScope -ChangedPaths @('rust/crates/leaf/src/lib.rs', $path) -Packages $pkgs
         Assert-True $s.Global "$path must be global"
