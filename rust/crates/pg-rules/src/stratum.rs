@@ -81,6 +81,47 @@ pub trait NonHeadLookup: Sync {
     ) -> Option<Box<dyn PrefixRoots + '_>> {
         None
     }
+
+    /// Whether this parse's rule selector admits `rule`; the pass over an affixed non-head asks, since it unapplies rules itself (#905).
+    fn admits_rule(&self, _rule: RuleRef) -> bool {
+        true
+    }
+}
+
+/// `inner`'s answers with the parse's rule selector attached.
+pub(crate) struct SelectedLookup<'a> {
+    pub(crate) inner: NonHeadRootFilter<'a>,
+    pub(crate) rule_filter: RuleFilter<'a>,
+}
+
+impl NonHeadLookup for SelectedLookup<'_> {
+    fn search(
+        &self,
+        stratum: StratumId,
+        shape: &Shape,
+        stats: Option<&StatsCollector>,
+    ) -> Vec<crate::word::ResolvedRoot> {
+        self.inner.search(stratum, shape, stats)
+    }
+
+    fn eligible_prefix_ends(
+        &self,
+        stratum: StratumId,
+        non_head_required: pg_featstruct::FsId,
+        non_head_prod: &pg_grammar_model::model::MprSet,
+        shape: &Shape,
+    ) -> Option<Vec<bool>> {
+        self.inner
+            .eligible_prefix_ends(stratum, non_head_required, non_head_prod, shape)
+    }
+
+    fn prefix_roots(&self, stratum: StratumId, shape: Shape) -> Option<Box<dyn PrefixRoots + '_>> {
+        self.inner.prefix_roots(stratum, shape)
+    }
+
+    fn admits_rule(&self, rule: RuleRef) -> bool {
+        (self.rule_filter)(rule)
+    }
 }
 
 /// The first-member walks of one shape that `NonHeadLookup::prefix_roots` hands out, one per start.

@@ -329,7 +329,15 @@ impl<'g, 'f, 'r, 'c, 'b, 't> StratumAnalyzer<'g, 'f, 'r, 'c, 'b, 't> {
         });
         // Threaded into `morph::ana_compound` rather than post-filtering: root-allomorph resolution must join `ana_compound_subrule`'s own per-subrule dedup scope.
         let node_parent = w.trace.unwrap_or(self.parent);
-        let mut outs = match (rule, self.non_head_root_filter) {
+        let selected = self
+            .non_head_root_filter
+            .zip(self.rule_filter)
+            .map(|(inner, rule_filter)| crate::stratum::SelectedLookup { inner, rule_filter });
+        let root_filter: Option<NonHeadRootFilter> = match &selected {
+            Some(selected) => Some(selected),
+            None => self.non_head_root_filter,
+        };
+        let mut outs = match (rule, root_filter) {
             (MorphRuleDef::Compounding(_), Some(filter)) => match self.cache {
                 Some(cache) => morph::analyze_cached_with_root_filter_traced(
                     self.g,

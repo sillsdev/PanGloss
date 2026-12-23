@@ -2,7 +2,7 @@
 
 use crate::cache::RuleCache;
 use crate::morph;
-use crate::morph::affixed_non_head::{rule_takes_affixed_non_head, template_admits};
+use crate::morph::affixed_non_head::{rule_takes_affixed_non_head, slot_fills, template_admits};
 use crate::morph::analysis_syntactic::compound_gate;
 use crate::observations::{CutCause, Decision, Recorder};
 use crate::stats::StatsCollector;
@@ -446,7 +446,9 @@ fn affixed_non_head_variants(
     let at = w.non_head_app_index as usize;
     let mut seen = rustc_hash::FxHashSet::default();
     let mut variants = Vec::new();
-    let mut current = vec![nh.clone()];
+    let mut first = nh.clone();
+    first.set_track_rules(w.track_rules());
+    let mut current = vec![first];
     while !current.is_empty() {
         let mut next = Vec::new();
         for member in current {
@@ -457,6 +459,7 @@ fn affixed_non_head_variants(
                 }
                 if seen.insert(member.dedup_key()) {
                     let mut with = w.clone();
+                    record_member_rules(g, stratum, &member, &mut with);
                     with.non_heads_mut()[at] = member;
                     variants.push(with);
                 }
@@ -497,4 +500,29 @@ fn affixed_non_head_variants(
         current = next;
     }
     Some(variants)
+}
+
+/// Appends the rules the finished non-head `member` re-applied, with the template slot each filled, to the word taking it in: they fired before the compound rule does.
+fn record_member_rules(g: &Grammar, stratum: StratumId, member: &Word, into: &mut Word) {
+    if !into.track_rules() {
+        return;
+    }
+    let mut fired = member.fired_rules().to_vec();
+    let rules: Vec<MRuleId> = fired
+        .iter()
+        .filter_map(|f| match f {
+            crate::extras::FiredRule::Morphological { rule, .. } => Some(*rule),
+            crate::extras::FiredRule::Phonological { .. } => None,
+        })
+        .collect();
+    if let Some((tid, fills)) = slot_fills(g, stratum, member, &rules) {
+        let slots = fired.iter_mut().filter_map(|f| match f {
+            crate::extras::FiredRule::Morphological { slot, .. } => Some(slot),
+            crate::extras::FiredRule::Phonological { .. } => None,
+        });
+        for (slot, fill) in slots.zip(fills) {
+            *slot = fill.map(|at| (tid, at));
+        }
+    }
+    into.extras.fired_rules_mut().extend(fired);
 }

@@ -3,8 +3,11 @@
 use std::sync::Arc;
 
 use pg_grammar::load;
+use pg_grammar::model::{MRuleId, MorphRuleDef};
 use pg_parse::{Morpher, ParseOptions, ParseRun};
+use pg_rules::extras::FiredRule;
 use pg_rules::morph::affixed_non_head;
+use pg_rules::stratum::RuleRef;
 use pg_rules::trace::{TraceHandle, TraceNode, TraceSource, TraceType, TreeTraceSink};
 
 const DATA: &str = concat!(
@@ -360,4 +363,77 @@ fn a_genitive_first_member_parses_by_its_class_beside_the_bare_one() {
         assert_eq!(morphemes(&off, word), without, "off: {word}");
         assert_eq!(morphemes(&on, word), with, "on: {word}");
     }
+}
+
+/// `grammar-derive.xml` with a fourth derivational prefix "so", as long as the second and third together.
+fn grammar_with_a_long_prefix() -> String {
+    let xml = grammar_xml("grammar-derive.xml", DERIVE);
+    let start = xml.find(r#"<MorphologicalRule id="d3""#).expect("d3");
+    let end = start + xml[start..].find("</MorphologicalRule>").expect("end") + 20;
+    let d4 = xml[start..end]
+        .replace("d3", "d4")
+        .replace("DER3", "DER4")
+        .replace(
+            "<PhoneticShape>s</PhoneticShape>",
+            "<PhoneticShape>so</PhoneticShape>",
+        );
+    format!("{}{d4}{}", &xml[..end], &xml[end..]).replace("cr1 d1 d2 d3", "cr1 d1 d2 d3 d4")
+}
+
+#[test]
+fn a_three_affix_reading_is_reported_capped_though_two_affixes_reach_the_same_root() {
+    let m = morpher(load(&grammar_with_a_long_prefix()).expect("load"));
+    let out = m.parse_word_opts("mkal-soptum", &ParseOptions::default());
+    assert!(!out.analyses.is_empty(), "the two-prefix reading parses");
+    assert!(out.capped, "the three-prefix reading is not tried");
+}
+
+#[test]
+fn rules_fired_names_the_affix_rules_of_the_non_head() {
+    let g = load(&grammar_xml("grammar.xml", INFLECT)).expect("load");
+    let m = morpher(g);
+    let opts = ParseOptions {
+        rules_fired: true,
+        ..ParseOptions::default()
+    };
+    let (_, reports) = m.parse_word_run("mkal-mtum", &opts, &ParseRun::default());
+    let g = m.grammar();
+    let slot_rules: Vec<(String, bool)> = reports.rules_fired[0]
+        .iter()
+        .filter_map(|f| match f {
+            FiredRule::Morphological { rule, slot } => match &g.mrules[rule.0 as usize] {
+                MorphRuleDef::AffixProcess(def) => {
+                    Some((def.name.clone().unwrap_or_default(), slot.is_some()))
+                }
+                _ => None,
+            },
+            FiredRule::Phonological { .. } => None,
+        })
+        .collect();
+    for name in ["rcA", "rA"] {
+        assert!(
+            slot_rules.contains(&(name.to_string(), true)),
+            "{name} with its slot: {slot_rules:?}"
+        );
+    }
+}
+
+#[test]
+fn a_banned_affix_does_not_parse_inside_the_non_head() {
+    let m = morpher(load(&grammar_xml("grammar.xml", INFLECT)).expect("load"));
+    let banned = (0..m.grammar().mrules.len())
+        .map(|i| MRuleId(i as u32))
+        .find(|id| {
+            matches!(&m.grammar().mrules[id.0 as usize], MorphRuleDef::AffixProcess(def) if def.name.as_deref() == Some("rcA"))
+        })
+        .expect("rcA");
+    let admit = move |r: RuleRef| r != RuleRef::MRule(banned);
+    let parse = |run: &ParseRun<'_>| {
+        m.parse_word_run("mkal-mtum", &ParseOptions::default(), run)
+            .0
+            .analyses
+            .len()
+    };
+    assert!(parse(&ParseRun::default()) > 0);
+    assert_eq!(parse(&ParseRun::default().select(None, Some(&admit))), 0);
 }

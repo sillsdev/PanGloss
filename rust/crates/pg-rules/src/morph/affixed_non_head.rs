@@ -29,7 +29,7 @@ use super::analysis_non_head::lexicon_non_head_word;
 use super::analysis_syntactic::{compound_gate, observed_syn_unifiable};
 use super::{analyze_cached, analyze_stats};
 use crate::cache::RuleCache;
-use crate::stratum::NonHeadRootFilter;
+use crate::stratum::{NonHeadRootFilter, RuleRef};
 use crate::word::key::WordKey;
 use crate::word::{ResolvedRoot, Word};
 
@@ -167,7 +167,13 @@ pub(crate) fn fitting_templates(
 }
 
 /// Whether the inflectional rules `w` unapplied sit in one non-final template in slot order with its required slots filled.
-fn template_order_holds(g: &Grammar, stratum: StratumId, allowed: &Allowed, w: &Word) -> bool {
+fn template_order_holds(
+    g: &Grammar,
+    stratum: StratumId,
+    allowed: &Allowed,
+    filter: NonHeadRootFilter,
+    w: &Word,
+) -> bool {
     let inflectional: Vec<MRuleId> = w
         .trail
         .rules()
@@ -177,7 +183,70 @@ fn template_order_holds(g: &Grammar, stratum: StratumId, allowed: &Allowed, w: &
         .collect();
     // Synthesis applies the innermost unapplication first, so the slots must rise along the reversed trail.
     let synthesis_order: Vec<MRuleId> = inflectional.iter().rev().copied().collect();
-    synthesis_order.is_empty() || !fitting_templates(g, stratum, &synthesis_order).is_empty()
+    synthesis_order.is_empty()
+        || fitting_templates(g, stratum, &synthesis_order)
+            .into_iter()
+            .any(|tid| filter.admits_rule(RuleRef::Template(tid)))
+}
+
+/// The rules of `plan` the selector admits; a slot rule also needs an admitted non-final template that holds it.
+fn selected(g: &Grammar, stratum: StratumId, plan: &Allowed, filter: NonHeadRootFilter) -> Allowed {
+    let admitted = |id: &MRuleId| filter.admits_rule(RuleRef::MRule(*id));
+    let in_admitted_template = |id: &MRuleId| {
+        g.strata[stratum.0 as usize].templates.iter().any(|&tid| {
+            let template = &g.templates[tid.0 as usize];
+            !template.is_final
+                && filter.admits_rule(RuleRef::Template(tid))
+                && template.slots.iter().any(|slot| slot.rules.contains(id))
+        })
+    };
+    Allowed {
+        derivational: plan.derivational.iter().copied().filter(admitted).collect(),
+        inflectional: plan
+            .inflectional
+            .iter()
+            .copied()
+            .filter(|id| admitted(id) && in_admitted_template(id))
+            .collect(),
+    }
+}
+
+/// The template `member`'s inflection re-applied in, and the slot each of its slot rules fills; `None` when it took none.
+pub(crate) fn slot_fills(
+    g: &Grammar,
+    stratum: StratumId,
+    member: &Word,
+    fired: &[MRuleId],
+) -> Option<(TemplateId, Vec<Option<u16>>)> {
+    let slot_rules: Vec<MRuleId> = fired
+        .iter()
+        .copied()
+        .filter(|id| {
+            matches!(&g.mrules[id.0 as usize], MorphRuleDef::AffixProcess(def) if def.is_template_rule)
+        })
+        .collect();
+    if slot_rules.is_empty() {
+        return None;
+    }
+    let tid = fitting_templates(g, stratum, &slot_rules)
+        .into_iter()
+        .find(|&tid| {
+            let required = g
+                .fs_interner
+                .get(g.templates[tid.0 as usize].required_syn_fs);
+            pg_featstruct::is_unifiable(&member.syn_fs, required)
+        })?;
+    let slots = &g.templates[tid.0 as usize].slots;
+    let mut floor = 0;
+    let fills = fired
+        .iter()
+        .map(|id| {
+            let at = (floor..slots.len()).find(|&i| slots[i].rules.contains(id))?;
+            floor = at + 1;
+            u16::try_from(at).ok()
+        })
+        .collect();
+    Some((tid, fills))
 }
 
 /// Whether ONE non-final template takes everything `member`'s trail holds of inflection: its slots and required slots (`fitting_templates`) and its own required syntactic features (its part of speech) against `member` as it stands where the template begins. Both tests are of the same template, so a part of speech one template needs cannot be satisfied by another's slots.
@@ -224,6 +293,7 @@ fn unapply_level(
     frontier: &[Word],
     allowed: &Allowed,
     seen: &mut HashSet<WordKey>,
+    unchanged: &mut HashSet<WordKey>,
 ) -> Option<Vec<Word>> {
     let mut next = Vec::new();
     for w in frontier {
@@ -247,6 +317,9 @@ fn unapply_level(
                 let selected = o.analysis_allomorph.take();
                 o.trail.push(Some(id), selected);
                 o.mrule_app_index = o.trail.len() as i32 - 1;
+                if o.shape == w.shape || unchanged.contains(&w.dedup_key()) {
+                    unchanged.insert(o.dedup_key());
+                }
                 if seen.insert(o.dedup_key()) {
                     next.push(o);
                 }
@@ -318,19 +391,23 @@ pub(super) fn resolve_affixed_non_head(
             &built
         }
     };
+    let chosen = selected(g, stratum, allowed, filter);
+    let allowed = &chosen;
     if allowed.derivational.is_empty() && allowed.inflectional.is_empty() {
         return Vec::new();
     }
     let mut out = Vec::new();
     let mut found_roots = Vec::new();
     let mut seen: HashSet<WordKey> = HashSet::default();
+    let mut unchanged: HashSet<WordKey> = HashSet::default();
     let mut frontier = vec![Word::new(nh_shape.clone(), stratum)];
     for _level in 0..MAX_AFFIXES {
-        let Some(next) = unapply_level(g, ctx, &frontier, allowed, &mut seen) else {
+        let Some(next) = unapply_level(g, ctx, &frontier, allowed, &mut seen, &mut unchanged)
+        else {
             return Vec::new();
         };
         for w in &next {
-            if template_order_holds(g, stratum, allowed, w) {
+            if template_order_holds(g, stratum, allowed, filter, w) {
                 found_roots.extend(readings_of(g, rule, stratum, w, filter, &mut out));
             }
         }
@@ -339,16 +416,17 @@ pub(super) fn resolve_affixed_non_head(
         }
         frontier = next;
     }
-    // The bound: would one more application reach a root the shallower ones did not (a null affix reaches the same root again, which is no loss)?
-    let Some(beyond) = unapply_level(g, ctx, &frontier, allowed, &mut seen) else {
+    // The bound: is there a reading with one more application? Only one that repeats a root already found AND holds a step that left the shape alone (a null affix) is no loss.
+    let Some(beyond) = unapply_level(g, ctx, &frontier, allowed, &mut seen, &mut unchanged) else {
         return out;
     };
     let mut probe = Vec::new();
     if beyond.iter().any(|w| {
-        template_order_holds(g, stratum, allowed, w)
+        let null_step = unchanged.contains(&w.dedup_key());
+        template_order_holds(g, stratum, allowed, filter, w)
             && readings_of(g, rule, stratum, w, filter, &mut probe)
                 .iter()
-                .any(|root| !found_roots.contains(root))
+                .any(|root| !null_step || !found_roots.contains(root))
     }) {
         pg_fst::work::note_depth_capped();
     }
