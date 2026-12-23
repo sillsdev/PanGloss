@@ -289,9 +289,9 @@ jobs:
       - name: contract changes record
         if: ${{ !cancelled() }}
         run: bash rust/tools/contract-changes-guard.sh
-      # ADR 0028: a cost over its bound prints a warning here; only a test file that no program includes fails.
+      # ADR 0028: warns on the pull request; the queue already runs this test in its test shards.
       - name: cost bounds
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         working-directory: rust
         run: cargo test --locked -p pg-repo-guards --test source_guards cost_bounds -- --nocapture
       # Selection soundness: a crate may read another crate's files only when it depends on that crate, or crate-graph selection skips it when the data changes.

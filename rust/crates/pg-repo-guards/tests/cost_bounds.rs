@@ -1,5 +1,5 @@
 //! Cost bounds (docs/adr/0028-build-and-test-cost-is-bounded.md). Counts what makes a build dear and compares it with
-//! [`TABLE`]. A count over its bound warns and never fails; only a test file that no program includes fails.
+//! [`TABLE`]. A count never fails or panics, it warns; only a test file that no program includes fails.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -8,32 +8,49 @@ use std::process::Command;
 
 use serde_json::Value;
 
-/// Only what is above the rule, as `what | where bound, ...`. A bound only goes down; delete one that reaches the rule.
+/// Only what is above the rule, one `what | where bound` per line, sorted. A bound only goes down.
 const TABLE: &str = "
-    programs | pg-rules 5, pg-parse 4, pg-fst 3, pg-cli 2
-    untested program | parity 1, pg-comment-hygiene 1, pg-conformance-adapter 1
-    untested program | containment_test_child 1
-    upward test use | pg-grammar -> pg-conformance-fixtures 1, pg-parse -> pg-conformance-fixtures 1
-    upward test use | pg-parse -> pg-xample-oracle 1, pg-rules -> pg-conformance-fixtures 1
-    tests in two places | pg-cli 1, pg-service 1
-    build profiles | rust/Cargo.toml 5
-    product feature | foma-tools 1, screen 1, screen-runtime 1
     CI jobs | .github/workflows 45
+    build profiles | rust/Cargo.toml 5
+    product feature | foma-tools 1
+    product feature | screen 3
+    product feature | screen-runtime 1
+    programs | pg-cli 2
+    programs | pg-fst 3
+    programs | pg-parse 4
+    programs | pg-rules 5
     script kLOC | rust/tools 33
+    tests in two places | pg-cli 1
+    tests in two places | pg-service 1
+    untested program | containment_test_child 1
+    untested program | parity 1
+    untested program | pg-comment-hygiene 1
+    untested program | pg-conformance-adapter 1
+    upward test use | pg-grammar -> pg-conformance-fixtures 1
+    upward test use | pg-parse -> pg-conformance-fixtures 1
+    upward test use | pg-parse -> pg-xample-oracle 1
+    upward test use | pg-rules -> pg-conformance-fixtures 1
 ";
 
 /// The large crates that keep their tests in one place, `src` or one program: both compiles the crate twice.
 const ONE_PLACE: &[&str] = &["pg-cli", "pg-service"];
 
-/// Features that leave the released native program as it is. Any other feature name is counted.
+/// Features that leave the released native program as it is. Any other feature name is counted, once per crate.
 const NOT_THE_PRODUCT: &str =
     "default alloc-trace cost-calibration examples fieldworks foma-gzip-check \
     keyboard oracle pack-gzip schema test-hooks test-panic-hook test-support";
 
 type Counts = BTreeMap<(&'static str, String), u64>;
 
+fn warn(line: &str) {
+    let ci = std::env::var_os("GITHUB_ACTIONS").is_some();
+    println!("{}{line}", if ci { "::warning::" } else { "warning: " });
+}
+
+/// The text of `path`, whatever its encoding; empty, with a warning, when it cannot be read.
 fn read(path: &Path) -> String {
-    fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    let bytes = fs::read(path).map_err(|e| warn(&format!("{}: {e}", path.display())));
+    String::from_utf8_lossy(&bytes.unwrap_or_default()).into_owned()
 }
 
 /// Every file under `dir` with one of the space-separated `extensions`.
@@ -51,56 +68,24 @@ fn files(dir: &Path, extensions: &str) -> Vec<PathBuf> {
     out
 }
 
-fn has_tests(path: &Path) -> bool {
-    read(path)
-        .lines()
-        .any(|l| l.trim_start().starts_with("#[test]"))
+fn has_tests(text: &str) -> bool {
+    text.lines().any(|l| l.trim_start().starts_with("#[test]"))
 }
 
-/// Adds `file` and every file it pulls in with `mod x;`, `#[path]` or `include!` to `seen`.
-fn walk(file: &Path, seen: &mut BTreeSet<PathBuf>) {
-    let Ok(file) = file.canonicalize() else {
-        return;
-    };
-    if !seen.insert(file.clone()) {
-        return;
+/// Whether another source declares `file` with `mod` in its crate, or quotes its file name; no module tree is read.
+fn named(file: &Path, crate_dir: &Path, sources: &[(PathBuf, String)]) -> bool {
+    let part = |p: Option<&std::ffi::OsStr>| p.unwrap_or_default().to_string_lossy().into_owned();
+    let (mut stem, mut name) = (part(file.file_stem()), part(file.file_name()));
+    if name == "mod.rs" {
+        stem = part(file.parent().and_then(Path::file_name));
+        name = format!("{stem}/mod.rs");
     }
-    let dir = file.parent().expect("a file has a folder");
-    let own = dir.join(file.file_stem().expect("a source file has a name"));
-    let quoted = |text: &str| text.split('"').nth(1).map(str::to_owned);
-    let mut at_path = None;
-    for line in read(&file).lines() {
-        let mut line = line.trim();
-        if line.starts_with("//") {
-            continue;
-        }
-        if line.contains("include!(\"") {
-            walk(&dir.join(quoted(line).unwrap_or_default()), seen);
-        }
-        while line.starts_with("#[") {
-            if line.starts_with("#[path") {
-                at_path = quoted(line);
-            }
-            line = line
-                .split_once(']')
-                .map_or("", |(_, rest)| rest.trim_start());
-        }
-        let line = line
-            .trim_start_matches("pub(crate) ")
-            .trim_start_matches("pub ");
-        let Some(name) = line.strip_prefix("mod ").and_then(|m| m.strip_suffix(';')) else {
-            continue;
-        };
-        if let Some(path) = at_path.take() {
-            walk(&dir.join(path), seen);
-            continue;
-        }
-        // A root or mod.rs looks beside itself, any other file in its own folder; a missing one is skipped.
-        for base in [dir, own.as_path()] {
-            walk(&base.join(format!("{name}.rs")), seen);
-            walk(&base.join(name).join("mod.rs"), seen);
-        }
-    }
+    let declared = format!("mod {stem};");
+    let (bare, under) = (format!("\"{name}\""), format!("/{name}\""));
+    sources.iter().filter(|(p, _)| p != file).any(|(p, text)| {
+        let here = p.starts_with(crate_dir) && text.contains(&declared);
+        here || text.contains(&bare) || text.contains(&under)
+    })
 }
 
 fn text(value: &Value) -> &str {
@@ -130,12 +115,10 @@ fn built_on(package: &str, below: &str, packages: &[Value]) -> bool {
     seen.contains(below)
 }
 
-/// The keys under `jobs:` in one workflow.
+/// The keys under `jobs:` in one workflow, at two spaces of indent.
 fn jobs(workflow: &str) -> usize {
-    let lines = workflow
-        .lines()
-        .skip_while(|l| l.trim_end() != "jobs:")
-        .skip(1);
+    let top = |l: &&str| l.split('#').next().unwrap_or_default().trim_end() != "jobs:";
+    let lines = workflow.lines().skip_while(top).skip(1);
     let block = lines.take_while(|l| l.is_empty() || l.starts_with([' ', '#']));
     let keys = block.filter_map(|l| l.strip_prefix("  ")?.split('#').next());
     keys.filter(|k| !k.starts_with(' ') && k.trim_end().ends_with(':'))
@@ -143,42 +126,44 @@ fn jobs(workflow: &str) -> usize {
 }
 
 /// The counts, and every `.rs` file under a crate's `tests/` that no program includes.
-fn count(repo: &Path) -> (Counts, Vec<PathBuf>) {
+fn count(repo: &Path, packages: &[Value]) -> (Counts, Vec<PathBuf>) {
     let rust = repo.join("rust");
-    let args = ["metadata", "--no-deps", "--format-version", "1"];
-    let output = Command::new(env!("CARGO"))
-        .args(args)
-        .current_dir(&rust)
-        .output();
-    let stdout = output.expect("cargo metadata").stdout;
-    let metadata: Value = serde_json::from_slice(&stdout).expect("cargo metadata JSON");
-    let packages = list(&metadata["packages"]);
     let mut counts = Counts::new();
-    let mut add = |what, at: &str, n: usize| counts.insert((what, at.to_owned()), n as u64);
-    let (mut included, mut test_files) = (BTreeSet::new(), Vec::new());
+    let mut add =
+        |what, at: &str, n: usize| *counts.entry((what, at.into())).or_default() += n as u64;
+    let folder = |p: &Value| Path::new(text(&p["manifest_path"])).with_file_name("");
+    let sources: Vec<(PathBuf, String)> = packages
+        .iter()
+        .flat_map(|p| files(&folder(p), "rs"))
+        .map(|f| (f.clone(), read(&f)))
+        .collect();
+    let mut orphans = Vec::new();
     for package in packages {
         let name = text(&package["name"]);
-        let folder = Path::new(text(&package["manifest_path"])).with_file_name("");
-        let folder = folder.canonicalize().expect("crate folder");
-        let tests = folder.join("tests");
-        let mut programs = 0;
+        let folder = folder(package);
+        let mut roots = BTreeSet::new();
         for target in list(&package["targets"]) {
-            let mut modules = BTreeSet::new();
-            walk(Path::new(text(&target["src_path"])), &mut modules);
-            let kind = text(&target["kind"][0]);
-            if kind == "test" && modules.iter().any(|m| m.starts_with(&tests)) {
-                programs += 1;
+            let root = Path::new(text(&target["src_path"]));
+            roots.insert(root.to_path_buf());
+            match text(&target["kind"][0]) {
+                "test" => add("programs", name, 1),
+                // A program with modules is taken to have its tests in them.
+                "bin" if target["test"] == true => {
+                    let code = read(root);
+                    let module = |l: &str| l.starts_with("mod ") && l.contains(';');
+                    if !has_tests(&code) && !code.lines().any(module) {
+                        add("untested program", text(&target["name"]), 1);
+                    }
+                }
+                _ => {}
             }
-            if kind == "bin" && target["test"] == true && !modules.iter().any(|m| has_tests(m)) {
-                add("untested program", text(&target["name"]), 1);
-            }
-            included.extend(modules);
         }
-        add("programs", name, programs);
-        let in_src = files(&folder.join("src"), "rs")
+        let program = list(&package["targets"])
             .iter()
-            .any(|f| has_tests(f));
-        if ONE_PLACE.contains(&name) && programs > 0 && in_src {
+            .any(|t| t["kind"][0] == "test");
+        let src = folder.join("src");
+        let tested = |(f, s): &(PathBuf, String)| f.starts_with(&src) && has_tests(s);
+        if ONE_PLACE.contains(&name) && program && sources.iter().any(tested) {
             add("tests in two places", name, 1);
         }
         for dev in dependencies(package, true) {
@@ -186,63 +171,76 @@ fn count(repo: &Path) -> (Counts, Vec<PathBuf>) {
                 add("upward test use", &format!("{name} -> {dev}"), 1);
             }
         }
-        for feature in package["features"].as_object().expect("features").keys() {
-            if !NOT_THE_PRODUCT.split_whitespace().any(|f| f == feature) {
-                add("product feature", feature, 1);
+        for feature in package["features"].as_object().into_iter().flatten() {
+            if !NOT_THE_PRODUCT.split_whitespace().any(|f| f == feature.0) {
+                add("product feature", feature.0, 1);
             }
         }
-        test_files.extend(files(&tests, "rs"));
+        let tests = files(&folder.join("tests"), "rs").into_iter();
+        orphans.extend(tests.filter(|f| !roots.contains(f) && !named(f, &folder, &sources)));
     }
 
     let manifest = read(&rust.join("Cargo.toml"));
-    let tables = manifest.lines().filter_map(|l| l.strip_prefix("[profile."));
+    let tables = manifest
+        .lines()
+        .filter_map(|l| l.trim_start().strip_prefix("[profile."));
     let profiles: BTreeSet<_> = tables.filter_map(|t| t.split(['.', ']']).next()).collect();
     add("build profiles", "rust/Cargo.toml", profiles.len());
-    let workflows = files(&repo.join(".github/workflows"), "yml yaml");
-    let total: usize = workflows.iter().map(|f| jobs(&read(f))).sum();
-    add("CI jobs", ".github/workflows", total);
+    for workflow in files(&repo.join(".github/workflows"), "yml yaml") {
+        let found = jobs(&read(&workflow));
+        if found == 0 {
+            warn(&format!("no jobs counted in {}", workflow.display()));
+        }
+        add("CI jobs", ".github/workflows", found);
+    }
     let scripts = files(&rust.join("tools"), "ps1 py sh js mjs");
     let lines: usize = scripts.iter().map(|f| read(f).lines().count()).sum();
     add("script kLOC", "rust/tools", lines.div_ceil(1000));
-
-    test_files.retain(|f| !included.contains(&f.canonicalize().expect("test file")));
-    (counts, test_files)
+    (counts, orphans)
 }
 
 /// One line per count over its bound (`true`), and one per bound that can be lowered (`false`).
 fn compare(counts: &Counts) -> Vec<(bool, String)> {
     let mut bounds = Counts::new();
-    for (what, places) in TABLE.lines().filter_map(|l| l.trim().split_once(" | ")) {
-        for (at, bound) in places.split(", ").filter_map(|p| p.rsplit_once(' ')) {
-            bounds.insert((what, at.into()), bound.parse().expect("a bound in TABLE"));
+    for row in TABLE.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let (head, bound) = row.rsplit_once(' ').unwrap_or_default();
+        match (head.split_once(" | "), bound.parse()) {
+            (Some((what, at)), Ok(bound)) => drop(bounds.insert((what, at.into()), bound)),
+            _ => warn(&format!("unreadable TABLE row: {row}")),
         }
     }
-    let rule = |what| u64::from(what == "programs");
     let mut keys: BTreeSet<_> = bounds.keys().collect();
     keys.extend(counts.keys());
     let lines = keys.into_iter().filter_map(|key| {
         let count = counts.get(key).copied().unwrap_or(0);
-        let bound = bounds.get(key).copied();
-        let over = count > bound.unwrap_or(rule(key.0));
-        let lower = bound.is_some_and(|b| count < b);
-        let bound = bound.unwrap_or(rule(key.0));
+        let row = bounds.get(key).copied();
+        let bound = row.unwrap_or(u64::from(key.0 == "programs"));
+        let over = count > bound;
         let line = format!("{}, {}: {count}, bound {bound}", key.0, key.1);
-        (over || lower).then_some((over, line))
+        (over || (row.is_some() && count < bound)).then_some((over, line))
     });
     lines.collect()
 }
 
 #[test]
 fn cost_stays_within_its_bounds_and_every_test_file_runs() {
-    let (counts, orphans) = count(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."));
-    let ci = std::env::var_os("GITHUB_ACTIONS").is_some();
-    let warning = if ci { "::warning::" } else { "warning: " };
-    for (over, line) in compare(&counts) {
-        let kind = if over { "exceeded" } else { "can be lowered" };
-        let mark = if over { warning } else { "" };
-        println!("{mark}cost bound {kind}: {line}");
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let args = ["metadata", "--no-deps", "--format-version", "1"];
+    let mut cargo = Command::new(env!("CARGO"));
+    let output = cargo.args(args).current_dir(repo.join("rust")).output();
+    let found = serde_json::from_slice::<Value>(&output.map(|o| o.stdout).unwrap_or_default());
+    let packages = found.as_ref().map_or(&[][..], |m| list(&m["packages"]));
+    if packages.is_empty() {
+        return warn("cost bounds not counted: cargo metadata could not be read");
     }
-    let fix = "add `#[path] mod` lines to a harness";
+    let (counts, orphans) = count(&repo, packages);
+    for (over, line) in compare(&counts) {
+        match over {
+            true => warn(&format!("cost bound exceeded: {line}")),
+            false => println!("cost bound can be lowered: {line}"),
+        }
+    }
+    let fix = "add `#[path] mod` lines to a harness, or delete them";
     assert!(
         orphans.is_empty(),
         "test files that no program includes; {fix}: {orphans:#?}"

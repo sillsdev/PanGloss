@@ -9,8 +9,8 @@ PanGloss separates the `wasm32`-clean cascade execution runtime (`pg-cascade`) f
 cascade compiler and confirmation host (`pg-foma`), retires `pg-foma-runtime`, and splits `pg-service`
 into `screen-runtime` (precompiled layers only) and `screen` (adds `pg-foma` compilation).
 
-[ADR 0028](0028-build-and-test-cost-is-bounded.md) replaces the feature switches below with one native
-feature set (#1619); the crate boundary stays.
+[ADR 0028](0028-build-and-test-cost-is-bounded.md): #1619 will replace the feature switches below with one
+native feature set; the crate boundary stays.
 
 ## Implemented on `main` vs planned downstream consumers
 
