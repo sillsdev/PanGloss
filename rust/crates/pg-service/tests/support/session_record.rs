@@ -45,8 +45,7 @@ fn record(ready: Value, mut answer: impl FnMut(&str) -> Value) -> Vec<Value> {
 
 /// The record of a session under `config`, offering what `host` leaves of it.
 fn session_record(config: EngineConfig, host: fn(Session) -> Session) -> Vec<Value> {
-    let session =
-        host(Session::open_hc_xml(&record_grammar(), config).expect("the grammar loads"));
+    let session = host(Session::open_hc_xml(&record_grammar(), config).expect("the grammar loads"));
     let marks = Sources::from_json(&record_sources())
         .and_then(|sources| sources.bind_marks(&session))
         .expect("the marks bind");
