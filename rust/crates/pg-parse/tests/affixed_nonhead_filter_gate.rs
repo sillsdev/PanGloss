@@ -74,7 +74,14 @@ const THREE: Affixes = &[
     &[("", STEM, &["0", "a"])],
 ];
 
-const GRAMMARS: [(&str, Affixes); 11] = [
+/// Affixes with a doubled segment, so one deletion star can stand for both copies.
+const DOUBLED: Affixes = &[
+    &[("", STEM, &["0", "tt"])],
+    &[("", STEM, &["att", "0"])],
+    &[("", STEM, &["0", "p"])],
+];
+
+const GRAMMARS: [(&str, Affixes); 12] = [
     ("plain", PLAIN),
     ("prefixes", PREFIXES),
     ("circumfix", CIRCUMFIX),
@@ -86,6 +93,7 @@ const GRAMMARS: [(&str, Affixes); 11] = [
     ("restored", RESTORED),
     ("parts", PARTS),
     ("three", THREE),
+    ("doubled", DOUBLED),
 ];
 
 /// The phonology a grammar gets: none on a featureless table, none on a featured one, a deletion of one segment, one of any number of copies, an epenthesis, and a change that leaves a `t` ambiguous.
