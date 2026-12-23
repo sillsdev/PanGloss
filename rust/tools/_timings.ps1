@@ -9,7 +9,12 @@
 
   Fields: ts (UTC), mode, worktree (slug), head, seed (build-seed restore result for this worktree:
   exact, ancestor, miss; null when unknown; restored-missing-target when pg.ps1 restored a vanished rust/target itself), slot_s (build/run slot wait), build_s, test_s,
-  total_s, exit. Only runs that reach admission, a slot or the final exit are recorded; early
+  total_s, exit, packages (the -Package/-p names, comma-joined, or all), and, for a run that reached its
+  build step, units (crates and programs rustc compiled), programs (test programs relinked) and new_mb
+  (MB of the files in the build folder, rust/target or CARGO_TARGET_DIR, written since the build step began,
+  hard-linked copies counted once). new_mb is not the run's SSD writes: it leaves out the sccache server's
+  cache, temp files and doctest builds, and a build folder in RAM writes no SSD at all. Another run of the
+  same worktree that compiles during this one is counted too. Older lines have none of these fields. Only runs that reach admission, a slot or the final exit are recorded; early
   usage errors and the non-cargo utility modes that exit before that are not.
 #>
 
@@ -38,16 +43,75 @@ function Get-PgSeedRestoreResult {
     } catch { return $null }
 }
 
+function Get-PgBuildOutput {
+    <#
+      .DESCRIPTION
+      What Cargo built in -TargetDir since -SinceUtc: { units; programs; new_mb }, or $null when it cannot
+      tell. Cargo rewrites <profile>/.fingerprint/<pkg>-<hash>/invoked.timestamp each time it runs rustc for
+      a unit, so only those are looked at unless something was compiled; then one pass over the folder sizes
+      the new files.
+    #>
+    param([string]$TargetDir, [datetime]$SinceUtc)
+    try {
+        # File times come from a coarser clock than UtcNow and can read a few milliseconds early.
+        $since = $SinceUtc.AddMilliseconds(-50)
+        $units = 0
+        $testHashes = [System.Collections.Generic.HashSet[string]]::new()
+        $profiles = [System.Collections.Generic.List[string]]::new()
+        if ([IO.Directory]::Exists($TargetDir)) {
+            # <target>/<profile>, or <target>/<triple>/<profile> for a cross build.
+            foreach ($d in [IO.Directory]::GetDirectories($TargetDir)) {
+                foreach ($p in @($d) + [IO.Directory]::GetDirectories($d)) {
+                    if ([IO.Directory]::Exists("$p/.fingerprint")) { $profiles.Add($p) }
+                }
+            }
+        }
+        foreach ($p in $profiles) {
+            foreach ($unit in [IO.Directory]::GetDirectories("$p/.fingerprint")) {
+                # A missing file reads as 1601, so it is never new.
+                if ([IO.File]::GetLastWriteTimeUtc("$unit/invoked.timestamp") -lt $since) { continue }
+                $units++
+                if ([IO.Directory]::GetFiles($unit, 'test-*').Length) { $null = $testHashes.Add($unit.Substring($unit.Length - 16)) }
+            }
+        }
+        $programs = 0
+        $bytes = [long]0
+        if ($units) {
+            $opts = [IO.EnumerationOptions]::new()
+            $opts.RecurseSubdirectories = $true
+            # The default also skips hidden entries, which on Linux is every dot name, .fingerprint included.
+            $opts.AttributesToSkip = [IO.FileAttributes]::ReparsePoint
+            $roots = [System.Collections.Generic.HashSet[string]]::new([string[]]$profiles)
+            foreach ($f in [IO.DirectoryInfo]::new($TargetDir).EnumerateFiles('*', $opts)) {
+                if ($f.LastWriteTimeUtc -lt $since) { continue }
+                # Cargo hard-links finished programs to the profile root, examples/<name> and build-script-build.
+                $parent = $f.DirectoryName
+                if ($roots.Contains($parent) -or $f.BaseName -eq 'build-script-build') { continue }
+                $hashed = $f.BaseName -match '-([0-9a-f]{16})$'
+                $hash = if ($hashed) { $Matches[1] } else { '' }
+                $folder = [IO.Path]::GetFileName($parent)
+                if ($folder -eq 'examples' -and -not $hashed) { continue }
+                $bytes += $f.Length
+                if ($hashed -and $f.Extension -in @('', '.exe') -and $folder -in @('deps', 'examples') -and $testHashes.Contains($hash)) { $programs++ }
+            }
+        }
+        return [PSCustomObject]@{ units = $units; programs = $programs; new_mb = [Math]::Round($bytes / 1MB, 1) }
+    } catch { return $null }
+}
+
 function New-PgTimingRecord {
     param(
         [string]$Mode, [string]$RepoRoot, [int]$ExitCode, $SlotSeconds,
         [double]$BuildSeconds, [double]$TestSeconds, [double]$TotalSeconds,
         # A seed note for this run (a late restore) wins over the restore.log lookup.
-        [string]$SeedOverride = ''
+        [string]$SeedOverride = '',
+        [string[]]$Packages = @(),
+        # Get-PgBuildOutput's result; $null leaves its three fields out of the record.
+        $Output = $null
     )
     $head = $null
     try { $head = (& git -C $RepoRoot rev-parse HEAD 2>$null | Out-String).Trim() } catch { }
-    [ordered]@{
+    $rec = [ordered]@{
         ts       = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
         mode     = $Mode
         worktree = if ($RepoRoot) { Split-Path -Leaf $RepoRoot } else { $null }
@@ -58,7 +122,14 @@ function New-PgTimingRecord {
         test_s   = [Math]::Round($TestSeconds, 1)
         total_s  = [Math]::Round($TotalSeconds, 1)
         exit     = $ExitCode
+        packages = if ($Packages) { $Packages -join ',' } else { 'all' }
     }
+    if ($Output) {
+        $rec.units = $Output.units
+        $rec.programs = $Output.programs
+        $rec.new_mb = $Output.new_mb
+    }
+    $rec
 }
 
 function Write-PgTimingRecord {
@@ -88,8 +159,9 @@ function Write-PgTimingRecord {
 function Get-PgTimingSummary {
     <#
       .DESCRIPTION
-      Count, median and p90 of total_s by mode (nearest-rank percentile), over rows whose exit is 0 unless
-      -IncludeFailed. Unreadable lines are skipped.
+      Count, median and p90 of total_s by mode and package selection (nearest-rank percentile), over rows whose
+      exit is 0 unless -IncludeFailed. Unreadable lines are skipped. A median of a field that no row in the
+      group carries is $null.
     #>
     param([string]$LogPath = (Get-PgTimingsLogPath), [switch]$IncludeFailed, [string]$Mode = '')
     if (-not $LogPath -or -not (Test-Path -LiteralPath $LogPath)) { return @() }
@@ -103,14 +175,21 @@ function Get-PgTimingSummary {
         $rank = [Math]::Max(1, [int][Math]::Ceiling($P * $Sorted.Count))
         $Sorted[$rank - 1]
     }
-    foreach ($g in ($rows | Group-Object mode | Sort-Object Name)) {
+    $median = {
+        param($Group, [string]$Field)
+        $values = @($Group | ForEach-Object { if ($null -ne $_.$Field) { [double]$_.$Field } } | Sort-Object)
+        & $pct $values 0.5
+    }
+    foreach ($g in ($rows | Group-Object mode, packages | Sort-Object Name)) {
         $tot = @($g.Group | ForEach-Object { [double]$_.total_s } | Sort-Object)
         $bld = @($g.Group | ForEach-Object { [double]$_.build_s } | Sort-Object)
         $tst = @($g.Group | ForEach-Object { [double]$_.test_s } | Sort-Object)
         [PSCustomObject]@{
-            Mode = $g.Name; N = $g.Count
+            Mode = $g.Group[0].mode; Packages = $g.Group[0].packages; N = $g.Count
             MedianTotal = (& $pct $tot 0.5); P90Total = (& $pct $tot 0.9)
             MedianBuild = (& $pct $bld 0.5); MedianTest = (& $pct $tst 0.5)
+            MedianUnits = (& $median $g.Group 'units'); MedianPrograms = (& $median $g.Group 'programs')
+            MedianNewMb = (& $median $g.Group 'new_mb')
         }
     }
 }
