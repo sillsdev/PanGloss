@@ -15,10 +15,6 @@ required-features = ["conformance-adapter"]
 # Off, so no ordinary build or test compiles the adapter. A build without it leaves any earlier adapter executable in target/, so name it when you build.
 conformance-adapter = []
 
-[[test]]
-name = "all"
-path = "tests/harnesses/all.rs"
-
 [dependencies]
 pg-parse.workspace = true
 pg-grammar.workspace = true

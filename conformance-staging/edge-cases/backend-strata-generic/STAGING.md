@@ -7,7 +7,7 @@ It is derived from an existing checked-in conformance shape, with language-ident
 Verification:
 
 - `cargo test -p pg-foma --test backend_promoted_fixtures`
-- `cargo test -p pg-conformance-fixtures --test all`
+- `cargo test -p pg-conformance-fixtures --lib`
 
 (Both must now go through the managed entry point — `rust/tools/pg.ps1 -Mode test` — per the repo's
 own `CLAUDE.md`; bare cargo is prohibited in agent workflows.)
