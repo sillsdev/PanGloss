@@ -340,7 +340,7 @@ impl StarFacts {
 }
 
 /// Grows `boxes` (feature lanes only) by every segment rewrite `r` can turn into a segment of one of them, to a fixpoint, so a rule that applies more than once is covered. A feature the output sets is any value matching the input; one it copies by a variable the input node binds the same way keeps its value; one it copies from elsewhere is any value. `None` when `r` holds a node the closure does not read or the boxes pass a cap.
-fn preimages(
+pub(super) fn preimages(
     g: &Grammar,
     table: &CharDefTable,
     r: &RewriteRuleDef,

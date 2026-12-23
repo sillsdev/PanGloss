@@ -76,6 +76,10 @@ pub struct Morpher {
     max_stem_count: u32,
     /// C# `Morpher.PruneDisagreeingCopies`; on by default, as in C#.
     prune_disagreeing_copies: bool,
+    /// The switch `EngineSwitches::deletion_tails`; see [`deletion_tails_hold`](Self::deletion_tails_hold).
+    deletion_tails: bool,
+    /// No root of the overlay breaks what the rule cache took from the grammar about where a deleted segment can stand.
+    overlay_keeps_tails: bool,
     /// Machine `Morpher.RemoveRedundantDeletionUnapplications`; on by default, as in Machine's constructors.
     remove_redundant_deletion_unapplications: bool,
     /// C# `Morpher.RequiredSlotLookahead`; on by default, as in C#. `HC_RSL=off|shadow|on` overrides it for diagnostics.
@@ -145,6 +149,8 @@ impl Morpher {
             lookup_replay: Some(crate::lookup_replay::LookupReplay::build(g)),
             max_stem_count: g.max_stem_count,
             prune_disagreeing_copies: true,
+            deletion_tails: true,
+            overlay_keeps_tails: true,
             remove_redundant_deletion_unapplications: true,
             required_slot_lookahead: match std::env::var("HC_RSL").as_deref() {
                 Ok("off") => RequiredSlotLookahead::Off,
@@ -188,7 +194,7 @@ impl Morpher {
     ) -> Self {
         let mut morpher =
             Self::with_rule_cache(Arc::clone(&base.g), work_cap, Arc::clone(&base.cache));
-        morpher.overlay = Some(overlay);
+        morpher.set_overlay(overlay);
         morpher
     }
 
@@ -203,8 +209,25 @@ impl Morpher {
         overlay: Arc<SuppliedRootOverlay>,
     ) -> Self {
         let mut morpher = Self::new(g, work_cap);
-        morpher.overlay = Some(overlay);
+        morpher.set_overlay(overlay);
         morpher
+    }
+
+    fn set_overlay(&mut self, overlay: Arc<SuppliedRootOverlay>) {
+        self.overlay_keeps_tails = overlay
+            .segments()
+            .is_some_and(|held| self.cache.deletion_tails_admit(&held));
+        self.overlay = Some(overlay);
+    }
+
+    /// What the deletion-tail filter does for this grammar, as built; a supplied root can still switch it off for this morpher.
+    pub fn deletion_tail_report(&self) -> &pg_rules::cache::DeletionTailReport {
+        self.cache.deletion_tail_report()
+    }
+
+    /// Whether undoing a deletion may rely on the grammar's own roots and affixes for where the segment can stand.
+    pub(crate) fn deletion_tails_hold(&self) -> bool {
+        self.deletion_tails && self.overlay_keeps_tails
     }
 
     /// Whether a guessing parse has anything to guess from: an authored lexical pattern or a request's wildcard roots.

@@ -18,7 +18,7 @@ use crate::output_paths::{
 use crate::parse_analysis_row::{write_not_parsed_row, write_parse_analysis_row_spans, RowReports};
 use crate::{
     batch_facts, batch_limit, batch_query, batch_result_cache, batch_rules, batch_screen,
-    batch_stream, cli_args, diagnostic, engine, engine_config, grammar_health,
+    batch_stream, cli_args, diagnostic, diagnostics_out, engine, engine_config, grammar_health,
     load_diagnostic_grammar, load_grammar_capturing, parse_capture_cap, parse_word_mem_cap,
     parse_work_cap, retire, stats_cmd, stats_manifest, LoadedGrammar, LoadedStatsIdentity,
     StatsIdentityRequest, DEFAULT_WORK_CAP,
@@ -825,6 +825,9 @@ fn run_batch_impl(
     .with_always_enforce_final_templates(Some(always_enforce_final_templates))
     .build(Arc::clone(&grammar));
     let morpher_build_ms = t_morpher.elapsed().as_secs_f64() * 1e3;
+    if let Some(found) = grammar_health::deletion_tail_diagnostic(morpher.deletion_tail_report()) {
+        diagnostics_out::record_items(std::slice::from_ref(&found));
+    }
     let timing_engine = if engine.is_some() { "hc" } else { "default" };
     grammar_health::echo_note(&format!("LOADTIME\tengine={timing_engine}\tgrammar_load_ms={grammar_load_ms:.3}\tmorpher_build_ms={morpher_build_ms:.3}\ttotal_ms={:.3}",
         grammar_load_ms + morpher_build_ms));

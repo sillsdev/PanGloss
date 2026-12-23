@@ -109,6 +109,18 @@ impl SuppliedRootOverlay {
         }
     }
 
+    /// The segments the supplied roots hold; `None` when one is not a plain segment or a wildcard stands for any stem.
+    pub(crate) fn segments(&self) -> Option<pg_shape::CdBits> {
+        let edges = || {
+            self.tries
+                .iter()
+                .flat_map(|t| &t.nodes)
+                .flat_map(|n| &n.edges)
+        };
+        (self.wildcards.roots.is_empty() && edges().all(|e| e.char_def != NO_CHAR_DEF))
+            .then(|| pg_shape::CdBits::from_ids(edges().map(|e| e.char_def)))
+    }
+
     /// Adds wildcard roots: each `roots` entry gives a class (syntactic features, MPRs, stratum, realization id) and its
     /// `lexical_spelling` is ignored. They never enter a trie, so a spelling search cannot find them.
     pub fn with_wildcards(

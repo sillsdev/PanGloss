@@ -206,6 +206,21 @@ It is off by default, needs no parse, and changes no other finding.
 pangloss grammar-health project.fwdata --out report.json --shadowed
 ```
 
+## The deletion filter
+
+`pangloss grammar-health`, the `serve` `health` op and `pangloss batch --diagnostics-out` report `grammar.rule.deletion-tail-filter` (info)
+for a grammar with a phonological rule that deletes. It names the rules whose deletion PanGloss undoes only where the deleted segment can
+have stood, or the rule and condition that keep it undoing the deletion everywhere. Readings are the same either way. The filter acts only
+if all of these hold, read from the grammar at load:
+
+- affixes only add at their edges, no root is a pattern, no metathesis runs before the deletion, and the strata share one character table;
+- the rule deletes one segment, and the deletion is not undone jointly with others;
+- no root or prefix holds that segment, and no rule inserts it or makes it from something a root or prefix holds;
+- no two of these segments can stand in one place. One rule failing this, or the condition above about rules making the segment, turns the
+  filter off for the whole grammar.
+
+A supplied root that holds such a segment turns the filter off for that session; the diagnostic describes the grammar without supplied roots.
+
 ## Loose deletion rules
 
 Every `pangloss grammar-health` run reports `grammar.rule.loose-deletion` (a warning) for a phonological

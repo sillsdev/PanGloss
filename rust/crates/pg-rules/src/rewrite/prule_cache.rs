@@ -1,5 +1,6 @@
 use super::analysis_narrowing::{ana_epenthesis_target_lanes, ana_feature_target_lanes};
 use super::deletion_star::{star_bound, StarBound, StarFacts};
+use super::deletion_tail::DeletionTail;
 use super::env::{
     compile_env, compile_env_analysis, compile_lane_fst, compile_lane_fst_grouped, EnvFst,
 };
@@ -11,6 +12,7 @@ use super::{dir_of, lhs_fst, reverse};
 use pg_featstruct::FeatureStruct;
 use pg_fst::Fst;
 use pg_grammar_model::model::{Grammar, MprSet, PRuleId, RewriteRuleDef, TableId};
+use std::sync::Arc;
 
 /// Per-subrule precompiled matchers. Every field mirrors exactly one compile call the uncached
 /// `synthesize_with_mpr`/`analyze` would otherwise make per subrule per call: `syn_left`/
@@ -31,6 +33,8 @@ pub(crate) struct SubruleCache {
     pub(crate) ana_target_names: Option<Vec<String>>,
     /// The deletion star this subrule re-inserts when it deletes one segment, whether or not the pruning is on (`star_bound` filters on that); `None` otherwise.
     pub(crate) star: Option<StarBound>,
+    /// Where the segment this deletion subrule puts back can stand, when suffixes alone hold it.
+    pub(crate) tail: Option<Arc<DeletionTail>>,
 }
 
 /// Per-phonological-rule precompiled matchers. `syn_target` is the rule-level synthesis LHS target
@@ -88,6 +92,7 @@ pub(crate) fn build_prule_cache(
                     }
                 }
             };
+            let star = star_bound(star_facts, g, table, rule, sr, true);
             SubruleCache {
                 syn_left: compile_env(g, table_id, sr.left_env.as_ref()),
                 syn_right: compile_env(g, table_id, sr.right_env.as_ref()),
@@ -95,7 +100,8 @@ pub(crate) fn build_prule_cache(
                 ana_right: compile_env_analysis(g, table_id, sr.right_env.as_ref()),
                 ana_target,
                 ana_target_names,
-                star: star_bound(star_facts, g, table, rule, sr, true),
+                star,
+                tail: None,
             }
         })
         .collect();
